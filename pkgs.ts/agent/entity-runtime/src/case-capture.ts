@@ -20,7 +20,7 @@ import { join } from 'node:path';
 
 import type { ErrorFacts } from '@diy-agent/protocol';
 
-import type { LlmTiming } from './llm-timing';
+import type { LlmTiming } from '@diy-agent/model-runtime';
 
 /** 留档目录名（相对数据根）：`<home>/cases/<code>/<turnId>.json` */
 const DIR = 'cases';

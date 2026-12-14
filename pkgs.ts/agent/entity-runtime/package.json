@@ -39,6 +39,7 @@
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
+        "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",

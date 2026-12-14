@@ -51,7 +51,7 @@ import { skillLookupOf } from './tools/skills';
 import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
 import { TimelineLog, type TimelineEntry } from './timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';

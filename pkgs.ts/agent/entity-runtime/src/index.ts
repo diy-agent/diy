@@ -177,7 +177,7 @@ export {
     snapshotPath,
     type ModelView,
     type ProviderView,
-} from './providers';
+} from '@diy-agent/model-runtime';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay, type StopScenario } from './stop-scenarios';
 export type {
     AgentEvent,

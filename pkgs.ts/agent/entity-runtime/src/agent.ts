@@ -32,10 +32,17 @@ import {
     type RequestDigest,
 } from './llm-content';
 import { withRawCapture, type RawRequestSink } from './raw-capture';
-import { effectiveModelKeyOf, maxOutputTokensOf, modelHome, modelOf, modelRatesOf, type RequestDigestSink } from './providers';
+import {
+    effectiveModelKeyOf,
+    maxOutputTokensOf,
+    modelHome,
+    modelOf,
+    modelRatesOf,
+    type RequestDigestSink,
+} from '@diy-agent/model-runtime';
 import type { ErrorFacts } from '@diy-agent/protocol';
 
-import type { LlmTiming, TimingSink } from './llm-timing';
+import type { LlmTiming, TimingSink } from '@diy-agent/model-runtime';
 import { StallWatchdog, stallMessage, stallTimeoutsFromEnv, type StallInfo } from './stall-watchdog';
 import type { AgentEvent, Bot } from './types';
 

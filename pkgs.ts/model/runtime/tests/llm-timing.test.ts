@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { wrapFetchWithTiming, type LlmTiming } from '../src/llm-timing';
+import { wrapFetchWithTiming, type LlmTiming } from '../src/index.js';
 
 /** 假 fetch：`headersDelayMs` 之后给头，然后按 `chunks` 逐块吐 */
 function fakeFetch(options: {

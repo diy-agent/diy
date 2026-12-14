@@ -22,7 +22,7 @@ import { promisify } from 'node:util';
 import { generateText } from 'ai';
 import { describe, expect, it } from 'vitest';
 
-import { modelOf } from '../src/providers';
+import { modelOf } from '@diy-agent/model-runtime';
 
 const run = promisify(execFile);
 

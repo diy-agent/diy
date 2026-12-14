@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { defaultModelKeyOf, modelConfigPath, modelHome, modelOf } from '../src/providers';
+import { defaultModelKeyOf, modelConfigPath, modelHome, modelOf } from '@diy-agent/model-runtime';
 import { useModelHome, type ModelHome } from './support/model-home';
 
 let modelHomeDir: ModelHome;

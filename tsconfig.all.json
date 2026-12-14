@@ -53,6 +53,9 @@
       "path": "pkgs.ts/model/catalog"
     },
     {
+      "path": "pkgs.ts/model/runtime"
+    },
+    {
       "path": "pkgs.ts/agent/protocol"
     },
     {

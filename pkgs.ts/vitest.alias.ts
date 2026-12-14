@@ -40,6 +40,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
     '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },
+    '@diy-agent/model-runtime': { dir: 'pkgs.ts/model/runtime', entry: 'src/index.ts' },
     // 补齐：这些包以前不在单测导入链上，RPC 切换后链路经 agent/protocol 走到它们；不在表里就只能按
     // package.json 的 exports 解析到 lib/*.js（未构建）→ 加载期 `Failed to resolve entry`。
     '@diy-agent/os': { dir: 'pkgs.ts/core/os', entry: 'src/index.ts' },

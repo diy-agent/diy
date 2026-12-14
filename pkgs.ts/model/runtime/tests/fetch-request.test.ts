@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { wrapFetchWithRequest } from '../src/llm-timing';
+import { wrapFetchWithRequest } from '../src/index.js';
 
 interface Captured {
     at: number;

@@ -1,5 +1,10 @@
-// providers.ts —— 模型接入：**目录与 key 都从 model.yaml 来**（`@diy-agent/model-catalog`），
+// index.ts —— 模型接入（`@diy-agent/model-runtime`，2026-12-14 #73 批 2 从 entity-runtime 拆出）：
+// **目录与 key 都从 model.yaml 来**（`@diy-agent/model-catalog`），
 // provider 的私有请求头从 `@diy-agent/llm-provider/strategies` 来。
+//
+// 为什么单独成包：它**不依赖任何 store**（不碰 sqlite、不碰会话），所以「内存 bot」
+// 只用「这个包 + 一个内存 store」就能跑 —— 迁移阶段的临时 bot 只需要这两样。
+// 以前它住在 `entity-runtime` 里，而那个包连带 sqlite，等于「要读个模型配置得拉进一个库」。
 //
 // 本文件里**没有任何 provider 名单**：加一个 provider = 改 `model.yaml` / `providers.custom.yaml`，
 // 不改代码。原先的 `PROVIDER_API` / `PROVIDER_ENV` 两张表就是「加 provider 要改服务端代码」的
@@ -19,7 +24,11 @@ import { dirname, join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
-import { wrapFetchWithRequest, wrapFetchWithTiming, type TimingSink } from './llm-timing';
+import { wrapFetchWithRequest, wrapFetchWithTiming, type TimingSink } from './timing';
+
+// 四时刻观测（原 `entity-runtime/src/llm-timing.ts`）也属这个包：它就是挂在 fetch 那一层的请求观测，
+// 与「怎么拿到一个 provider 实例」是同一件事。
+export { wrapFetchWithRequest, wrapFetchWithTiming, type LlmTiming, type TimingSink } from './timing';
 
 import { providerStrategyFor } from '@diy-agent/llm-provider/strategies';
 import {

@@ -26,7 +26,7 @@ import { z } from 'zod';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '../providers';
+import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
 import type { TokenUsage } from '../compaction';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 

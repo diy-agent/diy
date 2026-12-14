@@ -63,7 +63,7 @@ import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
 import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
 import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
-import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from './providers';
+import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from '@diy-agent/model-runtime';
 import { outputBudgetOf } from './output-budget';
 import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressFact, type ProgressPolicy } from './progress';

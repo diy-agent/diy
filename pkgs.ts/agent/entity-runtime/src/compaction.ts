@@ -473,7 +473,7 @@ export function createSummaryCompactor(options: {
         if (options.generateSummary !== undefined) {
             return parseSummary(await options.generateSummary(prompt, signal));
         }
-        const { modelOf } = await import('./providers');
+        const { modelOf } = await import('@diy-agent/model-runtime');
         const res = await generateText({
             model: modelOf(options.modelKey(), { sessionId: options.sessionId }),
             system: SUMMARY_SYSTEM,
