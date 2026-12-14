@@ -59,7 +59,7 @@ import {
     recordArtifacts,
     setArtifactStatus as setArtifactStatusInDb,
     type Artifact,
-} from './artifacts';
+} from '@diy-agent/work';
 import { isLinkKind, newEntityId } from './id';
 import { entriesFromItems, type TimelineEntry } from './timeline-log';
 import {

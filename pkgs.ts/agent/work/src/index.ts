@@ -4,3 +4,4 @@
 // 所以能独立成包。切它的目的是让核心（对话循环 / 会话 / 上下文）**不认识** task / unit / batch ——
 // 核心要能 copy 出去当 lib，域不能跟着走。
 export * from './units.js';
+export * from './artifacts.js';

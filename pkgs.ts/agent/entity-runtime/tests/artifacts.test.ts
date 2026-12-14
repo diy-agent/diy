@@ -8,7 +8,7 @@
 //     要挂到具体条目上，agent 显式用 `work_artifact`（2026-12-13）
 import { describe, expect, it } from 'vitest';
 
-import { artifactLabel, detectArtifacts } from '../src/artifacts';
+import { artifactLabel, detectArtifacts } from '@diy-agent/work';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { workArtifactTool } from '../src/tools/artifacts';
 
