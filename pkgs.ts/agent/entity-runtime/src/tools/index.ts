@@ -25,6 +25,7 @@ import { batchTools } from './batch';
 import { compressTool, type CompressHost } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
+import { skillTool, type SkillLookup } from './skills';
 import { postRoomTool, type ChatPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
@@ -34,6 +35,7 @@ import { readImageTool, type ReadImageOptions } from './read-image';
 export type { AdoptImage, ReadImageOptions } from './read-image';
 export type { ChatsHost, ChatPoster, ChatBrief } from './post-room';
 export type { UnitHost } from './units';
+export type { SkillLookup, SkillHit } from './skills';
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
 export type { RunCodeHost } from './run-code';
 export type { CompressHost, CompressOutcome } from './compress';
@@ -60,6 +62,11 @@ export interface ChatToolsOptions {
     cwd: string;
     /** 是否开放 shell；缺省开放 */
     shell?: boolean;
+    /**
+     * 技能查找（`skill` 工具）：名字 → SKILL.md 正文 + location。
+     * 不传 = 没这个工具（模型只能照着 `vars.skills[].location` 自己 read）。
+     */
+    skills?: SkillLookup;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
     bashTimeoutMs?: number;
     /** 提问闸门；不传 = 没有 ask 工具 */
@@ -166,6 +173,9 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
+
+    // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
+    if (options.skills !== undefined) extra.skill = skillTool(options.skills);
 
     if (options.shell !== false) {
         const spec = preferredShell();

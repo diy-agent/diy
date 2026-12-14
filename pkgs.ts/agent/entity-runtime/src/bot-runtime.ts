@@ -24,6 +24,7 @@
 
 import type { RawRequestSink } from './raw-capture';
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
@@ -48,6 +49,7 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
+import { skillLookupOf } from './tools/skills';
 import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
@@ -55,7 +57,7 @@ import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { TimelineLog, type TimelineEntry } from './timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
-import { createRoomContext, dirsOfRoom } from './system-context';
+import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
@@ -1733,6 +1735,8 @@ export class BotRuntime {
                 ? undefined
                 : buildRoomTools({
                       cwd,
+                      // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
+                      skills: skillLookupOf(skillCatalogOf(cwd, join(homedir(), '.agents'))),
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined

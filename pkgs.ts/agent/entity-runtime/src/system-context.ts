@@ -419,7 +419,7 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
  * 新鲜度靠 `watchedValue` 的 watcher（事件 → 重算）+ catalog 自己的 30s 定时兜底。
  */
 const skillCatalogs = new Map<string, SkillCatalog>();
-function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
+export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
     const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}`;
     const hit = skillCatalogs.get(key);
     if (hit !== undefined) return hit;
