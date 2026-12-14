@@ -161,6 +161,7 @@
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
+        "@diy-agent/work": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "ai": "^7.0.173",
@@ -227,6 +228,18 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/work": {
+      "name": "@diy-agent/work",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/context": "*",
+        "@diy-agent/protocol": "*",
+      },
+      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -577,6 +590,8 @@
     "@diy-agent/traffic": ["@diy-agent/traffic@workspace:pkgs.ts/core/traffic"],
 
     "@diy-agent/ui-shadcn": ["@diy-agent/ui-shadcn@workspace:pkgs.ts/ui/shadcn"],
+
+    "@diy-agent/work": ["@diy-agent/work@workspace:pkgs.ts/agent/work"],
 
     "@diy-agent/workbench-shell": ["@diy-agent/workbench-shell@workspace:pkgs.ts/ui/workbench-shell"],
 

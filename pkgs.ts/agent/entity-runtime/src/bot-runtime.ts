@@ -60,7 +60,7 @@ import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from
 import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
-import { unitBoard, type UnitBoard } from './units';
+import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';

@@ -17,7 +17,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import { UNIT_STATUSES, type Store, type UnitRecord } from '../db';
-import { unitBoard, unitLabel, unitPoolLines, type UnitBoard } from '../units';
+import { unitBoard, unitLabel, unitPoolLines, type UnitBoard } from '@diy-agent/work';
 import { toolReminder, type RemindMode } from '../units-remind';
 
 /** 工具写入落点：只认 store + 一个 taskId（unit 是 task 私有的，id 只在该 task 内唯一） */

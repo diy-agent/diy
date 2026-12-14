@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '../src/agent';
-import { unitBoard } from '../src/units';
+import { unitBoard } from '@diy-agent/work';
 import { buildRoomSystemContext, createRoomContext, dirsOfRoom } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 

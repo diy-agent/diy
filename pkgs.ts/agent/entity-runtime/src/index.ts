@@ -83,7 +83,7 @@ export {
     type UnitFacts,
     type UnitsContextText,
     type UnitsContextValue,
-} from './units';
+} from '@diy-agent/work';
 export {
     CORE_TYPES,
     LINK_KINDS,

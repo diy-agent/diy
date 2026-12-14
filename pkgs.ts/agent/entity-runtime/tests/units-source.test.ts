@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Item } from '../src/types';
-import { SOURCE_QUOTE_MAX_CHARS, sourceQuoteOf, sourceQuotesOf, unitBoard, withSourceQuotes } from '../src/units';
+import { SOURCE_QUOTE_MAX_CHARS, sourceQuoteOf, sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
 
 function item(overrides: Partial<Item> & { id: string; type: Item['type'] }): Item {
     return {

@@ -33,7 +33,7 @@ import { localISOString } from '@diy-agent/time';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import type { SelfValue } from './self-value';
-import { unitsContextValue, type UnitBoard } from './units';
+import { unitsContextValue, type UnitBoard } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 
 /** 房间上下文需要的 spec 形状（只读；与 `Chat` 结构兼容） */

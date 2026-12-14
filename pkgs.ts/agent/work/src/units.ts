@@ -21,9 +21,62 @@
  * 以前这几条要按「叶子 / 容器」分流、容器状态由子派生 —— 现在每个条目自己说了算。
  */
 import { toYaml } from '@diy-agent/context';
+import type { Item } from '@diy-agent/protocol';
 
-import type { BatchRecord, UnitRecord, UnitStatus } from './db';
-import type { Item } from './types';
+// ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
+//
+// 本文件是**纯函数**：只要「算 board 用到的那几个字段」。原先 import 了 store 的
+// `UnitRecord` / `BatchRecord`，等于让一个渲染模块反向依赖存储层 —— 搬到独立包时顺手
+// 窄化成下面几个接口。TS 是结构类型，store 的真记录原样传得进来，不用改调用方。
+export type UnitStatus = 'open' | 'closed';
+
+/** 算 board 要用到的 unit 字段（测试里可以直接造这几项，不用凑齐完整记录） */
+export interface UnitFacts {
+    readonly id: string;
+    readonly status: UnitStatus;
+    readonly seq: number;
+    readonly requirement?: string;
+    readonly source?: string;
+    readonly taskId?: string;
+    readonly number?: number;
+    readonly createdAt?: number;
+    readonly updatedAt?: number;
+}
+
+/** 批次的 git 现场（三个空串 = 还没填） */
+export interface BatchGitFacts {
+    readonly worktree: string;
+    readonly branch: string;
+    readonly pr: string;
+}
+
+/** 批上的一条勾 */
+export interface BatchTodoFacts {
+    readonly id: string;
+    readonly text: string;
+    readonly done: boolean;
+}
+
+/** 批上的一条人的意见 */
+export interface BatchNoteFacts {
+    readonly id: string;
+    readonly text: string;
+    readonly state: 'todo' | 'check' | 'done';
+    readonly reply: string;
+}
+
+/** 算上下文那一节要用到的批次字段 */
+export interface BatchFacts {
+    readonly id: string;
+    readonly title: string;
+    readonly requirements: readonly string[];
+    readonly plan: string;
+    readonly todos: readonly BatchTodoFacts[];
+    readonly accept: string;
+    readonly invariant: string;
+    readonly git: BatchGitFacts;
+    readonly notes: readonly BatchNoteFacts[];
+}
 
 /**
  * 一条 unit 的**来源原话**（`source` 那个消息 id 解开之后的样子）。
@@ -90,7 +143,7 @@ export interface UnitBoard {
      *
      * 批级内容（做法 / 统一的勾 / 验收 / 不变量）只在这里一份 —— unit 行上已经没有它们。
      */
-    batch?: BatchRecord;
+    batch?: BatchFacts;
     /**
      * @deprecated 2026-12-13：批注搬去批次（`batch.notes`）之后，按**单条**算的
      * 「待改 / 待复查」没有意义了（意见永远对整批）。两列留空一版给老前端兜底。
@@ -101,27 +154,13 @@ export interface UnitBoard {
     closed: string[];
 }
 
-/** 只取算 board 要用的字段（测试里可以直接造这几项，不用凑齐 UnitRecord） */
-export type UnitFacts = Pick<UnitRecord, 'id' | 'status' | 'seq'> &
-    Partial<
-        Pick<
-            UnitRecord,
-            | 'requirement'
-            | 'source'
-            | 'taskId'
-            | 'number'
-            | 'createdAt'
-            | 'updatedAt'
-        >
-    >;
-
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
  *
  * `batch` 由调用方（store / 工具宿主）给：同一任务最多一条 active。
  * 工作范围就是它 —— 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_unit` 删列）。
  */
-export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchRecord | null): UnitBoard {
+export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchFacts | null): UnitBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
@@ -311,7 +350,7 @@ export interface UnitsContextValue {
  * 空字段不出键（不造 `plan: ''` 这种空壳）：模型读到空串会当成「有，但没写」，
  * 而事实是「这批没这条内容」。`requirements` 的顺序就是做的顺序，所以不去重也不重排。
  */
-function batchHead(batch: BatchRecord, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
+function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
     // 收掉的批注不进上下文（历史；人想看整批的批注记录在界面里翻）
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const requirements = batch.requirements.map((id) => {

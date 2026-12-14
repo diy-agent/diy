@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createRoomContext, type ChatContextOptions } from '../src/system-context';
-import { unitBoard } from '../src/units';
+import { unitBoard } from '@diy-agent/work';
 import { clearWatchCache } from '../src/watch-cache';
 
 const dirs: string[] = [];

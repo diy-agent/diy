@@ -7,7 +7,7 @@
 //   · 空树 = 整节缺席（`mode: 'empty'`，不是一段空 YAML）
 import { describe, expect, it } from 'vitest';
 
-import { unitsContextText, unitsContextValue, unitBoard, type UnitFacts } from '../src/units';
+import { unitsContextText, unitsContextValue, unitBoard, type UnitFacts } from '@diy-agent/work';
 
 function unit(
     id: string,
