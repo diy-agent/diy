@@ -16,11 +16,12 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfRoom } from './cwd';
-import { createSkillCatalog, readBody, type SkillCatalog } from '@diy-agent/skills';
+import { readBody } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
@@ -60,6 +61,7 @@ import {
     newEntityId,
     openStore,
     snapshotAvailable,
+    skillCatalogOf,
     sourceQuotesOf,
     unitBoard,
     validateStages,
@@ -403,18 +405,15 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
  * 挂在网络盘或大仓库上 —— 每次重扫等于把扫盘压到交互延迟上。新鲜度靠 catalog 的 30s
  * 定时兜底（装完新技能最迟半分钟出现在补全里，人反正在看）。
  */
-const skillCatalogs = new Map<string, SkillCatalog>();
 function skillsOfCwd(cwd: string): {
     rows: Array<{ name: string; desc: string; source: string; path: string }>;
 } {
-    let catalog = skillCatalogs.get(cwd);
-    if (catalog === undefined) {
-        catalog = createSkillCatalog({ cwd });
-        if (skillCatalogs.size > 32) skillCatalogs.clear();
-        skillCatalogs.set(cwd, catalog);
-    }
+    // 与上下文 `vars.skills`、`skill` 工具**共用一份 catalog**（#25）：两套缓存会出现
+    // 「菜单里有、模型索引里没有」的窗口 —— 装完技能一边刷新、另一边还是旧的。
     return {
-        rows: catalog.list().map(({ name, desc, source, path }) => ({ name, desc, source, path })),
+        rows: skillCatalogOf(cwd, join(homedir(), '.agents'))
+            .list()
+            .map(({ name, desc, source, path }) => ({ name, desc, source, path })),
     };
 }
 

@@ -28,7 +28,8 @@ export interface SkillLookup {
 export function skillLookupOf(catalog: SkillCatalog): SkillLookup {
     return {
         find(name) {
-            const item = catalog.refresh().find((row) => row.name === name);
+            // 走 30s 缓存 + 脏标记；`refresh()` 会强制全量扫盘（工具每次调用都扫不划算）
+            const item = catalog.list().find((row) => row.name === name);
             if (item === undefined) return null;
             try {
                 return {
@@ -46,7 +47,7 @@ export function skillLookupOf(catalog: SkillCatalog): SkillLookup {
                 };
             }
         },
-        names: () => catalog.refresh().map((row) => row.name),
+        names: () => catalog.list().map((row) => row.name),
     };
 }
 

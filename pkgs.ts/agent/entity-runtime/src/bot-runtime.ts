@@ -159,6 +159,11 @@ export interface BotRuntimeDeps {
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
     /**
+     * 技能根（缺省 `~/.agents`）。**context 的 skills 节与 `skill` 工具读同一个值** ——
+     * 传了就必须两边一致，否则会出现「列表里有、工具说没有」（#25）。
+     */
+    skillsRoot?: string;
+    /**
      * 应用数据根（diy2 = 实例 home）：`<home>/AGENTS.md` 进规则链首。
      * 不传 = 没有应用级规范（测试 / 无 app 宿主）。
      */
@@ -1736,7 +1741,7 @@ export class BotRuntime {
                 : buildRoomTools({
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
-                      skills: skillLookupOf(skillCatalogOf(cwd, join(homedir(), '.agents'))),
+                      skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined
@@ -2069,6 +2074,7 @@ export class BotRuntime {
                 chatOf: (id) => this.deps.store.listChats().find((room) => room.id === id),
             }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
+            ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'

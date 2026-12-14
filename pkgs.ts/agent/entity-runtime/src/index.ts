@@ -147,7 +147,7 @@ export {
 } from './spec-store';
 export type { SeedResult, SpecFile } from './spec-store';
 export type { ChatStatus } from './types';
-export { createRoomContext, dirsOfRoom } from './system-context';
+export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 export { buildRoomTools, type ChatJobs, type ChatToolsOptions, type RunCodeHost } from './tools/index';
 export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type ChatJobsHost } from './jobs';
 export { TimelineLog, toMessage, type TimelineEntry, type TimelineEntryInput } from './timeline-log';
