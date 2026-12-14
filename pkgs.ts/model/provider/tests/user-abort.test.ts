@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { MockLanguageModelV3 } from 'ai/test';
 import { chatStream } from '../src/openai.js';
-import type { ChatMessage, SessionDelta } from '@diy-agent/session';
+import type { ChatMessage, SessionDelta } from '../src/types.js';
 
 const msg = (text: string): ChatMessage => ({ role: 'user', text });
 const wire = { provider: 'test', model: 'test-model', baseUrl: 'https://example.test/v1' };

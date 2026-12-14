@@ -26,12 +26,6 @@
       "path": "pkgs.ts/core/facts"
     },
     {
-      "path": "pkgs.ts/agent/session"
-    },
-    {
-      "path": "pkgs.ts/agent/store-jsonl"
-    },
-    {
       "path": "pkgs.ts/agent/tools"
     },
     {

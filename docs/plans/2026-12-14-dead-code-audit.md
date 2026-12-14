@@ -42,16 +42,13 @@
 | `pkgs.ts/core/dev-paths` | `apps/diy2/server/registry.ts` |
 | `pkgs.ts/flow_backup` | 已不在 `pkgs.ts/`（`41c7c3c1` 移进 `archive/pkgs/flow-backup`，退出 workspaces） |
 
-## 4. 待决（都不可逆，等一句话）
+## 4. 已决并执行（2026-12-14，用户三题全选「删」）
 
-1. **`archive/pkgs/` 的 6 个包**：`actor` / `flow-backup` / `serial-queue` /
-   `session-store-memory` / `ui-core` / `workbench-ui`。它们**不进 workspaces、不参与构建**，
-   `archive/README.md` 的定位是「没有消费者、但留个参考」。要「代码量少一些」可以直接删；
-   要留参考就保持现状 —— 两者都不影响 diy2。
-2. **`bot` / `session` / `store-jsonl` / `store-contract` 这条线**：diy2 当前**一个都不 import**
-   （它们只在彼此之间 + 自己的测试里出现）。但它是「Bot 组件化」那条线的产物 ——
-   2026-12-14 的方案文档把「迁移阶段的临时内存 bot」定为它的最小样板（批 2 刚为它做了
-   `createBotChat` 缺省内存 + `model-runtime` 拆包）。删 = 那条线归零；留 = 仓库里有一段
-   当前无人调用的组件。
-3. **两份 lock**：`package-lock.json`（npm，在用）与 `bun.lock`（bun，无人维护，
-   还列着已删的包）。bun.lock 可以删，但要确认没有谁的脚本在跑 bun。
+1. **`archive/pkgs/` 6 个包**（actor / flow-backup / serial-queue / session-store-memory /
+   ui-core / workbench-ui）→ 全删。它们本来就不进 workspaces、不参与构建。
+2. **`bot` / `session` / `store-jsonl` / `store-contract`** → 全删（diy2 一个都不 import）。
+   **但有一处依赖必须先搬**：`@diy-agent/llm-provider`（活的）在生产代码里 `import type … from
+   '@diy-agent/session'` —— `ChatMessage` / `SessionDelta` / `ChatOptions` / `LlmPort` 这四个
+   端口类型搬进了 `provider/src/types.ts`（provider 就是 `LlmPort` 的实现方，端口形状跟着
+   实现走）；它的测试也改成直接消费 `LlmPort.chat()` 增量流，不再绕 `createSession`。
+3. **`bun.lock`** → 删（与 `package-lock.json` 并存、无人维护、还列着已删的包）。

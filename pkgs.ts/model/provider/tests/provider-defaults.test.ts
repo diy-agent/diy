@@ -12,7 +12,7 @@
 /// <reference types="vite/client" />
 // ↑ 只为 import.meta.glob 的类型（读源码做静态扫描）；本源文件不使用任何 IO
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage } from '@diy-agent/session';
+import type { ChatMessage } from '../src/types.js';
 import {
     PROVIDER_DEFAULTS,
     SESSION_PLACEHOLDER,
