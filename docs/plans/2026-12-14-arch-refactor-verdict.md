@@ -67,7 +67,7 @@
 | 批 | 内容 | 为什么这个顺序 |
 |---|---|---|
 | 1 | 零设计决策的机械清理：构建残留、diy-app 引用清点（**本次已做，见 §5/§6**） | 只降复杂度，不引入新 API；做错了只会少删 |
-| 2 | Bot 契约归位：`BotStore`/`SessionStore` 类型进 contract 子包；`createBotChat` 的 store 改显式注入（缺省内存，文件版退化为排障开关） | 小、闭合，做完「内存 bot 不碰盘」成为**编译期事实** —— 这是**迁移阶段临时 bot** 的直接前置。同时把硬约束写进契约：**model provider 配置是 Bot 唯一允许的外部输入**（迁移时连库都不存在），身份 / 会话 / 事件一律内存 |
+| 2 | Bot 契约归位：`BotStore`/`SessionStore` 类型进 contract 子包；`createBotChat` 的 store 改显式导入（缺省内存，文件版退化为排障开关） | 小、闭合，做完「内存 bot 不碰盘」成为**编译期事实** —— 这是**迁移阶段临时 bot** 的直接前置。同时把硬约束写进契约：**model provider 配置是 Bot 唯一允许的外部输入**（迁移时连库都不存在），身份 / 会话 / 事件一律内存。**2026-12-14 已做，见 §6b** |
 | 3 | Flow 删干净（运行时 / UI / 工具 / 测试 + 新增 migration 110+ 删表；历史 migration 一律不动），同时按「谁还在引用」拆 `entity-runtime`，而不是按报告那张理想包图拆 | 先看引用再拆包，才不会拆出 12 个仍然互相认识的包 |
 | 4 | 各自单独立项：Bot ID 脱钩（数据迁移）、diy-app 最终删除（含守卫脚本收尾） | 两件都不可逆，都要备份 + 校验 + 人确认 |
 
@@ -114,6 +114,24 @@
 遗留（都不红，但别当已完成）：`scripts/ui-tokens-baseline.txt` 里 41 行 diy-app 条目（现在只报
 「→ 0」）、`scripts/ui-smoke/*` 三个只打 diy-app 的死脚本、`scripts/changed-plan.mjs` 里的历史路径正则
 （永远不匹配）、`scripts/check-pkg-visibility.mjs` ④ 段（`existsSync` 守卫下恒跳过）。
+
+## 6b. 批 2 已执行（2026-12-14，同一分支）
+
+| 提交 | 内容 | 验证 |
+|---|---|---|
+| `57750385` | `createBotChat` 缺省不落盘：`botStore` 跟随 `persist`（缺省内存，`persist: true` 才换文件版） | bot 包 13 文件全绿；tsc 0 |
+| `9e8e6a3a` | 模型接入拆成独立包 `@diy-agent/model-runtime`（`providers.ts` + `llm-timing.ts` 搬出 entity-runtime） | tsc 0；新包 2 / entity-runtime 115+1 / entity-chat 53 / diy2 68（唯一红是 main 上也红的 `rpc.test > units.list`） |
+
+两条判断（供复核）：
+
+1. **`BotStore` / `SessionStore` 没有搬进 `store-contract`**。那个包是**契约测试**（AGENTS.md：
+   没有生产代码、不许 runtime import）；把接口搬进去会让它反过来 `import type` 实现包，
+   形成「实现 ← 契约 ← 实现」的类型环。现状（接口在实现包、契约测试 `import type` 取它）
+   已经回答了 §1-9 那一条 —— 缺的不是「建包」，是别让实现包变大。
+2. **`model-runtime` 是源码包**（main/exports 都指 `src/*.ts`，像 `@diy-agent/protocol`），
+   不做 `tsc -p` 构建：它的 `import type … from '@diy-agent/protocol'` 在 NodeNext 下会
+   连带编译 protocol 的源码（protocol 的 import 不带 `.js` 后缀，只适合被 bundler 编译）。
+   单测那边靠 `workspaceAliases`（`apps/diy2` 的 vitest 本次也接上了）。
 
 ## 7. 待查证（动手前必须有答案）
 

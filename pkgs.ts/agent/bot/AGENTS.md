@@ -28,6 +28,10 @@ bot 默认**活在内存里**：`createBot({ config })` 不传 store 就用本�
 要落盘由**装配器**实例化后传进来（`createFileBotStore({ home, sessionsDir })`）。
 **不用策略枚举 / switch 分派**（代码里没有策略字符串分派）：将来加远程 store 只是多一个构造器。
 
+2026-12-14（#73 批 2）把 `createBotChat` 也收成同一口径：身份 / 会话 / meta 三样
+**缺省全内存**，`persist: true` 才换文件版（对照验证 / 排障用的显式开关）。
+于是「内存 bot 不碰盘」是缺省行为、一条断言就能测住 —— 不再靠装配器记得不传 `botStore`。
+
 ## 落盘形态（方案 B）
 
 ```
@@ -49,6 +53,9 @@ bot 默认**活在内存里**：`createBot({ config })` 不传 store 就用本�
 4. 记忆接口**先留空**（##469 body 明确：这一刀不做记忆）。
 5. 人物 schema 唯一源在本包（##470）：persona 相关的 `z.object` 只允许出现在 `src/persona.ts`；
    diy-app 的 `src/shared/persona.ts` 只许 re-export（`@diy-agent/bot/persona`）。
+6. **模型配置是唯一允许的外部输入**（2026-12-14，#73 批 2）：要模型就读
+   `@diy-agent/model-runtime`（它不依赖任何 store）。身份 / 会话 / 事件一律内存 ——
+   迁移阶段的临时 bot 连库都不存在，所以「必须开库才能建 bot」的依赖都是错的。
 
 ## 取法
 
