@@ -2341,189 +2341,6 @@ export async function createDiy2App(opts: {
                     }),
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
-            bots: {
-                list: async () => {
-                    // 带上 domainType：界面拿它做「按类型」的展示（模型 chip 的标题等）。
-                    // 身份表本身不含它（那是 `bots` 行的字段，不是化身的字段）。
-                    const rows = new Map(store.listBots().map((row) => [row.id, row] as const));
-                    return botIdentitiesOf(store).map((bot) => {
-                        const row = rows.get(bot.id);
-                        return {
-                            ...bot,
-                            type: row?.domainType ?? '',
-                            ...(row?.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort }),
-                        };
-                    });
-                },
-                /**
-                 * 每个席位一行状态：二级浮层（只要人动手的）与三级全量表**同一份**。
-                 *
-                 * 一行 = 房间 × 角色（成员由类型派生）。四态是**互斥单值**，优先级
-                 * running > asking > needs-attention > idle —— 在跑时哪怕上一轮是错的也不催你
-                 * （它自己会接着干）。
-                 *
-                 * 三路真源全部现成，这里**不另算一套**：在跑 = `runningBots()`、等回答 =
-                 * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
-                 * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
-                 */
-                setModel: async ({ input }) => {
-                    const bot = store.listBots().find((item) => item.id === input.botId);
-                    if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
-                    store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
-                    // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
-                    // refreshIdentities 会把它换掉，下一轮就用新模型）
-                    const roomId = bot.domainId;
-                    if (roomId !== undefined) bots.get(roomId)?.refreshIdentities();
-                    return { ok: true, botId: input.botId, modelKey: input.modelKey };
-                },
-                rows: async () => {
-                    // 身份表直接从 `bots` 行现算（2026-12-09 起没有出生模板了）
-                    const identities = new Map(botIdentitiesOf(store).map((bot) => [bot.id, bot] as const));
-                    const instances = store.listBots();
-                    const roleOf = (botId: string) => identities.get(botId);
-                    /*
-                     * 三级全量表要**全部房间**（2026-12-08 懒建）：
-                     * 以前遍历 `bots.values()`，而现在 `rooms` 只装已激活的 ——
-                     * 照旧写法，没打开的房间里那些「上轮出错」的席位就再也不出现在表里。
-                     *
-                     * 内存态（在跑 / 待答 / 排队）只对**已激活**的房间取：
-                     *  · 在跑：没有库侧真源（见 `chat.list` 的注释），未激活 ⇒ 不可能在跑；
-                     *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
-                     */
-                    const pendingAsks = store.pendingAsksByRoom();
-                    const queuedAll = store.queuedByRoom();
-                    const rows: BotRow[] = [];
-                    for (const spec of store.listChats()) {
-                        const hot = bots.get(spec.id);
-                        // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
-                        const snapshots = hot?.snapshots() ?? [];
-                        const running = new Set(snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId));
-                        /*
-                         * 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表。
-                         *
-                         * 库侧只有题干（`pendingAsksByRoom`），没有 owner —— 所以 owner 仍从
-                         * 已激活的 actor 取；未激活的房间给不出 owner 就**不进表**（与老口径一致：
-                         * 归不到人的不进表）。这是有意的取舍：宁可少一行，也不凭空造一个 owner。
-                         */
-                        const asking = new Map<string, AskRequest>();
-                        for (const request of hot?.pendingAskRequests() ?? []) {
-                            if (request.owner !== undefined && !asking.has(request.owner)) {
-                                asking.set(request.owner, request);
-                            }
-                        }
-                        /*
-                         * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
-                         * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
-                         * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
-                         */
-                        const queued = new Map(
-                            snapshots.filter((snapshot) => snapshot.queued > 0).map((snapshot) => [snapshot.botId, snapshot.queued]),
-                        );
-                        /*
-                         * 候选成员 = 房间成员。
-                         *
-                         * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
-                         * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
-                         *   · `workflow_runs` 表已在迁移 051 删除，`workflowRunByRoom` 包着
-                         *     try/catch 永远返回 undefined；
-                         *   · 就算不删表，新的 `flow_runs` 也没有 `step_bots` 这列 ——
-                         *     步骤 bot 在 flow 模型里是按 `spec` 的阶段现建的，不存在 run 上。
-                         * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
-                         * 旧引擎整体删除时一并收掉，现在只有一份真相。
-                         */
-                        const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
-                        for (const candidate of candidates) {
-                            const role = roleOf(candidate.botId);
-                            const instance = instances.find((bot) => bot.id === candidate.botId);
-                            const modelKey = instance?.modelKey ?? role?.modelKey;
-                            const turn = turnOf(spec.id, candidate.botId);
-                            const ask = asking.get(candidate.botId);
-                            // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
-                            // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
-                            // 这里一条 if 链、`chat.list` 另一条，两边慢慢走散。
-                            const state: BotPhase = botPhaseOf({
-                                running: running.has(candidate.botId),
-                                asking: ask !== undefined,
-                                outcome: turn?.outcome,
-                            });
-                            /*
-                             * 排队数：先问 actor（**按 bot** 的细粒度，只有激活的房间才给得出）。
-                             *
-                             * 未激活的房间退到库侧的「这房间一共几条」—— 但那份数**分不出是谁**
-                             * （`deliveries` 里明明有 bot_id，这里没按 bot 分组，为的是省一次查询）。
-                             * 所以只挂在**第一个席位**上：每个席位都挂一遍会把同一个房间的总数
-                             * 重复显示成 N 份，比不显示更误导。至少「这房间有活在排队」看得见。
-                             */
-                            const waiting =
-                                queued.get(candidate.botId) ??
-                                (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
-                            rows.push({
-                                roomId: spec.id,
-                                roomTitle: roomTitleOf(spec),
-                                roomType:
-                                    spec.type === 'project'
-                                        ? 'project'
-                                        : spec.type === 'workflow'
-                                          ? 'workflow'
-                                          : 'task',
-                                botId: candidate.botId,
-                                botName:
-                                    candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
-                                botColor: role?.color ?? '#8b8b8b',
-                                ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
-                                state,
-                                ...(turn === undefined
-                                    ? {}
-                                    : {
-                                          outcome: turn.outcome,
-                                          ...(turn.message === undefined ? {} : { outcomeMessage: turn.message }),
-                                          lastTurnAt: turn.at,
-                                      }),
-                                ...(ask === undefined
-                                    ? {}
-                                    : { askId: ask.askId, askTitle: ask.questions[0]?.question ?? '' }),
-                                ...(waiting === 0 ? {} : { queued: waiting }),
-                            });
-                        }
-                    }
-                    return { rows };
-                },
-                /**
-                 * 批量「继续」：给选中的 (房间, 席位) 各发一条「继续」（已在跑的跳过）。
-                 *
-                 * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员；
-                 * 「接着干」就是再给它一句话。所以走 `say` 的 recipients 定向，不新造一条
-                 * 控制面（否则「继续」和「发消息」会成为两套语义）。
-                 *
-                 * 同一房间选中的多个席位合成**一条**消息：时间线上只出现一次「继续」，
-                 * 各自的上下文各自接着跑。
-                 */
-                retry: async ({ input }) => {
-                    const started: Array<{ botId: string }> = [];
-                    const skipped: Array<{ botId: string; reason: string }> = [];
-                    for (const { botId } of input.targets) {
-                        const actor = chatOf(botId);
-                        if (actor === undefined) {
-                            skipped.push({ botId, reason: 'bot 不存在' });
-                            continue;
-                        }
-                        if (actor.runningBots().includes(botId)) {
-                            skipped.push({ botId, reason: '正在跑' });
-                            continue;
-                        }
-                        started.push({ botId });
-                        void actor
-                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
-                            .catch((error: unknown) => {
-                                broadcast(botId, {
-                                    kind: 'error',
-                                    message: error instanceof Error ? error.message : String(error),
-                                });
-                            });
-                    }
-                    return { started, skipped };
-                },
-            },
             chat: {
                 // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
                 post: async ({ input }) => {
@@ -2813,6 +2630,187 @@ export async function createDiy2App(opts: {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
                         ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
                     });
+                },
+                bots: async () => {
+                    // 带上 domainType：界面拿它做「按类型」的展示（模型 chip 的标题等）。
+                    // 身份表本身不含它（那是 `bots` 行的字段，不是化身的字段）。
+                    const rows = new Map(store.listBots().map((row) => [row.id, row] as const));
+                    return botIdentitiesOf(store).map((bot) => {
+                        const row = rows.get(bot.id);
+                        return {
+                            ...bot,
+                            type: row?.domainType ?? '',
+                            ...(row?.reasoningEffort === undefined ? {} : { reasoningEffort: row.reasoningEffort }),
+                        };
+                    });
+                },
+                /**
+                 * 每个席位一行状态：二级浮层（只要人动手的）与三级全量表**同一份**。
+                 *
+                 * 一行 = 房间 × 角色（成员由类型派生）。四态是**互斥单值**，优先级
+                 * running > asking > needs-attention > idle —— 在跑时哪怕上一轮是错的也不催你
+                 * （它自己会接着干）。
+                 *
+                 * 三路真源全部现成，这里**不另算一套**：在跑 = `runningBots()`、等回答 =
+                 * `pendingAskRequests()` 里带 owner 的那张、上一轮结局 = `turnOf()`（与侧栏红
+                 * 图标同源）。各算一份的话，「表格说出错、侧栏没事」那种对不上迟早出现。
+                 */
+                setModel: async ({ input }) => {
+                    const bot = store.listBots().find((item) => item.id === input.botId);
+                    if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
+                    store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
+                    // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
+                    // refreshIdentities 会把它换掉，下一轮就用新模型）
+                    const roomId = bot.domainId;
+                    if (roomId !== undefined) bots.get(roomId)?.refreshIdentities();
+                    return { ok: true, botId: input.botId, modelKey: input.modelKey };
+                },
+                botRows: async () => {
+                    // 身份表直接从 `bots` 行现算（2026-12-09 起没有出生模板了）
+                    const identities = new Map(botIdentitiesOf(store).map((bot) => [bot.id, bot] as const));
+                    const instances = store.listBots();
+                    const roleOf = (botId: string) => identities.get(botId);
+                    /*
+                     * 三级全量表要**全部房间**（2026-12-08 懒建）：
+                     * 以前遍历 `bots.values()`，而现在 `rooms` 只装已激活的 ——
+                     * 照旧写法，没打开的房间里那些「上轮出错」的席位就再也不出现在表里。
+                     *
+                     * 内存态（在跑 / 待答 / 排队）只对**已激活**的房间取：
+                     *  · 在跑：没有库侧真源（见 `chat.list` 的注释），未激活 ⇒ 不可能在跑；
+                     *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
+                     */
+                    const pendingAsks = store.pendingAsksByRoom();
+                    const queuedAll = store.queuedByRoom();
+                    const rows: BotRow[] = [];
+                    for (const spec of store.listChats()) {
+                        const hot = bots.get(spec.id);
+                        // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
+                        const snapshots = hot?.snapshots() ?? [];
+                        const running = new Set(snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId));
+                        /*
+                         * 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表。
+                         *
+                         * 库侧只有题干（`pendingAsksByRoom`），没有 owner —— 所以 owner 仍从
+                         * 已激活的 actor 取；未激活的房间给不出 owner 就**不进表**（与老口径一致：
+                         * 归不到人的不进表）。这是有意的取舍：宁可少一行，也不凭空造一个 owner。
+                         */
+                        const asking = new Map<string, AskRequest>();
+                        for (const request of hot?.pendingAskRequests() ?? []) {
+                            if (request.owner !== undefined && !asking.has(request.owner)) {
+                                asking.set(request.owner, request);
+                            }
+                        }
+                        /*
+                         * 排队数：**按 bot 的细粒度只能问 actor**（`queuedByBot`）；未激活的房间
+                         * 退到库侧的「这个房间一共几条」（`queuedAll`）—— 页面至少要能看见
+                         * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
+                         */
+                        const queued = new Map(
+                            snapshots.filter((snapshot) => snapshot.queued > 0).map((snapshot) => [snapshot.botId, snapshot.queued]),
+                        );
+                        /*
+                         * 候选成员 = 房间成员。
+                         *
+                         * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
+                         * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
+                         *   · `workflow_runs` 表已在迁移 051 删除，`workflowRunByRoom` 包着
+                         *     try/catch 永远返回 undefined；
+                         *   · 就算不删表，新的 `flow_runs` 也没有 `step_bots` 这列 ——
+                         *     步骤 bot 在 flow 模型里是按 `spec` 的阶段现建的，不存在 run 上。
+                         * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
+                         * 旧引擎整体删除时一并收掉，现在只有一份真相。
+                         */
+                        const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
+                        for (const candidate of candidates) {
+                            const role = roleOf(candidate.botId);
+                            const instance = instances.find((bot) => bot.id === candidate.botId);
+                            const modelKey = instance?.modelKey ?? role?.modelKey;
+                            const turn = turnOf(spec.id, candidate.botId);
+                            const ask = asking.get(candidate.botId);
+                            // 唯一派生点（`protocol/bot-phase.ts`）：running > asking >
+                            // needs-attention > idle。别在这里再写一遍优先级 —— 之前就是
+                            // 这里一条 if 链、`chat.list` 另一条，两边慢慢走散。
+                            const state: BotPhase = botPhaseOf({
+                                running: running.has(candidate.botId),
+                                asking: ask !== undefined,
+                                outcome: turn?.outcome,
+                            });
+                            /*
+                             * 排队数：先问 actor（**按 bot** 的细粒度，只有激活的房间才给得出）。
+                             *
+                             * 未激活的房间退到库侧的「这房间一共几条」—— 但那份数**分不出是谁**
+                             * （`deliveries` 里明明有 bot_id，这里没按 bot 分组，为的是省一次查询）。
+                             * 所以只挂在**第一个席位**上：每个席位都挂一遍会把同一个房间的总数
+                             * 重复显示成 N 份，比不显示更误导。至少「这房间有活在排队」看得见。
+                             */
+                            const waiting =
+                                queued.get(candidate.botId) ??
+                                (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
+                            rows.push({
+                                roomId: spec.id,
+                                roomTitle: roomTitleOf(spec),
+                                roomType:
+                                    spec.type === 'project'
+                                        ? 'project'
+                                        : spec.type === 'workflow'
+                                          ? 'workflow'
+                                          : 'task',
+                                botId: candidate.botId,
+                                botName:
+                                    candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
+                                botColor: role?.color ?? '#8b8b8b',
+                                ...(typeof modelKey !== 'string' || modelKey.trim() === '' ? {} : { modelKey }),
+                                state,
+                                ...(turn === undefined
+                                    ? {}
+                                    : {
+                                          outcome: turn.outcome,
+                                          ...(turn.message === undefined ? {} : { outcomeMessage: turn.message }),
+                                          lastTurnAt: turn.at,
+                                      }),
+                                ...(ask === undefined
+                                    ? {}
+                                    : { askId: ask.askId, askTitle: ask.questions[0]?.question ?? '' }),
+                                ...(waiting === 0 ? {} : { queued: waiting }),
+                            });
+                        }
+                    }
+                    return { rows };
+                },
+                /**
+                 * 批量「继续」：给选中的 (房间, 席位) 各发一条「继续」（已在跑的跳过）。
+                 *
+                 * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员；
+                 * 「接着干」就是再给它一句话。所以走 `say` 的 recipients 定向，不新造一条
+                 * 控制面（否则「继续」和「发消息」会成为两套语义）。
+                 *
+                 * 同一房间选中的多个席位合成**一条**消息：时间线上只出现一次「继续」，
+                 * 各自的上下文各自接着跑。
+                 */
+                retry: async ({ input }) => {
+                    const started: Array<{ botId: string }> = [];
+                    const skipped: Array<{ botId: string; reason: string }> = [];
+                    for (const { botId } of input.targets) {
+                        const actor = chatOf(botId);
+                        if (actor === undefined) {
+                            skipped.push({ botId, reason: 'bot 不存在' });
+                            continue;
+                        }
+                        if (actor.runningBots().includes(botId)) {
+                            skipped.push({ botId, reason: '正在跑' });
+                            continue;
+                        }
+                        started.push({ botId });
+                        void actor
+                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
+                            .catch((error: unknown) => {
+                                broadcast(botId, {
+                                    kind: 'error',
+                                    message: error instanceof Error ? error.message : String(error),
+                                });
+                            });
+                    }
+                    return { started, skipped };
                 },
             },
             asks: {

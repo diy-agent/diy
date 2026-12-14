@@ -53,13 +53,11 @@ beforeEach(async () => {
             markRead: async (id: string) => {
                 calls.push(`markRead:${id}`);
             },
-        },
-        bots: {
-            list: async () => [],
-            rows: async () => ({ rows: botRows }),
-            retry: async (targets: Array<{ roomId: string; botId: string }>) => {
-                calls.push(`retry:${targets.map((t) => `${t.roomId}/${t.botId}`).join(',')}`);
-                return { started: [{ roomId: targets[0]!.roomId, botIds: targets.map((t) => t.botId) }], skipped: [] };
+            bots: async () => [],
+            botRows: async () => ({ rows: botRows }),
+            retry: async (targets: Array<{ botId: string }>) => {
+                calls.push(`retry:${targets.map((t) => t.botId).join(',')}`);
+                return { started: targets.map((t) => ({ botId: t.botId })), skipped: [] };
             },
         },
         cancelAsk: async (roomId: string, askId: string) => {

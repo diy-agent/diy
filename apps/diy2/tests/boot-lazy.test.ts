@@ -144,7 +144,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const payload = await binding.invoke<unknown, { rows: Array<{ roomId: string; queued?: number }> }>(
-                'diy2.bots.rows',
+                'diy2.chat.botRows',
                 { input: {} },
             );
             const mine = payload.rows.filter((row) => row.roomId === task.id);

@@ -95,9 +95,9 @@ export interface BotRowsState {
  * 行数据的界面副本。**可能是空的**：老服务端没有 `bots.rows`，测试里的假客户端
  * 也只实现实际用到的那几项 —— 缺了就当「这台实例没有这份表」，不抛错、不白屏。
  */
-function rowsApi(): { rows: () => Promise<{ rows: BotRow[] }> } | undefined {
-    return (diy2.bots as { rows?: () => Promise<{ rows: BotRow[] }> } | undefined) as
-        | { rows: () => Promise<{ rows: BotRow[] }> }
+function rowsApi(): { botRows: () => Promise<{ rows: BotRow[] }> } | undefined {
+    return (diy2.chat as { botRows?: () => Promise<{ rows: BotRow[] }> } | undefined) as
+        | { botRows: () => Promise<{ rows: BotRow[] }> }
         | undefined;
 }
 
@@ -108,7 +108,7 @@ export interface RetryResult {
 
 /** 批量「继续」（老客户端没有这条 API 时返回空结果，不抛） */
 export async function retryRows(targets: ReadonlyArray<{ botId: string }>): Promise<RetryResult> {
-    const api = diy2.bots as unknown as {
+    const api = diy2.chat as unknown as {
         retry?: (t: ReadonlyArray<{ botId: string }>) => Promise<RetryResult>;
     };
     if (api.retry === undefined) return { started: [], skipped: [] };
@@ -135,7 +135,7 @@ export function useBotRows(active: boolean): BotRowsState {
                 return;
             }
             void api
-                .rows()
+                .botRows()
                 .then((back) => {
                     if (!alive) return;
                     setRows(back.rows);

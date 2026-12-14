@@ -51,16 +51,14 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
                 calls.push('/rooms');
                 return [];
             },
-        },
-        // 改任务 / 项目走域入口（2026-12-11，u248：`rooms.update` 已拆走）
-        tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-        projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-        bots: {
-            list: async () => {
+            bots: async () => {
                 calls.push('/bots');
                 return [];
             },
         },
+        // 改任务 / 项目走域入口（2026-12-11，u248：`rooms.update` 已拆走）
+        tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
+        projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         // 模型目录与 rooms / roles 同一趟回来（真源 model.yaml；界面不自带 provider 表）
         models: {
             list: async () => {
@@ -122,7 +120,7 @@ describe('房间列表轮询', () => {
 
         // 制造一条该被用户看到的错误（改名走 RPC：让 update 抛）
         store.setDiy2Client({
-            chat: { list: async () => [] },
+            chat: { list: async () => [], bots: async () => [] },
             tasks: {
                 update: async () => {
                     throw new Error('boom');
@@ -130,7 +128,6 @@ describe('房间列表轮询', () => {
                 create: async () => ({}),
                 remove: async () => ({}),
             },
-            bots: { list: async () => [], update: async () => ({}) },
             models: { list: async () => EMPTY_CATALOG },
             drafts: {
                 list: async () => ({ drafts: [] }),
@@ -159,7 +156,6 @@ describe('房间列表轮询', () => {
                 },
             },
             tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-            bots: { list: async () => [] },
             models: { list: async () => EMPTY_CATALOG },
             drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
         } as never);
@@ -174,14 +170,12 @@ describe('房间列表轮询', () => {
                     calls.push('/rooms');
                     return [];
                 },
-            },
-            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-            bots: {
-                list: async () => {
+                bots: async () => {
                     calls.push('/bots');
                     return [];
                 },
             },
+            tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
             models: {
                 list: async () => {
                     calls.push('/models');

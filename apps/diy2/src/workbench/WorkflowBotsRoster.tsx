@@ -246,7 +246,7 @@ export function WorkflowBotsRoster({
     };
 
     const saveModel = (botId: string, key: string): void => {
-        void diy2.bots
+        void diy2.chat
             .setModel({ botId, modelKey: key === '' ? null : key })
             .then(() => setPicking(null))
             .catch((reason: unknown) =>

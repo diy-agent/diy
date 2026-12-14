@@ -149,8 +149,7 @@ const HOST = {
 
 beforeEach(async () => {
     setDiy2Client({
-        chat: { list: async () => rooms as never },
-        bots: { list: async () => [] },
+        chat: { list: async () => rooms as never, bots: async () => [] },
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
         },
@@ -285,8 +284,7 @@ describe('置顶任务的子行跟着它到置顶区', () => {
 
     beforeEach(async () => {
         setDiy2Client({
-            chat: { list: async () => pinnedRooms as never },
-            bots: { list: async () => [] },
+            chat: { list: async () => pinnedRooms as never, bots: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
             },

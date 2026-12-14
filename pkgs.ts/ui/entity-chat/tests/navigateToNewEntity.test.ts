@@ -52,8 +52,8 @@ function clientOf(state: { withRun: boolean; roomsList: number }) {
                 return state.withRun ? [taskRoom, wfRoom] : [taskRoom];
             },
             update: async () => ({}),
+            bots: async () => [],
         },
-        bots: { list: async () => [], update: async () => ({}) },
         models: { list: async () => EMPTY_CATALOG },
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),

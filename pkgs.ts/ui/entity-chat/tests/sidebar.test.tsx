@@ -87,8 +87,7 @@ function historyRowOf(html: string, href: string): string {
 beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表（目录为空 = 用服务端缺省模型）
     setDiy2Client({
-        chat: { list: async () => rooms },
-        bots: { list: async () => [] },
+        chat: { list: async () => rooms, bots: async () => [] },
         // 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
@@ -136,8 +135,7 @@ describe('侧栏按注册表渲染', () => {
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
         setDiy2Client({
-            chat: { list: async () => rooms.map((room) => ({ ...room, running: room.id === 'task:t-open' ? 1 : 0 })) },
-            bots: { list: async () => [] },
+            chat: { list: async () => rooms.map((room) => ({ ...room, running: room.id === 'task:t-open' ? 1 : 0 })), bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -171,7 +169,6 @@ describe('侧栏按注册表渲染', () => {
                         room.id === 'proj:diy' ? { ...room, broken: 1, running: 1, queued: 2 } : room,
                     ),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -199,7 +196,6 @@ describe('侧栏按注册表渲染', () => {
             chat: {
                 list: async () => rooms.map((room) => ({ ...room, queued: room.id === 'task:t-open' ? 2 : 0 })),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -227,7 +223,6 @@ describe('侧栏按注册表渲染', () => {
             chat: {
                 list: async () => rooms.map((room) => ({ ...room, unread: room.id === 'task:t-open' ? 3 : 0 })),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -254,7 +249,6 @@ describe('侧栏按注册表渲染', () => {
             chat: {
                 list: async () => rooms.map((room) => ({ ...room, broken: room.id === 'task:t-open' ? 1 : 0 })),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -283,7 +277,6 @@ describe('侧栏按注册表渲染', () => {
                         return room;
                     }),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -314,7 +307,6 @@ describe('侧栏按注册表渲染', () => {
             chat: {
                 list: async () => rooms.map((room) => ({ ...room, failed: room.id === 'proj:diy' ? 1 : 0 })),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -341,7 +333,6 @@ describe('侧栏按注册表渲染', () => {
                         room.id === 'task:t-open' ? { ...room, lastActivityAt: fiveMinutesAgo } : room,
                     ),
             },
-            bots: { list: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -412,8 +403,7 @@ describe('侧栏顶部「置顶」区', () => {
     /** 换一份房间列表再 bootstrap（beforeEach 那份没有 pin，两处都要能各自成立） */
     async function bootWith(list: Chat[]): Promise<void> {
         setDiy2Client({
-            chat: { list: async () => list },
-            bots: { list: async () => [] },
+            chat: { list: async () => list, bots: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
             },

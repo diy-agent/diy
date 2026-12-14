@@ -144,7 +144,6 @@ beforeEach(async () => {
         },
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-        bots: { list: async () => [] },
         models: { list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
         watch: () => () => undefined,

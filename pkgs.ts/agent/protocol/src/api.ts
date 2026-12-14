@@ -236,49 +236,6 @@ export const flowApi = RpcSchema.group({
  * 原来的 `list` / `create` / `update` / `remove` / `config` 随模板一起消失：
  * 一个任务 / 项目 / 阶段**自动**有它自己的 bot（`ensureBot`），不需要人建。
  */
-export const botsApi = RpcSchema.group({
-    children: {
-        /**
-         * 每个席位一行状态（`BotRow`）：在跑 / 等你回答 / 上一轮出错 / 空闲。
-         *
-         * 一行 = **房间 × bot**（一个房间一个 bot）。二级浮层与三级全量表读同一份 ——
-         * 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
-         */
-        rows: RpcSchema.unary({ input: {}, output: Any }),
-        /**
-         * 全部 bot 的**身份**（id / 名字 / 颜色 / 人格 / 模型）。
-         *
-         * 2026-12-09：以前这些字段从「角色表 + 出生模板」派生，模板删掉后后端现算
-         * （`bot-identities.ts`，名字从依附对象来），所以必须由服务端给 —— 前端算不出来。
-         */
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
-        setModel: RpcSchema.unary({
-            input: {
-                botId: Id,
-                modelKey: z.string().nullable(),
-                /** 推理强度；不传 = 不动（界面上的两枚 chip 会分别只改自己那一个） */
-                reasoningEffort: z.string().nullable().optional(),
-            },
-            output: Any,
-        }),
-        /**
-         * 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过）。
-         *
-         * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员。
-         */
-        retry: RpcSchema.unary({
-            input: {
-                targets: z
-                    .array(z.object({ botId: Id }))
-                    .min(1)
-                    .describe('要「继续」的 bot 列表；已在跑的跳过'),
-            },
-            output: Any,
-        }),
-    },
-});
-
 export const chatApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
@@ -429,6 +386,44 @@ export const chatApi = RpcSchema.group({
                 botId: Id.describe('压哪个 bot 的会话'),
                 keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
                 summarize: z.boolean().optional().describe('是否生成摘要（缺省 true）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 每个席位一行状态（`BotRow`）：在跑 / 等你回答 / 上一轮出错 / 空闲。
+         *
+         * 一行 = **房间 × bot**（一个房间一个 bot）。二级浮层与三级全量表读同一份 ——
+         * 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
+         */
+        botRows: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 全部 bot 的**身份**（id / 名字 / 颜色 / 人格 / 模型）。
+         *
+         * 2026-12-09：以前这些字段从「角色表 + 出生模板」派生，模板删掉后后端现算
+         * （`bot-identities.ts`，名字从依附对象来），所以必须由服务端给 —— 前端算不出来。
+         */
+        bots: RpcSchema.unary({ input: {}, output: Any }),
+        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
+        setModel: RpcSchema.unary({
+            input: {
+                botId: Id,
+                modelKey: z.string().nullable(),
+                /** 推理强度；不传 = 不动（界面上的两枚 chip 会分别只改自己那一个） */
+                reasoningEffort: z.string().nullable().optional(),
+            },
+            output: Any,
+        }),
+        /**
+         * 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过）。
+         *
+         * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员。
+         */
+        retry: RpcSchema.unary({
+            input: {
+                targets: z
+                    .array(z.object({ botId: Id }))
+                    .min(1)
+                    .describe('要「继续」的 bot 列表；已在跑的跳过'),
             },
             output: Any,
         }),
@@ -1257,7 +1252,6 @@ export const diy2Api = RpcSchema.group({
         info: RpcSchema.unary({ input: {}, output: Any }),
         tasks: tasksApi,
         projects: projectsApi,
-        bots: botsApi,
         chat: chatApi,
         asks: asksApi,
         drafts: draftsApi,

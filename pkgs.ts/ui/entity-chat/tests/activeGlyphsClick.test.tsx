@@ -34,9 +34,7 @@ let root: Root;
 
 beforeEach(async () => {
     setDiy2Client({
-        chat: { list: async () => rooms },
-        bots: { list: async () => [] },
-        bots: { list: async () => [] },
+        chat: { list: async () => rooms, bots: async () => [] },
         models: { list: async () => ({ providers: [] }) },
         subscribeActivity: () => () => undefined,
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
