@@ -19,10 +19,14 @@
 // 为什么先做成命令而不是 UI：用户要先「看效果」。UI 是下一步（u21），
 // 而这一层是 UI 也要用的数据源 —— 先把它接对。
 
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { contextTreeOf, parseJournal, type ContextTree, type TranscriptEntry } from '@diy-agent/entity-runtime';
+
+import { dayOfEntry, listSteps, readBlob, readManifest } from './content-store';
+import { systemTextOf } from './system-chunks';
 
 /** 一条消息（全文来自 trace，preview / 指纹来自会话日志） */
 export interface InspectMessage {
@@ -99,11 +103,12 @@ export interface InspectReport {
     /**
      * 全文从哪来：
      *   · `journal` —— 会话日志里的**本地全文副本**（u50），与实际发出同源
+     *   · `content` —— 正文仓里的逐条原文（u99）：span 只剩骨架后，新轮次的正文在这里
      *   · `trace`   —— span 上那份（受 4KB 预算，**是截断版**）
      *   · `journal-only` —— 只有会话日志的摘要（preview），没有正文
      *   · `none`    —— 两处都没记录
      */
-    readonly contentSource: 'journal' | 'trace' | 'journal-only' | 'none';
+    readonly contentSource: 'journal' | 'content' | 'trace' | 'journal-only' | 'none';
     /** 拿不到全文时说清为什么（I2） */
     readonly note?: string;
 }
@@ -841,7 +846,150 @@ export function describeRequest(request: InspectRequest): string {
  * @param opts.turnId 目标轮次
  * @param opts.botId 只看某个 bot（缺省 = 扫 `sessions/` 下全部文件）
  */
-export function inspectTurn(opts: { home: string; turnId: string; botId?: string }): InspectReport {
+/** 正文仓里一步的正文（span 只剩骨架后，逐条原文只在这里） */
+interface StoredStep {
+    readonly system?: string;
+    readonly messages: readonly InspectMessage[];
+}
+
+/** 12 位短指纹（与 `system_hash` 同口径）：判「这条前后两次请求变没变」 */
+function shortHashOf(text: string): string {
+    return createHash('sha256').update(text).digest('hex').slice(0, 12);
+}
+
+/**
+ * 正文仓里存的一条消息 → 界面视图。
+ *
+ * 存的是**原始请求体**里的那一条（`segmentsOfBody` 按消息切段），所以形状可能是
+ * OpenAI 的 `{ role, content, tool_calls }`，也可能是 semconv 的 `{ role, parts }` —— 两种都认。
+ * 认不出来也别丢：整段当正文放进去，比“有 272 字节但点开一片空白”好。
+ */
+function messageOfStoredBody(text: string): InspectMessage {
+    const bytes = Buffer.byteLength(text, 'utf8');
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return { role: 'raw', bytes, content: text, hash: shortHashOf(text) };
+    }
+    if (typeof parsed !== 'object' || parsed === null) {
+        return { role: 'raw', bytes, content: text, hash: shortHashOf(text) };
+    }
+    const obj = parsed as Record<string, unknown>;
+    const role = typeof obj['role'] === 'string' ? obj['role'] : 'unknown';
+    const texts: string[] = [];
+    const toolCalls: { name: string; id?: string; arguments?: string }[] = [];
+    const reasons: string[] = [];
+    const content = obj['content'];
+    if (typeof content === 'string') texts.push(content);
+    else if (Array.isArray(content)) {
+        for (const part of content) {
+            const p = part as { type?: unknown; text?: unknown };
+            if (typeof p.text === 'string') texts.push(p.text);
+        }
+    }
+    // semconv 形状（`parts`）：text / tool_call / reasoning 三样都要留，只取 text 会把调工具那一步变空白
+    const parts = Array.isArray(obj['parts']) ? obj['parts'] : [];
+    for (const part of parts) {
+        const p = part as { type?: unknown; content?: unknown; name?: unknown; id?: unknown; arguments?: unknown };
+        if (p.type === 'text' && typeof p.content === 'string') texts.push(p.content);
+        else if (p.type === 'tool_call' && typeof p.name === 'string') {
+            toolCalls.push({
+                name: p.name,
+                ...(typeof p.id === 'string' ? { id: p.id } : {}),
+                ...(typeof p.arguments === 'string' ? { arguments: p.arguments } : {}),
+            });
+        } else if (p.type === 'reasoning' && typeof p.content === 'string') reasons.push(p.content);
+    }
+    // OpenAI 形状：`tool_calls[].function.{name, arguments}`
+    const rawCalls = obj['tool_calls'];
+    if (Array.isArray(rawCalls)) {
+        for (const call of rawCalls) {
+            const c = call as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
+            const name = c.function?.name;
+            if (typeof name !== 'string') continue;
+            toolCalls.push({
+                name,
+                ...(typeof c.id === 'string' ? { id: c.id } : {}),
+                ...(typeof c.function?.arguments === 'string' ? { arguments: c.function.arguments } : {}),
+            });
+        }
+    }
+    const reasoning =
+        typeof obj['reasoning_content'] === 'string'
+            ? obj['reasoning_content']
+            : typeof obj['reasoning'] === 'string'
+              ? obj['reasoning']
+              : reasons.join('\n');
+    const joined = texts.join('\n');
+    return {
+        role,
+        bytes,
+        ...(joined === '' ? {} : { content: joined }),
+        ...(toolCalls.length === 0 ? {} : { toolCalls }),
+        ...(reasoning === '' ? {} : { reasoning }),
+        hash: shortHashOf(text),
+    };
+}
+
+/**
+ * 正文仓里的 `message:system` 段（OpenAI 形状把 system 放在 `messages[0]`）→ system 正文。
+ *
+ * 不这么分的话，45 KB 的 system 会当成一条普通消息排在 `messages[0]`，「差异」页会把
+ * 整段 system 当消息 diff（真机实测：10 步里每次多一条 46045B 的“消息”）。
+ */
+function systemOfStoredSegment(text: string): string {
+    try {
+        const parsed = JSON.parse(text) as { content?: unknown };
+        if (typeof parsed.content === 'string') return parsed.content;
+    } catch {
+        // 不是 JSON：当纯文本
+    }
+    return text;
+}
+
+/**
+ * 正文仓里这一轮的每一步（按 seq 归位）。
+ *
+ * 为什么要读它（u99）：本地 span 从 u77 起只留骨架（`trace.ts` 文件出口 `{ strip: true }`），
+ * 而「差异 / 原始 / 全量」要看的是**逐条原文** —— 那份只在正文仓
+ * （`~/.diy2/content/requests/`，按 sha 去重）里；捕获本来就是恒开的，断的只是没人来读。
+ */
+async function contentStoreStepsOf(home: string, turnId: string): Promise<Map<number, StoredStep>> {
+    const bySeq = new Map<number, StoredStep>();
+    for (const entry of await listSteps(home, turnId)) {
+        const manifest = await readManifest(home, dayOfEntry(entry), entry);
+        if (manifest === null) continue;
+        const messages: InspectMessage[] = [];
+        let system: string | undefined;
+        for (const segment of manifest.segments) {
+            if (segment.role !== 'system' && segment.role !== 'message') continue;
+            const text = await readBlob(home, segment.sha);
+            if (text === null) continue;
+            if (segment.role === 'system') system = systemTextOf(text) ?? text;
+            else if (segment.label === 'system') system = systemOfStoredSegment(text);
+            else messages.push(messageOfStoredBody(text));
+        }
+        bySeq.set(entry.seq, {
+            ...(system === undefined ? {} : { system }),
+            messages,
+        });
+    }
+    return bySeq;
+}
+
+/** 用正文仓那一步补上缺的正文；span / 会话日志已有的不动（它们更“当时”） */
+function withStoredStep(request: InspectRequest, stored: StoredStep | undefined): InspectRequest {
+    if (stored === undefined) return request;
+    const hasContent = request.messages.some((message) => message.content !== undefined);
+    return {
+        ...request,
+        ...(request.system === undefined && stored.system !== undefined ? { system: stored.system } : {}),
+        messages: hasContent || stored.messages.length === 0 ? request.messages : stored.messages,
+    };
+}
+
+export async function inspectTurn(opts: { home: string; turnId: string; botId?: string }): Promise<InspectReport> {
     const { home, turnId } = opts;
     const sessionsDir = join(home, 'sessions');
     const traceDir = join(home, 'log', 'trace');
@@ -875,25 +1023,43 @@ export function inspectTurn(opts: { home: string; turnId: string; botId?: string
     const treeNote = treeResult.note;
 
     if (traceRequests.length > 0) {
-        const hasContent = traceRequests.some((request) => request.messages.some((m) => m.content !== undefined));
-        const merged = traceRequests.map((request, index) => mergeWithJournal(request, journalRequests[index]));
+        const mergedRaw = traceRequests.map((request, index) => mergeWithJournal(request, journalRequests[index]));
+        // 正文仓优先（u99）：span 只剩骨架、会话日志也可能没有全文，逐条原文只在正文仓里。
+        // 只在“确实缺正文”时才去读（否则每次点开都白读几十个 blob）。
+        const needsContent = mergedRaw.some(
+            (request) => !request.messages.some((message) => message.content !== undefined),
+        );
+        const stored = needsContent ? await contentStoreStepsOf(home, turnId) : undefined;
+        // 按 seq 升序对位：正文仓的 seq 是“第几次请求”（1 起），span 的顺序也是 —— 条数对不上就不硬填
+        const ordered = stored === undefined ? [] : [...stored.entries()].sort((a, b) => a[0] - b[0]).map(([, s]) => s);
+        const merged =
+            ordered.length === mergedRaw.length
+                ? mergedRaw.map((request, index) => withStoredStep(request, ordered[index]))
+                : mergedRaw;
+        const hasContent = merged.some((request) => request.messages.some((m) => m.content !== undefined));
+        // 正文是不是**从正文仓补来的**（决定 contentSource）：span 自带正文时它是 'trace'
+        const fromStore = merged.some((request, index) => {
+            const before = mergedRaw[index];
+            return before !== undefined && (request.messages !== before.messages || request.system !== before.system);
+        });
         return {
             turnId,
             requests: merged,
             deltas: deltasOf(merged),
             ...(tree === undefined ? {} : { tree }),
             ...(treeNote === undefined ? {} : { treeNote }),
-            // 有本地全文副本就以它为准（u50）：span 那份是截断的，别让它冒充「实际发出」
+            // 全文优先级：会话日志（与实际发出同源）> 正文仓（逐条原文）> span（截断版）
             contentSource: journalRequests.some((record) => typeof record.fullText?.system === 'string')
                 ? 'journal'
-                : 'trace',
+                : fromStore
+                  ? 'content'
+                  : 'trace',
             ...(hasContent
                 ? {}
                 : {
                       note:
-                          'span 找到了，但这一轮没有正文：trace 上只留骨架（u77）—— 正文在会话日志 ' +
-                          '（`fullText`）与正文仓（`~/.diy2/content/`，按 sha 存）里，两边都没有就是已被淘汰 ' +
-                          '（正文仓按预算整天淘汰）或当时没记。',
+                          '这一轮没有正文可看：正文仓（`~/.diy2/content/`）里没有这一轮、会话日志也没存 —— ' +
+                          '可能早于正文仓（##75，2026-12-12）上线，或已按保留期清掉；span 上从 u77 起只留骨架。',
                   }),
         };
     }

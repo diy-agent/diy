@@ -882,22 +882,10 @@ function EntryView({
     }
 
     if (entry.kind === 'typing') {
-        // 它是**运行中的状态行宿主**：一轮跑着的整段时间都由这一条承载（位置固定在列表末尾），
-        // 不再随“本轮最后一条消息”换来换去（用户 2026-12-09：「状态栏会跳上跳下」）。
-        //
-        // 不画头像 / 名字那一套（2026-12-09）：它伴存于整轮，正文自己已经有头像了，
-        // 再画一个就像“bot 又说了一条空消息”。排版上左侧留出头像宽度（`pl-9`），
-        // 状态行与正文左缘对齐 —— 看起来是这一轮的一条细行，而不是一条消息。
-        return (
-            <div className="my-2 pl-9 pr-1" data-live-status>
-                <LiveStatusLine
-                    entry={entry}
-                    roomId={roomId}
-                    {...(entry.author === undefined ? {} : { name: entry.author.name })}
-                    {...(onStopBot === undefined ? {} : { onStopBot })}
-                />
-            </div>
-        );
+        // 这条占位条目的**唯一作用**就是“有东西在跑”，具体的那一行已经搬到输入框上沿了
+        // （u104，2026-12-13）。这里留空：它的位置一换就会把状态行拽着跳，而那正是要修的事。
+        // 条目本身不能删 —— 时间线要靠它占住“这一轮还没结束”这个事实。
+        return null;
     }
 
     if (entry.kind === 'user') {
@@ -2085,6 +2073,63 @@ export function ShadcnSurface({
         ],
     );
 
+    /**
+     * 每一轮「人说的那句话」（u98）：`turnId → 第一条 human 的 chat`。
+     *
+     * 为什么在客户端算：条目本来就在手上（`state.items`），为一行文字再开一个后端接口
+     * 不值；而执行视图的行本来就是按 `turnId` 分组的，这一份直接对得上。
+     * 只认 `author.role === 'human'` —— bot 的 chat 不是「人说的」。
+     */
+    const turnPrompts = React.useMemo(() => {
+        const map: Record<string, string> = {};
+        for (const item of state.items) {
+            if (item.type !== 'chat') continue;
+            if (item.author?.role !== 'human') continue;
+            const text = item.data.text.trim();
+            if (text === '') continue;
+            // 第一条（最早）就是发起这一轮的那句；同一轮后面再说的不算「开场」
+            if (map[item.turnId] === undefined) map[item.turnId] = text;
+        }
+        return map;
+    }, [state.items]);
+
+    /**
+     * 工具**条目**（u100）：实时（`running` → `ok`/`error`）+ 完整入参。
+     *
+     * 执行视图的行原本全来自 span，而 span 是**工具结束后**才导出的 —— 于是「正在跑的 bash」
+     * 在那里根本不存在。条目这边是实时的，`callId` 就是 span 上的 `gen_ai.tool.call.id`，
+     * 两边靠它对齐（结束后的那一行仍由 span 给，带耗时）。
+     */
+    const toolItems = React.useMemo(
+        () =>
+            state.items.flatMap((item) =>
+                item.type === 'tool'
+                    ? [
+                          {
+                              callId: item.id,
+                              turnId: item.turnId,
+                              name: item.data.name,
+                              ...(item.data.args === undefined ? {} : { args: item.data.args }),
+                              state: item.data.state,
+                              at: item.at,
+                              ...(item.data.error === undefined ? {} : { error: item.data.error.message }),
+                          },
+                      ]
+                    : [],
+            ),
+        [state.items],
+    );
+
+    /**
+     * 运行中的状态行（u104，用户 2026-12-13：「这个动态提示行会因为显示字数行数变化产生跳动，
+     * 把它变成固定在输入框上边沿的固定栏」）。
+     *
+     * 它原来是挂在**列表末尾那条 `typing` 占位条目**上的 —— 占位条目会随着本轮消息的出现被
+     * 新建 / 替换，状态行就跟着上下跳。现在把**位置**交给输入框上沿（`Composer` 的 `above`
+     * 插槽）：那一块永远在同一个位置，只换里面的字。
+     */
+    const liveEntry = [...entries].reverse().find((entry) => entry.kind === 'typing');
+
     // 形状沿用 main 的 `inner`（不是直接 return JSX）：合并时这里长过一次东西，
     // 留着这个变量名下次再长出「return 之前还要做点什么」时不用再改一遍缩进。
     // 原来的 `sessions` / `refreshSessions` 随 `CompactCutBar` 一起去掉了（2026-12-06）。
@@ -2137,8 +2182,10 @@ export function ShadcnSurface({
              * 只会把人锁在底部（新的一轮插在顶部时最烦）。
              */}
             {conversationView === 'trace' ? (
-                <div className="min-h-0 flex-1 overflow-auto">
-                    <TraceLedger roomId={targetId} />
+                // 滚动由 TraceLedger **自己**管：它里面的表格才是真正要滚的那层（上面还有筛选/排序条），
+                // 所以在那边接 MessageScroller（跟对话面同一套：贴底跟随 + 回到底部的箭头）。
+                <div className="min-h-0 flex-1 overflow-hidden">
+                    <TraceLedger roomId={targetId} prompts={turnPrompts} tools={toolItems} />
                 </div>
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
@@ -2177,7 +2224,22 @@ export function ShadcnSurface({
                 roomId={targetId}
                 running={state.running}
                 extras={composerExtras}
-                above={composerAbove}
+                above={
+                    <>
+                        {composerAbove}
+                        {/* 运行中的状态行固定在输入框上沿（u104）：位置不随消息列表变，只换里面的字 */}
+                        {liveEntry === undefined ? null : (
+                            <div data-live-status>
+                                <LiveStatusLine
+                                    entry={liveEntry}
+                                    roomId={targetId}
+                                    {...(liveEntry.author === undefined ? {} : { name: liveEntry.author.name })}
+                                    onStopBot={stopBot}
+                                />
+                            </div>
+                        )}
+                    </>
+                }
             />
         </div>
     );
