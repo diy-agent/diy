@@ -86,7 +86,7 @@ export {
     type DeliveryState,
     type ErrorFacts,
     type EventSource,
-    type Room,
+    type Chat,
     type Item,
     type ProgressStage,
     type Snapshot,

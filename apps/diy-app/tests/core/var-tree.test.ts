@@ -1,6 +1,6 @@
 // tests/core/var-tree.test.ts — 变量契约的两种派生（树 / 扁平清单）
 import { describe, expect, it } from "vitest";
-import { AssembleGlobalsSchema } from "@diy-agent/context/schema/prompt-schema";
+import { AssembleGlobalsSchema } from "@diy-agent/entity-runtime";
 import { buildValueTree, buildVarTree, flattenVars, type VarNode } from "../../src/shared/var-tree";
 
 /** 两种树（契约 VarNode / 值 ValueNode）共用：按名字深度优先找节点 */
@@ -25,13 +25,12 @@ describe("变量树（变量定义 view 的数据源）", () => {
     expect(find(tree, "cli")?.desc).toContain("CLI 入口");
   });
 
-  it("数组展开为元素类型节点（用 named schema 的 id）", () => {
+  it("map 型节（chain）是 record：键来自数据，不展开元素节点", () => {
+    // 2026-12-13（#18）：chain 从数组改成 map（键 = 文件路径）—— 键是动态的，
+    // 静态契约穷举不了，所以这里**没有**元素取值节点；值结构在 help 段里讲。
     const chain = find(tree, "chain");
-    expect(chain?.type).toBe("array");
-    expect(chain?.children?.map((c) => c.name)).toEqual(["[ChainEntry]"]);
-    // 元素字段也成节点
-    const el = chain!.children![0]!;
-    expect(el.children?.map((c) => c.name)).toEqual(["path", "scope", "content"]);
+    expect(chain?.type).toBe("record");
+    expect(chain?.children ?? []).toEqual([]);
 
     const skills = find(tree, "skills");
     expect(skills?.children?.map((c) => c.name)).toEqual(["[Skill]"]);
@@ -67,7 +66,8 @@ describe("扁平清单（引擎静态校验的数据源）", () => {
   it("类型是粗粒度枚举（引擎只看这五种）", () => {
     const types = new Set(flat.map((v) => v.type));
     for (const t of types) expect(["string", "number", "boolean", "array", "object"]).toContain(t);
-    expect(flat.find((v) => v.path === "chain")?.type).toBe("array");
+    // chain 是 map（record）→ 给引擎的粗粒度类型是 object（见 var-tree 的 record → object）
+    expect(flat.find((v) => v.path === "chain")?.type).toBe("object");
     expect(flat.find((v) => v.path === "skills")?.type).toBe("array");
   });
 });
@@ -84,10 +84,11 @@ describe("值树（变量值 view 的数据源：契约结构 + 本次注入的�
       dir: "/tmp/home/projects/1/tasks/2",
     },
     cwd: { path: "/repo", note: "", isFallback: false, isTaskDir: true, isAppDir: false },
-    chain: [
-      { path: "/Users/ccc/AGENTS.md", scope: "/Users/ccc", content: "# 根规则" },
-      { path: "/repo/AGENTS.md", scope: "/repo", content: "# 仓库规则" },
-    ],
+    // 2026-12-13（#18）：chain 是 map（键 = 文件路径），不再是数组
+    chain: {
+      "/Users/ccc/AGENTS.md": { scope: "/Users/ccc", content: "# 根规则" },
+      "/repo/AGENTS.md": { scope: "/repo", content: "# 仓库规则" },
+    },
     skills: [],
   };
   const tree = buildValueTree(AssembleGlobalsSchema, values);
@@ -98,19 +99,12 @@ describe("值树（变量值 view 的数据源：契约结构 + 本次注入的�
     expect(find(tree, "isFallback")?.value).toBe("false");
   });
 
-  it("数组按实际元素展开：[0]/[1]（类型 = 元素的 zod id）→ 字段各自带值", () => {
+  it("map 型节的键进「值」文案（值树不按动态键展开子节点）", () => {
     const chain = find(tree, "chain");
-    expect(chain?.value).toBe("2 项");
-    expect(chain?.children?.map((c) => [c.name, c.type])).toEqual([
-      ["[0]", "ChainEntry"],
-      ["[1]", "ChainEntry"],
-    ]);
-    const el0 = chain!.children![0]!;
-    expect(el0.children?.map((c) => [c.name, c.value])).toEqual([
-      ["path", "/Users/ccc/AGENTS.md"],
-      ["scope", "/Users/ccc"],
-      ["content", "# 根规则"],
-    ]);
+    expect(chain?.value).toContain("/Users/ccc/AGENTS.md");
+    expect(chain?.value).toContain("/repo/AGENTS.md");
+    // 现状：键来自数据（文件路径），值树不展开 —— 值字段的结构看 help 段
+    expect(chain?.children ?? []).toEqual([]);
   });
 
   it("空数组/未定义：值显示为空数组并标 missing（一眼看出这次没数据）", () => {

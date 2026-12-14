@@ -77,6 +77,7 @@ import {
     type PageDef,
     type PageState,
     type Side,
+    type LocateTarget,
     type ViewDef,
 } from './model';
 import { Window, type WindowContribution } from './window';
@@ -98,6 +99,12 @@ type AreaSlotSpec = { readonly id: string; readonly title?: string };
 /** 区域控制面：折叠 / 形态 / tab 选中（全部在区域自己身上，宿主只读不摆） */
 export interface WbApi {
     readonly page: PageDef;
+    /**
+     * 把某个被引用的目标定位到可见处：遍历本页的视图，第一个声明了 `locate`
+     * 且接住的生效；所在区域不在前台时先切到那个视图再调（等一帧让 DOM 挂上）。
+     * `target` 是什么（需求 / 任务 / …）由业务包定义，壳只转交。
+     */
+    locate: (target: LocateTarget) => boolean;
     /** 被最大化的区域 id；null = 没在最大化 */
     readonly maximized: string | null;
     /** 最大化 / 还原（传同一个 id 就是切换；传 null = 还原） */
@@ -193,6 +200,21 @@ export function usePageWorkbench(
                 setState((prev) => ({ ...prev, modes: { ...prev.modes, [areaId]: mode } }));
             },
             activeOf: (areaId) => activeOf(areaId, viewsOf(areaId), state),
+            locate: (target) => {
+                for (const view of views) {
+                    if (view.locate === undefined) continue;
+                    const placement = view.placement[page.type];
+                    if (placement === undefined) continue;
+                    // 不是当前激活的视图：先切过去，等一帧让 DOM 挂上再定位
+                    if (activeOf(placement.area, viewsOf(placement.area), state) !== view.id) {
+                        setState((prev) => ({ ...prev, active: { ...prev.active, [placement.area]: view.id } }));
+                        window.setTimeout(() => view.locate?.(target), 80);
+                        return true;
+                    }
+                    return view.locate(target);
+                }
+                return false;
+            },
             setActive: (areaId, viewId) => {
                 setState((prev) => ({ ...prev, active: { ...prev.active, [areaId]: viewId } }));
             },

@@ -1,17 +1,17 @@
 // ConversationBar.tsx —— 对话区那一条「表面切换 + 房间能力」。
 //
-// 原来它是 `App` 里的一行（`RoomHeader` + `SurfaceTabs` 两行合并来的）。2026-11-24 用户
+// 原来它是 `App` 里的一行（`ChatHeader` + `SurfaceTabs` 两行合并来的）。2026-11-24 用户
 // 要求「Astryx / shadcn 这俩 tab 上移为 view 级别」—— 于是这一条不再必然画在对话内容上方：
-// 工作台把 `SurfaceTabs` / `RoomMenu` 摆进自己的区域标题栏（`wb-area-bar`），
+// 工作台把 `SurfaceTabs` / `ChatMenu` 摆进自己的区域标题栏（`wb-area-bar`），
 // 整页形态（`EntityChatApp` 单独挂）仍然由 `App` 自己摆一行。
 //
 // 两个组件无状态、无副作用：tab 选中在 `surface.ts` 的模块 store 里，房间能力由调用方给
-// （整页形态来自 `useRoomDialogs()`，工作台来自 `RoomDialogsProvider`）。
+// （整页形态来自 `useRoomDialogs()`，工作台来自 `DialogsProvider`）。
 
 import { CheckCircle2, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
-import { taskStatusOf, type Room } from '../model';
+import { taskStatusOf, type Chat } from '../model';
 import { actions } from '../store';
 import { useSurfaceId } from '../surface';
 import { SURFACES } from '../surfaces/registry';
@@ -60,10 +60,10 @@ export function SurfaceTabs() {
  *
  * 2026-12-09 用户：「聊天 view 有两个 `⋯`，合并成一个」。工作台把这一组项交给
  * 区域标题栏那颗 `⋯`（`AreaDef.menuItems`），自己就不再画第二颗；整页形态仍由
- * `RoomMenu` 用一个 `⋯` 装上 —— 两处读的是**同一个函数**，不会各写一份。
+ * `ChatMenu` 用一个 `⋯` 装上 —— 两处读的是**同一个函数**，不会各写一份。
  */
 export function roomMenuItems(
-    room: Room,
+    room: Chat,
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
     const openTask = room.type !== 'project' && taskStatusOf(room) === 'open';
@@ -90,12 +90,12 @@ export function roomMenuItems(
     ];
 }
 
-export function RoomMenu({
+export function ChatMenu({
     room,
     onAddMember,
     onOpenSettings,
 }: {
-    room: Room;
+    room: Chat;
     /** BotRole 下成员从角色派生，没有「加成员」动作 —— 不传就不画那一项 */
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;

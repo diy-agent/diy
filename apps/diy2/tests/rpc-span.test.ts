@@ -45,9 +45,9 @@ function rpcSpanOf(name = 'diy2.rpc'): Record<string, unknown> {
 }
 
 describe('R1/R2 一次调用一根 span，方法名进、参数不进', () => {
-    it('rooms.list 有自己的 span，且不带入参', async () => {
+    it('chat.list 有自己的 span，且不带入参', async () => {
         const handlers = wrapHandlers({
-            rooms: {
+            chat: {
                 list: async (req: { input: { secret: string } }) => {
                     // 让 span 有非零耗时（否则 ms 可能是 0，但那不影响判据）
                     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -55,10 +55,10 @@ describe('R1/R2 一次调用一根 span，方法名进、参数不进', () => {
                 },
             },
         });
-        await handlers.rooms.list({ input: { secret: '用户原话-不该进span' } });
+        await handlers.chat.list({ input: { secret: '用户原话-不该进span' } });
 
         const attrs = rpcSpanOf();
-        expect(attrs['diy2.rpc.method']).toBe('rooms.list');
+        expect(attrs['diy2.rpc.method']).toBe('chat.list');
         expect(attrs['diy2.rpc.status']).toBe('ok');
         expect(Number(attrs['diy2.rpc.ms'])).toBeGreaterThanOrEqual(1);
         // 入参不进 span
@@ -96,10 +96,10 @@ describe('R4 同步返回的函数也有 span', () => {
 
 describe('R5 父子：在 turn 里调 ⇒ 挂在 turn 下', () => {
     it('不是所有 rpc 都平级挂在根上', async () => {
-        const handlers = wrapHandlers({ rooms: { list: async (_req: { input: Record<string, unknown> }) => [] } });
+        const handlers = wrapHandlers({ chat: { list: async (_req: { input: Record<string, unknown> }) => [] } });
         // `withTurnSpan` = startTurnSpan + context.with + end（公开出口给的组合版）
         await withTurnSpan({ turnId: 'turn-rpc', botId: 'bot-1' }, async () => {
-            await handlers.rooms.list({ input: {} });
+            await handlers.chat.list({ input: {} });
         });
 
         const all = spans.getFinishedSpans();

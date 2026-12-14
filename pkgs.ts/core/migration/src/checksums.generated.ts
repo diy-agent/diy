@@ -9,6 +9,8 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
     'asks-table': 'de134c2adb304688', /* 090-asks-table.ts */
+    'batch-notes': 'add2e1358c26f881', /* 107-batch-notes.ts */
+    'batch-workpack': '54bd001c55cf75a5', /* 103-batch-workpack.ts */
     'bot-column': '3749cad3fa663d28', /* 100-bot-column.ts */
     'bot-id-refs': '865ee4a2721dc1ed', /* 081-bot-id-refs.ts */
     'bot-id-semantics': '6c0f5f9a6df1c364', /* 029-bot-id-semantics.ts */
@@ -19,6 +21,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-profile-columns': 'c190c93dfb012553', /* 008-bot-profile-columns.ts */
     'bot-session-state': '94199723483875e0', /* 098-bot-session-state.ts */
     'bot-state': '11f9f18ec387860e', /* 080-bot-state.ts */
+    'bots-for-flow-runs': 'a10a358dd3a56623', /* 109-bots-for-flow-runs.ts */
     'bots-soft-delete': 'bf7d34ebbcbca30f', /* 059-bots-soft-delete.ts */
     'bots-table': '76bda4c77ebe6e43', /* 028-bots-table.ts */
     'builtin-approval': '4f219882341e8b36', /* 043-builtin-approval.ts */
@@ -38,11 +41,15 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-legacy-tables': '921666321d110186', /* 101-drop-legacy-tables.ts */
     'drop-old-workflow': '4ac9fc89c7f232b8', /* 051-drop-old-workflow.ts */
+    'drop-orphan-items': '0b848feccdeed1d0', /* 106-drop-orphan-items.ts */
     'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': 'b51d39c46a03ac0b', /* 030-drop-profile-domain.ts */
     'drop-room-entries-v0': 'fed0c708aa3db8c5', /* 096-drop-room-entries-v0.ts */
     'drop-room-members': '2260aefdae80dfc7', /* 076-drop-room-members.ts */
+    'drop-task-focus': '3dc92e6d1565b8a1', /* 104-drop-task-focus.ts */
+    'drop-unit-dead-columns': 'e0557d616b518414', /* 108-drop-unit-dead-columns.ts */
     'drop-unit-deps': 'a97cc4421d67ad3e', /* 012-drop-unit-deps.ts */
+    'drop-unit-events': 'd9df2fe49fd36174', /* 105-drop-unit-events.ts */
     'drop-unit-step': '383e1b26dabdd330', /* 019-drop-unit-step.ts */
     'drop-unit-title-body': '43a6afdee37a34f7', /* 078-drop-unit-title-body.ts */
     'entity-bots-to-room-members': 'aa45d26a87b4c0cf', /* 004-entity-bots.ts */
@@ -89,6 +96,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */
     'turns-table': '16de4a305622b2d1', /* 089-turns-table.ts */
+    'unit-batch': '8fb2a16e9b45f0b9', /* 102-unit-batch.ts */
     'unit-events-table': '317323d50572ca7d', /* 095-unit-events.ts */
     'unit-focus-and-closed': '8912e4ee70940785', /* 068-unit-focus-and-closed.ts */
     'unit-id-to-number': '6cfd4da747fd2d62', /* 038-unit-id-to-number.ts */

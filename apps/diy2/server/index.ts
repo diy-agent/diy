@@ -164,7 +164,13 @@ if (storm.count >= STORM_WARN_COUNT) {
 }
 // 调用链装配紧跟在日志之后：日志的 trace_id / span_id 靠它才有人填（`<home>/log/app/*.log`）。
 // 没给 `OTEL_EXPORTER_OTLP_ENDPOINT` 时它什么都不装（全局仍是 noop，行为与改造前一模一样）。
-const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
+const tracing = installTracing({
+    home: config.home,
+    launch: config.launch,
+    env: config.env,
+    // 采不抽稀由 config 一处给（依据：观测）—— 不在 trace 里比 env 字符串
+    sampleAll: config.traceSampleAll,
+});
 // 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
 if (tracing.enabled) {
     // 正文捕获的状态**必须在这里说一句**（u12）：它是「dev 缺省开、生产缺省关」的三级裁决结果，

@@ -10,10 +10,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 import { actions, bootstrapStore, setDiy2Client, shellSnapshot } from '../src/store';
 
-import { RoomStatusChips } from '../src/components/RoomStatusChips';
+import { ChatStatusChips } from '../src/components/ChatStatusChips';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -21,7 +21,7 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const rooms: Room[] = [
+const rooms: Chat[] = [
     { id: 'task:a', type: 'task', modelKey: 'm', ...{ title: '甲任务', status: 'open' }, botIds: [] },
     { id: 'proj:b', type: 'project', modelKey: 'm', ...{ name: '乙项目' }, botIds: [] },
 ];
@@ -37,7 +37,7 @@ const flush = async (): Promise<void> => {
 
 beforeEach(async () => {
     setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => [
                 // 甲：2 个席位在跑（房间数应只算 1）+ 1 个提问
                 { ...rooms[0], running: 2, pendingAsks: 1 },
@@ -60,7 +60,7 @@ beforeEach(async () => {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-        root.render(<RoomStatusChips />);
+        root.render(<ChatStatusChips />);
     });
     await flush();
 });

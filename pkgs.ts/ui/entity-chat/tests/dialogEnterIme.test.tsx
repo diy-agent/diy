@@ -14,7 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CreateTaskDialog } from '../src/components/Dialogs';
-import type { Room } from '../src/model';
+import type { Chat } from '../src/model';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -22,7 +22,7 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const project: Room = {
+const project: Chat = {
     id: 'proj:diy',
     type: 'project',
     modelKey: 'm',

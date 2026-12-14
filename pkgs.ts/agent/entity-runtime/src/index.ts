@@ -73,7 +73,7 @@ export {
     sourceQuoteOf,
     sourceQuotesOf,
     unitBoard,
-    unitTreeLines,
+    unitPoolLines,
     unitsContextValue,
     unitsContextText,
     withSourceQuotes,
@@ -81,7 +81,6 @@ export {
     type UnitBoard,
     type UnitBoardRow,
     type UnitFacts,
-    type UnitHead,
     type UnitsContextText,
     type UnitsContextValue,
 } from './units';
@@ -129,7 +128,7 @@ export {
     type StallVerdict,
 } from './activity';
 export { activeTraceId, endOpenTurnSpans, withSpan, withTurnSpan, type TurnSpanAttrs } from './tracing';
-export { BotActor, type BotActorDeps, type SessionInfo as RoomSessionInfo } from './bot-actor';
+export { BotRuntime, type BotRuntimeDeps, type SessionInfo as ChatSessionInfo } from './bot-runtime';
 export * from './flow';
 // 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
 export {
@@ -147,14 +146,14 @@ export {
     writeSpecVersion,
 } from './spec-store';
 export type { SeedResult, SpecFile } from './spec-store';
-export type { RoomStatus } from './types';
-export { createRoomContext, dirsOfRoom } from './system-context';
-export { buildRoomTools, type RoomJobs, type RoomToolsOptions, type RunCodeHost } from './tools/index';
-export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type RoomJobsHost } from './jobs';
-export { RoomLog, toMessage, type RoomEntry, type RoomEntryInput } from './room-log';
+export type { ChatStatus } from './types';
+export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
+export { buildRoomTools, type ChatJobs, type ChatToolsOptions, type RunCodeHost } from './tools/index';
+export { createJobRegistry, jobOwnerOf, parseJobOwner, type JobOwner, type ChatJobsHost } from './jobs';
+export { TimelineLog, toMessage, type TimelineEntry, type TimelineEntryInput } from './timeline-log';
 export { describeFindings, verifyDatabase, type VerifyFinding, type VerifyLevel } from './verify-migrations';
 export {
-    BotEngine,
+    TurnEngine,
     DEFAULT_COMPACT,
     type CompactOptions,
     type SessionDeps,
@@ -162,7 +161,7 @@ export {
     type SessionStats,
     type Turn,
     type TurnResult,
-} from './bot-engine';
+} from './turn-engine';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
     acceptsImagesOf,
@@ -188,9 +187,9 @@ export type {
     BotRow,
     BotPhase,
     Delivery,
-    Room,
-    RoomMember,
-    RoomEvent,
+    Chat,
+    ChatMember,
+    ChatEvent,
     MessageKind,
     Item,
 } from './types';
@@ -248,3 +247,6 @@ export { contextTreeOf, turnUsageRowsOf, type ContextSegment, type ContextSegmen
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
 export { defaultBotTraitsOf, type BotTraits } from './bot-defaults';
+
+// 房间上下文的装配契约（从 context 核心搬出来，见 #18）
+export * from './globals-schema';

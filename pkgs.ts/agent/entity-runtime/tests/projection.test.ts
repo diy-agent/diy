@@ -26,6 +26,25 @@ function run(events: AgentEvent[]): Item[] {
 }
 
 describe('Projector', () => {
+    it('思考单独成条（reasoning），与正文分开，message.completed 时一起收口', () => {
+        const items = run([
+            { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
+            { seq: 2, type: 'reasoning.delta', messageId: 'm1', delta: '先看依赖。' },
+            { seq: 3, type: 'reasoning.delta', messageId: 'm1', delta: '再看实现。' },
+            { seq: 4, type: 'text.delta', messageId: 'm1', delta: '结论如下。' },
+            { seq: 5, type: 'message.completed', messageId: 'm1' },
+        ]);
+
+        const reasoning = items.find((item) => item.type === 'reasoning');
+        expect(reasoning).toBeDefined();
+        // 内容累积、字数是全文长度（不是截断后的长度）
+        expect(reasoning?.data).toMatchObject({ text: '先看依赖。再看实现。', chars: 10 });
+        // 与正文是**两条** item：拼进 chat 就再也分不开了
+        expect(items.filter((item) => item.type === 'chat')).toHaveLength(1);
+        expect(reasoning?.status).toBe('done');
+    });
+
+
     it('工具前后两段文本各自成一条 item（text → tool → text）', () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
@@ -194,5 +213,23 @@ describe('Projector', () => {
         expect(items.map((item) => item.type)).toEqual(['chat', 'tool']);
         // 前提：这两条真的同号 —— 否则这条测试守的是一个不存在的风险
         expect(items[0]?.seq).toBe(items[1]?.seq);
+    });
+    // 卡上那一行要「cwd: 意图 305ms」（2026-12-13 用户）。耗时只有落库这一刻拿得到：
+    // 外置输出的 preview 到客户端会截短，前端 parse 不出来（实测 19/19 条失败）。
+    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', () => {
+        const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
+        const items = run([
+            { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
+            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash', args: { cwd: '/tmp', description: '看看' } },
+            { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'bash', result: head },
+            { seq: 4, type: 'tool.started', turnId: 't1', toolCallId: 'c2', name: 'read', args: { path: 'a' } },
+            { seq: 5, type: 'tool.completed', turnId: 't1', toolCallId: 'c2', name: 'read', result: 'x' },
+        ]);
+        const tools = items.filter((item) => item.type === 'tool');
+        expect(tools[0]?.type === 'tool' && tools[0].data.durationMs).toBe(305);
+        // 非 0 退出要能露在单行卡上（工具 state 仍是 ok：命令跑了，只是 exit 1）
+        expect(tools[0]?.type === 'tool' && tools[0].data.exitCode).toBe(1);
+        expect(tools[1]?.type === 'tool' && tools[1].data.durationMs).toBeUndefined();
+        expect(tools[1]?.type === 'tool' && tools[1].data.exitCode).toBeUndefined();
     });
 });

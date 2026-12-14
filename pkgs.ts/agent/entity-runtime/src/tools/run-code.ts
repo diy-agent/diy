@@ -40,12 +40,13 @@ function describe(host: RunCodeHost): string {
     const hasApi = host.api !== undefined;
     const lines = [
         '执行一段 **JS 代码体**（不是表达式）：可以直接写 await / return，不用自己套 IIFE。',
+        '**每次调用先写 `description`**（一句话说清这段代码在干什么，如「数各包里的 TODO」）—— 它是必填，漏了这条调用会被入参校验直接拒掉（代码不跑、这一步白跑）。',
         '比 bash+CLI 更可靠：参数错会立刻报错，返回值是结构化对象，不用解析文本。',
         '',
         '可用：',
         ...(hasApi
             ? [
-                  '· api.… —— 后台 RPC（强类型）。调用形式：`await api.rooms.list({})`；',
+                  '· api.… —— 后台 RPC（强类型）。调用形式：`await api.chat.list({})`；',
                   '  参数别猜：`apiHelp()` 列全部方法 + 签名，`apiHelp("chat")` 只看一个域，',
                   '  `apiHelp("chat.wait")` 看单个方法的参数说明与返回形状。',
               ]
@@ -54,7 +55,8 @@ function describe(host: RunCodeHost): string {
         '· sleep(ms) / now() / clone(v) / fetch',
         '· JSON / Math / Date / URL / TextEncoder / TextDecoder',
         '',
-        '没有：process / require / import —— 需要文件就用 bash 工具。',
+        '没有：process / require / import —— 读写文件用 `read` / `write` / `edit`，跑命令用 `bash`（本工具只跑代码体）。',
+        '**分工**：要数东西 / 筛数据 / 一次改多条 → 用它（比 bash 拼 CLI 再解析文本可靠）；只是看一眼文件 / 改几行 → `read` / `edit`。',
         '返回值必须可序列化：函数、循环引用会得到 `[unserializable: …]` 占位串。',
         `超时缺省 ${String(host.timeoutMs ?? DEFAULT_RUN_CODE_TIMEOUT_MS)}ms（可用 timeoutMs 调）。`,
         '同步死循环会被杀掉；`await` 之后卡住的长任务只能等超时 —— 长时间活请用 bash 的 background。',
@@ -71,8 +73,10 @@ export function runCodeTool(host: RunCodeHost) {
                 .string()
                 .min(1)
                 .describe(
-                    '一句话说清这段代码在干什么（主动语态，5~10 个词，会显示在界面上）—— ' +
-                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。**每次都要写。**',
+                    // 与 bash / pwsh 同一句写法（短 + required 打头 + 三个例子）
+                    '**必填**：一句话说清这段代码在干什么（主动语态，5~10 个词，会当作卡片标题）。' +
+                        '漏了这条调用会被直接拒掉（代码不跑）。' +
+                        '例：「数各包里的 TODO」「读失败的测试和 fixture」「把配置键改名」。',
                 ),
             code: z.string().min(1).describe('JS 代码体（可含 await / return）'),
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),

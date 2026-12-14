@@ -46,7 +46,7 @@ const wfRoom = {
  */
 function clientOf(state: { withRun: boolean; roomsList: number }) {
     return {
-        rooms: {
+        chat: {
             list: async () => {
                 state.roomsList += 1;
                 return state.withRun ? [taskRoom, wfRoom] : [taskRoom];
@@ -113,7 +113,7 @@ describe('打开刚建出来的实体', () => {
         (await import('../src/address')).registerPage('workflow');
         store.setDiy2Client({
             ...(clientOf({ withRun: false, roomsList: 0 }) as Record<string, unknown>),
-            rooms: {
+            chat: {
                 list: async () => {
                     throw new Error('后端刚重启');
                 },

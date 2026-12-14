@@ -2,11 +2,11 @@ import { PanelRight } from 'lucide-react';
 import * as React from 'react';
 
 import { SURFACES } from './surfaces/registry';
-import { RoomMenu, SurfaceTabs } from './components/ConversationBar';
+import { ChatMenu, SurfaceTabs } from './components/ConversationBar';
 import { ComposerBar } from './components/ComposerBar';
 import { TaskPanel } from './components/TaskPanel';
 import { Sidebar } from './components/Sidebar';
-import { type Room } from './model';
+import { type Chat } from './model';
 import { actions, useError, useLoaded, useMarkRoomRead, useSelectedRoom } from './store';
 import { useSurfaceId } from './surface';
 import { useRoomDialogs } from './useRoomDialogs';
@@ -35,7 +35,7 @@ const ConversationBar = React.memo(function ConversationBar({
     taskPanelShown,
     onToggleTaskPanel,
 }: {
-    room: Room;
+    room: Chat;
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;
     taskPanelOpen: boolean;
@@ -61,7 +61,7 @@ const ConversationBar = React.memo(function ConversationBar({
                         <PanelRight className="size-3.5" />
                     </Button>
                 )}
-                <RoomMenu room={room} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
+                <ChatMenu room={room} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
             </span>
         </div>
     );

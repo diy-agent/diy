@@ -61,7 +61,7 @@ import {
     type Artifact,
 } from './artifacts';
 import { isLinkKind, newEntityId } from './id';
-import { entriesFromItems, type RoomEntry } from './room-log';
+import { entriesFromItems, type TimelineEntry } from './timeline-log';
 import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,
@@ -100,9 +100,9 @@ import type {
     InboxMode,
     Item,
     MessageKind,
-    Room,
-    RoomMember,
-    RoomStatus,
+    Chat,
+    ChatMember,
+    ChatStatus,
 } from './types';
 
 /**
@@ -281,7 +281,7 @@ export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
     done: 'closed',
 };
 
-/** 任务域记录（`tasks` 一行）—— 真源。`Room` 只是它的线上投影（给旧 UI 用） */
+/** 任务域记录（`tasks` 一行）—— 真源。`Chat` 只是它的线上投影（给旧 UI 用） */
 export interface TaskRecord {
     id: string;
     /** 实例内的显示号：不回收、不重分配（换项目 / 换目录都不变） */
@@ -312,34 +312,23 @@ export interface TaskRecord {
      * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
      */
     pinnedAt: number | null;
-    /**
-     * 这个任务**现在做的那一条**（`task_units.id`）；`null` = 没聚焦。
-     *
-     * 为什么放在任务上而不是卡上的状态位（2026-12-09 用户裁）：卡和任务同构，只剩 open / closed，
-     * 「在做」是任务级的**单值** —— 数据库这一列保证「同时只聚焦一张」，而不是靠提醒词劝。
-     * 人点「开始做」和 bot 的 `unit_focus` 写的是同一列，所以谁切的都认。
-     */
-    focusUnit: string | null;
     createdAt: number;
     /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
     updatedAt: number;
 }
 
 /** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
-export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt' | 'focusUnit'> & {
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> & {
     number?: number;
     createdAt?: number;
     updatedAt?: number;
-    /** 现在聚焦的那条需求；缺省 = 没聚焦（`null`）—— 建任务时还没有账本，逼人传它没有意义 */
-    focusUnit?: string | null;
 };
 
 /**
  * unit 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
  *
- * 「在做」不再是一种状态 —— 它是**任务级的一条聚焦指针**（`tasks.focus_unit`）：
- * 一个任务同一时刻只做一件事，写成每张卡各带一个 `doing` 的话，多张卡同时 doing 就说不清谁在做
- * （生产库里实测有 2~3 条同时 doing）。**没有 cancelled** —— 取消仍是真删（痕迹在 `unit.dropped` 事件里）。
+ * 「在做」不是卡上的状态（2026-12-13）：工作范围是**当前批次**，批内 todo 的勾表达在做什么。
+ * **没有 cancelled** —— 取消仍是真删（原因进 journal）。
  */
 export const UNIT_STATUSES = ['open', 'closed'] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
@@ -354,9 +343,13 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 所以所有读写入口都必须带上 `taskId`（跨 task 会重号，这是刻意的：人读短、agent 引用短）。
  *
  * 2026-11-25 用户裁：这里只记**需求**（要做成什么样），不记执行规划。
- * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层、没有批次。
+ * 2026-12-09 起**连父子也不要**了：一条工作就是一个条目，没有依赖边、没有分层。
  * 为什么：人的对齐只到「要做哪些事」，而「先做哪个、一次做几条」是执行时的判断，写进账本
  * 反而要人提前排一遍序，排完还得维护。bot 每次自己从清单里挑（见 `units.ts` 的 `ready`）。
+ *
+ * 2026-12-12 用户裁：给条目加一个**批次标签**（`batch`）—— 分批次开发的活要能按批看进度、
+ * 一批一次收。它是标签不是排期：不参与 `ready` / `focus` 的推导、不约束先后，
+ * 焦点仍只有一条（旧的 `batch_*` 交付批次已于 2026-11-25 退役，别接回去）。
  */
 /**
  * 一条工作项的一条验收（与工作流的 `FlowAcceptanceItem` **同构**）。
@@ -367,28 +360,6 @@ function isUnitStatus(value: string): value is UnitStatus {
  * 人逐步走查用的，而账本上 916 条验收里人勾过 0 条 —— 同一列里塞两种东西是死锁的根。
  * 落库时老数据的 `humanDone` 直接忽略（读时丢掉，不迁移）。
  */
-/**
- * 人的一条批注（2026-12-10 用户裁「验收不满意时如何批注」）。
- *
- * 与 `todos` 是**两列两份真源**，因为写手不同：todo 只有 bot 写，批注只有人写；
- * bot 不该能把人写的话勾掉（那与「bot 不能替人验收」是同一条底线）。
- * 处理收紧到人点「完成」时一并收掉（`resolved = true`，不删 —— 那是人的证据）。
- */
-export interface UnitReviewNote {
-    id: string;
-    at: number;
-    text: string;
-    /**
-     * **bot 的章**：这条意见我改完了（2026-12-10 用户：「批注也需要 bot 取完成，不然我怎么知道
-     * 啥时候再去验收」）。它只是「我说改好了」，不是「人认可了」—— 后者是 `resolved`。
-     */
-    botDone: boolean;
-    /** bot 改完后的一句话（改在哪 / 怎么改的）；空串 = 没留话 */
-    reply: string;
-    /** **人的章**：人复查后点「完成」时一并收掉；false = 还挂着 */
-    resolved: boolean;
-}
-
 export interface UnitTodo {
     id: string;
     text: string;
@@ -397,38 +368,7 @@ export interface UnitTodo {
     note: string;
 }
 
-/**
- * 解析 `task_units.todos` 列（JSON 数组）。
- *
- * 比 `parseAcceptance` 宽松一档：账本的 check 允许**没有 id**（bot 写时常常只给 `text`），
- * 缺了按序号补 `c1` / `c2` —— 形状对齐，但不因为少个机器键就整条丢掉。
- */
-export function parseUnitReviewNotes(value: unknown): UnitReviewNote[] {
-    if (typeof value !== 'string' || value.trim() === '') return [];
-    let raw: unknown;
-    try {
-        raw = JSON.parse(value);
-    } catch {
-        return [];
-    }
-    if (!Array.isArray(raw)) return [];
-    const out: UnitReviewNote[] = [];
-    for (const [index, item] of raw.entries()) {
-        if (typeof item !== 'object' || item === null) continue;
-        const row = item as Record<string, unknown>;
-        const text = typeof row['text'] === 'string' ? row['text'].trim() : '';
-        if (text === '') continue;
-        out.push({
-            id: typeof row['id'] === 'string' && row['id'] !== '' ? row['id'] : `n${String(index + 1)}`,
-            at: typeof row['at'] === 'number' ? row['at'] : 0,
-            text,
-            botDone: row['botDone'] === true,
-            reply: typeof row['reply'] === 'string' ? row['reply'] : '',
-            resolved: row['resolved'] === true,
-        });
-    }
-    return out;
-}
+/** 解析批次上的 `todos` 列（JSON 数组）—— 2026-12-12 起勾只属于批次 */
 
 export function parseUnitTodos(value: unknown): UnitTodo[] {
     const raw = typeof value === 'string' ? unitChecksJson(value) : value;
@@ -474,22 +414,6 @@ export interface UnitRecord {
     number: number;
     id: string;
     /**
-     * 「怎么算做完」——一句话能判断完/未完的判据。
-     *
-     * 为什么单独一个字段（2026-11-26 用户裁）：原先验收口径埋在正文里，模型经常忘，
-     * 人也没法快速核对（正文里既有背景又有口径，还得找出哪句是判据）。
-     * 做成字段之后：缺了能看得见（界面标「未写验收」）、提示词也有一条明确的填空要求。
-     * 空串 = 还没写（不假装有）。
-     */
-    accept: string;
-    /**
-     * 「怎么做」—— 工作步骤 / 想改哪里 / 想跑什么命令（2026-12-09 用户裁：给 bot 留专门的计划字段）。
-     *
-     * 与 `requirement` 的分工是硬判据：requirement 写「要成什么」，plan 写「怎么做」
-     * （可长、可推翻、可重写）。老库那两个同名垃圾场（title / body）已于 migration 070 删列。
-     */
-    plan: string;
-    /**
      * **用户需求**全文（2026-12-09）：人写的那段话 —— 也是这条工作唯一的「名字」。
      *
      * 2026-12-09 用户裁：**不要 title**。它以前是短名（列表 / 指代 / 工具输出），
@@ -497,13 +421,6 @@ export interface UnitRecord {
      * 现在需要短形态时**现截**（卡片按视图宽度截前几字、上下文取首行 30 字），不再存一份。
      */
     requirement: string;
-    /**
-     * 「怎么算完」的**逐条**形态（2026-12-09）：每条两个勾（bot 勾完成 / 人勾验收）。
-     * 空数组 = 还没写验收口径（界面标「缺验收」）。旧 `accept` 字符串在迁移时变成第一条。
-     */
-    todos: UnitTodo[];
-    /** 人的批注（只有人能写 / 能收）；空数组 = 这条没人提过意见 */
-    reviewNotes: UnitReviewNote[];
     /**
      * 这条需求来自**哪句人话**（`entity_items.id`，形如 `u-mwwtvgiy-1`）；空串 = 不知道
      * （老数据 / 非人类触发）。
@@ -514,17 +431,6 @@ export interface UnitRecord {
      */
     source: string;
     status: UnitStatus;
-    /**
-     * 谁在实现这条（bot 名 / 工作流实例 id）。空串 = 还没人领 —— 需求是公共的（2026-12-09 用户）。
-     *
-     * **账本只有一级**（同一天裁的）：`parent` 那个父子关系已经退役 —— 子项文字并进父条，
-     * 一条工作就是一个条目，不再有「容器 / 叶子」之分。
-     *
-     * 语义（2026-12-09 用户）：「需求本质是公共的，工作流实例就可以被要求实现某个需求，
-     * 但列表仍显示在父任务」—— 所以这里是**谁在实现这条**（bot / 工作流实例），
-     * 不是「人手动认领」；空串 = 还没人领。
-     */
-    owner: string;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
     createdAt: number;
@@ -539,41 +445,17 @@ export type UnitInput = Omit<
     | 'seq'
     | 'createdAt'
     | 'updatedAt'
-    | 'accept'
     | 'source'
-    | 'plan'
-    | 'todos'
-    | 'reviewNotes'
     | 'requirement'
-    | 'owner'
 > & {
     id?: string;
     /** 用户需求全文（这条工作唯一的「名字」）。更新时缺省沿用库里已有的 */
     requirement?: string;
     /**
-     * 「怎么做」（2026-12-09）：步骤 / 改哪里 / 跑什么命令，可推翻重写。
-     * 缺省 = 沿用库里已有的；新建缺省空串。
-     */
-    plan?: string;
-    /**
-     * 人的批注：**一般只由服务端的人手写口（`units.annotate`）写**。
-     * 缺省 = 沿用库里已有的；bot 的工具面里没有这个参数（它只读）。
-     */
-    reviewNotes?: UnitReviewNote[];
-    /** “怎么算完”的逐条形态（与工作流 `FlowAcceptanceItem` 同构）；缺省 = 沿用库里已有的 */
-    todos?: UnitTodo[];
-    /**
-     * 「怎么算做完」。缺省 = 沿用库里已有的（更新时）；新建缺省就是空串 = 还没写。
-     * **不做成必填**：老代码 / 老数据里没有这一栏，逼着所有调用点补一遍只会让人随手写个占位串。
-     */
-    accept?: string;
-    /**
      * 来自哪句人话（`entity_items.id`）。缺省沿用库里已有的；新建缺省空串。
      * 同样**不设成必填**：宿主盖章是锦上添花，缺了不该让写入失败。
      */
     source?: string;
-    /** 谁在实现；缺省 = 沿用库里已有的，新建缺省空串（还没人领） */
-    owner?: string;
     createdAt?: number;
     updatedAt?: number;
     /**
@@ -583,6 +465,96 @@ export type UnitInput = Omit<
      */
     allowNewId?: boolean;
 };
+
+/**
+ * 批次的两态（2026-12-12）：`active` = 当前工作包（一任务最多一条）；`closed` = 收过的批。
+ * 不造 planning / queued 这些排队态 —— 用户定了「只保留现在这一批」，多态只会变成会烂的目录。
+ */
+export const BATCH_STATUSES = ['active', 'closed'] as const;
+export type BatchStatus = (typeof BATCH_STATUSES)[number];
+
+function isBatchStatus(value: string): value is BatchStatus {
+    return (BATCH_STATUSES as readonly string[]).includes(value);
+}
+
+/** 这批活落在哪个 git 现场（可空：开批时还不知道，边做边填） */
+export interface BatchGit {
+    worktree: string;
+    branch: string;
+    pr: string;
+}
+
+/**
+ * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落脚处**（2026-12-12 用户定）。
+ *
+ * 与 unit 的分工：unit 只回答「要什么」；「这几条怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 unit 里塞。
+ *
+ * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/units.md`）：
+ *   · 同一任务最多一条 `active`（部分唯一索引兜底）。
+ *   · 引用**单向**：批次持有 `requirements`（unit id，有序 = 做的顺序），unit 不存 batch。
+ *   · 批次不是父节点，unit 不升级成容器（账本仍然只有一级）。
+ */
+/** 批次上一条「人的意见」的三态（2026-12-13 用户裁：批注只挂在批次上） */
+export type BatchNoteState = 'todo' | 'check' | 'done';
+
+export interface BatchNote {
+    /** 批内唯一（`n1` / `n2`…）：bot 盖章、人收掉都靠它 */
+    id: string;
+    /** 人写的那句「哪里不行」 */
+    text: string;
+    /** todo = 等 bot 改；check = bot 说改完了、等人复查；done = 人收掉 */
+    state: BatchNoteState;
+    /** bot 的答复（改在哪）；空 = 还没答 */
+    reply: string;
+    at: number;
+}
+
+export interface BatchRecord {
+    taskId: string;
+    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」）；已关的批号不回收 */
+    id: string;
+    /** 这批的一句话（「执行视图的表格重做」） */
+    title: string;
+    /** 这一批是哪几条 unit：**有序 = 做的顺序**（不是集合，顺序是信息） */
+    requirements: string[];
+    /** 这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验） */
+    plan: string;
+    /** 整批统一的勾（形状同 unit 的 todos）：bot 勾完、人一次验收 */
+    todos: UnitTodo[];
+    /** 一次把这几条都验掉的那段操作（可空） */
+    accept: string;
+    /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
+    invariant: string;
+    git: BatchGit;
+    /** 人的意见（一批一份；按写的时间正序）。没收掉的会挡住收批 */
+    notes: BatchNote[];
+    status: BatchStatus;
+    createdAt: number;
+    /** 收批时刻；`null` = 还开着 */
+    closedAt: number | null;
+}
+
+/**
+ * 写一批：`id` 不给 = 开新的一批（由 counters 发号）；给了 = 改已有的（键不存在就报错）。
+ * 其余字段缺省 = **沿用库里已有的**（改一处不该把别的抹掉）。
+ */
+export interface BatchInput {
+    taskId: string;
+    id?: string;
+    /** 整列替换（只有批注的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
+    notes?: BatchNote[];
+    title?: string;
+    requirements?: readonly string[];
+    plan?: string;
+    todos?: UnitTodo[];
+    accept?: string;
+    invariant?: string;
+    git?: Partial<BatchGit>;
+    status?: BatchStatus;
+    closedAt?: number | null;
+    createdAt?: number;
+}
 
 export interface ProjectRecord {
     id: string;
@@ -713,15 +685,6 @@ export interface Store {
     saveProject(project: ProjectInput): ProjectRecord;
 
     // ── 任务的需求账本（task 私有；2026-12-09 起只有一级：一个条目就是一条工作）──────
-    /**
-     * 这个任务**现在聚焦的那一条**（`tasks.focus_unit`）；`null` = 没聚焦。
-     *
-     * 为什么读写走这两个方法而不是让调用方自己去改 task 行：聚焦是任务级单值，
-     * 校验（存在 / 未关闭）必须和写在同一处，否则「聚焦到一条已删的卡」这种脏值会漏进去。
-     */
-    unitFocusOf(taskId: string): string | null;
-    /** 设/清聚焦（`unitId = null` 清空）。指向已关闭或不存在的条目直接报错 */
-    setUnitFocus(taskId: string, unitId: string | null): void;
     /** 某任务的全部 unit（创建序）。**不是实体**：没有 number / 不进侧栏 */
     listUnits(taskId: string): UnitRecord[];
     /**
@@ -731,12 +694,48 @@ export interface Store {
      * 「数据库里到底存了什么」—— 投影（`UnitRecord`）会补缺省值、换算字段名，
      * 拿它当「原文」给用户看，等于让人以为库里就长这样。
      */
-    rawUnit(taskId: string, unitId: string): Record<string, unknown> | undefined;
     unitOf(taskId: string, unitId: string): UnitRecord | undefined;
     /** upsert；新 unit 分配 `u<n>`（不回收），显式给的 id 必须已存在 */
     saveUnit(unit: UnitInput): UnitRecord;
     /** 删一个 unit；返回是否真删了（幂等） */
     removeUnit(taskId: string, unitId: string): boolean;
+
+    // ── 当前工作包（task_batches；2026-12-12 用户定：批次是独立实体）──────────────
+    //
+    // 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+    // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 requirements，unit 不存 batch。
+    /**
+     * 这个任务**当前的批**（`status='active'`）；`undefined` = 现在没有批。
+     * 一个任务同时最多一条 —— 部分唯一索引兜底，写入口也会先给友好报错。
+     */
+    activeBatchOf(taskId: string): BatchRecord | undefined;
+    /** 某任务的全部批（含已关，按开批时间正序）；界面日常只显示 active 那条 */
+    listBatches(taskId: string): BatchRecord[];
+    batchOf(taskId: string, batchId: string): BatchRecord | undefined;
+    /**
+     * 开批 / 改批。`id` 不给 = 开新的一批（发下一个批号）；给了 = 改已有的。
+     * 校验：状态合法；`requirements` 的每条都必须**是这个任务里存在的 unit**；
+     * 同一任务已有别的 active 批 → 报错（先收掉/关掉上一批）。
+     */
+    saveBatch(input: BatchInput): BatchRecord;
+    /**
+     * 收批（人一个动作）：这批的 todo 已全勾 → `requirements` 里还 open 的**全部**关掉，
+     * 然后这批变 `closed`。没勾完的批直接报错（不让人替 bot 勾 todo）。
+     *
+     * 关单条仍走人的 `unit_update`/`units.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
+     */
+    acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] };
+    /**
+     * 人写一条批注（2026-12-13 用户裁：只挂在批次上，永远对整批）。
+     * 写手只有人；bot 只能 `replyBatchNote` 盖章。
+     */
+    annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord;
+    /** bot 盖章：`todo → check`（必须写一句「改在哪」） */
+    replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord;
+    /** 人收掉：`check → done`（收掉是人的动作） */
+    resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
+    /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
+    dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord;
 
     // ── 关系（替代父子）──────────────────────────────────────
     /**
@@ -750,20 +749,20 @@ export interface Store {
     linksOf(id: string): LinkSets;
 
     /**
-     * 旧容器接口（**兼容层**）：把 `Room` 拆成/拼回 entities + tasks / projects。
+     * 旧容器接口（**兼容层**）：把 `Chat` 拆成/拼回 entities + tasks / projects。
      * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
-     * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Room。
+     * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
      */
-    saveRoom(room: Room): void;
-    listRooms(): Room[];
+    saveChat(room: Chat): void;
+    listChats(): Chat[];
     /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
-    roomStatusOf(roomId: string): RoomStatus;
-    setRoomStatus(roomId: string, status: RoomStatus): void;
+    chatStatusOf(roomId: string): ChatStatus;
+    setRoomStatus(roomId: string, status: ChatStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
      */
-    deleteRoom(roomId: string): void;
+    deleteChat(roomId: string): void;
     /**
      * 这个房的产物清单（新→旧）。
      *
@@ -835,9 +834,7 @@ export interface Store {
      * 与 `appendEvent` 分开：这本档案只服务「这条需求改过什么」（`unit_history` 工具与
      * 账本页），语义上属于账本而不是「领域事件」。
      */
-    appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number;
     /** 某任务最近的账本变更档案（新→旧） */
-    unitEventsOf(taskId: string, limit?: number): Array<{ seq: number; at: number; event: string; data: unknown }>;
     /*
      * `eventsOf()` 已删（2026-12-12，u271）：事件流 u254 停写之后它是唯一读入口，而它**零调用方**
      * —— 历史行该看的地方分别是 `journal`（日志）、`unit_events`（账本变更）、`entity_items`
@@ -848,7 +845,7 @@ export interface Store {
     /**
      * 追加 bot 上下文条目（2026-12-12，u256）。
      *
-     * 这是 **BotEngine 的真源**：`in` = 它收到的（`source` 幂等，重启重投不会多一行）、
+     * 这是 **TurnEngine 的真源**：`in` = 它收到的（`source` 幂等，重启重投不会多一行）、
      * `out` = 它产出的（含 thinking / 工具往返）、`note` = 压缩占位。
      * 今天是**双写**（jsonl 还在写，等 u257 把 `load()` 改成读这张表再停）。
      */
@@ -862,7 +859,7 @@ export interface Store {
      * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
      * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
      */
-    members(): Record<string, RoomMember[]>;
+    members(): Record<string, ChatMember[]>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
@@ -876,6 +873,20 @@ export interface Store {
      * 一条 GROUP BY 就够：这张表只留未完结的行，候选集本来就小。
      */
     pendingByRoom(): Record<string, number>;
+    /**
+     * **上一进程留下的**投递数（按房间）——「因重启断掉」的那批。
+     *
+     * 与 `pendingByRoom` 的区别：那个数「现在还有多少未完结」（含此刻正在跑的），
+     * 这个只认「早于 `bootAt`、且还没有人把它跑完」的账：
+     *   · `pending` —— 排上队、本进程起来后没再动过（`updated_at < bootAt`）；
+     *   · `working` —— 已取走开始跑，**且那一轮还没收尾**（`turns.ended_at IS NULL`），
+     *     轮也开始于本进程之前（`started_at < bootAt`）。
+     *
+     * 为什么它必须是唯一判据（2026-12-13 用户：「我只需要重启后列出上次打断的」）：
+     * 以前用「房间 2 分钟没产出」猜，历史脏行（2026-12-11 之前 `turns` 还没有表）
+     * 会被一起当成孤儿列出来。实现里用 `EXISTS turns` 把这类历史行排除。
+     */
+    interruptedByRoom(bootAt: number): Record<string, number>;
     /**
      * 消息正文（按 messageId）。
      *
@@ -942,7 +953,7 @@ export interface Store {
      * 为什么读端也派生而不是定期回填表：两份数据必然漂（这正是 u240 要解的），
      * 而房间条目就是「读出来给谁看」的投影 —— 每次现算，唯一真源只有 items。
      */
-    roomEntries(roomId: string): RoomEntry[];
+    chatEntries(roomId: string): TimelineEntry[];
     /**
      * `ensureInit()` 要的两个最大值（`order` / `turn`）：走 SQL 聚合。
      *
@@ -1036,7 +1047,7 @@ export interface Store {
     /**
      * 房间 id → 「还在排队、没被开始处理」的投递条数（`state='pending'`）。0 不占键。
      *
-     * 为什么要有（2026-12-08）：侧栏的「N 条消息等着」以前是读 `BotActor.queuedByBot()`
+     * 为什么要有（2026-12-08）：侧栏的「N 条消息等着」以前是读 `BotRuntime.queuedByBot()`
      * —— 而那要求**这个房间的 actor 已经建出来**。问题在于启动不再预建 actor（房间可能
      * 从没被打开过），于是「看起来没事、其实排着队」这件事就看不见了。
      *
@@ -1083,7 +1094,7 @@ export interface Store {
      * 某个 (房间, bot) 的最后一条带 author 的条目 —— `lastItemPerBot` 的**点查版**。
      *
      * 为什么要它（2026-11-28）：投影版的分组键是两个 json 表达式，SQLite 只能**全索引扫**
-     * （`SCAN ... USING INDEX`，真库 4.3 万条时一次 272ms），而 `rooms.list` 每隔几秒就要问一遍
+     * （`SCAN ... USING INDEX`，真库 4.3 万条时一次 272ms），而 `chat.list` 每隔几秒就要问一遍
      * 「每个成员上一轮的结局」。这里 `ORDER BY seq DESC LIMIT 1` 走 `items_author_seq` 的 seek，
      * 单次约 26µs（同样的 109 个查询：272ms → 2.8ms）。两者语义相同，**热路径用这个**。
      */
@@ -1138,22 +1149,22 @@ function isEmptyDraft(value: unknown): boolean {
     return false;
 }
 
-// ── Room（旧线上形状）↔ 域记录 ─────────────────────────────────────
+// ── Chat（旧线上形状）↔ 域记录 ─────────────────────────────────────
 //
-// `Room` 曾经就是「一个 data 袋子」；现在它只是域记录给旧 UI / 路由看的投影。
+// `Chat` 曾经就是「一个 data 袋子」；现在它只是域记录给旧 UI / 路由看的投影。
 // 只认下面这些键：其余键**不读也不写** —— 老库里可能残留 diy1 时代的字段，
 // 但绝不能让它们再被存回去（core 不再有开放袋子）。
 
-function dataText(room: Room, key: string): string {
+function dataText(room: Chat, key: string): string {
     const value = room.data[key];
     return typeof value === 'string' ? value : '';
 }
 
 /**
- * Room.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
+ * Chat.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
  * 2026-12-02 起任务必须有项目，这一层就该拦住。
  */
-function projectIdOf(room: Room): string {
+function projectIdOf(room: Chat): string {
     const value = dataText(room, 'projectId');
     if (value === '') {
         throw new Error(`房间「${room.id}」是任务但没有 data.projectId：任务必须有归属（见 039-task-project-required）`);
@@ -1161,7 +1172,7 @@ function projectIdOf(room: Room): string {
     return value;
 }
 
-function roomToTask(room: Room): TaskInput {
+function roomToTask(room: Chat): TaskInput {
     const closedAt = room.data['closedAt'];
     const pinnedAt = room.data['pinnedAt'];
     return {
@@ -1178,11 +1189,10 @@ function roomToTask(room: Room): TaskInput {
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
         // 老 rooms 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
-        focusUnit: null,
     };
 }
 
-function roomToProject(room: Room): ProjectInput {
+function roomToProject(room: Chat): ProjectInput {
     return {
         id: room.id,
         name: dataText(room, 'name'),
@@ -1190,7 +1200,7 @@ function roomToProject(room: Room): ProjectInput {
     };
 }
 
-function taskToRoom(task: TaskRecord, members: RoomMember[], taskDir?: string): Room {
+function taskToRoom(task: TaskRecord, members: ChatMember[], taskDir?: string): Chat {
     const data: Record<string, unknown> = {
         status: task.status,
         number: task.number,
@@ -1201,14 +1211,14 @@ function taskToRoom(task: TaskRecord, members: RoomMember[], taskDir?: string): 
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
     if (task.summary !== '') data['desc'] = task.summary;
     if (task.body !== '') data['body'] = task.body;
-    // 容器名跟着容器走：任务的标题就在 data.title（Room 本身没有 name）
+    // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
     if (taskDir !== undefined) data['taskDir'] = taskDir;
     return { id: task.id, type: 'task', data, members };
 }
 
-function projectToRoom(project: ProjectRecord, members: RoomMember[]): Room {
+function projectToRoom(project: ProjectRecord, members: ChatMember[]): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.workspace !== null) data['dir'] = project.workspace;
     return { id: project.id, type: 'project', data, members };
@@ -1266,22 +1276,6 @@ function safeJson(value: unknown): string {
     }
 }
 
-/**
- * 「这一轮在做哪条需求」—— 产物归属的盖章依据（任务的聚焦指针 `tasks.focus_unit`）。
- *
- * 为什么用聚焦而不是「最近改过的那条」：改标题 / 补验收也会更新账本，
- * 那些不意味着「现在在干这条」。没有聚焦就留空 → 不记产物，宁缺勿错。
- *
- * 2026-12-09：原来查的是「最近一条 doing」，状态收成 open/closed 之后那条路没了 ——
- * 聚焦是任务级的单值，语义正好是「这一轮在干这条」，而且在库里只有一行，不必再排序。
- */
-function focusedUnitOf(db: DatabaseSync, roomId: string): string {
-    const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(roomId) as
-        | { focus_unit: string | null }
-        | undefined;
-    return row?.focus_unit ?? '';
-}
-
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 埋点包在这**一处**（u34）：`db.ts` 里有 95 处 `prepare` + 9 处 `exec`，
     // 逐个埋要改近百处，而且以后新加的查询会默默漏掉。包的产物对调用方是透明的
@@ -1317,7 +1311,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     }
     /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
-     * `db.prepare` 每次都会重新编译 SQL，而这两条在 `rooms.list` 里每次上百次 —— 留个句柄复用。
+     * `db.prepare` 每次都会重新编译 SQL，而这两条在 `chat.list` 里每次上百次 —— 留个句柄复用。
      */
     /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
     const stmts: {
@@ -1334,7 +1328,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     /**
      * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom`）。
      *
-     * 优先用调用方给的（`rooms.list` 手里就有），没有才自己找：
+     * 优先用调用方给的（`chat.list` 手里就有），没有才自己找：
      * **域表（tasks / projects / flow_runs）∪ `entity_items` 里出现过的房间**。
      * 为什么要并上 items：历史上有 items 却没有域行的房间（迁移自检的 `orphan-entity-items`
      * 就是这个），只按域表循环会把它们静默漏掉。
@@ -1591,7 +1585,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         ) WHERE json_extract(item, '$.author.id') IS NULL
             AND json_extract(item, '$.type') IN ('notice', 'error');
         -- 未读计数（unreadByRoom）：按 (entity_id, type, role) 筛出 chat 再 GROUP BY。
-        -- 没有这条索引 = 全表 3.5 万行逐行 json_extract（**实测 926ms**），而 rooms.list
+        -- 没有这条索引 = 全表 3.5 万行逐行 json_extract（**实测 926ms**），而 chat.list
         -- 首屏必经、每 30s 一次 —— 用户 2026-11-26 报“页面很慢”就是它。建完走覆盖索引
         -- **2.2ms**（420 倍）。部分索引只收 chat 行（体积小）；
         -- WHERE 必须与查询里的 json_extract(i.item, '$.type') = 'chat' 逐字一致才命中。
@@ -1725,7 +1719,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             closed_at INTEGER,
             pinned_at INTEGER,
             -- 现在聚焦的那条需求（task_units.id）；NULL = 没聚焦（2026-12-09）
-            focus_unit TEXT,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
@@ -1744,28 +1737,59 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         CREATE TABLE IF NOT EXISTS task_units (
             task_id    TEXT NOT NULL,
             id         TEXT NOT NULL,
+            /*
+             * 下面这 8 列是**退役列**（2026-12-13 起代码不读）：
+             * parent_id / kind（一级账本前）、accept / plan / todos（批级内容）、
+             * review_notes（意见归批次）、owner（暂时删掉）、batch（批次成实体）。
+             *
+             * 为什么还留在建表语句里：老迁移（065 / 067 / 073 / 081）在**新库**上也会跑，
+             * 它们仍然读这些列；建表少一列，那些迁移就会 no such column。
+             * 真正的删除在迁移 108-drop-unit-dead-columns（先留档再 DROP）—— 建完即删，
+             * 最终 schema 里没有它们。
+             */
+            parent_id  TEXT NOT NULL DEFAULT '',
             kind       TEXT NOT NULL DEFAULT 'need',
-            -- 怎么算完（逐条）：空串 = 旧形态没迁过 / 没写
             accept     TEXT NOT NULL DEFAULT '',
-            -- 计划（怎么做）：与 requirement（要成什么）分工，2026-12-09 新增
             plan       TEXT NOT NULL DEFAULT '',
+            todos      TEXT NOT NULL DEFAULT '[]',
+            review_notes TEXT NOT NULL DEFAULT '[]',
+            batch      TEXT NOT NULL DEFAULT '',
+            owner      TEXT NOT NULL DEFAULT '',
             -- 用户需求全文（2026-12-09）：卡片正面两行、展开看全 —— 也是这条唯一的名字
             requirement TEXT NOT NULL DEFAULT '',
-            -- 验收（逐条 + 两个勾）：JSON 数组，形状 = FlowAcceptanceItem
-            todos      TEXT NOT NULL DEFAULT '[]',
-            -- 人的批注（JSON 数组）：只有人写、只有人收（2026-12-10）
-            review_notes TEXT NOT NULL DEFAULT '[]',
             -- 来自哪句人话（entity_items.id）：宿主按「本轮触发的那条消息」自动盖章
             source_message_id TEXT NOT NULL DEFAULT '',
             status     TEXT NOT NULL DEFAULT 'open',
-            -- 谁在实现（bot / 工作流实例）；'' = 还没人领（2026-12-09 加）。账本只有一级，父子那套已退役
-            owner      TEXT NOT NULL DEFAULT '',
             seq        INTEGER NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (task_id, id)
         );
         CREATE INDEX IF NOT EXISTS task_units_task ON task_units(task_id, seq);
+        -- 当前工作包（2026-12-12 用户定：批次升级成独立实体，迁移 102）。
+        -- 为什么要一张表：批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 /
+        -- worktree 与 PR）只能落在批上 —— 塞进某一条 unit 就是同一句话抄几份，改一处漏一处。
+        -- 引用**单向**：批次持有 requirements（unit id，有序 = 做的顺序），unit 不存 batch。
+        -- 一个任务同时只有一批：下面那条部分唯一索引是最后一道闸。
+        CREATE TABLE IF NOT EXISTS task_batches (
+            task_id      TEXT NOT NULL,
+            id           TEXT NOT NULL,
+            title        TEXT NOT NULL DEFAULT '',
+            requirements TEXT NOT NULL DEFAULT '[]',
+            plan         TEXT NOT NULL DEFAULT '',
+            todos        TEXT NOT NULL DEFAULT '[]',
+            accept       TEXT NOT NULL DEFAULT '',
+            invariant    TEXT NOT NULL DEFAULT '',
+            git          TEXT NOT NULL DEFAULT '{}',
+            -- 人的意见（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
+            notes        TEXT NOT NULL DEFAULT '[]',
+            status       TEXT NOT NULL DEFAULT 'active',
+            created_at   INTEGER NOT NULL,
+            closed_at    INTEGER,
+            PRIMARY KEY (task_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS task_batches_task ON task_batches(task_id, created_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS task_batches_one_active ON task_batches(task_id) WHERE status = 'active';
         -- 产物（2026-11-28）：一条能被点开、做完还在的东西 —— lab 地址 / 阶段文档 / PR / 截图。
         -- 为什么单独一张表而不是塞进消息：消息是流水（压缩会吞、翻页会走），产物是**清单**
         -- （要按名字找、要知道它还活着没）。寿命不同，存一处才谈得上「这个 lab 现在还在跑吗」。
@@ -1867,19 +1891,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             unit    TEXT
         );
         CREATE INDEX IF NOT EXISTS journal_room ON journal(room_id, seq);
-        -- 账本变更档案（2026-12-12，u253）：每次 unit_add / unit_update / unit_drop 一行。
-        --
-        -- 以前也是事件（task.unit.*），读端只有 unit_history —— 而这本档案**属于账本**：
-        -- 它答的是「这条需求改过什么」，一次按 task_id 查就够，没必要进事件流。
-        CREATE TABLE IF NOT EXISTS unit_events (
-            seq     INTEGER PRIMARY KEY AUTOINCREMENT,
-            task_id TEXT NOT NULL,
-            at      INTEGER NOT NULL,
-            -- 完整事件名（task.unit.added / .updated / .dropped）；读端按自己需要截前缀
-            event   TEXT NOT NULL,
-            data    TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS unit_events_task ON unit_events(task_id, seq);
     `);
     };
 
@@ -1945,17 +1956,17 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
-     * roomId → members[]（`members()` 与 `listRooms()` 共用）。
+     * roomId → members[]（`members()` 与 `listChats()` 共用）。
      *
      * **从 `bots.domain_id` 派生**（2026-12-10，u235 步 D）：一个领域一个 bot、单 bot 私聊，
      * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
      * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
      */
-    const readMembers = (): Record<string, RoomMember[]> => {
+    const readMembers = (): Record<string, ChatMember[]> => {
         // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
         // 顺序不参与判断（每个房间的数组只有一项），`created_at` 删掉后就不再排序了
         const rows = db.prepare('SELECT id FROM bots').all() as Array<{ id: string }>;
-        const out: Record<string, RoomMember[]> = {};
+        const out: Record<string, ChatMember[]> = {};
         for (const row of rows) (out[row.id] ??= []).push({ botId: row.id });
         return out;
     };
@@ -2086,10 +2097,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
         // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
         pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
-        focusUnit:
-            row['focus_unit'] === null || row['focus_unit'] === undefined || String(row['focus_unit']) === ''
-                ? null
-                : String(row['focus_unit']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
     });
@@ -2205,18 +2212,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     const readUnitRow = (row: Record<string, unknown>): UnitRecord => ({
         taskId: String(row['task_id']),
         id: String(row['id']),
-        accept: row['accept'] === null || row['accept'] === undefined ? '' : String(row['accept']),
-        plan: row['plan'] === null || row['plan'] === undefined ? '' : String(row['plan']),
         requirement: row['requirement'] === null || row['requirement'] === undefined ? '' : String(row['requirement']),
-        todos: parseUnitTodos(row['todos']),
-        reviewNotes: parseUnitReviewNotes(row['review_notes']),
         source:
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
                 : String(row['source_message_id']),
         status: String(row['status']) as UnitStatus,
         number: Number(row['number'] ?? 0),
-        owner: row['owner'] === null || row['owner'] === undefined ? '' : String(row['owner']),
         seq: Number(row['seq']),
         createdAt: Number(row['created_at']),
         updatedAt: Number(row['updated_at']),
@@ -2290,50 +2292,34 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // id **与号同源**（`u3` ⇔ `#3`）：身份只有一个，显示由号承担（2026-12-01 用户裁：
             // 「迁移到 number 吧」）。测试/导入可以显式给 id（`allowNewId`），其余一律系统分配。
             id: previous?.id ?? unit.id ?? '',
-            // 缺省沿用（改需求不该把已写好的验收口径抹掉）
-            accept: unit.accept ?? previous?.accept ?? '',
-            plan: unit.plan ?? previous?.plan ?? '',
             // 需求全文：显式给的优先，其次沿用库里的
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
-            todos: unit.todos ?? previous?.todos ?? [],
-            reviewNotes: unit.reviewNotes ?? previous?.reviewNotes ?? [],
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
             source: unit.source ?? previous?.source ?? '',
             status: unit.status,
-            owner: unit.owner ?? previous?.owner ?? '',
             seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
             updatedAt: unit.updatedAt ?? now,
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, accept, plan, requirement, todos, review_notes, source_message_id, status, owner, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO task_units (task_id, id, number, requirement, source_message_id, status, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET accept=?, plan=?, requirement=?, todos=?, review_notes=?, source_message_id=?, status=?, owner=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, status=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
-            record.accept,
-            record.plan,
             record.requirement,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.reviewNotes ?? []),
             record.source,
             record.status,
-            record.owner,
             record.seq,
             record.createdAt,
             record.updatedAt,
-            record.accept,
-            record.plan,
             record.requirement,
-            JSON.stringify(record.todos),
-            JSON.stringify(record.reviewNotes ?? []),
             record.source,
             record.status,
-            record.owner,
             record.updatedAt,
         );
         return record;
@@ -2343,6 +2329,300 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     const dropUnit = (taskId: string, unitId: string): boolean => {
         const result = db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
         return Number(result.changes) > 0;
+    };
+
+    // ── 当前工作包（task_batches）──────────────────────────────
+    //
+    // 为什么单开一套读写而不是继续用 `task_units.batch` 标签（2026-12-12 用户定）：
+    // 批级内容（这批怎么做 / 统一的勾 / 一次验完的场景 / 跨条不变量 / worktree 与 PR）
+    // 在标签模型里只能塞进某一条 unit，同一句话抄几份。
+
+    /** `task_batches.requirements` 列：JSON 数组，**有序**（顺序就是做的先后） */
+    const parseBatchRequirements = (value: unknown): string[] => {
+        if (typeof value !== 'string' || value.trim() === '') return [];
+        let raw: unknown;
+        try {
+            raw = JSON.parse(value);
+        } catch {
+            return [];
+        }
+        if (!Array.isArray(raw)) return [];
+        return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+    };
+
+    const parseBatchGit = (value: unknown): BatchGit => {
+        const empty: BatchGit = { worktree: '', branch: '', pr: '' };
+        if (typeof value !== 'string' || value.trim() === '') return empty;
+        let raw: unknown;
+        try {
+            raw = JSON.parse(value);
+        } catch {
+            return empty;
+        }
+        if (typeof raw !== 'object' || raw === null) return empty;
+        const row = raw as Record<string, unknown>;
+        const pick = (key: string): string => (typeof row[key] === 'string' ? String(row[key]) : '');
+        return { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
+    };
+
+    const readBatchNotes = (raw: unknown): BatchNote[] => {
+        if (typeof raw !== 'string' || raw === '') return [];
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+        if (!Array.isArray(parsed)) return [];
+        const out: BatchNote[] = [];
+        for (const item of parsed) {
+            if (typeof item !== 'object' || item === null) continue;
+            const row = item as Record<string, unknown>;
+            const state = String(row['state'] ?? 'todo');
+            out.push({
+                id: String(row['id'] ?? ''),
+                text: String(row['text'] ?? ''),
+                state: (state === 'check' || state === 'done' ? state : 'todo') as BatchNoteState,
+                reply: String(row['reply'] ?? ''),
+                at: Number(row['at'] ?? 0),
+            });
+        }
+        return out.filter((note) => note.id !== '');
+    };
+
+    const readBatchRow = (row: Record<string, unknown>): BatchRecord => ({
+        taskId: String(row['task_id']),
+        id: String(row['id']),
+        title: String(row['title'] ?? ''),
+        requirements: parseBatchRequirements(row['requirements']),
+        plan: String(row['plan'] ?? ''),
+        todos: parseUnitTodos(row['todos']),
+        accept: String(row['accept'] ?? ''),
+        invariant: String(row['invariant'] ?? ''),
+        git: parseBatchGit(row['git']),
+        notes: readBatchNotes(row['notes']),
+        status: String(row['status'] ?? 'active') as BatchStatus,
+        createdAt: Number(row['created_at']),
+        closedAt: row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']),
+    });
+
+    const readBatch = (taskId: string, batchId: string): BatchRecord | undefined => {
+        const row = db.prepare('SELECT * FROM task_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
+            | Record<string, unknown>
+            | undefined;
+        return row === undefined ? undefined : readBatchRow(row);
+    };
+
+    /** 当前批（`status='active'`）：部分唯一索引保证最多一条 */
+    const readActiveBatch = (taskId: string): BatchRecord | undefined => {
+        const row = db
+            .prepare("SELECT * FROM task_batches WHERE task_id = ? AND status = 'active' LIMIT 1")
+            .get(taskId) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : readBatchRow(row);
+    };
+
+    /** 批号（`1` / `2`…）：按任务递增，已关的号不回收（和 `#号` 同一个道理） */
+    const allocateBatchId = (taskId: string): string => {
+        const row = db
+            .prepare(
+                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+            )
+            .get(`batch:${taskId}`) as { n: number };
+        return String(row.n);
+    };
+
+    /**
+     * `requirements` 清洗：去空白 / 去重（保首次出现的顺序）/ 每一条都必须是这个任务里存在的 unit。
+     *
+     * 为何在这里校验而不是只在 RPC：开批的入口有好几条（工具 / RPC / 测试脚本），
+     * 只挡一条就是只挡了 UI 那条。
+     */
+    const normalizeRequirements = (taskId: string, ids: readonly string[]): string[] => {
+        const out: string[] = [];
+        for (const raw of ids) {
+            const id = raw.trim();
+            if (id === '' || out.includes(id)) continue;
+            if (readUnit(taskId, id) === undefined) throw new Error(`批次里引用了不存在的需求：${id}`);
+            out.push(id);
+        }
+        return out;
+    };
+
+    const writeBatch = (input: BatchInput): BatchRecord => {
+        const previous = input.id === undefined ? undefined : readBatch(input.taskId, input.id);
+        if (input.id !== undefined && previous === undefined) {
+            throw new Error(`批次不存在：${input.id}（开新的一批不要传 id）`);
+        }
+        const status = input.status ?? previous?.status ?? 'active';
+        if (!isBatchStatus(status)) throw new Error(`批次状态不合法：${status}（只有 ${BATCH_STATUSES.join(' / ')}）`);
+        // 一个任务同时只有一批：先给友好报错（索引是最后一道闸）
+        if (status === 'active') {
+            const other = readActiveBatch(input.taskId);
+            if (other !== undefined && other.id !== previous?.id) {
+                throw new Error(
+                    `这个任务已经有当前批次「批 ${other.id} · ${other.title === '' ? other.requirements.length + ' 条' : other.title}」——` +
+                        '先收批或关掉它，再开新的（同一任务不同时存在两批）',
+                );
+            }
+        }
+        const now = Date.now();
+        const id = previous?.id ?? allocateBatchId(input.taskId);
+        const record: BatchRecord = {
+            taskId: input.taskId,
+            id,
+            title: input.title ?? previous?.title ?? '',
+            requirements:
+                input.requirements === undefined
+                    ? previous?.requirements ?? []
+                    : normalizeRequirements(input.taskId, input.requirements),
+            plan: input.plan ?? previous?.plan ?? '',
+            todos: input.todos ?? previous?.todos ?? [],
+            accept: input.accept ?? previous?.accept ?? '',
+            invariant: input.invariant ?? previous?.invariant ?? '',
+            git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...(input.git ?? {}) },
+            notes: input.notes ?? previous?.notes ?? [],
+            status,
+            createdAt: previous?.createdAt ?? input.createdAt ?? now,
+            closedAt:
+                status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
+        };
+        db.prepare(
+            'INSERT INTO task_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, notes, status, created_at, closed_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
+                'invariant=?, git=?, notes=?, status=?, closed_at=?',
+        ).run(
+            record.taskId,
+            record.id,
+            record.title,
+            JSON.stringify(record.requirements),
+            record.plan,
+            JSON.stringify(record.todos),
+            record.accept,
+            record.invariant,
+            JSON.stringify(record.git),
+            JSON.stringify(record.notes),
+            record.status,
+            record.createdAt,
+            record.closedAt,
+            record.title,
+            JSON.stringify(record.requirements),
+            record.plan,
+            JSON.stringify(record.todos),
+            record.accept,
+            record.invariant,
+            JSON.stringify(record.git),
+            JSON.stringify(record.notes),
+            record.status,
+            record.closedAt,
+        );
+        return record;
+    };
+
+    /** 找要操作的那一批：给了 id 用 id，没给就是当前批 */
+    const batchOrThrow = (taskId: string, batchId?: string): BatchRecord => {
+        const batch = batchId === undefined ? readActiveBatch(taskId) : readBatch(taskId, batchId);
+        if (batch === undefined) {
+            throw new Error(batchId === undefined ? '这个任务现在没有当前批次' : `批次不存在：${batchId}`);
+        }
+        return batch;
+    };
+
+    /**
+     * 收批：todo 全勾的一批，一次把 requirements 里还 open 的都关掉，然后这批 `closed`。
+     *
+     * 没勾完就报错（不替 bot 勾 todo：那是「谁干的活」的证据）；关单条仍走人的 `units.accept`，
+     * 收批只是把「点 N 次」变成「点 1 次」。关掉的条目里若有当前焦点，顺手清聚焦 ——
+     * 否则会留下「聚焦到一条已关的卡」这种脏值。
+     */
+    const acceptBatchUnits = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
+        const batch = batchOrThrow(taskId, batchId);
+        if (batch.status !== 'active') throw new Error(`批 ${batch.id} 已经收过了`);
+        const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
+        if (pendingNotes.length > 0) {
+            throw new Error(
+                `批 ${batch.id} 还有 ${String(pendingNotes.length)} 条批注没收掉（「${(pendingNotes[0]?.text ?? '').slice(0, 40)}」）` +
+                    '——先按批注改完、人复查收掉，再收批',
+            );
+        }
+        const pendingTodo = batch.todos.filter((todo) => !todo.done);
+        if (pendingTodo.length > 0) {
+            throw new Error(
+                `批 ${batch.id} 还有 ${String(pendingTodo.length)} 项 todo 没勾完（「${pendingTodo[0]?.text ?? ''}」）——先勾完再收`,
+            );
+        }
+        const closed: string[] = [];
+        for (const unitId of batch.requirements) {
+            const unit = readUnit(taskId, unitId);
+            if (unit === undefined || unit.status === 'closed') continue;
+            writeUnit({ ...unit, status: 'closed' });
+            closed.push(unitId);
+        }
+        const next = writeBatch({ taskId, id: batch.id, status: 'closed', closedAt: Date.now() });
+        return { batch: next, closed };
+    };
+
+    /** 批内下一个批注号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
+    const nextBatchNoteId = (notes: readonly BatchNote[]): string =>
+        `n${String(notes.reduce((max, note) => Math.max(max, Number(note.id.replace(/\D/g, '') || 0)), 0) + 1)}`;
+
+    /**
+     * 人写一条批注（2026-12-13 用户裁：只在批次卡上写，永远对整批）。
+     *
+     * 顺手把批里**还 open 的条目**退回去？不退 —— 批注是「这批的活没验收通过」，
+     * 收批本来就被它挡着；单条状态只跟着「做没做完」，不跟「验收过没过」。
+     */
+    const annotateBatchNoteRow = (taskId: string, text: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const body = text.trim();
+        if (body === '') throw new Error('批注不能为空 —— 说清楚哪里不行');
+        const note: BatchNote = {
+            id: nextBatchNoteId(batch.notes),
+            text: body,
+            state: 'todo',
+            reply: '',
+            at: Date.now(),
+        };
+        return writeBatch({ taskId, id: batch.id, notes: [...batch.notes, note] });
+    };
+
+    /** bot 盖章：`todo → check`（不许跳级：没改完就不能说改完了） */
+    const replyBatchNoteRow = (taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const note = batch.notes.find((item) => item.id === noteId);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        if (note.state !== 'todo') throw new Error(`这条批注不在「待改」状态（现在是 ${note.state}），不用再盖章`);
+        const body = reply.trim();
+        if (body === '') throw new Error('盖章要写一句「改在哪」—— 人抬头才知道回来复查什么');
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'check', reply: body } : item)),
+        });
+    };
+
+    /** 人收掉：`check → done`（收掉是人的动作，bot 动不了） */
+    const resolveBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const note = batch.notes.find((item) => item.id === noteId);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        if (note.state === 'done') throw new Error('这条批注已经收掉了');
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            notes: batch.notes.map((item) => (item.id === noteId ? { ...item, state: 'done' } : item)),
+        });
+    };
+
+    const dropBatchRequirementUnit = (taskId: string, unitId: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        if (!batch.requirements.includes(unitId)) throw new Error(`${unitId} 不在批 ${batch.id} 里`);
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            requirements: batch.requirements.filter((id) => id !== unitId),
+        });
     };
 
     /** 内容是否真的变了（changed 才盖 updated_at、才重写 task.md） */
@@ -2356,9 +2636,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         a.closedAt === b.closedAt &&
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
         // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
-        a.pinnedAt === b.pinnedAt &&
-        // 聚焦同理：换聚焦是这一轮真正发生的事，不该被「内容没变」吞掉
-        a.focusUnit === b.focusUnit;
+        a.pinnedAt === b.pinnedAt;
 
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
@@ -2392,7 +2670,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
             // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
             pinnedAt: task.pinnedAt ?? null,
-            focusUnit: task.focusUnit ?? null,
             updatedAt: task.updatedAt ?? Date.now(),
         };
         // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
@@ -2404,11 +2681,11 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             writeLegacyIdentity(task.id, 'task', createdAt);
             db.prepare(
-                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, focus_unit, created_at, updated_at) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                     'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
                     'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
-                    'pinned_at=excluded.pinned_at, focus_unit=excluded.focus_unit, updated_at=excluded.updated_at',
+                    'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
             ).run(
                 task.id,
                 number,
@@ -2420,7 +2697,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 task.status,
                 task.closedAt ?? null,
                 task.pinnedAt ?? null,
-                task.focusUnit ?? null,
                 createdAt,
                 updatedAt,
             );
@@ -2542,8 +2818,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
                     pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
-                    // 老 rooms 没有聚焦这一维；老库里的「doing」由 065 折算成聚焦指针
-                    focusUnit: null,
+                    // 老 rooms 没有聚焦这一维（2026-12-13：单条焦点已退役）
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
                     updatedAt: createdAt,
@@ -2552,7 +2827,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 /*
                  * 历史上有过其它类型（stock / 插件容器）：**不进任何域表，也不再留身份行**
                  * （2026-12-11，u249：`entities` 已删）。这类房间今天没有任何读端 ——
-                 * `listRooms()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
+                 * `listChats()` 只从 projects / tasks / flow_runs 拼 —— 所以留一行身份
                  * 唯一的作用是让「它存在」这件事有个地方可查，而那件事已经没人问。
                  */
                 console.error(`[migrate] 跳过非任务 / 项目的老房间 ${id}（type=${type}）：没有域表可落`);
@@ -3083,14 +3358,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // **必须 best-effort** —— 识别只值一条附注，绝不能因为它把消息本身弄丢。
             try {
                 const text = textOfItem(item);
-                // 2026-11-30 用户裁：「全局产物是不是考虑去掉，必须属于一个目标，不然越来越多」——
-                // 所以**定不出归属就不记**：一批没有主人的地址只会把清单撑大，谁也不会去清理。
-                // 归属 = 任务的聚焦指针（`focus_unit`）；没有就跳过（agent 可以事后用 `work_artifact` 显式挂）。
-                const unitId = text === '' ? '' : focusedUnitOf(db, roomId);
-                if (unitId !== '') {
+                // 归属：单条焦点退役（2026-12-13）之后没有「这一轮在做哪条」，所以**不再猜** ——
+                // 自动识别的地址只按任务记（`unitId = ''`，任务级产物）。
+                // 要挂到具体条目上，agent 显式用 `work_artifact`（判据没变：定不出归属就不假装定得出）。
+                if (text !== '') {
                     recordArtifacts(db, {
                         entityId: roomId,
-                        unitId,
+                        unitId: '',
                         messageId: item.id,
                         text,
                         at: item.at,
@@ -3297,26 +3571,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             if (dataRoot !== undefined && task !== undefined) mirror(() => appendJournalLine(dataRoot, task, entry));
             return entry;
         },
-        appendUnitEvent(input: { taskId: string; event: string; data: unknown; at?: number }): number {
-            const result = db
-                .prepare('INSERT INTO unit_events (task_id, at, event, data) VALUES (?,?,?,?)')
-                .run(input.taskId, input.at ?? Date.now(), input.event, JSON.stringify(input.data ?? {}));
-            return Number(result.lastInsertRowid);
-        },
-        unitEventsOf(taskId: string, limit = 30) {
-            const rows = db
-                .prepare('SELECT seq, at, event, data FROM unit_events WHERE task_id = ? ORDER BY seq DESC LIMIT ?')
-                .all(taskId, limit) as Array<Record<string, unknown>>;
-            return rows.map((row) => {
-                let data: unknown = {};
-                try {
-                    data = JSON.parse(String(row['data']));
-                } catch {
-                    /* 坏 data 不该让整串档案读不出来 */
-                }
-                return { seq: Number(row['seq']), at: Number(row['at']), event: String(row['event']), data };
-            });
-        },
         journalOf(roomId: string, limit = 24): JournalEntry[] {
             /*
              * 读 `journal` 表（2026-12-12，u252）。历史行由迁移 094 从 `events` 搬过来
@@ -3440,7 +3694,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const dropped = new Set(settled.slice(0, Math.max(0, settled.length - ASK_KEEP_SETTLED)).map((record) => record.askId));
             return records.filter((record) => !dropped.has(record.askId));
         },
-        deleteRoom(roomId: string): void {
+        deleteChat(roomId: string): void {
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
             const task = dataRoot === undefined ? undefined : readTask(roomId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
@@ -3469,8 +3723,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
             // 这里不再有它的清理行。）
             db.prepare(`DELETE FROM journal WHERE ${journalBotColumn()} = ?`).run(roomId);
-            // 账本变更档案同理（2026-12-12，u253）：它的键是 task_id，删任务时要一起清
-            db.prepare('DELETE FROM unit_events WHERE task_id = ?').run(roomId);
             // bot 上下文（2026-12-12，u256）：一房一 bot 之后 bot id = 房间 id，删房要连它一起清
             db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(roomId);
             db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(roomId);
@@ -3494,7 +3746,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 不用 mirror 包：removeRoomOutputs 自己吞掉所有失败（删不掉不让删房间失败）
             if (dataRoot !== undefined) removeRoomOutputs(dataRoot, roomId);
         },
-        members(): Record<string, RoomMember[]> {
+        members(): Record<string, ChatMember[]> {
             return readMembers();
         },
         entityOf(id: string): EntityRecord | undefined {
@@ -3555,12 +3807,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .run(from, to, kind);
             return Number(result.changes) > 0;
         },
-        rawUnit(taskId: string, unitId: string): Record<string, unknown> | undefined {
-            const row = db.prepare('SELECT * FROM task_units WHERE task_id = ? AND id = ?').get(taskId, unitId) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : { ...row };
-        },
         listUnits(taskId: string): UnitRecord[] {
             const rows = db.prepare('SELECT * FROM task_units WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
                 Record<string, unknown>
@@ -3573,24 +3819,38 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         saveUnit(unit: UnitInput): UnitRecord {
             return writeUnit(unit);
         },
-        unitFocusOf(taskId: string): string | null {
-            const row = db.prepare('SELECT focus_unit FROM tasks WHERE id = ?').get(taskId) as
-                | { focus_unit: string | null }
-                | undefined;
-            return row === undefined || row.focus_unit === null ? null : String(row.focus_unit);
-        },
-        setUnitFocus(taskId: string, unitId: string | null): void {
-            const task = readTask(taskId);
-            if (task === undefined) throw new Error(`任务不存在：${taskId}`);
-            if (unitId !== null) {
-                const unit = readUnit(taskId, unitId);
-                if (unit === undefined) throw new Error(`没有这条需求：${unitId}（先 unit_list 看现在的账本）`);
-                if (unit.status !== 'open') throw new Error(`${unitId} 已经关闭，不能再聚焦（重开它再说）`);
-            }
-            writeTask({ ...task, focusUnit: unitId });
-        },
         removeUnit(taskId: string, unitId: string): boolean {
             return dropUnit(taskId, unitId);
+        },
+        activeBatchOf(taskId: string): BatchRecord | undefined {
+            return readActiveBatch(taskId);
+        },
+        listBatches(taskId: string): BatchRecord[] {
+            const rows = db
+                .prepare('SELECT * FROM task_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC')
+                .all(taskId) as Array<Record<string, unknown>>;
+            return rows.map(readBatchRow);
+        },
+        batchOf(taskId: string, batchId: string): BatchRecord | undefined {
+            return readBatch(taskId, batchId);
+        },
+        saveBatch(input: BatchInput): BatchRecord {
+            return writeBatch(input);
+        },
+        acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } {
+            return acceptBatchUnits(taskId, batchId);
+        },
+        annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
+            return annotateBatchNoteRow(taskId, text, batchId);
+        },
+        replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord {
+            return replyBatchNoteRow(taskId, noteId, reply, batchId);
+        },
+        resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
+            return resolveBatchNoteRow(taskId, noteId, batchId);
+        },
+        dropBatchRequirement(taskId: string, unitId: string, batchId?: string): BatchRecord {
+            return dropBatchRequirementUnit(taskId, unitId, batchId);
         },
         linksOf(id: string): LinkSets {
             const outRows = db
@@ -3610,10 +3870,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 生命周期状态在 **bot 行**上（2026-12-10，u239：`room_status` 退役）。
          *
          * 「这一摊停没停」本来就是 bot 的事：领域就是 bot，房间状态与 bot 状态是同一个人。
-         * 读接口沿用旧名（调用方只有 `BotActor.recover`），语义从「房间状态」变成「这个 bot 的状态」。
+         * 读接口沿用旧名（调用方只有 `BotRuntime.recover`），语义从「房间状态」变成「这个 bot 的状态」。
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
-        roomStatusOf(roomId: string): RoomStatus {
+        chatStatusOf(roomId: string): ChatStatus {
             /*
              * 工作流房：状态来自 **run 自己**（2026-12-11 一房一 bot）。
              *
@@ -3637,41 +3897,36 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const value = row?.state;
             return value === 'paused' || value === 'stopped' ? value : 'active';
         },
-        setRoomStatus(roomId: string, status: RoomStatus): void {
+        setRoomStatus(roomId: string, status: ChatStatus): void {
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
             db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, roomId);
         },
-        saveRoom(room: Room): void {
+        saveChat(room: Chat): void {
             if (room.type === 'project') {
                 writeProject(roomToProject(room));
                 return;
             }
             if (room.type === 'task') {
-                /*
-                 * 聚焦指针要**续着走**：`saveRoom` 在启动 bootstrap / 改名 / 改状态时都会被叫，
-                 * 而 `roomToTask` 是从 Room 的 data 拼的（老 rooms 里根本没有「聚焦」这一维）——
-                 * 直接写会把 `tasks.focus_unit` 写成 null，于是「重启一次聚焦就没了」。
-                 * 所以这里的口径是：这行任务已存在就沿用它的聚焦，新任务才是「没聚焦」。
-                 */
-                const existing = readTask(room.id);
-                writeTask({ ...roomToTask(room), focusUnit: existing?.focusUnit ?? null });
+                // 2026-12-13 合并 main（第二次）：main 那段是「聚焦指针续着走」的修补，而本分支已把单条焦点
+                // 退役（u6：工作范围就是当前批），`tasks.focus_unit` 连同这个修补一起没了 —— 取本分支。
+                writeTask(roomToTask(room));
                 return;
             }
             if (room.type === 'workflow') {
                 /*
                  * 工作流房：**没有自己的行要写** —— 它的真源是 `flow_runs`（标题 / 步骤 / 游标
-                 * 都在那里），`listRooms()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
+                 * 都在那里），`listChats()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
                  * 这里连身份行都不用落：`flow_runs` 里那一行就是「这个房存在」的答案。
                  */
                 return;
             }
             throw new Error(
-                `Room 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
+                `Chat 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
             );
         },
-        listRooms(): Room[] {
+        listChats(): Chat[] {
             const members = readMembers();
-            const out: Array<{ createdAt: number; room: Room }> = [];
+            const out: Array<{ createdAt: number; room: Chat }> = [];
             const projects = db.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as Array<
                 Record<string, unknown>
             >;
@@ -3790,6 +4045,40 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state IN ('pending','working') GROUP BY entity_id",
                 )
                 .all() as Array<Record<string, unknown>>;
+            const out: Record<string, number> = {};
+            for (const row of rows) {
+                const n = Number(row['n']);
+                if (Number.isFinite(n) && n > 0) out[String(row['entity_id'])] = n;
+            }
+            return out;
+        },
+        interruptedByRoom(bootAt: number): Record<string, number> {
+            /*
+             * 一条 SQL 说完「上次因重启断掉」：
+             *   · `pending` —— 排上队，但本进程起来后没再动过（`updated_at` 早于启动时刻）；
+             *   · `working` —— 已取走开始跑，轮还没收尾（`turns.ended_at IS NULL`），
+             *     且轮开始于本进程之前（`started_at < bootAt`）。
+             *
+             * 为什么必须 `EXISTS turns` 而不是 `LEFT JOIN … ended_at IS NULL`（2026-12-13 实测）：
+             * `turns` 是 2026-12-11 才建的，**那之前的轮根本没有行** —— 生产库里 9 条、
+             * lab 库里 1 条早就死掉的 `working` 投递 join 不上任何轮。`LEFT JOIN` 的空值会被
+             * 当成「没收尾」，于是清单里全是历史错误会话（用户报的正是这个现象）；
+             * `EXISTS` 要求「真的有一轮没收尾」，历史行一律不出现。
+             *
+             * 轮已收尾但投递没来得及标 delivered（H4：崩在 journal.commit 与标 delivered
+             * 之间）⇒ `ended_at IS NOT NULL` ⇒ 自然排除，不再需要调用方读 journal 兜底。
+             */
+            const rows = db
+                .prepare(
+                    `SELECT d.entity_id AS entity_id, COUNT(*) AS n FROM deliveries d
+                     WHERE (d.state = 'pending' AND d.updated_at < ?)
+                        OR (d.state = 'working' AND EXISTS (
+                              SELECT 1 FROM turns t
+                              WHERE t.entity_id = d.entity_id AND t.bot_id = d.bot_id AND t.turn_id = d.turn_id
+                                AND t.ended_at IS NULL AND t.started_at < ?))
+                     GROUP BY d.entity_id`,
+                )
+                .all(bootAt, bootAt) as Array<Record<string, unknown>>;
             const out: Record<string, number> = {};
             for (const row of rows) {
                 const n = Number(row['n']);
@@ -3952,7 +4241,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .run(roomId, turnId, botId);
             return Number(result.changes);
         },
-        roomEntries(roomId: string): RoomEntry[] {
+        chatEntries(roomId: string): TimelineEntry[] {
             /*
              * 只解析**可能成为条目**的那些行（2026-12-11，u248）。
              *

@@ -36,6 +36,8 @@ describe('installTracing → OTLP', () => {
             home,
             launch: 'test',
             env: 'test',
+            // 测试一律全采（真实配置里这个布尔由 `config.traceSampleAll` 给）
+            sampleAll: true,
             envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}` },
         });
         expect(tracing.enabled).toBe(true);

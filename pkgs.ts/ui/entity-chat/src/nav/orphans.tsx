@@ -6,7 +6,7 @@
 // 容器下面的工作流 room 不算孤儿：它们的入口由父容器那一行画（`children.tsx`，与项目树同一份）。
 // 只有「父容器没被画出来」（已关闭 / 被置顶到顶部 / 数据丢了）时才落到这里 —— 入口不能凭空消失。
 
-import { RoomRow } from '../components/RoomRow';
+import { ChatRow } from '../components/ChatRow';
 import { isHiddenFromNav, visibleInProjectTree, visibleInTree } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
@@ -65,7 +65,7 @@ function OrphansBlock({ context }: { context: NavContext }) {
             {open && <div className="px-2 pb-1 text-[11px] text-muted-foreground">未归属</div>}
             {orphans.map((room) => (
                 <div key={room.id}>
-                    <RoomRow room={room} compact={!open} onRequestDelete={host.onRequestDelete} />
+                    <ChatRow room={room} compact={!open} onRequestDelete={host.onRequestDelete} />
                     {/* 父容器没被画出来（已关闭 / 已置顶）的工作流落在这里 —— 它名下的 run 也要有行，
                         否则「任务关了，工作流就再也点不进去」。 */}
                     <WorkflowChildren

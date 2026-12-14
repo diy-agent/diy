@@ -1,7 +1,7 @@
 // store-item-narrow.test.ts —— 读条目时**别把整房都 JSON.parse 一遍**（u248）。
 //
 // 两条钉住：
-//   · `roomEntries()` 只认 `type: 'chat'`（工具条目占生产库 2/3，以前每次造 actor 白解析几百 MB）；
+//   · `chatEntries()` 只认 `type: 'chat'`（工具条目占生产库 2/3，以前每次造 actor 白解析几百 MB）；
 //   · `maxOrderTurnOf()` 与「把条目全读出来再取 max」逐字相等（它替掉了 `ensureInit` 的全表扫描）。
 
 import { describe, expect, it } from 'vitest';
@@ -33,14 +33,14 @@ const tool = (id: string, seq: number, order: number, turn: number): Record<stri
 });
 
 describe('条目读取只碰该碰的行（u248）', () => {
-    it('roomEntries 与「全量派生」结果一致，且工具条目不影响它', () => {
+    it('chatEntries 与「全量派生」结果一致，且工具条目不影响它', () => {
         const store = openStore(':memory:');
         const room = 'task:t1';
         store.appendItem(room, chat('u-1', 0, 1, 1, '第一句') as never);
         store.appendItem(room, tool('tool-1', 1, 2, 1) as never);
         store.appendItem(room, chat('c-turn-1-bot', 2, 3, 1, '结论') as never);
 
-        const entries = store.roomEntries(room);
+        const entries = store.chatEntries(room);
         expect(entries.map((entry) => entry.text)).toEqual(['第一句', '结论']);
         store.db.close();
     });
@@ -67,7 +67,7 @@ describe('条目读取只碰该碰的行（u248）', () => {
     it('空房间：两个最大值都是 0（不抛）', () => {
         const store = openStore(':memory:');
         expect(store.maxOrderTurnOf('task:none')).toEqual({ order: 0, turn: 0 });
-        expect(store.roomEntries('task:none')).toEqual([]);
+        expect(store.chatEntries('task:none')).toEqual([]);
         store.db.close();
     });
 });

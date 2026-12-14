@@ -30,7 +30,7 @@ const DEFAULT_COLOR = '#a1a1aa';
 /**
  * 各领域类型的出厂值。
  *
- * 词表与 `Room.type` 一致（project / task / flow-stage / global 为主，
+ * 词表与 `Chat.type` 一致（project / task / flow-stage / global 为主，
  * 插件类型自己定 —— 认不出的一律走兜底，不报错）。
  */
 const TRAITS: Readonly<Record<string, BotTraits>> = {

@@ -28,6 +28,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
+        "@diy-agent/skills": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api": "^1.10.0",

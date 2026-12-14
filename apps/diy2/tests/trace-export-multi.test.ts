@@ -52,6 +52,7 @@ describe('多出口 + 隔离', () => {
             home,
             launch: 'test',
             env: 'test',
+            sampleAll: true,
             envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(goodPort)}` },
         });
         // 真的装了两条（不是「配了两个只用一个」）

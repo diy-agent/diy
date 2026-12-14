@@ -1,7 +1,7 @@
-// room.test.ts —— 房间（BotActor）的领域行为。
+// room.test.ts —— 房间（BotRuntime）的领域行为。
 //
 // 这里不碰 HTTP、不碰 SSE、不碰真模型：用内存 sqlite + 脚本化 run。
-// 要锁的是「Room 这一个概念」：路由、回合、结论、投递、成员覆盖。
+// 要锁的是「Chat 这一个概念」：路由、回合、结论、投递、成员覆盖。
 
 import { botOf } from '@diy-agent/protocol';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
@@ -12,9 +12,9 @@ import { runAgent, type RunOptions } from '../../src/agent';
 import type { Compactor } from '../../src/compaction';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
-import { BotActor } from '../../src/bot-actor';
+import { BotRuntime } from '../../src/bot-runtime';
 import type { AttachmentReader } from '../../src/session-images';
-import type { AgentEvent, Bot, Item, Room, RoomEvent } from '../../src/types';
+import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
 
 export const BOT_A: Bot = {
     // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行
@@ -58,10 +58,10 @@ export async function waitFor(check: () => boolean, timeout = 5000): Promise<voi
 }
 
 export interface Harness {
-    room: BotActor;
+    room: BotRuntime;
     store: Store;
-    spec: Room;
-    events: RoomEvent[];
+    spec: Chat;
+    events: ChatEvent[];
     runs: string[];
     /** 每次 run 收到的上下文（与 `runs` 同序） */
     seen: RunOptions['messages'][];
@@ -74,7 +74,7 @@ export interface Harness {
     modelCalls: MockLanguageModelV3[];
     items(): Item[];
     /** 直接订阅房间事件（无网络传输用） */
-    subscribe(listener: (event: RoomEvent) => void): () => void;
+    subscribe(listener: (event: ChatEvent) => void): () => void;
     /** 用同一个 sqlite 重建房间（等价于重启进程） */
     rebuild(): Harness;
 }
@@ -86,10 +86,10 @@ export function makeRoom(
     options: {
         hang?: boolean;
         reply?: (bot: Bot) => string;
-        members?: Room['members'];
+        members?: Chat['members'];
         store?: Store;
         /** 重启场景：用落库的那份 spec（名字/模型都是上次改过的值） */
-        spec?: Room;
+        spec?: Chat;
         /** 自定义 run（要调工具的场景用：ask 挂起 / 取消） */
         run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
         /**
@@ -158,7 +158,7 @@ export function makeRoom(
         );
     }
 
-    const spec: Room = options.spec ?? {
+    const spec: Chat = options.spec ?? {
         id: 'room:1',
         type: 'project',
         data: { name: 'demo' },
@@ -168,7 +168,7 @@ export function makeRoom(
      * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问
      * 「这个房存在吗」（`readEntity`），而它现在查的是 tasks / projects / flow_runs。
      *
-     * 以前这里只插一行 `entities` 身份（省掉建项目，免得 `listRooms()` 多出一个房间）。
+     * 以前这里只插一行 `entities` 身份（省掉建项目，免得 `listChats()` 多出一个房间）。
      * 身份表删掉之后，夹具改用**一行 tasks**：它既回答「这个房存在」，又不会像 `projects`
      * 那样让「遍历所有房间投递」的用例多收到一条。
      */
@@ -183,8 +183,8 @@ export function makeRoom(
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 
-    const events: RoomEvent[] = [];
-    const listeners = new Set<(event: RoomEvent) => void>();
+    const events: ChatEvent[] = [];
+    const listeners = new Set<(event: ChatEvent) => void>();
     const runs: string[] = [];
     const models: string[] = [];
     /** 每次 run 拿到的上下文（信封判据就取在它上面，见 room-envelope.test.ts） */
@@ -269,7 +269,7 @@ export function makeRoom(
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
     const run = options.run ?? (options.realAgent === true ? realRun : scripted);
 
-    const room = new BotActor({
+    const room = new BotRuntime({
         spec,
         store,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
@@ -278,11 +278,11 @@ export function makeRoom(
         bots: () =>
             options.bots === undefined
                 ? (() => {
-                      const rooms = new Map(store.listRooms().map((room) => [room.id, room] as const));
+                      const chats = new Map(store.listChats().map((room) => [room.id, room] as const));
                       return store.listBots().map((row) => {
                           const fixture = roles.find((bot) => bot.id === row.id);
                           // 名字与 server 同一口径：依附对象的名字；认不出退成 `bot`
-                          const room = rooms.get(row.domainId ?? '');
+                          const room = chats.get(row.domainId ?? '');
                           const label = room === undefined ? '' : String(room.data['name'] ?? room.data['title'] ?? '');
                           return botOf(row, label !== '' ? label : (fixture?.name ?? 'bot'), {
                               color: fixture?.color,
@@ -316,9 +316,9 @@ export function makeRoom(
         seen,
         models,
         modelCalls,
-        // 模拟进程重启：同一个 store 重新装配一个 BotActor（房间元数据也从库里读）
+        // 模拟进程重启：同一个 store 重新装配一个 BotRuntime（房间元数据也从库里读）
         rebuild: () =>
-            makeRoom({ ...options, store, spec: store.listRooms().find((room) => room.id === spec.id) ?? spec }),
+            makeRoom({ ...options, store, spec: store.listChats().find((room) => room.id === spec.id) ?? spec }),
         items: () => store.itemsOf(spec.id),
         subscribe: (listener) => {
             listeners.add(listener);

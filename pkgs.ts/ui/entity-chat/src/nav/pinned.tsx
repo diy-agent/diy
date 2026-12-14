@@ -9,7 +9,7 @@
 import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
 import * as React from 'react';
 
-import { RoomRow } from '../components/RoomRow';
+import { ChatRow } from '../components/ChatRow';
 import { pinnedTasksOf } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useRooms } from '../store';
@@ -56,7 +56,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
         return (
             <div className="mb-1 border-b pb-1" data-sidebar-pinned>
                 {pinned.map((task) => (
-                    <RoomRow key={task.id} room={task} compact onRequestDelete={host.onRequestDelete} />
+                    <ChatRow key={task.id} room={task} compact onRequestDelete={host.onRequestDelete} />
                 ))}
             </div>
         );
@@ -92,7 +92,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
                         const projectId = task.projectId;
                         return (
                             <div key={task.id}>
-                                <RoomRow
+                                <ChatRow
                                     room={task}
                                     compact={false}
                                     // 任务从项目树挪到了这里（去重），归属只能写在行上

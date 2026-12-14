@@ -120,8 +120,8 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
             scanned += 1;
             const attrs = (parsed.attrs ?? undefined) as Record<string, unknown> | undefined;
             if (attrs === undefined) continue;
-            const roomOf = str(attrs['gen_ai.conversation.id']) ?? str(attrs['diy2.room.id']);
-            if (roomOf !== roomId) continue;
+            const chatOf = str(attrs['gen_ai.conversation.id']) ?? str(attrs['diy2.room.id']);
+            if (chatOf !== roomId) continue;
             const at = str(parsed.at);
             const traceId = str(parsed.trace_id);
             const spanId = str(parsed.span_id);

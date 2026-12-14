@@ -29,7 +29,7 @@ import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /** 产物里的 app 标识（`/api/info` 自报、注册表 `app` 字段、探活判据共用一处） */
 export const APP_ID = 'diy2';
@@ -118,6 +118,28 @@ export interface Diy2Config {
     /** 启动时自动恢复未投递消息：auto = 恢复（生产缺省）；off = 不恢复（沙箱缺省） */
     resume: ResumeMode;
     /**
+     * 数据根本身就是生产根（`isProdHome`）。
+     *
+     * 判据**只在 `isProdHome` 一处**；其它模块（dev 入口、日志自报）读这个布尔，
+     * 不再各自比路径（2026-12-13 用户：「把状态维护放到自己的逻辑里，改到由 config 判断」）。
+     */
+    homeIsProd: boolean;
+    /**
+     * 端口被占时允不允许漂移。
+     *
+     * 依据是**对外监听的端口**：生产门牌固定（外部工具 / launchd 都认它），
+     * 漂了就等于抣了门牌；非生产的缺省 / 记录端口本来就是「上次顺手用的」——
+     * 被占了换一个不算意外（`cli` / `env` 显式点名的端口不在此列，撞了就该报错）。
+     */
+    portDrift: boolean;
+    /**
+     * 观测是否**全采**（不抽稀）。
+     *
+     * 依据是**观测**：本地 / lab 验埋点时要看全，不希望「恰好被抽掉」；
+     * 只有生产按比例抽。读这个布尔，trace 层不再自己比 env 字符串。
+     */
+    traceSampleAll: boolean;
+    /**
      * model.yaml 的路径 —— **恒等于** `<home>/model.yaml`（本实例自己的数据根）。
      *
      * 为什么是「恒给」而不是「找到才算」：entity-runtime 的解析链是
@@ -134,7 +156,7 @@ export interface Diy2Config {
      *
      * 两类压缩都读它：
      *   · 手动 —— 面板滑块的缺省位置；
-     *   · 自动 —— `BotEngine.budgetWith()` 的兜底值；真触发条件仍是窗口水位
+     *   · 自动 —— `TurnEngine.budgetWith()` 的兜底值；真触发条件仍是窗口水位
      *     （窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发），保留量只是切点处的兜底。
      */
     compact: {
@@ -189,19 +211,6 @@ export function defaultLaunch(mode: Diy2Env): string {
     if (mode === 'production') return 'prod';
     if (mode === 'test') return 'test';
     return 'lab';
-}
-
-/**
- * 「生产入口 + 非生产数据根」时的标签：取数据根目录名（`run/diy2/lab` → `lab`）。
- *
- * 为什么：`bin/diy2 web --home run/diy2/lab` 不带 `--launch` 时，按 env 缺省会叫 `prod` ——
- * 于是自报成了「开发/prod home=…/run/diy2/lab」，跟包级入口（`apps/diy2/sha.sh lab` 传
- * `--launch lab`）叫法不一，同一条命令的两种发起方式在注册表里成了两个标签。
- * 目录名不合法 / 是根目录 → 回落缺省，不硬凑。
- */
-function sandboxLaunch(home: string): string | undefined {
-    const name = basename(home);
-    return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ? name : undefined;
 }
 
 /**
@@ -425,11 +434,10 @@ export async function resolveConfig(opts?: {
         explicit: overrides.home,
         allowProdHome: overrides.allowProdHome,
     });
-    // 标签在 home **之后**定：生产入口配沙箱数据根时，标签就取那个目录名（见 sandboxLaunch）。
-    const launch =
-        overrides.launch?.trim() ||
-        (mode === 'production' && !isProdHome(home) ? sandboxLaunch(home) : undefined) ||
-        defaultLaunch(mode);
+    // 标签只由 `--launch` / mode 决定（2026-12-13 用户裁：删掉「拿数据根目录名当标签」那段）。
+    // 代价已知：手敲 `diy2 web --home run/diy2/lab` 不传 `--launch` 时自报 `prod` —— 启动行会写
+    // 「开发/prod」；`sha.sh` 调 CLI 时一律带 `--launch`，主路径碰不到。
+    const launch = overrides.launch?.trim() || defaultLaunch(mode);
 
     const portFile = join(home, 'app.port');
     const recordedPort = await readPortFile(portFile);
@@ -472,6 +480,9 @@ export async function resolveConfig(opts?: {
         workDir: opts?.launchDir ?? process.cwd(),
         webDir,
         resume: resolveResume({ mode, home, explicit: overrides.resume }),
+        homeIsProd: isProdHome(home),
+        portDrift: mode !== 'production',
+        traceSampleAll: mode !== 'production',
         modelConfigPath,
         name: overrides.name?.trim() || null,
         compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },
@@ -505,7 +516,7 @@ export function describeConfig(config: Diy2Config, actualPort?: number): string 
     // 「生产」由**数据根**判定，不由入口声明的 env 判定：`bin/diy2 web --home run/diy2/lab`
     // 是生产入口 + 沙箱数据，按 env 说会打出「生产/lab home=…/run/…」——自相矛盾的一行日志，
     // 而人正是靠这一行确认「我连的是哪个库」。
-    const where = isProdHome(config.home) ? '生产' : config.env === 'test' ? '测试' : '开发';
+    const where = config.homeIsProd ? '生产' : config.env === 'test' ? '测试' : '开发';
     // 实际监听端口可能不等于 config.port（0 = 内核分配、粘性端口被占后漂移）：
     // 自报以**实际**为准，否则这行日志在「到底连哪个端口」这件事上说谎。
     const shown = actualPort ?? config.port;

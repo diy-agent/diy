@@ -8,39 +8,39 @@ import { recordDuration, renderMetricsRegistry, wrapHandlers } from '../server/m
 
 describe('recordDuration / renderMetricsRegistry', () => {
     it('同名不同 label 分成两条 series，带 HELP/TYPE', () => {
-        recordDuration('diy2_op_duration_seconds', ['rooms.list.unreadByRoom'], 0.03);
+        recordDuration('diy2_op_duration_seconds', ['chat.list.unreadByRoom'], 0.03);
         recordDuration('diy2_op_duration_seconds', ['turnLookup'], 1.2);
         const text = renderMetricsRegistry();
         expect(text).toContain('# HELP diy2_op_duration_seconds');
         expect(text).toContain('# TYPE diy2_op_duration_seconds histogram');
         expect(text).toContain('diy2_op_duration_seconds_count{op="turnLookup"} 1');
-        expect(text).toContain('diy2_op_duration_seconds_count{op="rooms.list.unreadByRoom"} 1');
+        expect(text).toContain('diy2_op_duration_seconds_count{op="chat.list.unreadByRoom"} 1');
         expect(text).toContain('diy2_op_duration_seconds_bucket{op="turnLookup",le="+Inf"} 1');
         expect(text).toContain('diy2_op_duration_seconds_sum{op="turnLookup"} 1.2');
     });
 
     it('bucket 单调：1.2s 落进 le=2.5 及更高，不落进 le=1', () => {
-        recordDuration('diy2_rpc_server_duration_seconds', ['rooms.list', 'ok'], 1.2);
+        recordDuration('diy2_rpc_server_duration_seconds', ['chat.list', 'ok'], 1.2);
         const text = renderMetricsRegistry();
         const has = (fragment: string): boolean => text.includes(fragment);
-        expect(has('rpc_method="rooms.list",rpc_status="ok",le="1"} 0')).toBe(true);
-        expect(has('rpc_method="rooms.list",rpc_status="ok",le="2.5"} 1')).toBe(true);
-        expect(has('rpc_method="rooms.list",rpc_status="ok",le="+Inf"} 1')).toBe(true);
+        expect(has('rpc_method="chat.list",rpc_status="ok",le="1"} 0')).toBe(true);
+        expect(has('rpc_method="chat.list",rpc_status="ok",le="2.5"} 1')).toBe(true);
+        expect(has('rpc_method="chat.list",rpc_status="ok",le="+Inf"} 1')).toBe(true);
     });
 });
 
 describe('wrapHandlers', () => {
     it('嵌套 handler 的方法名 = 路径，不含入参里的 id', async () => {
         const handlers = {
-            rooms: {
+            chat: {
                 list: async (_x: unknown) => 'ok',
             },
         };
         const wrapped = wrapHandlers(handlers);
-        expect(await wrapped.rooms.list({ room: 'task-SECRET-ID' })).toBe('ok');
+        expect(await wrapped.chat.list({ room: 'task-SECRET-ID' })).toBe('ok');
 
         const text = renderMetricsRegistry();
-        expect(text).toContain('rpc_method="rooms.list"');
+        expect(text).toContain('rpc_method="chat.list"');
         // 入参里的 id 绝不能进标签（高基数 + 用户数据）
         expect(text).not.toContain('SECRET-ID');
         expect(text).toContain('rpc_status="ok"');

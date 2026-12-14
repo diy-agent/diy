@@ -17,6 +17,7 @@ import type { SchemaDoc } from './schema/schema-doc.js';
 import { hashValue } from './hash.js';
 import { WIRE_VERSION } from './wire.js';
 import { isPlainObject } from './tree.js';
+import { joinPath, parsePath } from './path.js';
 import type { ContextFact, ContextPath, ContextTreeState } from './types.js';
 import { TASK_HEAD_FIELDS } from './schema/task-head.js';
 import { emptyCursor } from './projection.js';
@@ -82,8 +83,8 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
-    { path: 'room.members', reason: '房间成员：低频（改成员才变）' },
-    { path: 'room.recent', reason: '房间近期发言：高频（有人说话就变）' },
+    { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
+    { path: 'chat.recent', reason: '对话近期发言：高频（有人说话就变）' },
     // 事实库投影（##404 待办 4）：它是"任务当前的真身"，随 submit 变（稀疏）；
     // 与 `task.body` 分开：body 是 prose、facts 是结构化键值，混在一起既不能按 claim diff，
     // 也没法在页面上分开看。
@@ -167,12 +168,18 @@ export function treeOfGlobals(globals: Record<string, unknown>): ContextTreeStat
 /** 值树里每个节点一条 hash（含中间容器；父的 hash 就是它整棵子树的 hash） */
 function valueHashesOf(state: ContextTreeState): Record<ContextPath, string> {
     const out: Record<ContextPath, string> = {};
-    const walk = (node: unknown, base: string): void => {
-        if (base) out[base] = hashValue(node).slice(0, 12);
+    /*
+     * hash 的键用 `joinPath` 拼（引号感知）—— 2026-12-13，`#18`：
+     * map 型数据的键是真路径（`/a/b.md`）或带点的键，裸拼接会拼出一个**取不到值**的路径
+     * （`files.b.md` 会被 parsePath 拆成两段）。而单元（units）用的就是这套路径，
+     * 两边拼法不一致 ⇒ 单元永远比不出变化（实测：动态单元永远是空增量）。
+     */
+    const walk = (node: unknown, base: ContextPath): void => {
+        if (base !== '') out[base] = hashValue(node).slice(0, 12);
         if (isPlainObject(node)) {
-            for (const [k, v] of Object.entries(node)) walk(v, base ? `${base}.${k}` : k);
+            for (const [k, v] of Object.entries(node)) walk(v, joinPath(base === '' ? [k] : [base, k]));
         } else if (Array.isArray(node)) {
-            node.forEach((v, i) => walk(v, base ? `${base}.${i}` : String(i)));
+            node.forEach((v, i) => walk(v, joinPath(base === '' ? [String(i)] : [base, String(i)])));
         }
     };
     walk(state.values, '');
@@ -182,25 +189,43 @@ function valueHashesOf(state: ContextTreeState): Record<ContextPath, string> {
 /**
  * 构造一轮投递（**真发与预览的唯一入口**）。
  *
- * 单元 = 候选里**整条 path 真的存在**的那些（##377 第 26 刀）：`room.recent` 在"没人说话"时
+ * 单元 = 候选里**整条 path 真的存在**的那些（##377 第 26 刀）：`chat.recent` 在"没人说话"时
  * 整个单元缺席 —— 只看顶层 `room` 会把它留成 place，于是它有个"空"的 renderedHash
- * ⇒ 每步 diff 都报 `set room.recent: ''`，把"上下文"变成噪声（还会砸前缀缓存）。
+ * ⇒ 每步 diff 都报 `set chat.recent: ''`，把"上下文"变成噪声（还会砸前缀缓存）。
  * 同一形状的坑对任何可选子单元都成立。
  */
 export function buildDelivery(
     globals: Record<string, unknown>,
     /** 各 provider 的结构说明（`helpsOf(providers)`）；缺省 = 从 zod 派生 */
     helps?: Record<string, SchemaDoc>,
+    /**
+     * 本轮参与比较与渲染的**单元**（缺省 = 内置的静态候选名单）。
+     *
+     * 为什么要能换（2026-12-13，`#18`）：map 型数据（如 AGENTS.md 链、将来的挂载项）
+     * 的单元是**动态的**（一个文件 / 一个 key 一个单元），静态常量名单里装不下。
+     * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
+     */
+    units?: readonly ContextPath[],
 ): Delivery {
+    const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
+        const segs = parsePath(p);
+        if (segs === null) return false;
         let cur: unknown = globals;
-        for (const seg of p.split('.')) {
-            if (cur === null || typeof cur !== 'object' || !(seg in (cur as Record<string, unknown>))) return false;
+        for (const seg of segs) {
+            if (cur === null || typeof cur !== 'object') return false;
+            if (Array.isArray(cur)) {
+                const i = Number(seg);
+                if (!Number.isInteger(i) || i < 0 || i >= cur.length) return false;
+                cur = cur[i];
+                continue;
+            }
+            if (!(seg in (cur as Record<string, unknown>))) return false;
             cur = (cur as Record<string, unknown>)[seg];
         }
         return true;
     };
-    const places = unitPaths().filter(inTree).sort();
+    const places = candidates.filter(inTree).sort();
 
     let tree = treeOfGlobals(globals);
     tree = setPlaces(tree, places);
@@ -210,7 +235,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, unitPaths(), helps);
+    const env = varsEnvelope(tree, places, candidates, helps);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,

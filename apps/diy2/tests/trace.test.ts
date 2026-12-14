@@ -43,19 +43,19 @@ describe('tracingPlanOf', () => {
 
 describe('samplerOf', () => {
     it('非生产 ⇒ 全采（decision 2 = RECORD_AND_SAMPLED）', () => {
-        const sampler = samplerOf({ env: 'development', sampleRate: 0.1 });
+        const sampler = samplerOf({ sampleAll: true, sampleRate: 0.1 });
         const result = sampler.shouldSample(ROOT_CONTEXT, '0af7651916cd43dd8448eb211c80319c', 'diy2.turn', 0, {}, []);
         expect(result.decision).toBe(2);
     });
 
     it('生产 + 比例 1 ⇒ 也全采', () => {
-        const sampler = samplerOf({ env: 'production', sampleRate: 1 });
+        const sampler = samplerOf({ sampleAll: false, sampleRate: 1 });
         const result = sampler.shouldSample(ROOT_CONTEXT, '0af7651916cd43dd8448eb211c80319c', 'diy2.turn', 0, {}, []);
         expect(result.decision).toBe(2);
     });
 
     it('生产 + 比例 0 ⇒ 高频根（rpc）不采，但**每一轮的根永远采**（u81）', () => {
-        const sampler = samplerOf({ env: 'production', sampleRate: 0 });
+        const sampler = samplerOf({ sampleAll: false, sampleRate: 0 });
         const traceId = '0af7651916cd43dd8448eb211c80319c';
         // rpc：比例 0 ⇒ 一条都不要（它们只回答「哪个 RPC 慢」）
         expect(sampler.shouldSample(ROOT_CONTEXT, traceId, 'diy2.rpc', 0, {}, []).decision).toBe(0);
@@ -65,7 +65,7 @@ describe('samplerOf', () => {
     });
 
     it('生产 10% ⇒ turn 全采、rpc 按比例（同一批 traceId 里只剩一成左右）', () => {
-        const sampler = samplerOf({ env: 'production', sampleRate: 0.1 });
+        const sampler = samplerOf({ sampleAll: false, sampleRate: 0.1 });
         // 均匀分布的 id（递增小整数会在「按 id 判比例」的判据上全部命中 —— 实测踩到）
         let state = 0x9e3779b9;
         const ids = Array.from({ length: 200 }, () => {
@@ -89,7 +89,7 @@ describe('samplerOf', () => {
     });
 
     it('子 span 跟父走（ParentBasedSampler）：父没采的 trace 里，子 span 也不会被单独采', () => {
-        const sampler = samplerOf({ env: 'production', sampleRate: 0 });
+        const sampler = samplerOf({ sampleAll: false, sampleRate: 0 });
         // 构造一个「父 span 未采样」的上下文：用 NOT_SAMPLED 的远端 parent
         const notSampled = trace.setSpanContext(ROOT_CONTEXT, {
             traceId: '0af7651916cd43dd8448eb211c80319c',

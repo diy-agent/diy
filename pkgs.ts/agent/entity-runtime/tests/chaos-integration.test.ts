@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
 import { runAgent } from '../src/agent';
-import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/turn-engine';
 import type { Bot, Item } from '../src/types';
 
 const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm-1' };
@@ -44,7 +44,7 @@ function sseUpstream(): typeof globalThis.fetch {
 }
 
 interface Harness {
-    session: BotEngine;
+    session: TurnEngine;
     items: Item[];
     events: SessionEvent[];
     attempts: () => number;
@@ -79,7 +79,7 @@ function makeSession(scenarios: readonly Scenario[]): Harness {
         stallRetryBackoffMs: 0,
         run: run as SessionDeps['run'],
     };
-    const session = new BotEngine(deps);
+    const session = new TurnEngine(deps);
     session.subscribe((event) => {
         events.push(event);
         if (event.type === 'item') items.push(event.item);

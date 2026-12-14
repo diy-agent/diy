@@ -21,18 +21,21 @@ import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 import type { AskGate } from '../ask';
 import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
+import { batchTools } from './batch';
 import { compressTool, type CompressHost } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
-import { postRoomTool, type RoomPoster } from './post-room';
+import { skillTool, type SkillLookup } from './skills';
+import { postRoomTool, type ChatPoster } from './post-room';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
 import { unitTools, type UnitHost } from './units';
 import { readImageTool, type ReadImageOptions } from './read-image';
 
 export type { AdoptImage, ReadImageOptions } from './read-image';
-export type { RoomsHost, RoomPoster, RoomBrief } from './post-room';
+export type { ChatsHost, ChatPoster, ChatBrief } from './post-room';
 export type { UnitHost } from './units';
+export type { SkillLookup, SkillHit } from './skills';
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
 export type { RunCodeHost } from './run-code';
 export type { CompressHost, CompressOutcome } from './compress';
@@ -48,17 +51,22 @@ export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 export const DEFAULT_BASH_TIMEOUT_MS = 300_000;
 
 /** 房间能看见 / 能动的那部分后台作业（可见性判据 = 归属串） */
-export interface RoomJobs {
+export interface ChatJobs {
     readonly registry: RunRegistry;
     /** 本成员的归属串（`<roomId>#<botId>`；与 `jobs.ts::jobOwnerOf` 同源） */
     readonly owner: string;
 }
 
-export interface RoomToolsOptions {
+export interface ChatToolsOptions {
     /** 房间的工作目录（相对路径的解析基准，也是命令的 cwd；**不是**可写范围） */
     cwd: string;
     /** 是否开放 shell；缺省开放 */
     shell?: boolean;
+    /**
+     * 技能查找（`skill` 工具）：名字 → SKILL.md 正文 + location。
+     * 不传 = 没这个工具（模型只能照着 `vars.skills[].location` 自己 read）。
+     */
+    skills?: SkillLookup;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
     bashTimeoutMs?: number;
     /** 提问闸门；不传 = 没有 ask 工具 */
@@ -73,7 +81,13 @@ export interface RoomToolsOptions {
      */
     units?: UnitHost;
     /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
-    jobs?: RoomJobs;
+    jobs?: ChatJobs;
+    /**
+     * 工具的「活证据」（`bash` 吐出一块输出就调一次，**已节流**、不带内容）：
+     * 进度账本用它把 `alive` 置真 —— 对着 12 分钟的长命令，界面才是「有进展 3s前」
+     * 而不是一个 5 分钟不动就进 slow 的死秒（2026-12-13）。
+     */
+    onToolOutput?: (info: { tool: string; toolCallId?: string }) => void;
     /**
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
@@ -102,7 +116,7 @@ export interface RoomToolsOptions {
      * 为什么由宿主给：房间只知道自己的成员，不知道「世界上还有哪些房」——
      * 那属于实例层（`rooms` 表 + 删房 / 权限）。房间只负责把意图包成工具。
      */
-    rooms?: RoomPoster;
+    rooms?: ChatPoster;
     /**
      * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
      * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
@@ -125,16 +139,43 @@ function preferredShell(): ShellSpec {
     return shellSpec;
 }
 
+/**
+ * 工具输出的「活证据」节流：同一个工具调用 ≥1s 一次。
+ *
+ * 为什么在边界处就节流：`tail -f` / `yes` 这类每秒几千块的输出，逐块往外转是白烧 CPU，
+ * 而界面文案精度只到秒（「有进展 3s前」）。**只转「还在吐」这个事实，不转内容。**
+ */
+export function throttleToolOutput(
+    emit: (info: { tool: string; toolCallId?: string }) => void,
+    now: () => number = Date.now,
+    windowMs = 1_000,
+): (info: { tool: string; toolCallId?: string }) => void {
+    const last = new Map<string, number>();
+    return (info) => {
+        const key = `${info.tool}\u0000${info.toolCallId ?? ''}`;
+        const at = now();
+        const prev = last.get(key);
+        if (prev !== undefined && at - prev < windowMs) return;
+        last.set(key, at);
+        emit(info);
+    };
+}
+
 /** 给一个房间装配工具集 */
-export function buildRoomTools(options: RoomToolsOptions): ToolSet {
+export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
+    const beatTool =
+        options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
 
     // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
     if (options.rooms !== undefined) extra.post_room = postRoomTool(options.rooms);
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
+
+    // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
+    if (options.skills !== undefined) extra.skill = skillTool(options.skills);
 
     if (options.shell !== false) {
         const spec = preferredShell();
@@ -143,6 +184,16 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
             cwd,
             // 不传 ≠ 不限：缺省就带预算（见 DEFAULT_BASH_TIMEOUT_MS）
             limits: { bashTimeoutMs: options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS },
+            // 有输出 = 还活着（节流在 `throttleToolOutput`，每次调用各算各的）
+            ...(beatTool === undefined
+                ? {}
+                : {
+                      onOutput: (_chunk: Buffer, call: { toolCallId?: string }) =>
+                          beatTool({
+                              tool: spec.kind === 'pwsh' ? 'pwsh' : 'bash',
+                              ...(call.toolCallId === undefined ? {} : { toolCallId: call.toolCallId }),
+                          }),
+                  }),
             // 投递层截断统一在下面遍历注入（见 ./delivery.ts）—— 这里不再单传，
             // 否则「bash 接了、别人没接」的分叉会再次长出来。
             // 后台模式：**不传就没有 background 参数**（免得告诉模型一个必然失败的选择）
@@ -181,6 +232,10 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
                 // 越权边界：一条 run 只对它被起出来的那个成员可见（同一进程里别的房间 / 成员看不见）
                 visible: (info) => info.origin?.taskUri === jobs.owner,
                 scopeLabel: '本 bot',
+                // `job wait` 期间日志还在涨 ⇒ 活的证据（与 bash 的 stdout 心跳同一条通道）
+                ...(beatTool === undefined
+                    ? {}
+                    : { onOutput: (info: { toolCallId?: string }) => beatTool({ tool: 'job', ...info }) }),
             });
         }
     }
@@ -189,6 +244,9 @@ export function buildRoomTools(options: RoomToolsOptions): ToolSet {
     if (ask !== undefined) extra['ask'] = ask;
     if (options.onJournal !== undefined) extra['journal'] = journalTool(options.onJournal);
     if (options.units !== undefined) Object.assign(extra, unitTools(options.units));
+    // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——unit 上不再有 plan / todos，
+    // 所以它必须与 `unit_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
+    if (options.units !== undefined) Object.assign(extra, batchTools(options.units));
     // 产物：自动捕获只认「当时有 doing 的需求」，改不了；用户要改链接/归属时得有个出口
     if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
     if (options.startWorkflow !== undefined) extra['start_workflow'] = startWorkflowTool(options.startWorkflow);

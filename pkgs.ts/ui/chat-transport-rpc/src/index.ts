@@ -4,7 +4,7 @@
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
-//   · 命令：`diy2.rooms.list` / `diy2.chat.chat` …（unary，受理即返）
+//   · 命令：`diy2.chat.list` / `diy2.chat.chat` …（unary，受理即返）
 //   · 事件：`room({ room })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
@@ -19,7 +19,7 @@ import type {
     CompactOutcome,
     Delivery,
     Item,
-    Room,
+    Chat,
     SessionInfo,
     Snapshot,
     StreamEvent,
@@ -117,26 +117,6 @@ export interface RoleInput {
  * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
  * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
-/** 人提的一条批注（`resolved` 只有人能给；bot 只能盖 `botDone`） */
-export interface UnitReviewNoteView {
-    id: string;
-    at: number;
-    text: string;
-    /** bot 的章：这条意见我改完了 */
-    botDone: boolean;
-    /** bot 改完后的一句话 */
-    reply: string;
-    /** 人的章：复查后收掉（不删） */
-    resolved: boolean;
-}
-
-export interface UnitTodoView {
-    id: string;
-    text: string;
-    done: boolean;
-    note: string;
-}
-
 export interface UnitItem {
     id: string;
     /**
@@ -144,19 +124,11 @@ export interface UnitItem {
      * `id` 是机器键（工具/父引用/URL），`number` 是人话里念的那个号 —— 两者别混。
      */
     number: number;
-    /** @deprecated 旧字段，现为 `todos[0].text` 的镜像 */
-    accept: string;
     /**
      * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
      * 需要短形态（chip / 指代）时现截（`shortRequirement()`），不存第二份。
      */
     requirement: string;
-    /** 「怎么做」：步骤 / 改哪里 / 跑什么命令（2026-12-09） */
-    plan: string;
-    /** 「怎么算完」：逐条 + 两个勾（空数组 = 还没写验收口径） */
-    todos: UnitTodoView[];
-    /** 人提过的批注（含已收）；未收的才是人回头要复查的那批 */
-    reviewNotes: UnitReviewNoteView[];
     /**
      * 这条需求来自哪句人话（消息 id，如 `u-mwwtvgiy-1`）；空串 = 不知道（老数据）。
      * 界面用它回答「这是我要的吗」—— 点一下能回到那条消息。
@@ -171,8 +143,8 @@ export interface UnitItem {
     sourceQuote?: SourceQuoteView;
     /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
     status: 'open' | 'closed';
-    /** 谁在实现（bot / 工作流实例）；空串 = 还没人领 */
-    owner: string;
+    /** @deprecated 2026-12-13 用户裁「owner 暂时删掉，目前不用」：不再返回也不再用，旧前端读到的是空串 */
+    owner?: string;
     /** 书写顺序（账本只有一级，整个任务一把序） */
     seq: number;
 }
@@ -240,15 +212,6 @@ export interface UnitDetailView {
     notes: JournalLineView[];
 }
 
-/** 一条需求的原始存储（「源码」面板显示的就是它，直接 JSON.stringify） */
-export interface UnitRawView {
-    /** 库表名（说明这份 JSON 对应哪张表） */
-    table: string;
-    /** `task_units` 的那一行（列名 → 值，NULL 也在） */
-    row: Record<string, unknown>;
-    /** 挂它的 journal 事件（`events` 表里 `event = 'task.journal'` 的那些） */
-    events: JournalLineView[];
-}
 
 /** journal 的一条（`unit` 是它所属的需求） */
 export interface JournalLineView {
@@ -260,7 +223,47 @@ export interface JournalLineView {
 }
 
 /**
- * 需求账本的视图快照：平铺清单 + 现在这一轮做的那条 + ready / closed。
+ * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
+ *
+ * 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/units.md`）。
+ */
+/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；unit 上不再有 todo） */
+export interface UnitTodoView {
+    id: string;
+    text: string;
+    done: boolean;
+    note: string;
+}
+
+export interface UnitBatchView {
+    /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
+    id: string;
+    /** 这批的一句话 */
+    title: string;
+    /** 这一批是哪几条 unit：**有序 = 做的顺序** */
+    requirements: string[];
+    /** 这几条怎么做（整批一份） */
+    plan: string;
+    /** 整批统一的勾 */
+    todos: UnitTodoView[];
+    /** 一次把这几条都验掉的那段操作 */
+    accept: string;
+    /** 跨条硬约束 */
+    invariant: string;
+    git: { worktree: string; branch: string; pr: string };
+    /**
+     * 人的意见（2026-12-13 用户裁：**批注只挂在批次上、永远对整批**）。
+     * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
+     */
+    notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
+    status: 'active' | 'closed';
+    createdAt: number;
+    closedAt: number | null;
+}
+
+/**
+ * 需求账本的视图快照：平铺清单 + 当前批次 + 现在这一轮做的那条 + ready / closed。
  *
  * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
  * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
@@ -269,20 +272,20 @@ export interface UnitBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: UnitItem[];
     /**
-     * **现在做的那一条**（`tasks.focus_unit`，任务级单值）；`null` = 没聚焦。
+     * 这个任务**当前的批**（`status='active'`）；`null` / 缺省 = 现在没有批。
      *
-     * 「在做」不再是卡的状态（2026-12-09 用户裁）：一个任务同时只做一件事，把它写成每张卡
-     * 各带一个状态时，多张卡同时 doing 就说不清谁在做。界面把这条钉在最上面的「现在」块。
+     * 跟着 board 一起回（2026-12-12）：批级内容只在批上，界面不用再打一个 RPC
+     * 才能画出顶部那张「当前批次」卡。
      */
-    focus: string | null;
-    /** 现在能挑的：open 且不是 `focus` */
+    batch?: UnitBatchView | null;
+    /** 现在能挑的：open 且**不在当前批里**（批内成员在 `batch.requirements` 里） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
+    /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
     toFix: string[];
     /** 待复查（bot 说改完了、人还没复查） */
+    /** @deprecated 2026-12-13：按单条算的「待复查」已退役，恒为空 */
     toCheck: string[];
-    /** **等你验收**：bot 全勾完、人还没全勾的那些（卡上「等你验收」按钮的依据） */
-    waiting: string[];
     /** 已经关闭的（界面上叫「历史」） */
     closed: string[];
 }
@@ -303,6 +306,14 @@ export interface UnitTextView {
     treeLines: number;
 }
 
+/** 库里那两张表的原始行（`units.storage`）—— 不加工，界面「存储」段直接摊开给人看 */
+export interface UnitStorageView {
+    /** `task_units` 的行（每条需求一行，原样字段） */
+    units: Array<Record<string, unknown>>;
+    /** `task_batches` 的行（含已关闭的批） */
+    batches: Array<Record<string, unknown>>;
+}
+
 /** 一条草稿（服务端 rooms/drafts 的返回项） */
 export interface DraftEntry {
     field: string;
@@ -310,8 +321,8 @@ export interface DraftEntry {
     updatedAt: number;
 }
 
-/** 侧栏投影：列表接口比 Room 多这几个字段（pendingAskTitles = 未结提问的题干，给侧栏 ? 的 tooltip） */
-export type RoomRow = Room & {
+/** 侧栏投影：列表接口比 Chat 多这几个字段（pendingAskTitles = 未结提问的题干，给侧栏 ? 的 tooltip） */
+export type ChatRow = Chat & {
     /*
      * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录的**真源在域上**，
      * `data` 里那份是房间替它抄的快照。UI 逐步改读这些，最后一处换完再删 `data`。
@@ -370,6 +381,15 @@ export type RoomRow = Room & {
  */
 export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
 
+/** `skills.list` 的一行（三源之一里的一条技能） */
+export interface SkillListRow {
+    readonly name: string;
+    readonly desc: string;
+    /** `project` / `bundled` / `custom` / `global` */
+    readonly source: string;
+    readonly path: string;
+}
+
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;
 
@@ -393,11 +413,11 @@ export class RpcChatClient implements ChatClient {
 
     // ── 命令面（UI 直接用：store / drafts / TaskPanel）──────────────
 
-    readonly rooms = {
-        list: (): Promise<RoomRow[]> => this.call('rooms.list', {}),
+    readonly chat = {
+        list: (): Promise<ChatRow[]> => this.call('chat.list', {}),
         /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
         post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
-            this.call('rooms.post', input),
+            this.call('chat.post', input),
         /*
          * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
@@ -407,7 +427,7 @@ export class RpcChatClient implements ChatClient {
          * 服务端只前进不后退，所以重复 / 迟到的上报都安全。
          */
         markRead: (id: string, seq?: number): Promise<unknown> =>
-            this.call('rooms.markRead', seq === undefined ? { id } : { id, seq }),
+            this.call('chat.markRead', seq === undefined ? { id } : { id, seq }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
@@ -417,20 +437,20 @@ export class RpcChatClient implements ChatClient {
             title: string;
             dir?: string;
             body?: string;
-        }): Promise<Room> => this.call('tasks.create', input),
+        }): Promise<Chat> => this.call('tasks.create', input),
         update: (input: {
             id: string;
             title?: string;
             status?: 'open' | 'closed';
             data?: Record<string, unknown>;
-        }): Promise<Room> => this.call('tasks.update', input),
+        }): Promise<Chat> => this.call('tasks.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('tasks.remove', { id }),
     };
 
     /** 项目的增删改（同上） */
     readonly projects = {
-        create: (input: { name: string; dir?: string }): Promise<Room> => this.call('projects.create', input),
-        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Room> =>
+        create: (input: { name: string; dir?: string }): Promise<Chat> => this.call('projects.create', input),
+        update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
     };
@@ -613,17 +633,13 @@ export class RpcChatClient implements ChatClient {
         /** 一条需求的全貌：需求 + 决策 + 过程记录 */
         get: (id: string, unit: string): Promise<UnitDetailView> => this.call('units.get', { id, unit }),
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
-        raw: (id: string, unit: string): Promise<UnitRawView> => this.call('units.raw', { id, unit }),
         /** 模型实际读到的 `units` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
         text: (id: string): Promise<UnitTextView> => this.call('units.text', { id }),
+        /** 库里那几行（task_units / task_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        storage: (id: string): Promise<UnitStorageView> => this.call('units.storage', { id }),
         /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
         artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
             this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
-        /**
-         * 人写一条批注：不满意时一句话说清哪里不行；条目回 `open`，等人复查。
-         */
-        annotate: (id: string, unit: string, text: string): Promise<{ ok: boolean; notes: number }> =>
-            this.call('units.annotate', { id, unit, text }),
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
@@ -631,14 +647,6 @@ export class RpcChatClient implements ChatClient {
          */
         setRequirement: (id: string, unit: string, requirement: string): Promise<{ ok: boolean; requirement: string }> =>
             this.call('units.setRequirement', { id, unit, requirement }),
-        /**
-         * 人点「开始做 / 停」：把某一条钉成（或取消）现在做的那条。
-         *
-         * 与 agent 的 `unit_focus` 写同一列 —— **人的点覆盖 bot**（谁后写谁最新），
-         * 也所以它不走任何额外优先级机制。
-         */
-        focus: (id: string, unit: string | null): Promise<{ focus: string | null; focusRow: UnitItem | null }> =>
-            this.call('units.focus', { id, unit }),
         /**
          * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
          *
@@ -653,6 +661,47 @@ export class RpcChatClient implements ChatClient {
          */
         accept: (id: string, unit: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
             this.call('units.accept', { id, unit }),
+        /**
+         * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
+         * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
+         */
+        acceptBatch: (
+            id: string,
+            batch?: string,
+        ): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
+            this.call('units.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
+        /**
+         * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
+         *
+         * 一个任务同时只有一批（服务端唯一索引兜底），所以没有排队 / 优先级 / 多批并行。
+         */
+        batches: {
+            list: (id: string): Promise<{ batches: UnitBatchView[]; active: UnitBatchView | null }> =>
+                this.call('units.batch.list', { id }),
+            save: (
+                id: string,
+                input: {
+                    batchId?: string;
+                    title?: string;
+                    requirements?: string[];
+                    plan?: string;
+                    todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
+                    accept?: string;
+                    invariant?: string;
+                    git?: { worktree?: string; branch?: string; pr?: string };
+                },
+            ): Promise<{ ok: boolean; batch: UnitBatchView }> => this.call('units.batch.save', { id, ...input }),
+            remove: (id: string, unit: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.remove', { id, unit, ...(batchId === undefined ? {} : { batchId }) }),
+            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
+            /** 写一条批注（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
+            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
+            /** 收掉一条批注（按批注改完、复查通过） */
+            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+                this.call('units.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
+        },
     };
 
     /**
@@ -752,6 +801,16 @@ export class RpcChatClient implements ChatClient {
         templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
     };
 
+    /**
+     * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。
+     *
+     * 只回名字 / 一句说明 / 来源（正文不进这条路径 —— 那是模型 `skill` 工具的事）。
+     * `roomId` 必传：技能跟 cwd 走，服务端按房间算。
+     */
+    readonly skills = {
+        list: (input: { roomId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
+    };
+
     readonly links = {
         list: (id: string): Promise<{ out: unknown[]; in: unknown[] }> => this.call('links.list', { id }),
         add: (id: string, to: string, kind: string): Promise<unknown> => this.call('links.add', { id, to, kind }),
@@ -775,6 +834,7 @@ export class RpcChatClient implements ChatClient {
             answered: Snapshot['answeredAsks'];
             speaking?: Snapshot['speaking'];
             runningTurns?: Snapshot['runningTurns'];
+            progress?: Snapshot['progress'];
             turnSettlements?: Snapshot['turnSettlements'];
             total?: number;
             hasMore?: boolean;
@@ -790,6 +850,8 @@ export class RpcChatClient implements ChatClient {
             ...(history.speaking === undefined ? {} : { speaking: history.speaking }),
             // 同上：老服务端没有 runningTurns 时客户端退回用条目时刻
             ...(history.runningTurns === undefined ? {} : { runningTurns: history.runningTurns }),
+            // 快照那一刻「在干什么」（2026-12-13）：不给的话首屏只能等下一次事实变化
+            ...(history.progress === undefined ? {} : { progress: history.progress }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
             ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
         };

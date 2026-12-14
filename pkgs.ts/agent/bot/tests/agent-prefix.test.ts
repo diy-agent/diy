@@ -14,6 +14,7 @@ import {
     type ContextProvider,
     type SchemaDoc,
 } from '@diy-agent/context';
+import { BotContextSchema } from '../src/context-schema.js';
 import { createBotAgent } from '../src/agent.js';
 import type { LlmPort, SessionDelta } from '@diy-agent/session';
 
@@ -187,7 +188,7 @@ describe('BotAgent：initialSnapshot 由调用方给（Agent 不决定快照怎�
                 },
                 { key: 'chain', provide: () => [] },
                 { key: 'skills', provide: () => [] },
-            ]),
+            ], BotContextSchema),
         );
         const initialSnapshot = { tree: before, valueHashes: valueHashes(before) };
 

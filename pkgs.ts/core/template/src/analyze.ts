@@ -71,7 +71,7 @@ export interface VarSpec {
 }
 
 export interface AnalyzeOptions extends ParseOptions {
-    /** 宿主变量契约：给了就做静态校验（未知路径 / :for 非数组 / 插值非标量） */
+    /** 宿主变量契约：给了就做静态校验（未知路径 / :for 非集合 / 插值非标量） */
     vars?: VarSpec[];
 }
 
@@ -112,7 +112,7 @@ export function analyze(source: string, opts: AnalyzeOptions = {}): Analysis {
 /**
  * 契约静态校验（只在给了 vars 时跑）：
  *   1. 引用的 globals 路径必须在契约里（打错字在这里就报，不必等渲染抛错）
- *   2. `:for` 的源必须是数组（拿标量迭代是笔误）
+ *   2. `:for` 的源必须是数组或对象（拿标量迭代是笔误；对象按 key 迭代）
  *   3. 插值只能是标量：集合/对象要么迭代、要么取字段
  * 注意：循环源 / 条件 / include 参数位置**允许**是集合，不能按"插值"判。
  */
@@ -146,16 +146,16 @@ function checkVars(a: Analysis, vars: VarSpec[]): LintIssue[] {
                 message:
                     spec.type === 'array'
                         ? `{{${p.path}}} 是数组，不能直接插值：用 <template :for={{${p.path}}} :as="x"> 迭代（项 {{.x.value}}）`
-                        : `{{${p.path}}} 是对象，不能直接插值：取具体字段（{{${p.path}.field}}）`,
+                        : `{{${p.path}}} 是对象，不能直接插值：取具体字段（{{${p.path}.field}}），或 <template :for={{${p.path}}} :as="k"> 按 key 迭代（项 {{.k.key}} / {{.k.value}}）`,
                 loc: p.loc,
             });
         }
     }
     for (const l of a.loops) {
         const spec = byPath.get(l.source);
-        if (spec && spec.type !== 'array') {
+        if (spec && spec.type !== 'array' && spec.type !== 'object') {
             out.push({
-                message: `:for 的源必须是数组，契约里 ${l.source} 是 ${spec.type}`,
+                message: `:for 的源必须是数组或对象，契约里 ${l.source} 是 ${spec.type}`,
                 loc: l.loc,
             });
         }

@@ -43,6 +43,14 @@ describe('parseBashHead', () => {
         expect(view?.fields.cwd).toBe('/Users/x/my dir');
     });
 
+    it('正文外置时只有预览开头：照样拆得出头，body 是截断后的那段', () => {
+        // preview.head 就是原文的前 N 字符：头 + body 的开头（没结尾）
+        const head = '---\nok: true\nexit_code: 0\n---\n前半段'; 
+        const view = parseBashHead(head);
+        expect(view?.fields.exit_code).toBe('0');
+        expect(view?.body).toBe('前半段');
+    });
+
     it('真值标记留着（卡片要把「超时 / 被杀 / 被截断」画成 chips）', () => {
         const view = parseBashHead('---\nok: false\ntimed_out: true\nkilled: true\ntruncated: true\n---\n');
         expect(view?.fields.ok).toBe('false');

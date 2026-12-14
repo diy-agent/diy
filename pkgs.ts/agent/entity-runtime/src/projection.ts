@@ -24,6 +24,29 @@ function clipError(message: string): string {
     return chars.length <= TOOL_ERROR_MAX_CHARS ? oneLine : `${chars.slice(0, TOOL_ERROR_MAX_CHARS).join('')}…`;
 }
 
+/** bash / pwsh 结果头里的一行 `<key>: <n>`（耗时 305 / 退出码 1）—— 界面上卡片那一行要用 */
+function bashNumberField(result: unknown, key: 'duration_ms' | 'exit_code'): number | undefined {
+    if (typeof result !== 'string' || !result.startsWith('---\n')) return undefined;
+    const end = result.indexOf('\n---\n', 4);
+    const head = end < 0 ? result.slice(0, 512) : result.slice(4, end);
+    const m = new RegExp(`(?:^|\\n)${key}:\\s*(-?[0-9]+)`).exec(head);
+    if (m === null) return undefined;
+    const n = Number.parseInt(m[1], 10);
+    return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * 思考在时间线里**只存开头这几个字**（预览），全文按需去 `/api/reasoning` 取（读 `bot_messages`）。
+ *
+ * 为什么不存全文（2026-12-13 用户两次强调「历史 thinking/bash 等大文本可以惰性加载，太多了」）：
+ * 实测 `bot_messages` 里 36% 的消息带思考、单条常几千字 —— 全量进 `entity_items` 等于每次
+ * 拉会话都把几百 KB 的思考一起拖下来；而人 99% 只看那一行「想了想 · 1.2k 字」。
+ */
+const REASONING_PREVIEW_CHARS = 400;
+
+/** 思考条目的 id：与正文段落同段号，`closeSegment` 靠它一起收口 */
+const reasoningIdOf = (messageId: string, segment: number): string => `reason-${messageId}-${String(segment)}`;
+
 export class Projector {
     private readonly items = new Map<string, Item>();
     /** `${messageId}#${segment}` → item.id */
@@ -144,15 +167,23 @@ export class Projector {
     }
 
     /** 当前段落收尾（工具开始 / 消息完成时调用） */
-    private closeSegment(seq: number): Item | null {
-        if (this.pending === null) return null;
-        const id = this.messageIds.get(`${this.pending.messageId}#${this.segment}`);
-        if (id === undefined) return null;
-        const current = this.items.get(id);
-        if (current === undefined || current.status !== 'streaming') return null;
-        const next: Item = { ...current, seq, status: 'done' };
-        this.items.set(id, next);
-        return next;
+    /** 收本段：正文（chat）与思考（reasoning）**一起**收，两者属于同一个段 */
+    private closeSegment(seq: number): Item[] {
+        if (this.pending === null) return [];
+        const closed: Item[] = [];
+        const ids = [
+            this.messageIds.get(`${this.pending.messageId}#${this.segment}`),
+            reasoningIdOf(this.pending.messageId, this.segment),
+        ];
+        for (const id of ids) {
+            if (id === undefined) continue;
+            const current = this.items.get(id);
+            if (current === undefined || current.status !== 'streaming') continue;
+            const next: Item = { ...current, seq, status: 'done' };
+            this.items.set(id, next);
+            closed.push(next);
+        }
+        return closed;
     }
 
     apply(event: AgentEvent, now = Date.now()): Item[] {
@@ -180,16 +211,47 @@ export class Projector {
                 return [next];
             }
 
+            case 'reasoning.delta': {
+                this.ensureMessage(seq, now);
+                if (this.pending === null) return [];
+                const id = reasoningIdOf(this.pending.messageId, this.segment);
+                const current = this.items.get(id) as Extract<Item, { type: 'reasoning' }> | undefined;
+                const chars = (current?.data.chars ?? 0) + event.delta.length;
+                // 只存**开头一段**：思考往往比答复还长，历史里全量塞进时间线会太重
+                // （2026-12-13 用户：「历史 thinking/bash 等大文本可以惰性加载，太多了」）。
+                // 字数单独记 `chars`，UI 显示「想了 1.2k 字」；完整思考仍在会话日志 / 执行页里。
+                const text = ((current?.data.text ?? '') + event.delta).slice(0, REASONING_PREVIEW_CHARS);
+                const data = { text, chars, ...(chars > REASONING_PREVIEW_CHARS ? { truncated: true } : {}) };
+                const next: Item =
+                    current === undefined
+                        ? {
+                              id,
+                              seq,
+                              turn: this.turn,
+                              turnId: this.pending.turnId,
+                              at: now,
+                              status: 'streaming',
+                              author: this.author,
+                              type: 'reasoning',
+                              // 思考是**过程**：只有发起它的这个 bot 的上下文里有（与 tool 同口径）
+                              source: sourceOf(this.author),
+                              scope: 'trace',
+                              target: { how: 'explicit', members: [] },
+                              data,
+                          }
+                        : { ...current, seq, data };
+                this.items.set(id, next);
+                return [next];
+            }
+
             case 'message.completed': {
-                const closed = this.closeSegment(seq);
-                return closed === null ? [] : [closed];
+                return this.closeSegment(seq);
             }
 
             case 'tool.started': {
                 if (this.toolIds.has(event.toolCallId)) return [];
-                // 先把正在写的这段文本收尾，再落工具块
-                const closed = this.closeSegment(seq);
-                const ops: Item[] = closed === null ? [] : [closed];
+                // 先把正在写的这段文本与思考收尾，再落工具块
+                const ops: Item[] = this.closeSegment(seq);
 
                 const id = `tool-${event.toolCallId}`;
                 const item: Item = {
@@ -228,6 +290,11 @@ export class Projector {
                     !failed && typeof event.result === 'string' && this.meta.output !== undefined && this.meta.roomId !== undefined
                         ? this.meta.output.put(this.meta.roomId, Date.now(), event.toolCallId, event.result)
                         : undefined;
+                // 卡上那行要「cwd: 意图 305ms」：耗时只有落库这一刻拿得到（外置预览到前端会截短）。
+                // 只对 shell 认：别的工具的结果里恰好有 `duration_ms:` 不该被当成执行耗时
+                const shellRun = event.name === 'bash' || event.name === 'pwsh';
+                const durationMs = shellRun ? bashNumberField(event.result, 'duration_ms') : undefined;
+                const exitCode = shellRun ? bashNumberField(event.result, 'exit_code') : undefined;
                 const next: Item = {
                     ...current,
                     seq,
@@ -240,6 +307,8 @@ export class Projector {
                         ...(failed || offloaded !== undefined ? {} : { result: event.result }),
                         ...(offloaded === undefined ? {} : { output: offloaded }),
                         state: failed ? 'error' : 'ok',
+                        ...(durationMs === undefined ? {} : { durationMs }),
+                        ...(exitCode === undefined ? {} : { exitCode }),
                         ...(failed ? { error: { message: clipError(event.error ?? '') } } : {}),
                         // 工具产出的附件 ref（read_image 看过的图）：只存 ref，UI 据此画出来
                         ...(failed || event.attachments === undefined || event.attachments.length === 0

@@ -19,22 +19,25 @@ import { join, relative, resolve, sep } from 'node:path';
 
 import { agentsChain } from '@diy-agent/agents-chain';
 import {
-    AssembleGlobalsSchema,
     createContextSession,
+    childPathOf,
+    unitPaths,
+    type ContextPath,
     type ContextProvider,
     type ContextSession,
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
-import { skillsOf } from '@diy-agent/skills';
+import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
+import { AssembleGlobalsSchema } from './globals-schema';
 import type { SelfValue } from './self-value';
 import { unitsContextValue, type UnitBoard } from './units';
 import { watchedValue } from './watch-cache';
 
-/** 房间上下文需要的 spec 形状（只读；与 `Room` 结构兼容） */
-export interface RoomContextSpec {
+/** 房间上下文需要的 spec 形状（只读；与 `Chat` 结构兼容） */
+export interface ChatContextSpec {
     readonly id: string;
     readonly type: string;
     /** 类型特有数据：容器的名字也在这里（task → `title`，project → `name`） */
@@ -42,16 +45,16 @@ export interface RoomContextSpec {
 }
 
 /**
- * 容器名：房间自己没有名字，名字跟着容器走（2026-11-22 裁，见 protocol 的 Room）。
+ * 容器名：房间自己没有名字，名字跟着容器走（2026-11-22 裁，见 protocol 的 Chat）。
  * task 用 `data.title`、project 用 `data.name`；都没有才退 id（插件容器可能不取名）。
  */
-function containerName(spec: RoomContextSpec): string {
+function containerName(spec: ChatContextSpec): string {
     const text = (key: string): string => (typeof spec.data[key] === 'string' ? (spec.data[key] as string).trim() : '');
     return text('title') || text('name') || spec.id;
 }
 
-export interface RoomContextOptions {
-    readonly spec: RoomContextSpec;
+export interface ChatContextOptions {
+    readonly spec: ChatContextSpec;
     /** 房间的工作目录（`data.dir`） */
     readonly cwd: string;
     /** 应用数据根（diy2 = 实例 home）：应用级 AGENTS.md 从这里取 */
@@ -78,7 +81,7 @@ export interface RoomContextOptions {
     /**
      * 自量（窗口占用 / 上一步消耗 / 本轮累计）：**每步现算**，所以拿一个取数函数。
      *
-     * 为什么会话层给、而不是这里现读：三个数全在 `BotEngine` 里（`lastUsage` /
+     * 为什么会话层给、而不是这里现读：三个数全在 `TurnEngine` 里（`lastUsage` /
      * `stepUsages` / `windowTokens`），房间只是转手。给不出（新进程首步）= `undefined`
      * ⇒ 整节缺席，与未接入前逐字不变。
      */
@@ -300,9 +303,9 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
  * 工作流房自己没有这两个字段，归属在 owner 上（project | task），查一次。
  */
 export function dirsOfRoom(input: {
-    spec: RoomContextSpec;
+    spec: ChatContextSpec;
     /** 查一个房间（工作流房查 owner 用） */
-    roomOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
+    chatOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
 }): { project?: string; home?: string } {
     const read = (data: Record<string, unknown>, key: string): string => {
         const value = data[key];
@@ -316,7 +319,7 @@ export function dirsOfRoom(input: {
     if (spec.type !== 'workflow') return pair(read(spec.data, 'dir'), read(spec.data, 'taskDir'));
     const ownerId = read(spec.data, 'ownerId');
     if (ownerId === '') return {};
-    const owner = input.roomOf(ownerId);
+    const owner = input.chatOf(ownerId);
     if (owner === undefined) return {};
     return pair(read(owner.data, 'dir'), read(owner.data, 'taskDir'));
 }
@@ -328,7 +331,7 @@ export function dirsOfRoom(input: {
  * `ago` 是 mtime —— 对「另一个房间里的我」同样成立，于是「内容已合入 ⇒ 可以删」有了错误支撑
  * （2026-12-08 真事，见 `DIR_OWNERSHIP`）。归属只能靠登记，不能靠扫盘。
  */
-function dirsProvider(opts: RoomContextOptions): ContextProvider {
+function dirsProvider(opts: ChatContextOptions): ContextProvider {
     return {
         key: 'dirs',
         provide: () => {
@@ -345,16 +348,16 @@ function dirsProvider(opts: RoomContextOptions): ContextProvider {
     };
 }
 
-/** 房间成员（低频）：模型要 @ 谁，得先知道房里有什么名字 */
-function roomProvider(opts: RoomContextOptions): ContextProvider {
+/** 对话成员（低频）：模型要 @ 谁，得先知道这段对话里有什么名字 */
+function chatProvider(opts: ChatContextOptions): ContextProvider {
     return {
-        key: 'room',
+        key: 'chat',
         provide: () => {
             const list = opts.members?.() ?? [];
             if (list.length === 0) return undefined;
             return {
                 members: {
-                    roomId: opts.spec.id,
+                    chatId: opts.spec.id,
                     name: containerName(opts.spec),
                     list: list.map((member) => ({
                         id: member.id,
@@ -378,7 +381,7 @@ function roomProvider(opts: RoomContextOptions): ContextProvider {
  *
  * 归属要由人 / 工具登记（见 `dirs`），而不是从目录名推。
  */
-function taskProvider(spec: RoomContextSpec, cwd: string): ContextProvider {
+function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
     return {
         key: 'task',
         provide: () => {
@@ -408,8 +411,27 @@ function taskProvider(spec: RoomContextSpec, cwd: string): ContextProvider {
     };
 }
 
+/**
+ * 按 cwd 持有一个 skills catalog（2026-12-12 用户裁）。
+ *
+ * 为什么要长期持有、而不是每次 assemble 新建：catalog 的价值就在“上一次扫的结果还在内存里”——
+ * 新建一个就只能重新扫盘，等于把 readdir 又放回步骤请求的路径上。
+ * 新鲜度靠 `watchedValue` 的 watcher（事件 → 重算）+ catalog 自己的 30s 定时兜底。
+ */
+const skillCatalogs = new Map<string, SkillCatalog>();
+export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
+    const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}`;
+    const hit = skillCatalogs.get(key);
+    if (hit !== undefined) return hit;
+    const created = createSkillCatalog({ cwd, globalRoot });
+    // 长驻进程里 cwd 会漂（每个任务一个目录）；超过上限整批丢掉，比无界增长好
+    if (skillCatalogs.size > 64) skillCatalogs.clear();
+    skillCatalogs.set(key, created);
+    return created;
+}
+
 /** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
-export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
+export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const chainDirs = ancestorDirs(opts.cwd);
@@ -417,22 +439,33 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
     const chainValue = watchedValue(
         `chain:${opts.cwd}:${appHome}`,
         chainDirs,
+        // map（键 = 文件路径）：一个文件一个单元，改一个只发那一条增量（`#18`）
         () =>
-            agentsChain({ appHome, cwd: opts.cwd }).map((item) => ({
-                path: item.path,
-                scope: item.scope,
-                content: item.content,
-            })),
+            Object.fromEntries(
+                agentsChain({ appHome, cwd: opts.cwd }).map((item) => [
+                    item.path,
+                    { scope: item.scope, content: item.content },
+                ]),
+            ),
         { recursive: false },
     );
     const skillsValue = watchedValue(
         `skills:${opts.cwd}:${skillsRoot}`,
-        [join(skillsRoot, 'skills'), join(opts.cwd, '.agents', 'skills')],
+        // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
+        skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillsOf({ cwd: opts.cwd, globalRoot: skillsRoot }).map(({ name, desc }) => ({
+            skillCatalogOf(opts.cwd, skillsRoot)
+                .refresh()
+                // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
+                // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上
+                .filter((item) => item.invocation.modelInvocable)
+                .map(({ name, desc, path }) => ({
                 name,
                 // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
                 desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,
+                // SKILL.md 的位置（#24）：模型看完索引，要能自己 read 全文 ——
+                // 只给 name/desc 的话它知道"有这个技能"却拿不到正文
+                location: path,
             })),
         { recursive: true },
     );
@@ -461,7 +494,7 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
         },
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
-        roomProvider(opts),
+        chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
         unitsProvider(opts.units, opts.unitsHint),
@@ -470,9 +503,30 @@ export function roomProviders(opts: RoomContextOptions): ContextProvider[] {
     ];
 }
 
+/** 普通对象判定（这里只关心「能不能按 key 迭代」，与 zod 的口径无关） */
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * 本轮参与比较与渲染的单元：静态名单 + **链上每个文件一个**（`chain['<path>']`）。
+ *
+ * 为什么链要从静态名单里摘掉（2026-12-13，`#18`）：`chain` 整段一个单元时，
+ * 改一个 AGENTS.md 就要把整条链（本机约 5 KB）重发一遍；按文件切之后只发那个文件。
+ */
+export function roomUnitsOf(globals: Record<string, unknown>): ContextPath[] {
+    const chain = globals['chain'];
+    const files = isPlainRecord(chain) ? Object.keys(chain) : [];
+    return [...unitPaths().filter((p) => p !== 'chain'), ...files.map((p) => childPathOf('chain', p))];
+}
+
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
-export function createRoomContext(opts: RoomContextOptions): ContextSession {
-    return createContextSession({ providers: roomProviders(opts), schema: AssembleGlobalsSchema });
+export function createRoomContext(opts: ChatContextOptions): ContextSession {
+    return createContextSession({
+        providers: chatProviders(opts),
+        schema: AssembleGlobalsSchema,
+        units: roomUnitsOf,
+    });
 }
 
 /** 兼容入口（#503 的测试与旧调用点）：只按 cwd/home 组装一次 system，不带任务 */

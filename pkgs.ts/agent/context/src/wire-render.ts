@@ -16,9 +16,19 @@
 
 import { render as renderTemplate } from '@diy-agent/template';
 import { getValue, hasValue, isPlainObject } from './tree.js';
+import { childPathOf, parsePath } from './path.js';
 import type { ContextPath, ContextTreeState } from './types.js';
 
 const YAML_RESERVED = new Set(['true', 'false', 'null', 'yes', 'no', 'on', 'off', '~', '']);
+
+/** 能直接当 YAML plain key 写的字符串（不含 `: [ ] { } , # & * ! | > ' " % @` 与空白）。
+ *  不满足的（如带冒号的路径、首字符 `-`）用单引号包裹 —— 否则整份 YAML 会被读成两种意思。 */
+const YAML_PLAIN_KEY_RE = /^[^\s:[\]{},#&*!|>'"%@`][^\s:[\]{},#&*!|>'"%@`]*$/;
+
+function yamlKey(k: string): string {
+    if (YAML_PLAIN_KEY_RE.test(k) && !k.startsWith('-') && !k.startsWith('?')) return k;
+    return `'${k.replace(/'/g, "''")}'`;
+}
 
 /** 前导空格数（块缩进判定用） */
 function leadingSpaces(s: string): number {
@@ -192,7 +202,7 @@ function emitValue(v: unknown, indent: number, path: ContextPath, sink: EmitSink
         else {
             v.forEach((item, idx) => {
                 // 元素用**下标段**寻址（`chain.0`），与 getValue/JSONPath 的口径一致
-                const childPath = path ? `${path}.${idx}` : String(idx);
+                const childPath = childPathOf(path, String(idx));
                 const before = sink.lines.length;
                 const markItem = (): void => {
                     sink.spans.set(childPath, { from: before + 1, to: sink.lines.length });
@@ -237,30 +247,30 @@ function emitValue(v: unknown, indent: number, path: ContextPath, sink: EmitSink
         else {
             for (const k of keys) {
                 const val = v[k];
-                const childPath = path ? `${path}.${k}` : k;
+                const childPath = childPathOf(path, k);
                 const childFrom = sink.lines.length;
                 const emb = typeof val === 'string' ? sink.embeds?.get(val) : undefined;
                 if (emb) {
                     // 内嵌块：key 独立一行，块内容（注释 + 解析结果）缩进一级
-                    sink.lines.push(`${pad}${k}:`);
+                    sink.lines.push(`${pad}${yamlKey(k)}:`);
                     emitEmbed(emb, indent + 1, '', sink);
                     sink.spans.set(childPath, { from: childFrom + 1, to: sink.lines.length });
                     continue;
                 }
                 if (isMultiline(val)) {
                     const { marker, lines } = multilineIn(val, indent);
-                    sink.lines.push(`${pad}${k}: ${marker}`);
+                    sink.lines.push(`${pad}${yamlKey(k)}: ${marker}`);
                     sink.lines.push(...lines);
                     sink.spans.set(childPath, { from: childFrom + 1, to: sink.lines.length });
                     continue;
                 }
                 const nested = isPlainObject(val) || (Array.isArray(val) && val.length > 0);
                 if (nested && Object.keys(val as object).length > 0) {
-                    sink.lines.push(`${pad}${k}:`);
+                    sink.lines.push(`${pad}${yamlKey(k)}:`);
                     // 子层用「继承的 path」递归，好让 spans 里的 key 与变量树一致
                     emitValue(val, indent + 1, childPath, sink);
                 } else {
-                    sink.lines.push(`${pad}${k}: ${scalarYaml(val)}`);
+                    sink.lines.push(`${pad}${yamlKey(k)}: ${scalarYaml(val)}`);
                     sink.spans.set(childPath, { from: childFrom + 1, to: sink.lines.length });
                 }
             }
@@ -298,17 +308,33 @@ export function leafPaths(values: unknown, base = '', present = true): ContextPa
     }
     const out: ContextPath[] = [];
     for (const [k, v] of Object.entries(values)) {
-        const path = base ? `${base}.${k}` : k;
+        const path = childPathOf(base, k);
         if (isPlainObject(v) && Object.keys(v).length > 0) out.push(...leafPaths(v, path, true));
         else out.push(path);
     }
     return out;
 }
 
+/**
+ * p 落在 prefix 之下时返回**剩余段**（否则 null）。
+ *
+ * 为什么不用 `p.startsWith(prefix + '.')`：引号段（`files['b.md']`）里就带点和引号，
+ * 字符串前缀与段边界对不上（`#18` 实测：模板节点的 path 补不回来）。按段比才对。
+ */
+function restSegs(p: ContextPath, prefix: ContextPath): string[] | null {
+    const a = prefix === '' ? [] : parsePath(prefix);
+    const b = parsePath(p);
+    if (a === null || b === null || b.length <= a.length) return null;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return null;
+    return b.slice(a.length);
+}
+
 /** 取子树（path 处的值） */
 function subtreeAt(values: Record<string, unknown>, path: ContextPath): unknown {
     let cur: unknown = values;
-    for (const seg of path.split('.')) {
+    const segs = parsePath(path);
+    if (segs === null) return undefined;
+    for (const seg of segs) {
         if (!isPlainObject(cur)) return undefined;
         cur = cur[seg];
     }
@@ -327,19 +353,18 @@ function buildView(state: ContextTreeState, node: unknown, path: string): unknow
     if (!isPlainObject(node)) return node;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(node)) {
-        out[k] = buildView(state, v, path ? `${path}.${k}` : k);
+        out[k] = buildView(state, v, childPathOf(path, k));
     }
     // 补：子树里「只有模板声明」的 path（值树里没有对应节点）
-    const prefix = path ? `${path}.` : '';
     for (const p of Object.keys(state.renderers)) {
-        if (!p.startsWith(prefix) || p === path) continue;
-        const segs = (path ? p.slice(prefix.length) : p).split('.');
+        const segs = restSegs(p, path);
+        if (segs === null) continue;
         let cur = out;
         for (const s of segs.slice(0, -1)) {
             if (!isPlainObject(cur[s])) cur[s] = {};
             cur = cur[s] as Record<string, unknown>;
         }
-        const leaf = segs[segs.length - 1];
+        const leaf = segs[segs.length - 1]!;
         if (!(leaf in cur)) cur[leaf] = buildView(state, undefined, p);
     }
     return out;
@@ -350,7 +375,7 @@ export function renderUnitsOf(state: ContextTreeState, place: ContextPath): Cont
     const sub = subtreeAt(state.values, place);
     const leaves = leafPaths(sub, place, hasValue(state, place));
     const templates = Object.keys(state.renderers).filter(
-        (p) => state.renderers[p].renderer === 'template' && (p === place || p.startsWith(`${place}.`)),
+        (p) => state.renderers[p].renderer === 'template' && (p === place || restSegs(p, place) !== null),
     );
     return [...new Set([...leaves, ...templates])].sort();
 }
@@ -358,7 +383,9 @@ export function renderUnitsOf(state: ContextTreeState, place: ContextPath): Cont
 /** 从视图里裁出某个 place 的子树 */
 function pick(view: unknown, path: ContextPath): unknown {
     let cur: unknown = view;
-    for (const s of path.split('.')) {
+    const segs = parsePath(path);
+    if (segs === null) return undefined;
+    for (const s of segs) {
         if (!isPlainObject(cur) || !(s in cur)) return undefined;
         cur = cur[s];
     }
@@ -377,7 +404,8 @@ function merge(a: unknown, b: unknown): unknown {
 
 /** 把值挂到点分段路径上：`env.os` + v → `{env:{os:v}}` */
 function nest(path: ContextPath, value: unknown): unknown {
-    const segs = path.split('.');
+    const segs = parsePath(path);
+    if (segs === null) return value;
     let out: unknown = value;
     for (let i = segs.length - 1; i >= 0; i--) out = { [segs[i]]: out };
     return out;

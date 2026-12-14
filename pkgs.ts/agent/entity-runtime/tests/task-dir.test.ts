@@ -105,7 +105,7 @@ describe('任务目录', () => {
         store.saveTask(input('t-1', { createdAt }));
         expect(existsSync(join(root, 'tasks', '2026-11-21', 't-1'))).toBe(true);
 
-        store.deleteRoom('t-1');
+        store.deleteChat('t-1');
         expect(existsSync(join(root, 'tasks', '2026-11-21', 't-1'))).toBe(false);
         expect(existsSync(join(root, 'tasks', '_trash', '2026-11-21-t-1', 'task.md'))).toBe(true);
     });
@@ -120,7 +120,7 @@ describe('任务目录', () => {
                     'VALUES (?,?,?,?,?,?,?,?,?,?)',
             )
             .run('ghost', 99, 'ghost', '', '', TEST_PROJECT_ID, null, 'open', null, createdAt);
-        expect(() => store.deleteRoom('ghost')).not.toThrow();
+        expect(() => store.deleteChat('ghost')).not.toThrow();
     });
 
     it(':memory: 没有磁盘产物，也不去碰文件系统', () => {
@@ -134,16 +134,16 @@ describe('任务目录', () => {
         }
     });
 
-    it('Room 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', () => {
+    it('Chat 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt, body: '正文' }));
-        const room = store.listRooms().find((item) => item.id === 't-1')!;
+        const room = store.listChats().find((item) => item.id === 't-1')!;
         expect(room.data['number']).toBe(1);
         expect(room.data['taskDir']).toBe(join(root, 'tasks', '2026-11-21', 't-1'));
 
-        store.saveRoom(room);
+        store.saveChat(room);
         // 派生字段不落库：再取一次仍然由 store 算（而不是被当成 data 存下来）
         expect(store.taskOf('t-1')?.title).toBe('t-1');
-        expect(store.listRooms().find((item) => item.id === 't-1')?.data['number']).toBe(1);
+        expect(store.listChats().find((item) => item.id === 't-1')?.data['number']).toBe(1);
     });
 });

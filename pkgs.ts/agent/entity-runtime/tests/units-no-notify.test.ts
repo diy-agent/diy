@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -57,7 +57,7 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
 });
 
 /** 任务房：只有任务房才有 `journal` / `unit_*` 这套工具 */
-function taskRoom(): Room {
+function taskRoom(): Chat {
     return {
         id: 'room:1',
         type: 'task',
@@ -69,7 +69,7 @@ function taskRoom(): Room {
 describe('账本 / 日志不投递进会话窗口（##236）', () => {
     it('bot 调 unit_add 与 journal：档案与日志都落了，时间线里没有 notify 卡片', async () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(taskRoom());
+        store.saveChat(taskRoom());
 
         const h = makeRoom({
             realAgent: true,
@@ -95,7 +95,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         // 真源都在：账本一条、日志一条
         expect(store.listUnits('room:1')).toHaveLength(1);
         expect(store.journalOf('room:1')).toHaveLength(1);
-        expect(store.unitEventsOf('room:1').map((event) => event.event)).toContain('task.unit.added');
+        // 账本档案（unit_events）退役：账本的真源就是 entries 与工具返回，不再另记一本
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
         expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE bot_id = ?').get('room:1')).toEqual({ n: 1 });
 

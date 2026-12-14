@@ -195,13 +195,24 @@ describe('resolveConfig', () => {
         expect(describeConfig(config)).toContain('/lab ');
     });
 
-    it('生产入口 + 沙箱数据根：自报不说「生产」，标签取数据根目录名（回归：`bin/diy2 web --home run/diy2/lab` 曾打出「生产/lab」「开发/prod」）', async () => {
+    it('生产入口 + 非生产数据根：自报按数据根说「开发」，标签只按 mode（要 lab 得显式 --launch）', async () => {
         const home = join(tmp(), 'staging');
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'production', overrides: { home } });
         const line = describeConfig(config);
         expect(line).not.toContain('生产');
         expect(line).toContain(home);
-        expect(config.launch).toBe('staging');
+        /*
+         * 2026-12-13 用户裁：「删掉拿数据根目录名当 launch 那段（减少一个判断）」。
+         * 代价已知：不传 `--launch` 时这里就是 `prod`（启动行会写「开发/prod」）；
+         * `sha.sh` 调 CLI 一律带 `--launch`，主路径碰不到。
+         */
+        expect(config.launch).toBe('prod');
+        const withLaunch = await resolveConfig({
+            moduleDir: APP_ROOT,
+            mode: 'production',
+            overrides: { home, launch: 'staging' },
+        });
+        expect(withLaunch.launch).toBe('staging');
     });
 
     it('**不读** DIY2_* 环境变量（回归：外层 shell 漏出来的变量不许改配置）', async () => {

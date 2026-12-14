@@ -71,10 +71,10 @@ describe('saveFlowRun 的 upsert 不丢字段', () => {
 // ── 工作流 room 的投影（2026-12-06，导航树挂回任务下） ─────────────────────
 //
 // 这两条锁的是同一个病的两端：
-//   · `listRooms` 曾经手工投影 `taskId: String(row['task_id'])`，而那一列已被迁移 055 删除
+//   · `listChats` 曾经手工投影 `taskId: String(row['task_id'])`，而那一列已被迁移 055 删除
 //     → 恒为字符串 `"undefined"`，于是侧栏按归属找子行永远落空（「工作流挂不回任务下」）；
 //   · 状态一个字段都没投影 → 侧栏那行是个没有状态的灰条（用户要求「状态要完整提示」）。
-// 现在两条路（`listRooms` 全量、`syncRoom` 增量）都走 `flowRoomData`，这里就锁它的形状。
+// 现在两条路（`listChats` 全量、`syncRoom` 增量）都走 `flowRoomData`，这里就锁它的形状。
 
 describe('flowRoomData —— 工作流 room 的投影', () => {
     const run = (): FlowRun => ({
@@ -109,12 +109,12 @@ describe('flowRoomData —— 工作流 room 的投影', () => {
         expect(data['acceptanceTotal']).toBe(2);
     });
 
-    it('`listRooms` 给出的工作流 room 带 ownerId 与完整状态（不再是 "undefined"）', () => {
+    it('`listChats` 给出的工作流 room 带 ownerId 与完整状态（不再是 "undefined"）', () => {
         const store = openStore(':memory:');
         // 会话 id 就是 run id（u247）：`roomId` 不再落库（迁移 100 删了这一列），
         // 传什么都以 run.id 为准 —— 这里故意传一个不同的值，钉住「以 id 为准」。
         store.saveFlowRun({ ...run(), roomId: 'fl-would-be-ignored' });
-        const room = store.listRooms().find((item) => item.id === 'fl-test')!;
+        const room = store.listChats().find((item) => item.id === 'fl-test')!;
         expect(room.type).toBe('workflow');
         // 这一条就是「挂不回任务下」的直接判据：早先这里是字符串 'undefined'
         expect(room.data['ownerId']).toBe('t-1');

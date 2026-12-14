@@ -10,7 +10,7 @@
 // 否则调用方只能猜格式，格式一变就全错。
 
 export { App as EntityChatApp } from './App';
-export type { Bot, Item, Room } from './model';
+export type { Bot, Item, Chat } from './model';
 export { roomTitle } from './model';
 export type { ModelInfo, ModelKey, ModelSetup, Provider } from './models';
 
@@ -58,7 +58,7 @@ export { acceptsImages, contextWindowLabel, contextWindowOf, modelLabel, modelOf
 export { Sidebar } from './components/Sidebar';
 // 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
-export { RoomMenu, roomMenuItems, SurfaceTabs } from './components/ConversationBar';
+export { ChatMenu, roomMenuItems, SurfaceTabs } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForRoom } from './components/ComposerBar';
 export { TraceLedger } from './components/TraceLedger';
 // 工作流页要嵌一段「这个 room 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
@@ -80,6 +80,7 @@ export { CompactRequestCard, CompactResultCard } from './components/CompactCard'
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { ArtifactsView } from './components/ArtifactsView';
 export { UnitBoardView } from './components/UnitBoardView';
+export { setLocator, locateUnit, locateTask } from './unitLocate';
 export { UnitNeedDetail } from './components/UnitNeedDetail';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
@@ -87,10 +88,10 @@ export { ActiveErrorsGlyph, ActiveJobsGlyph, ActiveSessionsGlyph } from './compo
 // 标题栏那颗「状态」：每个席位现在什么状态（在跑 / 等你回答 / 上一轮出错 / 空闲）。
 // 与「Bot N」**各答一件事**：那颗数谁在动，这颗说该推谁一把（用户 2026-11-28 裁）。
 // 「所有房间」四类状态总表（一行一个房间，与标题栏四颗同构）—— 页内容，不是 Sheet
-export { RoomStatusBoard } from './components/RoomStatusTable';
+export { ChatStatusBoard } from './components/ChatStatusTable';
 // 标题栏那四颗「符号 + 数字」：按 **room** 计数（room 有 URL，点开能导航过去）
-export { RoomStatusChips } from './components/RoomStatusChips';
-export { roomsOfStatus, useRoomStatusCounts, type RoomStatusCounts, type RoomStatusKind } from './store';
+export { ChatStatusChips } from './components/ChatStatusChips';
+export { roomsOfStatus, useRoomStatusCounts, type ChatStatusCounts, type ChatStatusKind } from './store';
 export { needsYou, outcomeTextOf, sortRows, STATE_TEXT, useBotRows } from './bots';
 // 全局作业面板：房间内入口是输入框底栏的 `JobsChip`（抽屉），而「结局无人接」发生在
 // 房间被删之后 —— 那时没有会话面，只能从标题栏那颗「作业 N」打开这一份。
@@ -98,8 +99,8 @@ export { JobsChip, JobsPanel } from './components/JobsChip';
 // 判据也放出来：工作流页的「每席位一行」要自己按 bot 收窄作业（`origin.taskUri` 的
 // `<房间>#<bot>`），那份切分只该有一处实现 —— 各页各写一遍必然漂。
 export { belongsToBot, belongsToRoom } from './components/JobsChip';
-export { RoomDialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
-export type { RoomDialogs } from './useRoomDialogs';
+export { DialogsProvider, useRoomDialogs, useRoomDialogsContext } from './useRoomDialogs';
+export type { Dialogs } from './useRoomDialogs';
 
 // ── 宿主装配用的只读钩子 ──────────────────────────────────────
 //
@@ -142,7 +143,7 @@ export type {
 export {
     bootstrapStore,
     jumpToFirstRunningRoom,
-    roomOf,
+    chatOf,
     shellSnapshot,
     useAddress,
     useBots,

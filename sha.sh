@@ -347,6 +347,16 @@ check() {
   return 2
 }
 
+# 存量 worktree 的「能不能删」（##u9）：**只判不删** —— 删由人点头，判据在 scripts/worktree-sweep.mjs
+#
+#   ./sha.sh worktrees        # 可删清单 + 删之前该看的依据
+#   ./sha.sh worktrees -v     # 连「留着」的一起列（每条都带原因）
+#   ./sha.sh worktrees --json # 机器读
+sha.def "worktrees" --desc "存量 worktree 的可删清单（只判不删）"
+worktrees() {
+  run node scripts/worktree-sweep.mjs "$@"
+}
+
 check.all() {
   local changed base
   sha.parse "$@" || return $?
@@ -1200,5 +1210,53 @@ _sha_help_list() {
   echo
   echo "看单条：./sha.sh <命令> -h      看全部（含子命令）：./sha.sh -hh"
 }
+
+# ── 机器级重活锁（2026-12-13）────────────────────────────────────────────
+#
+# 为什么：`check` / `test` / `build` 都是 `tsc -b` + 全量 vitest，8 核机器上一次就吃满。
+# 六个会话并行时各自跑一次，load1 实测冲到 348（8 核），而**它们本来不需要并行** ——
+# 谁先谁后都行，只要别叠在一起。而并发跑还会互相拖慢（tsc 抢锁 + vitest worker 抢 CPU），
+# 表现为「每个都慢 3 倍」。
+#
+# 做法：`mkdir` 原子占位（macOS 没有 flock）+ 写 pid 判活体（Ctrl-C / kill -9 留下的残锁
+# 会被下一个自动清掉）+ 超时。锁放在用户级 $TMPDIR，**跨仓库共用**（diy / cops 同一台机器）。
+# 绕过：`DIY_HEAVY_LOCK=0 ./sha.sh check`；等待上限：`DIY_HEAVY_LOCK_TIMEOUT=<秒>`（缺省 3600）。
+_HEAVY_LOCK_DIR="${TMPDIR:-/tmp}/diy-heavy.lock"
+_heavy_lock_acquire() {
+  local who="$1" waited=0
+  [[ "${DIY_HEAVY_LOCK:-1}" == 0 ]] && return 0
+  while ! mkdir "$_HEAVY_LOCK_DIR" 2>/dev/null; do
+    local pid
+    pid="$(cat "$_HEAVY_LOCK_DIR/pid" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+      rm -rf "$_HEAVY_LOCK_DIR"
+      continue
+    fi
+    if (( waited % 15 == 0 )); then
+      printf '%s排队：另一个 `%s` 正在跑（已等 %ss）%s\n' "${info:-}" \
+        "$(cat "$_HEAVY_LOCK_DIR/who" 2>/dev/null || echo '重活')" "$waited" "${reset:-}" >&2
+    fi
+    sleep 1
+    waited=$((waited + 1))
+    if (( waited > ${DIY_HEAVY_LOCK_TIMEOUT:-3600} )); then
+      printf '%s排队超时：`%s` 等了 %ss 还没轮上（DIY_HEAVY_LOCK_TIMEOUT 可调）%s\n' "${warn:-}" "$who" "$waited" "${reset:-}" >&2
+      return 1
+    fi
+  done
+  echo $$ > "$_HEAVY_LOCK_DIR/pid"
+  echo "$who" > "$_HEAVY_LOCK_DIR/who"
+}
+_heavy_lock_release() {
+  [[ -d "$_HEAVY_LOCK_DIR" ]] && [[ "$(cat "$_HEAVY_LOCK_DIR/pid" 2>/dev/null)" == "$$" ]] && rm -rf "$_HEAVY_LOCK_DIR"
+  return 0
+}
+
+# 只锁「吃了整机 CPU」的那几条：别的命令（exec / logs / 查数据）排队只会让人干等。
+case "${1:-}" in
+  check | test | test-unit | build | build-pkgs | dist | release | sync | sync-deps)
+    _heavy_lock_acquire "$*" || exit $?
+    trap '_heavy_lock_release' EXIT
+    ;;
+esac
 
 sha "$@"

@@ -87,6 +87,11 @@ function srcSpan(n: Node): Span {
     return { from, to: n.end };
 }
 
+/** 普通对象（不是 null / 数组）：map 型数据与嵌套结构都走这一档 */
+function isRecord(v: unknown): v is Record<string, unknown> {
+    return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
 /** 值 → 单行紧凑文本（模版结构树「值」列；换行折成 ⏎，长文本截断） */
 export function previewValue(v: unknown, max = 60): string {
     if (v === undefined) return '未定义';
@@ -248,31 +253,40 @@ class Renderer {
 
             case 'for': {
                 const value = resolvePath(n.source, ctx, n.loc, this.currentFile());
-                if (!Array.isArray(value)) {
-                    throw new TemplateError('not-iterable', `:for 的数据源不是数组：${n.source}`, n.loc, {
+                // 两种集合都能迭代（2026-12-13，`#18`）：数组按项、**普通对象按 key**。
+                // 为什么加对象：map 型数据（AGENTS.md 链、挂载项）的键本身就是寻址 id ——
+                // 用下标迭代时插一个键后面全部位移，也说不清"哪个键变了"。
+                if (!Array.isArray(value) && !isRecord(value)) {
+                    throw new TemplateError('not-iterable', `:for 的数据源不是数组也不是对象：${n.source}`, n.loc, {
                         file: this.currentFile(),
                         detail: `实际类型：${value === null ? 'null' : typeof value}`,
                     });
                 }
+                const isMap = !Array.isArray(value);
+                const items: Array<{ key: string | null; value: unknown }> = isMap
+                    ? Object.entries(value as Record<string, unknown>).map(([key, v]) => ({ key, value: v }))
+                    : (value as unknown[]).map((v) => ({ key: null, value: v }));
                 const node: TraceNode = {
                     kind: 'for',
                     name: ':for',
                     arg: `${n.source} :as="${n.as}"`,
-                    value: `数组 · ${value.length} 项`,
+                    value: isMap ? `对象 · ${items.length} 键` : `数组 · ${items.length} 项`,
                     bytes: 0,
                     src: srcSpan(n),
                     children: [],
                 };
                 let out = '';
-                for (let i = 0; i < value.length; i++) {
-                    // 迭代信封：循环内一切都从这个名字下面取（.f.value/.f.index/.f.isFirst/.f.isLast）
+                for (let i = 0; i < items.length; i++) {
+                    const item = items[i]!;
+                    // 迭代信封：数组 `.f.value/.f.index`；对象再加 `.f.key`（键 = 寻址 id）
                     const frame: DynamicFrame = {
                         vars: {
                             [n.as]: {
-                                value: value[i],
+                                ...(item.key === null ? {} : { key: item.key }),
+                                value: item.value,
                                 index: i,
                                 isFirst: i === 0,
-                                isLast: i === value.length - 1,
+                                isLast: i === items.length - 1,
                             },
                         },
                     };
@@ -283,8 +297,8 @@ class Renderer {
                     node.children!.push({
                         kind: 'for-item',
                         name: '迭代项',
-                        arg: `${n.as}[${i}]`,
-                        value: previewValue(value[i]),
+                        arg: item.key === null ? `${n.as}[${i}]` : `${n.as}['${item.key}']`,
+                        value: previewValue(item.value),
                         bytes: byteLength(text),
                         // 合成节点：源码区间取循环体（与 :for 同段），产出区间是**这一次**迭代
                         src: srcSpan(n),

@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
-import { DIR_SUGGESTIONS, roomTitle, type Room } from '../model';
+import { DIR_SUGGESTIONS, roomTitle, type Chat } from '../model';
 import { ModelPicker } from './ModelPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
@@ -126,7 +126,7 @@ export function CreateTaskDialog({
     onClose,
     onSubmit,
 }: {
-    project: Room;
+    project: Chat;
     suggestedName: string;
     onClose: () => void;
     /** 成功才 resolve：失败时草稿要留着（见 submit） */
@@ -198,7 +198,7 @@ export function ConfirmDeleteDialog({
     onClose,
     onConfirm,
 }: {
-    room: Room;
+    room: Chat;
     taskCount: number;
     onClose: () => void;
     onConfirm: () => void;

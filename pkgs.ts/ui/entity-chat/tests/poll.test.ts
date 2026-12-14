@@ -46,7 +46,7 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
     const store = await import('../src/store');
     // 命令面走 RPC：这里注入假客户端，只数「拉了几次」
     store.setDiy2Client({
-        rooms: {
+        chat: {
             list: async () => {
                 calls.push('/rooms');
                 return [];
@@ -122,7 +122,7 @@ describe('房间列表轮询', () => {
 
         // 制造一条该被用户看到的错误（改名走 RPC：让 update 抛）
         store.setDiy2Client({
-            rooms: { list: async () => [] },
+            chat: { list: async () => [] },
             tasks: {
                 update: async () => {
                     throw new Error('boom');
@@ -153,7 +153,7 @@ describe('房间列表轮询', () => {
         const store = await bootstrap();
         // 后端「挂了」：命令直接拒（RPC 那边是错误帧 → 这里就是一个 reject）
         store.setDiy2Client({
-            rooms: {
+            chat: {
                 list: async () => {
                     throw new Error('断线');
                 },
@@ -169,7 +169,7 @@ describe('房间列表轮询', () => {
         // 轮询自身仍在（失败没把计时器打断）
         calls = [];
         store.setDiy2Client({
-            rooms: {
+            chat: {
                 list: async () => {
                     calls.push('/rooms');
                     return [];

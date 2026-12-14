@@ -2,7 +2,7 @@
 //
 // 为什么这个测试能钉住「移植」这件事：两边是**各自独立的实现路径**，
 //   · diy-app：块树（Op 流 fold 出的 BlockStore）→ `projectAll(store)` → `chat:` / `notify:` 文本
-//   · diy2  ：房间条目（RoomEntry）→ `toMessage(entry, self)` → `chat:` / `notify:` 文本
+//   · diy2  ：房间条目（TimelineEntry）→ `toMessage(entry, self)` → `chat:` / `notify:` 文本
 // 「给同一份语义输入，两边字符串相等」= 移植没有走样（键序、字段名、块标量、引号规则
 // 全都得对得上，差一个字节就红）。
 //
@@ -20,8 +20,8 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { BlockStore, projectAll, type Op } from '../../../apps/diy-app/src/main/services/local-blocks';
-import { toMessage } from '../src/room-log';
-import type { Author, RoomEntry } from '../src/room-log';
+import { toMessage } from '../src/timeline-log';
+import type { Author, TimelineEntry } from '../src/timeline-log';
 import { promptOf } from '../src/user-envelope';
 import { memberIdOf } from '../src/user-envelope';
 
@@ -62,11 +62,11 @@ function diyAppTextOf(input: { author: Author; text: string; notify?: unknown; m
     return typeof content === 'string' ? content : JSON.stringify(content);
 }
 
-/** diy2 侧：把同一个语义输入走真实条目映射链（RoomEntry → toMessage）。 */
+/** diy2 侧：把同一个语义输入走真实条目映射链（TimelineEntry → toMessage）。 */
 function diy2TextOf(input: { author: Author; text: string; notify?: unknown; multi?: boolean }): string {
     if (input.notify !== undefined) return promptOf({ text: '', author: input.author, notify: input.notify as never });
-    // 走 `toMessage` 而不只是 `promptOf`：结论 / 人话两条分支在 room-log 里，必须一并钉
-    const entry: RoomEntry =
+    // 走 `toMessage` 而不只是 `promptOf`：结论 / 人话两条分支在 timeline-log 里，必须一并钉
+    const entry: TimelineEntry =
         input.author.role === 'bot'
             ? { kind: 'conclusion', botId: input.author.id, name: input.author.name, text: input.text, seq: 1, at: 0 }
             : { kind: 'say', author: input.author, text: input.text, seq: 1, at: 0 };

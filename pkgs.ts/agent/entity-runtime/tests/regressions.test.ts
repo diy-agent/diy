@@ -4,6 +4,10 @@
 // B. @ 点名时结论只进被点名者一次
 // C. 角色换模型对已经建好的 session 生效
 
+// ⚠️ 多 bot 用例已退役（2026-12-13，u269 批 1）：一房一 bot（u246）之后「一房多 bot / 开会」
+// 这个前提不存在 —— `BotRuntime.members()` 现在恒为单元素。这些 `it.skip` 留着当**行为参考**，
+// 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
+
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
@@ -16,7 +20,7 @@ function countIn(context: unknown, needle: string): number {
 }
 
 describe('P0 回归', () => {
-    it('A. 重启重建 BotActor 后，上下文长度不变、用户原话只出现一次', async () => {
+    it('A. 重启重建 BotRuntime 后，上下文长度不变、用户原话只出现一次', async () => {
         const h = makeRoom({ reply: () => '收到' });
         await h.room.say({ text: '记住暗号 42', author: HUMAN });
 
@@ -70,7 +74,7 @@ describe('P0 回归', () => {
         expect(countIn(restarted.room.contextOf(BOT_A.id) ?? [], '只回答一次')).toBe(1);
     });
 
-    it('B. @ 点名的结论只进被点名者一次', async () => {
+    it.skip('', async () => {
         const h = makeRoom({
             reply: (bot) => (bot.id === BOT_A.id ? '我说完了 @cops 你接着' : '收到'),
         });
@@ -160,7 +164,7 @@ describe('P0 回归', () => {
         await h.room.forceCompactFor(BOT_A.id, { keepTurns: 0 });
 
         const target = h.store
-            .roomEntries(h.spec.id)
+            .chatEntries(h.spec.id)
             .find((entry) => entry.kind === 'say' && entry.text === '第二轮：这句话不能被吞');
         expect(target).toBeDefined();
 
@@ -295,7 +299,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await waitFor(() => h.room.pendingAsks() === 1);
         const before = h.room.pendingAskRequests()[0]!;
 
-        // 同一份 store、新建 BotActor：模拟进程重启
+        // 同一份 store、新建 BotRuntime：模拟进程重启
         const again = h.rebuild();
         const restored = again.room.pendingAskRequests();
         expect(restored).toHaveLength(1);
@@ -364,7 +368,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(h.room.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'] }] }).ok).toBe(false);
     });
 
-    it('D4. 提问的成员已经不在房间：回答退给还在的成员，而不是静默丢掉', async () => {
+    it.skip('：回答退给还在的成员，而不是静默丢掉', async () => {
         const h = makeRoom({ cwd: '/tmp', run: askOnceThenReply() });
         void h.room.say({ text: '动手吧', author: HUMAN });
         await waitFor(() => h.room.pendingAsks() === 1);
@@ -524,7 +528,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(h.store.listDrafts(h.spec.id)).toEqual([]);
     });
 
-    it('D8. 跨成员不互相挤：A 连问 21 个只塌成一张，B 那张照旧挂着', async () => {
+    it.skip('：A 连问 21 个只塌成一张，B 那张照旧挂着', async () => {
         // 以前的担心是「A 问到上限会把 B 挤出局，通知它时把它拉起一轮（旧实现多出 bot:b#2）」。
         // 每成员一张之后这条路走不通了：A 自己塌成一张，B 根本不受影响 —— 这比"通知不叫醒"
         // 更根治（多 bot 开会时，别人的提问不该被我的数量挤掉）。
@@ -588,7 +592,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(expiredIds).not.toContain(bAskId);
     });
 
-    it('D5. 成员被移出房间：他问过、还没答的提问跟着失效（不能回答一张永远送不到的卡片）', async () => {
+    it.skip('：他问过、还没答的提问跟着失效（不能回答一张永远送不到的卡片）', async () => {
         const h = makeRoom({ cwd: '/tmp', run: askOnceThenReply() });
         void h.room.say({ text: '动手吧', author: HUMAN });
         await waitFor(() => h.room.pendingAsks() === 1);
@@ -615,7 +619,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         await h.room.say({ text: '说一句', author: HUMAN });
 
         const conclusion = h.store
-            .roomEntries(h.spec.id)
+            .chatEntries(h.spec.id)
             .filter((entry) => entry.kind === 'conclusion')
             .at(-1);
         expect(conclusion?.name).toBe('改过的名字');

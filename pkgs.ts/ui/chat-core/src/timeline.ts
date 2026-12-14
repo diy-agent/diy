@@ -103,6 +103,19 @@ export interface TurnSettlement {
 
 export type TimelinePart =
     | { kind: 'text'; text: string }
+    /**
+     * 模型的思考（`reasoning` item）：折叠显示「想了想…」，展开看内容。
+     * `chars` 是全文长度（思考可能被截到 8k 存，`truncated` 标出来）。
+     */
+    | {
+          kind: 'reasoning';
+          text: string;
+          chars: number;
+          truncated?: boolean;
+          /** 取全文用的定位（被截断时 UI 展开会去 `/api/reasoning`） */
+          botId?: string;
+          turn?: number;
+      }
     | {
           kind: 'tool';
           id: string;
@@ -115,6 +128,10 @@ export type TimelinePart =
            */
           output?: ToolOutputRef;
           state: 'running' | 'ok' | 'error';
+          /** 执行耗时（毫秒）—— bash / pwsh 落库时从结果头里抠好的（卡上那行「305ms」） */
+          durationMs?: number;
+          /** 退出码 —— 单行卡上只在非 0 时露一个徽标 */
+          exitCode?: number;
           /**
            * 失败原因（`tool.completed` 的 error，投影时已压成一行、截断过）。
            *
@@ -265,6 +282,17 @@ export interface TimelineEntry {
 
 function partOf(item: Item): TimelinePart | undefined {
     if (item.type === 'chat') return { kind: 'text', text: item.data.text };
+    if (item.type === 'reasoning') {
+        return {
+            kind: 'reasoning',
+            text: item.data.text,
+            chars: item.data.chars,
+            ...(item.data.truncated === true ? { truncated: true } : {}),
+            // 被截断时只有前 400 字：记下定位，展开时按需取全文（会话首屏不带思考正文）
+            ...(item.author?.id === undefined ? {} : { botId: item.author.id }),
+            ...(typeof item.turn === 'number' ? { turn: item.turn } : {}),
+        };
+    }
     if (item.type === 'tool') {
         return {
             kind: 'tool',
@@ -273,6 +301,8 @@ function partOf(item: Item): TimelinePart | undefined {
             args: item.data.args,
             result: item.data.result,
             state: item.data.state,
+            ...(item.data.durationMs === undefined ? {} : { durationMs: item.data.durationMs }),
+            ...(item.data.exitCode === undefined ? {} : { exitCode: item.data.exitCode }),
             ...(item.data.output === undefined ? {} : { output: item.data.output }),
             ...(item.data.error === undefined ? {} : { error: item.data.error }),
             ...(item.data.attachments === undefined ? {} : { attachments: item.data.attachments }),

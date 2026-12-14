@@ -78,7 +78,7 @@ describe('迁移后自检（verify-migrations）', () => {
          */
         const first = openTestStore(file);
         first.ensureBot('task', 'task-demo');
-        first.saveRoom({
+        first.saveChat({
             id: 'task-demo',
             type: 'task',
             data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },
@@ -117,6 +117,29 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
+    it('flow run 没有自己的 bots 行是 error（u268 守卫）', () => {
+        /*
+         * 2026-12-12 裁：每个领域实体在 `bots` 有自己的行。迁移 108 只补存量；
+         * 这条钉住「新建 run 必须同时建 bots 行」—— 否则 `readEntity(runId)` 读不到 bot。
+         */
+        const store = openTestStore(file);
+        try {
+            store.db
+                .prepare(
+                    "INSERT INTO flow_runs (id, title, template_id, stages, created_at, updated_at) VALUES ('fl-verify','t','single','[]',1,1)",
+                )
+                .run();
+            const broken = verifyDatabase(runtimeOf(store));
+            expect(broken.map((item) => item.check)).toContain('flow-runs-have-bots');
+            expect(broken.find((item) => item.check === 'flow-runs-have-bots')?.level).toBe('error');
+            // 补上 bots 行后消失（迁移 108 做的正是这件事）
+            store.db.prepare("INSERT INTO bots (id, type, state) VALUES ('fl-verify', 'flow-run', 'active')").run();
+            expect(verifyDatabase(runtimeOf(store)).map((item) => item.check)).not.toContain('flow-runs-have-bots');
+        } finally {
+            store.db.close();
+        }
+    });
+
     it('域表孤儿行是 error：重开库直接拒绝', () => {
         const first = openTestStore(file);
         createLegacyEntries(first);
@@ -126,8 +149,8 @@ describe('迁移后自检（verify-migrations）', () => {
          * 一条挂在不存在的任务上的 unit（`orphan-task-units`）。
          */
         first.db
-            .prepare('INSERT INTO task_units (task_id, id, seq, kind, created_at, updated_at) VALUES (?,?,?,?,?,?)')
-            .run('nobody', 'u1', 1, 'need', 1, 1);
+            .prepare('INSERT INTO task_units (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
+            .run('nobody', 'u1', 1, 1, 1);
         first.db.close();
 
         expect(() => openTestStore(file)).toThrowError(/自检未通过/);

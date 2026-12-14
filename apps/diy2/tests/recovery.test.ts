@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-rooms';
+import { seedSampleRooms } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -41,7 +41,12 @@ beforeEach(async () => {
      */
     fixture.setDelivery({ roomId: 'proj:diy', messageId: 'm-1', botId: 'b1', state: 'pending' });
     fixture.setDelivery({ roomId: 'proj:diy', messageId: 'm-2', botId: 'b1', state: 'pending' });
-    fixture.setDelivery({ roomId: 'task:t-001', messageId: 'm-3', botId: 'b1', state: 'working' });
+    /*
+     * `working` 要算「上次遗留」，光有投递行不够 —— 得有「那一轮还没收尾」这个事实（2026-12-11 起）。
+     * 轮开始时刻必须早于本进程（fixture 在 `createDiy2App` 之前，天然满足）。
+     */
+    fixture.openTurn('task:t-001', { botId: 'b1', turn: 1, turnId: 'turn-open', at: Date.now() - 60_000 });
+    fixture.setDelivery({ roomId: 'task:t-001', messageId: 'm-3', botId: 'b1', state: 'working', turnId: 'turn-open' });
     fixture.setDelivery({ roomId: 'task:t-001', messageId: 'm-4', botId: 'b1', state: 'delivered' });
     fixture.db.close();
 
@@ -113,47 +118,66 @@ describe('启动恢复清单', () => {
         }
     });
 
-    it('**正在跑**的房间不算「上次没跑完」—— 不能拿在途的 working 去打扰人', async () => {
+    it('历史脏行不是「上次断掉」：轮已经收尾 / 轮根本没有行 —— 都不列', async () => {
         /*
-         * 现场（2026-12-08 用户报）：提示每次开新页面都弹「上次还有 1 项没跑完」，
-         * 而那个房间的 bot 其实正在正常干活（日志里每十几秒一条 LLM 请求、items 一直在长）。
-         *
-         * 根因：`working` 的语义就是「正在处理」，它**本来就该在跑的时候存在**。
-         * 拿它当「上次没跑完」等于只要有长跑的房间，这条提示就永远挂在标题栏下面。
-         *
-         * 判据改成「房间最近还有产出 ⇒ 在跑，不算」。这里造一个**刚产出过**的房间，
-         * 它必须**不**出现在清单里。
+         * 用户 2026-12-13 报：「现在每次把很多错误的历史会话都列出来」。
+         * 两种脏源的现场（生产库 9 条、lab 库 1 条 `working` 就是它们）：
+         *   · `turns` 是 2026-12-11 才建的 —— **那之前的轮没有行**，`working` join 不上任何轮；
+         *   · 崩在「轮收尾」与「投递标 delivered」之间（H4）—— 轮已结束，投递还 `working`。
+         * 两者都不该被当成「上次还挂着」，否则清单一开就是一堆早就死掉的会话。
          */
         const db = openStore(join(home, 'diy2.db'));
         try {
-            // task:t-001 刚产出一条（= 它活着），并且挂着一条 working 投递
-            db.appendItem('task:t-001', {
-                id: 'fresh-item',
-                seq: (db.seqOf('task:t-001') ?? 0) + 1,
-                turnId: 'turn-live',
-                type: 'chat',
-                at: Date.now(),
-                status: 'done',
-                author: { id: 'bot:x', name: 'x', color: '#000', role: 'bot' },
-                data: { text: '还在干活' },
+            db.setDelivery({ roomId: 'proj:diy', messageId: 'legacy-1', botId: 'b1', state: 'working' });
+            db.openTurn('proj:diy', { botId: 'b1', turn: 1, turnId: 'turn-closed', at: Date.now() - 60_000 });
+            db.setDelivery({
+                roomId: 'proj:diy',
+                messageId: 'h4-1',
+                botId: 'b1',
+                state: 'working',
+                turnId: 'turn-closed',
             });
-            db.setDelivery({ roomId: 'task:t-001', messageId: 'live-1', botId: 'bot-x', state: 'working' });
+            db.closeTurn('proj:diy', 'b1');
         } finally {
             db.db.close();
         }
 
         const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
-        // 刚有产出的房间不在清单里（它的 working 是在途，不是遗留）
-        expect(list.rooms.map((room) => room.id)).not.toContain('task:t-001');
-        // 而 proj:diy 从没产出过 ⇒ 仍然算「上次遗留」，该提示（见上一条测试）
-        expect(list.rooms.map((room) => room.id)).toContain('proj:diy');
+        // proj:diy 只剩那 2 条 `pending` 算数（看得到它）；两条脏 `working` 不能把条数顶上去
+        expect(list.rooms.find((room) => room.id === 'proj:diy')?.messages).toBe(2);
     });
 
-    it('真静了很久的房间要报出来，并带「静了多久」（人才判断得出该不该恢复）', async () => {
+    it('**本进程**刚排上 / 刚开轮的账不算「上次断掉」（判据是 `bootAt`，不是「多久没产出」）', async () => {
         /*
-         * 反面对照：如果只做「有产出就跳过」，那真孤儿也会被一起跳过 —— 提示就永远不响了。
-         * 这里把最后一条产出的时刻挪到 30 分钟前，清单必须**重新**包含它，且带 `idleMs`。
+         * 现场（2026-12-08 用户报）：提示每次开新页面都弹，而那个房间的 bot 其实正在正常干活。
+         * 现在不用猜：`pending` 的 `updated_at` 与 `working` 那一轮的 `started_at` 都晚于启动时刻
+         * ⇒ 它们是本进程的账，不是上一进程的。
          */
+        const db = openStore(join(home, 'diy2.db'));
+        try {
+            // 本进程刚排上（updated_at = now > bootAt）
+            db.setDelivery({ roomId: 'task:t-001', messageId: 'fresh-1', botId: 'b1', state: 'pending' });
+            // 本进程刚开的一轮（started_at = now > bootAt）
+            db.openTurn('proj:diy', { botId: 'b2', turn: 2, turnId: 'turn-live', at: Date.now() });
+            db.setDelivery({
+                roomId: 'proj:diy',
+                messageId: 'live-1',
+                botId: 'b2',
+                state: 'working',
+                turnId: 'turn-live',
+            });
+        } finally {
+            db.db.close();
+        }
+
+        const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
+        // task:t-001 仍是那 1 条 working（上一条测试说的轮），本进程的 pending 不算
+        expect(list.rooms.find((room) => room.id === 'task:t-001')?.messages).toBe(1);
+        // proj:diy：fixture 的 2 条 pending 算，本进程的 working 不算
+        expect(list.rooms.find((room) => room.id === 'proj:diy')?.messages).toBe(2);
+    });
+
+    it('「静了多久」仍然带上（给人判断的补充信息）', async () => {
         const db = openStore(join(home, 'diy2.db'));
         try {
             const stale = Date.now() - 30 * 60 * 1000;

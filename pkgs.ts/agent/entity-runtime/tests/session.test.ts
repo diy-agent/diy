@@ -1,4 +1,4 @@
-// session.test.ts —— BotEngine 的投递语义 + 上下文归属（ingest / compact）。
+// session.test.ts —— TurnEngine 的投递语义 + 上下文归属（ingest / compact）。
 //
 // 用假 run 代替真模型：这里要锁的是"什么时候开新 turn、什么时候插进当前 turn、
 // 谁能看见谁的内容、压缩只影响谁"，而不是 SDK 内部怎么把消息拼进 prompt。
@@ -7,8 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '../src/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '../src/compaction';
-import type { RoomEntry } from '../src/room-log';
-import { BotEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/bot-engine';
+import type { TimelineEntry } from '../src/timeline-log';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/turn-engine';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '../src/types';
 
 import { useModelHome, type ModelHome } from './support/model-home';
@@ -35,7 +35,7 @@ const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', home
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Harness {
-    session: BotEngine;
+    session: TurnEngine;
     runs: string[];
     items: Item[];
     deliveries: string[];
@@ -154,7 +154,7 @@ function makeSession(
         yield { seq: 5, type: 'run.completed', turnId };
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-    const session = new BotEngine({
+    const session = new TurnEngine({
         bot,
         modelKey: options.modelKey ?? 'm',
         seed: options.seed,
@@ -213,7 +213,7 @@ const compressibleSeed = () => ({
     ],
 });
 
-const conclusion = (bot: Bot, seq: number, text: string): RoomEntry => ({
+const conclusion = (bot: Bot, seq: number, text: string): TimelineEntry => ({
     kind: 'conclusion',
     botId: bot.id,
     name: bot.name,
@@ -223,7 +223,7 @@ const conclusion = (bot: Bot, seq: number, text: string): RoomEntry => ({
     at: 0,
 });
 
-describe('BotEngine', () => {
+describe('TurnEngine', () => {
     it('空闲时投一条人的话：开一轮，消息在第一 step 送达', async () => {
         const h = makeSession();
         await h.session.post({ messageId: 'm1', text: '你好' });
@@ -325,7 +325,8 @@ describe('BotEngine', () => {
         expect(progress.length).toBeLessThanOrEqual(3);
         for (const event of progress) {
             if (event.type !== 'progress') continue;
-            expect(event.awaiting).toBe('model-stream');
+            // 本轮一个字都没吐：说「等首包」（2026-12-13 起与「吐字中」分开）
+            expect(event.awaiting).toBe('model-first');
             expect(event.turnId).toBe('turn-1');
             expect(event.idleMs).toBeGreaterThanOrEqual(0);
         }
@@ -383,7 +384,7 @@ describe('BotEngine', () => {
         h.session.ingest(conclusion(BOT_A, 2, '我自己的结论别重复'));
 
         expect(h.runs).toEqual([]);
-        expect(h.session.busy).toBe(false);
+        expect(h.session.pumping).toBe(false);
 
         const content = JSON.stringify(h.session.context());
         // 结论现在是 chat 信封：发言人写在 from 里，不是糊在正文前的方括号标签
@@ -884,7 +885,7 @@ describe('输出预算：本轮用户消息（pending）要算进去（#751 修�
 // 反过来（先 post 后 ingest）就判不出来，于是 `drainPending()` 把条目并进 transcript 之后，
 // `userEntries` 又追加了一份 —— 同一句话在请求里出现两次，白花 token 还让模型看见重复。
 describe('同一条消息既被 ingest 又被投递：请求里只出现一次', () => {
-    const entry: RoomEntry = {
+    const entry: TimelineEntry = {
         kind: 'say',
         seq: 1,
         at: 1_700_000_000_000,

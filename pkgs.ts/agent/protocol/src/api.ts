@@ -5,7 +5,7 @@
  * 必须拿同一棵树 —— 方法名、入参形状、哪些是流，只有一份定义。protocol 本来就是
  * 两端共用的协议层（纯 TS + zod，无 node / UI 依赖）。
  *
- * 输出大多用 `z.unknown()`：领域对象（Room / Item / Snapshot…）的形状在 protocol 里
+ * 输出大多用 `z.unknown()`：领域对象（Chat / Item / Snapshot…）的形状在 protocol 里
  * 已有 TS 类型，这里不重复定义一遍 zod（重复就会漂移）；调用方在边界处断言类型。
  * **入参**仍然逐字段校验 —— 那是网络边界，错误必须在这里拦。
  *
@@ -66,63 +66,6 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 
 const Attachments = z.array(AttachmentRefInput).max(MAX_ATTACHMENTS_PER_MESSAGE).optional();
 
-export const roomsApi = RpcSchema.group({
-    children: {
-        /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        /**
-         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
-         *
-         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
-         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
-         */
-        post: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
-                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
-            },
-            output: Any,
-        }),
-        /*
-         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
-         * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
-         * 留在这里只会让「房」看起来有生命周期。
-         */
-        // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
-        // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
-        /**
-         * 上报「这个房间我看到 seq 了」（未读水位，2026-11-26）。
-         *
-         * 客户端在**房间打开且页面可见**时上报（`seq` 不传 = 推到这个房间当前最后一条）；
-         * 服务端只前进不后退（迟到的旧上报不能把水位拉回去，否则那个房间永远有未读）。
-         *
-         * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
-         */
-        markRead: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                seq: z
-                    .number()
-                    .int()
-                    .nonnegative()
-                    .optional()
-                    .describe('看到第几条 seq（缺省 = 这个房间当前最后一条）'),
-            },
-            output: Any,
-        }),
-        /**
-         * 这一摊停没停（2026-12-10，u239 / u57）。
-         *
-         * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
-         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `BotActor.recover()`。
-         */
-        /*
-         * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
-         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `roomStatusOf`）。
-         */
-    },
-});
 
 /**
  * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `rooms.*`。
@@ -338,6 +281,59 @@ export const botsApi = RpcSchema.group({
 
 export const chatApi = RpcSchema.group({
     children: {
+        /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
+         *
+         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
+         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
+         */
+        post: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
+                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
+            },
+            output: Any,
+        }),
+        /*
+         * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+         * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+         * 留在这里只会让「房」看起来有生命周期。
+         */
+        // 「把已有 bot 拉进房间」没了：成员 = 类型角色表（2026-11-24 裁）。
+        // 要往某类房间里加人 ⇒ 去角色页给那个类型建一个角色，该类所有房间同时生效。
+        /**
+         * 上报「这个房间我看到 seq 了」（未读水位，2026-11-26）。
+         *
+         * 客户端在**房间打开且页面可见**时上报（`seq` 不传 = 推到这个房间当前最后一条）；
+         * 服务端只前进不后退（迟到的旧上报不能把水位拉回去，否则那个房间永远有未读）。
+         *
+         * `seq` 留成可选是故意的：UI 表达的是“我在看这个房间”，它没有理由知道全局 seq。
+         */
+        markRead: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                seq: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('看到第几条 seq（缺省 = 这个房间当前最后一条）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 这一摊停没停（2026-12-10，u239 / u57）。
+         *
+         * 状态落在 **bot 行**上（`bots.state`）：领域就是 bot，房间状态与 bot 状态是同一个人。
+         * `paused` / `stopped` 的含义是「重启也别自动续跑」—— 判据在 `BotRuntime.recover()`。
+         */
+        /*
+         * `status` / `setStatus` 已删（2026-12-11，u248）：全仓零调用。
+         * 「这一摊停没停」现在由域自己回答（工作流房从 `flow_runs` 派生，见 `chatStatusOf`）。
+         */
         /**
          * 打开房间要的三份：items / deliveries / asks（answered 一起回）。
          *
@@ -540,6 +536,93 @@ export const workflowApi = RpcSchema.group({
  */
 export const unitsApi = RpcSchema.group({
     children: {
+        /**
+         * **当前工作包**（2026-12-12 用户定：批次升级成独立实体，用法见
+         * `.diy/knowledge/rule/units.md`）。
+         *
+         * 形状为什么这么小：一个任务**同时只有一批**（`status='active'`，唯一索引兜底），
+         * 所以没有排队 / 优先级 / 多批并行这些面。批级的 plan / todos / accept / invariant /
+         * git 只落在这里一份 —— unit 只回答「要什么」。
+         */
+        batch: RpcSchema.group({
+            children: {
+                /** 这个任务的批（含已关的，按开批时间正序）；界面日常只看 active 那条 */
+                list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+                /**
+                 * 开批 / 改批：不传 `batchId` = 开新的一批（发下一个批号）；传了 = 改已有的。
+                 * 同一任务已有别的 active 批会被拒（先收批/关掉它）。
+                 */
+                save: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        batchId: z.string().optional().describe('要改的批号；不给 = 开新的一批'),
+                        title: z.string().optional().describe('这批的一句话'),
+                        requirements: z
+                            .array(Id)
+                            .optional()
+                            .describe('这批是哪几条 unit（有序 = 做的顺序；整列替换）'),
+                        plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                        todos: z
+                            .array(
+                                z.object({
+                                    id: z.string().optional(),
+                                    text: z.string().min(1),
+                                    done: z.boolean().optional(),
+                                    note: z.string().optional(),
+                                }),
+                            )
+                            .optional()
+                            .describe('整批统一的勾（整列替换）'),
+                        accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
+                        invariant: z.string().optional().describe('跨条硬约束'),
+                        git: z
+                            .object({
+                                worktree: z.string().optional(),
+                                branch: z.string().optional(),
+                                pr: z.string().optional(),
+                            })
+                            .optional()
+                            .describe('这批活落在哪个 git 现场（缺省的部分沿用旧值）'),
+                    },
+                    output: Any,
+                }),
+                /**
+                 * 人写一条批注：**只挂在批次上、永远对整批**（2026-12-13 用户裁）。
+                 * 未收掉的批注会挡住收批。
+                 */
+                annotate: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        text: z.string().min(1).describe('哪里不行（一句话，bot 下一轮读得到）'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                    },
+                    output: Any,
+                }),
+                /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                resolveNote: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        noteId: Id.describe('批注 id（`n1` / `n2`…）'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                    },
+                    output: Any,
+                }),
+                /** 踢出：把一条从这批移走（那条回待选池，自己没被关） */
+                remove: RpcSchema.unary({
+                    input: {
+                        id: Id.describe('任务房间 id'),
+                        batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
+                        unit: Id.describe('要踢出的条目 id'),
+                    },
+                    output: Any,
+                }),
+                /** 放弃这批（条目回池、不关）：与「收批」是两件事 */
+                close: RpcSchema.unary({
+                    input: { id: Id.describe('任务房间 id'), batchId: z.string().optional() },
+                    output: Any,
+                }),
+            },
+        }),
         list: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 一条需求的全貌：需求本身 + 它的步骤 + 挂在它上面的决策与其它日志。
@@ -552,17 +635,6 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 这条需求**在库里长什么样**（真源，不加工）：`task_units` 的行 + 它的步骤行 + 挂它的日志。
-         *
-         * 为什么要这个口子（2026-11-27 用户）：「详情里也该看到保存的内容源码吧，是数据库记录还是
-         * json？」—— 详情面板是给人看的投影，投影和真源之间必须有一条能当场核对的通道，
-         * 否则「界面上少了什么」永远只能靠猜。
-         */
-        raw: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
-            output: Any,
-        }),
-        /**
          * 模型实际读到的那段文本（`units` 节的 YAML）。
          *
          * 为什么要开这个口子：界面能画树、能画图，但「模型到底读到了什么」此前只能靠 demo 推断。
@@ -570,6 +642,13 @@ export const unitsApi = RpcSchema.group({
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
+        /**
+         * 库里那几行**原样**：`task_units` + `task_batches`（含已关闭的批）。
+         *
+         * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
+         * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
+         */
+        storage: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
          *
@@ -589,14 +668,6 @@ export const unitsApi = RpcSchema.group({
          *
          * 与 `todos` 分开：todo 只有 bot 写，批注只有人写；bot 只能盖「我改完了」，收必须是人。
          */
-        annotate: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                unit: Id.describe('条目 id'),
-                text: z.string().describe('一句说清哪里不行（空串会被拒）'),
-            },
-            output: Any,
-        }),
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
@@ -611,20 +682,6 @@ export const unitsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 现在聚焦哪一条（2026-12-09 用户裁：卡和任务同构之后「在做」不再是卡的状态，
-         * 是任务级的单值 —— 人也能切，**人的点覆盖 bot**）。
-         *
-         * `unit = null` = 取消聚焦。与 agent 的 `unit_focus` 写的是同一列（`tasks.focus_unit`），
-         * 所以谁切的都认；指到已关闭 / 不存在的条目由 store 拒掉（不让脏值进来）。
-         */
-        focus: RpcSchema.unary({
-            input: {
-                id: Id.describe('任务房间 id'),
-                unit: Id.nullable().describe('要聚焦的条目 id；null = 取消聚焦'),
-            },
-            output: Any,
-        }),
-        /**
          * **批量验收**：把这条的所有验收一次勾上（2026-12-09 用户裁「降人的门槛」）。
          *
          * 为什么要有它：逐条勾一张卡要 3~5 次点击，实测 877 条验收人勾过 0 条。
@@ -632,6 +689,20 @@ export const unitsApi = RpcSchema.group({
          */
         accept: RpcSchema.unary({
             input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            output: Any,
+        }),
+        /**
+         * **收批**（2026-12-12 用户定：批次是独立实体，收批按**批号**）：
+         * 这批的 todo 已全勾 → requirements 里还 open 的一次全关掉，然后这批变 `closed`。
+         *
+         * 没勾完就报错（不替 bot 勾 todo：那是「谁干的活」的证据）。关闭权仍在人 ——
+         * 触发它的仍是人这一下点击；它只是把「点 N 次完成」变成「点 1 次」。
+         */
+        acceptBatch: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: z.string().optional().describe('批号；不给 = 当前批'),
+            },
             output: Any,
         }),
         /**
@@ -681,7 +752,7 @@ export const linksApi = RpcSchema.group({
  * （会动分支、会花配额）。所以「谁该恢复」这件事该由人看一眼再点，而不是默认全推。
  *
  * 与自动续跑的关系：`--resume auto`（真生产缺省）仍然是自动的 —— 这一组是**另一条路**，
- * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `BotActor.recover()` 与
+ * 由 `--resume off` + 界面上勾选来替代它。两条路都用 `BotRuntime.recover()` 与
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**
@@ -925,7 +996,7 @@ export const attachmentApi = RpcSchema.group({
  * 为什么不写在各处 `RpcSchema.unary({ desc })`：38 条并排才看得出「名字是不是撞车了」
  * 「哪几个其实该合并」，而改方法时翻 340 行找定义很容易漏。这张表就是给人看的同一份东西。
  *
- * 写用途不写动作：`rooms.list` 不是「列出房间」，而是「侧栏要什么就一次拿全」。
+ * 写用途不写动作：`chat.list` 不是「列出房间」，而是「侧栏要什么就一次拿全」。
  * 模型读 apiHelp 是为了判断「该不该用这个」，不是想知道它内部干了什么。
  */
 export const METHOD_DESC: Readonly<Record<string, string>> = {
@@ -936,12 +1007,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
     // —— 房间 ——
-    'rooms.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
-    'rooms.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
-    'rooms.create': '新建项目或任务房间；任务房间的 data 里放 title / body / dir',
-    'rooms.update': '改房间名、换模型、写 data（任务 body 也走这里）',
-    'rooms.remove': '删房间；删项目会连带它的任务，返回 deleted 列表',
-    'rooms.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
+    'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
+    'chat.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
+    'chat.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
     // —— 角色（原 bot）——
     'bots.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
     'bots.setModel': '给某个 bot 设模型（这一行就是它的全部配置）',
@@ -976,12 +1044,17 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
-    'units.raw': '这条需求在库里长什么样（真源，不加工）',
     'units.text': '账本的纯文本渲染（进提示词用）',
-    'units.focus': '把某一条钉成「现在做的那条」（null = 取消；人的点覆盖 bot）',
+    'units.storage': '库里那几行原样（task_units / task_batches），给人核对存储用',
     'units.setRequirement': '人改需求正文（只动 requirement 一格）',
-    'units.annotate': '人写批注（不满意时）—— 条目回 open，等人复查',
+    'units.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
+    'units.batch.resolveNote': '人收掉一条批注（复查通过）',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
+    'units.acceptBatch': '收批：todo 全勾的这一批，把里面还 open 的条目一次关掉（没勾完会被拒）',
+    'units.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',
+    'units.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
+    'units.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
+    'units.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
     'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
     'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
@@ -1204,11 +1277,31 @@ export const tracesApi = RpcSchema.group({
     },
 });
 
+/**
+ * 技能（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用的清单。
+ *
+ * 为什么要按房间问、而不是一个全局清单：技能是**跟 cwd 走**的（项目 `.agents/skills` /
+ * diy 内置 / 全局 `~/.agents/skills` 三源，项目那层还随任务目录变）。同一个实例里
+ * 不同房间的 cwd 不同，清单就不同 —— 前端不能自己拼。
+ *
+ * 只回清单（名字 / 一句说明 / 来源），正文不进这条路径：要正文的是模型那个 `skill` 工具。
+ */
+export const skillsApi = RpcSchema.group({
+    desc: '技能清单（三源：项目 .agents/skills / diy 内置 / 全局 ~/.agents/skills）',
+    children: {
+        list: RpcSchema.unary({
+            input: {
+                roomId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
     children: {
         info: RpcSchema.unary({ input: {}, output: Any }),
-        rooms: roomsApi,
         tasks: tasksApi,
         projects: projectsApi,
         bots: botsApi,
@@ -1221,6 +1314,7 @@ export const diy2Api = RpcSchema.group({
         usage: usageApi,
         units: unitsApi,
         workflow: workflowApi,
+        skills: skillsApi,
         flow: flowApi,
         links: linksApi,
         jobs: jobsApi,

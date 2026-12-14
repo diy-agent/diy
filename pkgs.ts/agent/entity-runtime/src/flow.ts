@@ -481,7 +481,7 @@ export function backTargetsOf(stages: readonly FlowStage[], currentId: string | 
 /**
  * 一个 run 投影成**工作流 room 的 `data`** —— 唯一一处这么投影。
  *
- * 为什么要有这个函数（2026-12-06，导航树挂回任务下）：`listRooms` 里那份手写的
+ * 为什么要有这个函数（2026-12-06，导航树挂回任务下）：`listChats` 里那份手写的
  * `data: { title, taskId, runId, flow, currentStage }` 已经腐烂两处：
  *   · `taskId` —— 该列被迁移 055 删掉了，`String(undefined)` 于是恒为字符串
  *     `"undefined"`。侧栏按 `data.taskId === task.id` 找子行**永远找不到** →
@@ -490,7 +490,7 @@ export function backTargetsOf(stages: readonly FlowStage[], currentId: string | 
  *     是个没有状态的灰条（用户 2026-12-06：「workflow room 的状态也要提示出来，
  *     和任务的提示类似，要完整提示」）。
  *
- * 所以投影收成一份，三条路共用：启动时 `listRooms` 的全量重建、`flow.start` 建房、
+ * 所以投影收成一份，三条路共用：启动时 `listChats` 的全量重建、`flow.start` 建房、
  * 以及跑起来之后 `FlowHost.syncRoom` 的增量刷新。各写一份的话改一个字段必然漏一处 ——
  * 这次就是这么漏的。
  *

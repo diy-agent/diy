@@ -160,12 +160,27 @@ export function definePage(def: { type: string; title: string; center: AreaDef; 
  * 「刷新后中间回来一个死 tab（`没有这条需求：u197`）」—— 于是整套机制一起删掉：
  * 区域里有什么，只由 `placement` 声明决定，点不出来、也关不掉。
  */
+/**
+ * 可定位的目标（2026-12-12）。**工作台不认识 `kind` 的语义** —— 它只负责把
+ * 「某个业务方想定位到 X」原样转交给声明了 `locate` 的视图。kind 的取值是
+ * 业务包自己的词表，壳这边故意留成 string（不枚举、不猜）。
+ */
+export type LocateTarget = { kind: string; id: string };
+
 export interface ViewDef {
     /** 区域里唯一（tab 选中、状态持久化都按它） */
     id: string;
     title: string;
     placement: Record<string, { area: string }>;
     render: () => ReactNode;
+    /**
+     * 视图级**定位**能力：收到一个 LocateTarget 时自己滚过去（可附带高亮），
+     * 返回 `true` = 我接了。**不许改页面状态**（展开 / 聚焦 / 选中都不动）。
+     *
+     * 为什么要它（2026-12-12 用户：`window` 事件那套对插件太粗糙）：插件写视图时
+     * 只看这个类型就知道「要不要响应定位、收到什么」，不用翻文档；宿主统一发。
+     */
+    locate?: (target: LocateTarget) => boolean;
 }
 
 export function defineView(view: ViewDef): ViewDef {

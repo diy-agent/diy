@@ -25,6 +25,8 @@ function HoverCardContent({
                 alignOffset={alignOffset}
                 side={side}
                 sideOffset={sideOffset}
+                /* 空间不足时自动翻到另一侧 / 横向挪开（2026-12-12 用户：不要永远往下弹） */
+                collisionAvoidance={{ side: 'flip', align: 'shift' }}
                 className="isolate z-50"
             >
                 <PreviewCardPrimitive.Popup

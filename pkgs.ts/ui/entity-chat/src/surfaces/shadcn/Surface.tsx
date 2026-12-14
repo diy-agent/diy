@@ -19,7 +19,10 @@
 import {
     Hourglass,
     Loader2,
+    Brain as BrainIcon,
+    ChevronDown as ChevronDownIcon,
     Paperclip,
+    Sparkles,
     Plus,
     Send,
     Square,
@@ -28,6 +31,9 @@ import {
     X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
+
+import { skillCommand, useSkills, type SkillRow } from '../../skills';
+import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
 
 import {
     buildTimeline,
@@ -46,7 +52,6 @@ import {
     botDisplayName,
     canManualRetry,
     factOf,
-    fmtBytes,
     fmtDuration,
     humanizeToolError,
     parseBashHead,
@@ -66,7 +71,6 @@ import {
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
-    InputGroupTextarea,
     Trace,
     TraceCollapsible,
     TraceCollapsibleContent,
@@ -112,7 +116,7 @@ import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
 import { CompactRequestCard, CompactResultCard } from '../../components/CompactCard';
 import { Markdown } from '../../components/Markdown';
-import { RoomStatusBar } from '../../components/RoomStatusBar';
+import { ChatStatusBar } from '../../components/ChatStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { LiveStatusLine } from '../../components/LiveStatusLine';
 import { TurnFooter } from '../../components/TurnFooter';
@@ -241,43 +245,13 @@ function intentOf(args: unknown): string | undefined {
 }
 
 /**
- * bash / pwsh 的参数行（2026-12-12 用户：「卡上直接给 cwd / timeout / background 等参数」）。
+ * 绝对路径缩成 `~/…`（只认 `/Users/<名>` / `/home/<名>` 这种一眼能认出来的 home 前缀）。
  *
- * 只认这三个：它们是「这条命令在什么条件下跑的」——其余键已经在「命令」正文里了。
+ * 为什么在前端做：卡上那行要的是「哪块地方」，完整绝对路径除了把行推长没别的用处；
+ * 而服务端送的 `cwd` 是原样的绝对路径（那是要真去跑的，不能改）。
  */
-function bashArgsOf(args: unknown): string[] {
-    if (args === null || typeof args !== 'object') return [];
-    const r = args as Record<string, unknown>;
-    const out: string[] = [];
-    if (typeof r.cwd === 'string' && r.cwd !== '') out.push(`cwd: ${r.cwd}`);
-    if (typeof r.timeout === 'number' && r.timeout > 0) out.push(`超时 ${fmtDuration(r.timeout)}`);
-    if (r.background === true) out.push('后台');
-    return out;
-}
-
-/**
- * bash / pwsh 的事实行：退出码 / 耗时 / 输出体积 / 截断与终止（取自**完整头**）。
- *
- * 这些字段已经从「发给模型的那一份」里删掉了（`slimBashHead`，模型用不上），
- * 但人要看 —— 所以卡片从 `execute` 的完整返回值里解析出来，画成一行 chips。
- */
-function bashFactsOf(fields: Record<string, string>): string[] {
-    const out: string[] = [];
-    const exit = factOf(fields, 'exit_code');
-    if (exit !== undefined) out.push(`退出 ${exit}`);
-    else if (fields.ok === 'false') out.push('未跑成');
-    const ms = factOf(fields, 'duration_ms');
-    const msNum = ms === undefined ? undefined : Number.parseInt(ms, 10);
-    if (msNum !== undefined && Number.isFinite(msNum)) out.push(fmtDuration(msNum));
-    const bytes = factOf(fields, 'stdout_bytes');
-    const bytesNum = bytes === undefined ? undefined : Number.parseInt(bytes, 10);
-    if (bytesNum !== undefined && Number.isFinite(bytesNum)) out.push(fmtBytes(bytesNum));
-    if (fields.truncated === 'true') out.push('正文被截断');
-    if (fields.timed_out === 'true') out.push('超时');
-    if (fields.killed === 'true') out.push('被杀');
-    const signal = factOf(fields, 'signal');
-    if (signal !== undefined) out.push(`信号 ${signal}`);
-    return out;
+function shortPath(path: string): string {
+    return path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
 }
 
 /**
@@ -287,16 +261,21 @@ function bashFactsOf(fields: Record<string, string>): string[] {
  * 路径不进标题（人排障要的是**能看**，不是能复制一个相对路径）：
  * 点开 `GET /api/tool-output?call=<itemId>` 就是全文（2026-11-30）。
  */
-function offloadedOf(output: ToolOutputRef | undefined): { label: string; text: string; failed: boolean } | undefined {
+function offloadedOf(
+    output: ToolOutputRef | undefined,
+    /** bash / pwsh：预览的开头就是结果头，把它从正文里去掉（头已经画成 chips 了） */
+    stripShellHead = false,
+): { label: string; text: string; failed: boolean } | undefined {
     if (output === undefined) return undefined;
+    const head = stripShellHead ? (parseBashHead(output.preview.head)?.body ?? output.preview.head) : output.preview.head;
     const size =
         output.bytes >= 1024 * 1024
             ? `${(output.bytes / 1048576).toFixed(1)}MB`
             : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
     const text =
         output.preview.tail === ''
-            ? output.preview.head
-            : `${output.preview.head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
+            ? head
+            : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
     return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
 }
 
@@ -343,9 +322,20 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                     </TraceLine>
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
-                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-3">
+                    {/* 卡左缩进只留一条竖线的宽度（2026-12-13 用户连说两次「向左移一格」）——
+                        层级由竖线本身表达，不靠 padding */}
+                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-1">
                         {runs.map((run, index) =>
-                            run.kind === 'text' ? (
+                            run.kind === 'reasoning' ? (
+                                <ReasoningBlock
+                                    key={`r${index}`}
+                                    text={run.text}
+                                    chars={run.chars}
+                                    truncated={run.truncated === true}
+                                    {...(run.botId === undefined ? {} : { botId: run.botId })}
+                                    {...(run.turn === undefined ? {} : { turn: run.turn })}
+                                />
+                            ) : run.kind === 'text' ? (
                                 <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
                             ) : run.kind === 'tool' ? (
                                 run.tools.map((tool) => (
@@ -357,6 +347,155 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                 </TraceCollapsibleContent>
             </TraceCollapsible>
         </Trace>
+    );
+}
+
+/** 思考的字数：`812 字` / `1.2k 字`（折叠行上只给这个量级，不给全文） */
+function fmtChars(n: number): string {
+    if (n < 1000) return `${String(n)} 字`;
+    if (n < 10_000) return `${(n / 1000).toFixed(1)}k 字`;
+    return `${String(Math.round(n / 1000))}k 字`;
+}
+
+/**
+ * 一段思考：**单行**折叠态 ——「🧠 想了想 · 1.2k 字 <开头文本…>」，点一下才展开全文。
+ *
+ * 形态对齐 shadcn/ai-elements 的 `Reasoning`（`vercel/workflow-examples/.../ai-elements/reasoning.tsx`）：
+ * `Collapsible` + 一行 trigger（图标 + 文案 + chevron 旋转）+ 展开体。
+ * 差别只有两处：① 默认**不展开**（用户 2026-12-13：「默认单行折叠态，点击后才展开」）；
+ * ② trigger 上带正文开头（ai-elements 默认写「Thought for N seconds」，我们要看到在说什么）。
+ */
+function ReasoningBlock({
+    text,
+    chars,
+    truncated,
+    botId,
+    turn,
+}: {
+    text: string;
+    chars: number;
+    truncated: boolean;
+    botId?: string;
+    turn?: number;
+}) {
+    const [open, setOpen] = React.useState(false);
+    // 全文**按需加载**：时间线里只存开头 400 字（投影层的选择），展开时才去 /api/reasoning 取 ——
+    // 历史里有几十上百条思考，首屏不该把它们的正文一起拖下来（2026-12-13 用户：「惰性加载」）。
+    const [full, setFull] = React.useState<string | undefined>(undefined);
+    const [loading, setLoading] = React.useState(false);
+    const canLoad = truncated && botId !== undefined && turn !== undefined;
+    const toggle = () => {
+        const next = !open;
+        setOpen(next);
+        if (!next || !canLoad || full !== undefined || loading) return;
+        setLoading(true);
+        void fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`)
+            .then((response) => (response.ok ? response.text() : Promise.reject(new Error('no'))))
+            .then((loaded) => setFull(loaded))
+            .catch(() => {})
+            .finally(() => setLoading(false));
+    };
+    // 单行：换行压成空格，剩下交给 `truncate`
+    const oneLine = text.replace(/\s+/g, ' ').trim();
+    return (
+        <div className="min-w-0">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={toggle}
+                className="flex w-full min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+                <BrainIcon className="size-3 shrink-0" />
+                <span className="shrink-0">
+                    想了想 · {fmtChars(chars)}
+                    {truncated ? '（只存了开头）' : ''}
+                </span>
+                {!open && <span className="min-w-0 truncate">{oneLine}</span>}
+                <ChevronDownIcon
+                    className={`ml-auto size-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
+                />
+            </button>
+            {open && (
+                <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
+                    {full ?? text}</pre>
+            )}
+            {open && loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
+            {open && full === undefined && !loading && canLoad && (
+                <span className="text-xs text-destructive">取全文失败（先显示已存的开头）</span>
+            )}
+        </div>
+    );
+}
+
+/** 卡片里的长正文只带前 120 字，点这行就**就近展开**（2026-12-13 用户：「太麻烦了」） */
+const PREVIEW_CHARS = 120;
+
+/**
+ * 长正文：默认只显示前 120 字 + 一行「…（历史里只带前 120 字，原文 N 字）」，
+ * 点它**就地展开**（再点收起）—— 不再有「查看全文」/「放大」两个按钮，也不弹层。
+ *
+ * 正文外置（超 64KB）时这里只有预览：展开时才去 `/api/tool-output?call=` 取全文 ——
+ * 与原来那个链接同一个端点，只是把「新开一页」改成「就地换掉这一块」。
+ */
+function ToolText({
+    label,
+    text,
+    failed,
+    total,
+    unit = '字',
+    load,
+}: {
+    label: string;
+    text: string;
+    failed?: boolean;
+    /** 原文总量（缺省 = 这段文字的字符数）；正文外置时传行数 */
+    total?: number;
+    unit?: '字' | '行';
+    /** 展开时取全文（正文外置 / 被裁的情况）；不传 = 本地就有全文 */
+    load?: () => Promise<string>;
+}) {
+    const [full, setFull] = React.useState<string | undefined>(undefined);
+    const [open, setOpen] = React.useState(false);
+    const [busy, setBusy] = React.useState(false);
+    const [failedToLoad, setFailedToLoad] = React.useState(false);
+    const chars = total ?? text.length;
+    const preview = text.slice(0, PREVIEW_CHARS);
+    const more = chars > preview.length || load !== undefined;
+    return (
+        <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
+            <CodeBlockHeader>
+                <CodeBlockTitle>{label}</CodeBlockTitle>
+            </CodeBlockHeader>
+            {/* 折叠态**不要 max-h**：120 字 + 提示行本来就这么高，再限高就又变成「显示不全」
+                （真渲染实测：`max-h-24` 时 scrollHeight 153 > clientHeight 96，提示行被滚到了视口外）。 */}
+            <CodeBlockContent wrap className={open ? 'max-h-96' : undefined}>
+                {open ? (full ?? text) : preview}
+                {more && (
+                    <button
+                        type="button"
+                        className="mt-1 block cursor-pointer text-left text-xs text-muted-foreground underline-offset-2 hover:underline"
+                        onClick={() => {
+                            if (open) {
+                                setOpen(false);
+                                return;
+                            }
+                            setOpen(true);
+                            if (load === undefined || full !== undefined) return;
+                            setBusy(true);
+                            setFailedToLoad(false);
+                            void load()
+                                .then((loaded) => setFull(loaded))
+                                .catch(() => setFailedToLoad(true))
+                                .finally(() => setBusy(false));
+                        }}
+                    >
+                        {open ? '收起' : `…（历史里只带前 ${PREVIEW_CHARS} 字，原文 ${chars} ${unit}）`}
+                    </button>
+                )}
+                {busy && <span className="ml-2 text-xs text-muted-foreground">加载中…</span>}
+                {failedToLoad && <span className="ml-2 text-xs text-destructive">取全文失败，再点一次重试</span>}
+            </CodeBlockContent>
+        </CodeBlock>
     );
 }
 
@@ -381,10 +520,11 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     const input = inputOf(tool.args);
     // bash / pwsh 的**完整头**（`execute` 返回值里那份；`slimBashHead` 只改发给模型的那一份）：
     // 参数行 / 事实行 / 正文都从这里拆，正文块里不再重复 10 行头（2026-12-12 用户）。
-    const bash =
-        tool.name === 'bash' || tool.name === 'pwsh'
-            ? parseBashHead(typeof tool.result === 'string' ? tool.result : '')
-            : undefined;
+    // 正文外置时 ops 条目里没有 `result` 全文，但「库外输出」的预览开头就是原文开头 —— 头在那儿。
+    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
+    const shellText =
+        typeof tool.result === 'string' ? tool.result : (tool.output === undefined ? '' : tool.output.preview.head);
+    const bash = isShell ? parseBashHead(shellText) : undefined;
     // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文。
     // 入参校验失败（模型漏给必填参数）翻成人话，原文收在下面 —— 2026-12-12 用户裁「只改显示层」。
     const humanized = tool.error === undefined ? undefined : humanizeToolError(tool.error.message);
@@ -399,49 +539,75 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                           : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
                   failed: true,
               };
-    // 参数行：**不依赖 result** —— 运行中的卡片也要看得到 cwd / 超时 / 后台（那是人最想确认的）。
-    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
-    const shellArgs = isShell ? bashArgsOf(tool.args) : [];
     // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
     const bashBody =
         bash === undefined || bash.body === '' ? undefined : { label: '输出', text: bash.body, failed: false };
     // 有头的时候**不要再回退到整段文本**：那份文本开头就是 10 行头，等于把人刚省掉的噪音又显示一遍。
     // 头在、正文空 = 这条命令没输出，正文块就不出（事实行里已经有「退出 0 · 0 B」）。
     const plain = bash === undefined ? outputOf(tool.result) : undefined;
-    const output = failure ?? offloadedOf(tool.output) ?? bashBody ?? plain;
-    // 参数行 + 事实行：一眼看到「这条命令在什么条件下跑的、结果多大多久」
-    const meta = [...shellArgs, ...(bash === undefined ? [] : bashFactsOf(bash.fields))];
+    const output = failure ?? offloadedOf(tool.output, isShell) ?? bashBody ?? plain;
     // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
     // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
     // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
     const intent = intentOf(tool.args);
+    /*
+     * 标题 = `工具名: 目标`（2026-12-12 用户：不要把「正在运行 / 失败 / 已运行」这些动词写进去，
+     * 啰嗦）。状态由图标与颜色表达（运行中 = Loader、失败 = X），标题只说清跑的是什么。
+     */
     const title =
-        status === 'running'
-            ? written('正在运行', tool.name, intent ?? target)
-            : failed
-              ? written('失败', tool.name, intent ?? target)
-              : written('已运行', tool.name, intent ?? target);
+        intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
 
+    /*
+     * bash / pwsh 卡只要**一行**（2026-12-13 用户：`~/git/diy/diy: 列全部 worktree 与哪些分支已合入 main 305ms`）：
+     * `cwd: 意图 耗时`。原来两行（标题行 + 参数/事实行），第二行把每条命令都撑高了。
+     * 其余事实（退出码 / 体积 / 限时 / 后台）在展开体里 —— 点开就能看到。
+     */
+    const shellCwd = (() => {
+        const cwd = (tool.args as { cwd?: unknown } | null | undefined)?.cwd;
+        return typeof cwd === 'string' && cwd !== '' ? shortPath(cwd) : undefined;
+    })();
+    const shellMs = (() => {
+        // 优先用落库时存下的（老数据没有 → 再试试从结果头里 parse，外置预览常 parse 不出来）
+        if (tool.durationMs !== undefined) return fmtDuration(tool.durationMs);
+        const raw = bash === undefined ? undefined : factOf(bash.fields, 'duration_ms');
+        const n = raw === undefined ? undefined : Number.parseInt(raw, 10);
+        return n === undefined || !Number.isFinite(n) ? undefined : fmtDuration(n);
+    })();
+    /*
+     * 失败信号仍要露在这一行：命令 `exit≠0` 时工具本身常常仍是 ok（`grep` 没命中就是这样），
+     * 单行卡如果把「退出 1」收进展开体，就等于把它藏了 —— 只在非 0 / 超时 / 被杀时补一个徽标。
+     */
+    const shellBadge = (() => {
+        if (tool.exitCode !== undefined && tool.exitCode !== 0) return `退出 ${String(tool.exitCode)}`;
+        if (bash !== undefined) {
+            const exit = factOf(bash.fields, 'exit_code');
+            if (exit !== undefined && exit !== '0') return `退出 ${exit}`;
+        }
+        if (bash?.fields.timed_out === 'true') return '超时';
+        if (bash?.fields.killed === 'true') return '被杀';
+        return undefined;
+    })();
+    const shellHead = (
+        <>
+            {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
+            <span className="min-w-0 truncate">{intent ?? target ?? ''}</span>
+            {shellMs !== undefined && <span className="shrink-0 tabular-nums">{shellMs}</span>}
+            {shellBadge !== undefined && <span className="shrink-0 text-destructive">{shellBadge}</span>}
+        </>
+    );
     const head = (
         <TraceLine status={failed ? 'error' : undefined}>
             <TraceIcon>{failed ? <XIcon /> : <TerminalIcon />}</TraceIcon>
-            <TraceTitle className="truncate">{title}</TraceTitle>
+            {isShell ? shellHead : <TraceTitle className="truncate">{title}</TraceTitle>}
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
-    // 参数 / 事实一行小字：不展开也看得见（2026-12-12 用户：「剩下的在 bash 卡上体现」）
-    const metaLine =
-        meta.length === 0 ? undefined : (
-            <div className="mt-0.5 truncate pl-5 text-xs text-muted-foreground">{meta.join(' · ')}</div>
-        );
-
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
     // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
     if (input === undefined && output === undefined && !hasAttachments) {
         return (
             <Trace className="my-1">
                 {head}
-                {metaLine}
             </Trace>
         );
     }
@@ -450,7 +616,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
         <Trace className="my-1">
             <TraceCollapsible defaultOpen={failed || hasAttachments}>
                 <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
-                {metaLine}
                 <TraceCollapsibleContent>
                     {hasAttachments && (
                         <MessageAttachments
@@ -469,33 +634,27 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
                         </CodeBlock>
                     )}
                     {output !== undefined && (
-                        <CodeBlock size="sm" variant={failed || output.failed ? 'destructive' : 'default'}>
-                            <CodeBlockHeader>
-                                <CodeBlockTitle>{output.label}</CodeBlockTitle>
-                                {/* 正文在库外 / 被裁过时给一个直取原文的入口：31MB 不往 React state 里拉，
-                                    交给浏览器原生处理（端点支持 Range）。用 <a target=_blank> 而不是
-                                    fetch + 弹窗：不占内存、可复制、可下载（2026-11-28）。
-
-                                    条件不能只看 `tool.output`（= 正文在库外）：120 字 ~ 64KB 的中等输出
-                                    既没外置、又被 history 裁掉，以前就**没有入口**能看全文 ——
-                                    人核对不了 bot 当时看到了什么（账本 tool-fulltext，2026-11-30）。
-                                    只要条目里还有正文（库内 result 也算），端点就取得回来。 */}
-                                {(tool.output !== undefined || tool.result !== undefined) && (
-                                    <a
-                                        className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline"
-                                        href={`/api/tool-output?call=${encodeURIComponent(tool.id)}`}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        {...(tool.output === undefined ? {} : { title: tool.output.ref })}
-                                    >
-                                        查看全文
-                                    </a>
-                                )}
-                            </CodeBlockHeader>
-                            <CodeBlockContent wrap className="max-h-64">
-                                {output.text}
-                            </CodeBlockContent>
-                        </CodeBlock>
+                        <ToolText
+                            label={output.label}
+                            text={output.text}
+                            failed={failed || output.failed}
+                            {...(tool.output === undefined ? {} : { total: tool.output.lines, unit: '行' as const })}
+                            {...(tool.output === undefined && tool.result === undefined
+                                ? {}
+                                : {
+                                      // 展开时才取全文（原来那个「查看全文」链接的端点）。
+                                      // 超大正文（> 2MB）**不在主线程里展开**：一次点击就把几十 MB 拉进 JS 内存，
+                                      // 所以交给浏览器原生打开（端点支持 Range）—— 与原 `<a target=_blank>` 同一条路。
+                                      load: async () => {
+                                          const url = `/api/tool-output?call=${encodeURIComponent(tool.id)}`;
+                                          if ((tool.output?.bytes ?? 0) > 2 * 1024 * 1024) {
+                                              window.open(url, '_blank', 'noopener');
+                                              return '[原文超过 2 MB，已在新窗口打开]';
+                                          }
+                                          return (await fetch(url)).text();
+                                      },
+                                  })}
+                        />
                     )}
                 </TraceCollapsibleContent>
             </TraceCollapsible>
@@ -504,10 +663,6 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
 }
 
 /** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
-function written(verb: string, name: string, target: string | undefined): string {
-    return target === undefined ? `${verb} ${name}` : `${verb} ${name} ${target}`;
-}
-
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
 function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
     return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
@@ -1022,8 +1177,9 @@ function ThreadViewport({
             aria-live="polite"
             aria-relevant="additions text"
             preserveScrollOnPrepend
-            /* 左右留白对齐官方 chat 示例（px-8）；纵向仍留一点，避免首条贴住区域头 */
-            className="px-8 py-4"
+            /* 左右留白**与输入框同宽**（2026-12-13 用户：「和文本输入框对齐一致」，输入区是 px-4）；
+               纵向仍留一点，避免首条贴住区域头 */
+            className="px-4 py-4"
         >
             <MessageScrollerContent>
                 {entries.length === 0 ? null : olderHint}
@@ -1061,6 +1217,40 @@ function fuzzyMatch(query: string, target: string): boolean {
     return false;
 }
 
+/**
+ * 技能详情卡（主从结构里的「详情」）。
+ *
+ * 2026-12-12 用户：「每个选择能否在 list 顶部再显示一个详细信息卡片，包括其所在目录
+ * 完整描述等信息？list + detail 主从结构」
+ *
+ * 为什么单拎一个组件：`+` 技能屏与 `/skill` 下拉都要用它 —— 两份写法迟早会飘。
+ * 卡片里描述**可以折行**（列表行不折行，那是为了不把每行撑成两行）。
+ */
+function SkillDetailCard({ skill }: { skill: SkillRow }): React.JSX.Element {
+    return (
+        /*
+         * `h-[7.5rem]` **固定高**（2026-12-12 用户：「detail 高度固定，现在乱跳」）——
+         * 描述长短差得很远（有的 20 字、有的 300 字），不固定的话换一行整个弹层就蹦一下。
+         * 描述区 `flex-1 overflow-y-auto`：内容长了在**卡片内部**滚，不撑高卡片。
+         *
+         * `bg-muted`（不带 /NN）= **不透明**：半透明的底叠在弹层上会映出身后的聊天内容，
+         * 长描述读不清（同日另一条）。
+         */
+        <div className="mt-1 flex h-30 flex-col rounded-md border bg-muted p-2">
+            <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+                <span className="truncate font-mono text-xs text-foreground">{skill.name}</span>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">{skill.source}</span>
+            </div>
+            <p className="mt-1 min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+                {skill.desc !== '' ? skill.desc : '（这个技能没有写描述）'}
+            </p>
+            <div className="mt-1 shrink-0 truncate font-mono text-xs text-muted-foreground" title={skill.path}>
+                {skill.path}
+            </div>
+        </div>
+    );
+}
+
 function MentionMenu({
     candidates,
     activeIndex,
@@ -1072,22 +1262,33 @@ function MentionMenu({
     onPick: (name: string) => void;
     onHover: (index: number) => void;
 }) {
+    // 高亮跟着滚（与 / 命令那个列表同一个毛病：选到下面几行时不会自动滚）
+    const listRef = React.useRef<HTMLUListElement | null>(null);
+    React.useEffect(() => {
+        listRef.current
+            ?.querySelector<HTMLElement>(`[data-mention-index="${activeIndex}"]`)
+            ?.scrollIntoView({ block: 'nearest' });
+    }, [activeIndex]);
     if (candidates.length === 0) {
         return (
-            <div className="absolute bottom-full left-0 mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
+            <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
                 没有匹配的成员
             </div>
         );
     }
     return (
         <ul
+            ref={listRef}
             role="listbox"
-            className="absolute bottom-full left-0 mb-1 max-h-56 w-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+            /* 与输入框同宽（2026-12-12 用户：选项卡列表要和输入框一样宽）——
+               `left-0 right-0` 对着外层那个 `relative`（整个输入区），不是这里的小盒子。 */
+            className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
         >
             {candidates.map((candidate, index) => (
                 <li key={candidate.id}>
                     <button
                         role="option"
+                        data-mention-index={index}
                         aria-selected={index === activeIndex}
                         onMouseEnter={() => onHover(index)}
                         // mousedown 而不是 click：click 之前 textarea 会先失焦，光标位置就丢了
@@ -1128,28 +1329,19 @@ function Composer({
     const [submitting, setSubmitting] = React.useState(false);
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
-    const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
     /**
-     * 输入框高度跟着内容长（用户 2026-12-09：默认一行，换行后逐行长高）。
+     * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
-     * `rows={1}` 只决定**初始**行数；textarea 自己不会随内容长高 —— 不量 `scrollHeight`
-     * 就是一行高、内部滚动。上限与 `max-h-40`（160px）一致，超过后内部滚动。
+     * 为什么不再是 `textareaRef`：`<textarea>` 只能整份换文本，而技能命令要变成**一个节点**（chip）。
      */
-    const autosize = React.useCallback(() => {
-        const element = textareaRef.current;
-        if (element === null) return;
-        element.style.height = 'auto';
-        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
-    }, []);
+    const editorRef = React.useRef<ComposerEditorHandle | null>(null);
     const candidates = useMentionCandidates(roomId);
+    /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
+    const skills = useSkills(roomId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
         setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
     }, [draft.text, candidates, roomId]);
-    // 内容 / 宽度变了都重算一次（发送后清空 → 回到一行）
-    React.useEffect(() => {
-        autosize();
-    }, [draft.text, autosize]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
     const attachments = useComposerAttachments(conversation, roomId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -1206,9 +1398,11 @@ function Composer({
         const text = draft.text.trim();
         if (!text.startsWith('/')) return null;
         const rest = text.slice(1);
-        // 只允许命令字符（含 `/`）—— 写了空格就说明在写需求，菜单该收起
-        if (!/^[A-Za-z0-9_/-]*$/.test(rest)) return null;
-        return rest.replace(/\//g, ' ');
+        // 只允许命令字符（含 `/` 与 `:`）—— 写了空格就说明在写需求，菜单该收起。
+        // `:` 是 2026-12-12 加的：技能子命令是 `/skill:<名>`（照 pi / dsh 的口径）。
+        if (!/^[A-Za-z0-9_:/-]*$/.test(rest)) return null;
+        // 分隔符统一成空格：匹配串里写的是 `skill diy-dev …`，而用户敲的是 `/skill:diy-dev`
+        return rest.replace(/[/:]/g, ' ').trim();
     }, [draft.text]);
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
     React.useEffect(() => {
@@ -1224,27 +1418,79 @@ function Composer({
     const slashItems = React.useMemo(() => {
         if (slashQuery === null) return [];
         // match 里带 "workflow <模板 id>"：`/w`、`/wf`、`/unit`、`/workflow/unit` 都能命中
-        return templates
-            .map((item) => ({
-                value: `/workflow/${item.id} `,
-                label: `/workflow/${item.id}`,
-                match: `workflow ${item.id}`,
-                hint: item.name,
-            }))
-            .filter((item) => fuzzyMatch(slashQuery, item.match));
-    }, [slashQuery, templates]);
+        const workflows = templates.map((item) => ({
+            value: `/workflow/${item.id} `,
+            label: `/workflow/${item.id}`,
+            match: `workflow ${item.id}`,
+            hint: item.name,
+            kind: 'workflow' as const,
+        }));
+        /*
+         * 技能是**子命令**（`/skill:<名>`，2026-12-12 用户定，照 pi / dsh 的口径）。
+         * 匹配串里带上 description：用户记得的是「那个查日志的技能」，不是它的 kebab 名字，
+         * 所以 `/log`、`/诊断` 也得能命中（子序列匹配）。
+         */
+        const skillItems = skills.map((skill) => ({
+            value: skillCommand(skill.name),
+            label: `/skill:${skill.name}`,
+            match: `skill ${skill.name} ${skill.desc}`,
+            hint: skill.desc,
+            kind: 'skill' as const,
+            // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
+            skill,
+        }));
+        return [...workflows, ...skillItems].filter((item) => fuzzyMatch(slashQuery, item.match));
+    }, [slashQuery, templates, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
+    const slashListRef = React.useRef<HTMLUListElement | null>(null);
+    /**
+     * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
+     *
+     * `block: 'nearest'`：只滚到「刚好可见」，不会把整段对话一起带下去；
+     * 它滚的是**最近的滚动容器**（就是那个 `max-h-56 overflow-auto` 的 ul）。
+     */
+    React.useEffect(() => {
+        const list = slashListRef.current;
+        if (list === null) return;
+        list.querySelector<HTMLElement>(`[data-slash-index="${slashActive}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, [slashActive]);
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
+    /** 当前高亮那条如果是技能就在上方给一张详情卡；`/workflow/xxx` 这种不是技能，不摆 */
+    const activeSlashSkill: SkillRow | null = React.useMemo(() => {
+        const picked = slashItems[slashActive] as { skill?: SkillRow } | undefined;
+        return picked?.skill ?? null;
+    }, [slashItems, slashActive]);
+    /**
+     * 把一串命令放进输入框。
+     *
+     * `2026-12-12 用户：/sdsd slash 命令需要选择后变成一个整体的标签` —— 所以技能命令走
+     * `insertSkill`（Lexical 的 token 节点：退格一次整个没），其余命令（`/workflow/<id> `）
+     * 仍是普通文本（它们后面要接一整个需求，做成 chip 反而碍事）。
+     */
+    const insertCommand = (text: string, options: { replace?: boolean } = {}): void => {
+        const editor = editorRef.current;
+        /*
+         * `replace` = 这条命令是**从敲 `/…` 来的**：先把那串查询文本抹掉再插。
+         *
+         * 2026-12-12 用户报：「输入选择后输入框会留下 / /skill:c-mac-os 这两块文本」——
+         * 因为插入是「追加到末尾」，而输入框里原来就躺着 `/……` 那段查询。
+         * `+` 菜单进来的不清空（那种场合输入框里可能是已经写好的正文）。
+         */
+        if (options.replace === true && editor !== null) editor.clear();
+        const skill = /^\/skill:([A-Za-z0-9_.-]+)\s*$/.exec(text);
+        if (skill !== null) {
+            if (editor !== null) editor.insertSkill(skill[1]!);
+            else draft.setText(text);
+            return;
+        }
+        if (editor !== null) editor.insertText(text);
+        else draft.setText(text);
+    };
+
     const pickSlash = (value: string): void => {
-        draft.setText(value);
-        requestAnimationFrame(() => {
-            const element = textareaRef.current;
-            if (element === null) return;
-            element.focus();
-            element.setSelectionRange(value.length, value.length);
-        });
+        insertCommand(value, { replace: true });
     };
 
     const pick = (name: string) => {
@@ -1252,13 +1498,8 @@ function Composer({
         draft.setText(next);
         setDismissed(false);
         setActive(0);
-        // 补全插在末尾，光标跟过去；命令式的选区要等受控 value 落到 DOM 之后再设
-        requestAnimationFrame(() => {
-            const element = textareaRef.current;
-            if (element === null) return;
-            element.focus();
-            element.setSelectionRange(next.length, next.length);
-        });
+        // 补全插在末尾，光标跟过去（Editor 的 value 同步会把光标放到末尾）
+        requestAnimationFrame(() => editorRef.current?.focus());
     };
 
     const send = () => {
@@ -1324,9 +1565,80 @@ function Composer({
                 // 发完把焦点还给输入框。点发送键会让它变成 disabled，焦点掉到 <body>；
                 // 之后按方向键/空格/PageDown 就不再滚消息区，而是滚整个页面 ——
                 // 用户报的「发言后焦点跳到历史最上面」就是这一步丢的。
-                textareaRef.current?.focus();
+                editorRef.current?.focus();
             });
     };
+
+    /**
+     * 按键决策（菜单开合 / Enter 发送 / IME 保护）。
+     *
+     * 为什么从 JSX 里搬到这儿、并且改成**原生** KeyboardEvent：Lexical 的按键走它自己的
+     * 命令系统（插件里注册 `KEY_DOWN_COMMAND`），拿到的是原生事件 —— 判定只留一处，
+     * 才不会出现「原来的 textarea 里能用、换编辑器后失灵」。
+     */
+    const handleKey = React.useCallback(
+        (event: KeyboardEvent): void => {
+            // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
+            if (event.isComposing) return;
+            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
+            if (!menuOpen && slashItems.length > 0) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    draft.setText('');
+                    return;
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const delta = event.key === 'ArrowDown' ? 1 : -1;
+                    setSlashActive((current) => {
+                        const next = current + delta;
+                        if (next < 0) return slashItems.length - 1;
+                        if (next >= slashItems.length) return 0;
+                        return next;
+                    });
+                    return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                    const picked = slashItems[slashActive];
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pickSlash(picked.value);
+                        return;
+                    }
+                }
+            }
+            // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
+            if (menuOpen) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setDismissed(true);
+                    return;
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    if (matches.length === 0) return;
+                    event.preventDefault();
+                    setActive((current) =>
+                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
+                    );
+                    return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                    const picked = matches[active];
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pick(picked.name);
+                        return;
+                    }
+                }
+            }
+            // IME 组字中的 Enter 是上屏，不是发送（上面已经 return 过；这里再挡一次原生事件）
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+                event.preventDefault();
+                send();
+            }
+        },
+        [menuOpen, slashItems, slashActive, matches, active, pickSlash, pick, send, draft],
+    );
 
     return (
         <div className="border-t bg-background px-4 py-3">
@@ -1355,6 +1667,31 @@ function Composer({
             )}
             <div
                 className="relative"
+                /*
+                 * 粘贴：只有**带文件**的那一种才拦（图片走附件上传，正文不进输入框）。
+                 * 拦掉纯文字粘贴会让人没法往输入框里粘链接，所以二选一，不合并。
+                 *
+                 * 2026-12-12 换 Lexical 后它挂在外层：编辑器自己处理文本，我们只在
+                 * 「有文件」时接手（那一秒编辑器什么都不会插）。
+                 */
+                onPaste={(event) => {
+                    const transfer = event.clipboardData;
+                    const fromItems = Array.from(transfer.items)
+                        .filter((item) => item.kind === 'file')
+                        .map((item) => item.getAsFile())
+                        .filter((file): file is File => file !== null);
+                    const files = fromItems.length > 0 ? fromItems : Array.from(transfer.files);
+                    if (files.length > 0) {
+                        event.preventDefault();
+                        attachments.addFiles(files);
+                        return;
+                    }
+                    // 有「文件」类型却读不到内容（少数浏览器/终端只给文件引用不给字节）
+                    if (transfer.types.includes('Files')) {
+                        event.preventDefault();
+                        attachments.warn('这条粘贴没带文件内容，拿不到图片字节 —— 把文件拖进来，或点回形针选');
+                    }
+                }}
                 onDragOver={(event) => {
                     // 只有真的拖了文件才拦：否则「拖选文字」也会变成 drop 目标
                     if (event.dataTransfer.types.includes('Files')) event.preventDefault();
@@ -1370,158 +1707,69 @@ function Composer({
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
+                    /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
+                    <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
                     <ul
+                        ref={slashListRef}
                         role="listbox"
-                        className="absolute bottom-full left-0 mb-1 max-h-56 w-72 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
+                        /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
+                           不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
+                        className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
                     >
                         {slashItems.map((item, index) => (
                             <li key={item.value}>
                                 <button
                                     role="option"
+                                    data-slash-index={index}
                                     aria-selected={index === slashActive}
                                     onMouseEnter={() => setSlashActive(index)}
                                     onMouseDown={(event) => {
                                         event.preventDefault();
                                         pickSlash(item.value);
                                     }}
-                                    className={`flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left text-xs ${
+                                    className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
                                         index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
                                     }`}
                                 >
                                     <span className="font-mono">{item.label}</span>
-                                    <span className="truncate text-muted-foreground">{item.hint}</span>
+                                    <span className="text-muted-foreground">{item.hint}</span>
                                 </button>
                             </li>
                         ))}
                     </ul>
+                        {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
+                    </div>
                 )}
                 {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。
                     外层显式 `flex-col`：`cn-input-group` 的 `has-[>block-end]:flex-col` 只认
                     **直接子元素**，而这里 block-end 被包在第二行里 —— 不显式给就会退成 row。 */}
                 <InputGroup className="h-auto flex-col">
-                    <div className="flex w-full items-start">
-                        <InputGroupTextarea
-                        ref={textareaRef}
-                        value={draft.text}
-                        onChange={(event) => {
-                            draft.setText(event.target.value);
-                            setDismissed(false);
-                        }}
-                        onPaste={(event) => {
-                            // 剪贴板里既有文字又有图时只拦「有文件」那一种：
-                            // 拦掉纯文字粘贴会让人没法在输入框里粘链接。
-                            //
-                            // **二选一，不合并**：`items` 更准（带 kind），有文件就只用它；
-                            // 它为空才回退 `files`。曾经把两者合并再按 `name|size|lastModified`
-                            // 去重，结果从网页复制的一张图变成了两张 —— `items` 那条是派生出来的
-                            // File，时间戳与 `files` 那份不一样，去重键对不上（用户实测报的）。
-                            const transfer = event.clipboardData;
-                            const fromItems = Array.from(transfer.items)
-                                .filter((item) => item.kind === 'file')
-                                .map((item) => item.getAsFile())
-                                .filter((file): file is File => file !== null);
-                            const files = fromItems.length > 0 ? fromItems : Array.from(transfer.files);
-                            if (files.length > 0) {
-                                event.preventDefault();
-                                attachments.addFiles(files);
-                                return;
-                            }
-                            // 有「文件」类型却读不到内容（少数浏览器/终端只给文件引用不给字节）：
-                            // 说清楚该怎么绕，别静默什么都不做
-                            if (transfer.types.includes('Files')) {
-                                event.preventDefault();
-                                attachments.warn('这条粘贴没带文件内容，拿不到图片字节 —— 把文件拖进来，或点回形针选');
-                            }
-                        }}
-                        onKeyDown={(event) => {
-                            // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
-                            if (event.nativeEvent.isComposing) return;
-                            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
-                            if (!menuOpen && slashItems.length > 0) {
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    draft.setText('');
-                                    return;
-                                }
-                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                    event.preventDefault();
-                                    const delta = event.key === 'ArrowDown' ? 1 : -1;
-                                    setSlashActive((current) => {
-                                        const next = current + delta;
-                                        if (next < 0) return slashItems.length - 1;
-                                        if (next >= slashItems.length) return 0;
-                                        return next;
-                                    });
-                                    return;
-                                }
-                                if (event.key === 'Enter' || event.key === 'Tab') {
-                                    const picked = slashItems[slashActive];
-                                    if (picked !== undefined) {
-                                        event.preventDefault();
-                                        pickSlash(picked.value);
-                                        return;
-                                    }
-                                }
-                            }
-                            // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
-                            if (menuOpen) {
-                                if (event.key === 'Escape') {
-                                    event.preventDefault();
-                                    setDismissed(true);
-                                    return;
-                                }
-                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                                    if (matches.length === 0) return;
-                                    event.preventDefault();
-                                    setActive((current) =>
-                                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
-                                    );
-                                    return;
-                                }
-                                if (event.key === 'Enter' || event.key === 'Tab') {
-                                    const picked = matches[active];
-                                    if (picked !== undefined) {
-                                        event.preventDefault();
-                                        pick(picked.name);
-                                        return;
-                                    }
-                                }
-                            }
-                            // IME 组字中的 Enter 是上屏，不是发送
-                            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                                event.preventDefault();
-                                send();
-                            }
-                        }}
-                        rows={1}
-                        placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
-                        /* `min-h-0`：覆盖 shadcn Textarea 的 `min-h-16`（64px），
-                           否则「默认一行」达不到；高度由 autosize 按 scrollHeight 算。 */
-                        /* `flex-1 min-w-0`：这一行还要放右侧的「+ / 发送」。
-                           （之前是 `flex-none`，而 Textarea 基础类带 `w-full` ⇒ 文本域吃满整行、
-                           把两颗按钮挤出屏幕 —— 用户 2026-12-09 实测报的越界。） */
-                        className="min-w-0 max-h-40 min-h-0 flex-1 overflow-y-auto p-3 text-sm"
-                    />
-                    {/* 「+」与发送：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
-                        贴在输入区右上角，不再单独占一整行高度。 */}
-                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
-                        {/* 一个 **+** 收掉附件与工作流（2026-12-03 用户：保持输入区干净）。
-                            二级菜单：添加附件 / 启动工作流（展开模板）。
-                            斜杠 `/` 仍然可用 —— 那是熟练后的快路，这里是发现路径。 */}
-                        <PlusMenu
-                            allowWorkflow={room?.type !== 'workflow'}
-                            attachDisabled={!attachments.supported || submitting}
-                            onAttach={() => fileInputRef.current?.click()}
-                            onInsert={(text) => {
+                    <div className="flex w-full items-center">
+                        {/* 「+」在**左边**（2026-12-12 用户：「把 + 按钮放到输入框左侧」）。
+                            用 shadcn 的 `inline-start`（`order-first`），与发送那颗分居两端。 */}
+                        <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
+                            <PlusMenu
+                                allowWorkflow={room?.type !== 'workflow'}
+                                skills={skills}
+                                attachDisabled={!attachments.supported || submitting}
+                                onAttach={() => fileInputRef.current?.click()}
+                                onInsert={insertCommand}
+                            />
+                        </InputGroupAddon>
+                        <ComposerEditor
+                            value={draft.text}
+                            onChange={(text) => {
                                 draft.setText(text);
-                                requestAnimationFrame(() => {
-                                    const element = textareaRef.current;
-                                    if (element === null) return;
-                                    element.focus();
-                                    element.setSelectionRange(text.length, text.length);
-                                });
+                                setDismissed(false);
                             }}
+                            onKey={handleKey}
+                            placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
+                            handleRef={editorRef}
                         />
+                    {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        「+」已经挪到左边（见上方 inline-start）。 */}
+
+                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
                         {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
                         <input
@@ -1583,16 +1831,33 @@ function PlusMenu({
     attachDisabled,
     onInsert,
     allowWorkflow = true,
+    skills,
 }: {
     onAttach: () => void;
     attachDisabled: boolean;
     onInsert: (text: string) => void;
     /** 工作流 room 里不给「启动工作流」入口（2026-12-03 用户：工作流里不能再起工作流） */
     allowWorkflow?: boolean;
+    /** 当前房间能用的技能（`+` 菜单是发现路径，斜杠是熟练后的快路） */
+    skills: readonly SkillRow[];
 }): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
-    const [stage, setStage] = React.useState<'main' | 'workflow'>('main');
+    const [stage, setStage] = React.useState<'main' | 'workflow' | 'skills'>('main');
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    /** 技能那一屏的过滤词（技能动辄几十个，不给人一个输入框就只能滚） */
+    const [skillQuery, setSkillQuery] = React.useState('');
+    const skillMatches = React.useMemo(
+        () => skills.filter((skill) => fuzzyMatch(skillQuery, `${skill.name} ${skill.desc}`)),
+        [skills, skillQuery],
+    );
+    /*
+     * 主从（2026-12-12 用户）：「每个选择能否在 list 顶部再显示一个详细信息卡片，
+     * 包括其所在目录完整描述等信息？list + detail 主从结构」
+     *
+     * `hovered` 由鼠标悬停给；没有悬停时就用过滤后的第一条 —— 卡片永远有东西可看。
+     */
+    const [hovered, setHovered] = React.useState<SkillRow | null>(null);
+    const detail = hovered ?? skillMatches[0] ?? null;
 
     React.useEffect(() => {
         if (!open || stage !== 'workflow' || templates.length > 0) return;
@@ -1606,19 +1871,25 @@ function PlusMenu({
     }, [open, stage, templates.length]);
 
     return (
-        <div className="relative">
+        /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
+           所以定位上下文交给外层那个包住整个输入区的 `relative`，
+           否则 `w-full` 只能拿到这颗小按钮的宽。 */
+        <div>
             <InputGroupButton
                 size="icon-sm"
-                title="添加（附件 / 工作流）"
+                title="添加（附件 / 技能 / 工作流）"
                 onClick={() => {
                     setOpen((value) => !value);
                     setStage('main');
+                    // 收起/重开时清掉上一轮悬停：卡片该回到「第一条」，不是上次那行
+                    setHovered(null);
                 }}
             >
                 <Plus className="size-4" />
             </InputGroupButton>
             {open && (
-                <div className="absolute bottom-full left-0 z-30 mb-1 w-60 rounded-lg border bg-popover p-1 shadow-md">
+                /* 与输入框同宽（2026-12-12 用户）；技能那一屏行不折行，长了横着滚 */
+                <div className="absolute inset-x-0 bottom-full z-30 mb-1 rounded-lg border bg-popover p-1 shadow-md">
                     {stage === 'main' ? (
                         <>
                             <button
@@ -1633,6 +1904,17 @@ function PlusMenu({
                                 <Paperclip className="size-3.5" />
                                 添加附件
                             </button>
+                            {skills.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={() => setStage('skills')}
+                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                >
+                                    <Sparkles className="size-3.5" />
+                                    使用技能
+                                    <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
+                                </button>
+                            )}
                             {allowWorkflow && (
                                 <button
                                     type="button"
@@ -1644,6 +1926,57 @@ function PlusMenu({
                                     <span className="ml-auto text-muted-foreground">›</span>
                                 </button>
                             )}
+                        </>
+                    ) : stage === 'skills' ? (
+                        <>
+                            <button
+                                type="button"
+                                onClick={() => setStage('main')}
+                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                            >
+                                ‹ 返回
+                            </button>
+                            {/* 过滤框：照 shadcn 的 input，但只占一行高（菜单里不做带框的大控件） */}
+                            <input
+                                value={skillQuery}
+                                onChange={(event) => setSkillQuery(event.target.value)}
+                                placeholder="过滤技能…"
+                                className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+                            />
+                            {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
+                            <div className="max-h-64 overflow-auto">
+                                {skillMatches.length === 0 ? (
+                                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
+                                        {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
+                                    </div>
+                                ) : (
+                                    skillMatches.map((skill) => (
+                                        <button
+                                            key={skill.name}
+                                            type="button"
+                                            // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
+                                            onClick={() => {
+                                                onInsert(skillCommand(skill.name));
+                                                setOpen(false);
+                                            }}
+                                            title={`${skill.path}\n（${skill.source}）`}
+                                            onMouseEnter={() => setHovered(skill)}
+                                            onFocus={() => setHovered(skill)}
+                                            className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                        >
+                                            <span className="font-mono">{skill.name}</span>
+                                            {skill.desc !== '' && (
+                                                <span className="text-xs text-muted-foreground">{skill.desc}</span>
+                                            )}
+                                            <span className="shrink-0 text-xs text-muted-foreground">
+                                                {skill.source}
+                                            </span>
+                                        </button>
+                                    ))
+                                )}
+                            </div>
+                            {/* 详情在**列表下方**（2026-12-12 用户：list 放上面、detail 放下面） */}
+                            {detail !== null && <SkillDetailCard skill={detail} />}
                         </>
                     ) : (
                         <>
@@ -1872,7 +2205,7 @@ export function ShadcnSurface({
             {/* 排队提示：只在真有投递排队时出现，一条细行，不折叠也不弹窗 ——
                 它不是「要你动手」，是个「稍等」的说明（判据与侧栏那颗沙漏同源）。 */}
             {queued > 0 && (
-                <div className="flex items-center gap-1.5 px-6 pb-1 text-xs text-muted-foreground">
+                <div className="flex items-center gap-1.5 px-4 pb-1 text-xs text-muted-foreground">
                     <Hourglass className="size-3 shrink-0" />
                     <span>
                         <span className="tabular-nums">{queued}</span> 条消息排队中，等 bot 接收
@@ -1883,8 +2216,8 @@ export function ShadcnSurface({
                 **2026-11-27 补回**：这个组件（c5cc6442）从建立起只挂在 astryx 面，
                 11-26 删 astryx 时随它一起消失，全仓零引用 —— 界面上「谁在等你 / 谁没动」
                 就再没地方说了。位置按 d523bf81 定的口径：房间级唯一收容处，在底部一条。 */}
-            <div className="px-6">
-                <RoomStatusBar roomId={targetId} surfaceId="shadcn" />
+            <div className="px-4">
+                <ChatStatusBar roomId={targetId} surfaceId="shadcn" />
             </div>
             <Composer
                 conversation={conversation}

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -255,8 +255,8 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         });
         const system = ctx.open().system;
         expect(system).toContain('units:');
-        // ready / doing 是行动指令；done 不点名 —— 清单行的标记就是答案
-        expect(system).toContain('ready:');
+        // pool 是行动指令（待选池一行一条）；已关闭的只进 counts
+        expect(system).toContain('pool:');
         expect(system).toContain('b');
         expect(system).not.toContain('blocked:');
         expect(system).not.toContain('layers:');
@@ -264,7 +264,8 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         // 清单是平铺文本（2026-12-09 一级账本）：一行一条，没有缩进
         expect(system).toContain('tree:');
         expect(system).toContain('- [>] 取消语义 (dom)');
-        expect(system).toContain('- [x] 读现状 (a)');
+        // 已关闭的条目不进待选池（只进 counts.closed）
+        expect(system).not.toContain('- [x] 读现状 (a)');
         expect(system).toContain('- [>] 写领域函数 (b)');
         // 账本不定先后：每条 open 的都能挑（不再有「← 等 dom」）
         expect(system).toContain('- [>] 注入上下文 (c)');
@@ -293,7 +294,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts, 'u1'),
+            units: () => unitBoard(facts),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
@@ -303,12 +304,13 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         facts[1]!.status = 'closed';
         const step = ctx.step();
         expect(step.delta?.paths).toContain('units');
-        // u2 收口：增量里就该看得见这个转变（ready 少一条、closed 多一条）
-        expect(step.user).toContain('u2');
+        // u2 收口：增量里就该看得见这个转变（待选池少一条、closed 多一条）
+        expect(step.user).toContain('counts:');
+        expect(step.user).toContain('closed: 1');
         expect(ctx.system).toBe(open.system);
     });
 
-    it('room.members：成员名进 vars；成员变化只走 room.members 增量', () => {
+    it('chat.members：成员名进 vars；成员变化只走 chat.members 增量', () => {
         const repo = tmp();
         const members = [{ id: 'bot-1', name: '小满', key: '小满', main: true }];
         const ctx = createRoomContext({
@@ -325,7 +327,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         ctx.commit();
         members.push({ id: 'bot-2', name: 'diy', key: 'diy', main: false });
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('room.members');
+        expect(step.delta?.paths).toContain('chat.members');
         expect(step.user).toContain('diy');
         expect(ctx.system).toBe(open.system);
     });
@@ -421,15 +423,39 @@ describe('dirs 节：目录三层（##213/214）', () => {
         };
         const dirs = dirsOfRoom({
             spec: { id: 'fl-1-room', type: 'workflow', data: { ownerType: 'task', ownerId: 'task:t-1' } },
-            roomOf: (id) => (id === 'task:t-1' ? owner : undefined),
+            chatOf: (id) => (id === 'task:t-1' ? owner : undefined),
         });
         expect(dirs).toEqual({ project: '/repo/main', home: '/home/tasks/t-1' });
     });
 
     it('dirsOfRoom：任务房直接读自己快照好的 data；没有字段就整项不给', () => {
         expect(
-            dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } }, roomOf: () => undefined }),
+            dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } }, chatOf: () => undefined }),
         ).toEqual({ project: '/repo/x' });
-        expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} }, roomOf: () => undefined })).toEqual({});
+        expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} }, chatOf: () => undefined })).toEqual({});
+    });
+});
+
+
+describe('skills 节：索引要能被寻址（#24）', () => {
+    it('每个技能带 location（SKILL.md 绝对路径），且文件真能读', () => {
+        const repo = tmp();
+        // globalRoot 下扫 `skills/` 子目录（见 skillRoots）：`<globalRoot>/skills/<名>/SKILL.md`
+        const skillsRoot = join(tmp(), 'agents');
+        const dir = join(skillsRoot, 'skills', 'demo-skill');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, 'SKILL.md');
+        writeFileSync(file, '---\nname: demo-skill\ndescription: 演示用技能\n---\n\n正文\n');
+
+        const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
+        const text = createRoomContext({ spec, cwd: repo, skillsRoot }).open().system;
+
+        // 技能在索引里，且带可读路径（不是只有 name/desc —— 那样模型拿不到正文）
+        expect(text).toContain('demo-skill');
+        expect(text).toContain('location:');
+        expect(text).toContain(file);
+        // help 段要说清这个字段是干什么的
+        expect(text).toContain('SKILL.md 的绝对路径');
+        expect(readFileSync(file, 'utf8')).toContain('正文');
     });
 });

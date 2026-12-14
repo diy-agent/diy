@@ -23,7 +23,7 @@ export type { AttachmentRef };
  *
  * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
  */
-export interface RoomMember {
+export interface ChatMember {
     /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
     botId: string;
     /**
@@ -51,9 +51,9 @@ export interface RoomMember {
  * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
  * 通用层不认识工作流。
  */
-export type RoomStatus = 'active' | 'paused' | 'stopped';
+export type ChatStatus = 'active' | 'paused' | 'stopped';
 
-export interface Room {
+export interface Chat {
     id: string;
     /** 开放字符串，不做枚举 */
     type: string;
@@ -63,38 +63,38 @@ export interface Room {
      *   task    → { title, number, status, desc, body, dir, projectId? }
      *   stock   → { symbol }
      *
-     * 为什么 Room 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名
+     * 为什么 Chat 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名
      * 来自具体容器（任务标题 / 项目名 / 助手 bot 名）。挂一个通用 `name` 等于把
      * 同一个名字存两份（容器一份、房间一份），还得随时对齐。谁的名字谁持有。
      *
-     * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `RoomView` —— 这一层摊平成
+     * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `ChatView` —— 这一层摊平成
      * 行上的域字段（`room.status` / `room.title` …）。所以 `data` 只给 store / actor 自己用；
-     * 想再往外加一条 RPC 时，返回 `RoomView` 而不是 `Room`。
+     * 想再往外加一条 RPC 时，返回 `ChatView` 而不是 `Chat`。
      */
     data: Record<string, unknown>;
     /** 成员：身份 + 本房间的覆盖 */
-    members: RoomMember[];
+    members: ChatMember[];
 }
 
 /**
  * 只需要「房间骨架」的地方用它：**没有 `data`**。
  *
- * 行下发到 UI 时域字段是摊平的（`RoomView`），所以协议里那些只看 `id` / `type` / `members`
+ * 行下发到 UI 时域字段是摊平的（`ChatView`），所以协议里那些只看 `id` / `type` / `members`
  * 的函数（`membersOf` / `botIdsOf` / `answeringMemberOf` …）参数收成这个 —— 否则它们只能接
- * 带 `data` 的 `Room`，UI 拿着摊平的行就调不了。
+ * 带 `data` 的 `Chat`，UI 拿着摊平的行就调不了。
  */
-export type RoomLike = Pick<Room, 'id' | 'type' | 'members'>;
+export type ChatLike = Pick<Chat, 'id' | 'type' | 'members'>;
 
 /**
  * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。
  *
- * `Room.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
+ * `Chat.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
  * task / project / `flow_runs` 上）。摊平之后 `room.status` 说的就是「这个任务 / 这次运行的
  * 状态」，读的人不必再问「房间里的 data 是谁写的」。
  *
  * 下面这些是**已知**的键（各自真源见注释）；未知键允许存在（`type` 是开放字符串），用不到别读。
  */
-export interface RoomView extends RoomLike {
+export interface ChatView extends ChatLike {
     /** 名字：任务 / 工作流叫 `title`，项目叫 `name`（真源各自的叫法不同，不强行统一） */
     title?: string;
     name?: string;
@@ -152,7 +152,7 @@ export interface Bot {
  * `interrupted` 是唯一一个**不是** `endItems()` 产出的结局：进程崩在收尾前什么都来不及落，
  * 靠 `turn_open` 表在下次启动时补一条 `notice(kind: 'interrupted')` 才认得出。
  *
- * 侧栏图标变红（`rooms.list` 的 `broken`）靠它，所以它不属于 bot-overview 专属，保留。
+ * 侧栏图标变红（`chat.list` 的 `broken`）靠它，所以它不属于 bot-overview 专属，保留。
  */
 export type BotOutcome =
     | 'done'
@@ -370,7 +370,7 @@ export type CompactNotice =
 /**
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
- * 口径与真压缩同源（`BotEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
+ * 口径与真压缩同源（`TurnEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
  * 估算；两笔摘要成本 = 命中 prompt cache（cacheRead 价）/ 缓存过期（input 全价）；
  * 全是估算，不是 provider 账单，也不含峰谷倍率。
  */
@@ -437,6 +437,24 @@ export type Item =
            */
           data: { text: string; attachments?: readonly AttachmentRef[] };
       })
+    /**
+     * 模型的思考（`reasoning.delta` 流出来的那一段）。
+     *
+     * 为什么单独一个 item 类型而不是拼进 `chat`：它跟答复是**两件事** ——
+     * 答复是「说给你听的」，思考是「我怎么想出来的」；前者要读，后者默认收起来（2026-12-13 用户裁：
+     * 「折叠块：一行「想了想…」+ 展开看全文」）。拼进 chat 就再也分不开了。
+     */
+    | (ItemBase & {
+          type: 'reasoning';
+          data: {
+              /** 正文（流式时逐步变长）；超 `REASONING_MAX_CHARS` 后只留开头，见 `truncated` */
+              text: string;
+              /** 全文的字数（UI 显示「想了 1.2k 字」；截断时与 text.length 不同） */
+              chars: number;
+              /** 存下来的只是开头一段（原文更长；完整思考在执行页/会话日志里） */
+              truncated?: boolean;
+          };
+      })
     | (ItemBase & {
           type: 'notice';
           /**
@@ -486,6 +504,20 @@ export type Item =
                */
               error?: { message: string };
               /**
+               * 执行耗时（毫秒）—— 只有 bash / pwsh 从结果头里抠得出来时才在。
+               *
+               * 为什么落成字段（2026-12-13）：卡上那一行要「`cwd: 意图 305ms`」。前端本来想从
+               * `output.preview.head` 里 parse，但外置预览到客户端会截短、头尾预览缺收尾分隔符，
+               * 实测 19/19 条 parse 不出来 —— 时间只有**落库那一刻**拿得到，就先存下来。
+               */
+              durationMs?: number;
+              /**
+               * 退出码（只有 bash / pwsh、且结果头里带 `exit_code` 时才在）。
+               * 单行卡上只在**非 0** 时露一个小徽标 —— 命令 exit≠0 时工具本身可能仍是 ok
+               * （`grep` 没命中），藏进展开体就等于把失败信号藏了（2026-12-13 review 结论）。
+               */
+              exitCode?: number;
+              /**
                * 工具产出的附件（如 `read_image` 看过的图）—— 只存 ref，不存字节。
                * UI 在工具卡片里据此画出来，让人看得见 bot 看过的图（2026-11-28）。
                */
@@ -525,6 +557,9 @@ export function eventScopeOf(item: Item): EventScope {
         case 'chat':
             return 'room';
         case 'tool':
+            return 'trace';
+        case 'reasoning':
+            // 思考与工具同一档：只有发起它的 bot 的上下文里有
             return 'trace';
         case 'error':
             return 'ui';
@@ -958,8 +993,19 @@ export type StreamEvent =
           kind: 'progress';
           botId: string;
           turnId: string;
-          /** 机器读短语：`model-stream` / `tool:<name>` / `ask` / `compact`（人读文案在 UI 拼） */
+          /**
+           * 机器读短语（人读文案在 UI 拼）：
+           *   `model-first` 等模型的第一块数据（排队 / 冷启都在这里）
+           *   `model-stream` 模型在吐字（这一步已经有过数据）
+           *   `after-tool` 工具都回来了、正在发下一条请求
+           *   `tool:<name>` 某个工具在跑（配合 `toolStartedAt` 算「已跑多久」）
+           *   `ask` / `compact` 等回答 / 压缩上下文
+           */
           awaiting: string;
+          /** 第几步（从 1 开始；一次模型请求 = 一步，工具跑完进下一步） */
+          step: number;
+          /** `awaiting` 是 `tool:<name>` 时：这个工具什么时候开始的（ms） */
+          toolStartedAt?: number;
           /** 距最后一次进展多少毫秒（服务端算，客户端从这点起自走） */
           idleMs: number;
           /** 这个 await 有没有活的证据（工具还在吐输出 / 模型还在吐字） */
@@ -975,14 +1021,14 @@ export type StreamEvent =
     | { kind: 'done' };
 
 /** 房间自己会发的事件（`done` 属于传输层，不属于领域） */
-export type RoomEvent = Exclude<StreamEvent, { kind: 'done' }>;
+export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
 
 /**
  * **全局活动帧**（实例级，不属于任何房间）：这一刻整个进程里有什么在跑。
  *
  * 为什么需要它：房间流只盖「你在看的那个房间」，而用户在别人的页 / 导航收起时
  * 也想知道「现在有没有活在跑」（侧栏每一行、标题栏那颗图标）。三个选择里选了
- * 「服务端推一条全量快照」而不是「调快 `rooms.list` 轮询」：轮询要算全部房间的
+ * 「服务端推一条全量快照」而不是「调快 `chat.list` 轮询」：轮询要算全部房间的
  * 草稿 / 待答 / 末条时间，房间一多就白烧；而这里推的是**已算好的结果**，只在
  * turn 起停 / 作业起停时发一次。
  *
@@ -1038,6 +1084,22 @@ export interface Snapshot {
      * 客户端退回用条目时刻（只会差几十毫秒，不会空白）。
      */
     runningTurns?: Array<{ botId: string; turnId: string; startedAt: number }>;
+    /**
+     * 快照那一刻「在干什么」（在跑的那几轮的当前进展）。
+     *
+     * 为什么必须进快照：`progress` 事件只在事实变化时才发，新开的页面 / 重连带不到
+     * 当前值 —— 界面只能退化成「本轮跑了 ≥180s 就报疑似卡住」（2026-12-13 实测）。
+     */
+    progress?: Array<{
+        botId: string;
+        turnId: string;
+        awaiting: string;
+        step?: number;
+        toolStartedAt?: number;
+        idleMs: number;
+        alive: boolean;
+        stage: ProgressStage;
+    }>;
     /**
      * **每一轮的结算事实**（落盘）：结算行要的耗时 / tokens / 步数 / 工具次数。
      *
@@ -1309,6 +1371,14 @@ export type AgentEvent =
           turnId: string;
           message: string;
           /**
+           * 已经跑完的步数（`finish-step` 计数）——**失败 / 停摆也要带**。
+           *
+           * 结算行写「几步 + 几次工具」，而这两个数只有运行侧数得到。2026-12-13 实测：
+           * 一轮跑过 26 次工具、EPIPE 失败后 `turns.reason` 里 `steps: 0` —— 那不是「真的一步没跑」，
+           * 是「这条路径没带」（步数过去只在 `run.finished` 上带）。
+           */
+          steps?: number;
+          /**
            * 上游静默、被 StallWatchdog 判超时中止时带上「卡在哪个时段 / 等了多久」。
            *
            * 有这个字段 = 这是**超时判定**（收尾判据落成 `stalled`），不是一般失败：
@@ -1317,6 +1387,11 @@ export type AgentEvent =
           stall?: {
               phase: StallPhase;
               waitedMs: number;
+              /**
+               * `phase === 'tool'` 时：卡住的是哪个工具（同一步并发多个工具时取最早开始的那个）。
+               * 文案据此说「bash 在跑时」而不是笼统的「等模型回话时」（2026-12-13）。
+               */
+              toolName?: string;
               /**
                * **本次模型调用**有没有吐出过东西。
                *

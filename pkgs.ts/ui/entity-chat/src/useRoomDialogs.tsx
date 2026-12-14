@@ -22,7 +22,7 @@ import {
     CreateTaskDialog,
     SettingsDialog,
 } from './components/Dialogs';
-import type { Room } from './model';
+import type { Chat } from './model';
 import { actions, useDefaultModelKey, useRooms } from './store';
 
 type Dialog =
@@ -32,21 +32,21 @@ type Dialog =
     | { kind: 'task'; projectId: string }
     | { kind: 'delete'; roomId: string };
 
-export interface RoomDialogs {
+export interface Dialogs {
     /** 弹窗集合（自身不渲染任何壳：宿主决定挂在 DOM 的哪里） */
     element: React.ReactElement;
     openProject: () => void;
     /** 在指定项目下建任务（侧栏项目行的「+」用它） */
     openTask: (projectId: string) => void;
     openSettings: () => void;
-    requestDelete: (room: Room) => void;
+    requestDelete: (room: Chat) => void;
 }
 
 /**
  * 六个动作全部 `useCallback` 且依赖为空：侧栏把它们放进 `useMemo` 的 `host` 再传给每一行，
  * 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
  */
-export function useRoomDialogs(): RoomDialogs {
+export function useRoomDialogs(): Dialogs {
     const rooms = useRooms();
     const defaultModelKey = useDefaultModelKey();
     const [dialog, setDialog] = React.useState<Dialog>(null);
@@ -54,7 +54,7 @@ export function useRoomDialogs(): RoomDialogs {
     const openProject = React.useCallback(() => setDialog({ kind: 'project' }), []);
     const openTask = React.useCallback((projectId: string) => setDialog({ kind: 'task', projectId }), []);
     const openSettings = React.useCallback(() => setDialog({ kind: 'settings' }), []);
-    const requestDelete = React.useCallback((target: Room) => setDialog({ kind: 'delete', roomId: target.id }), []);
+    const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', roomId: target.id }), []);
 
     const taskProject = dialog?.kind === 'task' ? rooms.find((item) => item.id === dialog.projectId) : undefined;
     const deleteTarget = dialog?.kind === 'delete' ? rooms.find((item) => item.id === dialog.roomId) : undefined;
@@ -83,7 +83,7 @@ export function useRoomDialogs(): RoomDialogs {
                     room={deleteTarget}
                     taskCount={rooms.filter((item) => item.projectId === dialog.roomId).length}
                     onClose={() => setDialog(null)}
-                    onConfirm={() => void actions.deleteRoom(dialog.roomId)}
+                    onConfirm={() => void actions.deleteChat(dialog.roomId)}
                 />
             )}
             {dialog?.kind === 'settings' && (
@@ -105,12 +105,12 @@ export function useRoomDialogs(): RoomDialogs {
  *
  * 为什么是 context 而不是模块单例：弹窗是 React 状态（哪个弹窗开着），单例没法参与渲染。
  */
-const RoomDialogsContext = React.createContext<RoomDialogs | null>(null);
+const DialogsContext = React.createContext<Dialogs | null>(null);
 
-export const RoomDialogsProvider = RoomDialogsContext.Provider;
+export const DialogsProvider = DialogsContext.Provider;
 
-export function useRoomDialogsContext(): RoomDialogs {
-    const value = React.useContext(RoomDialogsContext);
-    if (value === null) throw new Error('useRoomDialogsContext 必须在 <RoomDialogsProvider> 里调用');
+export function useRoomDialogsContext(): Dialogs {
+    const value = React.useContext(DialogsContext);
+    if (value === null) throw new Error('useRoomDialogsContext 必须在 <DialogsProvider> 里调用');
     return value;
 }

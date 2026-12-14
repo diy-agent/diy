@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 import { createServer as createViteServer } from 'vite';
 
-import { describeConfig, isProdHome, modelConfigHint, resolveConfig } from './config';
+import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
 import { installAppLog } from './log';
@@ -89,7 +89,13 @@ const appLog = installAppLog({
 const boot = appLog.open('dev');
 // 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
 // 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
-const tracing = installTracing({ home: config.home, launch: config.launch, env: config.env });
+const tracing = installTracing({
+    home: config.home,
+    launch: config.launch,
+    env: config.env,
+    // 与生产入口同一处裁决（config 给布尔），trace 层不比 env
+    sampleAll: config.traceSampleAll,
+});
 if (tracing.enabled && tracing.dir !== undefined) {
     // 与生产入口同一句话：正文捕获开没开（u12）—— dev 下缺省开，但值得人人看见
     const content = contentCapturePlanOf();
@@ -123,7 +129,8 @@ for (const note of config.notes) boot.warn(note);
 
 // dev 入口**不碰生产数据根**：即使有人显式 `--mode production`（或数据根本身在 `~/.diy` 下），
 // 也必须再加 --allow-prod-home 才放行 —— 一次实验就写脏真库的代价太大。
-if (isProdHome(config.home) && options.input.allowProdHome !== true) {
+// 判据（什么算生产根）在 config 一处（`config.homeIsProd`），这里只做处置（拒启 + 给出口）。
+if (config.homeIsProd && options.input.allowProdHome !== true) {
     boot.error(`dev 入口拒绝使用生产数据根：${config.home}`);
     boot.error('请用 `./sha.sh dev`（数据根 run/diy2/lab），或加 --allow-prod-home');
     process.exit(1);

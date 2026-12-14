@@ -1,6 +1,6 @@
 // bot-messages.test.ts —— bot 上下文落表（2026-12-12，u256）。
 //
-// 这张表是 **BotEngine 的真源**（将来 `load()` 只读它）：`in` 收到的 / `out` 产出的（含
+// 这张表是 **TurnEngine 的真源**（将来 `load()` 只读它）：`in` 收到的 / `out` 产出的（含
 // thinking、工具往返）/ `note` 压缩占位。所以这里钉三件事：
 //   ① 三种 kind 都落得进去，`source` 幂等（崩溃重投不会多一行）；
 //   ② 接线是对的 —— 走 `journal.append` / `recordIn` / `recordNote` 就会进表（不是只有 store 方法能用）；
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { openStore } from '../src/db';
 import { openTestStore } from './test-store';
 import type { TranscriptEntry } from '../src/compaction';
-import type { Room } from '../src/types';
+import type { Chat } from '../src/types';
 
 const out = (text: string, turn = 1): TranscriptEntry => ({
     message: { role: 'assistant', content: [{ type: 'text', text }] },
@@ -30,7 +30,7 @@ const note: TranscriptEntry = {
     origin: 'note',
 };
 
-const room: Room = {
+const room: Chat = {
     id: 'task-bm',
     type: 'task',
     data: { title: '上下文落表', status: 'open', projectId: 'proj:test' },
@@ -78,11 +78,11 @@ describe('bot_messages（u256）', () => {
 
     it('删房间连带清掉它的上下文（bot id = 房间 id）', () => {
         const store = openTestStore(':memory:');
-        store.saveRoom(room);
+        store.saveChat(room);
         store.appendBotMessages(room.id, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         expect(store.botMessagesOf(room.id)).toHaveLength(1);
 
-        store.deleteRoom(room.id);
+        store.deleteChat(room.id);
         expect(store.botMessagesOf(room.id)).toEqual([]);
     });
 });

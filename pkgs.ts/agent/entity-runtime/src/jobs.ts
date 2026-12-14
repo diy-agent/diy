@@ -53,7 +53,7 @@ export function parseJobOwner(owner: string | undefined): JobOwner | undefined {
     return { roomId: owner.slice(0, at), botId: owner.slice(at + 1) };
 }
 
-export interface RoomJobsHost {
+export interface ChatJobsHost {
     /** 运行产物根（账本的 `meta.json` / `out.log` 落这里；diy2 = `<home>/log/job/runs`） */
     rootDir: string;
     /**
@@ -74,10 +74,10 @@ export interface RoomJobsHost {
 /**
  * 进程级账本（一张表一个进程 —— 包不提供单例，谁 new 谁负责）。
  *
- * **必须与 `BotActor` 共用同一个实例**：`bash(background:true)` 起的 run 和 `job` 工具
+ * **必须与 `BotRuntime` 共用同一个实例**：`bash(background:true)` 起的 run 和 `job` 工具
  * 查的是同一张表，否则模型起了活却查不到自己那条。
  */
-export function createJobRegistry(host: RoomJobsHost): RunRegistry {
+export function createJobRegistry(host: ChatJobsHost): RunRegistry {
     return new RunRegistry({
         rootDir: host.rootDir,
         ...(host.onChange === undefined ? {} : { onChange: host.onChange }),

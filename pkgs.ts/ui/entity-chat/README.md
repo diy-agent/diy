@@ -1,6 +1,6 @@
 # @diy-agent/entity-chat
 
-实体即对话的 UI 包：**项目 / 任务 / bot 都是对话对象**（Room / Bot / BotSession）。
+实体即对话的 UI 包：**项目 / 任务 / bot 都是对话对象**（Chat / Bot / BotSession）。
 
 - 项目 = 本机目录；项目与任务本体可直接对话
 - primary bot 名字 = 容器名（`diy` 项目的 bot 就叫 `diy`）
@@ -62,6 +62,6 @@ prod 的 `static.ts`）。两个硬约束：首段不能是 `api`（被 JSON 接
 ## 语义约定
 
 - 没有 @ → primary 回复；`@名字` → 命中者；`@all` → 全员；bot 之间只能单人 @
-- 运行中可插话：发送按钮不会被停止键替换（停止在 `RoomStatusBar`）
+- 运行中可插话：发送按钮不会被停止键替换（停止在 `ChatStatusBar`）
 - 失败的归属是"那个 bot 的回复"（头像 + 名字 + 错误框），不是"用户消息未送达"
 - 长会话：Astryx 用官方 `ChatVirtualizer`，另外两面窗口化 + 滑到顶自动补窗口

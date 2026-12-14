@@ -2,7 +2,7 @@
 //
 // 要钉住的（都是真渲一遍才看得见的）：
 //   1. **卡片平铺**：没有缩进层级、没有折叠箭头（目标层已取消，子项文字并进父条）
-//   2. **现在 / 其余 / 历史分开**：聚焦的那条钉在最上面「现在」块；closed 默认不列，收在「历史 N」后面
+//   2. **池子 / 历史分开**（2026-12-13：单条聚焦退役，「现在」块与聚焦开关一并删掉）；closed 默认不列，收在「历史 N」后面
 //   3. **左栏不带来源引用**：↩ 某人：原话 只在详情里出现（左栏要能一眼扫完标题 + 状态）
 //   4. **展开区只放卡面上没有的字段**：不重复标题 / 状态 / 验收进度
 //
@@ -10,9 +10,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { UnitBatchView, UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
+/** 批次历史（u13）：默认空，用到时在用例里塞 */
+const batches = { value: [] as UnitBatchView[] };
 
 vi.mock('../src/useUnitBoard', () => ({
     useUnitBoard: () => ({ board: board.value, error: null }),
@@ -20,11 +22,11 @@ vi.mock('../src/useUnitBoard', () => ({
 vi.mock('../src/useUnitText', () => ({
     useUnitText: () => ({ view: null, error: null }),
 }));
+vi.mock('../src/useUnitBatches', () => ({
+    useUnitBatches: () => ({ batches: batches.value, error: null }),
+}));
 vi.mock('../src/useUnitDetail', () => ({
     useUnitDetail: () => ({ detail: detail.value, error: null }),
-}));
-vi.mock('../src/useUnitRaw', () => ({
-    useUnitRaw: () => ({ raw: null, error: null }),
 }));
 
 const detail = { value: null as UnitDetailView | null };
@@ -42,16 +44,16 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
         plan: '',
         todos: [{ id: 'c1', text: '有验收', done: false, note: '' }],
         reviewNotes: [],
+        batch: '',
         source: '',
         status: 'open',
-        owner: '',
         seq: 1,
         ...extra,
     };
 }
 
 function boardOf(rows: UnitItem[], focus: string | null = null): Board {
-    return { rows, focus, ready: [], waiting: [], closed: [] };
+    return { rows, focus, ready: [], closed: [] };
 }
 
 const room = { id: 'task-1', type: 'task', name: '任务' } as never;
@@ -83,10 +85,10 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(html).not.toContain('展开子项');
     });
 
-    it('认领人写在状态栏里；没人认领就不画（不造一个空的「待认领」标签）', () => {
-        board.value = boardOf([unit('owned', { owner: 'bot:运维' }), unit('free')]);
+    it('卡片上不再有「谁在做」（2026-12-13 用户：owner 暂时删掉，目前不用）', () => {
+        board.value = boardOf([unit('owned', { owner: 'bot:运维' })]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('bot:运维');
+        expect(html).not.toContain('bot:运维');
         expect(html).not.toContain('待认领');
     });
 
@@ -120,20 +122,10 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             rows: [unit('a', { status: 'closed', number: 1 }), unit('b', { status: 'closed', number: 2 })],
             focus: null,
             ready: [],
-            waiting: [],
             closed: ['b', 'a'],
         };
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html.indexOf('需求 b')).toBeLessThan(html.indexOf('需求 a'));
-    });
-
-    it('聚焦的那条钉在最上面的「现在」块里，下面不重复列一遍', () => {
-        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })], 'two');
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        expect(html).toContain('现在');
-        // 只出现一次：钉在「现在」就不在挑单里再画一遍
-        expect(html.split('需求 two').length - 1).toBe(1);
-        expect(html).toContain('需求 one');
     });
 
     it('开放卡上是「完成 / 取消」两颗按钮（2026-12-10 合并了「等你验收」与「关闭」）', () => {
@@ -168,29 +160,84 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
     });
 
-    it('头部计数是筛选按钮：点「等你验收」只剩那批，再点恢复；「没拆事」同理', () => {
+    it('头部只剩「工作 N」；按单条算的「待改 / 待复查」「等你验收 / 没拆事」全退役（意见归批次）', () => {
         board.value = boardOf([
-            unit('wait', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] }),
-            unit('bare', { todos: [] }),
-            unit('plain', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] }),
+            unit('fix', { reviewNotes: [{ id: 'n1', at: 0, text: '哪里不行', botDone: false, reply: '', resolved: false }] }),
+            unit('check', { reviewNotes: [{ id: 'n1', at: 0, text: '改完了', botDone: true, reply: '改了', resolved: false }] }),
         ]);
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        // 三颗计数都是 button（可筛），不是纯文字
-        expect(html).toMatch(/等你验收/);
-        expect(html).toMatch(/没拆事/);
-        expect(html.match(/aria-current="true"/g)?.length).toBe(1);
+        expect(html).toMatch(/工作/);
+        // 2026-12-13：批注只在批次卡上写/看，条目卡与头部都不再按单条算两档
+        expect(html).not.toMatch(/待改/);
+        expect(html).not.toMatch(/待复查/);
+        expect(html).not.toMatch(/等你验收/);
+        expect(html).not.toMatch(/没拆事/);
     });
 
-    it('聚焦开关是一个箭头 toggle：未开始 ⇄ 在做（不是「状态词 + 按钮」两个控件）', () => {
-        board.value = boardOf([unit('one'), unit('two')], 'two');
+    it('已收的批看得见（u13）：折叠行给条数，展开能看到成员与当时人的意见', async () => {
+        board.value = boardOf([unit('a', { number: 4, requirement: '把表导出来' })]);
+        batches.value = [
+            {
+                id: '1',
+                title: '导出',
+                requirements: ['a'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [{ id: 'n1', text: '文件名不对', state: 'done', reply: '改成 export.csv', at: 0 }],
+                status: 'closed',
+                createdAt: 0,
+                closedAt: 0,
+            },
+        ];
+        const closed = batches.value[0]!;
         const html = renderToStaticMarkup(<UnitBoardView room={room} />);
-        // 一个 toggle 两态：未聚焦写「未开始」、聚焦写「在做」（只有聚焦那张是 pressed）
-        expect(html).toContain('未开始');
-        expect(html).toContain('在做');
-        expect(html.match(/aria-pressed="true"/g)?.length).toBe(1);
-        // 旧的两个控件都该没了（「开始做」按钮与「停」）
+        // 折叠行：条数 + 最近那批（默认收起，不把历史铺开）
+        expect(html).toContain('历史批次 1');
+        expect(html).toContain('最近 批 1');
+        // 展开后的内容：单独渲那块（静态渲染点不了折叠）
+        const { ClosedBatchPanel } = await import('../src/components/BatchPanel');
+        const panel = renderToStaticMarkup(<ClosedBatchPanel batch={closed} units={[unit('a', { number: 4 })]} />);
+        expect(panel).toContain('批 1');
+        expect(panel).toContain('文件名不对');
+        expect(panel).toContain('改成 export.csv');
+        expect(panel).toContain('#4');
+        batches.value = [];
+    });
+
+    it('批次卡的 git 现场人可改（u7）：有「编辑现场」入口；没填时写明「没填」而不是空白', () => {
+        board.value = {
+            ...boardOf([unit('a1', { number: 1 })]),
+            batch: {
+                id: '1',
+                title: '',
+                requirements: ['a1'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                status: 'active',
+                createdAt: 0,
+                closedAt: null,
+            },
+        };
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('现场');
+        expect(html).toContain('编辑现场');
+        expect(html).toContain('没填');
+        // 输入框只在点开编辑后才出现（静态渲染是收起态）
+        expect(html).not.toContain('worktree 路径');
+    });
+
+    it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {
+        board.value = boardOf([unit('one'), unit('two')]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
         expect(html).not.toContain('开始做');
         expect(html).not.toContain('>停<');
+        expect(html).not.toContain('在做');
     });
 });
 
@@ -201,7 +248,8 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         // 用户报的「同一句话显示 3 次」：卡面算一处，展开区一处都不该再有
         expect(html).not.toContain('导出能用');
         expect(html).not.toContain('#7');
-        expect(html).toContain('todo');
+        // 2026-12-12：批次是容器 —— todo / 计划这两块已从条目详情撤走（批次卡上有）
+        expect(html).not.toContain('todo');
     });
 
     it('子项一律不画（2026-12-09：账本只要一级，子项这一层去掉了）', () => {
@@ -217,7 +265,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('小目标 A');
     });
 
-    it('todo / 意见的记号是行内前缀，不占一列（2026-12-11 用户：左边缩进太多）', () => {
+    it('详情里既没有 todo、也没有意见（都归批次卡）', () => {
         detail.value = {
             need: unit('flush', {
                 todos: [{ id: 'c1', text: '第一件', done: false, note: '' }],
@@ -227,26 +275,24 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" onAnnotate={async () => true} />);
-        // 记号列（w-3 + gap 的那一列）不该再有 —— 它把正文从卡片边缘推远 16px
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" />);
+        // todo 归批次（勾的归属是批次卡）；意见也搬到批次卡（2026-12-13）—— 详情里两样都不再出现
+        expect(html).not.toContain('☐');
         expect(html).not.toContain('w-3 shrink-0');
-        expect(html).toContain('☐');
-        expect(html).toContain('!');
+        expect(html).not.toContain('这条要改');
+        expect(html).not.toContain('我的意见');
     });
 
-    it('写意见的输入框占满整行，按钮另起一行（不再是并排挤着）', () => {
+    it('展开区没有写意见的输入框（意见只在批次卡上写）', () => {
         detail.value = {
             need: unit('note-ui', { reviewNotes: [] }),
             children: [],
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" onAnnotate={async () => true} />);
-        expect(html).toContain('<textarea');
-        expect(html).toMatch(/<textarea[^>]*class="[^"]*w-full/);
-        // 输入区与按钮不再是同一行的 flex（旧版 `flex items-start gap-1` 把宽度分掉了）
-        expect(html).toContain('flex-col');
-        expect(html).toContain('self-end');
+        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" />);
+        expect(html).not.toContain('<textarea');
+        expect(html).not.toContain('退回');
     });
 
     it('来源引用（↩ 原话 / 跳到那条消息）不再出现', () => {
@@ -273,7 +319,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
         expect(html).not.toContain('定案落成文档');
     });
 
-    it('验收的 note（迁移留下的「来自子项「标题」」）要画出来，不能只存在数据里', () => {
+    it('老数据的 todo note 不再画（todo 已撤，批次卡上才是勾）', () => {
         detail.value = {
             need: unit('merged', {
                 todos: [
@@ -285,10 +331,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="merged" />);
-        expect(html).toContain('来自子项「导出那一段」');
+        expect(html).not.toContain('来自子项「导出那一段」');
     });
 
-    it('todo 行：行首一个勾 + 一句话，没有可点的第二个标记', () => {
+    it('todo 不再出现在条目详情里（勾与事实都归批次卡）', () => {
         detail.value = {
             need: unit('clickable', {
                 todos: [
@@ -301,11 +347,10 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             notes: [],
         };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="clickable" />);
-        // 勾在文字前面（像 todo 列表），已完成的那条有勾、未完成的没有
-        expect(html).toContain('☑');
-        expect(html).toContain('☐');
-        expect(html.indexOf('☑')).toBeLessThan(html.indexOf('点导出真落文件'));
-        // 人不再逐条点：没有 aria-label 的验收按钮、也没有「bot / 人」两个标记
+        // 2026-12-12：todo 整块撤走（批次是容器）—— 条目详情里既没有勾也没有那几件事的正文
+        expect(html).not.toContain('☑');
+        expect(html).not.toContain('☐');
+        expect(html).not.toContain('点导出真落文件');
         expect(html).not.toContain('aria-label="人验收这条"');
         expect(html).not.toContain('>bot<');
         expect(html).not.toContain('>人<');
@@ -332,15 +377,15 @@ describe('行首带号（2026-12-01）', () => {
     });
 });
 
-describe('详情头只剩图标（2026-12-10 用户批注「源码这两个字还在」）', () => {
-    it('「源码 / 内容」两个字不再出现在详情里，hover 仍有说明', () => {
+describe('详情里不再有「源码 / 决策 / 日志」（2026-12-13 用户：去掉档案概念）', () => {
+    it('展开区只剩改需求的那颗按钮（意见与计划都归批次卡）', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
         const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
         expect(html).not.toContain('>源码<');
-        expect(html).not.toContain('>内容<');
-        // tooltip 还在：靠 title 说明这个图标是干什么的（##71 起源码是 YAML，别再写 JSON）
-        expect(html).toContain('看源码（库里存的原样，YAML）');
-        expect(html).not.toContain('原样 JSON');
+        expect(html).not.toContain('看源码');
+        expect(html).not.toContain('>决策<');
+        expect(html).not.toContain('>日志<');
+        expect(html).not.toContain('我的意见');
     });
 });
 
@@ -360,5 +405,74 @@ describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多�
         expect(cold).not.toContain('bg-primary');
         expect(cold).toContain('完成');
         expect(cold).toContain('取消');
+    });
+});
+
+describe('当前批次（2026-12-12：批次从标签升级成独立实体）', () => {
+    function batchView(extra: Partial<UnitBatchView> = {}): UnitBatchView {
+        return {
+            id: '1',
+            title: '表格重做',
+            requirements: [],
+            plan: '改 TraceLedger.tsx',
+            todos: [],
+            accept: '打开执行视图看一眼',
+            invariant: '',
+            git: { worktree: '', branch: '', pr: '' },
+            status: 'active',
+            createdAt: 0,
+            closedAt: null,
+            ...extra,
+        };
+    }
+
+    it('批次卡数「M 条 · 已完成 x」，成员行在卡里、不重复出现在池子里', () => {
+        const row1 = unit('a1', { number: 1, status: 'closed' });
+        const row2 = unit('a2', { number: 2 });
+        const pool = unit('c1', { number: 3 });
+        board.value = {
+            ...boardOf([row1, row2, pool]),
+            batch: batchView({ requirements: ['a1', 'a2'] }),
+        };
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('批 1');
+        // 2026-12-12 用户：批次 title 不占地方（真源在 `</>` 的 YAML 里）
+        expect(html).not.toContain('表格重做');
+        // 进度写成「已完成 x / 总数」；「待验收 y」随 unit.todos 退役（2026-12-13，u14）
+        expect(html).toContain('已完成 1 / 2');
+        expect(html).not.toContain('待验收');
+        // 批级内容：做法 / 验收场景都在卡上（以前只能塞进某一条 unit）
+        expect(html).toContain('改 TraceLedger.tsx');
+        expect(html).toContain('打开执行视图看一眼');
+        // 成员行带「从这批移走」的图标按钮；池子里的条目照常列
+        expect(html).toContain('从这批移走');
+        expect(html).toContain('需求 c1');
+    });
+
+    it('todo 没勾完不出「收批」；全勾了才出', () => {
+        const row = unit('a1', { number: 1 });
+        board.value = {
+            ...boardOf([row]),
+            batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: false, note: '' }] }),
+        };
+        const pending = renderToStaticMarkup(<UnitBoardView room={room} />);
+        // 未勾完时只有「todo 0/1」这份进度，没有那颗收批按钮（按钮的 title 才带「等价于逐条点完成」）
+        expect(pending).not.toContain('等价于逐条点完成');
+        expect(pending).toContain('todo 0/1');
+
+        board.value = {
+            ...boardOf([row]),
+            batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: true, note: '' }] }),
+        };
+        const done = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(done).toContain('收批');
+    });
+
+    it('没有当前批次 ⇒ 一行「开一批…」入口（池子里有东西时才出现）', () => {
+        board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })]);
+        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        expect(html).toContain('还没有当前批次');
+        expect(html).toContain('开一批');
+        expect(html).toContain('需求 one');
     });
 });

@@ -75,6 +75,8 @@ export function toolTargetOf(tool: TimelinePart & { kind: 'tool' }): string | un
 /** 一段正文 / 一组工具 / 一个提问 / 一张压缩结论卡 / 一次失败：气泡内部按「连续同类」压成的块 */
 export type Run =
     | { kind: 'text'; text: string }
+    /** 模型这一段在想什么（折叠块「想了想…」，默认收起） */
+    | { kind: 'reasoning'; text: string; chars: number; truncated?: boolean; botId?: string; turn?: number }
     | { kind: 'tool'; tools: (TimelinePart & { kind: 'tool' })[] }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
     | { kind: 'compact'; part: TimelinePart & { kind: 'compact' } }
@@ -106,7 +108,25 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
             runs.push({ kind: 'error', message: part.message, ...(part.facts === undefined ? {} : { facts: part.facts }) });
             continue;
         }
-        if (part.kind === 'text') {
+        if (part.kind === 'reasoning') {
+            // 相邻的思考归一块（流式分多次到达、或同一步多段 reasoning）；字数取最后一次的全文值
+            if (last?.kind === 'reasoning') {
+                last.text += part.text;
+                last.chars = Math.max(last.chars, part.chars);
+                if (part.truncated === true) last.truncated = true;
+                if (part.botId !== undefined) last.botId = part.botId;
+                if (part.turn !== undefined) last.turn = part.turn;
+            } else {
+                runs.push({
+                    kind: 'reasoning',
+                    text: part.text,
+                    chars: part.chars,
+                    ...(part.truncated === true ? { truncated: true } : {}),
+                    ...(part.botId === undefined ? {} : { botId: part.botId }),
+                    ...(part.turn === undefined ? {} : { turn: part.turn }),
+                });
+            }
+        } else if (part.kind === 'text') {
             if (last?.kind === 'text') last.text += `\n\n${part.text}`;
             else runs.push({ kind: 'text', text: part.text });
         } else if (last?.kind === 'tool') {

@@ -33,7 +33,6 @@
 // 约定：本文件只放纯函数/常量，禁止 import node:*（renderer 会打进包）。
 
 import { z } from 'zod';
-import { AssembleGlobalsSchema } from './schema/prompt-schema.js';
 import { describeSchema, pruneSchemaDoc, type SchemaDoc } from './schema/schema-doc.js';
 import { emitYamlTraced, renderPaths, subsetOf, subsetOfDelta, toYaml } from './wire-render.js';
 import type { ContextPath, ContextTreeState } from './types.js';
@@ -160,7 +159,7 @@ export function buildHelpDoc(opts: {
      * `help.vars` 要描述哪些单元 —— **必须是常量名单**（候选全集），不能是「本轮真出现的那些」。
      *
      * 为何（##442 刀 2 连带修）：help 在 system 段里，而 system 是前缀缓存的第一块。若 help 跟着
-     * 「本轮存在哪些 runtime 单元」变，则 a) 可选单元首次出现/消失（`self` 首步还没有、`room.recent`
+     * 「本轮存在哪些 runtime 单元」变，则 a) 可选单元首次出现/消失（`self` 首步还没有、`chat.recent`
      * 没人说话就缺席）就扭一次 system；b) 实测 ##266 第一轮 system 比第二轮少一整块 `self:` 描述。
      * 描述的读者是模型（`缺席 ≠ 0`），写全反而更有用；代价只是一次性多几百字节常量。
      */
@@ -177,7 +176,8 @@ export function buildHelpDoc(opts: {
     helps?: Record<string, SchemaDoc>;
 }): HelpDoc {
     // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
-    const globalsDoc: SchemaDoc = opts.helps ?? describeSchema(AssembleGlobalsSchema);
+    // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
+    const globalsDoc: SchemaDoc = opts.helps ?? {};
     return {
         about: ENVELOPE_ABOUT,
         // 这里是 **role:system 消息** 里的变量树（全量）；role:user 里的同名键才是增量，

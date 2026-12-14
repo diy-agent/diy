@@ -7,6 +7,8 @@
 //
 // 判据真源在 `run-status.ts`（纯函数：四态 / 结局 / 时长 / 表格行）；这里只做 IO 编排。
 
+import { statSync } from 'node:fs';
+
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { RunInfo, RunRegistry } from './run-registry.js';
@@ -71,6 +73,32 @@ export interface JobToolHost {
     readonly visible?: (info: RunInfo) => boolean;
     /** 文案里的主语（缺省「本任务」；bot 传「本 bot」），只影响两处错误/空表文案 */
     readonly scopeLabel?: string;
+    /**
+     * `wait` 期间「它还活着」的证据：out.log 还在变长就调一次（**不读内容**）。
+     *
+     * 为什么需要：`job wait` 最多等 10 分钟，而进度事实里的 `alive` 只能靠这种心跳置真 ——
+     * 不然一个一直在吐日志的构建，在界面上和「卡死」长得一样（2026-12-13）。
+     */
+    readonly onOutput?: (info: { toolCallId?: string }) => void;
+}
+
+/**
+ * `wait` 期间的输出增长观察器：**每 1s 看一眼日志文件大小**（不读内容、不 parse）——
+ * 涨了就报一次「还活着」。返回停止函数（wait 一结束必须停，否则定时器会跟着轮次跑）。
+ */
+export function watchOutputGrowth(logPath: string, beat: () => void, intervalMs = 1_000): () => void {
+    let last = -1;
+    const timer = setInterval(() => {
+        try {
+            const size = statSync(logPath).size;
+            if (last >= 0 && size > last) beat();
+            last = size;
+        } catch {
+            // 日志还没建 / 已被清：不报，下一次再看（wait 自己会超时收口）
+        }
+    }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
 }
 
 /**
@@ -106,7 +134,7 @@ export function makeJobTool(host: JobToolHost) {
                 .optional()
                 .describe('wait 的等待上限（毫秒，缺省 30000；0 = 用上限 10 分钟，不能无限等）'),
         }),
-        execute: async ({ action, id, lines, timeoutMs }) => {
+        execute: async ({ action, id, lines, timeoutMs }, execCtx?: { toolCallId?: string }) => {
             const now = Date.now();
             /** 详情文案 = 头 + 尾巴；**尾巴的预算先扣掉头**（见 `detailTailBudget`） */
             const detailOf = async (target: RunInfo, wantLines: number): Promise<string> => {
@@ -161,7 +189,13 @@ export function makeJobTool(host: JobToolHost) {
                 // 而唤醒机制本身是「结束才叫」⇒ 自锁且外部无解。改成**有上限**（10 分钟）。
                 const asked = timeoutMs === undefined ? 30_000 : Math.max(0, Math.floor(timeoutMs));
                 const limit = asked === 0 ? WAIT_MAX_MS : Math.min(asked, WAIT_MAX_MS);
-                const done = await registry.wait(id, limit);
+                const stopBeat =
+                    host.onOutput === undefined
+                        ? undefined
+                        : watchOutputGrowth(live.logPath, () =>
+                              host.onOutput?.(execCtx?.toolCallId === undefined ? {} : { toolCallId: execCtx.toolCallId }),
+                          );
+                const done = await registry.wait(id, limit).finally(() => stopBeat?.());
                 if (done && done.state === 'running') {
                     return `${await detailOf(done, 5)}\n（已等 ${formatDuration(limit)}，仍未结束；别干等长任务 —— 去做别的，结束会通知你）`;
                 }
