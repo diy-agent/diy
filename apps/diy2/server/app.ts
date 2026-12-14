@@ -472,7 +472,7 @@ function cwdOf(spec: Chat): string | undefined {
     return cwdOfRoom(spec, {
         launchDir: config.workDir,
         // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
-        roomData: (roomId) => store.listChats().find((room) => room.id === roomId),
+        botData: (roomId) => store.listChats().find((room) => room.id === roomId),
         // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
         projectDir: (projectId) => store.projectOf(projectId)?.workspace ?? undefined,
         taskDir: (taskId) => store.taskOf(taskId)?.workspace ?? undefined,
@@ -976,9 +976,9 @@ function chatOf(id: string): BotRuntime | undefined {
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
-function requireRoom(id: string): BotRuntime {
+function requireBot(id: string): BotRuntime {
     const actor = chatOf(id);
-    if (actor === undefined) throw new Error(`房间不存在：${id}`);
+    if (actor === undefined) throw new Error(`bot 不存在：${id}`);
     return actor;
 }
 
@@ -2188,7 +2188,7 @@ export async function createDiy2App(opts: {
          * 正是「房」这层壳的语言。现在入口按域分开（`tasks.*` / `projects.*`），
          * 这段是它们共用的那部分：建行 + 建 bot + 建会话，改名，删（项目连带子任务）。
          */
-        const createDomainRoom = (input: {
+        const createDomainBot = (input: {
             type: 'task' | 'project';
             name: string;
             data?: Record<string, unknown>;
@@ -2219,12 +2219,12 @@ export async function createDiy2App(opts: {
             return domainRowOf(store.listChats().find((room) => room.id === id) ?? spec);
         };
 
-        const updateDomainRoom = (input: {
+        const updateDomainBot = (input: {
             id: string;
             name?: string;
             data?: Record<string, unknown>;
         }): Omit<Chat, 'data'> & Record<string, unknown> => {
-            const actor = requireRoom(input.id);
+            const actor = requireBot(input.id);
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
                 input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
@@ -2234,8 +2234,8 @@ export async function createDiy2App(opts: {
             return domainRowOf(actor.spec);
         };
 
-        const removeDomainRoom = (input: { id: string }): { id: string; deleted: string[] } => {
-            const actor = requireRoom(input.id);
+        const removeDomainBot = (input: { id: string }): { id: string; deleted: string[] } => {
+            const actor = requireBot(input.id);
             /*
              * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
              * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
@@ -2306,7 +2306,7 @@ export async function createDiy2App(opts: {
              */
             tasks: {
                 create: async ({ input }) =>
-                    createDomainRoom({
+                    createDomainBot({
                         type: 'task',
                         name: input.title,
                         data: {
@@ -2316,7 +2316,7 @@ export async function createDiy2App(opts: {
                         },
                     }),
                 update: async ({ input }) =>
-                    updateDomainRoom({
+                    updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
@@ -2324,22 +2324,22 @@ export async function createDiy2App(opts: {
                             ...(input.data ?? {}),
                         },
                     }),
-                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
+                remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
             projects: {
                 create: async ({ input }) =>
-                    createDomainRoom({
+                    createDomainBot({
                         type: 'project',
                         name: input.name,
                         ...(input.dir === undefined ? {} : { data: { dir: input.dir } }),
                     }),
                 update: async ({ input }) =>
-                    updateDomainRoom({
+                    updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),
                         ...(input.data === undefined ? {} : { data: input.data }),
                     }),
-                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
+                remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
             bots: {
                 list: async () => {
@@ -2543,7 +2543,7 @@ export async function createDiy2App(opts: {
             chat: {
                 // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
                 post: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
                     // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
                     if (input.author !== actor.spec.botId) throw new Error(`rooms/post-unknown-author: ${input.author}`);
@@ -2665,7 +2665,7 @@ export async function createDiy2App(opts: {
                  * `recover()` 仍按它甄别「重启后要不要续跑」。
                  */
                 history: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
                     // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
                     // 默认只发**最近的 HISTORY_LIMIT 条**；`limit<=0` = 全量（用户点“加载更早”）。
@@ -2704,7 +2704,7 @@ export async function createDiy2App(opts: {
                     };
                 },
                 wait: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     const sinceSeq = input.sinceSeq ?? 0;
                     // 10s：要明显小于 run_code 的 30s 预算（见 protocol 里那条注释）
                     const deadline = Date.now() + (input.timeoutMs ?? 10_000);
@@ -2722,7 +2722,7 @@ export async function createDiy2App(opts: {
                     }
                 },
                 chat: async ({ input }) => {
-                    let actor = requireRoom(input.id);
+                    let actor = requireBot(input.id);
                     // `/skill:<名> …` 在这里就展开成技能块（见 expandSkillCommand 的注释）
                     const text = await expandSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
@@ -2792,12 +2792,12 @@ export async function createDiy2App(opts: {
                 },
                 cancel: async ({ input }) => {
                     // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
-                    requireRoom(input.id).cancel({
+                    requireBot(input.id).cancel({
                         ...(input.botId === undefined ? {} : { botId: input.botId }),
                     });
                     return { ok: true };
                 },
-                sessions: async ({ input }) => ({ sessions: requireRoom(input.id).sessionsInfo() }),
+                sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
                 /**
                  * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
                  *
@@ -2806,7 +2806,7 @@ export async function createDiy2App(opts: {
                  * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
                  */
                 compact: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
                     const { requestId } = await actor
                         .compact(input.botId, {
@@ -2825,7 +2825,7 @@ export async function createDiy2App(opts: {
                 },
                 compactEstimate: async ({ input }) => {
                     // 只读：给面板画「这次大概花多少」，不产生任何状态
-                    return requireRoom(input.id).compactEstimate(input.botId, {
+                    return requireBot(input.id).compactEstimate(input.botId, {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
                         ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
                     });
@@ -2833,17 +2833,17 @@ export async function createDiy2App(opts: {
             },
             asks: {
                 list: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     return { asks: actor.pendingAskRequests(), answered: actor.answeredAskRequests() };
                 },
                 answer: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     const outcome = actor.answerAsk(input.askId, input.answer as AskAnswer);
                     if (outcome.ok) return { ok: true };
                     throw new Error(outcome.code === 'bad-answer' ? outcome.reason : 'no such pending ask');
                 },
                 cancel: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     if (!actor.cancelAsk(input.askId)) throw new Error('no such pending ask');
                     return { ok: true, pending: actor.pendingAsks() };
                 },
@@ -3156,7 +3156,7 @@ export async function createDiy2App(opts: {
                  */
                 list: async ({ input }) => {
                     // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），
-                    // 与 `cwdOf` 的 roomData 同一判据
+                    // 与 `cwdOf` 的 botData 同一判据
                     const spec =
                         input.roomId === undefined
                             ? undefined

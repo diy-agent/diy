@@ -525,7 +525,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
      *
      * 真源仍是 `flow_runs`（`room.data` 只是淡投影），所以这里不写 `doc / acceptance` 正文。
      */
-    function syncRoom(run: FlowRun): void {
+    function syncBot(run: FlowRun): void {
         if (run.roomId === null) return;
         deps.updateRoomData(run.roomId, flowRoomData(run));
     }
@@ -627,7 +627,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }),
             updatedAt: now(),
         });
-        syncRoom(next);
+        syncBot(next);
         await deps.saySystem(
             run.roomId,
             `「${stage.name}」这一轮结束了，但没交结论 —— 追问第 ${String(asked + 1)} 次（上限 ${String(NUDGE_LIMIT)}）。`,
@@ -667,7 +667,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         // 原先调用方得写 `status === 'pending' && reason === 'failed'` 才判得出失败，
         // 库里 4 处读取点各写一遍；业界（Actions / Argo / Temporal）都是独立一档。
         const run = save(found, { status: 'failed', reason: 'failed', updatedAt: now() });
-        syncRoom(run);
+        syncBot(run);
         return snapshotOf(run);
     }
 
@@ -949,7 +949,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * 而那一步其实没人启动 —— 正是用户说的「非常隐晦，无法知道准确状态」。
              */
             const failedRun = save(run, { status: 'failed', reason: 'failed', updatedAt: now() });
-            syncRoom(failedRun);
+            syncBot(failedRun);
             await deps.saySystem(
                 run.roomId,
                 `起不了「${stage.name}」：这个阶段没有对应 bot（定义里叫 ${stage.id}，但这条 run 的 bot 表里没有它）。` +
@@ -1027,7 +1027,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 }),
                 updatedAt: now(),
             });
-            syncRoom(done);
+            syncBot(done);
             if (done.roomId !== null) await deps.saySystem(done.roomId, '工作流已完成。');
             return;
         }
@@ -1042,7 +1042,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             }),
             updatedAt: now(),
         });
-        syncRoom(moved);
+        syncBot(moved);
         await tick(moved.id);
     }
 
@@ -1073,7 +1073,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
         if (!isBotStage(stage)) {
             if (run.status !== 'pending' || run.reason !== 'human_stage') {
                 save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
-                syncRoom(run);
+                syncBot(run);
                 if (run.roomId !== null) {
                     await deps.saySystem(
                         run.roomId,
@@ -1092,7 +1092,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
          */
         if (run.status !== 'running' || run.reason !== null) {
             run = save(run, { status: 'running', reason: null, updatedAt: now() });
-            syncRoom(run);
+            syncBot(run);
         }
         const steps = store.listFlowStepRuns(run.id).filter((step) => step.stage === stage.id);
         const running = steps.some((step) => step.status === 'running');
@@ -1119,7 +1119,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             return;
         }
         save(run, { status: 'pending', reason: 'human_stage', updatedAt: now() });
-        syncRoom(run);
+        syncBot(run);
         if (run.roomId !== null) {
             await deps.saySystem(run.roomId, `「${stage.name}」已通过，等你点下一步。`);
         }
@@ -1238,7 +1238,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                  * 阶段 bot 一步都干不了（2026-12-01 在旧工作流上踩过这个坑）。
                  * 不给 dir 时 `cwdOf` 仍会按 config.workDir → 项目 dir → 任务 workspace 兜底。
                  *
-                 * 投影走 `flowRoomData(run)`（与 `listChats` / `syncRoom` 同一份）——
+                 * 投影走 `flowRoomData(run)`（与 `listChats` / `syncBot` 同一份）——
                  * 手写一份的下场就是 `taskId` 恒为字符串 "undefined"、状态字段一个都没有。
                  */
                 data: {
@@ -1287,7 +1287,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run === undefined) return;
             if (run.status === 'completed' || run.status === 'cancelled') return;
             const next = save(run, { gear, updatedAt: now() });
-            syncRoom(next);
+            syncBot(next);
             /*
              * 切挡只改 run 自己（2026-12-11 一房一 bot）：`chatStatusOf(房)` 对工作流房直接
              * 从 `run.status` / `gear` 派生「停没停」，不再往 bot 上写状态 —— 那个 bot 同时
@@ -1488,7 +1488,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     };
                 });
                 run = save(run, { acceptance, updatedAt: now() });
-                syncRoom(run);
+                syncBot(run);
             }
             /*
              * **手动挡：bot 交了结论也不推进**（2026-12-05 用户实测「手动挡仍然被提交到下一阶段」）。
@@ -1508,7 +1508,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                         reason: input.verdict === 'pass' ? '手动挡：交结论后等人放行' : '手动挡：打回待确认',
                     }),
                 });
-                syncRoom(held);
+                syncBot(held);
                 if (held.roomId !== null) {
                     await deps.saySystem(
                         held.roomId,
@@ -1543,7 +1543,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 }),
                 updatedAt: now(),
             });
-            syncRoom(next);
+            syncBot(next);
             if (next.roomId !== null) {
                 await deps.saySystem(
                     next.roomId,
@@ -1613,7 +1613,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (run.status === 'completed' || run.status === 'cancelled') return;
             if (run.status === 'pending' && run.reason === 'manual') return;
             const next = save(run, { status: 'pending', reason: 'manual', gear: 'manual', updatedAt: now() });
-            syncRoom(next);
+            syncBot(next);
             // **真停**：只改状态的话 bot 还在跑（用户 2026-12-04 实测「暂停阻止不了它」）
             if (next.roomId !== null) {
                 deps.cancelTurn(next.roomId);
@@ -1649,7 +1649,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 store.saveFlowStepRun({ ...latest, status: 'queued', updatedAt: now(), finishedAt: null });
             }
             const next = save(run, { status: 'running', reason: null, updatedAt: now() });
-            syncRoom(next);
+            syncBot(next);
             await tick(next.id);
         },
 
@@ -1683,7 +1683,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 }),
                 updatedAt: now(),
             });
-            syncRoom(next);
+            syncBot(next);
             if (next.roomId !== null) {
                 const stage = next.stages.find((item) => item.id === stageId);
                 await deps.saySystem(next.roomId, `人打回：「${stage?.name ?? stageId}」${reason === undefined ? '' : `（${reason}）`}`);
@@ -1705,7 +1705,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 history: pushHistory(run, { action: 'cancel', from: run.currentStage ?? undefined, by: 'human' }),
                 updatedAt: now(),
             });
-            syncRoom(next);
+            syncBot(next);
             // 「停了」由 run.status 表达（`chatStatusOf` 对工作流房从它派生），不写 bot.state
             if (next.roomId !== null) await deps.saySystem(next.roomId, '工作流已取消。');
         },
@@ -1718,7 +1718,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
             if (next === '' || next === run.title) return;
             const saved = save(run, { title: next, updatedAt: now() });
             // 标题是 `flowRoomData` 的一部分 —— 不推的话侧栏那一行要等下一次 `status` 才变
-            syncRoom(saved);
+            syncBot(saved);
         },
 
         setDoc(runId, doc) {
@@ -1835,7 +1835,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 }),
                 updatedAt: now(),
             });
-            syncRoom(patched);
+            syncBot(patched);
             /*
              * 阶段序列变了，**执行者不变**（2026-12-11 一房一 bot）：以前这里要把
              * `run.bots` 按新阶段重算、软删没主的阶段 bot —— 现在只有一个 bot，

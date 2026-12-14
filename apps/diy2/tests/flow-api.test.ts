@@ -36,7 +36,7 @@ function makeFlow(): {
     /** `botOf(spec)` 收到的成员名单：起跑那一刻的成员只有这里看得到（成员已不再落库） */
     specs: { roomId: string; botIds: string[] }[];
     /** `updateRoomData` 的调用记录：每个阶段的状态推成什么样（界面读的就是它） */
-    roomData: { roomId: string; data: Record<string, unknown> }[];
+    botData: { roomId: string; data: Record<string, unknown> }[];
     store: ReturnType<typeof openStore>;
     /** 让测试模拟「房间还在忙」（判死必须看这个信号，不能只看时间戳） */
     setBusy: (busy: boolean) => void;
@@ -69,7 +69,7 @@ function makeFlow(): {
      * （2026-12-10 起成员不再落库，`store.listChats()` 对工作流房不给成员）。
      */
     const specs: { roomId: string; botIds: string[] }[] = [];
-    const roomData: { roomId: string; data: Record<string, unknown> }[] = [];
+    const botData: { roomId: string; data: Record<string, unknown> }[] = [];
     /** 房间忙不忙：默认不忙（不注入的话测试拿不到「bot 正在干活」这个态） */
     let roomBusy = false;
     /** 人说过的话（`sayHuman`）：断言「启动时那句话真的落到任务对话里」 */
@@ -103,7 +103,7 @@ function makeFlow(): {
             said.push(text);
         },
         updateRoomData: (roomId, data) => {
-            roomData.push({ roomId, data });
+            botData.push({ roomId, data });
         },
         refreshRoom: () => undefined,
         isRoomBusy: () => roomBusy,
@@ -123,7 +123,7 @@ function makeFlow(): {
         events,
         members,
         specs,
-        roomData,
+        botData,
         store,
         setBusy: (busy) => {
             roomBusy = busy;
@@ -1096,7 +1096,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
     });
 
     it('重启后 room.data 也说得清（失败原因推到房间里，界面读的是它）', async () => {
-        const { flow, store, setBusy, setLastActivity, roomData } = makeFlow();
+        const { flow, store, setBusy, setLastActivity, botData } = makeFlow();
         const { runId } = await flow.start(START);
         const run = store.flowRunOf(runId)!;
         forgetActivity(run.roomId!);
@@ -1107,7 +1107,7 @@ describe('真停下（没有任何执行主体）→ 窗口内收口成 failed �
         flow.reapStalled(runId);
 
         // 这张投影是侧栏 / 面包屑读的那一份：必须已经变成 failed
-        const last = roomData[roomData.length - 1]!;
+        const last = botData[botData.length - 1]!;
         expect(last.roomId).toBe(run.roomId);
         expect(last.data['status']).toBe('failed');
         expect(last.data['reason']).toBe('failed');
