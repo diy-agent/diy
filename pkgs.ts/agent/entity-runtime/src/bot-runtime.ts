@@ -24,6 +24,7 @@
 
 import type { RawRequestSink } from './raw-capture';
 import { readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
@@ -48,6 +49,7 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
+import { skillLookupOf } from './tools/skills';
 import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
 import { ASK_DRAFT_PREFIX, type Store } from './db';
 import { sourceOf } from './envelope';
@@ -55,7 +57,7 @@ import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
 import { TimelineLog, type TimelineEntry } from './timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from './session-images';
 import type { TurnUsageTotal } from './session-journal';
-import { createRoomContext, dirsOfRoom } from './system-context';
+import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './tools/step-result';
 import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
@@ -156,6 +158,11 @@ export interface BotRuntimeDeps {
     compactTriggerTokens?: () => number | undefined;
     /** 房间的工作目录；不传 = 不给文件/命令工具（只用内置 get_time） */
     cwd?: string;
+    /**
+     * 技能根（缺省 `~/.agents`）。**context 的 skills 节与 `skill` 工具读同一个值** ——
+     * 传了就必须两边一致，否则会出现「列表里有、工具说没有」（#25）。
+     */
+    skillsRoot?: string;
     /**
      * 应用数据根（diy2 = 实例 home）：`<home>/AGENTS.md` 进规则链首。
      * 不传 = 没有应用级规范（测试 / 无 app 宿主）。
@@ -1733,6 +1740,8 @@ export class BotRuntime {
                 ? undefined
                 : buildRoomTools({
                       cwd,
+                      // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
+                      skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined
@@ -2065,6 +2074,7 @@ export class BotRuntime {
                 chatOf: (id) => this.deps.store.listChats().find((room) => room.id === id),
             }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
+            ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'

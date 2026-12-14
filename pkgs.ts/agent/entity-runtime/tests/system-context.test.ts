@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -433,5 +433,29 @@ describe('dirs 节：目录三层（##213/214）', () => {
             dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } }, chatOf: () => undefined }),
         ).toEqual({ project: '/repo/x' });
         expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} }, chatOf: () => undefined })).toEqual({});
+    });
+});
+
+
+describe('skills 节：索引要能被寻址（#24）', () => {
+    it('每个技能带 location（SKILL.md 绝对路径），且文件真能读', () => {
+        const repo = tmp();
+        // globalRoot 下扫 `skills/` 子目录（见 skillRoots）：`<globalRoot>/skills/<名>/SKILL.md`
+        const skillsRoot = join(tmp(), 'agents');
+        const dir = join(skillsRoot, 'skills', 'demo-skill');
+        mkdirSync(dir, { recursive: true });
+        const file = join(dir, 'SKILL.md');
+        writeFileSync(file, '---\nname: demo-skill\ndescription: 演示用技能\n---\n\n正文\n');
+
+        const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
+        const text = createRoomContext({ spec, cwd: repo, skillsRoot }).open().system;
+
+        // 技能在索引里，且带可读路径（不是只有 name/desc —— 那样模型拿不到正文）
+        expect(text).toContain('demo-skill');
+        expect(text).toContain('location:');
+        expect(text).toContain(file);
+        // help 段要说清这个字段是干什么的
+        expect(text).toContain('SKILL.md 的绝对路径');
+        expect(readFileSync(file, 'utf8')).toContain('正文');
     });
 });

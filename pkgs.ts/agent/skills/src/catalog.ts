@@ -180,7 +180,10 @@ export function skillRoots(opts: SkillCatalogOptions): SkillRoot[] {
     const roots: SkillRoot[] = [{ dir: join(globalRoot, 'skills'), source: 'global', rank: 300 }];
     for (const dir of opts.customDirs ?? []) roots.push({ dir: resolve(dir), source: 'custom', rank: 250 });
     for (const dir of opts.bundledRoots ?? [bundledSkillsDir()]) {
-        roots.push({ dir: resolve(dir), source: 'bundled', rank: 200 });
+        // rank 小者胜：project(100) < custom(250) < global(300) < bundled(400)。
+        // 内置排**最后**（2026-12-14，按业界口径）：用户装同名技能就是想覆盖内置，
+        // 而包升级不该悄悄赢过用户那份（Claude Code / opencode / dsh 同序）。
+        roots.push({ dir: resolve(dir), source: 'bundled', rank: 400 });
     }
 
     const git = gitRootsOf(cwd);
@@ -350,7 +353,7 @@ function scanAll(opts: SkillCatalogOptions): ScanResult {
                     path: winner.path,
                     name: item.name,
                     source: item.source,
-                    message: `同名技能被 ${root.source} 层（rank ${root.rank}）的 ${item.path} 覆盖`,
+                    message: `同名技能被 ${root.source} 层（rank ${root.rank}）的 ${item.path} 覆盖（rank 小者胜：项目 > 用户 > 内置）`,
                 });
             }
             byName.set(item.name, item);

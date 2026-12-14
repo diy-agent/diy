@@ -419,7 +419,7 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
  * 新鲜度靠 `watchedValue` 的 watcher（事件 → 重算）+ catalog 自己的 30s 定时兜底。
  */
 const skillCatalogs = new Map<string, SkillCatalog>();
-function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
+export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
     const key = `${resolve(cwd)}\u0000${resolve(globalRoot)}`;
     const hit = skillCatalogs.get(key);
     if (hit !== undefined) return hit;
@@ -454,10 +454,18 @@ export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
         skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillCatalogOf(opts.cwd, skillsRoot).refresh().map(({ name, desc }) => ({
+            skillCatalogOf(opts.cwd, skillsRoot)
+                .refresh()
+                // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
+                // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上
+                .filter((item) => item.invocation.modelInvocable)
+                .map(({ name, desc, path }) => ({
                 name,
                 // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
                 desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,
+                // SKILL.md 的位置（#24）：模型看完索引，要能自己 read 全文 ——
+                // 只给 name/desc 的话它知道"有这个技能"却拿不到正文
+                location: path,
             })),
         { recursive: true },
     );

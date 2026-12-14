@@ -1,0 +1,60 @@
+// tests/skill-one-source.test.ts —— 技能清单一份真源（#25）
+//
+// 之前的问题：`skill` 工具硬编码 `~/.agents`，而 context 的 skills 节读
+// `opts.skillsRoot` —— 房间配了自定义根时，列表里有、工具说没有。
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { createRoomContext, skillCatalogOf } from '../src/system-context';
+import { skillLookupOf } from '../src/tools/skills';
+
+const home = mkdtempSync(join(tmpdir(), 'skill-one-'));
+const skillsRoot = join(home, 'agents');
+const cwd = join(home, 'repo');
+mkdirSync(cwd, { recursive: true });
+
+function seed(name: string, desc: string, extra = ''): void {
+    const dir = join(skillsRoot, 'skills', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n${extra}---\n\n正文\n`);
+}
+seed('alpha', '第一个技能');
+seed('beta', '第二个技能');
+
+describe('技能清单一份真源（#25）', () => {
+    it('自定义 skillsRoot 下：context 列表与 skill 工具看到同一批名字', () => {
+        const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
+        const text = createRoomContext({ spec, cwd, skillsRoot }).open().system;
+
+        const listed = ['alpha', 'beta'].filter((name) => text.includes(`name: ${name}`));
+        expect(listed).toEqual(['alpha', 'beta']);
+
+        // 工具侧读同一个 skillsRoot（缺省是 ~/.agents —— 正是之前分叉的地方）
+        const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
+        expect(lookup.names()).toEqual(['alpha', 'beta']);
+        expect(lookup.find('alpha')?.location).toBe(join(skillsRoot, 'skills', 'alpha', 'SKILL.md'));
+    });
+
+    it('disable-model-invocation: true ⇒ 不进索引、工具也找不到（#26）', () => {
+        seed('hidden', '模型不可调的技能', 'disable-model-invocation: true\n');
+        // 先刷新一次，确保断言的是「过滤」而不是「缓存没更新」
+        skillCatalogOf(cwd, skillsRoot).refresh();
+
+        const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
+        const text = createRoomContext({ spec, cwd, skillsRoot }).open().system;
+        expect(text).not.toContain('name: hidden');
+        expect(text).toContain('name: alpha'); // 可调的那些照常在
+
+        const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
+        expect(lookup.find('hidden')).toBeNull();
+        expect(lookup.names()).not.toContain('hidden');
+    });
+
+    it('缺省根与自定义根互不串味：不传 skillsRoot 时看不到上面那两个技能', () => {
+        const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
+        const lookup = skillLookupOf(skillCatalogOf(cwd, join(home, 'empty-agents')));
+        expect(lookup.names()).not.toContain('alpha');
+    });
+});

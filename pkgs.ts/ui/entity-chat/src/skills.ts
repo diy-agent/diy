@@ -19,6 +19,8 @@ export interface SkillRow {
     readonly source: string;
     /** SKILL.md 绝对路径（界面上只用来做 tooltip，不展示全文） */
     readonly path: string;
+    /** 能不能由用户这样调（`user-invocable`）：清单本来只回 true 的，留着是为了将来做「隐藏技能」开关 */
+    readonly userInvocable: boolean;
 }
 
 /** roomId → 清单。按房间缓存：不同房间的 cwd 不同，清单本来就不同。 */
