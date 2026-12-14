@@ -2499,39 +2499,23 @@ export async function createDiy2App(opts: {
                  * 各自的上下文各自接着跑。
                  */
                 retry: async ({ input }) => {
-                    const byRoom = new Map<string, string[]>();
-                    for (const target of input.targets) {
-                        const list = byRoom.get(target.roomId) ?? [];
-                        if (!list.includes(target.botId)) list.push(target.botId);
-                        byRoom.set(target.roomId, list);
-                    }
-                    const started: Array<{ roomId: string; botIds: string[] }> = [];
-                    const skipped: Array<{ roomId: string; botId: string; reason: string }> = [];
-                    for (const [roomId, botIds] of byRoom) {
-                        const actor = chatOf(roomId);
+                    const started: Array<{ botId: string }> = [];
+                    const skipped: Array<{ botId: string; reason: string }> = [];
+                    for (const { botId } of input.targets) {
+                        const actor = chatOf(botId);
                         if (actor === undefined) {
-                            for (const botId of botIds) skipped.push({ roomId, botId, reason: '房间不存在' });
+                            skipped.push({ botId, reason: 'bot 不存在' });
                             continue;
                         }
-                        const members = new Set([actor.spec.botId]);
-                        const running = new Set(actor.runningBots());
-                        const targets = botIds.filter((botId) => {
-                            if (!members.has(botId)) {
-                                skipped.push({ roomId, botId, reason: '不是这个房间的成员' });
-                                return false;
-                            }
-                            if (running.has(botId)) {
-                                skipped.push({ roomId, botId, reason: '正在跑' });
-                                return false;
-                            }
-                            return true;
-                        });
-                        if (targets.length === 0) continue;
-                        started.push({ roomId, botIds: targets });
+                        if (actor.runningBots().includes(botId)) {
+                            skipped.push({ botId, reason: '正在跑' });
+                            continue;
+                        }
+                        started.push({ botId });
                         void actor
-                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: targets })
+                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
                             .catch((error: unknown) => {
-                                broadcast(roomId, {
+                                broadcast(botId, {
                                     kind: 'error',
                                     message: error instanceof Error ? error.message : String(error),
                                 });

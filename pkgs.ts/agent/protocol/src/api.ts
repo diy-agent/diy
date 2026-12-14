@@ -270,9 +270,9 @@ export const botsApi = RpcSchema.group({
         retry: RpcSchema.unary({
             input: {
                 targets: z
-                    .array(z.object({ roomId: Id, botId: Id }))
+                    .array(z.object({ botId: Id }))
                     .min(1)
-                    .describe('要「继续」的 (房间, bot) 列表；已在跑的跳过'),
+                    .describe('要「继续」的 bot 列表；已在跑的跳过'),
             },
             output: Any,
         }),

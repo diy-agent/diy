@@ -102,14 +102,14 @@ function rowsApi(): { rows: () => Promise<{ rows: BotRow[] }> } | undefined {
 }
 
 export interface RetryResult {
-    started: Array<{ roomId: string; botIds: string[] }>;
-    skipped: Array<{ roomId: string; botId: string; reason: string }>;
+    started: Array<{ botId: string }>;
+    skipped: Array<{ botId: string; reason: string }>;
 }
 
 /** 批量「继续」（老客户端没有这条 API 时返回空结果，不抛） */
-export async function retryRows(targets: ReadonlyArray<{ roomId: string; botId: string }>): Promise<RetryResult> {
+export async function retryRows(targets: ReadonlyArray<{ botId: string }>): Promise<RetryResult> {
     const api = diy2.bots as unknown as {
-        retry?: (t: ReadonlyArray<{ roomId: string; botId: string }>) => Promise<RetryResult>;
+        retry?: (t: ReadonlyArray<{ botId: string }>) => Promise<RetryResult>;
     };
     if (api.retry === undefined) return { started: [], skipped: [] };
     return api.retry(targets);

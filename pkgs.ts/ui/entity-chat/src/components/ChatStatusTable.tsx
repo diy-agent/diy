@@ -135,9 +135,9 @@ export function ChatStatusBoard() {
             if (filter === 'attention') {
                 const pairs = rows
                     .filter((row) => targets.includes(row.roomId) && row.state === 'needs-attention')
-                    .map((row) => ({ roomId: row.roomId, botId: row.botId }));
+                    .map((row) => ({ botId: row.botId }));
                 const back = await retryRows(pairs);
-                setNote(`已发「继续」给 ${back.started.reduce((sum, item) => sum + item.botIds.length, 0)} 个席位`);
+                setNote(`已发「继续」给 ${String(back.started.length)} 个 bot`);
             } else if (filter === 'asking') {
                 const asks = rows.filter(
                     (row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined,
