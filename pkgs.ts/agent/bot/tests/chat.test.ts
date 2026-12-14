@@ -183,16 +183,11 @@ describe('bot 对话宿主（##505）', () => {
         expect(existsSync(join(home, 'chat-ui.json'))).toBe(false);
     });
 
-    it('##505-E 内存模式：bots / sessions 目录一个都不建，重启即丢', async () => {
+    // 2026-12-14（#73 批 2）：这条不再显式传内存 store —— **缺省就是它**（身份 / 会话 / meta
+    // 三样同一口径）。原先得靠调用方记得不传 `botStore`，「不碰盘」才是事实；现在它是缺省行为。
+    it('##505-E 内存模式（缺省）：bots / sessions 目录一个都不建，重启即丢', async () => {
         const home = makeHome();
-        const memoryHost = (): BotChatHost =>
-            createBotChat({
-                home,
-                llmFor: () => fakeLlm,
-                botStore: createMemoryBotStore(),
-                openSessionStore: () => openMemorySessionStore(),
-                persistMeta: false,
-            });
+        const memoryHost = (): BotChatHost => createBotChat({ home, llmFor: () => fakeLlm });
         const chat = memoryHost();
         const opened = await firstBot(chat);
         expect(opened.bot?.name).toBe('大王助手');
@@ -398,7 +393,9 @@ describe('系统上下文进 system（##516）', () => {
         const home = makeHome();
         writeFileSync(join(home, 'AGENTS.md'), '第一版规则', 'utf-8');
         const seen: unknown[] = [];
-        const chat = createBotChat({ home, llmFor: () => capturingLlm(seen) });
+        // 这条要比对 bot.json 里的 primarySessionId（`primaryOf` 读磁盘），所以显式落盘 ——
+        // 缺省（2026-12-14 #73 批 2 起）是纯内存，不写 bot.json
+        const chat = createBotChat({ home, llmFor: () => capturingLlm(seen), persist: true });
         await firstBot(chat);
         await chat.send('一', () => {});
         expect(systemOf(seen)).toContain('第一版规则');

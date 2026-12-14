@@ -50,6 +50,7 @@ import { buildSystemContext } from './system-context.js';
 import { type BotToolSet } from './tools.js';
 import type { Bot, BotConfig, BotStore } from './types.js';
 import { createFileBotStore } from './store-fs.js';
+import { createMemoryBotStore } from './store-memory.js';
 import {
     wireOf,
     type BotChatHost,
@@ -122,7 +123,7 @@ function workspaceNote(home: string, botId: string): string {
 export interface BotChatOptions {
     /** 数据根（`$DIY_HOME`） */
     readonly home: string;
-    /** bot 身份存储；缺省 = `createFileBotStore({ home, sessionsDir })` */
+    /** bot 身份存储；缺省跟随 `persist`（false ⇒ 内存，true ⇒ `createFileBotStore({ home, sessionsDir })`） */
     readonly botStore?: BotStore;
     /** 会话目录根；缺省 `<home>/sessions/chat` */
     readonly sessionsDir?: string;
@@ -130,7 +131,10 @@ export interface BotChatOptions {
      * **落盘总开关（缺省 false = 纯内存）**。
      *
      * 用户 2026-11-05：「除了 model 配置、bot 配置，其他都要内存化版本，就是为了甩掉包袱」。
-     * 所以缺省只落两样：`model.yaml`（不在本包）与 `bots/<id>.json`（`botStore`）。
+     * 2026-12-14（#73 批 2）收口：**缺省一份都不落** —— `botStore` 也跟着内存。
+     * 以前身份存储缺省是文件版，于是「内存 bot」还是会写 `bots/<id>.json`，
+     * 「不碰盘」就只能靠调用方记得不传 `botStore`；现在它是缺省行为、可以测。
+     * 模型配置仍由装配器读（`model.yaml` 不在本包）。
      * 会话历史 / meta / 压缩状态**全在进程里**，重启即清零。
      *
      * 要文件版（对照验证 / 排障）显式给 `persist: true` —— 两者可交替使用。
@@ -288,8 +292,10 @@ export function createBotChat(options: BotChatOptions): BotChatHost {
     const home = options.home;
     const root = options.sessionsDir ?? join(home, 'sessions', 'chat');
     // bot 身份在 `<home>/bots/`；会话归属落在会话自己的目录里（方案 B）
-    const botStore = options.botStore ?? createFileBotStore({ home, sessionsDir: root });
     const persist = options.persist ?? false;
+    // 三样（身份 / 会话 / meta）同一口径：缺省内存，`persist: true` 才落盘
+    const botStore =
+        options.botStore ?? (persist ? createFileBotStore({ home, sessionsDir: root }) : createMemoryBotStore());
     const openSessionStore =
         options.openSessionStore ??
         (persist ? (_id: string, dir: string) => openJsonlSessionStore({ dir }) : () => openMemorySessionStore());
