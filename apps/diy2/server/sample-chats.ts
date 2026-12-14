@@ -24,19 +24,19 @@ export const SAMPLE_ROOMS: readonly Chat[] = [
         id: 'proj:diy',
         type: 'project',
         data: { name: 'diy', dir: '~/git/diy/diy' },
-        members: [],
+        botId: '',
     },
     {
         id: 'proj:cops',
         type: 'project',
         data: { name: 'cops', dir: '~/git/cops' },
-        members: [],
+        botId: '',
     },
     {
         id: 'task:t-001',
         type: 'task',
         data: { title: '任务树与多会话', dir: '~/git/diy/diy', projectId: 'proj:diy', status: 'open' },
-        members: [],
+        botId: '',
     },
 ];
 
@@ -66,8 +66,8 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
 
     for (const sample of SAMPLE_ROOMS) {
         // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
-        const members = [{ botId: store.ensureBot(sample.type, sample.id) }];
-        const spec: Chat = { ...sample, members };
+        const botId = store.ensureBot(sample.type, sample.id);
+        const spec: Chat = { ...sample, botId };
         if (existing.has(sample.id) && !force) {
             // 已存在：什么都不写 —— 成员是 `bots.domain_id` 派生的（2026-12-10 起没有成员表）
             result.kept.push(sample.id);

@@ -18,7 +18,7 @@ const bot = (name: string): Bot => ({
 });
 
 function room(over: Partial<Chat>): Chat {
-    return { id: 'room-1', type: 'task', members: [], modelKey: 'm', ...over };
+    return { id: 'room-1', type: 'task', botId: '', modelKey: 'm', ...over };
 }
 
 describe('roomTitle', () => {
@@ -42,7 +42,7 @@ describe('roomTitle', () => {
         const stock = room({
             type: 'stock',
             ...{ symbol: '600519' },
-            members: [{ botId: 'bot-1', primary: true }],
+            botId: 'bot-1',
         });
         expect(roomTitle(stock, { 'bot-1': bot('茅台观察员') })).toBe('茅台观察员');
     });

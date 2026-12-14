@@ -101,7 +101,6 @@ import type {
     JobRunRow,
     ModelConfigSnapshot,
     Chat,
-    ChatMember,
 } from '@diy-agent/protocol';
 import {
     availableProviders,
@@ -776,7 +775,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 const room = store.listChats().find((item) => item.id === roomId);
                 if (room !== undefined) {
                     bots.delete(roomId);
-                    actor = botOf({ ...room, members: membersOf(room.id, room.type) });
+                    actor = botOf(room);
                 }
             }
             if (actor === undefined) return;
@@ -862,30 +861,12 @@ function flowOf(): ReturnType<typeof createFlowHost> {
          * · `persona` 保留原有值 —— 它是人在界面上给这个 bot 设的人格覆盖，
          *   重算成员不该把人设的东西抹掉。
          */
+        // 2026-12-14（#73）：一房一 bot —— 「设成员」退化成「这个会话的 bot 是谁」
         setRoomMembers: (roomId, botIds) => {
-            const room = store.listChats().find((item) => item.id === roomId);
-            if (room === undefined) return;
-            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
-            const personaOf = new Map(room.members.map((member) => [member.botId, member.persona] as const));
-            const members = botIds.flatMap((botId, index) => {
-                const row = botRows.get(botId);
-                // 拿不到行 = 这个 bot 已被软删 / 不存在，不进成员（否则会多一个叫不出名字的幽灵）
-                if (row === undefined) return [];
-                const persona = personaOf.get(botId);
-                return [
-                    {
-                        botId,
-                        position: index,
-                        ...(persona === undefined ? {} : { persona }),
-                    },
-                ];
-            });
-            /*
-             * 房间在内存里就交给 actor（@ 列表 / 能叫醒的人立刻生效）；不在内存里什么都不用做 ——
-             * 成员是 `membersOf` 现派生的，下次加载时自然读到新的（2026-12-10 起不再写 `room_members`）。
-             */
             const actor = bots.get(roomId);
-            if (actor !== undefined) actor.syncMember(members);
+            const botId = botIds[0];
+            if (actor === undefined || botId === undefined) return;
+            actor.syncBot(botId);
         },
     });
     return flowHostInstance;
@@ -986,7 +967,7 @@ function chatOf(id: string): BotRuntime | undefined {
      * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
      * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
      */
-    return spec === undefined ? undefined : botOf({ ...spec, members: membersOf(spec.id, spec.type) });
+    return spec === undefined ? undefined : botOf(spec);
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
@@ -1047,7 +1028,7 @@ async function bootstrapBots(): Promise<void> {
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
-        const spec: Chat = { ...room, members: membersOf(room.id, room.type) };
+        const spec: Chat = room;
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
@@ -1268,7 +1249,7 @@ function domainRowOf(room: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
  * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
-function membersOf(roomId: string, type: string): ChatMember[] {
+function membersOf(roomId: string, type: string): string {
     /*
      * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
      *
@@ -1293,12 +1274,12 @@ function membersOf(roomId: string, type: string): ChatMember[] {
              * owner 拿不到（归属被删）→ 空成员（房间仍然存在，只是没人应答）。
              */
             const owner = store.ensureBot(run.ownerType, run.ownerId);
-            return owner === undefined ? [] : [{ botId: owner }];
+            return owner ?? roomId;
         }
     }
     const own = store.listBots().find((bot) => bot.domainId === roomId);
-    if (own !== undefined) return [{ botId: own.id }];
-    return [{ botId: store.ensureBot(type, roomId) }];
+    if (own !== undefined) return own.id;
+    return store.ensureBot(type, roomId);
 }
 
 /**
@@ -1317,19 +1298,14 @@ function refreshRoomsOf(type: string): void {
     for (const actor of bots.values()) {
         if (actor.spec.type !== type) continue;
         // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
-        const members = membersOf(actor.spec.id, actor.spec.type);
-        if (!sameMembers(actor.spec.members, members)) actor.syncMember(members);
+        // 2026-12-14（#73）：容器那个 bot 不随角色改名而换（botId 已定）
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
     }
 }
 
-function sameMembers(left: readonly ChatMember[], right: readonly ChatMember[]): boolean {
-    if (left.length !== right.length) return false;
-    return left.every((member, index) => {
-        const other = right[index];
-        return other !== undefined && member.botId === other.botId;
-    });
+function sameMembers(left: string, right: string): boolean {
+    return left === right;
 }
 
 // ─── 回包瘦身 ────────────────────────────────────────────
@@ -2229,7 +2205,7 @@ export async function createDiy2App(opts: {
                 type,
                 // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
                 data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
-                members: membersOf(id, type),
+                botId: membersOf(id, type),
             };
             store.saveChat(spec);
             botOf(spec);
@@ -2450,10 +2426,7 @@ export async function createDiy2App(opts: {
                          * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
                          * 旧引擎整体删除时一并收掉，现在只有一份真相。
                          */
-                        const candidates: { botId: string; stepName: string }[] = spec.members.map((member) => ({
-                            botId: member.botId,
-                            stepName: '',
-                        }));
+                        const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
                             const instance = instances.find((bot) => bot.id === candidate.botId);
@@ -2535,7 +2508,7 @@ export async function createDiy2App(opts: {
                             for (const botId of botIds) skipped.push({ roomId, botId, reason: '房间不存在' });
                             continue;
                         }
-                        const members = new Set(actor.spec.members.map((member) => member.botId));
+                        const members = new Set([actor.spec.botId]);
                         const running = new Set(actor.runningBots());
                         const targets = botIds.filter((botId) => {
                             if (!members.has(botId)) {
@@ -2568,9 +2541,8 @@ export async function createDiy2App(opts: {
                     const actor = requireRoom(input.id);
                     // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
                     // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    const member = actor.spec.members.find((item) => item.botId === input.author);
-                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const bot = botIdentitiesOf(store).find((item) => item.id === member.botId);
+                    if (input.author !== actor.spec.botId) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    const bot = botIdentitiesOf(store).find((item) => item.id === actor.spec.botId);
                     if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
                     await actor.say({
                         text: input.text,
@@ -2603,7 +2575,8 @@ export async function createDiy2App(opts: {
                         // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
                         // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
                         adoptRepo(room);
-                        return { ...room, members: membersOf(room.id, room.type) };
+                        // 2026-12-14（#73）：一房一 bot —— 库里投影出来的行已经带 `botId`
+                        return room;
                     });
                     const roomIds = allRooms.map((room) => room.id);
                     const lastItemAt = timed('chat.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
@@ -2640,8 +2613,9 @@ export async function createDiy2App(opts: {
                         // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
                         // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
                         let broken = 0;
-                        for (const member of room.members) {
-                            const turn = turnOf(id, member.botId);
+                        // 2026-12-14（#73）：一房一 bot —— 这个循环只剩它自己
+                        for (const member of [room.botId]) {
+                            const turn = turnOf(id, member);
                             // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
                             // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
                             // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
@@ -2779,10 +2753,8 @@ export async function createDiy2App(opts: {
                              * 拿不到 owner 才退回还活着的阶段 bot），所以不再「先写库再重建」：
                              * 名单变了就直接推给内存里的 actor（2026-12-10，`room_members` 已删）。
                              */
-                            const members = membersOf(input.id, 'workflow');
-                            if (!sameMembers(actor.spec.members, members)) {
-                                actor.syncMember(members);
-                            }
+                            const botId = membersOf(input.id, 'workflow');
+                            if (!sameMembers(actor.spec.botId, botId)) actor.syncBot(botId);
                         }
                     }
                     /*

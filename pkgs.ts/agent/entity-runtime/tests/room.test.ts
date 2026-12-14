@@ -46,7 +46,7 @@ describe('BotRuntime', () => {
         // `members()` 全部落空 → 发消息抛 `room has no bot`。
         const instanceId = 'bot-room:1';
         const h = makeRoom({
-            members: [{ botId: instanceId }],
+            botId: instanceId,
             // 2026-12-09：身份就是 `bots` 行（没有出生模板了），这里直接给一行
             bots: () => [{ ...BOT_A, id: instanceId }],
         });

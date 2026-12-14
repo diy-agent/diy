@@ -34,7 +34,7 @@ const room: Chat = {
     id: 'task-bm',
     type: 'task',
     data: { title: '上下文落表', status: 'open', projectId: 'proj:test' },
-    members: [{ botId: 'task-bm' }],
+    botId: 'task-bm',
 };
 
 describe('bot_messages（u256）', () => {

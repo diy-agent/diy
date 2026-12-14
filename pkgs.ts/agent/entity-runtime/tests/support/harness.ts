@@ -86,7 +86,8 @@ export function makeRoom(
     options: {
         hang?: boolean;
         reply?: (bot: Bot) => string;
-        members?: Chat['members'];
+        /** 这个房的那个 bot（2026-12-14 #73：成员表删了，单值） */
+        botId?: string;
         store?: Store;
         /** 重启场景：用落库的那份 spec（名字/模型都是上次改过的值） */
         spec?: Chat;
@@ -162,7 +163,7 @@ export function makeRoom(
         id: 'room:1',
         type: 'project',
         data: { name: 'demo' },
-        members: options.members ?? [{ botId: BOT_A.id, primary: true }, { botId: BOT_B.id }],
+        botId: options.botId ?? BOT_A.id,
     };
     /*
      * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问

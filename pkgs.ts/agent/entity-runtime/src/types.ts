@@ -17,7 +17,6 @@ export type {
     EventOrigin,
     Chat,
     ChatStatus,
-    ChatMember,
     ChatEvent,
     Item,
     ItemStatus,

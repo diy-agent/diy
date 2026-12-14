@@ -1367,8 +1367,7 @@ function Composer({
     const room = rooms.find((item) => item.id === roomId);
     const modelKeyOfRoom =
         // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
-        botProfiles.find((profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId))
-            ?.modelKey ?? '';
+        botProfiles.find((profile) => profile.id === room?.botId)?.modelKey ?? '';
     // read_image 优先用全局 visionModel；没配置才看当前模型。当前模型只收文字
     // 不再等于「图不可读」—— 只要 visionModel 是 image-capable 就仍然能读。
     const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfRoom;

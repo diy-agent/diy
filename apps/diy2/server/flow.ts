@@ -1190,11 +1190,6 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                 updatedAt: now(),
             };
                 /*
-             * 成员只写 botId（2026-12-09）：身份表直接从 `bots` 行现算名字 / 颜色，
-             * 不再需要 `profileId` 这个反查键。
-             */
-            const memberOf = (botId: string): { botId: string } => ({ botId });
-            /*
              * **房间只有一个 bot**（2026-12-08 用户裁：「保持默认为单一 bot 形式」）。
              *
              * 旧代码这里是「owner bot + 每个阶段 bot」，且注释还写着「任务 bot 排第一 = owner」
@@ -1206,7 +1201,8 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
              * `run.botId` 就是 owner bot 那一个 —— 阶段之间只是提示词里的「本阶段职责」不同。
              */
             const ownerBot = store.ensureBot(ownerType, ownerId);
-            const members = (ownerBot === undefined ? [] : [ownerBot]).map((botId) => memberOf(botId));
+            // 2026-12-14（#73）：成员表删了 —— 这个房的 bot 就是 owner
+            const botId = ownerBot;
             const run: FlowRun = {
                 id: runId,
                 ownerType,
@@ -1249,7 +1245,7 @@ export function createFlowHost(deps: FlowHostDeps): FlowHost {
                     ...flowRoomData(run),
                     ...(input.dir === undefined ? {} : { dir: input.dir }),
                 },
-                members,
+                botId,
             };
             store.saveChat(room);
             // 成员不再落库（2026-12-10，u235 步 D）：`room_members` 已退役，成员由宿主现拼。

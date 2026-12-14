@@ -101,7 +101,6 @@ import type {
     Item,
     MessageKind,
     Chat,
-    ChatMember,
     ChatStatus,
 } from './types';
 
@@ -859,7 +858,11 @@ export interface Store {
      * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
      * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
      */
-    members(): Record<string, ChatMember[]>;
+    /**
+     * roomId → **这个会话那个 bot 的 id**（2026-12-14 #73：原先返回 `ChatMember[]`，恒一项）。
+     * task / project 房就是自己的 id；flow run 房是 owner bot。
+     */
+    members(): Record<string, string>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(roomId: string): Delivery[];
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
@@ -1200,7 +1203,7 @@ function roomToProject(room: Chat): ProjectInput {
     };
 }
 
-function taskToRoom(task: TaskRecord, members: ChatMember[], taskDir?: string): Chat {
+function taskToRoom(task: TaskRecord, botId: string, taskDir?: string): Chat {
     const data: Record<string, unknown> = {
         status: task.status,
         number: task.number,
@@ -1215,13 +1218,13 @@ function taskToRoom(task: TaskRecord, members: ChatMember[], taskDir?: string): 
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
     if (taskDir !== undefined) data['taskDir'] = taskDir;
-    return { id: task.id, type: 'task', data, members };
+    return { id: task.id, type: 'task', data, botId };
 }
 
-function projectToRoom(project: ProjectRecord, members: ChatMember[]): Chat {
+function projectToRoom(project: ProjectRecord, botId: string): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.workspace !== null) data['dir'] = project.workspace;
-    return { id: project.id, type: 'project', data, members };
+    return { id: project.id, type: 'project', data, botId };
 }
 
 export { PLACEHOLDER_MODEL_KEY };
@@ -1962,12 +1965,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
      * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
      */
-    const readMembers = (): Record<string, ChatMember[]> => {
+    const readMembers = (): Record<string, string> => {
         // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
         // 顺序不参与判断（每个房间的数组只有一项），`created_at` 删掉后就不再排序了
         const rows = db.prepare('SELECT id FROM bots').all() as Array<{ id: string }>;
-        const out: Record<string, ChatMember[]> = {};
-        for (const row of rows) (out[row.id] ??= []).push({ botId: row.id });
+        const out: Record<string, string> = {};
+        for (const row of rows) out[row.id] = row.id;
         return out;
     };
 
@@ -3746,7 +3749,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 不用 mirror 包：removeRoomOutputs 自己吞掉所有失败（删不掉不让删房间失败）
             if (dataRoot !== undefined) removeRoomOutputs(dataRoot, roomId);
         },
-        members(): Record<string, ChatMember[]> {
+        members(): Record<string, string> {
             return readMembers();
         },
         entityOf(id: string): EntityRecord | undefined {
@@ -3932,7 +3935,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             >;
             for (const row of projects) {
                 const project = readProjectRow(row);
-                out.push({ createdAt: project.createdAt, room: projectToRoom(project, members[project.id] ?? []) });
+                out.push({
+                    createdAt: project.createdAt,
+                    room: projectToRoom(project, members[project.id] ?? project.id),
+                });
             }
             const tasks = db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC').all() as Array<
                 Record<string, unknown>
@@ -3943,7 +3949,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     createdAt: task.createdAt,
                     room: taskToRoom(
                         task,
-                        members[task.id] ?? [],
+                        members[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
                 });
@@ -3967,7 +3973,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                         id: roomId,
                         type: 'workflow',
                         data: flowRoomData(flowRunOfRow(row)),
-                        members: members[roomId] ?? [],
+                        botId: members[roomId] ?? roomId,
                     },
                 });
             }

@@ -32,12 +32,12 @@ function installFakeEnv(): void {
     });
 }
 
-const taskRoom = { id: 'task:t-001', type: 'task', ...{ title: '一个任务', status: 'open' }, members: [] } as never;
+const taskRoom = { id: 'task:t-001', type: 'task', ...{ title: '一个任务', status: 'open' }, botId: '' } as never;
 const wfRoom = {
     id: 'wf-room-uuid',
     type: 'workflow',
     ...{ title: '做点事 · 开发评审', taskId: 'task:t-001', runId: 'wf-mx9abc', status: 'running' },
-    members: [],
+    botId: '',
 } as never;
 
 /**

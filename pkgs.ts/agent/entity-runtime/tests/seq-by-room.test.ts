@@ -23,7 +23,7 @@ const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const 
 
 /** 同一个 store 里另开一个房间（= 同一个 bot 被拉进另一个房） */
 function roomSpec(id: string): Chat {
-    return { id, type: 'project', data: { name: id }, members: [{ botId: BOT_A.id, primary: true }] };
+    return { id, type: 'project', data: { name: id }, botId: BOT_A.id };
 }
 
 describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () => {

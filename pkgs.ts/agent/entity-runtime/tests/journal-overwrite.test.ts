@@ -26,7 +26,7 @@ import { makeRoom, BOT_A } from './support/harness';
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };
 
 function roomSpec(id: string): Chat {
-    return { id, type: 'project', data: { name: id }, members: [{ botId: BOT_A.id, primary: true }] };
+    return { id, type: 'project', data: { name: id }, botId: BOT_A.id };
 }
 
 describe('一个 bot 挂多个房间：journal 不能被互相覆盖（已知 bug）', () => {

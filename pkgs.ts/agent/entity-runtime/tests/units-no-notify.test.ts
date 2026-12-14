@@ -62,7 +62,7 @@ function taskRoom(): Chat {
         id: 'room:1',
         type: 'task',
         data: { title: '任务一', status: 'open', projectId: TEST_PROJECT_ID, dir: tmpdir() },
-        members: [{ botId: BOT_A.id, primary: true }],
+        botId: BOT_A.id,
     };
 }
 

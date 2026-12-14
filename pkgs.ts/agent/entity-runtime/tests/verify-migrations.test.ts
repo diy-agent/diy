@@ -82,7 +82,7 @@ describe('迁移后自检（verify-migrations）', () => {
             id: 'task-demo',
             type: 'task',
             data: { title: 'demo', status: 'open', projectId: TEST_PROJECT_ID },
-            members: [],
+            botId: '',
         });
         expect(
             first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='room_members'").get(),

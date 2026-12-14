@@ -35,7 +35,7 @@ describe('房间身份表', () => {
             id: 'task-demo',
             type: 'task',
             data: { title: '把机器人配置删掉', status: 'open', projectId: 'proj:1' },
-            members: [],
+            botId: '',
         });
         const botId = store.ensureBot('task', 'task-demo');
         expect(botIdentitiesOf(store).find((item) => item.id === botId)?.name).toBe('把机器人配置删掉');

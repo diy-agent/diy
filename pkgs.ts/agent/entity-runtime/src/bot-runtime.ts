@@ -30,9 +30,7 @@ import { join, sep } from 'node:path';
 import type { ModelMessage, ToolSet } from 'ai';
 
 import {
-    answeringMemberOf,
     effectiveModelOf,
-    effectivePersonaOf,
     mentionsOf,
     type CompactEstimate,
     type CompactNotice,
@@ -86,7 +84,6 @@ import type {
     Item,
     Chat,
     ChatEvent,
-    ChatMember,
     TurnEndReason,
 } from './types';
 
@@ -600,15 +597,13 @@ export class BotRuntime {
          * 房 id 与 bot id 大多数时候相等，但 flow run 房（run id）挂的是 owner bot，
          * 两者不同（`bots` 行按 bot id 存）。
          */
-        const member = this.deps.spec.members[0];
-        if (member === undefined) return undefined;
-        const identity = this.deps.bots().find((item) => item.id === member.botId);
+        const identity = this.deps.bots().find((item) => item.id === this.deps.spec.botId);
         return identity === undefined ? undefined : this.inRoom(identity);
     }
 
     /** 这个房间里那条会话的键（= 成员的 botId；没有成员时退回房 id） */
     private get botKey(): string {
-        return this.deps.spec.members[0]?.botId ?? this.id;
+        return this.deps.spec.botId;
     }
 
     /** 取自己那条会话；`botId` 不匹配 → undefined（单 bot 化后唯一入口） */
@@ -1660,8 +1655,8 @@ export class BotRuntime {
      * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
      * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
-    syncMember(members: readonly ChatMember[]): void {
-        this.deps.spec.members = [...members];
+    syncBot(botId: string): void {
+        this.deps.spec.botId = botId;
         this.deps.store.saveChat(this.deps.spec);
         this.refreshIdentities();
     }
@@ -1983,8 +1978,9 @@ export class BotRuntime {
         );
     }
 
+    /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
     private inRoom(bot: Bot): Bot {
-        return { ...bot, persona: effectivePersonaOf(this.deps.spec, bot) };
+        return bot;
     }
 
     /**

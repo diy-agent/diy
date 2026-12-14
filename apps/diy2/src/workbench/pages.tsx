@@ -344,7 +344,7 @@ function UnitsBody() {
  * （id / type / members）去掉，剩下的全是域字段 —— 调试时想知道「这行到底带了什么」看它。
  */
 function InfoCard({ room }: { room: Chat }) {
-    const { id: _id, type: _type, members: _members, ...fields } = room;
+    const { id: _id, type: _type, botId: _botId, ...fields } = room;
     const data = Object.entries(fields);
     return (
         <div className="wb-info">

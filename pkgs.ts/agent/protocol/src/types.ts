@@ -14,30 +14,9 @@ export type { AttachmentRef };
 
 // ── 容器 / 参与者 ──────────────────────────────────────────────
 
-/**
- * 房间里的一名成员：角色在房间里的绑定。
- *
- * **成员由类型派生**（2026-11-24 裁，见 docs/plans/2026-11-24-bot-role.md）：房间
- * 类型为 T 的房间，成员恒等于 `type = T` 的角色表，声明顺序 = (primary 优先, 建得早优先)。
- * 所以 `botId` 里装的是**角色 id**，不是某个房间专属的 bot。
- *
- * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
- */
-export interface ChatMember {
-    /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
-    botId: string;
-    /**
-     * 这个实例的出生模板（`bot_profiles.id`）。
-     *
-     * 有了它，UI 不必拿到整张 `bots` 表也能解析名字 / 颜色 / 模型：
-     * 老库的 `botId` 就是 profile id，所以两者缺省相同。
-     */
-    profileId?: string;
-    /** 本房间覆盖的模型；缺省用房间默认 */
-    modelKey?: string;
-    /** 本房间覆盖的人格；缺省用 bot 自己的 */
-    persona?: string;
-}
+// 2026-12-14（#73）：`ChatMember` 已删。一房一 bot 之后成员表的三个字段全是自指的
+// （`botId` 就是本会话那个 bot、`profileId` / `persona` 生产侧零写入），留着只会让读端
+// 以为「一个会话可以有多个 bot」。要那个 bot 就读 `Chat.botId`。
 
 /**
  * 会话容器（原 Entity）。type 开放：project / task / stock / 任意自定义；
@@ -72,18 +51,22 @@ export interface Chat {
      * 想再往外加一条 RPC 时，返回 `ChatView` 而不是 `Chat`。
      */
     data: Record<string, unknown>;
-    /** 成员：身份 + 本房间的覆盖 */
-    members: ChatMember[];
+    /**
+     * 这段会话**属于哪个 bot**（2026-12-14 #73：取代原来的 `members: ChatMember[]`）。
+     *
+     * 一房一 bot 之后成员表恒为一项，但 `id` 与 `botId` **不全等**：task / project 房是同一个 id，
+     * flow run 房（id = run id）挂的是 owner bot（用户 2026-12-14 确认）。
+     * 所以这一列不能省 —— 它是「谁来应答 / 谁的会话」的唯一来源。
+     */
+    botId: string;
 }
 
 /**
- * 只需要「房间骨架」的地方用它：**没有 `data`**。
+ * 只需要「容器骨架」的地方用它：**没有 `data`**。
  *
- * 行下发到 UI 时域字段是摊平的（`ChatView`），所以协议里那些只看 `id` / `type` / `members`
- * 的函数（`membersOf` / `botIdsOf` / `answeringMemberOf` …）参数收成这个 —— 否则它们只能接
- * 带 `data` 的 `Chat`，UI 拿着摊平的行就调不了。
+ * 2026-12-14（#73）：`members` 换成单值 `botId`（一个容器一个 bot）。
  */
-export type ChatLike = Pick<Chat, 'id' | 'type' | 'members'>;
+export type ChatLike = Pick<Chat, 'id' | 'type' | 'botId'>;
 
 /**
  * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。

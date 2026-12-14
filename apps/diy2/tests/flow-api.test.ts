@@ -79,7 +79,7 @@ function makeFlow(): {
     const flow = createFlowHost({
         store,
         botOf: (spec) => {
-            specs.push({ roomId: spec.id, botIds: spec.members.map((member) => member.botId) });
+            specs.push({ roomId: spec.id, botIds: [spec.botId] });
             return {
             spec,
             member: () => undefined,

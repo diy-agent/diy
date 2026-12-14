@@ -188,7 +188,6 @@ export type {
     BotPhase,
     Delivery,
     Chat,
-    ChatMember,
     ChatEvent,
     MessageKind,
     Item,

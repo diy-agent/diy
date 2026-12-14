@@ -15,7 +15,7 @@ const room: Chat = {
     id: 'task-frozen',
     type: 'task',
     data: { title: '停写验证', status: 'open', projectId: TEST_PROJECT_ID },
-    members: [{ botId: 'b1' }],
+    botId: 'b1',
 };
 
 const countOf = (store: ReturnType<typeof openTestStore>, table: string): number =>

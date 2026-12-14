@@ -425,7 +425,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
                 projectId: 'proj:test',
                 body: '第一版正文',
             } as Record<string, unknown>,
-            members: [{ botId: BOT_A.id, primary: true }],
+            botId: BOT_A.id,
         };
         const h = makeRoom({
             realAgent: true,
