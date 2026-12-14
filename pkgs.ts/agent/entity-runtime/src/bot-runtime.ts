@@ -58,7 +58,7 @@ import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './tools/step-result';
-import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
+import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tools/index';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
@@ -134,6 +134,12 @@ export interface BotRuntimeDeps {
     spec: Chat;
     /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
     store: CoreStore;
+    /**
+     * 工具装配：由装配方提供（apps/diy2 传 `buildRoomTools`）。**核心不 import tools 的实现**
+     * —— 要把「具体有哪些工具」换成另一套（stub / 别的产品），只换这个函数。
+     * 不传 = 这个房间没有工具（纯对话）。
+     */
+    buildTools?: (options: ChatToolsOptions) => ToolSet;
     /**
      * 全量 store：**只给工具装配**（artifacts / units 那些工具确实要读写域表）。
      * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
@@ -1737,10 +1743,11 @@ export class BotRuntime {
      */
     private toolsFor(botId: string): ToolSet | undefined {
         const cwd = this.deps.cwd;
+        const build = this.deps.buildTools;
         const tools =
-            cwd === undefined
+            cwd === undefined || build === undefined
                 ? undefined
-                : buildRoomTools({
+                : build({
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
                       skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),

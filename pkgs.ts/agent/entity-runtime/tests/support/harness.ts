@@ -13,6 +13,7 @@ import type { Compactor } from '../../src/compaction';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
+import { buildRoomTools } from '../../src/tools/index';
 import type { AttachmentReader } from '../../src/session-images';
 import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
 
@@ -275,6 +276,7 @@ export function makeRoom(
         store,
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,
+        buildTools: buildRoomTools,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
         // 身份：fixture 里那两个用它们的名字（与 server 一样「名字现算不存」）；
         // 其余行退成 `bot`（用户 2026-12-09：本 room 里就叫 bot）

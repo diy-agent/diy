@@ -26,7 +26,7 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { acceptsImagesOf, buildRoomTools, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -572,6 +572,8 @@ function botOf(spec: Chat): BotRuntime {
             store,
             // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
             domainStore: store,
+            // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
+            buildTools: buildRoomTools,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
