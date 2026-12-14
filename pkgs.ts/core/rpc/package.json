@@ -66,14 +66,6 @@
     "vitest": "^4.1.10",
     "ws": "^8.21.0"
   },
-  "peerDependencies": {
-    "electron": ">=33"
-  },
-  "peerDependenciesMeta": {
-    "electron": {
-      "optional": true
-    }
-  },
   "oxlint": {
     "rules": {
       "no-unused-vars": "warn",

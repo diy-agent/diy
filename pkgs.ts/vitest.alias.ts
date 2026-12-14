@@ -35,8 +35,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/bot': { dir: 'pkgs.ts/agent/bot', entry: 'src/index.ts' },
     '@diy-agent/template': { dir: 'pkgs.ts/core/template', entry: 'src/index.ts' },
     '@diy-agent/rpc': { dir: 'pkgs.ts/core/rpc', entry: 'src/index.ts' },
-    '@diy-agent/remote': { dir: 'pkgs.ts/remote/link', entry: 'src/index.ts' },
-    '@diy-agent/workbench': { dir: 'pkgs.ts/ui/workbench', entry: 'src/index.ts' },
     '@diy-agent/workbench-shell': { dir: 'pkgs.ts/ui/workbench-shell', entry: 'src/index.ts' },
     '@diy-agent/migration': { dir: 'pkgs.ts/core/migration', entry: 'src/index.ts' },
     '@diy-agent/model-catalog': { dir: 'pkgs.ts/model/catalog', entry: 'src/index.ts' },
@@ -53,7 +51,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/agents-chain': { dir: 'pkgs.ts/agent/agents-chain', entry: 'src/index.ts' },
     '@diy-agent/skills': { dir: 'pkgs.ts/agent/skills', entry: 'src/index.ts' },
     '@diy-agent/code-runtime': { dir: 'pkgs.ts/agent/code-runtime', entry: 'src/index.ts' },
-    '@diy-agent/hub': { dir: 'pkgs.ts/remote/hub', entry: 'src/index.ts' },
     '@diy-agent/test-llm': { dir: 'pkgs.ts/test/llm', entry: 'src/index.ts' },
     '@diy-agent/chat-core': { dir: 'pkgs.ts/ui/chat-core', entry: 'src/index.ts' },
     '@diy-agent/chat-transport-rpc': { dir: 'pkgs.ts/ui/chat-transport-rpc', entry: 'src/index.ts' },
@@ -73,10 +70,7 @@ const SUBPATH_SOURCES: Record<string, string> = {
     '@diy-agent/attachment/types': 'pkgs.ts/agent/attachment/src/types.ts',
     '@diy-agent/rpc/http': 'pkgs.ts/core/rpc/src/transport/http/index.ts',
     '@diy-agent/rpc/ws': 'pkgs.ts/core/rpc/src/transport/ws/index.ts',
-    '@diy-agent/rpc/electron/main': 'pkgs.ts/core/rpc/src/transport/electron/main.ts',
-    '@diy-agent/rpc/electron/renderer': 'pkgs.ts/core/rpc/src/transport/electron/renderer.ts',
     '@diy-agent/rpc/cli': 'pkgs.ts/core/rpc/src/cli/index.ts',
-    '@diy-agent/remote/node': 'pkgs.ts/remote/link/src/node/index.ts',
 };
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

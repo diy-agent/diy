@@ -23,12 +23,6 @@
       "path": "pkgs.ts/core/rpc"
     },
     {
-      "path": "pkgs.ts/remote/link"
-    },
-    {
-      "path": "pkgs.ts/remote/hub"
-    },
-    {
       "path": "pkgs.ts/core/facts"
     },
     {
@@ -42,9 +36,6 @@
     },
     {
       "path": "pkgs.ts/agent/code-runtime"
-    },
-    {
-      "path": "pkgs.ts/ui/workbench"
     },
     {
       "path": "pkgs.ts/ui/workbench-shell"
