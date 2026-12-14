@@ -21,6 +21,7 @@ import {
     LedgerTable,
     nextSelection,
     sortLedgerEntries,
+    toolRowOf,
     type LedgerEntry,
 } from '../src/components/TraceLedger';
 
@@ -316,5 +317,65 @@ describe('M 类型过滤（u92）', () => {
         expect(html).toContain('aria-pressed="false"');
         // 没有「轮头」这种数据里不存在的类型（chip 不该永远空着）
         expect(html).not.toContain('轮头');
+    });
+});
+
+// ── C 行上「核心信息」与对话页同一句（u98，2026-12-13）────────────────
+//
+// 用户原话：「执行的每个 event 需要抽取最重要、最明显的和对话页面一致的核心信息展示到行上，
+// 不然无法对齐，参考 dsh 的实现」。判据：工具行显示的是 `intentOf ?? toolTargetOf`
+// （与对话页同一份函数），不是自己 `slice(0, 60)` 切出来的一坨半截 JSON。
+
+describe('C 工具行：与对话页同一句（intent 优先，其次命令/路径）', () => {
+    const spanOf = (attrs: Record<string, unknown>): Parameters<typeof toolRowOf>[0] => ({
+        name: 'diy2.tool.bash',
+        at: '2026-12-12T10:00:00.000+0800',
+        attrs,
+    });
+
+    it('C1 bash：有 description 就显示那句话（对话页也这么显示）', () => {
+        const row = toolRowOf(
+            spanOf({
+                'gen_ai.tool.name': 'bash',
+                'langfuse.observation.input': JSON.stringify({
+                    command: 'rg -n foo src && echo done',
+                    cwd: '/Users/ccc/git/diy/diy',
+                    description: '在源码里找 foo',
+                }),
+            }),
+        );
+        expect(row.title).toBe('工具 bash');
+        expect(row.subtitle).toBe('在源码里找 foo');
+    });
+
+    it('C2 bash：没有 description 就显示命令首段（不是整串 JSON）', () => {
+        const row = toolRowOf(
+            spanOf({
+                'gen_ai.tool.name': 'bash',
+                'langfuse.observation.input': JSON.stringify({ command: 'rg -n foo src && echo done' }),
+            }),
+        );
+        expect(row.subtitle).toBe('rg -n foo src');
+        expect(row.subtitle).not.toContain('{');
+    });
+
+    it('C3 写文件：显示文件名（和对话页一样，不显示绝对路径）', () => {
+        const row = toolRowOf(
+            spanOf({
+                'gen_ai.tool.name': 'write',
+                'langfuse.observation.input': JSON.stringify({ path: '/tmp/a/b/notes.md', content: 'x' }),
+            }),
+        );
+        expect(row.subtitle).toBe('notes.md');
+    });
+
+    it('C4 入参被写侧截断（`…(+N chars)` 尾巴）时也不许吐半截 JSON', () => {
+        const row = toolRowOf(
+            spanOf({
+                'gen_ai.tool.name': 'bash',
+                'langfuse.observation.input': '{"command":"rg -n foo src","descript…(+42 chars)',
+            }),
+        );
+        expect(row.subtitle ?? '').not.toContain('{"command"');
     });
 });

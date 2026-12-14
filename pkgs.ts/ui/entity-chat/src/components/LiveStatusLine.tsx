@@ -50,7 +50,9 @@ export function LiveStatusLine({
     const liveFacts = liveUsageFactsOf(entry.turn);
 
     return (
-        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-1.5 text-xs leading-4 text-muted-foreground">
+        // 不再带 `mt-2` / `border-t` / `pt-1.5`（u104）：它已经不在消息列表里了，而是**输入框上沿的专条** ——
+        // 放在输入框上方的插槽里，再多一道横线 + 一段空隙就变成了“屏幕中闔多了一条废线”。
+        <div className="flex items-center justify-between gap-3 text-xs leading-4 text-muted-foreground">
             <div className="flex min-w-0 items-center gap-1.5">
                 {onStopBot !== undefined && entry.author !== undefined && (
                     /* 图标而不是「停」这个字（2026-12-06 用户要求）。

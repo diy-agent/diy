@@ -1501,7 +1501,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             try {
                 // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
                 // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
-                json(res, 200, inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
+                json(res, 200, await inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }

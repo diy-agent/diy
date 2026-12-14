@@ -43,9 +43,8 @@ function rawTargetOf(args: unknown): string | undefined {
     }
 }
 
-/** 工具行的 target：命令取首段、路径取文件名、其余退化成单行 JSON，统一 60 字符截断 */
-export function toolTargetOf(tool: TimelinePart & { kind: 'tool' }): string | undefined {
-    const args = tool.args;
+/** 工具行的 target（只看参数）：命令取首段、路径取文件名、其余退化成单行 JSON，统一 60 字符截断 */
+export function toolTargetFromArgs(args: unknown): string | undefined {
     const record = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : undefined;
     const command = record?.['command'];
     const path = record?.['path'];
@@ -59,6 +58,18 @@ export function toolTargetOf(tool: TimelinePart & { kind: 'tool' }): string | un
     const oneLine = raw.replace(/\s+/g, ' ').trim();
     if (oneLine === '') return undefined;
     return oneLine.length <= TOOL_TARGET_LIMIT ? oneLine : `${oneLine.slice(0, TOOL_TARGET_LIMIT - 1)}…`;
+}
+
+/** 工具行的 `description`（工具自己声明「这一下在干什么」，见 #948） */
+export function intentFromArgs(args: unknown): string | undefined {
+    if (args === null || typeof args !== 'object') return undefined;
+    const value = (args as Record<string, unknown>)['description'];
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+/** 工具行的 target：命令取首段、路径取文件名、其余退化成单行 JSON，统一 60 字符截断 */
+export function toolTargetOf(tool: TimelinePart & { kind: 'tool' }): string | undefined {
+    return toolTargetFromArgs(tool.args);
 }
 
 /** 一段正文 / 一组工具 / 一个提问 / 一张压缩结论卡 / 一次失败：气泡内部按「连续同类」压成的块 */
