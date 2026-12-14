@@ -10,14 +10,14 @@ import { describe, expect, it } from 'vitest';
 import { postMessageTool } from '../../room-tools/src/post-message';
 
 function makeHost() {
-    const posted: { toRoomId: string; text: string }[] = [];
+    const posted: { toBotId: string; text: string }[] = [];
     return {
         posted,
         list: () => [
             { id: 'task-a', name: '重构信封' },
             { id: 'proj:diy', name: 'diy' },
         ],
-        post: async (input: { toRoomId: string; text: string }) => {
+        post: async (input: { toBotId: string; text: string }) => {
             posted.push(input);
             return { ok: true as const, itemId: `u-${String(posted.length)}` };
         },
@@ -37,7 +37,7 @@ describe('post_message', () => {
 
         expect(await run(tool, { to: '重构信封', text: '这边合完了' })).toEqual({ ok: true, itemId: 'u-1' });
         expect(await run(tool, { to: 'proj:diy', text: '第二句' })).toEqual({ ok: true, itemId: 'u-2' });
-        expect(host.posted.map((one) => one.toRoomId)).toEqual(['task-a', 'proj:diy']);
+        expect(host.posted.map((one) => one.toBotId)).toEqual(['task-a', 'proj:diy']);
     });
 
     it('目标不存在 ⇒ 说明白，并把可投的 bot 列出来', async () => {

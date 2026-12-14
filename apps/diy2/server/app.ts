@@ -676,30 +676,30 @@ function botOf(spec: Chat): BotRuntime {
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
-            // 跨房间发消息（`post_message` 工具）：房间只知道自己的成员，世界地图在这里
-            rooms: {
+            // 跨 bot 发消息（`post_message` 工具）：一个 bot 只知道自己的会话，世界地图在这里
+            postMessage: {
                 /*
-                 * 可发送目标 = **库里的全部房间**（2026-12-08 懒建后必须的）。
+                 * 可发送目标 = **库里的全部 bot**（2026-12-08 懒建后必须的）。
                  *
                  * 以前遍历 `bots.values()`：那是「已激活」的那批。启动不再预建 actor 之后，
-                 * 这个清单会少掉大部分房间 —— bot 想给别的房间发消息，会看不到那些目标。
+                 * 这个清单会少掉大部分 bot —— 想给别的 bot 发消息，会看不到那些目标。
                  */
-                list: (excludeRoomId) =>
+                list: (excludeBotId) =>
                     store
                         .listChats()
-                        .filter((room) => room.id !== excludeRoomId)
+                        .filter((room) => room.id !== excludeBotId)
                         .map((room) => ({ id: room.id, name: roomTitleOf(room) })),
-                post: async ({ fromRoomId, fromBotId, toRoomId, text }) => {
+                post: async ({ fromBotId, toBotId, text }) => {
                     /*
-                     * 目标房间**按需激活**：发消息这件事本身就要 actor 去投递，
+                     * 目标 bot **按需激活**：发消息这件事本身就要 actor 去投递，
                      * 所以这里该 `chatOf`（它会懒建）而不是只查 `bots.get`。
-                     * 房间真不存在时 `chatOf` 返回 undefined —— 那时才报错。
+                     * bot 真不存在时 `chatOf` 返回 undefined —— 那时才报错。
                      */
-                    const target = chatOf(toRoomId);
-                    if (target === undefined) return { ok: false as const, error: `房间 ${toRoomId} 不存在` };
-                    const source = chatOf(fromRoomId);
+                    const target = chatOf(toBotId);
+                    if (target === undefined) return { ok: false as const, error: `bot ${toBotId} 不存在` };
+                    const source = chatOf(fromBotId);
                     const bot = source?.member(fromBotId);
-                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
+                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在' };
                     // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
                     // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
                     // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
@@ -710,9 +710,9 @@ function botOf(spec: Chat): BotRuntime {
                         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
                         kind: 'bot',
                         origin: {
-                            roomId: fromRoomId,
+                            roomId: fromBotId,
                             botId: bot.id,
-                            name: source === undefined ? fromRoomId : roomTitleOf(source.spec),
+                            name: source === undefined ? fromBotId : roomTitleOf(source.spec),
                         },
                         awaitRecipients: false,
                     });

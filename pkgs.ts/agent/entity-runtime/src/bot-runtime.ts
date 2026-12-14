@@ -203,10 +203,10 @@ export interface BotRuntimeDeps {
      */
     jobs?: { registry: RunRegistry };
     /**
-     * 跨房间发消息（`post_message` 工具）：宿主给的目标房间目录 + 投递入口。
-     * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
+     * 跨 bot 发消息（`post_message` 工具）：宿主给的目标 bot 目录 + 投递入口。
+     * 不传 = 没这个工具（CLI / 单测自己 new 的会话不该能往别人的会话发东西）。
      */
-    rooms?: import('@diy-agent/room-tools').ChatsHost;
+    postMessage?: import('@diy-agent/room-tools').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -1756,17 +1756,16 @@ export class BotRuntime {
                       ...(this.deps.jobs === undefined
                           ? {}
                           : { jobs: { registry: this.deps.jobs.registry, owner: jobOwnerOf(this.id, botId) } }),
-                      // 跨房间发消息：把「我是谁」在这里绑好（工具只看得到「往哪个房发什么」）
-                      ...(this.deps.rooms === undefined
+                      // 跨 bot 发消息：把「我是谁」在这里绑好（工具只看得到「往哪个 bot 发什么」）
+                      ...(this.deps.postMessage === undefined
                           ? {}
                           : {
-                                rooms: {
-                                    list: () => this.deps.rooms!.list(this.id),
-                                    post: (input: { toRoomId: string; text: string }) =>
-                                        this.deps.rooms!.post({
-                                            fromRoomId: this.id,
+                                postMessage: {
+                                    list: () => this.deps.postMessage!.list(this.id),
+                                    post: (input: { toBotId: string; text: string }) =>
+                                        this.deps.postMessage!.post({
                                             fromBotId: botId,
-                                            toRoomId: input.toRoomId,
+                                            toBotId: input.toBotId,
                                             text: input.text,
                                         }),
                                 },

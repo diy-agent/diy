@@ -5,32 +5,32 @@
 // 而 `say()` 内部本来就支持任意作者（系统通知、结论转投都在用），缺的只是出口。
 //
 // 措辞（2026-12-14 用户口径）：一个 bot 一段会话，**没有「房间」这个容器** ——
-// 「发给谁」就是「发给哪个 bot」，所以工具叫 `post_message`、参数叫 `to`。
+// 「发给谁」就是「发给哪个 bot」，所以工具叫 `post_message`、参数叫 `to`，
+// 门面里的字段也叫 `fromBotId` / `toBotId`（不再是 `fromRoomId` / `toRoomId`）。
 //
-// 权限边界由宿主把关（`ChatsHost`）：目标 bot 不存在 / 已删 / 不接受外来消息 —— 都要**说清楚**，
+// 权限边界由宿主把关（`BotsHost`）：目标 bot 不存在 / 已删 / 不接受外来消息 —— 都要**说清楚**，
 // 别用 undefined 静默吞掉（那会变成「发了但没人收到」）。
 
 import { tool } from 'ai';
 import { z } from 'zod';
 
 /** 一个可投的目标 bot（工具描述里要列出来，模型才知道能发给谁） */
-export interface ChatBrief {
+export interface BotBrief {
     id: string;
     name: string;
 }
 
 /** 宿主侧的门面：列 bot + 把一条消息投进指定 bot 的会话 */
-export interface ChatsHost {
-    /** 现在可投的 bot（`excludeRoomId` = 自己，不列免得发给自己） */
-    list(excludeRoomId?: string): readonly ChatBrief[];
+export interface BotsHost {
+    /** 现在可投的 bot（`excludeBotId` = 自己，不列免得发给自己） */
+    list(excludeBotId?: string): readonly BotBrief[];
     /**
-     * 以 `fromBotId` 的身份往 `toRoomId` 投一条。
+     * 以 `fromBotId` 的身份往 `toBotId` 投一条。
      * 失败要给人话（bot 不在 / 已删 / 不接受外来消息），不要返回 undefined。
      */
     post(input: {
-        fromRoomId: string;
         fromBotId: string;
-        toRoomId: string;
+        toBotId: string;
         text: string;
     }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
 }
@@ -44,12 +44,12 @@ export interface ChatsHost {
 const MAX_POSTS_PER_TURN = 3;
 
 /** 工具看到的门面（会话已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
-export interface ChatPoster {
-    list(): readonly ChatBrief[];
-    post(input: { toRoomId: string; text: string }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
+export interface BotPoster {
+    list(): readonly BotBrief[];
+    post(input: { toBotId: string; text: string }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
 }
 
-export function postMessageTool(host: ChatPoster) {
+export function postMessageTool(host: BotPoster) {
     let posted = 0;
     return tool({
         description:
@@ -76,7 +76,7 @@ export function postMessageTool(host: ChatPoster) {
                 return { ok: false as const, error: `找不到「${to}」这个 bot。可投的：${names}` };
             }
             posted += 1;
-            return host.post({ toRoomId: hit.id, text });
+            return host.post({ toBotId: hit.id, text });
         },
     });
 }

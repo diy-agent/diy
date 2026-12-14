@@ -27,14 +27,14 @@ import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
-import { postMessageTool, type ChatPoster } from './post-message';
+import { postMessageTool, type BotPoster } from './post-message';
 import { runCodeTool, type RunCodeHost } from './run-code';
 import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
 import { unitTools, type UnitHost } from './units';
 import { readImageTool, type ReadImageOptions } from './read-image';
 
 export type { AdoptImage, ReadImageOptions } from './read-image';
-export type { ChatsHost, ChatPoster, ChatBrief } from './post-message';
+export type { BotsHost, BotPoster, BotBrief } from './post-message';
 export type { UnitHost } from './units';
 
 export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
@@ -117,7 +117,7 @@ export interface ChatToolsOptions {
      * 为什么由宿主给：一个 bot 只知道自己的会话，不知道「世界上还有哪些 bot」——
      * 那属于实例层（`bots` 表 + 删 bot / 权限）。工具层只负责把意图包成工具。
      */
-    rooms?: ChatPoster;
+    postMessage?: BotPoster;
     /**
      * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
      * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
@@ -169,8 +169,8 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     const beatTool =
         options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
 
-    // 跨房间发消息：没用宿主就根本没有这个工具（而不是给了再失败）
-    if (options.rooms !== undefined) extra.post_message = postMessageTool(options.rooms);
+    // 跨 bot 发消息：没用宿主就根本没有这个工具（而不是给了再失败）
+    if (options.postMessage !== undefined) extra.post_message = postMessageTool(options.postMessage);
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
