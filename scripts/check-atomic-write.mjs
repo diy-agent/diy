@@ -30,23 +30,23 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // `src/preload/index.ts`）；为此本脚本另有一条精确检查：renderer 里出现 `fs` 导入即违规
 // （见 checkRendererFsImports）。
 const SCAN_DIRS = [
-  ...["main", "serve", "preload"].map((d) => join(ROOT, "apps/diy-app/src", d)),
-  // ##5 第 11 轮 A：事实库的落盘也在射程内。原先只扫 diy-app ⇒ `facts submit` 的
+  // 2026-12-14（#73）：diy-app 已删。**diy2/server 暂未纳入**：那里有三处存量未原子化
+  // （config.ts:writePortFile / profile-watch.ts / spool.ts），纳入前得先处理好，
+  // 否则这条护栏一开就是红的。待办写在账本 #4。
+  // ##5 第 11 轮 A：事实库的落盘也在射程内 —— 原先只扫 diy-app ⇒ `facts submit` 的
   // 半截写（固定 tmp 名 / 不做两阶段 / 不继承权限）永远不会被 check 拦。
   join(ROOT, "pkgs.ts/core/facts/src"),
 ];
 /**
  * 共享原语（**豁免**：它们内部就是要直接调 `writeFileSync`）。
- * 两份是有意的：依赖方向 `diy-app → diy-facts`，facts 不能 import diy-app 的 core，
- * 故各自自持一份、语义必须一致（改一处要改两处）。
+ * 2026-12-14（#73）：原先有两份（diy-app core 与 facts 各自自持），diy-app 删除后只剩 facts 这份。
  */
-const UTIL_FILES = new Set([
-  join(ROOT, "apps/diy-app/src/main/core/atomic-write.ts"),
-  join(ROOT, "pkgs.ts/core/facts/src/node/atomic-write.ts"),
-]);
+const UTIL_FILES = new Set([join(ROOT, "pkgs.ts/core/facts/src/node/atomic-write.ts")]);
 const ALLOWLIST = join(ROOT, "scripts/atomic-write-allowlist.txt");
 
-const RENDERER_DIR = join(ROOT, "apps/diy-app/src/renderer_solid");
+// 只取前端 UI 目录：`apps/diy2/src/cli` 是 Node 侧 CLI（用 fs 合法），扫它会造假红。
+// 整张 import 图另有 check-renderer-boundary（入口 apps/diy2/src/main.tsx）守着。
+const RENDERER_DIR = join(ROOT, "apps/diy2/src/workbench");
 /** 直接覆盖目标文件的 API；`openSync(..., "w")` 单独判 flags。
  *  `truncateSync` / `ftruncateSync` 把目标截成 0 字节，`cpSync` / `cp` 覆盖第二个实参 —— 同罪。 */
 const WRITE_APIS = new Set([

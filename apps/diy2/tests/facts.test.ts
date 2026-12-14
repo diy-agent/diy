@@ -26,7 +26,7 @@ function fixture(): { project: string; global: string } {
     const project = join(tmp(), '.diy', 'knowledge');
     const global = join(tmp(), 'home', 'knowledge');
     seed(project, 'rule/dev.md', '开发规则', [['worktree', '改代码先开 worktree。']]);
-    seed(project, 'find/find.md', '定位', [['app', '源码在 apps/diy-app。']]);
+    seed(project, 'find/find.md', '定位', [['app', '源码在 apps/diy2。']]);
     seed(global, 'rule/rule.md', '全局规则', [['gpg', 'git 操作必须签名。']]);
     return { project, global };
 }

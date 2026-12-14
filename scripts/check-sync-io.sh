@@ -3,7 +3,7 @@
 #
 # 两步：
 #   ① `--self-test` 正反例自检（护栏本身坏了要立刻发现，不能静默放行）
-#   ② 扫 `apps/diy-app/src/{main,shared,preload}`，与 LEGACY_SYNC_IO_BASELINE
+#   ② 扫 `apps/diy2/server`（2026-12-14 #73：diy-app 删除后换扫描对象），与 LEGACY_SYNC_IO_BASELINE
 #      （按文件钉数、只许减）比对
 # 判据、逃生口、基线刷新方式见 scripts/check-sync-io.mjs 头注。
 set -euo pipefail

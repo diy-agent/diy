@@ -5,20 +5,6 @@
       "entry": ["scripts/*.{mjs,mts,ts}", "scripts/**/*.{mjs,mts,ts}", "scripts/ui-smoke/*.mjs"],
       "project": ["scripts/**/*.{mjs,mts,ts}"]
     },
-    "apps/diy-app": {
-      "entry": [
-        "src/main/index.ts",
-        "src/preload/index.ts",
-        "src/cli/index.ts",
-        "src/serve/index.ts",
-        "src/renderer_solid/index.html",
-        "src/renderer_solid/main.tsx",
-        "vite.*.config.ts",
-        "scripts/**/*.mts",
-        "tests/**/*.ts"
-      ],
-      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mts", "tests/**/*.ts"]
-    },
     "pkgs.ts/core/rpc": {
       "entry": ["src/index.ts", "src/http.ts", "src/ws.ts", "src/electron.ts", "src/cli/index.ts", "probes/**/*.ts", "test/**/*.ts"],
       "project": ["src/**/*.ts", "probes/**/*.ts", "test/**/*.ts"]
@@ -32,8 +18,7 @@
     "**/build/**",
     "**/dist/**",
     "**/node_modules/**",
-    "vendor/**",
-    "apps/diy-app/tests/types/**"
+    "vendor/**"
   ],
   "ignoreBinaries": ["diya", "diy", "fd", "rg", "shasum", "ps", "ffmpeg"],
   "ignoreDependencies": ["@types/*"],
