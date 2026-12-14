@@ -29,6 +29,11 @@ import * as React from 'react';
 
 import {
     Button,
+    MessageScroller,
+    MessageScrollerButton,
+    MessageScrollerContent,
+    MessageScrollerProvider,
+    MessageScrollerViewport,
     Select,
     SelectContent,
     SelectItem,
@@ -45,6 +50,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
+import { intentFromArgs, toolTargetFromArgs } from '../surfaces/shared';
 import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { yamlOfRawBody, yamlOfValue } from '../lib/raw-yaml';
 import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
@@ -105,7 +111,7 @@ const num = (value: unknown): number | undefined => (typeof value === 'number' ?
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 /** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
-type RowKind = 'turn' | 'request' | 'tool' | 'compact';
+type RowKind = 'turn' | 'user' | 'request' | 'tool' | 'compact';
 
 /**
  * 一条账本记录。
@@ -126,6 +132,8 @@ interface LedgerRow {
     metrics: { key: string; text: string }[];
     /** 展开后的详细属性（优先于人肉挑选的指标） */
     attrs: Record<string, unknown>;
+    /** **还在跑**（进行中的工具）：span 要等结束才有，这一行来自对话条目 */
+    live?: boolean;
     /**
      * 请求行：这一轮的**第几次**模型调用（1 起）。
      *
@@ -227,6 +235,10 @@ function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
     if (count !== undefined) metrics.push({ key: '条数', text: String(count) });
     const finish = str(attrs['diy2.llm.finish_reason']);
     if (finish !== undefined) metrics.push({ key: '结束', text: finish });
+    // 思考量（u103）：span 上只有字数没有正文（正文在对话条目流里）。
+    // 先在行上把「这一步想了多少」说出来 —— 完整思考内容要等条目流接进执行视图。
+    const thinkChars = num(attrs['diy2.llm.reasoning_chars']);
+    if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
     return {
         kind: 'request',
         title: '模型请求',
@@ -240,16 +252,80 @@ function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
     };
 }
 
-/** 一次工具调用 → 一行 */
-function toolRowOf(span: RecentSpan): LedgerRow {
+/**
+ * span 上的工具入参。
+ *
+ * `langfuse.observation.input` 是一份 JSON 文本（工具入参基本都是对象），超长会被
+ * 写侧加上 `…(+N chars)` 尾巴 —— 解析前先削掉，否则 `JSON.parse` 必挂，
+ * 那就回到了「一坨半截 JSON」的老毛病。
+ */
+function toolArgsOf(attrs: Record<string, unknown>): unknown {
+    const raw = str(attrs['langfuse.observation.input']);
+    if (raw === undefined) return undefined;
+    const text = raw.replace(/…\(\+\d+ chars\)$/, '');
+    try {
+        return JSON.parse(text);
+    } catch {
+        // 被截断的 JSON（写侧只留了前 N 字符）：把**前面几个有用的键**捞出来。
+        // 不挖的话就回到老毛病 —— 行上显示 `{"command":"rg -n foo` 这种半截 JSON。
+        const salvaged: Record<string, string> = {};
+        for (const key of ['description', 'command', 'path', 'question', 'url']) {
+            const matched = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text);
+            const value = matched?.[1];
+            if (value === undefined) continue;
+            try {
+                salvaged[key] = JSON.parse(`"${value}"`) as string;
+            } catch {
+                salvaged[key] = value;
+            }
+        }
+        return Object.keys(salvaged).length === 0 ? undefined : salvaged;
+    }
+}
+
+/**
+ * 工具行的 cwd：执行目录。
+ *
+ * 家目录缩写成 `~`（一行里 `/Users/ccc/...` 占掉半个屏），其余原样 —— 短的能一眼认，
+ * 长的交给 CSS 截断（行上不自己砍字，否则复制出来是错的）。
+ */
+function cwdOf(args: unknown): string | undefined {
+    if (args === null || typeof args !== 'object') return undefined;
+    const value = (args as Record<string, unknown>)['cwd'];
+    if (typeof value !== 'string' || value.trim() === '') return undefined;
+    const trimmed = value.trim();
+    return trimmed.replace(/^\/Users\/[^/]+/, '~');
+}
+
+/**
+ * 一次工具调用 → 一行。
+ *
+ * 行上要的是**和对话页同一句**（用户 2026-12-13：「执行的每个 event 需要抽取最重要、最明显、
+ * 和对话页面一致的核心信息」，参考 dsh 的 Trajectory）：对话页用 `intentOf`（工具自报的
+ * 「在干什么」）与 `toolTargetOf`（bash 取首段命令、读写取文件名），**这里就调同一份函数**，
+ * 不再自己 `slice(0, 60)` 切 JSON —— 两页各自写一套是它们对不上的根因。
+ */
+export function toolRowOf(span: RecentSpan): LedgerRow {
     const attrs = span.attrs ?? {};
     const name = str(attrs['gen_ai.tool.name']) ?? span.name.replace('diy2.tool.', '');
+    const args = toolArgsOf(attrs);
+    const intent = intentFromArgs(args);
+    const target = toolTargetFromArgs(args);
+    const cwd = cwdOf(args);
+    // bash / pwsh：用户 2026-12-13「bash 显示 description/cwd」——两句都要在行上，
+    // 光有命令首段看不出“在哪个目录跑的”（同一个 `./sha.sh` 在不同目录是两个意思）
+    const core =
+        cwd === undefined
+            ? (intent ?? target)
+            : [intent ?? target, cwd].filter((part): part is string => part !== undefined).join(' · ');
     const metrics: { key: string; text: string }[] = [];
-    const input = str(attrs['langfuse.observation.input']);
-    if (input !== undefined) metrics.push({ key: '入参', text: input.slice(0, 60) });
+    // 入参只在详情里看（行上是命令/目标）；展开时仍给原文，排查要复制命令
+    if (target !== undefined) metrics.push({ key: '目标', text: target });
+    if (cwd !== undefined) metrics.push({ key: 'cwd', text: cwd });
     return {
         kind: 'tool',
         title: `工具 ${name}`,
+        ...(core === undefined ? {} : { subtitle: core }),
         at: span.at,
         ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
         failed: span.status === 'error',
@@ -313,7 +389,53 @@ interface LedgerTurn {
  * `diy2.step` **不作为一行**：它是「一步」这个循环刻度，人读的价值不如它下面的请求/工具，
  * 而它的耗时 = 其中最长那条（重复展示会让「这一轮多久」被算两遍）。
  */
-function buildLedger(spans: readonly RecentSpan[]): LedgerTurn[] {
+/**
+ * 一条工具**条目**（来自对话流，不是 span）。
+ *
+ * 为什么要混进来（u100）：span 只在工具**结束时**才导出，所以「正在跑的 bash」在执行视图里
+ * 根本不存在 —— 而这正是调试时要盯的东西。条目是实时的（`running` → `ok`/`error`），
+ * 参数也是**完整的**（span 上那份会被截断）。两者用 `callId` 对齐（span 上 `gen_ai.tool.call.id`）。
+ */
+export interface ToolItemView {
+    readonly callId: string;
+    readonly turnId: string;
+    readonly name: string;
+    readonly args?: unknown;
+    readonly state: 'running' | 'ok' | 'error';
+    readonly at: number;
+    readonly error?: string;
+}
+
+function toolRowOfItem(item: ToolItemView): LedgerRow {
+    const intent = intentFromArgs(item.args);
+    const target = toolTargetFromArgs(item.args);
+    const cwd = cwdOf(item.args);
+    const core =
+        cwd === undefined
+            ? (intent ?? target)
+            : [intent ?? target, cwd].filter((part): part is string => part !== undefined).join(' · ');
+    const metrics: { key: string; text: string }[] = [];
+    if (target !== undefined) metrics.push({ key: '目标', text: target });
+    if (cwd !== undefined) metrics.push({ key: 'cwd', text: cwd });
+    if (item.error !== undefined) metrics.push({ key: '失败', text: item.error });
+    return {
+        kind: 'tool',
+        title: `工具 ${item.name}`,
+        ...(core === undefined ? {} : { subtitle: core }),
+        at: new Date(item.at).toISOString(),
+        failed: item.state === 'error',
+        ...(item.state === 'running' ? { live: true } : {}),
+        metrics,
+        attrs: { 'gen_ai.tool.name': item.name, ...(item.args === undefined ? {} : { 'tool.args': item.args }) },
+        toolName: item.name,
+    };
+}
+
+function buildLedger(
+    spans: readonly RecentSpan[],
+    prompts?: Record<string, string>,
+    tools?: readonly ToolItemView[],
+): LedgerTurn[] {
     const byTurn = new Map<string, RecentSpan[]>();
     for (const span of spans) {
         const turnId = str(span.attrs?.['diy2.turn.id']);
@@ -342,7 +464,38 @@ function buildLedger(spans: readonly RecentSpan[]): LedgerTurn[] {
                 if (!isNoopCompact(span)) rows.push(compactRowOf(span));
             }
         }
+        // 工具**条目**里还没有对应 span 的（= 正在跑、或 span 还没导出）：补成行（u100）。
+        // 按 `gen_ai.tool.call.id` 对齐，避免同一把工具画两次。
+        const spanCalls = new Set(
+            list
+                .filter((span) => span.name.startsWith('diy2.tool.'))
+                .map((span) => str(span.attrs?.['gen_ai.tool.call.id']))
+                .filter((id): id is string => id !== undefined),
+        );
+        for (const item of tools ?? []) {
+            if (item.turnId !== turnId) continue;
+            // 条目 id 是 `tool-<span 的 call id>`（真机实测：`tool-call_req_...` vs `call_req_...`），
+            // 不削掉前缀就永远对不上 —— 每把跑完的工具会在账本里画两遍。
+            if (spanCalls.has(item.callId.replace(/^tool-/, ''))) continue;
+            rows.push(toolRowOfItem(item));
+        }
+        // 混进来源之后按**真实时刻**重排（span 的 `+0800` 与条目的 epoch 都要认）
+        rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
         const times = list.map((span) => span.at).sort();
+        // 用户发言补在最前面（u98）：它不是 span，来自对话条目（human 的 chat）。
+        // 读不到（老轮次没有 / 人没说话）就不给这一行 —— 少一行比编一句好。
+        const prompt = prompts?.[turnId];
+        if (prompt !== undefined && prompt.trim() !== '') {
+            rows.unshift({
+                kind: 'user',
+                title: '用户发言',
+                subtitle: prompt.replace(/\s+/g, ' ').trim(),
+                at: turnSpan?.at ?? times[0] ?? '',
+                failed: false,
+                metrics: [],
+                attrs: {},
+            });
+        }
         turns.push({
             turnId,
             at: turnSpan?.at ?? times[0] ?? '',
@@ -358,6 +511,7 @@ function buildLedger(spans: readonly RecentSpan[]): LedgerTurn[] {
 
 /** 种类 → 标签配色（只用语义色，见 DESIGN） */
 function tagClassOf(kind: RowKind): string {
+    if (kind === 'user') return 'bg-accent text-foreground';
     if (kind === 'request') return 'bg-primary/10 text-primary';
     if (kind === 'tool') return 'bg-amber/10 text-amber';
     if (kind === 'compact') return 'bg-muted text-muted-foreground';
@@ -771,7 +925,8 @@ function contentNoteOf(detail: InspectRequestView | undefined): string | undefin
     if (detail === undefined) return undefined;
     const hasContent = detail.messages.some((message) => message.content !== undefined && message.content !== '');
     if (hasContent) return undefined;
-    return '这次请求的正文没捕（`DIY2_OTEL_CONTENT` 关着，或 trace 已轮转）—— 下面只有 80 字 preview，做不了逐行 diff。';
+    // 不再甩锅给 `DIY2_OTEL_CONTENT`（u99）：捕获是恒开的，正文在正文仓里；没有只能是「当时没这一份」
+    return '这一步没有正文：正文仓（`~/.diy2/content/`）里没有这一轮、会话日志也没存 —— 可能早于正文仓（##75，2026-12-12）上线，或已按保留期清掉。下面只有 80 字 preview，做不了逐行 diff。';
 }
 
 /** 一条消息的变化：改写 → 左右并排 diff；新增 / 删除 → 单侧正文 */
@@ -898,7 +1053,12 @@ function DeltaBody({
                 </div>
             )}
             {delta.items.length === 0 && !delta.rewritten ? (
-                <div className="text-xs text-muted-foreground">消息没变（变了的是 system / 工具，见上面）。</div>
+                <div className="text-xs text-muted-foreground">
+                    {delta.countDelta === 0 && delta.bytesDelta === 0
+                        ? '消息没变（变了的是 system / 工具，见上面）。'
+                        : // 条数 / 字节变了却列不出哪几条 —— 那是缺正文或指纹，不是「没变」（u99：真机上写过 +3 条 · +8.1KB 却同屏说「消息没变」）
+                          `逐条变化算不出来（缺正文 / 指纹）—— 只知条数 ${delta.countDelta > 0 ? '+' : ''}${String(delta.countDelta)}、字节 ${delta.bytesDelta > 0 ? '+' : ''}${String(delta.bytesDelta)}B，不能说成「没变」。`}
+                </div>
             ) : null}
         </div>
     );
@@ -1461,13 +1621,15 @@ export function sortLedgerEntries(entries: readonly LedgerEntry[], sort: LedgerS
 /** 行的类型的人话名（过滤 chip 与图例共用一份，别各写一套） */
 export const ROW_KIND_LABEL: Record<RowKind, string> = {
     turn: '轮头',
+    // 用户发言不是 span（e98）：从正文仓读第 1 步的第一条 user 消息，读不到就不给这一行
+    user: '用户发言',
     request: '模型请求',
     tool: '工具',
     compact: '压缩',
 };
 
 /** chip 的顺序 = 发生频率从高到低（人最常想只看模型请求） */
-const KIND_ORDER: readonly RowKind[] = ['request', 'tool', 'compact', 'turn'];
+const KIND_ORDER: readonly RowKind[] = ['request', 'tool', 'user', 'compact', 'turn'];
 
 /**
  * 按行类型过滤（u92，用户 2026-12-12：「可以勾选多种事件类型，比如压缩和模型请求，
@@ -1702,6 +1864,9 @@ function LedgerTableRow({
             </TableCell>
             <TableCell>
                 <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                {row.live === true ? (
+                    <span className="ml-1 animate-pulse text-primary">运行中</span>
+                ) : null}
                 {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
             </TableCell>
             {/* 「内容」是有界的那一列（`w-96` = 24rem）：不给上限，一条长工具入参能把表撑到天边 */}
@@ -1793,7 +1958,17 @@ export function LedgerTable({
     );
 }
 
-export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
+export function TraceLedger({
+    roomId,
+    prompts,
+    tools,
+}: {
+    roomId: string;
+    /** 每一轮「人说的那句话」（`turnId → text`）：对话条目里第一条 human 的 chat。没有就不给这一行 */
+    prompts?: Record<string, string>;
+    /** 对话流里的工具条目（实时 + 完整入参）：用来补「进行中」那一行（u100） */
+    tools?: readonly ToolItemView[];
+}): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
     /** 内存环的容量（空态里说清「窗口有多大」；读不到就不说，不编数字） */
     const [capacity, setCapacity] = React.useState<number | undefined>(undefined);
@@ -1870,7 +2045,7 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
         };
     }, [roomId]);
 
-    const turns = React.useMemo(() => buildLedger(spans ?? []), [spans]);
+    const turns = React.useMemo(() => buildLedger(spans ?? [], prompts, tools), [spans, prompts, tools]);
 
     /**
      * 排序：缺省按时刻升序（原来账本就是时间序）。
@@ -1990,21 +2165,35 @@ export function TraceLedger({ roomId }: { roomId: string }): React.JSX.Element {
                     </Button>
                 </span>
             </div>
-            {/* `@container`：上面那些 `@xl:` / `@3xl:` 列变体按**这个盒子**的宽度算 */}
-            <div className="@container min-h-0 flex-1 overflow-auto rounded-md border border-border">
-                <LedgerTable
-                    entries={entries}
-                    sort={sort}
-                    onSortChange={setSort}
-                    selectedKey={selectedKey}
-                    onOpen={open}
-                    rowRefOf={(key) => (element) => {
-                        // 回调 ref：行挂上 / 卸下时更新，focus 还原按 key 取
-                        if (element === null) rowRefs.current.delete(key);
-                        else rowRefs.current.set(key, element);
-                    }}
-                />
-            </div>
+            {/*
+             * 表格这层是**真正要滚的那层**，所以跟对话面用同一套 `MessageScroller`（u104，用户 2026-12-13：
+             * 「执行表的更新也需要有聊天文本的动态跟踪的那个能力，也需要有一个箭头可以直接翻到最下面」）：
+             * 贴底就跟着新行跑，上翻了就不打扰，不贴底时底部浮出一颗箭头，点一下回到最新。
+             * 筛选 / 排序条留在滚动区**外面** —— 它们不该跟着滚走。
+             */}
+            <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
+                <MessageScroller className="min-h-0 flex-1 rounded-md border border-border">
+                    <MessageScrollerViewport>
+                        {/* `@container`：列宽变体按**这个盒子**的宽度算 */}
+                        <MessageScrollerContent className="@container">
+                            <LedgerTable
+                                entries={entries}
+                                sort={sort}
+                                onSortChange={setSort}
+                                selectedKey={selectedKey}
+                                onOpen={open}
+                                rowRefOf={(key) => (element) => {
+                                    // 回调 ref：行挂上 / 卸下时更新，focus 还原按 key 取
+                                    if (element === null) rowRefs.current.delete(key);
+                                    else rowRefs.current.set(key, element);
+                                }}
+                            />
+                        </MessageScrollerContent>
+                    </MessageScrollerViewport>
+                    {/* 不贴底时浮出的「回到最新」箭头（与对话面同一颗） */}
+                    <MessageScrollerButton className="rounded-full" />
+                </MessageScroller>
+            </MessageScrollerProvider>
             {/* 详情：右侧抽屉，**覆盖**而不是挤压 —— 半屏那版把两边都压到 340px，正文没法读 */}
             {/*
              * **非模态**（`modal={false}` + 无遮罩）：读正文时表还得能点 —— 有遮罩的话，

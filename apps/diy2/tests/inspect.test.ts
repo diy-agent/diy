@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { listSteps, recordRequest } from '../server/content-store';
 import { inspectTurn } from '../server/inspect';
 
 let home: string;
@@ -67,9 +68,9 @@ function turnSpans(): Record<string, unknown>[] {
 }
 
 describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () => {
-    it('两次消息都在，字节数是 span 上记的那份', () => {
+    it('两次消息都在，字节数是 span 上记的那份', async () => {
         writeSpans(turnSpans());
-        const report = inspectTurn({ home, turnId: TURN });
+        const report = await inspectTurn({ home, turnId: TURN });
         expect(report.contentSource).toBe('trace');
         expect(report.requests).toHaveLength(1);
         const request = report.requests[0]!;
@@ -89,7 +90,7 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
         expect(request.modelKey).toBe('gh@commandcode/deepseek/deepseek-v4.1-flash');
     });
 
-    it('助手只调工具那条：文本为空但 tool_call / 思维链都在，字节数不为 0', () => {
+    it('助手只调工具那条：文本为空但 tool_call / 思维链都在，字节数不为 0', async () => {
         // 真机上的形状（2026-12-09 实测）：assistant 那条 `content` 是空串，内容全在 parts 里。
         // 旧实现只取 text part，于是这条变成「272 字节 / 点开空白」—— 排查时最想看的反而看不到。
         writeSpans([
@@ -117,7 +118,7 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
                 },
             },
         ]);
-        const message = inspectTurn({ home, turnId: TURN }).requests[0]!.messages[0]!;
+        const message = (await inspectTurn({ home, turnId: TURN })).requests[0]!.messages[0]!;
         expect(message.role).toBe('assistant');
         expect(message.content).toBe('');
         expect(message.toolCalls).toEqual([{ name: 'bash', id: 'call_1', arguments: '{"command":"ls"}' }]);
@@ -125,7 +126,7 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
         expect(message.bytes).toBeGreaterThan(0);
     });
 
-    it('只挑这一轮：同 trace 的其他 span、别的 trace 的请求都不算进来', () => {
+    it('只挑这一轮：同 trace 的其他 span、别的 trace 的请求都不算进来', async () => {
         writeSpans([
             ...turnSpans(),
             { trace_id: TRACE, name: 'diy2.step', attrs: { 'diy2.step.number': 0 } },
@@ -140,7 +141,7 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
                 },
             },
         ]);
-        const report = inspectTurn({ home, turnId: TURN });
+        const report = await inspectTurn({ home, turnId: TURN });
         expect(report.requests).toHaveLength(1);
         expect(JSON.stringify(report.requests)).not.toContain('不该出现');
     });
@@ -148,20 +149,20 @@ describe('I1/I3 trace 有正文 ⇒ 逐条拿得到，字节数来自 span', () 
 
 describe('I2 缺全文时说清原因（不静默给空）', () => {
 
-    it('有 span 但没正文（u77 之后常态：trace 只留骨架）⇒ 说清正文去哪了', () => {
+    it('有 span 但没正文（u77 之后常态：trace 只留骨架）⇒ 说清正文去哪了', async () => {
         writeSpans([
             { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
             { trace_id: TRACE, name: 'diy2.llm.request', attrs: { 'diy2.request.system_bytes': 10 } },
         ]);
-        const report = inspectTurn({ home, turnId: TURN });
+        const report = await inspectTurn({ home, turnId: TURN });
         expect(report.contentSource).toBe('trace');
         // 不再把「盘上没正文」说成「开关关着」：骨架是**设计**，正文在会话日志与正文仓
         expect(report.note).toContain('只留骨架');
         expect(report.note).toContain('content');
     });
 
-    it('两处都没有 ⇒ none + 说清查了哪两个地方', () => {
-        const report = inspectTurn({ home, turnId: 'turn-nope' });
+    it('两处都没有 ⇒ none + 说清查了哪两个地方', async () => {
+        const report = await inspectTurn({ home, turnId: 'turn-nope' });
         expect(report.contentSource).toBe('none');
         expect(report.requests).toEqual([]);
         expect(report.note).toContain('turn-nope');
@@ -223,7 +224,7 @@ describe('D 逐步增量：每步相对上一步变了什么', () => {
 
 
 
-    it('D4 没有任何指纹 ⇒ 写 unknown，不说成「未变」', () => {
+    it('D4 没有任何指纹 ⇒ 写 unknown，不说成「未变」', async () => {
         const messages: Msg[] = [{ role: 'user', content: '一' }];
         writeSpans([
             { trace_id: TRACE, name: 'diy2.turn', at: 't0', attrs: { 'diy2.turn.id': TURN } },
@@ -235,7 +236,7 @@ describe('D 逐步增量：每步相对上一步变了什么', () => {
             { type: 'request', at: 'x', turn: 1, turnId: TURN, bytes: 1, segments: [] },
             { type: 'request', at: 'x', turn: 1, turnId: TURN, bytes: 1, segments: [] },
         ]);
-        const delta = inspectTurn({ home, turnId: TURN }).deltas[1]!;
+        const delta = (await inspectTurn({ home, turnId: TURN })).deltas[1]!;
         expect(delta.system).toBe('unknown');
         expect(delta.tools).toBe('unknown');
         expect(delta.summary).toContain('system 未知');
@@ -269,12 +270,12 @@ describe('J 本地全文副本优先于 span 截断版（u50）', () => {
     }
 
 
-    it('J3 旧记录（没有 fullText）⇒ 仍用 trace，contentSource = trace', () => {
+    it('J3 旧记录（没有 fullText）⇒ 仍用 trace，contentSource = trace', async () => {
         writeSpans(turnSpans());
         const record = journalWithFullText();
         delete record['fullText'];
         writeJournal('bot-1', [record]);
-        const report = inspectTurn({ home, turnId: TURN });
+        const report = await inspectTurn({ home, turnId: TURN });
         expect(report.contentSource).toBe('trace');
         expect(report.requests[0]!.messages[0]!.content).toBe('你好世界');
     });
@@ -288,3 +289,71 @@ describe('J 本地全文副本优先于 span 截断版（u50）', () => {
 //   K1 日志有全文 ⇒ 逐条以日志为准（条数 = 日志的条数，首条 role = user，正文是用户那句话）
 //   K2 trace 开头那条 system 摘要不许被日志第 0 条的正文污染
 
+
+// ── I5 正文仓优先（u99）──────────────────────────────────────────────
+//
+// 本地 span 从 u77 起只留骨架（`trace.ts` 文件出口 `{ strip: true }`），于是「差异 / 原始 / 全量」
+// 三个页签一度全是 80 字 preview，还错说成「`DIY2_OTEL_CONTENT` 关着」。而正文其实一直在正文仓里
+// （`~/.diy2/content/requests/`，捕获恒开）。判据：span 没有正文时，逐条原文必须从正文仓补上来。
+
+describe('I5 正文仓优先：span 只剩骨架时，逐条原文从正文仓来', () => {
+    it('正文仓里有这一轮 ⇒ 逐条消息与 system 都有正文，contentSource = content', async () => {
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
+            {
+                trace_id: TRACE,
+                name: 'diy2.llm.request',
+                attrs: { 'diy2.request.system_bytes': 3, 'diy2.request.messages_bytes': 40 },
+            },
+        ]);
+        recordRequest(home, {
+            at: Date.now(),
+            turnId: TURN,
+            seq: 1,
+            url: 'https://example.invalid/v1/chat',
+            method: 'POST',
+            body: JSON.stringify({
+                model: 'm',
+                system: 'SYS',
+                messages: [
+                    { role: 'user', content: '你好世界' },
+                    { role: 'assistant', content: '在' },
+                ],
+            }),
+        });
+        // 写是旁路（按天排队），等到落地为止
+        await expect.poll(async () => (await listSteps(home, TURN)).length, { timeout: 5_000 }).toBe(1);
+
+        const report = await inspectTurn({ home, turnId: TURN });
+        expect(report.contentSource).toBe('content');
+        expect(report.note).toBeUndefined();
+        expect(report.requests[0]!.system).toBe('SYS');
+        expect(report.requests[0]!.messages.map((message) => message.content)).toEqual(['你好世界', '在']);
+    });
+
+    it('OpenAI 形状（system 在 messages[0]）⇒ system 归位，不当成一条消息', async () => {
+        writeSpans([
+            { trace_id: TRACE, name: 'diy2.turn', attrs: { 'diy2.turn.id': TURN } },
+            { trace_id: TRACE, name: 'diy2.llm.request', attrs: { 'diy2.request.system_bytes': 9 } },
+        ]);
+        recordRequest(home, {
+            at: Date.now(),
+            turnId: TURN,
+            seq: 1,
+            url: 'https://example.invalid/v1/chat',
+            method: 'POST',
+            body: JSON.stringify({
+                model: 'm',
+                messages: [
+                    { role: 'system', content: 'SYS-IN-MSG' },
+                    { role: 'user', content: '你好' },
+                ],
+            }),
+        });
+        await expect.poll(async () => (await listSteps(home, TURN)).length, { timeout: 5_000 }).toBe(1);
+
+        const report = await inspectTurn({ home, turnId: TURN });
+        expect(report.requests[0]!.system).toBe('SYS-IN-MSG');
+        expect(report.requests[0]!.messages.map((message) => message.content)).toEqual(['你好']);
+    });
+});
