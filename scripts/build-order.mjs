@@ -36,7 +36,7 @@ const asJson = process.argv.includes("--json");
 /** 收集需要编 dist/ 的包：dir → { dir, name, deps } */
 function collectPackages() {
     const out = new Map();
-    // 包目录 = pkgs.ts/... 的 workspace（##512 起分层：pkgs.ts/<组>/<包>，另有 pkgs.ts/flow_backup）
+    // 包目录 = pkgs.ts/... 的 workspace（##512 起分层：pkgs.ts/<组>/<包>）
     for (const dir of workspaceDirs(ROOT)) {
         if (!dir.startsWith("pkgs.ts/")) continue;
         const pkgPath = join(ROOT, dir, "package.json");

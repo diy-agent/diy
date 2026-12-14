@@ -53,9 +53,6 @@
       "path": "pkgs.ts/agent/code-runtime"
     },
     {
-      "path": "pkgs.ts/flow_backup"
-    },
-    {
       "path": "pkgs.ts/ui/workbench"
     },
     {
