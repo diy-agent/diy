@@ -10,6 +10,8 @@ vi.mock('../src/store', async () => {
 });
 
 const { Markdown } = await import('../src/components/Markdown');
+const { A2uiStyleProvider } = await import('../src/a2uiStyle');
+const { RichA2uiView } = await import('../src/components/A2uiRichView');
 const { parseA2uiMessages } = await import('../src/components/A2uiBlock');
 const { compileA2uiExpress } = await import('../src/components/a2uiExpress');
 
@@ -103,5 +105,67 @@ describe('A2UI Express 围栏（a2ui-express）', () => {
         const html = render('```a2ui-express\nroot = Nope(\n```');
         expect(html).toContain('A2UI Express 编译失败');
         expect(html).toContain('data-slot="code-block"');
+    });
+});
+
+const RICH_MESSAGES = [
+    {
+        version: '1.0',
+        createSurface: {
+            surfaceId: 'rich1',
+            catalogId: 'https://copilotkit.ai/a2ui/catalogs/playground/v1',
+            components: [
+                { id: 'root', component: 'Column', children: ['head', 'callout', 'table', 'quote'], gap: 3 },
+                {
+                    id: 'head',
+                    component: 'Heading',
+                    text: 'Alphabet (GOOGL) News Search',
+                    eyebrow: 'Financial Intelligence',
+                    subtitle: "Showing results for 'ai芯片态势'",
+                },
+                { id: 'callout', component: 'Callout', title: 'TPU 动量', text: '推理成本下降 67%', icon: 'cpu' },
+                {
+                    id: 'table',
+                    component: 'DataTable',
+                    title: 'Top Articles',
+                    columns: [
+                        { key: 'title', label: 'Headline' },
+                        { key: 'source', label: 'Source' },
+                    ],
+                    rows: [{ title: 'Trillium TPU v6e', source: 'Reuters' }],
+                    searchable: true,
+                },
+                {
+                    id: 'quote',
+                    component: 'Quote',
+                    text: 'dual strategy gives it a margin buffer',
+                    author: 'Stacy Rasgon',
+                    role: 'Bernstein',
+                },
+            ],
+            dataModel: { query: 'ai芯片态势' },
+        },
+    },
+];
+
+describe('富组件渲染器（RichA2uiView · 对比实验）', () => {
+    it('能画 CopilotKit playground 风格的富组件（Heading / Callout / DataTable / Quote）', () => {
+        const html = renderToStaticMarkup(<RichA2uiView messages={RICH_MESSAGES} />);
+        expect(html).toContain('data-style="rich"');
+        expect(html).toContain('Financial Intelligence');
+        expect(html).toContain('Alphabet (GOOGL) News Search');
+        expect(html).toContain('推理成本下降 67%');
+        expect(html).toContain('Trillium TPU v6e');
+        expect(html).toContain('Stacy Rasgon');
+    });
+
+    it('富组件表面下，```a2ui 围栏走富渲染器（data-style=rich）', () => {
+        const html = renderToStaticMarkup(
+            <A2uiStyleProvider value="rich">
+                <Markdown text={'```a2ui\n' + VALID + '\n```'} />
+            </A2uiStyleProvider>,
+        );
+        expect(html).toContain('data-style="rich"');
+        expect(html).not.toContain('data-slot="code-block"');
     });
 });

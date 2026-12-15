@@ -21,6 +21,9 @@ import { MessageProcessor, type ActionPayload, type SurfaceModel } from '@a2ui/w
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import type { AgentToRendererMessage } from '@a2ui/web_core/v1_0';
 
+import { useA2uiRenderStyle } from '../a2uiStyle';
+import { RichA2uiView } from './A2uiRichView';
+
 /** v1.0 信封的合法顶层键（与 web_core 的 AgentToRendererMessageSchema 对齐） */
 const ENVELOPE_KEYS = [
     'createSurface',
@@ -66,12 +69,15 @@ export function A2uiBlock({
     /** 校验/渲染失败时一起显示的内容（通常是原代码块，别把 JSON 吞掉） */
     fallback?: React.ReactNode;
 }) {
+    const style = useA2uiRenderStyle();
     const [surfaces, setSurfaces] = React.useState<SurfaceModel<ReactCatalogComponent>[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
     const onActionRef = React.useRef(onAction);
     onActionRef.current = onAction;
 
     React.useEffect(() => {
+        // 富组件表面用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。
+        if (style === 'rich') return;
         const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog], (action) => {
             onActionRef.current?.(action);
         });
@@ -93,7 +99,17 @@ export function A2uiBlock({
             deleted.unsubscribe();
             processor.dispose();
         };
-    }, [messages]);
+    }, [messages, style]);
+
+    if (style === 'rich') {
+        return (
+            <RichA2uiView
+                messages={messages as unknown as Record<string, unknown>[]}
+                {...(onAction === undefined ? {} : { onAction })}
+                {...(fallback === undefined ? {} : { fallback })}
+            />
+        );
+    }
 
     if (error !== undefined) {
         return (

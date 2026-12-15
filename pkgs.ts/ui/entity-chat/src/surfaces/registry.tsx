@@ -24,8 +24,16 @@
 
 import type { FC, ReactNode } from 'react';
 
+import { A2uiStyleProvider } from '../a2uiStyle';
 import type { ConversationView } from '../view';
 import { ShadcnSurface } from './shadcn/Surface';
+
+/** 富组件面：同一会话，A2UI 块改用 CopilotKit 风格富组件渲染（对比实验，见 a2uiStyle.tsx）。 */
+const RichSurface: ChatSurface['Component'] = ({ targetId, composerExtras, view }) => (
+    <A2uiStyleProvider value="rich">
+        <ShadcnSurface targetId={targetId} composerExtras={composerExtras} {...(view === undefined ? {} : { view })} />
+    </A2uiStyleProvider>
+);
 
 export interface ChatSurface {
     id: string;
@@ -46,5 +54,11 @@ export const SURFACES: ChatSurface[] = [
         name: 'shadcn',
         hint: '原生 Tailwind + chat-core，无 chat 库',
         Component: ShadcnSurface,
+    },
+    {
+        id: 'rich',
+        name: '富组件',
+        hint: '同会话，A2UI 块改用 CopilotKit playground 风格富组件渲染（对比实验）',
+        Component: RichSurface,
     },
 ];
