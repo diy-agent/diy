@@ -1,7 +1,7 @@
 // ChatRow.tsx —— 侧栏里一行容器（项目 / 任务 / 未归属的其它类型）。
 //
 // 从 Sidebar.tsx 搬出来是因为它现在被**三个**导航来源共用（项目树 / 历史 / 未归属），
-// 留在壳里会让壳重新认识 room 这个概念；壳只知道「有几个来源、按 order 渲染」。
+// 留在壳里会让壳重新认识 chat 这个概念；壳只知道「有几个来源、按 order 渲染」。
 
 import {
     Hourglass,
@@ -25,7 +25,7 @@ import {
     formatActivityAgo,
     formatAtAbsolute,
     isPinned,
-    roomTitle,
+    chatTitle,
     taskNumberOf,
     taskStatusOf,
     type Chat,
@@ -36,7 +36,7 @@ import { pendingAskHintOf } from '../pendingAsk';
 import {
     actions,
     navigate,
-    useIsCurrentRoom,
+    useIsCurrentChat,
     useLastActivityOf,
     usePendingAskOf,
     usePendingAskTitlesOf,
@@ -77,14 +77,14 @@ import { EditableName, StatusGlyph } from './ChatName';
 // 用户 2026-11-27：「目标与外部任务的显示形式是否需要同构」。这一行不再自己写一份刻度。
 
 export interface ChatRowProps {
-    room: Chat;
+    chat: Chat;
     compact: boolean;
     /** 项目行：任务列表是否收起（只有项目有）；收起时行尾显示未关闭任务数 */
     collapsed?: boolean;
     openTaskCount?: number;
     onToggleCollapse?: () => void;
     onCreateTask?: () => void;
-    onRequestDelete: (room: Chat) => void;
+    onRequestDelete: (chat: Chat) => void;
     /**
      * 行上附带的一小段归属文字（现在只有「置顶」区传项目名）。
      *
@@ -102,12 +102,12 @@ export interface ChatRowProps {
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
 /** 点一行去哪 */
-function openRoom(room: Chat): void {
-    actions.select(room.id);
+function openChat(chat: Chat): void {
+    actions.select(chat.id);
 }
 
 export function ChatRowView({
-    room,
+    chat,
     compact,
     collapsed = false,
     openTaskCount,
@@ -122,20 +122,20 @@ export function ChatRowView({
     // 拿到的每个快照都是**单值**（一个布尔 / 一个数字 / 一个毫秒数）：`emit` 之后 React 用
     // `Object.is` 比，没变就不重渲这一行。再配上外层的 `React.memo`，父级（`App` / `Sidebar`
     // / 三个 nav 块）重渲的时候，只要 props 和这些值都没变，这一行连 render 都不会进来。
-    const active = useIsCurrentRoom(room.id);
+    const active = useIsCurrentChat(chat.id);
     // 行上两个标记，两件事：
     //   ✎ = 这里有**没发出去的字**（发言框 / 对话框草稿；提问填了一半不算，那有自己的卡片）
     //   ? = 这里有**提问在等你答**（服务端投影 + 当前房间的会话流，答完立刻灭）
     // 别合并成一个：一个是「我欠它一句」，一个是「它等我一句」，混着显示说不清是谁的事。
-    const hasDraft = useHasDraft(room.id);
-    const pendingAsk = usePendingAskOf(room.id);
+    const hasDraft = useHasDraft(chat.id);
+    const pendingAsk = usePendingAskOf(chat.id);
     // `?` 的 tooltip 带上题干：只说「2 个提问等你回答」，进房间还得自己翻（用户报过这条）
-    const askTitles = usePendingAskTitlesOf(room.id);
+    const askTitles = usePendingAskTitlesOf(chat.id);
     const askHint = pendingAskHintOf(pendingAsk, askTitles);
     // 最后活动（这个容器里最后一条消息的时刻；服务端投影，见 store.tsx 的 lastActivity）。
     // 项目行不显示：项目不是干活的容器，它“活动不活动”是下面那堆任务的事 —— 每行都
     // 挂一个「—」只会多一列噪音。
-    const activityAt = useLastActivityOf(room.id);
+    const activityAt = useLastActivityOf(chat.id);
     const activityAgo = formatActivityAgo(activityAt);
     // 这个容器此刻在跑几个人（全实例活动流；别的房间起停不重渲这一行）。
     // 只画在**状态图标上**（呼吸点），**不动行的底色**：底色是「当前在看哪一行」的唯一
@@ -147,39 +147,39 @@ export function ChatRowView({
     // 出错 / 排队」对项目同样成立。注意这与 2026-11-25 那条决定不矛盾：那条否掉的是
     // **聚合子任务**的运行态（子行自己会亮，同一个状态在树上出现两次，还被读成“项目在跑”）；
     // 这里只看这个项目房间自己的状态。
-    const isProject = room.type === 'project';
-    const isTask = room.type === 'task';
-    const running = useRunningOf(room.id) > 0;
+    const isProject = chat.type === 'project';
+    const isTask = chat.type === 'task';
+    const running = useRunningOf(chat.id) > 0;
     /**
      * 排队中的投递（含重启后的待续跑）。与 `running` 同一个口径：项目房间自己的投递也算。
      */
-    const queued = useQueuedOf(room.id);
+    const queued = useQueuedOf(chat.id);
     /**
      * 未读条数（打开即算读，见 `useMarkChatRead`）。
      *
      * 它和 `?`（等你回答）是两件事：那个是“卡在你这”，这个是“有结果了、去看看吧” ——
      * 所以用蓝点而不是天蓝的 ?，也不进标题栏那颗红点。
      */
-    const unread = useUnreadOf(room.id);
+    const unread = useUnreadOf(chat.id);
     /** 上一轮出错的成员数：图标变红（与三级表格同一份事实，见 `StatusGlyph` 的 `broken`） */
-    const broken = useBrokenOf(room.id);
+    const broken = useBrokenOf(chat.id);
     const [renaming, setRenaming] = React.useState(false);
     /**
      * 任务当前是 open（行尾显「关闭」还是「打开」—— 状态只有这一个判据）。
      *
      * 判据从 `!isProject` 收到 `isTask`：open / closed 是**任务**的两态，项目和
-     * 工作流 room 都没有这件事（`model.ts::isClosed` 早就是这个口径）—— 以前给工作流行
+     * 工作流 chat 都没有这件事（`model.ts::isClosed` 早就是这个口径）—— 以前给工作流行
      * 画了「关闭」按钮，点了会把 `data.status` 写成 closed，而它根本不是任务状态。
      */
-    const openTask = isTask && taskStatusOf(room) === 'open';
+    const openTask = isTask && taskStatusOf(chat) === 'open';
     /** 置顶中（`data.pinnedAt` 有效）：行尾那颗按钮据此显示 📌 / 📌̸（`Pin` / `PinOff`） */
-    const pinned = isTask && isPinned(room);
+    const pinned = isTask && isPinned(chat);
     /** 任务编号（非 task / 没编号 = undefined）。提出来是为了 narrow 后直接用 */
-    const number = taskNumberOf(room);
+    const number = taskNumberOf(chat);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
     //
-    // 行保持 `/room/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
-    const href = formatAddress(chatAddressOf(room));
+    // 行保持 `/chat/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
+    const href = formatAddress(chatAddressOf(chat));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -191,9 +191,9 @@ export function ChatRowView({
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    openRoom(room);
+                    openChat(chat);
                 }}
-                title={`${room.type}：${roomTitle(room)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
+                title={`${chat.type}：${chatTitle(chat)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
                     active
                         ? 'bg-sidebar-accent text-sidebar-accent-foreground'
@@ -201,7 +201,7 @@ export function ChatRowView({
                 }`}
             >
                 <span className="relative inline-flex shrink-0">
-                    <StatusGlyph room={room} iconClass="size-4" running={running} broken={broken > 0} />
+                    <StatusGlyph chat={chat} iconClass="size-4" running={running} broken={broken > 0} />
                     {unread > 0 && <UnreadBadge count={unread} />}
                 </span>
                 {/* 排队：灰**沙漏**（用户 2026-11-26：转圈会被读成「正在跑」，跟聊天窗口那颗
@@ -279,7 +279,7 @@ export function ChatRowView({
             <span className="relative inline-flex shrink-0">
                 {/* 只画形状，不接点击：状态切换现在有行尾那颗**显式**的关闭/打开按钮。
                     一颗图标既当状态又当开关，双击误触就直接把任务关了（用户报过这个隐含交互）。 */}
-                <StatusGlyph room={room} iconClass="size-3.5" running={running} broken={broken > 0} />
+                <StatusGlyph chat={chat} iconClass="size-3.5" running={running} broken={broken > 0} />
                 {/* 未读挂在**图标上**（用户 2026-11-26）：它属于“这个房间”，不属于某一行文字位置；
                     单独占一列会把每一行都拉宽，而它大多数时候是 0。 */}
                 {unread > 0 && <UnreadBadge count={unread} />}
@@ -303,13 +303,13 @@ export function ChatRowView({
             )}
 
             <EditableName
-                value={roomTitle(room)}
+                value={chatTitle(chat)}
                 mode="double"
                 editing={renaming}
                 onEditingChange={setRenaming}
-                onClick={() => openRoom(room)}
+                onClick={() => openChat(chat)}
                 href={href}
-                onCommit={(next) => void actions.renameRoom(room.id, next)}
+                onCommit={(next) => void actions.renameChat(chat.id, next)}
             />
 
             {/* 归属 tag（现在只有置顶区传）：任务从项目树挪进置顶区之后，项目名是它唯一定位不了的
@@ -394,8 +394,8 @@ export function ChatRowView({
                                 event.stopPropagation();
                                 onCreateTask();
                             }}
-                            title={`在「${roomTitle(room)}」下新建任务`}
-                            aria-label={`在「${roomTitle(room)}」下新建任务`}
+                            title={`在「${chatTitle(chat)}」下新建任务`}
+                            aria-label={`在「${chatTitle(chat)}」下新建任务`}
                             className="hidden shrink-0 text-muted-foreground group-hover:inline-flex focus-visible:inline-flex"
                         >
                             <ListPlus className="size-3.5" />
@@ -411,7 +411,7 @@ export function ChatRowView({
                             size="icon-2xs"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                void actions.setPinned(room.id, !pinned);
+                                void actions.setPinned(chat.id, !pinned);
                             }}
                             title={pinned ? '取消置顶（回到项目树里）' : '置顶到侧栏顶部'}
                             aria-label={pinned ? '取消置顶' : '置顶'}
@@ -428,7 +428,7 @@ export function ChatRowView({
                             size="icon-2xs"
                             onClick={(event) => {
                                 event.stopPropagation();
-                                void actions.setRoomStatus(room.id, openTask ? 'closed' : 'open');
+                                void actions.setChatStatus(chat.id, openTask ? 'closed' : 'open');
                             }}
                             title={openTask ? '关闭这个任务（收进历史，不再挂在项目树下）' : '重新打开这个任务'}
                             aria-label={openTask ? '关闭任务' : '打开任务'}
@@ -456,7 +456,7 @@ export function ChatRowView({
                                 key: 'delete',
                                 label: isProject ? '删除项目' : '删除任务',
                                 icon: <Trash2 className="size-3.5" />,
-                                onClick: () => onRequestDelete(room),
+                                onClick: () => onRequestDelete(chat),
                                 danger: true,
                             },
                         ]}

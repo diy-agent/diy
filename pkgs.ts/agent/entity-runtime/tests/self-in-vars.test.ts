@@ -5,7 +5,7 @@
 //   ② 变化只以 user 增量出现，且**不注入空增量**。
 //
 // 为什么必须走真 runAgent + mock 模型：`self` 的取数在 `TurnEngine`，而「谁来取、什么时候取」
-// 是房间层接的线（`room.ts::contextSessionOf` 的 `self: () => sessions.get(bot.id)?.selfValue()`）。
+// 是房间层接的线（`chat.ts::contextSessionOf` 的 `self: () => sessions.get(bot.id)?.selfValue()`）。
 // 只测 `buildSelfValue` 测不到接线。
 
 import { mkdtempSync } from 'node:fs';
@@ -16,7 +16,7 @@ import type { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
-import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
+import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
 
 function promptMessages(call: MockLanguageModelV3): Array<{ role: string; content: unknown }> {
     return call.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
@@ -34,15 +34,15 @@ function textOf(content: unknown): string {
 describe('self 进 vars：只走 user 增量，system 不动', () => {
     it('第二轮的真请求里出现 `vars: self`，而 system 段与第一轮逐字相同', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 'self-vars-'));
-        const h = makeRoom({ realAgent: true, cwd, mockReply: '好' });
+        const h = makeChat({ realAgent: true, cwd, mockReply: '好' });
 
         // 第一轮：跑完一步之后 session 才有用量
-        await h.room.say({ text: '@diy 第一句', author: HUMAN });
+        await h.chat.say({ text: '@diy 第一句', author: HUMAN });
         await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.room.busy(), 5000);
+        await waitFor(() => !h.chat.busy(), 5000);
 
         // 第二轮：这一步的增量里应当带上 self
-        await h.room.say({ text: '@diy 第二句', author: HUMAN });
+        await h.chat.say({ text: '@diy 第二句', author: HUMAN });
         await waitFor(() => h.modelCalls.length >= 2, 5000);
 
         const first = promptMessages(h.modelCalls[0]!);

@@ -7,31 +7,31 @@
 //   · json-wire  —— 同样的调用，但每条命令/事件过一次 JSON（模拟序列化边界）
 //   · 将来       —— 加一个 rpc 实现进 transports，场景一条都不改
 //
-// 领域语义本身在 room.test.ts 里锁；这里只锁"通过端口能看到/做到什么"。
+// 领域语义本身在 chat.test.ts 里锁；这里只锁"通过端口能看到/做到什么"。
 
 import { describe, expect, it } from 'vitest';
 
 import type { ChatClient, StreamEvent } from '@diy-agent/chat-core';
 
-import { BOT_A, makeRoom, sleep, type Harness } from './support/harness';
-import { DirectRoomClient } from './support/direct-client';
+import { BOT_A, makeChat, sleep, type Harness } from './support/harness';
+import { DirectChatClient } from './support/direct-client';
 
 type Factory = (harness: Harness) => ChatClient;
 
 const transports: Array<[string, Factory]> = [
-    ['in-process', (harness) => new DirectRoomClient(harness, false)],
-    ['json-wire', (harness) => new DirectRoomClient(harness, true)],
+    ['in-process', (harness) => new DirectChatClient(harness, false)],
+    ['json-wire', (harness) => new DirectChatClient(harness, true)],
 ];
 
 async function send(client: ChatClient, text: string): Promise<StreamEvent[]> {
     const events: StreamEvent[] = [];
-    await client.post('room:1', { kind: 'send', text }, (event) => events.push(event));
+    await client.post('chat:1', { kind: 'send', text }, (event) => events.push(event));
     return events;
 }
 
 describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     it('send：事件流里有 item / delivery / done，内容能在快照里读到', async () => {
-        const h = makeRoom({ reply: () => '收到，我在。' });
+        const h = makeChat({ reply: () => '收到，我在。' });
         const client = makeClient(h);
 
         const events = await send(client, '在吗');
@@ -50,12 +50,12 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('cancel：在跑的会话中止，投递仍算 delivered（失败归 bot 的回复）', async () => {
-        const h = makeRoom({ hang: true });
+        const h = makeChat({ hang: true });
         const client = makeClient(h);
 
         const running = send(client, '会被取消');
         await sleep(5);
-        await client.post('room:1', { kind: 'cancel' }, () => undefined);
+        await client.post('chat:1', { kind: 'cancel' }, () => undefined);
         await running;
 
         const snapshot = await client.load();
@@ -63,7 +63,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('sessions / compact：通过端口可读、可压（只影响自己）', async () => {
-        const h = makeRoom({ reply: () => '好' });
+        const h = makeChat({ reply: () => '好' });
         const client = makeClient(h);
         await send(client, '第一句');
         await send(client, '第二句');
@@ -78,7 +78,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('load 的形状：items / deliveries / asks 三件套都在', async () => {
-        const h = makeRoom();
+        const h = makeChat();
         const client = makeClient(h);
         await send(client, '一句话');
 
@@ -90,7 +90,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('端口只暴露可 JSON 化的载荷（json-wire 下形状不变）', async () => {
-        const h = makeRoom({ reply: () => '好' });
+        const h = makeChat({ reply: () => '好' });
         const client = makeClient(h);
         await send(client, '你好');
 
@@ -101,7 +101,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('@ 规则通过端口生效：无 @ 只叫默认应答', async () => {
-        const h = makeRoom();
+        const h = makeChat();
         const client = makeClient(h);
         await send(client, '不点名');
 
@@ -115,8 +115,8 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
 describe('跨传输一致性', () => {
     it('同一场景在两种传输下产生相同的可观察结果', async () => {
         const run = async (wire: boolean) => {
-            const h = makeRoom({ reply: () => '同样的回答' });
-            const client = new DirectRoomClient(h, wire);
+            const h = makeChat({ reply: () => '同样的回答' });
+            const client = new DirectChatClient(h, wire);
             await send(client, '同一个问题');
 
             const snapshot = await client.load();

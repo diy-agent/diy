@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { compressTool, type CompressHost, type CompressOutcome } from '../../room-tools/src/compress';
+import { compressTool, type CompressHost, type CompressOutcome } from '../../chat-tools/src/compress';
 
 type ToolLike = { execute: (input: unknown, options?: unknown) => Promise<unknown> };
 

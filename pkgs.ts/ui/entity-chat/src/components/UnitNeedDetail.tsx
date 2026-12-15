@@ -23,7 +23,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 import type { UnitArtifact, UnitDetailView } from '@diy-agent/chat-transport-rpc';
 import { diy2 } from '../store';
 import { useUnitDetail } from '../useUnitDetail';
-import { useRoomArtifacts } from '../useUnitArtifacts';
+import { useChatArtifacts } from '../useUnitArtifacts';
 import { ArtifactRow } from './ArtifactRow';
 import { unitStatusMeta } from './unitStatus';
 
@@ -101,9 +101,9 @@ export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: str
     const [editError, setEditError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(chatId, unitId);
     // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
-    const { rows: allArtifacts } = useRoomArtifacts(chatId);
+    const { rows: allArtifacts } = useChatArtifacts(chatId);
     const artifacts = allArtifacts.filter((artifact) => artifact.unitId === unitId);
-    const roomLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
+    const chatLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
     return (
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
@@ -199,9 +199,9 @@ export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: str
                             </FoldRow>
                         )}
 
-                        {roomLevelCount > 0 && (
+                        {chatLevelCount > 0 && (
                             <div className="text-xs text-muted-foreground">
-                                另有 {roomLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
+                                另有 {chatLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
                             </div>
                         )}
 

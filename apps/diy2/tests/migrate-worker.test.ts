@@ -78,7 +78,7 @@ function legacySessionDb(dir: string): string {
         )
     `);
     store.db.prepare('INSERT INTO session_state VALUES (?,?,?,?,?,?,?,?)').run(
-        'room:1',
+        'chat:1',
         'bot:1',
         3,
         0,
@@ -91,7 +91,7 @@ function legacySessionDb(dir: string): string {
     store.db.close();
     mkdirSync(join(dir, 'sessions'), { recursive: true });
     writeFileSync(
-        join(dir, 'sessions', 'room_1__bot_1.json'),
+        join(dir, 'sessions', 'chat_1__bot_1.json'),
         JSON.stringify([{ message: { role: 'user', content: '文件里的' }, origin: 'public' }]),
         'utf8',
     );
@@ -305,12 +305,12 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
         }
         const sessions = readdirSync(join(dir, 'sessions'));
         expect(sessions).toContain('bot_1.jsonl'); // 2026-11-30 起会话按 bot 一个文件
-        expect(sessions).not.toContain('room_1__bot_1.json');
+        expect(sessions).not.toContain('chat_1__bot_1.json');
 
         // 备份目录里必须有 sessions（否则失败回滚只能救 DB，救不了正文）
         const batchRoot = join(dir, 'migration', 'run');
         const backupDir = readdirSync(batchRoot)[0]!;
-        expect(existsSync(join(batchRoot, backupDir, 'sessions', 'room_1__bot_1.json'))).toBe(true);
+        expect(existsSync(join(batchRoot, backupDir, 'sessions', 'chat_1__bot_1.json'))).toBe(true);
     });
 
     it('会话迁移失败 ⇒ 自动回滚 DB 与 sessions（页面拿到 rolledBack）', () => {

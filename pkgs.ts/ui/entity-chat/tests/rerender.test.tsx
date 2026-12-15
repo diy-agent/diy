@@ -49,18 +49,18 @@ vi.mock('../src/components/ChatRow', async () => {
     const actual = await vi.importActual<typeof import('../src/components/ChatRow')>('../src/components/ChatRow');
     // 用**本体**（未包 memo 的 `ChatRowView`）计数，外面只包一层 memo —— 与生产的
     // `memo(ChatRowView)` 同构。这一层量到的就是「父级有没有穿透进来」。
-    const Counting = memo(function CountingRoomRow(props: ComponentProps<typeof actual.ChatRowView>) {
-        tally.bump(`row:${props.room.id}`);
+    const Counting = memo(function CountingChatRow(props: ComponentProps<typeof actual.ChatRowView>) {
+        tally.bump(`row:${props.chat.id}`);
         return createElement(actual.ChatRowView, props);
     });
     return { ...actual, ChatRow: Counting };
 });
 
 const { Sidebar } = await import('../src/components/Sidebar');
-const { actions, setDiy2Client, useIsCurrentRoom, useChats } = await import('../src/store');
+const { actions, setDiy2Client, useIsCurrentChat, useChats } = await import('../src/store');
 const { registerNavSource } = await import('../src/nav');
 
-const rooms: Chat[] = [
+const chats: Chat[] = [
     { id: 'proj:diy', type: 'project', modelKey: 'm', ...{ name: 'diy', dir: '~/git/diy/diy' }, botIds: [] },
     {
         id: 'task:t-open',
@@ -93,9 +93,9 @@ const TREE_ROWS = ['proj:diy', 'task:t-open', 'stock-1'] as const;
 
 // ─── 探针：与侧栏一行用同一批 hook，但只订阅一个值 ────────────────────────────
 
-/** `useIsCurrentRoom` 的探针：只有这一行的「是不是当前」翻转时才会重渲 */
+/** `useIsCurrentChat` 的探针：只有这一行的「是不是当前」翻转时才会重渲 */
 function CurrentProbe({ id }: { id: string }) {
-    const current = useIsCurrentRoom(id);
+    const current = useIsCurrentChat(id);
     tally.bump(`probe:current:${id}`);
     return <span data-probe={`current:${id}`}>{current ? 'on' : 'off'}</span>;
 }
@@ -103,7 +103,7 @@ function CurrentProbe({ id }: { id: string }) {
 /** `useChats` 的探针：只在列表本身换了一份时重渲 */
 function ChatsProbe() {
     const list = useChats();
-    tally.bump('probe:rooms');
+    tally.bump('probe:chats');
     return <span data-probe="rooms">{list.length}</span>;
 }
 
@@ -136,11 +136,11 @@ async function renderAll(): Promise<void> {
 
 beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表
-    // 每次都回**新对象**（网络反序列化就是这样）：返回同一个 `rooms` 数组的话，
-    // `refresh` 之后 `state.rooms` 引用不变，「列表换了一份」这件事根本测不出来。
+    // 每次都回**新对象**（网络反序列化就是这样）：返回同一个 `chats` 数组的话，
+    // `refresh` 之后 `state.chats` 引用不变，「列表换了一份」这件事根本测不出来。
     setDiy2Client({
         chat: {
-            list: async () => rooms.map((room) => ({ ...room, ...{ ...room.data } })),
+            list: async () => chats.map((chat) => ({ ...chat, ...{ ...chat.data } })),
         },
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
@@ -173,9 +173,9 @@ afterEach(() => {
 describe('父级重渲不穿透到行', () => {
     it('基准：这一套计数确实量得到（列表换了一份时，三行都被穿透）', async () => {
         const mark = tally.mark();
-        // 改状态 → PATCH → refresh → `rooms` 整份换新（元素也是新对象）
+        // 改状态 → PATCH → refresh → `chats` 整份换新（元素也是新对象）
         await act(async () => {
-            await actions.setRoomStatus('task:t-open', 'open');
+            await actions.setChatStatus('task:t-open', 'open');
         });
         const count = tally.since(mark);
         for (const id of TREE_ROWS) expect(count(`row:${id}`)).toBeGreaterThan(0);
@@ -191,7 +191,7 @@ describe('父级重渲不穿透到行', () => {
         const count = tally.since(mark);
         // 父级重渲的证据：navContext 变了，注册来源的 render 被再调一次
         expect(count('probe:source')).toBeGreaterThan(0);
-        // 行一次都没进 render：`rooms` 引用没变、回调引用没变 → `memo` 全部跳过
+        // 行一次都没进 render：`chats` 引用没变、回调引用没变 → `memo` 全部跳过
         for (const id of TREE_ROWS) expect(count(`row:${id}`)).toBe(0);
     });
 
@@ -246,12 +246,12 @@ describe('行内那一格变了：单值订阅只通知该通知的', () => {
         expect(count('probe:source')).toBe(0);
     });
 
-    it('列表本身没换（只是高亮变了）时，订阅 rooms 的探针不动', async () => {
+    it('列表本身没换（只是高亮变了）时，订阅 chats 的探针不动', async () => {
         const mark = tally.mark();
         await act(async () => {
             actions.navigate({ page: 'task', id: 'task:t-open' });
         });
-        expect(tally.since(mark)('probe:rooms')).toBe(0);
+        expect(tally.since(mark)('probe:chats')).toBe(0);
     });
 });
 

@@ -16,8 +16,8 @@ import {
     type TurnSettlement,
 } from '@diy-agent/chat-core';
 import {
-    ROOM_SCENARIOS,
-    replayRoom,
+    CHAT_SCENARIOS,
+    replayChat,
     type FooterExpectation,
     type ChatReplay,
 } from '@diy-agent/entity-runtime/chat-scenarios';
@@ -351,7 +351,7 @@ function ChatCard({ index, result }: { index: number; result: ChatReplay }) {
 }
 
 function ChatSection() {
-    const results = ROOM_SCENARIOS.map((scenario) => replayRoom(scenario));
+    const results = CHAT_SCENARIOS.map((scenario) => replayChat(scenario));
     const broken = results.filter((result) => {
         const entries = buildTimeline(result.items, [], {}, turnsOf(result.endReasons));
         return checkPlacement(result, entries).some((placement) => !placement.ok);

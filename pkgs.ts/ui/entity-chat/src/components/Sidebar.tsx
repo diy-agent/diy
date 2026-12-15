@@ -59,7 +59,7 @@ export function Sidebar({
     onToggle: () => void;
     onCreateProject: () => void;
     onCreateTask: (projectId: string) => void;
-    onRequestDelete: (room: Chat) => void;
+    onRequestDelete: (chat: Chat) => void;
     /**
      * 底部的模型设置入口。**可选** —— 不传 = 不渲染。
      *
@@ -86,7 +86,7 @@ export function Sidebar({
      */
     widthMode?: 'own' | 'fill';
 }) {
-    // 壳只关心「当前地址」（来源们拿它判高亮）。rooms / 错误 / 会话这些不归它管：
+    // 壳只关心「当前地址」（来源们拿它判高亮）。chats / 错误 / 会话这些不归它管：
     // 整份快照会让每次 emit（包含别的房间来了一条消息）都把整张侧栏重铺一遍。
     const address = useAddress();
     const sources = useNavSources();

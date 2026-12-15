@@ -68,9 +68,9 @@ const Attachments = z.array(AttachmentRefInput).max(MAX_ATTACHMENTS_PER_MESSAGE)
 
 
 /**
- * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `rooms.*`。
+ * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `chats.*`。
  *
- * 以前三个动作挤在 `rooms.create/update/remove` 里，入参还得带 `type: 'task' | 'project'`——
+ * 以前三个动作挤在 `chats.create/update/remove` 里，入参还得带 `type: 'task' | 'project'`——
  * 一个泛型「建房」接口同时管两种域对象，正是「房」这层壳的语言。现在各归各的：
  * 建任务必须给 `projectId`（任务必须有归属），建项目给名字与目录。
  */
@@ -238,10 +238,10 @@ export const chatApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 发一条消息（受理即返；事件从 /rpc 的 room 流进来）。
+         * 发一条消息（受理即返；事件从 /rpc 的 chat 流进来）。
          *
          * `text` 允许为空**仅当带了附件**（只贴一张图、一个字不打是最常见的用法）——
-         * 这条判据在服务端（handler）和后端 room.say 两处都验：zod 只能看到「空串」，
+         * 这条判据在服务端（handler）和后端 chat.say 两处都验：zod 只能看到「空串」，
          * 看不出「有没有附件能顶上」。
          */
         chat: RpcSchema.unary({
@@ -644,13 +644,13 @@ export const recoveryApi = RpcSchema.group({
         /**
          * 恢复选中的那几条。
          *
-         * `rooms` / `runs` 分开传：房间里恢复的是「未投递消息」，工作流里恢复的是
+         * `chats` / `runs` 分开传：房间里恢复的是「未投递消息」，工作流里恢复的是
          * 「把 run 接着推下去」—— 两件事的后果不同（后者会真发指令让 bot 干活），
          * 合成一个 id 列表就没法只挑其中一类。
          */
         run: RpcSchema.unary({
             input: {
-                rooms: z.array(Id).optional().describe('要续跑未投递消息的房间 id'),
+                chats: z.array(Id).optional().describe('要续跑未投递消息的房间 id'),
             },
             output: Any,
         }),
@@ -876,7 +876,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
-    'chat.chat': '发一条消息（受理即返，事件从 room 流回来）；text 可空仅当带附件',
+    'chat.chat': '发一条消息（受理即返，事件从 chat 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.compact':
@@ -1137,7 +1137,7 @@ export const skillsApi = RpcSchema.group({
 });
 
 export const diy2Api = RpcSchema.group({
-    desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 room 流）',
+    desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
         info: RpcSchema.unary({ input: {}, output: Any }),
         tasks: tasksApi,

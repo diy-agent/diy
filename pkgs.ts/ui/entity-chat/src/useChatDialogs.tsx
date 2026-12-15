@@ -4,7 +4,7 @@
 // 那是设置页「角色」那一段的事（房间头的「角色」按钮导航过去，见 App.tsx 的 onManageRoles）。
 //
 // 为什么抽成 hook：这些弹窗**挂在哪由宿主决定**。整页 App 挂在根上，工作台挂在骨架
-// 外面 —— 两边的状态与动作都只来自 store（`rooms` / `selected` /
+// 外面 —— 两边的状态与动作都只来自 store（`chats` / `selected` /
 // `actions`），所以一份实现、两个宿主各调一次：
 //
 //     const dialogs = useChatDialogs();
@@ -39,7 +39,7 @@ export interface Dialogs {
     /** 在指定项目下建任务（侧栏项目行的「+」用它） */
     openTask: (projectId: string) => void;
     openSettings: () => void;
-    requestDelete: (room: Chat) => void;
+    requestDelete: (chat: Chat) => void;
 }
 
 /**
@@ -47,7 +47,7 @@ export interface Dialogs {
  * 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
  */
 export function useChatDialogs(): Dialogs {
-    const rooms = useChats();
+    const chats = useChats();
     const defaultModelKey = useDefaultModelKey();
     const [dialog, setDialog] = React.useState<Dialog>(null);
 
@@ -56,8 +56,8 @@ export function useChatDialogs(): Dialogs {
     const openSettings = React.useCallback(() => setDialog({ kind: 'settings' }), []);
     const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', chatId: target.id }), []);
 
-    const taskProject = dialog?.kind === 'task' ? rooms.find((item) => item.id === dialog.projectId) : undefined;
-    const deleteTarget = dialog?.kind === 'delete' ? rooms.find((item) => item.id === dialog.chatId) : undefined;
+    const taskProject = dialog?.kind === 'task' ? chats.find((item) => item.id === dialog.projectId) : undefined;
+    const deleteTarget = dialog?.kind === 'delete' ? chats.find((item) => item.id === dialog.chatId) : undefined;
 
     const element = (
         <>
@@ -71,7 +71,7 @@ export function useChatDialogs(): Dialogs {
                 <CreateTaskDialog
                     project={taskProject}
                     suggestedName={`新任务 ${
-                        rooms.filter((item) => item.projectId === dialog.projectId).length + 1
+                        chats.filter((item) => item.projectId === dialog.projectId).length + 1
                     }`}
                     onClose={() => setDialog(null)}
                     // 不 void：对话框要等"建成了"才关（失败留在对话框里重试）
@@ -80,8 +80,8 @@ export function useChatDialogs(): Dialogs {
             )}
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (
                 <ConfirmDeleteDialog
-                    room={deleteTarget}
-                    taskCount={rooms.filter((item) => item.projectId === dialog.chatId).length}
+                    chat={deleteTarget}
+                    taskCount={chats.filter((item) => item.projectId === dialog.chatId).length}
                     onClose={() => setDialog(null)}
                     onConfirm={() => void actions.deleteChat(dialog.chatId)}
                 />

@@ -12,7 +12,7 @@ import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
 const rows = { value: [] as UnitArtifact[] };
 
 vi.mock('../src/useUnitArtifacts', () => ({
-    useRoomArtifacts: () => ({ rows: rows.value, error: null }),
+    useChatArtifacts: () => ({ rows: rows.value, error: null }),
 }));
 
 const { ArtifactsView } = await import('../src/components/ArtifactsView');
@@ -36,12 +36,12 @@ function artifact(extra: Partial<UnitArtifact> = {}): UnitArtifact {
     };
 }
 
-const room = { id: 'task-1', type: 'task', name: '任务' } as never;
+const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('产物视图', () => {
     it('默认列表形态，五个形态开关都在', () => {
         rows.value = [artifact({ title: '四状态 UI demo' })];
-        const html = renderToStaticMarkup(<ArtifactsView room={room} />);
+        const html = renderToStaticMarkup(<ArtifactsView chat={chat} />);
         expect(html).toContain('四状态 UI demo');
         for (const label of ['列表', '按归属', '按种类', '按路径', '卡片']) expect(html).toContain(label);
         expect(html).toContain('产物 1');
@@ -52,7 +52,7 @@ describe('产物视图', () => {
             artifact({ id: 'a1', unitId: 'wf-ui', unitTitle: '四状态 UI', unitStatus: 'open', title: '需求里的产物' }),
             artifact({ id: 'a2', unitId: '', unitTitle: '', unitStatus: '', title: '任务级旧数据' }),
         ];
-        const html = renderToStaticMarkup(<ArtifactsView room={room} />);
+        const html = renderToStaticMarkup(<ArtifactsView chat={chat} />);
         expect(html).toContain('四状态 UI');
         expect(html).not.toContain('wf-ui');
         expect(html).not.toContain('任务级旧数据'); // 2026-11-30：不再有全局产物
@@ -69,7 +69,7 @@ describe('产物视图', () => {
                 unitStatus: 'closed',
             }),
         ];
-        const html = renderToStaticMarkup(<ArtifactsView room={room} />);
+        const html = renderToStaticMarkup(<ArtifactsView chat={chat} />);
         expect(html).toContain('还在做');
         expect(html).not.toContain('已完成需求的东西');
         expect(html).toContain('已完成 1 已收起');
@@ -77,7 +77,7 @@ describe('产物视图', () => {
 
     it('空账本说清楚怎么才会有产物', () => {
         rows.value = [];
-        const html = renderToStaticMarkup(<ArtifactsView room={room} />);
+        const html = renderToStaticMarkup(<ArtifactsView chat={chat} />);
         expect(html).toContain('还没有产物');
         expect(html).toContain('work_artifact');
     });

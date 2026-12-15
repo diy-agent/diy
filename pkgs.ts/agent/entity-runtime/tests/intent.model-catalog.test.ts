@@ -63,7 +63,7 @@ describe('模型接入只看目录', () => {
 
     it('会话 id 只影响请求头，不影响解析（不给也不炸）', () => {
         const withoutSession = modelOf('main@acme/fast') as unknown as { modelId?: string };
-        const withSession = modelOf('main@acme/fast', { sessionId: 'room-1' }) as unknown as { modelId?: string };
+        const withSession = modelOf('main@acme/fast', { sessionId: 'chat-1' }) as unknown as { modelId?: string };
         expect(withoutSession.modelId).toBe('fast');
         expect(withSession.modelId).toBe('fast');
     });

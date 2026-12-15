@@ -22,7 +22,7 @@ function makeStore(handler?: (call: Call) => Response | Promise<Response>) {
     const calls: Call[] = [];
     const pathOf = (owner: string): string => {
         const id = encodeURIComponent(owner);
-        return owner.startsWith('dlg:') ? `/api/drafts/${id}` : `/api/rooms/${id}/drafts`;
+        return owner.startsWith('dlg:') ? `/api/drafts/${id}` : `/api/chats/${id}/drafts`;
     };
     const run = async (call: Call): Promise<Response> => {
         calls.push(call);
@@ -72,7 +72,7 @@ describe('DraftStore', () => {
         await vi.advanceTimersByTimeAsync(600);
         const puts = calls.filter((call) => call.method === 'PUT');
         expect(puts).toHaveLength(1);
-        expect(puts[0]?.url).toBe('/api/rooms/proj%3Aa/drafts/composer');
+        expect(puts[0]?.url).toBe('/api/chats/proj%3Aa/drafts/composer');
         expect(JSON.parse(puts[0]?.body ?? '{}')).toEqual({ value: { text: '打到一半' } });
         expect(store.statusOf('proj:a')).toBe('saved');
     });
@@ -218,7 +218,7 @@ describe('DraftStore', () => {
         expect(store.hasDraft('proj:a')).toBe(true);
     });
 
-    it('不知道房间（owner 为空）时只存内存，不请求 /rooms//drafts', async () => {
+    it('不知道房间（owner 为空）时只存内存，不请求 /chats//drafts', async () => {
         const { store, calls } = makeStore();
         store.setValue('', 'ask:1', { text: '半填' });
         await store.flush('');
@@ -249,7 +249,7 @@ describe('DraftStore', () => {
         store.setText(owner, 'desc', '要做到什么程度算完成…');
         await vi.advanceTimersByTimeAsync(600);
         const put = calls.find((call) => call.method === 'PUT');
-        // 房间草稿是 /rooms/:id/drafts；对话框没有实体 id，不能请求一个不存在的房间
+        // 房间草稿是 /chats/:id/drafts；对话框没有实体 id，不能请求一个不存在的房间
         expect(put?.url).toBe('/api/drafts/dlg%3Acreate-task%3Aproj%3Adiy/desc');
 
         store.clear(owner, 'desc');

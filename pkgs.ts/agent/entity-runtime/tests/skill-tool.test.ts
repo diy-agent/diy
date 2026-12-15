@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { createSkillCatalog } from '@diy-agent/skills';
 
 import { skillLookupOf } from '../src/skill-lookup';
-import { skillTool } from '../../room-tools/src/skills';
+import { skillTool } from '../../chat-tools/src/skills';
 
 const root = mkdtempSync(join(tmpdir(), 'skill-tool-'));
 const globalRoot = join(root, 'agents');

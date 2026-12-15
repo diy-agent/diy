@@ -2,7 +2,7 @@
 //
 // 用户原话（这一版的来由）：
 //   「把启动时的提示 dialog 改为标题栏提示卡，横在标题栏下方，可以展开那种，
-//    不阻碍我们导航到对应的 room 进行观测是否真的要启动……展开后可以点击列表中的
+//    不阻碍我们导航到对应的 chat 进行观测是否真的要启动……展开后可以点击列表中的
 //    会话导航到对应对话，查看后可以勾选启动或不启动。」
 //
 // 所以它**不是**模态框，而是壳内的一条通知栏：
@@ -24,7 +24,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 
 /** 一条「还有活在排队」的房间（服务端 `diy2.recovery.list`） */
-interface RecoverableRoom {
+interface RecoverableChat {
     id: string;
     title: string;
     messages: number;
@@ -34,7 +34,7 @@ interface RecoverableRoom {
 
 
 interface RecoveryList {
-    rooms: RecoverableRoom[];
+    chats: RecoverableChat[];
 }
 
 type Phase = 'loading' | 'idle' | 'running' | 'done';
@@ -68,8 +68,8 @@ const DISMISS_KEY = 'diy2:recovery:dismissed';
 
 /** 清单指纹：按 id 排序拼串。内容没变 = 还是同一批，不该再打扰 */
 function fingerprintOf(list: RecoveryList): string {
-    const rooms = list.rooms.map((room) => room.id).sort();
-    return JSON.stringify(rooms);
+    const chats = list.chats.map((chat) => chat.id).sort();
+    return JSON.stringify(chats);
 }
 
 function readDismissed(): string | null {
@@ -107,8 +107,8 @@ const view: {
     /** 用户跳过 / 恢复完：本进程内不再显示（跳过还写 `sessionStorage`，跨刷新记住，见 `DISMISS_KEY`） */
     dismissed: boolean;
     /** 勾选：`null` = 还没初始化（缺省全选，最常见的选择是「接着上次继续」） */
-    checkedRooms: Set<string> | null;
-} = { expanded: false, cached: null, dismissed: false, checkedRooms: null };
+    checkedChats: Set<string> | null;
+} = { expanded: false, cached: null, dismissed: false, checkedChats: null };
 
 export function RecoveryNotice() {
     /*
@@ -116,7 +116,7 @@ export function RecoveryNotice() {
      * **真值在 `view`** —— 组件重挂载时从这里读回来。
      */
     const [phase, setPhase] = useState<Phase>(view.cached === null ? 'loading' : 'idle');
-    const [data, setData] = useState<RecoveryList>(view.cached ?? { rooms: [] });
+    const [data, setData] = useState<RecoveryList>(view.cached ?? { chats: [] });
     const [, bump] = useState(0);
     const redraw = useCallback(() => {
         bump((value) => value + 1);
@@ -137,7 +137,7 @@ export function RecoveryNotice() {
                  */
                 view.cached ??= list;
                 // 缺省全选
-                view.checkedRooms ??= new Set(view.cached.rooms.map((room) => room.id));
+                view.checkedChats ??= new Set(view.cached.chats.map((chat) => chat.id));
                 /*
                  * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
                  * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
@@ -165,7 +165,7 @@ export function RecoveryNotice() {
         setPhase('running');
         try {
             await diy2.recovery.run({
-                rooms: [...(view.checkedRooms ?? [])],
+                chats: [...(view.checkedChats ?? [])],
             });
         } catch {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
@@ -185,11 +185,11 @@ export function RecoveryNotice() {
         return next;
     };
 
-    const checkedRooms = view.checkedRooms ?? new Set<string>();
-    const total = data.rooms.length;
+    const checkedChats = view.checkedChats ?? new Set<string>();
+    const total = data.chats.length;
     if (view.dismissed || phase === 'loading' || (phase === 'idle' && total === 0)) return null;
 
-    const selected = checkedRooms.size;
+    const selected = checkedChats.size;
 
     return (
         <div className="wb-banner wb-banner-notice" role="status">
@@ -232,37 +232,37 @@ export function RecoveryNotice() {
 
             {view.expanded ? (
                 <div className="wb-banner-notice-body">
-                    {data.rooms.length === 0 ? null : (
+                    {data.chats.length === 0 ? null : (
                         <section className="flex flex-col gap-1">
                             <h3 className="text-xs font-medium text-muted-foreground">还有消息没处理</h3>
-                            {data.rooms.map((room) => (
-                                <div key={room.id} className="flex items-center gap-2 text-sm">
+                            {data.chats.map((chat) => (
+                                <div key={chat.id} className="flex items-center gap-2 text-sm">
                                     {/* 复选框 = 决定恢复它；点名字 = 过去看 —— 两件事分开 */}
                                     <Checkbox
-                                        aria-label={`恢复 ${room.title}`}
-                                        checked={checkedRooms.has(room.id)}
+                                        aria-label={`恢复 ${chat.title}`}
+                                        checked={checkedChats.has(chat.id)}
                                         onCheckedChange={() => {
-                                            view.checkedRooms = toggle(checkedRooms, room.id);
+                                            view.checkedChats = toggle(checkedChats, chat.id);
                                             redraw();
                                         }}
                                     />
                                     <button
                                         className="truncate text-left underline-offset-2 hover:underline"
                                         onClick={() => {
-                                            navigate(chatAddressOf({ id: room.id }));
+                                            navigate(chatAddressOf({ id: chat.id }));
                                         }}
                                         title="点开看看它到底在等什么（不会启动）"
                                     >
-                                        {room.title}
+                                        {chat.title}
                                     </button>
-                                    <Badge variant="secondary">{room.messages} 条</Badge>
+                                    <Badge variant="secondary">{chat.messages} 条</Badge>
                                     {/*
                                      * 「多久没动静」：服务端只把**确实静了很久**的算进清单，
                                      * 所以这里的时长就是「它卡了多久」。写成人话，不用毫秒数。
                                      */}
-                                    {room.idleMs === undefined ? null : (
+                                    {chat.idleMs === undefined ? null : (
                                         <span className="text-xs text-muted-foreground">
-                                            {idleTextOf(room.idleMs)}
+                                            {idleTextOf(chat.idleMs)}
                                         </span>
                                     )}
                                 </div>

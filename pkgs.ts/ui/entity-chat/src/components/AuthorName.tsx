@@ -4,7 +4,7 @@
 // 所以跨房间发言时要显示成「它所属的任务 / 项目名」，而不是出生模板名 ——
 // 否则一个房间里会出现好几个「任务助手」，谁也分不清谁是谁。
 //
-// 分工：图标由 `BotAvatar` 按 `homeRoomId` 决定（folder / list / bot），这里只管名字。
+// 分工：图标由 `BotAvatar` 按 `homeChatId` 决定（folder / list / bot），这里只管名字。
 // 拿不到归属（老数据 / 全局助手 / 人类）就退回作者自己的名字，不伪造。
 
 import { botDisplayName, type Author } from '@diy-agent/chat-core';

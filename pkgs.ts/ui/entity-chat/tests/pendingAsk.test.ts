@@ -11,7 +11,7 @@ describe('侧栏 ? 的合并规则', () => {
         expect(mergePendingAsks({ a: 2, b: 1 }, { a: 0 }, 'a')).toEqual({ b: 1 });
     });
 
-    it('正在看且流已热：流先说新提问，不必等 /rooms 追上', () => {
+    it('正在看且流已热：流先说新提问，不必等 /chats 追上', () => {
         expect(mergePendingAsks({}, { a: 3 }, 'a')).toEqual({ a: 3 });
     });
 

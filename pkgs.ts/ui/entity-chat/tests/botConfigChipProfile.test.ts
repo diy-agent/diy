@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { BotProfile } from '../src/store';
-import { middleTruncate, profileOfRoom } from '../src/components/BotConfigChip';
+import { middleTruncate, profileOfChat } from '../src/components/BotConfigChip';
 import type { Chat } from '../src/model';
 
 function profile(id: string, type: string, modelKey: string): BotProfile {
@@ -25,20 +25,20 @@ function profile(id: string, type: string, modelKey: string): BotProfile {
 }
 
 // 老库顺序：同类型的第一个不是本房间用的那个
-const roles = [profile('p-other', 'task', 'other/model'), profile('p-room', 'task', 'room/model')];
+const roles = [profile('p-other', 'task', 'other/model'), profile('p-chat', 'task', 'chat/model')];
 
-describe('profileOfRoom', () => {
+describe('profileOfChat', () => {
     // 2026-12-14（#73）：成员表删了，一房一 bot —— 直接按 `botId` 取它的 profile。
     // （原先两条按成员反查的用例随「成员」概念一起退役：老库里 botId 就是 profile id，
     //   那条路径现在与下一条等价。）
     it('按 botId 取（容器那个 bot 的 profile）', () => {
-        const room = { id: 'r', type: 'task', botId: 'p-room' } satisfies Chat;
-        expect(profileOfRoom(room, roles)?.id).toBe('p-room');
+        const chat = { id: 'r', type: 'task', botId: 'p-chat' } satisfies Chat;
+        expect(profileOfChat(chat, roles)?.id).toBe('p-chat');
     });
 
     it('没有 bot（空 botId）才退回类型模板', () => {
-        const room = { id: 'r', type: 'task', botId: '' } satisfies Chat;
-        expect(profileOfRoom(room, roles)?.id).toBe('p-other');
+        const chat = { id: 'r', type: 'task', botId: '' } satisfies Chat;
+        expect(profileOfChat(chat, roles)?.id).toBe('p-other');
     });
 });
 

@@ -28,14 +28,14 @@ describe('标题栏活动指示器', () => {
     });
 
     it('Bot 计数按运行房间计，与弹出列表项目一致', async () => {
-        const rooms: Chat[] = [
+        const chats: Chat[] = [
             { id: 'task:one', type: 'task', modelKey: 'm', ...{ title: '一号', status: 'open' }, botIds: [] },
             { id: 'task:closed', type: 'task', modelKey: 'm', ...{ title: '已关闭', status: 'closed' }, botIds: [] },
             { id: 'proj:one', type: 'project', modelKey: 'm', ...{ name: '项目' }, botIds: [] },
         ];
         let listener: ((frame: never) => void) | undefined;
         setDiy2Client({
-            chat: { list: async () => rooms, bots: async () => [] },
+            chat: { list: async () => chats, bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             subscribeActivity: (onFrame: (frame: never) => void) => {
                 listener = onFrame;
@@ -63,14 +63,14 @@ describe('标题栏活动指示器', () => {
     });
 
     it('「算不算 Bot 在跑」只有一个判据：closed / 0 不算', () => {
-        const room = (type: Chat['type'], status?: string): Chat =>
+        const chat = (type: Chat['type'], status?: string): Chat =>
             ({ id: `${type}:x`, type, modelKey: 'm', ...{ title: 'x', status }, botIds: [] }) as Chat;
 
-        expect(isRunningSession(room('task', 'open'), 2)).toBe(true);
-        expect(isRunningSession(room('task', 'closed'), 2)).toBe(false);
-        expect(isRunningSession(room('task', 'open'), 0)).toBe(false);
+        expect(isRunningSession(chat('task', 'open'), 2)).toBe(true);
+        expect(isRunningSession(chat('task', 'closed'), 2)).toBe(false);
+        expect(isRunningSession(chat('task', 'open'), 0)).toBe(false);
         // 项目房间自己也有成员与轮次（用户 2026-11-26「项目也是 bot」）——
         // 侧栏项目行会为它亮呼吸点（ChatRow），数字不数它就是「行上亮着、计数说 0」
-        expect(isRunningSession(room('project'), 2)).toBe(true);
+        expect(isRunningSession(chat('project'), 2)).toBe(true);
     });
 });

@@ -135,7 +135,7 @@ export const settingsPage = definePage({
 });
 
 /**
- * 「所有房间」页（2026-11-29）：四颗 room 状态计数的**第三级**。
+ * 「所有房间」页（2026-11-29）：四颗 chat 状态计数的**第三级**。
  *
  * 为什么是真 page 而不是 Sheet：判据是可寻址 / 可刷新 / 可开第二个（见 `status.ts` 头注）。
  * 单区域页 —— 它只回答一件事「哪些房间在等你 / 出错 / 在跑 / 有未读，各有什么动作」。
@@ -219,7 +219,7 @@ function ChatBody() {
  * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `unit:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     return (
         <div className="wb-chat">
             <EntityChatApp
@@ -286,10 +286,10 @@ function SettingsBody() {
  * **不传 `onClose`**：面板右上角自带一个 X，与区域的折叠按钮位置重叠且动作相同
  * （都是把这块收起来）。收起归布局管，内容不再自带第二个入口。
  */
-function TaskDetail({ room }: { room: Chat }) {
+function TaskDetail({ chat }: { chat: Chat }) {
     return (
         <div className="wb-fill">
-            <TaskPanel room={room} />
+            <TaskPanel chat={chat} />
         </div>
     );
 }
@@ -301,14 +301,14 @@ function TaskDetail({ room }: { room: Chat }) {
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
 function UnitsBody() {
-    const room = useSelectedChat();
-    if (!room) return <Empty>没有选中房间</Empty>;
+    const chat = useSelectedChat();
+    if (!chat) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
             {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenUnit ——
                 详情只跟卡片走。`unit-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
                 `unit:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
-            <UnitBoardView room={room} />
+            <UnitBoardView chat={chat} />
         </div>
     );
 }
@@ -316,19 +316,19 @@ function UnitsBody() {
 /**
  * 房间信息（项目页 / 未知类型页共用）：id / type / 域字段长什么样 —— 只读。
  *
- * 2026-12-11 u248：`room.data` 那一层已经没了（域字段摊在行上），所以这里把骨架三样
+ * 2026-12-11 u248：`chat.data` 那一层已经没了（域字段摊在行上），所以这里把骨架三样
  * （id / type / members）去掉，剩下的全是域字段 —— 调试时想知道「这行到底带了什么」看它。
  */
-function InfoCard({ room }: { room: Chat }) {
-    const { id: _id, type: _type, botId: _botId, ...fields } = room;
+function InfoCard({ chat }: { chat: Chat }) {
+    const { id: _id, type: _type, botId: _botId, ...fields } = chat;
     const data = Object.entries(fields);
     return (
         <div className="wb-info">
             <dl>
                 <dt>id</dt>
-                <dd>{room.id}</dd>
+                <dd>{chat.id}</dd>
                 <dt>type</dt>
-                <dd>{room.type}</dd>
+                <dd>{chat.type}</dd>
             </dl>
             <div className="wb-info-title">data</div>
             {data.length === 0 ? (
@@ -350,15 +350,15 @@ function InfoCard({ room }: { room: Chat }) {
 /**
  * 详情区：任务页给真任务面板，其它页给只读信息卡。
  *
- * 判据用 `page.type`（页模板）而不是 `room.type` —— 页模板是 `pageFor` 算出来的，
+ * 判据用 `page.type`（页模板）而不是 `chat.type` —— 页模板是 `pageFor` 算出来的，
  * 同一个房间将来可能被别的东西覆盖成另一页；两处各判一次迟早对不上。未知类型
  * 落到 generic 页，自然拿到信息卡，不会拿到一个会写数据的任务面板。
  */
 function DetailArea() {
     const api = useWb();
-    const room = useSelectedChat();
-    if (!room) return <Empty>没有选中房间</Empty>;
-    return api.page.type === 'task' ? <TaskDetail room={room} /> : <InfoCard room={room} />;
+    const chat = useSelectedChat();
+    if (!chat) return <Empty>没有选中房间</Empty>;
+    return api.page.type === 'task' ? <TaskDetail chat={chat} /> : <InfoCard chat={chat} />;
 }
 
 /**
@@ -383,14 +383,14 @@ function AssetsArea() {
 /** 诊断：这一页是谁、区域怎么开、偏好在哪 —— 排错时第一眼要看的东西 */
 function DiagArea() {
     const api = useWb();
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     return (
         <div className="wb-info">
             <dl className="wb-kv">
                 <dt>页类型</dt>
                 <dd>{api.page.type}</dd>
                 <dt>房间</dt>
-                <dd>{room?.id ?? '—'}</dd>
+                <dd>{chat?.id ?? '—'}</dd>
                 <dt>偏好键</dt>
                 <dd>
                     <code>workbench:{api.page.type}</code>
@@ -462,11 +462,11 @@ function Empty({ children }: { children: string }) {
  * 而它往往是**整个任务共用**的东西 —— 层级太低等于找不到。
  */
 function ArtifactsBody() {
-    const room = useSelectedChat();
-    if (!room) return <Empty>没有选中房间</Empty>;
+    const chat = useSelectedChat();
+    if (!chat) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
-            <ArtifactsView room={room} />
+            <ArtifactsView chat={chat} />
         </div>
     );
 }

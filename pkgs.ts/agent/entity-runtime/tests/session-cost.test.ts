@@ -86,7 +86,7 @@ async function runTurn(
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
         const session = new TurnEngine({
-            bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeRoomId: 'room-1' },
+            bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeChatId: 'chat-1' },
             // 三段式：account@provider/model（少一段 = 解析不出，价目永远查不到）
             modelKey: 'main@acme/small-1',
             allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
@@ -153,7 +153,7 @@ describe('压缩成本预估（compactEstimate）', () => {
             } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
             const session = new TurnEngine({
-                bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeRoomId: 'room-1' },
+                bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeChatId: 'chat-1' },
                 modelKey: 'main@acme/small-1',
                 allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
                 run,

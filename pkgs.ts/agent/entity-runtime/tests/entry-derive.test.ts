@@ -35,18 +35,18 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
             item({ id: 'u-1', seq: 1, at: 10, text: '跑一下' }),
             item({ id: 'msg-t#1', seq: 2, at: 20, text: '这是 bot 的轮内产出' }),
             item({
-                id: 'c-turn-1-room:1',
+                id: 'c-turn-1-chat:1',
                 seq: 3,
                 at: 30,
                 text: '做完了',
-                author: { id: 'room:1', name: 'diy', color: '#111', role: 'bot' },
-                source: { kind: 'bot', botId: 'room:1', label: 'diy' },
+                author: { id: 'chat:1', name: 'diy', color: '#111', role: 'bot' },
+                source: { kind: 'bot', botId: 'chat:1', label: 'diy' },
             }),
         ] as never);
 
         expect(entries.map((entry) => entry.kind)).toEqual(['say', 'conclusion']);
         expect(entries[0]).toMatchObject({ kind: 'say', messageId: 'u-1', text: '跑一下', seq: 1 });
-        expect(entries[1]).toMatchObject({ kind: 'conclusion', botId: 'room:1', name: 'diy', text: '做完了', seq: 2 });
+        expect(entries[1]).toMatchObject({ kind: 'conclusion', botId: 'chat:1', name: 'diy', text: '做完了', seq: 2 });
     });
 
     it('scope:trace 的 say 不进日志（迁移 084 标的早期孤儿条目），结论不受影响', () => {
@@ -54,11 +54,11 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
             item({ id: 'u-1', seq: 1, at: 10, text: '这句进过日志' }),
             { ...item({ id: 'u-2', seq: 2, at: 20, text: '这句从没进过日志' }), scope: 'trace' },
             item({
-                id: 'c-turn-1-room:1',
+                id: 'c-turn-1-chat:1',
                 seq: 3,
                 at: 30,
                 text: '结论照旧进',
-                source: { kind: 'bot', botId: 'room:1', label: 'diy' },
+                source: { kind: 'bot', botId: 'chat:1', label: 'diy' },
             }),
         ] as never);
         expect(entries.map((entry) => entry.text)).toEqual(['这句进过日志', '结论照旧进']);
@@ -71,11 +71,11 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
             item({ id: 'u-1', seq: 1, at: 10, text: '第一句' }),
             item({ id: 'u-2', seq: 2, at: 20, text: '第二句' }),
             item({
-                id: 'c-turn-1-room:1',
+                id: 'c-turn-1-chat:1',
                 seq: 3,
                 at: 5, // 早于两句，但它是最后落的
                 text: '结论',
-                source: { kind: 'bot', botId: 'room:1', label: 'diy' },
+                source: { kind: 'bot', botId: 'chat:1', label: 'diy' },
             }),
         ] as never);
         expect(entries.map((entry) => entry.text)).toEqual(['第一句', '第二句', '结论']);

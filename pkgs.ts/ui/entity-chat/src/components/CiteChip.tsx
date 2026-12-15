@@ -53,15 +53,15 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     return { kind, value: url.slice(colon + 1) };
 }
 
-function taskByNumber(rooms: readonly Chat[], number: string): Chat | undefined {
-    return rooms.find((room) => String(taskNumberOf(room)) === number);
+function taskByNumber(chats: readonly Chat[], number: string): Chat | undefined {
+    return chats.find((chat) => String(taskNumberOf(chat)) === number);
 }
 
-function roomTitleOf(room: Chat): string {
-    // 名字就在行上（2026-12-11 u248：`room.data` 那一层没了）
-    const title = room.title;
+function chatTitleOf(chat: Chat): string {
+    // 名字就在行上（2026-12-11 u248：`chat.data` 那一层没了）
+    const title = chat.title;
     if (typeof title === 'string' && title.trim() !== '') return title.trim();
-    return room.id;
+    return chat.id;
 }
 
 /** 需求卡的数据（`units.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
@@ -120,13 +120,13 @@ function shortLine(text: string, max = 26): string {
  * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
  */
 function GoalChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     const [, force] = React.useState(0);
     React.useEffect(() => {
-        if (room === undefined) return;
-        ensureGoals(room.id, () => force((value) => value + 1));
-    }, [room?.id]);
-    const detail = room === undefined ? undefined : goalOf(room.id, number);
+        if (chat === undefined) return;
+        ensureGoals(chat.id, () => force((value) => value + 1));
+    }, [chat?.id]);
+    const detail = chat === undefined ? undefined : goalOf(chat.id, number);
 
     const onOpen = (): void => {
         if (detail === undefined) return;
@@ -166,10 +166,10 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
  * 实体时改用更短的可读名，拿不到就原样显示（**不假装认得出**）。
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
-    const rooms = useChats();
+    const chats = useChats();
     // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
-    const room = useSelectedChat();
-    const repo = typeof room?.repo === 'string' ? room.repo : undefined;
+    const chat = useSelectedChat();
+    const repo = typeof chat?.repo === 'string' ? chat.repo : undefined;
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
@@ -178,11 +178,11 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {
-        const room = taskByNumber(rooms, target.value);
-        const title = room === undefined ? undefined : roomTitleOf(room);
+        const chat = taskByNumber(chats, target.value);
+        const title = chat === undefined ? undefined : chatTitleOf(chat);
         const onOpen = (): void => {
             // 2026-12-12 用户：不改当前页面，只在侧栏导航树里框选到那个任务
-            if (room !== undefined) locateTask(target.value);
+            if (chat !== undefined) locateTask(target.value);
         };
         /*
          * 找不到时**卡片自己说清楚**（2026-12-12 用户：「##44 不行，是被删了？」）：
@@ -193,18 +193,18 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
             <InlineCitation>
                 <InlineCitationCard>
                     <InlineCitationCardTrigger
-                        className={`mx-0.5 font-normal ${room === undefined ? 'text-muted-foreground line-through decoration-muted-foreground/50' : ''}`}
-                        onClick={room === undefined ? undefined : onOpen}
+                        className={`mx-0.5 font-normal ${chat === undefined ? 'text-muted-foreground line-through decoration-muted-foreground/50' : ''}`}
+                        onClick={chat === undefined ? undefined : onOpen}
                         title={
-                            room === undefined
+                            chat === undefined
                                 ? `任务 ##${target.value} 不在当前列表（可能已删除 / 还没加载）`
                                 : `任务 ##${target.value} · 点击在侧栏定位`
                         }
                     >
-                        {room === undefined ? label : `t${target.value} ${title ?? ''}`}
+                        {chat === undefined ? label : `t${target.value} ${title ?? ''}`}
                     </InlineCitationCardTrigger>
                     <InlineCitationCardBody>
-                        {room === undefined ? (
+                        {chat === undefined ? (
                             <InlineCitationSource
                                 title={`任务 t${target.value} · 不在当前列表`}
                                 description="可能已删除，或者这个实例还没加载到它（换实例 / 换数据根就会这样）。"

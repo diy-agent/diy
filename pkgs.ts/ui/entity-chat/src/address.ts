@@ -1,10 +1,10 @@
 // address.ts —— 「现在在看哪儿」的唯一真相：一个能直接写进地址栏的**普通路径**。
 //
-// 为什么是 `/room/task/t-001` 而不是 `#/room/task/t-001`：
+// 为什么是 `/chat/task/t-001` 而不是 `#/chat/task/t-001`：
 //   diy2 的 UI 由我们自己的 node HTTP server 提供，两条路都已经做了 SPA 回退 ——
 //     dev  ：vite 以 middleware 挂进同一个 server，`appType:'spa'`（server/dev.ts:52）；
 //     prod ：static.ts「命中文件就发，否则回退 index.html」（server/static.ts:66-68）。
-//   于是 `/room/xxx` 刷新时服务器给的就是 index.html，有没有 `#` 都能直达。
+//   于是 `/chat/xxx` 刷新时服务器给的就是 index.html，有没有 `#` 都能直达。
 //   hash 唯一的好处是「不会发给服务器」，这一条我们不需要；代价却是地址栏里永远有一段 `#`，
 //   复制、grep、贴进 issue 都难看。
 //
@@ -13,18 +13,18 @@
 //      以它开头的地址永远到不了页面。
 //   2. 不能和真实静态文件同名（`/perf.html`、`/assets/x.js`、`/favicon.ico`）：
 //      static.ts 先查磁盘，命中就直接发文件，页面根本不会启动。所以 page 段用
-//      `room` / `task-run` 这类词，别用带扩展名或和产物撞名的词。
+//      `chat` / `task-run` 这类词，别用带扩展名或和产物撞名的词。
 //
-// 形状是 `/<page>/<kind>/<local>`：room id 的写法本来就是 `kind:local`（`task:t-001`、
+// 形状是 `/<page>/<kind>/<local>`：chat id 的写法本来就是 `kind:local`（`task:t-001`、
 // `proj:diy`），把那个冒号换成路径分隔符 —— 于是
 //
-//     proj:diy            → /room/proj/diy
-//     task:t-001          → /room/task/t-001
-//     task-mf3k2ab        → /room/task-mf3k2ab      （运行时新建的 id 没有冒号，就一段）
-//     task:projects/1/tasks/1 → /room/task/projects%2F1%2Ftasks%2F1
+//     proj:diy            → /chat/proj/diy
+//     task:t-001          → /chat/task/t-001
+//     task-mf3k2ab        → /chat/task-mf3k2ab      （运行时新建的 id 没有冒号，就一段）
+//     task:projects/1/tasks/1 → /chat/task/projects%2F1%2Ftasks%2F1
 //
 // **只换第一个冒号**，这是可逆的关键：如果反过来「只要多段就把第一段当 kind」，
-// 那 /room/a/b 既可能是 id `a:b` 也可能是 id `a/b`，两种拼法指向不同房间，地址就不再
+// 那 /chat/a/b 既可能是 id `a:b` 也可能是 id `a/b`，两种拼法指向不同房间，地址就不再
 // 唯一决定位置了。所以规则必须是「有冒号才展开」，encode 侧产出什么、decode 侧就认什么。
 // 顺带的好处：老的 `/room/task:t-001`（单段、冒号没转）在同一套规则下仍然解析得回来，
 // 已经贴出去的链接不会烂。
@@ -34,9 +34,9 @@
 
 /** 一个可寻址的位置。page 不枚举：插件贡献的条目也得能寻址。 */
 export interface NavAddress {
-    /** 页类型。现在只有一个（`room`），将来是 `task-run` / `project` … */
+    /** 页类型。现在只有一个（`chat`），将来是 `task-run` / `project` … */
     page: string;
-    /** 该领域内的稳定 id（就是 room id；**不再单存 kind**，见下） */
+    /** 该领域内的稳定 id（就是 chat id；**不再单存 kind**，见下） */
     id: string;
 }
 
@@ -46,10 +46,10 @@ export const DEFAULT_PAGE = 'chat';
 /**
  * 已注册的页类型。地址里出现没注册的页 = 坏地址（手改的、插件卸载后的旧链接）。
  *
- * 现在只有 `room`；将来插件贡献页面时调 `registerPage` 加进来 —— 这跟侧栏插槽是同
+ * 现在只有 `chat`；将来插件贡献页面时调 `registerPage` 加进来 —— 这跟侧栏插槽是同
  * 一个原则：**壳认得的位置才有位置**，而不是地址里写什么就认什么。
  */
-// task / project 是 entity-chat 自己的实体页（2026-12-02 起 room 不再是对外地址）；
+// task / project 是 entity-chat 自己的实体页（2026-12-02 起 chat 不再是对外地址）；
 // 其他业务页仍由宿主 registerPage 注册。
 const knownPages = new Set<string>([DEFAULT_PAGE, 'task', 'project']);
 
@@ -69,13 +69,13 @@ export function addressOf(page: string, id: string): NavAddress {
     return { page, id };
 }
 
-/** id 里 kind 与 local 的分隔符（room id 的既有写法，不改数据层） */
+/** id 里 kind 与 local 的分隔符（chat id 的既有写法，不改数据层） */
 const KIND = ':';
 
 /**
  * 单个路径段的转义：只处理会破坏「分段 / 查询 / 片段」的字符。
  *
- * 不用 `encodeURIComponent` 的理由：它把 `:` 也编成 `%3A`，`/room/task%3At-001` 读不出来，
+ * 不用 `encodeURIComponent` 的理由：它把 `:` 也编成 `%3A`，`/chat/task%3At-001` 读不出来，
  * 而 `:` 在路径段里是合法字符（RFC 3986 pchar 含 ':'）。
  * 中文也不转：浏览器地址栏会显示原文，`location.pathname` 拿回来是已编码的，decode 后一致。
  * 但 `/` **必须**转义 —— 否则 local 里那个斜杠（`task:projects/1/tasks/1`）会被当成
@@ -85,8 +85,8 @@ const KIND = ':';
  * 点段的转义前缀。
  *
  * 为什么不用 `%2E`：WHATWG URL 规范把「`%2E` 单段」和「`.`」一样视为 *single-dot
- * path segment*，浏览器处理时**直接忽略那一段** —— `/room/%2E/x` 在地址栏里会变成
- * `/room/x`，id 从 `.:x` 静默变成 `x`（指错房间）。`%2E%2E` 同理，还会往上跳一层。
+ * path segment*，浏览器处理时**直接忽略那一段** —— `/chat/%2E/x` 在地址栏里会变成
+ * `/chat/x`，id 从 `.:x` 静默变成 `x`（指错房间）。`%2E%2E` 同理，还会往上跳一层。
  *
  * 换个不带点的前缀：`.` → `~.`、`..` → `~..`。`~` 是 pchar，浏览器不会碰；decode 侧
  * 只认**原文**以 `~` 开头且整体就是点段的情况，所以 id 真的是 `~.` 时也有救（`~` 在
@@ -134,7 +134,7 @@ function decodeSegment(raw: string): string {
     return decode(raw);
 }
 
-/** `/room/task/t-001` —— 直接给 `history.pushState` 和 `<a href>` 用 */
+/** `/chat/task/t-001` —— 直接给 `history.pushState` 和 `<a href>` 用 */
 export function formatAddress(address: NavAddress): string {
     return `/${encodeSegment(address.page)}/${formatId(address.id)}`;
 }
@@ -149,7 +149,7 @@ export function parseAddress(pathname: string): NavAddress | undefined {
     // 查询串和片段不属于地址（`?debug=1` 之类不影响「在看哪儿」）
     const path = (pathname.split('#')[0] ?? '').split('?')[0] ?? '';
     const parts = path.split('/').filter((part) => part !== '');
-    // 至少两段：page + id。只有 `/room` 不构成位置（没有 id 不知道该看哪个）
+    // 至少两段：page + id。只有 `/chat` 不构成位置（没有 id 不知道该看哪个）
     if (parts.length < 2) return undefined;
     const rawPage = decodeSegment(parts[0]!);
     // 老链接兼容：`/room/...` 是 Room → Chat 改名之前的写法 —— 一律归一到 `chat`，
@@ -157,7 +157,7 @@ export function parseAddress(pathname: string): NavAddress | undefined {
     const page = rawPage === 'room' ? DEFAULT_PAGE : rawPage;
     const segments = parts.slice(1).map((part) => decodeSegment(part));
     // 两段以上 = `kind/local`，用冒号拼回 id；单段 = 整个 id（`task-mf3k2ab`、老地址
-    // `/room/task:t-001`）。三段以上时后面全是 local —— 它内部的 `/` 在 encode 侧已被
+    // `/chat/task:t-001`）。三段以上时后面全是 local —— 它内部的 `/` 在 encode 侧已被
     // 转义成 `%2F`，所以这里能确定「第二段之后都属于 local」，不存在歧义。
     const id = segments.length === 1 ? segments[0]! : `${segments[0]!}${KIND}${segments.slice(1).join('/')}`;
     if (page === '' || id === '') return undefined;
@@ -168,7 +168,7 @@ export function parseAddress(pathname: string): NavAddress | undefined {
  * 地址栏里的写法是不是已经是规范形态。
  *
  * 和 `sameAddress(parseAddress(path), address)` 不是一回事：那只问「指向同一个位置」，
- * 这里问「写法也对」。老地址 `/room/task:t-001` 与 `/room/task/t-001` 指的是一处，
+ * 这里问「写法也对」。老地址 `/chat/task:t-001` 与 `/chat/task/t-001` 指的是一处，
  * 但前者的写法该被纠正 —— 一个位置只能有一个地址，否则分享、grep、active 判断全带歧义。
  *
  * `encodeURI` 是为了中文 id：浏览器把 pathname 里的非 ASCII 编成 `%XX`，而 formatAddress
@@ -192,7 +192,7 @@ export function sameAddress(a: NavAddress | undefined, b: NavAddress | undefined
  *   2. 地址栏里有 → 用它（首屏、别人贴进来的链接）；
  *   3. 都不成立 → `fallback`（第一个房间；一个房间都没有时是空地址）。
  *
- * 「合法」由调用方给：对 room 页 = 这个 id 现在真的在 rooms 里；未知页 = 不合法。
+ * 「合法」由调用方给：对 chat 页 = 这个 id 现在真的在 chats 里；未知页 = 不合法。
  * 抽成纯函数是因为这三步最容易写错（谁优先、地址栏坏了怎么办），而它本来埋在
  * 依赖 window 的 store 里，一条测试都盖不到。
  */
@@ -208,15 +208,15 @@ export function pickAddress(input: {
 }
 
 /**
- * room 的地址 —— 把「侧栏列表里的一项」和「地址里的一个位置」说成同一件事。
+ * chat 的地址 —— 把「侧栏列表里的一项」和「地址里的一个位置」说成同一件事。
  *
- * 将来插件贡献的条目**不需要是 room**，只要能说出自己的 `page` + `id`。
+ * 将来插件贡献的条目**不需要是 chat**，只要能说出自己的 `page` + `id`。
  */
-export function chatAddressOf(room: { id: string }): NavAddress {
-    return addressOf(DEFAULT_PAGE, room.id);
+export function chatAddressOf(chat: { id: string }): NavAddress {
+    return addressOf(DEFAULT_PAGE, chat.id);
 }
 
-/** 对外暴露的实体页（用户 2026-12-02：「只有 task/project，room 不是地址」） */
+/** 对外暴露的实体页（用户 2026-12-02：「只有 task/project，chat 不是地址」） */
 export const ENTITY_PAGES = ['task', 'project'] as const;
 
 /** 只要能回答「我是谁、什么类型」就够 —— 域字段摊在行上（2026-12-11 u248） */
@@ -229,25 +229,25 @@ type ChatLike = {
  * 一个容器**对外**的地址（地址栏、链接、侧栏入口都指它）。
  *
  * 映射：
- *   · `task`     → `/task/<任务 id>`（task room 的 id 就是任务 id）
+ *   · `task`     → `/task/<任务 id>`（task chat 的 id 就是任务 id）
  *   · `project`  → `/project/<local>`（内部 id 是 `proj:<local>`，`proj:` 不进地址）
  *   · 其他       → 退回 `/chat/<id>`（没有实体身份的老容器，兜底）
  */
-export function entityAddressOf(room: ChatLike): NavAddress {
-    if (room.type === 'task') return addressOf('task', room.id);
-    if (room.type === 'project') return addressOf('project', room.id.replace(/^proj:/, ''));
-    return addressOf(DEFAULT_PAGE, room.id);
+export function entityAddressOf(chat: ChatLike): NavAddress {
+    if (chat.type === 'task') return addressOf('task', chat.id);
+    if (chat.type === 'project') return addressOf('project', chat.id.replace(/^proj:/, ''));
+    return addressOf(DEFAULT_PAGE, chat.id);
 }
 
 /**
- * 反向：实体地址 → 后台那个容器（用 room 列表当映射）。
+ * 反向：实体地址 → 后台那个容器（用 chat 列表当映射）。
  *
  * 找不到返回 undefined —— 地址是用户能改的输入，指错地方要静默落回，不能抛。
  */
-export function roomOfEntityAddress(address: NavAddress, rooms: readonly ChatLike[]): ChatLike | undefined {
-    for (const room of rooms) {
-        const mapped = entityAddressOf(room);
-        if (mapped.page === address.page && mapped.id === address.id) return room;
+export function chatOfEntityAddress(address: NavAddress, chats: readonly ChatLike[]): ChatLike | undefined {
+    for (const chat of chats) {
+        const mapped = entityAddressOf(chat);
+        if (mapped.page === address.page && mapped.id === address.id) return chat;
     }
     return undefined;
 }

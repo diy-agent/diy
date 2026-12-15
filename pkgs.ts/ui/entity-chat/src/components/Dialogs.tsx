@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
-import { DIR_SUGGESTIONS, roomTitle, type Chat } from '../model';
+import { DIR_SUGGESTIONS, chatTitle, type Chat } from '../model';
 import { ModelPicker } from './ModelPicker';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
@@ -150,7 +150,7 @@ export function CreateTaskDialog({
     };
 
     return (
-        <Modal title={`在「${roomTitle(project)}」下新建任务`} onClose={onClose}>
+        <Modal title={`在「${chatTitle(project)}」下新建任务`} onClose={onClose}>
             <div className="space-y-3 text-sm">
                 <label className="block">
                     <span className="mb-1 block text-xs text-muted-foreground">任务名（一句话：这个任务要做什么）</span>
@@ -193,19 +193,19 @@ export function CreateTaskDialog({
 
 /** 删除确认（硬删，不可撤销）：项目要报出会连带几个任务 */
 export function ConfirmDeleteDialog({
-    room,
+    chat,
     taskCount,
     onClose,
     onConfirm,
 }: {
-    room: Chat;
+    chat: Chat;
     taskCount: number;
     onClose: () => void;
     onConfirm: () => void;
 }) {
-    const isProject = room.type === 'project';
+    const isProject = chat.type === 'project';
     return (
-        <Modal title={`删除${isProject ? '项目' : '任务'}「${roomTitle(room)}」`} onClose={onClose}>
+        <Modal title={`删除${isProject ? '项目' : '任务'}「${chatTitle(chat)}」`} onClose={onClose}>
             <div className="space-y-2 text-sm">
                 <p>
                     会删掉这个{isProject ? '项目' : '任务'}的对话记录、成员关系和会话快照，

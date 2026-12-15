@@ -18,7 +18,7 @@ import { runAgent } from '@diy-agent/agent';
 import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
 import type { Bot, Item } from '@diy-agent/agent';
 
-const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm-1' };
+const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm-1' };
 
 /** 假上游：OpenAI 兼容的最小 SSE（两段文本 + [DONE]），让 ai-sdk 能正常走完一步 */
 function sseUpstream(): typeof globalThis.fetch {

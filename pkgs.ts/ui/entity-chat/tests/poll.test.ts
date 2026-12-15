@@ -48,7 +48,7 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
     store.setDiy2Client({
         chat: {
             list: async () => {
-                calls.push('/rooms');
+                calls.push('/chats');
                 return [];
             },
             bots: async () => {
@@ -56,10 +56,10 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
                 return [];
             },
         },
-        // 改任务 / 项目走域入口（2026-12-11，u248：`rooms.update` 已拆走）
+        // 改任务 / 项目走域入口（2026-12-11，u248：`chats.update` 已拆走）
         tasks: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
         projects: { update: async () => ({}), create: async () => ({}), remove: async () => ({}) },
-        // 模型目录与 rooms / roles 同一趟回来（真源 model.yaml；界面不自带 provider 表）
+        // 模型目录与 chats / roles 同一趟回来（真源 model.yaml；界面不自带 provider 表）
         models: {
             list: async () => {
                 calls.push('/models');
@@ -69,13 +69,13 @@ async function bootstrap(): Promise<typeof import('../src/store')> {
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },
     } as never);
     store.actions.bootstrap();
-    // 把首屏那次 refresh 的微任务跑完（rooms / bots / models 各一次）
+    // 把首屏那次 refresh 的微任务跑完（chats / bots / models 各一次）
     await vi.advanceTimersByTimeAsync(0);
     return store;
 }
 
 describe('房间列表轮询', () => {
-    it('可见时每 30s 拉一次（rooms / bots / models 各一次）', async () => {
+    it('可见时每 30s 拉一次（chats / bots / models 各一次）', async () => {
         installFakeEnv('visible');
         await bootstrap();
         expect(calls).toHaveLength(3);
@@ -137,7 +137,7 @@ describe('房间列表轮询', () => {
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
         } as never);
-        await store.actions.renameRoom('proj:diy', '新名字');
+        await store.actions.renameChat('proj:diy', '新名字');
         expect(store.shellSnapshot().error).toContain('改名失败');
 
         // 轮询成功后它仍在：轮询只刷列表，不该替用户「点掉」错误条
@@ -167,7 +167,7 @@ describe('房间列表轮询', () => {
         store.setDiy2Client({
             chat: {
                 list: async () => {
-                    calls.push('/rooms');
+                    calls.push('/chats');
                     return [];
                 },
                 bots: async () => {

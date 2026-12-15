@@ -23,7 +23,7 @@
 // **已知局限（故意不猜）**：进程崩溃 / 被杀的轮次没有收尾条目，最后一条停在中途产出上，
 // 这里会判成「正常」—— 磁盘上没有「那一刻进程死了」这个事实。
 // 补这个事实的是 `turn_open` 表（轮开始写、收尾删；重启时还留着就补一条 `interrupted`
-// notice 再销掉，见 room.ts 的构造函数）。
+// notice 再销掉，见 chat.ts 的构造函数）。
 // 在跑 / 等回答由内存侧覆盖（`Actor.runningBots` / `pendingAsks`），不在这个文件里判。
 
 import type { BotOutcome, Item } from '@diy-agent/agent';

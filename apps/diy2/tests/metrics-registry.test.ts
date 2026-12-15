@@ -8,13 +8,13 @@ import { recordDuration, renderMetricsRegistry, wrapHandlers } from '../server/m
 
 describe('recordDuration / renderMetricsRegistry', () => {
     it('同名不同 label 分成两条 series，带 HELP/TYPE', () => {
-        recordDuration('diy2_op_duration_seconds', ['chat.list.unreadByRoom'], 0.03);
+        recordDuration('diy2_op_duration_seconds', ['chat.list.unreadByChat'], 0.03);
         recordDuration('diy2_op_duration_seconds', ['turnLookup'], 1.2);
         const text = renderMetricsRegistry();
         expect(text).toContain('# HELP diy2_op_duration_seconds');
         expect(text).toContain('# TYPE diy2_op_duration_seconds histogram');
         expect(text).toContain('diy2_op_duration_seconds_count{op="turnLookup"} 1');
-        expect(text).toContain('diy2_op_duration_seconds_count{op="chat.list.unreadByRoom"} 1');
+        expect(text).toContain('diy2_op_duration_seconds_count{op="chat.list.unreadByChat"} 1');
         expect(text).toContain('diy2_op_duration_seconds_bucket{op="turnLookup",le="+Inf"} 1');
         expect(text).toContain('diy2_op_duration_seconds_sum{op="turnLookup"} 1.2');
     });
@@ -37,7 +37,7 @@ describe('wrapHandlers', () => {
             },
         };
         const wrapped = wrapHandlers(handlers);
-        expect(await wrapped.chat.list({ room: 'task-SECRET-ID' })).toBe('ok');
+        expect(await wrapped.chat.list({ chat: 'task-SECRET-ID' })).toBe('ok');
 
         const text = renderMetricsRegistry();
         expect(text).toContain('rpc_method="chat.list"');

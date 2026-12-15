@@ -35,7 +35,7 @@ const apiDef = RpcSchema.group({
       output: z.object({ tag: z.string(), sum: z.number() }),
     }),
     chat: RpcSchema.bidiStream({
-      input: { room: z.string() },
+      input: { chat: z.string() },
       chunkIn: z.string(),
       chunkOut: z.string(),
     }),
@@ -63,7 +63,7 @@ function startBinding(txSrv: EnvelopeTransport): ServerBinding {
     return { tag: input.tag, sum };
   });
   binding._on('chat', apiDef.chat, async function* ({ input, stream }) {
-    for await (const msg of stream) yield `[${input.room}] ${msg}`;
+    for await (const msg of stream) yield `[${input.chat}] ${msg}`;
   });
   return binding;
 }
@@ -95,7 +95,7 @@ describe('meta/handle 分离 + createTypedClient', () => {
       yield 'a';
       yield 'b';
     }
-    const replies = await cli.chat({ room: 'r' }, chatGen());
+    const replies = await cli.chat({ chat: 'r' }, chatGen());
     const chats: string[] = [];
     for await (const c of replies) chats.push(c);
     expect(chats).toEqual(['[r] a', '[r] b']);

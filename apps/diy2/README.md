@@ -32,7 +32,7 @@ HTTP server，**dev 与 prod 拓扑一致**（一个进程、一个地址、`/ap
 ```bash
 PORT=$(./sha.sh port)                       # 本实例实际端口（探活拿的，不是读 app.port）
 curl -s "http://127.0.0.1:$PORT/api/info"   # 身份：app / pid / port / home / env / launch
-curl -s "http://127.0.0.1:$PORT/api/rooms"  # 数据面
+curl -s "http://127.0.0.1:$PORT/api/chats"  # 数据面
 ./sha.sh test                               # 单测（配置裁决 / 端口裁决 / 注册表解析）
 ./sha.sh check                              # 类型 + lint
 ```
@@ -185,13 +185,13 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
 
 数据：`<数据根>/diy2.db`（node:sqlite；生产数据根 `~/.diy2`，lab 见上表）。落盘的东西：
 
-- `rooms`：容器元数据（项目/任务的名字、type、data、modelKey）——重启后原样回来
+- `chats`：容器元数据（项目/任务的名字、type、data、modelKey）——重启后原样回来
 - `bot_roles`：**角色**（名字 / 颜色 / 人格 / 默认应答 / 模型 / 推理强度），一类房间共享一批
 - `room_members`：成员关系的**镜像**（真源是角色表 + 房间 type，启动时按派生结果盖写；
   留着它只为了让「实体级覆盖」有个落点，本期不写）
 - `entity_items`：消息 / 工具条目（展示用时间线）
 - `room_entries`：房间公共日志（进各角色上下文的那份）
-- `sessions/<room>__<bot>.jsonl`：**会话唯一真源**（增量日志 + 轮末 checkpoint；文件不在库里）
+- `sessions/<chat>__<bot>.jsonl`：**会话唯一真源**（增量日志 + 轮末 checkpoint；文件不在库里）
 - `deliveries`：每个 (message, 角色) 的投递状态（queued → delivering → delivered/failed）
 
 老库里的 `bots`（每个容器一个同名 bot）由启动时的 `migrateBots` 折成角色，旧表改名 `bots_v0`
@@ -218,30 +218,30 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
   停止在顶部 ChatStatusBar，可按成员停）
 
 接口：**命令面走 RPC**（`/rpc` 的 WebSocket；方法树 = `@diy-agent/protocol` 的 `diy2Api`：
-`info` / `rooms` / `roles` / `chat` / `asks` / `drafts` / `journal` / `models` / `links`），
+`info` / `chats` / `roles` / `chat` / `asks` / `drafts` / `journal` / `models` / `links`），
 HTTP 只剩探活 `GET /api/info`（`app` + `home` 是判据）。没有 REST、也没有 SSE。
 
 `roles` 就是「谁在这类房间里说话」：一类房间共享同一批角色，成员由
-`membersOfType(roles, room.type)` 派生 —— 所以**没有** `rooms.addMember` 这个方法。
+`membersOfType(roles, chat.type)` 派生 —— 所以**没有** `chats.addMember` 这个方法。
 
 ### 事件流：一条连接，多话题（##stream-mux）
 
-> 这一节写于 SSE 时代（2026-11-22 迁到 RPC/WS：订阅是 `/rpc` 上的 `room` 流，发送是
+> 这一节写于 SSE 时代（2026-11-22 迁到 RPC/WS：订阅是 `/rpc` 上的 `chat` 流，发送是
 > `chat.chat` 这类 unary 方法）。**纪律没变**：连接数 = 标签页数、房间是连接上的话题、
 > 受理即返；下面出现的 `POST /api/...` 与 SSE 只是当时的具体载体。
 
 **为什么要这样**：浏览器同源 HTTP/1.1 只有 6 条并发连接，且**按 profile 共用**。6 条常驻
-SSE 占满后，同 profile 下对这个源的**所有**请求永久排队 —— 连 `/api/rooms/:id/history`、
+SSE 占满后，同 profile 下对这个源的**所有**请求永久排队 —— 连 `/api/chats/:id/history`、
 点「停止」的 POST 都发不出去（不是慢，是不返回）。
 
-之前的接口是「一个房间一条常驻 SSE（`GET /api/rooms/:id/events`）+ 每次发送再挂一条
+之前的接口是「一个房间一条常驻 SSE（`GET /api/chats/:id/events`）+ 每次发送再挂一条
 `/chat` SSE 到整轮结束」，所以多页工作台里 **3 个聊天页**就能把 6 条吃满。现在的纪律：
 
 - 连接数 = 打开的标签页数，**与开多少个房间无关**；
-- 房间是连接上的话题（`room:<roomId>`），订阅 / 退订走上面那两条 POST；
+- 房间是连接上的话题（`chat:<chatId>`），订阅 / 退订走上面那两条 POST；
 - 帧统一为 `data: {topic, event}`；`$conn` 是首帧，身份**由服务端给**（客户端自造 id 会和
   上一个进程 / 上一次连接撞车）；
-- `POST /api/rooms/:id/chat` **受理即返**（不再是一条挂到整轮结束的 SSE）。发送失败也走话题
+- `POST /api/chats/:id/chat` **受理即返**（不再是一条挂到整轮结束的 SSE）。发送失败也走话题
   上的一条 `{kind:'error'}`，因为那时响应早就发完了；
 - 一条话题只在**第一个**订阅者出现时接上房间广播，最后一个走了就摘掉 —— 没人看的房间不该
   还占着广播（老实现里它也占着一条连接）。
@@ -250,14 +250,14 @@ SSE 占满后，同 profile 下对这个源的**所有**请求永久排队 —�
 `post()` = 在已订话题上挂一份临时回调 + 一次 JSON POST。断线退避重连（0.5s→30s 封顶）
 后按本地话题表重订，并对每个话题补一条 `{kind:'ready'}`，让上层补拉快照。
 
-`GET /api/rooms` 的每行除了 `Chat` 本身，还带两个**投影**字段（不属于领域类型 —— 它们
+`GET /api/chats` 的每行除了 `Chat` 本身，还带两个**投影**字段（不属于领域类型 —— 它们
 回答的是「侧栏这一行怎么显示」，写不回去）：
 
 - `hasDraft`：有未发送的草稿（侧栏 ✎）
 - `lastActivityAt`：该容器**最后一条 item** 的时刻（毫秒；一次 `GROUP BY` 查完，靠
   `entity_items(entity_id, at)` 覆盖索引，6409 条实测 0.7ms）。没聊过的容器**没有这个键**
   —— 侧栏显示「—」，不拿 `created_at` 冒充活动。改名字 / 改状态 / 加成员不产生 item，
-  所以不算活动（要算就得给 `rooms` 加 `last_item_at` 并在多个写点都盖章，目前不做）。
+  所以不算活动（要算就得给 `chats` 加 `last_item_at` 并在多个写点都盖章，目前不做）。
 
 约束：
 

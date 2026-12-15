@@ -1,8 +1,8 @@
 {
-    "name": "@diy-agent/room-tools",
+    "name": "@diy-agent/chat-tools",
     "version": "0.1.0",
     "private": true,
-    "description": "房间工具集（bash / read / write / unit / ask / journal / artifact …）：从 entity-runtime 的 src/tools 切出来。它依赖核心的公开面（AskGate / db 类型 / TokenUsage），核心不依赖它 —— 装配方把 buildRoomTools 注入 BotRuntimeDeps.buildTools",
+    "description": "房间工具集（bash / read / write / unit / ask / journal / artifact …）：从 entity-runtime 的 src/tools 切出来。它依赖核心的公开面（AskGate / db 类型 / TokenUsage），核心不依赖它 —— 装配方把 buildChatTools 注入 BotRuntimeDeps.buildTools",
     "files": [
         "src/"
     ],

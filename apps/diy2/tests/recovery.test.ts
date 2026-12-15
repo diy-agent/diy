@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-chats';
+import { seedSampleChats } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -32,7 +32,7 @@ let transport: WsTransport;
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy2-recovery-'));
     const fixture = openStore(join(home, 'diy2.db'));
-    seedSampleRooms(fixture);
+    seedSampleChats(fixture);
     /*
      * 造两种「上次没跑完」：
      *   · 房间侧：`proj:diy` 有 2 条没投出去（`pending`），`task:t-001` 有 1 条 `working`
@@ -75,7 +75,7 @@ afterEach(async () => {
 
 interface RecoveryList {
     /** `idleMs` = 这个房间多久没动静了（服务端只在「确实静了很久」时才给） */
-    rooms: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
+    chats: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
 }
 
 describe('启动恢复清单', () => {
@@ -83,22 +83,22 @@ describe('启动恢复清单', () => {
         const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
 
         // 按消息数倒序：人最先想恢复的通常是积压最多的那个
-        expect(list.rooms.map((room) => [room.id, room.messages])).toEqual([
+        expect(list.chats.map((chat) => [chat.id, chat.messages])).toEqual([
             ['proj:diy', 2],
             ['task:t-001', 1],
         ]);
         // 标题是人话（不是裸 id）—— 清单要让人认得出「这是哪个任务」
-        expect(list.rooms[0]!.title).toBe('diy');
+        expect(list.chats[0]!.title).toBe('diy');
     });
 
     it('每个实例只给一次：再拉一次就是空的（刷新页面不会又弹出来）', async () => {
         // 用户 2026-12-09：「点击跳过刷新后又出现……应该在启动后显示一次，点击后即消除」。
         // 判据在实例内存（`recoveryServed`），不靠前端也不落盘 —— 所以直接拉两次就能钉住。
         const first = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
-        expect(first.rooms.length).toBeGreaterThan(0);
+        expect(first.chats.length).toBeGreaterThan(0);
 
         const second = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
-        expect(second.rooms).toEqual([]);
+        expect(second.chats).toEqual([]);
     });
 
     it('清单是只读的：看一眼不会把 bot 点着', async () => {
@@ -110,7 +110,7 @@ describe('启动恢复清单', () => {
 
         const db = openStore(join(home, 'diy2.db'));
         try {
-            expect(db.pendingByRoom()).toEqual({ 'proj:diy': 2, 'task:t-001': 1 });
+            expect(db.pendingByChat()).toEqual({ 'proj:diy': 2, 'task:t-001': 1 });
         } finally {
             db.db.close();
         }
@@ -142,7 +142,7 @@ describe('启动恢复清单', () => {
 
         const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
         // proj:diy 只剩那 2 条 `pending` 算数（看得到它）；两条脏 `working` 不能把条数顶上去
-        expect(list.rooms.find((room) => room.id === 'proj:diy')?.messages).toBe(2);
+        expect(list.chats.find((chat) => chat.id === 'proj:diy')?.messages).toBe(2);
     });
 
     it('**本进程**刚排上 / 刚开轮的账不算「上次断掉」（判据是 `bootAt`，不是「多久没产出」）', async () => {
@@ -170,9 +170,9 @@ describe('启动恢复清单', () => {
 
         const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
         // task:t-001 仍是那 1 条 working（上一条测试说的轮），本进程的 pending 不算
-        expect(list.rooms.find((room) => room.id === 'task:t-001')?.messages).toBe(1);
+        expect(list.chats.find((chat) => chat.id === 'task:t-001')?.messages).toBe(1);
         // proj:diy：fixture 的 2 条 pending 算，本进程的 working 不算
-        expect(list.rooms.find((room) => room.id === 'proj:diy')?.messages).toBe(2);
+        expect(list.chats.find((chat) => chat.id === 'proj:diy')?.messages).toBe(2);
     });
 
     it('「静了多久」仍然带上（给人判断的补充信息）', async () => {
@@ -194,19 +194,19 @@ describe('启动恢复清单', () => {
         }
 
         const list = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
-        const stale = list.rooms.find((room) => room.id === 'proj:diy');
+        const stale = list.chats.find((chat) => chat.id === 'proj:diy');
         expect(stale).toBeDefined();
         // 静了约 30 分钟：界面据此显示「静了 30 分钟」
         expect(stale?.idleMs).toBeGreaterThanOrEqual(29 * 60 * 1000);
     });
 
     it('只恢复勾选的房间 —— 没勾的继续懒着（清单的意义在这里）', async () => {
-        const result = await binding.invoke<unknown, { rooms: string[] }>('diy2.recovery.run', {
-            input: { rooms: ['task:t-001'] },
+        const result = await binding.invoke<unknown, { chats: string[] }>('diy2.recovery.run', {
+            input: { chats: ['task:t-001'] },
         });
         // 只报「真的激活了的」那一个
-        expect(result.rooms).toEqual(['task:t-001']);
+        expect(result.chats).toEqual(['task:t-001']);
         // 不存在 / 没选的房间不报（`proj:diy` 虽然有条目，但没勾）
-        expect(result.rooms).not.toContain('proj:diy');
+        expect(result.chats).not.toContain('proj:diy');
     });
 });

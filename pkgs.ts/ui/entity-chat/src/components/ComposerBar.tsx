@@ -15,11 +15,11 @@ import { JobsChip } from './JobsChip';
 import type { Chat } from '../model';
 
 export function ComposerBar({
-    room,
+    chat,
     onManageRoles,
     onOpenModelSettings,
 }: {
-    room: Chat;
+    chat: Chat;
     onManageRoles?: () => void;
     /** 打开「设置 → 模型」页（缺省模型配置链接） */
     onOpenModelSettings?: () => void;
@@ -28,18 +28,18 @@ export function ComposerBar({
         <div className="flex flex-wrap items-center gap-1.5">
             {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——
                 「这句话发给谁」看输入框里的 @ 候选：没 @ 就是主 bot，@ 了谁候选里就剩谁。 */}
-            <ContextPanel room={room} side="up" />
+            <ContextPanel chat={chat} side="up" />
             {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
                 2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
                 同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
-            <CostChip room={room} />
+            <CostChip chat={chat} />
             <BotConfigChip
-                room={room}
+                chat={chat}
                 onManageRoles={onManageRoles}
                 {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
             />
             <JobsChip />
-            {/* 「全部停止」已删（2026-12-15 用户：room 已消除，暂时不要这个概念）——
+            {/* 「全部停止」已删（2026-12-15 用户：chat 已消除，暂时不要这个概念）——
                 停止仍走各自那一轮底行的单停。 */}
         </div>
     );
@@ -56,7 +56,7 @@ export function ComposerBar({
  * 不复制一份 chips：房间从 store 按 id 取，取到就交给同一个 `ComposerBar`。
  * 取不到（房间还没进列表）时什么都不画 —— 空底栏比一排「0 / —」诚实。
  */
-export function ComposerBarForRoom({
+export function ComposerBarForChat({
     chatId,
     onManageRoles,
     onOpenModelSettings,
@@ -65,11 +65,11 @@ export function ComposerBarForRoom({
     onManageRoles?: () => void;
     onOpenModelSettings?: () => void;
 }) {
-    const room = useChats().find((item) => item.id === chatId);
-    if (room === undefined) return null;
+    const chat = useChats().find((item) => item.id === chatId);
+    if (chat === undefined) return null;
     return (
         <ComposerBar
-            room={room}
+            chat={chat}
             {...(onManageRoles === undefined ? {} : { onManageRoles })}
             {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
         />

@@ -10,12 +10,12 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildRoomTools, DEFAULT_BASH_TIMEOUT_MS } from '../../room-tools/src/index';
+import { buildChatTools, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
 
 /** ToolSet 里的 execute 签名带 SDK 参数，测试只喂输入 */
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function toolOf(tools: ReturnType<typeof buildRoomTools>, name: string): Executable {
+function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executable {
     return tools[name] as unknown as Executable;
 }
 
@@ -31,7 +31,7 @@ afterAll(async () => {
 
 describe('房间工具', () => {
     it('write → read：内容落盘，读回来带行号', async () => {
-        const tools = buildRoomTools({ cwd: dir, shell: false });
+        const tools = buildChatTools({ cwd: dir, shell: false });
         const written = String(
             await toolOf(tools, 'write').execute({ path: 'notes/a.txt', content: '第一行\n第二行\n第三行' }),
         );
@@ -52,7 +52,7 @@ describe('房间工具', () => {
     it('房间外路径不拦：绝对路径与 ../ 都照常读写（房间目录只是相对路径基准）', async () => {
         const outside = await mkdtemp(join(tmpdir(), 'diy2-tools-outside-'));
         try {
-            const tools = buildRoomTools({ cwd: dir, shell: false });
+            const tools = buildChatTools({ cwd: dir, shell: false });
             const target = join(outside, 'far.txt');
 
             const written = String(await toolOf(tools, 'write').execute({ path: target, content: '外面' }));
@@ -74,7 +74,7 @@ describe('房间工具', () => {
     });
 
     it('edit：唯一命中才改，多处命中要 replaceAll', async () => {
-        const tools = buildRoomTools({ cwd: dir, shell: false });
+        const tools = buildChatTools({ cwd: dir, shell: false });
         await toolOf(tools, 'write').execute({ path: 'b.txt', content: 'a\nb\na\n' });
 
         await expect(
@@ -89,7 +89,7 @@ describe('房间工具', () => {
     });
 
     it('edit 未命中 → 抛错（不当成正常结果）', async () => {
-        const tools = buildRoomTools({ cwd: dir, shell: false });
+        const tools = buildChatTools({ cwd: dir, shell: false });
         await toolOf(tools, 'write').execute({ path: 'c.txt', content: 'hello' });
         await expect(
             toolOf(tools, 'edit').execute({ path: 'c.txt', edits: [{ oldText: 'nope', newText: 'x' }] }),
@@ -103,7 +103,7 @@ describe('房间工具', () => {
     });
 
     it('bash：在房间目录执行，退出码与输出都在结果里', async () => {
-        const tools = buildRoomTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
+        const tools = buildChatTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
         // cwd 必填（2026-12-12）：绕开 schema 直调 execute 也要给
         const out = String(await toolOf(tools, 'bash').execute({ command: 'pwd && echo hi', cwd: dir }));
         expect(out).toContain('exit_code: 0');
@@ -116,7 +116,7 @@ describe('房间工具', () => {
         const { AskGate } = await import('../src/ask');
         const seen: Array<{ questions: Array<{ question: string; options?: unknown }> }> = [];
         const gate = new AskGate({ request: (request) => seen.push(request), settle: () => undefined });
-        const tools = buildRoomTools({ cwd: dir, shell: false, ask: gate });
+        const tools = buildChatTools({ cwd: dir, shell: false, ask: gate });
 
         const out = String(
             await toolOf(tools, 'ask').execute({
@@ -144,7 +144,7 @@ describe('房间工具', () => {
             settle: (request, result, owner) =>
                 settled.push({ askId: request.askId, text: result.answer?.answers[0]?.values?.join(','), owner }),
         });
-        const tools = buildRoomTools({ cwd: dir, shell: false, ask: gate, askOwner: 'room:1' });
+        const tools = buildChatTools({ cwd: dir, shell: false, ask: gate, askOwner: 'chat:1' });
 
         const out = String(
             await toolOf(tools, 'ask').execute({
@@ -160,7 +160,7 @@ describe('房间工具', () => {
 
         const askId = gate.list()[0]!.askId;
         expect(gate.answer(askId, { answers: [{ id: 'q1', values: ['test_first'] }] })).toEqual({ ok: true });
-        expect(settled).toEqual([{ askId, text: 'test_first', owner: 'room:1' }]);
+        expect(settled).toEqual([{ askId, text: 'test_first', owner: 'chat:1' }]);
         expect(gate.pendingCount()).toBe(0);
     });
 
@@ -240,7 +240,7 @@ describe('房间工具', () => {
     it('bash 非零退出：抛错，但诊断（退出码 + stderr）在 error 里给全', async () => {
         // 内核口径（##353）：非零退出是**工具失败**，抛而不是 return —— 返回字符串会被 SDK
         // 当成正常结果画 ✓（"✓ + Command failed" 那种自相矛盾）。模型侧照样看得到诊断。
-        const tools = buildRoomTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
+        const tools = buildChatTools({ cwd: dir, shell: true, bashTimeoutMs: 10_000 });
         await expect(toolOf(tools, 'bash').execute({ command: 'echo boom >&2; exit 3', cwd: dir })).rejects.toThrow(
             /exit_code: 3[\s\S]*boom/,
         );
@@ -248,7 +248,7 @@ describe('房间工具', () => {
 
     it('journal：写一条走回调（不落文件、不进 cwd）', async () => {
         const seen: Array<{ kind: string; text: string }> = [];
-        const tools = buildRoomTools({
+        const tools = buildChatTools({
             cwd: dir,
             shell: false,
             onJournal: (input) => {

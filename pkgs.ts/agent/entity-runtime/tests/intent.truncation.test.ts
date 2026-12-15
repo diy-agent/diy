@@ -16,10 +16,10 @@ import { publishable } from '@diy-agent/agent';
 import { DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensOf } from '@diy-agent/model-runtime';
 import { TurnEngine, type SessionDeps, type Turn, type TurnResult } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, TurnEndReason } from '@diy-agent/agent';
-import { HUMAN, makeRoom, waitFor } from './support/harness';
+import { HUMAN, makeChat, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
 
-const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 
 interface End {
     result: TurnResult;
@@ -120,8 +120,8 @@ describe('收尾事实：截断不能长得像「完成」', () => {
 
 describe('截断的 notice 要能落库（刷新后还在）', () => {
     it('房间层：notice 进 items() 且重启后可读', async () => {
-        const h = makeRoom({ run: runEndingWith('length') as SessionDeps['run'] });
-        await h.room.say({ text: '开始干', author: HUMAN });
+        const h = makeChat({ run: runEndingWith('length') as SessionDeps['run'] });
+        await h.chat.say({ text: '开始干', author: HUMAN });
 
         await waitFor(() => h.items().some((item) => item.type === 'notice'));
         expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'max-tokens')).toBe(true);

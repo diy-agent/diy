@@ -361,7 +361,7 @@ export interface SessionDeps {
      * 当前模型是否**有可用视觉模型**（全局 visionModel，或当前模型 image-capable）。
      *
      * 不传 = false：没有视觉能力时不诱导模型调用 read_image、也不声称看过图。
-     * 判据在 room：`effectiveVisionModelKeyOf(modelKey) !== undefined`。
+     * 判据在 chat：`effectiveVisionModelKeyOf(modelKey) !== undefined`。
      */
     hasVision?: (modelKey: string) => boolean;
     /** ref → 本地绝对路径（用户附件描述里给 read_image 用）；不传 = 只描述、不给路径 */
@@ -508,10 +508,10 @@ export class TurnEngine {
         });
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
-        for (const [room, seq] of Object.entries(seed?.logSeqs ?? {})) {
+        for (const [chat, seq] of Object.entries(seed?.logSeqs ?? {})) {
             // 空键 = 老快照的那个单值水位（房间未知）→ 落到**当前房间**上。
             // 单房间的 bot（绝大多数）由此完全保持原语义；多房间的 bot 各房按各房的算。
-            this.logSeqs.set(room === '' ? deps.chatId : room, seq);
+            this.logSeqs.set(chat === '' ? deps.chatId : chat, seq);
         }
         this.modelKey = deps.modelKey;
     }
@@ -914,10 +914,10 @@ export class TurnEngine {
     }
 
     /** 把某个房间的水位推到至少 seq（按房单调；0 / 缺省什么都不做） */
-    private bumpLogSeq(room: string | undefined, seq: number | undefined): void {
-        if (room === undefined || seq === undefined) return;
-        if (seq <= (this.logSeqs.get(room) ?? 0)) return;
-        this.logSeqs.set(room, seq);
+    private bumpLogSeq(chat: string | undefined, seq: number | undefined): void {
+        if (chat === undefined || seq === undefined) return;
+        if (seq <= (this.logSeqs.get(chat) ?? 0)) return;
+        this.logSeqs.set(chat, seq);
     }
 
     /**
@@ -929,14 +929,14 @@ export class TurnEngine {
      * 为什么必须带房间（2026-12-09）：`seq` 是房间自己的计数（各房都从 1 开始），
      * 一个 bot 同时挂多个房时，只比数字会把别的房间的同号条目当成本条 ⇒ 这条不投。
      */
-    private hasInContext(room: string | undefined, seq: number | undefined): boolean {
+    private hasInContext(chat: string | undefined, seq: number | undefined): boolean {
         if (seq === undefined) return false;
         /*
-         * 老条目**没有 `room`**（这个字段 2026-12-09 才加）：它们不属于任何房间的序号空间，
+         * 老条目**没有 `chat`**（这个字段 2026-12-09 才加）：它们不属于任何房间的序号空间，
          * 所以不参与匹配 —— 宁可重启后重复一回，也不能让它们把某个房的真消息顶掉
          * （这正是本次事故的形态）。重复由回放水位兜住，见 `session-journal` 的 `logSeqs` 兼容读法。
          */
-        const same = (entry: TranscriptEntry): boolean => entry.seq === seq && (entry.chat ?? entry.room) === room;
+        const same = (entry: TranscriptEntry): boolean => entry.seq === seq && (entry.chat ?? entry.room) === chat;
         if (this.pending.some(same)) return true;
         return this.transcript.some(same);
     }
@@ -953,7 +953,7 @@ export class TurnEngine {
             origin: 'public',
             seq: entry.seq,
             // 房间跟着条目走：`seq` 只有和房间一起才唯一（2026-12-09 seq 撞号）
-            room: this.deps.chatId,
+            chat: this.deps.chatId,
             ...(entry.turn === undefined ? {} : { turn: entry.turn }),
             // 附件跟着走：ref 小（几百字节），落快照不心疼；字节等发请求时再读
             ...(entry.kind === 'say' && entry.attachments !== undefined && entry.attachments.length > 0
@@ -1002,7 +1002,7 @@ export class TurnEngine {
          * 给它就只产 `notify:` 段，**不进 chat**（见 user-envelope.ts 头注）。
          */
         notify?: NotifyItem;
-        /** 这条从别的房间转过来的：chat 项带 `room`，模型才知道属于哪边 */
+        /** 这条从别的房间转过来的：chat 项带 `chat`，模型才知道属于哪边 */
         origin?: EventOrigin | undefined;
         kind?: MessageKind;
         turn?: Turn;
@@ -1025,7 +1025,7 @@ export class TurnEngine {
          *
          * 为什么不全靠调用方传参：一条消息有三条投递路径 —— 首投、崩溃重投、非收件人 ingest
          * —— 只有「条目」是三路共用的事实。直接从条目取，三条路径就不可能再分叉
-         * （上一版重投只从条目捞了 author，于是 `chat[].room` / notify 在重启后全丢）。
+         * （上一版重投只从条目捞了 author，于是 `chat[].chat` / notify 在重启后全丢）。
          */
         const parts =
             (input.entry === undefined ? null : envelopePartsOf(input.entry, this.deps.bot.id)) ??
@@ -1142,7 +1142,7 @@ export class TurnEngine {
      *
      * 以前这份清单在 `pump()` 的 finally 里清 —— 那是「整个队列跑完」而不是「这一轮跑完」：
      * 插话成功之后队列里又来了新消息时，这条 promise 要挂到所有后续轮次都跑完才 resolve。
-     * 生产看不出来（server 是 `void actor.say()` 受理即返），但 `await room.say()` 的调用方
+     * 生产看不出来（server 是 `void actor.say()` 受理即返），但 `await chat.say()` 的调用方
      * （测试、将来的 CLI）会挂住。改到 `runTurn` 的 finally，语义就是注释里写的那个。
      */
     private pendingResolvers: Array<() => void> = [];
@@ -1396,7 +1396,7 @@ export class TurnEngine {
                 ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
                 // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
-                ...(item.entry === undefined ? {} : { room: this.deps.chatId }),
+                ...(item.entry === undefined ? {} : { chat: this.deps.chatId }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
             }));
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
@@ -1878,7 +1878,7 @@ export class TurnEngine {
             }
 
             // 失败 / 未知**也给** turn.end：房间据此落 session 快照（不给的话这一段对话就丢了）。
-            // 「能不能当结论发出去」由 room.publishConclusion 看 publishable() 拦。
+            // 「能不能当结论发出去」由 chat.publishConclusion 看 publishable() 拦。
             const endedAt = Date.now();
             const totalUsage = this.totalTurnUsage();
             const priced = this.turnCosts(endedAt);
@@ -2128,7 +2128,7 @@ export class TurnEngine {
     /**
      * 被折叠条目里的附件 → 一行可执行的说明。
      *
-     * 图片只留 ref；path 由 room 注入。压缩后模型仍能调 read_image 继续读，
+     * 图片只留 ref；path 由 chat 注入。压缩后模型仍能调 read_image 继续读，
      * 而不是只拿到一份「之前有张图」的摘要。
      */
     private removedAttachmentNote(removed: readonly TranscriptEntry[] | undefined): string | undefined {

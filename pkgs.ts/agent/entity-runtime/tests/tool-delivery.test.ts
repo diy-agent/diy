@@ -20,8 +20,8 @@ import { DEFAULT_LIMITS } from '@diy-agent/code-runtime';
 import { MAX_TAIL_BYTES } from '@diy-agent/jobs/run-status';
 import { READ_MAX_BYTES, READ_MAX_LINES, TOOL_OUTPUT_MAX_BYTES, TOOL_OUTPUT_MAX_LINES } from '@diy-agent/tools';
 
-import { capEveryTool, renderToolOutput } from '../../room-tools/src/delivery';
-import { buildRoomTools } from '../../room-tools/src/index';
+import { capEveryTool, renderToolOutput } from '../../chat-tools/src/delivery';
+import { buildChatTools } from '../../chat-tools/src/index';
 import { createToolOutputCapper, toolOutDir } from '../src/tool-output';
 
 const dirs: string[] = [];
@@ -160,7 +160,7 @@ describe('一份预算常量（跨包同值）', () => {
 
 describe('read 的输出不会被投递层裁第二遍', () => {
     const readOf = async (cwd: string, file: string): Promise<string> => {
-        const tools = buildRoomTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
+        const tools = buildChatTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
         return (await (
             tools['read'] as unknown as {
                 execute: (input: { path: string }, opts: object) => Promise<string>;
@@ -178,7 +178,7 @@ describe('read 的输出不会被投递层裁第二遍', () => {
         expect(raw).toMatch(/续读：offset=\d+/);
         expect(raw).not.toContain('<cut');
 
-        const tools = buildRoomTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
+        const tools = buildChatTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
         expect(await modelOutput(tools, 'read', raw, 'call_read')).toEqual({ type: 'text', value: raw });
     });
 
@@ -190,15 +190,15 @@ describe('read 的输出不会被投递层裁第二遍', () => {
         const raw = await readOf(cwd, 'one.jsonl');
         expect(raw).toContain(line); // 整行都在，没被切成 `…`
 
-        const tools = buildRoomTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
+        const tools = buildChatTools({ cwd, toModelOutput: createToolOutputCapper({ home: cwd }) });
         expect(await modelOutput(tools, 'read', raw, 'call_long')).toEqual({ type: 'text', value: raw });
     });
 });
 
-describe('buildRoomTools：装配即接线', () => {
+describe('buildChatTools：装配即接线', () => {
     it('装配出来的每个工具都带 toModelOutput（read / write / edit / read_image 一个不漏）', async () => {
         const cwd = await homeOf();
-        const tools = buildRoomTools({ cwd, toModelOutput: async (text) => text });
+        const tools = buildChatTools({ cwd, toModelOutput: async (text) => text });
         expect(Object.keys(tools).length).toBeGreaterThanOrEqual(4);
         for (const [name, def] of Object.entries(tools)) {
             expect(typeof (def as { toModelOutput?: unknown }).toModelOutput, name).toBe('function');
@@ -207,7 +207,7 @@ describe('buildRoomTools：装配即接线', () => {
 
     it('不传 toModelOutput 的宿主不接线（作者没要，就别偷偷加一层）', async () => {
         const cwd = await homeOf();
-        const tools = buildRoomTools({ cwd });
+        const tools = buildChatTools({ cwd });
         expect((tools['read'] as { toModelOutput?: unknown }).toModelOutput).toBeUndefined();
     });
 });

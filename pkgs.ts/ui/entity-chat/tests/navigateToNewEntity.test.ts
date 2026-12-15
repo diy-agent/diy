@@ -2,8 +2,8 @@
 //
 // 症状：新建一个实体之后**页面不动**。原因不是导航没调，而是导航调早了：
 //
-//   `navigate()` 会把地址拿去当前 `state.rooms` 反查容器（`isKnown`），查不到就当坏地址
-//   **静默落回第一个房间**。而刚建出来的 room 要等服务端列表下一次回来才进列表
+//   `navigate()` 会把地址拿去当前 `state.chats` 反查容器（`isKnown`），查不到就当坏地址
+//   **静默落回第一个房间**。而刚建出来的 chat 要等服务端列表下一次回来才进列表
 //   （慢的时候是 30s 轮询）—— 于是「建完跳过去」= 原地不动。
 //
 // 所以这里锁两条，缺一条这个 bug 就复活：
@@ -31,19 +31,19 @@ function installFakeEnv(): void {
     });
 }
 
-const taskRoom = { id: 'task:t-001', type: 'task', ...{ title: '一个任务', status: 'open' }, botId: '' } as never;
+const taskChat = { id: 'task:t-001', type: 'task', ...{ title: '一个任务', status: 'open' }, botId: '' } as never;
 const newProject = { id: 'proj:demo', type: 'project', ...{ name: '刚建的项目' }, botId: '' } as never;
 
 /**
  * 服务端替身：`withNew` 之前是「任务还没建出来」的列表，之后才是「建出来了」。
- * `roomsList` 数一下被拉了几次 —— 这就是「有没有先刷新」的判据。
+ * `chatsList` 数一下被拉了几次 —— 这就是「有没有先刷新」的判据。
  */
-function clientOf(state: { withNew: boolean; roomsList: number }) {
+function clientOf(state: { withNew: boolean; chatsList: number }) {
     return {
         chat: {
             list: async () => {
-                state.roomsList += 1;
-                return state.withNew ? [taskRoom, newProject] : [taskRoom];
+                state.chatsList += 1;
+                return state.withNew ? [taskChat, newProject] : [taskChat];
             },
             update: async () => ({}),
             bots: async () => [],
@@ -66,7 +66,7 @@ afterEach(() => {
     vi.resetModules();
 });
 
-async function bootstrapWith(state: { withNew: boolean; roomsList: number }) {
+async function bootstrapWith(state: { withNew: boolean; chatsList: number }) {
     const store = await import('../src/store');
     store.setDiy2Client(clientOf(state));
     store.actions.bootstrap();
@@ -77,7 +77,7 @@ async function bootstrapWith(state: { withNew: boolean; roomsList: number }) {
 
 describe('打开刚建出来的实体', () => {
     it('直接 navigate 到列表里没有的实体：会落回原处（这就是「页面不动」的来源）', async () => {
-        const store = await bootstrapWith({ withNew: false, roomsList: 0 });
+        const store = await bootstrapWith({ withNew: false, chatsList: 0 });
         path = '/task/t-001';
         store.navigate({ page: 'project', id: 'demo' });
         // 地址栏没被改成新实体（被当坏地址吞掉）
@@ -85,25 +85,25 @@ describe('打开刚建出来的实体', () => {
     });
 
     it('openEntity：先拉一次列表，实体进列表之后再跳，地址停在它的页上', async () => {
-        const state = { withNew: false, roomsList: 0 };
+        const state = { withNew: false, chatsList: 0 };
         const store = await bootstrapWith(state);
-        const before = state.roomsList;
+        const before = state.chatsList;
         // 这一刻服务端已经建好了项目（现实中是创建 RPC 返回之后）
         state.withNew = true;
 
         await store.openEntity({ page: 'project', id: 'demo' });
 
-        expect(state.roomsList).toBeGreaterThan(before); // 确实先刷了
+        expect(state.chatsList).toBeGreaterThan(before); // 确实先刷了
         expect(path).toBe('/project/demo');
         expect(store.shellSnapshot().address).toEqual({ page: 'project', id: 'demo' });
-        // 反解到了容器 id：后面订话题 / 看消息都指着这间 room
+        // 反解到了容器 id：后面订话题 / 看消息都指着这间 chat
         expect(store.shellSnapshot().selectedId).toBe('proj:demo');
     });
 
     it('刷新失败也照样跳（地址先对，页自己去查数据）', async () => {
         const store = await import('../src/store');
         store.setDiy2Client({
-            ...(clientOf({ withNew: false, roomsList: 0 }) as Record<string, unknown>),
+            ...(clientOf({ withNew: false, chatsList: 0 }) as Record<string, unknown>),
             chat: {
                 list: async () => {
                     throw new Error('后端刚重启');
@@ -112,7 +112,7 @@ describe('打开刚建出来的实体', () => {
         } as never);
         store.actions.bootstrap();
         await new Promise((resolve) => setTimeout(resolve, 0));
-        // 首屏失败 → rooms 为空 → `isKnown` 对实体页一律放行（那时「不存在」只是还没拉回来）
+        // 首屏失败 → chats 为空 → `isKnown` 对实体页一律放行（那时「不存在」只是还没拉回来）
         await store.openEntity({ page: 'project', id: 'demo' });
         expect(path).toBe('/project/demo');
     });

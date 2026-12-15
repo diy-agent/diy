@@ -6,7 +6,7 @@
 //
 // 锁四件事：
 //   a1 · 每条 user 消息都是**合法 YAML**，键序固定 vars → notify → chat
-//   a3 · chat 项带 `from`（human:<名> / agent:<名>），跨房间带 `room`
+//   a3 · chat 项带 `from`（human:<名> / agent:<名>），跨房间带 `chat`
 //   a4 · 机器事件（job-done / compact / 账本）走 notify，**不进 chat**
 //   a2 · 变量增量真的到得了请求体（有变化才注入、没变化不注入空段）
 
@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runAgent } from '@diy-agent/agent';
 import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '@diy-agent/agent';
-import { makeRoom } from './support/harness';
+import { makeChat } from './support/harness';
 import type { Bot } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
@@ -27,7 +27,7 @@ const usage: LanguageModelV3Usage = {
 };
 
 const HUMAN = { id: 'human:我', name: '我', color: '#999', role: 'human' as const };
-const BOT_A = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' as const };
+const BOT_A = { id: 'chat:1', name: 'diy', color: '#111', role: 'bot' as const };
 
 function textReply(text: string): LanguageModelV3StreamResult {
     return {
@@ -44,7 +44,7 @@ function textReply(text: string): LanguageModelV3StreamResult {
     };
 }
 
-const bot: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'stub/m' };
+const bot: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'stub/m' };
 
 /**
  * 一条 prompt 消息的**文本**。
@@ -149,7 +149,7 @@ describe('a1：每条 user 消息都是合法 YAML，键序固定', () => {
     });
 });
 
-describe('a3：chat 每条带 from，跨房间带 room', () => {
+describe('a3：chat 每条带 from，跨房间带 chat', () => {
     it('人的 id / bot 的 id 分得出（human:<名> / agent:<名>）', () => {
         expect(memberIdOf(HUMAN)).toBe('human:我');
         expect(memberIdOf(BOT_A)).toBe('agent:diy');
@@ -160,16 +160,16 @@ describe('a3：chat 每条带 from，跨房间带 room', () => {
         expect(memberIdOf({ id: 'x', name: '某人', color: '' } as never)).toBe('agent:某人');
     });
 
-    it('跨房间：chat 项带 room（看得出属于哪个房间）', () => {
+    it('跨房间：chat 项带 chat（看得出属于哪个房间）', () => {
         const item = chatItemOf({
             author: BOT_A,
             text: '那边跑完了',
-            origin: { chatId: 'room:other', botId: 'bot:b', name: '别的任务' },
+            origin: { chatId: 'chat:other', botId: 'bot:b', name: '别的任务' },
         });
-        expect(item).toEqual({ from: 'agent:diy', text: '那边跑完了', room: '别的任务' });
+        expect(item).toEqual({ from: 'agent:diy', text: '那边跑完了', chat: '别的任务' });
     });
 
-    it('同房间（没有 origin）不写 room 键', () => {
+    it('同房间（没有 origin）不写 chat 键', () => {
         expect(chatItemOf({ author: HUMAN, text: '你好' })).toEqual({ from: 'human:我', text: '你好' });
     });
 
@@ -277,7 +277,7 @@ describe('a2：变量增量到得了请求体（有变化才注入）', () => {
 
 describe('a2：改一条能被 provider 投影出来的值，下一个 step 的请求体带得出来', () => {
     it('任务正文改写 ⇒ user 消息里出现该 path 的新值；没变化则不注入', async () => {
-        const { createRoomContext } = await import('../src/system-context');
+        const { createChatContext } = await import('../src/system-context');
         const { mkdtempSync, writeFileSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
         const { join } = await import('node:path');
@@ -289,7 +289,7 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
             type: 'task',
             data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
         };
-        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot: join(repo, '__no_skills__') });
+        const ctx = createChatContext({ spec, cwd: repo, skillsRoot: join(repo, '__no_skills__') });
         ctx.open();
         ctx.step(); // 首步（无变化，基准=system 全量）
         ctx.commit();
@@ -362,17 +362,17 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
          * 端到端：往 journal 里写一条「信封之前」的 user 消息（`message` 裸文本、无 `envelope`），
          * 重建房间后再看这个 bot 的上下文 —— 它必须是信封。
          */
-        const h = makeRoom({ reply: () => '好' });
+        const h = makeChat({ reply: () => '好' });
         h.store.sessionJournal(BOT_A.id).commit({
             turn: 1,
             collapsed: 0,
             entries: [
-                { message: { role: 'user', content: '把导出修一下' }, origin: 'public', seq: 1, room: h.spec.id },
+                { message: { role: 'user', content: '把导出修一下' }, origin: 'public', seq: 1, chat: h.spec.id },
             ],
             logSeqs: {},
         });
         const restarted = h.rebuild();
-        const context = restarted.room.contextOf(BOT_A.id) ?? [];
+        const context = restarted.chat.contextOf(BOT_A.id) ?? [];
         const text = JSON.stringify(context);
         expect(text).toContain('system:legacy');
         expect(text).toContain('把导出修一下');

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-chats';
+import { seedSampleChats } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -31,7 +31,7 @@ beforeEach(async () => {
     // 示例房间是 fixture：启动路径不再种（2026-11-29），测试自己种 —— 与 `./sha.sh seed` 同一份实现。
     // 种完就关掉这条连接，交给 createDiy2App 自己开（两个 DatabaseSync 同时写会撞 BUSY）。
     const fixture = openStore(join(home, 'diy2.db'));
-    seedSampleRooms(fixture);
+    seedSampleChats(fixture);
     fixture.db.close();
     app = await createDiy2App({
         config: await resolveConfig({ moduleDir, mode: 'development', overrides: { home } }),
@@ -92,18 +92,18 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('命令面：rooms 列表 / 建任务 / 草稿读写都走 RPC', async () => {
+    it('命令面：chats 列表 / 建任务 / 草稿读写都走 RPC', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const rooms = await binding.invoke<
+            const chats = await binding.invoke<
                 unknown,
                 Array<{ id: string; type: string; title?: string; status?: string; projectId?: string; dir?: string }>
             >('diy2.chat.list', { input: {} });
-            const seeded = rooms.find((room) => room.id === 'task:t-001');
+            const seeded = chats.find((chat) => chat.id === 'task:t-001');
             expect(seeded).toBeTruthy();
             /*
-             * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录不再只能从 `room.data` 里挖。
+             * 域字段平铺（2026-12-11，u248）：名字 / 状态 / 归属 / 目录不再只能从 `chat.data` 里挖。
              * 这一步先「加」不改 —— UI 改读之后 `data` 会整块删掉。
              */
             expect(seeded?.title).toBe('任务树与多会话');
@@ -113,7 +113,7 @@ describe('/rpc 房间事件流', () => {
 
             /*
              * 域字段摊平（2026-12-11，u248）：`chat.list` 与 `tasks.create` 的回包**同一个形状**，
-             * 读的一律是 `room.number` / `room.taskDir`，不再有 `room.data` 这一层。
+             * 读的一律是 `chat.number` / `chat.taskDir`，不再有 `chat.data` 这一层。
              */
             const created = await binding.invoke<unknown, { id: string; number?: number; taskDir?: string }>(
                 'diy2.tasks.create',
@@ -130,7 +130,7 @@ describe('/rpc 房间事件流', () => {
                 unknown,
                 Array<{ id: string; number?: number; taskDir?: string }>
             >('diy2.chat.list', { input: {} });
-            const mine = listed.find((room) => room.id === created.id);
+            const mine = listed.find((chat) => chat.id === created.id);
             expect(mine?.number).toBe(created.number);
             expect(mine?.taskDir).toBe(created.taskDir);
 
@@ -156,7 +156,7 @@ describe('/rpc 房间事件流', () => {
     /*
      * 「空模型 key 进不了库」那条用例作废（2026-12-11，u248）：建任务 / 建项目现在**不收**
      * `modelKey` —— 模型只有一条路（`bots.setModel`，一房一 bot 之后 bot id 就是房间 id）。
-     * 老 `rooms.create` 收了它也从来没落库，那条用例测的其实是「schema 里有个字段」。
+     * 老 `chats.create` 收了它也从来没落库，那条用例测的其实是「schema 里有个字段」。
      */
 
     it('不存在的房间：流以错误结束，不是静默空流', async () => {

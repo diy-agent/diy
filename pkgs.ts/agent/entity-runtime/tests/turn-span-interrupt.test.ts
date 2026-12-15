@@ -36,7 +36,7 @@ beforeEach(() => {
 
 describe('endOpenTurnSpans', () => {
     it('T1 被砍断的轮：收尾后 turn 落盘，并标明「不是正常结束」（partial + interrupted）', () => {
-        const span = startTurnSpan({ turnId: 'turn-cut-1', botId: 'bot-1', chatId: 'room-1' });
+        const span = startTurnSpan({ turnId: 'turn-cut-1', botId: 'bot-1', chatId: 'chat-1' });
         // 故意不 end：模拟 SIGTERM 打断一轮
         expect(span.isRecording()).toBe(true);
 
@@ -47,7 +47,7 @@ describe('endOpenTurnSpans', () => {
         const turn = exported[0]!;
         expect(turn.ended).toBe(true);
         expect(turn.attributes['diy2.turn.id']).toBe('turn-cut-1');
-        expect(turn.attributes['diy2.room.id']).toBe('room-1');
+        expect(turn.attributes['diy2.room.id']).toBe('chat-1');
         // 读的人要能分辨「跑完了」与「被砍了」—— 否则会把半条当成全条
         expect(turn.attributes['diy2.turn.interrupted']).toBe('shutdown');
         expect(turn.attributes['diy2.turn.partial']).toBe(true);

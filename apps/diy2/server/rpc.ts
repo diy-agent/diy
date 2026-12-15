@@ -72,7 +72,7 @@ export interface RpcSocketOptions {
     attachActivity?: (sink: (frame: Frame) => void) => () => void;
     /** 房间当前是否存在（删掉的房间不该再被订阅） */
     hasChat: (chatId: string) => boolean;
-    /** 宿主在这里挂自己的 RPC 面（命令面：rooms / bots / chat / …） */
+    /** 宿主在这里挂自己的 RPC 面（命令面：chats / bots / chat / …） */
     bind?: (server: ChannelServerBinding) => void;
     /** 缺省 `/rpc` */
     path?: string;

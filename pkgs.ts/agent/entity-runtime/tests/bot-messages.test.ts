@@ -19,10 +19,10 @@ const out = (text: string, turn = 1): TranscriptEntry => ({
     origin: 'self',
     turn,
 });
-const inbound = (room: string, seq: number, text: string): TranscriptEntry => ({
+const inbound = (chat: string, seq: number, text: string): TranscriptEntry => ({
     message: { role: 'user', content: text },
     origin: 'public',
-    room,
+    chat,
     seq,
 });
 const note: TranscriptEntry = {
@@ -30,7 +30,7 @@ const note: TranscriptEntry = {
     origin: 'note',
 };
 
-const room: Chat = {
+const chat: Chat = {
     id: 'task-bm',
     type: 'task',
     data: { title: '上下文落表', status: 'open', projectId: 'proj:test' },
@@ -40,7 +40,7 @@ const room: Chat = {
 describe('bot_messages（u256）', () => {
     it('三种 kind 都落得进去，按 seq 顺序读回来', () => {
         const store = openTestStore(':memory:');
-        store.appendBotMessages('b1', 'in', [{ message: { role: 'user', content: '到了' }, room: 'r', seq: 7 }]);
+        store.appendBotMessages('b1', 'in', [{ message: { role: 'user', content: '到了' }, chat: 'r', seq: 7 }]);
         store.appendBotMessages('b1', 'out', [{ message: { role: 'assistant', content: '收到' }, turn: 2 }]);
         store.appendBotMessages('b1', 'note', [{ message: { role: 'user', content: '折叠说明' } }]);
 
@@ -53,7 +53,7 @@ describe('bot_messages（u256）', () => {
 
     it('`in` 按 source 幂等：同一条重投两次只有一行', () => {
         const store = openTestStore(':memory:');
-        const entry = { message: { role: 'user', content: '一样的一句' }, room: 'r', seq: 9 };
+        const entry = { message: { role: 'user', content: '一样的一句' }, chat: 'r', seq: 9 };
         store.appendBotMessages('b1', 'in', [entry]);
         store.appendBotMessages('b1', 'in', [entry]);
         // messageId 优先（有 item id 时用它，seq 只是兜底）
@@ -78,12 +78,12 @@ describe('bot_messages（u256）', () => {
 
     it('删房间连带清掉它的上下文（bot id = 房间 id）', () => {
         const store = openTestStore(':memory:');
-        store.saveChat(room);
-        store.appendBotMessages(room.id, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
-        expect(store.botMessagesOf(room.id)).toHaveLength(1);
+        store.saveChat(chat);
+        store.appendBotMessages(chat.id, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
+        expect(store.botMessagesOf(chat.id)).toHaveLength(1);
 
-        store.deleteChat(room.id);
-        expect(store.botMessagesOf(room.id)).toEqual([]);
+        store.deleteChat(chat.id);
+        expect(store.botMessagesOf(chat.id)).toEqual([]);
     });
 });
 
@@ -100,7 +100,7 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
                 turn: 1,
                 collapsed: 0,
                 logSeqs: {},
-                entries: [{ message: { role: 'user', content: 'old' }, origin: 'public', room: 'r', seq: 1 }],
+                entries: [{ message: { role: 'user', content: 'old' }, origin: 'public', chat: 'r', seq: 1 }],
             },
             // 最新 checkpoint
             {
@@ -110,7 +110,7 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
                 collapsed: 0,
                 logSeqs: { r: 5 },
                 entries: [
-                    { message: { role: 'user', content: '收到一句' }, origin: 'public', room: 'r', seq: 5 },
+                    { message: { role: 'user', content: '收到一句' }, origin: 'public', chat: 'r', seq: 5 },
                     { message: { role: 'user', content: '折叠说明' }, origin: 'note' },
                 ],
             },

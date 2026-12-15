@@ -43,7 +43,7 @@ export interface TurnRef {
  * 别在这儿假装有）。这也是「只有 chatId 时怎么找 turnId」的唯一低成本路子 ——
  * 不用翻会话库、不用先知道 turnId。
  */
-export function turnsOfRoom(home: string, chatId: string, limit = DEFAULT_TURNS): TurnRef[] {
+export function turnsOfChat(home: string, chatId: string, limit = DEFAULT_TURNS): TurnRef[] {
     const { spans } = recentSpansFromDisk({ home, chatId, limit });
     const latest = new Map<string, string>();
     for (const span of spans) {
@@ -73,7 +73,7 @@ export function resolveTurn(
     if (chatId === undefined || chatId === '') {
         return { note: '要么给 turnId，要么给 chatId（两者都没有时无从定位一轮）' };
     }
-    const turns = turnsOfRoom(query.home, chatId);
+    const turns = turnsOfChat(query.home, chatId);
     const first = turns[0];
     if (first === undefined) {
         return {
@@ -251,7 +251,7 @@ export async function seriesOf(opts: {
     chatId: string;
     limit?: number;
 }): Promise<{ rows: TurnSeriesRow[]; note?: string }> {
-    const turns = turnsOfRoom(opts.home, opts.chatId).slice(0, Math.max(1, opts.limit ?? 20));
+    const turns = turnsOfChat(opts.home, opts.chatId).slice(0, Math.max(1, opts.limit ?? 20));
     const rows: TurnSeriesRow[] = [];
     for (const turn of turns) {
         const row = await rowOfTurn(opts.home, turn.turnId);

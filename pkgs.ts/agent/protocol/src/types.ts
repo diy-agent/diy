@@ -46,7 +46,7 @@ export interface Chat {
      * 同一个名字存两份（容器一份、房间一份），还得随时对齐。谁的名字谁持有。
      *
      * **`data` 不出服务端**（2026-12-11，u248）：下发到 UI 的是 `ChatView` —— 这一层摊平成
-     * 行上的域字段（`room.status` / `room.title` …）。所以 `data` 只给 store / actor 自己用；
+     * 行上的域字段（`chat.status` / `chat.title` …）。所以 `data` 只给 store / actor 自己用；
      * 想再往外加一条 RPC 时，返回 `ChatView` 而不是 `Chat`。
      */
     data: Record<string, unknown>;
@@ -66,10 +66,10 @@ export interface Chat {
 export type ChatLike = Pick<Chat, 'id' | 'type' | 'botId'>;
 
 /**
- * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。
+ * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 chat」）。
  *
  * `Chat.data` 是服务端替域对象抄的一份快照（名字 / 状态 / 编号 / 归属 / 目录的真源分别在
- * task / project / `flow_runs` 上）。摊平之后 `room.status` 说的就是「这个任务 / 这次运行的
+ * task / project / `flow_runs` 上）。摊平之后 `chat.status` 说的就是「这个任务 / 这次运行的
  * 状态」，读的人不必再问「房间里的 data 是谁写的」。
  *
  * 下面这些是**已知**的键（各自真源见注释）；未知键允许存在（`type` 是开放字符串），用不到别读。
@@ -106,7 +106,7 @@ export interface Bot {
     color: string;
     persona: string;
     /** 归属容器（只在种子/清理逻辑里有用；派生的成员没有它） */
-    homeRoomId?: string;
+    homeChatId?: string;
     /** bot 自己的目录（可选） */
     homeDir?: string;
     modelKey: string;
@@ -163,7 +163,7 @@ export type EventSource =
  *
  *   trace  没人 —— 只留档（会话日志 / 调试）
  *   self   只有它自己 —— 它下一轮读得到，别人不知道
- *   room   房间所有人 —— 别人也读得到
+ *   chat   房间所有人 —— 别人也读得到
  *   ui     只有人 —— 任何模型都读不到
  *
  * 判据只有一条：**谁需要据此改变行为**（不是「错了多严重」）。
@@ -206,7 +206,7 @@ export type ItemStatus = 'pending' | 'streaming' | 'done' | 'failed';
 
 interface ItemBase {
     id: string;
-    /** 存储层单调序号（同一 room） */
+    /** 存储层单调序号（同一 chat） */
     seq: number;
     /** 展示顺序（服务端首次出现时分配；跨 bot 也稳定） */
     order?: number;
@@ -244,7 +244,7 @@ interface ItemBase {
      * 「用户叫我加一条需求」进 chat 段，模型会把背景当成开工指令。
      *
      * 形状与 `@diy-agent/context` 的 `NotifyItem` 结构兼容（这里不引它，避免协议层依赖上下文层）；
-     * 真正的校验在产出端（`room.ts::say`）与消费端（`user-envelope.ts`）。
+     * 真正的校验在产出端（`chat.ts::say`）与消费端（`user-envelope.ts`）。
      */
     notify?: { kind: string; text?: string } & Record<string, unknown>;
 }
@@ -977,7 +977,7 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
  * 草稿 / 待答 / 末条时间，房间一多就白烧；而这里推的是**已算好的结果**，只在
  * turn 起停 / 作业起停时发一次。
  *
- * 口径：`rooms` 只列**有在跑成员**的房间（空数组 = 都闲着），`jobs` 是在跑的
+ * 口径：`chats` 只列**有在跑成员**的房间（空数组 = 都闲着），`jobs` 是在跑的
  * 后台作业数（实例级账本）。两者都只有「数」和「谁在跑」—— 详情（命令 / 输出 / 卡在哪）
  * 仍旧各回各家（房间流 / `diy2.jobs.list`），这里不当第二个真源。
  */
@@ -1048,7 +1048,7 @@ export interface Snapshot {
     /**
      * **每一轮的结算事实**（落盘）：结算行要的耗时 / tokens / 步数 / 工具次数。
      *
-     * 为什么必须落盘：`turn.end` 只是广播（`room.ts` 的 `case 'turn.end'`），发完就没了。
+     * 为什么必须落盘：`turn.end` 只是广播（`chat.ts` 的 `case 'turn.end'`），发完就没了。
      * 刷新后客户端只剩 `runningTurns`（在跑的那几轮），已收的轮次一律没有 `endedAt`
      * —— 于是 `turnSettleOf` 返回 undefined，`TurnFooter` 整行不渲染，历史轮次底下
      * 什么都没了（用户 2026-11-27 报的就是这个）。
@@ -1063,7 +1063,7 @@ export interface Snapshot {
  *
  * 字段从 `TurnEndReason` / `TurnResult` 里挑「结算行要用的那几个」：不整包 reason，
  * 因为其中大半（`finishReason` / `note` / `awaiting` / `idleMs`）只对出错的那一轮有意义，
- * 而这张表每轮一行、要跟 room 活一样久。`steps` / `toolCalls` 仍留在 `reason` 里归位不到 ——
+ * 而这张表每轮一行、要跟 chat 活一样久。`steps` / `toolCalls` 仍留在 `reason` 里归位不到 ——
  * 所以单独提上来两个数，与 `settleFactsOf` 读的位置一致。
  */
 export interface TurnSettlement {
@@ -1243,13 +1243,13 @@ export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
  *
  * **故意不带 `closed`**：任务开/关的判据是 UI 的 `isClosed()` 唯一真源（它还要归一
  * 老数据的 `done`/`todo`，并且只对 `task` 成立）。服务端再算一份就会出现两个口径 ——
- * 消费者需要关没关，就按 `chatId` 去查它本来就有的 room 列表。
+ * 消费者需要关没关，就按 `chatId` 去查它本来就有的 chat 列表。
  */
 export interface BotRow {
     chatId: string;
     /** 房间标题（任务标题 / 项目名） */
-    roomTitle: string;
-    roomType: 'task' | 'project';
+    chatTitle: string;
+    chatType: 'task' | 'project';
     botId: string;
     botName: string;
     botColor: string;

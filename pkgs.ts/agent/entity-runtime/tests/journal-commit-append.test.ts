@@ -117,19 +117,19 @@ describe('轮末 commit：文件超过阈值时整份压缩', () => {
                 at: '2026-12-11T12:00:00.000+0800',
                 turn: 5,
                 collapsed: 1,
-                logSeqs: { room: 12 },
+                logSeqs: { chat: 12 },
                 entries: [{ message: { role: 'user', content: big }, turn: 5 }],
             }) + '\n',
         );
 
         const journal = createSessionJournal(file);
         const before = journal.load();
-        journal.commit({ turn: 6, collapsed: 1, logSeqs: { room: 12 }, entries: before?.entries ?? [] });
+        journal.commit({ turn: 6, collapsed: 1, logSeqs: { chat: 12 }, entries: before?.entries ?? [] });
         const after = journal.load();
 
         expect(after?.turn).toBe(6);
         expect(after?.collapsed).toBe(1);
-        expect(after?.logSeqs['room']).toBe(12);
+        expect(after?.logSeqs['chat']).toBe(12);
         expect(after?.entries).toHaveLength(before?.entries.length ?? 0);
     });
 });

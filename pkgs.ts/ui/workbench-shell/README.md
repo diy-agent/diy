@@ -41,7 +41,7 @@ import '@diy-agent/workbench-shell/theme.css';
     navRail={nav}                 // 导航本体（壳不画导航）
     global={contributions}        // 全局按钮（壳不解释）
     chrome={chrome} onChromeChange={setChrome}
-    title={room ? roomTitle(room) : null}   // 面包屑：宿主算好传进来
+    title={chat ? chatTitle(chat) : null}   // 面包屑：宿主算好传进来
     areaSlots={[{ id: 'detail', title: '详情' }, ...]}  // 可选：固定区域按钮清单
 />
 ```

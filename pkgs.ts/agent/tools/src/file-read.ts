@@ -175,10 +175,10 @@ export async function readFileWindow(
                 const nl = chunk.indexOf('\n', start);
                 const seg = nl === -1 ? chunk.slice(start) : chunk.slice(start, nl);
                 if (!pendingOverflow) {
-                    const room = lineCap - pending.length;
-                    if (seg.length <= room) pending += seg;
+                    const chat = lineCap - pending.length;
+                    if (seg.length <= chat) pending += seg;
                     else {
-                        pending += seg.slice(0, room);
+                        pending += seg.slice(0, chat);
                         pendingOverflow = true;
                     }
                 }

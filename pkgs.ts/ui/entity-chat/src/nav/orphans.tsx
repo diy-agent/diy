@@ -10,22 +10,22 @@ import { useChats } from '../store';
 
 function OrphansBlock({ context }: { context: NavContext }) {
     // 只订阅列表本身（见 ProjectsBlock 的同一条理由）
-    const rooms = useChats();
+    const chats = useChats();
     const { open, host } = context;
-    const projectIds = new Set(rooms.filter((room) => room.type === 'project').map((project) => project.id));
-    const orphans = rooms.filter(
-        (room) =>
-            room.type !== 'project' &&
-            visibleInProjectTree(room) &&
-            !projectIds.has(String(room.projectId ?? '')),
+    const projectIds = new Set(chats.filter((chat) => chat.type === 'project').map((project) => project.id));
+    const orphans = chats.filter(
+        (chat) =>
+            chat.type !== 'project' &&
+            visibleInProjectTree(chat) &&
+            !projectIds.has(String(chat.projectId ?? '')),
     );
     if (orphans.length === 0) return null;
 
     return (
         <div className={open ? 'mb-2' : 'mb-1'}>
             {open && <div className="px-2 pb-1 text-[11px] text-muted-foreground">未归属</div>}
-            {orphans.map((room) => (
-                <ChatRow key={room.id} room={room} compact={!open} onRequestDelete={host.onRequestDelete} />
+            {orphans.map((chat) => (
+                <ChatRow key={chat.id} chat={chat} compact={!open} onRequestDelete={host.onRequestDelete} />
             ))}
         </div>
     );

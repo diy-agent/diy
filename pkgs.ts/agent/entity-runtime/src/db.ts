@@ -52,11 +52,11 @@ export type {
 } from '@diy-agent/work/store';
 export { UNIT_STATUSES } from '@diy-agent/work/store';
 import {
-    collapseRoomPrefixedJournal,
+    collapseChatPrefixedJournal,
     forEachSessionSnapshot,
     safeName,
     renameSessionJournalFile,
-    renameSessionJournalInRoom,
+    renameSessionJournalInChat,
 } from '@diy-agent/agent';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
@@ -111,7 +111,7 @@ import {
 } from '@diy-agent/migration';
 
 import { offloadExistingToolOutputs } from './offload-existing';
-import { removeRoomOutputs } from '@diy-agent/agent';
+import { removeChatOutputs } from '@diy-agent/agent';
 import { describeFindings, verifyDatabase } from './verify-migrations';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 
@@ -148,7 +148,7 @@ export interface OpenTurn {
  * 一轮跑完后的结算事实（`turn_settlements` 表一行）。
  *
  * 与 `OpenTurn` 是**两件事**：那个是「开了没收尾」的临时标记（收尾即删），
- * 这个是「跑完了、结果如何」的永久账（一行一轮，随 room 活到底）。
+ * 这个是「跑完了、结果如何」的永久账（一行一轮，随 chat 活到底）。
  * 存起来只为一件事：刷新后消息底下的结算行还能画出来。
  */
 export interface TurnSettlementRow {
@@ -212,7 +212,7 @@ export type BotMessageKind = 'in' | 'out' | 'note';
 export interface BotMessageInput {
     message: unknown;
     turn?: number;
-    /** 来源会话 + 会话内序号（今天是 `in` 条目的幂等键；去 room 化之后换成上游 message id） */
+    /** 来源会话 + 会话内序号（今天是 `in` 条目的幂等键；去 chat 化之后换成上游 message id） */
     chat?: string;
     /** 旧数据的键（`chat ?? room`） */
     room?: string;
@@ -379,7 +379,7 @@ export type CoreStore = Pick<
     | 'seqOf'
     | 'sessionJournal'
     | 'setDelivery'
-    | 'setRoomStatus'
+    | 'setChatStatus'
     | 'textOf'
     | 'turnSettlements'
 >;
@@ -414,7 +414,7 @@ export interface Store {
     /**
      * 软删一个 bot（2026-12-06，059）：打 `deleted_at` 戳，记录留着。
      *
-     * 为什么软删而不是硬删（用户 2026-12-06 原话）：「bot 应该被软删除，即不再 room 里出现，
+     * 为什么软删而不是硬删（用户 2026-12-06 原话）：「bot 应该被软删除，即不再 chat 里出现，
      * 也许恢复的时候还能用得上」—— spec 把某个阶段删了又要加回来时，同一个 bot 能接着用，
      * 它的 session 历史（按 botId 索引）也不断。
      *
@@ -525,11 +525,11 @@ export interface Store {
      * 新代码请直接用 `saveTask` / `saveProject`；这里只为 UI 与服务端路由平滑迁移。
      * core 只有 project / task 两类容器 —— 其它类型走实体会话，不走 Chat。
      */
-    saveChat(room: Chat): void;
+    saveChat(chat: Chat): void;
     listChats(): Chat[];
     /** 房间的生命周期状态；没有行 = active（老库 / 普通房间） */
     chatStatusOf(chatId: string): ChatStatus;
-    setRoomStatus(chatId: string, status: ChatStatus): void;
+    setChatStatus(chatId: string, status: ChatStatus): void;
     /**
      * 删除容器及其**全部从属数据**（消息 / 公共日志 / 成员 / 会话快照 / 投递 / 域行）。
      * 只删一个 id：项目下任务的级联由调用方（server）决定，库里不懂项目/任务。
@@ -615,11 +615,11 @@ export interface Store {
      * 就是 83 次查询 —— 而它正是我们刚花力气从启动路径上摘掉的那种 N+1。
      * 一条 GROUP BY 就够：这张表只留未完结的行，候选集本来就小。
      */
-    pendingByRoom(): Record<string, number>;
+    pendingByChat(): Record<string, number>;
     /**
      * **上一进程留下的**投递数（按房间）——「因重启断掉」的那批。
      *
-     * 与 `pendingByRoom` 的区别：那个数「现在还有多少未完结」（含此刻正在跑的），
+     * 与 `pendingByChat` 的区别：那个数「现在还有多少未完结」（含此刻正在跑的），
      * 这个只认「早于 `bootAt`、且还没有人把它跑完」的账：
      *   · `pending` —— 排上队、本进程起来后没再动过（`updated_at < bootAt`）；
      *   · `working` —— 已取走开始跑，**且那一轮还没收尾**（`turns.ended_at IS NULL`），
@@ -629,7 +629,7 @@ export interface Store {
      * 以前用「房间 2 分钟没产出」猜，历史脏行（2026-12-11 之前 `turns` 还没有表）
      * 会被一起当成孤儿列出来。实现里用 `EXISTS turns` 把这类历史行排除。
      */
-    interruptedByRoom(bootAt: number): Record<string, number>;
+    interruptedByChat(bootAt: number): Record<string, number>;
     /**
      * 消息正文（按 messageId）。
      *
@@ -748,7 +748,7 @@ export interface Store {
     /**
      * 容器 id → 最后一条 item 的时刻（毫秒）。侧栏「最后活动」用，一次查完避免 N+1。
      *
-     * 这是**投影**不是事实：`rooms` 表故意不存 updated_at —— 那条路径要改名 / 改状态 /
+     * 这是**投影**不是事实：`chats` 表故意不存 updated_at —— 那条路径要改名 / 改状态 /
      * 加成员 / 发消息四个写点都记得盖章才不会漂。这里的 smell 就一条：只反映「聊过」，
      * 改个名字不算活动（见 ## 讨论）。没有 item 的容器不出现在结果里（由调用方显示「—」）。
      *
@@ -757,9 +757,9 @@ export interface Store {
      * 随历史线性涨（真库 4 万条时 9ms 起步、生产日志里到过 162ms）。那条索引仍是 seek
      * 的前提，别删。
      *
-     * `roomIds` = 要统计哪几个房间；不给 = `entities` ∪ `entity_items` 里出现过的房间。
+     * `chatIds` = 要统计哪几个房间；不给 = `entities` ∪ `entity_items` 里出现过的房间。
      */
-    lastItemAtByRoom(roomIds?: readonly string[]): Record<string, number>;
+    lastItemAtByChat(chatIds?: readonly string[]): Record<string, number>;
     /**
      * 记下「这个房间我读到 seq 了」—— 只前进不后退（同一房间被旧客户端的迟到上报
      * 拉回去就永远有未读了）。
@@ -779,14 +779,14 @@ export interface Store {
      * 若把历史全当未读，每个老房间一上来就是几百（实测 `99+`）—— 那是“历史上说过多少话”，
      * 不是“还有几条没看”。所以水位缺省取“这个房间当前最后一条”：从现在开始算。
      *
-     * 只数**发言**（结论），不数事件 —— 用户 2026-11-26 的原话：“按 room 的结论数统计，
+     * 只数**发言**（结论），不数事件 —— 用户 2026-11-26 的原话：“按 chat 的结论数统计，
      * 而不是事件数，不然几千的很多”。一个 turn 里几十条 tool 调用、几条 notice 都算进去，
      * 侧栏角标就不再是“还有几条没看”，而是“这个房间历史上跑过多少步”。
      *
      * 不算的还有我自己发的话（`author.role === 'human'`）—— 那是我刚打的，不必提醒我。
      * 没读过的房间从 0 起算（第一次打开前全是未读）。0 不占键。
      */
-    unreadByRoom(): Record<string, number>;
+    unreadByChat(): Record<string, number>;
     /**
      * 房间 id → 「还在排队、没被开始处理」的投递条数（`state='pending'`）。0 不占键。
      *
@@ -797,18 +797,18 @@ export interface Store {
      * 库里本来就是真源（`queuedByBot` 内部也只是数这张表），所以直接一条 SQL 全查，
      * 比「按房间逐个问 actor」还便宜。`working` 不算：那是「正在处理」，不是「还在排队」。
      */
-    queuedByRoom(): Record<string, number>;
+    queuedByChat(): Record<string, number>;
     /**
      * 房间 id → 待答提问的题干（按提问先后）。没有待答的房间不占键。
      *
-     * 与 `queuedByRoom` 同一个理由（2026-12-08）：侧栏的 `?` 角标以前读
+     * 与 `queuedByChat` 同一个理由（2026-12-08）：侧栏的 `?` 角标以前读
      * `actor.pendingAskRequests()`，绑定了「actor 已存在」。而待答状态本来就落在
      * `asks` 表里（`AskGate` 构造时正是从这张表恢复的），所以库侧直接可查。
      *
      * 只取题干（`questions[0].question`）：侧栏 tooltip 要说清「问的是什么」，
      * 说个数进房间还得自己翻。题目取不到时给空串（不丢这一条，只是没标题）。
      */
-    pendingAsksByRoom(): Record<string, string[]>;
+    pendingAsksByChat(): Record<string, string[]>;
     /**
      * 每个 bot 在给定房间里的**最后一条 item**（「上一轮怎么结束的」的唯一来源）。
      *
@@ -816,11 +816,11 @@ export interface Store {
      * 所以这一条既是「谁最后说话」也是「怎么停的」；
      * 这里只负责把「每个 (房间, bot) 的最后一条」查出来（别在调用方循环 N 次读全量）。
      *
-     * 不给 `roomIds` = 全实例一张表（三级面板用）；给了就只查这几个房间。
+     * 不给 `chatIds` = 全实例一张表（三级面板用）；给了就只查这几个房间。
      * 注意这是**磁盘侧**的结论：正在跑的轮次最后一条还是中途产出，会读成「正常」——
      * 在跑 / 等回答由内存侧（`runningBots` / `pendingAsks`）覆盖。
      */
-    lastItemPerBot(roomIds?: readonly string[]): Array<{ chatId: string; item: Item }>;
+    lastItemPerBot(chatIds?: readonly string[]): Array<{ chatId: string; item: Item }>;
     /**
      * 每条**轮级事实**（不带 author 的 notice / error）的最后一条，按归属分组。
      *
@@ -832,7 +832,7 @@ export interface Store {
      *   · 老数据没有 botId，只能按轮认（实测历史数据里带结局的轮全部只有一个 bot，所以安全）。
      * 调用方先看 botId 命中、再看 turnId 命中，新数据自动优先。
      */
-    lastFactPerTurn(roomIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }>;
+    lastFactPerTurn(chatIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }>;
     /**
      * 某个 (房间, bot) 的最后一条带 author 的条目 —— `lastItemPerBot` 的**点查版**。
      *
@@ -898,8 +898,8 @@ function isEmptyDraft(value: unknown): boolean {
 // 只认下面这些键：其余键**不读也不写** —— 老库里可能残留 diy1 时代的字段，
 // 但绝不能让它们再被存回去（core 不再有开放袋子）。
 
-function dataText(room: Chat, key: string): string {
-    const value = room.data[key];
+function dataText(chat: Chat, key: string): string {
+    const value = chat.data[key];
     return typeof value === 'string' ? value : '';
 }
 
@@ -907,43 +907,43 @@ function dataText(room: Chat, key: string): string {
  * Chat.data → projectId。空串 / 缺失 / 非字符串一律是**错误**，不是「没有归属」——
  * 2026-12-02 起任务必须有项目，这一层就该拦住。
  */
-function projectIdOf(room: Chat): string {
-    const value = dataText(room, 'projectId');
+function projectIdOf(chat: Chat): string {
+    const value = dataText(chat, 'projectId');
     if (value === '') {
-        throw new Error(`房间「${room.id}」是任务但没有 data.projectId：任务必须有归属（见 039-task-project-required）`);
+        throw new Error(`房间「${chat.id}」是任务但没有 data.projectId：任务必须有归属（见 039-task-project-required）`);
     }
     return value;
 }
 
-function roomToTask(room: Chat): TaskInput {
-    const closedAt = room.data['closedAt'];
-    const pinnedAt = room.data['pinnedAt'];
+function chatToTask(chat: Chat): TaskInput {
+    const closedAt = chat.data['closedAt'];
+    const pinnedAt = chat.data['pinnedAt'];
     return {
-        id: room.id,
-        title: dataText(room, 'title'),
-        summary: dataText(room, 'desc'),
-        body: dataText(room, 'body'),
-        // 缺 projectId 在这里就报：这一层知道是哪个 room，报错能指名；
+        id: chat.id,
+        title: dataText(chat, 'title'),
+        summary: dataText(chat, 'desc'),
+        body: dataText(chat, 'body'),
+        // 缺 projectId 在这里就报：这一层知道是哪个 chat，报错能指名；
         // 传个 null 下去只会在 writeTask 里抛一句「任务『』没有所属项目」，看不出是谁。
-        projectId: projectIdOf(room),
-        workspace: dataText(room, 'dir') || null,
-        status: dataText(room, 'status') || 'open',
+        projectId: projectIdOf(chat),
+        workspace: dataText(chat, 'dir') || null,
+        status: dataText(chat, 'status') || 'open',
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
         pinnedAt: typeof pinnedAt === 'number' && pinnedAt > 0 ? pinnedAt : null,
-        // 老 rooms 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
+        // 老 chats 里没有「聚焦」这个概念：搬家时一律没有（065 会把老库的 doing 折成聚焦）
     };
 }
 
-function roomToProject(room: Chat): ProjectInput {
+function chatToProject(chat: Chat): ProjectInput {
     return {
-        id: room.id,
-        name: dataText(room, 'name'),
-        workspace: dataText(room, 'dir') || null,
+        id: chat.id,
+        name: dataText(chat, 'name'),
+        workspace: dataText(chat, 'dir') || null,
     };
 }
 
-function taskToRoom(task: TaskRecord, botId: string, taskDir?: string): Chat {
+function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
     const data: Record<string, unknown> = {
         status: task.status,
         number: task.number,
@@ -961,7 +961,7 @@ function taskToRoom(task: TaskRecord, botId: string, taskDir?: string): Chat {
     return { id: task.id, type: 'task', data, botId };
 }
 
-function projectToRoom(project: ProjectRecord, botId: string): Chat {
+function projectToChat(project: ProjectRecord, botId: string): Chat {
     const data: Record<string, unknown> = { name: project.name };
     if (project.workspace !== null) data['dir'] = project.workspace;
     return { id: project.id, type: 'project', data, botId };
@@ -1077,31 +1077,31 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         lastFactOfOwner?: StatementSync;
         lastHumanChatAt?: StatementSync;
         domainIds?: StatementSync;
-        itemRoomIds?: StatementSync;
-        lastAtOfRoom?: StatementSync;
-        unreadOfRoom?: StatementSync;
-        deliveriesOfRoom?: StatementSync;
-        saySeqOfRoom?: StatementSync;
+        itemChatIds?: StatementSync;
+        lastAtOfChat?: StatementSync;
+        unreadOfChat?: StatementSync;
+        deliveriesOfChat?: StatementSync;
+        saySeqOfChat?: StatementSync;
     } = {};
     /**
-     * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByRoom`）。
+     * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByChat`）。
      *
      * 优先用调用方给的（`chat.list` 手里就有），没有才自己找：
      * **域表（tasks / projects / flow_runs）∪ `entity_items` 里出现过的房间**。
      * 为什么要并上 items：历史上有 items 却没有域行的房间（迁移自检的 `orphan-entity-items`
      * 就是这个），只按域表循环会把它们静默漏掉。
      */
-    const roomIdsOf = (hint?: readonly string[]): string[] => {
+    const chatIdsOf = (hint?: readonly string[]): string[] => {
         if (hint !== undefined) return [...hint];
         // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
         // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
         stmts.domainIds ??= db.prepare(
             'SELECT id FROM tasks UNION SELECT id FROM projects',
         );
-        stmts.itemRoomIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
+        stmts.itemChatIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
         const ids = new Set<string>();
         for (const row of stmts.domainIds.all() as Array<{ id: string }>) ids.add(String(row.id));
-        for (const row of stmts.itemRoomIds.all() as Array<{ entity_id: string }>) ids.add(String(row.entity_id));
+        for (const row of stmts.itemChatIds.all() as Array<{ entity_id: string }>) ids.add(String(row.entity_id));
         return [...ids];
     };
     /** 一行 `{ seq, item }` → `Item`（坏行当没有：与 `itemsOf` / `lastItemPerBot` 同策） */
@@ -1203,7 +1203,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         if (snapshot === undefined) return;
         insertSnapshotRows(botId, snapshot);
     };
-    const removeJournalsOfRoom = (chatId: string): void => {
+    const removeJournalsOfChat = (chatId: string): void => {
         // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
         // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
         const own = db.prepare('SELECT id FROM bots WHERE id = ?').all(chatId) as Array<{ id: string }>;
@@ -1342,7 +1342,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             seq
         ) WHERE json_extract(item, '$.author.id') IS NULL
             AND json_extract(item, '$.type') IN ('notice', 'error');
-        -- 未读计数（unreadByRoom）：按 (entity_id, type, role) 筛出 chat 再 GROUP BY。
+        -- 未读计数（unreadByChat）：按 (entity_id, type, role) 筛出 chat 再 GROUP BY。
         -- 没有这条索引 = 全表 3.5 万行逐行 json_extract（**实测 926ms**），而 chat.list
         -- 首屏必经、每 30s 一次 —— 用户 2026-11-26 报“页面很慢”就是它。建完走覆盖索引
         -- **2.2ms**（420 倍）。部分索引只收 chat 行（体积小）；
@@ -1867,7 +1867,7 @@ const metaOf = (entry: BotMessageInput): string | null => {
 
 /**
  * `bot_messages` 里「这条消息原文来自哪个 bot 的日志」的两列，在迁移 100 前后不同名：
- * `room / room_seq` → `from_bot_id / from_bot_seq`（`bot_id` 那一列是「谁的日志」，两回事）。
+ * `chat / room_seq` → `from_bot_id / from_bot_seq`（`bot_id` 那一列是「谁的日志」，两回事）。
  *
  * 为什么不能写死新名字：迁移 **098**（把旧会话文件导进 `bot_messages`）跑在 100 **之前**，
  * 那一刻表还是老列名 —— 写死新名字会让「老库第一次打开」当场报
@@ -1948,9 +1948,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
      * 老库迁移：rooms（一个 data JSON 袋子）→ entities + tasks / projects。
      *
      * 幂等：逐行 upsert，编号沿用已有行；全部成功后才把 rooms 改名成备份表。
-     * 中途抛错则 rooms 原样留着，下次启动重试 —— 不会出现「一半搬完、入口全丢」。
+     * 中途抛错则 chats 原样留着，下次启动重试 —— 不会出现「一半搬完、入口全丢」。
      */
-    const migrateLegacyRooms = (): void => {
+    const migrateLegacyChats = (): void => {
         const rows = db.prepare('SELECT * FROM rooms ORDER BY created_at ASC, rowid ASC').all() as Array<
             Record<string, unknown>
         >;
@@ -2011,7 +2011,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),
                     closedAt: typeof data['closedAt'] === 'number' ? data['closedAt'] : null,
                     pinnedAt: typeof data['pinnedAt'] === 'number' ? data['pinnedAt'] : null,
-                    // 老 rooms 没有聚焦这一维（2026-12-13：单条焦点已退役）
+                    // 老 chats 没有聚焦这一维（2026-12-13：单条焦点已退役）
                     createdAt,
                     // 历史任务没有「最后改动」概念：用创建时刻兜，别让迁移当天变成全员更新
                     updatedAt: createdAt,
@@ -2280,7 +2280,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         // `v0` 的表 —— `types.ts` 的契约本来就是「改名成 `<table>_v0`」，这里补齐）
         renameToBackup: (table: string): void => renameToBackup(table, `${table}_v0`),
         createSchema,
-        legacyRooms: (): void => migrateLegacyRooms(),
+        legacyRooms: (): void => migrateLegacyChats(),
         foldBots: (): void => migrateBots(),
         legacyJournal: (): void => migrateJournal(),
         importSessionsState: () => {
@@ -2309,12 +2309,12 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             collapseRoomKey: (chatId, botId) =>
                 dataRoot === undefined
                     ? { renamed: 0, dropped: 0 }
-                    : collapseRoomPrefixedJournal(dataRoot, chatId, botId),
+                    : collapseChatPrefixedJournal(dataRoot, chatId, botId),
             renameBotKeyInRoom: (chatId, fromBotId, toBotId) => {
                 moveBotMessages(fromBotId, toBotId);
                 return dataRoot === undefined
                     ? { renamed: 0, dropped: 0 }
-                    : renameSessionJournalInRoom(dataRoot, chatId, fromBotId, toBotId);
+                    : renameSessionJournalInChat(dataRoot, chatId, fromBotId, toBotId);
             },
             // u238：bot 本身换了 id（`bots.id` 换成领域 id）→ 会话文件改名，正文不动
             renameBotId: (fromBotId, toBotId) => {
@@ -2756,13 +2756,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             /*
              * 这个领域自己的 bot：**先收拾会话，再删行**。
              *
-             * `removeJournalsOfRoom` 是按 `bots` 里这一行的 id 找人的 —— 反过来的话它查不到人，
+             * `removeJournalsOfChat` 是按 `bots` 里这一行的 id 找人的 —— 反过来的话它查不到人，
              * 会话文件就留在磁盘上（组合验证里踩到过）。
              *
              * 以前这两件事靠 `DELETE FROM entities`（身份行）级联完成；身份表删掉之后
              * （2026-12-11，u249）**每一行都得自己点名删**，顺序保持「先文件、后行」。
              */
-            removeJournalsOfRoom(chatId);
+            removeJournalsOfChat(chatId);
             /*
              * 一个 id 贯穿（bots → 领域行 → 消息 / 事件），所以这里是「按 id 逐张点名」：
              * 没有身份行可以级联，漏一张就会留下孤儿（这正是删掉身份表要付的代价）。
@@ -2794,8 +2794,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
             // 而且按房间分目录，房间没了它就再没有入口能发现（账本 read-path 的验收之一）。
-            // 不用 mirror 包：removeRoomOutputs 自己吞掉所有失败（删不掉不让删房间失败）
-            if (dataRoot !== undefined) removeRoomOutputs(dataRoot, chatId);
+            // 不用 mirror 包：removeChatOutputs 自己吞掉所有失败（删不掉不让删房间失败）
+            if (dataRoot !== undefined) removeChatOutputs(dataRoot, chatId);
         },
         members(): Record<string, string> {
             return readMembers();
@@ -2916,45 +2916,45 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const value = row?.state;
             return value === 'paused' || value === 'stopped' ? value : 'active';
         },
-        setRoomStatus(chatId: string, status: ChatStatus): void {
+        setChatStatus(chatId: string, status: ChatStatus): void {
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
             db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, chatId);
         },
-        saveChat(room: Chat): void {
-            if (room.type === 'project') {
-                writeProject(roomToProject(room));
+        saveChat(chat: Chat): void {
+            if (chat.type === 'project') {
+                writeProject(chatToProject(chat));
                 return;
             }
-            if (room.type === 'task') {
+            if (chat.type === 'task') {
                 // 2026-12-13 合并 main（第二次）：main 那段是「聚焦指针续着走」的修补，而本分支已把单条焦点
                 // 退役（u6：工作范围就是当前批），`tasks.focus_unit` 连同这个修补一起没了 —— 取本分支。
-                writeTask(roomToTask(room));
+                writeTask(chatToTask(chat));
                 return;
             }
             throw new Error(
-                `Chat 只承载 project / task；${room.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
+                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
             );
         },
         listChats(): Chat[] {
             const members = readMembers();
-            const out: Array<{ createdAt: number; room: Chat }> = [];
+            const out: Array<{ createdAt: number; chat: Chat }> = [];
             for (const project of taskStore.listProjects()) {
                 out.push({
                     createdAt: project.createdAt,
-                    room: projectToRoom(project, members[project.id] ?? project.id),
+                    chat: projectToChat(project, members[project.id] ?? project.id),
                 });
             }
             for (const task of taskStore.listTasks()) {
                 out.push({
                     createdAt: task.createdAt,
-                    room: taskToRoom(
+                    chat: taskToChat(
                         task,
                         members[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
                 });
             }
-            return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.room);
+            return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.chat);
         },
         setDelivery(delivery: DeliveryInput): Delivery {
             const updatedAt = Date.now();
@@ -3017,7 +3017,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 updatedAt: Number(row['updated_at']),
             }));
         },
-        pendingByRoom(): Record<string, number> {
+        pendingByChat(): Record<string, number> {
             /*
              * 未完成的两种都算（`pending` 还没轮到、`working` 是「上次跑时正在处理」——
              * 进程重启后它是孤儿，`recover()` 要把它重投一遍）—— 与 `pendingDeliveries`
@@ -3035,7 +3035,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             return out;
         },
-        interruptedByRoom(bootAt: number): Record<string, number> {
+        interruptedByChat(bootAt: number): Record<string, number> {
             /*
              * 一条 SQL 说完「上次因重启断掉」：
              *   · `pending` —— 排上队，但本进程起来后没再动过（`updated_at` 早于启动时刻）；
@@ -3352,16 +3352,16 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         deleteDraft(chatId: string, field: string): void {
             db.prepare('DELETE FROM drafts WHERE owner_id = ? AND field = ?').run(chatId, field);
         },
-        lastItemAtByRoom(roomIds?: readonly string[]): Record<string, number> {
+        lastItemAtByChat(chatIds?: readonly string[]): Record<string, number> {
             // 逐房间 seek（2026-11-28）：`GROUP BY entity_id` 要扫完整条 `(entity_id, at)` 索引，
             // 真库 4 万条时 9ms 起步且随历史线性涨；而每个房间只要最后一条的时刻，
             // `ORDER BY at DESC LIMIT 1` 天然是 items_entity_at 的 seek（40 个房间 0.7ms）。
-            stmts.lastAtOfRoom ??= db.prepare(
+            stmts.lastAtOfChat ??= db.prepare(
                 'SELECT at FROM entity_items WHERE entity_id = ? ORDER BY at DESC LIMIT 1',
             );
             const out: Record<string, number> = {};
-            for (const chatId of roomIdsOf(roomIds)) {
-                const row = stmts.lastAtOfRoom.get(chatId) as { at: number } | undefined;
+            for (const chatId of chatIdsOf(chatIds)) {
+                const row = stmts.lastAtOfChat.get(chatId) as { at: number } | undefined;
                 if (row === undefined) continue;
                 const at = Number(row.at);
                 if (Number.isFinite(at) && at > 0) out[chatId] = at;
@@ -3403,7 +3403,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const seq = Number(row['last_read_seq']);
             return Number.isFinite(seq) ? seq : undefined;
         },
-        unreadByRoom(): Record<string, number> {
+        unreadByChat(): Record<string, number> {
             // **只数 `chat`**：tool / notice / error 都是“过程”，按它们计数会炸成几千
             // （用户 2026-11-26 报的）；`author.role <> 'human'` 排掉我自己刚打的。
             // 没水位记录的房间算 0（历史不算未读，见接口注释）。
@@ -3412,7 +3412,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 水位，真库 4 万条时到过 199ms（生产日志）。而侧栏要的只是「每个房间还有几条」，
             // 每个房间 `(entity_id, type='chat', role, seq)` 走 items_chat_role 的 seek，
             // 只扫该房间 chat 行、且只扫水位之后那一小段（40 个房间实测 6.4ms → 0.7ms）。
-            stmts.unreadOfRoom ??= db.prepare(
+            stmts.unreadOfChat ??= db.prepare(
                 `SELECT COUNT(*) AS n FROM entity_items
                   WHERE entity_id = ? AND seq > ?
                     AND json_extract(item, '$.type') = 'chat'
@@ -3426,13 +3426,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             const out: Record<string, number> = {};
             for (const [chatId, water] of reads) {
-                const row = stmts.unreadOfRoom.get(chatId, water) as { n: number } | undefined;
+                const row = stmts.unreadOfChat.get(chatId, water) as { n: number } | undefined;
                 const n = row === undefined ? 0 : Number(row.n);
                 if (Number.isFinite(n) && n > 0) out[chatId] = n;
             }
             return out;
         },
-        queuedByRoom(): Record<string, number> {
+        queuedByChat(): Record<string, number> {
             /*
              * 一条 GROUP BY 查完（不是逐房间循环）：`deliveries` 只在未完结时才留行
              * （完结的由 `pruneDeliveries` 清），所以这张候选集天然很小 ——
@@ -3452,7 +3452,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             return out;
         },
-        pendingAsksByRoom(): Record<string, string[]> {
+        pendingAsksByChat(): Record<string, string[]> {
             /*
              * 每个房间「还在等你回答」的提问题干（侧栏角标 + tooltip）。
              *
@@ -3480,18 +3480,18 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             return out;
         },
-        lastItemPerBot(roomIds?: readonly string[]): Array<{ chatId: string; item: Item }> {
+        lastItemPerBot(chatIds?: readonly string[]): Array<{ chatId: string; item: Item }> {
             // 没有 author 的条目（system 之类）不属于任何 bot，SQL 里就排掉：
             // 让它们自成一组只会给调用方多一份要过滤的垃圾。
             const filter = "json_extract(item, '$.author.id') IS NOT NULL";
             const sql =
                 'SELECT entity_id, MAX(seq) AS seq, item FROM entity_items ' +
-                (roomIds === undefined
+                (chatIds === undefined
                     ? `WHERE ${filter} `
                     : `WHERE entity_id IN (SELECT value FROM json_each(?)) AND ${filter} `) +
                 "GROUP BY entity_id, json_extract(item, '$.author.id')";
             const rows = (
-                roomIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(roomIds))
+                chatIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(chatIds))
             ) as Array<Record<string, unknown>>;
             const out: Array<{ chatId: string; item: Item }> = [];
             for (const row of rows) {
@@ -3504,16 +3504,16 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             return out;
         },
-        lastFactPerTurn(roomIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }> {
+        lastFactPerTurn(chatIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }> {
             const owner = "COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId'))";
             const sql =
                 `SELECT entity_id, ${owner} AS owner, MAX(seq) AS seq, item FROM entity_items ` +
                 "WHERE json_extract(item, '$.author.id') IS NULL " +
                 "AND json_extract(item, '$.type') IN ('notice','error') " +
-                (roomIds === undefined ? '' : 'AND entity_id IN (SELECT value FROM json_each(?)) ') +
+                (chatIds === undefined ? '' : 'AND entity_id IN (SELECT value FROM json_each(?)) ') +
                 `GROUP BY entity_id, ${owner}`;
             const rows = (
-                roomIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(roomIds))
+                chatIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(chatIds))
             ) as Array<Record<string, unknown>>;
             const out: Array<{ chatId: string; owner: string; item: Item }> = [];
             for (const row of rows) {

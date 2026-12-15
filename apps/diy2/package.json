@@ -28,7 +28,7 @@
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
         "@diy-agent/protocol": "*",
-        "@diy-agent/room-tools": "*",
+        "@diy-agent/chat-tools": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
         "@diy-agent/skills": "*",

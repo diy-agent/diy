@@ -53,7 +53,7 @@ export {
 } from './activity';
 export { BotRuntime, type BotRuntimeDeps } from './bot-runtime';
 
-export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
+export { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 export { AskGate } from './ask';
 export { toolReminder, type RemindMode } from './units-remind';
 export { skillLookupOf, type SkillLookup } from './skill-lookup';
@@ -73,8 +73,8 @@ export type {
     VisionReadResult,
 } from './tool-host';
 
-// 房间工具集已切到 @diy-agent/room-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
-// 装配方（apps/diy2）直接从那个包拿 buildRoomTools / ChatToolsOptions
+// 房间工具集已切到 @diy-agent/chat-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
+// 装配方（apps/diy2）直接从那个包拿 buildChatTools / ChatToolsOptions
 export { createJobRegistry } from './jobs';
 export { verifyDatabase } from './verify-migrations';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay } from './stop-scenarios';

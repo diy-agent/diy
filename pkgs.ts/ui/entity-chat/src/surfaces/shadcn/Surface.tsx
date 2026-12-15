@@ -920,7 +920,7 @@ function EntryView({
                         </Bubble>
                     )}
                     <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
-                        {/* 回执（2026-12-03 用户）：room 能发言就得让人知道话去了哪 ——
+                        {/* 回执（2026-12-03 用户）：chat 能发言就得让人知道话去了哪 ——
                             「发给：dev」/「没有接收人」都在这一行，不让一句话看起来凭空消失。 */}
                         {entry.receipt !== undefined && (
                             <span title={entry.receipt.reason}>
@@ -1330,19 +1330,19 @@ function Composer({
     const attachments = useComposerAttachments(conversation, chatId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
     // 贴了图、但当前模型不收图 —— 发之前就说清楚，别等上游 400（服务端也会兜一层）
-    const rooms = useChats();
+    const chats = useChats();
     const providers = useProviders();
     const visionModelKey = useVisionModelKey();
     // 模型键在**角色**上（房间级 modelKey 已于 2026-11-27 退役）：
     // 取这个房间主成员对应的机器人配置，没有就空串（= 跟随默认模型）
     const botProfiles = useBotProfiles();
-    const room = rooms.find((item) => item.id === chatId);
-    const modelKeyOfRoom =
+    const chat = chats.find((item) => item.id === chatId);
+    const modelKeyOfChat =
         // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
-        botProfiles.find((profile) => profile.id === room?.botId)?.modelKey ?? '';
+        botProfiles.find((profile) => profile.id === chat?.botId)?.modelKey ?? '';
     // read_image 优先用全局 visionModel；没配置才看当前模型。当前模型只收文字
     // 不再等于「图不可读」—— 只要 visionModel 是 image-capable 就仍然能读。
-    const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfRoom;
+    const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfChat;
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, visionKey);
 
     /**
@@ -1867,7 +1867,7 @@ function PlusMenu({
  * 工作流控制 view（2026-12-01）：顺序条 + 时间序列 + 继续/停止。
  *
  * 数据两源、都不新开 RPC：
- *   · `room.data`（server 每次推进都写回）：steps / stepBots / cursor / round / status；
+ *   · `chat.data`（server 每次推进都写回）：steps / stepBots / cursor / round / status；
  *   · `items`（本房间的消息流）：步骤 bot 说的话 = 节点事件（提示词由宿主以 bot 身份发，
  *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
  */

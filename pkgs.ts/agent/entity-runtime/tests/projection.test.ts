@@ -15,7 +15,7 @@ import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '@diy-agent/agent';
 import { Projector } from '@diy-agent/agent';
 import type { AgentEvent, Author, Item } from '@diy-agent/agent';
 
-const AUTHOR: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };
+const AUTHOR: Author = { id: 'chat:1', name: 'diy', color: '#111', role: 'bot' };
 
 function run(events: AgentEvent[]): Item[] {
     const projector = new Projector(AUTHOR, 1);
@@ -178,7 +178,7 @@ describe('Projector', () => {
         const root = mkdtempSync(join(tmpdir(), 'diy-proj-'));
         try {
             const output = createOutputStore({ dataRoot: root, minChars: TOOL_RESULT_OFFLOAD_CHARS });
-            const projector = new Projector(AUTHOR, 1, { chatId: 'room-a', output });
+            const projector = new Projector(AUTHOR, 1, { chatId: 'chat-a', output });
             const text = '中'.repeat(300);
             const events: AgentEvent[] = [
                 { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },

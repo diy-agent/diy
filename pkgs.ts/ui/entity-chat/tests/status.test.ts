@@ -25,17 +25,17 @@ import {
 import type { Chat } from '../src/model';
 
 /** 一行房间的夹具：域字段直接摊在行上（2026-12-11 u248：行上不再有 `data` 这一层） */
-function room(id: string, type: string, fields: Record<string, unknown> = {}): Chat {
+function chat(id: string, type: string, fields: Record<string, unknown> = {}): Chat {
     return { id, type, name: id, ...fields, members: [], modelKey: 'm' };
 }
 
 describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () => {
     it('open/closed 是状态形状；运行时只附加呼吸点，不替换状态图标', () => {
         const open = renderToStaticMarkup(
-            createElement(StatusGlyph, { room: room('open', 'task', { status: 'open' }), running: true }),
+            createElement(StatusGlyph, { chat: chat('open', 'task', { status: 'open' }), running: true }),
         );
         const closed = renderToStaticMarkup(
-            createElement(StatusGlyph, { room: room('closed', 'task', { status: 'closed' }), running: true }),
+            createElement(StatusGlyph, { chat: chat('closed', 'task', { status: 'closed' }), running: true }),
         );
 
         expect(open).toContain('lucide-circle-dot');
@@ -45,7 +45,7 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
         expect(closed).toContain('lucide-circle-check');
         expect(closed).toContain('animate-ping');
         const idle = renderToStaticMarkup(
-            createElement(StatusGlyph, { room: room('idle', 'task', { status: 'open' }) }),
+            createElement(StatusGlyph, { chat: chat('idle', 'task', { status: 'open' }) }),
         );
         expect(idle).not.toContain('animate-ping');
         expect(idle).not.toContain('aria-label="正在运行"');
@@ -54,14 +54,14 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
 
 describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁）', () => {
     it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的任务都不上色', () => {
-        const project = renderToStaticMarkup(createElement(StatusGlyph, { room: room('p', 'project') }));
-        const open = renderToStaticMarkup(createElement(StatusGlyph, { room: room('o', 'task', { status: 'open' }) }));
+        const project = renderToStaticMarkup(createElement(StatusGlyph, { chat: chat('p', 'project') }));
+        const open = renderToStaticMarkup(createElement(StatusGlyph, { chat: chat('o', 'task', { status: 'open' }) }));
         const closed = renderToStaticMarkup(
-            createElement(StatusGlyph, { room: room('c', 'task', { status: 'closed' }) }),
+            createElement(StatusGlyph, { chat: chat('c', 'task', { status: 'closed' }) }),
         );
         const running = renderToStaticMarkup(
             createElement(StatusGlyph, {
-                room: room('r', 'task', { status: 'open' }),
+                chat: chat('r', 'task', { status: 'open' }),
                 running: true,
             }),
         );
@@ -74,7 +74,7 @@ describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁
 
     it('只有「要人管」才上色：出错 = 问题色', () => {
         const broken = renderToStaticMarkup(
-            createElement(StatusGlyph, { room: room('b', 'task', { status: 'open' }), broken: true }),
+            createElement(StatusGlyph, { chat: chat('b', 'task', { status: 'open' }), broken: true }),
         );
         expect(broken).toContain('text-rose-400');
     });
@@ -86,7 +86,7 @@ describe('taskStatusOf —— 只认两态，非法值不再静默归一', () =>
         try {
             // 以前这里会读成 closed（done）/ open（todo、doing）而不出声 —— 那让「库里还有
             // 三态」这件事看不出来。现在读到非法值就按 open 显示，但必须留一声警告。
-            expect(taskStatusOf(room('c', 'task', { status: 'done' }))).toBe('open');
+            expect(taskStatusOf(chat('c', 'task', { status: 'done' }))).toBe('open');
             expect(warn).toHaveBeenCalled();
         } finally {
             warn.mockRestore();
@@ -94,11 +94,11 @@ describe('taskStatusOf —— 只认两态，非法值不再静默归一', () =>
     });
 
     it('新值原样返回；没有 status / 乱填的都当 open', () => {
-        expect(taskStatusOf(room('a', 'task', { status: 'open' }))).toBe('open');
-        expect(taskStatusOf(room('b', 'task', { status: 'closed' }))).toBe('closed');
-        expect(taskStatusOf(room('c', 'task'))).toBe('open');
-        expect(taskStatusOf(room('d', 'task', { status: '先放着吧' }))).toBe('open');
-        expect(taskStatusOf(room('e', 'task', { status: 42 }))).toBe('open');
+        expect(taskStatusOf(chat('a', 'task', { status: 'open' }))).toBe('open');
+        expect(taskStatusOf(chat('b', 'task', { status: 'closed' }))).toBe('closed');
+        expect(taskStatusOf(chat('c', 'task'))).toBe('open');
+        expect(taskStatusOf(chat('d', 'task', { status: '先放着吧' }))).toBe('open');
+        expect(taskStatusOf(chat('e', 'task', { status: 42 }))).toBe('open');
     });
 });
 
@@ -111,55 +111,55 @@ describe('toggleTaskStatus', () => {
 
 describe('closedAtOf', () => {
     it('数字才是时刻；缺省 / 0 / 脏值都是 undefined（表里显示「—」）', () => {
-        expect(closedAtOf(room('a', 'task', { closedAt: 1700000000000 }))).toBe(1700000000000);
-        expect(closedAtOf(room('b', 'task'))).toBeUndefined();
-        expect(closedAtOf(room('c', 'task', { closedAt: 0 }))).toBeUndefined();
-        expect(closedAtOf(room('d', 'task', { closedAt: '1700000000000' }))).toBeUndefined();
+        expect(closedAtOf(chat('a', 'task', { closedAt: 1700000000000 }))).toBe(1700000000000);
+        expect(closedAtOf(chat('b', 'task'))).toBeUndefined();
+        expect(closedAtOf(chat('c', 'task', { closedAt: 0 }))).toBeUndefined();
+        expect(closedAtOf(chat('d', 'task', { closedAt: '1700000000000' }))).toBeUndefined();
     });
 });
 
 describe('visibleInTree —— closed 的任务不進项目树', () => {
     it('关闭的任务藏起来；open 的、以及非任务类型照旧显示', () => {
-        expect(visibleInTree(room('a', 'task', { status: 'open' }))).toBe(true);
+        expect(visibleInTree(chat('a', 'task', { status: 'open' }))).toBe(true);
         // `done` 现在是非法值（读取侧不再归一）：按 open 显示并报警，
         // 所以它留在树上 —— 真正的 closed 才藏。这条用例锁的是「藏的判据是 closed」。
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        expect(visibleInTree(room('b', 'task', { status: 'done' }))).toBe(true);
-        expect(visibleInTree(room('b2', 'task', { status: 'closed' }))).toBe(false);
-        expect(visibleInTree(room('c', 'project'))).toBe(true);
-        expect(visibleInTree(room('d', 'stock'))).toBe(true);
+        expect(visibleInTree(chat('b', 'task', { status: 'done' }))).toBe(true);
+        expect(visibleInTree(chat('b2', 'task', { status: 'closed' }))).toBe(false);
+        expect(visibleInTree(chat('c', 'project'))).toBe(true);
+        expect(visibleInTree(chat('d', 'stock'))).toBe(true);
     });
 });
 
 describe('closedTasksOf', () => {
     it('只收已关闭的任务，按关闭时刻倒序，没有 closedAt 的老数据垫底', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const rooms = [
+        const chats = [
             // 没有 closedAt 的已关闭老行：垫底（表里时刻那栏显示「—」）
-            room('old', 'task', { status: 'closed' }),
-            room('k1', 'task', { status: 'closed', closedAt: 1000 }),
-            room('k2', 'task', { status: 'closed', closedAt: 3000 }),
-            room('open1', 'task', { status: 'open' }),
-            room('proj', 'project', { status: 'closed' }),
+            chat('old', 'task', { status: 'closed' }),
+            chat('k1', 'task', { status: 'closed', closedAt: 1000 }),
+            chat('k2', 'task', { status: 'closed', closedAt: 3000 }),
+            chat('open1', 'task', { status: 'open' }),
+            chat('proj', 'project', { status: 'closed' }),
         ];
-        expect(closedTasksOf(rooms).map((item) => item.id)).toEqual(['k2', 'k1', 'old']);
+        expect(closedTasksOf(chats).map((item) => item.id)).toEqual(['k2', 'k1', 'old']);
     });
 
     it('不改入参顺序（filter 出新数组再排）', () => {
-        const rooms = [
-            room('a', 'task', { status: 'closed', closedAt: 1 }),
-            room('b', 'task', { status: 'closed', closedAt: 2 }),
+        const chats = [
+            chat('a', 'task', { status: 'closed', closedAt: 1 }),
+            chat('b', 'task', { status: 'closed', closedAt: 2 }),
         ];
-        closedTasksOf(rooms);
-        expect(rooms.map((item) => item.id)).toEqual(['a', 'b']);
+        closedTasksOf(chats);
+        expect(chats.map((item) => item.id)).toEqual(['a', 'b']);
     });
 });
 
 describe('isClosed', () => {
     it('只对 task 有意义，非 task 恒 false', () => {
-        expect(isClosed(room('a', 'task', { status: 'closed' }))).toBe(true);
-        expect(isClosed(room('b', 'task', { status: 'open' }))).toBe(false);
-        expect(isClosed(room('c', 'project', { status: 'closed' }))).toBe(false);
+        expect(isClosed(chat('a', 'task', { status: 'closed' }))).toBe(true);
+        expect(isClosed(chat('b', 'task', { status: 'open' }))).toBe(false);
+        expect(isClosed(chat('c', 'project', { status: 'closed' }))).toBe(false);
     });
 });
 

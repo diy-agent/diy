@@ -52,7 +52,7 @@ export function mentionCandidatesOf(botIds: readonly string[], bots: Record<stri
         .filter((candidate): candidate is MentionCandidate => candidate !== undefined);
     /*
      * **@all 是虚拟选项**（2026-12-05 用户：「@all 没有被列出，请列出这个特殊的虚拟选项」）：
-     * 它不是成员，路由层单独认（room.ts 的 route：`@all` → 全员）。
+     * 它不是成员，路由层单独认（chat.ts 的 route：`@all` → 全员）。
      * 放最后一个，id 用 `all` —— 发送时插进文本的是 `@all`，解析按名字走。
      */
     if (list.length > 1) {

@@ -10,7 +10,7 @@
 //   2. **只说事实**。`type` 是类别、`note` 是细因（机器读）、`finishReason` 是上游原文。
 //      该怎么跟用户说在 `endItems()` / `adviceOf()` 里，UI 不必再猜。
 //
-// 这个文件**保持纯净**（不 import agent / db / room）：所以能在浏览器里跑（lab 页就是
+// 这个文件**保持纯净**（不 import agent / db / chat）：所以能在浏览器里跑（lab 页就是
 // 拿同一份判据 + 真实的 Projector 重放脚本化的事件流，见 `stop-scenarios.ts`）。
 
 import { nextId } from './projection';
@@ -151,7 +151,7 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
         // 事件信封：这一家（失联 / 截断 / 撞步数墙 / 被拦 / 工具没回来）全是
         // **这个 bot 自己的会话事实**，不是房间公共事实。判据是「谁需要据此改变行为」：
         // 只有人要据此决定重试 / 换模型，别的 bot 不需要因「你限流了」做任何事。
-        // 所以 scope 是 ui（人看得见、模型读不到），不是 room。
+        // 所以 scope 是 ui（人看得见、模型读不到），不是 chat。
         source:
             ctx.botId === undefined
                 ? ({ kind: 'system', id: 'session' } as const)

@@ -19,16 +19,16 @@ import { describe, expect, it } from 'vitest';
 
 import type { Item } from '@diy-agent/protocol';
 
-import { BOT_A, makeRoom } from './support/harness';
+import { BOT_A, makeChat } from './support/harness';
 
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };
 
 describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     it('跑完一轮后：items 里有结论，且与 room_entries 那条逐字一致', async () => {
-        const h = makeRoom({ reply: () => '结论正文：foo.ts 少了锁' });
-        await h.room.say({ text: '看一下', author: HUMAN });
+        const h = makeChat({ reply: () => '结论正文：foo.ts 少了锁' });
+        await h.chat.say({ text: '看一下', author: HUMAN });
 
-        const conclusions = h.room.entries().filter((entry) => entry.kind === 'conclusion');
+        const conclusions = h.chat.entries().filter((entry) => entry.kind === 'conclusion');
         expect(conclusions).toHaveLength(1);
         const conclusion = conclusions[0] as Extract<typeof conclusions[number], { kind: 'conclusion' }>;
 
@@ -43,8 +43,8 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     });
 
     it('这条 item 不进 UI 的 chat 段：没有 author、scope 是 trace', async () => {
-        const h = makeRoom({ reply: () => '一段结论' });
-        await h.room.say({ text: '说点什么', author: HUMAN });
+        const h = makeChat({ reply: () => '一段结论' });
+        await h.chat.say({ text: '说点什么', author: HUMAN });
 
         const items = h.store.itemsOf(h.spec.id) as Item[];
         const conclusionItem = items.find((item) => item.id.startsWith('c-'));
@@ -57,15 +57,15 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     });
 
     it('同一轮重复发布不会积出两条（id 由 turnId + botId 决定，天然幂等）', async () => {
-        const h = makeRoom({ reply: () => '只该有一条' });
-        await h.room.say({ text: '第一次', author: HUMAN });
+        const h = makeChat({ reply: () => '只该有一条' });
+        await h.chat.say({ text: '第一次', author: HUMAN });
 
         const items = h.store.itemsOf(h.spec.id) as Item[];
         const first = items.filter((item) => item.id.startsWith('c-'));
         expect(first).toHaveLength(1);
 
         // 再跑一轮：新的 turnId ⇒ 新的结论条目（两条，各属于自己那轮）
-        await h.room.say({ text: '第二次', author: HUMAN });
+        await h.chat.say({ text: '第二次', author: HUMAN });
         const after = (h.store.itemsOf(h.spec.id) as Item[]).filter((item) => item.id.startsWith('c-'));
         expect(after).toHaveLength(2);
         // 两条的 id 不同（不同 turnId），不会互相覆盖

@@ -216,7 +216,7 @@ export interface TimelineEntry {
      *
      * 与 `deliveries` 的区别：deliveries 只有真投递过的 bot 才有（投递还可能 failed），
      * 而 receipt 是「产生那一刻的意图」，quiet / 无人接收的也在里面（names 空 + reason）。
-     * 用户 2026-12-03：「room 既然能发言，就要对发言有反馈」—— 界面靠它说清
+     * 用户 2026-12-03：「chat 既然能发言，就要对发言有反馈」—— 界面靠它说清
      * 「发给谁了 / 没发给谁」，而不是让人对着一句无人应答的话猜。
      */
     receipt?: { names: readonly string[]; reason?: string };
@@ -314,7 +314,7 @@ function visibilityOf(item: Item): { scope: EventScope; members: readonly string
  * 旧数据的 `origin.roomId` 读作 `chatId`（Room → Chat 改名之前的落库键）。
  * 迁移 110 会把键改成 `chatId`；在那之前新旧两条路都得读得回来。
  */
-function originOfRoom(origin: {
+function originOfChat(origin: {
     chatId?: string;
     roomId?: string;
     name?: string;
@@ -352,7 +352,7 @@ export function botDisplayName(
     fallback?: string,
 ): string {
     const bot = bots[botId];
-    if (bot !== undefined && chatId !== undefined && bot.homeRoomId === chatId) return 'bot';
+    if (bot !== undefined && chatId !== undefined && bot.homeChatId === chatId) return 'bot';
     return bot?.name ?? fallback ?? botId;
 }
 
@@ -579,7 +579,7 @@ export function buildTimeline(
                     ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
                 },
                 visibility: visibilityOf(item),
-                ...(item.origin === undefined ? {} : { origin: originOfRoom(item.origin) }),
+                ...(item.origin === undefined ? {} : { origin: originOfChat(item.origin) }),
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
@@ -608,7 +608,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: [],
                 visibility: visibilityOf(item),
-                ...(item.origin === undefined ? {} : { origin: originOfRoom(item.origin) }),
+                ...(item.origin === undefined ? {} : { origin: originOfChat(item.origin) }),
                 itemIds: [],
                 ...(seg === 0 ? {} : { segment: seg }),
                 // 位置 = 首次出现的时刻。之后追加的条目**不改**它：这就是"位置定了就定了"。

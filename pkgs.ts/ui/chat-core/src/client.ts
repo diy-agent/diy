@@ -55,7 +55,7 @@ export interface SessionStats {
     usage?: TokenUsage;
 }
 
-/** 一个 bot 在这个 room 里的会话概况 */
+/** 一个 bot 在这个 chat 里的会话概况 */
 export interface SessionInfo {
     botId: string;
     name: string;

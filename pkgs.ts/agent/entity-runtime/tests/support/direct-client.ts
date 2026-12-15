@@ -15,7 +15,7 @@ import type {
 
 import { HUMAN, type Harness } from './harness';
 
-export class DirectRoomClient implements ChatClient {
+export class DirectChatClient implements ChatClient {
     constructor(
         private readonly harness: Harness,
         private readonly wire = false,
@@ -28,11 +28,11 @@ export class DirectRoomClient implements ChatClient {
     async load(): Promise<Snapshot> {
         return this.maybe({
             items: this.harness.items(),
-            deliveries: this.harness.room.deliveries(),
-            asks: this.harness.room.pendingAskRequests(),
+            deliveries: this.harness.chat.deliveries(),
+            asks: this.harness.chat.pendingAskRequests(),
             // 与线上 `chat.history` 对齐：谁在跑是**服务端事实**，不由客户端倒推
-            speaking: this.harness.room.runningBots(),
-            runningTurns: this.harness.room.runningTurns(),
+            speaking: this.harness.chat.runningBots(),
+            runningTurns: this.harness.chat.runningTurns(),
         });
     }
 
@@ -47,14 +47,14 @@ export class DirectRoomClient implements ChatClient {
         try {
             if (signal?.aborted === true) return;
             if (command.kind === 'cancel') {
-                this.harness.room.cancel({
+                this.harness.chat.cancel({
                     keepQueue: command.keepQueue === true,
                     ...(command.botId === undefined ? {} : { botId: command.botId }),
                 });
                 emit({ kind: 'done' });
                 return;
             }
-            await this.harness.room.say({ text: command.text, author: HUMAN });
+            await this.harness.chat.say({ text: command.text, author: HUMAN });
         } catch (error) {
             emit({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
         } finally {
@@ -68,16 +68,16 @@ export class DirectRoomClient implements ChatClient {
     }
 
     async sessions(): Promise<SessionInfo[]> {
-        return this.maybe(this.harness.room.sessionsInfo() as unknown as SessionInfo[]);
+        return this.maybe(this.harness.chat.sessionsInfo() as unknown as SessionInfo[]);
     }
 
     async compact(botId: string, options: { keepTurns?: number } = {}): Promise<CompactOutcome> {
-        const event = await this.harness.room.compact(botId, options);
-        const stats = this.harness.room.sessionsInfo().find((info) => info.botId === botId)?.stats;
+        const event = await this.harness.chat.compact(botId, options);
+        const stats = this.harness.chat.sessionsInfo().find((info) => info.botId === botId)?.stats;
         return this.maybe({ event, stats } as unknown as CompactOutcome);
     }
 
     async answerAsk(_entityId: string, askId: string, answer: AskAnswer): Promise<void> {
-        this.harness.room.answerAsk(askId, answer);
+        this.harness.chat.answerAsk(askId, answer);
     }
 }

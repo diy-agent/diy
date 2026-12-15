@@ -45,7 +45,7 @@ const bot: Bot = {
     name: 'bot',
     color: '#000000',
     persona: '',
-    homeRoomId: 'room-1',
+    homeChatId: 'chat-1',
     modelKey: 'stub/model',
 };
 

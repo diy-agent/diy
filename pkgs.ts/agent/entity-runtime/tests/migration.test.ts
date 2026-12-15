@@ -500,16 +500,16 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
                 request TEXT NOT NULL, state TEXT NOT NULL, answer TEXT, reason TEXT, settled_at INTEGER
             );
         `);
-        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('room-1', 'task', 1);
+        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('chat-1', 'task', 1);
         const insert = db.prepare(
             'INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at) VALUES (?,?,?,?,?,?,?,?)',
         );
         const request = JSON.stringify({ askId: 'x', questions: [{ id: 'q1', question: '选？', kind: 'choice' }] });
         // 三种终态 + 一条 pending
-        insert.run('a-answered', 'room-1', 100, request, 'answered', JSON.stringify({ answers: [] }), null, 250);
-        insert.run('a-expired', 'room-1', 200, request, 'expired', null, '被新提问顶掉', 350);
-        insert.run('a-cancelled', 'room-1', 300, request, 'cancelled', null, '人撤回了', 450);
-        insert.run('a-pending', 'room-1', 400, request, 'pending', null, null, null);
+        insert.run('a-answered', 'chat-1', 100, request, 'answered', JSON.stringify({ answers: [] }), null, 250);
+        insert.run('a-expired', 'chat-1', 200, request, 'expired', null, '被新提问顶掉', 350);
+        insert.run('a-cancelled', 'chat-1', 300, request, 'cancelled', null, '人撤回了', 450);
+        insert.run('a-pending', 'chat-1', 400, request, 'pending', null, null, null);
 
         const runtime = {
             db,
@@ -581,7 +581,7 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
         const { db, runtime, close } = seedAsks();
         db.prepare(
             'INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)',
-        ).run('a-orphan', 'room-gone', 500, JSON.stringify({ askId: 'orphan' }), 'pending');
+        ).run('a-orphan', 'chat-gone', 500, JSON.stringify({ askId: 'orphan' }), 'pending');
         expect(() => migrations.find((item) => item.id === 'asks-into-events')?.up(runtime)).not.toThrow();
         close();
     });
@@ -603,13 +603,13 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
                 turn_id TEXT, text TEXT, PRIMARY KEY (entity_id, message_id, bot_id)
             );
         `);
-        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('room-1', 'task', 1);
+        db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?)').run('chat-1', 'task', 1);
         const insert = db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at, mode, turn, turn_id, text) VALUES (?,?,?,?,?,?,?,?,?)',
         );
-        insert.run('room-1', 'm1', 'room:1', 'delivered', 100, 'human', 1, 'turn-1', '你好');
-        insert.run('room-1', 'm2', 'room:1', 'failed', 200, 'human', 2, 'turn-2', '喂');
-        insert.run('room-1', 'm3', 'room:1', 'pending', 300, 'system', 3, 'turn-3', null);
+        insert.run('chat-1', 'm1', 'chat:1', 'delivered', 100, 'human', 1, 'turn-1', '你好');
+        insert.run('chat-1', 'm2', 'chat:1', 'failed', 200, 'human', 2, 'turn-2', '喂');
+        insert.run('chat-1', 'm3', 'chat:1', 'pending', 300, 'system', 3, 'turn-3', null);
         const runtime = {
             db,
             transaction: (fn: () => unknown) => fn(),
@@ -637,7 +637,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         ]);
         expect(JSON.parse(rows[0]!.data)).toMatchObject({
             messageId: 'm1',
-            botId: 'room:1',
+            botId: 'chat:1',
             mode: 'human',
             turn: 1,
             turnId: 'turn-1',
@@ -659,7 +659,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         const { db, runtime, close } = seed();
         db.prepare(
             'INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at) VALUES (?,?,?,?,?)',
-        ).run('room-gone', 'm9', 'room:1', 'delivered', 400);
+        ).run('chat-gone', 'm9', 'chat:1', 'delivered', 400);
         expect(() => migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime)).not.toThrow();
         close();
     });
@@ -939,11 +939,11 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
         try {
             const botId = 'task-keep-me';
             // 身份表 2026-12-11（u249）删了：直接落三行域行（房间 = 项目，bot = 任务）
-            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('room:a', 'a');
-            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('room:b', 'b');
+            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('chat:a', 'a');
+            store.db.prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,1)').run('chat:b', 'b');
             store.db
                 .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,1)')
-                .run(botId, 9_001, botId, 'room:a');
+                .run(botId, 9_001, botId, 'chat:a');
             store.db.prepare('INSERT INTO bots (id, type) VALUES (?,?)').run(botId, 'task');
             // 老库形状（085 之后新库里没这张表了；081 的教训仍然要钉）
             store.db.exec(`
@@ -956,8 +956,8 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
                 );
             `);
             const insert = store.db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
-            insert.run('room:a', 1, 1, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'A 的结论' }));
-            insert.run('room:b', 1, 2, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'B 的结论' }));
+            insert.run('chat:a', 1, 1, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'A 的结论' }));
+            insert.run('chat:b', 1, 2, JSON.stringify({ kind: 'conclusion', botId: `bot-${botId}`, text: 'B 的结论' }));
 
             // 直接跑 081 的 up()：迁移已经记录过，不会再自动跑一次
             migration081!.up(runtimeOf(store));
@@ -965,9 +965,9 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
             const rows = store.db
                 .prepare('SELECT entity_id, entry FROM room_entries ORDER BY entity_id')
                 .all() as Array<{ entity_id: string; entry: string }>;
-            const byRoom = new Map(rows.map((row) => [row.entity_id, JSON.parse(row.entry) as { botId?: string; text?: string }]));
-            expect(byRoom.get('room:a')).toMatchObject({ botId: 'task-keep-me', text: 'A 的结论' });
-            expect(byRoom.get('room:b')).toMatchObject({ botId: 'task-keep-me', text: 'B 的结论' });
+            const byChat = new Map(rows.map((row) => [row.entity_id, JSON.parse(row.entry) as { botId?: string; text?: string }]));
+            expect(byChat.get('chat:a')).toMatchObject({ botId: 'task-keep-me', text: 'A 的结论' });
+            expect(byChat.get('chat:b')).toMatchObject({ botId: 'task-keep-me', text: 'B 的结论' });
         } finally {
             store.db.close();
         }
@@ -985,7 +985,7 @@ describe('086 删 inbox（actor 时代的投递队列）', () => {
         const store = openStore(file);
         try {
             store.db.exec(`CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, actor TEXT NOT NULL)`);
-            store.db.prepare('INSERT INTO inbox (id, actor) VALUES (?,?)').run('m1', 'room:1');
+            store.db.prepare('INSERT INTO inbox (id, actor) VALUES (?,?)').run('m1', 'chat:1');
             expect(migration086!.done(runtimeOf(store))).toBe(false);
 
             migration086!.up(runtimeOf(store));

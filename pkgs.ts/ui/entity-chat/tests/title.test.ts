@@ -1,59 +1,59 @@
-// roomTitle —— 名字跟着容器走（Chat 自己没有 name）。
+// chatTitle —— 名字跟着容器走（Chat 自己没有 name）。
 //
 // 这个函数是 UI 侧唯一的名字入口：侧栏、房间头、历史、弹窗都问它。
-// 老数据没有 `title`（合并前任务名在 room.name、一句话描述在 data.desc），
+// 老数据没有 `title`（合并前任务名在 chat.name、一句话描述在 data.desc），
 // 所以兜底顺序本身就是要测的东西。
 
 import { describe, expect, it } from 'vitest';
 
-import { roomTitle, type Bot, type Chat } from '../src/model';
+import { chatTitle, type Bot, type Chat } from '../src/model';
 
 const bot = (name: string): Bot => ({
     id: 'bot-1',
     name,
     color: '',
     persona: '',
-    homeRoomId: 'home',
+    homeChatId: 'home',
     modelKey: 'm',
 });
 
-function room(over: Partial<Chat>): Chat {
-    return { id: 'room-1', type: 'task', botId: '', modelKey: 'm', ...over };
+function chat(over: Partial<Chat>): Chat {
+    return { id: 'chat-1', type: 'task', botId: '', modelKey: 'm', ...over };
 }
 
-describe('roomTitle', () => {
+describe('chatTitle', () => {
     it('task 用 data.title（编号只做句柄，不进名字）', () => {
-        expect(roomTitle(room({ ...{ title: '接工作台进 diy2', number: 14 } }))).toBe('接工作台进 diy2');
+        expect(chatTitle(chat({ ...{ title: '接工作台进 diy2', number: 14 } }))).toBe('接工作台进 diy2');
     });
 
     it('project 用 data.name', () => {
-        expect(roomTitle(room({ type: 'project', ...{ name: 'diy', dir: '~/git/diy/diy' } }))).toBe('diy');
+        expect(chatTitle(chat({ type: 'project', ...{ name: 'diy', dir: '~/git/diy/diy' } }))).toBe('diy');
     });
 
     it('老任务只有 desc 时用它兜底（合并前的那一句话描述）', () => {
-        expect(roomTitle(room({ ...{ status: 'open', desc: '旧的一句话描述' } }))).toBe('旧的一句话描述');
+        expect(chatTitle(chat({ ...{ status: 'open', desc: '旧的一句话描述' } }))).toBe('旧的一句话描述');
     });
 
     it('title 优先于 desc：合并后两者可能短暂共存', () => {
-        expect(roomTitle(room({ ...{ title: '新标题', desc: '旧的描述' } }))).toBe('新标题');
+        expect(chatTitle(chat({ ...{ title: '新标题', desc: '旧的描述' } }))).toBe('新标题');
     });
 
     it('通用容器（stock 之类）没有名字键时退到主成员 bot 名', () => {
-        const stock = room({
+        const stock = chat({
             type: 'stock',
             ...{ symbol: '600519' },
             botId: 'bot-1',
         });
-        expect(roomTitle(stock, { 'bot-1': bot('茅台观察员') })).toBe('茅台观察员');
+        expect(chatTitle(stock, { 'bot-1': bot('茅台观察员') })).toBe('茅台观察员');
     });
 
     it('没传 bots 或没主成员时退 id（插件容器可能不取名）', () => {
-        const stock = room({ type: 'stock', ...{ symbol: '600519' } });
-        expect(roomTitle(stock)).toBe('room-1');
-        expect(roomTitle(stock, { 'bot-1': bot('没人认领') })).toBe('room-1');
+        const stock = chat({ type: 'stock', ...{ symbol: '600519' } });
+        expect(chatTitle(stock)).toBe('chat-1');
+        expect(chatTitle(stock, { 'bot-1': bot('没人认领') })).toBe('chat-1');
     });
 
     it('空白名字不算名字（空串 / 纯空格都跳过）', () => {
-        expect(roomTitle(room({ ...{ title: '   ', name: 'diy' } }))).toBe('diy');
+        expect(chatTitle(chat({ ...{ title: '   ', name: 'diy' } }))).toBe('diy');
     });
 });

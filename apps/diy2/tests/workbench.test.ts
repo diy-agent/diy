@@ -80,16 +80,16 @@ describe('标题栏的活动入口', () => {
 
     it('活动入口 = 房间状态 + 后台任务 + 设置（顺序与 id 都不许被重写时顺手丢掉）', () => {
         expect(parts.activity.map((item) => item.id)).toEqual([...GLOBAL_ACTIVITY_IDS]);
-        // 2026-11-29 起标题栏按 **room** 计数（用户：「投递状态 / bot 都太小太细了」），
+        // 2026-11-29 起标题栏按 **chat** 计数（用户：「投递状态 / bot 都太小太细了」），
         // 原来那两颗 `bot` / `bot-status` 被这一组替代
-        expect(GLOBAL_ACTIVITY_IDS).toContain('room-status');
+        expect(GLOBAL_ACTIVITY_IDS).toContain('chat-status');
         // 「所有房间」页入口：与设置齿轮同一套「代表当前页」的表达（进了就高亮）
         expect(GLOBAL_ACTIVITY_IDS).toContain('status');
         expect(GLOBAL_ACTIVITY_IDS).toContain('jobs');
     });
 
     it('房间状态那颗自带交互（四颗下拉），后台任务那颗点得开面板', () => {
-        const status = parts.activity.find((item) => item.id === 'room-status');
+        const status = parts.activity.find((item) => item.id === 'chat-status');
         expect(status?.label).toContain('房间状态');
         expect(status?.label).toContain('等你回答');
         // 自带 Popover 的 glyph 不能再套一层 button

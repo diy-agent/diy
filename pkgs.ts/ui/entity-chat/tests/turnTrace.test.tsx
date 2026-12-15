@@ -21,7 +21,7 @@ import type { Chat } from '@diy-agent/chat-core';
 import { ComposerBar } from '../src/components/ComposerBar';
 import { mergeSpans, SPAN_WINDOW } from '../src/components/TraceLedger';
 
-const room = {
+const chat = {
     id: 'task:t-1',
     type: 'task',
     ...{ title: '测试' },
@@ -30,12 +30,12 @@ const room = {
 
 describe('T1 「执行链」按钮已经删掉（2026-12-11）', () => {
     it('底栏不再渲染「执行链」', () => {
-        const html = renderToStaticMarkup(<ComposerBar room={room} />);
+        const html = renderToStaticMarkup(<ComposerBar chat={chat} />);
         expect(html).not.toContain('执行链');
     });
 
     it('底栏其它 chip 还在（删一枚入口不是把整行清空）', () => {
-        const html = renderToStaticMarkup(<ComposerBar room={room} />);
+        const html = renderToStaticMarkup(<ComposerBar chat={chat} />);
         expect(html).toContain('后台任务');
     });
 });

@@ -59,7 +59,7 @@ const api = RpcSchema.group({
       output: z.object({ tag: z.string(), sum: z.number() }),
     }),
     chat: RpcSchema.bidiStream({
-      input: { room: z.string() },
+      input: { chat: z.string() },
       chunkIn: z.string(),
       chunkOut: z.string(),
     }),
@@ -235,7 +235,7 @@ describe('C1 abort 是确定终态：调用以 CANCELLED 失败，永不成功',
       });
       try {
         const ac = new AbortController();
-        const stream = await cli.chat({ room: 'r' }, hangingIterable<string>(), {
+        const stream = await cli.chat({ chat: 'r' }, hangingIterable<string>(), {
           signal: ac.signal,
         });
         const iter = stream[Symbol.asyncIterator]();
@@ -294,7 +294,7 @@ describe('C2 取消对服务端可见：handler 收到 signal，abort 后 signal
       const pc = cli.collect({ tag: 't' }, hangingIterable<number>(), {
         signal: ac.clientStream.signal,
       });
-      const bs = await cli.chat({ room: 'r' }, hangingIterable<string>(), {
+      const bs = await cli.chat({ chat: 'r' }, hangingIterable<string>(), {
         signal: ac.bidiStream.signal,
       });
       const bi = bs[Symbol.asyncIterator]();
@@ -429,7 +429,7 @@ describe('C4 dispose 是「本地关闭」：以 DISPOSED 落定（与 CANCELLED
         for await (const m of stream) yield m;
       });
       try {
-        const stream = await cli.chat({ room: 'r' }, hangingIterable<string>());
+        const stream = await cli.chat({ chat: 'r' }, hangingIterable<string>());
         const iter = stream[Symbol.asyncIterator]();
         await sleep(20);
         client.dispose();
@@ -470,7 +470,7 @@ describe('C5 正常路径基线：无取消时四流模式完整正确', () => {
       return { tag: input.tag, sum };
     });
     binding._on('chat', api.chat, async function* ({ input, stream }) {
-      for await (const m of stream) yield `[${input.room}] ${m}`;
+      for await (const m of stream) yield `[${input.chat}] ${m}`;
     });
     try {
       expect(await cli.echo({ v: 21 })).toBe(42);
@@ -491,7 +491,7 @@ describe('C5 正常路径基线：无取消时四流模式完整正确', () => {
         yield 'b';
       }
       const out: string[] = [];
-      for await (const v of await cli.chat({ room: 'r' }, msgs())) out.push(v);
+      for await (const v of await cli.chat({ chat: 'r' }, msgs())) out.push(v);
       expect(out).toEqual(['[r] a', '[r] b']);
     } finally {
       await dispose();
@@ -555,7 +555,7 @@ describe('C7 服务端 best-effort 收尾：客户端取消后 handler 的 final
     });
     try {
       const ac = new AbortController();
-      const stream = await cli.chat({ room: 'r' }, hangingIterable<string>(), {
+      const stream = await cli.chat({ chat: 'r' }, hangingIterable<string>(), {
         signal: ac.signal,
       });
       const iter = stream[Symbol.asyncIterator]();
@@ -749,7 +749,7 @@ describe('C13 远端立即终态：调用落定、不再拉取上游；已启动
     });
     const s = { next: 0, ret: 0 };
     try {
-      const stream = await cli.chat({ room: 'r' }, trackedIterable<string>(s));
+      const stream = await cli.chat({ chat: 'r' }, trackedIterable<string>(s));
       const it = stream[Symbol.asyncIterator]();
       expect((await it.next()).done, 'bidi 应正常结束').toBe(true);
       const snap = { ...s };
@@ -771,7 +771,7 @@ describe('C13 远端立即终态：调用落定、不再拉取上游；已启动
     });
     const s = { next: 0, ret: 0 };
     try {
-      const stream = await cli.chat({ room: 'r' }, trackedIterable<string>(s));
+      const stream = await cli.chat({ chat: 'r' }, trackedIterable<string>(s));
       const it = stream[Symbol.asyncIterator]();
       await expect(it.next()).rejects.toMatchObject({ code: 'EARLY' });
       const snap = { ...s };
@@ -849,7 +849,7 @@ describe('C13 远端立即终态：调用落定、不再拉取上游；已启动
       });
       const s = { next: 0, ret: 0 };
       try {
-        const stream = await cli.chat({ room: 'r' }, delayIterable<string>(s, 60, ['a', 'b']));
+        const stream = await cli.chat({ chat: 'r' }, delayIterable<string>(s, 60, ['a', 'b']));
         const got: string[] = [];
         for await (const v of stream) got.push(v);
         expect(got, '终态前已交付的 chunk').toEqual(['a']);
@@ -956,7 +956,7 @@ describe('C14 正常完成不触发取消：handler 的 signal 保持未 abort',
     });
     try {
       const stream = await cli.chat(
-        { room: 'r' },
+        { chat: 'r' },
         (async function* () {
           /* 空输入 */
         })(),
@@ -1017,7 +1017,7 @@ describe('C15 上传源错误必须传播：chunks 迭代抛错 → 调用/流�
           yield 'a';
           throw new Error('upload-source-failed');
         }
-        const handle = await cli.chat({ room: 'r' }, broken());
+        const handle = await cli.chat({ chat: 'r' }, broken());
         // HTTP 缺陷（R20 P1-B）：上传 catch 吞错 → 静默 completed；
         // channel/ws 经 end{error} 往返传播。契约：错误结束，永不静默完成
         await expect(
@@ -1057,7 +1057,7 @@ describe('N1 async generator 语义边界：return 请求不打断 await（至�
     });
     try {
       const ac = new AbortController();
-      const stream = await cli.chat({ room: 'r' }, hangingIterable<string>(), {
+      const stream = await cli.chat({ chat: 'r' }, hangingIterable<string>(), {
         signal: ac.signal,
       });
       expect(await waitFor(() => events.includes('enter')), 'handler 未启动').toBe(true);

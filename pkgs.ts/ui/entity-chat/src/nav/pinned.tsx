@@ -29,9 +29,9 @@ function loadPinnedOpen(): boolean {
 
 function PinnedBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了消息（`lastActivity` 变了）不该让这块重铺 —— 行自己订阅了。
-    const rooms = useChats();
-    // `rooms` 引用稳定（只在列表真变时换），所以这份排序只在列表变化时重算
-    const pinned = React.useMemo(() => pinnedTasksOf(rooms), [rooms]);
+    const chats = useChats();
+    // `chats` 引用稳定（只在列表真变时换），所以这份排序只在列表变化时重算
+    const pinned = React.useMemo(() => pinnedTasksOf(chats), [chats]);
     const [pinnedOpen, setPinnedOpen] = React.useState(loadPinnedOpen);
     const togglePinned = React.useCallback(() => {
         setPinnedOpen((current) => {
@@ -55,13 +55,13 @@ function PinnedBlock({ context }: { context: NavContext }) {
         return (
             <div className="mb-1 border-b pb-1" data-sidebar-pinned>
                 {pinned.map((task) => (
-                    <ChatRow key={task.id} room={task} compact onRequestDelete={host.onRequestDelete} />
+                    <ChatRow key={task.id} chat={task} compact onRequestDelete={host.onRequestDelete} />
                 ))}
             </div>
         );
     }
 
-    const projectNames = projectNamesOf(rooms);
+    const projectNames = projectNamesOf(chats);
 
     return (
         <div className="mb-2 border-b pb-2" data-sidebar-pinned>
@@ -92,7 +92,7 @@ function PinnedBlock({ context }: { context: NavContext }) {
                         return (
                             <div key={task.id}>
                                 <ChatRow
-                                    room={task}
+                                    chat={task}
                                     compact={false}
                                     // 任务从项目树挪到了这里（去重），归属只能写在行上
                                     tag={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}

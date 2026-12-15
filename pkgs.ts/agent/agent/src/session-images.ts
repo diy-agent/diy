@@ -23,7 +23,7 @@ import { renderParts } from './user-envelope';
 /** 读一个附件的字节（由宿主注入；read_image / UI 用，不再用于主请求组装） */
 export type AttachmentReader = (ref: AttachmentRef) => Promise<Uint8Array>;
 
-/** 一个附件的本地绝对路径；stored ref 由 room 用 `<home>/blobs/<relPath>` 拼出来 */
+/** 一个附件的本地绝对路径；stored ref 由 chat 用 `<home>/blobs/<relPath>` 拼出来 */
 export type AttachmentPathOf = (ref: AttachmentRef) => string | undefined;
 
 export interface AttachmentMessageOptions {

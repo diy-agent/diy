@@ -17,7 +17,7 @@
 //      ——覆盖「两次轮次之间那一瞬不忙」「只跑工具不出条目」这两种缝。
 //   ③ 落库条目的时刻：进程重启后内存轨是空的，只能靠它兜底。
 //
-// 判据只写在这里（不 import room / db / flow）：UI、看门狗、单测共用同一份 —— 三处各写一遍
+// 判据只写在这里（不 import chat / db / flow）：UI、看门狗、单测共用同一份 —— 三处各写一遍
 // 就注定了会漂，这次的两个 bug 全是「判据有两份」的直接后果。
 
 /** 活动来源。给人看的说法见 `ACTIVITY_SOURCE_TEXT`（界面显示「上次活动 · 工具调用」）。 */
@@ -98,7 +98,7 @@ export class ActivityTracker {
 /**
  * 活动轨的**实例级注册表**：`(房间, bot) → 最近一次活动`。
  *
- * 为什么不在 `BotRuntime` 里存一份：actor 会被重建（`refreshRoom`、成员变更、
+ * 为什么不在 `BotRuntime` 里存一份：actor 会被重建（`refreshChat`、成员变更、
  * 长跑房间清账），一重建内存轨就归零 ⇒ 正在跑的那一轮立刻变得「没有任何活动」，
  * 恰好是判死要防的那种误判。放到模块级之后，谁重建 actor 都不影响事实本身。
  *
@@ -146,7 +146,7 @@ export function forgetActivity(chatId: string, botId?: string): void {
 /**
  * 一个 session 出口事件 → 它对心跳的贡献（`undefined` = 这个事件不算活动）。
  *
- * 判据住在这里而不是 room 的 `switch` 里：那边是一个 200 行的 `switch`，
+ * 判据住在这里而不是 chat 的 `switch` 里：那边是一个 200 行的 `switch`，
  * 在里面加一行“算不算心跳”只能靠人记得（而这次两个 bug 恰好都是“漏了一类活动”）。
  * 抽成纯函数之后，「只跑工具算不算」「busy 算不算」直接就能单测。
  *

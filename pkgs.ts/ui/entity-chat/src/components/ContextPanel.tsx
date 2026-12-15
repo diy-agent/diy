@@ -109,10 +109,10 @@ function Row({
     );
 }
 
-export function ContextPanel({ room, side = 'up' }: { room: Chat; side?: 'up' | 'down' }) {
+export function ContextPanel({ chat, side = 'up' }: { chat: Chat; side?: 'up' | 'down' }) {
     const state = useStore();
     const providers = useProviders();
-    const sessions = state.sessions[room.id] ?? [];
+    const sessions = state.sessions[chat.id] ?? [];
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
@@ -155,22 +155,22 @@ export function ContextPanel({ room, side = 'up' }: { room: Chat; side?: 'up' | 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
     // 每次刷新都会 emit 整壳快照 ⇒ 所有订阅 shell 的地方跟着重渲（「聊天性能」那批问题的源头之一）。
     React.useEffect(() => {
-        actions.refreshSessions(room.id);
+        actions.refreshSessions(chat.id);
         if (!open) return;
-        const timer = setInterval(() => actions.refreshSessions(room.id), 4000);
+        const timer = setInterval(() => actions.refreshSessions(chat.id), 4000);
         return () => clearInterval(timer);
-    }, [room.id, open]);
+    }, [chat.id, open]);
 
     // 预估：面板开着才拉；滑条拖动会连发，去抖 200ms（预估是只读 RPC，但仍别一个像素一次）
     React.useEffect(() => {
         if (!open || estimateBot === undefined) return;
         const timer = setTimeout(() => {
             void actions
-                .estimateCompact(room.id, estimateBot, { summarize })
+                .estimateCompact(chat.id, estimateBot, { summarize })
                 .then((value) => setEstimate(value));
         }, 200);
         return () => clearTimeout(timer);
-    }, [open, room.id, estimateBot, summarize]);
+    }, [open, chat.id, estimateBot, summarize]);
 
     /**
      * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
@@ -184,7 +184,7 @@ export function ContextPanel({ room, side = 'up' }: { room: Chat; side?: 'up' | 
         // 先起冷冻期再发 RPC：点下去的那一帧就能看到「5s」在走
         const deadline = Date.now() + 5000;
         setCooldowns((prev) => ({ ...prev, [botId]: deadline }));
-        const outcome = await actions.compactSession(room.id, botId, { summarize });
+        const outcome = await actions.compactSession(chat.id, botId, { summarize });
         setBusy(null);
         if (outcome === null) {
             // 没发出去就不该继续冻着：清掉，让人能立刻重试

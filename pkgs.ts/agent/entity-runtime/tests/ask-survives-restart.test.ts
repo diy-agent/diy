@@ -11,14 +11,14 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { makeRoom } from './support/harness';
+import { makeChat } from './support/harness';
 import type { AskRequest } from '@diy-agent/agent';
 
 /** 一批两题的提问（choice + text），足够覆盖「按题回传」的形状 */
 const REQUEST: AskRequest = {
     askId: 'ask-restart-1',
     note: '重启前问的',
-    owner: 'room:1',
+    owner: 'chat:1',
     questions: [
         { id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'a', label: 'A' }] },
         { id: 'q2', question: '再说一句', kind: 'text' },
@@ -27,7 +27,7 @@ const REQUEST: AskRequest = {
 };
 
 /** 这个房间里提问表的现状（ask_id → state）：状态是唯一真源，重建不该改变它 */
-const askRowsOf = (store: ReturnType<typeof makeRoom>['store'], chatId: string): Array<[string, string]> =>
+const askRowsOf = (store: ReturnType<typeof makeChat>['store'], chatId: string): Array<[string, string]> =>
     (
         store.db.prepare('SELECT ask_id, state FROM asks WHERE entity_id = ? ORDER BY ask_id ASC').all(chatId) as Array<{
             ask_id: string;
@@ -37,16 +37,16 @@ const askRowsOf = (store: ReturnType<typeof makeRoom>['store'], chatId: string):
 
 describe('未结提问扛得住重启（u233）', () => {
     it('重启后卡片还在，且**不会**再问一遍（表里不多出第二行）', () => {
-        const h = makeRoom({ reply: () => '好' });
+        const h = makeChat({ reply: () => '好' });
         h.store.putAsk({ askId: REQUEST.askId, entityId: h.spec.id, at: 1, request: REQUEST, state: 'pending' });
         expect(askRowsOf(h.store, h.spec.id)).toEqual([[REQUEST.askId, 'pending']]);
 
         // 重建房间 = 重启（同一个 store，重新装配 BotRuntime → 走 asksOf → gate.restore）
         const restarted = h.rebuild();
 
-        expect(restarted.room.pendingAsks()).toBe(1);
+        expect(restarted.chat.pendingAsks()).toBe(1);
         // `pendingAskRequests()` 直接给 `AskRequest[]`（卡片按它渲染）
-        const pending = restarted.room.pendingAskRequests();
+        const pending = restarted.chat.pendingAskRequests();
         expect(pending).toHaveLength(1);
         expect(pending[0]!.askId).toBe(REQUEST.askId);
         expect(pending[0]!.note).toBe('重启前问的');
@@ -57,25 +57,25 @@ describe('未结提问扛得住重启（u233）', () => {
     });
 
     it('重启后回答：结局写进表，再重启仍然记得（不丢）', () => {
-        const h = makeRoom({ reply: () => '好' });
+        const h = makeChat({ reply: () => '好' });
         h.store.putAsk({ askId: REQUEST.askId, entityId: h.spec.id, at: 1, request: REQUEST, state: 'pending' });
 
         const restarted = h.rebuild();
-        const outcome = restarted.room.answerAsk(REQUEST.askId, {
+        const outcome = restarted.chat.answerAsk(REQUEST.askId, {
             answers: [
                 { id: 'q1', values: ['a'] },
                 { id: 'q2', text: '就这个' },
             ],
         });
         expect(outcome).toEqual({ ok: true });
-        expect(restarted.room.pendingAsks()).toBe(0);
+        expect(restarted.chat.pendingAsks()).toBe(0);
 
         const again = restarted.rebuild();
-        const answered = again.room.answeredAskRequests();
+        const answered = again.chat.answeredAskRequests();
         expect(answered).toHaveLength(1);
         expect(answered[0]!.request.askId).toBe(REQUEST.askId);
         expect(answered[0]!.answer?.answers[0]).toMatchObject({ id: 'q1', values: ['a'] });
-        expect(again.room.pendingAsks()).toBe(0);
+        expect(again.chat.pendingAsks()).toBe(0);
 
         // 表侧：同一行从 pending 变 answered，重建不追加任何东西
         expect(askRowsOf(again.store, h.spec.id)).toEqual([[REQUEST.askId, 'answered']]);

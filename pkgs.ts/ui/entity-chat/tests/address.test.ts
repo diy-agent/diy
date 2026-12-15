@@ -96,7 +96,7 @@ describe('parseAddress —— 认不得就返回 undefined，不抛', () => {
     });
 
     it('只有 page 没有 id', () => {
-        expect(parseAddress('/room')).toBeUndefined();
+        expect(parseAddress('/chat')).toBeUndefined();
         expect(parseAddress('/chat/')).toBeUndefined();
     });
 
@@ -129,7 +129,7 @@ describe('sameAddress —— 防重复导航', () => {
 });
 
 describe('chatAddressOf', () => {
-    it('room id 直接当 id，不重复记 kind', () => {
+    it('chat id 直接当 id，不重复记 kind', () => {
         expect(chatAddressOf({ id: 'proj:diy' })).toEqual({ page: 'chat', id: 'proj:diy' });
         expect(formatAddress(chatAddressOf({ id: 'proj:diy' }))).toBe('/chat/proj/diy');
     });
@@ -176,7 +176,7 @@ describe('点段 —— 浏览器会吃掉 `.` / `..`（连 `%2E` 也吃），�
 });
 
 describe('knownPage —— 未注册的页就是坏地址', () => {
-    it('只有 room 已注册；注册后认得', () => {
+    it('只有 chat 已注册；注册后认得', () => {
         expect(knownPage('chat')).toBe(true);
         expect(knownPage('foo')).toBe(false);
         expect(knownPage('')).toBe(false);
@@ -186,9 +186,9 @@ describe('knownPage —— 未注册的页就是坏地址', () => {
 });
 
 describe('pickAddress —— 刷新后落哪儿（三步优先级）', () => {
-    const rooms = [{ id: 'proj:diy' }, { id: 'task:t-001' }];
-    const known = (candidate: NavAddress): boolean => rooms.some((room) => room.id === candidate.id);
-    const fallback = chatAddressOf(rooms[0]!);
+    const chats = [{ id: 'proj:diy' }, { id: 'task:t-001' }];
+    const known = (candidate: NavAddress): boolean => chats.some((chat) => chat.id === candidate.id);
+    const fallback = chatAddressOf(chats[0]!);
 
     it('1. 内存里合法 → 保持（改名 / 改状态触发的 refresh 不该动位置）', () => {
         expect(
@@ -211,7 +211,7 @@ describe('pickAddress —— 刷新后落哪儿（三步优先级）', () => {
         // 侧栏每一行用 `useAddress()` 判断自己是不是当前那一行，快照就是这个对象：
         // 同值换新对象 = 每次 refresh 整张表白重渲一遍。引用稳定是这个 hook 的前提。
         const current = addressOf('chat', 'task:t-001');
-        expect(pickAddress({ current, fromUrl: chatAddressOf(rooms[0]!), known, fallback })).toBe(current);
+        expect(pickAddress({ current, fromUrl: chatAddressOf(chats[0]!), known, fallback })).toBe(current);
     });
 
     it('2b. 地址栏里的房间已经没了 → 落到 fallback', () => {

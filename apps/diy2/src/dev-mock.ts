@@ -35,7 +35,7 @@ export const MOCK_SEED: MockStep[] = [
     {
         kind: 'tool',
         name: 'bash',
-        args: { command: 'diy2 job list --room proj:diy' },
+        args: { command: 'diy2 job list --chat proj:diy' },
         result: { stdout: '3 条在跑\n- r-1  checkout     12s\n- r-2  sha check    44s\n- r-3  npm ci      1m02s' },
         state: 'ok',
     },

@@ -30,7 +30,7 @@ interface EntryBase {
 export type TimelineEntry =
     /**
      * `messageId` = 对应的那条 item（`u-*`）。崩溃恢复要按它把「这条投递」和「这条公共条目」
-     * 对上：没对上的话，重投时无从判断这句话到底进没进过这个 bot 的上下文（见 room.recover）。
+     * 对上：没对上的话，重投时无从判断这句话到底进没进过这个 bot 的上下文（见 chat.recover）。
      */
     | (EntryBase & {
           kind: 'say';
@@ -55,7 +55,7 @@ export type TimelineEntry =
            * 这句是从**别的房间**转过来的（`post_message`）。
            *
            * 必须落在条目上（而不是只在投递参数里）：非收件人的 `ingest`、崩溃后的重投
-           * 都只能看到条目 —— 只放投递参数，那些路径上 `chat[].room` 就丢了。
+           * 都只能看到条目 —— 只放投递参数，那些路径上 `chat[].chat` 就丢了。
            */
           origin?: EventOrigin;
       })

@@ -13,11 +13,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { buildRoomTools } from '../../room-tools/src/index';
+import { buildChatTools } from '../../chat-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function toolOf(tools: ReturnType<typeof buildRoomTools>, name: string): Executable {
+function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executable {
     return tools[name] as unknown as Executable;
 }
 
@@ -46,14 +46,14 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildRoomTools({ cwd: dir, shell: false, units: { store, taskId, ...extra } });
+    const tools = buildChatTools({ cwd: dir, shell: false, units: { store, taskId, ...extra } });
     return { store, tools };
 }
 
 
 describe('unit 工具', () => {
     it('没有 units 落点就没有 unit_* 工具（非任务房间）', () => {
-        const tools = buildRoomTools({ cwd: dir, shell: false });
+        const tools = buildChatTools({ cwd: dir, shell: false });
         expect(tools['unit_add']).toBeUndefined();
         expect(tools['unit_list']).toBeUndefined();
     });

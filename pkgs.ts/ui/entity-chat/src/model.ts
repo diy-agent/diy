@@ -7,7 +7,7 @@ export type { Author, Bot, Delivery, Item, TurnEndReason } from '@diy-agent/chat
 
 /*
  * **UI 侧的房间就是摊平了域字段的那一行**（`ChatView`，没有 `data`）——
- * 2026-12-11 u248「消除 room」：`data` 是服务端替域对象抄的快照，不再下发给 UI。
+ * 2026-12-11 u248「消除 chat」：`data` 是服务端替域对象抄的快照，不再下发给 UI。
  * 这个别名让各组件继续写 `import type { Chat } from './model'`，读到的是行。
  */
 export type Chat = ChatView;
@@ -16,7 +16,7 @@ export { botsOf, dirOf, answeringBotOf } from '@diy-agent/chat-core';
 export const DIR_SUGGESTIONS = ['~/git/diy/diy', '~/git/diy/diy-research', '~/git/cops', '~/git/sha'];
 
 /** 已知的容器类型只用于图标/文案，未知类型按通用容器显示 */
-export function roomTypeLabel(type: string): string {
+export function chatTypeLabel(type: string): string {
     if (type === 'project') return '项目';
     if (type === 'task') return '任务';
     return type;
@@ -33,22 +33,22 @@ export function roomTypeLabel(type: string): string {
  * 传了 `bots` 才能退到 bot 名：通用容器（stock / 日历…）的 data 里没有名字字段，
  * 那时「这个房间是谁的」就是唯一有意义的称呼。
  */
-export function roomTitle(room: Chat, bots?: Record<string, Bot>): string {
-    // 名字从**行上的域字段**取（2026-12-11 u248：`room.data` 那一层已经没了）
+export function chatTitle(chat: Chat, bots?: Record<string, Bot>): string {
+    // 名字从**行上的域字段**取（2026-12-11 u248：`chat.data` 那一层已经没了）
     const text = (key: 'title' | 'name' | 'desc'): string => {
-        const value = room[key];
+        const value = chat[key];
         return typeof value === 'string' ? value.trim() : '';
     };
     // title / name 都兜一下：任务用 title、项目用 name，插件容器可能只给了其中一个；
     // `desc` 是合并前老任务的一句话说描述 —— 老房间没 title 时它就是标题
     const own = text('title') || text('name') || text('desc');
     if (own !== '') return own;
-    const primary = bots === undefined ? undefined : answeringBotOf(room, bots);
-    return primary?.name ?? room.id;
+    const primary = bots === undefined ? undefined : answeringBotOf(chat, bots);
+    return primary?.name ?? chat.id;
 }
 
 /**
- * 任务状态：落 `room.data.status`，值用英文短词 —— 它是落库字段，不是给人看的（label 才是）。
+ * 任务状态：落 `chat.data.status`，值用英文短词 —— 它是落库字段，不是给人看的（label 才是）。
  *
  * **只有两态**，就是 GitHub issue 的 open / closed（用户：跟 GitHub 一样，closed 的就从项目树藏起来）：
  *   open = 绿圈（还在手上）· closed = 紫勾（收工，进「已关闭」表）。
@@ -82,10 +82,10 @@ const STATUS_VALUES = new Set<string>(TASK_STATUSES.map((item) => item.value));
  * 走到这里的非法值只可能是协议/库真的坏了，所以要有声音（`console.warn`），
  * 而不是假装它一直是 open。
  */
-export function taskStatusOf(room: Chat): TaskStatus {
-    const raw = room.status;
+export function taskStatusOf(chat: Chat): TaskStatus {
+    const raw = chat.status;
     if (typeof raw === 'string' && STATUS_VALUES.has(raw)) return raw as TaskStatus;
-    console.warn(`[task-status] 房间 ${room.id} 的 status「${String(raw)}」不是 open / closed，按 open 显示`);
+    console.warn(`[task-status] 房间 ${chat.id} 的 status「${String(raw)}」不是 open / closed，按 open 显示`);
     return 'open';
 }
 
@@ -94,8 +94,8 @@ export function taskStatusOf(room: Chat): TaskStatus {
  * 只对 task 成立 —— 别的类型（project / stock…）没有 open/closed 这回事，
  * 哪怕它们的 data 里碰巧有 status 也不该被当成「已关闭」。
  */
-export function isClosed(room: Chat): boolean {
-    return room.type === 'task' && taskStatusOf(room) === 'closed';
+export function isClosed(chat: Chat): boolean {
+    return chat.type === 'task' && taskStatusOf(chat) === 'closed';
 }
 
 /**
@@ -105,9 +105,9 @@ export function isClosed(room: Chat): boolean {
  * 也不是「任务 #n」，不该出现在导航里。缺失 / 不是有限数字 → undefined（界面不显示，
  * 不拿 0 或 id 顶替 —— 编号要么是真的，要么就没有）。
  */
-export function taskNumberOf(room: Chat): number | undefined {
-    if (room.type !== 'task') return undefined;
-    const raw = room.number;
+export function taskNumberOf(chat: Chat): number | undefined {
+    if (chat.type !== 'task') return undefined;
+    const raw = chat.number;
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
 }
 
@@ -115,17 +115,17 @@ export function taskNumberOf(room: Chat): number | undefined {
  * 导航行的图标颜色口径 —— **全部容器共用这一个函数**：本色是次要色，只有「要人管」的事实才上色
  * （出错 = rose）；在跑不吃色（DESIGN §6.5：运行态只画在图标那颗呼吸点上）。
  */
-export function navInkOf(room: Chat, broken: boolean): string {
+export function navInkOf(chat: Chat, broken: boolean): string {
     if (broken) return 'text-rose-400';
     return 'text-muted-foreground';
 }
 
 /**
- * 关闭时刻（毫秒，落 `room.data.closedAt`，关闭时由 `store.setRoomStatus` 顺手盖上）。
+ * 关闭时刻（毫秒，落 `chat.data.closedAt`，关闭时由 `store.setChatStatus` 顺手盖上）。
  * 三态时代留下的 done 没有这个键 —— 返回 undefined：排序垫底、单元格显示「—」。
  */
-export function closedAtOf(room: Chat): number | undefined {
-    const raw = room.closedAt;
+export function closedAtOf(chat: Chat): number | undefined {
+    const raw = chat.closedAt;
     return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }
 
@@ -136,14 +136,14 @@ export function closedAtOf(room: Chat): number | undefined {
  * 取消置顶传 `null` 把键删掉 —— 与 `closedAt` 同一个范式，`BotRuntime.update` 把 null 当删除。
  * 时刻只由 UI 盖（`actions.setPinned`）：CLI / 手改 data 直接写 true 不算置顶。
  */
-export function pinnedAtOf(room: Chat): number | undefined {
-    const raw = room.pinnedAt;
+export function pinnedAtOf(chat: Chat): number | undefined {
+    const raw = chat.pinnedAt;
     return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined;
 }
 
 /** 这一行是不是被置顶了（只有任务有意义，见 `pinnedTasksOf`） */
-export function isPinned(room: Chat): boolean {
-    return pinnedAtOf(room) !== undefined;
+export function isPinned(chat: Chat): boolean {
+    return pinnedAtOf(chat) !== undefined;
 }
 
 /**
@@ -267,8 +267,8 @@ export function toggleTaskStatus(status: TaskStatus): TaskStatus {
  * 树里该不该出现：已关闭的任务不进项目树（用户：closed 的藏起来）。
  * 非任务（以后别的子类型）一律照旧显示 —— 它们没有 open/closed 这回事。
  */
-export function visibleInTree(room: Chat): boolean {
-    return !isClosed(room);
+export function visibleInTree(chat: Chat): boolean {
+    return !isClosed(chat);
 }
 
 /**
@@ -278,16 +278,16 @@ export function visibleInTree(room: Chat): boolean {
  * 两处 hover 动作各一份，而且「关掉它」这种动作两行都能点、看不出点的是哪个。
  * 归属改由置顶行上的项目 tag 认（与历史区同一个做法）。
  */
-export function visibleInProjectTree(room: Chat): boolean {
-    return visibleInTree(room) && !isPinned(room);
+export function visibleInProjectTree(chat: Chat): boolean {
+    return visibleInTree(chat) && !isPinned(chat);
 }
 
 /**
  * 导航底部「历史任务」区的行：所有已关闭的任务，按关闭时刻倒序（最近关的在最上面）。
  * 没有 `closedAt` 的老数据垫底（当 0）—— 不给它们抢最近的位置。
  */
-export function closedTasksOf(rooms: Chat[]): Chat[] {
-    return rooms.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
+export function closedTasksOf(chats: Chat[]): Chat[] {
+    return chats.filter(isClosed).sort((a, b) => (closedAtOf(b) ?? 0) - (closedAtOf(a) ?? 0));
 }
 
 /**
@@ -295,12 +295,12 @@ export function closedTasksOf(rooms: Chat[]): Chat[] {
  *
  * 三条口径：
  *   · 只收 `type === 'task'` —— pin 是对「这一件事」的惦记，项目本来就在树顶（2026-11-28 裁）；
- *   · 已关闭的**过滤掉**：关掉的任务归历史区。UI 这层过滤 + `setRoomStatus` 落库时清
+ *   · 已关闭的**过滤掉**：关掉的任务归历史区。UI 这层过滤 + `setChatStatus` 落库时清
  *     `pinnedAt`，两处都做 —— 只靠落库那处，CLI 改状态就会留下一条看不见的 pin；
  *   · 没有 `pinnedAt` 的老数据自然不在里面（不需要迁移）。
  */
-export function pinnedTasksOf(rooms: Chat[]): Chat[] {
-    return rooms
-        .filter((room) => room.type === 'task' && !isClosed(room) && isPinned(room))
+export function pinnedTasksOf(chats: Chat[]): Chat[] {
+    return chats
+        .filter((chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat))
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
 }

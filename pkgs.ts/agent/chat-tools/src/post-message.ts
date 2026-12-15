@@ -6,7 +6,7 @@
 //
 // 措辞（2026-12-14 用户口径）：一个 bot 一段会话，**没有「房间」这个容器** ——
 // 「发给谁」就是「发给哪个 bot」，所以工具叫 `post_message`、参数叫 `to`，
-// 门面里的字段也叫 `fromBotId` / `toBotId`（不再是 `fromRoomId` / `toRoomId`）。
+// 门面里的字段也叫 `fromBotId` / `toBotId`（不再是 `fromChatId` / `toChatId`）。
 //
 // 权限边界由宿主把关（`BotsHost`）：目标 bot 不存在 / 已删 / 不接受外来消息 —— 都要**说清楚**，
 // 别用 undefined 静默吞掉（那会变成「发了但没人收到」）。

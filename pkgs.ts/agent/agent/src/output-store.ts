@@ -86,7 +86,7 @@ function previewOf(text: string): { head: string; tail: string } {
  * 数据根为 undefined（`:memory:` 库）⇒ 不外置，一切留在条目里。
  *
  * `minChars`：字符数阈值（默认 0 = 只看字节阈值，保持存量迁移 / 单测的旧行为）。
- * 真实落库的那条路（`room.ts` 构造时）传 `TOOL_RESULT_OFFLOAD_CHARS`，与 history 裁剪同源。
+ * 真实落库的那条路（`chat.ts` 构造时）传 `TOOL_RESULT_OFFLOAD_CHARS`，与 history 裁剪同源。
  */
 export function createOutputStore(options: { readonly dataRoot?: string; readonly minChars?: number }): {
     /**
@@ -140,7 +140,7 @@ export function createOutputStore(options: { readonly dataRoot?: string; readonl
  * 失败只当旁路：删不掉目录不该让「删房间」这个用户动作整个失败。
  * 返回删掉的目录数（调试 / 单测看得见）。
  */
-export function removeRoomOutputs(dataRoot: string, chatId: string): number {
+export function removeChatOutputs(dataRoot: string, chatId: string): number {
     const base = join(dataRoot, 'runs', 'tool');
     let days: string[];
     try {

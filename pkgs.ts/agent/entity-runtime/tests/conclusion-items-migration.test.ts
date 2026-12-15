@@ -73,9 +73,9 @@ afterEach(() => {
 describe('conclusion-items 迁移', () => {
     it('每条 conclusion 补出一条 item，id 规则 c-<turnId>-<botId>', () => {
         seed([
-            { entity: 'room:a', botId: 'bot-1', text: '结论一', turnId: 'turn-1' },
-            { entity: 'room:a', botId: 'bot-1', text: '结论二', turnId: 'turn-2' },
-            { entity: 'room:b', botId: 'bot-2', text: '结论三', turnId: 'turn-1' },
+            { entity: 'chat:a', botId: 'bot-1', text: '结论一', turnId: 'turn-1' },
+            { entity: 'chat:a', botId: 'bot-1', text: '结论二', turnId: 'turn-2' },
+            { entity: 'chat:b', botId: 'bot-2', text: '结论三', turnId: 'turn-1' },
         ]);
         expect(migration).toBeDefined();
         if (migration === undefined) return;
@@ -89,7 +89,7 @@ describe('conclusion-items 迁移', () => {
     });
 
     it('补出来的 item 与运行时形状一致：scope=trace、没有 author', () => {
-        seed([{ entity: 'room:a', botId: 'bot-1', text: '一句话结论', turnId: 'turn-9', turn: 3 }]);
+        seed([{ entity: 'chat:a', botId: 'bot-1', text: '一句话结论', turnId: 'turn-9', turn: 3 }]);
         const runtime = { db, hasTable: (name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined, log: () => undefined };
         migration?.up(runtime);
 
@@ -105,7 +105,7 @@ describe('conclusion-items 迁移', () => {
     });
 
     it('幂等：再跑一次不重复插', () => {
-        seed([{ entity: 'room:a', botId: 'bot-1', text: '只该一条', turnId: 'turn-1' }]);
+        seed([{ entity: 'chat:a', botId: 'bot-1', text: '只该一条', turnId: 'turn-1' }]);
         const runtime = { db, hasTable: (name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined, log: () => undefined };
         migration?.up(runtime);
         const first = itemIds().length;
@@ -118,10 +118,10 @@ describe('conclusion-items 迁移', () => {
     });
 
     it('已经存在的（新代码跑出来的）不会再加一条', () => {
-        seed([{ entity: 'room:a', botId: 'bot-1', text: '新代码已经写过', turnId: 'turn-7' }]);
+        seed([{ entity: 'chat:a', botId: 'bot-1', text: '新代码已经写过', turnId: 'turn-7' }]);
         // 模拟运行时已经落过一条
         db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)').run(
-            'room:a',
+            'chat:a',
             JSON.stringify({ id: 'c-turn-7-bot-1', seq: 1, type: 'chat', scope: 'trace', data: { text: '新代码已经写过' } }),
             1_700_000_000_000,
         );

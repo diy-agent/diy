@@ -54,7 +54,7 @@ import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model
 import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
-import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
+import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
@@ -133,7 +133,7 @@ export interface BotRuntimeDeps {
     /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
     store: CoreStore;
     /**
-     * 工具装配：由装配方提供（apps/diy2 传 `buildRoomTools`）。**核心不 import tools 的实现**
+     * 工具装配：由装配方提供（apps/diy2 传 `buildChatTools`）。**核心不 import tools 的实现**
      * —— 要把「具体有哪些工具」换成另一套（stub / 别的产品），只换这个函数。
      * 不传 = 这个房间没有工具（纯对话）。
      */
@@ -204,7 +204,7 @@ export interface BotRuntimeDeps {
      * 跨 bot 发消息（`post_message` 工具）：宿主给的目标 bot 目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的会话不该能往别人的会话发东西）。
      */
-    postMessage?: import('@diy-agent/room-tools').BotsHost;
+    postMessage?: import('@diy-agent/chat-tools').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -256,7 +256,7 @@ export const JOB_HINT_BODY =
  * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`chat.list` 的 id 指向一个
  * task / project，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
- * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
+ * 名字里再写 chat 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
  *
  * **`chatId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
  * （见 u261 的盘点），和这次改名分开做。
@@ -498,7 +498,7 @@ export class BotRuntime {
             type: 'notice',
             // 事件信封：平台自己的恢复动作；可见性 = 只有人（模型读不到自己上一轮断了，见
             // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
-            source: { kind: 'system', id: 'room.recover', label: '启动恢复' },
+            source: { kind: 'system', id: 'chat.recover', label: '启动恢复' },
             scope: 'ui',
             target: { how: 'explicit', members: [], reason: '给界面' },
             // 不带 author：轮级事实，UI 据此让它独立成条；
@@ -572,7 +572,7 @@ export class BotRuntime {
     bot(): Bot | undefined {
         /* **不能拿 `this.id` 顶替**：`bots` 行按 bot id 存，取的是会话的 botId */
         const identity = this.deps.bots().find((item) => item.id === this.deps.spec.botId);
-        return identity === undefined ? undefined : this.inRoom(identity);
+        return identity === undefined ? undefined : this.inChat(identity);
     }
 
     /** 这个房间里那条会话的键（= 成员的 botId；没有成员时退回房 id） */
@@ -709,7 +709,7 @@ export class BotRuntime {
         awaitRecipients?: boolean;
         /**
          * 谁读得到（事件信封，2026-11-30）：缺省按消息类型推导（`sourceOf` 那边的兼容表）。
-         * 工作流要显式给：给 bot 的指令是 `room`（它自己读得到），系统状态是 `ui`（只给人看）。
+         * 工作流要显式给：给 bot 的指令是 `chat`（它自己读得到），系统状态是 `ui`（只给人看）。
          */
         scope?: EventScope;
         /**
@@ -723,7 +723,7 @@ export class BotRuntime {
         if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
 
         const participants = this.members();
-        if (participants.length === 0) throw new Error('room has no bot');
+        if (participants.length === 0) throw new Error('chat has no bot');
 
         // 先把成员 session 建好（新建的会回放日志），再追加这条公共条目，
         // 否则被 @ 的人会把同一条消息收两遍（日志 + steering）
@@ -871,7 +871,7 @@ export class BotRuntime {
      * 记一件**已经发生的事**（账本变了 / 写了日志 / 起了 worktree）。
      *
      * 用户 2026-12-06 定的口径：事件类上下文变化要**以消息形式投到房间**，
-     * 而不是只在请求前静默 diff 一段 user 增量插进去 —— 理由是「要能明确知道 room 的变化」。
+     * 而不是只在请求前静默 diff 一段 user 增量插进去 —— 理由是「要能明确知道 chat 的变化」。
      * 环境类（AGENTS.md / 技能 / 知识库）仍旧走注入，不进这里。
      *
      * 与 `say` 的区别只有两件，都很关键：
@@ -936,8 +936,8 @@ export class BotRuntime {
         /*
          * 房间自己的生命周期（2026-12-03）：paused / stopped 的房间**不续跑**。
          *
-         * 这条判据属于 room 自己，不属于任何房间类型 —— 「暂停了就别再动」是容器的属性，
-         * 谁把房间设成 paused 是它的事（工作流只是调用 `setRoomStatus` 的其中一个消费者）。
+         * 这条判据属于 chat 自己，不属于任何房间类型 —— 「暂停了就别再动」是容器的属性，
+         * 谁把房间设成 paused 是它的事（工作流只是调用 `setChatStatus` 的其中一个消费者）。
          * 不收口的话：重启时会把没投完的消息重投一遍，于是「已暂停」的工作流又跑起一轮，
          * 严重的还会把下一步的指令当真执行（用户 2026-12-03 报的就是这个担忧）。
          */
@@ -951,7 +951,7 @@ export class BotRuntime {
                     state: 'cancelled',
                 });
             }
-            console.warn(`[room] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
+            console.warn(`[chat] ${this.id} 是 ${lifecycle}，启动时不续跑未投递消息`);
             return;
         }
         /**
@@ -1102,7 +1102,7 @@ export class BotRuntime {
                 ...(turn === undefined ? {} : { turn }),
             });
         } catch (error) {
-            console.warn(`[room:${this.id}] 续跑投递失败：${(error as Error).message}`);
+            console.warn(`[chat:${this.id}] 续跑投递失败：${(error as Error).message}`);
         } finally {
             if (this.turnSources.get(bot.id) === delivery.messageId) this.turnSources.delete(bot.id);
         }
@@ -1115,16 +1115,16 @@ export class BotRuntime {
      * 会把没投完的消息重投一遍 —— 用户按了暂停，机器一重启就自己跑起来，正是 2026-12-03
      * 报过的担忧。所以状态要**落库**（`bots.state`），由 `recover()` 按它甄别。
      *
-     * 落在 bot 上而不是 room 上：领域就是 bot，这一摊停没停是它自己的事。
+     * 落在 bot 上而不是 chat 上：领域就是 bot，这一摊停没停是它自己的事。
      */
     pause(): void {
         this.cancel();
-        this.deps.store.setRoomStatus(this.id, 'paused');
+        this.deps.store.setChatStatus(this.id, 'paused');
     }
 
     /** 继续：状态回 active（停下的那一轮不会自己重来，排队中的投递在下次被叫起时照常走） */
     resume(): void {
-        this.deps.store.setRoomStatus(this.id, 'active');
+        this.deps.store.setChatStatus(this.id, 'active');
     }
 
     /**
@@ -1133,7 +1133,7 @@ export class BotRuntime {
      */
     halt(): void {
         this.cancel();
-        this.deps.store.setRoomStatus(this.id, 'stopped');
+        this.deps.store.setChatStatus(this.id, 'stopped');
     }
 
     /**
@@ -1365,7 +1365,7 @@ export class BotRuntime {
         options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<{ requestId: string }> {
         const bot = this.member(botId);
-        if (bot === undefined) throw new Error('bot not in room');
+        if (bot === undefined) throw new Error('bot not in chat');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
         /*
@@ -1578,14 +1578,14 @@ export class BotRuntime {
      */
     async forceCompactFor(botId: string, options: CompactOptions = {}): Promise<CompactEvent | null> {
         const bot = this.member(botId);
-        if (bot === undefined) throw new Error('bot not in room');
+        if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).forceCompact(options);
     }
 
     /** 压缩成本预估（只读）：面板在点压缩前显示「这次大概花多少」 */
     compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const bot = this.member(botId);
-        if (bot === undefined) throw new Error('bot not in room');
+        if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).compactEstimate(options);
     }
 
@@ -1907,7 +1907,7 @@ export class BotRuntime {
     }
 
     /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
-    private inRoom(bot: Bot): Bot {
+    private inChat(bot: Bot): Bot {
         return bot;
     }
 
@@ -1989,11 +1989,11 @@ export class BotRuntime {
         if (existing !== undefined) return existing;
         const cwd = this.deps.cwd;
         if (cwd === undefined) throw new Error('contextOf: 房间没有 cwd');
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
-            dirs: dirsOfRoom({ spec: this.deps.spec }),
+            dirs: dirsOfChat({ spec: this.deps.spec }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
@@ -2345,7 +2345,7 @@ export class BotRuntime {
          *
          * 为什么 `scope: 'trace'`（只留档）：这条 item 目前**不承担任何投递**
          * —— 别人读结论仍走 room_entries（`session.ingest(entry)`）。
-         * 给它 room / ui 会让界面把同一段话显示两遍（流式各段已经在时间线上了）。
+         * 给它 chat / ui 会让界面把同一段话显示两遍（流式各段已经在时间线上了）。
          * 等第 1b 步读端改成「从 items 派生」时，它才转正。
          */
         // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）

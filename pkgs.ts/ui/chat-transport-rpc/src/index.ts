@@ -1,11 +1,11 @@
-// Diy2Client —— ChatClient 的 **RPC 实现**（命令走 `diy2.*`，事件走同一条 WS 的 room 流）。
+// Diy2Client —— ChatClient 的 **RPC 实现**（命令走 `diy2.*`，事件走同一条 WS 的 chat 流）。
 //
 // 历史：这个包以前叫 chat-transport-http，命令是 REST；P2 之后浏览器侧不再有 REST
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
 //   · 命令：`diy2.chat.list` / `diy2.chat.chat` …（unary，受理即返）
-//   · 事件：`room({ room })` 的 server-stream（见 ./hub）
+//   · 事件：`chat({ chat })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
 import { ServiceStatusSchema } from '@diy-agent/protocol';
@@ -314,7 +314,7 @@ export interface UnitStorageView {
     batches: Array<Record<string, unknown>>;
 }
 
-/** 一条草稿（服务端 rooms/drafts 的返回项） */
+/** 一条草稿（服务端 chats/drafts 的返回项） */
 export interface DraftEntry {
     field: string;
     value: unknown;
@@ -446,7 +446,7 @@ export class RpcChatClient implements ChatClient {
         }> => this.call('chat.retry', { targets: [...targets] }),
     };
 
-    /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
+    /** 任务的增删改（2026-12-11，u248：从 `chats.*` 分出来） */
     readonly tasks = {
         create: (input: {
             projectId: string;
@@ -607,14 +607,14 @@ export class RpcChatClient implements ChatClient {
      */
     readonly recovery = {
         list: (): Promise<{
-            rooms: Array<{ id: string; title: string; messages: number }>;
+            chats: Array<{ id: string; title: string; messages: number }>;
             runs: Array<{ id: string; title: string; chatId: string | null; currentStage: string | null; updatedAt: number }>;
         }> => this.call('recovery.list', {}),
         /** 恢复选中的那几条（房间 = 续跑未投递消息；runs = 把工作流接着推） */
         run: (input: {
-            rooms?: string[];
+            chats?: string[];
             runs?: string[];
-        }): Promise<{ rooms: string[]; runs: string[] }> => this.call('recovery.run', input),
+        }): Promise<{ chats: string[]; runs: string[] }> => this.call('recovery.run', input),
     };
 
     /**

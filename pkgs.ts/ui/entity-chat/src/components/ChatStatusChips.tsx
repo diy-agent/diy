@@ -1,4 +1,4 @@
-// ChatStatusChips —— 标题栏那四颗「符号 + 数字」：按 **room** 计数（##43，2026-11-29）。
+// ChatStatusChips —— 标题栏那四颗「符号 + 数字」：按 **chat** 计数（##43，2026-11-29）。
 //
 // 用户定的形态（demo 里比过 6 轮）：
 //
@@ -7,7 +7,7 @@
 //
 // 三条设计约束，每条都是踩过坑之后定的：
 //
-// 1. **数 room，不数席位**。room 有 URL（`/room/proj/diy`），点开就能导航过去；
+// 1. **数 chat，不数席位**。chat 有 URL（`/chat/proj/diy`），点开就能导航过去；
 //    席位级计数（同一房间 3 个席位出错算 3）既没有名字、也点不进去 —— 用户原话
 //    「投递状态 / bot 都太小太细了」。
 // 2. **符号在前、数字在后，两个都是文字尺寸**。不用"图标 + 角标"：标题栏只有 28px，
@@ -15,20 +15,20 @@
 //    （M3 的口径是角标用 error 色，不跟随图标色）。直接并排写反而最清楚。
 // 3. **0 也显示**（灰显）。不显示的话，人分不清「没有」和「这块坏了」。
 //
-// 每颗都是一个独立的下拉：点开列出该类别的房间（每行可点、导航到 `/room/...`）。
+// 每颗都是一个独立的下拉：点开列出该类别的房间（每行可点、导航到 `/chat/...`）。
 
 import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
-import { roomTitle } from '../model';
+import { chatTitle } from '../model';
 import { retryRows, useBotRows } from '../bots';
 import { cancelAsk, markRead } from '../store';
 import {
     actions,
-    roomsOfStatus,
+    chatsOfStatus,
     usePendingAskOf,
-    useRoomStatusCounts,
+    useChatStatusCounts,
     useRunningOf,
     useUnreadOf,
     type ChatStatusKind,
@@ -94,7 +94,7 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                         {kind.sym} {kind.label}
                     </span>
                     <span className="text-xs text-muted-foreground">{count} 个房间</span>
-                    {/* 右上角这一个是**全实例席位表**的入口（room 列表回答「哪几个房间」，
+                    {/* 右上角这一个是**全实例席位表**的入口（chat 列表回答「哪几个房间」，
                         这张表回答「每个房间里谁在跑 / 等你 / 上轮出错」——两件事） */}
                     <Button
                         variant="ghost"
@@ -129,7 +129,7 @@ const ACTION: Partial<Record<ChatStatusKind, { label: string; all: string }>> = 
 
 /** 列表在**打开时**才读一次快照（不订阅：宿主是整页的根，不该为一次点击长期重渲） */
 function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }) {
-    const rooms = React.useMemo(() => roomsOfStatus(kind), [kind]);
+    const chats = React.useMemo(() => chatsOfStatus(kind), [kind]);
     const { rows: botRows, reload } = useBotRows(true);
     const [busy, setBusy] = React.useState(false);
     const [note, setNote] = React.useState<string | null>(null);
@@ -168,27 +168,27 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
         [botRows, kind, reload],
     );
 
-    if (rooms.length === 0) return <p className="px-2 py-3 text-xs text-muted-foreground">这个列表刚刚空了</p>;
+    if (chats.length === 0) return <p className="px-2 py-3 text-xs text-muted-foreground">这个列表刚刚空了</p>;
     const action = ACTION[kind];
 
     return (
         <div>
             <div className="max-h-72 overflow-y-auto">
-                {rooms.map((room) => (
-                    <div key={room.id} className="flex items-center gap-1 hover:bg-accent">
+                {chats.map((chat) => (
+                    <div key={chat.id} className="flex items-center gap-1 hover:bg-accent">
                         <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             className="h-auto min-w-0 flex-1 justify-start gap-2 px-2 py-1.5 text-left"
-                            title={`去 ${roomTitle(room)}`}
+                            title={`去 ${chatTitle(chat)}`}
                             onClick={() => {
-                                actions.select(room.id);
+                                actions.select(chat.id);
                                 onDone();
                             }}
                         >
-                            <span className="min-w-0 flex-1 truncate text-xs">{roomTitle(room)}</span>
-                            <WhyLine chatId={room.id} kind={kind} />
+                            <span className="min-w-0 flex-1 truncate text-xs">{chatTitle(chat)}</span>
+                            <WhyLine chatId={chat.id} kind={kind} />
                         </Button>
                         {action === undefined ? null : (
                             <Button
@@ -196,7 +196,7 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
                                 size="xs"
                                 className="shrink-0"
                                 disabled={busy}
-                                onClick={() => void act([room.id])}
+                                onClick={() => void act([chat.id])}
                             >
                                 {action.label}
                             </Button>
@@ -212,7 +212,7 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
                         size="xs"
                         className="ml-auto"
                         disabled={busy}
-                        onClick={() => void act(rooms.map((room) => room.id))}
+                        onClick={() => void act(chats.map((chat) => chat.id))}
                     >
                         {action.all}
                     </Button>
@@ -230,7 +230,7 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
  * 「会话 / 作业不合并」是同一个理由。
  */
 export function ChatStatusChips({ onOpenAll }: { onOpenAll?: () => void } = {}) {
-    const counts = useRoomStatusCounts();
+    const counts = useChatStatusCounts();
     // 「全部会话 ›」交给宿主做导航（`/status/all` 是一个真 page，见 workbench/status.ts）——
     // 这个包装的是 entity-chat 的活数据，不该认识宿主的地址体系，所以只留一个回调。
     return (

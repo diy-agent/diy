@@ -76,7 +76,7 @@ export interface ChatContextOptions {
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
      */
     readonly unitsHint?: () => string | undefined;
-    /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 room 节 */
+    /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 chat 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
     /**
      * 自量（窗口占用 / 上一步消耗 / 本轮累计）：**每步现算**，所以拿一个取数函数。
@@ -301,7 +301,7 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
  *
  * 取数：任务房的 `data.dir` / `data.taskDir` 在创建时就快照好了（不跨聚合读）。
  */
-export function dirsOfRoom(input: {
+export function dirsOfChat(input: {
     spec: ChatContextSpec;
 }): { project?: string; home?: string } {
     const read = (data: Record<string, unknown>, key: string): string => {
@@ -318,7 +318,7 @@ export function dirsOfRoom(input: {
 /**
  * 目录三层：项目目录 / 专属目录 / 工作目录（`workdir` = 房间的 cwd）。
  *
- * **只给这三项**，不给「全机 worktree 一览」：后者的 `room` / `title` 是从目录名数字前缀猜的、
+ * **只给这三项**，不给「全机 worktree 一览」：后者的 `chat` / `title` 是从目录名数字前缀猜的、
  * `ago` 是 mtime —— 对「另一个房间里的我」同样成立，于是「内容已合入 ⇒ 可以删」有了错误支撑
  * （2026-12-08 真事，见 `DIR_OWNERSHIP`）。归属只能靠登记，不能靠扫盘。
  */
@@ -505,24 +505,24 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 为什么链要从静态名单里摘掉（2026-12-13，`#18`）：`chain` 整段一个单元时，
  * 改一个 AGENTS.md 就要把整条链（本机约 5 KB）重发一遍；按文件切之后只发那个文件。
  */
-function roomUnitsOf(globals: Record<string, unknown>): ContextPath[] {
+function chatUnitsOf(globals: Record<string, unknown>): ContextPath[] {
     const chain = globals['chain'];
     const files = isPlainRecord(chain) ? Object.keys(chain) : [];
     return [...unitPaths().filter((p) => p !== 'chain'), ...files.map((p) => childPathOf('chain', p))];
 }
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */
-export function createRoomContext(opts: ChatContextOptions): ContextSession {
+export function createChatContext(opts: ChatContextOptions): ContextSession {
     return createContextSession({
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
-        units: roomUnitsOf,
+        units: chatUnitsOf,
     });
 }
 
 /** 兼容入口（#503 的测试与旧调用点）：只按 cwd/home 组装一次 system，不带任务 */
-export function buildRoomSystemContext(opts: { cwd: string; home?: string; deviceHome?: string }): string {
-    const session = createRoomContext({
+export function buildChatSystemContext(opts: { cwd: string; home?: string; deviceHome?: string }): string {
+    const session = createChatContext({
         spec: { id: '', type: 'project', data: {} },
         cwd: opts.cwd,
         ...(opts.home === undefined ? {} : { home: opts.home }),
