@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// roomStatusChips.test.tsx —— 标题栏那四颗「符号 + 数字」：数房间，不数席位。
+// chatStatusChips.test.tsx —— 标题栏那四颗「符号 + 数字」：数房间，不数席位。
 //
-// 用户 2026-11-29 定的口径：「指示器应该指出的是 room 状态，因为 room 有页面实体 url，
+// 用户 2026-11-29 定的口径：「指示器应该指出的是 chat 状态，因为 chat 有页面实体 url，
 // 可以导航过去；投递状态/bot 都太小太细了」。这条测试就钉两件事：
 //   1. 数字 = **房间数**（一个房间 2 个席位在跑，也只算 1）；
 //   2. 点开 = 该类别的**房间列表**，点一行真的导航过去。
@@ -21,7 +21,7 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const rooms: Chat[] = [
+const chats: Chat[] = [
     { id: 'task:a', type: 'task', modelKey: 'm', ...{ title: '甲任务', status: 'open' }, botIds: [] },
     { id: 'proj:b', type: 'project', modelKey: 'm', ...{ name: '乙项目' }, botIds: [] },
 ];
@@ -40,9 +40,9 @@ beforeEach(async () => {
         chat: {
             list: async () => [
                 // 甲：2 个席位在跑（房间数应只算 1）+ 1 个提问
-                { ...rooms[0], running: 2, pendingAsks: 1 },
+                { ...chats[0], running: 2, pendingAsks: 1 },
                 // 乙：有未读 + 上一轮出错
-                { ...rooms[1], unread: 3, broken: 1 },
+                { ...chats[1], unread: 3, broken: 1 },
             ],
             // 二级面板里每个房间的「继续 / 取消 ask」要读席位行（`chat.botRows`）
             bots: async () => [],
@@ -110,7 +110,7 @@ describe('标题栏的房间状态四颗', () => {
             row.click();
         });
         await flush();
-        // 导航真的改变了地址（room 页 + 这个房间 id）
+        // 导航真的改变了地址（chat 页 + 这个房间 id）
         expect(shellSnapshot().address.id).toBe('task:a');
     });
 });

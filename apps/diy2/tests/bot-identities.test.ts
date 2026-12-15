@@ -1,12 +1,12 @@
 // tests/bot-identities.test.ts —— 房间身份表（2026-12-09 重写：只剩 `bots` 一层）。
 //
 // 历史（2026-11-29）：028 之后房间成员换成 `bot-<领域>`，但 server 的身份表仍只给 profile，
-// `BotRuntime.members()` 全部落空 → 发消息报 `room has no bot`。那时靠「实例 + 出生模板」两层修好。
+// `BotRuntime.members()` 全部落空 → 发消息报 `chat has no bot`。那时靠「实例 + 出生模板」两层修好。
 //
 // 现在出生模板（`bot_profiles`）已经删掉，判据换成三条：
 //   ① `bots` 行直接给身份（颜色 / 人格 / 模型都在行上）
 //   ② 名字**现算不存**：任务 / 项目 bot 取依附对象的名字
-//   ③ 没有可依附对象时（阶段 bot）退成 `bot` —— 用户 2026-12-09：「名字在本 room 统一为 bot」
+//   ③ 没有可依附对象时（阶段 bot）退成 `bot` —— 用户 2026-12-09：「名字在本 chat 统一为 bot」
 
 import { openStore } from '@diy-agent/entity-runtime';
 

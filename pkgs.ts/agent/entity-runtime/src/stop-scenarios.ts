@@ -5,7 +5,7 @@
 //   · lab 页显示的**不是画出来的示意**，而是这套代码对这条流的实际处理结果；
 //   · 测试能锁住「这条流必须判成这个类」—— 判据一改，样本先红。
 //
-// 这个文件保持纯净：不 import agent / db / room，所以浏览器里能跑（lab 页就是这么做）。
+// 这个文件保持纯净：不 import agent / db / chat，所以浏览器里能跑（lab 页就是这么做）。
 // 也因此 `end-reason.ts` 的注释里说的「lab 页共用一份判据」落在这里，而不是另写一套模拟。
 
 import { adviceOf, endItems, endReasonOf, publishable, type EndFacts } from '@diy-agent/agent';
@@ -98,7 +98,7 @@ export function factsOf(turn: StopTurn): EndFacts {
 }
 
 /**
- * 条目账本：复刻 `room.ts::onSessionEvent` 的入账规则（**顺序语义全靠它**）。
+ * 条目账本：复刻 `chat.ts::onSessionEvent` 的入账规则（**顺序语义全靠它**）。
  *
  *   · `order` —— 条目**出现**的时刻，首次 emit 时分配，单调递增。展示顺序用它。
  *   · `seq`   —— 条目**落库**的时刻，只有变成 `done`/`failed` 时才落、每个 id 只落一次。
@@ -115,7 +115,7 @@ export class ItemLedger {
     private readonly persisted = new Set<string>();
     private readonly items = new Map<string, Item>();
 
-    /** 等价于 room.ts 收到 session 的 `{ type: 'item' }` */
+    /** 等价于 chat.ts 收到 session 的 `{ type: 'item' }` */
     emit(item: Item): void {
         const order = this.orders.get(item.id) ?? (this.orderSeq += 1);
         this.orders.set(item.id, order);
@@ -205,7 +205,7 @@ export function replay(scenario: StopScenario): StopReplay {
 // 事件流照 `agent.ts::runAgent` 的真实顺序写：`run.started` → 内容 → `run.finished`
 // → `message.completed` → `run.completed`；失败路径则 `run.failed` 后直接 return。
 
-const HALF_SENTENCE = '我先读一下 room.ts。第一处要改的是判';
+const HALF_SENTENCE = '我先读一下 chat.ts。第一处要改的是判';
 
 export const STOP_SCENARIOS: readonly StopScenario[] = [
     {
@@ -215,7 +215,7 @@ export const STOP_SCENARIOS: readonly StopScenario[] = [
         expect: 'completed',
         events: [
             { seq: 1, type: 'run.started', turnId: TURN_ID, messageId: 'msg-1' },
-            { seq: 2, type: 'text.delta', messageId: 'msg-1', delta: '看完了 room.ts：' },
+            { seq: 2, type: 'text.delta', messageId: 'msg-1', delta: '看完了 chat.ts：' },
             { seq: 3, type: 'text.delta', messageId: 'msg-1', delta: '并发问题在 drainPending 里，已经改好。' },
             { seq: 4, type: 'run.finished', turnId: TURN_ID, finishReason: 'stop', steps: 1, maxOutputTokens: BUDGET },
             { seq: 5, type: 'message.completed', messageId: 'msg-1' },

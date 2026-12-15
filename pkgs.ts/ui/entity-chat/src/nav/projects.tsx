@@ -8,7 +8,7 @@ import { Plus } from 'lucide-react';
 import * as React from 'react';
 
 import { ChatRow } from '../components/ChatRow';
-import { roomTitle, visibleInProjectTree, type Chat } from '../model';
+import { chatTitle, visibleInProjectTree, type Chat } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useChats } from '../store';
 
@@ -29,9 +29,9 @@ function loadCollapsed(): ReadonlySet<string> {
 function ProjectsBlock({ context }: { context: NavContext }) {
     // 只订阅列表：别的房间来了一条消息（`lastActivity` 变了）时这个引用不变，
     // 块本身不重渲 —— 那一行的「最后活动」由行自己订阅。
-    const rooms = useChats();
+    const chats = useChats();
     const { open, host } = context;
-    const projects = rooms.filter((room) => room.type === 'project');
+    const projects = chats.filter((chat) => chat.type === 'project');
 
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(loadCollapsed);
     const toggleCollapsed = React.useCallback((id: string) => {
@@ -65,7 +65,7 @@ function ProjectsBlock({ context }: { context: NavContext }) {
                 <ProjectRow
                     key={project.id}
                     project={project}
-                    rooms={rooms}
+                    chats={chats}
                     compact={!open}
                     collapsed={open && collapsed.has(project.id)}
                     onToggleCollapse={toggleCollapsed}
@@ -80,12 +80,12 @@ function ProjectsBlock({ context }: { context: NavContext }) {
 /**
  * 一个项目（包含它下面未关闭的任务）。新建任务入口在项目行上常驻，不再只在空项目显示。
  *
- * `rooms` 整份传进来而不是传算好的 `tasks`：每次渲染新 filter 出来的数组会是一个
+ * `chats` 整份传进来而不是传算好的 `tasks`：每次渲染新 filter 出来的数组会是一个
  * 新引用，`memo` 就失效了。这里 props 只跟「列表变了 / 展开态变了 / 回调变了」走。
  */
 const ProjectRow = React.memo(function ProjectRow({
     project,
-    rooms,
+    chats,
     compact,
     collapsed,
     onToggleCollapse,
@@ -93,17 +93,17 @@ const ProjectRow = React.memo(function ProjectRow({
     onRequestDelete,
 }: {
     project: Chat;
-    rooms: Chat[];
+    chats: Chat[];
     compact: boolean;
     /** 展开态下的「任务列表收起」（rail 不折叠，此时恒 false） */
     collapsed: boolean;
     onToggleCollapse: (projectId: string) => void;
     onCreateTask: (projectId: string) => void;
-    onRequestDelete: (room: Chat) => void;
+    onRequestDelete: (chat: Chat) => void;
 }) {
     const { id } = project;
     // 树里只留未关闭、且**没被置顶**的任务（置顶的已挪到侧栏顶部那块，见 `visibleInProjectTree`）
-    const tasks = rooms.filter((room) => room.projectId === id && visibleInProjectTree(room));
+    const tasks = chats.filter((chat) => chat.projectId === id && visibleInProjectTree(chat));
     // 项目行**不聚合**子任务的运行态（2026-11-25 用户报「空会话也有轮次中呼吸」）：
     // 项目是导航用的壳，自己没有会话；子行自己会亮，聚合只会让同一个状态在树上出现两次。
     // 行上的回调要 stable：`ChatRow` 是 `memo` 的，props 每轮都新的话等于没包
@@ -114,7 +114,7 @@ const ProjectRow = React.memo(function ProjectRow({
     return (
         <div className={compact ? 'mb-1' : 'mb-2'}>
             <ChatRow
-                room={project}
+                chat={project}
                 compact={compact}
                 collapsed={!compact && collapsed}
                 openTaskCount={tasks.length}
@@ -124,7 +124,7 @@ const ProjectRow = React.memo(function ProjectRow({
             />
             {shownTasks.map((task) => (
                 <div key={task.id} className={compact ? '' : 'ml-4'}>
-                    <ChatRow room={task} compact={compact} onRequestDelete={onRequestDelete} />
+                    <ChatRow chat={task} compact={compact} onRequestDelete={onRequestDelete} />
                 </div>
             ))}
         </div>
@@ -138,6 +138,6 @@ export const projectsSource: NavSource = {
 };
 
 /** 项目 id → 名字：历史任务是跨项目的（不挂在任何项目下），行上得自己写清楚属于哪个项目 */
-export function projectNamesOf(rooms: Chat[]): Map<string, string> {
-    return new Map(rooms.filter((room) => room.type === 'project').map((project) => [project.id, roomTitle(project)]));
+export function projectNamesOf(chats: Chat[]): Map<string, string> {
+    return new Map(chats.filter((chat) => chat.type === 'project').map((project) => [project.id, chatTitle(project)]));
 }

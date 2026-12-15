@@ -12,7 +12,7 @@
 | 目录                               | 作用                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------ |
 | `src/store.tsx`                    | 壳层：房间列表 / 选择 / 重试连接（挂 `ConversationStore`）                     |
-| `src/address.ts`                   | 「现在在看哪儿」：纯函数，`/room/task/t-001` ↔ `{page,id}`                     |
+| `src/address.ts`                   | 「现在在看哪儿」：纯函数，`/chat/task/t-001` ↔ `{page,id}`                     |
 | `src/nav.ts` + `src/nav/`          | 侧栏插槽：壳只铺注册表，内建三块（项目/历史/未归属）也是注册项                 |
 | `src/surfaces/registry.tsx`        | 表面注册表：壳层只认这个数组，不写 `if (tab === …)`                            |
 | `src/surfaces/astryx`              | Astryx 表面（默认，`ChatVirtualizer` 虚拟化）                                  |
@@ -31,7 +31,7 @@
 `docs/plans/2026-11-24-surface-parity.md`。
 
 传输：`@diy-agent/chat-transport-rpc` 的 `RpcChatClient`（命令 + 事件都走一条 WebSocket `/rpc`，
-断线退避重连）。**命令用 unary，事件是 `room` server-stream**（见该包的 `src/hub.ts`）；
+断线退避重连）。**命令用 unary，事件是 `chat` server-stream**（见该包的 `src/hub.ts`）；
 HTTP 只剩探活 `/api/info` 与静态文件（REST 与 SSE 已于 2026-11-22 删除）。
 
 入口：`EntityChatApp`（页面组件）+ `styles.css`（主题令牌）。
@@ -45,16 +45,16 @@ import '@diy-agent/entity-chat/styles.css';
 
 ```tsx
 // 1. 导航：视图 / 插件只需要「去某个位置」
-import { formatAddress, navigate, roomAddressOf } from '@diy-agent/entity-chat';
-<a href={formatAddress(roomAddressOf(room))} onClick={...}>…</a>;
-navigate(roomAddressOf(room)); // 代码级跳转（replace: true 时不堆历史）
+import { formatAddress, navigate, chatAddressOf } from '@diy-agent/entity-chat';
+<a href={formatAddress(chatAddressOf(chat))} onClick={...}>…</a>;
+navigate(chatAddressOf(chat)); // 代码级跳转（replace: true 时不堆历史）
 
 // 2. 侧栏插槽：贡献一个导航分区
 import { registerNavSource } from '@diy-agent/entity-chat';
 registerNavSource({ id: 'my:stocks', order: 40, render: (ctx) => <StocksBlock open={ctx.open} /> });
 ```
 
-地址形状：`/room/<kind>/<local>`（room id `task:t-001` 的冒号换成路径分隔符）。
+地址形状：`/chat/<kind>/<local>`（chat id `task:t-001` 的冒号换成路径分隔符）。
 刷新直达、可复制、可分享 —— 服务端的 SPA 回退本来就在（dev 的 `appType:'spa'`、
 prod 的 `static.ts`）。两个硬约束：首段不能是 `api`（被 JSON 接口接管）、不能与真实
 静态文件同名（`/perf.html` 会被直接发出）。

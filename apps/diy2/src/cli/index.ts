@@ -4,7 +4,7 @@
 //   · 命令树 / help / `--json` / 退出码从 zod 声明**生成**，与将来的远端域同一套；
 //   · 本地命令用 **mem 传输**（`CliApp.inProcess`）：不起服务、不开端口，
 //     域定义与 handlers 就是普通函数 —— 既是 CLI，也是单测入口；
-//   · 以后需要实例的域（agent / room / task …）换成 http/ws 传输即可，命令层不动。
+//   · 以后需要实例的域（agent / chat / task …）换成 http/ws 传输即可，命令层不动。
 //
 // `bin/diy2` 只做三件事：找到这个产物、清掉继承来的 `DIY2_*`、把 argv 原样交过来。
 // 参数声明在 ./options（一份形状三处消费），裁决在 server/config.ts —— bin 里不再有解析器。

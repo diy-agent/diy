@@ -55,8 +55,8 @@ describe('lastItemPerBot', () => {
         const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r2', chat('b'));
-        const rooms = store.lastItemPerBot().map((row) => row.chatId);
-        expect(new Set(rooms)).toEqual(new Set(['r1', 'r2']));
+        const chats = store.lastItemPerBot().map((row) => row.chatId);
+        expect(new Set(chats)).toEqual(new Set(['r1', 'r2']));
     });
 
     it('没有 author 的条目不参与分组', () => {
@@ -141,12 +141,12 @@ describe('outcomeOfFact / withTurnFact', () => {
     it('endItems 落的结局带 botId（归属不丢，UI 仍独立成条）', () => {
         const [fact] = endItems(
             { type: 'max-tokens', maxOutputTokens: 100 },
-            { turn: 1, turnId: 'turn-1', botId: 'room:1' },
+            { turn: 1, turnId: 'turn-1', botId: 'chat:1' },
         );
         expect(fact?.type).toBe('notice');
         // 不带 author：UI 据此让它独立成条（timeline 的分组看 author 在不在）
         expect(fact?.author).toBeUndefined();
-        expect(fact?.type === 'notice' ? fact.data.botId : undefined).toBe('room:1');
+        expect(fact?.type === 'notice' ? fact.data.botId : undefined).toBe('chat:1');
     });
 });
 
@@ -257,8 +257,8 @@ describe('needsHuman / outcomeText', () => {
 });
 
 describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
-    const bot = 'room:1';
-    const room = 'room:x';
+    const bot = 'chat:1';
+    const chat = 'chat:x';
 
     it('不被旧轮带 botId 的 interrupted 盖掉（“导航图标红着，进去却没问题”）', () => {
         // 用户 2026-11-26 报的 #29 任务分解 dag：最新一轮 job-done 退出码 0，
@@ -266,9 +266,9 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 因为 `lastFactPerTurn` 按 owner（COALESCE(botId, turnId)）分组，
         // 一个 bot 在它那里只留一条，那条是旧轮的。
         const store = openTestStore(':memory:');
-        store.appendItem(room, item({ type: 'chat', data: { text: '结论' }, turnId: 'turn-new', turn: 95 }, bot));
+        store.appendItem(chat, item({ type: 'chat', data: { text: '结论' }, turnId: 'turn-new', turn: 95 }, bot));
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '上一轮没跑完', kind: 'interrupted', botId: bot },
@@ -277,20 +277,20 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
             }),
         );
         store.appendItem(
-            room,
+            chat,
             item({ type: 'notice', data: { text: '后台进程结束', kind: 'job-done' }, turnId: 'turn-new', turn: 95 }),
         );
 
         const lookup = createTurnLookup(store);
         // job-done 不是结局（`NOTICE_OUTCOMES` 里没有）→ 维持 bot 最后条目推出来的 done
-        expect(lookup(room, bot)?.outcome).toBe('done');
+        expect(lookup(chat, bot)?.outcome).toBe('done');
     });
 
     it('当前轮自己的 interrupted 仍然算（红图标要有据）', () => {
         const store = openTestStore(':memory:');
-        store.appendItem(room, item({ type: 'chat', data: { text: '说了一半' }, turnId: 'turn-1', turn: 1 }, bot));
+        store.appendItem(chat, item({ type: 'chat', data: { text: '说了一半' }, turnId: 'turn-1', turn: 1 }, bot));
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '没跑完', kind: 'interrupted', botId: bot },
@@ -300,7 +300,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         );
 
         const lookup = createTurnLookup(store);
-        expect(lookup(room, bot)?.outcome).toBe('interrupted');
+        expect(lookup(chat, bot)?.outcome).toBe('interrupted');
     });
 
     it('同一轮的 job-done 不许把 interrupted 遮住（“一个红一个不红”的真因）', () => {
@@ -310,13 +310,13 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 旧实现先命中 `job-done`、`withTurnFact` 因为「不是结局」原样返回 done ——
         // 时间线上明明写着「上一轮没跑完」，导航图标却什么事都没有。
         const store = openTestStore(':memory:');
-        store.appendItem(room, item({ type: 'chat', data: { text: '开工' }, turnId: 'turn-7', turn: 7 }, bot));
+        store.appendItem(chat, item({ type: 'chat', data: { text: '开工' }, turnId: 'turn-7', turn: 7 }, bot));
         store.appendItem(
-            room,
+            chat,
             item({ type: 'notice', data: { text: '后台进程结束', kind: 'job-done' }, turnId: 'turn-7', turn: 7 }),
         );
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '没跑完', kind: 'interrupted', botId: bot },
@@ -325,7 +325,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
             }),
         );
 
-        expect(createTurnLookup(store)(room, bot)?.outcome).toBe('interrupted');
+        expect(createTurnLookup(store)(chat, bot)?.outcome).toBe('interrupted');
     });
 
     it('被杀的那一轮 bot 一个条目都没产出时，仍然认得出中断', () => {
@@ -333,9 +333,9 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // `interrupted`（turn 8），bot 自己最后一条还停在 turn 7 ——
         // 旧实现要求 `fact.turnId === own.turnId`，永远对不上，导航条就一直当成「正常」。
         const store = openTestStore(':memory:');
-        store.appendItem(room, item({ type: 'chat', data: { text: '上一轮' }, turnId: 'turn-7', turn: 7 }, bot));
+        store.appendItem(chat, item({ type: 'chat', data: { text: '上一轮' }, turnId: 'turn-7', turn: 7 }, bot));
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '没跑完', kind: 'interrupted', botId: bot },
@@ -344,7 +344,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
             }),
         );
 
-        const turn = createTurnLookup(store)(room, bot);
+        const turn = createTurnLookup(store)(chat, bot);
         expect(turn?.outcome).toBe('interrupted');
         expect(turn?.turn).toBe(8);
     });
@@ -353,7 +353,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 新任务的第一轮就挂掉：没有 chat / 没有 tool，`lastItemPerBot` 里根本没有这个 bot
         const store = openTestStore(':memory:');
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '没跑完', kind: 'interrupted', botId: bot },
@@ -362,7 +362,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
             }),
         );
 
-        const turn = createTurnLookup(store)(room, bot);
+        const turn = createTurnLookup(store)(chat, bot);
         expect(turn?.outcome).toBe('interrupted');
         expect(turn?.botId).toBe(bot);
     });
@@ -371,7 +371,7 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
         // 反面：轮次更早的 interrupted 一律不许盖到后面正常结束的轮上
         const store = openTestStore(':memory:');
         store.appendItem(
-            room,
+            chat,
             item({
                 type: 'notice',
                 data: { text: '没跑完', kind: 'interrupted', botId: bot },
@@ -379,9 +379,9 @@ describe('createTurnLookup —— 事实必须属于当前这一轮', () => {
                 turn: 3,
             }),
         );
-        store.appendItem(room, item({ type: 'chat', data: { text: '收工' }, turnId: 'turn-9', turn: 9 }, bot));
+        store.appendItem(chat, item({ type: 'chat', data: { text: '收工' }, turnId: 'turn-9', turn: 9 }, bot));
 
-        expect(createTurnLookup(store)(room, bot)?.outcome).toBe('done');
+        expect(createTurnLookup(store)(chat, bot)?.outcome).toBe('done');
     });
 });
 

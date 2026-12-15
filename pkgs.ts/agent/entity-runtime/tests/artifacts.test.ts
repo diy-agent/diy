@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { artifactLabel, detectArtifacts } from '@diy-agent/work';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { workArtifactTool } from '../../room-tools/src/artifacts';
+import { workArtifactTool } from '../../chat-tools/src/artifacts';
 
 /** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
 function task(id: string) {
@@ -35,8 +35,8 @@ function unit(taskId: string, id: string, parent: string | null, status: 'open' 
 
 describe('detectArtifacts', () => {
     it('带端口的本地地址认成服务，路径与 query 原样保留', () => {
-        const found = detectArtifacts('开好了：http://127.0.0.1:58062/room/01a20ae7?x=1 你看下');
-        expect(found).toEqual([{ kind: 'service', url: 'http://127.0.0.1:58062/room/01a20ae7?x=1' }]);
+        const found = detectArtifacts('开好了：http://127.0.0.1:58062/chat/01a20ae7?x=1 你看下');
+        expect(found).toEqual([{ kind: 'service', url: 'http://127.0.0.1:58062/chat/01a20ae7?x=1' }]);
     });
 
     it('仓库相对路径的文档认成文档（这是「分支一删就失效」的那类）', () => {
@@ -67,7 +67,7 @@ describe('detectArtifacts', () => {
 
 describe('artifactLabel', () => {
     it('服务给 host + path，文档给文件名（左栏一行放得下）', () => {
-        expect(artifactLabel('service', 'http://127.0.0.1:58062/room/x')).toBe('127.0.0.1:58062/room/x');
+        expect(artifactLabel('service', 'http://127.0.0.1:58062/chat/x')).toBe('127.0.0.1:58062/chat/x');
         expect(artifactLabel('doc', 'docs/plans/2026-11-28-doc-lifecycle.md')).toBe('2026-11-28-doc-lifecycle.md');
     });
 });
@@ -89,12 +89,12 @@ describe('落库 + 归属', () => {
             status: 'done',
             author: { id: 'human:我', name: '我', color: '#000', role: 'human' },
             type: 'chat',
-            data: { text: '开好了 http://127.0.0.1:58062/room/x' },
+            data: { text: '开好了 http://127.0.0.1:58062/chat/x' },
         } as never);
 
         const rows = store.listArtifacts('task-a');
         expect(rows).toHaveLength(1);
-        expect(rows[0]?.url).toBe('http://127.0.0.1:58062/room/x');
+        expect(rows[0]?.url).toBe('http://127.0.0.1:58062/chat/x');
         expect(rows[0]?.kind).toBe('service');
         expect(rows[0]?.unitId).toBe('');
     });
@@ -122,13 +122,13 @@ describe('落库 + 归属', () => {
                     bytes: 40_000,
                     lines: 900,
                     truncated: true,
-                    preview: { head: '起好了 http://127.0.0.1:58062/room/x', tail: '最后一行' },
+                    preview: { head: '起好了 http://127.0.0.1:58062/chat/x', tail: '最后一行' },
                 },
             },
         } as never);
 
         const rows = store.listArtifacts('task-out');
-        expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/room/x']);
+        expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/chat/x']);
     });
 
     it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条需求）', () => {

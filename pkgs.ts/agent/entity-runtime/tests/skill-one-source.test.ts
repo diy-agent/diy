@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { createRoomContext, skillCatalogOf } from '../src/system-context';
+import { createChatContext, skillCatalogOf } from '../src/system-context';
 import { skillLookupOf } from '../src/skill-lookup';
 
 const home = mkdtempSync(join(tmpdir(), 'skill-one-'));
@@ -26,7 +26,7 @@ seed('beta', '第二个技能');
 describe('技能清单一份真源（#25）', () => {
     it('自定义 skillsRoot 下：context 列表与 skill 工具看到同一批名字', () => {
         const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
-        const text = createRoomContext({ spec, cwd, skillsRoot }).open().system;
+        const text = createChatContext({ spec, cwd, skillsRoot }).open().system;
 
         const listed = ['alpha', 'beta'].filter((name) => text.includes(`name: ${name}`));
         expect(listed).toEqual(['alpha', 'beta']);
@@ -43,7 +43,7 @@ describe('技能清单一份真源（#25）', () => {
         skillCatalogOf(cwd, skillsRoot).refresh();
 
         const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
-        const text = createRoomContext({ spec, cwd, skillsRoot }).open().system;
+        const text = createChatContext({ spec, cwd, skillsRoot }).open().system;
         expect(text).not.toContain('name: hidden');
         expect(text).toContain('name: alpha'); // 可调的那些照常在
 

@@ -163,9 +163,9 @@ describe('usageSummary', () => {
 
     it('按 bot 分桶时带上所属房间（最近出现的那间）', () => {
         const db = freshDb();
-        insert(db, { entity: 'room-a', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
+        insert(db, { entity: 'chat-a', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
         insert(db, {
-            entity: 'room-b',
+            entity: 'chat-b',
             turn: 2,
             at: at(30, 10),
             usage: { inputTokens: 1, outputTokens: 1 },
@@ -176,7 +176,7 @@ describe('usageSummary', () => {
         const bucket = summary.buckets[0];
         expect(bucket?.chatId).toBeDefined();
         // 同一个 bot 在两间房都跑过 → 取最近出现的那间
-        expect(bucket?.chatId).toBe('room-b');
+        expect(bucket?.chatId).toBe('chat-b');
     });
 
     it('chatId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', () => {
@@ -197,8 +197,8 @@ describe('usageSummary', () => {
                 JSON.stringify({ modelId: 'm1' }),
             );
         };
-        for (let turn = 1; turn <= 3; turn += 1) put('task-room', turn, 10);
-        put('flow-room', 1, 0.5);
+        for (let turn = 1; turn <= 3; turn += 1) put('task-chat', turn, 10);
+        put('flow-chat', 1, 0.5);
 
         // 不收窄 = 全实例按 bot 合（名册以前拿的就是这个数）
         const whole = usageSummary(db, { groupBy: 'bot' }).buckets.find((bucket) => bucket.key === shared);
@@ -206,7 +206,7 @@ describe('usageSummary', () => {
         expect(whole?.cost).toBeCloseTo(30.5, 10);
 
         // 收窄到工作流房：只有那 1 轮
-        const scoped = usageSummary(db, { groupBy: 'bot', chatId: 'flow-room' });
+        const scoped = usageSummary(db, { groupBy: 'bot', chatId: 'flow-chat' });
         expect(scoped.buckets).toHaveLength(1);
         expect(scoped.buckets[0]?.turns).toBe(1);
         expect(scoped.buckets[0]?.cost).toBeCloseTo(0.5, 10);

@@ -1,4 +1,4 @@
-// useRoomArtifacts —— 一个房间（任务/项目）里的**全部**产物（2026-11-28，2026-11-29 改）
+// useChatArtifacts —— 一个房间（任务/项目）里的**全部**产物（2026-11-28，2026-11-29 改）
 //
 // 为什么单独一个 hook 而不并进 useUnitDetail：产物是**宿主自动认的**（落消息时扫地址），
 // 它会随每一轮变化；而需求详情是点开才拉一次的东西。混在一起会让「只是多了个 lab 地址」
@@ -14,7 +14,7 @@ import * as React from 'react';
 import { diy2 } from './store';
 import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
 
-export function useRoomArtifacts(chatId: string): { rows: UnitArtifact[]; error: string | null } {
+export function useChatArtifacts(chatId: string): { rows: UnitArtifact[]; error: string | null } {
     const [rows, setRows] = React.useState<UnitArtifact[]>([]);
     const [error, setError] = React.useState<string | null>(null);
 

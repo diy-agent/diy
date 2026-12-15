@@ -9,26 +9,26 @@
 // 现在房间操作**作为区域菜单里的第二组**出现（`AreaDef.menuItems`），
 // 与「标签页 / 折叠 / 格子」之间用分隔线隔开；这里只留表面切换。
 //
-// 分工：`SurfaceTabs` / `roomMenuItems` 是 entity-chat 导出的无状态件（选中状态在它的
+// 分工：`SurfaceTabs` / `chatMenuItems` 是 entity-chat 导出的无状态件（选中状态在它的
 // `surface.ts` 模块 store 里；房间能力由这里从 `DialogsProvider` 取）。
 
-import { roomMenuItems, SurfaceTabs, useChatDialogsContext, useSelectedChat } from '@diy-agent/entity-chat';
+import { chatMenuItems, SurfaceTabs, useChatDialogsContext, useSelectedChat } from '@diy-agent/entity-chat';
 import { DropdownMenuItem } from '@diy-agent/ui-shadcn';
 
 export function ConversationAreaBar() {
-    const room = useSelectedChat();
-    if (room === undefined) return null;
+    const chat = useSelectedChat();
+    if (chat === undefined) return null;
     return <SurfaceTabs />;
 }
 
 /** 区域菜单里的「房间操作」那一组（渲染在形态组之后、分隔线之下） */
 export function ConversationMenuItems() {
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     const dialogs = useChatDialogsContext();
-    if (room === undefined) return null;
+    if (chat === undefined) return null;
     return (
         <>
-            {roomMenuItems(room, { onOpenSettings: dialogs.openSettings }).map((item) => (
+            {chatMenuItems(chat, { onOpenSettings: dialogs.openSettings }).map((item) => (
                 <DropdownMenuItem key={item.key} onClick={() => item.onClick()}>
                     {item.icon}
                     {item.label}

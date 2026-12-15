@@ -49,10 +49,10 @@ const MAX_VISION_EDGE = 1024;
 const execFileAsync = promisify(execFile);
 
 /**
- * 把看过的图拷进 blobs 的入口（由 room 注入）。
+ * 把看过的图拷进 blobs 的入口（由 chat 注入）。
  *
  * 工具自己不做：它不知道 home（blobs 根在哪），也不该直接碰盘 ——
- * room 已经有 `defaultAttachmentReader` 那套 home → blobs 的约定，写侧跟着它走。
+ * chat 已经有 `defaultAttachmentReader` 那套 home → blobs 的约定，写侧跟着它走。
  * 不传 = 图只进这次 vision 请求，人不进图库（测试 / 无 app 宿主的降级）。
  */
 interface PreparedVisionImage {

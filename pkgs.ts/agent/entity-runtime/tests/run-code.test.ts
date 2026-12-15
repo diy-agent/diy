@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { InProcessVmRuntime } from '@diy-agent/code-runtime';
 
-import { runCodeTool, DEFAULT_RUN_CODE_TIMEOUT_MS } from '../../room-tools/src/run-code';
+import { runCodeTool, DEFAULT_RUN_CODE_TIMEOUT_MS } from '../../chat-tools/src/run-code';
 
 const runtime = new InProcessVmRuntime();
 
@@ -33,10 +33,10 @@ describe('run_code 工具', () => {
         const tool = runCodeTool({
             runtime,
             api: {},
-            apiHelp: [{ path: 'diy2.rooms.create', desc: '建房间', mode: 'unary' }],
+            apiHelp: [{ path: 'diy2.chats.create', desc: '建房间', mode: 'unary' }],
         });
         const out = await callTool(tool, { code: 'return apiHelp();' });
-        expect(out['value']).toContain('rooms.create({})');
+        expect(out['value']).toContain('chats.create({})');
     });
 
     it('console 输出随结果返回', async () => {

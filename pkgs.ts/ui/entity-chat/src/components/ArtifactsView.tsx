@@ -18,8 +18,8 @@ import * as React from 'react';
 
 import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
 
-import { roomTitle, type Chat } from '../model';
-import { useRoomArtifacts } from '../useUnitArtifacts';
+import { chatTitle, type Chat } from '../model';
+import { useChatArtifacts } from '../useUnitArtifacts';
 import { ArtifactRow, kindLabel } from './ArtifactRow';
 import { unitStatusMeta } from './unitStatus';
 
@@ -168,10 +168,10 @@ function CardBody({ rows }: { rows: UnitArtifact[] }): React.JSX.Element {
     );
 }
 
-export function ArtifactsView({ room }: { room: Chat }): React.JSX.Element {
+export function ArtifactsView({ chat }: { chat: Chat }): React.JSX.Element {
     const [form, setForm] = React.useState<Form>('list');
     const [showDone, setShowDone] = React.useState(false);
-    const { rows, error } = useRoomArtifacts(room.id);
+    const { rows, error } = useChatArtifacts(chat.id);
 
     // 2026-11-30 用户裁：**没有全局产物了** —— 必须有归属（挂在某条目标/需求下）。
     // 存量里 `unitId === ''` 的是旧规则留下的（自动捕获只认「当时有 doing」），只当历史，不再铺。
@@ -183,7 +183,7 @@ export function ArtifactsView({ room }: { room: Chat }): React.JSX.Element {
     return (
         <div className="flex min-h-0 flex-col">
             <div className="flex items-center gap-2 border-b border-border px-3 py-1.5">
-                <span className="min-w-0 truncate text-[12px] font-medium text-foreground">{roomTitle(room)}</span>
+                <span className="min-w-0 truncate text-[12px] font-medium text-foreground">{chatTitle(chat)}</span>
                 <span className="flex shrink-0 items-baseline gap-x-2 text-[11px] text-muted-foreground">
                     <span>产物 {visible.length}</span>
                     {hiddenCount > 0 && <span>已完成 {hiddenCount} 已收起</span>}

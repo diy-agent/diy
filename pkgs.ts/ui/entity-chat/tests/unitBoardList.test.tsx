@@ -56,12 +56,12 @@ function boardOf(rows: UnitItem[], focus: string | null = null): Board {
     return { rows, focus, ready: [], closed: [] };
 }
 
-const room = { id: 'task-1', type: 'task', name: '任务' } as never;
+const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消层级）', () => {
     it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构，不是原样字符）', () => {
         board.value = boardOf([unit('md', { requirement: '## 小节\n\n- 第一条\n- 第二条' })]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('<h2');
         expect(html).toContain('<li');
         expect(html).toContain('第一条');
@@ -70,14 +70,14 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 
     it('卡片正文两行截断；展开时放开（全文只在卡面上出现一次）', () => {
         board.value = boardOf([unit('long', { requirement: '长需求' })]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('line-clamp-2');
         expect(html).toContain('长需求');
     });
 
     it('一条一张卡、没有缩进层级，也没有折叠箭头', () => {
         board.value = boardOf([unit('one'), unit('two')]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('需求 one');
         expect(html).toContain('需求 two');
         // 平铺之后没有「展开 / 收起」这回事：卡片列表里不该出现折叠按钮
@@ -87,7 +87,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 
     it('卡片上不再有「谁在做」（2026-12-13 用户：owner 暂时删掉，目前不用）', () => {
         board.value = boardOf([unit('owned', { owner: 'bot:运维' })]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).not.toContain('bot:运维');
         expect(html).not.toContain('待认领');
     });
@@ -96,7 +96,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
         board.value = boardOf([
             unit('with-quote', { sourceQuote: { author: '我', role: 'human', text: '这句话原样' } }),
         ]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('需求 with-quote');
         expect(html).not.toContain('↩');
         expect(html).not.toContain('这句话原样');
@@ -108,7 +108,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             unit('done-one', { status: 'closed', number: 2 }),
             unit('done-two', { status: 'closed', number: 1 }),
         ]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('需求 live');
         // 2026-12-11 用户：「一完成/取消，就找不到了」→ 默认展开，不等再点一下
         expect(html).toContain('需求 done-one');
@@ -124,7 +124,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             ready: [],
             closed: ['b', 'a'],
         };
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html.indexOf('需求 b')).toBeLessThan(html.indexOf('需求 a'));
     });
 
@@ -137,7 +137,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
                 ],
             }),
         ]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         // 人只做二选一：完成 = 验收并收口；取消 = 不要了
         expect(html).toContain('完成');
         expect(html).toContain('取消');
@@ -147,17 +147,17 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 
     it('关闭的卡只剩「重开」；没有「完成 / 取消」', () => {
         board.value = boardOf([unit('one')]);
-        const open = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const open = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(open).toContain('完成');
         expect(open).toContain('取消');
         // 已关闭的卡收在「历史」里，默认不渲染 → 看不到「重开」（展开历史才有）
         board.value = boardOf([unit('old', { status: 'closed' })]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).toContain('历史 1');
+        expect(renderToStaticMarkup(<UnitBoardView chat={chat} />)).toContain('历史 1');
     });
 
     it('没聚焦时不出现那行提示（2026-12-10 用户裁：干扰，删掉）', () => {
         board.value = boardOf([unit('one'), unit('two')]);
-        expect(renderToStaticMarkup(<UnitBoardView room={room} />)).not.toContain('还没聚焦');
+        expect(renderToStaticMarkup(<UnitBoardView chat={chat} />)).not.toContain('还没聚焦');
     });
 
     it('头部只剩「工作 N」；按单条算的「待改 / 待复查」「等你验收 / 没拆事」全退役（意见归批次）', () => {
@@ -165,7 +165,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             unit('fix', { reviewNotes: [{ id: 'n1', at: 0, text: '哪里不行', botDone: false, reply: '', resolved: false }] }),
             unit('check', { reviewNotes: [{ id: 'n1', at: 0, text: '改完了', botDone: true, reply: '改了', resolved: false }] }),
         ]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toMatch(/工作/);
         // 2026-12-13：批注只在批次卡上写/看，条目卡与头部都不再按单条算两档
         expect(html).not.toMatch(/待改/);
@@ -193,7 +193,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
             },
         ];
         const closed = batches.value[0]!;
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         // 折叠行：条数 + 最近那批（默认收起，不把历史铺开）
         expect(html).toContain('历史批次 1');
         expect(html).toContain('最近 批 1');
@@ -224,7 +224,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
                 closedAt: null,
             },
         };
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('现场');
         expect(html).toContain('编辑现场');
         expect(html).toContain('没填');
@@ -234,7 +234,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 
     it('卡上不再有聚焦开关（2026-12-13：工作范围 = 当前批次）', () => {
         board.value = boardOf([unit('one'), unit('two')]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).not.toContain('开始做');
         expect(html).not.toContain('>停<');
         expect(html).not.toContain('在做');
@@ -369,7 +369,7 @@ describe('行首带号（2026-12-01）', () => {
             unit('goal-1', { number: 1, requirement: '导出能用' }),
             unit('need-1', { number: 2, requirement: '点一下真落文件' }),
         ]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         // 2026-12-09 起号单独在状态栏里（正文是两行需求），不再拼成「#1 标题」一行
         expect(html).toContain('#1');
         expect(html).toContain('#2');
@@ -393,7 +393,7 @@ describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多�
     it('列表里没有实心按钮（一屏最多一颗，且不在列表里）；卡片与头部不带调色板色点', () => {
         // 等验收那张：todo 全勾完 —— 照样不许实心（暗色下实心 primary 读成「已完成」徽标）
         board.value = boardOf([unit('ready', { todos: [{ id: 'c1', text: '一', done: true, note: '' }] })]);
-        const hot = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const hot = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(hot).not.toContain('bg-primary');
         expect(hot).toContain('完成');
         // 状态只用文字 + 浓淡：这一页不出现四档调色板的色点
@@ -401,7 +401,7 @@ describe('动作层级 vs 状态色（2026-12-11 用户：「你用颜色太多�
 
         // 还没做完那张：同样描边中性
         board.value = boardOf([unit('busy', { todos: [{ id: 'c1', text: '一', done: false, note: '' }] })]);
-        const cold = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const cold = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(cold).not.toContain('bg-primary');
         expect(cold).toContain('完成');
         expect(cold).toContain('取消');
@@ -434,7 +434,7 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
             ...boardOf([row1, row2, pool]),
             batch: batchView({ requirements: ['a1', 'a2'] }),
         };
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('批 1');
         // 2026-12-12 用户：批次 title 不占地方（真源在 `</>` 的 YAML 里）
         expect(html).not.toContain('表格重做');
@@ -455,7 +455,7 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
             ...boardOf([row]),
             batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: false, note: '' }] }),
         };
-        const pending = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const pending = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         // 未勾完时只有「todo 0/1」这份进度，没有那颗收批按钮（按钮的 title 才带「等价于逐条点完成」）
         expect(pending).not.toContain('等价于逐条点完成');
         expect(pending).toContain('todo 0/1');
@@ -464,13 +464,13 @@ describe('当前批次（2026-12-12：批次从标签升级成独立实体）', 
             ...boardOf([row]),
             batch: batchView({ requirements: ['a1'], todos: [{ id: 'c1', text: '列做完', done: true, note: '' }] }),
         };
-        const done = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const done = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(done).toContain('收批');
     });
 
     it('没有当前批次 ⇒ 一行「开一批…」入口（池子里有东西时才出现）', () => {
         board.value = boardOf([unit('one', { number: 1 }), unit('two', { number: 2 })]);
-        const html = renderToStaticMarkup(<UnitBoardView room={room} />);
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
         expect(html).toContain('还没有当前批次');
         expect(html).toContain('开一批');
         expect(html).toContain('需求 one');

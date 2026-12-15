@@ -1991,7 +1991,7 @@ export function TraceLedger({
         const load = async (): Promise<RecentSpan[] | undefined> => {
             try {
                 // 按房间筛：一个实例上可能同时有多个房间在跑
-                // `room` 参数让**服务端**也知道是哪个房间（u51）：内存环里没有它的 span 时
+                // `chat` 参数让**服务端**也知道是哪个房间（u51）：内存环里没有它的 span 时
                 // 服务端会改读落盘（实例重启过 / 被别的房间挤出 500 条窗口都不该等于「看不到」）。
                 const res = await fetch(`/api/traces/recent?limit=500&chat=${encodeURIComponent(chatId)}`, {
                     headers: { accept: 'application/json' },
@@ -2008,17 +2008,17 @@ export function TraceLedger({
                     setFailed('这条实例没装调用链（观测关着）');
                     return undefined;
                 }
-                const roomSpans = (body.spans ?? []).filter(
+                const chatSpans = (body.spans ?? []).filter(
                     (span) =>
                         str(span.attrs?.['gen_ai.conversation.id']) === chatId ||
                         str(span.attrs?.['diy2.room.id']) === chatId,
                 );
                 // **合并不覆盖**：快照在飞的那会儿，推送可能已经到了 —— 直接 `setSpans(快照)`
                 // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
-                setSpans((current) => mergeSpans(roomSpans, current));
+                setSpans((current) => mergeSpans(chatSpans, current));
                 setCapacity(body.stats?.capacity);
                 setFailed(undefined);
-                return roomSpans;
+                return chatSpans;
             } catch (error) {
                 if (alive) setFailed(error instanceof Error ? error.message : String(error));
                 return undefined;

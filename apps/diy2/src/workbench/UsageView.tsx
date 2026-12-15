@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { diy2, entityAddressOf, navigate, roomTitle, useChats } from '@diy-agent/entity-chat';
+import { diy2, entityAddressOf, navigate, chatTitle, useChats } from '@diy-agent/entity-chat';
 import type { UsageBucketPayload, UsageSummaryPayload } from '@diy-agent/chat-transport-rpc';
 import {
     Table,
@@ -79,7 +79,7 @@ function SortableHead({
 }
 
 export function UsageView() {
-    const rooms = useChats();
+    const chats = useChats();
     const [groupBy, setGroupBy] = useState<GroupBy>('day');
     const [summary, setSummary] = useState<UsageSummaryPayload | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -101,13 +101,13 @@ export function UsageView() {
 
     // 房间维度：id 认不出人，映射成房间名（查不到就退回短 id —— 删掉的房间仍然有账）
     const chatOf = useMemo(() => {
-        const byId = new Map(rooms.map((room) => [room.id, room]));
+        const byId = new Map(chats.map((chat) => [chat.id, chat]));
         return (id: string): { name: string; exists: boolean } => {
-            const room = byId.get(id);
-            if (room === undefined) return { name: id.length > 12 ? `${id.slice(0, 8)}…` : id, exists: false };
-            return { name: roomTitle(room), exists: true };
+            const chat = byId.get(id);
+            if (chat === undefined) return { name: id.length > 12 ? `${id.slice(0, 8)}…` : id, exists: false };
+            return { name: chatTitle(chat), exists: true };
         };
-    }, [rooms]);
+    }, [chats]);
 
     const onSort = useCallback((key: SortKey) => {
         setSort((current) => (current.key === key ? { key, dir: current.dir === 1 ? -1 : 1 } : { key, dir: -1 }));
@@ -131,9 +131,9 @@ export function UsageView() {
     }
 
     const total = summary.total;
-    const openRoom = (id: string): void => {
-        const room = rooms.find((item) => item.id === id);
-        if (room !== undefined) navigate(entityAddressOf(room));
+    const openChat = (id: string): void => {
+        const chat = chats.find((item) => item.id === id);
+        if (chat !== undefined) navigate(entityAddressOf(chat));
     };
 
     return (
@@ -187,7 +187,7 @@ export function UsageView() {
                                     bucket={bucket}
                                     groupBy={groupBy}
                                     chatOf={chatOf}
-                                    onOpenRoom={openRoom}
+                                    onOpenChat={openChat}
                                 />
                             ))}
                         </TableBody>
@@ -206,26 +206,26 @@ function Row({
     bucket,
     groupBy,
     chatOf,
-    onOpenRoom,
+    onOpenChat,
 }: {
     bucket: UsageBucketPayload;
     groupBy: GroupBy;
     chatOf: (id: string) => { name: string; exists: boolean };
-    onOpenRoom: (id: string) => void;
+    onOpenChat: (id: string) => void;
 }) {
-    const room = groupBy === 'chat' ? chatOf(bucket.key) : undefined;
+    const chat = groupBy === 'chat' ? chatOf(bucket.key) : undefined;
     const owner = bucket.chatId === undefined ? undefined : chatOf(bucket.chatId);
 
     return (
         <TableRow>
             <TableCell className="font-medium">
                 {groupBy === 'chat' ? (
-                    room?.exists === true ? (
-                        <button type="button" className="hover:underline" onClick={() => onOpenRoom(bucket.key)}>
-                            {room.name}
+                    chat?.exists === true ? (
+                        <button type="button" className="hover:underline" onClick={() => onOpenChat(bucket.key)}>
+                            {chat.name}
                         </button>
                     ) : (
-                        <span className="text-muted-foreground">{room?.name}</span>
+                        <span className="text-muted-foreground">{chat?.name}</span>
                     )
                 ) : (
                     bucket.key
@@ -240,7 +240,7 @@ function Row({
                             type="button"
                             className="hover:underline"
                             onClick={() => {
-                                if (bucket.chatId !== undefined) onOpenRoom(bucket.chatId);
+                                if (bucket.chatId !== undefined) onOpenChat(bucket.chatId);
                             }}
                         >
                             {owner.name}

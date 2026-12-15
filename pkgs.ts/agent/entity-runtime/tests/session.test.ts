@@ -30,8 +30,8 @@ beforeAll(() => {
 });
 afterAll(() => modelHome.restore());
 
-const BOT_A: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
-const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
+const BOT_A: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+const BOT_B: Bot = { id: 'bot:b', name: 'cops', color: '#222', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 interface Harness {
@@ -889,7 +889,7 @@ describe('同一条消息既被 ingest 又被投递：请求里只出现一次',
         kind: 'say',
         seq: 1,
         at: 1_700_000_000_000,
-        room: 'room:1',
+        chat: 'chat:1',
         author: { id: 'human:我', name: '我', color: '', role: 'human' },
         text: '用 bash 跑 echo exec-ok',
     };

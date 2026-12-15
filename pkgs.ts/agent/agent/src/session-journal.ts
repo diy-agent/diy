@@ -101,7 +101,7 @@ export type JournalRecord =
      * 一次压缩（**会话级**：这份日志就是 `<房间>__<bot>` 这一条会话的）。
      *
      * 为什么记在这里而不是房间的 `events` 表：压缩只与「这个 bot 的这段会话」相关，
-     * 房间可能有多个 bot、各自压各自的；日志本身已经按 (room, bot) 分文件，且
+     * 房间可能有多个 bot、各自压各自的；日志本身已经按 (chat, bot) 分文件，且
      * `commit()` 的语义本来就是「收尾 / 压缩 / 迁移」，压缩后紧接着一条 checkpoint
      * 会把新的 `collapsed` 带上 —— 两条记录并排，才看得出「压了多少、摘要成没成」。
      * 对照 diy1：它也是会话级账（`<会话目录>/compaction.json` + `compact.jsonl`），
@@ -648,7 +648,7 @@ export function replayJournal(records: readonly JournalRecord[]): {
     const seqs: Record<string, number> = { ...snapshot.logSeqs };
     for (const entry of snapshot.entries) {
         if (entry.seq === undefined) continue;
-        // 没有 `room` 的是老条目（或本 session 自己的产出）→ 记在空键下：
+        // 没有 `chat` 的是老条目（或本 session 自己的产出）→ 记在空键下：
         // 读回时落到「当前房间」上，单房间 bot 的老库由此保持原语义。
         const key = entry.chat ?? entry.room ?? '';
         if (entry.seq > (seqs[key] ?? 0)) seqs[key] = entry.seq;
@@ -994,7 +994,7 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
  * 内存实现（`:memory:` 库 / 测试）：语义与文件版一致，只是记录放在数组里。
  *
  * 为什么不直接返回 undefined：`session_state` 表退役后，内存库也得有会话恢复，
- * 否则所有 `makeRoom(':memory:')` 的重启测试都会失忆。
+ * 否则所有 `makeChat(':memory:')` 的重启测试都会失忆。
  */
 export function createMemorySessionJournal(): SessionLog {
     let records: JournalRecord[] = [];
@@ -1143,13 +1143,13 @@ export interface JournalRenameResult {
  * 同房间撞键时：`.jsonl` 保留 turn 大的那份；旧 `.json` 保留目标（与原合并语义一致）。
  */
 /**
- * 按**房间**改一个 bot 键（`<room>__<from>` → `<room>__<to>`）。
+ * 按**房间**改一个 bot 键（`<chat>__<from>` → `<chat>__<to>`）。
  *
  * 与 `renameSessionJournals` 的区别：那个按 bot 全局改，只适用于「一个 bot 所有房间一起换」。
  * 一个 profile 服务多个房间时，每间房的新 bot id **各不相同**，必须逐房改 —— 否则第一间房
  * 就把所有文件都改成了自己的 id。
  */
-export function renameSessionJournalInRoom(
+export function renameSessionJournalInChat(
     dataRoot: string,
     chatId: string,
     fromBot: string,
@@ -1191,19 +1191,19 @@ export function renameSessionJournalInRoom(
 }
 
 /**
- * 把 `<room>__<bot>.jsonl` 折成 `<bot>.jsonl`（一个 bot 一条会话，2026-11-30）。
+ * 把 `<chat>__<bot>.jsonl` 折成 `<bot>.jsonl`（一个 bot 一条会话，2026-11-30）。
  *
- * 与 `renameSessionJournalInRoom` 的区别：那个是「同一个房间换 bot」，这个是
+ * 与 `renameSessionJournalInChat` 的区别：那个是「同一个房间换 bot」，这个是
  * **去掉房间这一维**。撞名时保留 turn 大的那份（与其它改名语义一致）。
  */
-export function collapseRoomPrefixedJournal(
+export function collapseChatPrefixedJournal(
     dataRoot: string,
     chatId: string,
     botId: string,
 ): { renamed: number; dropped: number } {
     const prefix = `${safeName(chatId)}__`;
     const dir = join(dataRoot, 'sessions');
-    // 关键：**不认原来的 bot 段是什么**。真库实测有一批房间的会话还是 `<room>__<profile id>.jsonl`
+    // 关键：**不认原来的 bot 段是什么**。真库实测有一批房间的会话还是 `<chat>__<profile id>.jsonl`
     // （那些房间在 ensureBot 生效前建的，文件里记的是 profile 而不是实例）——
     // 按「前缀 + 原样 bot 段」匹配会留下 11 个老文件，切完全键后那些房间就失忆了。
     const candidates = sessionFilesOf(dataRoot).filter(

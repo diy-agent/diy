@@ -1,6 +1,6 @@
 // statusChips.test.tsx —— 房间状态条说什么、什么时候闭嘴（2026-11-24 收窄到两件）。
 //
-// 这组用例直接来自 2026-11-24 的现场（room 01a2091d…）：提问挂 27 分钟没人答、
+// 这组用例直接来自 2026-11-24 的现场（chat 01a2091d…）：提问挂 27 分钟没人答、
 // 用户那条消息 `delivering` 26 分钟，而页面上一个字都没有 ⇒ 用户以为「它砸了，
 // 重启也没反应」。所以这里锁的不是样式，是**三种静默各自有没有被说出来**：
 //   1. 有提问在等 → 说清谁在等、问什么、已等多久，并给入口
@@ -16,7 +16,7 @@ import type { AskRequest, Bot, Delivery } from '@diy-agent/chat-core';
 
 import { StatusChips, type StatusChipsProps } from '../src/components/ChatStatusBar';
 
-const bot: Bot = { id: 'b1', name: 'job', color: '#a3e635', persona: '', homeRoomId: 'r1', modelKey: 'm' };
+const bot: Bot = { id: 'b1', name: 'job', color: '#a3e635', persona: '', homeChatId: 'r1', modelKey: 'm' };
 
 const base: StatusChipsProps = {
     bots: { b1: bot },

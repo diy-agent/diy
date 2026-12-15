@@ -62,11 +62,11 @@ export function SurfaceTabs() {
  * 区域标题栏那颗 `⋯`（`AreaDef.menuItems`），自己就不再画第二颗；整页形态仍由
  * `ChatMenu` 用一个 `⋯` 装上 —— 两处读的是**同一个函数**，不会各写一份。
  */
-export function roomMenuItems(
-    room: Chat,
+export function chatMenuItems(
+    chat: Chat,
     opts: { onAddMember?: (() => void) | undefined; onOpenSettings: () => void },
 ): MenuItem[] {
-    const openTask = room.type !== 'project' && taskStatusOf(room) === 'open';
+    const openTask = chat.type !== 'project' && taskStatusOf(chat) === 'open';
     return [
         ...(opts.onAddMember === undefined
             ? []
@@ -83,7 +83,7 @@ export function roomMenuItems(
                       key: 'close',
                       label: '关闭任务',
                       icon: <CheckCircle2 className="size-3.5" />,
-                      onClick: () => void actions.setRoomStatus(room.id, 'closed'),
+                      onClick: () => void actions.setChatStatus(chat.id, 'closed'),
                   },
               ]
             : []),
@@ -91,11 +91,11 @@ export function roomMenuItems(
 }
 
 export function ChatMenu({
-    room,
+    chat,
     onAddMember,
     onOpenSettings,
 }: {
-    room: Chat;
+    chat: Chat;
     /** BotRole 下成员从角色派生，没有「加成员」动作 —— 不传就不画那一项 */
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;
@@ -103,7 +103,7 @@ export function ChatMenu({
     return (
         <MenuButton
             title="房间操作"
-            items={roomMenuItems(room, {
+            items={chatMenuItems(chat, {
                 ...(onAddMember === undefined ? {} : { onAddMember }),
                 onOpenSettings,
             })}

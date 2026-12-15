@@ -36,7 +36,7 @@ export interface ApiHelpItem {
      * 为什么必须有：模型只能翻这份清单知道「要传什么」—— 从前只有 path+desc，
      * 实测 52 个方法 10 道题只有 5/20 写对，错的全是「缺 id」。
      * 为什么必须带花括号：写成参数列表会被模型当**位置参数**调
-     * （`api.chat.post('room-x','hello','bot-abc')` → zod `expected object`）。
+     * （`api.chat.post('chat-x','hello','bot-abc')` → zod `expected object`）。
      */
     readonly sig?: string;
     /** 返回形状摘要（`any（无约束）` 或类型）；`unknown` 不得落成 `object` */

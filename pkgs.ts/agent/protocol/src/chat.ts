@@ -1,4 +1,4 @@
-// room.ts —— 房间的**纯函数**：成员解析、模型/人格继承、@ 解析。
+// chat.ts —— 房间的**纯函数**：成员解析、模型/人格继承、@ 解析。
 //
 // 这里是唯一的实现点：后端路由、前端补全、UI 文案都从这里取，不再各写一份。
 
@@ -15,12 +15,12 @@ import type { Bot } from './types';
  * 「每个房间自己的 bot」，折成类型级角色就串味了。
  *
  * 没有标 primary 的类型兜底取建得最早的：不能因为没标就一个 bot 都没有。
- * 会议（meeting-room）以后要多成员，那时应该走成员名单显式覆盖，不是把这里改回去。
+ * 会议（meeting-chat）以后要多成员，那时应该走成员名单显式覆盖，不是把这里改回去。
  */
 /**
  * 实例 id → profile：**botId 语义切换期的唯一反查口**。
  *
- * 现在 `room.members[].botId` 仍是 profile id，直接从 profiles 里就能找到；
+ * 现在 `chat.members[].botId` 仍是 profile id，直接从 profiles 里就能找到；
  * 一旦切成 `bots.id`（`bot-<领域>`），这里再走 bots 表反查它的出生模板。
  * 两段并存是故意的：切语义那天，只要这个函数不变，UI / session / 投递都不用跟着改。
  */
@@ -50,7 +50,7 @@ export function botOf(
         color: row.color ?? fallback?.color ?? '',
         persona: row.instructions ?? fallback?.instructions ?? '',
         modelKey: row.modelKey ?? '',
-        ...(row.domainId === undefined ? {} : { homeRoomId: row.domainId }),
+        ...(row.domainId === undefined ? {} : { homeChatId: row.domainId }),
     };
 }
 

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { throttleToolOutput } from '../../room-tools/src/index';
+import { throttleToolOutput } from '../../chat-tools/src/index';
 
 describe('throttleToolOutput', () => {
     it('同一个工具调用：1s 内只放一次，过了窗口再放', () => {

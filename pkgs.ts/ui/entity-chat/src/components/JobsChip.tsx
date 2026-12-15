@@ -44,7 +44,7 @@ const POLL_IDLE_MS = 5000;
 const isRunning = (row: JobRunRow): boolean => row.state === 'running';
 
 /**
- * 这条作业是不是**本房间**起的 —— 房间入口（chip / 抽屉的 `scope="room"`）按它收窄，
+ * 这条作业是不是**本房间**起的 —— 房间入口（chip / 抽屉的 `scope="chat"`）按它收窄，
  * 标题栏那个 `JobsPanel` 不滤（它要看全实例，包括「结局无人接」那条）。
  *
  * 判据是 `origin.taskUri` 的首段：它是 `<房间id>#<botid>`，两种 id 形态都是房间 id
@@ -67,7 +67,7 @@ export function belongsToBot(row: JobRunRow, botId: string): boolean {
     return uri.split('#')[1] === botId;
 }
 
-export function belongsToRoom(row: JobRunRow, chatId: string): boolean {
+export function belongsToChat(row: JobRunRow, chatId: string): boolean {
     if (chatId === '') return true;
     const uri = row.origin?.taskUri;
     if (uri === undefined) return true;
@@ -351,7 +351,7 @@ function JobsDrawer({
     now,
     onClose,
     onKilled,
-    scope = 'room',
+    scope = 'chat',
 }: {
     rows: JobRunRow[];
     now: number;
@@ -360,11 +360,11 @@ function JobsDrawer({
     /**
      * 这份表说的是谁的后台任务。
      *
-     * `room` = 从房间输入框底栏那颗 chip 打开（房间内入口）；
+     * `chat` = 从房间输入框底栏那颗 chip 打开（房间内入口）；
      * `instance` = 从标题栏那颗「后台任务 N」打开 —— 数据本来就同源（`jobs.list` 一张表），
      * 但**口径必须在标题上写清**：用户在 demo 里点出的就是这两个概念不能混。
      */
-    scope?: 'room' | 'instance';
+    scope?: 'chat' | 'instance';
 }) {
     const [height, setHeight] = React.useState(66.666);
     const [max, setMax] = React.useState(false);
@@ -465,7 +465,7 @@ export function JobsChip({ botId }: { botId?: string } = {}) {
     const rows = React.useMemo(
         () =>
             allRows.filter((row) =>
-                belongsToRoom(row, chatId) && (botId === undefined || belongsToBot(row, botId)),
+                belongsToChat(row, chatId) && (botId === undefined || belongsToBot(row, botId)),
             ),
         [allRows, chatId, botId],
     );

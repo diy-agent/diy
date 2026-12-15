@@ -190,7 +190,7 @@ function valueHashesOf(state: ContextTreeState): Record<ContextPath, string> {
  * 构造一轮投递（**真发与预览的唯一入口**）。
  *
  * 单元 = 候选里**整条 path 真的存在**的那些（##377 第 26 刀）：`chat.recent` 在"没人说话"时
- * 整个单元缺席 —— 只看顶层 `room` 会把它留成 place，于是它有个"空"的 renderedHash
+ * 整个单元缺席 —— 只看顶层 `chat` 会把它留成 place，于是它有个"空"的 renderedHash
  * ⇒ 每步 diff 都报 `set chat.recent: ''`，把"上下文"变成噪声（还会砸前缀缓存）。
  * 同一形状的坑对任何可选子单元都成立。
  */

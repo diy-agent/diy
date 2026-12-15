@@ -36,7 +36,7 @@ export function resumeIfEnabled(config: Diy2Config, resume: (() => Promise<void>
  * 为什么不是 `for (const …) await`（2026-12-06 实测）：`recover()` 的 Promise 要到
  * **整轮对话跑完**才 resolve（它 `await post()`，post 等 bot 把这一轮干完）。
  * 串行意味着第一个房间有待投递 → 真跑一轮几分钟 → 后面 12 个房间全排队等。
- * 实测 `fl-01a2457a-room` 重投时卡住，`fl-01a246dc-room` 那条 working 投递
+ * 实测 `fl-01a2457a-chat` 重投时卡住，`fl-01a246dc-chat` 那条 working 投递
  * 从头到尾没被碰过 —— 队列被前面堵死，永远轮不到。
  *
  * 「串行是为了避免同时向网关发请求导致 429」这条理由仍然成立，但不该用

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
 import { unitBoard } from '@diy-agent/work';
-import { buildRoomSystemContext, createRoomContext, dirsOfRoom } from '../src/system-context';
+import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 
 const dirs: string[] = [];
@@ -43,13 +43,13 @@ function seedKb(repo: string, rel: string, desc: string, sections: Array<[string
     writeFileSync(full, `---\ndesc: ${desc}\n---\n\n${body}`);
 }
 
-describe('buildRoomSystemContext', () => {
+describe('buildChatSystemContext', () => {
     it('AGENTS.md 链 + 知识库索引都在（索引只给路径/desc/节数）', () => {
         const repo = tmp();
         seedAgents(repo, '仓库规则：改代码先开 worktree。');
         seedKb(repo, 'rule/dev.md', '开发规则', [['worktree', 'KB_BODY_ONLY']]);
 
-        const text = buildRoomSystemContext({ cwd: repo });
+        const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('仓库规则：改代码先开 worktree。');
         expect(text).toContain('AGENTS.md');
         expect(text).toContain('path: rule/dev.md');
@@ -62,7 +62,7 @@ describe('buildRoomSystemContext', () => {
     it('没有 deviceHome 时不读设备级库（不出现 scope=global）', () => {
         const repo = tmp();
         seedKb(repo, 'rule/dev.md', '开发规则', [['a', 'x']]);
-        const text = buildRoomSystemContext({ cwd: repo });
+        const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('scope: project');
         expect(text).not.toContain('scope: global');
     });
@@ -77,7 +77,7 @@ describe('buildRoomSystemContext', () => {
         // 脏值：diy2 实例里 `DIY_HOME` = 实例数据根（实测 `~/.diy/diy2`），旧实现拿它算设备根
         process.env['DIY_HOME'] = join(tmp(), 'instance-home');
         try {
-            const text = buildRoomSystemContext({ cwd: repo, deviceHome: join(deviceRoot, '.diy') });
+            const text = buildChatSystemContext({ cwd: repo, deviceHome: join(deviceRoot, '.diy') });
             expect(text).toContain('path: tool/tool.md');
             expect(text).toContain('工具偏好（设备级）');
             expect(text).toContain('scope: global');
@@ -92,7 +92,7 @@ describe('buildRoomSystemContext', () => {
         seedKb(repo, 'app/alpha.md', 'A', [['a', 'x']]);
         seedKb(repo, 'app/beta.md', 'B', [['b', 'x']]);
         seedKb(repo, 'app/gamma.md', 'C', [['c', 'x']]);
-        const text = buildRoomSystemContext({ cwd: repo });
+        const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('app/');
         expect(text).toContain('alpha');
     });
@@ -107,20 +107,20 @@ describe('buildRoomSystemContext', () => {
         // 家目录下的兼容 symlink：`~/.diy/knowledge` → 设备库（2026-11-26 迁移后就是这么留的）
         symlinkSync(kbReal, join(cwd, '.diy', 'knowledge'));
 
-        const text = buildRoomSystemContext({ cwd, deviceHome: join(base, 'devhome') });
+        const text = buildChatSystemContext({ cwd, deviceHome: join(base, 'devhome') });
         expect(text).toContain('scope: global');
         expect(text).not.toContain('scope: project');
     });
 
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', () => {
-        const text = buildRoomSystemContext({ cwd: tmp() });
+        const text = buildChatSystemContext({ cwd: tmp() });
         expect(text).toContain('vars:');
         // help 里一定有 `AGENTS.md 链` 这类字段说明（见 varsOf 的注释），所以剥掉再判
         expect(varsOf(text)).not.toContain('AGENTS.md');
     });
 });
 
-describe('createRoomContext：任务字段是变量单元（改正文不重建 system）', () => {
+describe('createChatContext：任务字段是变量单元（改正文不重建 system）', () => {
     it('任务 body/state 进 system；改一个字段只走 user 增量', () => {
         const repo = tmp();
         seedAgents(repo, '仓库规则：改代码先开 worktree。');
@@ -130,7 +130,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             type: 'task',
             data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
         };
-        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot });
+        const ctx = createChatContext({ spec, cwd: repo, skillsRoot });
 
         const open = ctx.open();
         expect(open.system).toContain('task:');
@@ -156,7 +156,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             type: 'task',
             data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
         };
-        const ctx = createRoomContext({ spec, cwd: repo, skillsRoot: join(tmp(), 'skills') });
+        const ctx = createChatContext({ spec, cwd: repo, skillsRoot: join(tmp(), 'skills') });
         const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
         const opened = ctx.open();
         const h0 = hash(opened.system);
@@ -183,7 +183,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
 
     it('老任务只有 desc 时标题兜底（标题与描述合并前落的数据）', () => {
         const repo = tmp();
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-old', type: 'task', data: { status: 'open', desc: '旧的一句话描述' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -194,7 +194,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
 
     it('非 task 房间不投 task 节（不造空串冒充）', () => {
         const repo = tmp();
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'proj:diy', type: 'project', data: { name: 'diy' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -208,7 +208,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         const repo = tmp();
         mkdirSync(join(repo, 'docs', 'plans'), { recursive: true });
         writeFileSync(join(repo, 'docs', 'plans', 'a.md'), '# A');
-        const text = buildRoomSystemContext({ cwd: repo });
+        const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('docs:');
         expect(text).toContain('count: 1');
         expect(text).toContain('docs/plans/a.md');
@@ -218,7 +218,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
     it('journal：最近记录进 vars；追加只走 journal 增量', () => {
         const repo = tmp();
         const entries = [{ seq: 1, at: Date.now(), kind: 'decision' as const, text: '选了 A' }];
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -247,7 +247,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             { id: 'view', requirement: '视图', status: 'open' as const, seq: 4 },
             { id: 'c', requirement: '注入上下文', status: 'open' as const, seq: 5 },
         ];
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -274,7 +274,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
 
     it('units：空图整节缺席（不造空壳冒充）', () => {
         const repo = tmp();
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -290,7 +290,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
             { id: 'u1', requirement: '第一步', status: 'open' as const, seq: 1 },
             { id: 'u2', requirement: '第二步', status: 'open' as const, seq: 2 },
         ];
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -313,7 +313,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
     it('chat.members：成员名进 vars；成员变化只走 chat.members 增量', () => {
         const repo = tmp();
         const members = [{ id: 'bot-1', name: '小满', key: '小满', main: true }];
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -336,7 +336,7 @@ describe('createRoomContext：任务字段是变量单元（改正文不重建 s
         const repo = tmp();
         // 模拟 session 那边的取数：先没有（一步都没跑），再给一个
         let self: { window?: { used: number; limit: number; ratio: number } } | undefined;
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -391,7 +391,7 @@ describe('instructionsOf', () => {
 describe('dirs 节：目录三层（##213/214）', () => {
     it('任务房：项目目录 / 专属目录 / 工作目录三项都投', () => {
         const repo = tmp();
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'task:t-dirs', type: 'task', data: { title: '带目录的任务' } },
             cwd: '/repo/worktrees/46-dirs',
             dirs: { project: '/repo/main', home: '/home/tasks/2026-12-08/t-dirs' },
@@ -406,7 +406,7 @@ describe('dirs 节：目录三层（##213/214）', () => {
 
     it('没有项目 / 专属目录时只剩 workdir（不造空串冒充）', () => {
         const repo = tmp();
-        const ctx = createRoomContext({
+        const ctx = createChatContext({
             spec: { id: 'project:p-1', type: 'project', data: {} },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
@@ -416,11 +416,11 @@ describe('dirs 节：目录三层（##213/214）', () => {
         expect(system).not.toContain('project: ');
     });
 
-    it('dirsOfRoom：任务房直接读自己快照好的 data；没有字段就整项不给', () => {
-        expect(dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } } })).toEqual({
+    it('dirsOfChat：任务房直接读自己快照好的 data；没有字段就整项不给', () => {
+        expect(dirsOfChat({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } } })).toEqual({
             project: '/repo/x',
         });
-        expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} } })).toEqual({});
+        expect(dirsOfChat({ spec: { id: 'task:t-3', type: 'task', data: {} } })).toEqual({});
     });
 });
 
@@ -436,7 +436,7 @@ describe('skills 节：索引要能被寻址（#24）', () => {
         writeFileSync(file, '---\nname: demo-skill\ndescription: 演示用技能\n---\n\n正文\n');
 
         const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
-        const text = createRoomContext({ spec, cwd: repo, skillsRoot }).open().system;
+        const text = createChatContext({ spec, cwd: repo, skillsRoot }).open().system;
 
         // 技能在索引里，且带可读路径（不是只有 name/desc —— 那样模型拿不到正文）
         expect(text).toContain('demo-skill');

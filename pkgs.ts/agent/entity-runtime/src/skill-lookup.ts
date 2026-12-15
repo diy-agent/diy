@@ -2,7 +2,7 @@
 //
 // 为什么在核心：`BotRuntimeDeps` 装配工具时要造 `SkillLookup`（`skills` 选项），
 // 而「技能从哪来 / 怎么读」是上下文能力的一部分（与 `system-context` 的 skills 节同源）——
-// 工具包（`room-tools/skills.ts`）只负责把它包成模型能调的 `skill` 工具。
+// 工具包（`chat-tools/skills.ts`）只负责把它包成模型能调的 `skill` 工具。
 
 import { readFileSync } from 'node:fs';
 

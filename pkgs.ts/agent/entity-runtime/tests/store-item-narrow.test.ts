@@ -35,24 +35,24 @@ const tool = (id: string, seq: number, order: number, turn: number): Record<stri
 describe('条目读取只碰该碰的行（u248）', () => {
     it('chatEntries 与「全量派生」结果一致，且工具条目不影响它', () => {
         const store = openStore(':memory:');
-        const room = 'task:t1';
-        store.appendItem(room, chat('u-1', 0, 1, 1, '第一句') as never);
-        store.appendItem(room, tool('tool-1', 1, 2, 1) as never);
-        store.appendItem(room, chat('c-turn-1-bot', 2, 3, 1, '结论') as never);
+        const chatId = 'task:t1';
+        store.appendItem(chatId, chat('u-1', 0, 1, 1, '第一句') as never);
+        store.appendItem(chatId, tool('tool-1', 1, 2, 1) as never);
+        store.appendItem(chatId, chat('c-turn-1-bot', 2, 3, 1, '结论') as never);
 
-        const entries = store.chatEntries(room);
+        const entries = store.chatEntries(chatId);
         expect(entries.map((entry) => entry.text)).toEqual(['第一句', '结论']);
         store.db.close();
     });
 
     it('maxOrderTurnOf 与全量取 max 相等', () => {
         const store = openStore(':memory:');
-        const room = 'task:t2';
-        store.appendItem(room, chat('u-1', 0, 1, 1, 'a') as never);
-        store.appendItem(room, tool('tool-1', 1, 9, 4) as never);
-        store.appendItem(room, chat('u-2', 2, 5, 2, 'b') as never);
+        const chatId = 'task:t2';
+        store.appendItem(chatId, chat('u-1', 0, 1, 1, 'a') as never);
+        store.appendItem(chatId, tool('tool-1', 1, 9, 4) as never);
+        store.appendItem(chatId, chat('u-2', 2, 5, 2, 'b') as never);
 
-        const all = store.itemsOf(room);
+        const all = store.itemsOf(chatId);
         const expected = all.reduce(
             (acc, item) => ({
                 order: Math.max(acc.order, item.order ?? 0),
@@ -60,7 +60,7 @@ describe('条目读取只碰该碰的行（u248）', () => {
             }),
             { order: 0, turn: 0 },
         );
-        expect(store.maxOrderTurnOf(room)).toEqual(expected);
+        expect(store.maxOrderTurnOf(chatId)).toEqual(expected);
         store.db.close();
     });
 

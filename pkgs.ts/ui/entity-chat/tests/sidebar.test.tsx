@@ -16,7 +16,7 @@ import type { Chat } from '../src/model';
 import { registerNavSource, unregisterNavSource } from '../src/nav';
 import { actions, setDiy2Client } from '../src/store';
 
-const rooms: Chat[] = [
+const chats: Chat[] = [
     {
         id: 'proj:diy',
         type: 'project',
@@ -87,7 +87,7 @@ function historyRowOf(html: string, href: string): string {
 beforeEach(async () => {
     // 命令面走 RPC：注入假客户端，喂一份固定的房间列表（目录为空 = 用服务端缺省模型）
     setDiy2Client({
-        chat: { list: async () => rooms, bots: async () => [] },
+        chat: { list: async () => chats, bots: async () => [] },
         // 模型目录回包里的 `configured` / `snapshotMissing` 是真状态字段（横幅据此画），不是兼容字段
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
@@ -135,7 +135,7 @@ describe('侧栏按注册表渲染', () => {
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
         setDiy2Client({
-            chat: { list: async () => rooms.map((room) => ({ ...room, running: room.id === 'task:t-open' ? 1 : 0 })), bots: async () => [] },
+            chat: { list: async () => chats.map((chat) => ({ ...chat, running: chat.id === 'task:t-open' ? 1 : 0 })), bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
             watch: () => () => undefined,
@@ -165,8 +165,8 @@ describe('侧栏按注册表渲染', () => {
         setDiy2Client({
             chat: {
                 list: async () =>
-                    rooms.map((room) =>
-                        room.id === 'proj:diy' ? { ...room, broken: 1, running: 1, queued: 2 } : room,
+                    chats.map((chat) =>
+                        chat.id === 'proj:diy' ? { ...chat, broken: 1, running: 1, queued: 2 } : chat,
                     ),
             },
             models: { list: async () => ({ providers: [] }) },
@@ -194,7 +194,7 @@ describe('侧栏按注册表渲染', () => {
         // 房间看着“什么都没发生”，其实它排着队
         setDiy2Client({
             chat: {
-                list: async () => rooms.map((room) => ({ ...room, queued: room.id === 'task:t-open' ? 2 : 0 })),
+                list: async () => chats.map((chat) => ({ ...chat, queued: chat.id === 'task:t-open' ? 2 : 0 })),
             },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
@@ -221,7 +221,7 @@ describe('侧栏按注册表渲染', () => {
     it('未读在行上看得见（蓝点）—— 与「等你回答」的 ? 分得开', async () => {
         setDiy2Client({
             chat: {
-                list: async () => rooms.map((room) => ({ ...room, unread: room.id === 'task:t-open' ? 3 : 0 })),
+                list: async () => chats.map((chat) => ({ ...chat, unread: chat.id === 'task:t-open' ? 3 : 0 })),
             },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
@@ -247,7 +247,7 @@ describe('侧栏按注册表渲染', () => {
     it('上一轮出错时侧栏任务图标变红（与三级表格同一份事实）', async () => {
         setDiy2Client({
             chat: {
-                list: async () => rooms.map((room) => ({ ...room, broken: room.id === 'task:t-open' ? 1 : 0 })),
+                list: async () => chats.map((chat) => ({ ...chat, broken: chat.id === 'task:t-open' ? 1 : 0 })),
             },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
@@ -271,10 +271,10 @@ describe('侧栏按注册表渲染', () => {
         setDiy2Client({
             chat: {
                 list: async () =>
-                    rooms.map((room) => {
-                        if (room.id === 'task:t-open') return { ...room, failed: 2, queued: 1 };
-                        if (room.id === 'proj:diy') return { ...room, failed: 1 };
-                        return room;
+                    chats.map((chat) => {
+                        if (chat.id === 'task:t-open') return { ...chat, failed: 2, queued: 1 };
+                        if (chat.id === 'proj:diy') return { ...chat, failed: 1 };
+                        return chat;
                     }),
             },
             models: { list: async () => ({ providers: [] }) },
@@ -305,7 +305,7 @@ describe('侧栏按注册表渲染', () => {
     it('rail 收起态也有未送达红叉（没有文字，靠形状 + 颜色读）', async () => {
         setDiy2Client({
             chat: {
-                list: async () => rooms.map((room) => ({ ...room, failed: room.id === 'proj:diy' ? 1 : 0 })),
+                list: async () => chats.map((chat) => ({ ...chat, failed: chat.id === 'proj:diy' ? 1 : 0 })),
             },
             models: { list: async () => ({ providers: [] }) },
             load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
@@ -329,8 +329,8 @@ describe('侧栏按注册表渲染', () => {
         setDiy2Client({
             chat: {
                 list: async () =>
-                    rooms.map((room) =>
-                        room.id === 'task:t-open' ? { ...room, lastActivityAt: fiveMinutesAgo } : room,
+                    chats.map((chat) =>
+                        chat.id === 'task:t-open' ? { ...chat, lastActivityAt: fiveMinutesAgo } : chat,
                     ),
             },
             models: { list: async () => ({ providers: [] }) },
@@ -420,7 +420,7 @@ describe('侧栏顶部「置顶」区', () => {
     }
 
     it('被 pin 的任务在顶部单独一块，行上带项目名，项目树里不再有第二份', async () => {
-        await bootWith([...rooms, pinnedTask]);
+        await bootWith([...chats, pinnedTask]);
         const html = render();
         // 位置：置顶块在项目树那一行**之前**（它是侧栏最上面那块）
         const pinnedAt = html.indexOf('data-sidebar-pinned');
@@ -438,7 +438,7 @@ describe('侧栏顶部「置顶」区', () => {
     });
 
     it('置顶按钮在行上，不在 ⋮ 菜单里（用户 2026-11-28：“放到外面，用的很频繁”）', async () => {
-        await bootWith([...rooms, pinnedTask]);
+        await bootWith([...chats, pinnedTask]);
         const html = render();
         // 未置顶的行：#46 没有（fixture 里都不是 pin 的）→ 新一行带「置顶」
         expect(rowOf(html, '/chat/task/t-pin')).toContain('aria-label="取消置顶"');
@@ -448,7 +448,7 @@ describe('侧栏顶部「置顶」区', () => {
     });
 
     it('侧栏收起成 rail 时置顶的任务仍以图标可见（pin 的用处就是快切）', async () => {
-        await bootWith([...rooms, pinnedTask]);
+        await bootWith([...chats, pinnedTask]);
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
         expect(html).toContain('data-sidebar-pinned');
         expect(html).toContain('href="/chat/task/t-pin"');

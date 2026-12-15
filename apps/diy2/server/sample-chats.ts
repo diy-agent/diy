@@ -19,7 +19,7 @@ import { newEntityId, type Store } from '@diy-agent/entity-runtime';
 import type { Chat } from '@diy-agent/protocol';
 
 /** 三个示例容器：与删掉之前 `seed()` 里那三个常量逐字相同（id 固定，幂等靠它） */
-export const SAMPLE_ROOMS: readonly Chat[] = [
+export const SAMPLE_CHATS: readonly Chat[] = [
     {
         id: 'proj:diy',
         type: 'project',
@@ -59,12 +59,12 @@ export interface SeedSampleResult {
  */
 
 /** 把示例容器种进 store（幂等；`force` = 已存在的也覆盖 data） */
-export function seedSampleRooms(store: Store, options: { force?: boolean } = {}): SeedSampleResult {
+export function seedSampleChats(store: Store, options: { force?: boolean } = {}): SeedSampleResult {
     const force = options.force === true;
     const result: SeedSampleResult = { created: [], replaced: [], kept: [], roles: [] };
-    const existing = new Set(store.listChats().map((room) => room.id));
+    const existing = new Set(store.listChats().map((chat) => chat.id));
 
-    for (const sample of SAMPLE_ROOMS) {
+    for (const sample of SAMPLE_CHATS) {
         // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
         const botId = store.ensureBot(sample.type, sample.id);
         const spec: Chat = { ...sample, botId };

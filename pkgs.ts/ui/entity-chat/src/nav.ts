@@ -17,7 +17,7 @@ import type { Chat } from './model';
 export interface NavContext {
     /** 侧栏是否展开。收起态（rail，56px）只能放图标，来源自己降级 */
     open: boolean;
-    /** 当前的地址 —— 判断「选中」必须用它，`selectedId` 只是 room 页上的投影 */
+    /** 当前的地址 —— 判断「选中」必须用它，`selectedId` 只是 chat 页上的投影 */
     address: NavAddress;
     /**
      * 壳提供的容器动作（新建项目 / 新建任务 / 请求删除，对话框归 App 所有）。
@@ -32,7 +32,7 @@ export interface NavContext {
 export interface NavHost {
     onCreateProject(): void;
     onCreateTask(projectId: string): void;
-    onRequestDelete(room: Chat): void;
+    onRequestDelete(chat: Chat): void;
     /** 收起态里某些入口需要「先展开侧栏」才能继续 */
     onExpandSidebar(): void;
 }

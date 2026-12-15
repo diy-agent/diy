@@ -15,7 +15,7 @@ import {
     OUTPUT_OFFLOAD_BYTES,
     TOOL_RESULT_OFFLOAD_CHARS,
     createOutputStore,
-    removeRoomOutputs,
+    removeChatOutputs,
     toolOutputRelPath,
 } from '@diy-agent/agent';
 
@@ -124,7 +124,7 @@ describe('output-store', () => {
     });
 });
 
-describe('removeRoomOutputs（删房间联动）', () => {
+describe('removeChatOutputs（删房间联动）', () => {
     it('删掉该房间在所有日期目录下的正文，其他房间不动', () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
@@ -134,7 +134,7 @@ describe('removeRoomOutputs（删房间联动）', () => {
         const other = store.put('task-b', Date.UTC(2026, 10, 28, 12), 'call-3', big);
         expect(mine1 !== undefined && mine2 !== undefined && other !== undefined).toBe(true);
 
-        const removed = removeRoomOutputs(root, 'task-a');
+        const removed = removeChatOutputs(root, 'task-a');
 
         // 两个日期目录各删一次
         expect(removed).toBe(2);
@@ -145,6 +145,6 @@ describe('removeRoomOutputs（删房间联动）', () => {
     });
 
     it('没有外置产物时返回 0，不抛', () => {
-        expect(removeRoomOutputs(tmpRoot(), 'task-none')).toBe(0);
+        expect(removeChatOutputs(tmpRoot(), 'task-none')).toBe(0);
     });
 });

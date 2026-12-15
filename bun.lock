@@ -33,6 +33,7 @@
       "dependencies": {
         "@diy-agent/agent": "*",
         "@diy-agent/attachment": "*",
+        "@diy-agent/chat-tools": "*",
         "@diy-agent/chat-transport-rpc": "*",
         "@diy-agent/code-runtime": "*",
         "@diy-agent/entity-chat": "*",
@@ -43,7 +44,6 @@
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
         "@diy-agent/protocol": "*",
-        "@diy-agent/room-tools": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
         "@diy-agent/skills": "*",
@@ -114,6 +114,22 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/chat-tools": {
+      "name": "@diy-agent/chat-tools",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/jobs": "*",
+        "@diy-agent/tools": "*",
+        "@diy-agent/work": "*",
+        "ai": "^7.0.173",
+      },
+      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -225,22 +241,6 @@
         "@diy-agent/attachment": "*",
         "@diy-agent/rpc": "*",
         "zod": "^4.4.3",
-      },
-    },
-    "pkgs.ts/agent/room-tools": {
-      "name": "@diy-agent/room-tools",
-      "version": "0.1.0",
-      "dependencies": {
-        "@diy-agent/agent": "*",
-        "@diy-agent/entity-runtime": "*",
-        "@diy-agent/jobs": "*",
-        "@diy-agent/tools": "*",
-        "@diy-agent/work": "*",
-        "ai": "^7.0.173",
-      },
-      "devDependencies": {
-        "typescript": "^7.0.2",
-        "vitest": "^4.1.10",
       },
     },
     "pkgs.ts/agent/skills": {
@@ -575,6 +575,8 @@
 
     "@diy-agent/chat-core": ["@diy-agent/chat-core@workspace:pkgs.ts/ui/chat-core"],
 
+    "@diy-agent/chat-tools": ["@diy-agent/chat-tools@workspace:pkgs.ts/agent/chat-tools"],
+
     "@diy-agent/chat-transport-rpc": ["@diy-agent/chat-transport-rpc@workspace:pkgs.ts/ui/chat-transport-rpc"],
 
     "@diy-agent/code-runtime": ["@diy-agent/code-runtime@workspace:pkgs.ts/agent/code-runtime"],
@@ -610,8 +612,6 @@
     "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/core/os"],
 
     "@diy-agent/protocol": ["@diy-agent/protocol@workspace:pkgs.ts/agent/protocol"],
-
-    "@diy-agent/room-tools": ["@diy-agent/room-tools@workspace:pkgs.ts/agent/room-tools"],
 
     "@diy-agent/rpc": ["@diy-agent/rpc@workspace:pkgs.ts/core/rpc"],
 

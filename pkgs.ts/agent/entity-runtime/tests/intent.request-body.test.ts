@@ -69,8 +69,8 @@ afterEach(() => {
 
 describe('provider strategy 按 provider id 生效', () => {
     it('opencode-go + sessionId ⇒ 带 x-opencode-session；不再带 prompt_cache_retention', async () => {
-        const request = await sendOne('main@opencode-go/fast', 'room-1');
-        expect(request.headers['x-opencode-session']).toBe('room-1');
+        const request = await sendOne('main@opencode-go/fast', 'chat-1');
+        expect(request.headers['x-opencode-session']).toBe('chat-1');
         expect(request.body['prompt_cache_retention']).toBeUndefined();
     });
 

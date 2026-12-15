@@ -20,7 +20,7 @@ import {
     DialogsProvider,
     Sidebar,
     navigate,
-    roomTitle,
+    chatTitle,
     entityAddressOf,
     setLocator,
     useAddress,
@@ -188,7 +188,7 @@ function PageShell({
         return () => setLocator(undefined);
     }, [api]);
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     return (
         <Workbench
             api={api}
@@ -197,7 +197,7 @@ function PageShell({
             global={global}
             chrome={chrome}
             onChromeChange={onChromeChange}
-            title={<PageTitle fallback={room === undefined ? null : roomTitle(room)} />}
+            title={<PageTitle fallback={chat === undefined ? null : chatTitle(chat)} />}
             areaSlots={AREA_SLOTS}
             // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
             notice={<RecoveryNotice />}
@@ -207,8 +207,8 @@ function PageShell({
 
 function Host() {
     const address = useAddress();
-    const room = useSelectedChat();
-    const rooms = useChats();
+    const chat = useSelectedChat();
+    const chats = useChats();
     const loaded = useLoaded();
     const dialogs = useChatDialogs();
 
@@ -228,12 +228,12 @@ function Host() {
     // 必须是 state 而不是 ref：`backTo` 要参与渲染（菜单项的目标房间），在 render 期读 `ref.current`
     // 正是 React Compiler 报的 `Cannot access refs during render` —— 而且 ref 变了不触发重渲染，
     // 「进设置页 → 齿轮返回」会拿到上一次渲染时的旧房间。state 的这次额外渲染只在切房间时发生。
-    const [lastRoomId, setLastRoomId] = useState<string>('');
-    const chatId = room?.id;
+    const [lastChatId, setLastChatId] = useState<string>('');
+    const chatId = chat?.id;
     useEffect(() => {
-        if (chatId !== undefined) setLastRoomId(chatId);
+        if (chatId !== undefined) setLastChatId(chatId);
     }, [chatId]);
-    const backTo = rooms.find((item) => item.id === lastRoomId) ?? rooms[0];
+    const backTo = chats.find((item) => item.id === lastChatId) ?? chats[0];
 
     // 导航的开关提到了壳这一层：标题栏左端要放它的按钮，而标题栏是整宽的一条
     const [open, setOpen] = useState(loadNavOpen);
@@ -266,7 +266,7 @@ function Host() {
             globalContributions({
                 nav: { open, onToggle: toggle },
                 settings: { on: isSettings },
-                backToRoomId: backTo?.id,
+                backToChatId: backTo?.id,
                 ...(backTo === undefined ? {} : { backToAddress: entityAddressOf(backTo) }),
                 status: { on: isStatus },
                 usage: { on: isUsage },
@@ -303,7 +303,7 @@ function Host() {
     }
 
     // 「所有房间」页：与设置页同一套骨架（单区域页），区别只是内容是一张表。
-    // 它**可以**在没有房间时进（那时恰好最需要看「还有谁在等我」），所以放在 !room 之前。
+    // 它**可以**在没有房间时进（那时恰好最需要看「还有谁在等我」），所以放在 !chat 之前。
     if (isStatus) {
         return (
             <DialogsProvider value={dialogs}>
@@ -348,7 +348,7 @@ function Host() {
 
 
     // 没有房间时**也要**有导航：新建第一个房间的入口就在左栏，把它藏起来等于没法开工
-    if (!room) {
+    if (!chat) {
         return (
             <DialogsProvider value={dialogs}>
                 <ShellFrame>
@@ -369,7 +369,7 @@ function Host() {
         );
     }
 
-    const page = pageFor(room.type);
+    const page = pageFor(chat.type);
 
     return (
         <DialogsProvider value={dialogs}>

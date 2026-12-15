@@ -1,4 +1,4 @@
-// seq-by-room.test.ts —— 同一个 bot 在多个房间时，消息不能因为 seq 撞号被吞掉（2026-12-09）。
+// seq-by-chat.test.ts —— 同一个 bot 在多个房间时，消息不能因为 seq 撞号被吞掉（2026-12-09）。
 //
 // 真事（房间「傻了：workflow UI优化」01a2511e）：人在那间说的三句话
 // （「不要管干预状态，查一下今天 几号」「不要查tool，你在干啥忙活半天？」…）
@@ -17,25 +17,25 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Chat } from '@diy-agent/agent';
-import { makeRoom, BOT_A } from './support/harness';
+import { makeChat, BOT_A } from './support/harness';
 
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };
 
 /** 同一个 store 里另开一个房间（= 同一个 bot 被拉进另一个房） */
-function roomSpec(id: string): Chat {
+function chatSpec(id: string): Chat {
     return { id, type: 'project', data: { name: id }, botId: BOT_A.id };
 }
 
 describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () => {
     it('两个房间各说一句（各自 seq 都是 1）→ 自己房那句必须进得了上下文', async () => {
         // 房间 A：说一句，bot 跑完一轮（这条 seq=1 进了 transcript / 水位）
-        const a = makeRoom({ reply: () => '收到 A' });
-        await a.room.say({ text: 'A 房第一句', author: HUMAN });
+        const a = makeChat({ reply: () => '收到 A' });
+        await a.chat.say({ text: 'A 房第一句', author: HUMAN });
         expect(a.runs).toHaveLength(1);
 
         // 房间 B：同一个 bot、同一个 store —— 它的这句也是 seq=1
-        const b = makeRoom({ store: a.store, spec: roomSpec('room:2'), reply: () => '收到 B' });
-        await b.room.say({ text: 'B 房第一句', author: HUMAN });
+        const b = makeChat({ store: a.store, spec: chatSpec('chat:2'), reply: () => '收到 B' });
+        await b.chat.say({ text: 'B 房第一句', author: HUMAN });
         expect(b.runs).toHaveLength(1);
 
         // 判据①：它真的看到了**自己房**那句话
@@ -46,14 +46,14 @@ describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () 
     });
 
     it('三个房间轮着说：每一轮都能看见自己房刚说的那句', async () => {
-        const first = makeRoom({ reply: () => '收到 1' });
-        await first.room.say({ text: '第一房', author: HUMAN });
+        const first = makeChat({ reply: () => '收到 1' });
+        await first.chat.say({ text: '第一房', author: HUMAN });
 
-        const second = makeRoom({ store: first.store, spec: roomSpec('room:2'), reply: () => '收到 2' });
-        await second.room.say({ text: '第二房', author: HUMAN });
+        const second = makeChat({ store: first.store, spec: chatSpec('chat:2'), reply: () => '收到 2' });
+        await second.chat.say({ text: '第二房', author: HUMAN });
 
-        const third = makeRoom({ store: first.store, spec: roomSpec('room:3'), reply: () => '收到 3' });
-        await third.room.say({ text: '第三房', author: HUMAN });
+        const third = makeChat({ store: first.store, spec: chatSpec('chat:3'), reply: () => '收到 3' });
+        await third.chat.say({ text: '第三房', author: HUMAN });
 
         const seenThird = JSON.stringify(third.seen[0] ?? []);
         expect(seenThird).toContain('第三房');
@@ -62,13 +62,13 @@ describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () 
     });
 
     it('同一房间重启后回放：那句话不会因为水位算错而重复两遍', async () => {
-        const h = makeRoom({ reply: () => '嗯' });
-        await h.room.say({ text: '只该出现一次', author: HUMAN });
+        const h = makeChat({ reply: () => '嗯' });
+        await h.chat.say({ text: '只该出现一次', author: HUMAN });
         expect(h.runs).toHaveLength(1);
 
         // 重启（同一个 store 重新装配）→ 再说一句，回放不该把上一句再塞一遍
         const again = h.rebuild();
-        await again.room.say({ text: '第二句', author: HUMAN });
+        await again.chat.say({ text: '第二句', author: HUMAN });
         const seen = JSON.stringify(again.seen[0] ?? []);
         expect(seen).toContain('第二句');
         const occurrences = seen.split('只该出现一次').length - 1;

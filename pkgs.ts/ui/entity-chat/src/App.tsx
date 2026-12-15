@@ -28,14 +28,14 @@ import { Button } from '@diy-agent/ui-shadcn';
  * `memo` 的意义：`App` 因「侧栏一行的高亮变了」这类原因重渲时，它不该跟着整块重画。
  */
 const ConversationBar = React.memo(function ConversationBar({
-    room,
+    chat,
     onAddMember,
     onOpenSettings,
     taskPanelOpen,
     taskPanelShown,
     onToggleTaskPanel,
 }: {
-    room: Chat;
+    chat: Chat;
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;
     taskPanelOpen: boolean;
@@ -47,7 +47,7 @@ const ConversationBar = React.memo(function ConversationBar({
         <div className="flex items-center gap-1 border-b px-4 py-1.5">
             <SurfaceTabs />
             <span className="ml-auto flex shrink-0 items-center gap-1">
-                {taskPanelShown && room.type === 'task' && (
+                {taskPanelShown && chat.type === 'task' && (
                     <Button
                         variant="ghost"
                         size="icon-xs"
@@ -61,7 +61,7 @@ const ConversationBar = React.memo(function ConversationBar({
                         <PanelRight className="size-3.5" />
                     </Button>
                 )}
-                <ChatMenu room={room} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
+                <ChatMenu chat={chat} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
             </span>
         </div>
     );
@@ -112,17 +112,17 @@ export function App({
     // 别的房间来了消息、某个房间多了个待答提问、侧栏换了个高亮 —— 都会把整个 App
     // 连同侧栏、三个 nav 块一起重渲一遍。
     //
-    // `useSelectedChat` 的快照是 `rooms` 数组里的那个元素：rename / 改状态时会换新对象
+    // `useSelectedChat` 的快照是 `chats` 数组里的那个元素：rename / 改状态时会换新对象
     // （`refresh` 整份换新），所以「侧栏已改名、头部不动」那个老毛病不会因为去掉整份
     // 快照而回来。
     const loaded = useLoaded();
     const error = useError();
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     /**
      * 未读水位：「这个房间开着且页面可见」就报到最后一条（含新到达的）—— 判据在 hook 里。
      * 没挂到别的组件上是因为它是**页面级**的事实（哪一页被看），与具体表面无关。
      */
-    useMarkChatRead(room?.id);
+    useMarkChatRead(chat?.id);
     // 弹窗（新建项目 / 建任务 / 加成员 / 设置 / 删房间 / 换模型）整体在 useChatDialogs 里：
     // 工作台要用同一套，状态不能长在这一层。
     const dialogs = useChatDialogs();
@@ -160,14 +160,14 @@ export function App({
      */
     const composerExtras = React.useMemo(
         () =>
-            room === undefined ? undefined : (
+            chat === undefined ? undefined : (
                 <ComposerBar
-                    room={room}
+                    chat={chat}
                     onManageRoles={onManageRoles}
                     {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                 />
             ),
-        [room, onManageRoles, onOpenModelSettings],
+        [chat, onManageRoles, onOpenModelSettings],
     );
 
     const toggleSidebar = React.useCallback(() => {
@@ -219,7 +219,7 @@ export function App({
                                 <span className="text-[11px] text-destructive">上次失败：{error}（正在重试）</span>
                             )}
                         </div>
-                    ) : room === undefined ? (
+                    ) : chat === undefined ? (
                         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
                             左侧选择一个容器
                         </div>
@@ -227,7 +227,7 @@ export function App({
                         <>
                             {bar === 'self' && (
                             <ConversationBar
-                                room={room}
+                                chat={chat}
                                 onOpenSettings={onOpenSettings}
                                 taskPanelOpen={taskPanelOpen}
                                 taskPanelShown={taskPanel}
@@ -242,7 +242,7 @@ export function App({
                              */}
                             <SurfaceViews
                                 surfaceId={surfaceId}
-                                targetId={room.id}
+                                targetId={chat.id}
                                 composerExtras={composerExtras}
                                 {...(view === undefined ? {} : { view })}
                             />
@@ -254,8 +254,8 @@ export function App({
                         </div>
                     )}
                 </div>
-                {taskPanel && taskPanelOpen && room !== undefined && room.type === 'task' && (
-                    <TaskPanel room={room} onClose={onCloseTaskPanel} />
+                {taskPanel && taskPanelOpen && chat !== undefined && chat.type === 'task' && (
+                    <TaskPanel chat={chat} onClose={onCloseTaskPanel} />
                 )}
             </main>
 

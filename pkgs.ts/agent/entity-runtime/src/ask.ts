@@ -319,7 +319,7 @@ export class AskGate {
      * 「我问了、等回答」。
      *
      * 也**不是**「停止本轮」：ask 不阻塞，这一轮早就跑完了，停运行跟这张卡无关
-     * （见 `cancelAll` 的注释与 `room.cancel`）。
+     * （见 `cancelAll` 的注释与 `chat.cancel`）。
      */
     cancel(askId: string, reason = '提问已被撤回'): boolean {
         return this.settle(askId, { cancelled: true, reason, notifyOwner: true });

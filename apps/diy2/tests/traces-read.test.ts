@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { listSteps, recordRequest } from '../server/content-store';
-import { resolveTurn, seriesOf, stepOf, turnOf, turnsOf, turnsOfRoom } from '../server/traces-read';
+import { resolveTurn, seriesOf, stepOf, turnOf, turnsOf, turnsOfChat } from '../server/traces-read';
 
 let home = '';
 
@@ -65,25 +65,25 @@ afterEach(async () => {
 
 describe('traces-read', () => {
     it('chatId 能解析出最近的 turnId（房间只在 trace 骨架里）', async () => {
-        await writeTrace('room-a', 'turn-old', '2026-12-11T10:00:00.000+0800');
-        await writeTrace('room-a', 'turn-new', '2026-12-12T10:00:00.000+0800');
-        await writeTrace('room-b', 'turn-other', '2026-12-12T11:00:00.000+0800');
+        await writeTrace('chat-a', 'turn-old', '2026-12-11T10:00:00.000+0800');
+        await writeTrace('chat-a', 'turn-new', '2026-12-12T10:00:00.000+0800');
+        await writeTrace('chat-b', 'turn-other', '2026-12-12T11:00:00.000+0800');
 
-        expect(turnsOfRoom(home, 'room-a').map((turn) => turn.turnId)).toEqual(['turn-new', 'turn-old']);
-        expect(resolveTurn({ home, chatId: 'room-a' })).toEqual({ turnId: 'turn-new' });
+        expect(turnsOfChat(home, 'chat-a').map((turn) => turn.turnId)).toEqual(['turn-new', 'turn-old']);
+        expect(resolveTurn({ home, chatId: 'chat-a' })).toEqual({ turnId: 'turn-new' });
         // 什么都没给 → 说清为什么，不返回空 id
         expect(resolveTurn({ home }).note).toContain('turnId');
-        expect(resolveTurn({ home, chatId: 'room-nope' }).note).toContain('room-nope');
+        expect(resolveTurn({ home, chatId: 'chat-nope' }).note).toContain('chat-nope');
     });
 
     it('一轮的分段与字节：system 三节、段数与 diff 都在', async () => {
-        await writeTrace('room-a', 'turn-1', '2026-12-12T10:00:00.000+0800');
+        await writeTrace('chat-a', 'turn-1', '2026-12-12T10:00:00.000+0800');
         recordRequest(home, { at: Date.parse('2026-12-12T10:00:00.000+0800'), turnId: 'turn-1', seq: 1, url: 'u', method: 'POST', body: bodyOf('hi') });
         recordRequest(home, { at: Date.parse('2026-12-12T10:00:05.000+0800'), turnId: 'turn-1', seq: 2, url: 'u', method: 'POST', body: bodyOf('hi again') });
         await flush('turn-1');
         await new Promise((resolve) => setTimeout(resolve, 50));
 
-        const report = await turnOf({ home, chatId: 'room-a' });
+        const report = await turnOf({ home, chatId: 'chat-a' });
         expect(report.turnId).toBe('turn-1');
         expect(report.source).toBe('content');
         expect(report.steps.map((step) => step.seq)).toEqual([1, 2]);
@@ -126,12 +126,12 @@ describe('traces-read', () => {
     });
 
     it('一轮一行：series 的数字与 turn/step 同一份', async () => {
-        await writeTrace('room-a', 'turn-3', '2026-12-12T10:00:00.000+0800');
+        await writeTrace('chat-a', 'turn-3', '2026-12-12T10:00:00.000+0800');
         recordRequest(home, { at: Date.parse('2026-12-12T10:00:00.000+0800'), turnId: 'turn-3', seq: 1, url: 'u', method: 'POST', body: bodyOf('hi') });
         await flush('turn-3');
         await new Promise((resolve) => setTimeout(resolve, 30));
 
-        const series = await seriesOf({ home, chatId: 'room-a' });
+        const series = await seriesOf({ home, chatId: 'chat-a' });
         const row = series.rows.find((item) => item.turnId === 'turn-3');
         expect(row?.steps).toBe(1);
         expect(row?.systemBytes).toBeGreaterThan(0);
@@ -139,13 +139,13 @@ describe('traces-read', () => {
         expect(row?.systemHash).toHaveLength(12);
         expect(row?.totalBytes).toBe((row?.systemBytes ?? 0) + (row?.toolsBytes ?? 0) + (row?.messagesBytes ?? 0));
 
-        const listed = (await turnsOf({ home, chatId: 'room-a' })).rows.find((item) => item.turnId === 'turn-3');
+        const listed = (await turnsOf({ home, chatId: 'chat-a' })).rows.find((item) => item.turnId === 'turn-3');
         expect(listed?.systemBytes).toBe(row?.systemBytes);
     });
 
     it('series 少了几轮要说清为什么（不给一个看不出原因的空数组）', async () => {
-        await writeTrace('room-a', 'turn-nocontent', '2026-12-12T11:00:00.000+0800');
-        const series = await seriesOf({ home, chatId: 'room-a' });
+        await writeTrace('chat-a', 'turn-nocontent', '2026-12-12T11:00:00.000+0800');
+        const series = await seriesOf({ home, chatId: 'chat-a' });
         expect(series.rows).toEqual([]);
         expect(series.note).toContain('没有正文仓记录');
     });

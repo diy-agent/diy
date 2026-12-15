@@ -31,7 +31,7 @@ const chatOfTopic = (topic: string): string => topic.slice('chat:'.length);
 /**
  * 活动流上「什么算数据」：只有 `{ kind: 'activity' }` 那一帧。
  *
- * 服务端的 `roomFrames` 对**每条** server-stream 都先发一条 `{ kind: 'ready' }`（「从现在起
+ * 服务端的 `chatFrames` 对**每条** server-stream 都先发一条 `{ kind: 'ready' }`（「从现在起
  * 事件连续」），活动流也照发。而 `ActivityFrame` 里没有这个 kind —— 不挡掉的话，监听者按
  * `frame.chats` 取值就炸在 `undefined` 上，异常从 `pump` 的 for-await 里逃出来、把整条流
  * 判死：此后**再也不会有活动帧**，界面上就是「运行状态不更新，刷新页面才好」。

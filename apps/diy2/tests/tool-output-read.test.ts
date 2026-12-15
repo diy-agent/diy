@@ -17,8 +17,8 @@ let home: string;
 
 beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'diy2-out-read-'));
-    await mkdir(join(home, 'runs/tool/2026-11-28/room-a'), { recursive: true });
-    await writeFile(join(home, 'runs/tool/2026-11-28/room-a/call_1.txt'), 'hello-range-world');
+    await mkdir(join(home, 'runs/tool/2026-11-28/chat-a'), { recursive: true });
+    await writeFile(join(home, 'runs/tool/2026-11-28/chat-a/call_1.txt'), 'hello-range-world');
 });
 
 afterAll(async () => {
@@ -27,8 +27,8 @@ afterAll(async () => {
 
 describe('safeOutputPath', () => {
     it('runs/tool/ 下的相对路径解析成绝对路径', () => {
-        expect(safeOutputPath(home, 'runs/tool/2026-11-28/room-a/call_1.txt')).toBe(
-            join(home, 'runs/tool/2026-11-28/room-a/call_1.txt'),
+        expect(safeOutputPath(home, 'runs/tool/2026-11-28/chat-a/call_1.txt')).toBe(
+            join(home, 'runs/tool/2026-11-28/chat-a/call_1.txt'),
         );
     });
 
@@ -96,7 +96,7 @@ describe('serveToolOutput', () => {
     };
 
     it('整份返回：200 + 全文 + no-store + accept-ranges', async () => {
-        const out = await call('runs/tool/2026-11-28/room-a/call_1.txt');
+        const out = await call('runs/tool/2026-11-28/chat-a/call_1.txt');
         expect(out.status).toBe(200);
         expect(out.headers['content-length']).toBe(17);
         expect(out.headers['cache-control']).toBe('no-store');
@@ -104,19 +104,19 @@ describe('serveToolOutput', () => {
     });
 
     it('Range：206 + 正确的 content-range', async () => {
-        const out = await call('runs/tool/2026-11-28/room-a/call_1.txt', { range: 'bytes=0-4' });
+        const out = await call('runs/tool/2026-11-28/chat-a/call_1.txt', { range: 'bytes=0-4' });
         expect(out.status).toBe(206);
         expect(out.headers['content-range']).toBe('bytes 0-4/17');
     });
 
     it('越界 Range 回 416，并给出总长度', async () => {
-        const out = await call('runs/tool/2026-11-28/room-a/call_1.txt', { range: 'bytes=99-' });
+        const out = await call('runs/tool/2026-11-28/chat-a/call_1.txt', { range: 'bytes=99-' });
         expect(out.status).toBe(416);
         expect(out.headers['content-range']).toBe('bytes */17');
     });
 
     it('文件不在：404 + 说清原因（不是 500）', async () => {
-        const out = await call('runs/tool/2026-11-28/room-a/call_missing.txt');
+        const out = await call('runs/tool/2026-11-28/chat-a/call_missing.txt');
         expect(out.status).toBe(404);
         expect(out.body).toContain('不存在');
     });

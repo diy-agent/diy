@@ -1,10 +1,10 @@
 // tool-host.ts —— 「房间工具集」的宿主契约（**只有类型**）。
 //
 // 为什么在核心：`BotRuntimeDeps.buildTools` 的签名要用 `ChatToolsOptions`，而核心
-// **不 import 工具包的实现**。把这些类型留在 `@diy-agent/room-tools` 会让核心与工具包
+// **不 import 工具包的实现**。把这些类型留在 `@diy-agent/chat-tools` 会让核心与工具包
 // 互相依赖（type-only 循环）；放这里之后依赖只剩一个方向：工具包 → 核心。
 //
-// 运行时零成本：工具包的 `buildRoomTools(options)` 接收它，装配方（apps/diy2）填它。
+// 运行时零成本：工具包的 `buildChatTools(options)` 接收它，装配方（apps/diy2）填它。
 
 import type { AttachmentRef } from '@diy-agent/attachment';
 import type { ApiHelpItem, CodeRuntime } from '@diy-agent/code-runtime';
@@ -59,7 +59,7 @@ export type AdoptImage = (input: {
     bytes: Uint8Array;
     name: string;
     mime: string;
-    /** 原图路径；已在 blobs 里的用户附件由 room 跳过复制，返回 undefined */
+    /** 原图路径；已在 blobs 里的用户附件由 chat 跳过复制，返回 undefined */
     path: string;
 }) => Promise<AttachmentRef | undefined>;
 
@@ -149,7 +149,7 @@ export interface CompressHost {
     compress(input: { summary?: string; keepTurns?: number }): Promise<CompressOutcome>;
 }
 
-// ── 装配参数（buildRoomTools 的入参）──────────────────────────
+// ── 装配参数（buildChatTools 的入参）──────────────────────────
 
 export interface ChatJobs {
     readonly registry: RunRegistry;
@@ -201,7 +201,7 @@ export interface ChatToolsOptions {
     /**
      * `read_image` 的配置；不传 = 不注册这个工具（没有可用视觉模型）。
      *
-     * 模型选择在 room 里完成：全局 `visionModel` 优先，否则当前 image-capable 模型；
+     * 模型选择在 chat 里完成：全局 `visionModel` 优先，否则当前 image-capable 模型；
      * 两者都没有就不给工具，而不是给一个调用必错的工具。
      */
     readImage?: ReadImageOptions;

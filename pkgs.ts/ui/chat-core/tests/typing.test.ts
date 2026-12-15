@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildTimeline } from '../src/timeline';
 
-const bot = { id: 'b1', name: 'diy', color: '#111', persona: '', homeRoomId: 'r', modelKey: 'm' };
+const bot = { id: 'b1', name: 'diy', color: '#111', persona: '', homeChatId: 'r', modelKey: 'm' };
 const author = { id: 'b1', name: 'diy', color: '#111', role: 'bot' as const };
 
 describe('typing', () => {

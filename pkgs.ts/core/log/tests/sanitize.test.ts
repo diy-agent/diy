@@ -13,22 +13,22 @@ const big = 'x'.repeat(20_000);
 
 describe('sanitizeData', () => {
     it('没超预算时原样返回（不带 truncated 标记）', () => {
-        const out = sanitizeData({ 'diy2.room.id': 'room-a', 'diy2.turn.id': 'turn-1' }, 16 * 1024);
-        expect(out).toEqual({ 'diy2.room.id': 'room-a', 'diy2.turn.id': 'turn-1' });
+        const out = sanitizeData({ 'diy2.room.id': 'chat-a', 'diy2.turn.id': 'turn-1' }, 16 * 1024);
+        expect(out).toEqual({ 'diy2.room.id': 'chat-a', 'diy2.turn.id': 'turn-1' });
     });
 
     it('超预算且没给 keepKeys：保持老行为（整块换成截断标记）', () => {
-        const out = sanitizeData({ 'gen_ai.input.messages': big, 'diy2.room.id': 'room-a' }, 1024);
+        const out = sanitizeData({ 'gen_ai.input.messages': big, 'diy2.room.id': 'chat-a' }, 1024);
         expect(out).toEqual({ truncated: true, bytes: expect.any(Number) });
     });
 
     it('超预算但给了 keepKeys：身份键留原值，大值被压短，带 truncated 标记', () => {
         const out = sanitizeData(
-            { 'gen_ai.input.messages': big, 'diy2.room.id': 'room-a', 'diy2.turn.id': 'turn-1' },
+            { 'gen_ai.input.messages': big, 'diy2.room.id': 'chat-a', 'diy2.turn.id': 'turn-1' },
             1024,
             { keepKeys: SPAN_IDENTITY_KEYS },
         );
-        expect(out?.['diy2.room.id']).toBe('room-a');
+        expect(out?.['diy2.room.id']).toBe('chat-a');
         expect(out?.['diy2.turn.id']).toBe('turn-1');
         const messages = String(out?.['gen_ai.input.messages']);
         expect(messages.length).toBeLessThan(400);
@@ -40,11 +40,11 @@ describe('sanitizeData', () => {
 
     it('对象型大值压成结构化标记（正文不落盘，体积可读）', () => {
         const out = sanitizeData(
-            { 'gen_ai.input.messages': [{ role: 'user', content: big }], 'diy2.room.id': 'room-a' },
+            { 'gen_ai.input.messages': [{ role: 'user', content: big }], 'diy2.room.id': 'chat-a' },
             512,
             { keepKeys: SPAN_IDENTITY_KEYS },
         );
-        expect(out?.['diy2.room.id']).toBe('room-a');
+        expect(out?.['diy2.room.id']).toBe('chat-a');
         expect(out?.['gen_ai.input.messages']).toMatchObject({ truncated: true });
     });
 });

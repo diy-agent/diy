@@ -104,7 +104,7 @@ function replayTurn(turn: ChatTurn, index: number, events: AgentEvent[], ledger:
     return ledger.live().filter((item) => item.turnId === turn.turnId);
 }
 
-export function replayRoom(scenario: ChatScenario): ChatReplay {
+export function replayChat(scenario: ChatScenario): ChatReplay {
     // 多轮事件各自从 1 起 seq，混进一条房间时间线必须全局重排（否则排序靠 id 兜底）
     let cursor = 0;
     const ledger = new ItemLedger();
@@ -152,9 +152,9 @@ export function replayRoom(scenario: ChatScenario): ChatReplay {
 
 // ── 样本 ────────────────────────────────────────────────────────
 
-const HALF = '我先读一下 room.ts。第一处要改的是判';
+const HALF = '我先读一下 chat.ts。第一处要改的是判';
 
-export const ROOM_SCENARIOS: readonly ChatScenario[] = [
+export const CHAT_SCENARIOS: readonly ChatScenario[] = [
     {
         id: 'two-bots-different-stops',
         title: '两只 bot 各停一种（页脚会不会串台）',

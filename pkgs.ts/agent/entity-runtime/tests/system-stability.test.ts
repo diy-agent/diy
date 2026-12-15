@@ -4,7 +4,7 @@
 // 确认是否有 system 消息被改写破坏缓存的情况，并验证哪些变量可以更新，更新了啥」。
 //
 // 判据（一条 it 一个单元）：
-//   1. 真装配（createRoomContext + 真文件系统），记 open() 时 system 的 sha256；
+//   1. 真装配（createChatContext + 真文件系统），记 open() 时 system 的 sha256；
 //   2. 改这个单元 → `step().user` **非空**（变化确实发出去了），`ctx.system` 的 hash **不变**；
 //   3. 改回去 → 同样：增量非空、system 仍等于最初的 hash。
 //
@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createRoomContext, type ChatContextOptions } from '../src/system-context';
+import { createChatContext, type ChatContextOptions } from '../src/system-context';
 import { unitBoard } from '@diy-agent/work';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -82,7 +82,7 @@ function fixture(): Env {
     };
 }
 
-function make(env: Env): ReturnType<typeof createRoomContext> {
+function make(env: Env): ReturnType<typeof createChatContext> {
     const opts: ChatContextOptions = {
         spec: env.spec as never,
         cwd: env.repo,
@@ -94,7 +94,7 @@ function make(env: Env): ReturnType<typeof createRoomContext> {
         self: () => env.self as never,
         dirs: env.dirs,
     };
-    return createRoomContext(opts);
+    return createChatContext(opts);
 }
 
 interface Case {
@@ -210,7 +210,7 @@ const CASES: Case[] = [
         expect: '乙设计稿',
     },
     {
-        name: 'room.members',
+        name: 'chat.members',
         mutate: (env) => env.members.push({ id: 'b2', name: '乙', key: 'b2', main: false }),
         revert: (env) => env.members.pop(),
         expect: '乙',

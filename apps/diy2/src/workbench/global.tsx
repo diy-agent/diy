@@ -28,7 +28,7 @@ import type { WindowContribution } from '@diy-agent/workbench-shell';
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
 /** 顺序 = 渲染顺序。`errors` 恒占位（glyph 自己决定显不显），所以也在清单里。 */
 export const GLOBAL_ACTIVITY_IDS = [
-    'room-status',
+    'chat-status',
     'status',
     'usage',
     'errors',
@@ -52,8 +52,8 @@ export interface GlobalChrome {
      * 三颗按钮共用一套「再按一次回到刚才那一页」的逻辑 —— 以前只有设置齿轮有，
      * 另外两颗按下去只能进、回不去，用户得自己找房间（2026-11-30 用户裁）。
      */
-    backToRoomId?: string | undefined;
-    /** 「回到刚才那间房」的目标地址（实体地址：/task /project —— room 不对外暴露 URL） */
+    backToChatId?: string | undefined;
+    /** 「回到刚才那间房」的目标地址（实体地址：/task /project —— chat 不对外暴露 URL） */
     backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
@@ -61,7 +61,7 @@ export interface GlobalChrome {
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, usage, backToRoomId, backToAddress, onOpenJobs } = input;
+    const { nav, settings, status, usage, backToChatId, backToAddress, onOpenJobs } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
@@ -80,12 +80,12 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
             id: 'activity',
             activity: [
                 {
-                    // 四颗「符号 + 数字」，按 **room** 计数（用户 2026-11-29 定形）：
+                    // 四颗「符号 + 数字」，按 **chat** 计数（用户 2026-11-29 定形）：
                     //   ? 等你回答 · ! 上一轮出错 · ▶ 在跑 · ● 有未读
-                    // 为什么不是"席位 / 投递"：room 有 URL（/chat/proj/diy），点开就能导航过去；
+                    // 为什么不是"席位 / 投递"：chat 有 URL（/chat/proj/diy），点开就能导航过去；
                     // 席位级计数同一房间 3 个席位出错会算 3，而且没有名字、点不进去。
                     // 为什么不是一颗 + 角标：四类互相独立，合并之后「为什么亮」说不清。
-                    id: 'room-status',
+                    id: 'chat-status',
                     label: '房间状态：等你回答 / 上一轮出错 / 在跑 / 有未读（按房间数）',
                     glyph: <ChatStatusChips onOpenAll={() => navigate(STATUS_ADDRESS)} />,
                     standalone: true,

@@ -11,14 +11,14 @@
 //     · 有未读   → 设为已读（含全部已读）
 //
 // 所以这张表 = **一行一个房间**，列就是标题栏那四颗（? ! ▶ ●），筛选档也同名。
-// 粒度：行是房间（能点进 `/room/...`），计数是该房间在这一类上的条数/席位数。
+// 粒度：行是房间（能点进 `/chat/...`），计数是该房间在这一类上的条数/席位数。
 
 import { MailCheck, Play } from 'lucide-react';
 import * as React from 'react';
 
 import { Button, Checkbox } from '@diy-agent/ui-shadcn';
 
-import { roomTitle } from '../model';
+import { chatTitle } from '../model';
 import {
     actions,
     cancelAsk,
@@ -27,7 +27,7 @@ import {
     usePendingAskOf,
     useChats,
     useRunningOf,
-    useUnreadByRoom,
+    useUnreadByChat,
     useUnreadOf,
 } from '../store';
 import { retryRows, useBotRows } from '../bots';
@@ -55,8 +55,8 @@ function ChatRow({ chatId, checked, onCheck }: { chatId: string; checked: boolea
     const broken = useBrokenOf(chatId);
     const running = useRunningOf(chatId);
     const unread = useUnreadOf(chatId);
-    const room = useChats().find((item) => item.id === chatId);
-    if (room === undefined) return null;
+    const chat = useChats().find((item) => item.id === chatId);
+    if (chat === undefined) return null;
 
     const cell = (n: number, cls: string): React.ReactNode => (
         <span className={`w-8 shrink-0 text-center text-xs tabular-nums ${n > 0 ? cls : 'text-muted-foreground/40'}`}>
@@ -71,9 +71,9 @@ function ChatRow({ chatId, checked, onCheck }: { chatId: string; checked: boolea
                 type="button"
                 onClick={() => actions.select(chatId)}
                 className="min-w-0 flex-1 truncate text-left text-xs hover:underline"
-                title={`去 ${roomTitle(room)}`}
+                title={`去 ${chatTitle(chat)}`}
             >
-                {roomTitle(room)}
+                {chatTitle(chat)}
             </button>
             {cell(asking, 'text-sky-400')}
             {cell(broken, 'text-destructive')}
@@ -84,8 +84,8 @@ function ChatRow({ chatId, checked, onCheck }: { chatId: string; checked: boolea
 }
 
 export function ChatStatusBoard() {
-    const rooms = useChats();
-    const unread = useUnreadByRoom();
+    const chats = useChats();
+    const unread = useUnreadByChat();
     const { rows, loaded, reload } = useBotRows(true);
     const [filter, setFilter] = React.useState<Filter>('all');
     const [checked, setChecked] = React.useState<ReadonlySet<string>>(new Set());
@@ -111,8 +111,8 @@ export function ChatStatusBoard() {
         [filter, rows, unread],
     );
 
-    const shown = rooms.filter((room) => hits(room.id));
-    const selected = shown.filter((room) => checked.has(room.id));
+    const shown = chats.filter((chat) => hits(chat.id));
+    const selected = shown.filter((chat) => checked.has(chat.id));
 
     const toggle = (chatId: string, on: boolean) => {
         setChecked((previous) => {
@@ -123,7 +123,7 @@ export function ChatStatusBoard() {
         });
     };
 
-    const checkAll = (on: boolean) => setChecked(on ? new Set(shown.map((room) => room.id)) : new Set());
+    const checkAll = (on: boolean) => setChecked(on ? new Set(shown.map((chat) => chat.id)) : new Set());
 
     /** 三类批量动作：按当前筛选档决定做哪一件（用户要求「对齐二级和三级」） */
     const runBatch = async (targets: readonly string[]) => {
@@ -219,12 +219,12 @@ export function ChatStatusBoard() {
                         {filter === 'all' ? '还没有房间' : '这一类现在没有房间'}
                     </p>
                 ) : (
-                    shown.map((room) => (
+                    shown.map((chat) => (
                         <ChatRow
-                            key={room.id}
-                            chatId={room.id}
-                            checked={checked.has(room.id)}
-                            onCheck={(on) => toggle(room.id, on)}
+                            key={chat.id}
+                            chatId={chat.id}
+                            checked={checked.has(chat.id)}
+                            onCheck={(on) => toggle(chat.id, on)}
                         />
                     ))
                 )}

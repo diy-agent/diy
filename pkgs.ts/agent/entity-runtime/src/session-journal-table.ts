@@ -119,7 +119,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
     if (message === undefined) return undefined;
     const kind = String(row['kind']) as BotMessageKind;
     const origin: TranscriptEntry['origin'] = kind === 'in' ? 'public' : kind === 'out' ? 'self' : 'note';
-    const roomOfRow = typeof row['from_bot_id'] === 'string' ? row['from_bot_id'] : undefined;
+    const chatOfRow = typeof row['from_bot_id'] === 'string' ? row['from_bot_id'] : undefined;
     const seq =
         row['from_bot_seq'] === null || row['from_bot_seq'] === undefined
             ? undefined
@@ -127,7 +127,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
     /*
      * `meta` 是条目除 `message` 之外的整份（`envelope` / `attachments` / `summary` …）：
      * 少读它就会把已经渲染成信封的内容再按「老裸文本」升级一遍 —— 实测 `from` 变成
-     * `system:legacy`、跨房间重投丢掉 `room`。所以 meta 里的字段优先。
+     * `system:legacy`、跨房间重投丢掉 `chat`。所以 meta 里的字段优先。
      */
     const meta = parseJson<Record<string, unknown>>(row['meta']) ?? {};
     return {
@@ -135,7 +135,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
         message,
         origin: typeof meta['origin'] === 'string' ? (meta['origin'] as TranscriptEntry['origin']) : origin,
         ...(row['turn'] === null || row['turn'] === undefined ? {} : { turn: Number(row['turn']) }),
-        ...(roomOfRow === undefined ? {} : { chat: roomOfRow }),
+        ...(chatOfRow === undefined ? {} : { chat: chatOfRow }),
         ...(seq === undefined ? {} : { seq }),
     } as TranscriptEntry;
 }

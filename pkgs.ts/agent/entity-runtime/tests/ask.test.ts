@@ -46,11 +46,11 @@ describe('AskGate', () => {
 
     it('回答：settle 收到 answer 和 owner，之后不再命中', () => {
         const h = makeGate();
-        const request = h.gate.request({ question: '选哪个？' }, 'room:1');
+        const request = h.gate.request({ question: '选哪个？' }, 'chat:1');
 
         expect(h.gate.answer(request.askId, { answers: [{ id: 'q1', values: ['b'] }] })).toEqual({ ok: true });
         expect(h.settled).toEqual([
-            { request, result: { answer: { answers: [{ id: 'q1', values: ['b'] }] } }, owner: 'room:1' },
+            { request, result: { answer: { answers: [{ id: 'q1', values: ['b'] }] } }, owner: 'chat:1' },
         ]);
         expect(h.gate.pendingCount()).toBe(0);
         // 重复回答不会二次投递
@@ -85,7 +85,7 @@ describe('AskGate', () => {
 
     it('cancelAll：清掉挂着的提问（容器关闭），不投递任何回答', () => {
         const h = makeGate();
-        h.gate.request({ question: 'Q1' }, 'room:1');
+        h.gate.request({ question: 'Q1' }, 'chat:1');
         h.gate.request({ question: 'Q2' }, 'bot:b');
 
         h.gate.cancelAll('容器已关闭');
@@ -137,14 +137,14 @@ describe('AskGate', () => {
         //
         // 第二问换了成员：同一个成员现在同时只能有一张未结（见 expireFor / request 里的取代）。
         const h = makeGate();
-        const first = h.gate.request({ question: '不想回答的这个' }, 'room:1');
+        const first = h.gate.request({ question: '不想回答的这个' }, 'chat:1');
         const second = h.gate.request({ question: '还想回答的那个' }, 'bot:b');
 
         expect(h.gate.cancel(first.askId)).toBe(true);
         expect(h.gate.pendingCount()).toBe(1);
         expect(h.gate.list().map((request) => request.questions[0]?.question)).toEqual(['还想回答的那个']);
         expect(h.settled).toEqual([
-            { request: first, result: { cancelled: true, reason: '提问已被撤回', notifyOwner: true }, owner: 'room:1' },
+            { request: first, result: { cancelled: true, reason: '提问已被撤回', notifyOwner: true }, owner: 'chat:1' },
         ]);
 
         // 撤回过的不能再答（否则会凭空冒出一条「回答提问」）
@@ -158,21 +158,21 @@ describe('AskGate', () => {
 
     it('cancelFor：只清这个成员的提问，别人的照常等回答', () => {
         const h = makeGate();
-        h.gate.request({ question: '我的' }, 'room:1');
+        h.gate.request({ question: '我的' }, 'chat:1');
         const other = h.gate.request({ question: '别人的' }, 'bot:b');
 
-        expect(h.gate.cancelFor('room:1')).toBe(1);
+        expect(h.gate.cancelFor('chat:1')).toBe(1);
         expect(h.gate.pendingCount()).toBe(1);
 
         expect(h.gate.answer(other.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
-        expect(h.settled.map((entry) => entry.owner)).toEqual(['room:1', 'bot:b']);
+        expect(h.settled.map((entry) => entry.owner)).toEqual(['chat:1', 'bot:b']);
     });
 
     it('同一个成员再提一次问：上一张过期（每成员只有一张未结）', () => {
         // 它自己的新提问就说明上一批决策已经不重要了 —— 这不是"丢新还是丢旧"的取舍。
         const h = makeGate();
-        const first = h.gate.request({ question: '先问这个' }, 'room:1');
-        const second = h.gate.request({ question: '再问那个' }, 'room:1');
+        const first = h.gate.request({ question: '先问这个' }, 'chat:1');
+        const second = h.gate.request({ question: '再问那个' }, 'chat:1');
 
         expect(h.gate.pendingCount()).toBe(1);
         expect(h.gate.list().map((request) => request.questions[0]?.question)).toEqual(['再问那个']);
@@ -185,7 +185,7 @@ describe('AskGate', () => {
                     reason: '同一个成员又提了一次问，上一张已过期',
                     notifyOwner: true,
                 },
-                owner: 'room:1',
+                owner: 'chat:1',
             },
         ]);
         // 过期的不能答（否则会凭空冒出一条「回答提问」，而它所依赖的那一轮已经过去了）
@@ -199,23 +199,23 @@ describe('AskGate', () => {
     it('expireFor：提问者开了新一轮 → 它的未结过期（留痕 + 通知），别人的不动', () => {
         // 寿命规则见 ask.ts 头部：未结提问活到"它所依赖的世界状态换代"为止。
         const h = makeGate();
-        const mine = h.gate.request({ question: '我的' }, 'room:1');
+        const mine = h.gate.request({ question: '我的' }, 'chat:1');
         const other = h.gate.request({ question: '别人的' }, 'bot:b');
 
-        expect(h.gate.expireFor('room:1', 'diy 已开启新一轮')).toBe(1);
+        expect(h.gate.expireFor('chat:1', 'diy 已开启新一轮')).toBe(1);
         expect(h.gate.pendingCount()).toBe(1);
         expect(h.gate.list().map((request) => request.questions[0]?.question)).toEqual(['别人的']);
         expect(h.settled).toEqual([
             {
                 request: mine,
                 result: { cancelled: true, expired: true, reason: 'diy 已开启新一轮', notifyOwner: true },
-                owner: 'room:1',
+                owner: 'chat:1',
             },
         ]);
         // 已收尾的列表带 expired 标记：界面据此说「提问者没等这个答案，已经继续工作了」
         expect(h.gate.answeredList()[0]).toMatchObject({ cancelled: true, expired: true });
         // 没有未结的人再过期一次什么都没发生
-        expect(h.gate.expireFor('room:1')).toBe(0);
+        expect(h.gate.expireFor('chat:1')).toBe(0);
         expect(h.gate.answer(other.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
     });
 
@@ -238,8 +238,8 @@ describe('AskGate', () => {
 
     it('owner 跟着 request 走（卡片找不到工具行时靠它显示头像）', () => {
         const h = makeGate();
-        const request = h.gate.request({ question: 'Q' }, 'room:1');
-        expect(request.owner).toBe('room:1');
+        const request = h.gate.request({ question: 'Q' }, 'chat:1');
+        expect(request.owner).toBe('chat:1');
     });
 
     it('一批多题：一次 request 带三题，一次 answer 整批回传（这就是"点三次"的根治）', () => {
@@ -342,7 +342,7 @@ describe('AskGate', () => {
     });
 
     it('一批最多 8 题：多了只发前 8 题 + 回执点明，**不把整次提问拒掉**（2026-12-12）', async () => {
-        const { askTool } = await import('../../room-tools/src/ask');
+        const { askTool } = await import('../../chat-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             inputSchema: { safeParse: (v: unknown) => { success: boolean } };
@@ -361,7 +361,7 @@ describe('AskGate', () => {
     });
 
     it('选项只给 label（不给 value）：照样收，value 用 label 补（实测 318/325 个选项就是这样）', async () => {
-        const { askTool } = await import('../../room-tools/src/ask');
+        const { askTool } = await import('../../chat-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             execute: (input: unknown, options: unknown) => Promise<string>;
@@ -387,7 +387,7 @@ describe('AskGate', () => {
     });
 
     it('`questions: null`（只想说一句）不再被 schema 拒：当没给，回「没问成」', async () => {
-        const { askTool } = await import('../../room-tools/src/ask');
+        const { askTool } = await import('../../chat-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             inputSchema: { safeParse: (v: unknown) => { success: boolean } };
@@ -446,7 +446,7 @@ describe('AskGate', () => {
             askId: 'ask-old',
             questions: [{ id: 'q1', question: '选哪个？', kind: 'choice' }],
             at: 1000,
-            owner: 'room:1',
+            owner: 'chat:1',
         };
         h.gate.restore([{ request, state: 'pending', at: 1000 }]);
 
@@ -455,7 +455,7 @@ describe('AskGate', () => {
         // 回答落到原来的 owner（投递对象不能丢）
         expect(h.gate.answer('ask-old', { answers: [{ id: 'q1', values: ['a'] }] })).toEqual({ ok: true });
         expect(h.settled).toEqual([
-            { request, result: { answer: { answers: [{ id: 'q1', values: ['a'] }] } }, owner: 'room:1' },
+            { request, result: { answer: { answers: [{ id: 'q1', values: ['a'] }] } }, owner: 'chat:1' },
         ]);
     });
 

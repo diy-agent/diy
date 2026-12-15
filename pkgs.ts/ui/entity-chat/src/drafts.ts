@@ -1,6 +1,6 @@
 // drafts.ts —— 未提交输入的客户端缓冲（无 React 依赖，方便单测）。
 //
-// 真源在服务端（GET/PUT/DELETE /api/rooms/:id/drafts）；这里只做三件事：
+// 真源在服务端（GET/PUT/DELETE /api/chats/:id/drafts）；这里只做三件事：
 //   1. 内存镜像 + 订阅（输入框、侧栏 ✎ 共用）
 //   2. 600ms 防抖写入，切房间 / 页面隐藏时 flush
 //   3. 提交成功才清（clearIfMatches），失败保留并退避重试
@@ -105,7 +105,7 @@ function stableKey(value: unknown): string {
 
 /**
  * 有 owner 才谈得上落盘。空串是"这个调用点没有房间上下文"，
- * 这种输入只留在内存里，别去请求 /rooms//drafts。
+ * 这种输入只留在内存里，别去请求 /chats//drafts。
  */
 function persistable(owner: string): boolean {
     return owner.trim() !== '';
@@ -251,11 +251,11 @@ export class DraftStore {
         }, delay);
     }
 
-    /** 首次打开时用 /rooms 的 hasDraft 给侧栏一个初始值（本端改过的 owner 不被覆盖） */
-    seed(rooms: readonly DraftSeed[]): void {
-        for (const room of rooms) {
-            if (this.touched.has(room.id)) continue;
-            this.flags.set(room.id, room.hasDraft === true);
+    /** 首次打开时用 /chats 的 hasDraft 给侧栏一个初始值（本端改过的 owner 不被覆盖） */
+    seed(chats: readonly DraftSeed[]): void {
+        for (const chat of chats) {
+            if (this.touched.has(chat.id)) continue;
+            this.flags.set(chat.id, chat.hasDraft === true);
         }
         this.emit();
     }

@@ -9,9 +9,9 @@
 //
 //   vars:    ← 变量增量（隐藏；由 ContextSession 的 step() 给，不在这里产）
 //   notify:  ← 机器事件（job-done / compact / 账本 / 日志）—— **不混进 chat**
-//   chat:    ← 人 / agent 发言，每项 `{ from, text, room? }`
+//   chat:    ← 人 / agent 发言，每项 `{ from, text, chat? }`
 //
-// from 的词表沿用 diy-app（`human:<名>` / `agent:<名>`），跨房间时 chat 项额外带 `room`。
+// from 的词表沿用 diy-app（`human:<名>` / `agent:<名>`），跨房间时 chat 项额外带 `chat`。
 //
 // 约定：纯函数，无 IO —— 同一份输入在任何宿主上都产出逐字节相同的文本（对照测试拿它当基准）。
 
@@ -38,11 +38,11 @@ export function memberIdOf(author: Author): string {
 
 /** 一条发言 → `chat` 数组的元素（跨房间时带上来源房间，模型才知道这句属于哪边） */
 export function chatItemOf(input: { author: Author; text: string; origin?: EventOrigin | undefined }): ChatItem {
-    const room = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
+    const chat = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
     return {
         from: memberIdOf(input.author),
         text: input.text,
-        ...(room === undefined || room === '' ? {} : { room }),
+        ...(chat === undefined || chat === '' ? {} : { chat }),
     };
 }
 

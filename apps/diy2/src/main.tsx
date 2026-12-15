@@ -50,7 +50,7 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
 /**
  * 入口闸门：库还没迁完时，服务端装配的是「迁移态」app —— 这时候渲染迁移屏，不渲染工作台。
  *
- * 必须先问一次再渲染：工作台一挂载就会拉 rooms/bots/models，库没迁完那些请求全是错的
+ * 必须先问一次再渲染：工作台一挂载就会拉 chats/bots/models，库没迁完那些请求全是错的
  * （历史上就是「一开主界面就糊屏」）。
  */
 function Root(): React.JSX.Element | null {

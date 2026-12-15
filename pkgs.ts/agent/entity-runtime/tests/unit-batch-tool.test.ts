@@ -14,11 +14,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { buildRoomTools } from '../../room-tools/src/index';
+import { buildChatTools } from '../../chat-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 
-function toolOf(tools: ReturnType<typeof buildRoomTools>, name: string): Executable {
+function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executable {
     return tools[name] as unknown as Executable;
 }
 
@@ -45,7 +45,7 @@ function setup(taskId = 't1') {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildRoomTools({ cwd: dir, shell: false, units: { store, taskId } });
+    const tools = buildChatTools({ cwd: dir, shell: false, units: { store, taskId } });
     const add = async (requirements: readonly string[]): Promise<string[]> => {
         const result = (await toolOf(tools, 'unit_add').execute({
             items: requirements.map((requirement, index) => ({ key: `k${String(index + 1)}`, requirement })),

@@ -13,12 +13,12 @@ import {
     formatClosedAtAbsolute,
     formatClock,
     formatCompactAgo,
-    roomTitle,
+    chatTitle,
     taskNumberOf,
     type Chat,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useChats, useRunningOf } from '../store';
+import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
 import { onLocateTask } from '../unitLocate';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -48,17 +48,17 @@ function loadHistoryOpen(): boolean {
  * 显示别的字段会让列表的时间不单调（3h、2d、5h…），看着像没排序。最后活动放悬停 ——
  * 「关了之后又说过话」是个值得知道的例外，但它不该占这一列。
  */
-function HistoryRowView({ room, projectName }: { room: Chat; projectName?: string }) {
+function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: string }) {
     // 跟 `ChatRow` 一样：只拿一个布尔，只有高亮翻转的那两行会重渲
-    const active = useIsCurrentRoom(room.id);
-    const closedAt = closedAtOf(room);
-    const activityAt = useLastActivityOf(room.id);
-    const running = useRunningOf(room.id) > 0;
+    const active = useIsCurrentChat(chat.id);
+    const closedAt = closedAtOf(chat);
+    const activityAt = useLastActivityOf(chat.id);
+    const running = useRunningOf(chat.id) > 0;
     /** 任务编号（非 task / 没编号 = undefined）：与项目树的行同一个字段、同一套显示规则 */
-    const number = taskNumberOf(room);
+    const number = taskNumberOf(chat);
     // 已关闭的任务一样可能「上一轮出错」：三处（项目树 / 历史 / 三级表格）读同一份
     // 服务端投影，别只在前两处画红色、把这里落下
-    const broken = useBrokenOf(room.id);
+    const broken = useBrokenOf(chat.id);
     const detail: string[] = [];
     if (broken > 0) detail.push(`${broken} 个成员上一轮出错`);
     if (closedAt !== undefined) {
@@ -87,25 +87,25 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
                 active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}
         >
-            <StatusGlyph room={room} iconClass="size-3.5" running={running} broken={broken > 0} />
+            <StatusGlyph chat={chat} iconClass="size-3.5" running={running} broken={broken > 0} />
             {/* 任务编号（#14）：与项目树的任务行同一位置、同一样式 —— 编号是这一行除了标题
                 之外唯一的**身份**（标题会重名 / 被改），翻旧账时靠它认人（用户 2026-12-09）。 */}
             {number !== undefined && (
                 <span className="shrink-0 text-xs tabular-nums text-sidebar-foreground/70">#{number}</span>
             )}
             <a
-                href={formatAddress(chatAddressOf(room))}
+                href={formatAddress(chatAddressOf(chat))}
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
-                    actions.select(room.id);
+                    actions.select(chat.id);
                 }}
-                title={`${number === undefined ? '' : `#${String(number)} `}${projectName === undefined ? '' : `${projectName} / `}${roomTitle(room)}`}
+                title={`${number === undefined ? '' : `#${String(number)} `}${projectName === undefined ? '' : `${projectName} / `}${chatTitle(chat)}`}
                 // 房间名是**列表主标题**，用主文本色（官方：muted-foreground 是辅助信息，不用于主标题）——
                 // 之前用 muted-foreground 白底只有 4.6:1 且小字，看着费劲（用户反馈对比度不够）。
                 className="min-w-0 flex-1 truncate text-left text-sidebar-accent-foreground"
             >
-                {roomTitle(room)}
+                {chatTitle(chat)}
             </a>
             {projectName !== undefined && (
                 <span
@@ -122,7 +122,7 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
                 size="icon-xs"
                 onClick={(event) => {
                     event.stopPropagation();
-                    void actions.setRoomStatus(room.id, 'open');
+                    void actions.setChatStatus(chat.id, 'open');
                 }}
                 title="重新打开这个任务（回到它所属项目的树里）"
                 aria-label="打开任务"
@@ -145,7 +145,7 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
 
 function HistoryBlock({ context }: { context: NavContext }) {
     // 只订阅列表：某个任务来了消息（`lastActivity` 变了）不该让整张历史表重铺
-    const rooms = useChats();
+    const chats = useChats();
     const [historyOpen, setHistoryOpen] = React.useState(loadHistoryOpen);
     const toggleHistory = React.useCallback(() => {
         setHistoryOpen((current) => {
@@ -159,10 +159,10 @@ function HistoryBlock({ context }: { context: NavContext }) {
         });
     }, []);
 
-    const closedTasks = closedTasksOf(rooms);
+    const closedTasks = closedTasksOf(chats);
     if (closedTasks.length === 0) return null;
     const { open } = context;
-    const projectNames = projectNamesOf(rooms);
+    const projectNames = projectNamesOf(chats);
 
     return (
         // 历史任务：已关闭的任务从项目树里收起（用户：closed 的藏起来），但“看不见”不等于“没了”
@@ -211,7 +211,7 @@ function HistoryBlock({ context }: { context: NavContext }) {
                         return (
                             <HistoryRow
                                 key={task.id}
-                                room={task}
+                                chat={task}
                                 projectName={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
                             />
                         );

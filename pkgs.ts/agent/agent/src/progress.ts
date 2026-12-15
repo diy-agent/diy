@@ -27,7 +27,7 @@
 // verdict / progressNotice 已删：**过程不上墙，只有结局（stalled / error / 预算用完）才落盘**。
 //
 // 与 `end-reason.ts` 同样的两条纪律：
-//   1. **判据只在这一个文件**（不 import agent / db / room）：UI、room、测试共用一份
+//   1. **判据只在这一个文件**（不 import agent / db / chat）：UI、chat、测试共用一份
 //   2. **只说事实**：`what`（在等谁）/ `idleMs`（多久没动）/ `alive`（有没有活的证据）；
 //      人话（“再等就中止”）只在真出事时由 `end-reason.ts` 的 `endItemsOf` 说
 //

@@ -36,14 +36,14 @@ import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from
 
 import type { UnitBatchView, UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchPanel, ClosedBatchPanel } from './BatchPanel';
-import { roomTitle, type Chat } from '../model';
+import { chatTitle, type Chat } from '../model';
 import { ListRow } from './ListRow';
 import { unitStatusMeta } from './unitStatus';
 import { ArtifactRow } from './ArtifactRow';
 import { Markdown } from './Markdown';
 import { locateUnit, onLocateUnit } from '../unitLocate';
 import { UnitNeedDetail } from './UnitNeedDetail';
-import { useRoomArtifacts } from '../useUnitArtifacts';
+import { useChatArtifacts } from '../useUnitArtifacts';
 import { useUnitBoard } from '../useUnitBoard';
 import { useUnitText } from '../useUnitText';
 import { useUnitBatches } from '../useUnitBatches';
@@ -521,7 +521,7 @@ function FoldHeader({
 // 2026-12-12：`waiting` / `missing` 两档取消（todo 不在 unit 上了，批次才是勾的归属）
 type UnitFilter = 'all' | 'toFix' | 'toCheck';
 
-export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
+export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几张卡**（可以同时展开多张：比较两条需求是常见动作，强制单开只会让人来回点）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
@@ -535,12 +535,12 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
     // 任务级产物（`unit_id = ''`）：整个任务共用的东西，**只在这一处列一次**。
     // 以前它们会出现在每一条需求的详情里（2026-11-29 用户报「每个 goal 里都有一样的产物」）。
     const [artifactsOpen, setArtifactsOpen] = React.useState(false);
-    const { rows: allRoomArtifacts } = useRoomArtifacts(room.id);
-    const roomArtifacts = allRoomArtifacts.filter((artifact) => artifact.unitId === '');
+    const { rows: allChatArtifacts } = useChatArtifacts(chat.id);
+    const chatArtifacts = allChatArtifacts.filter((artifact) => artifact.unitId === '');
     const { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate, resolveNote } =
-        useUnitBoard(room.id);
+        useUnitBoard(chat.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
-    const { view: textView, error: textError } = useUnitText(room.id, source);
+    const { view: textView, error: textError } = useUnitText(chat.id, source);
     // 「源码」面板分两段（2026-12-13 用户：「我要看存储格式，不是为 UI 拼出来的」）：
     // 默认给库里那几行原样，切到「上下文」才看注入 system 的 units 节。
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'context'>('storage');
@@ -551,7 +551,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
         let alive = true;
         const load = (): void => {
             void diy2.units
-                .storage(room.id)
+                .storage(chat.id)
                 .then((body) => {
                     if (!alive) return;
                     setStorage(body);
@@ -567,7 +567,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
             alive = false;
             clearInterval(timer);
         };
-    }, [room.id, source, sourceTab]);
+    }, [chat.id, source, sourceTab]);
     /*
      * 正文里的 `#41` 点一下就定位到这里（2026-12-12 用户：不要改状态，只把 UI 指到那条）。
      * 卡片展开态不动 —— 定位只滚过去 + 闪一圈边，展开与否是人的选择。
@@ -582,7 +582,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
         });
     }, []);
 
-    if (room.type !== 'task') {
+    if (chat.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;
     }
 
@@ -596,7 +596,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
         <div className="flex h-full min-w-0 flex-col">
             {/* 标题栏：任务名 + 计数 + 源码开关（这一页的「头」只该有一个） */}
             <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-2">
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">{roomTitle(room)}</span>
+                <span className="min-w-0 truncate text-sm font-medium text-foreground">{chatTitle(chat)}</span>
                 {board !== null && (
                     <span className="flex shrink-0 items-center gap-1.5 text-xs">
                         {/* 一种计数：「工作 N」（批注只在批次卡上，所以这里不再有「待改 / 待复查」两档） */}
@@ -605,7 +605,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                         </span>
                     </span>
                 )}
-                {roomArtifacts.length > 0 && (
+                {chatArtifacts.length > 0 && (
                     <button
                         type="button"
                         onClick={() => setArtifactsOpen((prev) => !prev)}
@@ -617,7 +617,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                                 : 'border-border text-muted-foreground hover:bg-muted'
                         }`}
                     >
-                        产物 {roomArtifacts.length}
+                        产物 {chatArtifacts.length}
                     </button>
                 )}
                 <button
@@ -625,7 +625,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                     onClick={() => setSource((prev) => !prev)}
                     title={source ? '回到工作列表' : '看源码（模型读到的 YAML 原文）'}
                     aria-pressed={source}
-                    className={`${roomArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
+                    className={`${chatArtifacts.length > 0 ? '' : 'ml-auto '}flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
                         source
                             ? 'border-foreground/25 bg-foreground/10 text-foreground'
                             : 'border-border text-muted-foreground hover:bg-muted'
@@ -639,9 +639,9 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
             {artifactsOpen && !source && (
                 <div className="flex max-h-48 min-h-0 shrink-0 flex-col gap-0.5 overflow-auto border-b border-border bg-card px-3 py-1.5">
                     <div className="text-xs text-muted-foreground">
-                        任务级产物 {roomArtifacts.length} 条（整个任务共用；每条自己的产物在它详情里）
+                        任务级产物 {chatArtifacts.length} 条（整个任务共用；每条自己的产物在它详情里）
                     </div>
-                    {roomArtifacts.map((artifact) => (
+                    {chatArtifacts.map((artifact) => (
                         <ArtifactRow key={artifact.id} artifact={artifact} />
                     ))}
                 </div>
@@ -719,7 +719,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto bg-muted p-1">
                     <WorkList
-                        chatId={room.id}
+                        chatId={chat.id}
                         units={units}
                         expanded={expanded}
                         onToggle={toggleExpanded}

@@ -118,12 +118,12 @@ describe('S6 trace 级 input/output（Langfuse 基线第 7 条）', () => {
         // 正文开关：`contentCapturePlanOf` 的第三级看 `DIY_ENV`（test/development 才缺省开）。
         // vitest 里没有入口帮忙设它，所以这里显式给 —— 与 lab 实例的真实环境面一致。
         process.env['DIY_ENV'] = 'test';
-        const { HUMAN, makeRoom, waitFor } = await import('./support/harness');
+        const { HUMAN, makeChat, waitFor } = await import('./support/harness');
         // `realAgent: true` = 走真 runAgent + 真 span，只把底层模型换成 mock（不出网）
-        const h = makeRoom({ realAgent: true, mockReply: '好了' });
-        await h.room.say({ text: '请回一个「好了」', author: HUMAN });
+        const h = makeChat({ realAgent: true, mockReply: '好了' });
+        await h.chat.say({ text: '请回一个「好了」', author: HUMAN });
         // 真 agent 路径（mock 只是底层模型）：全量并行时一轮可能 > 1s，默认 1000ms 会假红
-        await waitFor(() => !h.room.busy(), 15_000);
+        await waitFor(() => !h.chat.busy(), 15_000);
         const turn = spans.getFinishedSpans().find((span) => span.name === 'diy2.turn');
         expect(turn).toBeDefined();
         // 开关在 `test` 环境缺省开（`contentCapturePlanOf` 的第三级）

@@ -9,14 +9,14 @@
 //   ② 项目 / 任务目录压过进程启动目录（本次改动）；
 //   ③ 都没有时才落到进程启动目录（兜底仍然在，不然发布形态下会彻底没有 cwd）。
 //
-// 纯函数不用起服务：`cwdOfRoom` 只吃 `CwdDeps`，字面量就能构造现场。
+// 纯函数不用起服务：`cwdOfChat` 只吃 `CwdDeps`，字面量就能构造现场。
 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { cwdOfRoom, type CwdDeps } from '../server/cwd';
+import { cwdOfChat, type CwdDeps } from '../server/cwd';
 
 /** 一个空 deps：所有数据源都「没有」 */
 function deps(over: Partial<CwdDeps> = {}): CwdDeps {
@@ -29,46 +29,46 @@ function deps(over: Partial<CwdDeps> = {}): CwdDeps {
     };
 }
 
-/** 造一个房间（只填 cwdOfRoom 会读的字段） */
-function room(type: string, data: Record<string, unknown>) {
+/** 造一个房间（只填 cwdOfChat 会读的字段） */
+function chat(type: string, data: Record<string, unknown>) {
     return { id: `r-${type}`, type, data, members: [] } as never;
 }
 
 const home = (...p: string[]): string => join(homedir(), ...p);
 
-describe('cwdOfRoom：回退链顺序（u216）', () => {
+describe('cwdOfChat：回退链顺序（u216）', () => {
     it('① 房间自己的 data.dir 永远第一 —— 项目 / 启动目录都压不过它', () => {
-        const dir = cwdOfRoom(room('task', { dir: '/tmp/explicit', projectId: 'p1' }), {
+        const dir = cwdOfChat(chat('task', { dir: '/tmp/explicit', projectId: 'p1' }), {
             ...deps({ launchDir: '/tmp/launch', projectDir: () => '/tmp/project' }),
         });
         expect(dir).toBe('/tmp/explicit');
     });
 
     it('③ 任务房：父项目目录压过启动目录', () => {
-        const dir = cwdOfRoom(room('task', { projectId: 'proj:1' }), {
+        const dir = cwdOfChat(chat('task', { projectId: 'proj:1' }), {
             ...deps({ launchDir: '/tmp/main-repo', projectDir: () => '/tmp/project' }),
         });
         expect(dir).toBe('/tmp/project');
     });
 
     it('④ 兜底：全都查不到时才用进程启动目录（这一步不删，发布形态靠它）', () => {
-        const dir = cwdOfRoom(room('task', {}), {
+        const dir = cwdOfChat(chat('task', {}), {
             ...deps({ launchDir: '/tmp/main-repo' }),
         });
         expect(dir).toBe('/tmp/main-repo');
     });
 
     it('④ 连启动目录都没有 → undefined（调用方自己决定没有 cwd 怎么办）', () => {
-        expect(cwdOfRoom(room('task', {}), deps())).toBeUndefined();
+        expect(cwdOfChat(chat('task', {}), deps())).toBeUndefined();
     });
 
     it('`~/x` 一律展开成真的家目录（不能把波浪号交给 spawn）', () => {
-        const dir = cwdOfRoom(room('task', { dir: '~/git/diy' }), deps());
+        const dir = cwdOfChat(chat('task', { dir: '~/git/diy' }), deps());
         expect(dir).toBe(home('git', 'diy'));
     });
 
     it('空串当成「没有」，不是「就在当前目录」', () => {
-        const dir = cwdOfRoom(room('task', { dir: '', projectId: 'p1' }), {
+        const dir = cwdOfChat(chat('task', { dir: '', projectId: 'p1' }), {
             ...deps({ projectDir: () => '/tmp/project' }),
         });
         expect(dir).toBe('/tmp/project');

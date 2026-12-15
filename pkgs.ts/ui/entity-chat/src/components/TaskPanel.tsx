@@ -7,7 +7,7 @@
 // 相关任务是**平铺列表**（不画树）：关系只有 `related` / `blocks` / `duplicate`，
 // 反向由服务端算（`linksOf` 给出入边），所以这里不需要维护双向。
 
-import { roomTitle, type Chat } from '../model';
+import { chatTitle, type Chat } from '../model';
 import { X } from 'lucide-react';
 import * as React from 'react';
 
@@ -28,15 +28,15 @@ function textOf(value: unknown): string {
     return typeof value === 'string' ? value : '';
 }
 
-function numberOf(room: Chat): number | undefined {
-    const value = room.number;
+function numberOf(chat: Chat): number | undefined {
+    const value = chat.number;
     return typeof value === 'number' ? value : undefined;
 }
 
 /** 任务在列表里的显示名：`#12 标题`（编号是给人用的句柄） */
-function taskLabel(room: Chat): string {
-    const number = numberOf(room);
-    return number === undefined ? roomTitle(room) : `#${number} ${roomTitle(room)}`;
+function taskLabel(chat: Chat): string {
+    const number = numberOf(chat);
+    return number === undefined ? chatTitle(chat) : `#${number} ${chatTitle(chat)}`;
 }
 
 interface JournalEntry {
@@ -69,15 +69,15 @@ function timeOf(at: number): string {
     return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void }) {
-    const rooms = useChats();
-    const project = rooms.find((item) => item.id === room.projectId);
+export function TaskPanel({ chat, onClose }: { chat: Chat; onClose?: () => void }) {
+    const chats = useChats();
+    const project = chats.find((item) => item.id === chat.projectId);
     // 标题就是描述（2026-11-22 用户裁）：任务的短文本只有一个字段，不再分成
     // 「标题 + 一句话描述」两段 —— 列表里看到的那句、展开后改的那句，是同一句。
-    const savedTitle = roomTitle(room);
-    const savedBody = textOf(room.body);
-    const taskDir = textOf(room.taskDir);
-    const number = numberOf(room);
+    const savedTitle = chatTitle(chat);
+    const savedBody = textOf(chat.body);
+    const taskDir = textOf(chat.taskDir);
+    const number = numberOf(chat);
 
     const [title, setTitle] = React.useState(savedTitle);
     const [body, setBody] = React.useState(savedBody);
@@ -90,19 +90,19 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
     const [linking, setLinking] = React.useState(false);
     const dirty = title !== savedTitle || body !== savedBody;
 
-    // 切到另一个任务，或保存后 refresh 换了 room 对象：跟随已保存值
+    // 切到另一个任务，或保存后 refresh 换了 chat 对象：跟随已保存值
     React.useEffect(() => {
         setTitle(savedTitle);
         setBody(savedBody);
         setNote(null);
-    }, [room.id, savedTitle, savedBody]);
+    }, [chat.id, savedTitle, savedBody]);
 
     // 日志：agent 用 journal 工具写，面板只读；轮询（和 ContextPanel 同思路，不新增事件类型）
     React.useEffect(() => {
         let alive = true;
         const load = (): void => {
             void diy2.journal
-                .list(room.id, 30)
+                .list(chat.id, 30)
                 .then((body) => {
                     if (alive) setEntries((body.entries ?? []) as JournalEntry[]);
                 })
@@ -114,22 +114,22 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
             alive = false;
             clearInterval(timer);
         };
-    }, [room.id]);
+    }, [chat.id]);
 
     // 关系：只在打开面板 / 自己改动后取一次（目前只有本面板写，没有别人的写入口）
     const loadLinks = React.useCallback((): void => {
         void diy2.links
-            .list(room.id)
+            .list(chat.id)
             .then((body) => {
                 setLinks({ out: (body.out ?? []) as LinkItem[], in: (body.in ?? []) as LinkItem[] });
             })
             .catch(() => undefined);
-    }, [room.id]);
+    }, [chat.id]);
 
     React.useEffect(() => {
         setTarget('');
         loadLinks();
-    }, [room.id, loadLinks]);
+    }, [chat.id, loadLinks]);
 
     const save = async (): Promise<void> => {
         const nextTitle = title.trim();
@@ -146,7 +146,7 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
         // 两条分支都收成一句话，`setSaving(false)` 放在 await 之后 —— 成功与失败都走得到，
         // 与 finally 等价（这正是编译器建议的改法）。
         const outcome = await actions
-            .updateRoomData(room.id, {
+            .updateChatData(chat.id, {
                 // 名字跟着容器走：任务的名字在 data.title（老数据里那份 desc 也抬上来）
                 title: nextTitle,
                 // 标题与描述已合并：那句已落成 title，桌上旧的 desc 一起清掉 ——
@@ -165,7 +165,7 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
     const addLink = async (): Promise<void> => {
         if (target === '' || linking) return;
         setLinking(true);
-        await actions.addLink(room.id, target, kind).then(
+        await actions.addLink(chat.id, target, kind).then(
             () => {
                 setTarget('');
                 loadLinks();
@@ -177,7 +177,7 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
     };
 
     const removeLink = async (link: LinkItem): Promise<void> => {
-        await actions.removeLink(room.id, link.id, link.kind).then(
+        await actions.removeLink(chat.id, link.id, link.kind).then(
             () => loadLinks(),
             /* 同上 */
             () => undefined,
@@ -192,8 +192,8 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
     };
 
     // 能关联的对象：其它任务（未来可放开到任意实体，服务端已按 id 校验）
-    const others = rooms
-        .filter((item) => item.type === 'task' && item.id !== room.id)
+    const others = chats
+        .filter((item) => item.type === 'task' && item.id !== chat.id)
         .sort((a, b) => (numberOf(a) ?? 1e9) - (numberOf(b) ?? 1e9));
 
     return (
@@ -203,7 +203,7 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
                 {number !== undefined && (
                     <span className="rounded bg-muted px-1 text-xs text-muted-foreground">#{number}</span>
                 )}
-                <span className="truncate text-xs text-muted-foreground">{roomTitle(room)}</span>
+                <span className="truncate text-xs text-muted-foreground">{chatTitle(chat)}</span>
                 {onClose !== undefined && (
                     <Button
                         variant="ghost"
@@ -314,12 +314,12 @@ export function TaskPanel({ room, onClose }: { room: Chat; onClose?: () => void 
                 </div>
 
                 <div className="space-y-1 text-xs text-muted-foreground">
-                    <div>状态：{textOf(room.status) || 'open'}</div>
-                    <div>项目：{project === undefined ? '—' : roomTitle(project)}</div>
+                    <div>状态：{textOf(chat.status) || 'open'}</div>
+                    <div>项目：{project === undefined ? '—' : chatTitle(project)}</div>
                     <div className="break-all" title={taskDir}>
                         任务目录：{taskDir || '—'}
                     </div>
-                    <div className="break-all">工作目录：{textOf(room.dir) || '—'}</div>
+                    <div className="break-all">工作目录：{textOf(chat.dir) || '—'}</div>
                 </div>
 
                 <div className="border-t pt-2">

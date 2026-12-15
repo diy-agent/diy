@@ -13,7 +13,7 @@ import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageMo
 import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
+import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
 import type { Chat } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
@@ -57,9 +57,9 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
 });
 
 /** 任务房：只有任务房才有 `journal` / `unit_*` 这套工具 */
-function taskRoom(): Chat {
+function taskChat(): Chat {
     return {
-        id: 'room:1',
+        id: 'chat:1',
         type: 'task',
         data: { title: '任务一', status: 'open', projectId: TEST_PROJECT_ID, dir: tmpdir() },
         botId: BOT_A.id,
@@ -69,11 +69,11 @@ function taskRoom(): Chat {
 describe('账本 / 日志不投递进会话窗口（##236）', () => {
     it('bot 调 unit_add 与 journal：档案与日志都落了，时间线里没有 notify 卡片', async () => {
         const store = openTestStore(':memory:');
-        store.saveChat(taskRoom());
+        store.saveChat(taskChat());
 
-        const h = makeRoom({
+        const h = makeChat({
             realAgent: true,
-            spec: taskRoom(),
+            spec: taskChat(),
             store,
             cwd: tmpdir(),
             // 三次模型调用：建一条需求 → 记一条日志 → 收尾
@@ -88,16 +88,16 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
             },
         });
 
-        await h.room.say({ text: '按你思考的去做吧', author: HUMAN });
+        await h.chat.say({ text: '按你思考的去做吧', author: HUMAN });
         await waitFor(() => h.runs.length > 0, 5000);
-        await waitFor(() => !h.room.busy(), 5000);
+        await waitFor(() => !h.chat.busy(), 5000);
 
         // 真源都在：账本一条、日志一条
-        expect(store.listUnits('room:1')).toHaveLength(1);
-        expect(store.journalOf('room:1')).toHaveLength(1);
+        expect(store.listUnits('chat:1')).toHaveLength(1);
+        expect(store.journalOf('chat:1')).toHaveLength(1);
         // 账本档案（unit_events）退役：账本的真源就是 entries 与工具返回，不再另记一本
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE bot_id = ?').get('room:1')).toEqual({ n: 1 });
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM journal WHERE bot_id = ?').get('chat:1')).toEqual({ n: 1 });
 
         // 会话窗口里不再出现它们：既没有 notify 卡片，也没有那句「账本新增 / 记录 …」
         const texts = h.items().map((item) => String(item.data?.['text'] ?? ''));

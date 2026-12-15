@@ -24,7 +24,7 @@ const api = RpcSchema.group({
       output: z.object({ tag: z.string(), sum: z.number() }),
     }),
     chat: RpcSchema.bidiStream({
-      input: { room: z.string() },
+      input: { chat: z.string() },
       chunkIn: z.string(),
       chunkOut: z.string(),
     }),
@@ -104,7 +104,7 @@ describe('HTTP 资源收束（实现级，review R12/R13）', () => {
       value: HANG as unknown as string,
     }));
     try {
-      const stream = await cli.chat({ room: 'r' }, iter);
+      const stream = await cli.chat({ chat: 'r' }, iter);
       for await (const _v of stream) {
         /* 消费到远端结束 */
       }

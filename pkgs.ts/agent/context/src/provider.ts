@@ -76,7 +76,7 @@ export function assembleFromProviders<T extends z.ZodObject<z.ZodRawShape>>(
         }
         const value = provider.provide();
         // `undefined` / `null` = 本节缺席（信封渲染时整段不出现）；直接跳过，不往树里塞键。
-        // `null` 也要跳过：可选节的上游常常用 `null` 表达「没有」（`room?: X | null`），
+        // `null` 也要跳过：可选节的上游常常用 `null` 表达「没有」（`chat?: X | null`），
         // 而 schema 里没有哪个键允许 null —— 塞进去必然 parse 失败，语义上它和 undefined 是一回事。
         if (value === undefined || value === null) continue;
         tree[provider.key] = value;

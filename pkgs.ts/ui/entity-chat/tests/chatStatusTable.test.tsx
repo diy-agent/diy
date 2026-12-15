@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// roomStatusTable.test.tsx —— 「所有房间」总表：与标题栏四颗同构。
+// chatStatusTable.test.tsx —— 「所有房间」总表：与标题栏四颗同构。
 //
 // 用户 2026-11-29 的四条要求，逐条钉住：
 //   ① 同构：筛选档就是标题栏那四类（没有自定义的「要看的」）
@@ -22,14 +22,14 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const rooms: Chat[] = [
+const chats: Chat[] = [
     { id: 'task:a', type: 'task', modelKey: 'm', ...{ title: '甲任务', status: 'open' }, botIds: [] },
     { id: 'proj:b', type: 'project', modelKey: 'm', ...{ name: '乙项目' }, botIds: [] },
 ];
 
 const botRows = [
-    { chatId: 'task:a', roomTitle: '甲任务', roomType: 'task' as const, botId: 'role:a', botName: '主程', botColor: '#111', state: 'asking' as const, askId: 'ask-1', askTitle: '要不要删表？' },
-    { chatId: 'proj:b', roomTitle: '乙项目', roomType: 'project' as const, botId: 'role:b', botName: '审阅', botColor: '#222', state: 'needs-attention' as const, outcome: 'interrupted' as const },
+    { chatId: 'task:a', chatTitle: '甲任务', chatType: 'task' as const, botId: 'role:a', botName: '主程', botColor: '#111', state: 'asking' as const, askId: 'ask-1', askTitle: '要不要删表？' },
+    { chatId: 'proj:b', chatTitle: '乙项目', chatType: 'project' as const, botId: 'role:b', botName: '审阅', botColor: '#222', state: 'needs-attention' as const, outcome: 'interrupted' as const },
 ];
 
 let container: HTMLDivElement;
@@ -47,8 +47,8 @@ beforeEach(async () => {
     setDiy2Client({
         chat: {
             list: async () => [
-                { ...rooms[0], pendingAsks: 1 },
-                { ...rooms[1], broken: 1, unread: 3 },
+                { ...chats[0], pendingAsks: 1 },
+                { ...chats[1], broken: 1, unread: 3 },
             ],
             markRead: async (id: string) => {
                 calls.push(`markRead:${id}`);

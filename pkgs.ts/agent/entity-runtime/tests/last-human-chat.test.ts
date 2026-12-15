@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import type { Item } from '@diy-agent/agent';
 
-const ROOM = 'task-abc';
+const CHAT = 'task-abc';
 const HUMAN = { id: 'human:我', name: '我', color: '#000', role: 'human' as const };
 const BOT = { id: 'bot-a', name: '任务助手', color: '#111', role: 'bot' as const };
 
@@ -48,20 +48,20 @@ function tool(id: string, at: number): Item {
 describe('lastHumanChatAt', () => {
     it('取最后一条「人说的 chat」的时刻；bot / tool / notice 都不算', () => {
         const store = openTestStore(':memory:');
-        store.appendItem(ROOM, chat('u1', 1_000, HUMAN));
-        store.appendItem(ROOM, chat('u2', 2_000, BOT));
-        store.appendItem(ROOM, tool('call-1', 3_000));
-        store.appendItem(ROOM, chat('u3', 4_000, HUMAN));
+        store.appendItem(CHAT, chat('u1', 1_000, HUMAN));
+        store.appendItem(CHAT, chat('u2', 2_000, BOT));
+        store.appendItem(CHAT, tool('call-1', 3_000));
+        store.appendItem(CHAT, chat('u3', 4_000, HUMAN));
         // 更晚的 bot 发言不该把水位往前推（判据是「人说过话没有」）
-        store.appendItem(ROOM, chat('u4', 5_000, BOT));
-        expect(store.lastHumanChatAt(ROOM)).toBe(4_000);
+        store.appendItem(CHAT, chat('u4', 5_000, BOT));
+        expect(store.lastHumanChatAt(CHAT)).toBe(4_000);
     });
 
     it('一条人话都没有 = 0（不是 -1、不是 undefined）', () => {
         const store = openTestStore(':memory:');
         expect(store.lastHumanChatAt('task-empty')).toBe(0);
-        store.appendItem(ROOM, chat('u1', 1_000, BOT));
-        expect(store.lastHumanChatAt(ROOM)).toBe(0);
+        store.appendItem(CHAT, chat('u1', 1_000, BOT));
+        expect(store.lastHumanChatAt(CHAT)).toBe(0);
     });
 
     it('别的房间的发言串不过来', () => {
@@ -83,7 +83,7 @@ describe('lastHumanChatAt', () => {
                         "AND json_extract(item, '$.author.role') = 'human' " +
                         'ORDER BY seq DESC LIMIT 1',
                 )
-                .all(ROOM) as Array<{ detail: string }>
+                .all(CHAT) as Array<{ detail: string }>
         )
             .map((row) => row.detail)
             .join(' | ');

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore } from './test-store';
 import type { Chat } from '@diy-agent/agent';
 
-const room: Chat = {
+const chat: Chat = {
     id: 'task-frozen',
     type: 'task',
     data: { title: '停写验证', status: 'open', projectId: TEST_PROJECT_ID },
@@ -24,15 +24,15 @@ const countOf = (store: ReturnType<typeof openTestStore>, table: string): number
 describe('事件流停写（u254）', () => {
     it('日志 / 投递失败都落各自的表，events 一行不长', () => {
         const store = openTestStore(':memory:');
-        store.saveChat(room);
+        store.saveChat(chat);
 
-        store.appendJournal(room.id, { kind: 'decision', text: '定了：事件流不再写' });
-        store.setDelivery({ chatId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
-        store.setDelivery({ chatId: room.id, messageId: 'm-1', botId: 'b1', state: 'cancelled' });
+        store.appendJournal(chat.id, { kind: 'decision', text: '定了：事件流不再写' });
+        store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'cancelled' });
 
         // 各自的真源都在
-        expect(store.journalOf(room.id)).toHaveLength(1);
-        expect(store.listDeliveries(room.id)).toHaveLength(1);
+        expect(store.journalOf(chat.id)).toHaveLength(1);
+        expect(store.listDeliveries(chat.id)).toHaveLength(1);
         // 账本档案（unit_events）已于 2026-12-13 退役：表都不该存在
         expect(
             store.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'unit_events'").get(),
@@ -43,10 +43,10 @@ describe('事件流停写（u254）', () => {
 
     it('删房间会连带清掉日志（没有级联可依赖，得逐张点名）', () => {
         const store = openTestStore(':memory:');
-        store.saveChat(room);
-        store.appendJournal(room.id, { kind: 'progress', text: 'x' });
+        store.saveChat(chat);
+        store.appendJournal(chat.id, { kind: 'progress', text: 'x' });
 
-        store.deleteChat(room.id);
+        store.deleteChat(chat.id);
         expect(countOf(store, 'journal')).toBe(0);
     });
 });

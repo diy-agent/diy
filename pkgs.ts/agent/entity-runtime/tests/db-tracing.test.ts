@@ -35,7 +35,7 @@ afterAll(async () => {
 
 /** 在「某一轮」里跑 `fn`（= 真实现场：查询发生在 turn 之内） */
 async function insideTurn<T>(fn: () => T): Promise<T> {
-    const turn = startTurnSpan({ turnId: 'turn-db-1', botId: 'bot-1', entityId: 'room-1' });
+    const turn = startTurnSpan({ turnId: 'turn-db-1', botId: 'bot-1', entityId: 'chat-1' });
     try {
         return await contextWithSpan(turn, async () => fn());
     } finally {

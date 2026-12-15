@@ -6,9 +6,9 @@
 //   一份 101MB 的会话文件被 7 个工作流房间各读一遍 ⇒ 单房 2~5 秒、装配 12 秒、
 //   期间事件循环卡 3~5 秒（`[diy2:lag]` 那一排）。
 //
-// 改法：`rooms` 从「全部房间的真源」退化成「**已激活房间的缓存**」；
+// 改法：`chats` 从「全部房间的真源」退化成「**已激活房间的缓存**」；
 //   `bootstrapBots()` 只写成员表，不构造 actor；actor 由 `chatOf()` 按需懒建。
-//   侧栏要的状态改从库查（`queuedByRoom` / `pendingAsksByRoom` / `unreadByRoom`）。
+//   侧栏要的状态改从库查（`queuedByChat` / `pendingAsksByChat` / `unreadByChat`）。
 //
 // 这个测试守两件事，缺一样这轮优化就等于用「功能丢失」换速度：
 //   ① 列表必须返回**全部**房间（否则侧栏少房间）；
@@ -27,7 +27,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-chats';
+import { seedSampleChats } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
@@ -42,7 +42,7 @@ beforeEach(async () => {
      * 这样启动时库里就有多个房间，能验证「没构造 actor 也全都列得出来」。
      */
     const fixture = openStore(join(home, 'diy2.db'));
-    seedSampleRooms(fixture);
+    seedSampleChats(fixture);
     fixture.saveTask({
         id: newEntityId(),
         title: '懒建验证用任务',
@@ -83,7 +83,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const list = await binding.invoke<unknown, Array<{ id: string }>>('diy2.chat.list', { input: {} });
-            const ids = list.map((room) => room.id).sort();
+            const ids = list.map((chat) => chat.id).sort();
 
             // 侧栏列表 = 库里的房间全集（少一个就说明懒建把列表也弄丢了）
             const db = openStore(join(home, 'diy2.db'));
@@ -91,7 +91,7 @@ describe('启动不构造房间 actor（懒建）', () => {
                 expect(ids).toEqual(
                     db
                         .listChats()
-                        .map((room) => room.id)
+                        .map((chat) => chat.id)
                         .sort(),
                 );
             } finally {
@@ -105,7 +105,7 @@ describe('启动不构造房间 actor（懒建）', () => {
     it('没打开过的房间也能显示「有几条在排队」—— 这个数现在来自库', async () => {
         /*
          * 以前 `queued` 读 `actor.queuedByBot()`，只有 actor 存在时才有值。
-         * 懒建之后「没打开过的房间」没有 actor —— 换成库侧聚合（`store.queuedByRoom`）才看得见。
+         * 懒建之后「没打开过的房间」没有 actor —— 换成库侧聚合（`store.queuedByChat`）才看得见。
          * 这一条就是那次替换的判据：投递写进库、房间**不打开**，列表里仍要有 queued。
          */
         const db = openStore(join(home, 'diy2.db'));
@@ -120,7 +120,7 @@ describe('启动不构造房间 actor（懒建）', () => {
             const list = await binding.invoke<unknown, Array<{ id: string; queued?: number }>>('diy2.chat.list', {
                 input: {},
             });
-            expect(list.find((room) => room.id === task.id)?.queued).toBe(1);
+            expect(list.find((chat) => chat.id === task.id)?.queued).toBe(1);
         } finally {
             transport.close();
         }
@@ -129,7 +129,7 @@ describe('启动不构造房间 actor（懒建）', () => {
     it('未激活房间的排队数只挂在第一个席位（不重复显示成 N 份）', async () => {
         /*
          * `bots.rows` 是「房间 × 席位」的展开表。未激活的房间没有 actor，只能拿到
-         * 「这房间一共几条排队」（`store.queuedByRoom`）—— 那份数**分不出是谁**。
+         * 「这房间一共几条排队」（`store.queuedByChat`）—— 那份数**分不出是谁**。
          * 第一版把它挂给了每个席位，于是一个 6 席位的房间会把同一批消息显示成 6 份，
          * 比不显示更误导。现在只挂第一个席位。
          */

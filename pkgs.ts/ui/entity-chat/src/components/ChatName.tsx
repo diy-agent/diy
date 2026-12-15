@@ -204,13 +204,13 @@ const STATUS_ICON = {
  *     （2026-11-25 用户报的「空会话也有轮次中呼吸」）。
  */
 export function StatusGlyph({
-    room,
+    chat,
     className = '',
     iconClass = 'size-4',
     running = false,
     broken = false,
 }: {
-    room: Chat;
+    chat: Chat;
     className?: string;
     iconClass?: string;
     /** 这个容器此刻真有成员在跑：呼吸一下（**不加新元素**，也不抢状态图标本身的颜色） */
@@ -224,15 +224,15 @@ export function StatusGlyph({
      */
     broken?: boolean;
 }) {
-    const isProject = room.type === 'project';
-    if (!isProject && room.type !== 'task') return null;
-    const meta = isProject ? undefined : statusMeta(taskStatusOf(room));
-    const Icon = isProject ? Folder : STATUS_ICON[taskStatusOf(room)];
+    const isProject = chat.type === 'project';
+    if (!isProject && chat.type !== 'task') return null;
+    const meta = isProject ? undefined : statusMeta(taskStatusOf(chat));
+    const Icon = isProject ? Folder : STATUS_ICON[taskStatusOf(chat)];
     /*
      * 颜色：**全部容器共用一套口径**（`navInkOf`）—— 本色是次要色，只有「要人管」才上色。
      * 种类只靠**形状**说（文件夹 / 圆点），颜色只留给两种事：出错（rose）与等你处理（amber）。
      */
-    const ink = navInkOf(room, broken);
+    const ink = navInkOf(chat, broken);
     const kindText = isProject ? '项目' : `状态：${meta?.label ?? 'open'}`;
     return (
         <span

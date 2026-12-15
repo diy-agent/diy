@@ -130,7 +130,7 @@ interface Row {
     conversation_id?: string | null;
 }
 
-function bucketOf(row: Row, withRoom: boolean): UsageBucket {
+function bucketOf(row: Row, withChat: boolean): UsageBucket {
     return {
         key: String(row.key),
         cost: Number(row.cost ?? 0),
@@ -144,7 +144,7 @@ function bucketOf(row: Row, withRoom: boolean): UsageBucket {
         outputCost: Number(row.output_cost ?? 0),
         cacheReadCost: Number(row.cache_read_cost ?? 0),
         cacheWriteCost: Number(row.cache_write_cost ?? 0),
-        ...(withRoom && row.conversation_id !== null && row.conversation_id !== undefined
+        ...(withChat && row.conversation_id !== null && row.conversation_id !== undefined
             ? { chatId: String(row.conversation_id) }
             : {}),
     };
@@ -176,14 +176,14 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
     const whereSql = where.join(' AND ');
 
     // bot 维度多带一列「最近出现的房间」；其它维度不带（`NULL AS conversation_id` 保持列数一致）
-    const roomExpr = groupBy === 'bot' ? 'max(entity_id) AS conversation_id' : 'NULL AS conversation_id';
+    const chatExpr = groupBy === 'bot' ? 'max(entity_id) AS conversation_id' : 'NULL AS conversation_id';
 
     const rows = db
         .prepare(
             `SELECT ${KEY_EXPR[groupBy]} AS key, ` +
                 'coalesce(sum(cost), 0) AS cost, count(*) AS turns, ' +
                 'sum(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced, ' +
-                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, ${roomExpr} ` +
+                `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, ${chatExpr} ` +
                 `FROM turns WHERE ${whereSql} GROUP BY key ORDER BY cost DESC`,
         )
         .all(...params) as unknown as Row[];

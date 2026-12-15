@@ -20,10 +20,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
 import { resolveConfig } from '../server/config';
-import { seedSampleRooms } from '../server/sample-chats';
+import { seedSampleChats } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
-const ROOM = 'task:t-001';
+const CHAT = 'task:t-001';
 
 const AUTHOR = { id: 'bot:b1', name: 'bot', color: '#111', role: 'bot' as const };
 
@@ -40,13 +40,13 @@ beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy2-toolout-'));
     // 先种房间与条目，再交给 app 自己开库（两个 DatabaseSync 同时写会撞 BUSY，见 rpc.test）。
     const fixture = openStore(join(home, 'diy2.db'));
-    seedSampleRooms(fixture);
-    fixture.appendItem(ROOM, toolItem('tool-call_inline', { name: 'read', state: 'ok', result: '中'.repeat(300) }));
+    seedSampleChats(fixture);
+    fixture.appendItem(CHAT, toolItem('tool-call_inline', { name: 'read', state: 'ok', result: '中'.repeat(300) }));
     fixture.appendItem(
-        ROOM,
+        CHAT,
         toolItem('tool-call_obj', { name: 'bash', state: 'ok', result: { stdout: 'hello', exitCode: 0 } }),
     );
-    fixture.appendItem(ROOM, toolItem('tool-call_running', { name: 'bash', state: 'running' }));
+    fixture.appendItem(CHAT, toolItem('tool-call_running', { name: 'bash', state: 'running' }));
     fixture.db.close();
 
     app = await createDiy2App({

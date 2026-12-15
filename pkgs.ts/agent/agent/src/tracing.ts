@@ -51,7 +51,7 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
     identities.set(span, {
         conversation: attrs.chatId ?? attrs.turnId,
         turn: attrs.turnId,
-        ...(attrs.chatId === undefined ? {} : { room: attrs.chatId }),
+        ...(attrs.chatId === undefined ? {} : { chat: attrs.chatId }),
         bot: attrs.botId,
     });
     return span;
@@ -115,7 +115,7 @@ interface TurnIdentity {
     readonly conversation: string;
     /** 这一轮的 id —— 界面手里有的是它（不是 traceId），要能「按轮筛」 */
     readonly turn: string;
-    readonly room?: string;
+    readonly chat?: string;
     readonly bot: string;
 }
 const identities = new WeakMap<Span, TurnIdentity>();

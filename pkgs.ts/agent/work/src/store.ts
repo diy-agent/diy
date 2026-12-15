@@ -739,7 +739,7 @@ export interface TaskRecord {
      * 置顶时刻：有值 = 被 pin 到侧栏顶部「置顶」区，值就是 pin 的那一刻（侧栏按它倒序）。
      *
      * 与 `closedAt` 同一形状（时刻当状态，NULL = 没置顶），不是布尔 —— 侧栏要拿它排序。
-     * 关闭任务时由 UI 一并清掉（`setRoomStatus` 写 `pinnedAt: null`）：置顶区只列未关闭的，
+     * 关闭任务时由 UI 一并清掉（`setChatStatus` 写 `pinnedAt: null`）：置顶区只列未关闭的，
      * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
      */
     pinnedAt: number | null;
@@ -828,7 +828,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
     const writeTask = (task: TaskInput): TaskRecord => {
         // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
         // 校验放在这条写入路径上，而不是 RPC —— 老库搬家 / 迁移回填 / seed / 测试脚本
-        // 全都走 writeTask；只放在 rooms.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
+        // 全都走 writeTask；只放在 chats.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
         // 类型上 projectId 已经不是可空，但**运行时**还有别的入口：老调用方传 undefined、
         // JSON 里少这个键、JS 调用点绕过类型检查。所以照样判 —— 这里判的是「值对不对」，
         // 不是「类型对不对」；少了它就会变成 `bind undefined` 那种看不出因果的底层错。

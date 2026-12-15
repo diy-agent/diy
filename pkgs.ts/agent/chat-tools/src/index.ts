@@ -106,7 +106,7 @@ export function throttleToolOutput(
 }
 
 /** 给一个房间装配工具集 */
-export function buildRoomTools(options: ChatToolsOptions): ToolSet {
+export function buildChatTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
     const beatTool =

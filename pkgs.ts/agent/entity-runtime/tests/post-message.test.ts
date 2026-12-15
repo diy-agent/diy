@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { postMessageTool } from '../../room-tools/src/post-message';
+import { postMessageTool } from '../../chat-tools/src/post-message';
 
 function makeHost() {
     const posted: { toBotId: string; text: string }[] = [];

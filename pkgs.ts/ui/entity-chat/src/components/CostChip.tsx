@@ -14,8 +14,8 @@ import type { Chat } from '../model';
 
 import { conversationOf } from '../store';
 
-export function CostChip({ room }: { room: Chat }) {
-    const conversation = React.useMemo(() => conversationOf(room.id), [room.id]);
+export function CostChip({ chat }: { chat: Chat }) {
+    const conversation = React.useMemo(() => conversationOf(chat.id), [chat.id]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const cost = sessionCostOf(state.turns);
     // 一轮都没跑过：不占位置（空 chip 只是噪音）

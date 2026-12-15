@@ -1,6 +1,6 @@
 // TaskBots.tsx —— 「Bot」列表（2026-12-04 用户：bot 列表是新的，列到左栏）。
 //
-// **只列当前 room 自己的 bot**（用户 2026-12-04 纠正：rooms 之间不能互相汇总 ——
+// **只列当前 chat 自己的 bot**（用户 2026-12-04 纠正：chats 之间不能互相汇总 ——
 // 这里列的是「这个房间可以 @ 的成员」）。任务房只有任务助手，工作流房是 dev / review。
 //
 // 数据只读 `bots.rows()`（每个席位一行，服务端已按房间 × 成员算好状态与模型）；
@@ -19,11 +19,11 @@ const STATE_TONE: Record<string, string> = {
 };
 
 export function TaskBotsView(): React.JSX.Element {
-    const room = useSelectedChat();
-    const chatId = room?.id ?? '';
+    const chat = useSelectedChat();
+    const chatId = chat?.id ?? '';
     const { rows, loaded, error } = useBotRows(true);
 
-    /** **只列这个 room 自己的 bot**（跨 room 汇总会把所有工作流的 dev/review 都堆到任务页） */
+    /** **只列这个 chat 自己的 bot**（跨 chat 汇总会把所有工作流的 dev/review 都堆到任务页） */
     const mine = React.useMemo(
         () =>
             rows
@@ -32,7 +32,7 @@ export function TaskBotsView(): React.JSX.Element {
         [rows, chatId],
     );
 
-    if (room === undefined) {
+    if (chat === undefined) {
         return <div className="p-3 text-xs text-muted-foreground">没有选中的任务</div>;
     }
     if (error !== null) {

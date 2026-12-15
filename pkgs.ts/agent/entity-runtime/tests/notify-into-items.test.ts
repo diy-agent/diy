@@ -49,13 +49,13 @@ function seed(): void {
     // 两条 say：一条带 notify（有对应 item），一条带 notify（无对应 item），
     // 再加一条 item 已经自带 notify 的（新代码形状）
     const insertEntry = db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
-    insertEntry.run('room:a', 1, 1000, JSON.stringify({ kind: 'say', messageId: 'u-1', text: '账本新增', notify: { kind: 'units', text: '账本新增：x' } }));
-    insertEntry.run('room:a', 2, 2000, JSON.stringify({ kind: 'say', messageId: 'u-orphan', text: '没有 item', notify: { kind: 'journal', text: '日志' } }));
-    insertEntry.run('room:a', 3, 3000, JSON.stringify({ kind: 'say', messageId: 'u-3', text: '已经带了', notify: { kind: 'units', text: '新的' } }));
+    insertEntry.run('chat:a', 1, 1000, JSON.stringify({ kind: 'say', messageId: 'u-1', text: '账本新增', notify: { kind: 'units', text: '账本新增：x' } }));
+    insertEntry.run('chat:a', 2, 2000, JSON.stringify({ kind: 'say', messageId: 'u-orphan', text: '没有 item', notify: { kind: 'journal', text: '日志' } }));
+    insertEntry.run('chat:a', 3, 3000, JSON.stringify({ kind: 'say', messageId: 'u-3', text: '已经带了', notify: { kind: 'units', text: '新的' } }));
 
     const insertItem = db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
-    insertItem.run('room:a', JSON.stringify({ id: 'u-1', type: 'chat', data: { text: '账本新增' } }), 1000);
-    insertItem.run('room:a', JSON.stringify({ id: 'u-3', type: 'chat', data: { text: '已经带了' }, notify: { kind: 'units', text: '旧的' } }), 3000);
+    insertItem.run('chat:a', JSON.stringify({ id: 'u-1', type: 'chat', data: { text: '账本新增' } }), 1000);
+    insertItem.run('chat:a', JSON.stringify({ id: 'u-3', type: 'chat', data: { text: '已经带了' }, notify: { kind: 'units', text: '旧的' } }), 3000);
 }
 
 beforeEach(() => {

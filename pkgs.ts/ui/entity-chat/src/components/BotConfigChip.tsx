@@ -45,13 +45,13 @@ function typeLabel(type: string): string {
  * 2026-11-30 删 primary_flag 时这里退化成「同类型的第一个 profile」，可老库里一个类型
  * 有多个 profile（任务：任务助手 / 任务树与多会话…），第一个不一定属于本房间 —— 改了它，
  * 当前房间的 bot 纹丝不动（用户 2026-12-05 报的「改了模型不生效」）。
- * 成员带着 `profileId`（实例 id 时由它反查出生模板），与 Composer 里 `modelKeyOfRoom`
+ * 成员带着 `profileId`（实例 id 时由它反查出生模板），与 Composer 里 `modelKeyOfChat`
  * 的口径一致；老库成员只有 profile id 时也能直接命中。
  * 只有房间没有成员（无 bot 的通用容器）时才退回类型模板。
  */
-export function profileOfRoom(room: Chat, roles: readonly BotProfile[]): BotProfile | undefined {
-    // 2026-12-14（#73）：成员表删了 —— 容器那个 bot 就是 `room.botId`
-    return roles.find((item) => item.id === room.botId) ?? roles.find((item) => item.type === room.type);
+export function profileOfChat(chat: Chat, roles: readonly BotProfile[]): BotProfile | undefined {
+    // 2026-12-14（#73）：成员表删了 —— 容器那个 bot 就是 `chat.botId`
+    return roles.find((item) => item.id === chat.botId) ?? roles.find((item) => item.type === chat.type);
 }
 
 /** 模型键拆两段展示：`account@provider` 小字 + `model` 大字（一级视觉） */
@@ -197,24 +197,24 @@ export function SessionModelHead({
 }
 
 export function BotConfigChip({
-    room,
+    chat,
     onManageRoles,
     onOpenModelSettings,
 }: {
-    room: Chat;
+    chat: Chat;
     onManageRoles?: () => void;
     /** 打开「设置 → 模型」页（缺省模型配置链接）；宿主不传就不画成链接 */
     onOpenModelSettings?: () => void;
 }) {
     const allRoles = useBotProfiles();
     const defaultKey = useDefaultModelKey();
-    const role = profileOfRoom(room, allRoles);
+    const role = profileOfChat(chat, allRoles);
     const modelValue = role?.modelKey?.trim() ?? '';
     const effort = role?.reasoningEffort?.trim() ?? '';
     const effective = modelValue === '' ? (defaultKey ?? '') : modelValue;
     // 实际生效的模型（服务端 session 现算；房间没定 → 数据根 defaultModel）。chip 显示它，
     // 而不是「配置里写了什么」—— 配置没推到会话时，一眼就能看出两者不一致。
-    const actual = useSessionModelOf(room.id);
+    const actual = useSessionModelOf(chat.id);
     const { efforts } = useEffortOptions(modelValue);
     const providers = useProviders();
 
@@ -232,12 +232,12 @@ export function BotConfigChip({
             await actions.setBotModel(role.id, patch).then(
                 // 保存成功后重拉会话：服务端已经把新模型推给已建 session，
                 // 这里同步 UI 的「实际模型」（否则 chip 要等下一次面板刷新才变）
-                () => actions.refreshSessions(room.id),
+                () => actions.refreshSessions(chat.id),
                 (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
             );
             setBusy(false);
         },
-        [role, room.id],
+        [role, chat.id],
     );
 
     const configuredLabel = effective === '' ? '未配置模型' : effective;
@@ -255,14 +255,14 @@ export function BotConfigChip({
         void modelConfig.saveDefaultModel(currentKey).then(
             () => {
                 setBusy(false);
-                actions.refreshSessions(room.id);
+                actions.refreshSessions(chat.id);
             },
             (cause: unknown) => {
                 setBusy(false);
                 setError(cause instanceof Error ? cause.message : String(cause));
             },
         );
-    }, [currentKey, room.id]);
+    }, [currentKey, chat.id]);
 
     /** 把这一个会话的模型重置为当前缺省（快照一份，后续改缺省不影响它） */
     const resetToDefault = React.useCallback((): void => {
@@ -332,10 +332,10 @@ export function BotConfigChip({
 
             {/* effort + 去配置页收进一个小面板，底栏保持两枚 chip */}
             {effortOpen ? (
-                <Modal title={`推理强度 · ${typeLabel(room.type)}机器人`} onClose={() => setEffortOpen(false)}>
+                <Modal title={`推理强度 · ${typeLabel(chat.type)}机器人`} onClose={() => setEffortOpen(false)}>
                     <div className="space-y-3 text-xs">
                         <p className="text-[11px] text-muted-foreground">
-                            {typeLabel(room.type)}类型 · 所有{typeLabel(room.type)}机器人共享；「缺省」= 不指定，交给模型/服务商。
+                            {typeLabel(chat.type)}类型 · 所有{typeLabel(chat.type)}机器人共享；「缺省」= 不指定，交给模型/服务商。
                         </p>
                         {error === undefined ? null : <p className="text-[11px] text-destructive">{error}</p>}
                         <EffortButtons

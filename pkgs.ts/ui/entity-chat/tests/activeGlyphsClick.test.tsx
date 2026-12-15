@@ -25,7 +25,7 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const rooms: Chat[] = [
+const chats: Chat[] = [
     { id: 'task:one', type: 'task', modelKey: 'm', ...{ title: '一号', status: 'open' }, botIds: [] },
 ];
 
@@ -34,7 +34,7 @@ let root: Root;
 
 beforeEach(async () => {
     setDiy2Client({
-        chat: { list: async () => rooms, bots: async () => [] },
+        chat: { list: async () => chats, bots: async () => [] },
         models: { list: async () => ({ providers: [] }) },
         subscribeActivity: () => () => undefined,
         drafts: { list: async () => ({ drafts: [] }), put: async () => ({ updatedAt: 0 }), remove: async () => ({}) },

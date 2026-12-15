@@ -15,15 +15,15 @@ import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
 
-import { roomTitle } from '../model';
-import { roomTitle as roomTitleOf } from '../model';
+import { chatTitle } from '../model';
+import { chatTitle as chatTitleOf } from '../model';
 import {
     actions,
-    roomsOfStatus,
+    chatsOfStatus,
     useActiveJobs,
-    useRoomStatusCounts,
+    useChatStatusCounts,
     useRunningOf,
-    useRunningSessionRooms,
+    useRunningSessionChats,
 } from '../store';
 
 /** 图标、类别与总数都常显；视觉状态只表达是否正在活动 */
@@ -41,14 +41,14 @@ function Glyph({ icon, label, count, title }: { icon: React.ReactNode; label: st
     );
 }
 
-function RunningRoomRow({
-    room,
+function RunningChatRow({
+    chat,
     onSelect,
 }: {
-    room: ReturnType<typeof useRunningSessionRooms>[number];
+    chat: ReturnType<typeof useRunningSessionChats>[number];
     onSelect: () => void;
 }) {
-    const count = useRunningOf(room.id);
+    const count = useRunningOf(chat.id);
     if (count === 0) return null;
     return (
         <Button
@@ -59,7 +59,7 @@ function RunningRoomRow({
             className="h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-xs"
         >
             <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" />
-            <span className="min-w-0 flex-1 truncate">{roomTitle(room)}</span>
+            <span className="min-w-0 flex-1 truncate">{chatTitle(chat)}</span>
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count} 个成员在跑</span>
         </Button>
     );
@@ -68,11 +68,11 @@ function RunningRoomRow({
 /**
  * 「Bot」入口：点击弹出正在运行的房间列表。
  *
- * 数字与列表**同源**（`useRunningSessionRooms`）——各算一份就会出现「Bot 1、点开是空的」。
+ * 数字与列表**同源**（`useRunningSessionChats`）——各算一份就会出现「Bot 1、点开是空的」。
  */
 export function ActiveSessionsGlyph() {
-    const runningRooms = useRunningSessionRooms();
-    const count = runningRooms.length;
+    const runningChats = useRunningSessionChats();
+    const count = runningChats.length;
     // 弹层的开合、外点关闭、Esc、碰撞翻转都交给官方 Popover
     const [open, setOpen] = React.useState(false);
     const close = React.useCallback(() => setOpen(false), []);
@@ -104,12 +104,12 @@ export function ActiveSessionsGlyph() {
             </PopoverTrigger>
             <PopoverContent side="bottom" align="start" aria-label="正在运行的 Bot" className="w-72 p-1">
                 <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">正在运行的 Bot · {count}</div>
-                {runningRooms.map((room) => (
-                    <RunningRoomRow
-                        key={room.id}
-                        room={room}
+                {runningChats.map((chat) => (
+                    <RunningChatRow
+                        key={chat.id}
+                        chat={chat}
                         onSelect={() => {
-                            actions.select(room.id);
+                            actions.select(chat.id);
                             close();
                         }}
                     />
@@ -128,11 +128,11 @@ export function ActiveSessionsGlyph() {
  * 点开列出这些房间，点一下就跳过去（和「Bot」那颗一样，数字与列表同源）。
  */
 export function ActiveErrorsGlyph() {
-    const { attention } = useRoomStatusCounts();
+    const { attention } = useChatStatusCounts();
     const [open, setOpen] = React.useState(false);
     const close = React.useCallback(() => setOpen(false), []);
     if (attention === 0) return null;
-    const rooms = roomsOfStatus('attention');
+    const chats = chatsOfStatus('attention');
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger
@@ -153,20 +153,20 @@ export function ActiveErrorsGlyph() {
             </PopoverTrigger>
             <PopoverContent side="bottom" align="start" aria-label="出错的房间" className="w-72 p-1">
                 <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">上一轮出错 · {attention}</div>
-                {rooms.map((room) => (
+                {chats.map((chat) => (
                     <Button
-                        key={room.id}
+                        key={chat.id}
                         type="button"
                         variant="ghost"
                         size="sm"
                         onClick={() => {
-                            actions.select(room.id);
+                            actions.select(chat.id);
                             close();
                         }}
                         className="h-auto w-full justify-start gap-2 px-2 py-1.5 text-left text-xs"
                     >
                         <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
-                        <span className="min-w-0 flex-1 truncate">{roomTitleOf(room)}</span>
+                        <span className="min-w-0 flex-1 truncate">{chatTitleOf(chat)}</span>
                     </Button>
                 ))}
             </PopoverContent>

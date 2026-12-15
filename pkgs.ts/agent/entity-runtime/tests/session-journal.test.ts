@@ -69,7 +69,7 @@ describe('replayJournal', () => {
         ]);
         expect(state.snapshot.entries.map((entry) => entry.message.role)).toEqual(['user', 'user']);
         // 水位抬到 transcript 里最大的公共序号：崩溃后回放不会把这句再塞一遍
-        // 夹具里的条目没有 `room`（老形态 / session 自己的产出）→ 水位落在空键下，
+        // 夹具里的条目没有 `chat`（老形态 / session 自己的产出）→ 水位落在空键下，
         // 读回时由 session 落到「当前房间」上（见 session.ts 构造函数的兼容分支）
         expect(state.snapshot.logSeqs['']).toBe(12);
         expect(state.openTurn).toEqual({ turn: 4, turnId: 't4' });
@@ -448,7 +448,7 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
 
     it('角色合并：一个 bot 一个文件，撞键时保留 turn 大的', async () => {
         const dir = await root();
-        createSessionJournal(sessionJournalPath(dir, 'room:1')).commit({
+        createSessionJournal(sessionJournalPath(dir, 'chat:1')).commit({
             turn: 9,
             collapsed: 0,
             logSeqs: {},
@@ -462,7 +462,7 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
         });
 
         // 2026-11-30：会话按 bot 一个文件，「合并」就是把 a 的文件改名成 b（撞键留 turn 大的）
-        const result = renameSessionJournals(dir, 'room:1', 'bot:b');
+        const result = renameSessionJournals(dir, 'chat:1', 'bot:b');
         // 撞键的处理是「删掉目标、把大的那份改过去」⇒ renamed 1 / dropped 0
         expect(result).toMatchObject({ renamed: 1, dropped: 0 });
         expect(createSessionJournal(sessionJournalPath(dir, 'bot:b')).load()?.entries[0]?.message.content).toBe('a 新');
@@ -471,7 +471,7 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
     it('删角色：按 bot 清（一个 bot 一个文件）', async () => {
         const dir = await root();
         for (const [bot, text] of [
-            ['room:1', 'a1'],
+            ['chat:1', 'a1'],
             ['bot:b', 'b1'],
         ] as const) {
             createSessionJournal(sessionJournalPath(dir, bot)).commit({
@@ -481,8 +481,8 @@ describe('会话文件维护（角色合并 / 删角色 / 删房间）', () => {
                 entries: [user(text)],
             });
         }
-        expect(removeSessionJournalsOfBot(dir, 'room:1')).toBe(1);
-        expect(createSessionJournal(sessionJournalPath(dir, 'room:1')).load()).toBeUndefined();
+        expect(removeSessionJournalsOfBot(dir, 'chat:1')).toBe(1);
+        expect(createSessionJournal(sessionJournalPath(dir, 'chat:1')).load()).toBeUndefined();
         // 别人的会话不受影响
         expect(createSessionJournal(sessionJournalPath(dir, 'bot:b')).load()?.entries[0]?.message.content).toBe('b1');
     });

@@ -128,7 +128,7 @@ async function capModelOut(out: ModelOut, cap: DeliveryCap, toolCallId: string, 
 /**
  * 给**每一个**工具挂上同一个投递层截断器。
  *
- * 代价：每轮多两次 `split('\n')` + 字节计数（ToolSet 本来就是每轮重建的，见 room.ts `toolsFor`）。
+ * 代价：每轮多两次 `split('\n')` + 字节计数（ToolSet 本来就是每轮重建的，见 chat.ts `toolsFor`）。
  * 收获：没有「哪个工具忘了接」这一档故障了 —— 新加工具自动继承。
  */
 export function capEveryTool(tools: ToolSet, cap: DeliveryCap): ToolSet {

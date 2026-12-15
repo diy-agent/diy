@@ -28,15 +28,15 @@ interface Detail {
 }
 
 export function UnitRefChip({ unitId, label }: { unitId: string; label: React.ReactNode }): React.JSX.Element {
-    const room = useSelectedChat();
+    const chat = useSelectedChat();
     const [detail, setDetail] = React.useState<Detail | null>(null);
     const [failed, setFailed] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
     const load = (): void => {
-        if (detail !== null || failed || room === undefined) return;
+        if (detail !== null || failed || chat === undefined) return;
         void diy2.units
-            .get(room.id, unitId)
+            .get(chat.id, unitId)
             .then((view) => {
                 const need = view.need;
                 setDetail({ requirement: need.requirement, number: need.number, status: need.status });
