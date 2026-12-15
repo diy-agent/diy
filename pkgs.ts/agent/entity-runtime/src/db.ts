@@ -186,7 +186,9 @@ export type BotMessageKind = 'in' | 'out' | 'note';
 export interface BotMessageInput {
     message: unknown;
     turn?: number;
-    /** 来源房间 + 房内序号（今天是 `in` 条目的幂等键；去 room 化之后换成上游 message id） */
+    /** 来源会话 + 会话内序号（今天是 `in` 条目的幂等键；去 room 化之后换成上游 message id） */
+    chat?: string;
+    /** 旧数据的键（`chat ?? room`） */
     room?: string;
     seq?: number;
     /** 上游 item id（有了就优先用它做幂等键） */
@@ -2234,14 +2236,14 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 kind !== 'in'
                     ? null
                     : (entry.messageId ??
-                      (entry.room === undefined || entry.seq === undefined ? null : `${entry.room}:${entry.seq}`));
+                      ((entry.chat ?? entry.room) === undefined || entry.seq === undefined ? null : `${entry.chat ?? entry.room}:${entry.seq}`));
             insert.run(
                 botId,
                 at,
                 entry.turn ?? null,
                 kind,
                 source,
-                entry.room ?? null,
+                (entry.chat ?? entry.room) ?? null,
                 entry.seq ?? null,
                 metaOf(entry),
                 JSON.stringify(entry.message ?? null),

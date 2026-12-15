@@ -135,7 +135,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
         message,
         origin: typeof meta['origin'] === 'string' ? (meta['origin'] as TranscriptEntry['origin']) : origin,
         ...(row['turn'] === null || row['turn'] === undefined ? {} : { turn: Number(row['turn']) }),
-        ...(roomOfRow === undefined ? {} : { room: roomOfRow }),
+        ...(roomOfRow === undefined ? {} : { chat: roomOfRow }),
         ...(seq === undefined ? {} : { seq }),
     } as TranscriptEntry;
 }
@@ -171,7 +171,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
     const logSeqs: Record<string, number> = { ...(state?.logSeqs ?? {}) };
     for (const entry of entries) {
         if (entry.seq === undefined) continue;
-        const key = entry.room ?? '';
+        const key = entry.chat ?? entry.room ?? '';
         if (entry.seq > (logSeqs[key] ?? 0)) logSeqs[key] = entry.seq;
     }
     return {
@@ -287,9 +287,9 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                     ? null
                     : (typeof anyEntry['messageId'] === 'string'
                           ? (anyEntry['messageId'] as string)
-                          : entry.room === undefined || entry.seq === undefined
+                          : (entry.chat ?? entry.room) === undefined || entry.seq === undefined
                             ? null
-                            : `${entry.room}:${entry.seq}`);
+                            : `${entry.chat ?? entry.room}:${entry.seq}`);
             const meta: Record<string, unknown> = {};
             for (const [key, value] of Object.entries(anyEntry)) {
                 if (key === 'message' || key === 'messageId' || value === undefined) continue;
@@ -301,7 +301,7 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 entry.turn ?? null,
                 kind,
                 source,
-                entry.room ?? null,
+                (entry.chat ?? entry.room) ?? null,
                 entry.seq ?? null,
                 Object.keys(meta).length === 0 ? null : JSON.stringify(meta),
                 JSON.stringify(entry.message ?? null),

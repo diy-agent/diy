@@ -944,7 +944,7 @@ export class TurnEngine {
          * 所以不参与匹配 —— 宁可重启后重复一回，也不能让它们把某个房的真消息顶掉
          * （这正是本次事故的形态）。重复由回放水位兜住，见 `session-journal` 的 `logSeqs` 兼容读法。
          */
-        const same = (entry: TranscriptEntry): boolean => entry.seq === seq && entry.room === room;
+        const same = (entry: TranscriptEntry): boolean => entry.seq === seq && (entry.chat ?? entry.room) === room;
         if (this.pending.some(same)) return true;
         return this.transcript.some(same);
     }
@@ -2207,7 +2207,7 @@ export class TurnEngine {
     private drainPending(): void {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
-        for (const entry of this.pending) this.bumpLogSeq(entry.room ?? this.deps.chatId, entry.seq);
+        for (const entry of this.pending) this.bumpLogSeq((entry.chat ?? entry.room) ?? this.deps.chatId, entry.seq);
         // 落 `bot_messages`（2026-12-12，u256）：**并进来的那一刻**才算「收到过」
         this.deps.journal?.recordIn?.(this.pending);
         this.transcript.push(...this.pending);

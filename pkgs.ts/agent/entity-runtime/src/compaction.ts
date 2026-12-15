@@ -45,10 +45,12 @@ export interface TranscriptEntry {
      */
     seq?: number;
     /**
-     * 这条公共条目来自**哪个房间**（与 `seq` 合成唯一标识）。
+     * 这条公共条目来自**哪个会话**（与 `seq` 合成唯一标识）。
      *
-     * 只有 `origin: 'public'` 的有；`self` / `note` 是本 session 自己的产出，不属于任何房间条目。
+     * 只有 `origin: 'public'` 的有；`self` / `note` 是本 session 自己的产出，不属于任何会话条目。
      */
+    chat?: string;
+    /** 旧数据的键（2026-12-14 之前落库的 `room`；读端用 `chat ?? room`） */
     room?: string;
     /**
      * public = 房间公共层（人话、别人的结论）

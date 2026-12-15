@@ -650,7 +650,7 @@ export function replayJournal(records: readonly JournalRecord[]): {
         if (entry.seq === undefined) continue;
         // 没有 `room` 的是老条目（或本 session 自己的产出）→ 记在空键下：
         // 读回时落到「当前房间」上，单房间 bot 的老库由此保持原语义。
-        const key = entry.room ?? '';
+        const key = entry.chat ?? entry.room ?? '';
         if (entry.seq > (seqs[key] ?? 0)) seqs[key] = entry.seq;
     }
     snapshot = { ...snapshot, logSeqs: seqs, ...(openUsage === undefined ? {} : { openTurnUsage: openUsage }) };

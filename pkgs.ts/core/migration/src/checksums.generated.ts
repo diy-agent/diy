@@ -15,6 +15,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'bot-id-refs': '865ee4a2721dc1ed', /* 081-bot-id-refs.ts */
     'bot-id-semantics': '6c0f5f9a6df1c364', /* 029-bot-id-semantics.ts */
     'bot-identity': '846a291bc0e91061', /* 077-bot-identity.ts */
+    'bot-messages-meta-room-to-chat': '9513b37674231c32', /* 112-bot-messages-meta-room-to-chat.ts */
     'bot-messages-table': 'ab44ffed493bfa32', /* 097-bot-messages.ts */
     'bot-model': 'c944328608885bcb', /* 049-bot-model.ts */
     'bot-parent': 'ebd094b5247b51d6', /* 079-bot-parent.ts */
