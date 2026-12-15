@@ -51,6 +51,8 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 ## runtime-closure：runtime 里的依赖闭包必须完整
 
+> ⚠️ 已退役（2026-12-14 随 diy-app 删除）：判据对象与检查脚本均已移除，本节仅存档。
+
 **判据**：扫 `apps/diy-app/runtime/node_modules` 里每个包的 `dependencies`，凡以 `@diy-agent/` 开头的，
 必须也在同一份 runtime 里存在。`runtime/` 未生成（干净 worktree）⇒ 跳过，不算失败。
 

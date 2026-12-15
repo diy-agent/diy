@@ -35,7 +35,6 @@
 | 规范 | 一句话为什么 | 正文 | 判定 | 检查 |
 |---|---|---|---|---|
 | `sync-io` | 主进程/服务端是单线程事件循环，一次 `*Sync` 把渲染、RPC、流式输出一起按停 | `runtime-boundaries.md#sync-io` | 棘轮存量 | `scripts/check-sync-io.sh` |
-| `os-boundary` | 系统假设（平台名、系统命令）只许住一处，否则跨平台行为不可推导 | `runtime-boundaries.md#os-boundary` | 机器强判 | `scripts/check-os-boundary.mjs` |
 | `renderer-boundary` | renderer 的 import 图里出现 node/electron = 生产白屏（真事故） | `runtime-boundaries.md#renderer-boundary` | 机器强判 | `scripts/check-renderer-boundary.mjs` |
 | `no-repo-script` | 发布产物不含 `scripts/`，运行时提示与初始化不许依赖仓内脚本 | `runtime-boundaries.md#no-repo-script` | 靠 review | `scripts/check-standards.mjs` |
 | `no-emit` | 编译产物落在源码旁会被无扩展名解析优先命中，静默跑旧代码 | `runtime-boundaries.md#no-emit` | 机器强判 | `scripts/check-no-emit.sh` |
@@ -48,7 +47,6 @@
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
 | `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
 | `no-foreign-link` | node_modules 里的软链只能指向本仓自己；指到别的 worktree ⇒ 那边一删就悬空、tsc/vitest 静默读到另一份代码 | `build-and-deps.md#no-foreign-link` | 机器强判 | `scripts/check-sync.mjs --links-only` |
-| `runtime-closure` | runtime 里依赖缺失只在跑到那行 import 时炸，症状离根因很远 | `build-and-deps.md#runtime-closure` | 机器强判 | `scripts/check-runtime-closure.mjs` |
 | `atomic-write` | 整文件覆盖写被打断 = 半份配置，下次启动读不出来 | `build-and-deps.md#atomic-write` | 机器强判 | `scripts/check-atomic-write.sh` |
 | `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |
 | `migration-order` | 迁移在中间插入/删旧文件 = 库的执行顺序与记账再也对不上（只能追加） | `build-and-deps.md#migration-order` | 机器强判 | `scripts/check-migration-order.mjs` |

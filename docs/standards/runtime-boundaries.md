@@ -23,6 +23,8 @@
 
 ## os-boundary：系统假设只许住一处
 
+> ⚠️ 已退役（2026-12-14 随 diy-app 删除）：判据对象与检查脚本均已移除，本节仅存档。
+
 **判据**：`apps/diy-app/src/main`（不含 `os/`）里出现 `process.platform` / `win32` / `darwin` / `wmic` /
 `taskkill` / `tasklist` / `powershell` / `osascript` / `system_profiler` / `Get-CimInstance` / `/bin/bash` /
 `bash.exe` 即违反。注释与字符串不参与匹配（历史说明是合法引用）。

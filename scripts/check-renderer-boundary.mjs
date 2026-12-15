@@ -7,10 +7,10 @@
 //     → 包入口 barrel 带出 run-registry → @diy-agent/tools/shell/run → node:child_process
 //     → 后者**模块顶层**读 process.platform。
 //
-// 为什么 tsc / oxlint / check-os-boundary 都抓不到：
+// 为什么 tsc / oxlint / 文本正则扫描都抓不到：
 //   · tsc 只做类型检查，看不出「运行时会不会求值到」
 //   · oxlint 不分析跨包 import 图
-//   · check-os-boundary 是**文本正则**扫令牌，而这次的 process.platform 在 node_modules 深处，
+//   · 文本正则扫令牌抓不到：这次的 process.platform 在 node_modules 深处，
 //     源码里只有一行 `export * from "@diy-agent/jobs"` —— 字面上完全干净
 // ⇒ 需要**真遍历 import 图**。
 //
