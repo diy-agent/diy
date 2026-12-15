@@ -2,7 +2,7 @@
     "name": "@diy-agent/work",
     "version": "0.1.0",
     "private": true,
-    "description": "高层应用逻辑（任务 / 需求账本 / 批次）：从 entity-runtime 里切出来的第一块域。它依赖核心，核心不该依赖它；本包只做纯派生（无 IO），存储仍在宿主",
+    "description": "高层应用逻辑（任务 / 需求账本 / 批次）：从 entity-runtime 里切出来的域。它依赖核心，核心不该依赖它；导出分两块 —— 纯派生（index，无 IO）与需求账本的持久化（./store，拿 DatabaseSync 干活）",
     "files": [
         "src/"
     ],
@@ -13,6 +13,10 @@
         ".": {
             "types": "./src/index.ts",
             "default": "./src/index.ts"
+        },
+        "./store": {
+            "types": "./src/store.ts",
+            "default": "./src/store.ts"
         }
     },
     "dependencies": {
