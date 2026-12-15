@@ -161,6 +161,7 @@ export const Markdown = React.memo(function Markdown({
                                 return (
                                     <A2uiBlock
                                         messages={messages}
+                                        fallback={<MarkdownCodeBlock code={code} language={language} />}
                                         {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
                                     />
                                 );

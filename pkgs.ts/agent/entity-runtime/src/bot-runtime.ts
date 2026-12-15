@@ -261,11 +261,16 @@ export const A2UI_HINT_BODY =
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{path}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
     'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '**形状是 v0.9**：按钮的 action 必须写 `"action":{"event":{"name":"…","context":{…}}}`' +
+    '（v0.8 的 `"action":{"name":"…"}` 会校验失败）；Button 用 `child` 指向一个 Text 组件。' +
     '最小例子：\n```a2ui\n' +
     '[{"version":"v0.9","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}},' +
     '{"version":"v0.9","updateComponents":{"surfaceId":"s1","components":[' +
-    '{"id":"root","component":"Column","children":["t1"]},' +
-    '{"id":"t1","component":"Text","variant":"h2","text":"你好"}]}}]\n```';
+    '{"id":"root","component":"Column","children":["t1","b1"]},' +
+    '{"id":"t1","component":"Text","variant":"h2","text":"你好"},' +
+    '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
+    '"action":{"event":{"name":"ping","context":{}}}},' +
+    '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
 
 /**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。

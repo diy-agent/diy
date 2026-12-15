@@ -46,10 +46,13 @@ export function parseA2uiMessages(source: string): A2uiMessage[] | undefined {
 export function A2uiBlock({
     messages,
     onAction,
+    fallback,
 }: {
     messages: A2uiMessage[];
     /** 组件上的 action（按钮等）→ 交回宿主（聊天里发回一条消息） */
     onAction?: (action: A2uiClientAction) => void;
+    /** 校验/渲染失败时一起显示的内容（通常是原代码块，别把 JSON 吞掉） */
+    fallback?: React.ReactNode;
 }) {
     const [surfaces, setSurfaces] = React.useState<SurfaceModel<ReactCatalogComponent>[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
@@ -82,9 +85,12 @@ export function A2uiBlock({
 
     if (error !== undefined) {
         return (
-            <div className="my-2 rounded-md border border-destructive/50 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
-                A2UI 渲染失败：{error}
-            </div>
+            <>
+                <div className="my-2 rounded-md border border-destructive/50 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
+                    A2UI 渲染失败：{error}
+                </div>
+                {fallback}
+            </>
         );
     }
 

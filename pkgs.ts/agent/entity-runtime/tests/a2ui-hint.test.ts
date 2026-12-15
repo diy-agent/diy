@@ -15,4 +15,10 @@ describe('A2UI_HINT_BODY（聊天吐 UI）', () => {
         expect(A2UI_HINT_BODY).toContain('https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json');
         expect(A2UI_HINT_BODY).toContain('"id":"root"');
     });
+
+    it('明写 v0.9 的 Button action 形状（{event:{name,context}}，不是 v0.8 的 {name}）', () => {
+        expect(A2UI_HINT_BODY).toContain('"action":{"event":{"name"');
+        expect(A2UI_HINT_BODY).toContain('v0.8');
+        expect(A2UI_HINT_BODY).toContain('校验失败');
+    });
 });
