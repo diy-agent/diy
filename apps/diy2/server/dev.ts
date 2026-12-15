@@ -32,7 +32,7 @@ import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './services';
-import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
+import { liveMonitorConfig } from './monitor-config';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
 
@@ -166,19 +166,14 @@ if (chaosInput.length > 0) {
 }
 
 // 前端监控 DSN（u64）：与生产入口同一套取值器（受管 Bugsink 起来后才下发）
-let monitorNow = monitorConfigOf(process.env, config);
-const refreshMonitor = (): void => {
-    void resolveMonitorConfig(process.env, config).then((next) => {
-        monitorNow = next;
-    });
-};
-refreshMonitor();
+const monitor = liveMonitorConfig(process.env, config);
+const refreshMonitor = monitor.refresh;
 
 const buildApp = () =>
     createDiy2App({
         config,
         tracing,
-        monitor: () => monitorNow,
+        monitor: monitor.get,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,

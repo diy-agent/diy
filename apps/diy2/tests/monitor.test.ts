@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { longTaskMessage, monitorConfigOf, shouldReportHang } from '../src/lib/monitor';
-import { monitorConfigOf as serverMonitorConfigOf } from '../server/monitor-config';
+import { liveMonitorConfig, monitorConfigOf as serverMonitorConfigOf } from '../server/monitor-config';
 import type { Diy2Config } from '../server/config';
 
 const config = { env: 'dev', launch: 'lab' } as unknown as Diy2Config;
@@ -26,7 +26,9 @@ describe('monitorConfigOf（前端解析 /api/info）', () => {
     });
 
     it('M3 带上 environment / release', () => {
-        expect(monitorConfigOf({ monitor: { dsn: 'http://k@localhost:8765/1', environment: 'dev', release: 'lab' } })).toEqual({
+        expect(
+            monitorConfigOf({ monitor: { dsn: 'http://k@localhost:8765/1', environment: 'dev', release: 'lab' } }),
+        ).toEqual({
             dsn: 'http://k@localhost:8765/1',
             environment: 'dev',
             release: 'lab',
@@ -46,9 +48,25 @@ describe('monitorConfigOf（服务端裁决）', () => {
             environment: 'dev',
             release: 'lab',
         });
-        expect(serverMonitorConfigOf({ DIY_SENTRY_DSN: 'http://k@h/1', DIY_RELEASE: '0.1.1+abc' }, config)?.release).toBe(
-            '0.1.1+abc',
-        );
+        expect(
+            serverMonitorConfigOf({ DIY_SENTRY_DSN: 'http://k@h/1', DIY_RELEASE: '0.1.1+abc' }, config)?.release,
+        ).toBe('0.1.1+abc');
+    });
+});
+
+describe('liveMonitorConfig（/api/info 的取值器）', () => {
+    it('显式 DSN 同步就有（不用等异步刷新）', () => {
+        const live = liveMonitorConfig({ DIY_SENTRY_DSN: 'http://k@h/1' }, config);
+        expect(live.get()?.dsn).toBe('http://k@h/1');
+    });
+
+    it('什么都没有 ⇒ null（不抛）', () => {
+        const live = liveMonitorConfig({}, {
+            env: 'dev',
+            launch: 'lab',
+            deviceHome: '/nonexistent\u0000diy2',
+        } as unknown as Diy2Config);
+        expect(live.get()).toBeNull();
     });
 });
 

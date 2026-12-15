@@ -850,6 +850,38 @@ interface Supervision {
 
 const DEFAULT_BACKOFF_MS = [2_000, 10_000, 30_000] as const;
 
+/**
+ * 「已停止自愈」那句结论的**唯一**写法（supervisor 写进 failed 记录的就是它）。
+ *
+ * 为什么单独抽出来 + 反过来还要「拆套」：这句话写进 `state.json` 之后，下一轮
+ * `serviceStatus().message` 读回来的就是**它自己**。若再当成「最后一次的原因」包一层，
+ * 每 5 秒就长一截 —— 实测一天能把一条消息涨到 4.6KB × 2200 行/份日志（#101）。
+ */
+function stoppedVerdict(name: string, restarts: number, reason: string): string {
+    return `受管服务 ${name} 连续崩溃 ${String(restarts)} 次，已停止自愈（最后一次：${reason}）`;
+}
+
+const VERDICT_TAIL = '已停止自愈（最后一次：';
+
+/** 这句话是不是 supervisor 自己合成的结论（而不是启动器 / 进程给的真实失败原因） */
+function isStoppedVerdict(name: string, message: string | null): boolean {
+    return message !== null && message.startsWith(`受管服务 ${name} 连续崩溃 `) && message.includes(VERDICT_TAIL);
+}
+
+/**
+ * 取「真实原因」：遇到自己写的结论就拆掉外面那层（历史遗留的多层套娃循环拆干净）。
+ * 拆出来是空的当没有。
+ */
+function realReasonOf(name: string, message: string | null): string | null {
+    let text = message ?? '';
+    while (isStoppedVerdict(name, text)) {
+        const at = text.indexOf(VERDICT_TAIL);
+        text = text.slice(at + VERDICT_TAIL.length);
+        if (text.endsWith('）')) text = text.slice(0, -1);
+    }
+    return text === '' ? null : text;
+}
+
 export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
     const intervalMs = opts.intervalMs ?? 5_000;
     const maxRestarts = opts.maxRestarts ?? 3;
@@ -914,7 +946,8 @@ export function superviseServices(opts: SupervisorOptions): ServiceSupervisor {
                 if (Date.now() < sup.nextRestartAt) continue;
 
                 if (sup.restarts >= maxRestarts) {
-                    const line = `受管服务 ${decl.name} 连续崩溃 ${String(sup.restarts)} 次，已停止自愈（最后一次：${status.message ?? '未知'}）`;
+                    const reason = realReasonOf(decl.name, status.message) ?? '未知';
+                    const line = stoppedVerdict(decl.name, sup.restarts, reason);
                     if (sup.reported !== line) {
                         sup.reported = line;
                         // 留档说清「不是没发现，是主动停手」—— 否则第二天看只剩一个 failed，看不出区别

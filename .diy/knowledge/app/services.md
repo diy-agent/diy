@@ -1,6 +1,6 @@
 ---
 desc: 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy2 service）
-updated: 2026-12-12
+updated: 2026-12-15
 ---
 
 ## when
@@ -67,29 +67,17 @@ diy2 service logs <name> [--lines 40]
 
 ## builtin
 
-第一个受管服务是**崩溃收集**（Bugsink，Sentry 兼容，单进程 + SQLite）：
+第一个受管服务曾是**崩溃收集**（Bugsink，Sentry 兼容，单进程 + SQLite）——
+**2026-12-15 已把它的管理搬去 dev 项目**（#101）：dev 启动即拉起 / 自愈 / 看护它
+（`~/git/diy/dev` 的 `pkgs/dev-core/src/bugsink.ts` + `./sha.sh bugsink`，说明见 `dev/docs/bugsink.md`）。
 
-```
-~/.diy2/services/bugsink/service.json     # 登记（autoStart / port 8765 / dsn）
-~/.diy2/monitor/bugsink/venv              # 虚拟环境（pip install bugsink==2.7.3）
-~/.diy2/monitor/bugsink/app               # bugsink_conf.py + db.sqlite3（数据就在这儿，别删）
-~/.diy2/services/bugsink/run/service.log  # 它自己的日志
-```
-
-面板 http://127.0.0.1:8765/ （admin / `diy2-bugsink`），项目 `diy-app`。前端 RUM 与未捕获异常经
-`@sentry/*` 报到这里（`apps/diy2/src/lib/monitor.ts`）；服务没起时前端不初始化。
-
-**重建（换机器 / 数据丢了）**：
-
-```bash
-BASE=~/.diy2/monitor/bugsink
-/Users/ccc/.local/share/mise/installs/python/latest/bin/python3 -m venv $BASE/venv
-$BASE/venv/bin/pip install "bugsink==2.7.3"
-mkdir -p $BASE/app && cd $BASE/app && $BASE/venv/bin/bugsink-create-conf --template=local > bugsink_conf.py
-$BASE/venv/bin/bugsink-manage migrate        # DJANGO_SETTINGS_MODULE=bugsink_conf
-$BASE/venv/bin/bugsink-manage createsuperuser
-# 然后在 $BASE/app 里建项目（id=1），把 sentry_key 填进 ~/.diy2/services/bugsink/service.json 的 dsn
-```
+- diy2 这边**不再**拉起、巡检、自愈它：`~/.diy2/services/bugsink/service.json` 的 `autoStart` 已置 `false`，
+  这份登记只留着两件事：`dsn` 字段（服务在跑时 `/api/info` 的 `monitor` 取这一份 → 前端上报）
+  和端口 / 健康路径（判断「它在跑没有」）。
+- 安装目录不变：`~/.diy2/monitor/bugsink/{venv,app}`（app 里 `db.sqlite3` 是数据，别删）。
+  面板 http://127.0.0.1:8765/ （admin / `diy2-bugsink`），项目 `diy-app`。
+- 重建步骤也以 `dev/docs/bugsink.md` 为准（venv 用本机 python3 建；别再写死 mise 路径——
+  那个解释器被换掉后 venv 软链悬空，会把「受管服务连续崩溃」刷成天文数字）。
 
 判定「上报是不是真的通」不要看页面有没有报错，看两处：`/api/info` 的 `monitor.dsn` 有没有值，
 以及 `sqlite3 ~/.diy2/monitor/bugsink/app/db.sqlite3 "select count(*) from events_event;"` 有没有涨。

@@ -1,6 +1,6 @@
 ---
 desc: 健康与观测怎么查（/api/health · diy2 ops health · /metrics · 前端 RUM）
-updated: 2026-12-11
+updated: 2026-12-15
 ---
 
 ## when
@@ -80,7 +80,10 @@ updated: 2026-12-11
 
 **前端（renderer）崩了 / 白了 / 点了没反应**，服务端指标看不见 —— 这条走前端监控：
 
-- 后台是 Sentry 协议；当前用法是自建 **Bugsink**（单进程 + SQLite，无 PG/Redis/Docker，`pip install bugsink`）
+- 后台是 Sentry 协议；当前用法是自建 **Bugsink**（单进程 + SQLite，无 PG/Redis/Docker）。
+  它的**生命周期由 dev 项目管**（2026-12-15 · #101：dev 启动即拉起 + 自愈，`./sha.sh bugsink`，说明见 `dev/docs/bugsink.md`）；
+  diy2 这边只在 `~/.diy2/services/bugsink/service.json`（`autoStart:false`）里留着 dsn / 端口，
+  服务在跑时 `/api/info` 的 `monitor` 取它（`apps/diy2/server/monitor-config.ts`）
 - **开关**：实例启动时给 `DIY_SENTRY_DSN`（服务端经 `/api/info` 的 `monitor` 字段下发给前端）。**不配就完全不启用**：不初始化、不挂钩子、不多一个请求
 - 四类事件：未捕获异常 / `unhandledrejection`（Sentry 默认集成）；**卡顿**（定时器漂移 >1s，10s 内不重复，「未响应」的 web 版）；手动 `reportError(err, ctx)`；面包屑 `breadcrumb(msg, data)`
 - dev 下可直接在控制台打：`window.__diyMonitor.reportError(new Error('x'), {where:'export'})` / `.breadcrumb('点了导出')`；`.lastDrift` 能看到最近一次漂移量

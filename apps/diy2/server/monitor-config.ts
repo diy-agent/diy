@@ -48,3 +48,43 @@ export async function resolveMonitorConfig(env: NodeJS.ProcessEnv, config: Diy2C
     const dsn = await runningServiceDsn(config.deviceHome, 'bugsink');
     return dsn === null ? null : configWith(env, config, dsn);
 }
+
+/** 按需重探的最小间隔（毫秒）：/api/info 每几秒被探一次，别每次都去查一遍服务状态 */
+const MONITOR_RECHECK_MS = 15_000;
+
+/**
+ * 带归属刷新的取值器：`get()` 给 `/api/info`，`refresh()` 给「服务起来」的事件回调。
+ *
+ * 为什么还要「按需」那一半：Bugsink 的管理已挪到 dev（#101），diy2 的受管服务巡检不再
+ * 为它触发 onEvent 刷新 —— 实例启动时 Bugsink 还没起来（或中途被 dev 起停）时，
+ * monitor 会永远停在 null。这里在`当前是 null`且距上次探 15s 时重探一次作兜底；
+ * 服务在跑的时候 DSN 已经拿到，不再重探（正常路径的代价为零）。
+ */
+export function liveMonitorConfig(
+    env: NodeJS.ProcessEnv,
+    config: Diy2Config,
+): { readonly get: () => MonitorConfig | null; readonly refresh: () => void } {
+    let now = monitorConfigOf(env, config);
+    let refreshing = false;
+    let checkedAt = 0;
+    const refresh = (): void => {
+        if (refreshing) return;
+        refreshing = true;
+        checkedAt = Date.now();
+        void resolveMonitorConfig(env, config)
+            .then((next) => {
+                now = next;
+            })
+            .finally(() => {
+                refreshing = false;
+            });
+    };
+    refresh();
+    return {
+        get: () => {
+            if (now === null && !refreshing && Date.now() - checkedAt >= MONITOR_RECHECK_MS) refresh();
+            return now;
+        },
+        refresh,
+    };
+}
