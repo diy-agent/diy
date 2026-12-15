@@ -79,6 +79,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
+    'scope-room-to-public': '27fdac94c8dd21fc', /* 111-scope-room-to-public.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
     'session-per-bot': 'c564b1bbf88813cf', /* 035-session-per-bot.ts */
