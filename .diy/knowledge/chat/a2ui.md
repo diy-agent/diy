@@ -1,0 +1,82 @@
+---
+desc: A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验
+updated: 2026-12-15
+---
+
+## 怎么发
+
+bot 在回复正文里写一个 `a2ui` 围栏代码块（`a2ui` / `a2ui-json` 都认），内容是 **A2UI 1.0 消息数组**（JSON）：
+
+1. `{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}}`
+2. `{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[…]}}`（扁平组件表：`id` 互引，必须有 `root`）
+3. `{"version":"1.0","updateDataModel":{"surfaceId":"s1","path":"/","value":{…}}}`
+
+`catalogId` 固定 `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`（= `basicCatalog.id`）。
+动态值统一写 `{"@path":"/x"}`（v0.9 的 `{path}` 另一套口径，别写）。
+前端 `A2uiBlock`（`pkgs.ts/ui/entity-chat/src/components/A2uiBlock.tsx`）识别围栏 → 用 `@a2ui/react` + Basic Catalog 画成真组件；
+JSON 不完整 / 校验失败 → 退回普通代码块 / 显示错误 + 原代码块。
+
+## 组件速查（Basic Catalog · 18 个 · 必填字段）
+
+Layout 7：`Row` `Column` `List` `Card` `Tabs` `Modal` `Divider`
+Content 5：`Text` `Image` `Icon` `Video` `AudioPlayer`
+Input 6：`Button` `TextField` `CheckBox` `ChoicePicker` `Slider` `DateTimeInput`
+
+- **Text**：`text`。`variant` 只有 `caption` | `body`。**没有字体加粗字段**（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）。`text` 里的 Markdown 会渲染（`###` / `**粗**` / `` `code` `` / 链接）。
+- **Image**：`url`；可选 `fit`(contain|cover|fill|none|scaleDown)、`variant`(icon|avatar|smallFeature|mediumFeature|largeFeature|header)、`description`。
+- **Icon**：`name`（如 `check` / `star` / `warning`）。
+- **Video**：`url`；可选 `posterUrl`。
+- **AudioPlayer**：`url`。
+- **Row / Column**：`children`（组件 id 数组，或模板 `{componentId, path}`）；可选 `justify` / `align` / `weight`。
+- **List**：`children`（同上）；可选 `direction`(vertical|horizontal) / `align`。
+- **Card**：`child`（单个组件 id）。
+- **Tabs**：`tabs: [{title, child}]`（child = 组件 id）。
+- **Modal**：`trigger` + `content`（都是组件 id）。
+- **Divider**：无必填；可选 `axis`(horizontal|vertical)。
+- **Button**：`child`（指向一个 Text 组件的 id，**不是 text 属性**）+ `action`（**必填**）；可选 `variant`(default|primary|borderless)。
+- **TextField**：`label` + `value`；可选 `variant`(shortText|longText|number|obscured)、`placeholder`。
+- **CheckBox**：`label` + `value`（绑 boolean）。
+- **ChoicePicker**：`options: [{label, value}]` + `value`（绑 string 数组，如 `{"@path":"/form/pick"}`）；可选 `variant`(multipleSelection|mutuallyExclusive)、`displayStyle`(checkbox|chips)、`filterable`。
+- **Slider**：`max` + `value`；可选 `min` / `steps` / `label`。
+- **DateTimeInput**：`value`（如 `"2026-12-15"` 或 `{"@path":"/form/date"}`）；可选 `enableDate` / `enableTime` / `label`。
+
+所有组件都有 `weight`（弹性权重，数字）与 `component`（组件名）。
+
+## 最小例子
+
+```a2ui
+[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[
+{"id":"root","component":"Column","children":["t1","b1"]},
+{"id":"t1","component":"Text","text":{"@path":"/title"}},
+{"id":"b1","component":"Button","variant":"primary","child":"b1t","action":{"event":{"name":"ping","context":{}}}},
+{"id":"b1t","component":"Text","text":"点我"}]}},
+{"version":"1.0","updateDataModel":{"surfaceId":"s1","path":"/","value":{"title":"你好"}}}]
+```
+
+## 避坑（实测踩过）
+
+- **别写 `weight:700` 当加粗**：它不是字重（只影响 Row/Column 里的 flex 权重）；Text 没有加粗字段。
+- **Button 的 `action` 必填**，形状只能是 `{"event":{"name":"…","context":{…}}}`（写 `{"name":…}` 会校验失败）。
+  点一下会把「（UI 操作）name + context（解析后的 @path 值）」发回房间并触发 bot 新一轮 —— 别用 Button 当纯装饰/弹层触发器。
+- **Modal 的 `trigger` 用 Row / Text**（不要用 Button，否则点一下既开弹层又发一条消息）。
+- **媒体 `url` 只收 `http(s):` 与 `data:`**；演示别用 ffmpeg 造素材再 base64 内嵌（占围栏约 1/3 token），用外链或跳过媒体。
+- 同一个 `surfaceId` 不能二次 `createSurface`（要改就用 `updateComponents` / `updateDataModel`）。
+- `A2uiBlock` 外层有 `.a2ui-scope`（已把 A2UI 色板对齐 diy 主题明暗）；组件内部配色不用自己操心。
+
+## 发之前校验（可选，几行代码）
+
+`@a2ui/web_core` 的 `MessageProcessor` + `basicCatalog` 可离线校验（不渲染、不写 UI）：
+
+```bash
+node --input-type=module -e '
+import {MessageProcessor} from "@a2ui/web_core";
+import {basicCatalog} from "@a2ui/web_core/catalogs/basic/v1";
+import {readFileSync} from "node:fs";
+const msgs = JSON.parse(readFileSync(process.argv[1], "utf8"));
+const p = new MessageProcessor([basicCatalog]);
+console.log(JSON.stringify(p.processMessagesWithErrors(msgs), null, 1));
+' /tmp/your-a2ui.json
+```
+
+（在仓库 / worktree 根跑才有 `node_modules`；空的 `[]` = 通过。2026-12-15：还没有 `diy2 a2ui check` 这种一键命令，这是待补的改进项。）

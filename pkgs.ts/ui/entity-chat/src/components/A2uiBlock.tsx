@@ -5,8 +5,9 @@
 // 这条 PoC 复用的是官方 @a2ui/react 渲染器 + Basic Catalog（Text / Row / Column /
 // Card / Button / TextField …），不自己造轮子。
 //
-// 协议是当前版 **A2UI 1.0**（skills/a2ui/SKILL.md：v0.8 已废弃；1.0 的渲染器与
-// MessageProcessor 从包根入口导入，只有 basic catalog 走 `/catalogs/basic/v1`）。
+// 协议是当前版 **A2UI 1.0**（v0.8 已废弃；1.0 的渲染器与 MessageProcessor 从包根入口导入，
+// 只有 basic catalog 走 `/catalogs/basic/v1`）。组件字段速查 / 避坑见仓库知识库
+// `.diy/knowledge/chat/a2ui.md`（bot 用 `diy2 facts get chat/a2ui` 取）。
 //
 // 消息怎么进聊天：bot 在回复正文里写一个 `a2ui` 围栏代码块，内容是 A2UI 1.0
 // 消息数组（createSurface → updateComponents → updateDataModel）。Markdown 的
@@ -107,7 +108,10 @@ export function A2uiBlock({
 
     return (
         <MarkdownContext.Provider value={renderMarkdown}>
-            <div className="a2ui-surface my-2 rounded-lg border border-border bg-card p-2.5" data-slot="a2ui-block">
+            <div
+                className="a2ui-surface a2ui-scope my-2 rounded-lg border border-border bg-card p-2.5"
+                data-slot="a2ui-block"
+            >
                 {surfaces.map((surface) => (
                     <A2uiSurface key={surface.id} surface={surface} />
                 ))}

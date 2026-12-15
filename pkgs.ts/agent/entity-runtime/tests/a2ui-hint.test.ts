@@ -20,6 +20,12 @@ describe('A2UI_HINT_BODY（聊天吐 UI · 1.0）', () => {
         expect(A2UI_HINT_BODY).toContain('v1_0/catalogs/basic/catalog.json');
     });
 
+    it('不再把 weight 说成字重（Text 没有加粗字段），并指向知识库速查', () => {
+        expect(A2UI_HINT_BODY).not.toContain('weight:700');
+        expect(A2UI_HINT_BODY).toContain('不是 font-weight');
+        expect(A2UI_HINT_BODY).toContain('chat/a2ui');
+    });
+
     it('例子本身带合法 catalogId 与 root（抄了就能画）', () => {
         expect(A2UI_HINT_BODY).toContain('"id":"root"');
     });

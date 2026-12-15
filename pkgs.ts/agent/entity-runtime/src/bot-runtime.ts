@@ -261,13 +261,15 @@ export const A2UI_HINT_BODY =
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
     'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
-    '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`（没有 h1/h2；加重用 `weight:700`）；' +
-    '按钮 action 必须写 `"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
+    '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**' +
+    '（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）；按钮 action 必须写 ' +
+    '`"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
+    '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`diy2 facts get chat/a2ui`）。' +
     '最小例子：\n```a2ui\n' +
     '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
     '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
     '{"id":"root","component":"Column","children":["t1","b1"]},' +
-    '{"id":"t1","component":"Text","weight":700,"text":"你好"},' +
+    '{"id":"t1","component":"Text","text":"你好"},' +
     '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
     '"action":{"event":{"name":"ping","context":{}}}},' +
     '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
