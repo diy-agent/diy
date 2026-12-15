@@ -597,11 +597,10 @@ export interface Store {
      *
      * 2026-12-10（u235 步 D）：`room_members` 这张拷贝表已删 —— 它存的东西
      * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
-     * 工作流房的成员由宿主按 `flow_runs` 现拼（`use: owner`），不经过这里。
      */
     /**
      * chatId → **这个会话那个 bot 的 id**（2026-12-14 #73：原先返回 `ChatMember[]`，恒一项）。
-     * task / project 房就是自己的 id；flow run 房是 owner bot。
+     * task / project 房就是自己的 id。
      */
     members(): Record<string, string>;
     setDelivery(delivery: DeliveryInput): Delivery;
@@ -1742,12 +1741,11 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     /**
      * 「这个 id 是什么东西」—— **由域表自己回答**（2026-12-11，u249 删掉 `entities` 之后）。
      *
-     * 以前这里查那张身份表；现在一个 id 只可能落在四个地方，按它们各自的真源问一遍：
-     * `tasks` → task、`projects` → project、`flow_runs.id` → workflow、`bots` → bot（用它的 type）。
-     * 四张表都不认 ⇒ 这个实体不存在（调用方原来也是这么用 `readEntity` 的）。
+     * 以前这里查那张身份表；现在一个 id 只可能落在三个地方，按它们各自的真源问一遍：
+     * `tasks` → task、`projects` → project、`bots` → bot（用它的 type）。
+     * 三张表都不认 ⇒ 这个实体不存在（调用方原来也是这么用 `readEntity` 的）。
      *
      * 为什么不再维护一张「身份登记处」：它记的 `type` 与域表逐行相同（生产不一致 0 条），
-     * 而一房一 bot 之后工作流房没有 bot 行 —— 想并进 bots 只能塞「没有 bot 的身份行」，
      * 等于换个名字把同一张表重造一遍（见 093-drop-entities）。
      */
     const readEntity = (id: string): EntityRecord | undefined => {
@@ -2467,8 +2465,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
 
     // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
     // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
-
-    // 旧工作流模板表已删（迁移 051）：新版 flow 用内置阶段模板（`server/flow.ts` 的 BUILTIN_FLOWS）
 
     return {
         db,

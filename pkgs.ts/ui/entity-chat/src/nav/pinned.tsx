@@ -13,7 +13,6 @@ import { ChatRow } from '../components/ChatRow';
 import { pinnedTasksOf } from '../model';
 import type { NavContext, NavSource } from '../nav';
 import { useChats } from '../store';
-import { WorkflowChildren } from './children';
 import { projectNamesOf } from './projects';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -97,15 +96,6 @@ function PinnedBlock({ context }: { context: NavContext }) {
                                     compact={false}
                                     // 任务从项目树挪到了这里（去重），归属只能写在行上
                                     tag={typeof projectId === 'string' ? projectNames.get(projectId) : undefined}
-                                    onRequestDelete={host.onRequestDelete}
-                                />
-                                {/* 置顶的任务**不在项目树里**，它名下的工作流子行只能画在这儿 ——
-                                    否则「置顶了自己常用任务」就等于「它的工作流在导航上消失」
-                                    （2026-12-06 真机实测：46 是置顶任务，它的 4 个 run 全掉进「未归属」）。 */}
-                                <WorkflowChildren
-                                    owner={task}
-                                    rooms={rooms}
-                                    compact={false}
                                     onRequestDelete={host.onRequestDelete}
                                 />
                             </div>

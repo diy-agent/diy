@@ -50,7 +50,7 @@ export const DEFAULT_PAGE = 'chat';
  * 一个原则：**壳认得的位置才有位置**，而不是地址里写什么就认什么。
  */
 // task / project 是 entity-chat 自己的实体页（2026-12-02 起 room 不再是对外地址）；
-// workflow 等业务页仍由宿主 registerPage 注册。
+// 其他业务页仍由宿主 registerPage 注册。
 const knownPages = new Set<string>([DEFAULT_PAGE, 'task', 'project']);
 
 export function registerPage(page: string): void {
@@ -216,14 +216,13 @@ export function chatAddressOf(room: { id: string }): NavAddress {
     return addressOf(DEFAULT_PAGE, room.id);
 }
 
-/** 对外暴露的实体页（用户 2026-12-02：「只有 task/workflow/project 等，room 不是地址」） */
-export const ENTITY_PAGES = ['task', 'project', 'workflow'] as const;
+/** 对外暴露的实体页（用户 2026-12-02：「只有 task/project，room 不是地址」） */
+export const ENTITY_PAGES = ['task', 'project'] as const;
 
-/** 只要能回答「我是谁、什么类型、这次 run 叫什么」就够 —— 域字段摊在行上（2026-12-11 u248） */
+/** 只要能回答「我是谁、什么类型」就够 —— 域字段摊在行上（2026-12-11 u248） */
 type ChatLike = {
     readonly id: string;
     readonly type: string;
-    readonly runId?: string;
 };
 
 /**
@@ -232,14 +231,9 @@ type ChatLike = {
  * 映射：
  *   · `task`     → `/task/<任务 id>`（task room 的 id 就是任务 id）
  *   · `project`  → `/project/<local>`（内部 id 是 `proj:<local>`，`proj:` 不进地址）
- *   · `workflow` → `/workflow/<runId>`（room 自己那个 uuid 不进地址）
- *   · 其他       → 退回 `/room/<id>`（没有实体身份的老容器，兜底）
+ *   · 其他       → 退回 `/chat/<id>`（没有实体身份的老容器，兜底）
  */
 export function entityAddressOf(room: ChatLike): NavAddress {
-    if (room.type === 'workflow') {
-        const runId = typeof room.runId === 'string' ? room.runId : '';
-        if (runId !== '') return addressOf('workflow', runId);
-    }
     if (room.type === 'task') return addressOf('task', room.id);
     if (room.type === 'project') return addressOf('project', room.id.replace(/^proj:/, ''));
     return addressOf(DEFAULT_PAGE, room.id);

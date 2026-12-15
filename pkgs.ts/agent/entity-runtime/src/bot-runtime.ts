@@ -37,7 +37,6 @@ import {
     type EventOrigin,
     type EventScope,
     type ProgressStage,
-    type WorkflowEventMeta,
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
@@ -57,7 +56,6 @@ import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
-import { stepResultTool } from './step-result';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from '@diy-agent/work';
@@ -232,17 +230,6 @@ export interface BotRuntimeDeps {
     hasVision?: (modelKey: string) => boolean;
     /** 覆盖附件路径推导（缺省 stored → `<home>/blobs/<relPath>`，linked → 原路径） */
     attachmentPath?: AttachmentPathOf;
-    /**
-     * 工作流步骤的结构化出口（`submit_step_result`）：
-     * 只有 workflow 房间、且房间声明了它，当前步骤的 bot 才会多这一个工具。
-     * 不传 = 普通房间（没有工作流这一步）。
-     */
-    stepReport?: (input: {
-        chatId: string;
-        botId: string;
-        verdict: 'pass' | 'reject';
-        reason: string;
-    }) => Promise<void> | void;
 }
 
 /**
@@ -267,7 +254,7 @@ export const JOB_HINT_BODY =
  * ## 为什么叫 BotRuntime 而不是 ChatActor
  *
  * 一房一 bot（#879 / #880）之后，「房间」剩下的只是**地址**：`chat.list` 的 id 指向一个
- * task / project / flow，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
+ * task / project，真正在跑的是那一个 bot 的会话。这个类管的正是那份会话 ——
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
  * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
  *
@@ -281,7 +268,7 @@ export class BotRuntime {
     private readonly log: TimelineLog;
     /**
      * 这个 bot 的会话上下文（2026-12-13，u269 批 2：一房一 bot 之后恒一条）。
-     * `key` = 成员的 botId —— 可能与房 id 不同（flow run 房挂 owner bot），见 `botKey`。
+     * `key` = 成员的 botId。
      */
     private session: { key: string; engine: TurnEngine } | undefined;
     /**
@@ -583,11 +570,7 @@ export class BotRuntime {
      * 「房间有谁」这个问题只剩一个答案 —— 就是自己。
      */
     bot(): Bot | undefined {
-        /*
-         * 成员里第一个（也是唯一那个）的 botId —— **不能拿 `this.id` 顶替**：
-         * 房 id 与 bot id 大多数时候相等，但 flow run 房（run id）挂的是 owner bot，
-         * 两者不同（`bots` 行按 bot id 存）。
-         */
+        /* **不能拿 `this.id` 顶替**：`bots` 行按 bot id 存，取的是会话的 botId */
         const identity = this.deps.bots().find((item) => item.id === this.deps.spec.botId);
         return identity === undefined ? undefined : this.inRoom(identity);
     }
@@ -725,11 +708,6 @@ export class BotRuntime {
          */
         awaitRecipients?: boolean;
         /**
-         * 工作流元数据（父字段，2026-12-03）：这条属于哪次运行的哪个工件 / 哪一步。
-         * 非工作流的消息不传。
-         */
-        workflow?: WorkflowEventMeta;
-        /**
          * 谁读得到（事件信封，2026-11-30）：缺省按消息类型推导（`sourceOf` 那边的兼容表）。
          * 工作流要显式给：给 bot 的指令是 `room`（它自己读得到），系统状态是 `ui`（只给人看）。
          */
@@ -784,7 +762,6 @@ export class BotRuntime {
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
             source: sourceOf(input.author),
             scope: input.scope ?? 'public',
-            ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             target: {
                 how: 'mention',
                 text,
@@ -812,8 +789,6 @@ export class BotRuntime {
                 messageId: saved.id,
                 turn: turn.turn,
                 turnId: turn.turnId,
-                // 工作流归属跟着**公共条目**走（2026-12-04）：bot 这一轮的产出要能按 stepRunId 反查
-                ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
                 // 机器事件：回放 / ingest 时同样只产 notify 段，不变成一条“人话”（a4）
                 ...(input.notify === undefined ? {} : { notify: input.notify }),
                 // 跨房间来源：落在条目上，非收件人 ingest / 重启重投也读得到（a3）
@@ -987,11 +962,7 @@ export class BotRuntime {
          */
         const resumed = new Map<string, Turn>();
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
-            /*
-             * **按目标 bot 甄别**（2026-12-10，u57）：房间级状态只覆盖「bot id = 房间 id」的
-             * 那类房（任务 / 项目）。工作流房的 bot 是 `<runId>:<stage>`，它的暂停/停止记在
-             * 自己身上 —— 所以这里逐条看「要投给谁、它停没停」，而不只看房间。
-             */
+            /* 逐条看「要投给谁、它停没停」，而不只看房间（按目标 bot 甄别，u57） */
             const targetState = this.deps.store.chatStatusOf(delivery.botId);
             if (targetState !== 'active') {
                 this.deps.store.setDelivery({
@@ -1823,25 +1794,6 @@ export class BotRuntime {
                                 };
                       })(),
                   });
-        // 工作流房间：当前步骤的 bot 多一个结构化出口 —— 一步的结局是**工具参数**，不是正文。
-        if (tools !== undefined && this.deps.spec.type === 'workflow' && this.deps.stepReport !== undefined) {
-            const report = this.deps.stepReport;
-            const data = this.deps.spec.data;
-            const currentStep = typeof data['cursor'] === 'string' ? data['cursor'] : '';
-            const stepBots = (data['stepBots'] ?? {}) as Record<string, string>;
-            tools.submit_step_result = stepResultTool({
-                chatId: this.id,
-                botId,
-                // 宽松：只要是本 run 的某个步骤 bot 就放行 —— 严格校验在服务端 onStepReport
-                // （那里查 step_runs 这个真相）。这里卡死过一次：room.data 是投影，
-                // 进程重启后 stepBots 丢了 → 永远报「当前步骤不是 xxx」（2026-12-03）。
-                isCurrent: (candidate: string) =>
-                    stepBots[currentStep] === candidate ||
-                    Object.values(stepBots).includes(candidate) ||
-                    Object.values(stepBots).length === 0,
-                onResult: (input) => report(input),
-            });
-        }
         return tools;
     }
 
@@ -2040,11 +1992,8 @@ export class BotRuntime {
         const ctx = createRoomContext({
             spec: this.deps.spec,
             cwd,
-            // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data，工作流房查 owner
-            dirs: dirsOfRoom({
-                spec: this.deps.spec,
-                chatOf: (id) => this.deps.store.listChats().find((room) => room.id === id),
-            }),
+            // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
+            dirs: dirsOfRoom({ spec: this.deps.spec }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),

@@ -44,31 +44,6 @@ describe('cwdOfRoom：回退链顺序（u216）', () => {
         expect(dir).toBe('/tmp/explicit');
     });
 
-    it('② 工作流房：所属项目目录**压过**进程启动目录（本次裁定）', () => {
-        // 现场：从主仓起的 lab（launch=/Users/ccc/git/diy/diy），而 run 属于某个项目
-        const dir = cwdOfRoom(room('workflow', { ownerType: 'project', ownerId: 'proj:dev' }), {
-            ...deps({
-                launchDir: '/tmp/main-repo',
-                botData: (id) => (id === 'proj:dev' ? { data: { dir: '/tmp/dev-repo' } } : undefined),
-            }),
-        });
-        expect(dir).toBe('/tmp/dev-repo');
-    });
-
-    it('② 工作流房：owner 是 task 时用任务的 workspace，也压过启动目录', () => {
-        const dir = cwdOfRoom(room('workflow', { ownerType: 'task', ownerId: 'task:1' }), {
-            ...deps({ launchDir: '/tmp/main-repo', taskDir: (id) => (id === 'task:1' ? '~/work/repo' : undefined) }),
-        });
-        expect(dir).toBe(home('work', 'repo'));
-    });
-
-    it('② 老数据：没有 ownerType 时退回 taskId 字段（仍然压过启动目录）', () => {
-        const dir = cwdOfRoom(room('workflow', { taskId: 'task:old' }), {
-            ...deps({ launchDir: '/tmp/main-repo', taskDir: () => '/tmp/old-task' }),
-        });
-        expect(dir).toBe('/tmp/old-task');
-    });
-
     it('③ 任务房：父项目目录压过启动目录', () => {
         const dir = cwdOfRoom(room('task', { projectId: 'proj:1' }), {
             ...deps({ launchDir: '/tmp/main-repo', projectDir: () => '/tmp/project' }),
@@ -77,14 +52,14 @@ describe('cwdOfRoom：回退链顺序（u216）', () => {
     });
 
     it('④ 兜底：全都查不到时才用进程启动目录（这一步不删，发布形态靠它）', () => {
-        const dir = cwdOfRoom(room('workflow', { ownerType: 'project', ownerId: 'proj:gone' }), {
+        const dir = cwdOfRoom(room('task', {}), {
             ...deps({ launchDir: '/tmp/main-repo' }),
         });
         expect(dir).toBe('/tmp/main-repo');
     });
 
     it('④ 连启动目录都没有 → undefined（调用方自己决定没有 cwd 怎么办）', () => {
-        expect(cwdOfRoom(room('workflow', {}), deps())).toBeUndefined();
+        expect(cwdOfRoom(room('task', {}), deps())).toBeUndefined();
     });
 
     it('`~/x` 一律展开成真的家目录（不能把波浪号交给 spawn）', () => {

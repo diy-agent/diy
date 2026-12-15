@@ -66,7 +66,7 @@ export function recordDuration(name: string, labels: readonly string[], seconds:
  * 给 RPC handlers 的叶子函数包一层耗时记录，返回同形状的新对象（不改原对象）。
  * handlers 是 `{ rooms: { list: fn }, bots: { update: fn } }` 这种嵌套对象；
  * 只包函数叶子，方法名 = 路径 join('.')（chat.list），**不含任何 id 参数**（无高基数）。
- * 只对 unary（返回 Promise 的函数）计时；流式 generator 由 flow 层自行打点。
+ * 只对 unary（返回 Promise 的函数）计时；流式 generator 自行打点。
  */
 /**
  * RPC 失败时的出口（`wrapHandlers` 调的）。

@@ -53,7 +53,7 @@ export interface GlobalChrome {
      * 另外两颗按下去只能进、回不去，用户得自己找房间（2026-11-30 用户裁）。
      */
     backToRoomId?: string | undefined;
-    /** 「回到刚才那间房」的目标地址（实体地址：/task /project /workflow —— room 不对外暴露 URL） */
+    /** 「回到刚才那间房」的目标地址（实体地址：/task /project —— room 不对外暴露 URL） */
     backToAddress?: NavAddress | undefined;
     /** 活动区那颗「后台任务」点击后要打开的（作业面板不挂任何页，没房间时也要能开） */
     onOpenJobs: () => void;
@@ -132,7 +132,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                 },
                 {
                     // 主题与明暗（2026-12-02 用户）：**公共按钮**，从对话区工具条移到标题栏最右端 ——
-                    // 任何页（含没有对话区的 /workflow/:id）都该能改主题，它不属于聊天。
+                    // 任何页都该能改主题，它不属于聊天。
                     id: 'theme',
                     label: '主题与明暗',
                     glyph: <ThemePicker inBar />,

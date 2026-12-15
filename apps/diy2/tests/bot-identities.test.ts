@@ -41,10 +41,10 @@ describe('房间身份表', () => {
         expect(botIdentitiesOf(store).find((item) => item.id === botId)?.name).toBe('把机器人配置删掉');
     });
 
-    it('认不出依附对象时退成 bot（阶段 bot 的 domainId 不是房间）', () => {
+    it('认不出依附对象时退成 bot（domainId 不是房间 id）', () => {
         const store = openStore(':memory:');
-        const stageBot = store.ensureBot('flow-stage', 'fl-abc:dev');
-        const bot = botIdentitiesOf(store).find((item) => item.id === stageBot);
+        const botId = store.ensureBot('plugin', 'plugin:x:1');
+        const bot = botIdentitiesOf(store).find((item) => item.id === botId);
         expect(bot?.name).toBe('bot');
     });
 

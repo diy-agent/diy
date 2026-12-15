@@ -18,7 +18,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
 
-import type { CompactEstimate, EventOrigin, TurnPricing, WorkflowEventMeta } from '@diy-agent/protocol';
+import type { CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
@@ -408,8 +408,6 @@ interface QueueItem {
     entry?: TimelineEntry;
     /** 已经在上下文里（崩溃恢复的日志回放）：本轮不再追加一条 user 消息 */
     alreadyInContext?: boolean;
-    /** 这条消息带来的工作流归属：本轮产出**全部**继承它（见 turnMeta） */
-    workflow?: WorkflowEventMeta;
     resolve: () => void;
 }
 
@@ -440,12 +438,6 @@ export class TurnEngine {
      * （实测：新开页面拿不到当前值，退化成「本轮跑了 ≥180s 就报疑似卡住」，2026-12-13）。
      */
     private liveProgress: { turnId: string; watch: ProgressWatch } | null = null;
-    /**
-     * 本轮要带的 workflow 归属（2026-12-04）：从唤醒这一轮的 QueueItem 上取，
-     * 本轮产出的 assistant / notice / error 条目都附上它 —— 工作流左栏点执行记录
-     * 才能按 `stepRunId` 反查到 bot 自己的回复，而不是只落到那条启动指令。
-     */
-    private turnMeta: WorkflowEventMeta | undefined;
     private steering: Experimental_Steering | null = null;
     private abort: AbortController | null = null;
     /** 已被压缩掉的早期消息条数 */
@@ -1080,7 +1072,6 @@ export class TurnEngine {
                     turn: input.turn,
                     entry: input.entry,
                     alreadyInContext,
-                    ...(input.entry?.workflow === undefined ? {} : { workflow: input.entry.workflow }),
                     resolve,
                 });
                 this.emit({ type: 'delivery', messageId: input.messageId, state: 'pending' });
@@ -1116,27 +1107,15 @@ export class TurnEngine {
             turn: input.turn,
             entry: input.entry,
             alreadyInContext,
-            ...(input.entry?.workflow === undefined ? {} : { workflow: input.entry.workflow }),
             resolve,
         });
         void this.pump();
         return promise;
     }
 
-    /**
-     * 发一条 item 事件，并把本轮的 workflow 归属附上（2026-12-04）。
-     *
-     * 为什么在这一层统一做：item 由 projector / 工具回填等多处产生，逐处加 meta 漏一个
-     * 就有一条消息点不到。入口只有一个，漏不掉。
-     */
+    /** 发一条 item 事件（入口只有一个，投影 / 工具回填等多处都走它） */
     private emitItem(item: Item): void {
-        this.emit({
-            type: 'item',
-            item:
-                this.turnMeta === undefined || item.workflow !== undefined
-                    ? item
-                    : { ...item, workflow: this.turnMeta },
-        });
+        this.emit({ type: 'item', item });
     }
 
     /**
@@ -1311,8 +1290,6 @@ export class TurnEngine {
          */
         let postCompactInstruction: string | undefined;
         this.turnNow = turn.turn;
-        // 这一轮的归属（工作流）：唤醒它的那条消息带什么，本轮产出就带什么
-        this.turnMeta = items.find((item) => item.workflow !== undefined)?.workflow;
         // 这一轮的起止时刻：**一个来源**（广播、turn.end、界面消息头 / 结算行全从这里来）。
         // 不让客户端各自 `Date.now()`：跨刷新、跨 surface 的两个数字必须说的是同一件事。
         const startedAt = Date.now();

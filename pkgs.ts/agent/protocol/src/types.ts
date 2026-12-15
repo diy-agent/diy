@@ -27,8 +27,7 @@ export type { AttachmentRef };
  *
  * 暂停 / 停止是**房间自己**的能力：它是容器的属性，不属于任何一种房间类型。
  * 唯一当前的消费者是启动续跑（`recover()`）—— paused / stopped 的房间不重投
- * 未投递消息。工作流只是把房间设成 paused（见 server/workflow.ts 的 pauseRun），
- * 通用层不认识工作流。
+ * 未投递消息。
  */
 export type ChatStatus = 'active' | 'paused' | 'stopped';
 
@@ -54,9 +53,7 @@ export interface Chat {
     /**
      * 这段会话**属于哪个 bot**（2026-12-14 #73：取代原来的 `members: ChatMember[]`）。
      *
-     * 一房一 bot 之后成员表恒为一项，但 `id` 与 `botId` **不全等**：task / project 房是同一个 id，
-     * flow run 房（id = run id）挂的是 owner bot（用户 2026-12-14 确认）。
-     * 所以这一列不能省 —— 它是「谁来应答 / 谁的会话」的唯一来源。
+     * 这一列是「谁来应答 / 谁的会话」的唯一来源。
      */
     botId: string;
 }
@@ -78,30 +75,16 @@ export type ChatLike = Pick<Chat, 'id' | 'type' | 'botId'>;
  * 下面这些是**已知**的键（各自真源见注释）；未知键允许存在（`type` 是开放字符串），用不到别读。
  */
 export interface ChatView extends ChatLike {
-    /** 名字：任务 / 工作流叫 `title`，项目叫 `name`（真源各自的叫法不同，不强行统一） */
+    /** 名字：任务叫 `title`，项目叫 `name`（真源各自的叫法不同，不强行统一） */
     title?: string;
     name?: string;
     status?: string;
-    ownerType?: string;
-    ownerId?: string;
     projectId?: string;
     dir?: string;
     number?: number;
     /** 任务正文 / 说明 */
     body?: string;
     desc?: string;
-    /** 工作流：所属 run / 为什么停下 / 进行到第几阶段 */
-    runId?: string;
-    reason?: string;
-    cursor?: string;
-    stageIndex?: number;
-    stageTotal?: number;
-    currentStageName?: string;
-    /** 工作流：齿轮档（auto / manual）、轮次、验收计数 */
-    gear?: string;
-    round?: number;
-    acceptanceTotal?: number;
-    acceptanceDone?: number;
     /** 完成 / 置顶时刻（毫秒） */
     closedAt?: number;
     pinnedAt?: number;
@@ -188,30 +171,6 @@ export type EventSource =
 export type EventScope = 'trace' | 'self' | 'public' | 'ui';
 
 /**
- * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
- *
- * 为什么留**父字段**而不是平铺 `runId/unitId/nodeId`：以后还会有别的 module 往消息上挂
- * 结构化上下文（issue / email / cron 触发、作业归属…）。平铺的结果是一堆前缀散字段，
- * 读的人不知道哪些是一组；收在 `workflow: {...}` 下，一眼看出「这是工作流那一组」，
- * 加新 module 也只是多一个同级键。
- */
-export interface WorkflowEventMeta {
-    readonly runId: string;
-    /** 这条是哪个工件（工件 × 节点的执行）—— 没有就是 run 级（plan / agg / 验收） */
-    readonly unitId?: string | null;
-    /** 哪一步（模板里的节点 id） */
-    readonly nodeId?: string;
-    /**
-     * 哪一次执行（`step_runs.id`）。
-     *
-     * 为什么必须有：同一工件同一步会被打回重跑，`(unitId, nodeId)` 两次完全一样 ——
-     * 只有执行记录 id 能区分「这是第 1 次还是第 2 次」。卡片展开、成本归集都靠它。
-     * （轮次用 Item 顶级的 `turnId`，不在这里重复。）
-     */
-    readonly stepRunId?: string;
-}
-
-/**
  * 跨房间消息的来源（2026-12-01）。**必须带 botId**：没有它，接收方没法回给发起者
  * （只知道“来自某个房间”是不够的）。
  */
@@ -270,8 +229,6 @@ interface ItemBase {
     source?: EventSource;
     scope?: EventScope;
     target?: EventTarget;
-    /** 工作流元数据（父字段，见 `WorkflowEventMeta`）。非工作流的消息没有它。 */
-    workflow?: WorkflowEventMeta;
     /**
      * 跨房间消息的来源（2026-12-01）：这条是从**哪个房间的哪条**转过来的。
      *
@@ -1290,10 +1247,9 @@ export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
  */
 export interface BotRow {
     chatId: string;
-    /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
+    /** 房间标题（任务标题 / 项目名） */
     roomTitle: string;
-    /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */
-    roomType: 'task' | 'project' | 'workflow';
+    roomType: 'task' | 'project';
     botId: string;
     botName: string;
     botColor: string;

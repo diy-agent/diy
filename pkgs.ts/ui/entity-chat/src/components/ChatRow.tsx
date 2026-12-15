@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { entityAddressOf, formatAddress, chatAddressOf } from '../address';
+import { formatAddress, chatAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -28,8 +28,6 @@ import {
     roomTitle,
     taskNumberOf,
     taskStatusOf,
-    workflowStageText,
-    workflowStateText,
     type Chat,
 } from '../model';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -103,22 +101,8 @@ export interface ChatRowProps {
  * 包装如果再套一层 `memo(ChatRow)`，行的内层渲染就数不到了 —— 量到的永远是“父级穿透”
  * 那一半，而真正要证的恰恰是「这一行自己该不该进 render」。
  */
-/**
- * 点一行去哪。
- *
- * 工作流 room 的落点是**它自己独立的页** `/workflow/<runId>`（2026-12-07 用户：
- * 「挂在的 flow 链接改回显示独立 flow 页面，不要包含在 task 页面里了」）。
- * 它不打开任务页里的 tab —— 工作流有自己的页面（阶段条 / 需求文档 / 验收 / 对话），
- * 任务页只保留「这个容器跑过哪些 run」的列表入口。
- */
+/** 点一行去哪 */
 function openRoom(room: Chat): void {
-    if (room.type === 'workflow') {
-        const runId = typeof room.runId === 'string' ? room.runId : '';
-        if (runId !== '') {
-            navigate(entityAddressOf(room));
-            return;
-        }
-    }
     actions.select(room.id);
 }
 
@@ -164,24 +148,7 @@ export function ChatRowView({
     // **聚合子任务**的运行态（子行自己会亮，同一个状态在树上出现两次，还被读成“项目在跑”）；
     // 这里只看这个项目房间自己的状态。
     const isProject = room.type === 'project';
-    /**
-     * 工作流 room：它是**任务下面的一行**（见 `nav/children.tsx`），不是与任务并列的容器。
-     * 行上的东西因此要按「一次运行」说话：名字固定「工作流」（目标名在父行上，不重复），
-     * 行尾说状态（运行中 / 已暂停 / 已完成 / 已中止）。
-     */
-    const isWorkflow = room.type === 'workflow';
     const isTask = room.type === 'task';
-    /**
-     * 工作流行要说的三件事（2026-12-06 用户：「workflow room 的状态也要提示出来，
-     * 和任务的提示类似，要完整提示」）：
-     *   · `workflowStateLabel` —— 一句话状态（`pending` 时换成原因：「等你处理」/「这一步失败了」…）；
-     *   · `workflowStage` —— 跑到第几段 / 共几段 + 段名（`2/6 · 评审`）；
-     *   · `workflowAgo` —— 多久没动了（下面那颗时间走的是通用的 `activityAgo`，同一个源）。
-     * 三个都**只进 `title`**（悬停看全文）：导航行不再挂状态胶囊（2026-12-06 用户第二条），
-     * 行内只留「错误 / 未读 / ask 等」这些要人管的核心标记，与任务行同构。
-     */
-    const workflowStateLabel = workflowStateText(room);
-    const workflowStage = workflowStageText(room);
     const running = useRunningOf(room.id) > 0;
     /**
      * 排队中的投递（含重启后的待续跑）。与 `running` 同一个口径：项目房间自己的投递也算。
@@ -211,33 +178,8 @@ export function ChatRowView({
     const number = taskNumberOf(room);
     // 真地址：中键新标签页 / 右键复制链接由浏览器提供，别再拿 onClick 假装。
     //
-    // 工作流 room 的地址是**它自己的独立页**（`/workflow/<runId>`，见 `entityAddressOf`）；
-    // 其余行保持 `/room/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
-    const href = isWorkflow ? formatAddress(entityAddressOf(room)) : formatAddress(chatAddressOf(room));
-    /**
-     * 工作流行的悬停全文：状态 + 阶段 + 验收进度 + 打回次数。
-     *
-     * 与任务行的悬停同一个用途（「完整提示」）：任务说「几个成员出错 / 在跑 / 排队 / 未读」，
-     * 工作流该说的是**这次跑到哪、卡在等谁** —— 它没有 bot 席位那一套，硬套任务的字段只会胡写。
-     */
-    const workflowTitleSuffix = isWorkflow
-        ? [
-              workflowStateLabel === undefined ? '' : `（${workflowStateLabel}）`,
-              workflowStage === undefined ? '' : `（${workflowStage}）`,
-              (() => {
-                  const total = room.acceptanceTotal;
-                  const done = room.acceptanceDone;
-                  return typeof total === 'number' && total > 0
-                      ? `（验收 ${String(typeof done === 'number' ? done : 0)}/${String(total)}）`
-                      : '';
-              })(),
-              (() => {
-                  const round = room.round;
-                  return typeof round === 'number' && round > 0 ? `（打回 ${String(round)} 次）` : '';
-              })(),
-              room.gear === 'manual' ? '（干预中：bot 不会自己推进）' : '',
-          ].join('')
-        : '';
+    // 行保持 `/room/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
+    const href = formatAddress(chatAddressOf(room));
 
     // 收起态（rail 56px）：**只留一个图标**。形状 = 容器种类（任务 open/closed，项目 =
     // 文件夹），状态装饰（出错红 / 在跑呼吸）两种容器一样有。行本身是链接，所以状态只能
@@ -251,7 +193,7 @@ export function ChatRowView({
                     event.preventDefault();
                     openRoom(room);
                 }}
-                title={`${room.type}：${roomTitle(room)}${workflowTitleSuffix}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
+                title={`${room.type}：${roomTitle(room)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
                     active
                         ? 'bg-sidebar-accent text-sidebar-accent-foreground'
@@ -360,42 +302,15 @@ export function ChatRowView({
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">#{number}</span>
             )}
 
-            {isWorkflow ? (
-                /*
-                 * 工作流行的标题（2026-12-06 用户）：**双击可改**，与任务行同一个交互。
-                 *
-                 * 以前这里是个只读的 `<a>`，名字只能由起跑那句需求原话自动派生 —— 于是
-                 * 侧栏上几条 run 分不出谁是谁（标题都是需求前缀，截断后全一样）。
-                 * 真源是 `flow_runs.title`，改名走 `flow.rename`（不写 room.data：那是投影）。
-                 *
-                 * `mode="double"` + `href`：单击照旧导航（新标签页 / 复制链接交给浏览器），
-                 * 双击进入编辑 —— 与 `EditableName` 在任务行上的行为完全一致。
-                 */
-                <EditableName
-                    value={roomTitle(room)}
-                    mode="double"
-                    editing={renaming}
-                    onEditingChange={setRenaming}
-                    onClick={() => openRoom(room)}
-                    href={href}
-                    title={`${roomTitle(room) === '' ? '工作流' : roomTitle(room)}${workflowTitleSuffix}（双击改名）`}
-                    onCommit={(next) => {
-                        const runId = typeof room.runId === 'string' ? room.runId : '';
-                        if (runId === '') return;
-                        void actions.renameWorkflowRun(runId, next);
-                    }}
-                />
-            ) : (
-                <EditableName
-                    value={roomTitle(room)}
-                    mode="double"
-                    editing={renaming}
-                    onEditingChange={setRenaming}
-                    onClick={() => openRoom(room)}
-                    href={href}
-                    onCommit={(next) => void actions.renameRoom(room.id, next)}
-                />
-            )}
+            <EditableName
+                value={roomTitle(room)}
+                mode="double"
+                editing={renaming}
+                onEditingChange={setRenaming}
+                onClick={() => openRoom(room)}
+                href={href}
+                onCommit={(next) => void actions.renameRoom(room.id, next)}
+            />
 
             {/* 归属 tag（现在只有置顶区传）：任务从项目树挪进置顶区之后，项目名是它唯一定位不了的
                 信息 —— 跨项目列表里两个项目下都叫「修个 bug」的任务光看名字分不清。
@@ -408,25 +323,6 @@ export function ChatRowView({
                     {tag}
                 </span>
             )}
-
-            {/* 工作流的状态与进度（2026-12-06 用户：「workflow room 的状态也要提示出来，
-                和任务的提示类似，要完整提示」）。
-                两枚小胶囊，各说一件事 —— 与侧栏那条「一个形状只说一件事」的规矩一致：
-                  · 状态：pending 时说的是**原因**（等你处理 / 这一步失败了 / 已停工…），
-                    因为「搁置」一个词盖了五种完全不同的处境；
-                  · 阶段：`2/6 · 评审`，回答「跑到哪了」。
-                颜色跟状态图标（`StatusGlyph` 的 `WORKFLOW_INK`）同一个色系；
-                运行中的那几次还有图标上的呼吸点，这里不重复画。 */}
-            {/*
-             * **导航行不显示状态文字**（2026-12-06 用户：「导航栏 flow 不要显示文字状态，
-             * 只显示当前错误/未读/ask 审批等核心信息，和任务同构，不要乱显示其他信息」）。
-             *
-             * 以前这里挂两枚胶囊（状态词 + `1/5 · 实现`），而状态词在 `pending` 时还说原因
-             * （「干预中：等你处理」）—— 一列里同一段字反复出现，把标题挤成省略号，
-             * 而它想说的「要不要我动手」完全可以用图标颜色 / 标记说清。
-             * 完整状态（第几段 / 验收 / 打回次数）全部留在 title 悬停里（`workflowTitleSuffix`）
-             * 与工作流页头上 —— 导航只回答「哪一条、有没有事」。
-             */}
 
             {isProject && collapsed && (openTaskCount ?? 0) > 0 && (
                 <span
@@ -461,7 +357,7 @@ export function ChatRowView({
                 没聊过的任务显示「—」。
                 工作流行**不显示**：它行尾已经够挤（状态要进悬停），而这个时间对「要不要现在点进去」
                 没有帮助（run 的活跃度看那颗呼吸点就够了）。 */}
-            {!isProject && !isWorkflow && (
+            {!isProject && (
                 <span
                     title={
                         activityAt === undefined
@@ -488,7 +384,7 @@ export function ChatRowView({
             {/* 工作流行没有行尾动作：置顶 / 关闭 / 重命名 / 删除对它都不成立（它不是任务，
                 也不是能单独删的容器 —— 它「存在」的证据就是 `flow_runs` 里那一行，
                 重启后 `listChats` 会把它重新读成一个条目）。 */}
-            {!isWorkflow && (
+            {(
                 <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                     {isProject && onCreateTask !== undefined && (
                         <Button

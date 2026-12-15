@@ -96,7 +96,7 @@ export function $createSkillChipNode(text: string): SkillChipNode {
 export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格，光标落到空格后 */
     insertSkill: (name: string) => void;
-    /** 插纯文本（`/workflow/<id> ` 这类不是 chip 的命令） */
+    /** 插纯文本（不是 chip 的命令） */
     insertText: (text: string) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
     clear: () => void;

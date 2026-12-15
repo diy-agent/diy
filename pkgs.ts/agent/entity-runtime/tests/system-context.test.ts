@@ -416,23 +416,11 @@ describe('dirs 节：目录三层（##213/214）', () => {
         expect(system).not.toContain('project: ');
     });
 
-    it('dirsOfRoom：工作流房取 owner 的目录（自己没有那两个字段）', () => {
-        const owner = {
-            id: 'task:t-1',
-            data: { dir: '/repo/main', taskDir: '/home/tasks/t-1' },
-        };
-        const dirs = dirsOfRoom({
-            spec: { id: 'fl-1-room', type: 'workflow', data: { ownerType: 'task', ownerId: 'task:t-1' } },
-            chatOf: (id) => (id === 'task:t-1' ? owner : undefined),
-        });
-        expect(dirs).toEqual({ project: '/repo/main', home: '/home/tasks/t-1' });
-    });
-
     it('dirsOfRoom：任务房直接读自己快照好的 data；没有字段就整项不给', () => {
-        expect(
-            dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } }, chatOf: () => undefined }),
-        ).toEqual({ project: '/repo/x' });
-        expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} }, chatOf: () => undefined })).toEqual({});
+        expect(dirsOfRoom({ spec: { id: 'task:t-2', type: 'task', data: { dir: '/repo/x' } } })).toEqual({
+            project: '/repo/x',
+        });
+        expect(dirsOfRoom({ spec: { id: 'task:t-3', type: 'task', data: {} } })).toEqual({});
     });
 });
 

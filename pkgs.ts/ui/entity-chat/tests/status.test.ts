@@ -53,7 +53,7 @@ describe('StatusGlyph —— 任务状态图标与运行提示分开表达', () 
 });
 
 describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁）', () => {
-    it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的工作流都不上色', () => {
+    it('默认都是本色（次要色）：项目 / 任务 open / 任务 closed / 运行中的任务都不上色', () => {
         const project = renderToStaticMarkup(createElement(StatusGlyph, { room: room('p', 'project') }));
         const open = renderToStaticMarkup(createElement(StatusGlyph, { room: room('o', 'task', { status: 'open' }) }));
         const closed = renderToStaticMarkup(
@@ -61,7 +61,7 @@ describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁
         );
         const running = renderToStaticMarkup(
             createElement(StatusGlyph, {
-                room: room('w', 'workflow', { status: 'running' }),
+                room: room('r', 'task', { status: 'open' }),
                 running: true,
             }),
         );
@@ -72,29 +72,11 @@ describe('导航行图标颜色 —— 三种容器同构（2026-12-06 用户裁
         }
     });
 
-    it('只有「要人管」才上色：出错 = 问题色；等你处理 / 失败也各有自己的色', () => {
+    it('只有「要人管」才上色：出错 = 问题色', () => {
         const broken = renderToStaticMarkup(
             createElement(StatusGlyph, { room: room('b', 'task', { status: 'open' }), broken: true }),
         );
         expect(broken).toContain('text-rose-400');
-
-        const failed = renderToStaticMarkup(createElement(StatusGlyph, { room: room('f', 'workflow', { status: 'failed' }) }));
-        expect(failed).toContain('text-rose-400');
-
-        const waiting = renderToStaticMarkup(
-            createElement(StatusGlyph, {
-                room: room('h', 'workflow', { status: 'pending', reason: 'human_stage' }),
-            }),
-        );
-        expect(waiting).toContain('text-amber-400');
-
-        // 「在处理中」不是要人管：本色
-        const busy = renderToStaticMarkup(
-            createElement(StatusGlyph, {
-                room: room('r', 'workflow', { status: 'pending', reason: 'bot_running' }),
-            }),
-        );
-        expect(busy).toContain('text-muted-foreground');
     });
 });
 
