@@ -825,7 +825,7 @@ function isKnown(address: NavAddress, rooms: Chat[]): boolean {
     // 房间还没加载完：先认这个地址，等 refresh 拿到列表再校正（否则首屏直接贴
     // `/task/xxx` 会被当成坏地址、落到空态）
     if (rooms.length === 0) return true;
-    // 实体页（task / project / workflow）：要能在房间列表里反查到容器
+    // 实体页（task / project）：要能在房间列表里反查到容器
     if ((ENTITY_PAGES as readonly string[]).includes(address.page)) {
         return roomOfEntityAddress(address, rooms) !== undefined;
     }
@@ -1132,7 +1132,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
         // 发一次「变了」的信号。`pickAddress` 多数分支会给旧对象，但 fallback / 首屏那条
         // 每次都新建，所以在这里兜住。
         address: sameAddress(state.address, address) ? state.address : address,
-        // 实体页的地址里是**实体 id**（任务 id / runId / 项目名），要反解成容器 id
+        // 实体页的地址里是**实体 id**（任务 id / 项目名），要反解成容器 id
         selectedId: roomOfEntityAddress(address, rooms)?.id ?? (address.page === DEFAULT_PAGE ? address.id : ''),
         // 轮询成功不该抹掉用户还没看到的错误（改名失败这类和「服务端在不在」无关）
         error: opts.keepError === true ? state.error : undefined,
@@ -1298,7 +1298,7 @@ export const actions = {
                 : target;
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
-        // 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题
+        // 地址里的 id 是**实体 id**（任务 id / 项目名），要反解成容器 id 才能订话题
         const chatId =
             roomOfEntityAddress(next, state.rooms)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）

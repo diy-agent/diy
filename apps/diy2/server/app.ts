@@ -2191,19 +2191,6 @@ export async function createDiy2App(opts: {
                             ? []
                             : parseAttachmentRefs(input.attachments, 'chat.attachments');
                     if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
-                    /**
-                     * 工作流房间：人的话投给**当前步的 bot**（2026-12-03 用户改口径）。
-                     *
-                     * 之前是「节点空闲 → quiet 只留痕」：用户实测发了话没人理、界面上也看不出
-                     * 到底发生了什么（「无法对话发言吗？」）。现在一律投递：
-                     *   · 节点在跑 → 并进当前轮（steer），不额外起一轮；
-                     *   · 空闲 → 起一轮让它回应，人能拿到反馈；
-                     *   · 文本里带 @ → 交给 `route()` 解析（点名优先于「当前步」）。
-                     * 推进仍只认 `submit_step_result`：多一轮回答不会把步骤判成完成。
-                     */
-                    // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
-                    // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
-                    // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
                     void actor
                         .say({
                             text,
@@ -2335,18 +2322,7 @@ export async function createDiy2App(opts: {
                         const queued = new Map(
                             snapshots.filter((snapshot) => snapshot.queued > 0).map((snapshot) => [snapshot.botId, snapshot.queued]),
                         );
-                        /*
-                         * 候选成员 = 房间成员。
-                         *
-                         * 2026-12-06（u158/u163）：原来这里分两支 —— 普通房间用 `spec.members`，
-                         * 工作流房间用「run 的 step_bots」。后半支**从未生效过**：
-                         *   · `workflow_runs` 表已在迁移 051 删除，`workflowRunByRoom` 包着
-                         *     try/catch 永远返回 undefined；
-                         *   · 就算不删表，新的 `flow_runs` 也没有 `step_bots` 这列 ——
-                         *     步骤 bot 在 flow 模型里是按 `spec` 的阶段现建的，不存在 run 上。
-                         * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
-                         * 旧引擎整体删除时一并收掉，现在只有一份真相。
-                         */
+                        /* 候选成员 = 房间成员（一房一 bot） */
                         const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);

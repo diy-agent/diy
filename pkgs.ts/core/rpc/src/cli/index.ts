@@ -434,7 +434,7 @@ export class CliApp<TRouter extends _Router | _AnyProcedureMeta> {
    *
    * 为什么必须查：`scanGlobalOptions` 在命令解析**之前**跑并吃掉命中的 token ——
    * 于是命令自己那个同名 option 永远拿不到值，且不报任何错（静默失效）。
-   * 例：将来给全局表加 `-C/--cwd`，`diy flow run --cwd /x` 的 `--cwd` 会被全局吞掉。
+   * 例：将来给全局表加 `-C/--cwd`，`diy2 task show --cwd /x` 的 `--cwd` 会被全局吞掉。
    */
   private _assertNoGlobalOptionClash(): void {
     if (this._globalTable.length === 0) return;

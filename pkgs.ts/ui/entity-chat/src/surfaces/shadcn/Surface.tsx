@@ -742,7 +742,6 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
                     at: entry.at,
                     author: entry.author,
                     visibility: entry.visibility,
-                    workflow: entry.workflow,
                     parts: entry.parts,
                     deliveries: entry.deliveries,
                 },
@@ -973,14 +972,6 @@ function EntryView({
                                 ? 'bot'
                                 : botDisplayName(bots, entry.author.id, chatId, entry.author.name)}
                         </span>
-                        {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
-                            的共同语言。没有 workflow 元数据的普通对话不显示。 */}
-                        {entry.workflow !== undefined && (
-                            <span className="rounded border border-border px-1 font-mono text-[10px] text-muted-foreground">
-                                {entry.workflow.unitId ?? 'run'}
-                                {entry.workflow.nodeId === undefined ? '' : ` · ${entry.workflow.nodeId}`}
-                            </span>
-                        )}
                         <span className="text-xs text-muted-foreground">
                             <Time at={entry.turn?.startedAt ?? entry.at} />
                         </span>
@@ -1198,11 +1189,7 @@ function ThreadViewport({
 /**
  * 子序列匹配（对齐 VS Code 命令面板）：输入的每个字符按顺序出现在目标里就算命中。
  *
- *   `w`   → workflow ✓
- *   `wf`  → w…f…workflow ✓
- *   `wa`  → workflow ✗（没有 a）
- *
- * 为什么不是前缀匹配：`/wf` 命中不了 `/workflow` 会让人以为没有这个命令（2026-12-03 用户报）。
+ * 为什么不是前缀匹配：用户记得的是名字里的几个字母，前缀匹配容易让人以为没有那个命令。
  */
 function fuzzyMatch(query: string, target: string): boolean {
     const q = query.toLowerCase();
@@ -1321,12 +1308,11 @@ function Composer({
     running: boolean;
     /** 输入框底栏那一行（上下文 / 模型 / 作业）—— 壳层给，surface 只负责摆位置 */
     extras?: React.ReactNode;
-    /** 输入框**上方**的块（工作流的 bot 参数卡）—— 与待发附件同一区域，在这儿最近 */
+    /** 输入框**上方**的块 —— 与待发附件同一区域，在这儿最近 */
     above?: React.ReactNode;
 }) {
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
-    /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
@@ -1378,19 +1364,7 @@ function Composer({
         setActive(0);
     }, [query]);
 
-    /**
-     * 斜杠命令（2026-12-03）：输入 `/` 弹命令，选 `/workflow` 后弹模板。
-     *
-     * 为什么不只做斜杠、把工作流按钮删掉：按钮一次点不到（要两级），而斜杠是**顺手**的
-     * —— 但它得能提示，不能让人背模板 id。两者并存：`+` 菜单给发现，斜杠给熟练。
-     */
-    /**
-     * 斜杠命令（2026-12-03 用户定）：**平铺**——每条完整命令就是一个候选，
-     * `/w` 直接列出 `/workflow/dev-review`、`/workflow/unit-split`，不必先选 `/workflow` 再选模板。
-     *
-     * 为什么不分两级：中间那层 `/workflow` 本身不是一个能执行的东西，
-     * 让它占位只会让人多点一次、多一拍（VS Code 的命令面板也是平铺的）。
-     */
+    /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选 */
     const slashQuery = React.useMemo(() => {
         const text = draft.text.trim();
         if (!text.startsWith('/')) return null;
@@ -1435,7 +1409,7 @@ function Composer({
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
-    /** 当前高亮那条如果是技能就在上方给一张详情卡；`/workflow/xxx` 这种不是技能，不摆 */
+    /** 当前高亮那条如果是技能就在上方给一张详情卡 */
     const activeSlashSkill: SkillRow | null = React.useMemo(() => {
         const picked = slashItems[slashActive] as { skill?: SkillRow } | undefined;
         return picked?.skill ?? null;
@@ -1444,8 +1418,7 @@ function Composer({
      * 把一串命令放进输入框。
      *
      * `2026-12-12 用户：/sdsd slash 命令需要选择后变成一个整体的标签` —— 所以技能命令走
-     * `insertSkill`（Lexical 的 token 节点：退格一次整个没），其余命令（`/workflow/<id> `）
-     * 仍是普通文本（它们后面要接一整个需求，做成 chip 反而碍事）。
+     * `insertSkill`（Lexical 的 token 节点：退格一次整个没）。
      */
     const insertCommand = (text: string, options: { replace?: boolean } = {}): void => {
         const editor = editorRef.current;
@@ -1750,15 +1723,6 @@ function Composer({
     );
 }
 
-/**
- * 输入框里的「启动工作流」（2026-12-02）。
- *
- * 用户定的入口位置：**就在输入窗口**，不再在房间顶部挂一条横幅。
- * 按钮 → 弹出模板选择器（`workflow.templates`）→ 选中即启动（绑定任务账本的第一个顶层目标），
- * 然后跳到 `/workflow/<runId>` 看盒流进度。
- *
- * 只在任务房出现：工作流绑的是 goal，项目房 / 工作流房没有这个锚点。
- */
 /**
  * 输入区左边那颗 **+**：附件与工作流的二级菜单（2026-12-03）。
  *

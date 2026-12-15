@@ -13,7 +13,7 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
-import type { Item, WorkflowEventMeta } from '@diy-agent/protocol';
+import type { Item } from '@diy-agent/protocol';
 import { orderedByAppearance } from '@diy-agent/protocol';
 
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -25,13 +25,6 @@ interface EntryBase {
     at: number;
     turn?: number;
     turnId?: string;
-    /**
-     * 这一条属于工作流的哪次执行（2026-12-04）。
-     *
-     * 必须落到**公共日志**上：bot 的产出消息要能按 `stepRunId` 反查（左栏点执行记录 →
-     * 滚到聊天里那一条）。只挂在「启动指令」上的话，人点记录只能落到指令，落不到回复。
-     */
-    workflow?: WorkflowEventMeta;
 }
 
 export type TimelineEntry =
@@ -115,8 +108,6 @@ export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
             at: item.at,
             ...(item.turn === undefined ? {} : { turn: item.turn }),
             turnId: item.turnId,
-            // 工作流归属跟着条目走（2026-12-04）：反查「这条结论是哪一步的」靠它，别在派生时丢掉
-            ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
         };
         if (item.id.startsWith('c-')) {
             const source = item.source;

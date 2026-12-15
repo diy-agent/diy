@@ -57,7 +57,7 @@ export function botOf(
 // ── 成员（2026-12-14 #73 已删）─────────────────────────────────
 //
 // 一房一 bot ⇒「成员」恒为一项：`membersOf` / `botIdsOf` / `answeringMemberOf` 全在算自己。
-// 那个 bot 现在直接读 `chat.botId`（flow run 房里它与 `chat.id` 不同）。
+// 那个 bot 现在直接读 `chat.botId`。
 
 
 

@@ -52,14 +52,14 @@ describe('cwdOfRoom：回退链顺序（u216）', () => {
     });
 
     it('④ 兜底：全都查不到时才用进程启动目录（这一步不删，发布形态靠它）', () => {
-        const dir = cwdOfRoom(room('workflow', { ownerType: 'project', ownerId: 'proj:gone' }), {
+        const dir = cwdOfRoom(room('task', {}), {
             ...deps({ launchDir: '/tmp/main-repo' }),
         });
         expect(dir).toBe('/tmp/main-repo');
     });
 
     it('④ 连启动目录都没有 → undefined（调用方自己决定没有 cwd 怎么办）', () => {
-        expect(cwdOfRoom(room('workflow', {}), deps())).toBeUndefined();
+        expect(cwdOfRoom(room('task', {}), deps())).toBeUndefined();
     });
 
     it('`~/x` 一律展开成真的家目录（不能把波浪号交给 spawn）', () => {

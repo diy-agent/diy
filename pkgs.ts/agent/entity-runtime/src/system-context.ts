@@ -299,13 +299,10 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
  * 「这个任务自己的记录放哪」是另两件事 —— 拿 cwd 代表它们，模型就会把「我在主仓」
  * 当成「这个任务的唯一目录」（就是 2026-12-08 误删 worktree 那个根的上一级）。
  *
- * 取数：任务房的 `data.dir` / `data.taskDir` 在创建时就快照好了（不跨聚合读）；
- * 工作流房自己没有这两个字段，归属在 owner 上（project | task），查一次。
+ * 取数：任务房的 `data.dir` / `data.taskDir` 在创建时就快照好了（不跨聚合读）。
  */
 export function dirsOfRoom(input: {
     spec: ChatContextSpec;
-    /** 查一个房间（工作流房查 owner 用） */
-    chatOf: (id: string) => { readonly data: Record<string, unknown> } | undefined;
 }): { project?: string; home?: string } {
     const read = (data: Record<string, unknown>, key: string): string => {
         const value = data[key];
@@ -315,13 +312,7 @@ export function dirsOfRoom(input: {
         ...(project === '' ? {} : { project }),
         ...(home === '' ? {} : { home }),
     });
-    const { spec } = input;
-    if (spec.type !== 'workflow') return pair(read(spec.data, 'dir'), read(spec.data, 'taskDir'));
-    const ownerId = read(spec.data, 'ownerId');
-    if (ownerId === '') return {};
-    const owner = input.chatOf(ownerId);
-    if (owner === undefined) return {};
-    return pair(read(owner.data, 'dir'), read(owner.data, 'taskDir'));
+    return pair(read(input.spec.data, 'dir'), read(input.spec.data, 'taskDir'));
 }
 
 /**

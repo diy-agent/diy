@@ -12,11 +12,6 @@
 //
 // 第二件事按用户 2026-12-09 的裁定取消了：color / instructions **不再可配**
 // （设置页「机器人」整段删）。彻底从 Bot 上去掉是下一步，这次先保行为不变。
-//
-// ## 为什么给 flow-stage 空人格
-//
-// 阶段提示词早在 2026-12-07 就搬进 flow spec 的 `executor.data.instruction` 了
-// （`044` 的记录：阶段 bot 的名字来自步骤名，指令来自 spec）。这里留空，避免两处指令打架。
 
 export interface BotTraits {
     readonly color: string;
@@ -30,7 +25,7 @@ const DEFAULT_COLOR = '#a1a1aa';
 /**
  * 各领域类型的出厂值。
  *
- * 词表与 `Chat.type` 一致（project / task / flow-stage / global 为主，
+ * 词表与 `Chat.type` 一致（project / task / global 为主，
  * 插件类型自己定 —— 认不出的一律走兜底，不报错）。
  */
 const TRAITS: Readonly<Record<string, BotTraits>> = {
@@ -44,7 +39,6 @@ const TRAITS: Readonly<Record<string, BotTraits>> = {
         instructions: '任务视角：动手前先查证，改完自己验一遍再说结论。',
         label: '任务助手',
     },
-    'flow-stage': { color: '#c084fc', instructions: '', label: '阶段助手' },
     global: { color: DEFAULT_COLOR, instructions: '', label: '助手' },
 };
 

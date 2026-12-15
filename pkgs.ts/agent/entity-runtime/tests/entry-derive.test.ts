@@ -66,21 +66,6 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
         expect(entries.map((entry) => entry.seq)).toEqual([1, 2]);
     });
 
-    it('结论带上 workflow（反查「这条结论是哪一步的」靠它）', () => {
-        const entries = entriesFromItems([
-            item({ id: 'u-1', seq: 1, at: 10, text: '开始' }),
-            {
-                ...item({ id: 'c-turn-1-room:1', seq: 2, at: 20, text: '这一步完了' }),
-                source: { kind: 'bot', botId: 'room:1', label: 'diy' },
-                workflow: { runId: 'fl-1', unitId: 'u1', nodeId: 'review' },
-            },
-        ] as never);
-        expect(entries[1]).toMatchObject({
-            kind: 'conclusion',
-            workflow: { runId: 'fl-1', unitId: 'u1', nodeId: 'review' },
-        });
-    });
-
     it('顺序按出现顺序（order 优先，缺 order 的按 at 插值）：结论的 at 可能早于前一句话', () => {
         const entries = entriesFromItems([
             item({ id: 'u-1', seq: 1, at: 10, text: '第一句' }),

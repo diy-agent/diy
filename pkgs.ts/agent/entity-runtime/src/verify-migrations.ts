@@ -118,7 +118,7 @@ const CHECKS: Check[] = [
          * u238（`bots.id` 换成领域 id）之后，`domain_id` 这一列没了 —— 归属就是 id 自己。
          * 原来那条「bot 的 domain_id 指向不存在的实体」改成两条更贴形状的：
          *   · 活 bot 的 id 必须能在实体表里找到（`bot-without-identity` 已管，这里管「软删但还挂着」）
-         *   · 有领域的 bot（task / project / workflow）必须能在同名领域行里找到自己
+         *   · 有领域的 bot（task / project）必须能在同名领域行里找到自己
          */
         id: 'bot-domain-mismatch',
         level: 'warn',

@@ -329,8 +329,6 @@ export type ChatRow = Chat & {
      */
     title?: string;
     status?: string;
-    ownerType?: string;
-    ownerId?: string;
     projectId?: string;
     dir?: string;
     number?: number;
