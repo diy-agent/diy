@@ -698,58 +698,6 @@ export class RpcChatClient implements ChatClient {
         },
     };
 
-    /**
-     * 工作流（2026-12-01）：启动一次运行 / 查实例。
-     *
-     * 输入是**一段话语**（2026-12-02 与目标解耦；`goalId` 仍可传，作兼容）。
-     * 只有 `start` 是人点的；推进由服务端 `turn.end` 自动触发 —— 所以这里**没有** step/next 之类的手推口。
-     */
-    /** 新版工作流（单单元 + 阶段序列，2026-12-04） */
-    readonly flow = {
-        start: (input: {
-            taskId: string;
-            title: string;
-            /** 用户发出去的原始文本：先落任务对话，再处理 */
-            speech?: string;
-            /** 用哪份 spec 起步（u153 从 templateId 改名：它本来就是可编辑的定义） */
-            specId?: string;
-            doc?: string;
-            acceptance?: string[];
-        }): Promise<unknown> => this.call('flow.start', input),
-        list: (taskId: string): Promise<unknown> => this.call('flow.list', { taskId }),
-        status: (runId: string): Promise<unknown> => this.call('flow.status', { runId }),
-        advance: (runId: string): Promise<unknown> => this.call('flow.advance', { runId }),
-        back: (runId: string, stageId: string, reason?: string): Promise<unknown> =>
-            this.call('flow.back', { runId, stageId, ...(reason === undefined ? {} : { reason }) }),
-        cancel: (runId: string): Promise<unknown> => this.call('flow.cancel', { runId }),
-        pause: (runId: string): Promise<unknown> => this.call('flow.pause', { runId }),
-        retry: (runId: string): Promise<unknown> => this.call('flow.retry', { runId }),
-        setGear: (runId: string, gear: 'auto' | 'manual'): Promise<unknown> =>
-            this.call('flow.setGear', { runId, gear }),
-        setDoc: (runId: string, doc: string): Promise<unknown> => this.call('flow.setDoc', { runId, doc }),
-        /** 改这次运行的短标题（侧栏那一行 / 面包屑读它） */
-        rename: (runId: string, title: string): Promise<unknown> => this.call('flow.rename', { runId, title }),
-        toggleAcceptance: (runId: string, itemId: string, field: 'botDone' | 'humanDone'): Promise<unknown> =>
-            this.call('flow.toggleAcceptance', { runId, itemId, field }),
-        addAcceptance: (runId: string, text: string): Promise<unknown> =>
-            this.call('flow.addAcceptance', { runId, text }),
-        removeAcceptance: (runId: string, itemId: string): Promise<unknown> =>
-            this.call('flow.removeAcceptance', { runId, itemId }),
-        exportDoc: (runId: string): Promise<unknown> => this.call('flow.exportDoc', { runId }),
-        /*
-         * ── 可编辑的流程定义 spec（2026-12-06 u151/u152）──
-         *
-         * 这张表是**手写**的（不像服务端 handler 有 api 表约束），所以加 RPC 时
-         * 这边**必须同步加**，否则前端调用会报「不存在这个方法」—— 实测踩到过
-         * （SpecPage 写完了，tsc 报 `Property 'specList' does not exist`）。
-         */
-        specList: (): Promise<unknown> => this.call('flow.specList', {}),
-        specGet: (specId: string): Promise<unknown> => this.call('flow.specGet', { specId }),
-        specSave: (input: { specId: string; name: string; stages: unknown[] }): Promise<unknown> =>
-            this.call('flow.specSave', input),
-        specDrop: (specId: string): Promise<unknown> => this.call('flow.specDrop', { specId }),
-        specPush: (runId: string, specId: string): Promise<unknown> => this.call('flow.specPush', { runId, specId }),
-    };
 
     /**
      * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。

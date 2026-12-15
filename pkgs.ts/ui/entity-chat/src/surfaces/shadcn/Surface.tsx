@@ -27,7 +27,6 @@ import {
     Send,
     Square,
     Terminal as TerminalIcon,
-    Workflow as WorkflowIcon,
     X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
@@ -1328,7 +1327,6 @@ function Composer({
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
-    const [slashNote, setSlashNote] = React.useState('');
     /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
@@ -1403,38 +1401,8 @@ function Composer({
         // 分隔符统一成空格：匹配串里写的是 `skill diy-dev …`，而用户敲的是 `/skill:diy-dev`
         return rest.replace(/[/:]/g, ' ').trim();
     }, [draft.text]);
-    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
-    React.useEffect(() => {
-        if (slashQuery === null || templates.length > 0) return;
-        void diy2.flow
-            .specList()
-            .then((result) => {
-                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
-                // （库里改过的 + 内置的，服务端给两份）。
-                const data = result as {
-                    specs?: { id: string; name: string }[];
-                    builtin?: { id: string; name: string }[];
-                };
-                const seen = new Set<string>();
-                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
-                    if (seen.has(row.id)) return false;
-                    seen.add(row.id);
-                    return true;
-                });
-                setTemplates(rows);
-            })
-            .catch(() => undefined);
-    }, [slashQuery, templates.length]);
     const slashItems = React.useMemo(() => {
         if (slashQuery === null) return [];
-        // match 里带 "workflow <模板 id>"：`/w`、`/wf`、`/unit`、`/workflow/unit` 都能命中
-        const workflows = templates.map((item) => ({
-            value: `/workflow/${item.id} `,
-            label: `/workflow/${item.id}`,
-            match: `workflow ${item.id}`,
-            hint: item.name,
-            kind: 'workflow' as const,
-        }));
         /*
          * 技能是**子命令**（`/skill:<名>`，2026-12-12 用户定，照 pi / dsh 的口径）。
          * 匹配串里带上 description：用户记得的是「那个查日志的技能」，不是它的 kebab 名字，
@@ -1449,8 +1417,8 @@ function Composer({
             // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
             skill,
         }));
-        return [...workflows, ...skillItems].filter((item) => fuzzyMatch(slashQuery, item.match));
-    }, [slashQuery, templates, skills]);
+        return skillItems.filter((item) => fuzzyMatch(slashQuery, item.match));
+    }, [slashQuery, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     const slashListRef = React.useRef<HTMLUListElement | null>(null);
     /**
@@ -1515,45 +1483,6 @@ function Composer({
     const send = () => {
         const text = draft.text.trim();
         if (submitting) return;
-        // 斜杠命令：`/workflow/<模板id> <一段需求>` —— 不起对话轮，直接起一次工作流运行。
-        // 起完在本 room 留一张系统卡（服务端发），这里负责跳转。
-        const slash = /^\/workflow\/([A-Za-z0-9_-]+)\s*([\s\S]*)$/.exec(text);
-        if (slash !== null && room?.type === 'workflow') {
-            // 工作流 room 里不再起工作流（2026-12-03 用户定）：嵌套 run 需要父等子的调度语义，
-            // 现在没有。留一句提示，别让命令静默失败。
-            setSlashNote('工作流里不能再起工作流 —— 请到任务房发起');
-            return;
-        }
-        if (slash !== null) {
-            const templateId = slash[1] ?? '';
-            const speech = (slash[2] ?? '').trim();
-            if (speech === '') {
-                setSlashNote(
-                    '工作流后面写一句需求；**多行 = 多个工作项**（例：/workflow/dev-review 甲\n乙\n丙）',
-                );
-                return;
-            }
-            setSlashNote('');
-            setSubmitting(true);
-            void diy2.flow
-                // 2026-12-14（#73）：旧 `workflow.start` 已删，改走 `flow.start`。
-                // title 在 flow 侧是必填，沿用旧壳的截断规则（首 24 字）。
-                .start({ taskId: chatId, title: speech.slice(0, 24), speech, specId: templateId })
-                .then((result) => {
-                    draft.clearIfMatches(text);
-                    const runId = (result as { runId?: string }).runId ?? '';
-                    // **SPA 内导航 + 先刷新列表**，不整页刷新（2026-12-02 用户：应和从侧栏进去是同一个
-                    // view；整页刷新会重新挂一遍壳，观感就是「另一个页面、另一种色调」）。
-                    // 必须先刷：run 的 room 是**这一刻刚建的**，不刷的话 `navigate` 会在旧列表里
-                    // 反查不到它 → 当坏地址静默落回第一个房间（2026-12-05 用户实测）。
-                    if (runId !== '') void openEntity(addressOf('workflow', runId));
-                })
-                .catch((reason: unknown) =>
-                    setSlashNote(`工作流没起来：${reason instanceof Error ? reason.message : String(reason)}`),
-                )
-                .finally(() => setSubmitting(false));
-            return;
-        }
         // 图还在上传（refs 仍是 undefined）：这时候发出去 = **静默丢图**。
         // 用户实测报过「第一次发出去 bot 没收到图，重发才收到」—— 就是这一瞬间按了发送。
         // 不直接拦住不吭声，也不假装发成功：说清楚，让他等缩略图出来。
@@ -1659,7 +1588,6 @@ function Composer({
                     草稿未保存：{draft.error ?? '网络错误'}（重试中，内容还在）
                 </div>
             )}
-            {slashNote !== '' && <div className="pb-1 text-xs text-destructive">{slashNote}</div>}
             {/*
              * 官方 prompt-input 的形状（2026-11-26 对齐 docs/ai-elements/base/prompt-input）：
              * 一个 InputGroup 就是整个输入区 —— 文本域 + 底栏（工具与发送都在框内）。
@@ -1761,7 +1689,6 @@ function Composer({
                             用 shadcn 的 `inline-start`（`order-first`），与发送那颗分居两端。 */}
                         <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
                             <PlusMenu
-                                allowWorkflow={room?.type !== 'workflow'}
                                 skills={skills}
                                 attachDisabled={!attachments.supported || submitting}
                                 onAttach={() => fileInputRef.current?.click()}
@@ -1842,20 +1769,16 @@ function PlusMenu({
     onAttach,
     attachDisabled,
     onInsert,
-    allowWorkflow = true,
     skills,
 }: {
     onAttach: () => void;
     attachDisabled: boolean;
     onInsert: (text: string) => void;
-    /** 工作流 room 里不给「启动工作流」入口（2026-12-03 用户：工作流里不能再起工作流） */
-    allowWorkflow?: boolean;
     /** 当前房间能用的技能（`+` 菜单是发现路径，斜杠是熟练后的快路） */
     skills: readonly SkillRow[];
 }): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
-    const [stage, setStage] = React.useState<'main' | 'workflow' | 'skills'>('main');
-    const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
+    const [stage, setStage] = React.useState<'main' | 'skills'>('main');
     /** 技能那一屏的过滤词（技能动辄几十个，不给人一个输入框就只能滚） */
     const [skillQuery, setSkillQuery] = React.useState('');
     const skillMatches = React.useMemo(
@@ -1871,27 +1794,6 @@ function PlusMenu({
     const [hovered, setHovered] = React.useState<SkillRow | null>(null);
     const detail = hovered ?? skillMatches[0] ?? null;
 
-    React.useEffect(() => {
-        if (!open || stage !== 'workflow' || templates.length > 0) return;
-        void diy2.flow
-            .specList()
-            .then((result) => {
-                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
-                // （库里改过的 + 内置的，服务端给两份）。
-                const data = result as {
-                    specs?: { id: string; name: string }[];
-                    builtin?: { id: string; name: string }[];
-                };
-                const seen = new Set<string>();
-                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
-                    if (seen.has(row.id)) return false;
-                    seen.add(row.id);
-                    return true;
-                });
-                setTemplates(rows);
-            })
-            .catch(() => undefined);
-    }, [open, stage, templates.length]);
 
     return (
         /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
@@ -1936,17 +1838,6 @@ function PlusMenu({
                                     <Sparkles className="size-3.5" />
                                     使用技能
                                     <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
-                                </button>
-                            )}
-                            {allowWorkflow && (
-                                <button
-                                    type="button"
-                                    onClick={() => setStage('workflow')}
-                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                                >
-                                    <WorkflowIcon className="size-3.5" />
-                                    启动工作流
-                                    <span className="ml-auto text-muted-foreground">›</span>
                                 </button>
                             )}
                         </>
@@ -2001,35 +1892,7 @@ function PlusMenu({
                             {/* 详情在**列表下方**（2026-12-12 用户：list 放上面、detail 放下面） */}
                             {detail !== null && <SkillDetailCard skill={detail} />}
                         </>
-                    ) : (
-                        <>
-                            <button
-                                type="button"
-                                onClick={() => setStage('main')}
-                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
-                            >
-                                ‹ 返回
-                            </button>
-                            {templates.length === 0 ? (
-                                <div className="px-2 py-1.5 text-xs text-muted-foreground">没有可用模板</div>
-                            ) : (
-                                templates.map((template) => (
-                                    <button
-                                        key={template.id}
-                                        type="button"
-                                        onClick={() => {
-                                            onInsert(`/workflow/${template.id} `);
-                                            setOpen(false);
-                                        }}
-                                        className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                                    >
-                                        {template.name}
-                                        <span className="ml-2 font-mono text-muted-foreground">{template.id}</span>
-                                    </button>
-                                ))
-                            )}
-                        </>
-                    )}
+                    ) : null}
                 </div>
             )}
         </div>

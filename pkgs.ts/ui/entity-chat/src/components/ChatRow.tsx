@@ -379,11 +379,7 @@ export function ChatRowView({
                     onClick={() => openRoom(room)}
                     href={href}
                     title={`${roomTitle(room) === '' ? '工作流' : roomTitle(room)}${workflowTitleSuffix}（双击改名）`}
-                    onCommit={(next) => {
-                        const runId = typeof room.runId === 'string' ? room.runId : '';
-                        if (runId === '') return;
-                        void actions.renameWorkflowRun(runId, next);
-                    }}
+                    onCommit={(next) => void actions.renameRoom(room.id, next)}
                 />
             ) : (
                 <EditableName

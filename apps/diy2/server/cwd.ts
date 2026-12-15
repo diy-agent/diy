@@ -61,21 +61,6 @@ export function cwdOfRoom(spec: Chat, deps: CwdDeps): string | undefined {
     const own = textOf(spec.data, 'dir');
     if (own !== '') return expandHome(own);
 
-    // ② 工作流房：先看 owner（task | project），再退回老字段 taskId
-    if (spec.type === 'workflow') {
-        const ownerType = textOf(spec.data, 'ownerType');
-        const ownerId = textOf(spec.data, 'ownerId');
-        if (ownerType === 'project' && ownerId !== '') {
-            const project = deps.botData(ownerId);
-            const dir = project === undefined ? '' : textOf(project.data, 'dir');
-            if (dir !== '') return expandHome(dir);
-        }
-        const taskId = ownerId !== '' ? ownerId : textOf(spec.data, 'taskId');
-        if (taskId !== '') {
-            const dir = deps.taskDir(taskId) ?? '';
-            if (dir !== '') return expandHome(dir);
-        }
-    }
 
     // ③ 父项目目录。查库而不是查已激活的 actor：父项目可能没被激活（2026-12-08 懒建）
     const projectId = textOf(spec.data, 'projectId');
