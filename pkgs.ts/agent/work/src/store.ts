@@ -686,3 +686,258 @@ export function createUnitStore(db: DatabaseSync) {
         dropBatchRequirement: dropBatchRequirementUnit,
     };
 }
+
+// ── 任务 / 项目域（tasks / projects / counters）──────────────────────────────
+//
+// 2026-12-15（#73）：从 entity-runtime 的 db.ts 搬来。写入口带两个宿主依赖：
+// `transaction`（可重入事务）与 `writeLegacyIdentity`（老库搬家期补身份行，新库里是空操作）；
+// task.md 的导出物由宿主通过 `onTaskSaved` 接手 —— 本包不碰文件系统。
+
+export interface TaskStoreDeps {
+    transaction<T>(fn: () => T): T;
+    writeLegacyIdentity(id: string, type: string, createdAt: number): void;
+    /** 任务内容真的变了之后（宿主写 task.md 等导出物；失败不该让写入失败） */
+    onTaskSaved?(record: TaskRecord, changed: boolean): void;
+}
+
+const TASK_STATUSES = ['open', 'closed'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_STATUS_SET = new Set<string>(TASK_STATUSES);
+
+/** 历史三态 → 两态。只给迁移与老库搬家（`rooms.data`）用，写入路径不再认这些词 */
+export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
+    todo: 'open',
+    doing: 'open',
+    done: 'closed',
+};
+
+/** 任务域记录（`tasks` 一行）—— 真源。`Chat` 只是它的线上投影（给旧 UI 用） */
+export interface TaskRecord {
+    id: string;
+    /** 实例内的显示号：不回收、不重分配（换项目 / 换目录都不变） */
+    number: number;
+    title: string;
+    /** 一句话描述（任务简报） */
+    summary: string;
+    /** 正文（方案 / 边界 / 验收口径） */
+    body: string;
+    /**
+     * 所属项目。**必填**（2026-12-02 起）：没有项目就不成一个任务。
+     *
+     * 以前这里是 `string | null`，类型允许「没有归属」，于是一路 `?? null` 落库，
+     * 侧栏只能拿「未归属」分组兜底显示。现在三处一起收紧：建表 NOT NULL + 外键、
+     * `writeTask` 先校验、迁移 039 把存量归到收容项目。类型跟着收，是为了让
+     * 「没归属」这种状态**根本写不出来**，而不是写在注释里靠人记。
+     */
+    projectId: string;
+    /** 工具 cwd；与项目解耦，可指向任意 worktree */
+    workspace: string | null;
+    status: string;
+    closedAt: number | null;
+    /**
+     * 置顶时刻：有值 = 被 pin 到侧栏顶部「置顶」区，值就是 pin 的那一刻（侧栏按它倒序）。
+     *
+     * 与 `closedAt` 同一形状（时刻当状态，NULL = 没置顶），不是布尔 —— 侧栏要拿它排序。
+     * 关闭任务时由 UI 一并清掉（`setRoomStatus` 写 `pinnedAt: null`）：置顶区只列未关闭的，
+     * 留一个看不见的 pin 会让「重开后突然又回到顶上」。
+     */
+    pinnedAt: number | null;
+    createdAt: number;
+    /** 最后一次**内容变化**的时刻（启动时的重复保存不算） */
+    updatedAt: number;
+}
+
+/** 写任务：`number` / `createdAt` / `updatedAt` 缺省由 store 补（number 走 counters，永不回收） */
+export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> & {
+    number?: number;
+    createdAt?: number;
+    updatedAt?: number;
+};
+
+/**
+ * unit 的两种状态（2026-12-09 用户裁：「卡和任务同构，open/closed」）。
+ *
+ * 「在做」不是卡上的状态（2026-12-13）：工作范围是**当前批次**，批内 todo 的勾表达在做什么。
+ * **没有 cancelled** —— 取消仍是真删（原因进 journal）。
+ */
+export interface ProjectRecord {
+    id: string;
+    name: string;
+    /** 项目的默认工作目录；任务新建时可继承，但不是外键关系 */
+    workspace: string | null;
+    createdAt: number;
+}
+
+export type ProjectInput = Omit<ProjectRecord, 'createdAt'> & { createdAt?: number };
+
+/** 一条实体关系（有向）：`from --kind--> to` */
+
+export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
+    const allocateTaskNumber = (): number => {
+        const row = db
+            .prepare(
+                "INSERT INTO counters (scope, next) VALUES ('task', 2) " +
+                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+            )
+            .get() as { n: number };
+        return Number(row.n);
+    };
+
+    const readTaskRow = (row: Record<string, unknown>): TaskRecord => ({
+        id: String(row['id']),
+        number: Number(row['number']),
+        title: String(row['title']),
+        summary: String(row['summary']),
+        body: String(row['body']),
+        projectId: String(row['project_id']),
+        workspace: row['workspace'] === null ? null : String(row['workspace']),
+        status: String(row['status']),
+        closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
+        // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
+        pinnedAt: typeof row['pinned_at'] === 'number' ? (row['pinned_at'] as number) : null,
+        createdAt: Number(row['created_at']),
+        updatedAt: Number(row['updated_at']),
+    });
+
+    const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
+        id: String(row['id']),
+        name: String(row['name']),
+        workspace: row['workspace'] === null ? null : String(row['workspace']),
+        createdAt: Number(row['created_at']),
+    });
+
+    const readTask = (id: string): TaskRecord | undefined => {
+        const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : readTaskRow(row);
+    };
+
+    /** 内容是否真的变了（changed 才盖 updated_at、才重写 task.md） */
+    const sameTaskContent = (a: TaskRecord, b: TaskRecord): boolean =>
+        a.title === b.title &&
+        a.summary === b.summary &&
+        a.body === b.body &&
+        a.projectId === b.projectId &&
+        a.workspace === b.workspace &&
+        a.status === b.status &&
+        a.closedAt === b.closedAt &&
+        // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
+        // 而且启动重存时的「没变就不写」会把刚 pin 的那次静默跳过。
+        a.pinnedAt === b.pinnedAt;
+
+    const writeTask = (task: TaskInput): TaskRecord => {
+        // 归属是硬约束（2026-12-02）：没有项目就不成一个任务。
+        // 校验放在这条写入路径上，而不是 RPC —— 老库搬家 / 迁移回填 / seed / 测试脚本
+        // 全都走 writeTask；只放在 rooms.create 里就是只挡了 UI 那一条，其余照样能造出孤儿。
+        // 类型上 projectId 已经不是可空，但**运行时**还有别的入口：老调用方传 undefined、
+        // JSON 里少这个键、JS 调用点绕过类型检查。所以照样判 —— 这里判的是「值对不对」，
+        // 不是「类型对不对」；少了它就会变成 `bind undefined` 那种看不出因果的底层错。
+        const projectId = task.projectId;
+        if (typeof projectId !== 'string' || projectId === '') {
+            throw new Error(`任务「${task.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
+        }
+        if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(projectId) === undefined) {
+            throw new Error(`任务「${task.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
+        }
+        const status = task.status;
+        if (!TASK_STATUS_SET.has(status)) {
+            // 只认 open / closed：归一留给**迁移**（LEGACY_TASK_STATUS），不留给写入
+            throw new Error(`任务「${task.title}」的 status「${status}」不是合法值（只认 ${TASK_STATUSES.join(' / ')}）`);
+        }
+        const previous = readTask(task.id);
+        const createdAt = previous?.createdAt ?? task.createdAt ?? Date.now();
+        const number = previous?.number ?? task.number ?? allocateTaskNumber();
+
+        const draft: TaskRecord = {
+            ...task,
+            projectId,
+            status,
+            number,
+            createdAt,
+            // 归一成 `number | null`：调用方不给就是「没置顶」（undefined），
+            // 不归一的话 `sameTaskContent` 会把 undefined ≠ null 当成内容变化、白盖一次 updatedAt
+            pinnedAt: task.pinnedAt ?? null,
+            updatedAt: task.updatedAt ?? Date.now(),
+        };
+        // 启动时会把所有任务重存一遍：内容没变就不该盖「最后更新」、也不该重写文件
+        const changed = previous === undefined || !sameTaskContent(previous, draft);
+        const updatedAt = changed ? draft.updatedAt : previous.updatedAt;
+        const record: TaskRecord = { ...draft, updatedAt };
+
+        deps.transaction(() => {
+            // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
+            deps.writeLegacyIdentity(task.id, 'task', createdAt);
+            db.prepare(
+                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                    'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
+                    'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
+                    'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
+            ).run(
+                task.id,
+                number,
+                task.title,
+                task.summary,
+                task.body,
+                projectId,
+                task.workspace ?? null,
+                task.status,
+                task.closedAt ?? null,
+                task.pinnedAt ?? null,
+                createdAt,
+                updatedAt,
+            );
+        });
+        // 导出物（task.md）交给宿主：本包不碰文件系统（DB 仍是真源，文件失败只记日志）
+        deps.onTaskSaved?.(record, changed);
+        return record;
+    };
+
+    const writeProject = (project: ProjectInput): ProjectRecord => {
+        const existing = db.prepare('SELECT created_at FROM projects WHERE id = ?').get(project.id) as
+            | { created_at: number }
+            | undefined;
+        const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
+
+        deps.transaction(() => {
+            // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
+            deps.writeLegacyIdentity(project.id, 'project', createdAt);
+            db.prepare(
+                'INSERT INTO projects (id, name, workspace, created_at) VALUES (?,?,?,?) ' +
+                    'ON CONFLICT(id) DO UPDATE SET name=excluded.name, workspace=excluded.workspace',
+            ).run(project.id, project.name, project.workspace ?? null, createdAt);
+        });
+        return { ...project, createdAt };
+    };
+
+
+    const readProject = (id: string): ProjectRecord | undefined => {
+        const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : readProjectRow(row);
+    };
+
+    const listTasks = (): TaskRecord[] => {
+        const rows = db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC').all() as Array<
+            Record<string, unknown>
+        >;
+        return rows.map(readTaskRow);
+    };
+
+    const listProjects = (): ProjectRecord[] => {
+        const rows = db.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as Array<
+            Record<string, unknown>
+        >;
+        return rows.map(readProjectRow);
+    };
+
+    return {
+        listTasks,
+        listProjects,
+        allocateTaskNumber,
+        readTask,
+        readProject,
+        writeTask,
+        writeProject,
+        sameTaskContent,
+    };
+}
