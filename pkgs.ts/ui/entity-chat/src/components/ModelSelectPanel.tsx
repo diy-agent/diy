@@ -128,12 +128,15 @@ export function ModelSelectPanel({
     current,
     onPick,
     onClose,
+    header,
 }: {
     title?: string;
     /** 当前 modelKey（account@provider/model）；空串 = 跟随默认 */
     current: string;
     onPick: (key: string) => void;
     onClose: () => void;
+    /** 面板顶部插一段（会话场景用：当前模型 → 缺省模型那一条） */
+    header?: React.ReactNode;
 }) {
     const providers = useProviders();
     const options = React.useMemo(() => buildOptions(providers), [providers]);
@@ -372,6 +375,7 @@ export function ModelSelectPanel({
     return (
         <Modal title={title} onClose={onClose} size="wide">
             <div className="space-y-2">
+                {header === undefined ? null : header}
                 <input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}

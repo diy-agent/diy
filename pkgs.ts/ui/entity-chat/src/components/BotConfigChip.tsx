@@ -11,6 +11,7 @@ import { ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
+import { modelConfig } from '../modelConfig';
 import { modelOfKey } from '../models';
 import { actions, useBotProfiles, useDefaultModelKey, useProviders, useSessionModelOf } from '../store';
 import type { BotProfile } from '../store';
@@ -51,7 +52,85 @@ export function profileOfRoom(room: Chat, roles: readonly BotProfile[]): BotProf
     return roles.find((item) => item.id === room.botId) ?? roles.find((item) => item.type === room.type);
 }
 
-export function BotConfigChip({ room, onManageRoles }: { room: Chat; onManageRoles?: () => void }) {
+/**
+ * 会话模型面板顶部的那一条（2026-12-15，模型粘性）：
+ *
+ *   `当前模型 xxx  →  缺省模型 yyy（点开去配置页）  [重置为缺省]`
+ *
+ * · 箭头 = 「把当前模型设为缺省模型」（写 `model.yaml` 的 `defaultModel`）——
+ *   新会话以后用它；已有会话各自快照了模型，不会被改。
+ * · 缺省模型可点 = 跳到设置 → 模型页去改（宿主给导航回调；没给就不画成链接）。
+ * · 「重置为缺省」= 把这一个会话的模型恢复成当前缺省（仍是快照，后续改缺省不影响它）。
+ */
+export function SessionModelHead({
+    current,
+    defaultKey,
+    busy = false,
+    onSetDefault,
+    onResetDefault,
+    onOpenDefaultConfig,
+}: {
+    current: string;
+    defaultKey: string;
+    busy?: boolean;
+    onSetDefault: () => void;
+    onResetDefault?: () => void;
+    onOpenDefaultConfig?: () => void;
+}) {
+    const same = current !== '' && current === defaultKey;
+    const defaultLabel = defaultKey === '' ? '未设置' : defaultKey;
+    return (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-xs">
+            <span className="text-muted-foreground">当前模型</span>
+            <code className="break-all font-mono text-foreground">{current === '' ? '未配置' : current}</code>
+            <button
+                type="button"
+                disabled={busy || same || current === ''}
+                onClick={onSetDefault}
+                title="把当前模型设为缺省模型（新会话用它；已有会话不受影响）"
+                aria-label="把当前模型设为缺省模型"
+                className="rounded border border-border px-1.5 py-0.5 font-mono text-muted-foreground hover:bg-muted disabled:opacity-40"
+            >
+                →
+            </button>
+            <span className="text-muted-foreground">缺省模型</span>
+            {onOpenDefaultConfig === undefined ? (
+                <span className="font-mono">{defaultLabel}</span>
+            ) : (
+                <button
+                    type="button"
+                    onClick={onOpenDefaultConfig}
+                    title="打开缺省模型配置页"
+                    className="break-all font-mono underline decoration-dotted underline-offset-2 hover:text-foreground"
+                >
+                    {defaultLabel}
+                </button>
+            )}
+            {onResetDefault === undefined || same ? null : (
+                <button
+                    type="button"
+                    disabled={busy || defaultKey === ''}
+                    onClick={onResetDefault}
+                    title="把这个会话的模型重置为当前缺省模型"
+                    className="ml-auto text-muted-foreground hover:text-foreground disabled:opacity-40"
+                >
+                    重置为缺省
+                </button>
+            )}
+        </div>
+    );
+}
+
+export function BotConfigChip({
+    room,
+    onManageRoles,
+    onOpenModelSettings,
+}: {
+    room: Chat;
+    onManageRoles?: () => void;
+    /** 打开「设置 → 模型」页（缺省模型配置链接）；宿主不传就不画成链接 */
+    onOpenModelSettings?: () => void;
+}) {
     const allRoles = useBotProfiles();
     const defaultKey = useDefaultModelKey();
     const role = profileOfRoom(room, allRoles);
@@ -89,6 +168,37 @@ export function BotConfigChip({ room, onManageRoles }: { room: Chat; onManageRol
     const configuredLabel = effective === '' ? '未配置模型' : effective;
     // 有会话就以它**实际生效**的模型为准；还没建会话时退回配置值
     const modelLabel = actual === '' ? configuredLabel : actual;
+    // 当前模型（面板顶部那一条用）：没建会话时就是配置 / 缺省
+    const currentKey = actual === '' ? effective : actual;
+
+    /** 把当前模型设为缺省模型（写 model.yaml）—— 旧会话已快照，不会跟着变 */
+    const setAsDefault = React.useCallback((): void => {
+        if (currentKey === '') return;
+        setBusy(true);
+        setError(undefined);
+        // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（组件会退优化）
+        void modelConfig.saveDefaultModel(currentKey).then(
+            () => {
+                setBusy(false);
+                actions.refreshSessions(room.id);
+            },
+            (cause: unknown) => {
+                setBusy(false);
+                setError(cause instanceof Error ? cause.message : String(cause));
+            },
+        );
+    }, [currentKey, room.id]);
+
+    /** 把这一个会话的模型重置为当前缺省（快照一份，后续改缺省不影响它） */
+    const resetToDefault = React.useCallback((): void => {
+        if (defaultKey === '') return;
+        setModelOpen(false);
+        void save({
+            modelKey: defaultKey,
+            reasoningEffort: modelOfKey(providers, defaultKey)?.reasoning?.defaultEffort ?? null,
+        });
+    }, [defaultKey, providers, save]);
+
     const modelTitle =
         actual === '' || actual === effective
             ? `模型：${configuredLabel} · 点击直接选`
@@ -120,6 +230,18 @@ export function BotConfigChip({ room, onManageRoles }: { room: Chat; onManageRol
             {modelOpen ? (
                 <ModelSelectPanel
                     current={modelValue}
+                    header={
+                        <SessionModelHead
+                            current={currentKey}
+                            defaultKey={defaultKey}
+                            busy={busy}
+                            onSetDefault={setAsDefault}
+                            onResetDefault={resetToDefault}
+                            {...(onOpenModelSettings === undefined
+                                ? {}
+                                : { onOpenDefaultConfig: onOpenModelSettings })}
+                        />
+                    }
                     onPick={(key) => {
                         setModelOpen(false);
                         // 换模型 = 默认取该模型第一档 effort，没有就清空

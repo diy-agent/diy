@@ -400,7 +400,7 @@ export interface Store {
      * 写某个 bot 实例的模型覆盖（2026-12-04）：`null` = 清掉覆盖、回到继承出生模板。
      * 只改这一行；调用方负责让它生效（重建房间 actor，session 才会用新模型）。
      */
-    setBotModel(botId: string, modelKey: string | null, reasoningEffort?: string | null): void;
+    setBotModel(botId: string, modelKey: string | null | undefined, reasoningEffort?: string | null): void;
     /**
      * 保证某个领域对象有自己的 bot：有就返回它，没有就按该类型模板建一个。
      *
@@ -2531,11 +2531,14 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const result = db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return result.changes > 0;
         },
-        setBotModel(botId: string, modelKey: string | null, reasoningEffort?: string | null): void {
-            db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
-                modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
-                botId,
-            );
+        setBotModel(botId: string, modelKey: string | null | undefined, reasoningEffort?: string | null): void {
+            // `undefined` = 不动这一列（只改 effort 时用）；`null` / 空串 = 清掉
+            if (modelKey !== undefined) {
+                db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
+                    modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
+                    botId,
+                );
+            }
             // effort 不传 = 不动（模型 chip 与 effort chip 各自只改自己那个）
             if (reasoningEffort !== undefined) {
                 db.prepare('UPDATE bots SET reasoning_effort = ? WHERE id = ?').run(

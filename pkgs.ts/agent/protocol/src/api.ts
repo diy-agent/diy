@@ -312,7 +312,8 @@ export const chatApi = RpcSchema.group({
         setModel: RpcSchema.unary({
             input: {
                 botId: Id,
-                modelKey: z.string().nullable(),
+                /** 不传 = 不动（只改 effort 时用）；null / 空串 = 清掉；字符串 = 设为该模型 */
+                modelKey: z.string().nullable().optional(),
                 /** 推理强度；不传 = 不动（界面上的两枚 chip 会分别只改自己那一个） */
                 reasoningEffort: z.string().nullable().optional(),
             },

@@ -435,7 +435,8 @@ export class RpcChatClient implements ChatClient {
         /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
         setModel: (input: {
             botId: string;
-            modelKey: string | null;
+            /** 不传 = 不动（只改 effort / 重置为缺省时用） */
+            modelKey?: string | null;
             reasoningEffort?: string | null;
         }): Promise<unknown> => this.call('chat.setModel', input),
         /** 批量「继续」：给选中的 bot 各发一条；已在跑的跳过 */

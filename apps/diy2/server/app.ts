@@ -140,11 +140,33 @@ function dbLockHintOf(error: unknown): string | undefined {
  * model.yaml 之后那些行仍然指着占位 key，发不出去、界面上还显示成真的模型名（实测：
  * 「none · none@none」，看着像配好了）。
  *
- * 现在的口径：**行里只存人选的**，空串 = 用目录的 defaultModel（解析在 `modelOf` 里）。
- * 这样配置后补也能「自愈」 —— 行不用动，缺省在发送时现算。
+ * 现在的口径（2026-12-15 模型粘性）：**会话创建那一刻把当时的 defaultModel 抄进 bots 行**，
+ * 之后改缺省模型不影响它（老会话的模型不跟着变）。新行时若还没配 defaultModel → 存空串，
+ * 等首次配好后由启动时的补写（`backfillBotModels`）补上。
  */
 function persistedDefaultModelKey(): string {
     return defaultModelKeyOf() ?? '';
+}
+
+/**
+ * 老会话（`bots.model_key IS NULL`）一次性补写当前缺省模型（2026-12-15）。
+ *
+ * 为什么需要：以前空 model_key = 「发送时现算 defaultModel」—— 于是改缺省模型，
+ * 全部没显式选过的老会话跟着变。现在改成粘性：会话自己的模型写在自己行上。
+ * 升级前建的那些行没有快照，启动时把当时的缺省补进去；之后谁都不再动它们。
+ *
+ * 幂等：只扫 `model_key IS NULL` 的行——补过一次之后就不再有 NULL 行（除非 defaultModel 本身没配）。
+ */
+function backfillBotModels(): number {
+    const fallback = defaultModelKeyOf() ?? '';
+    if (fallback === '') return 0;
+    let filled = 0;
+    for (const bot of store.listBots()) {
+        if (bot.modelKey !== undefined && bot.modelKey !== '') continue;
+        store.setBotModel(bot.id, fallback);
+        filled += 1;
+    }
+    return filled;
 }
 /**
  * 配置页的整页快照（`diy2.models.config`，也是每个写方法的回包）。
@@ -1768,6 +1790,10 @@ export async function createDiy2App(opts: {
         }
     }
 
+    // 模型粘性（2026-12-15）：升级前建的会话没有自己的模型快照，用当时的缺省补上（只补 NULL 行）
+    const filledModels = bootStage('backfillBotModels', backfillBotModels);
+    if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
+
     /**
      * 任务的需求账本视图：`unitBoard` + 当前批次。
      *
@@ -1862,7 +1888,11 @@ export async function createDiy2App(opts: {
             const id = newEntityId();
             // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
             // 不再有「先建角色模板、房间从模板派生成员」那一步
-            store.ensureBot(type, id);
+            const botId = store.ensureBot(type, id);
+            // 模型粘性（2026-12-15）：新会话把 defaultModel 当时的值抄进自己这一行，
+            // 以后改缺省不影响它（否则「改缺省 = 连老会话一起改」）。
+            const initialModel = persistedDefaultModelKey();
+            if (initialModel !== '') store.setBotModel(botId, initialModel);
             const spec: Chat = {
                 id,
                 type,
@@ -2285,6 +2315,7 @@ export async function createDiy2App(opts: {
                 setModel: async ({ input }) => {
                     const bot = store.listBots().find((item) => item.id === input.botId);
                     if (bot === undefined) throw new Error(`bot 不存在：${input.botId}`);
+                    // modelKey 不传 = 不动（只改 effort 时用）；null / 空串 = 清掉；字符串 = 设为该模型
                     store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
                     // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
                     // refreshIdentities 会把它换掉，下一轮就用新模型）
