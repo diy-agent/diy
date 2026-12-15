@@ -1,7 +1,7 @@
 // repo-files.test.ts —— `/repo/<仓库相对路径>`：让「文档」类产物在浏览器里点得开。
 //
 // 用户 2026-11-29：「产物链接无法点击，是否需要静态站点路由」。根因：`docs/plans/x.md`
-// 塞进 `<a href>` 会按当前页面拼成 `/room/docs/plans/x.md` → 404；`file://` 从 http 页面打不开。
+// 塞进 `<a href>` 会按当前页面拼成 `/chat/docs/plans/x.md` → 404；`file://` 从 http 页面打不开。
 //
 // 这里钉的是**服务端那半**的边界（另一半在 entity-chat 的 artifactLink.test）：
 //   · md 渲染成能读的 HTML（`<pre>` + 出处），不是裸文本
@@ -82,7 +82,7 @@ describe('createRepoFileHandler', () => {
 
     it('不是 /repo/ 前缀 → 不接管（交回 SPA 回退）', async () => {
         const res = fakeRes();
-        expect(await handler()('/room/task-1', res)).toBe(false);
+        expect(await handler()('/chat/task-1', res)).toBe(false);
     });
 
     it('文件不存在 → **404 并接管**（绝不落进 SPA 回退：那会导航到聊天首页）', async () => {

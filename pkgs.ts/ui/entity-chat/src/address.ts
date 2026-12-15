@@ -40,8 +40,8 @@ export interface NavAddress {
     id: string;
 }
 
-/** 当前唯一的页类型 */
-export const DEFAULT_PAGE = 'room';
+/** 当前唯一的页类型（2026-12-14 Room → Chat：`/chat/<id>`；老的 `/room/...` 仍能解析并归一） */
+export const DEFAULT_PAGE = 'chat';
 
 /**
  * 已注册的页类型。地址里出现没注册的页 = 坏地址（手改的、插件卸载后的旧链接）。
@@ -151,7 +151,10 @@ export function parseAddress(pathname: string): NavAddress | undefined {
     const parts = path.split('/').filter((part) => part !== '');
     // 至少两段：page + id。只有 `/room` 不构成位置（没有 id 不知道该看哪个）
     if (parts.length < 2) return undefined;
-    const page = decodeSegment(parts[0]!);
+    const rawPage = decodeSegment(parts[0]!);
+    // 老链接兼容：`/room/...` 是 Room → Chat 改名之前的写法 —— 一律归一到 `chat`，
+    // 页面照常打开，随后 replaceState 成规范形态。
+    const page = rawPage === 'room' ? DEFAULT_PAGE : rawPage;
     const segments = parts.slice(1).map((part) => decodeSegment(part));
     // 两段以上 = `kind/local`，用冒号拼回 id；单段 = 整个 id（`task-mf3k2ab`、老地址
     // `/room/task:t-001`）。三段以上时后面全是 local —— 它内部的 `/` 在 encode 侧已被

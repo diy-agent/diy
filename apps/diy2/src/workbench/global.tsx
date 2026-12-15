@@ -82,7 +82,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                 {
                     // 四颗「符号 + 数字」，按 **room** 计数（用户 2026-11-29 定形）：
                     //   ? 等你回答 · ! 上一轮出错 · ▶ 在跑 · ● 有未读
-                    // 为什么不是"席位 / 投递"：room 有 URL（/room/proj/diy），点开就能导航过去；
+                    // 为什么不是"席位 / 投递"：room 有 URL（/chat/proj/diy），点开就能导航过去；
                     // 席位级计数同一房间 3 个席位出错会算 3，而且没有名字、点不进去。
                     // 为什么不是一颗 + 角标：四类互相独立，合并之后「为什么亮」说不清。
                     id: 'room-status',

@@ -121,14 +121,14 @@ describe('侧栏按注册表渲染', () => {
         // 项目树的任务行早就有（ChatRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
         // 编号是唯一能认人的东西。
         const html = render();
-        const closed = historyRowOf(html, '/room/task/t-closed');
+        const closed = historyRowOf(html, '/chat/task/t-closed');
         expect(closed).toMatch(/>#42</);
         // 位置与项目树一致：在状态图标之后、标题之前
         expect(closed.indexOf('#42')).toBeLessThan(closed.indexOf('收工的任务'));
         // 老数据没 number：不显示占位（0 / id 都不是编号）。
         // 断言用 `>#n<` 这个形态，不用裸 `#` —— 切出来的这一行还会带上 buttons 的 class
         // （里面就有 `&#x27;`），裸 `#` 会假阳性。
-        const legacy = historyRowOf(html, '/room/task/t-closed-legacy');
+        const legacy = historyRowOf(html, '/chat/task/t-closed-legacy');
         expect(legacy).toContain('老数据任务');
         expect(legacy).not.toMatch(/>#\d+</);
     });
@@ -150,12 +150,12 @@ describe('侧栏按注册表渲染', () => {
 
         const html = render();
         // 在跑的那一行：状态图标上有呼吸点
-        expect(rowOf(html, '/room/task/t-open')).toContain('aria-label="正在运行"');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('aria-label="正在运行"');
         // 项目行**不聚合子任务**的运行态（子行自己会亮；聚合会让同一个状态在树上出现两次，
         // 也被读成「项目在跑」——2026-11-25 用户报的「空会话也有轮次中呼吸」）
-        expect(rowOf(html, '/room/proj/diy')).not.toContain('aria-label="正在运行"');
+        expect(rowOf(html, '/chat/proj/diy')).not.toContain('aria-label="正在运行"');
         // 底色只表「当前在看哪一行」：没选中这一行时，在跑的它也不带 bg-accent
-        expect(rowOf(html, '/room/task/t-open')).not.toContain('bg-accent');
+        expect(rowOf(html, '/chat/task/t-open')).not.toContain('bg-accent');
     });
 
     it('项目行也有任务行那套状态：自己出错变红 / 自己在跑呼吸 / 自己排队转', async () => {
@@ -181,7 +181,7 @@ describe('侧栏按注册表渲染', () => {
         actions.bootstrap();
         await new Promise((resolve) => setTimeout(resolve, 0));
 
-        const projectRow = rowOf(render(), '/room/proj/diy');
+        const projectRow = rowOf(render(), '/chat/proj/diy');
         expect(projectRow).toContain('text-rose-400'); // 上一轮出错
         expect(projectRow).toContain('aria-label="正在运行"');
         expect(projectRow).toContain('aria-label="有消息在排队"');
@@ -209,7 +209,7 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         const html = render();
-        const queuedRow = rowOf(html, '/room/task/t-open');
+        const queuedRow = rowOf(html, '/chat/task/t-open');
         expect(queuedRow).toContain('aria-label="有消息在排队"');
         expect(queuedRow).toContain('2 条消息在排队等 bot 接收');
         expect(queuedRow).not.toContain('aria-label="正在运行"'); // 排队 ≠ 在跑，两颗是两种语义
@@ -236,7 +236,7 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         const html = render();
-        const unreadRow = rowOf(html, '/room/task/t-open');
+        const unreadRow = rowOf(html, '/chat/task/t-open');
         expect(unreadRow).toContain('aria-label="有未读消息"');
         expect(unreadRow).toContain('3 条未读');
         // 未读 ≠ 等你回答：那颗 ? 不该因为未读就冒出来
@@ -262,8 +262,8 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
 
         const html = render();
-        expect(rowOf(html, '/room/task/t-open')).toContain('text-rose-400');
-        expect(rowOf(html, '/room/task/t-open')).toContain('上一轮出错');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('text-rose-400');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('上一轮出错');
         expect(html.match(/text-rose-400/g) ?? []).toHaveLength(1);
     });
 
@@ -290,8 +290,8 @@ describe('侧栏按注册表渲染', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         const html = render();
-        const taskRow = rowOf(html, '/room/task/t-open');
-        const projectRow = rowOf(html, '/room/proj/diy');
+        const taskRow = rowOf(html, '/chat/task/t-open');
+        const projectRow = rowOf(html, '/chat/proj/diy');
         // 数据里仍然有 failed（服务端照常记账），但侧栏**不显示**它 ——
         // 用户 2026-11-29：「没送到应该已经去掉了」；它对日常使用不可行动（正文多半已经丢了）。
         expect(taskRow).not.toContain('没送到');
@@ -345,7 +345,7 @@ describe('侧栏按注册表渲染', () => {
         actions.bootstrap();
         await new Promise((resolve) => setTimeout(resolve, 100));
 
-        const row = rowOf(render(), '/room/task/t-open');
+        const row = rowOf(render(), '/chat/task/t-open');
         expect(row).toContain('>5m<'); // 用户 2026-11-26：改回 1m / 1d 这种紧凑式
         expect(row).toContain('最后活动 20'); // tooltip 里是绝对时刻
     });
@@ -358,16 +358,16 @@ describe('侧栏按注册表渲染', () => {
 
     it('导航项是真链接（可以直接复制 / 中键新窗口）', () => {
         const html = render();
-        expect(html).toContain('href="/room/proj/diy"');
-        expect(html).toContain('href="/room/task/t-open"');
+        expect(html).toContain('href="/chat/proj/diy"');
+        expect(html).toContain('href="/chat/task/t-open"');
     });
 
     it('已关闭的任务不进项目树（避免一处任务两处出现）', () => {
         const html = render();
         // 链接只出现一次 = 只在历史区那一行（项目树里不再有它）
-        expect(html.split('href="/room/task/t-closed"').length - 1).toBe(1);
+        expect(html.split('href="/chat/task/t-closed"').length - 1).toBe(1);
         // 未关闭的那个反过来：只在项目树里
-        expect(html.split('href="/room/task/t-open"').length - 1).toBe(1);
+        expect(html.split('href="/chat/task/t-open"').length - 1).toBe(1);
     });
 
     it('底部设置入口可选：不传就不渲染（工作台把它放在标题栏）', () => {
@@ -425,12 +425,12 @@ describe('侧栏顶部「置顶」区', () => {
         // 位置：置顶块在项目树那一行**之前**（它是侧栏最上面那块）
         const pinnedAt = html.indexOf('data-sidebar-pinned');
         expect(pinnedAt).toBeGreaterThanOrEqual(0);
-        expect(pinnedAt).toBeLessThan(html.indexOf('href="/room/proj/diy"'));
+        expect(pinnedAt).toBeLessThan(html.indexOf('href="/chat/proj/diy"'));
         // 内容：行 + 归属 tag（从这里挪出来之后，项目名是它唯一的归属线索）
         expect(html).toContain('天天要看的任务');
         expect(html).toContain('title="项目：diy"');
         // 去重：整个侧栏里这个链接只出现一次（不在项目树下再重复一份）
-        expect(html.split('href="/room/task/t-pin"').length - 1).toBe(1);
+        expect(html.split('href="/chat/task/t-pin"').length - 1).toBe(1);
     });
 
     it('没有 pin 的任务时整块不渲染（不留一个空分组头）', () => {
@@ -441,8 +441,8 @@ describe('侧栏顶部「置顶」区', () => {
         await bootWith([...rooms, pinnedTask]);
         const html = render();
         // 未置顶的行：#46 没有（fixture 里都不是 pin 的）→ 新一行带「置顶」
-        expect(rowOf(html, '/room/task/t-pin')).toContain('aria-label="取消置顶"');
-        expect(rowOf(html, '/room/task/t-open')).toContain('aria-label="置顶"');
+        expect(rowOf(html, '/chat/task/t-pin')).toContain('aria-label="取消置顶"');
+        expect(rowOf(html, '/chat/task/t-open')).toContain('aria-label="置顶"');
         // 同一个动作不“在菜单里再放一份”：侧栏 HTML 里每行只有一颗置顶按钮
         expect(html.split('aria-label="取消置顶"').length - 1).toBe(1);
     });
@@ -451,6 +451,6 @@ describe('侧栏顶部「置顶」区', () => {
         await bootWith([...rooms, pinnedTask]);
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
         expect(html).toContain('data-sidebar-pinned');
-        expect(html).toContain('href="/room/task/t-pin"');
+        expect(html).toContain('href="/chat/task/t-pin"');
     });
 });
