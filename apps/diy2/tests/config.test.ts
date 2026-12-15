@@ -10,7 +10,7 @@ import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
+import { DEFAULT_BUDGET } from '@diy-agent/agent';
 
 import {
     PROD_DEFAULT_PORT,

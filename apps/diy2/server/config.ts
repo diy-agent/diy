@@ -25,7 +25,7 @@
 // 纯函数尽量多：端口裁决 / 数据根裁决 / 生产根判据都有单测（tests/config.test.ts），
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
-import { DEFAULT_BUDGET } from '@diy-agent/entity-runtime';
+import { DEFAULT_BUDGET } from '@diy-agent/agent';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';

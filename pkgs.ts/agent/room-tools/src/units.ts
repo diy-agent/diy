@@ -16,7 +16,8 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import { UNIT_STATUSES, type UnitHost, type UnitRecord } from '@diy-agent/entity-runtime';
+import type { UnitHost } from '@diy-agent/entity-runtime';
+import { UNIT_STATUSES, type UnitRecord } from '@diy-agent/work/store';
 import { unitBoard, unitLabel, unitPoolLines, type UnitBoard } from '@diy-agent/work';
 import { toolReminder, type RemindMode } from '@diy-agent/entity-runtime';
 

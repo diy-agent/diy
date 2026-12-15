@@ -23,7 +23,7 @@ import { createServer as createViteServer } from 'vite';
 
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { declareRuntimeEnv } from './runtime-env';
-import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
+import { contentCapturePlanOf } from '@diy-agent/agent';
 import { installAppLog } from './log';
 import { installTracing, traceCapText } from './trace';
 import { announce, retract } from './registry';

@@ -26,7 +26,7 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { acceptsImagesOf } from '@diy-agent/entity-runtime';
+import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildRoomTools } from '@diy-agent/room-tools';
 import type { RunCodeHost } from '@diy-agent/room-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
@@ -54,22 +54,21 @@ import { openLog } from './log';
 
 import {
     BotRuntime,
-    TOOL_RESULT_OFFLOAD_CHARS,
     createJobRegistry,
     createCachedTurnLookup,
-    defaultModelKeyOf,
-    modelProviders,
     newEntityId,
     openStore,
-    snapshotAvailable,
     skillCatalogOf,
-    sourceQuotesOf,
-    unitBoard,
-    unitsContextText,
     usageSummary,
-    withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
+import {
+    TOOL_RESULT_OFFLOAD_CHARS,
+    type ChatEvent,
+    type CompactEvent,
+} from '@diy-agent/agent';
+import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
+import { sourceQuotesOf, unitBoard, unitsContextText, withSourceQuotes } from '@diy-agent/work';
+import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,

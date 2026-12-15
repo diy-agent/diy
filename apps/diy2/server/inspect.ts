@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { contextTreeOf, parseJournal, type ContextTree, type TranscriptEntry } from '@diy-agent/entity-runtime';
+import { contextTreeOf, parseJournal, type ContextTree, type TranscriptEntry } from '@diy-agent/agent';
 
 import { dayOfEntry, listSteps, readBlob, readManifest } from './content-store';
 import { systemTextOf } from './system-chunks';

@@ -16,7 +16,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { withTurnSpan } from '@diy-agent/entity-runtime';
+import { withTurnSpan } from '@diy-agent/agent';
 import { wrapHandlers } from '../server/metrics-registry';
 
 const spans = new InMemorySpanExporter();
