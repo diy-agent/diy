@@ -17,7 +17,15 @@ import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { listSpool, probeOtlpEndpoint, replaySpool, sendTraceBatch, spoolingSpanExporter } from '../server/spool';
+import { ExportGuard } from '../server/export-guard';
+import {
+    HttpExportError,
+    listSpool,
+    probeOtlpEndpoint,
+    replaySpool,
+    sendTraceBatch,
+    spoolingSpanExporter,
+} from '../server/spool';
 
 let dir: string;
 
@@ -237,5 +245,133 @@ describe('probeOtlpEndpoint：把「通没通」的四种原因分开', () => {
         }) as unknown as typeof globalThis.fetch;
         await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'none', fetchImpl: spy });
         expect(JSON.parse(body)).toEqual({ resourceSpans: [] });
+    });
+});
+
+// ── 熔断（##110，2026-12-15）：真机那次 403 把 spool 顶满 200 批、日志刷了 200 行 ──
+
+describe('S7 永久拒绝（403）不落盘、不刷屏', () => {
+    it('一次 403 就挂起：批次不留在盘上，后续 export 既不写盘也不调 send', async () => {
+        let sends = 0;
+        const guard = new ExportGuard({
+            home: dir,
+            signal: 'traces',
+            name: 'langfuse',
+            endpoint: 'http://x/v1/traces',
+            maxFailures: 3,
+            cooldownMs: 10 * 60_000,
+        });
+        const exporter = spoolingSpanExporter({
+            dir,
+            send: async () => {
+                sends += 1;
+                throw new HttpExportError(403, 'HTTP 403 Forbidden — Ingestion suspended: Usage threshold exceeded');
+            },
+            guard,
+            log: () => undefined,
+        });
+        await new Promise<void>((resolve) => exporter.export([spanOf('diy2.turn')], () => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(sends).toBe(1);
+        expect(guard.status().health).toBe('suspended');
+        // 永久拒绝的批次**不留**：重试一百次还是 403，留着只是占盘（正是那次泄漏的形状）
+        expect(await listSpool(dir)).toHaveLength(0);
+
+        for (let i = 0; i < 5; i += 1) {
+            await new Promise<void>((resolve) => exporter.export([spanOf(`later${String(i)}`)], () => resolve()));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(sends).toBe(1); // 挂起期间不再敲后端
+        expect(await listSpool(dir)).toHaveLength(0); // 也不再写 spool
+    });
+
+    it('挂起中 replaySpool 也跳过（不每启动一次就把积压再打一遍）', async () => {
+        const guard = new ExportGuard({
+            home: dir,
+            signal: 'traces',
+            name: 'langfuse',
+            endpoint: 'http://x/v1/traces',
+            cooldownMs: 10 * 60_000,
+        });
+        const failing = spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined, guard });
+        // 先落一批（不用 guard 那一条路的沉默：这里用 guard 但只失败 1 次 → 暂态不挂起）
+        await new Promise<void>((resolve) => failing.export([spanOf('a')], () => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await listSpool(dir)).toHaveLength(1);
+
+        guard.recordFailure(new HttpExportError(403, 'HTTP 403')); // 模拟后端配额超限
+        let called = false;
+        const result = await replaySpool(
+            dir,
+            async () => {
+                called = true;
+            },
+            () => undefined,
+            guard,
+        );
+        expect(called).toBe(false);
+        expect(result.kept).toBe(1);
+        expect(await listSpool(dir)).toHaveLength(1); // 积压留着（升级后还能补）
+    });
+});
+
+describe('S8 暂态失败连续 3 次才挂起（挂起前照旧留批次）', () => {
+    it('500 两次 → 留 2 批；第三次挂起后不再写不发', async () => {
+        let sends = 0;
+        const guard = new ExportGuard({
+            home: dir,
+            signal: 'traces',
+            name: 'langfuse',
+            endpoint: 'http://x/v1/traces',
+            maxFailures: 3,
+            cooldownMs: 10 * 60_000,
+        });
+        const exporter = spoolingSpanExporter({
+            dir,
+            send: async () => {
+                sends += 1;
+                throw new HttpExportError(500, 'HTTP 500 Internal Server Error');
+            },
+            guard,
+            log: () => undefined,
+        });
+        for (const name of ['a', 'b']) {
+            await new Promise<void>((resolve) => exporter.export([spanOf(name)], () => resolve()));
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(guard.status().health).toBe('ok');
+        expect(await listSpool(dir)).toHaveLength(2);
+
+        await new Promise<void>((resolve) => exporter.export([spanOf('c')], () => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(guard.status().health).toBe('suspended');
+        expect(sends).toBe(3);
+        expect(await listSpool(dir)).toHaveLength(3); // 暂态：这一批留着，补发还要
+
+        await new Promise<void>((resolve) => exporter.export([spanOf('d')], () => resolve()));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(sends).toBe(3);
+        expect(await listSpool(dir)).toHaveLength(3);
+    });
+});
+
+describe('sendTraceBatch 的 403 带状态码与后端原话', () => {
+    it('抛 HttpExportError（status=403）并带上 Ingestion suspended 那句', async () => {
+        const fake = (async () =>
+            new Response(JSON.stringify({ message: 'Ingestion suspended: Usage threshold exceeded' }), {
+                status: 403,
+                statusText: 'Forbidden',
+            })) as unknown as typeof globalThis.fetch;
+        await expect(sendTraceBatch('http://x/v1/traces', {}, '{}', fake)).rejects.toMatchObject({
+            status: 403,
+        });
+        try {
+            await sendTraceBatch('http://x/v1/traces', {}, '{}', fake);
+        } catch (error) {
+            expect(error).toBeInstanceOf(HttpExportError);
+            expect((error as Error).message).toContain('HTTP 403');
+            expect((error as Error).message).toContain('Ingestion suspended');
+        }
     });
 });

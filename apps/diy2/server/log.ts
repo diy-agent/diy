@@ -18,11 +18,14 @@ import { join } from 'node:path';
 import { logs, type LogRecord } from '@opentelemetry/api-logs';
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
+import type { ExportResult } from '@opentelemetry/core';
 import {
     BatchLogRecordProcessor,
     LoggerProvider,
     SimpleLogRecordProcessor,
+    type LogRecordExporter,
     type LogRecordProcessor,
+    type ReadableLogRecord,
 } from '@opentelemetry/sdk-logs';
 import {
     child,
@@ -35,6 +38,7 @@ import {
 } from '@diy-agent/log';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { redactingLogExporter } from './redact';
+import { ExportGuard, registerExportGuard } from './export-guard';
 
 export type { ChildLogger };
 
@@ -72,6 +76,35 @@ class TerminalLogRecordExporter {
 function clip(value: unknown): string {
     const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
     return text.length <= 120 ? text : `${text.slice(0, 117)}…`;
+}
+
+/** 外送出口状态的日志（只在挂起 / 恢复时喊；缺省写 stderr —— 这时 boot 日志句柄还没造好） */
+function exportLogOf(): (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void {
+    return (level, message, detail) => {
+        process.stderr.write(`[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`);
+    };
+}
+
+/**
+ * 给日志外送出口包一层熔断（##110）：挂起中**直接丢**（不交给下游 exporter、不刷 diag）；
+ * 成功 / 失败回报 guard（与 trace 侧 `spoolingSpanExporter` 同一套语义）。
+ */
+function guardedLogExporter(inner: LogRecordExporter, guard: ExportGuard): LogRecordExporter {
+    return {
+        export: (records: ReadableLogRecord[], done: (result: ExportResult) => void): void => {
+            if (!guard.allow()) {
+                done({ code: 0 });
+                return;
+            }
+            inner.export(records, (result) => {
+                if (result.code === 0) guard.recordSuccess();
+                else guard.recordFailure(result.error);
+                done(result);
+            });
+        },
+        shutdown: () => inner.shutdown(),
+        forceFlush: () => inner.forceFlush(),
+    };
 }
 
 export interface AppLog {
@@ -127,10 +160,23 @@ export function installAppLog(opts: {
         new SimpleLogRecordProcessor({ exporter: new TerminalLogRecordExporter() }),
     ];
     for (const item of exports) {
+        // 熔断（##110）：与 trace 侧同一套（见 ./export-guard）—— 后端拒收（403）时
+        // 挂起，不再每批把日志往一个已经不收的后端推（SDK 那边会一直重试 / 刷 diag）
+        const guard = new ExportGuard({
+            home: opts.home,
+            signal: 'logs',
+            name: item.name,
+            endpoint: item.endpoint,
+            log: exportLogOf(),
+        });
+        registerExportGuard(opts.home, guard);
         // 与 ./trace 同一条纪律：出本机之前削掉绝对路径（见 ./redact）
         processors.push(
             new BatchLogRecordProcessor({
-                exporter: redactingLogExporter(new OTLPLogExporter({ url: item.endpoint, headers: item.headers })),
+                exporter: guardedLogExporter(
+                    redactingLogExporter(new OTLPLogExporter({ url: item.endpoint, headers: item.headers })),
+                    guard,
+                ),
             }),
         );
     }

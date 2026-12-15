@@ -19,9 +19,7 @@ import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
-import { installTracing, traceCapText } from './trace';
-import { replaySpool, sendTraceBatch } from './spool';
-import { resolveOtlpAuth } from './otlp';
+import { installTracing, replayTraceSpools, traceCapText } from './trace';
 import { declareRuntimeEnv } from './runtime-env';
 import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from './registry';
@@ -165,6 +163,8 @@ const tracing = installTracing({
     env: config.env,
     // 采不抽稀由 config 一处给（依据：观测）—— 不在 trace 里比 env 字符串
     sampleAll: config.traceSampleAll,
+    // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
+    log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });
 // 自包含：缺省就落本地文件（不需要任何环境变量 / 外部 collector）；给了 endpoint 再加一条 OTLP。
 if (tracing.enabled) {
@@ -192,13 +192,12 @@ if (tracing.enabled) {
 // 离线补发（u4）：上次没发出去、留在 spool 里的批次，endpoint 恢复后**启动即补**。
 // 放在这里而不是定时器：diy2 是单机应用，「重连」实际上就是「重启/换网后重开」，
 // 启动这一刻最接近「网络刚恢复」。失败不阻塞启动（它就是旁路）。
+// 2026-12-15（##110）：按出口子目录逐个补（修了多出口后扫错目录的问题）+ 走熔断。
 if (tracing.spoolDir !== undefined) {
-    const spoolAuth = resolveOtlpAuth({ home: config.home, env: process.env, signal: 'traces' });
-    void replaySpool(
-        tracing.spoolDir,
-        (body) => sendTraceBatch(tracing.otlp as string, spoolAuth.headers, body),
-        (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
-    ).then((result) => {
+    void replayTraceSpools({
+        home: config.home,
+        log: (message, detail) => boot.info(message, { ...detail, spool: tracing.spoolDir }),
+    }).then((result) => {
         // 一句话说清「补了多少、还剩多少」—— 剩下的会在下次启动或 `diy2 traces replay` 时再试
         if (result.sent > 0 || result.kept > 0) {
             boot.info('离线 span 补发', { sent: result.sent, kept: result.kept, bytes: result.bytes });

@@ -1014,10 +1014,38 @@ export const ServiceStatusSchema = z.object({
     dsn: z.string(),
 });
 
+/**
+ * 外送出口（OTLP 外送）的状态行（##110，2026-12-15）。
+ *
+ * 为什么与 `ServiceStatusSchema` 分开：外送出口不是一个本机进程（没有 pid / 端口），
+ * 它的状态在进程内（熔断器，见 server/export-guard.ts）—— 硬塞进 `state` 会让
+ * `blocked` / `starting` 这些本机进程语义变得不知所云。
+ * 重要性：`importance: 'monitor'` = 监控类，挂起**不通知用户**，只在服务处显示。
+ */
+export const ExportStatusSchema = z.object({
+    id: z.string().describe('出口身份：<signal>:<name>（如 traces:langfuse）'),
+    signal: z.enum(['traces', 'logs']),
+    name: z.string().describe('后端名（langfuse / env / home…）'),
+    endpoint: z.string(),
+    health: z.enum(['ok', 'suspended']).describe('ok = 正常外送；suspended = 已挂起（暂停发送）'),
+    consecutiveFailures: z.number().int(),
+    since: z.string().nullable().describe('挂起时刻（ISO）；没挂起 = null'),
+    message: z.string().nullable().describe('挂起原因（最后一次失败的一句话）'),
+    cooldownMs: z.number().int().describe('挂起多久后放一次试探'),
+    importance: z.enum(['monitor', 'functional']).describe('monitor = 监控类，挂起不通知用户'),
+});
+
 export const servicesApi = RpcSchema.group({
     desc: '受管外部服务：登记在看 / 启停 / 日志 / autoStart 开关（判据在 server/services.ts）',
     children: {
-        list: RpcSchema.unary({ input: {}, output: z.object({ services: z.array(ServiceStatusSchema) }) }),
+        list: RpcSchema.unary({
+            input: {},
+            output: z.object({
+                services: z.array(ServiceStatusSchema),
+                /** 外送出口的状态（监控类；挂起只在服务处显示、不通知用户） */
+                exports: z.array(ExportStatusSchema),
+            }),
+        }),
         start: RpcSchema.unary({
             input: { name: Id.describe('服务名（= <设备根>/services/<name>/ 的目录名）') },
             output: z.object({ service: ServiceStatusSchema }),

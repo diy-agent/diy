@@ -8,7 +8,7 @@
 //   · 事件：`room({ room })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
-import { ServiceStatusSchema } from '@diy-agent/protocol';
+import { ExportStatusSchema, ServiceStatusSchema } from '@diy-agent/protocol';
 import type { z } from 'zod';
 
 import type {
@@ -379,6 +379,9 @@ export type ChatRow = Chat & {
  */
 export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
 
+/** 外送出口（OTLP）一行（##110）：监控类，挂起只在服务处显示、不通知用户 */
+export type ManagedExportRow = z.infer<typeof ExportStatusSchema>;
+
 /** `skills.list` 的一行（三源之一里的一条技能） */
 export interface SkillListRow {
     readonly name: string;
@@ -503,7 +506,8 @@ export class RpcChatClient implements ChatClient {
      * 「关开关」与「停进程」是两件事，混成一个按钮人会分不清自己关的是哪个。
      */
     readonly services = {
-        list: (): Promise<{ services: ManagedServiceRow[] }> => this.call('services.list', {}),
+        list: (): Promise<{ services: ManagedServiceRow[]; exports: ManagedExportRow[] }> =>
+            this.call('services.list', {}),
         start: (name: string): Promise<{ service: ManagedServiceRow }> => this.call('services.start', { name }),
         stop: (name: string, force?: boolean): Promise<{ service: ManagedServiceRow }> =>
             this.call('services.stop', { name, ...(force === undefined ? {} : { force }) }),

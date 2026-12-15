@@ -33,6 +33,8 @@ import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import type { SpanExporter } from '@opentelemetry/sdk-trace';
 import type { ExportResult } from '@opentelemetry/core';
 
+import type { ExportGuard } from './export-guard';
+
 /** spool 的一个批次（文件名里的序号保证重发顺序 = 产生顺序） */
 export interface SpooledBatch {
     readonly file: string;
@@ -46,6 +48,14 @@ export interface SpoolOptions {
     readonly dir: string;
     /** 怎么发（一份 OTLP/JSON 请求体）；抛 = 没送到 */
     readonly send: (body: string) => Promise<void>;
+    /**
+     * 熔断器（##110）：挂起中这次**不发也不写 spool**；发成功 / 失败会回报它。
+     *
+     * 为什么必须有：后端配额超限（403）时，没有它每批都「写 spool → 发失败 → 留着」
+     * ⇒ 3 小时把 spool 顶满 200 批，每来一批丢最老一条 + 刷一行日志（见 ./export-guard 头注）。
+     * 永久拒绝（4xx）时连这一批也不留 —— 重试一百次还是 403，留着只是占盘。
+     */
+    readonly guard?: ExportGuard;
     /** 最多留多少批（缺省 200）；超了删最老的 */
     readonly maxBatches?: number;
     /** 最多占多少字节（缺省 64MB）；超了删最老的 */
@@ -89,6 +99,12 @@ export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
     return {
         export: (spans: ReadableSpan[], done: (result: ExportResult) => void): void => {
             const task = (async (): Promise<void> => {
+                // 挂起中（熔断）：**这一批直接丢** —— 不写 spool、不发、不喊日志。
+                // 回 SUCCESS 而不是 FAILED：SDK 收到失败只是记一句 diag，没必要再给它一个「失败」。
+                if (options.guard !== undefined && !options.guard.allow()) {
+                    done({ code: 0 });
+                    return;
+                }
                 // 先落盘再发：反过来的话「发了但落盘失败」还能忍，而「落盘了没发出去」正是要保的
                 const path = await spoolOnce(spans, options.dir).catch((error: unknown) => {
                     // spool 自己失败不该连累出口：照发，只是这次没法补发
@@ -103,11 +119,18 @@ export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
                 }
                 try {
                     await options.send(await readFile(path, 'utf8'));
+                    options.guard?.recordSuccess();
                     // 发出去了：这份副本没用了（删失败也无所谓，trim 会兜）
                     await rm(path, { force: true }).catch(() => undefined);
                     done({ code: 0 });
                 } catch (error) {
-                    // 没送到：批次留在盘上，`replaySpool` 会按顺序再发
+                    const verdict = options.guard?.recordFailure(error);
+                    // 永久拒绝（401/403/400…）：重发多少次都是同一句拒绝 —— **不留**这一批，
+                    // 否则 spool 只会在下一次挂起前又攒几份永远送不出去的字节
+                    if (verdict?.permanent === true) {
+                        await rm(path, { force: true }).catch(() => undefined);
+                    }
+                    // 没送到（暂态）：批次留在盘上，`replaySpool` 会按顺序再发
                     done({ code: 1, error: error instanceof Error ? error : new Error(String(error)) });
                 }
             })();
@@ -201,14 +224,18 @@ export interface ReplayResult {
  * @param dir spool 目录
  * @param send 怎么发（缺省 = 标准 `OTLPTraceExporter`；测试注入假的）
  * @param log 说一句人话
+ * @param guard 熔断器（给了就：挂起中跳过；成功 / 失败回报它）
  */
 export async function replaySpool(
     dir: string,
     send: (body: string) => Promise<void>,
     log: (message: string, detail?: Record<string, unknown>) => void = () => undefined,
+    guard?: ExportGuard,
 ): Promise<ReplayResult> {
     const batches = await listSpool(dir);
     if (batches.length === 0) return { sent: 0, kept: 0, bytes: 0 };
+    // 挂起中且冷却没到：整轮不发（不白敲后端，也不该每启动一次就把积压再打一遍）
+    if (guard !== undefined && !guard.allow()) return { sent: 0, kept: batches.length, bytes: 0 };
     let sent = 0;
     let bytes = 0;
     for (const [index, batch] of batches.entries()) {
@@ -221,16 +248,41 @@ export async function replaySpool(
         try {
             await send(body);
         } catch (error) {
+            guard?.recordFailure(error);
             const kept = batches.length - index;
             log('补发中断（剩下的下次再试）', { file: batch.file, kept, error: String(error) });
             return { sent, kept, bytes, error: String(error) };
         }
+        guard?.recordSuccess();
         await rm(batch.file, { force: true });
         sent += 1;
         bytes += batch.bytes;
     }
     log('补发完成', { sent, bytes });
     return { sent, kept: 0, bytes };
+}
+
+/** 外送被后端拒绝（带 HTTP 状态码；`permanent` 由 ./export-guard 按状态码判） */
+export class HttpExportError extends Error {
+    readonly status: number;
+    constructor(status: number, message: string) {
+        super(message);
+        this.name = 'HttpExportError';
+        this.status = status;
+    }
+}
+
+/** 从响应正文里取一句人话（Langfuse 的 403 带 `{"message":"Ingestion suspended…"}`） */
+function detailOfBody(text: string): string {
+    const trimmed = text.trim();
+    if (trimmed === '') return '';
+    try {
+        const parsed = JSON.parse(trimmed) as { message?: unknown };
+        if (typeof parsed.message === 'string' && parsed.message !== '') return parsed.message;
+    } catch {
+        // 不是 JSON：截一段原文
+    }
+    return trimmed;
 }
 
 /**
@@ -257,7 +309,13 @@ export async function sendTraceBatch(
         signal: AbortSignal.timeout(30_000),
     });
     // 只认 2xx：4xx/5xx 都算没送到（429 也留着，下次再试比丢掉强）
-    if (!res.ok) throw new Error(`HTTP ${String(res.status)} ${res.statusText}`);
+    if (!res.ok) {
+        // 把后端原话带上：「Ingestion suspended: Usage threshold exceeded」这种
+        // 直接告诉人「不是网的问题」—— 服务处的挂起原因就靠它
+        const detail = detailOfBody(await res.text().catch(() => '')).slice(0, 200);
+        const base = `HTTP ${String(res.status)} ${res.statusText}`.trim();
+        throw new HttpExportError(res.status, detail === '' ? base : `${base} — ${detail}`);
+    }
     // 后端可能回 partialSuccess（部分被拒）：那是「到了但没全收」，不重发（重发只会放大重复）
     await res.arrayBuffer().catch(() => undefined);
 }
