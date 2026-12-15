@@ -22,7 +22,7 @@ export interface CwdDeps {
      */
     launchDir?: string;
     /** 读一个房间的 `data`（工作流房要拿 owner 的房间目录） */
-    roomData: (roomId: string) => { readonly data: Record<string, unknown> } | undefined;
+    botData: (chatId: string) => { readonly data: Record<string, unknown> } | undefined;
     /** 项目目录（`projects.workspace`） */
     projectDir: (projectId: string) => string | undefined;
     /** 任务的工作目录（`tasks.workspace`） */
@@ -66,7 +66,7 @@ export function cwdOfRoom(spec: Chat, deps: CwdDeps): string | undefined {
         const ownerType = textOf(spec.data, 'ownerType');
         const ownerId = textOf(spec.data, 'ownerId');
         if (ownerType === 'project' && ownerId !== '') {
-            const project = deps.roomData(ownerId);
+            const project = deps.botData(ownerId);
             const dir = project === undefined ? '' : textOf(project.data, 'dir');
             if (dir !== '') return expandHome(dir);
         }

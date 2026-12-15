@@ -76,20 +76,20 @@ export interface UsageBucketPayload {
     cacheReadCost: number;
     cacheWriteCost: number;
     /** 所属房间（**只有 bot 维度有**） */
-    roomId?: string;
+    chatId?: string;
 }
 
 /** `usage.summary` 的返回（看板只看这些字段） */
 export interface UsageSummaryPayload {
-    groupBy: 'day' | 'model' | 'room' | 'bot';
+    groupBy: 'day' | 'model' | 'chat' | 'bot';
     from?: number;
     to?: number;
     total: UsageBucketPayload;
     buckets: UsageBucketPayload[];
 }
 
-/** 房间 → 话题名（与 server 的 `room:<id>` 一一对应） */
-const topicOf = (entityId: string): string => `room:${entityId}`;
+/** 会话 → 话题名（与 server 的 `chat:<id>` 一一对应） */
+const topicOf = (entityId: string): string => `chat:${entityId}`;
 
 /**
  * `roles.create` / `roles.update` 的可选字段（与 protocol 的 `rolesApi` 入参对齐）。
@@ -428,6 +428,23 @@ export class RpcChatClient implements ChatClient {
          */
         markRead: (id: string, seq?: number): Promise<unknown> =>
             this.call('chat.markRead', seq === undefined ? { id } : { id, seq }),
+        /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
+        botRows: (): Promise<{ rows: BotRow[] }> => this.call('chat.botRows', {}),
+        /** 全部 bot 的身份（名字 / 颜色 / 人格 / 模型；名字由服务端从依附对象现算） */
+        bots: (): Promise<Bot[]> => this.call('chat.bots', {}),
+        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
+        setModel: (input: {
+            botId: string;
+            modelKey: string | null;
+            reasoningEffort?: string | null;
+        }): Promise<unknown> => this.call('chat.setModel', input),
+        /** 批量「继续」：给选中的 bot 各发一条；已在跑的跳过 */
+        retry: (
+            targets: ReadonlyArray<{ botId: string }>,
+        ): Promise<{
+            started: Array<{ botId: string }>;
+            skipped: Array<{ botId: string; reason: string }>;
+        }> => this.call('chat.retry', { targets: [...targets] }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `rooms.*` 分出来） */
@@ -453,29 +470,6 @@ export class RpcChatClient implements ChatClient {
         update: (input: { id: string; name?: string; data?: Record<string, unknown> }): Promise<Chat> =>
             this.call('projects.update', input),
         remove: (id: string): Promise<{ deleted?: string[] }> => this.call('projects.remove', { id }),
-    };
-
-    /**
-     * 房间里的 bot（2026-12-09 从 `botProfiles` 改名）。
-     *
-     * `bot_profiles`（出生模板）删掉了：一个任务 / 项目 / 阶段**自动**有它自己的 bot，
-     * 所以建 / 改 / 删角色那几条一起消失，只剩「查状态」和「派活」。
-     */
-    readonly bots = {
-        /** 每个席位一行状态（在跑 / 等你回答 / 上一轮出错 / 空闲）；L2 与 L3 读同一份 */
-        rows: (): Promise<{ rows: BotRow[] }> => this.call('bots.rows', {}),
-        /** 全部 bot 的身份（名字 / 颜色 / 人格 / 模型；名字由服务端从依附对象现算） */
-        list: (): Promise<Bot[]> => this.call('bots.list', {}),
-        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
-        setModel: (input: { botId: string; modelKey: string | null }): Promise<unknown> =>
-            this.call('bots.setModel', input),
-        /** 批量「继续」：给选中的 (房间, 席位) 各发一条；已在跑的跳过 */
-        retry: (
-            targets: ReadonlyArray<{ roomId: string; botId: string }>,
-        ): Promise<{
-            started: Array<{ roomId: string; botIds: string[] }>;
-            skipped: Array<{ roomId: string; botId: string; reason: string }>;
-        }> => this.call('bots.retry', { targets: [...targets] }),
     };
 
     readonly drafts = {
@@ -583,9 +577,9 @@ export class RpcChatClient implements ChatClient {
         summary: (input: {
             from?: number;
             to?: number;
-            groupBy?: 'day' | 'model' | 'room' | 'bot';
+            groupBy?: 'day' | 'model' | 'chat' | 'bot';
             /** 只看这一个房间：`groupBy:'bot'` 是全实例按 bot 合，要答「**这次 run** 花了多少」必须收窄 */
-            roomId?: string;
+            chatId?: string;
         }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
     };
 
@@ -615,7 +609,7 @@ export class RpcChatClient implements ChatClient {
     readonly recovery = {
         list: (): Promise<{
             rooms: Array<{ id: string; title: string; messages: number }>;
-            runs: Array<{ id: string; title: string; roomId: string | null; currentStage: string | null; updatedAt: number }>;
+            runs: Array<{ id: string; title: string; chatId: string | null; currentStage: string | null; updatedAt: number }>;
         }> => this.call('recovery.list', {}),
         /** 恢复选中的那几条（房间 = 续跑未投递消息；runs = 把工作流接着推） */
         run: (input: {
@@ -757,58 +751,14 @@ export class RpcChatClient implements ChatClient {
         specPush: (runId: string, specId: string): Promise<unknown> => this.call('flow.specPush', { runId, specId }),
     };
 
-    readonly workflow = {
-        start: (input: {
-            taskId: string;
-            /** 目标（可选：2026-12-02 起工作流与目标解耦） */
-            goalId?: string;
-            /** 启动输入：一段人话（多行 = 多个工作项） */
-            speech?: string;
-            /** 显式给的工作项（优先于 speech 拆行） */
-            units?: readonly string[];
-            templateId?: string;
-            /** 发起房间：启动后往这里发一张系统卡（带 /workflow/:id 链接） */
-            originRoomId?: string;
-        }): Promise<{
-            roomId: string;
-            runId: string;
-            stepId: string;
-            botId: string;
-        }> => this.call('workflow.start', input),
-        list: (taskId: string): Promise<{ runs: unknown[] }> => this.call('workflow.list', { taskId }),
-        status: (runId: string): Promise<unknown> => this.call('workflow.status', { runId }),
-        pause: (runId: string): Promise<unknown> => this.call('workflow.pause', { runId }),
-        continue: (runId: string): Promise<unknown> => this.call('workflow.continue', { runId }),
-        stop: (runId: string): Promise<unknown> => this.call('workflow.stop', { runId }),
-        /** 裁决卡住的工作项：重试 / 丢弃该项 */
-        resolveBlocked: (input: { runId: string; unitId: string; action: 'retry' | 'drop' }): Promise<unknown> =>
-            this.call('workflow.resolveBlocked', input),
-        /** 批量审批（同段多条 waiting 一次批完） */
-        /** 人对需求清单验收（run 在 awaiting 时可用） */
-        accept: (input: {
-            runId: string;
-            results: ReadonlyArray<{ needId: string; verdict: 'pass' | 'reject'; reason?: string }>;
-        }): Promise<unknown> => this.call('workflow.accept', input),
-        approveBatch: (input: { runId: string; verdict: 'pass' | 'reject'; reason?: string }): Promise<unknown> =>
-            this.call('workflow.approveBatch', input),
-        /** 审批（approval 节点跑完后落 waiting，人点通过/打回） */
-        approve: (input: {
-            runId: string;
-            stepRunId: string;
-            verdict: 'pass' | 'reject';
-            reason?: string;
-        }): Promise<unknown> => this.call('workflow.approve', input),
-        templates: (): Promise<{ rows: unknown[] }> => this.call('workflow.templates', {}),
-    };
-
     /**
      * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。
      *
      * 只回名字 / 一句说明 / 来源（正文不进这条路径 —— 那是模型 `skill` 工具的事）。
-     * `roomId` 必传：技能跟 cwd 走，服务端按房间算。
+     * `chatId` 必传：技能跟 cwd 走，服务端按房间算。
      */
     readonly skills = {
-        list: (input: { roomId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
+        list: (input: { chatId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
     };
 
     readonly links = {
@@ -958,7 +908,7 @@ function toBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
-export { StreamHub, topicOfRoom, type StreamHubOptions } from './hub';
+export { StreamHub, topicOfChat, type StreamHubOptions } from './hub';
 /** 目录视图形状在 protocol（服务端与界面共用一份），这里顺手透出，界面不用多装一个依赖 */
 export type {
     ModelCatalogModel,

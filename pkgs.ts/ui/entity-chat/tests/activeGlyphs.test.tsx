@@ -35,9 +35,7 @@ describe('标题栏活动指示器', () => {
         ];
         let listener: ((frame: never) => void) | undefined;
         setDiy2Client({
-            chat: { list: async () => rooms },
-            bots: { list: async () => [] },
-            bots: { list: async () => [] },
+            chat: { list: async () => rooms, bots: async () => [] },
             models: { list: async () => ({ providers: [] }) },
             subscribeActivity: (onFrame: (frame: never) => void) => {
                 listener = onFrame;
@@ -53,7 +51,7 @@ describe('标题栏活动指示器', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         // closed 任务里的旧 turn 不进这个数（那是一个已经收工的房间里残留的一轮）
         listener?.({
-            rooms: [
+            chats: [
                 { id: 'task:one', botIds: ['a', 'b'] },
                 { id: 'task:closed', botIds: ['c'] },
             ],

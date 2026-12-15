@@ -65,14 +65,14 @@ const TOKENS_PER_CHAR = 0.78;
  * button 里只装行内元素，而 markdown 出的是 `<p>` / `<ul>` / 代码块。改成 `div` + role/键盘事件。
  */
 function WorkCard({
-    roomId,
+    chatId,
     unit,
     expanded,
     onToggle,
     onClose,
     onAcceptAll,
 }: {
-    roomId: string;
+    chatId: string;
     unit: UnitItem;
     expanded: boolean;
     onToggle: () => void;
@@ -215,7 +215,7 @@ function WorkCard({
                 // 展开区是**下沉的面**：浅色主题里 `background` 与 `card` 同为白，只有 `muted` 沉得下去；
                 // 深色主题里 muted 比 card 略亮，读作「同一张卡里换了一层」—— 两个方向都对。
                 <div className="border-t border-border bg-muted/40">
-                    <UnitNeedDetail roomId={roomId} unitId={unit.id} />
+                    <UnitNeedDetail chatId={chatId} unitId={unit.id} />
                 </div>
             )}
         </div>
@@ -329,7 +329,7 @@ function OpenBatchForm({
  *   3. 历史 —— closed，默认折起来（原来用 `done`，同构之后叫 closed）
  */
 function WorkList({
-    roomId,
+    chatId,
     units,
     expanded,
     onToggle,
@@ -346,7 +346,7 @@ function WorkList({
     onSaveBatch,
     onCloseBatch,
 }: {
-    roomId: string;
+    chatId: string;
     units: readonly UnitItem[];
     expanded: ReadonlySet<string>;
     onToggle: (id: string) => void;
@@ -404,14 +404,14 @@ function WorkList({
     const [historyOpen, setHistoryOpen] = React.useState(true);
     // 批次历史（含已收的批）：默认收起，但条数要能看见 —— 所以数据照拉
     const [batchesOpen, setBatchesOpen] = React.useState(false);
-    const { batches } = useUnitBatches(roomId);
+    const { batches } = useUnitBatches(chatId);
     // 已收的批按时间倒序（服务端按开批时间正序给；最近收的排最前）
     const closedBatches = batches.filter((item) => item.status === 'closed').slice().reverse();
 
     const card = (unit: UnitItem): React.JSX.Element => (
         <WorkCard
             key={unit.id}
-            roomId={roomId}
+            chatId={chatId}
             unit={unit}
             expanded={expanded.has(unit.id)}
             onToggle={() => onToggle(unit.id)}
@@ -719,7 +719,7 @@ export function UnitBoardView({ room }: { room: Chat }): React.JSX.Element {
                 // 一列到底：卡片原地展开（2026-12-09 用户裁「不需要单独打开对话框旁的 view」）
                 <div className="min-h-0 flex-1 overflow-auto bg-muted p-1">
                     <WorkList
-                        roomId={room.id}
+                        chatId={room.id}
                         units={units}
                         expanded={expanded}
                         onToggle={toggleExpanded}

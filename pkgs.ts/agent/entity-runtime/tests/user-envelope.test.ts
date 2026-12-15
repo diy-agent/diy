@@ -16,10 +16,10 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
-import { runAgent } from '../src/agent';
-import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '../src/user-envelope';
+import { runAgent } from '@diy-agent/agent';
+import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '@diy-agent/agent';
 import { makeRoom } from './support/harness';
-import type { Bot } from '../src/types';
+import type { Bot } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -164,7 +164,7 @@ describe('a3：chat 每条带 from，跨房间带 room', () => {
         const item = chatItemOf({
             author: BOT_A,
             text: '那边跑完了',
-            origin: { roomId: 'room:other', botId: 'bot:b', name: '别的任务' },
+            origin: { chatId: 'room:other', botId: 'bot:b', name: '别的任务' },
         });
         expect(item).toEqual({ from: 'agent:diy', text: '那边跑完了', room: '别的任务' });
     });

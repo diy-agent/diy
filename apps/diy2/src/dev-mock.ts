@@ -5,7 +5,7 @@
 // 真的花钱调一轮，而且内容不可控；而这几样正是本轮改得最多的组件（Button / 字号 /
 // 状态色都落在它们身上），不给它们一个可复现的实例，就等于「改了但没验」。
 //
-// 用法：`http://127.0.0.1:52137/room/<任意房间>?mock=1`
+// 用法：`http://127.0.0.1:52137/chat/<任意房间>?mock=1`
 //   · 传输被换成 chat-core 的 MockChatClient（同 ChatClient 契约，内存实现）；
 //   · seed 里预置一排形态，进页面就能看见，不用先发消息；
 //   · 再发任何消息 → 按 script 追加一轮「工具 → 作业 → 提问」。
@@ -71,7 +71,7 @@ export const MOCK_SEED: MockStep[] = [
         text: [
             '文档在 https://ui.shadcn.com/docs/helpers/ai-sdk 这里。',
             '带标题的写法：[Message Scroller](https://ui.shadcn.com/docs/components/base/message-scroller)。',
-            '站内路径：/room/proj/cops 应该新窗口打开。',
+            '站内路径：/chat/proj/cops 应该新窗口打开。',
         ].join('\n\n'),
     },
 ];

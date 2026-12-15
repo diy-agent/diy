@@ -29,6 +29,7 @@
     },
     "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.92",
+        "@diy-agent/agent": "*",
         "@diy-agent/agents-chain": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
@@ -39,10 +40,12 @@
         "@diy-agent/llm-provider": "*",
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
+        "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
+        "@diy-agent/work": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "ai": "^7.0.173",
@@ -52,6 +55,8 @@
     "devDependencies": {
         "@ai-sdk/provider": "^4.0.38",
         "@diy-agent/test-llm": "0.1.0",
+        "@opentelemetry/context-async-hooks": "^3.1.1",
+        "@opentelemetry/sdk-trace": "^3.1.1",
         "@types/node": "^26.1.0",
         "typescript": "^7.0.2",
         "vitest": "^4.1.10"

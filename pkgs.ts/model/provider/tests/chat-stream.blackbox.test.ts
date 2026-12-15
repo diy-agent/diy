@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { chatStream } from '../src/openai.js';
 import { replay } from '@diy-agent/test-llm';
 import { textOnly, toolOk, abort, rateLimit } from '@diy-agent/test-llm/fixtures';
-import type { ChatMessage, SessionDelta } from '@diy-agent/session';
+import type { ChatMessage, SessionDelta } from '../src/types.js';
 
 const msg = (text: string): ChatMessage => ({ role: 'user', text });
 

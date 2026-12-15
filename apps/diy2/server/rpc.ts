@@ -27,7 +27,7 @@ export const ACTIVITY_TOPIC = '@activity';
 
 /** 与 `./stream.ts` 的帧同一形状：`ChatEvent | { kind: 'done' }` */
 type Frame = unknown;
-type Attach = (roomId: string, sink: (frame: Frame) => void) => () => void;
+type Attach = (chatId: string, sink: (frame: Frame) => void) => () => void;
 
 export const eventsApi = RpcSchema.group({
     children: {
@@ -35,7 +35,7 @@ export const eventsApi = RpcSchema.group({
          * 订阅一个房间。连上立刻先发一条 `{ kind: 'ready' }`：
          * 客户端据此知道「从现在起事件连续了」，补拉一次快照填断线期间的空洞。
          */
-        room: RpcSchema.serverStream({ input: { room: z.string() }, output: z.unknown() }),
+        chat: RpcSchema.serverStream({ input: { chat: z.string() }, output: z.unknown() }),
         /**
          * 全局活动（实例级）：谁在跑 / 几个作业在跑。**不带房间号** —— 一条流汇报全实例，
          * 首个帧就是当前快照（而 `ready` 只说明「往后连续」，不是数据）。
@@ -44,20 +44,20 @@ export const eventsApi = RpcSchema.group({
         /** 当前连接与它们在看的房间（dev app / 排查用） */
         streams: RpcSchema.unary({
             input: {},
-            output: z.array(z.object({ conn: z.string(), rooms: z.array(z.string()), since: z.number() })),
+            output: z.array(z.object({ conn: z.string(), chats: z.array(z.string()), since: z.number() })),
         }),
     },
 });
 
 export interface RpcStreamInfo {
     conn: string;
-    rooms: string[];
+    chats: string[];
     since: number;
 }
 
 interface ConnState {
     conn: string;
-    rooms: Set<string>;
+    chats: Set<string>;
     since: number;
 }
 
@@ -71,7 +71,7 @@ export interface RpcSocketOptions {
      */
     attachActivity?: (sink: (frame: Frame) => void) => () => void;
     /** 房间当前是否存在（删掉的房间不该再被订阅） */
-    hasRoom: (roomId: string) => boolean;
+    hasChat: (chatId: string) => boolean;
     /** 宿主在这里挂自己的 RPC 面（命令面：rooms / bots / chat / …） */
     bind?: (server: ChannelServerBinding) => void;
     /** 缺省 `/rpc` */
@@ -95,7 +95,7 @@ export interface RpcSocket {
  * 事件是**推**进来的（广播），而 rpc 的 server-stream 是**拉**的（async generator）：
  * 这里做一次转换。取消（客户端断开 / 显式 cancel）走 signal，一条路径收尾。
  */
-function roomFrames(roomId: string, signal: AbortSignal, attach: Attach): AsyncGenerator<Frame> {
+function chatFrames(chatId: string, signal: AbortSignal, attach: Attach): AsyncGenerator<Frame> {
     const queue: Frame[] = [];
     let wake: (() => void) | undefined;
 
@@ -105,7 +105,7 @@ function roomFrames(roomId: string, signal: AbortSignal, attach: Attach): AsyncG
         resolve?.();
     };
 
-    const off = attach(roomId, (frame) => {
+    const off = attach(chatId, (frame) => {
         queue.push(frame);
         ping();
     });
@@ -135,23 +135,23 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
     const streams = (): RpcStreamInfo[] =>
         [...conns.values()].map((state) => ({
             conn: state.conn,
-            rooms: [...state.rooms],
+            chats: [...state.chats],
             since: state.since,
         }));
 
     wss.on('connection', (socket: WebSocket) => {
-        const state: ConnState = { conn: `ws-${++seq}`, rooms: new Set(), since: Date.now() };
+        const state: ConnState = { conn: `ws-${++seq}`, chats: new Set(), since: Date.now() };
         conns.set(socket, state);
         const binding = new ChannelServerBinding(new WsTransport(socket));
 
-        binding._on('room', eventsApi.room, async function* ({ input, signal }) {
-            const room = input.room;
-            if (!options.hasRoom(room)) throw new Error(`房间不存在：${room}`);
-            state.rooms.add(room);
+        binding._on('chat', eventsApi.chat, async function* ({ input, signal }) {
+            const chat = input.chat;
+            if (!options.hasChat(chat)) throw new Error(`会话不存在：${chat}`);
+            state.chats.add(chat);
             try {
-                yield* roomFrames(room, signal, options.attach);
+                yield* chatFrames(chat, signal, options.attach);
             } finally {
-                state.rooms.delete(room);
+                state.chats.delete(chat);
             }
         });
 
@@ -163,12 +163,12 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
                 yield await new Promise<never>(() => undefined);
                 return;
             }
-            state.rooms.add(ACTIVITY_TOPIC);
+            state.chats.add(ACTIVITY_TOPIC);
             try {
-                // 活动流没有「房间号」这个维度：包一层把 `Attach` 的 (roomId, sink) 适配成 sink
-                yield* roomFrames(ACTIVITY_TOPIC, signal, (_topic, sink) => attachActivity(sink));
+                // 活动流没有「房间号」这个维度：包一层把 `Attach` 的 (chatId, sink) 适配成 sink
+                yield* chatFrames(ACTIVITY_TOPIC, signal, (_topic, sink) => attachActivity(sink));
             } finally {
-                state.rooms.delete(ACTIVITY_TOPIC);
+                state.chats.delete(ACTIVITY_TOPIC);
             }
         });
 

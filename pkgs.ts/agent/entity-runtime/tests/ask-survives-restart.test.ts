@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { makeRoom } from './support/harness';
-import type { AskRequest } from '../src/types';
+import type { AskRequest } from '@diy-agent/agent';
 
 /** 一批两题的提问（choice + text），足够覆盖「按题回传」的形状 */
 const REQUEST: AskRequest = {
@@ -27,9 +27,9 @@ const REQUEST: AskRequest = {
 };
 
 /** 这个房间里提问表的现状（ask_id → state）：状态是唯一真源，重建不该改变它 */
-const askRowsOf = (store: ReturnType<typeof makeRoom>['store'], roomId: string): Array<[string, string]> =>
+const askRowsOf = (store: ReturnType<typeof makeRoom>['store'], chatId: string): Array<[string, string]> =>
     (
-        store.db.prepare('SELECT ask_id, state FROM asks WHERE entity_id = ? ORDER BY ask_id ASC').all(roomId) as Array<{
+        store.db.prepare('SELECT ask_id, state FROM asks WHERE entity_id = ? ORDER BY ask_id ASC').all(chatId) as Array<{
             ask_id: string;
             state: string;
         }>

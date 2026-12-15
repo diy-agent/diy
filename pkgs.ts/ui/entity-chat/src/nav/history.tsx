@@ -3,7 +3,7 @@
 import { Archive, ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
 import * as React from 'react';
 
-import { formatAddress, roomAddressOf } from '../address';
+import { formatAddress, chatAddressOf } from '../address';
 import { isPlainLeftClick } from '../components/link';
 import { StatusGlyph } from '../components/ChatName';
 import {
@@ -18,7 +18,7 @@ import {
     type Chat,
 } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useRooms, useRunningOf } from '../store';
+import { actions, useBrokenOf, useIsCurrentRoom, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
 import { onLocateTask } from '../unitLocate';
 import { Button } from '@diy-agent/ui-shadcn';
@@ -94,7 +94,7 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
                 <span className="shrink-0 text-xs tabular-nums text-sidebar-foreground/70">#{number}</span>
             )}
             <a
-                href={formatAddress(roomAddressOf(room))}
+                href={formatAddress(chatAddressOf(room))}
                 onClick={(event) => {
                     if (!isPlainLeftClick(event)) return;
                     event.preventDefault();
@@ -145,7 +145,7 @@ function HistoryRowView({ room, projectName }: { room: Chat; projectName?: strin
 
 function HistoryBlock({ context }: { context: NavContext }) {
     // 只订阅列表：某个任务来了消息（`lastActivity` 变了）不该让整张历史表重铺
-    const rooms = useRooms();
+    const rooms = useChats();
     const [historyOpen, setHistoryOpen] = React.useState(loadHistoryOpen);
     const toggleHistory = React.useCallback(() => {
         setHistoryOpen((current) => {

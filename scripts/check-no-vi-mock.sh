@@ -15,7 +15,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-hits=$(grep -rn --include='*.test.ts' -E '\bvi\.mock[<(]' apps/diy-app/tests || true)
+# 2026-12-14（#73）：diy-app 已删 —— 扫全仓源码树（apps + pkgs.ts），不再只看一个测试目录。
+hits=$(grep -rn --include='*.test.ts' -E '\bvi\.mock[<(]' apps pkgs.ts || true)
 if [ -n "$hits" ]; then
   echo "✗ tests/ 下出现了 vi.mock（test-unit 跑 --no-isolate，它会静默失效）："
   echo "$hits"

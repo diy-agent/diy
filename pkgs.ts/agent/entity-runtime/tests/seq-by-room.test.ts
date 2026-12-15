@@ -11,19 +11,19 @@
 //   · `hasInContext(seq)` 拿这个裸 seq 去 transcript 里比对 ⇒ 另一个房间的同号条目在，
 //     就判「这句已经在我上下文里了」，`post()` 直接不把它当本轮 prompt。
 //
-// 定稿里其实写了这条（不变量 #4「进 session 的每条内容都带来源 {roomId, seq}」），
+// 定稿里其实写了这条（不变量 #4「进 session 的每条内容都带来源 {chatId, seq}」），
 // 实现时只落了 seq。这个测试锁的就是「来源必须是（房间, 序号）这一对」。
 
 import { describe, expect, it } from 'vitest';
 
-import type { Chat } from '../src/types';
+import type { Chat } from '@diy-agent/agent';
 import { makeRoom, BOT_A } from './support/harness';
 
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };
 
 /** 同一个 store 里另开一个房间（= 同一个 bot 被拉进另一个房） */
 function roomSpec(id: string): Chat {
-    return { id, type: 'project', data: { name: id }, members: [{ botId: BOT_A.id, primary: true }] };
+    return { id, type: 'project', data: { name: id }, botId: BOT_A.id };
 }
 
 describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () => {

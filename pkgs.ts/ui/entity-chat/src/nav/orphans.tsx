@@ -9,12 +9,12 @@
 import { ChatRow } from '../components/ChatRow';
 import { isHiddenFromNav, visibleInProjectTree, visibleInTree } from '../model';
 import type { NavContext, NavSource } from '../nav';
-import { useRooms } from '../store';
+import { useChats } from '../store';
 import { WorkflowChildren } from './children';
 
 function OrphansBlock({ context }: { context: NavContext }) {
     // 只订阅列表本身（见 ProjectsBlock 的同一条理由）
-    const rooms = useRooms();
+    const rooms = useChats();
     const { open, host } = context;
     const projectIds = new Set(rooms.filter((room) => room.type === 'project').map((project) => project.id));
     /*

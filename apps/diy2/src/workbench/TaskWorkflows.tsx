@@ -18,7 +18,7 @@
 import type { FlowReason } from '@diy-agent/entity-runtime';
 import * as React from 'react';
 
-import { addressOf, diy2, openEntity, useSelectedRoom } from '@diy-agent/entity-chat';
+import { addressOf, diy2, openEntity, useSelectedChat } from '@diy-agent/entity-chat';
 import { flowStatusText } from './flowStatus';
 
 /** `flow.list` 的一行 = 新版快照（阶段 / 需求文档 / 验收项）。
@@ -249,7 +249,7 @@ function NewFlowForm({
 }
 
 export function TaskWorkflowsView(): React.JSX.Element {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     /**
      * 归属容器 id（任务或项目）。名字不叫 `taskId`：这个组件已经两边共用了，
      * 叫 taskId 会让人以为项目那条路径不存在（正是 2026-12-05 那个 bug 的形状）。

@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { TimelineLog, toMessage } from '../src/timeline-log';
-import type { Author } from '../src/types';
+import { TimelineLog, toMessage } from '@diy-agent/agent';
+import type { Author } from '@diy-agent/agent';
 
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#999', role: 'human' };
 const BOT_A: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };

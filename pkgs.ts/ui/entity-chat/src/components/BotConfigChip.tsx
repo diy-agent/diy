@@ -47,11 +47,8 @@ function typeLabel(type: string): string {
  * 只有房间没有成员（无 bot 的通用容器）时才退回类型模板。
  */
 export function profileOfRoom(room: Chat, roles: readonly BotProfile[]): BotProfile | undefined {
-    const member = room.members[0];
-    return (
-        roles.find((item) => item.id === (member?.profileId ?? member?.botId)) ??
-        roles.find((item) => item.type === room.type)
-    );
+    // 2026-12-14（#73）：成员表删了 —— 容器那个 bot 就是 `room.botId`
+    return roles.find((item) => item.id === room.botId) ?? roles.find((item) => item.type === room.type);
 }
 
 export function BotConfigChip({ room, onManageRoles }: { room: Chat; onManageRoles?: () => void }) {

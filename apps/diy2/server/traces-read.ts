@@ -17,8 +17,8 @@ import { readTurnContent, systemTextOf, type ContentReport } from './traces-cont
 export interface TurnQuery {
     readonly home: string;
     readonly turnId?: string;
-    readonly roomId?: string;
-    /** 只取这个房间**最近**的一轮（与 `roomId` 配合；缺省 true） */
+    readonly chatId?: string;
+    /** 只取这个房间**最近**的一轮（与 `chatId` 配合；缺省 true） */
     readonly latest?: boolean;
     /** 只取这一步的 system 全文（其余步只给 sha / 字节） */
     readonly seq?: number;
@@ -40,11 +40,11 @@ export interface TurnRef {
  * 这个房间最近的轮次（新→旧）。
  *
  * 数据来自 trace 骨架的 `diy2.room.id` + `diy2.turn.id`（正文仓的索引里**没有房间**，
- * 别在这儿假装有）。这也是「只有 roomId 时怎么找 turnId」的唯一低成本路子 ——
+ * 别在这儿假装有）。这也是「只有 chatId 时怎么找 turnId」的唯一低成本路子 ——
  * 不用翻会话库、不用先知道 turnId。
  */
-export function turnsOfRoom(home: string, roomId: string, limit = DEFAULT_TURNS): TurnRef[] {
-    const { spans } = recentSpansFromDisk({ home, roomId, limit });
+export function turnsOfRoom(home: string, chatId: string, limit = DEFAULT_TURNS): TurnRef[] {
+    const { spans } = recentSpansFromDisk({ home, chatId, limit });
     const latest = new Map<string, string>();
     for (const span of spans) {
         const turnId = span.attrs?.['diy2.turn.id'];
@@ -59,25 +59,25 @@ export function turnsOfRoom(home: string, roomId: string, limit = DEFAULT_TURNS)
 }
 
 /**
- * 把 `turnId?` / `roomId?` 解析成确定的一轮。
+ * 把 `turnId?` / `chatId?` 解析成确定的一轮。
  *
  * 解析不出时**给原因**（`note`），不返回空 id 让人去猜「是不是没请求过」——
  * 这是 #74 反复强调的一条：拿不到要说明为什么。
  */
 export function resolveTurn(
-    query: Pick<TurnQuery, 'home' | 'turnId' | 'roomId' | 'latest'>,
+    query: Pick<TurnQuery, 'home' | 'turnId' | 'chatId' | 'latest'>,
 ): { turnId: string; note?: undefined } | { turnId?: undefined; note: string } {
     const explicit = query.turnId?.trim();
     if (explicit !== undefined && explicit !== '') return { turnId: explicit };
-    const roomId = query.roomId?.trim();
-    if (roomId === undefined || roomId === '') {
-        return { note: '要么给 turnId，要么给 roomId（两者都没有时无从定位一轮）' };
+    const chatId = query.chatId?.trim();
+    if (chatId === undefined || chatId === '') {
+        return { note: '要么给 turnId，要么给 chatId（两者都没有时无从定位一轮）' };
     }
-    const turns = turnsOfRoom(query.home, roomId);
+    const turns = turnsOfRoom(query.home, chatId);
     const first = turns[0];
     if (first === undefined) {
         return {
-            note: `房间 ${roomId} 最近两天的 trace 里没有轮次（span 只留最近两天；更早的轮次请直接给 turnId）`,
+            note: `房间 ${chatId} 最近两天的 trace 里没有轮次（span 只留最近两天；更早的轮次请直接给 turnId）`,
         };
     }
     return { turnId: first.turnId };
@@ -248,10 +248,10 @@ async function rowOfTurn(home: string, turnId: string): Promise<TurnSeriesRow | 
  */
 export async function seriesOf(opts: {
     home: string;
-    roomId: string;
+    chatId: string;
     limit?: number;
 }): Promise<{ rows: TurnSeriesRow[]; note?: string }> {
-    const turns = turnsOfRoom(opts.home, opts.roomId).slice(0, Math.max(1, opts.limit ?? 20));
+    const turns = turnsOfRoom(opts.home, opts.chatId).slice(0, Math.max(1, opts.limit ?? 20));
     const rows: TurnSeriesRow[] = [];
     for (const turn of turns) {
         const row = await rowOfTurn(opts.home, turn.turnId);
@@ -259,7 +259,7 @@ export async function seriesOf(opts: {
     }
     const missing = turns.length - rows.length;
     if (turns.length === 0) {
-        return { rows, note: `房间 ${opts.roomId} 最近两天的 trace 里没有轮次（span 只留最近两天）` };
+        return { rows, note: `房间 ${opts.chatId} 最近两天的 trace 里没有轮次（span 只留最近两天）` };
     }
     if (missing === 0) return { rows };
     return {
@@ -271,7 +271,7 @@ export async function seriesOf(opts: {
 /** 先选轮次再点开：只要「哪几轮、各有几步、system 多大」（数字与 `series` 同一份，字段更少） */
 export async function turnsOf(opts: {
     home: string;
-    roomId: string;
+    chatId: string;
     limit?: number;
 }): Promise<{
     rows: { turnId: string; at: string; steps: number; systemBytes: number; modelKey?: string }[];

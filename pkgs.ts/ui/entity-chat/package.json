@@ -19,7 +19,6 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",
-        "@stylexjs/stylex": "^0.19.0",
         "lexical": "^0.54.0",
         "lucide-react": "^0.545.0",
         "react": "^19.3.1",

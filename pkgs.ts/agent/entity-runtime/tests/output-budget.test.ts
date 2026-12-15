@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { MIN_OUTPUT_TOKENS, outputBudgetOf, reserveTokensOf } from '../src/output-budget';
+import { MIN_OUTPUT_TOKENS, outputBudgetOf, reserveTokensOf } from '@diy-agent/agent';
 
 describe('outputBudgetOf', () => {
     it('窗口够：一个字都不改（缩输出会让模型写不完就断）', () => {

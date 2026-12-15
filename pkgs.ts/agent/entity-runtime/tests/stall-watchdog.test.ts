@@ -14,7 +14,7 @@ import {
     stallTimeoutsFromEnv,
     unboundedToolsFromEnv,
     type StallInfo,
-} from '../src/stall-watchdog';
+} from '@diy-agent/agent';
 
 /** 手动时钟：只测判据，不睡真时间（无需 fake timers，也不怕 --no-isolate 串味） */
 function fakeClock() {

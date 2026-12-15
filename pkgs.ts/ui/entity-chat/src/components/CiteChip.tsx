@@ -27,7 +27,7 @@ import {
 
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
-import { actions, diy2, useRooms, useSelectedRoom } from '../store';
+import { actions, diy2, useChats, useSelectedChat } from '../store';
 import { locateTask, locateUnit } from '../unitLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
@@ -72,22 +72,22 @@ interface GoalDetail {
     status: 'open' | 'closed';
 }
 
-/** roomId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
+/** chatId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
 const goalCache = new Map<string, Map<number, GoalDetail>>();
 const goalLoading = new Map<string, Promise<void>>();
 
-function goalOf(roomId: string, number: string): GoalDetail | undefined {
-    return goalCache.get(roomId)?.get(Number(number));
+function goalOf(chatId: string, number: string): GoalDetail | undefined {
+    return goalCache.get(chatId)?.get(Number(number));
 }
 
 /**
  * 预取整份账本（渲染就拉，不等悬停 —— 2026-12-12 用户：鼠标放上去才显示标题不对）。
  * 失败静默：chip 退回显示原文 `#n`，不假装认得出。
  */
-function ensureGoals(roomId: string, onLoaded: () => void): void {
-    if (goalCache.has(roomId) || goalLoading.has(roomId)) return;
+function ensureGoals(chatId: string, onLoaded: () => void): void {
+    if (goalCache.has(chatId) || goalLoading.has(chatId)) return;
     const loading = diy2.units
-        .list(roomId)
+        .list(chatId)
         .then((body) => {
             const map = new Map<number, GoalDetail>();
             for (const row of body.rows ?? []) {
@@ -98,14 +98,14 @@ function ensureGoals(roomId: string, onLoaded: () => void): void {
                     status: row.status,
                 });
             }
-            goalCache.set(roomId, map);
+            goalCache.set(chatId, map);
         })
         .catch(() => undefined)
         .finally(() => {
-            goalLoading.delete(roomId);
+            goalLoading.delete(chatId);
             onLoaded();
         });
-    goalLoading.set(roomId, loading);
+    goalLoading.set(chatId, loading);
 }
 
 /** 首行截断（没有 title 字段之后，指代用的短形态一律现截） */
@@ -120,7 +120,7 @@ function shortLine(text: string, max = 26): string {
  * **点击不改状态**（2026-12-12 用户：不要动 focus），只把左栏账本定位到这一条并闪一下。
  */
 function GoalChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const [, force] = React.useState(0);
     React.useEffect(() => {
         if (room === undefined) return;
@@ -166,9 +166,9 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
  * 实体时改用更短的可读名，拿不到就原样显示（**不假装认得出**）。
  */
 export function CiteChip({ target, label }: { target: RefTarget; label: React.ReactNode }): React.JSX.Element {
-    const rooms = useRooms();
+    const rooms = useChats();
     // 房间 → 项目仓库（行上的 `repo`，由服务端从 `.git/config` 补，见 apps/diy2/server/git-repo.ts）
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const repo = typeof room?.repo === 'string' ? room.repo : undefined;
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);

@@ -14,7 +14,7 @@
 # 老形态是 package.json scripts + scripts/dev.sh + sha.sh 三套并存：端口写死在 npm script 里
 # （`vite --port 5190`），起停写在 shell 脚本里（按端口 kill），而仓库统一入口 `./sha.sh`
 # 连 `dev` / `lab` 都没有 —— 于是 `./sha.sh lab --app diy2` 起不来，人只能记三套命令。
-# 现在：**一切入口 = ./sha.sh**（与 apps/diy-app 同构）。
+# 现在：**一切入口 = ./sha.sh**（2026-12-14 #73：diy-app 删除后，仓内只剩这一套入口）。
 #
 # ── 三个运行面（同一个包 = 一份产物 build/prod/）──
 #   ./sha.sh dev       开发：单端口（vite 挂进服务端，HMR），数据根 run/diy2/lab

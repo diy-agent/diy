@@ -9,7 +9,7 @@
 
 import * as React from 'react';
 
-import { BotAvatar, ModelChip, STATE_TEXT, useBotRows, useSelectedRoom } from '@diy-agent/entity-chat';
+import { BotAvatar, ModelChip, STATE_TEXT, useBotRows, useSelectedChat } from '@diy-agent/entity-chat';
 
 const STATE_TONE: Record<string, string> = {
     running: 'text-sky-500',
@@ -19,17 +19,17 @@ const STATE_TONE: Record<string, string> = {
 };
 
 export function TaskBotsView(): React.JSX.Element {
-    const room = useSelectedRoom();
-    const roomId = room?.id ?? '';
+    const room = useSelectedChat();
+    const chatId = room?.id ?? '';
     const { rows, loaded, error } = useBotRows(true);
 
     /** **只列这个 room 自己的 bot**（跨 room 汇总会把所有工作流的 dev/review 都堆到任务页） */
     const mine = React.useMemo(
         () =>
             rows
-                .filter((row) => row.roomId === roomId)
+                .filter((row) => row.chatId === chatId)
                 .sort((a, b) => a.botName.localeCompare(b.botName)),
-        [rows, roomId],
+        [rows, chatId],
     );
 
     if (room === undefined) {
@@ -49,11 +49,11 @@ export function TaskBotsView(): React.JSX.Element {
         <ul className="flex flex-col gap-1 p-2">
             {mine.map((row) => {
                 return (
-                    <li key={`${row.roomId}:${row.botId}`} className="rounded-md border border-border px-2 py-1.5">
+                    <li key={`${row.chatId}:${row.botId}`} className="rounded-md border border-border px-2 py-1.5">
                         <div className="flex items-center gap-2">
                             <BotAvatar
                                 author={{ id: row.botId, name: row.botName, color: row.botColor, role: 'bot' }}
-                                roomId={row.roomId}
+                                chatId={row.chatId}
                                 size={20}
                             />
                             <span className="min-w-0 flex-1 truncate text-xs font-medium" title={row.botName}>

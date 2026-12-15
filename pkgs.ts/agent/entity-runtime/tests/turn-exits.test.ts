@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { botPhaseOf, needsAttentionOutcome, type BotOutcome } from '@diy-agent/protocol';
 
 
-import type { AgentEvent } from '../src/types';
+import type { AgentEvent } from '@diy-agent/agent';
 import { BOT_A, HUMAN, makeRoom, sleep, waitFor } from './support/harness';
 
 const turnEndOf = (events: Array<{ kind: string; reason?: { type: string } }>) =>

@@ -45,7 +45,7 @@ const AttachmentRefInput = z.object({
         .object({
             url: z.string().optional(),
             toolCallId: z.string().optional(),
-            roomId: z.string().optional(),
+            chatId: z.string().optional(),
             originalPath: z.string().optional(),
         })
         .optional(),
@@ -236,49 +236,6 @@ export const flowApi = RpcSchema.group({
  * 原来的 `list` / `create` / `update` / `remove` / `config` 随模板一起消失：
  * 一个任务 / 项目 / 阶段**自动**有它自己的 bot（`ensureBot`），不需要人建。
  */
-export const botsApi = RpcSchema.group({
-    children: {
-        /**
-         * 每个席位一行状态（`BotRow`）：在跑 / 等你回答 / 上一轮出错 / 空闲。
-         *
-         * 一行 = **房间 × bot**（一个房间一个 bot）。二级浮层与三级全量表读同一份 ——
-         * 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
-         */
-        rows: RpcSchema.unary({ input: {}, output: Any }),
-        /**
-         * 全部 bot 的**身份**（id / 名字 / 颜色 / 人格 / 模型）。
-         *
-         * 2026-12-09：以前这些字段从「角色表 + 出生模板」派生，模板删掉后后端现算
-         * （`bot-identities.ts`，名字从依附对象来），所以必须由服务端给 —— 前端算不出来。
-         */
-        list: RpcSchema.unary({ input: {}, output: Any }),
-        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
-        setModel: RpcSchema.unary({
-            input: {
-                botId: Id,
-                modelKey: z.string().nullable(),
-                /** 推理强度；不传 = 不动（界面上的两枚 chip 会分别只改自己那一个） */
-                reasoningEffort: z.string().nullable().optional(),
-            },
-            output: Any,
-        }),
-        /**
-         * 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过）。
-         *
-         * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员。
-         */
-        retry: RpcSchema.unary({
-            input: {
-                targets: z
-                    .array(z.object({ roomId: Id, botId: Id }))
-                    .min(1)
-                    .describe('要「继续」的 (房间, bot) 列表；已在跑的跳过'),
-            },
-            output: Any,
-        }),
-    },
-});
-
 export const chatApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
@@ -432,6 +389,44 @@ export const chatApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 每个席位一行状态（`BotRow`）：在跑 / 等你回答 / 上一轮出错 / 空闲。
+         *
+         * 一行 = **房间 × bot**（一个房间一个 bot）。二级浮层与三级全量表读同一份 ——
+         * 不在前端各算一遍，否则「弹层说有 3 个、表格说有 4 个」必然出现。
+         */
+        botRows: RpcSchema.unary({ input: {}, output: Any }),
+        /**
+         * 全部 bot 的**身份**（id / 名字 / 颜色 / 人格 / 模型）。
+         *
+         * 2026-12-09：以前这些字段从「角色表 + 出生模板」派生，模板删掉后后端现算
+         * （`bot-identities.ts`，名字从依附对象来），所以必须由服务端给 —— 前端算不出来。
+         */
+        bots: RpcSchema.unary({ input: {}, output: Any }),
+        /** 给某个 bot 设模型（这一行就是它的全部配置，没有模板可继承） */
+        setModel: RpcSchema.unary({
+            input: {
+                botId: Id,
+                modelKey: z.string().nullable(),
+                /** 推理强度；不传 = 不动（界面上的两枚 chip 会分别只改自己那一个） */
+                reasoningEffort: z.string().nullable().optional(),
+            },
+            output: Any,
+        }),
+        /**
+         * 批量重试：给选中的 (房间, bot) 各发一条「继续」（已在跑的跳过）。
+         *
+         * 这是**派活**不是重启进程 —— bot 没有 start/stop 状态机，它只是房间成员。
+         */
+        retry: RpcSchema.unary({
+            input: {
+                targets: z
+                    .array(z.object({ botId: Id }))
+                    .min(1)
+                    .describe('要「继续」的 bot 列表；已在跑的跳过'),
+            },
+            output: Any,
+        }),
     },
 });
 
@@ -480,53 +475,6 @@ export const journalApi = RpcSchema.group({
             },
             output: Any,
         }),
-    },
-});
-
-/**
- * 工作流（2026-12-01）：从目标启动一次运行、查实例与当前位置。
- *
- * 只有三个口：启动（从目标出发，宿主建 room 并发出第一句）、列表（导航子节点用）、
- * 当前状态（界面顶部顺序条用）。类结论/推进不在这里开口 —— 它由 `turn.end` 自动触发，
- * 人不需要也不应该手动推一步。
- */
-export const workflowApi = RpcSchema.group({
-    children: {
-        /**
-         * 起一次运行。输入是**一段话语**（`/workflow/<模板> 给这三个文档写摘要`）；
-         * `goalId` 仍可传（兼容从目标启动），与目标解耦后不再是必填。
-         */
-        start: RpcSchema.unary({
-            input: {
-                taskId: Id,
-                goalId: Id.optional(),
-                speech: z.string().min(1).optional(),
-                /** 短标题（工作流列表展示用）；不传 = 从 speech / 第一条工作项截 */
-                title: z.string().min(1).optional(),
-                /** 显式给的工作项（优先于 speech 拆行；2026-12-04 起多工作项的唯一入口） */
-                units: z.array(z.string().min(1)).optional(),
-                templateId: Id.optional(),
-                originRoomId: Id.optional(),
-            },
-            output: Any,
-        }),
-        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
-        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 运行中暂停（不打断当前轮，本轮结束即停） */
-        pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 暂停后继续：轮次归零 + 给当前步的 bot 重发提示词 */
-        continue: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /** 停止：置 aborted，保留已有记录（与控制 view 的「停止」按钮对应） */
-        stop: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /*
-         * 旧模型（工作项 blocked / waiting / 逐条审批）的四个方法已删（2026-12-05）：
-         * `resolveBlocked` / `accept` / `approveBatch` / `approve`。
-         *
-         * 新版 flow 里它们没有对应概念 —— 一个 run 只有一个单元、推进由
-         * `flow.advance / back / retry / cancel` 表达，人阶段就是「等人点下一步」。
-         * 留着壳子只会让下一个接线的人又把它们接回早就删掉的旧表（迁移 051）。
-         */
-        templates: RpcSchema.unary({ input: {}, output: Any }),
     },
 });
 
@@ -837,8 +785,8 @@ export const usageApi = RpcSchema.group({
             input: {
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
                 to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
-                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day').describe('按什么维度聚合'),
-                roomId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
+                groupBy: z.enum(['day', 'model', 'chat', 'bot']).default('day').describe('按什么维度聚合'),
+                chatId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
             },
             output: Any,
         }),
@@ -1236,9 +1184,9 @@ export const tracesApi = RpcSchema.group({
     children: {
         turn: RpcSchema.unary({
             input: {
-                turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 roomId 二选一'),
-                roomId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
-                latest: z.boolean().optional().describe('配合 roomId：只取最近一轮（缺省 true）'),
+                turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 chatId 二选一'),
+                chatId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
+                latest: z.boolean().optional().describe('配合 chatId：只取最近一轮（缺省 true）'),
                 seq: z.number().optional().describe('只取这一步的 system 全文（其余步只给 sha/字节）'),
                 sinceSeq: z.number().optional().describe('从第几步起（长轮次只看后半段）'),
                 limit: z.number().optional().describe('最多几步（取最后 N 步）'),
@@ -1254,21 +1202,21 @@ export const tracesApi = RpcSchema.group({
         }),
         turns: RpcSchema.unary({
             input: {
-                roomId: z.string().describe('房间 id'),
+                chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
         series: RpcSchema.unary({
             input: {
-                roomId: z.string().describe('房间 id'),
+                chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
         recent: RpcSchema.unary({
             input: {
-                roomId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
+                chatId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
                 turnId: z.string().optional().describe('只看这一轮'),
                 limit: z.number().optional().describe('最多几条（缺省 20）'),
             },
@@ -1291,7 +1239,7 @@ export const skillsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({
             input: {
-                roomId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
+                chatId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
             },
             output: Any,
         }),
@@ -1304,7 +1252,6 @@ export const diy2Api = RpcSchema.group({
         info: RpcSchema.unary({ input: {}, output: Any }),
         tasks: tasksApi,
         projects: projectsApi,
-        bots: botsApi,
         chat: chatApi,
         asks: asksApi,
         drafts: draftsApi,
@@ -1313,7 +1260,6 @@ export const diy2Api = RpcSchema.group({
         compact: compactApi,
         usage: usageApi,
         units: unitsApi,
-        workflow: workflowApi,
         skills: skillsApi,
         flow: flowApi,
         links: linksApi,

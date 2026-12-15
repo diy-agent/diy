@@ -15,7 +15,7 @@ import type { Migration } from './types.js';
  * 2. **读水位独立成表** `bot_room_cursors(bot_id, room_id, last_seq)` ——
  *    「它在每个房读到哪」与「上下文里还留着什么」是两件事（后者会被压缩折掉）
  *
- * entries 里的「这句来自哪个房」暂时没有加 `source{roomId, seq}`：现在一个 bot 只服务一个房间，
+ * entries 里的「这句来自哪个房」暂时没有加 `source{chatId, seq}`：现在一个 bot 只服务一个房间，
  * 房间是可推的；等 `meeting-room`（把别人的 bot 拉进会议室）落地时再补，那时才有第二个来源。
  *
  * 幂等：新文件名已存在就跳过；cursors 用 INSERT OR REPLACE。

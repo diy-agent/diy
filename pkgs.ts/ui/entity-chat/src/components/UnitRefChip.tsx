@@ -12,7 +12,7 @@
 import * as React from 'react';
 
 import { diy2 } from '../store';
-import { useSelectedRoom } from '../store';
+import { useSelectedChat } from '../store';
 import { unitStatusMeta } from './unitStatus';
 
 /** 需求首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
@@ -28,7 +28,7 @@ interface Detail {
 }
 
 export function UnitRefChip({ unitId, label }: { unitId: string; label: React.ReactNode }): React.JSX.Element {
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     const [detail, setDetail] = React.useState<Detail | null>(null);
     const [failed, setFailed] = React.useState(false);
     const [hover, setHover] = React.useState(false);

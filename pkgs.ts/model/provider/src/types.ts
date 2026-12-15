@@ -73,3 +73,82 @@ export interface UsageDetail {
     /** 缓存写；缺省 = 上游没报（chat 面通常拿不到） */
     readonly cacheWriteTokens?: number;
 }
+
+// ── 会话端口契约（2026-12-14 从 `@diy-agent/session` 搬来）──────────────────
+//
+// 为什么搬：`@diy-agent/session` 内核已无消费者（diy2 走 entity-runtime 自己的会话；
+// 依赖它的 bot / store-jsonl / store-contract 一并删了），但**本包是实现方** —— 它把上游
+// 流翻译成 `SessionDelta`、产出一个 `LlmPort`。端口形状跟着实现走，比留一个没人用的
+// 内核包只为放类型更诚实。
+
+export type MessageRole = 'system' | 'user' | 'assistant' | 'tool';
+
+export type MessageType = 'human' | 'agent-conclusion' | 'agent-notice' | 'agent-trace' | 'tool-call' | 'tool-result';
+
+/** tool-call 消息的私有载荷（落在 `message.data.tool`） */
+export interface ChatToolCall {
+    readonly name: string;
+    /** 参数（宿主原样给的 JSON 值） */
+    readonly args: unknown;
+    readonly id: string;
+}
+
+/** 会话里的一条消息（不可变） */
+export interface ChatMessage {
+    /** 会话内全局单调递增序号（1 起，跨压缩/跨桶连续） */
+    readonly seq?: number;
+    readonly role: MessageRole;
+    /** 语义分类（判别键）；`system` 消息没有分类 */
+    readonly type?: MessageType;
+    /** 正文（tool-call 消息没有正文） */
+    readonly text?: string;
+    /** 提到了谁（上层用；provider 原样保存，不解释） */
+    readonly mentions?: readonly string[];
+    /** 写入时刻（毫秒） */
+    readonly at?: number;
+    /** **结构化能力槽位**：分支私有载荷都放这里（如 `tool-call` ⇒ `{ tool }`） */
+    readonly data?: unknown;
+}
+
+/**
+ * LlmPort 的流式增量（判别联合，判别键 `type`）。
+ *
+ * `usage` 的缓存两桶：`inputTokens` 已含它，**不要重复累计**。
+ */
+export type SessionDelta =
+    | { readonly type: 'text'; readonly text: string }
+    | { readonly type: 'tool-call'; readonly id: string; readonly name: string; readonly input?: string }
+    | { readonly type: 'tool-result'; readonly id: string; readonly content: string }
+    | {
+          readonly type: 'usage';
+          readonly inputTokens: number;
+          readonly outputTokens: number;
+          /** 缓存读（命中）；缺省 = 上游没报。`inputTokens` 已含它，本包不重复累计 */
+          readonly cacheReadTokens?: number;
+          /** 缓存写；缺省 = 上游没报 */
+          readonly cacheWriteTokens?: number;
+      }
+    | { readonly type: 'done'; readonly stopReason?: string };
+
+/** 一次 LLM 调用的选项（本包不解释具体含义，原样交给适配器） */
+export interface ChatOptions {
+    readonly model?: string;
+    readonly signal?: AbortSignal;
+    /** 本轮 user 消息的前缀（跨轮上下文变化的补丁） */
+    readonly userPrefix?: string;
+    /** 工具集（原样交给适配器）；适配器把它交给 ai-sdk 的 `streamText` */
+    readonly tools?: unknown;
+    /** 工具循环的步数上限 */
+    readonly maxSteps?: number;
+    /** 输出上限（不传时上游用默认，可能小到把工具调用截断） */
+    readonly maxOutputTokens?: number;
+    /** 原样转给 ai-sdk 的 `providerOptions`（如 `{ openaiCompatible: { reasoningEffort } }`） */
+    readonly providerOptions?: Record<string, unknown>;
+    /** 会话标识：provider 用它填上游路由 / 缓存 header */
+    readonly sessionId?: string;
+}
+
+/** LLM 端口：本包**唯一**的外部能力契约（实现方就是本包） */
+export interface LlmPort {
+    chat(messages: readonly ChatMessage[], options?: ChatOptions): AsyncIterable<SessionDelta>;
+}

@@ -42,7 +42,7 @@ import {
     entityAddressOf,
     parseAddress,
     pickAddress,
-    roomAddressOf,
+    chatAddressOf,
     roomOfEntityAddress,
     sameAddress,
 } from './address';
@@ -77,27 +77,27 @@ const DEFAULT_MODEL_OVERRIDE_KEY = 'entity-chat:default-model';
 const conversations = new Map<string, ConversationStore>();
 
 /** 回答一次挂起的提问（整批一次提交）。失败会抛，由界面显示原因（含服务端说的差哪几题）。 */
-export async function answerAsk(roomId: string, askId: string, answer: AskAnswer): Promise<void> {
+export async function answerAsk(chatId: string, askId: string, answer: AskAnswer): Promise<void> {
     if (client.answerAsk === undefined) throw new Error('当前传输不支持回答提问');
-    await client.answerAsk(roomId, askId, answer);
+    await client.answerAsk(chatId, askId, answer);
 }
 
 /**
  * 撤回一问：卡片失效、待回答计数减一，**不触发任何运行**。失败会抛，由界面显示原因。
  *
- * 跟 `conversationOf(roomId).cancel()` 是两件事：那条停的是「正在生成」，而 ask 不阻塞，
+ * 跟 `conversationOf(chatId).cancel()` 是两件事：那条停的是「正在生成」，而 ask 不阻塞，
  * 点它时那一轮早就跑完了 —— 拿它当「不要这个提问」用，只会什么都不发生。
  */
-export async function cancelAsk(roomId: string, askId: string): Promise<void> {
+export async function cancelAsk(chatId: string, askId: string): Promise<void> {
     if (client.cancelAsk === undefined) throw new Error('当前传输不支持撤回提问');
-    await client.cancelAsk(roomId, askId);
+    await client.cancelAsk(chatId, askId);
 }
 
-export function conversationOf(roomId: string): ConversationStore {
-    let store = conversations.get(roomId);
+export function conversationOf(chatId: string): ConversationStore {
+    let store = conversations.get(chatId);
     if (store === undefined) {
-        store = new ConversationStore(client, roomId);
-        conversations.set(roomId, store);
+        store = new ConversationStore(client, chatId);
+        conversations.set(chatId, store);
         store.reload();
     } else {
         // 切走时释放过常驻流，回来要重新挂上
@@ -277,7 +277,7 @@ export function useAddress(): NavAddress {
  * 字段（浅拷贝），`rooms` 引用不变 —— 侧栏三块因此不会因为「某个房间来了条消息」重渲。
  * 列表真的变了（改名 / 增删 / 改状态）时才会。
  */
-export function useRooms(): Chat[] {
+export function useChats(): Chat[] {
     return React.useSyncExternalStore(
         subscribeShell,
         () => state.rooms,
@@ -324,7 +324,7 @@ export function useError(): string | undefined {
 /**
  * 只订阅默认模型（对话框与新建时用）。
  *
- * 注意它和「当前房间的 modelKey」是两件事：后者在 `Chat` 对象上，跟着 `useRooms()` 走。
+ * 注意它和「当前房间的 modelKey」是两件事：后者在 `Chat` 对象上，跟着 `useChats()` 走。
  */
 /** 模型目录（`diy2.models.list` 的 providers；形状见 `models.ts`） */
 export function useProviders(): Provider[] {
@@ -371,7 +371,7 @@ export function useModelSetup(): ModelSetup {
  *
  * 用元素而不是 `find(...)` 的结果包一层：包出来的新对象每次都不等，等于整份快照。
  */
-export function useSelectedRoom(): Chat | undefined {
+export function useSelectedChat(): Chat | undefined {
     return React.useSyncExternalStore(
         subscribeShell,
         () => state.rooms.find((room) => room.id === state.selectedId),
@@ -386,9 +386,9 @@ export function useSelectedRoom(): Chat | undefined {
  * 跟着重渲 —— 而实际要变的只有「旧的高亮灭掉、新的亮起来」这两行。这里比完
  * 只剩一个 true/false，没翻转的行不会被通知。
  */
-export function useIsCurrentRoom(roomId: string): boolean {
+export function useIsCurrentRoom(chatId: string): boolean {
     const matches = (): boolean => {
-        const room = chatOf(roomId);
+        const room = chatOf(chatId);
         return room === undefined ? false : isCurrentRoom(state.address, room);
     };
     return React.useSyncExternalStore(
@@ -403,11 +403,11 @@ export function useIsCurrentRoom(roomId: string): boolean {
  * 只订阅一个房间的最后活动。`emit` 每次换掉 `lastActivity` 的整份记录（浅拷贝），
  * 但这里取到的是单个毫秒数：React 用 `Object.is` 比快照，数没变就不重渲这一行。
  */
-export function useLastActivityOf(roomId: string): number | undefined {
+export function useLastActivityOf(chatId: string): number | undefined {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.lastActivity[roomId],
-        () => state.lastActivity[roomId],
+        () => state.lastActivity[chatId],
+        () => state.lastActivity[chatId],
     );
 }
 
@@ -415,11 +415,11 @@ export function useLastActivityOf(roomId: string): number | undefined {
  * 只订阅一个房间的「还有几个提问在等我答」（侧栏 ?）。和 `useLastActivityOf` 同理：
  * 取到的是单个数字，别的房间加减提问不会重渲这一行。
  */
-export function usePendingAskOf(roomId: string): number {
+export function usePendingAskOf(chatId: string): number {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.pendingAsks[roomId] ?? 0,
-        () => state.pendingAsks[roomId] ?? 0,
+        () => state.pendingAsks[chatId] ?? 0,
+        () => state.pendingAsks[chatId] ?? 0,
     );
 }
 
@@ -428,11 +428,11 @@ export function usePendingAskOf(roomId: string): number {
  *
  * 和 `usePendingAskOf` 同理：取到的是单个数字，别的房间起停不会重渲这一行。
  */
-export function useRunningOf(roomId: string): number {
+export function useRunningOf(chatId: string): number {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.running[roomId] ?? 0,
-        () => state.running[roomId] ?? 0,
+        () => state.running[chatId] ?? 0,
+        () => state.running[chatId] ?? 0,
     );
 }
 
@@ -441,11 +441,11 @@ export function useRunningOf(roomId: string): number {
  *
  * 与 `useRunningOf` 同理：单个数字订阅，别的房间排队变化不会重渲这一行。
  */
-export function useQueuedOf(roomId: string): number {
+export function useQueuedOf(chatId: string): number {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.queued[roomId] ?? 0,
-        () => state.queued[roomId] ?? 0,
+        () => state.queued[chatId] ?? 0,
+        () => state.queued[chatId] ?? 0,
     );
 }
 
@@ -454,11 +454,11 @@ export function useQueuedOf(roomId: string): number {
  *
  * 与 `useRunningOf` 同理：单个数字订阅，别的房间未读变化不重渲这一行。
  */
-export function useUnreadOf(roomId: string): number {
+export function useUnreadOf(chatId: string): number {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.unread[roomId] ?? 0,
-        () => state.unread[roomId] ?? 0,
+        () => state.unread[chatId] ?? 0,
+        () => state.unread[chatId] ?? 0,
     );
 }
 
@@ -468,20 +468,20 @@ export function useUnreadOf(roomId: string): number {
  * 与 `useRunningOf` 同理：取单个字符串，别的房间 / 别的字段变化不重渲这一处。
  * 空串 = 还没建会话（调用方退回配置值）。
  */
-export function useSessionModelOf(roomId: string): string {
+export function useSessionModelOf(chatId: string): string {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
-        () => state.sessions[roomId]?.[0]?.modelKey ?? '',
+        () => state.sessions[chatId]?.[0]?.modelKey ?? '',
+        () => state.sessions[chatId]?.[0]?.modelKey ?? '',
     );
 }
 
 /** 只订阅一个房间的「上一轮有几个成员出错」（侧栏图标颜色） */
-export function useBrokenOf(roomId: string): number {
+export function useBrokenOf(chatId: string): number {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.broken[roomId] ?? 0,
-        () => state.broken[roomId] ?? 0,
+        () => state.broken[chatId] ?? 0,
+        () => state.broken[chatId] ?? 0,
     );
 }
 
@@ -490,15 +490,15 @@ export function useBrokenOf(roomId: string): number {
  *
  * 老传输层没有这个能力就沉默：未读只是“更清楚”，不该因为上报失败而报错。
  */
-export async function markRead(roomId: string, seq?: number): Promise<void> {
+export async function markRead(chatId: string, seq?: number): Promise<void> {
     const api = client.chat as { markRead?: (id: string, seq?: number) => Promise<unknown> } | undefined;
     if (api?.markRead === undefined) return;
-    await api.markRead(roomId, seq);
+    await api.markRead(chatId, seq);
     // 乐观清掉本地的未读：否则侧栏蓝点要等下一次 `chat.list`（30s 一次）才灭 ——
     // 用户已经在这个房间里看着它了，“还有 3 条未读”再挂着 30 秒就是在骗人
-    if ((state.unread[roomId] ?? 0) > 0) {
+    if ((state.unread[chatId] ?? 0) > 0) {
         const next = { ...state.unread };
-        delete next[roomId];
+        delete next[chatId];
         emit({ ...state, unread: next });
     }
 }
@@ -513,9 +513,9 @@ export async function markRead(roomId: string, seq?: number): Promise<void> {
  *
  * 不做「滚到底才算读」：那是另一套（逐条已读 / 未读分割线），当前没这个需求。
  */
-export function useMarkRoomRead(roomId: string | undefined): void {
+export function useMarkChatRead(chatId: string | undefined): void {
     React.useEffect(() => {
-        if (roomId === undefined || roomId === '') return;
+        if (chatId === undefined || chatId === '') return;
         let last = 0;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const report = (): void => {
@@ -531,9 +531,9 @@ export function useMarkRoomRead(roomId: string | undefined): void {
                 return;
             }
             last = Date.now();
-            void markRead(roomId).catch(() => undefined);
+            void markRead(chatId).catch(() => undefined);
         };
-        const store = conversationOf(roomId);
+        const store = conversationOf(chatId);
         const off = store.subscribe(report);
         report();
         document.addEventListener('visibilitychange', report);
@@ -542,7 +542,7 @@ export function useMarkRoomRead(roomId: string | undefined): void {
             document.removeEventListener('visibilitychange', report);
             if (timer !== undefined) clearTimeout(timer);
         };
-    }, [roomId]);
+    }, [chatId]);
 }
 
 /**
@@ -564,7 +564,7 @@ export function isRunningSession(room: Chat, running: number): boolean {
 
 /** 正在跑的会话房间（顺序同侧栏）。标题栏的数字就是这个数组的长度 */
 export function useRunningSessionRooms(): Chat[] {
-    const rooms = useRooms();
+    const rooms = useChats();
     const running = React.useSyncExternalStore(
         subscribeShell,
         () => state.running,
@@ -607,9 +607,9 @@ export function jumpToFirstRunningRoom(): void {
 }
 
 /**
- * 全部房间的未读表（`roomId → 条数`）。给「按未读筛选」这种**要遍历**的场合用。
+ * 全部房间的未读表（`chatId → 条数`）。给「按未读筛选」这种**要遍历**的场合用。
  *
- * 单行渲染仍然用 `useUnreadOf(roomId)`：那一个只在这个房间的未读数变时才重渲那一行。
+ * 单行渲染仍然用 `useUnreadOf(chatId)`：那一个只在这个房间的未读数变时才重渲那一行。
  */
 export function useUnreadByRoom(): Record<string, number> {
     return React.useSyncExternalStore(
@@ -686,16 +686,16 @@ export function useRoomStatusCounts(): ChatStatusCounts {
  */
 export function roomsOfStatus(kind: ChatStatusKind): Chat[] {
     const snapshot = state;
-    const hit = (roomId: string): boolean => {
+    const hit = (chatId: string): boolean => {
         switch (kind) {
             case 'asking':
-                return (snapshot.pendingAsks[roomId] ?? 0) > 0;
+                return (snapshot.pendingAsks[chatId] ?? 0) > 0;
             case 'attention':
-                return (snapshot.broken[roomId] ?? 0) > 0;
+                return (snapshot.broken[chatId] ?? 0) > 0;
             case 'running':
-                return (snapshot.running[roomId] ?? 0) > 0;
+                return (snapshot.running[chatId] ?? 0) > 0;
             case 'unread':
-                return (snapshot.unread[roomId] ?? 0) > 0;
+                return (snapshot.unread[chatId] ?? 0) > 0;
         }
     };
     return snapshot.rooms.filter((room) => hit(room.id));
@@ -714,11 +714,11 @@ export function useActiveJobs(): number {
 const EMPTY_TITLES: readonly string[] = [];
 
 /** 那些待答提问的题干（侧栏 `?` 的 tooltip）。与计数分开订阅：题干变不影响别人的行 */
-export function usePendingAskTitlesOf(roomId: string): readonly string[] {
+export function usePendingAskTitlesOf(chatId: string): readonly string[] {
     return React.useSyncExternalStore(
         subscribeShell,
-        () => state.pendingAskTitles[roomId] ?? EMPTY_TITLES,
-        () => state.pendingAskTitles[roomId] ?? EMPTY_TITLES,
+        () => state.pendingAskTitles[chatId] ?? EMPTY_TITLES,
+        () => state.pendingAskTitles[chatId] ?? EMPTY_TITLES,
     );
 }
 
@@ -900,35 +900,35 @@ const warmRooms = new Set<string>();
  * 只跟当前房间：切走就退订，别让看过的每个房间各留一个订阅。
  * 一份订阅喂两个标记：最后活动（⌚ 行尾）+ 待答提问（?）。
  */
-function watchActivity(roomId: string): void {
-    if (roomId === activityRoomId) return;
+function watchActivity(chatId: string): void {
+    if (chatId === activityRoomId) return;
     activityUnsub?.();
     activityUnsub = undefined;
     // 这条订阅到此为止：它送过的快照从这一刻起不再作数（复用的 store 里还留着旧数）
     if (activityRoomId !== '') warmRooms.delete(activityRoomId);
-    activityRoomId = roomId;
-    if (roomId === '') return;
-    const store = conversationOf(roomId);
+    activityRoomId = chatId;
+    if (chatId === '') return;
+    const store = conversationOf(chatId);
     activityUnsub = store.subscribe(() => {
         const snapshot = store.get();
         // 快照到了（有 item / 有 seq / 有提问）才算热：此后以这条流为准
-        if (snapshot.items.length > 0 || snapshot.seq > 0 || snapshot.asks.length > 0) warmRooms.add(roomId);
+        if (snapshot.items.length > 0 || snapshot.seq > 0 || snapshot.asks.length > 0) warmRooms.add(chatId);
         // 取最大而不是最后一条：跨 bot 的消息按 order 插入，数组尾巴不是最新的那个时刻
         let at = 0;
         for (const item of snapshot.items) if (item.at > at) at = item.at;
         const next: Partial<ShellState> = {};
-        if (at > 0 && at > (state.lastActivity[roomId] ?? 0)) {
-            next.lastActivity = { ...state.lastActivity, [roomId]: at };
+        if (at > 0 && at > (state.lastActivity[chatId] ?? 0)) {
+            next.lastActivity = { ...state.lastActivity, [chatId]: at };
         }
-        if (warmRooms.has(roomId) && (state.pendingAsks[roomId] ?? 0) !== snapshot.asks.length) {
-            next.pendingAsks = { ...state.pendingAsks, [roomId]: snapshot.asks.length };
+        if (warmRooms.has(chatId) && (state.pendingAsks[chatId] ?? 0) !== snapshot.asks.length) {
+            next.pendingAsks = { ...state.pendingAsks, [chatId]: snapshot.asks.length };
         }
         // 题干也跟着流走：新提问在服务端投影追上之前（30 秒）也得能看到问的是什么
-        if (warmRooms.has(roomId)) {
+        if (warmRooms.has(chatId)) {
             const titles = snapshot.asks.map((request) => request.questions[0]?.question ?? '');
-            const current = state.pendingAskTitles[roomId] ?? EMPTY_TITLES;
+            const current = state.pendingAskTitles[chatId] ?? EMPTY_TITLES;
             if (titles.join('\u0000') !== current.join('\u0000')) {
-                next.pendingAskTitles = { ...state.pendingAskTitles, [roomId]: titles };
+                next.pendingAskTitles = { ...state.pendingAskTitles, [chatId]: titles };
             }
         }
         if (next.lastActivity === undefined && next.pendingAsks === undefined && next.pendingAskTitles === undefined)
@@ -993,7 +993,7 @@ function projectionOf(rows: readonly BotListRow[]): { bots: Record<string, Bot>;
  * `bots`，所以两个字段必须同一笔 emit —— 分开写会有一帧「角色新了、名字还是旧的」。
  */
 export async function refreshBotProfiles(): Promise<void> {
-    const rows = (client.bots?.list === undefined ? [] : await client.bots.list()) as BotListRow[];
+    const rows = (client.chat?.bots === undefined ? [] : await client.chat.bots()) as BotListRow[];
     const { bots, profiles } = projectionOf(rows);
     emit({ ...state, botProfiles: profiles, bots });
 }
@@ -1026,7 +1026,7 @@ function watchActivityFeed(): void {
     activityFeedUnsub = subscribe.call(client, (frame) => {
         activityLive = true;
         const running: Record<string, number> = {};
-        for (const row of frame.rooms) if (row.botIds.length > 0) running[row.id] = row.botIds.length;
+        for (const row of frame.chats) if (row.botIds.length > 0) running[row.id] = row.botIds.length;
         if (sameRunning(state.running, running) && state.activeJobs === frame.jobs) return;
         emit({ ...state, running, activeJobs: frame.jobs });
     });
@@ -1038,7 +1038,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     const [rooms, botRows, catalog] = await Promise.all([
         client.chat.list(),
         // 老客户端 / 测试的假客户端可能还没有这条通道 —— 没有就当空表（房间照样列得出来）
-        client.bots?.list === undefined ? Promise.resolve([]) : client.bots.list(),
+        client.chat?.bots === undefined ? Promise.resolve([]) : client.chat.bots(),
         client.models.list(),
     ]);
     // 化身由服务端现算（名字从依附对象来，前端算不出来）——
@@ -1263,13 +1263,13 @@ export const actions = {
         botId: string,
         patch: { modelKey?: string | null; reasoningEffort?: string | null },
     ): Promise<void> {
-        await client.bots.setModel({
+        await client.chat.setModel({
             botId,
             modelKey: patch.modelKey === undefined ? null : patch.modelKey,
             ...(patch.reasoningEffort === undefined ? {} : { reasoningEffort: patch.reasoningEffort }),
         });
-        const roomId = state.bots[botId]?.homeRoomId;
-        if (roomId !== undefined) await actions.refreshSessions(roomId);
+        const chatId = state.bots[botId]?.homeRoomId;
+        if (chatId !== undefined) await actions.refreshSessions(chatId);
         await refreshBotProfiles();
     },
 
@@ -1299,17 +1299,17 @@ export const actions = {
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
         // 地址里的 id 是**实体 id**（任务 id / runId / 项目名），要反解成容器 id 才能订话题
-        const roomId =
+        const chatId =
             roomOfEntityAddress(next, state.rooms)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
         void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
         // 看过的房间不该还在往这条连接上推东西
         for (const [id, store] of conversations) {
-            if (id !== roomId) store.dispose();
+            if (id !== chatId) store.dispose();
         }
-        emit({ ...state, address: next, selectedId: roomId });
-        watchActivity(roomId);
+        emit({ ...state, address: next, selectedId: chatId });
+        watchActivity(chatId);
     },
 
     /**
@@ -1328,10 +1328,10 @@ export const actions = {
             .then(() => actions.navigate(target));
     },
 
-    /** 兼容旧名：`select(roomId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
+    /** 兼容旧名：`select(chatId)` == 导航到那个 room 页。调用点有二十多处，先留着 */
     select(id: string): void {
         const room = chatOf(id);
-        actions.navigate(room === undefined ? roomAddressOf({ id }) : entityAddressOf(room));
+        actions.navigate(room === undefined ? chatAddressOf({ id }) : entityAddressOf(room));
     },
 
     /** 改名。空名字 = 不提交（名字是侧栏唯一能认出容器的东西）；失败把原因亮出来，别静默 */
@@ -1348,7 +1348,7 @@ export const actions = {
     /**
      * 改一次工作流运行的短标题（侧栏那一行 / 面包屑读它）。
      *
-     * 为何不直接 `renameRoom(roomId, …)`：run 的标题真源在 `flow_runs.title`，
+     * 为何不直接 `renameRoom(chatId, …)`：run 的标题真源在 `flow_runs.title`，
      * `room.data.title` 只是它的**投影**（`flowRoomData`）。写 room.data 会被下一次
      * `syncRoom` 盖回去，而且 flow 自己的提示词 / 导出文档读的也是 `run.title` ——
      * 两边一起写才是两份真源。
@@ -1411,9 +1411,9 @@ export const actions = {
         return removeEntityOf(id)
             .then((result) => {
                 const gone = new Set(result.deleted ?? [id]);
-                for (const roomId of gone) {
-                    conversations.get(roomId)?.dispose();
-                    conversations.delete(roomId);
+                for (const chatId of gone) {
+                    conversations.get(chatId)?.dispose();
+                    conversations.delete(chatId);
                 }
                 // 看的那间被删了 → 退掉它的活动订阅（store 已 dispose，别留着 listener）
                 if (gone.has(activityRoomId)) watchActivity('');
@@ -1421,7 +1421,7 @@ export const actions = {
                 // 看的那间被删了 → 地址也清空，交给紧随其后的 refresh 落回第一个
                 const address = gone.has(state.address.id) ? addressOf(DEFAULT_PAGE, '') : state.address;
                 const sessions = { ...state.sessions };
-                for (const roomId of gone) delete sessions[roomId];
+                for (const chatId of gone) delete sessions[chatId];
                 emit({ ...state, address, selectedId, sessions });
                 return refresh();
             })
@@ -1520,11 +1520,11 @@ export const actions = {
     },
 
     /** 拉一次某个房间的上下文概况（面板打开 / 定时刷新时用） */
-    refreshSessions(roomId: string): void {
+    refreshSessions(chatId: string): void {
         if (client.sessions === undefined) return;
         void client
-            .sessions(roomId)
-            .then((list) => emit({ ...state, sessions: { ...state.sessions, [roomId]: list } }))
+            .sessions(chatId)
+            .then((list) => emit({ ...state, sessions: { ...state.sessions, [chatId]: list } }))
             .catch(() => undefined);
     },
 
@@ -1535,22 +1535,22 @@ export const actions = {
      * 进展看会话里的「要开始压缩了」消息与压缩结论卡（bot 调完工具就有）。
      */
     compactSession(
-        roomId: string,
+        chatId: string,
         botId: string,
         options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
-        return client.compact(roomId, botId, options).catch(() => null);
+        return client.compact(chatId, botId, options).catch(() => null);
     },
 
     /** 压缩成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
     estimateCompact(
-        roomId: string,
+        chatId: string,
         botId: string,
         options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactEstimate | null> {
         if (client.compactEstimate === undefined) return Promise.resolve(null);
-        return client.compactEstimate(roomId, botId, options).catch(() => null);
+        return client.compactEstimate(chatId, botId, options).catch(() => null);
     },
 };
 

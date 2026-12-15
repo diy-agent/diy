@@ -23,7 +23,7 @@ export interface SkillRow {
     readonly userInvocable: boolean;
 }
 
-/** roomId → 清单。按房间缓存：不同房间的 cwd 不同，清单本来就不同。 */
+/** chatId → 清单。按房间缓存：不同房间的 cwd 不同，清单本来就不同。 */
 const cache = new Map<string, readonly SkillRow[]>();
 
 /** 测试 / 运维：让下一次 `useSkills` 重新拉（`npx skills add` 之后不必刷新页面也能试） */
@@ -37,33 +37,33 @@ export function clearSkillsCache(): void {
  * 拿不到就返回空数组（不抛）：技能是**锦上添花**的那半个输入框，
  * 它挂了不该让整条输入区炸掉。
  */
-export function useSkills(roomId: string | undefined): readonly SkillRow[] {
+export function useSkills(chatId: string | undefined): readonly SkillRow[] {
     const [rows, setRows] = React.useState<readonly SkillRow[]>(() =>
-        roomId === undefined ? [] : (cache.get(roomId) ?? []),
+        chatId === undefined ? [] : (cache.get(chatId) ?? []),
     );
     React.useEffect(() => {
-        if (roomId === undefined) {
+        if (chatId === undefined) {
             setRows([]);
             return;
         }
-        const hit = cache.get(roomId);
+        const hit = cache.get(chatId);
         if (hit !== undefined) {
             setRows(hit);
             return;
         }
         let alive = true;
         void diy2.skills
-            .list({ roomId })
+            .list({ chatId })
             .then((result) => {
                 const list = ((result as { rows?: unknown[] }).rows ?? []) as SkillRow[];
-                cache.set(roomId, list);
+                cache.set(chatId, list);
                 if (alive) setRows(list);
             })
             .catch(() => undefined);
         return () => {
             alive = false;
         };
-    }, [roomId]);
+    }, [chatId]);
     return rows;
 }
 

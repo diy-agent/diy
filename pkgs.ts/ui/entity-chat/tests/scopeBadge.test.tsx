@@ -10,12 +10,12 @@ import { describe, expect, it } from 'vitest';
 
 import { ScopeBadge } from '../src/components/ScopeBadge';
 
-const markup = (scope: 'trace' | 'self' | 'room' | 'ui', members: string[] = []) =>
+const markup = (scope: 'trace' | 'self' | 'public' | 'ui', members: string[] = []) =>
     renderToStaticMarkup(<ScopeBadge visibility={{ scope, members }} />);
 
 describe('ScopeBadge', () => {
     it('四阶的符号互不相同，并且带 data-scope 供样式 / 测试定位', () => {
-        const glyphs = (['trace', 'self', 'room', 'ui'] as const).map((scope) => {
+        const glyphs = (['trace', 'self', 'public', 'ui'] as const).map((scope) => {
             const html = markup(scope);
             expect(html).toContain(`data-scope="${scope}"`);
             return html.replace(/<[^>]+>/g, '');
@@ -26,13 +26,13 @@ describe('ScopeBadge', () => {
     it('每阶的提示说清「谁读得到」，ui 要明确点出任何模型都读不到', () => {
         expect(markup('ui')).toContain('只有人');
         expect(markup('ui')).toContain('任何模型都读不到');
-        expect(markup('room')).toContain('全房可见');
+        expect(markup('public')).toContain('全员可见');
         expect(markup('self')).toContain('只有它自己');
         expect(markup('trace')).toContain('只留档');
     });
 
     it('定向名单出现在提示里；没有名单时说明没人被定向', () => {
         expect(markup('self', ['bot-a', 'bot-b'])).toContain('bot-a、bot-b');
-        expect(markup('room')).toContain('没有定向接收人');
+        expect(markup('public')).toContain('没有定向接收人');
     });
 });

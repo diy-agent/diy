@@ -8,9 +8,9 @@
 // 这个文件保持纯净：不 import agent / db / room，所以浏览器里能跑（lab 页就是这么做）。
 // 也因此 `end-reason.ts` 的注释里说的「lab 页共用一份判据」落在这里，而不是另写一套模拟。
 
-import { adviceOf, endItems, endReasonOf, publishable, type EndFacts } from './end-reason';
-import { Projector } from './projection';
-import type { AgentEvent, Author, Item, TurnEndReason } from './types';
+import { adviceOf, endItems, endReasonOf, publishable, type EndFacts } from '@diy-agent/agent';
+import { Projector } from '@diy-agent/agent';
+import type { AgentEvent, Author, Item, TurnEndReason } from '@diy-agent/agent';
 
 /** 房间里的那只 bot（时间线上要显示头像/名字，样本里固定一只） */
 const BOT: Author = { id: 'bot-diy', name: 'diy', color: '#7c9cff', role: 'bot' };

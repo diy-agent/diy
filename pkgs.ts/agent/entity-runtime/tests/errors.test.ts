@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { friendlyError, isContextOverflow } from '../src/errors';
+import { friendlyError, isContextOverflow } from '@diy-agent/agent';
 
 describe('friendlyError', () => {
     it('连接超时：指出主机，提示检查网络', () => {

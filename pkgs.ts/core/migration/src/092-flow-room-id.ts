@@ -7,7 +7,7 @@ import type { Migration } from './types.js';
  *
  * 2026-12-11 用户：「继续精简 bot，消除 room」。room 不是一个独立实体，它只是**域实体的会话面**：
  * task 房的 id 早就等于 task id、project 房等于 project id，只有工作流房在启动时多拼了一截
- * `-room`（`flow.ts` 的 `roomId = \`${runId}-room\``）。那一截让「房」看起来自成一体 ——
+ * `-room`（`flow.ts` 的 `chatId = \`${runId}-room\``）。那一截让「房」看起来自成一体 ——
  * 界面上要 `/workflow/<runId>` 与房 id 两张地址、库里要两边对得上、读代码时要心算去后缀。
  *
  * 改名之后：一个 run 只有**一个 id**，它既是 run 也是它的会话。

@@ -19,7 +19,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from '../src/tracing';
+import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from '@diy-agent/agent';
 
 const spans = new InMemorySpanExporter();
 let provider: TracerProvider;
@@ -59,7 +59,7 @@ async function runTree(attrs: Parameters<typeof startTurnSpan>[0]): Promise<Map<
 
 describe('S1 子 span 都带会话身份（否则 Langfuse 会把它们过滤掉）', () => {
     it('step / llm / tool / compact 每条都有 gen_ai.conversation.id', async () => {
-        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', roomId: 'task:t-1' });
+        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', chatId: 'task:t-1' });
         for (const name of ['diy2.step', 'diy2.llm.request', 'diy2.tool.bash', 'diy2.compact']) {
             const attrs = tree.get(name);
             expect(attrs, `缺 span: ${name}`).toBeDefined();
@@ -69,12 +69,12 @@ describe('S1 子 span 都带会话身份（否则 Langfuse 会把它们过滤掉
 });
 
 describe('S2 会话线是房间（跨多轮），没房间才退回 turnId', () => {
-    it('有 roomId ⇒ 用它', async () => {
-        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', roomId: 'task:t-1' });
+    it('有 chatId ⇒ 用它', async () => {
+        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', chatId: 'task:t-1' });
         expect(tree.get('diy2.step')!['gen_ai.conversation.id']).toBe('task:t-1');
     });
 
-    it('没有 roomId ⇒ 退回 turnId（不能空着）', async () => {
+    it('没有 chatId ⇒ 退回 turnId（不能空着）', async () => {
         const tree = await runTree({ turnId: 'turn-y', botId: 'bot-1' });
         expect(tree.get('diy2.step')!['gen_ai.conversation.id']).toBe('turn-y');
     });
@@ -82,7 +82,7 @@ describe('S2 会话线是房间（跨多轮），没房间才退回 turnId', () 
 
 describe('S3 同时写 Langfuse 的两个键（换后端不用改编点）', () => {
     it('session.id 与 langfuse.session.id 都在', async () => {
-        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', roomId: 'task:t-1' });
+        const tree = await runTree({ turnId: 'turn-x', botId: 'bot-1', chatId: 'task:t-1' });
         const attrs = tree.get('diy2.llm.request')!;
         expect(attrs['session.id']).toBe('task:t-1');
         expect(attrs['langfuse.session.id']).toBe('task:t-1');
@@ -91,7 +91,7 @@ describe('S3 同时写 Langfuse 的两个键（换后端不用改编点）', () 
 
 describe('S4 调用方给的 attrs 不被身份覆盖', () => {
     it('同名键以调用方为准', async () => {
-        const turn = startTurnSpan({ turnId: 'turn-x', botId: 'bot-1', roomId: 'task:t-1' });
+        const turn = startTurnSpan({ turnId: 'turn-x', botId: 'bot-1', chatId: 'task:t-1' });
         await contextWithSpan(turn, async () => {
             const step = startChildSpan('diy2.step', { 'gen_ai.conversation.id': 'caller-wins' });
             endChildSpan(step);
@@ -142,7 +142,7 @@ describe('S7 每条 span 都带 `diy2.turn.id`（按「轮」筛的前提）', (
      * 「按轮筛」只能先找 turn span 再拿 trace_id 两跳。
      */
     it('step / llm / tool / compact 都带 turnId，且与 turn span 上的一致', async () => {
-        const tree = await runTree({ turnId: 'turn-link-1', botId: 'bot-1', roomId: 'task:t-1' });
+        const tree = await runTree({ turnId: 'turn-link-1', botId: 'bot-1', chatId: 'task:t-1' });
         const turn = tree.get('diy2.turn')!;
         expect(turn['diy2.turn.id']).toBe('turn-link-1');
         for (const name of ['diy2.step', 'diy2.llm.request', 'diy2.tool.bash', 'diy2.compact']) {

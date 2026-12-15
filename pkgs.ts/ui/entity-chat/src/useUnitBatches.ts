@@ -11,7 +11,7 @@ import type { UnitBatchView } from '@diy-agent/chat-transport-rpc';
 
 const POLL_MS = 5000;
 
-export function useUnitBatches(roomId: string, enabled = true): { batches: UnitBatchView[]; error: string | null } {
+export function useUnitBatches(chatId: string, enabled = true): { batches: UnitBatchView[]; error: string | null } {
     const [batches, setBatches] = React.useState<UnitBatchView[]>([]);
     const [error, setError] = React.useState<string | null>(null);
 
@@ -20,7 +20,7 @@ export function useUnitBatches(roomId: string, enabled = true): { batches: UnitB
         let alive = true;
         const load = (): void => {
             void diy2.units.batches
-                .list(roomId)
+                .list(chatId)
                 .then((body) => {
                     if (!alive) return;
                     setBatches(body.batches);
@@ -36,7 +36,7 @@ export function useUnitBatches(roomId: string, enabled = true): { batches: UnitB
             alive = false;
             clearInterval(timer);
         };
-    }, [roomId, enabled]);
+    }, [chatId, enabled]);
 
     return { batches, error };
 }

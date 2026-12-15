@@ -111,7 +111,7 @@ describe('启动不构造房间 actor（懒建）', () => {
         const db = openStore(join(home, 'diy2.db'));
         const task = db.listTasks().find((row) => row.title === '懒建验证用任务');
         if (task === undefined) throw new Error('测试任务没建出来');
-        db.setDelivery({ roomId: task.id, messageId: 'pending-1', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: task.id, messageId: 'pending-1', botId: 'b-never', state: 'pending' });
         db.db.close();
 
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
@@ -136,18 +136,18 @@ describe('启动不构造房间 actor（懒建）', () => {
         const db = openStore(join(home, 'diy2.db'));
         const task = db.listTasks().find((row) => row.title === '懒建验证用任务');
         if (task === undefined) throw new Error('测试任务没建出来');
-        db.setDelivery({ roomId: task.id, messageId: 'p-1', botId: 'b-never', state: 'pending' });
-        db.setDelivery({ roomId: task.id, messageId: 'p-2', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: task.id, messageId: 'p-1', botId: 'b-never', state: 'pending' });
+        db.setDelivery({ chatId: task.id, messageId: 'p-2', botId: 'b-never', state: 'pending' });
         db.db.close();
 
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const payload = await binding.invoke<unknown, { rows: Array<{ roomId: string; queued?: number }> }>(
-                'diy2.bots.rows',
+            const payload = await binding.invoke<unknown, { rows: Array<{ chatId: string; queued?: number }> }>(
+                'diy2.chat.botRows',
                 { input: {} },
             );
-            const mine = payload.rows.filter((row) => row.roomId === task.id);
+            const mine = payload.rows.filter((row) => row.chatId === task.id);
             expect(mine.length).toBeGreaterThan(0);
             // 只有一行带 queued，且值 = 房间总数（不是 每行 × 2）
             expect(mine.filter((row) => row.queued !== undefined)).toHaveLength(1);

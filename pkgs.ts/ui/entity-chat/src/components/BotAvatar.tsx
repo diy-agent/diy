@@ -14,12 +14,12 @@ import { useStore } from '../store';
 export function BotAvatar({
     author,
     /** 当前房间：优先按它取图标（同一个 bot 借到任务房间时显示任务图标） */
-    roomId,
+    chatId,
     size = 22,
     style,
 }: {
     author?: Author;
-    roomId?: string;
+    chatId?: string;
     size?: number;
     style?: CSSProperties;
 }) {
@@ -27,8 +27,8 @@ export function BotAvatar({
     const color = author?.color ?? '#9ca3af';
 
     // 同样不走 `chatOf()`：React Compiler 会按参数缓存外部函数调用，
-    // 房间名/类型变了而 roomId 没变时会拿到旧值（见 App.tsx 里的说明）。
-    const room = roomId === undefined ? undefined : shell.rooms.find((entry) => entry.id === roomId);
+    // 房间名/类型变了而 chatId 没变时会拿到旧值（见 App.tsx 里的说明）。
+    const room = chatId === undefined ? undefined : shell.rooms.find((entry) => entry.id === chatId);
     const home = author === undefined ? undefined : shell.bots[author.id]?.homeRoomId;
     const type = room?.type ?? (home === undefined ? undefined : shell.rooms.find((entry) => entry.id === home)?.type);
 

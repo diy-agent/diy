@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { createRoomContext, skillCatalogOf } from '../src/system-context';
-import { skillLookupOf } from '../src/tools/skills';
+import { skillLookupOf } from '../src/skill-lookup';
 
 const home = mkdtempSync(join(tmpdir(), 'skill-one-'));
 const skillsRoot = join(home, 'agents');

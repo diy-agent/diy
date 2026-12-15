@@ -11,11 +11,11 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import { publishable } from '../src/end-reason';
-import { DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensOf } from '../src/providers';
-import { TurnEngine, type SessionDeps, type Turn, type TurnResult } from '../src/turn-engine';
-import type { AgentEvent, Bot, Item, TurnEndReason } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import { publishable } from '@diy-agent/agent';
+import { DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensOf } from '@diy-agent/model-runtime';
+import { TurnEngine, type SessionDeps, type Turn, type TurnResult } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item, TurnEndReason } from '@diy-agent/agent';
 import { HUMAN, makeRoom, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
 

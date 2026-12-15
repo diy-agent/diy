@@ -2,22 +2,26 @@
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.{mjs,mts,ts}", "scripts/**/*.{mjs,mts,ts}", "scripts/ui-smoke/*.mjs"],
+      "entry": ["scripts/*.{mjs,mts,ts}", "scripts/**/*.{mjs,mts,ts}"],
       "project": ["scripts/**/*.{mjs,mts,ts}"]
     },
-    "apps/diy-app": {
+    "apps/diy2": {
+      // 2026-12-14（#73）：原先没给这个 workspace 配 entry，于是整个 app 的入口链
+      // （server/index、cli/index、vite 配置）全被当成「未使用文件」——真报全被噪音掩住了。
+      // lab 页（stops / blank）走 html 直接访问（不进 build input），同样算入口。
       "entry": [
-        "src/main/index.ts",
-        "src/preload/index.ts",
+        "src/main.tsx",
+        "src/stops.tsx",
+        "src/blank.tsx",
+        "server/index.ts",
+        "server/dev.ts",
+        "server/migrate-mode.ts",
         "src/cli/index.ts",
-        "src/serve/index.ts",
-        "src/renderer_solid/index.html",
-        "src/renderer_solid/main.tsx",
-        "vite.*.config.ts",
-        "scripts/**/*.mts",
-        "tests/**/*.ts"
+        "vite.config.ts",
+        "vite.server.config.ts",
+        "vite.cli.config.ts"
       ],
-      "project": ["src/**/*.{ts,tsx}", "scripts/**/*.mts", "tests/**/*.ts"]
+      "project": ["src/**/*.{ts,tsx}", "server/**/*.ts", "tests/**/*.ts"]
     },
     "pkgs.ts/core/rpc": {
       "entry": ["src/index.ts", "src/http.ts", "src/ws.ts", "src/electron.ts", "src/cli/index.ts", "probes/**/*.ts", "test/**/*.ts"],
@@ -32,11 +36,12 @@
     "**/build/**",
     "**/dist/**",
     "**/node_modules/**",
-    "vendor/**",
-    "apps/diy-app/tests/types/**"
+    "vendor/**"
   ],
   "ignoreBinaries": ["diya", "diy", "fd", "rg", "shasum", "ps", "ffmpeg"],
-  "ignoreDependencies": ["@types/*"],
+  // oxfmt / oxlint 是被 `sha.sh` 当**命令**调的（不是 import 的），knip 只认 import → 必误报
+  // `vite` 同时是 `/// <reference types="vite/client" />` 里的类型入口，不是一个可 import 的包
+  "ignoreDependencies": ["@types/*", "oxfmt", "oxlint", "vite"],
   "vitest": {
     "entry": ["**/*.test.{ts,tsx}", "tests/**/*.ts", "probes/**/*.ts"]
   }

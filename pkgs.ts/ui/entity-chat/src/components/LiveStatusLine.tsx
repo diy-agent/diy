@@ -23,12 +23,12 @@ import { useNow } from './useNow';
 
 export function LiveStatusLine({
     entry,
-    roomId,
+    chatId,
     name,
     onStopBot,
 }: {
     entry: TimelineEntry;
-    roomId: string;
+    chatId: string;
     /** 多成员的房间：在「执行中」前面写清楚是谁（单 bot 房间可以不传） */
     name?: string;
     /** 停这个成员（只有 live 时有意义：单停在这一行，全停在 composer 底栏） */
@@ -40,7 +40,7 @@ export function LiveStatusLine({
     // 但它只在**这次退避的窗口内**成立（`isRetryingAt`）：窗口过了就该交回 `RunningIndicator`。
     // 否则那行会一直挂到这一轮结束（`retrying` 只由 `turn.end` 清）—— 一轮跑几分钟，
     // 界面上就是「第 1/5 次重试 · 0s 后」永远不动（2026-12-11 用户报的那个 bug）。
-    const retry = useBotRetry(roomId, entry.author?.id);
+    const retry = useBotRetry(chatId, entry.author?.id);
     const startedAt = entry.turn?.startedAt ?? entry.at;
     const now = useNow(true);
     const retrying = isRetryingAt(retry, now);
@@ -76,7 +76,7 @@ export function LiveStatusLine({
                     /* `stallable`：这一行的起点是**本轮开始**（typing 占位），秒数就是"多久没产出"，
                        可以拿来报「疑似卡住 · 可中止」；waiting 那种挂在回复上的情形不会走到这里 */
                     <RunningIndicator
-                        roomId={roomId}
+                        chatId={chatId}
                         botId={entry.author?.id}
                         since={startedAt}
                         stallable

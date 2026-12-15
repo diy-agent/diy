@@ -26,7 +26,7 @@
 // notice 再销掉，见 room.ts 的构造函数）。
 // 在跑 / 等回答由内存侧覆盖（`Actor.runningBots` / `pendingAsks`），不在这个文件里判。
 
-import type { BotOutcome, Item } from './types';
+import type { BotOutcome, Item } from '@diy-agent/agent';
 
 /**
  * 收尾 notice 的 kind → 结局。
@@ -61,7 +61,7 @@ export function outcomeOfFact(item: Item): { outcome: BotOutcome; message?: stri
 }
 
 export interface BotLastTurn {
-    roomId: string;
+    chatId: string;
     botId: string;
     turnId: string;
     /** 轮次序号（老数据可能没有） */
@@ -81,11 +81,11 @@ export interface BotLastTurn {
 }
 
 /** 一条 item → 它所属 bot 的「最后一轮」；没有 author 的条目（轮级事实、system）返回 undefined */
-export function botLastTurnOf(roomId: string, item: Item): BotLastTurn | undefined {
+export function botLastTurnOf(chatId: string, item: Item): BotLastTurn | undefined {
     const botId = item.author?.id;
     if (botId === undefined) return undefined;
     const base = {
-        roomId,
+        chatId,
         botId,
         turnId: item.turnId,
         at: item.at,
@@ -124,9 +124,9 @@ export function withTurnFact(turn: BotLastTurn, fact: Item | undefined): BotLast
 /** `createTurnLookup` 要的两个**点查**（结构类型：bot-status 不依赖 db） */
 export interface TurnFactSource {
     /** 某个 (房间, bot) 的最后一条带 author 的条目 —— 走 `items_author_seq` 的 seek，只读一行 */
-    lastItemOfBot(roomId: string, botId: string): Item | undefined;
+    lastItemOfBot(chatId: string, botId: string): Item | undefined;
     /** 某个房间里某个归属（botId / turnId）的最后一条轮级事实 —— 走 `items_fact_owner_seq` 的 seek */
-    lastFactOfOwner(roomId: string, owner: string): Item | undefined;
+    lastFactOfOwner(chatId: string, owner: string): Item | undefined;
 }
 
 /**
@@ -145,21 +145,21 @@ export interface TurnFactSource {
  * 索引 `(entity_id, json_extract(item,'$.author.id'), seq)` 是现成的，
  * `ORDER BY seq DESC LIMIT 1` 只读命中那一行。
  */
-export function createTurnLookup(source: TurnFactSource): (roomId: string, botId: string) => BotLastTurn | undefined {
-    return (roomId, botId) => {
-        const item = source.lastItemOfBot(roomId, botId);
-        const own = item === undefined ? undefined : botLastTurnOf(roomId, item);
+export function createTurnLookup(source: TurnFactSource): (chatId: string, botId: string) => BotLastTurn | undefined {
+    return (chatId, botId) => {
+        const item = source.lastItemOfBot(chatId, botId);
+        const own = item === undefined ? undefined : botLastTurnOf(chatId, item);
         // 轮级事实（不带 author 的 notice / error）只能单独认领。
         // `owner` = 事实自带的 botId，老数据退回 turnId —— 一轮里 @all 的各 bot 共享 turnId，
         // 只按它查会把 A 的截断盖到 B 头上；两条键的先后见 `factOf`。
-        const fact = factOf({ botId, own, find: (owner) => source.lastFactOfOwner(roomId, owner) });
+        const fact = factOf({ botId, own, find: (owner) => source.lastFactOfOwner(chatId, owner) });
         // 两种情形「最后一轮」只能由事实自己描述（bot 那一轮没留下任何条目）：
         //   · 从来没说过话（`own` 都没有）；
         //   · 事实属于**另一轮**（机器死在中途，那轮 bot 一个条目都没产出）。
         // 这时 `own` 的 turn / turnId / at 是**上一轮**的，拿它配这一轮的结局会让人看到
         // 「上轮 = 更早那个时刻」，也不该把 turn 8 中断说成 turn 7 的结局。
         const fromFact = own === undefined || (fact?.turnId !== undefined && fact.turnId !== own.turnId);
-        if (fact !== undefined && fromFact) return turnOfFact(roomId, botId, fact);
+        if (fact !== undefined && fromFact) return turnOfFact(chatId, botId, fact);
         return own === undefined ? undefined : withTurnFact(own, fact);
     };
 }
@@ -212,10 +212,10 @@ function isLaterThan(fact: Item, own: BotLastTurn): boolean {
 }
 
 /** 一个**从没说过话**的 bot，只能拿轮级事实当它的「最后一轮」 */
-function turnOfFact(roomId: string, botId: string, fact: Item): BotLastTurn {
+function turnOfFact(chatId: string, botId: string, fact: Item): BotLastTurn {
     const verdict = outcomeOfFact(fact);
     return {
-        roomId,
+        chatId,
         botId,
         turnId: fact.turnId ?? '',
         at: fact.at,
@@ -243,17 +243,17 @@ export function createCachedTurnLookup(
     source: TurnFactSource,
     ttlMs = 5000,
     now: () => number = Date.now,
-): (roomId: string, botId: string) => BotLastTurn | undefined {
+): (chatId: string, botId: string) => BotLastTurn | undefined {
     const lookup = createTurnLookup(source);
     const cache = new Map<string, { at: number; value: BotLastTurn | undefined }>();
     /** 条目上限：房间×成员 的量级是百级，上千只可能是房间被删 / id 轮换 —— 到顶就整表丢 */
     const MAX_ENTRIES = 1024;
-    return (roomId, botId) => {
-        const key = `${roomId}\u0000${botId}`;
+    return (chatId, botId) => {
+        const key = `${chatId}\u0000${botId}`;
         const at = now();
         const hit = cache.get(key);
         if (hit !== undefined && at - hit.at < ttlMs) return hit.value;
-        const value = lookup(roomId, botId);
+        const value = lookup(chatId, botId);
         if (cache.size >= MAX_ENTRIES) cache.clear();
         cache.set(key, { at, value });
         return value;

@@ -1959,11 +1959,11 @@ export function LedgerTable({
 }
 
 export function TraceLedger({
-    roomId,
+    chatId,
     prompts,
     tools,
 }: {
-    roomId: string;
+    chatId: string;
     /** 每一轮「人说的那句话」（`turnId → text`）：对话条目里第一条 human 的 chat。没有就不给这一行 */
     prompts?: Record<string, string>;
     /** 对话流里的工具条目（实时 + 完整入参）：用来补「进行中」那一行（u100） */
@@ -1993,7 +1993,7 @@ export function TraceLedger({
                 // 按房间筛：一个实例上可能同时有多个房间在跑
                 // `room` 参数让**服务端**也知道是哪个房间（u51）：内存环里没有它的 span 时
                 // 服务端会改读落盘（实例重启过 / 被别的房间挤出 500 条窗口都不该等于「看不到」）。
-                const res = await fetch(`/api/traces/recent?limit=500&room=${encodeURIComponent(roomId)}`, {
+                const res = await fetch(`/api/traces/recent?limit=500&chat=${encodeURIComponent(chatId)}`, {
                     headers: { accept: 'application/json' },
                 });
                 if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
@@ -2010,8 +2010,8 @@ export function TraceLedger({
                 }
                 const roomSpans = (body.spans ?? []).filter(
                     (span) =>
-                        str(span.attrs?.['gen_ai.conversation.id']) === roomId ||
-                        str(span.attrs?.['diy2.room.id']) === roomId,
+                        str(span.attrs?.['gen_ai.conversation.id']) === chatId ||
+                        str(span.attrs?.['diy2.room.id']) === chatId,
                 );
                 // **合并不覆盖**：快照在飞的那会儿，推送可能已经到了 —— 直接 `setSpans(快照)`
                 // 会把那几条涃掉，界面上表现为「一闪就没了」。按 `seq` 去重、保新。
@@ -2035,7 +2035,7 @@ export function TraceLedger({
                 clearInterval(timer);
             };
         }
-        const off = watch.call(client, roomId, (event) => {
+        const off = watch.call(client, chatId, (event) => {
             if (!alive || event.kind !== 'trace') return;
             setSpans((current) => mergeSpans([event.span as RecentSpan], current));
         });
@@ -2043,7 +2043,7 @@ export function TraceLedger({
             alive = false;
             off();
         };
-    }, [roomId]);
+    }, [chatId]);
 
     const turns = React.useMemo(() => buildLedger(spans ?? [], prompts, tools), [spans, prompts, tools]);
 

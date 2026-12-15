@@ -32,7 +32,7 @@ function run(over: Partial<FlowRun> = {}): FlowRun {
         doc: '',
         acceptance: [],
         history: [],
-        roomId: 'fl-1-room',
+        chatId: 'fl-1-room',
         botId: 'bot-fl-1',
         round: 0,
         createdAt: 1,

@@ -9,7 +9,7 @@
 // 为什么不再由启动路径种：app.ts 的 seed() 原先写死这三个常量、并在**每次启动**把它们
 // saveChat 回去 —— 用户删掉的示例房间重启就复活。示例 / 测试数据只该是开发材料。
 //
-// 语义（与 diy-app 的 `diy seed run` 同口径）：
+// 语义（沿用已删除的 `diy seed run` 口径）：
 //   · 幂等：已存在的容器一律不动（不覆盖 data、不重置状态）—— 重复跑 = 无副作用
 //   · 只碰这三个 id：不遍历、不改库里的真房间
 //   · 缺角色时补一个默认角色：房间成员是「类型级角色派生」的（`membersOfType`），
@@ -24,19 +24,19 @@ export const SAMPLE_ROOMS: readonly Chat[] = [
         id: 'proj:diy',
         type: 'project',
         data: { name: 'diy', dir: '~/git/diy/diy' },
-        members: [],
+        botId: '',
     },
     {
         id: 'proj:cops',
         type: 'project',
         data: { name: 'cops', dir: '~/git/cops' },
-        members: [],
+        botId: '',
     },
     {
         id: 'task:t-001',
         type: 'task',
         data: { title: '任务树与多会话', dir: '~/git/diy/diy', projectId: 'proj:diy', status: 'open' },
-        members: [],
+        botId: '',
     },
 ];
 
@@ -66,8 +66,8 @@ export function seedSampleRooms(store: Store, options: { force?: boolean } = {})
 
     for (const sample of SAMPLE_ROOMS) {
         // 每个房间一个 bot，取该类型的出厂值（2026-12-09 起没有出生模板可派生）
-        const members = [{ botId: store.ensureBot(sample.type, sample.id) }];
-        const spec: Chat = { ...sample, members };
+        const botId = store.ensureBot(sample.type, sample.id);
+        const spec: Chat = { ...sample, botId };
         if (existing.has(sample.id) && !force) {
             // 已存在：什么都不写 —— 成员是 `bots.domain_id` 派生的（2026-12-10 起没有成员表）
             result.kept.push(sample.id);

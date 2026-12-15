@@ -2,7 +2,7 @@
 // scripts/check-error-code.mjs —— 「新增异常必须带 code」护栏（##394；接 ./sha.sh check all）
 //
 // 判据（任务 body「⚠️ 我对铁律 3 的订正」的第 2 条 —— 原文「每个 throw 点必须带 code」在现状下
-// 不可执行：diy-app/src 有 184 处 `throw new`，机械全扫会造一堆 `app/internal-1` 假码，
+// 不可执行：存量（当时 diy-app/src 有 184 处）`throw new` 机械全扫会造一堆 `app/internal-1` 假码，
 // 反而污染「哪类 unknown 最该被识别」的频次统计。故改成**棘轮**）：
 //
 //   · 存量：`LEGACY_THROW_BASELINE` **按文件钉数、只许减**（改好一处就把数字调小，`--by-file` 出数）
@@ -13,7 +13,7 @@
 //          （写变量 = 统计时 grep 不到，等于没码）
 //   · 逃生口：`// error-code-ok: <非空理由>`（写在本行或上一行）—— 理由空着不算数
 //
-// 扫描范围 = `apps/diy-app/src`（renderer 的 `.tsx` 不扫：手写 lexer 不认 JSX，
+// 扫描范围 = `apps/diy2/server`（2026-12-14 #73：diy-app 删除后收回到 diy2 服务端；`.tsx` 不扫：手写 lexer 不认 JSX，
 // 假阴性比不扫更糟 —— 与 `check-atomic-write.mjs` 同一条边界理由）。
 //
 // 用法：
@@ -28,8 +28,11 @@ import { fileURLToPath } from "node:url";
 import { maskNonCode, matchingParen } from "./lib/source-scan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SCAN_DIR = join(ROOT, "apps/diy-app/src");
-const SELF = "apps/diy-app/src/shared/error-triage.ts";
+// 2026-12-14（#73）：diy-app 已删 —— 扫描对象收回到 diy2 服务端（前端 throw 不进用户可见的
+// unknown 统计，不扫）。基线随之用 `--by-file` 重算。
+const SCAN_DIR = join(ROOT, "apps/diy2/server");
+/** 豁免文件（错误码定义处自己抛裸 throw 合理）；diy2 没有等价物，留空 */
+const SELF = null;
 
 /**
  * 「首参即 code」的错误类白名单。加新人前先确认：**首参真的是 `err.code`**（而不是 message），
@@ -49,40 +52,15 @@ const LITERAL_RE = /^["'`]([^"'`$]*)["'`]$/;
  * 再写一处裸 throw 立刻红（分母只减不增）。
  */
 const LEGACY_THROW_BASELINE = new Map(Object.entries({
-  // 由 `--by-file` 生成（2026-10-20，##394 立项时实测：177 处 / 31 文件）。
+  // 2026-12-14（#73）：diy-app 已删，扫描对象换成 diy2 服务端；数字由 `--by-file` 重算（37 处 / 7 文件）。
   // 改好一处就把数字调小（护栏会提示），**不要往上调**。
-  "apps/diy-app/src/main/services/api-impl.ts": 1,
-  "apps/diy-app/src/main/services/api-domains/agent/impl.ts": 3,
-  "apps/diy-app/src/main/services/api-domains/flow/impl.ts": 5,
-  "apps/diy-app/src/main/services/api-domains/room/impl.ts": 15,
-  "apps/diy-app/src/main/services/api-domains/instances/impl.ts": 1,
-  "apps/diy-app/src/main/services/api-domains/tool/impl.ts": 6,
-  "apps/diy-app/src/main/services/api-domains/env/impl.ts": 2,
-  "apps/diy-app/src/main/core/flow.ts": 29,
-  "apps/diy-app/src/main/core/flow-store.ts": 21,
-  "apps/diy-app/src/main/core/llm-cost.ts": 11,
-  "apps/diy-app/src/main/core/task.ts": 8,
-  "apps/diy-app/src/main/services/local-agent.ts": 3,
-  // ##514：file-read 已迁进 @diy-agent/tools（新包不在本基线内，裸 throw 归零）
-  "apps/diy-app/src/main/core/traffic-log.ts": 7,
-  "apps/diy-app/src/main/services/prompt-registry.ts": 4,
-  "apps/diy-app/src/cli/index.ts": 4,
-  "apps/diy-app/src/main/core/flow-thread.ts": 4,
-  "apps/diy-app/src/main/workflows/plugins.ts": 4,
-  "apps/diy-app/src/renderer_solid/lib/renderer-api-impl.ts": 4,
-  "apps/diy-app/src/main/core/steer-queue.ts": 3,
-  "apps/diy-app/src/main/services/rpc-port.ts": 3,
-  "apps/diy-app/src/main/core/model-config.ts": 2,
-  "apps/diy-app/src/main/core/model-runtime.ts": 2,
-  "apps/diy-app/src/main/core/persona.ts": 2,
-  "apps/diy-app/src/main/services/instances.ts": 2,
-  "apps/diy-app/src/main/core/app-root.ts": 1,
-  "apps/diy-app/src/main/core/data-file.ts": 1,
-  "apps/diy-app/src/main/services/flow-prompt.ts": 1,
-  "apps/diy-app/src/main/services/flow-runner.ts": 1,
-  "apps/diy-app/src/main/services/local-layout-migrate.ts": 1,
-  "apps/diy-app/src/renderer_solid/lib/notice.ts": 1,
-  "apps/diy-app/src/renderer_solid/store/notificationStore.ts": 1,
+  "apps/diy2/server/app.ts": 24,
+  "apps/diy2/server/flow.ts": 4,
+  "apps/diy2/server/restart-after.ts": 3,
+  "apps/diy2/server/migrate-worker.ts": 2,
+  "apps/diy2/server/probe.ts": 2,
+  "apps/diy2/server/rpc.ts": 1,
+  "apps/diy2/server/spool.ts": 1,
 }));
 
 /** 掩码文本上的 `throw new X(` —— 注释/字符串里的 `throw new` 天然不算 */

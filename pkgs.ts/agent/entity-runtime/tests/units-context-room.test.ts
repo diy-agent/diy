@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
-import type { Chat } from '../src/types';
+import type { Chat } from '@diy-agent/agent';
 
 /** 任务房：账本 / 聚焦只在这种房间里有意义 */
 function taskRoom(): Chat {
@@ -22,7 +22,7 @@ function taskRoom(): Chat {
         id: 'room:1',
         type: 'task',
         data: { title: '任务一', status: 'open', projectId: TEST_PROJECT_ID, dir: tmpdir() },
-        members: [{ botId: BOT_A.id, primary: true }],
+        botId: BOT_A.id,
     };
 }
 

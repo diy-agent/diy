@@ -14,9 +14,9 @@ import { load } from 'js-yaml';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import type { TranscriptEntry } from '../src/compaction';
-import { messageWithAttachments } from '../src/session-images';
-import { envelopeOf, renderParts } from '../src/user-envelope';
+import type { TranscriptEntry } from '@diy-agent/agent';
+import { messageWithAttachments } from '@diy-agent/agent';
+import { envelopeOf, renderParts } from '@diy-agent/agent';
 
 const SHOT: AttachmentRef = {
     type: 'stored',

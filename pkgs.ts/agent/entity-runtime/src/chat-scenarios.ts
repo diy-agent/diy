@@ -13,10 +13,10 @@
 // 多轮的事件各自从 1 开始 seq，混进一条房间时间线时必须严格递增，否则排序靠 id 兜底，
 // 看上去"能用"，真出事时才发现在比字符串。
 
-import { endItems, endReasonOf, adviceOf, publishable, type EndFacts } from './end-reason';
-import { Projector } from './projection';
+import { endItems, endReasonOf, adviceOf, publishable, type EndFacts } from '@diy-agent/agent';
+import { Projector } from '@diy-agent/agent';
 import { factsOf, ItemLedger, type StopTurn } from './stop-scenarios';
-import type { AgentEvent, Author, Item, TurnEndReason } from './types';
+import type { AgentEvent, Author, Item, TurnEndReason } from '@diy-agent/agent';
 
 const BUDGET = 8192;
 

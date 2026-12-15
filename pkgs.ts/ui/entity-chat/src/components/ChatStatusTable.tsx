@@ -25,7 +25,7 @@ import {
     markRead,
     useBrokenOf,
     usePendingAskOf,
-    useRooms,
+    useChats,
     useRunningOf,
     useUnreadByRoom,
     useUnreadOf,
@@ -50,12 +50,12 @@ const FILTERS: ReadonlyArray<{ id: Filter; label: string; sym?: string }> = [
 ];
 
 /** 一个房间在这一类上的「有几件事」——四列与标题栏同构 */
-function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolean; onCheck: (on: boolean) => void }) {
-    const asking = usePendingAskOf(roomId);
-    const broken = useBrokenOf(roomId);
-    const running = useRunningOf(roomId);
-    const unread = useUnreadOf(roomId);
-    const room = useRooms().find((item) => item.id === roomId);
+function ChatRow({ chatId, checked, onCheck }: { chatId: string; checked: boolean; onCheck: (on: boolean) => void }) {
+    const asking = usePendingAskOf(chatId);
+    const broken = useBrokenOf(chatId);
+    const running = useRunningOf(chatId);
+    const unread = useUnreadOf(chatId);
+    const room = useChats().find((item) => item.id === chatId);
     if (room === undefined) return null;
 
     const cell = (n: number, cls: string): React.ReactNode => (
@@ -69,7 +69,7 @@ function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
             <Checkbox checked={checked} onCheckedChange={(next) => onCheck(next === true)} />
             <button
                 type="button"
-                onClick={() => actions.select(roomId)}
+                onClick={() => actions.select(chatId)}
                 className="min-w-0 flex-1 truncate text-left text-xs hover:underline"
                 title={`去 ${roomTitle(room)}`}
             >
@@ -84,7 +84,7 @@ function ChatRow({ roomId, checked, onCheck }: { roomId: string; checked: boolea
 }
 
 export function ChatStatusBoard() {
-    const rooms = useRooms();
+    const rooms = useChats();
     const unread = useUnreadByRoom();
     const { rows, loaded, reload } = useBotRows(true);
     const [filter, setFilter] = React.useState<Filter>('all');
@@ -94,18 +94,18 @@ export function ChatStatusBoard() {
 
     // 每个房间在这一类上有没有东西（筛选与批量都用它，判据与四颗同源）
     const hits = React.useCallback(
-        (roomId: string): boolean => {
+        (chatId: string): boolean => {
             if (filter === 'all') return true;
             // 前三类看席位（BotRow），未读是**房间级**（不在 BotRow 里）
             switch (filter) {
                 case 'asking':
-                    return rows.some((row) => row.roomId === roomId && row.state === 'asking');
+                    return rows.some((row) => row.chatId === chatId && row.state === 'asking');
                 case 'attention':
-                    return rows.some((row) => row.roomId === roomId && row.state === 'needs-attention');
+                    return rows.some((row) => row.chatId === chatId && row.state === 'needs-attention');
                 case 'running':
-                    return rows.some((row) => row.roomId === roomId && row.state === 'running');
+                    return rows.some((row) => row.chatId === chatId && row.state === 'running');
                 case 'unread':
-                    return (unread[roomId] ?? 0) > 0;
+                    return (unread[chatId] ?? 0) > 0;
             }
         },
         [filter, rows, unread],
@@ -114,11 +114,11 @@ export function ChatStatusBoard() {
     const shown = rooms.filter((room) => hits(room.id));
     const selected = shown.filter((room) => checked.has(room.id));
 
-    const toggle = (roomId: string, on: boolean) => {
+    const toggle = (chatId: string, on: boolean) => {
         setChecked((previous) => {
             const next = new Set(previous);
-            if (on) next.add(roomId);
-            else next.delete(roomId);
+            if (on) next.add(chatId);
+            else next.delete(chatId);
             return next;
         });
     };
@@ -134,18 +134,18 @@ export function ChatStatusBoard() {
         await (async () => {
             if (filter === 'attention') {
                 const pairs = rows
-                    .filter((row) => targets.includes(row.roomId) && row.state === 'needs-attention')
-                    .map((row) => ({ roomId: row.roomId, botId: row.botId }));
+                    .filter((row) => targets.includes(row.chatId) && row.state === 'needs-attention')
+                    .map((row) => ({ botId: row.botId }));
                 const back = await retryRows(pairs);
-                setNote(`已发「继续」给 ${back.started.reduce((sum, item) => sum + item.botIds.length, 0)} 个席位`);
+                setNote(`已发「继续」给 ${String(back.started.length)} 个 bot`);
             } else if (filter === 'asking') {
                 const asks = rows.filter(
-                    (row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined,
+                    (row) => targets.includes(row.chatId) && row.state === 'asking' && row.askId !== undefined,
                 );
-                for (const row of asks) await cancelAsk(row.roomId, row.askId!);
+                for (const row of asks) await cancelAsk(row.chatId, row.askId!);
                 setNote(`已取消 ${asks.length} 个提问`);
             } else if (filter === 'unread') {
-                for (const roomId of targets) await markRead(roomId);
+                for (const chatId of targets) await markRead(chatId);
                 setNote(`已把 ${targets.length} 个房间设为已读`);
             }
             setChecked(new Set());
@@ -222,7 +222,7 @@ export function ChatStatusBoard() {
                     shown.map((room) => (
                         <ChatRow
                             key={room.id}
-                            roomId={room.id}
+                            chatId={room.id}
                             checked={checked.has(room.id)}
                             onCheck={(on) => toggle(room.id, on)}
                         />

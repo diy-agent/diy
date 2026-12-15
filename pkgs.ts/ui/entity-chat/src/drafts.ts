@@ -8,9 +8,9 @@
 // 它不是 inbox：草稿在 say() 之前，发送动作才把它变成 InboxItem。
 //
 // 一个容器里可以有多条草稿，用 field 区分：`composer`（发言框）、`ask:<askId>`（提问卡）。
-// owner 就是 roomId —— 两种输入同属一个房间，切房间 / 刷新一起回填。
+// owner 就是 chatId —— 两种输入同属一个房间，切房间 / 刷新一起回填。
 //
-// 还有第二种 owner：对话框草稿（`dlg:create-task:<roomId>`，见 dialogOwner）。它提交前
+// 还有第二种 owner：对话框草稿（`dlg:create-task:<chatId>`，见 dialogOwner）。它提交前
 // 还没有实体 id，所以 owner 是 synthetic scope，走 `/api/drafts/:owner`，不进侧栏 ✎。
 
 export type DraftStatus = 'idle' | 'loading' | 'saving' | 'saved' | 'error';
@@ -118,8 +118,8 @@ const DIALOG_OWNER_PREFIX = 'dlg:';
  * 对话框草稿的 owner：还没有实体 id，但要挂在某个房间后面（删房间时一起清）。
  * 例：`dialogOwner('create-task', projectId)` → `dlg:create-task:proj:diy`。
  */
-export function dialogOwner(kind: string, roomId: string): string {
-    return `${DIALOG_OWNER_PREFIX}${kind}:${roomId}`;
+export function dialogOwner(kind: string, chatId: string): string {
+    return `${DIALOG_OWNER_PREFIX}${kind}:${chatId}`;
 }
 
 /** 草稿通道（RPC）：由 store 在创建客户端后注入 —— 草稿不该自己再开一条连接 */

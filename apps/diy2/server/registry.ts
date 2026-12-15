@@ -34,7 +34,8 @@ export interface ParentHop {
 }
 
 /**
- * 一条实例记录。字段名与 `apps/diy-app` 的 `InstanceRecord` 对齐（读侧是同一批工具：
+ * 一条实例记录。字段名沿用已删除的 diy-app `InstanceRecord` 的口径（2026-12-14 #73 删了那份代码，
+ * 但字段名仍是磁盘上的历史契约，改动即破坏存量实例文件）。读侧是同一批工具：
  * dev 启动器 / workbench / remote 发现），新增字段只加不删，缺字段读侧当 null。
  */
 export interface InstanceRecord {

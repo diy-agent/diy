@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { endItems } from '../src/end-reason';
-import type { TurnEndReason } from '../src/types';
+import { endItems } from '@diy-agent/agent';
+import type { TurnEndReason } from '@diy-agent/agent';
 
 const ctx = { turn: 7, turnId: 'turn-1', at: 1_700_000_000_000, botId: 'room:1' };
 const reason = (over: Partial<TurnEndReason>): TurnEndReason => ({ type: 'completed', ...over }) as TurnEndReason;

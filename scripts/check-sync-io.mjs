@@ -13,7 +13,7 @@
 //   · 增量：基线之外任何同步 IO ⇒ ✗（新代码没有"存量"可推）
 //   · 逃生口：`// sync-io-ok: <非空理由>`（写在本行或上一行）—— 理由空着不算数
 //
-// 扫描范围 = `apps/diy-app/src/{main,shared,preload}`（renderer 不用 fs；
+// 扫描范围 = `apps/diy2/server`（2026-12-14 #73：diy-app 删除后只剩这一处；
 // 测试文件不扫 —— 测试里同步读写反而更可读，且不在事件循环的关键路径上）。
 //
 // 用法：
@@ -29,11 +29,9 @@ import { maskNonCode } from "./lib/source-scan.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCAN_DIRS = [
-  join(ROOT, "apps/diy-app/src/main"),
-  join(ROOT, "apps/diy-app/src/shared"),
-  join(ROOT, "apps/diy-app/src/preload"),
-  // diy2（##554 后续）：diy2 server 与 diy-app 主进程是同一类东西 —— 单线程 HTTP/WS + 事件流，
+  // diy2（##554 后续）：diy2 server 与旧 diy-app 主进程是同一类东西 —— 单线程 HTTP/WS + 事件流，
   // 一次 `statSync` 挡住的是整页 UI 与所有 RPC。CLI（apps/diy2/src）不扫：一次性进程，没有并发可挡。
+  // 2026-12-14（#73）：diy-app 已删，原先的三个目录不再扫（基线里的旧条目保留，命中后自然 λ 断言失效）。
   join(ROOT, "apps/diy2/server"),
 ];
 

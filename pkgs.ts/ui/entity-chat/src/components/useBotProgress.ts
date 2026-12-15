@@ -22,8 +22,8 @@ function sameProgress(a: BotProgress, b: BotProgress): boolean {
     );
 }
 
-export function useBotProgress(roomId: string | undefined, botId: string | undefined): BotProgress | undefined {
-    const conversation = React.useMemo(() => (roomId === undefined ? undefined : conversationOf(roomId)), [roomId]);
+export function useBotProgress(chatId: string | undefined, botId: string | undefined): BotProgress | undefined {
+    const conversation = React.useMemo(() => (chatId === undefined ? undefined : conversationOf(chatId)), [chatId]);
     const cache = React.useRef<BotProgress | undefined>(undefined);
 
     const getSnapshot = React.useCallback((): BotProgress | undefined => {

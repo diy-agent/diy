@@ -1,0 +1,692 @@
+// compaction.ts —— 压缩策略接口 + 默认的摘要压缩实现。
+//
+// 设计目标：**算法可换**。session 只负责"什么时候压、压完记账"，怎么压交给策略对象。
+//   · `simpleCompactor` 只算边界（丢哪一段），判据来自 `@diy-agent/compaction` —— 与 diy1 同一份
+//   · 默认 `createSummaryCompactor` 在同一边界上摘要被丢弃的内容
+//
+// 判据（2026-11-25 用户拍板「直接复用 @diy-agent/compaction」）：
+//   · 触发线 = 窗口 − max(10%W, 16k)；保留量 = 窗口 × 0.16；切点吸附 user + 轮首
+//   · 压完仍超触发线 ⇒ 不压（空转判据）；手工 force 跳过它
+// 这里**不再有第二个旋钮**：原先的 `maxChars`（字符上限）已删 —— 字符与 token 在中英文之间
+// 差 4 倍，同一个 24000 在中英会话里含义不同，等于一个没人能自圆其说的常量。
+//
+// 数据结构上只有一个要求：每条消息能回答"我属于哪一轮" —— TranscriptEntry 的 turn。
+
+import { generateText, tool, type ModelMessage } from 'ai';
+import { z } from 'zod';
+import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { EnvelopeParts } from './user-envelope';
+import {
+    estimateTokensOf,
+    parseSummary,
+    renderSummaryFallback,
+    selectCompactableRange,
+    summaryExtractionPrompt,
+    summaryHasContent,
+    triggerTokensOf,
+    type CompactableMessage,
+    type SummaryData,
+} from '@diy-agent/compaction';
+
+/** 上下文里的一条：消息 + 它从哪来 + 属于哪一轮 */
+export interface TranscriptEntry {
+    message: ModelMessage;
+    /** 产生它的轮次；种子 / 未知为 undefined */
+    turn?: number;
+    /**
+     * 它对应的房间公共条目序号（只有 `origin: 'public'` 的建议带）。
+     * 用途只有一个：重启回放的水位 —— 「这条到底进没进过我的上下文」要靠它回答，
+     * 靠文本比对或靠房间的 lastSeq 都会答错（见 session.logSeq）。
+     *
+     * ⚠️ **序号是房间自己的，不是全局的**（每个房间都从 1 开始）。所以它单独出现**不足以
+     * 标识一条消息** —— 必须与 `room` 一起看。2026-12-09 的事故：一个 bot 同时挂在三个
+     * 房间里，三个房间的 seq 各从 1 数起，`hasInContext(seq)` 只比裸数字 ⇒ 别的房间的同号
+     * 条目在，就判「这句已经在我上下文里了」，人说的话整句不进 prompt（三个房间互相吞）。
+     */
+    seq?: number;
+    /**
+     * 这条公共条目来自**哪个会话**（与 `seq` 合成唯一标识）。
+     *
+     * 只有 `origin: 'public'` 的有；`self` / `note` 是本 session 自己的产出，不属于任何会话条目。
+     */
+    chat?: string;
+    /** 旧数据的键（2026-12-14 之前落库的 `room`；读端用 `chat ?? room`） */
+    room?: string;
+    /**
+     * public = 房间公共层（人话、别人的结论）
+     * self   = 自己这一轮跑出来的内容（含 tool / reasoning）
+     * note   = 压缩留下的占位说明
+     */
+    origin: 'public' | 'self' | 'note';
+    /**
+     * 这条 user 消息的**信封三段**（chat / notify）：附件说明要追加进 chat 正文时靠它重建。
+     *
+     * 只在能重建的场合才带（房间投递那条路径）；`message.content` 就是它渲染出的字节。
+     * 为什么不直接改 `message.content` 字串：那样只能改出「YAML + 裸文本」，整份就不是合法
+     * YAML 了（a1 直接破 —— 看 `user-envelope.ts::renderParts`）。
+     */
+    envelope?: EnvelopeParts;
+    /**
+     * 压缩说明条（`origin: 'note'`）里的**摘要正文**（已去掉「更早的 N 条」那行标签）。
+     *
+     * 为什么要单独存一份：说明条现在也是信封（`notify:` 一段，a1 要求每条 user 消息
+     * 都是合法 YAML），正文不再能从 `message.content` 直接剥前缀拿到。
+     */
+    summary?: string;
+    /**
+     * 这条消息带的附件（只存 ref，**不存字节**）。
+     *
+     * 为什么不把图片 part 直接写进 `message`：transcript 会进 `.jsonl` checkpoint，
+     * 一张 2 MB 截图的 base64 会让会话文件永久膨胀，而且每条历史都带一份。
+     * 字节在组装 messages 时才读（见 `session-images.ts`）。
+     */
+    attachments?: readonly AttachmentRef[];
+}
+
+export interface TokenUsage {
+    inputTokens: number;
+    outputTokens: number;
+    /**
+     * 缓存读（命中）tokens；缺省 = 上游没报。
+     *
+     * `inputTokens` **已含**它（上游口径），两个桶只作拆分说明，不要相加成总输入。
+     * 缺省不能当 0：计价侧看到 0 会按「零缓存命中」收全价，实际只是上游没说。
+     */
+    cacheReadTokens?: number;
+    /** 缓存写 tokens；缺省 = 上游没报（同上，不可测） */
+    cacheWriteTokens?: number;
+}
+
+export interface CompactionBudget {
+    /**
+     * **手工压缩**保留的最近**轮数**（0 = 压到头）。自动压缩不看它：自动判据是 token 水位
+     * （窗口 × 0.16），与 diy1 一致 —— 两个判据各自回答不同的问题，不该共用一个数。
+     */
+    keepTurns: number;
+}
+
+export interface CompactionInput {
+    entries: readonly TranscriptEntry[];
+    budget: CompactionBudget;
+    turn: number;
+    turnId: string;
+    /**
+     * 模型上下文窗口（token）—— 自动压缩的**唯一输入**（触发线与保留量都由它派生）。
+     * 未知 = 不压：猜一个窗口会让「要么永远不触发、要么一上来就压光历史」。
+     */
+    windowTokens?: number;
+    /** 上一轮的实测用量（真实 token）；刚启动 / 首轮没有 */
+    usage?: TokenUsage;
+    /**
+     * **覆盖触发线**（token）：设了就用它当「超过多少就压」的线，不再按窗口推算。
+     *
+     * 用户 2026-12-09：自动压缩没法测 —— 默认线是「窗口 − max(10%, 16k)」（几十万 token），
+     * 正常对话几十轮也摸不到。系统配置里给一个小值（比如 2000）就能几轮内看到它真的跑。
+     * 不设 = 老口径（零旋钮），默认行为不变。
+     */
+    triggerTokens?: number;
+    /** 手动触发：跳过"其实不用压"的早退 */
+    force?: boolean;
+    /**
+     * 摘要由调用方直接给（bot 自己在这一轮里写好的 summary）：有它就**不调 LLM**，
+     * 原样写进折叠说明 —— 压缩 bot 化后（点「压缩」→ 消息叫醒 → bot 调 compress 工具）
+     * 走这条路。自动压缩不给它，仍由摘要策略现生成。
+     *
+     * 空串不算「给了」之外的特殊情况：按失败记（summaryError），压缩照常落盘 ——
+     * 与 LLM 摘要失败同一口径（折叠是功能，摘要是质量）。
+     */
+    providedSummary?: string;
+    /**
+     * 用户撤掉这次压缩。只对**会等外部 IO** 的策略（摘要）有意义：
+     * 确定性的折叠是同步的，压根没机会在中途取消。
+     */
+    signal?: AbortSignal;
+}
+
+export interface CompactionResult {
+    entries: TranscriptEntry[];
+    /** 整段丢弃几条（判据只整轮丢，不折条） */
+    dropped: number;
+    /** 被丢弃的条目，用于摘要提取（自定义策略可省略） */
+    removedEntries?: TranscriptEntry[];
+    /** 摘要正文；session 会将其并入压缩说明。可能来自本次生成，也可能沿用旧摘要 */
+    summary?: string;
+    /** 本次有没有**新生成**摘要（沿用旧摘要 / 失败都是 false） */
+    summarized: boolean;
+    /** 本次摘要为什么没成（LLM 报错 / 解析失败 / 空输出）；undefined = 没试或成功 */
+    summaryError?: string;
+    /**
+     * 失败发生在哪一段（只与 `summaryError` 同时在）：
+     *   · `call`     —— 调用段：请求失败 / 模型没按 `submit_summary` 返回（可重试，属「消息错误」）
+     *   · `validate` —— 校验段：摘要为空 / 没缩小源（属「压缩操作错误」，重试也没用）
+     *
+     * 分开的理由：两者挤在一个字符串里时，调用方只能猜该退避重试还是该放弃。
+     */
+    errorStage?: 'call' | 'validate';
+}
+
+/**
+ * 压缩账里的**位置**字段（从压缩结果派生）。
+ *
+ * 为什么不叫 `cutSeq`：同一次压缩里「切点」能指两件事 —— 被删段最后一条的 seq，
+ * 或保留段第一条的 seq。叫 `retainedFromSeq` 只有一个含义：**保留侧从哪条开始**。
+ * 读账的人不必回头翻实现。
+ */
+export interface CompactPosition {
+    /**
+     * 保留段里第一条带 `seq` 的条目的 seq。
+     *
+     * 为什么是「第一条带 seq 的」而不是「第一条」：`seq` 只有 `origin:'public'` 的条目才有
+     * （`self` / `note` 没有），transcript 按 seq 递增，所以第一条带 seq 的就是最小的那一条。
+     * 一条都没有 ⇒ 字段缺省（不是 0：0 是个合法 seq，会误导）。
+     *
+     * ⚠️ 与 diy1 的 `cutSeq` **差一条**：diy1 存的是被丢段**最后一条**的 seq
+     * （`bot/src/compaction.ts` 的 `lastDropped?.seq`），这里存的是保留侧**第一条**。
+     * 两者可互推（`retainedFromSeq` = 第一个 `> cutSeq` 的 seq），但**不能混用**：
+     * 将来若复用 diy1 的 `applyPriorBoundary`（它按 `seq > cutSeq` 找切点），
+     * 必须先把这里的值换成「被丢段末条」再传，否则会少保留一条。
+     * 也**别用 `retainedFromSeq - 1` 反推** —— 那假设了 seq 连续，而房间日志的序号在本会话里
+     * 有空洞（pending 推进、别人插话都会跳号）。反推只能按「取小于它的最大 seq」。
+     */
+    retainedFromSeq?: number;
+    /** 被丢段覆盖的轮号范围（只统计带 turn 的条目；一个都没有 ⇒ 两个字段都缺省） */
+    turnFrom?: number;
+    turnTo?: number;
+}
+
+/**
+ * 从压缩结果算出位置字段。**纯函数**：不读磁盘、不查历史 checkpoint、不算累计 collapsed、
+ * 不看摘要成没成（位置与摘要成败无关），也不改任何状态。
+ *
+ * 这些约束是刻意留的：一旦它开始读历史，就成了第二个状态源，而这正是本次重设计要消掉的东西。
+ */
+export function deriveCompactPosition(result: {
+    entries: readonly TranscriptEntry[];
+    removedEntries?: readonly TranscriptEntry[] | undefined;
+}): CompactPosition {
+    const retainedFromSeq = result.entries.find((entry) => typeof entry.seq === 'number')?.seq;
+    const turns = (result.removedEntries ?? [])
+        .map((entry) => entry.turn)
+        .filter((turn): turn is number => typeof turn === 'number');
+    return {
+        ...(retainedFromSeq === undefined ? {} : { retainedFromSeq }),
+        ...(turns.length === 0 ? {} : { turnFrom: Math.min(...turns), turnTo: Math.max(...turns) }),
+    };
+}
+
+export interface Compactor {
+    readonly name: string;
+    /** 不需要压缩时返回 null */
+    compact(input: CompactionInput): CompactionResult | Promise<CompactionResult | null> | null;
+}
+
+export interface CompactEvent {
+    at: number;
+    strategy: string;
+    turn: number;
+    turnId: string;
+    /**
+     * 这次是**谁**发起压的：`auto` = 轮首水位 / 超窗自救（对话里没人点过按钮），
+     * `manual` = 人点压缩面板、或 bot 调 compress 工具。
+     *
+     * 界面靠它区分：自动那一次也要在时间线上落一张同形的结论卡（2026-12-12 用户裁：
+     * 「自动压缩和手工压缩 UI 一致」），否则自动压了历史却什么都没显示。
+     */
+    origin?: 'auto' | 'manual';
+    durationMs: number;
+    budget: CompactionBudget;
+    before: { entries: number; chars: number; tokens: number };
+    after: { entries: number; chars: number; tokens: number };
+    dropped: number;
+    /** 本次是否新生成摘要 */
+    summarized: boolean;
+    /** 最终落进压缩说明的摘要正文（新生成的，或沿用的旧摘要） */
+    summary?: string;
+    /** 摘要失败原因；undefined = 成功或没试。压缩本身仍算成功 */
+    summaryError?: string;
+    usage?: TokenUsage;
+}
+
+/*
+ * 缺省保留轮数 = **0**（用户 2026-12-09 裁：压缩默认不取摘要、保留 0 轮）。
+ *
+ * 0 不是「什么都不压」：`retainTokensForTurns(entries, 0)` 给的是最小值 1，
+ * 于是 `selectCompactableRange` 的切点尽量靠后（历史基本全折），剩下的几轮由窗口
+ * 判据自己吸（`selectKeptBoundary`）—— 即用户说的「自动寻找历史模式」：不再靠人
+ * 祈祷留几轮，压完由 bot 用工具（journal / git / 文件）把状态找回来。
+ */
+export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 0 };
+
+/**
+ * 尾部 `keepTurns` 轮的 token 估算 —— **手工压缩**的保留量。
+ *
+ * 手工压缩不是「按水位压」，是「人指定留最近几轮」；换算成 token 后仍交给同一份判据
+ * （`selectCompactableRange` 的 `retainTokens` 覆盖），切在哪一步不许自己另算。
+ * 无轮号的条目各自算一轮，否则「保 2 轮」会变成「保住整段种子」。
+ */
+export function retainTokensForTurns(entries: readonly TranscriptEntry[], keepTurns: number): number {
+    // 保留 0 轮 = **一条不留**（2026-12-12 用户要的「真 0 轮」实验）：
+    // 以前返回 `Math.max(1, 0)` = 1 token，于是切点往前吸到最近的 user ⇒ 实际留最后 1 轮。
+    // 返回 0 交给判据的 `dropAll` 分支处理（不吸附、cut 落末尾）。
+    if (!(keepTurns > 0)) return 0;
+    let acc = 0;
+    let seen = 0;
+    let last: number | undefined;
+    let started = false;
+    for (let i = entries.length - 1; i >= 0; i--) {
+        const turn = entries[i]!.turn;
+        if (!started || turn === undefined || turn !== last) {
+            started = true;
+            seen += 1;
+            last = turn;
+            if (seen > keepTurns) break;
+        }
+        acc += estimateTokensOf(JSON.stringify(entries[i]!.message.content ?? ''));
+    }
+    return Math.max(1, acc);
+}
+
+export function estimateChars(entries: readonly TranscriptEntry[]): number {
+    let total = 0;
+    for (const entry of entries) total += JSON.stringify(entry.message).length;
+    return total;
+}
+
+/**
+ * 当前**主请求**的 token 估算（与判据同一口径：CJK 感知的粗估）。
+ *
+ * 2026-12-07 起图片不再进入主请求：用户附件只留描述 + path，模型要看图走 read_image 的
+ * 独立、无历史 vision 子请求。因此这里**不再按 bytes 估算图片**；图片 token 只发生在
+ * read_image 那一次调用里，不计入主上下文水位。
+ */
+export function estimateTokens(entries: readonly TranscriptEntry[]): number {
+    let total = 0;
+    for (const entry of entries) total += estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
+    return total;
+}
+
+/**
+ * 确定性压缩基线：把判据直接交给 `@diy-agent/compaction` 的 `selectCompactableRange`
+ * （diy1 同一份：触发线 / 保留量 / 吸附 user+轮首 / 空转判据全在那里）。
+ *
+ * 本函数只负责两件事：把 `TranscriptEntry[]` 映射成判据要的三样（role / content / turn），
+ * 以及把「丢哪一段」翻译成结果。**不自己算边界** —— 两份判据是 diy2 之前最大的分叉来源。
+ *
+ * 不负责生成摘要，由 `createSummaryCompactor` 包装。
+ */
+export const simpleCompactor: Compactor = {
+    name: 'simple-drop',
+
+    compact({ entries, budget, windowTokens, usage, force = false, triggerTokens: overrideTriggerTokens }): CompactionResult | null {
+        if (entries.length === 0) return null;
+        // ① 什么时候压：没到触发线就不动（diy1 同一判据：实测用量或上下文估算超过
+        //    窗口 − max(10%, 16k) 才压）。窗口未知 ⇒ 自动不压（不猜数）。
+        //    取两者较大值：估算只看 transcript（不含 tools / system），实测是上一轮的，
+        //    宁可早压一次也不赌「下一条工具结果刚好不超」。
+        // 配置里给了覆盖值就用它（测自动压缩用），否则仍按窗口推算
+        const triggerTokens = overrideTriggerTokens ?? (windowTokens === undefined ? 0 : triggerTokensOf(windowTokens));
+
+        if (!force) {
+            if (!(triggerTokens > 0)) return null;
+            const used = Math.max(usage?.inputTokens ?? 0, estimateTokens(entries));
+            if (used < triggerTokens) return null;
+        }
+        // ② 压到哪：判据全在 `selectCompactableRange`（保留量 / 吸附 user + 轮首 / 空转判据）。
+        //    手工 force 时把「留最近几轮」换成 token 覆盖同一个判据 —— 切点仍由它吸，不另算。
+        // 每条的成本交进判据；主请求里只有文本，图片已移到 read_image 的独立请求。
+        const costOf = (entry: TranscriptEntry): number =>
+            estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
+        const messages: CompactableMessage[] = entries.map((entry) => ({
+            role: entry.message.role,
+            content: entry.message.content,
+            ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
+        }));
+        /*
+         * 压到哪：**按设置的压缩上限算**（2026-12-12 用户裁：去掉保留轮次 / 0.16W 那一套）。
+         *
+         * 以前有两条「保留量」：窗口 ×0.16（自动）、最近 N 轮（手动），再加一个全局 keepTurns。
+         * 现在只有一个数：**触发线**（= 设置里的压缩上限）——它既决定「什么时候压」，
+         * 也决定「压到多少」（压到总量 ≤ 上限）。没有独立的保留计算。
+         *
+         * `skipRetainedCheck` 的理由：「压完仍超上限 ⇒ 不压」对「保留区」口径成立，
+         * 但目标 = 上限时它恒成立（保留区肯定 ≥ 上限），于是永不压。该丢的是**老消息**，
+         * 不是拿「压完还超」当理由什么都不做（一轮本身就超上限时，能丢多少算多少）。
+         */
+        /*
+         * 目标就是上限；但**估算本就不超过上限**时不能就此不打（真实用量可能高于估算 ——
+         * 中文/JSON 的估算与 provider 计数不是一把尺子）。那种情形压到「只留最后一条」：
+         * 切点仍由同一份判据吸到 user / 轮首，不会切出半轮。
+         */
+        const totalTokens = entries.reduce(
+            (sum, entry) => sum + estimateTokensOf(JSON.stringify(entry.message.content ?? '')),
+            0,
+        );
+        /*
+         * 窗口未知（`triggerTokens` 算不出来）时：自动不压（上游已拦），但**手动 force 要能压** ——
+         * 人点了压缩，总得丢点东西；压到「只留最后一条」。
+         */
+        const retainTokens =
+            triggerTokens <= 0 ? (force ? 1 : undefined) : totalTokens > triggerTokens ? triggerTokens : 1;
+        const rangeOpts = {
+            windowTokens: windowTokens ?? 0,
+            force,
+            costOf: (_message: CompactableMessage, index: number) => costOf(entries[index]!),
+            // 触发线与目标：上限既是「什么时候压」也是「压到多少」
+            ...(triggerTokens > 0 ? { triggerTokens } : {}),
+            ...(retainTokens === undefined ? {} : { retainTokens }),
+            skipRetainedCheck: true,
+        };
+        const range = selectCompactableRange(messages, rangeOpts);
+        if (range === null || range.cut <= 0) return null;
+        return {
+            entries: entries.slice(range.cut),
+            dropped: range.cut,
+            removedEntries: entries.slice(0, range.cut),
+            summarized: false,
+        };
+    },
+};
+
+/**
+ * LLM 摘要策略：复用确定性的折叠 / 整轮丢弃边界，只对实际丢弃的内容做摘要。
+ * 摘要模型或解析失败时保留原压缩结果（不会因摘要失败阻断对话）。
+ */
+export function createSummaryCompactor(options: {
+    modelKey: () => string;
+    sessionId: string;
+    /** 测试 / 自定义装配注入；缺省走当前模型 */
+    generateSummary?: (prompt: string, signal?: AbortSignal) => Promise<string>;
+}): Compactor {
+    return {
+        name: 'summary-fold-drop',
+        async compact(input) {
+            const result = await simpleCompactor.compact(input);
+            if (result === null || result.removedEntries === undefined || result.removedEntries.length === 0) {
+                return result;
+            }
+            // 把前次压缩说明一并作为摘要上下文，避免新摘要覆盖旧摘要后丢失更早信息。
+            const priorNote = input.entries.find((entry) => entry.origin === 'note');
+            const priorWasRemoved = priorNote !== undefined && result.removedEntries.includes(priorNote);
+            const priorText = priorNote === undefined ? '' : messageText(priorNote.message);
+            const droppedText = result.removedEntries.map((entry) => messageText(entry.message)).join('\n');
+            const source = [priorWasRemoved ? '' : priorText, droppedText].filter(Boolean).join('\n\n');
+            const turns = turnCountOf(result.removedEntries);
+            const clipped =
+                source.length > 60_000
+                    ? `${source.slice(0, 20_000)}\n[…中间内容省略…]\n${source.slice(-40_000)}`
+                    : source;
+
+            // 失败一律「压缩照常生效 + 如实记错误」：压不下去会直接超窗，那是功能故障；
+            // 摘要没生成只是质量问题，不能反悔压缩。但**失败在哪一段**要分开记（见 errorStage）。
+            const degraded = (reason: string, stage: 'call' | 'validate'): CompactionResult =>
+                priorText === ''
+                    ? { ...result, summaryError: reason, errorStage: stage }
+                    : { ...result, summary: priorText, summaryError: reason, errorStage: stage };
+
+            // 调用方自带摘要（compress 工具的 summary 参数）：边界已经算好，直接用它当
+            // 折叠说明，下面整段 LLM 摘要（含有界重试）一次都不走。空串 = 摘要没成，
+            // 与 LLM 失败同一口径：折叠照做、沿用旧摘要、如实记错。
+            if (input.providedSummary !== undefined) {
+                const text = input.providedSummary.trim();
+                if (text === '') return degraded('summary 为空（没有可写进折叠说明的摘要）', 'validate');
+                return { ...result, summary: text, summarized: true };
+            }
+
+            // 注入路径（测试）仍走「JSON 文本 + parseSummary」：它的语义是「假模型」，
+            // 不该被迫理解 tool calling。生产路径给原始历史，靠 system 指令 + 强制工具收口。
+            const prompt = options.generateSummary === undefined ? clipped : summaryExtractionPrompt(clipped, turns);
+
+            // 有界重试：调用段失败 / 校验不过都值得再试一次（模型偶尔答歪）；
+            // 两次都不行就降级（折叠照做），不无限重试 —— 一轮对话里不能卡在这。
+            const MAX_ATTEMPTS = 2;
+            let stage: 'call' | 'validate' = 'call';
+            let reason = '摘要未生成';
+            for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+                let data: SummaryData | null = null;
+                try {
+                    data = await summarizeOnce(prompt, input.signal);
+                } catch (error) {
+                    // 用户取消：**不是**「摘要失败」—— 整次压缩要作废（否则变成"悄悄按新边界压了、
+                    // 只是没有摘要"，与用户按下取消时的预期相反）。抛出去，由 session 回滚。
+                    if (input.signal?.aborted === true) throw error;
+                    stage = 'call';
+                    reason = errorText(error);
+                    continue;
+                }
+                if (data === null) {
+                    stage = 'call';
+                    reason = `模型没有按 ${SUMMARY_TOOL_NAME} 返回结构化结果`;
+                    continue;
+                }
+                const invalid = validateSummary(data, clipped.length);
+                if (invalid !== null) {
+                    stage = 'validate';
+                    reason = invalid;
+                    continue;
+                }
+                return { ...result, summary: renderSummaryFallback({ ...data, turns }), summarized: true };
+            }
+            return degraded(reason, stage);
+        },
+    };
+
+    /** 一次摘要调用：生产走「强制 tool call」，注入走「JSON 文本」 */
+    async function summarizeOnce(prompt: string, signal: AbortSignal | undefined): Promise<SummaryData | null> {
+        if (options.generateSummary !== undefined) {
+            return parseSummary(await options.generateSummary(prompt, signal));
+        }
+        const { modelOf } = await import('@diy-agent/model-runtime');
+        const res = await generateText({
+            model: modelOf(options.modelKey(), { sessionId: options.sessionId }),
+            system: SUMMARY_SYSTEM,
+            prompt,
+            tools: {
+                [SUMMARY_TOOL_NAME]: tool({
+                    description: '提交压缩后的结构化摘要（唯一出口）',
+                    inputSchema: summaryToolSchema,
+                }),
+            },
+            // 关键：不是 auto，是「必须调这个工具」。实测三种模型（deepseek 直连 / opencode-go
+            // 的 thinking 与 flash）在这个设置下 finishReason='tool-calls'、text=''，
+            // 参数直接就是结构化摘要 —— 不需要再解析自由文本。
+            toolChoice: { type: 'tool', toolName: SUMMARY_TOOL_NAME },
+            // 这一层不重试（SDK 的 3 次会把一次额度满拖成 3 倍等待）；重试在**上面那层**（校验不过重跑）
+            maxRetries: 0,
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+        });
+        const call = res.toolCalls.find((candidate) => candidate.toolName === SUMMARY_TOOL_NAME);
+        if (call === undefined) {
+            throw new Error(`模型没调用 ${SUMMARY_TOOL_NAME}（finishReason=${res.finishReason}）`);
+        }
+        return coerceSummary(call.input);
+    }
+}
+
+/** 摘要工具名：模型必须调用它，参数就是结构化摘要 */
+const SUMMARY_TOOL_NAME = 'submit_summary';
+
+/**
+ * 摘要工具的参数 schema（模型必须按它填，SDK 负责校验）。
+ *
+ * 为什么不用「让模型输出 JSON 再解析」：自由输出时模型爱在 JSON 前后加话
+ * （「以下是摘要：」/ 代码围栏），解析失败率不低，而失败后又只能降级成空摘要。
+ * 强制工具调用让「格式」成为协议的一部分：拿不到合规参数就是调用失败，判定干净。
+ */
+const summaryToolSchema = z.object({
+    focus: z
+        .string()
+        .describe(
+            '现在聚焦的那一条 + 为什么是它 + 停在哪种判断上（一句话带编号/标题；没有就空串）。' +
+                '不要复述整张需求清单 —— 它每轮都会单独给到手',
+        ),
+    conclusions: z
+        .array(z.string())
+        .describe('已得出、后续仍需要的关键结论（含目标与已定决策、已完成事项；每条一句话）'),
+    changes: z.array(z.object({ path: z.string(), what: z.string() })).describe('改动过的文件及其要点（路径原样）'),
+    // 自己建的 worktree / 分支 / PR：压缩后最容易被当成「别人的」那类事实（见 #682）
+    created: z
+        .array(
+            z.object({
+                kind: z.enum(['worktree', 'branch', 'pr', 'other']),
+                name: z.string(),
+                note: z.string(),
+            }),
+        )
+        .describe('你自己建的 worktree / 分支 / PR（不是仓库里存在的全部）'),
+    todos: z.array(z.string()).describe('尚未完成、紧接着要做的（每步一句）'),
+    open: z.array(z.string()).describe('卡住 / 尚未决定、需要用户拍板的问题（保留原话）'),
+});
+
+/**
+ * 摘要的**系统措辞**（2026-12-03 对齐 dsh / opencode 的压缩提示词，与手动压缩的检查点同口径）。
+ *
+ * 规则来源：dsh（terse bullets / 不提及压缩 / 旧检查点合并）与 opencode（不摘设置类 /
+ * 精确保留路径命令错误串 / 只带未决问题）。结构仍是「强制 tool-call + 五个字段」——
+ * 换自由文本会让校验与渲染回到不可靠的老路，字段本身已覆盖七维度的落位（见下方说明）。
+ */
+const SUMMARY_SYSTEM =
+    '你是会话压缩助手。把「即将被丢弃的会话历史」压成一份交给下一个接手者的检查点，只通过 ' +
+    `${SUMMARY_TOOL_NAME} 工具提交；不要输出任何解释、前言或正文。\n\n` +
+    '写法要求（逐条照做）：\n' +
+    '- 简洁单行要点，不要散文；只保留对继续工作有用的，宁缺毋滥。\n' +
+    '- 不摘设置类内容：AGENTS.md / 环境 / 任务设置 / 工程守则（接手者会单独拿到最新版），不要复述。\n' +
+    '- 路径、命令、错误串、标识符、数字原样保留。\n' +
+    '- 用户明确说过的要求、偏好、纠正保留原话；已被更新历史回答或解决的旧问题不要重复。\n' +
+    '- 工作状态这样放：**此刻在做哪一条、为什么是它**写 focus（一句话）；目标与已定决策、已完成的写 conclusions；' +
+        '卡住 / 等拍板的写 open；接着要做的写 todos。\n' +
+    '- 任务的需求清单（账本）每轮都会重新给你，**不要在摘要里复述整张清单** —— 只写「为什么是这一条、停在哪」。\n' +
+    '- 输入里如果已有 <summary> 块（之前的摘要）：合并它 —— 仍成立的事实保留、过时的丢掉，写一份统一结果，不要照抄也不要无视。\n' +
+    '- 不要提及「压缩」「摘要」这件事本身。';
+
+/** 工具入参（SDK 已按 schema 校验）→ SummaryData；turns 由调用方覆盖 */
+function coerceSummary(input: unknown): SummaryData | null {
+    if (input === null || typeof input !== 'object') return null;
+    const raw = input as Record<string, unknown>;
+    const strings = (value: unknown): string[] =>
+        Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const changes = Array.isArray(raw['changes'])
+        ? raw['changes']
+              .map((item) => item as { path?: unknown; what?: unknown })
+              .filter((item) => typeof item.path === 'string')
+              .map((item) => ({ path: String(item.path), what: String(item.what ?? '') }))
+        : [];
+    const kinds = ['worktree', 'branch', 'pr', 'other'] as const;
+    const created = Array.isArray(raw['created'])
+        ? raw['created']
+              .map((item) => item as { kind?: unknown; name?: unknown; note?: unknown })
+              .filter((item) => typeof item.name === 'string')
+              .map((item) => ({
+                  kind: kinds.find((kind) => kind === item.kind) ?? ('other' as const),
+                  name: String(item.name),
+                  note: typeof item.note === 'string' ? item.note : '',
+              }))
+        : [];
+    return {
+        turns: 0,
+        focus: typeof raw['focus'] === 'string' ? raw['focus'].trim() : '',
+        conclusions: strings(raw['conclusions']),
+        changes,
+        created,
+        todos: strings(raw['todos']),
+        open: strings(raw['open']),
+    };
+}
+
+/**
+ * 业务校验：schema 过了不等于这次摘要可用。
+ *
+ *   · 全空 —— 等于没摘要（模型"答了但什么都没说"）
+ *   · 没缩小源 —— 这次压缩白丢历史（dsh 同判据：rejects a summary that does not shrink its source）
+ */
+function validateSummary(data: SummaryData, sourceChars: number): string | null {
+    if (!summaryHasContent(data)) return '摘要为空（没有结论/改动/待办/未决）';
+    const rendered = renderSummaryFallback(data);
+    if (rendered.trim() === '') return '摘要渲染后为空';
+    // 只在源**足够长**时才判「缩小」：摘要模版本身有几十字的固定开销（<summary> 包裹 + 四个
+    // 小标题），一两句话的历史渲染出来必然比原文长 —— 那不是「没缩小」，是本来就没得压。
+    // 真实压缩的源动辄几万字符（触发线 = 窗口 − 16k token），2000 字以下根本到不了这一步。
+    if (sourceChars >= 2000 && rendered.length >= sourceChars) {
+        return `摘要没有缩小源（${rendered.length} ≥ ${sourceChars} 字）`;
+    }
+    return null;
+}
+
+/**
+ * 被丢段覆盖了几轮。
+ *
+ * 优先用条目自带的 `turn`（同一轮的消息共享 turn 号，Set 去重即轮数）——
+ * **但这条不是总能成立**：pending 推进来的条目、以及 note 自己都没有 turn，
+ * 于是 `Set.size === 0`，摘要头会写成 `<summary turns="0">`（实测房间 task-mwlxxv3u
+ * 的摘要就是 turns="0"，看起来像「什么都没折」）。
+ *
+ * 退回顺序：条目 turn → 被丢段里「人说的话」条数（每轮至少一条）→ 1。
+ * 宁可粗，也不能是 0：这一栏是给模型判断「我丢了多少历史」用的。
+ */
+function turnCountOf(removed: readonly TranscriptEntry[]): number {
+    const turns = new Set(removed.map((entry) => entry.turn).filter((turn): turn is number => typeof turn === 'number'));
+    if (turns.size > 0) return turns.size;
+    const human = removed.filter((entry) => entry.message.role === 'user' && entry.origin !== 'note').length;
+    return human > 0 ? human : 1;
+}
+
+function errorText(error: unknown): string {
+    const text = error instanceof Error ? error.message : String(error);
+    return text.trim() === '' ? '摘要生成失败' : text.split('\n')[0]!;
+}
+
+function messageText(message: ModelMessage): string {
+    return typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+}
+
+/**
+ * 无摘要模式的自查指令（2026-12-02 用户裁：无序颠倒 —— **已经压完了**，才告诉 bot 去查什么）。
+ *
+ * 与摘要模式的区别不是「写不写一段文字」，而是时序：无摘要时压缩已在受理那一刻完成，
+ * 这一轮请求的输入只剩折叠后的短上下文（动机：不再拿原历史跑一次请求）。
+ *
+ * `trigger` 区分两条入口（2026-12-09：自动压缩也要走同一条路）：
+ *   · `manual` —— 人点了压缩：这一轮只做恢复状态，不做别的；
+ *   · `auto`   —— 轮首按水位压 / 超窗自救：这一轮还有用户的话要答，先找回状态再答。
+ */
+export function selfcheckInstruction(
+    keepTurns: number,
+    dropped: number,
+    trigger: 'manual' | 'auto' = 'manual',
+): string {
+    // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
+    // 把摘要模板的八个维度拿过来当「自查清单」，只是获取方式从「回忆原对话」换成
+    // 「拿工具去查」（journal / git / 文件）——摘要的精华是那套维度，不是那段文字。
+    return [
+        trigger === 'auto'
+            ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
+                  `较老的历史已经折叠掉了（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`
+            : `[压缩已完成] 系统指令：用户点了「压缩」，这次**不生成摘要** —— 较老的历史已经折叠掉了` +
+                  `（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`,
+        '',
+        '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
+        '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
+        '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
+        '- 目标：用户要达成什么',
+        '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
+        '- 需求与约束：明确的要求 / 偏好 / 范围边界',
+        '- 已定决策：定了什么 + 为什么（含改过的主意、用户纠正）',
+        '- 工作状态：已完成 / 进行中 / 卡住',
+        '- 下一步：紧接着该做什么',
+        '- 相关文件与关键上下文：接手要用的路径、未决问题',
+        '',
+        ...(trigger === 'auto'
+            ? [
+                  '**这些核对只在你脑子里做，不要写成状态汇报**（不要另起一段「目标 / 工作状态 / 下一步」的总结，',
+                  '也不要因为要交代而停下来）。核完**直接从下一步动作接着干**：该跑的命令、该改的文件、该验的东西，接着做。',
+              ]
+            : [
+                  '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
+                  '只记接手用得上的，不要抄文件全文。',
+              ]),
+        '',
+        '**不要调用 compress 工具**（压缩已经完成）。',
+        trigger === 'auto'
+            ? '先把状态找回来，再处理这一轮的用户消息（别跳过这一步凭印象答）；找回来之后**继续干活，不要就此收尾**。'
+            : '这一轮只做「恢复状态」这一件事：查完、记一笔、回一句就收尾。',
+    ].join('\n');
+}

@@ -25,24 +25,24 @@ export interface StreamHubOptions {
     timeoutMs?: number;
 }
 
-const topicOfRoom = (roomId: string): string => `room:${roomId}`;
-const roomOfTopic = (topic: string): string => topic.slice('room:'.length);
+const topicOfChat = (chatId: string): string => `chat:${chatId}`;
+const chatOfTopic = (topic: string): string => topic.slice('chat:'.length);
 
 /**
  * 活动流上「什么算数据」：只有 `{ kind: 'activity' }` 那一帧。
  *
  * 服务端的 `roomFrames` 对**每条** server-stream 都先发一条 `{ kind: 'ready' }`（「从现在起
  * 事件连续」），活动流也照发。而 `ActivityFrame` 里没有这个 kind —— 不挡掉的话，监听者按
- * `frame.rooms` 取值就炸在 `undefined` 上，异常从 `pump` 的 for-await 里逃出来、把整条流
+ * `frame.chats` 取值就炸在 `undefined` 上，异常从 `pump` 的 for-await 里逃出来、把整条流
  * 判死：此后**再也不会有活动帧**，界面上就是「运行状态不更新，刷新页面才好」。
  *
  * 挡住的地方放在这里（话题语义的拥有者），不是每个监听者各写一遍 `if`。
  */
 export function activityFrameOf(value: unknown): ActivityFrame | undefined {
     if (value === null || typeof value !== 'object') return undefined;
-    const frame = value as { kind?: unknown; rooms?: unknown; jobs?: unknown };
+    const frame = value as { kind?: unknown; chats?: unknown; jobs?: unknown };
     if (frame.kind !== 'activity') return undefined;
-    if (!Array.isArray(frame.rooms) || typeof frame.jobs !== 'number') return undefined;
+    if (!Array.isArray(frame.chats) || typeof frame.jobs !== 'number') return undefined;
     return value as ActivityFrame;
 }
 
@@ -253,8 +253,8 @@ export class StreamHub {
                 topic === ACTIVITY_TOPIC
                     ? await binding.serverStream('activity', { input: {} }, { signal: controller.signal })
                     : await binding.serverStream(
-                          'room',
-                          { input: { room: roomOfTopic(topic) } },
+                          'chat',
+                          { input: { chat: chatOfTopic(topic) } },
                           { signal: controller.signal },
                       );
         } catch {
@@ -323,4 +323,4 @@ export class StreamHub {
     }
 }
 
-export { topicOfRoom };
+export { topicOfChat };

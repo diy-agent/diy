@@ -95,11 +95,11 @@ function parseListing(value: unknown, path: string): AttachmentListing {
 
 function parseOrigin(value: unknown, path: string): AttachmentOrigin {
     const obj = takeObject(value, path);
-    rejectUnknown(obj, ['url', 'toolCallId', 'roomId', 'originalPath'], path);
+    rejectUnknown(obj, ['url', 'toolCallId', 'chatId', 'originalPath'], path);
     const origin: AttachmentOrigin = {
         ...(obj.url === undefined ? {} : { url: takeString(obj.url, `${path}.url`) }),
         ...(obj.toolCallId === undefined ? {} : { toolCallId: takeString(obj.toolCallId, `${path}.toolCallId`) }),
-        ...(obj.roomId === undefined ? {} : { roomId: takeString(obj.roomId, `${path}.roomId`) }),
+        ...(obj.chatId === undefined ? {} : { chatId: takeString(obj.chatId, `${path}.chatId`) }),
         ...(obj.originalPath === undefined
             ? {}
             : { originalPath: takeString(obj.originalPath, `${path}.originalPath`) }),

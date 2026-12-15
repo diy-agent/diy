@@ -15,7 +15,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { endOpenTurnSpans, startTurnSpan } from '../src/tracing';
+import { endOpenTurnSpans, startTurnSpan } from '@diy-agent/agent';
 
 const spans = new InMemorySpanExporter();
 let provider: TracerProvider;
@@ -36,7 +36,7 @@ beforeEach(() => {
 
 describe('endOpenTurnSpans', () => {
     it('T1 被砍断的轮：收尾后 turn 落盘，并标明「不是正常结束」（partial + interrupted）', () => {
-        const span = startTurnSpan({ turnId: 'turn-cut-1', botId: 'bot-1', roomId: 'room-1' });
+        const span = startTurnSpan({ turnId: 'turn-cut-1', botId: 'bot-1', chatId: 'room-1' });
         // 故意不 end：模拟 SIGTERM 打断一轮
         expect(span.isRecording()).toBe(true);
 

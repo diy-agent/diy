@@ -15,7 +15,7 @@ import { MigrationScreen } from './workbench/MigrationScreen';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
 
 // 地址同步**开着**（缺省值）：主入口是唯一的路由宿主，URL 就是「在看哪个房间」。
-//   首屏 `/`               → replaceState 到 /room/<第一个房间>
+//   首屏 `/`               → replaceState 到 /chat/<第一个房间>
 //   点侧栏 / 页内跳转       → pushState
 //   刷新 / 贴链接 / 前进后退 → 落到地址里那个房间（store 的 pickAddress 负责）
 bootstrapStore();

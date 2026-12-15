@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { AskGate } from '../src/ask';
-import type { AskRequest } from '../src/types';
+import type { AskRequest } from '@diy-agent/agent';
 
 function makeGate(options: { timeoutMs?: number } = {}) {
     const requests: AskRequest[] = [];
@@ -342,7 +342,7 @@ describe('AskGate', () => {
     });
 
     it('一批最多 8 题：多了只发前 8 题 + 回执点明，**不把整次提问拒掉**（2026-12-12）', async () => {
-        const { askTool } = await import('../src/tools/ask');
+        const { askTool } = await import('../../room-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             inputSchema: { safeParse: (v: unknown) => { success: boolean } };
@@ -361,7 +361,7 @@ describe('AskGate', () => {
     });
 
     it('选项只给 label（不给 value）：照样收，value 用 label 补（实测 318/325 个选项就是这样）', async () => {
-        const { askTool } = await import('../src/tools/ask');
+        const { askTool } = await import('../../room-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             execute: (input: unknown, options: unknown) => Promise<string>;
@@ -387,7 +387,7 @@ describe('AskGate', () => {
     });
 
     it('`questions: null`（只想说一句）不再被 schema 拒：当没给，回「没问成」', async () => {
-        const { askTool } = await import('../src/tools/ask');
+        const { askTool } = await import('../../room-tools/src/ask');
         const h = makeGate();
         const tool = askTool(h.gate) as unknown as {
             inputSchema: { safeParse: (v: unknown) => { success: boolean } };

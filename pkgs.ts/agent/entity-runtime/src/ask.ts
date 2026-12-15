@@ -24,7 +24,7 @@
 // 过期不是"环境没了"：卡片要留痕标「已过期」，并 notifyOwner（它还在原地，没有 tool call
 // 能回填，不告诉它就永远停在「我问了、等回答」）。
 
-import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from './types';
+import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from '@diy-agent/agent';
 
 // 答案表述与旧快照归一化搬去了 protocol（前端也要用同一份），这里再导出保持调用方路径不变
 export {
@@ -167,7 +167,7 @@ function normalizeInput(input: AskQuestionInput, index: number): AskQuestion | u
 }
 
 /** 两种入口形式 → 题目数组（丢掉空题；全部为空时就是没问成） */
-export function questionsOfInput(input: AskInput): { questions: AskQuestion[]; note?: string } {
+function questionsOfInput(input: AskInput): { questions: AskQuestion[]; note?: string } {
     const raw = 'questions' in input ? input.questions : [input];
     const questions: AskQuestion[] = [];
     const seen = new Set<string>();

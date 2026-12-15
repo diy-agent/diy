@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { buildRoomTools } from '../src/tools/index';
+import { buildRoomTools } from '../../room-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown> };
 

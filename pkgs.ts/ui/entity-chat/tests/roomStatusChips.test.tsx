@@ -44,9 +44,10 @@ beforeEach(async () => {
                 // 乙：有未读 + 上一轮出错
                 { ...rooms[1], unread: 3, broken: 1 },
             ],
+            // 二级面板里每个房间的「继续 / 取消 ask」要读席位行（`chat.botRows`）
+            bots: async () => [],
+            botRows: async () => ({ rows: [] }),
         },
-        // 二级面板里每个房间的「继续 / 取消 ask」要读席位行（`bots.rows`）
-        bots: { list: async () => [], rows: async () => ({ rows: [] }) },
         models: { list: async () => ({ providers: [] }) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),
         watch: () => () => undefined,

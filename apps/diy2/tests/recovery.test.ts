@@ -39,15 +39,15 @@ beforeEach(async () => {
      *     （进程重启后它是孤儿）—— 两条都该出现在清单里；
      *   · 已完结的（`delivered`）**不该**出现。
      */
-    fixture.setDelivery({ roomId: 'proj:diy', messageId: 'm-1', botId: 'b1', state: 'pending' });
-    fixture.setDelivery({ roomId: 'proj:diy', messageId: 'm-2', botId: 'b1', state: 'pending' });
+    fixture.setDelivery({ chatId: 'proj:diy', messageId: 'm-1', botId: 'b1', state: 'pending' });
+    fixture.setDelivery({ chatId: 'proj:diy', messageId: 'm-2', botId: 'b1', state: 'pending' });
     /*
      * `working` 要算「上次遗留」，光有投递行不够 —— 得有「那一轮还没收尾」这个事实（2026-12-11 起）。
      * 轮开始时刻必须早于本进程（fixture 在 `createDiy2App` 之前，天然满足）。
      */
     fixture.openTurn('task:t-001', { botId: 'b1', turn: 1, turnId: 'turn-open', at: Date.now() - 60_000 });
-    fixture.setDelivery({ roomId: 'task:t-001', messageId: 'm-3', botId: 'b1', state: 'working', turnId: 'turn-open' });
-    fixture.setDelivery({ roomId: 'task:t-001', messageId: 'm-4', botId: 'b1', state: 'delivered' });
+    fixture.setDelivery({ chatId: 'task:t-001', messageId: 'm-3', botId: 'b1', state: 'working', turnId: 'turn-open' });
+    fixture.setDelivery({ chatId: 'task:t-001', messageId: 'm-4', botId: 'b1', state: 'delivered' });
     fixture.db.close();
 
     app = await createDiy2App({
@@ -128,10 +128,10 @@ describe('启动恢复清单', () => {
          */
         const db = openStore(join(home, 'diy2.db'));
         try {
-            db.setDelivery({ roomId: 'proj:diy', messageId: 'legacy-1', botId: 'b1', state: 'working' });
+            db.setDelivery({ chatId: 'proj:diy', messageId: 'legacy-1', botId: 'b1', state: 'working' });
             db.openTurn('proj:diy', { botId: 'b1', turn: 1, turnId: 'turn-closed', at: Date.now() - 60_000 });
             db.setDelivery({
-                roomId: 'proj:diy',
+                chatId: 'proj:diy',
                 messageId: 'h4-1',
                 botId: 'b1',
                 state: 'working',
@@ -156,11 +156,11 @@ describe('启动恢复清单', () => {
         const db = openStore(join(home, 'diy2.db'));
         try {
             // 本进程刚排上（updated_at = now > bootAt）
-            db.setDelivery({ roomId: 'task:t-001', messageId: 'fresh-1', botId: 'b1', state: 'pending' });
+            db.setDelivery({ chatId: 'task:t-001', messageId: 'fresh-1', botId: 'b1', state: 'pending' });
             // 本进程刚开的一轮（started_at = now > bootAt）
             db.openTurn('proj:diy', { botId: 'b2', turn: 2, turnId: 'turn-live', at: Date.now() });
             db.setDelivery({
-                roomId: 'proj:diy',
+                chatId: 'proj:diy',
                 messageId: 'live-1',
                 botId: 'b2',
                 state: 'working',

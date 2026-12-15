@@ -6,7 +6,7 @@
 // 整页形态（`EntityChatApp` 单独挂）仍然由 `App` 自己摆一行。
 //
 // 两个组件无状态、无副作用：tab 选中在 `surface.ts` 的模块 store 里，房间能力由调用方给
-// （整页形态来自 `useRoomDialogs()`，工作台来自 `DialogsProvider`）。
+// （整页形态来自 `useChatDialogs()`，工作台来自 `DialogsProvider`）。
 
 import { CheckCircle2, Plus, Settings } from 'lucide-react';
 import * as React from 'react';

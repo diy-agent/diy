@@ -149,8 +149,7 @@ const HOST = {
 
 beforeEach(async () => {
     setDiy2Client({
-        chat: { list: async () => rooms as never },
-        bots: { list: async () => [] },
+        chat: { list: async () => rooms as never, bots: async () => [] },
         models: {
             list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
         },
@@ -230,7 +229,7 @@ describe('侧栏与工作流 room', () => {
         // 父容器已关闭（落在「未归属」）的已完成 run 同样不列 —— 两处是同一口径
         expect(html).not.toContain('/workflow/fl-closed-done');
         // 容器照常在：加子行不该把任务 / 项目挤掉
-        expect(html).toContain('href="/room/task/with-project"');
+        expect(html).toContain('href="/chat/task/with-project"');
     });
 
     it('导航行不放状态文字：状态与阶段只进 title 悬停（用户：和任务同构，别乱显示）', () => {
@@ -285,8 +284,7 @@ describe('置顶任务的子行跟着它到置顶区', () => {
 
     beforeEach(async () => {
         setDiy2Client({
-            chat: { list: async () => pinnedRooms as never },
-            bots: { list: async () => [] },
+            chat: { list: async () => pinnedRooms as never, bots: async () => [] },
             models: {
                 list: async () => ({ providers: [], configured: true, modelConfigPath: '', snapshotMissing: false }),
             },

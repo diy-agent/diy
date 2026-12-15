@@ -54,7 +54,7 @@ export function parseRemindMode(raw: string | undefined): RemindMode {
 }
 
 /** 实验期覆盖文件（放在数据根里，`<home>/units-remind.txt`）；不存在就是没覆盖 */
-export function remindModeFile(home: string | undefined): string | undefined {
+function remindModeFile(home: string | undefined): string | undefined {
     return home === undefined ? undefined : path.join(home, 'units-remind.txt');
 }
 
@@ -87,7 +87,7 @@ export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string
  * —— 提醒里的数量词会被当成目标（说「一条」就一条，说「2~5 条」才会成树）。所以这里必须写清
  * 「不止一步 → 母项 + 2~5 叶子」「一步的小改才单条」，两头都点名，模型才有个判据可用。
  */
-export const DECOMPOSE =
+const DECOMPOSE =
     '**落条目先定形状**：数这句话里有几件「做完能被人验收的产出」—— ' +
     '≥2 件就一次 unit_add 出 2~5 条**平级**条目（每件产出一条，账本只有一级、没有父子）；' +
     '只有 1 件、验收一句话说得完，才落单条。把整句话概括成一条就完事 = 人还得再说一遍「拆成几步」。' +
@@ -164,7 +164,7 @@ export const DIR_OWNERSHIP =
     '**不要断言「另一个 bot 正在写」** —— 这句话一旦写进回复或 journal，后面每一轮都会当事实引用。';
 
 /** 对外复述需求的写法（2026-12-01 用户：「这些英文 key 没有和树展示对应，看不懂」） */
-export const UNIT_NARRATION =
+const UNIT_NARRATION =
     '**对人复述需求时用「标题（#3）」**：`#3` 是给人看的号（创建时分配、永不复用），标题是中文句子；' +
     '`id`（`chaos-cases-drop` 这种 slug）只在工具参数里用，不要直接说给人听。' +
     '正文里要指向某条需求时写 `[标题](unit:ID)`（宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';

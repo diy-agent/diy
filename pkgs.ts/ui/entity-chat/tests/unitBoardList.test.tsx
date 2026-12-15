@@ -244,7 +244,7 @@ describe('工作左栏：平铺卡片 + 当前/历史分开（2026-12-09 取消�
 describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二轮）', () => {
     it('标题 / 状态不再出现第二遍（展开头已删）', () => {
         detail.value = { need: unit('solo', { requirement: '导出能用', number: 7 }), children: [], decisions: [], notes: [] };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="solo" />);
         // 用户报的「同一句话显示 3 次」：卡面算一处，展开区一处都不该再有
         expect(html).not.toContain('导出能用');
         expect(html).not.toContain('#7');
@@ -260,7 +260,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="solo" />);
         expect(html).not.toContain('子项');
         expect(html).not.toContain('小目标 A');
     });
@@ -275,7 +275,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="flush" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="flush" />);
         // todo 归批次（勾的归属是批次卡）；意见也搬到批次卡（2026-12-13）—— 详情里两样都不再出现
         expect(html).not.toContain('☐');
         expect(html).not.toContain('w-3 shrink-0');
@@ -290,7 +290,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="note-ui" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="note-ui" />);
         expect(html).not.toContain('<textarea');
         expect(html).not.toContain('退回');
     });
@@ -302,7 +302,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="quoted" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="quoted" />);
         expect(html).not.toContain('↩');
         expect(html).not.toContain('跳到那条消息');
         expect(html).not.toContain('这句话原样');
@@ -315,7 +315,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [{ seq: 1, at: Date.now(), kind: 'progress', text: '定案落成文档' }],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="logged" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="logged" />);
         expect(html).not.toContain('定案落成文档');
     });
 
@@ -330,7 +330,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="merged" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="merged" />);
         expect(html).not.toContain('来自子项「导出那一段」');
     });
 
@@ -346,7 +346,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
             decisions: [],
             notes: [],
         };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="clickable" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="clickable" />);
         // 2026-12-12：todo 整块撤走（批次是容器）—— 条目详情里既没有勾也没有那几件事的正文
         expect(html).not.toContain('☑');
         expect(html).not.toContain('☐');
@@ -357,7 +357,7 @@ describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二�
     });
     it('没有子条目 / 产物时不画空行', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="solo" />);
         expect(html).not.toContain('子项');
         expect(html).not.toContain('产物');
     });
@@ -380,7 +380,7 @@ describe('行首带号（2026-12-01）', () => {
 describe('详情里不再有「源码 / 决策 / 日志」（2026-12-13 用户：去掉档案概念）', () => {
     it('展开区只剩改需求的那颗按钮（意见与计划都归批次卡）', () => {
         detail.value = { need: unit('solo'), children: [], decisions: [], notes: [] };
-        const html = renderToStaticMarkup(<UnitNeedDetail roomId="task-1" unitId="solo" />);
+        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="solo" />);
         expect(html).not.toContain('>源码<');
         expect(html).not.toContain('看源码');
         expect(html).not.toContain('>决策<');

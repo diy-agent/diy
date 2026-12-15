@@ -174,12 +174,12 @@ describe('usageSummary', () => {
 
         const summary = usageSummary(db, { groupBy: 'bot' });
         const bucket = summary.buckets[0];
-        expect(bucket?.roomId).toBeDefined();
+        expect(bucket?.chatId).toBeDefined();
         // 同一个 bot 在两间房都跑过 → 取最近出现的那间
-        expect(bucket?.roomId).toBe('room-b');
+        expect(bucket?.chatId).toBe('room-b');
     });
 
-    it('roomId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', () => {
+    it('chatId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', () => {
         const db = freshDb();
         // 同一个 bot（任务助手被借到工作流房）：任务房 360 轮、工作流房 4 轮
         const shared = 'bot-shared';
@@ -206,7 +206,7 @@ describe('usageSummary', () => {
         expect(whole?.cost).toBeCloseTo(30.5, 10);
 
         // 收窄到工作流房：只有那 1 轮
-        const scoped = usageSummary(db, { groupBy: 'bot', roomId: 'flow-room' });
+        const scoped = usageSummary(db, { groupBy: 'bot', chatId: 'flow-room' });
         expect(scoped.buckets).toHaveLength(1);
         expect(scoped.buckets[0]?.turns).toBe(1);
         expect(scoped.buckets[0]?.cost).toBeCloseTo(0.5, 10);

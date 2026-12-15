@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import { readImageTool, type VisionReadInput } from '../src/tools/read-image';
+import { readImageTool, type VisionReadInput } from '../../room-tools/src/read-image';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 let dir = '';

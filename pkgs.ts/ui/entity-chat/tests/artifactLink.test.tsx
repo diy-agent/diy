@@ -34,8 +34,8 @@ describe('artifactHref', () => {
     });
 
     it('http(s) 与站内绝对路径原样', () => {
-        expect(artifactHref('http://127.0.0.1:5192/room/x')).toBe('http://127.0.0.1:5192/room/x');
-        expect(artifactHref('/room/x')).toBe('/room/x');
+        expect(artifactHref('http://127.0.0.1:5192/chat/x')).toBe('http://127.0.0.1:5192/chat/x');
+        expect(artifactHref('/chat/x')).toBe('/chat/x');
     });
 
     it('file:// 点不开 —— 返回 null 而不是假装链接', () => {

@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { workspaceDirs } from "./workspace-dirs.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-/** 内部包的 scope（与 check-runtime-closure.mjs / check-pkg-visibility.mjs 同口径） */
+/** 内部包的 scope（与 check-pkg-visibility.mjs 同口径） */
 const INTERNAL_SCOPES = ["@diy", "@diy-agent"];
 
 const isInternal = (name) => INTERNAL_SCOPES.some((scope) => name.startsWith(`${scope}/`));
@@ -36,7 +36,7 @@ const asJson = process.argv.includes("--json");
 /** 收集需要编 dist/ 的包：dir → { dir, name, deps } */
 function collectPackages() {
     const out = new Map();
-    // 包目录 = pkgs.ts/... 的 workspace（##512 起分层：pkgs.ts/<组>/<包>，另有 pkgs.ts/flow、pkgs.ts/room）
+    // 包目录 = pkgs.ts/... 的 workspace（##512 起分层：pkgs.ts/<组>/<包>）
     for (const dir of workspaceDirs(ROOT)) {
         if (!dir.startsWith("pkgs.ts/")) continue;
         const pkgPath = join(ROOT, dir, "package.json");

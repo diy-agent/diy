@@ -3,7 +3,7 @@
 // 为什么单独拆出来：一张卡三种输入（选项 / 多字段 / 自由文本），以前是三个 useState。
 // 而同一张卡在两个表面（astryx / shadcn）里各渲一次，切表面就是卸载重建，
 // 切房间更不用说 —— 半填的内容整块丢。现在这部分状态寄在草稿设施里
-// （owner = roomId，field = `ask:<askId>`），本文件只管纯逻辑、不碰 React，单测直接打它。
+// （owner = chatId，field = `ask:<askId>`），本文件只管纯逻辑、不碰 React，单测直接打它。
 //
 // **按题分桶**：一批可以有好几题（见 protocol 的 AskQuestion），草稿也按题 id 存 ——
 // 否则用户在第 2 题打的字会被第 1 题的重渲染冲掉。旧草稿（单题，selected/fields/text

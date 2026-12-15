@@ -17,9 +17,9 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { runAgent } from '../src/agent';
-import { contextWithSpan, startTurnSpan } from '../src/tracing';
-import type { Bot } from '../src/types';
+import { runAgent } from '@diy-agent/agent';
+import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
+import type { Bot } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -166,7 +166,7 @@ describe('P2 子 span', () => {
         expect(turn.attributes['gen_ai.operation.name']).toBe('invoke_agent');
         expect(turn.attributes['gen_ai.agent.name']).toBe(bot.id); // 没传 botName 时退回实例 id
         expect(turn.attributes['gen_ai.agent.id']).toBe(bot.id);
-        // 会话 id 用房间（跨轮那条线）；这个用例没传 roomId ⇒ 退回 turnId
+        // 会话 id 用房间（跨轮那条线）；这个用例没传 chatId ⇒ 退回 turnId
         expect(turn.attributes['gen_ai.conversation.id']).toBe('turn-spans');
         expect(llm.attributes['gen_ai.operation.name']).toBe('chat');
         expect(llm.attributes['gen_ai.request.model']).toBe('model');

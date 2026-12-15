@@ -10,8 +10,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import type { AgentEvent, Item } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import type { AgentEvent, Item } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor } from './support/harness';
 
 /** 上下文里某段文字出现了几次 */
@@ -44,7 +44,7 @@ describe('P0 回归', () => {
         const done = h.store.listDeliveries(h.spec.id)[0]!;
         expect(done).toBeDefined();
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: done.messageId,
             botId: done.botId,
             state: 'working',
@@ -117,7 +117,7 @@ describe('P0 回归', () => {
         // 让投递回到"没送达"的现场，再模拟重启恢复
         const messageId = h.room.deliveries()[0]?.messageId;
         expect(messageId).toBeDefined();
-        h.store.setDelivery({ roomId: h.spec.id, messageId: messageId!, botId: BOT_A.id, state: 'working' });
+        h.store.setDelivery({ chatId: h.spec.id, messageId: messageId!, botId: BOT_A.id, state: 'working' });
 
         const restarted = h.rebuild();
         await waitFor(() => !restarted.room.busy());
@@ -198,7 +198,7 @@ describe('P0 回归', () => {
         };
         h.store.appendItem(h.spec.id, item);
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: item.id,
             botId: BOT_A.id,
             state: 'working',

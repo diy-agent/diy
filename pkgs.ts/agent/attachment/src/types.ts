@@ -45,7 +45,7 @@ export interface AttachmentOrigin {
     /** 产生它的那次工具调用（source=tool） */
     readonly toolCallId?: string;
     /** 从哪个房间 / 会话递来（source=relay） */
-    readonly roomId?: string;
+    readonly chatId?: string;
     /** 原件绝对路径（source=path/drop/pick；与 linked.path 重复，但 removed 后仍想知道原来在哪） */
     readonly originalPath?: string;
 }

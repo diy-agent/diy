@@ -22,7 +22,7 @@ import { cwdOfRoom, type CwdDeps } from '../server/cwd';
 function deps(over: Partial<CwdDeps> = {}): CwdDeps {
     return {
         launchDir: undefined,
-        roomData: () => undefined,
+        botData: () => undefined,
         projectDir: () => undefined,
         taskDir: () => undefined,
         ...over,
@@ -49,7 +49,7 @@ describe('cwdOfRoom：回退链顺序（u216）', () => {
         const dir = cwdOfRoom(room('workflow', { ownerType: 'project', ownerId: 'proj:dev' }), {
             ...deps({
                 launchDir: '/tmp/main-repo',
-                roomData: (id) => (id === 'proj:dev' ? { data: { dir: '/tmp/dev-repo' } } : undefined),
+                botData: (id) => (id === 'proj:dev' ? { data: { dir: '/tmp/dev-repo' } } : undefined),
             }),
         });
         expect(dir).toBe('/tmp/dev-repo');

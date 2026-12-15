@@ -12,10 +12,10 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { TurnEngine } from '../src/turn-engine';
-import type { AgentEvent } from '../src/types';
-import type { RunOptions } from '../src/agent';
-import type { Turn } from '../src/types';
+import { TurnEngine } from '@diy-agent/agent';
+import type { AgentEvent } from '@diy-agent/agent';
+import type { RunOptions } from '@diy-agent/agent';
+import type { Turn } from '@diy-agent/agent';
 
 const MODEL_YAML = `stdProviders:
   acme:

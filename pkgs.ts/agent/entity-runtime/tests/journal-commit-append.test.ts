@@ -14,7 +14,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { createSessionJournal, parseJournal } from '../src/session-journal';
+import { createSessionJournal, parseJournal } from '@diy-agent/agent';
 
 let dir: string | undefined;
 afterEach(() => {

@@ -22,7 +22,7 @@
 // 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
-import type { RawRequestSink } from './raw-capture';
+import type { RawRequestSink } from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -30,9 +30,7 @@ import { join, sep } from 'node:path';
 import type { ModelMessage, ToolSet } from 'ai';
 
 import {
-    answeringMemberOf,
     effectiveModelOf,
-    effectivePersonaOf,
     mentionsOf,
     type CompactEstimate,
     type CompactNotice,
@@ -41,7 +39,7 @@ import {
     type ProgressStage,
     type WorkflowEventMeta,
 } from '@diy-agent/protocol';
-import type { ProgressFact } from './progress';
+import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -49,24 +47,24 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
-import { skillLookupOf } from './tools/skills';
-import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
-import { ASK_DRAFT_PREFIX, type Store } from './db';
-import { sourceOf } from './envelope';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from './providers';
-import { TimelineLog, type TimelineEntry } from './timeline-log';
-import type { AttachmentPathOf, AttachmentReader } from './session-images';
-import type { TurnUsageTotal } from './session-journal';
+import { skillLookupOf } from './skill-lookup';
+import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
+import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
+import { sourceOf } from '@diy-agent/agent';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
+import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
+import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
+import type { TurnUsageTotal } from '@diy-agent/agent';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
-import { stepResultTool } from './tools/step-result';
-import { buildRoomTools, type AdoptImage, type CompressHost, type RunCodeHost } from './tools/index';
+import { stepResultTool } from './step-result';
+import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { unitBoard, type UnitBoard } from './units';
+import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
-import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
+import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent } from './compaction';
+import type { CompactEvent } from '@diy-agent/agent';
 import {
     TurnEngine,
     type CompactOptions,
@@ -74,8 +72,8 @@ import {
     type SessionEvent,
     type SessionStats,
     type Turn,
-} from './turn-engine';
-import { publishable } from './end-reason';
+} from '@diy-agent/agent';
+import { publishable } from '@diy-agent/agent';
 import type {
     AskAnswer,
     AskRequest,
@@ -86,9 +84,8 @@ import type {
     Item,
     Chat,
     ChatEvent,
-    ChatMember,
     TurnEndReason,
-} from './types';
+} from '@diy-agent/agent';
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
@@ -135,7 +132,20 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
 
 export interface BotRuntimeDeps {
     spec: Chat;
-    store: Store;
+    /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
+    store: CoreStore;
+    /**
+     * 工具装配：由装配方提供（apps/diy2 传 `buildRoomTools`）。**核心不 import tools 的实现**
+     * —— 要把「具体有哪些工具」换成另一套（stub / 别的产品），只换这个函数。
+     * 不传 = 这个房间没有工具（纯对话）。
+     */
+    buildTools?: (options: ChatToolsOptions) => ToolSet;
+    /**
+     * 全量 store：**只给工具装配**（artifacts / units 那些工具确实要读写域表）。
+     * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
+     * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
+     */
+    domainStore: Store;
     /** 全局 bot 身份表（可变化） */
     bots: () => Bot[];
     /** 房间事件出口；传输层在这里挂 SSE / rpc 推送 */
@@ -193,10 +203,10 @@ export interface BotRuntimeDeps {
      */
     jobs?: { registry: RunRegistry };
     /**
-     * 跨房间发消息（`post_room` 工具）：宿主给的目标房间目录 + 投递入口。
-     * 不传 = 没这个工具（CLI / 单测自己 new 的房间不该能往别人的房间发东西）。
+     * 跨 bot 发消息（`post_message` 工具）：宿主给的目标 bot 目录 + 投递入口。
+     * 不传 = 没这个工具（CLI / 单测自己 new 的会话不该能往别人的会话发东西）。
      */
-    rooms?: import('./tools/post-room').ChatsHost;
+    postMessage?: import('@diy-agent/room-tools').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /** shell 缺省超时 */
@@ -228,7 +238,7 @@ export interface BotRuntimeDeps {
      * 不传 = 普通房间（没有工作流这一步）。
      */
     stepReport?: (input: {
-        roomId: string;
+        chatId: string;
         botId: string;
         verdict: 'pass' | 'reject';
         reason: string;
@@ -244,7 +254,7 @@ export interface BotRuntimeDeps {
     /** 可选的阶段模板清单（新版 flow 用；旧表已删，不给就是空） */
     flowTemplates?: () => readonly { id: string; name: string }[];
     startWorkflow?: (input: {
-        roomId: string;
+        chatId: string;
         taskId: string;
         /** 短标题（工作流列表展示用） */
         title: string;
@@ -254,7 +264,7 @@ export interface BotRuntimeDeps {
         objective: string;
         /** 需求清单（每条带验收条件） */
         requirements: readonly { id: string; title: string; accept: string }[];
-    }) => Promise<{ runId: string; roomId: string }>;
+    }) => Promise<{ runId: string; chatId: string }>;
 }
 
 /**
@@ -283,7 +293,7 @@ export const JOB_HINT_BODY =
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
  * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
  *
- * **`roomId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
+ * **`chatId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
  * （见 u261 的盘点），和这次改名分开做。
  *
  * 为什么不每轮直接问 journal：`load()` 要重放整个会话（实测 27MB 的），而「这一轮是不是
@@ -507,7 +517,7 @@ export class BotRuntime {
      * 又读 `turns.started_at`（续跑收尾覆盖成新时刻），同一张卡上位置与时间互相打架。
      * 旧轮收口、续跑开新轮之后，每段自成一条，位置与时间同源。
      */
-    private settleOpenTurn(bot: Bot, open: ReturnType<Store['openTurns']>[number]): void {
+    private settleOpenTurn(bot: Bot, open: ReturnType<CoreStore['openTurns']>[number]): void {
         const order = this.nextOrder();
         const notice: Item = {
             id: `n-${open.at.toString(36)}-${order}`,
@@ -600,15 +610,13 @@ export class BotRuntime {
          * 房 id 与 bot id 大多数时候相等，但 flow run 房（run id）挂的是 owner bot，
          * 两者不同（`bots` 行按 bot id 存）。
          */
-        const member = this.deps.spec.members[0];
-        if (member === undefined) return undefined;
-        const identity = this.deps.bots().find((item) => item.id === member.botId);
+        const identity = this.deps.bots().find((item) => item.id === this.deps.spec.botId);
         return identity === undefined ? undefined : this.inRoom(identity);
     }
 
     /** 这个房间里那条会话的键（= 成员的 botId；没有成员时退回房 id） */
     private get botKey(): string {
-        return this.deps.spec.members[0]?.botId ?? this.id;
+        return this.deps.spec.botId;
     }
 
     /** 取自己那条会话；`botId` 不匹配 → undefined（单 bot 化后唯一入口） */
@@ -726,7 +734,7 @@ export class BotRuntime {
          */
         attachments?: readonly AttachmentRef[];
         /**
-         * 这条是从别的房间转过来的（`post_room`）：记来源房间 + 来源条目。
+         * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
         origin?: EventOrigin;
@@ -797,7 +805,7 @@ export class BotRuntime {
             type: 'chat',
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
             source: sourceOf(input.author),
-            scope: input.scope ?? 'room',
+            scope: input.scope ?? 'public',
             ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             target: {
                 how: 'mention',
@@ -853,7 +861,7 @@ export class BotRuntime {
             const own = turnOfRecipient.get(bot.id) ?? turn;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
-                roomId: this.id,
+                chatId: this.id,
                 messageId: saved.id,
                 botId: bot.id,
                 state: 'pending',
@@ -927,7 +935,7 @@ export class BotRuntime {
             text: input.text,
             author: input.author ?? { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' },
             kind: 'system',
-            scope: 'room',
+            scope: 'public',
             quiet: true,
             /*
              * 交给模型的形态是 **notify**（a4）：它是环境变化，不是谁在跟它说话。
@@ -984,7 +992,7 @@ export class BotRuntime {
         if (lifecycle !== 'active') {
             for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1009,7 +1017,7 @@ export class BotRuntime {
             const targetState = this.deps.store.chatStatusOf(delivery.botId);
             if (targetState !== 'active') {
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1021,7 +1029,7 @@ export class BotRuntime {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
                 // 于是它永远停在 pending，房间的「排队 N」永不消失（2026-11-28 核出）。
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1039,7 +1047,7 @@ export class BotRuntime {
                     // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
                     // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
                     this.deps.store.setDelivery({
-                        roomId: this.id,
+                        chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
                         state: 'delivered',
@@ -1055,7 +1063,7 @@ export class BotRuntime {
                 text = this.deps.store.textOf(this.id, delivery.messageId);
                 if (text !== undefined) {
                     this.deps.store.setDelivery({
-                        roomId: this.id,
+                        chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
                         state: delivery.state,
@@ -1069,7 +1077,7 @@ export class BotRuntime {
             if (text === undefined) {
                 // 正文真的没了（被剪 / 被删）→ 无从投递，标「发送失败」而不是「done + note」
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'failed',
@@ -1101,7 +1109,7 @@ export class BotRuntime {
                 turn = fresh;
                 // 投递自己也换成新轮：不换的话下次崩溃恢复又拿旧 turnId 去判「续跑」（无限续）。
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: delivery.state,
@@ -1125,7 +1133,7 @@ export class BotRuntime {
      */
     private async postOrWarn(
         bot: Bot,
-        delivery: ReturnType<Store['pendingDeliveries']>[number],
+        delivery: ReturnType<CoreStore['pendingDeliveries']>[number],
         text: string,
         entry: TimelineEntry | undefined,
         turn: Turn | undefined,
@@ -1660,8 +1668,8 @@ export class BotRuntime {
      * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
      * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
-    syncMember(members: readonly ChatMember[]): void {
-        this.deps.spec.members = [...members];
+    syncBot(botId: string): void {
+        this.deps.spec.botId = botId;
         this.deps.store.saveChat(this.deps.spec);
         this.refreshIdentities();
     }
@@ -1735,10 +1743,11 @@ export class BotRuntime {
      */
     private toolsFor(botId: string): ToolSet | undefined {
         const cwd = this.deps.cwd;
+        const build = this.deps.buildTools;
         const tools =
-            cwd === undefined
+            cwd === undefined || build === undefined
                 ? undefined
-                : buildRoomTools({
+                : build({
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
                       skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
@@ -1747,17 +1756,16 @@ export class BotRuntime {
                       ...(this.deps.jobs === undefined
                           ? {}
                           : { jobs: { registry: this.deps.jobs.registry, owner: jobOwnerOf(this.id, botId) } }),
-                      // 跨房间发消息：把「我是谁」在这里绑好（工具只看得到「往哪个房发什么」）
-                      ...(this.deps.rooms === undefined
+                      // 跨 bot 发消息：把「我是谁」在这里绑好（工具只看得到「往哪个 bot 发什么」）
+                      ...(this.deps.postMessage === undefined
                           ? {}
                           : {
-                                rooms: {
-                                    list: () => this.deps.rooms!.list(this.id),
-                                    post: (input: { toRoomId: string; text: string }) =>
-                                        this.deps.rooms!.post({
-                                            fromRoomId: this.id,
+                                postMessage: {
+                                    list: () => this.deps.postMessage!.list(this.id),
+                                    post: (input: { toBotId: string; text: string }) =>
+                                        this.deps.postMessage!.post({
                                             fromBotId: botId,
-                                            toRoomId: input.toRoomId,
+                                            toBotId: input.toBotId,
                                             text: input.text,
                                         }),
                                 },
@@ -1774,7 +1782,7 @@ export class BotRuntime {
                       toModelOutput: createToolOutputCapper({
                           ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
                           // 跟投影层同一个落位（`runs/tool/…`）：否则同一份原文写两遍
-                          roomId: this.id,
+                          chatId: this.id,
                       }),
                       onJournal: (input) => {
                           /*
@@ -1790,12 +1798,12 @@ export class BotRuntime {
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
-                      artifacts: { store: this.deps.store, roomId: this.id },
+                      artifacts: { store: this.deps.domainStore, chatId: this.id },
                       // unit 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
                                 units: {
-                                    store: this.deps.store,
+                                    store: this.deps.domainStore,
                                     taskId: this.id,
                                     remind: this.remindMode,
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
@@ -1817,7 +1825,7 @@ export class BotRuntime {
                                           startWorkflow: {
                                               start: (input) =>
                                                   this.deps.startWorkflow!({
-                                                      roomId: this.id,
+                                                      chatId: this.id,
                                                       taskId: this.id,
                                                       ...input,
                                                   }),
@@ -1859,7 +1867,7 @@ export class BotRuntime {
             const currentStep = typeof data['cursor'] === 'string' ? data['cursor'] : '';
             const stepBots = (data['stepBots'] ?? {}) as Record<string, string>;
             tools.submit_step_result = stepResultTool({
-                roomId: this.id,
+                chatId: this.id,
                 botId,
                 // 宽松：只要是本 run 的某个步骤 bot 就放行 —— 严格校验在服务端 onStepReport
                 // （那里查 step_runs 这个真相）。这里卡死过一次：room.data 是投影，
@@ -1925,7 +1933,7 @@ export class BotRuntime {
         const batchWaiting = batch !== undefined && batch.todos.length > 0 && batch.todos.every((todo) => todo.done);
         // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
         // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
-        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
+        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
@@ -1983,8 +1991,9 @@ export class BotRuntime {
         );
     }
 
+    /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
     private inRoom(bot: Bot): Bot {
-        return { ...bot, persona: effectivePersonaOf(this.deps.spec, bot) };
+        return bot;
     }
 
     /**
@@ -2128,7 +2137,7 @@ export class BotRuntime {
         session = new TurnEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
-            roomId: this.id,
+            chatId: this.id,
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
@@ -2157,7 +2166,7 @@ export class BotRuntime {
             ...(systemContext === '' ? {} : { systemContext }),
             ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
-            ...(this.output === undefined ? {} : { roomId: this.id, output: this.output }),
+            ...(this.output === undefined ? {} : { chatId: this.id, output: this.output }),
             hasVision: this.hasVision,
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
@@ -2223,7 +2232,7 @@ export class BotRuntime {
             }
             case 'delivery': {
                 const delivery = this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: event.messageId,
                     botId: bot.id,
                     state: event.state,

@@ -27,6 +27,8 @@ import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { buildRoomTools } from '@diy-agent/room-tools';
+import type { RunCodeHost } from '@diy-agent/room-tools';
 import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -67,7 +69,6 @@ import {
     validateStages,
     unitsContextText,
     usageSummary,
-    type RunCodeHost,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
 import type { CompactEvent, FlowRun, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
@@ -101,7 +102,6 @@ import type {
     JobRunRow,
     ModelConfigSnapshot,
     Chat,
-    ChatMember,
 } from '@diy-agent/protocol';
 import {
     availableProviders,
@@ -270,11 +270,11 @@ let stopSnapshotRefresh: (() => void) | undefined;
 
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
-/** roomId → 聚合根（房间的领域对象） */
+/** chatId → 聚合根（房间的领域对象） */
 let bots = new Map<string, BotRuntime>();
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
- * 收口通知按归属串 `<roomId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
+ * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
  */
 let jobs: ReturnType<typeof createJobRegistry>;
 /**
@@ -305,11 +305,11 @@ type ChatFrame = ChatEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpa
 type Sink = (event: ChatFrame) => void;
 let subscribers = new Map<string, Set<Sink>>();
 
-function attach(roomId: string, sink: Sink): () => void {
-    let set = subscribers.get(roomId);
+function attach(chatId: string, sink: Sink): () => void {
+    let set = subscribers.get(chatId);
     if (set === undefined) {
         set = new Set();
-        subscribers.set(roomId, set);
+        subscribers.set(chatId, set);
     }
     set.add(sink);
     /*
@@ -320,7 +320,7 @@ function attach(roomId: string, sink: Sink): () => void {
      * 「本轮跑了 ≥180s 就报疑似卡住」（13 分钟的活轮次一进页面就中招）。
      * 与 `attachActivity` 的「首帧就是当前快照」同一条道理。
      */
-    for (const row of bots.get(roomId)?.progressFacts() ?? []) {
+    for (const row of bots.get(chatId)?.progressFacts() ?? []) {
         sink({
             kind: 'progress',
             botId: row.botId,
@@ -335,12 +335,12 @@ function attach(roomId: string, sink: Sink): () => void {
     }
     return () => {
         set?.delete(sink);
-        if (set !== undefined && set.size === 0) subscribers.delete(roomId);
+        if (set !== undefined && set.size === 0) subscribers.delete(chatId);
     };
 }
 
-function broadcast(roomId: string, payload: ChatFrame): void {
-    for (const sink of subscribers.get(roomId) ?? []) sink(payload);
+function broadcast(chatId: string, payload: ChatFrame): void {
+    for (const sink of subscribers.get(chatId) ?? []) sink(payload);
 }
 
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
@@ -368,7 +368,7 @@ function activityFrame(): ActivityFrame {
      */
     return {
         kind: 'activity',
-        rooms: [...bots.values()]
+        chats: [...bots.values()]
             .map((actor) => ({ id: actor.spec.id, botIds: actor.runningBots() }))
             .filter((row) => row.botIds.length > 0),
         jobs: jobs.list().filter((run) => run.state === 'running').length,
@@ -472,7 +472,7 @@ function cwdOf(spec: Chat): string | undefined {
     return cwdOfRoom(spec, {
         launchDir: config.workDir,
         // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
-        roomData: (roomId) => store.listChats().find((room) => room.id === roomId),
+        botData: (chatId) => store.listChats().find((room) => room.id === chatId),
         // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
         projectDir: (projectId) => store.projectOf(projectId)?.workspace ?? undefined,
         taskDir: (taskId) => store.taskOf(taskId)?.workspace ?? undefined,
@@ -571,6 +571,10 @@ function botOf(spec: Chat): BotRuntime {
         const deps: BotRuntimeDeps = {
             spec,
             store,
+            // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
+            domainStore: store,
+            // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
+            buildTools: buildRoomTools,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -604,7 +608,7 @@ function botOf(spec: Chat): BotRuntime {
                  */
                 if (event.kind === 'turn.end' && spec.type === 'workflow') {
                     void flowOf()
-                        .onTurnEnd({ roomId: spec.id, botId: event.botId, reason: String(event.reason) })
+                        .onTurnEnd({ chatId: spec.id, botId: event.botId, reason: String(event.reason) })
                         .catch((error: unknown) => {
                             console.warn(
                                 `[flow] turn.end 处理失败：${error instanceof Error ? error.message : String(error)}`,
@@ -652,12 +656,12 @@ function botOf(spec: Chat): BotRuntime {
                     doc,
                     acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
                 });
-                return { runId: started.runId, roomId: started.roomId };
+                return { runId: started.runId, chatId: started.chatId };
             },
             // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
             stepReport: (input) => {
                 // 只有新版 flow 的 room 会调这个工具（旧模型已下线）
-                if (store.flowRunByRoom(input.roomId) === undefined) return;
+                if (store.flowRunByRoom(input.chatId) === undefined) return;
                 void flowOf()
                     .report(input)
                     .catch((error: unknown) => {
@@ -672,30 +676,30 @@ function botOf(spec: Chat): BotRuntime {
             code: () => codeHost,
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
-            // 跨房间发消息（`post_room` 工具）：房间只知道自己的成员，世界地图在这里
-            rooms: {
+            // 跨 bot 发消息（`post_message` 工具）：一个 bot 只知道自己的会话，世界地图在这里
+            postMessage: {
                 /*
-                 * 可发送目标 = **库里的全部房间**（2026-12-08 懒建后必须的）。
+                 * 可发送目标 = **库里的全部 bot**（2026-12-08 懒建后必须的）。
                  *
                  * 以前遍历 `bots.values()`：那是「已激活」的那批。启动不再预建 actor 之后，
-                 * 这个清单会少掉大部分房间 —— bot 想给别的房间发消息，会看不到那些目标。
+                 * 这个清单会少掉大部分 bot —— 想给别的 bot 发消息，会看不到那些目标。
                  */
-                list: (excludeRoomId) =>
+                list: (excludeBotId) =>
                     store
                         .listChats()
-                        .filter((room) => room.id !== excludeRoomId)
+                        .filter((room) => room.id !== excludeBotId)
                         .map((room) => ({ id: room.id, name: roomTitleOf(room) })),
-                post: async ({ fromRoomId, fromBotId, toRoomId, text }) => {
+                post: async ({ fromBotId, toBotId, text }) => {
                     /*
-                     * 目标房间**按需激活**：发消息这件事本身就要 actor 去投递，
+                     * 目标 bot **按需激活**：发消息这件事本身就要 actor 去投递，
                      * 所以这里该 `chatOf`（它会懒建）而不是只查 `bots.get`。
-                     * 房间真不存在时 `chatOf` 返回 undefined —— 那时才报错。
+                     * bot 真不存在时 `chatOf` 返回 undefined —— 那时才报错。
                      */
-                    const target = chatOf(toRoomId);
-                    if (target === undefined) return { ok: false as const, error: `房间 ${toRoomId} 不存在` };
-                    const source = chatOf(fromRoomId);
+                    const target = chatOf(toBotId);
+                    if (target === undefined) return { ok: false as const, error: `bot ${toBotId} 不存在` };
+                    const source = chatOf(fromBotId);
                     const bot = source?.member(fromBotId);
-                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在房间' };
+                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在' };
                     // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
                     // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
                     // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
@@ -706,9 +710,9 @@ function botOf(spec: Chat): BotRuntime {
                         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
                         kind: 'bot',
                         origin: {
-                            roomId: fromRoomId,
+                            chatId: fromBotId,
                             botId: bot.id,
-                            name: source === undefined ? fromRoomId : roomTitleOf(source.spec),
+                            name: source === undefined ? fromBotId : roomTitleOf(source.spec),
                         },
                         awaitRecipients: false,
                     });
@@ -768,21 +772,21 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         home: config.home,
         botOf,
         newEntityId,
-        sayAsBot: async (roomId, botId, text, meta) => {
-            let actor = bots.get(roomId);
+        sayAsBot: async (chatId, botId, text, meta) => {
+            let actor = bots.get(chatId);
             // 成员自愈（2026-12-05 实测踩到）：成员现在由 `membersOf` 现派生（2026-12-10 删了
             // `room_members`），所以只要重建 actor 就能拿到最新名单 —— 不再需要「先写库再重建」。
             if (actor === undefined || actor.member(botId) === undefined) {
-                const room = store.listChats().find((item) => item.id === roomId);
+                const room = store.listChats().find((item) => item.id === chatId);
                 if (room !== undefined) {
-                    bots.delete(roomId);
-                    actor = botOf({ ...room, members: membersOf(room.id, room.type) });
+                    bots.delete(chatId);
+                    actor = botOf(room);
                 }
             }
             if (actor === undefined) return;
             const bot = actor.member(botId);
             if (bot === undefined) {
-                console.warn(`[flow] 发不出去：${botId} 不在房间 ${roomId}`);
+                console.warn(`[flow] 发不出去：${botId} 不在房间 ${chatId}`);
                 return;
             }
             await actor.say({
@@ -790,7 +794,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
                 recipients: [bot.id],
-                scope: 'room',
+                scope: 'public',
                 ...(meta === undefined ? {} : { workflow: meta }),
                 awaitRecipients: false,
             });
@@ -801,16 +805,16 @@ function flowOf(): ReturnType<typeof createFlowHost> {
          * 与 `saySystem` 分开的理由见 FlowHostDeps 的注释：`saySystem` 是「给界面看的通知」，
          * 这个是「环境变了，模型下一轮要看到」。workflow 的 spec 推送用它（用户 2026-12-06 选）。
          */
-        saySystemEvent: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        saySystemEvent: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             await actor.sayEvent({
                 text,
                 author: { id: 'system:workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
             });
         },
-        saySystem: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        saySystem: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             await actor.say({
                 text,
@@ -820,8 +824,8 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 quiet: true,
             });
         },
-        sayHuman: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        sayHuman: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             // `role` **必须显式给 human**：信封的 `chat[].from` 就靠它（缺了会被当成 agent，
             // 于是模型把工作流代发的人类指令看成“另一个 bot 说的”）。原先这里是 `as never` 敷衍掉的。
@@ -831,61 +835,24 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 quiet: true,
             });
         },
-        updateRoomData: (roomId, data) => {
-            const actor = bots.get(roomId);
+        updateChatData: (chatId, data) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             actor.update({ data });
         },
-        refreshRoom: (roomId) => {
-            const room = store.listChats().find((item) => item.id === roomId);
+        refreshChat: (chatId) => {
+            const room = store.listChats().find((item) => item.id === chatId);
             if (room === undefined) return;
-            bots.delete(roomId);
+            bots.delete(chatId);
             botOf(room);
         },
-        isRoomBusy: (roomId) => bots.get(roomId)?.busy() === true,
+        isChatBusy: (chatId) => bots.get(chatId)?.busy() === true,
         // 判死的「真实心跳」：这个房间最后一条消息的时刻。
         // 拿 step.updated_at 计时不行 —— 它只在 launch() 写一次，bot 干多久都不动
         // （2026-12-05 实测：bot 一直在干活，却在第 6 分钟被判「没动静」）。
-        lastActivityOf: (roomId) => store.lastItemAtByRoom([roomId])[roomId],
-        cancelTurn: (roomId) => {
-            bots.get(roomId)?.cancel();
-        },
-        /**
-         * 把房间成员整体设成这一批（2026-12-06，u184）。
-         *
-         * 推送 spec 后阶段变了，房间里的人也要跟着变：新阶段的 bot 要进来、
-         * 被删阶段的 bot 要退出去（用户原话：「如果删了 node，但 bot 还留在 room，也不对」）。
-         *
-         * 三个细节：
-         * · 成员要带 **profileId**，否则 @ 列表显示成 `bot-fl-xxx:dev` 这种 id（2026-12-05 实测）；
-         * · 位置按传入顺序（任务 bot 在第一，后面按阶段顺序），@ 列表才跟阶段顺序一致；
-         * · `persona` 保留原有值 —— 它是人在界面上给这个 bot 设的人格覆盖，
-         *   重算成员不该把人设的东西抹掉。
-         */
-        setRoomMembers: (roomId, botIds) => {
-            const room = store.listChats().find((item) => item.id === roomId);
-            if (room === undefined) return;
-            const botRows = new Map(store.listBots().map((row) => [row.id, row] as const));
-            const personaOf = new Map(room.members.map((member) => [member.botId, member.persona] as const));
-            const members = botIds.flatMap((botId, index) => {
-                const row = botRows.get(botId);
-                // 拿不到行 = 这个 bot 已被软删 / 不存在，不进成员（否则会多一个叫不出名字的幽灵）
-                if (row === undefined) return [];
-                const persona = personaOf.get(botId);
-                return [
-                    {
-                        botId,
-                        position: index,
-                        ...(persona === undefined ? {} : { persona }),
-                    },
-                ];
-            });
-            /*
-             * 房间在内存里就交给 actor（@ 列表 / 能叫醒的人立刻生效）；不在内存里什么都不用做 ——
-             * 成员是 `membersOf` 现派生的，下次加载时自然读到新的（2026-12-10 起不再写 `room_members`）。
-             */
-            const actor = bots.get(roomId);
-            if (actor !== undefined) actor.syncMember(members);
+        lastActivityOf: (chatId) => store.lastItemAtByRoom([chatId])[chatId],
+        cancelTurn: (chatId) => {
+            bots.get(chatId)?.cancel();
         },
     });
     return flowHostInstance;
@@ -938,7 +905,7 @@ function jobRowOf(info: ReturnType<ReturnType<typeof createJobRegistry>['list']>
  * 不是房间的 events 表：压缩只跟某个 bot 的这段会话相关，房间可能有多个 bot、各压各的。
  * 这里只负责把这行**也**打进日志（运维看 tail 时不必翻会话文件）。
  */
-function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
+function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
     const before = `${event.before.entries}msgs/${event.before.chars}c`;
     const after = `${event.after.entries}msgs/${event.after.chars}c`;
     const usage = event.usage === undefined ? '' : ` usage=${event.usage.inputTokens}/${event.usage.outputTokens}`;
@@ -960,7 +927,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
     // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
     // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
-    log.info(`压缩 ${bot.name} @${roomId}`, fields);
+    log.info(`压缩 ${bot.name} @${chatId}`, fields);
 }
 
 /**
@@ -986,13 +953,13 @@ function chatOf(id: string): BotRuntime | undefined {
      * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
      * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
      */
-    return spec === undefined ? undefined : botOf({ ...spec, members: membersOf(spec.id, spec.type) });
+    return spec === undefined ? undefined : botOf(spec);
 }
 
 /** RPC 版取房间：不存在就抛（HTTP 路由那边是 json 404，这里是异常） */
-function requireRoom(id: string): BotRuntime {
+function requireBot(id: string): BotRuntime {
     const actor = chatOf(id);
-    if (actor === undefined) throw new Error(`房间不存在：${id}`);
+    if (actor === undefined) throw new Error(`bot 不存在：${id}`);
     return actor;
 }
 
@@ -1047,7 +1014,7 @@ async function bootstrapBots(): Promise<void> {
 
     for (const room of rooms) {
         // 成员是派生的，库里的 `room_members` 只是历史（实体级覆盖留到以后）
-        const spec: Chat = { ...room, members: membersOf(room.id, room.type) };
+        const spec: Chat = room;
         // 分段打点（账本 lag-boot）：真库实测这里是启动卡顿的全部来源，必须能按房间看耗时。
         // 房间数有限（十几个），label 带 id 不会造成高基数。
         timed(
@@ -1203,8 +1170,8 @@ async function resume(): Promise<void> {
      *
      * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
      */
-    await recoverAll(bots, (roomId, error) => {
-        log.warn('续跑房间失败', { roomId, error: (error as Error).message });
+    await recoverAll(bots, (chatId, error) => {
+        log.warn('续跑房间失败', { chatId, error: (error as Error).message });
     });
     /*
      * 把活跃的工作流挂回来（2026-12-05）。
@@ -1268,7 +1235,7 @@ function domainRowOf(room: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
  * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
-function membersOf(roomId: string, type: string): ChatMember[] {
+function membersOf(chatId: string, type: string): string {
     /*
      * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
      *
@@ -1286,19 +1253,19 @@ function membersOf(roomId: string, type: string): ChatMember[] {
      * 就会变回多 bot（`spec.members` 正是用它覆盖的）。
      */
     if (type === 'workflow') {
-        const run = store.flowRunByRoom(roomId);
+        const run = store.flowRunByRoom(chatId);
         if (run !== undefined) {
             /*
              * 一房一 bot（2026-12-11）：阶段 bot 已经不存在，成员就是 owner bot。
              * owner 拿不到（归属被删）→ 空成员（房间仍然存在，只是没人应答）。
              */
             const owner = store.ensureBot(run.ownerType, run.ownerId);
-            return owner === undefined ? [] : [{ botId: owner }];
+            return owner ?? chatId;
         }
     }
-    const own = store.listBots().find((bot) => bot.domainId === roomId);
-    if (own !== undefined) return [{ botId: own.id }];
-    return [{ botId: store.ensureBot(type, roomId) }];
+    const own = store.listBots().find((bot) => bot.domainId === chatId);
+    if (own !== undefined) return own.id;
+    return store.ensureBot(type, chatId);
 }
 
 /**
@@ -1317,19 +1284,14 @@ function refreshRoomsOf(type: string): void {
     for (const actor of bots.values()) {
         if (actor.spec.type !== type) continue;
         // 逐房算：每个房间的 bot 是**自己的那一个**，不能拿一个名单套所有房间
-        const members = membersOf(actor.spec.id, actor.spec.type);
-        if (!sameMembers(actor.spec.members, members)) actor.syncMember(members);
+        // 2026-12-14（#73）：容器那个 bot 不随角色改名而换（botId 已定）
         // 名单没变也要推：改名 / 改人格 / 换模型都发生在成员**身上**，不是名单里
         actor.refreshIdentities();
     }
 }
 
-function sameMembers(left: readonly ChatMember[], right: readonly ChatMember[]): boolean {
-    if (left.length !== right.length) return false;
-    return left.every((member, index) => {
-        const other = right[index];
-        return other !== undefined && member.botId === other.botId;
-    });
+function sameMembers(left: string, right: string): boolean {
+    return left === right;
 }
 
 // ─── 回包瘦身 ────────────────────────────────────────────
@@ -1425,7 +1387,7 @@ const HISTORY_LIMIT = 400;
 
 const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 roomId / botId，绝不进指标。
+    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 chatId / botId，绝不进指标。
     // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
     const started = performance.now();
     res.once('finish', () =>
@@ -1585,7 +1547,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const turnId = url.searchParams.get('turn_id') ?? undefined;
             // `room` = 界面手里的房间 id（u51）：给内存环**兜底读盘**用。
             // 不传就还是纯内存口径（CLI / 别的调用方维持原样）。
-            const room = url.searchParams.get('room') ?? undefined;
+            const chat = url.searchParams.get('chat') ?? undefined;
             const ring = tracing?.recentSpans;
             if (ring === undefined) {
                 json(res, 200, { enabled: false, stats: null, spans: [] });
@@ -1601,7 +1563,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                         ...(max === undefined ? {} : { limit: max }),
                         ...(traceId === undefined ? {} : { traceId }),
                         ...(turnId === undefined ? {} : { turnId }),
-                        ...(room === undefined || room === '' ? {} : { roomId: room }),
+                        ...(chat === undefined || chat === '' ? {} : { chatId: chat }),
                     },
                 }),
             );
@@ -1827,7 +1789,7 @@ let tracing: Tracing | undefined;
  */
 function recentSpansOf(opts: {
     home: string;
-    input: { roomId?: string; turnId?: string; traceId?: string; limit?: number };
+    input: { chatId?: string; turnId?: string; traceId?: string; limit?: number };
 }): {
     enabled: boolean;
     stats: unknown;
@@ -1837,7 +1799,7 @@ function recentSpansOf(opts: {
 } {
     const ring = tracing?.recentSpans;
     if (ring === undefined) return { enabled: false, stats: null, source: 'memory', spans: [] };
-    const { roomId, turnId, traceId, limit } = opts.input;
+    const { chatId, turnId, traceId, limit } = opts.input;
     const ringSpans = ring.recent(limit, {
         ...(traceId === undefined ? {} : { traceId }),
         ...(turnId === undefined ? {} : { turnId }),
@@ -1849,14 +1811,14 @@ function recentSpansOf(opts: {
         const roomAttr = attrs?.['diy2.room.id'];
         return typeof roomAttr === 'string' && roomAttr !== '' ? roomAttr : undefined;
     };
-    if (roomId === undefined || roomId === '') {
+    if (chatId === undefined || chatId === '') {
         return { enabled: true, stats: ring.stats(), source: 'memory', spans: ringSpans };
     }
-    const ofRoom = ringSpans.filter((span) => roomOfSpan(span) === roomId);
+    const ofRoom = ringSpans.filter((span) => roomOfSpan(span) === chatId);
     if (ofRoom.length > 0) return { enabled: true, stats: ring.stats(), source: 'memory', spans: ofRoom };
     const fromDisk = recentSpansFromDisk({
         home: opts.home,
-        roomId,
+        chatId,
         ...(limit === undefined ? {} : { limit }),
     });
     return { enabled: true, stats: ring.stats(), source: 'disk', disk: fromDisk.stats, spans: fromDisk.spans };
@@ -1964,8 +1926,8 @@ export async function createDiy2App(opts: {
      */
     if (tracing !== undefined) {
         tracing.recentSpans.setOnEntry((entry) => {
-            const roomId = entry.attrs?.['gen_ai.conversation.id'];
-            if (typeof roomId === 'string' && roomId !== '') broadcast(roomId, { kind: 'trace', span: entry });
+            const chatId = entry.attrs?.['gen_ai.conversation.id'];
+            if (typeof chatId === 'string' && chatId !== '') broadcast(chatId, { kind: 'trace', span: entry });
         });
     }
     /*
@@ -2148,7 +2110,7 @@ export async function createDiy2App(opts: {
      */
     const lookupTurn = createCachedTurnLookup(store);
     /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
-    const turnOf = (roomId: string, botId: string) => timed('turnLookup', () => lookupTurn(roomId, botId));
+    const turnOf = (chatId: string, botId: string) => timed('turnLookup', () => lookupTurn(chatId, botId));
 
     // 作业账本要在 `bootstrapBots()` / 首个房间之前建好：`botOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
@@ -2161,9 +2123,9 @@ export async function createDiy2App(opts: {
             // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
             // 之后没人知道 —— 那正是用户报的「逃逸」之一。
             onDone: (event, owner) => {
-                const actor = bots.get(owner.roomId);
+                const actor = bots.get(owner.chatId);
                 if (actor === undefined) {
-                    console.warn(`[job] 结束通知无人接：房间 ${owner.roomId} 已不存在（run ${event.run.id}）`);
+                    console.warn(`[job] 结束通知无人接：房间 ${owner.chatId} 已不存在（run ${event.run.id}）`);
                     return false;
                 }
                 return actor.notifyJobDone(owner, event);
@@ -2173,7 +2135,7 @@ export async function createDiy2App(opts: {
 
     await bootStageAsync('bootstrap', bootstrapBots);
 
-    // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<roomId>`）：删项目时已级联，
+    // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
     const prunedDialogs = bootStage('pruneDrafts', () => store.pruneDraftOwners('dlg:', Date.now() - DIALOG_DRAFT_TTL));
     if (prunedDialogs > 0) log.info('清掉过期对话框草稿', { count: prunedDialogs });
@@ -2207,7 +2169,7 @@ export async function createDiy2App(opts: {
          * 正是「房」这层壳的语言。现在入口按域分开（`tasks.*` / `projects.*`），
          * 这段是它们共用的那部分：建行 + 建 bot + 建会话，改名，删（项目连带子任务）。
          */
-        const createDomainRoom = (input: {
+        const createDomainBot = (input: {
             type: 'task' | 'project';
             name: string;
             data?: Record<string, unknown>;
@@ -2229,7 +2191,7 @@ export async function createDiy2App(opts: {
                 type,
                 // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
                 data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
-                members: membersOf(id, type),
+                botId: membersOf(id, type),
             };
             store.saveChat(spec);
             botOf(spec);
@@ -2238,12 +2200,12 @@ export async function createDiy2App(opts: {
             return domainRowOf(store.listChats().find((room) => room.id === id) ?? spec);
         };
 
-        const updateDomainRoom = (input: {
+        const updateDomainBot = (input: {
             id: string;
             name?: string;
             data?: Record<string, unknown>;
         }): Omit<Chat, 'data'> & Record<string, unknown> => {
-            const actor = requireRoom(input.id);
+            const actor = requireBot(input.id);
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
                 input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
@@ -2253,8 +2215,8 @@ export async function createDiy2App(opts: {
             return domainRowOf(actor.spec);
         };
 
-        const removeDomainRoom = (input: { id: string }): { id: string; deleted: string[] } => {
-            const actor = requireRoom(input.id);
+        const removeDomainBot = (input: { id: string }): { id: string; deleted: string[] } => {
+            const actor = requireBot(input.id);
             /*
              * 级联删子任务：**查库，不查 `rooms`**（2026-12-08 懒建）。
              * 未激活的子任务不在 `rooms` 里，只遍历它会漏删 —— 那些任务会变成
@@ -2270,11 +2232,11 @@ export async function createDiy2App(opts: {
                               .map((room) => room.id),
                       ]
                     : [input.id];
-            for (const roomId of victims) {
-                bots.get(roomId)?.stop();
-                bots.delete(roomId);
-                store.deleteChat(roomId);
-                broadcast(roomId, { kind: 'done' });
+            for (const chatId of victims) {
+                bots.get(chatId)?.stop();
+                bots.delete(chatId);
+                store.deleteChat(chatId);
+                broadcast(chatId, { kind: 'done' });
             }
             return { id: input.id, deleted: victims };
         };
@@ -2296,7 +2258,7 @@ export async function createDiy2App(opts: {
                     readTurnOf({
                         home: config.home,
                         ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
-                        ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+                        ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
                         ...(input.latest === undefined ? {} : { latest: input.latest }),
                         ...(input.seq === undefined ? {} : { seq: input.seq }),
                         ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
@@ -2306,13 +2268,13 @@ export async function createDiy2App(opts: {
                 turns: async ({ input }) =>
                     turnsOf({
                         home: config.home,
-                        roomId: input.roomId,
+                        chatId: input.chatId,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 series: async ({ input }) =>
                     seriesOf({
                         home: config.home,
-                        roomId: input.roomId,
+                        chatId: input.chatId,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
@@ -2325,7 +2287,7 @@ export async function createDiy2App(opts: {
              */
             tasks: {
                 create: async ({ input }) =>
-                    createDomainRoom({
+                    createDomainBot({
                         type: 'task',
                         name: input.title,
                         data: {
@@ -2335,7 +2297,7 @@ export async function createDiy2App(opts: {
                         },
                     }),
                 update: async ({ input }) =>
-                    updateDomainRoom({
+                    updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
@@ -2343,25 +2305,314 @@ export async function createDiy2App(opts: {
                             ...(input.data ?? {}),
                         },
                     }),
-                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
+                remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
             projects: {
                 create: async ({ input }) =>
-                    createDomainRoom({
+                    createDomainBot({
                         type: 'project',
                         name: input.name,
                         ...(input.dir === undefined ? {} : { data: { dir: input.dir } }),
                     }),
                 update: async ({ input }) =>
-                    updateDomainRoom({
+                    updateDomainBot({
                         id: input.id,
                         ...(input.name === undefined ? {} : { name: input.name }),
                         ...(input.data === undefined ? {} : { data: input.data }),
                     }),
-                remove: async ({ input }) => removeDomainRoom({ id: input.id }),
+                remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
-            bots: {
+            chat: {
+                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
+                post: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
+                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
+                    if (input.author !== actor.spec.botId) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    const bot = botIdentitiesOf(store).find((item) => item.id === actor.spec.botId);
+                    if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
+                    await actor.say({
+                        text: input.text,
+                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+                    });
+                    return { ok: true };
+                },
+                /*
+                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
+                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
+                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
+                 */
                 list: async () => {
+                    // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
+                    // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
+                    const draftOwners = store.draftOwnersByKind();
+                    const withInputDraft = new Set(draftOwners.input);
+                    /*
+                     * **房间全集从库里取，不从 `rooms` 取**（2026-12-08 懒建）。
+                     *
+                     * `rooms` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
+                     * **全部**房间 —— 那是 `store.listChats()`。
+                     *
+                     * 这一改正是启动提速的关键：以前这条 RPC 遍历 `bots.values()`，
+                     * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
+                     * 列表只读库（本来就这么设计：`listChats` 是投影），一个 actor 都不用建。
+                     */
+                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
+                    const allRooms = store.listChats().map((room) => {
+                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
+                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
+                        adoptRepo(room);
+                        // 2026-12-14（#73）：一房一 bot —— 库里投影出来的行已经带 `botId`
+                        return room;
+                    });
+                    const roomIds = allRooms.map((room) => room.id);
+                    const lastItemAt = timed('chat.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
+                    // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
+                    const unread = timed('chat.list.unreadByRoom', () => store.unreadByRoom());
+                    /*
+                     * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
+                     *
+                     * 以前这两项读 actor 的内存态（`queuedByBot()` / `pendingAskRequests()`），
+                     * 于是「列表里看不出这房间在排队 / 在等你回答」这件事被绑在「actor 已存在」上。
+                     * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
+                     * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
+                     */
+                    const queuedByRoom = timed('chat.list.queuedByRoom', () => store.queuedByRoom());
+                    const pendingAsksOf = timed('chat.list.pendingAsks', () => store.pendingAsksByRoom());
+                    // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
+                    // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
+                    // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
+                    return allRooms.map((room) => {
+                        const id = room.id;
+                        const at = lastItemAt[id];
+                        /*
+                         * `running` 是**唯一**只能问内存的一项（「此刻哪个 bot 的 turn 在跑」）：
+                         * 它没有库侧真源（`turn_open` 是崩溃残轮标记，不是活跃状态）。
+                         * 所以只对**已激活**的房间查 —— 没激活的房间不可能在跑。
+                         */
+                        const hot = bots.get(id);
+                        const running = hot === undefined ? 0 : hot.runningBots().length;
+                        const pendingAskTitles = pendingAsksOf[id] ?? [];
+                        const pendingAsks = pendingAskTitles.length;
+                        // 上一轮结局不是 done 的成员数 —— **不排除在跑的**（用户 2026-11-26 原话：
+                        // “表格说「出错」，左侧导航栏的任务图标也应该变状态”）。
+                        // 之前排除在跑的理由是“它此刻正在挣扎”，但那样恰好把最该看见的情况
+                        // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
+                        // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
+                        let broken = 0;
+                        // 2026-12-14（#73）：一房一 bot —— 这个循环只剩它自己
+                        for (const member of [room.botId]) {
+                            const turn = turnOf(id, member);
+                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
+                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
+                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
+                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
+                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
+                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
+                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
+                        }
+                        // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
+                        // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
+                        const queued = queuedByRoom[id] ?? 0;
+                        return {
+                            ...domainRowOf(room),
+                            hasDraft: withInputDraft.has(id),
+                            ...(running === 0 ? {} : { running }),
+                            ...(queued === 0 ? {} : { queued }),
+                            ...(pendingAsks === 0 ? {} : { pendingAsks }),
+                            // 带题干：侧栏 ? 的 tooltip 要说清「问的是什么」，只说个数进房间还得自己翻
+                            ...(pendingAsks === 0 ? {} : { pendingAskTitles }),
+                            ...(at === undefined ? {} : { lastActivityAt: at }),
+                            ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
+                            ...(broken === 0 ? {} : { broken }),
+                        };
+                    });
+                },
+                /**
+                 * 上报未读水位（房间打开且页面可见时由 UI 调）。
+                 * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
+                 */
+                markRead: async ({ input }) => {
+                    store.markRead(input.id, input.seq);
+                    return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
+                },
+                /*
+                 * `rooms.status` / `rooms.setStatus`（active / paused / stopped）**已删除**
+                 * （2026-12-11，u248「消除 room」）：全仓零调用。
+                 *
+                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
+                 *   · 工作流房的判据改成从 `flow_runs` 派生（`chatStatusOf(房)`，见 db.ts）；
+                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
+                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.chatStatusOf` 保留 ——
+                 * `recover()` 仍按它甄别「重启后要不要续跑」。
+                 */
+                history: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
+                    // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
+                    // 默认只发**最近的 HISTORY_LIMIT 条**；`limit<=0` = 全量（用户点“加载更早”）。
+                    // `total`/`hasMore` 让界面能说清“上面还有多少条没加载”。
+                    const limit = input.limit ?? HISTORY_LIMIT;
+                    const items = limit > 0 ? actor.lastItems(limit) : actor.items(0);
+                    const total = limit > 0 ? actor.countItems() : items.length;
+                    return {
+                        items: trimToolResults(items),
+                        total,
+                        hasMore: items.length < total,
+                        deliveries: actor.deliveries(),
+                        asks: actor.pendingAskRequests(),
+                        answered: actor.answeredAskRequests(),
+                        // 服务端事实：谁还在跑。取房间自己的 `running` 集合（与广播同源），
+                        // 客户端不再靠「有没有流式条目」倒推 —— 卡在等上游的那一轮没有流式条目。
+                        speaking: actor.runningBots(),
+                        // 在跑的那几轮从何时开始：刷新后消息头 / 「已用 Ns」靠它，
+                        // 不能由客户端拿条目时刻去估（收轮时会跟 turn.end 给的 startedAt 跳一下）
+                        runningTurns: actor.runningTurns(),
+                        // 快照那一刻「在干什么」（2026-12-13）：progress 事件只在事实变化时才发，
+                        // 新开的页面 / 重连拿不到当前值，首屏就会退化成「本轮跑了 ≥180s ⇒ 疑以卡住」。
+                        progress: actor.progressFacts().map((row) => ({
+                            botId: row.botId,
+                            turnId: row.turnId,
+                            awaiting: row.fact.awaiting,
+                            step: row.fact.step,
+                            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
+                            idleMs: row.fact.idleMs,
+                            alive: row.fact.alive,
+                            stage: row.stage,
+                        })),
+                        // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
+                        // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
+                        turnSettlements: actor.turnSettlements(),
+                    };
+                },
+                wait: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const sinceSeq = input.sinceSeq ?? 0;
+                    // 10s：要明显小于 run_code 的 30s 预算（见 protocol 里那条注释）
+                    const deadline = Date.now() + (input.timeoutMs ?? 10_000);
+                    // 轮询间隔：本地 sqlite 读一条 eq 读 200 次/秒不痛；再密就是给自己找 IO
+                    const POLL_MS = 200;
+                    for (;;) {
+                        const fresh = actor.items(sinceSeq);
+                        if (fresh.length > 0) {
+                            // 只回最近 50 条：长轮询是「醒来看看」，不是拉全量（拉全量是 history 的事）
+                            const tail = fresh.slice(-50);
+                            return { timedOut: false, seq: tail[tail.length - 1]?.seq ?? sinceSeq, items: tail };
+                        }
+                        if (Date.now() >= deadline) return { timedOut: true, seq: sinceSeq, items: [] };
+                        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+                    }
+                },
+                chat: async ({ input }) => {
+                    let actor = requireBot(input.id);
+                    // `/skill:<名> …` 在这里就展开成技能块（见 expandSkillCommand 的注释）
+                    const text = await expandSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
+                    // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
+                    // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
+                    const attachments =
+                        input.attachments === undefined
+                            ? []
+                            : parseAttachmentRefs(input.attachments, 'chat.attachments');
+                    if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
+                    /**
+                     * 工作流房间：人的话投给**当前步的 bot**（2026-12-03 用户改口径）。
+                     *
+                     * 之前是「节点空闲 → quiet 只留痕」：用户实测发了话没人理、界面上也看不出
+                     * 到底发生了什么（「无法对话发言吗？」）。现在一律投递：
+                     *   · 节点在跑 → 并进当前轮（steer），不额外起一轮；
+                     *   · 空闲 → 起一轮让它回应，人能拿到反馈；
+                     *   · 文本里带 @ → 交给 `route()` 解析（点名优先于「当前步」）。
+                     * 推进仍只认 `submit_step_result`：多一轮回答不会把步骤判成完成。
+                     */
+                    // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
+                    // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
+                    // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
+                    /*
+                     * 工作流房间的成员自愈（2026-12-05 用户：「@ 不出来，只看到工作流助手」）。
+                     * 原来这里调旧引擎的 `syncMembers` —— 它按**已删的** workflow_runs 重算成员，
+                     * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
+                     */
+                    if (actor.spec.type === 'workflow') {
+                        const run = flowRunOfRoom(store, actor.spec);
+                        if (run !== undefined) {
+                            /*
+                             * `membersOf` 已经把「这个房的成员」算全了（workflow ⇒ owner，
+                             * 拿不到 owner 才退回还活着的阶段 bot），所以不再「先写库再重建」：
+                             * 名单变了就直接推给内存里的 actor（2026-12-10，`room_members` 已删）。
+                             */
+                            const botId = membersOf(input.id, 'workflow');
+                            if (!sameMembers(actor.spec.botId, botId)) actor.syncBot(botId);
+                        }
+                    }
+                    /*
+                     * **默认对话对象 = 当前节点的 bot**（用户 2026-12-05：这不是工作流特性，是原来就有的）。
+                     * 旧版从 room.data 的 cursor/stepBots 取，新版 flow 的状态在 flow_runs 里，
+                     * 所以这段一直取到 undefined —— 人在工作流房间说话没人应答（2026-12-03 踩过）。
+                     * 带「@」= 特指，交回正常路由。
+                     */
+                    const stepBot = ((): string | undefined => {
+                        if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
+                        const run = flowRunOfRoom(store, actor.spec);
+                        if (run === undefined || run.currentStage === null) return undefined;
+                        // 一房一 bot：当前阶段的执行者就是 run 的唯一 bot
+                        return run.botId === '' ? undefined : run.botId;
+                    })();
+                    void actor
+                        .say({
+                            text,
+                            author: HUMAN,
+                            attachments,
+                            ...(stepBot === undefined ? {} : { recipients: [stepBot] }),
+                        })
+                        .catch((error: unknown) => {
+                            broadcast(input.id, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
+                        });
+                    return { ok: true };
+                },
+                cancel: async ({ input }) => {
+                    // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
+                    requireBot(input.id).cancel({
+                        ...(input.botId === undefined ? {} : { botId: input.botId }),
+                    });
+                    return { ok: true };
+                },
+                sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
+                /**
+                 * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
+                 *
+                 * 压缩本身是 bot 接下来那一轮里调 compress 工具完成的（摘要它自己写），
+                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消（状态机已随
+                 * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
+                 */
+                compact: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
+                    const { requestId } = await actor
+                        .compact(input.botId, {
+                            ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                            ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                        })
+                        .catch((error: unknown) => {
+                            // bot 不在房间里：让用户看得见，不能静默
+                            broadcast(input.id, {
+                                kind: 'error',
+                                message: error instanceof Error ? error.message : String(error),
+                            });
+                            return { requestId: '' };
+                        });
+                    return { requestId };
+                },
+                compactEstimate: async ({ input }) => {
+                    // 只读：给面板画「这次大概花多少」，不产生任何状态
+                    return requireBot(input.id).compactEstimate(input.botId, {
+                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                    });
+                },
+                bots: async () => {
                     // 带上 domainType：界面拿它做「按类型」的展示（模型 chip 的标题等）。
                     // 身份表本身不含它（那是 `bots` 行的字段，不是化身的字段）。
                     const rows = new Map(store.listBots().map((row) => [row.id, row] as const));
@@ -2391,11 +2642,11 @@ export async function createDiy2App(opts: {
                     store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
                     // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
                     // refreshIdentities 会把它换掉，下一轮就用新模型）
-                    const roomId = bot.domainId;
-                    if (roomId !== undefined) bots.get(roomId)?.refreshIdentities();
+                    const chatId = bot.domainId;
+                    if (chatId !== undefined) bots.get(chatId)?.refreshIdentities();
                     return { ok: true, botId: input.botId, modelKey: input.modelKey };
                 },
-                rows: async () => {
+                botRows: async () => {
                     // 身份表直接从 `bots` 行现算（2026-12-09 起没有出生模板了）
                     const identities = new Map(botIdentitiesOf(store).map((bot) => [bot.id, bot] as const));
                     const instances = store.listBots();
@@ -2450,10 +2701,7 @@ export async function createDiy2App(opts: {
                          * 所以那支一直是死路，只是让读代码的人以为「step_bots 才是真相」。
                          * 旧引擎整体删除时一并收掉，现在只有一份真相。
                          */
-                        const candidates: { botId: string; stepName: string }[] = spec.members.map((member) => ({
-                            botId: member.botId,
-                            stepName: '',
-                        }));
+                        const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
                         for (const candidate of candidates) {
                             const role = roleOf(candidate.botId);
                             const instance = instances.find((bot) => bot.id === candidate.botId);
@@ -2480,7 +2728,7 @@ export async function createDiy2App(opts: {
                                 queued.get(candidate.botId) ??
                                 (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
                             rows.push({
-                                roomId: spec.id,
+                                chatId: spec.id,
                                 roomTitle: roomTitleOf(spec),
                                 roomType:
                                     spec.type === 'project'
@@ -2521,39 +2769,23 @@ export async function createDiy2App(opts: {
                  * 各自的上下文各自接着跑。
                  */
                 retry: async ({ input }) => {
-                    const byRoom = new Map<string, string[]>();
-                    for (const target of input.targets) {
-                        const list = byRoom.get(target.roomId) ?? [];
-                        if (!list.includes(target.botId)) list.push(target.botId);
-                        byRoom.set(target.roomId, list);
-                    }
-                    const started: Array<{ roomId: string; botIds: string[] }> = [];
-                    const skipped: Array<{ roomId: string; botId: string; reason: string }> = [];
-                    for (const [roomId, botIds] of byRoom) {
-                        const actor = chatOf(roomId);
+                    const started: Array<{ botId: string }> = [];
+                    const skipped: Array<{ botId: string; reason: string }> = [];
+                    for (const { botId } of input.targets) {
+                        const actor = chatOf(botId);
                         if (actor === undefined) {
-                            for (const botId of botIds) skipped.push({ roomId, botId, reason: '房间不存在' });
+                            skipped.push({ botId, reason: 'bot 不存在' });
                             continue;
                         }
-                        const members = new Set(actor.spec.members.map((member) => member.botId));
-                        const running = new Set(actor.runningBots());
-                        const targets = botIds.filter((botId) => {
-                            if (!members.has(botId)) {
-                                skipped.push({ roomId, botId, reason: '不是这个房间的成员' });
-                                return false;
-                            }
-                            if (running.has(botId)) {
-                                skipped.push({ roomId, botId, reason: '正在跑' });
-                                return false;
-                            }
-                            return true;
-                        });
-                        if (targets.length === 0) continue;
-                        started.push({ roomId, botIds: targets });
+                        if (actor.runningBots().includes(botId)) {
+                            skipped.push({ botId, reason: '正在跑' });
+                            continue;
+                        }
+                        started.push({ botId });
                         void actor
-                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: targets })
+                            .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
                             .catch((error: unknown) => {
-                                broadcast(roomId, {
+                                broadcast(botId, {
                                     kind: 'error',
                                     message: error instanceof Error ? error.message : String(error),
                                 });
@@ -2562,311 +2794,19 @@ export async function createDiy2App(opts: {
                     return { started, skipped };
                 },
             },
-            chat: {
-                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
-                post: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
-                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    const member = actor.spec.members.find((item) => item.botId === input.author);
-                    if (member === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    const bot = botIdentitiesOf(store).find((item) => item.id === member.botId);
-                    if (bot === undefined) throw new Error(`rooms/post-unknown-author: ${input.author}`);
-                    await actor.say({
-                        text: input.text,
-                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                    });
-                    return { ok: true };
-                },
-                /*
-                 * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
-                 * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
-                 * 留在这里只会让「房」看起来有生命周期 —— 而它只是域实体的会话面。
-                 */
-                list: async () => {
-                    // 打点：这三条是侧栏每次刷新都要跑的同步 SQL（实测冷库里 lastItemPerBot
-                    // 529ms、其余几十 ms），卡住时日志里必须看得见是谁（./loop-lag）
-                    const draftOwners = store.draftOwnersByKind();
-                    const withInputDraft = new Set(draftOwners.input);
-                    /*
-                     * **房间全集从库里取，不从 `rooms` 取**（2026-12-08 懒建）。
-                     *
-                     * `rooms` 现在是「已激活的缓存」：没打开过的房间不在里面。而侧栏要的是
-                     * **全部**房间 —— 那是 `store.listChats()`。
-                     *
-                     * 这一改正是启动提速的关键：以前这条 RPC 遍历 `bots.values()`，
-                     * 而 `rooms` 装满 83 个房间的前提是启动时把它们全构造出来。现在
-                     * 列表只读库（本来就这么设计：`listChats` 是投影），一个 actor 都不用建。
-                     */
-                    // 成员现派生（2026-12-10，`room_members` 已删）—— 工作流房的名单库侧拼不出来
-                    const allRooms = store.listChats().map((room) => {
-                        // 列表从库投影、不经过 actor（懒建），派生字段得在这里补：
-                        // 不补的话侧栏/引用拿不到 `data.repo`（PR 引用就永远没有链接）
-                        adoptRepo(room);
-                        return { ...room, members: membersOf(room.id, room.type) };
-                    });
-                    const roomIds = allRooms.map((room) => room.id);
-                    const lastItemAt = timed('chat.list.lastItemAtByRoom', () => store.lastItemAtByRoom(roomIds));
-                    // 未读：只对有水位记录的房间逐个 count（没读过 = 0，见 store.unreadByRoom）
-                    const unread = timed('chat.list.unreadByRoom', () => store.unreadByRoom());
-                    /*
-                     * 「排队中的投递」与「待答提问」的**库侧来源**（懒建之后必须走这里）。
-                     *
-                     * 以前这两项读 actor 的内存态（`queuedByBot()` / `pendingAskRequests()`），
-                     * 于是「列表里看不出这房间在排队 / 在等你回答」这件事被绑在「actor 已存在」上。
-                     * 但它们本来就有库：`queuedByBot` 内部就是数 `pendingDeliveries`，
-                     * `AskGate` 的待答也是从 `asks` 表恢复出来的。这里一次查全量，比逐房间问 actor 更省。
-                     */
-                    const queuedByRoom = timed('chat.list.queuedByRoom', () => store.queuedByRoom());
-                    const pendingAsksOf = timed('chat.list.pendingAsks', () => store.pendingAsksByRoom());
-                    // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
-                    // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
-                    // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
-                    return allRooms.map((room) => {
-                        const id = room.id;
-                        const at = lastItemAt[id];
-                        /*
-                         * `running` 是**唯一**只能问内存的一项（「此刻哪个 bot 的 turn 在跑」）：
-                         * 它没有库侧真源（`turn_open` 是崩溃残轮标记，不是活跃状态）。
-                         * 所以只对**已激活**的房间查 —— 没激活的房间不可能在跑。
-                         */
-                        const hot = bots.get(id);
-                        const running = hot === undefined ? 0 : hot.runningBots().length;
-                        const pendingAskTitles = pendingAsksOf[id] ?? [];
-                        const pendingAsks = pendingAskTitles.length;
-                        // 上一轮结局不是 done 的成员数 —— **不排除在跑的**（用户 2026-11-26 原话：
-                        // “表格说「出错」，左侧导航栏的任务图标也应该变状态”）。
-                        // 之前排除在跑的理由是“它此刻正在挣扎”，但那样恰好把最该看见的情况
-                        // （上轮被中断、这轮在重试）藏掉了：表格里写着「上轮 · 中断」，图标却什么都不说。
-                        // 两件事本来就能并存 —— 红图标 = 上一轮有问题，绿点 = 此刻在跑。
-                        let broken = 0;
-                        for (const member of room.members) {
-                            const turn = turnOf(id, member.botId);
-                            // 「要你看」= 可继续 + 失败（`needsAttentionOutcome`）。
-                            // 两条口径与 BotRow.state 共用同一个函数，但**这一个不排除在跑的**：
-                            // 2026-11-26 用户要求「表格说第 N 轮出错，左侧图标也应变状态」，
-                            // 在跑的成员上一轮有问题也要看得见（红图标与绿点呼吸并存）。
-                            // 2026-11-29 修的一个旧病：`interrupted`（用户自己按停）以前也算错，
-                            // 于是点过停止的席位会一直红着 —— 与「取消不算失败」同一个道理。
-                            if (needsAttentionOutcome(turn?.outcome)) broken += 1;
-                        }
-                        // 排队中的投递（含重启后的待续跑）：以前列表里没有这个数，
-                        // 于是房间「看着没事、其实排着队」或「明明在干、只是还没轮到它」都看不见
-                        const queued = queuedByRoom[id] ?? 0;
-                        return {
-                            ...domainRowOf(room),
-                            hasDraft: withInputDraft.has(id),
-                            ...(running === 0 ? {} : { running }),
-                            ...(queued === 0 ? {} : { queued }),
-                            ...(pendingAsks === 0 ? {} : { pendingAsks }),
-                            // 带题干：侧栏 ? 的 tooltip 要说清「问的是什么」，只说个数进房间还得自己翻
-                            ...(pendingAsks === 0 ? {} : { pendingAskTitles }),
-                            ...(at === undefined ? {} : { lastActivityAt: at }),
-                            ...((unread[id] ?? 0) === 0 ? {} : { unread: unread[id] }),
-                            ...(broken === 0 ? {} : { broken }),
-                        };
-                    });
-                },
-                /**
-                 * 上报未读水位（房间打开且页面可见时由 UI 调）。
-                 * 只前进不后退 —— 多个标签页 / 迟到的旧上报不能把水位拉回去。
-                 */
-                markRead: async ({ input }) => {
-                    store.markRead(input.id, input.seq);
-                    return { ok: true, seq: store.readSeqOf(input.id) ?? input.seq };
-                },
-                /*
-                 * `rooms.status` / `rooms.setStatus`（active / paused / stopped）**已删除**
-                 * （2026-12-11，u248「消除 room」）：全仓零调用。
-                 *
-                 * 它原本是「这一摊停没停」的对外出口（u239 / u57）；一房一 bot 之后：
-                 *   · 工作流房的判据改成从 `flow_runs` 派生（`chatStatusOf(房)`，见 db.ts）；
-                 *   · 其余房间没有「暂停一个 bot」这个动作了（bot 就是域实体本身）。
-                 * 内部那套 `BotRuntime.pause()/halt()/resume()` 与 `store.chatStatusOf` 保留 ——
-                 * `recover()` 仍按它甄别「重启后要不要续跑」。
-                 */
-                history: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // 分页（2026-11-26）：实测一次回包 **5.7 MB**（6000+ 条 items）——
-                    // 前端 JSON.parse + 渲染就是那 2~5 秒的长任务（用户“切任务很慢”）。
-                    // 默认只发**最近的 HISTORY_LIMIT 条**；`limit<=0` = 全量（用户点“加载更早”）。
-                    // `total`/`hasMore` 让界面能说清“上面还有多少条没加载”。
-                    const limit = input.limit ?? HISTORY_LIMIT;
-                    const items = limit > 0 ? actor.lastItems(limit) : actor.items(0);
-                    const total = limit > 0 ? actor.countItems() : items.length;
-                    return {
-                        items: trimToolResults(items),
-                        total,
-                        hasMore: items.length < total,
-                        deliveries: actor.deliveries(),
-                        asks: actor.pendingAskRequests(),
-                        answered: actor.answeredAskRequests(),
-                        // 服务端事实：谁还在跑。取房间自己的 `running` 集合（与广播同源），
-                        // 客户端不再靠「有没有流式条目」倒推 —— 卡在等上游的那一轮没有流式条目。
-                        speaking: actor.runningBots(),
-                        // 在跑的那几轮从何时开始：刷新后消息头 / 「已用 Ns」靠它，
-                        // 不能由客户端拿条目时刻去估（收轮时会跟 turn.end 给的 startedAt 跳一下）
-                        runningTurns: actor.runningTurns(),
-                        // 快照那一刻「在干什么」（2026-12-13）：progress 事件只在事实变化时才发，
-                        // 新开的页面 / 重连拿不到当前值，首屏就会退化成「本轮跑了 ≥180s ⇒ 疑以卡住」。
-                        progress: actor.progressFacts().map((row) => ({
-                            botId: row.botId,
-                            turnId: row.turnId,
-                            awaiting: row.fact.awaiting,
-                            step: row.fact.step,
-                            ...(row.fact.toolStartedAt === undefined ? {} : { toolStartedAt: row.fact.toolStartedAt }),
-                            idleMs: row.fact.idleMs,
-                            alive: row.fact.alive,
-                            stage: row.stage,
-                        })),
-                        // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
-                        // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
-                        turnSettlements: actor.turnSettlements(),
-                    };
-                },
-                wait: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    const sinceSeq = input.sinceSeq ?? 0;
-                    // 10s：要明显小于 run_code 的 30s 预算（见 protocol 里那条注释）
-                    const deadline = Date.now() + (input.timeoutMs ?? 10_000);
-                    // 轮询间隔：本地 sqlite 读一条 eq 读 200 次/秒不痛；再密就是给自己找 IO
-                    const POLL_MS = 200;
-                    for (;;) {
-                        const fresh = actor.items(sinceSeq);
-                        if (fresh.length > 0) {
-                            // 只回最近 50 条：长轮询是「醒来看看」，不是拉全量（拉全量是 history 的事）
-                            const tail = fresh.slice(-50);
-                            return { timedOut: false, seq: tail[tail.length - 1]?.seq ?? sinceSeq, items: tail };
-                        }
-                        if (Date.now() >= deadline) return { timedOut: true, seq: sinceSeq, items: [] };
-                        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-                    }
-                },
-                chat: async ({ input }) => {
-                    let actor = requireRoom(input.id);
-                    // `/skill:<名> …` 在这里就展开成技能块（见 expandSkillCommand 的注释）
-                    const text = await expandSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
-                    // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
-                    // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
-                    const attachments =
-                        input.attachments === undefined
-                            ? []
-                            : parseAttachmentRefs(input.attachments, 'chat.attachments');
-                    if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
-                    /**
-                     * 工作流房间：人的话投给**当前步的 bot**（2026-12-03 用户改口径）。
-                     *
-                     * 之前是「节点空闲 → quiet 只留痕」：用户实测发了话没人理、界面上也看不出
-                     * 到底发生了什么（「无法对话发言吗？」）。现在一律投递：
-                     *   · 节点在跑 → 并进当前轮（steer），不额外起一轮；
-                     *   · 空闲 → 起一轮让它回应，人能拿到反馈；
-                     *   · 文本里带 @ → 交给 `route()` 解析（点名优先于「当前步」）。
-                     * 推进仍只认 `submit_step_result`：多一轮回答不会把步骤判成完成。
-                     */
-                    // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
-                    // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
-                    // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
-                    /*
-                     * 工作流房间的成员自愈（2026-12-05 用户：「@ 不出来，只看到工作流助手」）。
-                     * 原来这里调旧引擎的 `syncMembers` —— 它按**已删的** workflow_runs 重算成员，
-                     * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
-                     */
-                    if (actor.spec.type === 'workflow') {
-                        const run = flowRunOfRoom(store, actor.spec);
-                        if (run !== undefined) {
-                            /*
-                             * `membersOf` 已经把「这个房的成员」算全了（workflow ⇒ owner，
-                             * 拿不到 owner 才退回还活着的阶段 bot），所以不再「先写库再重建」：
-                             * 名单变了就直接推给内存里的 actor（2026-12-10，`room_members` 已删）。
-                             */
-                            const members = membersOf(input.id, 'workflow');
-                            if (!sameMembers(actor.spec.members, members)) {
-                                actor.syncMember(members);
-                            }
-                        }
-                    }
-                    /*
-                     * **默认对话对象 = 当前节点的 bot**（用户 2026-12-05：这不是工作流特性，是原来就有的）。
-                     * 旧版从 room.data 的 cursor/stepBots 取，新版 flow 的状态在 flow_runs 里，
-                     * 所以这段一直取到 undefined —— 人在工作流房间说话没人应答（2026-12-03 踩过）。
-                     * 带「@」= 特指，交回正常路由。
-                     */
-                    const stepBot = ((): string | undefined => {
-                        if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
-                        const run = flowRunOfRoom(store, actor.spec);
-                        if (run === undefined || run.currentStage === null) return undefined;
-                        // 一房一 bot：当前阶段的执行者就是 run 的唯一 bot
-                        return run.botId === '' ? undefined : run.botId;
-                    })();
-                    void actor
-                        .say({
-                            text,
-                            author: HUMAN,
-                            attachments,
-                            ...(stepBot === undefined ? {} : { recipients: [stepBot] }),
-                        })
-                        .catch((error: unknown) => {
-                            broadcast(input.id, {
-                                kind: 'error',
-                                message: error instanceof Error ? error.message : String(error),
-                            });
-                        });
-                    return { ok: true };
-                },
-                cancel: async ({ input }) => {
-                    // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
-                    requireRoom(input.id).cancel({
-                        ...(input.botId === undefined ? {} : { botId: input.botId }),
-                    });
-                    return { ok: true };
-                },
-                sessions: async ({ input }) => ({ sessions: requireRoom(input.id).sessionsInfo() }),
-                /**
-                 * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
-                 *
-                 * 压缩本身是 bot 接下来那一轮里调 compress 工具完成的（摘要它自己写），
-                 * 进展看会话里的消息与结论卡 —— 没有进度事件、没有取消（状态机已随
-                 * 压缩 bot 化拆除，##58）。失败走 `error` 广播，跟发消息那条路一样。
-                 */
-                compact: async ({ input }) => {
-                    const actor = requireRoom(input.id);
-                    // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
-                    const { requestId } = await actor
-                        .compact(input.botId, {
-                            ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                            ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
-                        })
-                        .catch((error: unknown) => {
-                            // bot 不在房间里：让用户看得见，不能静默
-                            broadcast(input.id, {
-                                kind: 'error',
-                                message: error instanceof Error ? error.message : String(error),
-                            });
-                            return { requestId: '' };
-                        });
-                    return { requestId };
-                },
-                compactEstimate: async ({ input }) => {
-                    // 只读：给面板画「这次大概花多少」，不产生任何状态
-                    return requireRoom(input.id).compactEstimate(input.botId, {
-                        ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
-                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
-                    });
-                },
-            },
             asks: {
                 list: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     return { asks: actor.pendingAskRequests(), answered: actor.answeredAskRequests() };
                 },
                 answer: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     const outcome = actor.answerAsk(input.askId, input.answer as AskAnswer);
                     if (outcome.ok) return { ok: true };
                     throw new Error(outcome.code === 'bad-answer' ? outcome.reason : 'no such pending ask');
                 },
                 cancel: async ({ input }) => {
-                    const actor = requireRoom(input.id);
+                    const actor = requireBot(input.id);
                     if (!actor.cancelAsk(input.askId)) throw new Error('no such pending ask');
                     return { ok: true, pending: actor.pendingAsks() };
                 },
@@ -3179,74 +3119,14 @@ export async function createDiy2App(opts: {
                  */
                 list: async ({ input }) => {
                     // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），
-                    // 与 `cwdOf` 的 roomData 同一判据
+                    // 与 `cwdOf` 的 botData 同一判据
                     const spec =
-                        input.roomId === undefined
+                        input.chatId === undefined
                             ? undefined
-                            : store.listChats().find((room) => room.id === input.roomId);
+                            : store.listChats().find((room) => room.id === input.chatId);
                     const cwd = spec === undefined ? config.workDir : (cwdOf(spec) ?? config.workDir);
                     return skillsOfCwd(cwd);
                 },
-            },
-            workflow: {
-                // 旧入口（`/workflow/<spec> 一句话`）保留可用，但落到**新版 flow**：
-                // 旧引擎与旧表已删（迁移 051），再走旧路径只会报 no such table。
-                start: async ({ input }) => {
-                    const speech = typeof input.speech === 'string' ? input.speech.trim() : '';
-                    const title =
-                        typeof input.title === 'string' && input.title.trim() !== ''
-                            ? input.title.trim()
-                            : speech === ''
-                              ? '新流程'
-                              : speech.slice(0, 24);
-                    const started = await flowOf().start({
-                        // 旧协议仍叫 taskId（它的输入契约没改）；这里映射到新名字。
-                        // 旧入口只留兼容，没人调 —— 前端只用 flow.start。
-                        ownerId: input.taskId,
-                        title,
-                        // speech 必须透下去：flow.start 靠它「先落任务对话」（用户 2026-12-05），
-                        // 只传 doc 的话任务对话里看不到「为什么起了这个工作流」。
-                        ...(speech === '' ? {} : { speech }),
-                        // 旧协议字段仍叫 templateId（输入契约不改），这里映射到 specId。
-                        // u153：flow 这边的「可编辑定义」统一叫 spec —— 模版套出来就断开了，
-                        // 而 spec 改了能推送回在跑的 run，两者语义不同。
-                        specId:
-                            typeof input.templateId === 'string' && input.templateId !== ''
-                                ? input.templateId
-                                : 'dev-review',
-                        doc: speech,
-                    });
-                    return { runId: started.runId, roomId: started.roomId };
-                },
-                /*
-                 * 这一组**全部走新版 flow**（2026-12-05）。
-                 *
-                 * 以前这里除了 `start` 之外全指旧引擎（`workflowOf()`），而旧表已被
-                 * 迁移 051 删掉 —— 于是 `start` 建的是新 run、`list`/`status` 查的是
-                 * 早已不存在的表。旧引擎的方法各自包了 try/catch 所以不报错，
-                 * 表现为「工作流起来了，但列表里看不到、状态永远空」。
-                 *
-                 * 新旧模型字段不同（`status/cursor/round` vs `currentStage/gear`），
-                 * 所以这里**不做字段搬运**：前端已经在读 flow.list/status 的快照。
-                 */
-                list: async ({ input }) => ({ runs: flowOf().list(input.taskId) }),
-                status: async ({ input }) => flowOf().status(input.runId),
-                pause: async ({ input }) => {
-                    await flowOf().pause(input.runId);
-                    return { ok: true };
-                },
-                // 旧「继续」= 新「重试」（人接管后要放行，靠它重新发指令）
-                continue: async ({ input }) => {
-                    await flowOf().retry(input.runId);
-                    return { ok: true };
-                },
-                // 旧「停止」= 新「取消」
-                stop: async ({ input }) => {
-                    await flowOf().cancel(input.runId);
-                    return { ok: true };
-                },
-                // 与 `start_workflow` 的 templates 同一份清单（u245）：磁盘上的自定义 spec 也算
-                templates: async () => ({ rows: specChoices() }),
             },
             units: {
                 /**
@@ -3595,19 +3475,19 @@ export async function createDiy2App(opts: {
                      */
                     const activeRuns = store.listActiveFlowRuns();
                     const runLastItemAt = store.lastItemAtByRoom(
-                        activeRuns.map((run) => run.roomId).filter((id): id is string => id !== null),
+                        activeRuns.map((run) => run.chatId).filter((id): id is string => id !== null),
                     );
                     const runs = activeRuns
                         .filter((run) => {
-                            if (run.roomId === null) return true;
-                            const at = runLastItemAt[run.roomId];
+                            if (run.chatId === null) return true;
+                            const at = runLastItemAt[run.chatId];
                             if (at === undefined) return true;
                             return now - at > RECOVERY_STALE_MS;
                         })
                         .map((run) => ({
                             id: run.id,
                             title: run.title,
-                            roomId: run.roomId,
+                            chatId: run.chatId,
                             currentStage: run.currentStage,
                             updatedAt: run.updatedAt,
                         }));
@@ -3621,12 +3501,12 @@ export async function createDiy2App(opts: {
                      * 只激活**被选中**的那几个 —— 没选中的房间继续懒着，一个会话文件都不读。
                      */
                     const resumedRooms: string[] = [];
-                    for (const roomId of input.rooms ?? []) {
-                        const actor = chatOf(roomId);
+                    for (const chatId of input.rooms ?? []) {
+                        const actor = chatOf(chatId);
                         if (actor === undefined) continue;
-                        resumedRooms.push(roomId);
+                        resumedRooms.push(chatId);
                         void actor.recover().catch((error: unknown) => {
-                            log.warn('恢复房间失败', { roomId, error: (error as Error).message });
+                            log.warn('恢复房间失败', { chatId, error: (error as Error).message });
                         });
                     }
                     /*
@@ -3649,7 +3529,7 @@ export async function createDiy2App(opts: {
                 },
             },
         };
-        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 roomId / botId（无高基数）
+        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 chatId / botId（无高基数）
         server.use({
             prefix: 'diy2',
             api: diy2Api,
@@ -3702,7 +3582,7 @@ export async function createDiy2App(opts: {
          * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
          * 判据查库就行（一次主键点查）。
          */
-        hasRoom: (roomId) => store.listChats().some((room) => room.id === roomId),
+        hasChat: (chatId) => store.listChats().some((room) => room.id === chatId),
         bind: bindDiy2Api,
     });
 

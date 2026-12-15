@@ -14,30 +14,9 @@ export type { AttachmentRef };
 
 // ── 容器 / 参与者 ──────────────────────────────────────────────
 
-/**
- * 房间里的一名成员：角色在房间里的绑定。
- *
- * **成员由类型派生**（2026-11-24 裁，见 docs/plans/2026-11-24-bot-role.md）：房间
- * 类型为 T 的房间，成员恒等于 `type = T` 的角色表，声明顺序 = (primary 优先, 建得早优先)。
- * 所以 `botId` 里装的是**角色 id**，不是某个房间专属的 bot。
- *
- * `modelKey` / `persona` 两个覆盖字段留给「实体级覆盖」（本期不做，表里也没写）。
- */
-export interface ChatMember {
-    /** 房间里的那个 bot：2026-11-29 起是**实例 id**（`bot-<领域>`），老库仍是 profile id */
-    botId: string;
-    /**
-     * 这个实例的出生模板（`bot_profiles.id`）。
-     *
-     * 有了它，UI 不必拿到整张 `bots` 表也能解析名字 / 颜色 / 模型：
-     * 老库的 `botId` 就是 profile id，所以两者缺省相同。
-     */
-    profileId?: string;
-    /** 本房间覆盖的模型；缺省用房间默认 */
-    modelKey?: string;
-    /** 本房间覆盖的人格；缺省用 bot 自己的 */
-    persona?: string;
-}
+// 2026-12-14（#73）：`ChatMember` 已删。一房一 bot 之后成员表的三个字段全是自指的
+// （`botId` 就是本会话那个 bot、`profileId` / `persona` 生产侧零写入），留着只会让读端
+// 以为「一个会话可以有多个 bot」。要那个 bot 就读 `Chat.botId`。
 
 /**
  * 会话容器（原 Entity）。type 开放：project / task / stock / 任意自定义；
@@ -72,18 +51,22 @@ export interface Chat {
      * 想再往外加一条 RPC 时，返回 `ChatView` 而不是 `Chat`。
      */
     data: Record<string, unknown>;
-    /** 成员：身份 + 本房间的覆盖 */
-    members: ChatMember[];
+    /**
+     * 这段会话**属于哪个 bot**（2026-12-14 #73：取代原来的 `members: ChatMember[]`）。
+     *
+     * 一房一 bot 之后成员表恒为一项，但 `id` 与 `botId` **不全等**：task / project 房是同一个 id，
+     * flow run 房（id = run id）挂的是 owner bot（用户 2026-12-14 确认）。
+     * 所以这一列不能省 —— 它是「谁来应答 / 谁的会话」的唯一来源。
+     */
+    botId: string;
 }
 
 /**
- * 只需要「房间骨架」的地方用它：**没有 `data`**。
+ * 只需要「容器骨架」的地方用它：**没有 `data`**。
  *
- * 行下发到 UI 时域字段是摊平的（`ChatView`），所以协议里那些只看 `id` / `type` / `members`
- * 的函数（`membersOf` / `botIdsOf` / `answeringMemberOf` …）参数收成这个 —— 否则它们只能接
- * 带 `data` 的 `Chat`，UI 拿着摊平的行就调不了。
+ * 2026-12-14（#73）：`members` 换成单值 `botId`（一个容器一个 bot）。
  */
-export type ChatLike = Pick<Chat, 'id' | 'type' | 'members'>;
+export type ChatLike = Pick<Chat, 'id' | 'type' | 'botId'>;
 
 /**
  * UI 看到的房间：**骨架 + 摊平的域字段**，没有 `data`（2026-12-11，u248「消除 room」）。
@@ -202,7 +185,7 @@ export type EventSource =
  *
  * 判据只有一条：**谁需要据此改变行为**（不是「错了多严重」）。
  */
-export type EventScope = 'trace' | 'self' | 'room' | 'ui';
+export type EventScope = 'trace' | 'self' | 'public' | 'ui';
 
 /**
  * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
@@ -233,8 +216,10 @@ export interface WorkflowEventMeta {
  * （只知道“来自某个房间”是不够的）。
  */
 export interface EventOrigin {
-    /** 来源房间 */
-    roomId: string;
+    /** 来源会话 */
+    chatId: string;
+    /** 旧数据的键（2026-12-14 之前落库的 `origin.roomId`；读端用 `chatId ?? roomId`，迁移 110 改键） */
+    roomId?: string;
     /** 来源 bot（实例 id）—— 回复要指着它 */
     botId: string;
     /** 来源房间的显示名（只是给人看的） */
@@ -552,10 +537,13 @@ export type Item =
  * 那条改动得显式落字段（见 `docs/demo/2026-11-30-event-envelope.html`）。
  */
 export function eventScopeOf(item: Item): EventScope {
-    if (item.scope !== undefined) return item.scope;
+    if (item.scope !== undefined) {
+        // 旧数据：2026-12-14 之前落库的 `scope: 'room'`（Room → Chat 改名）读作 `public`
+        return (item.scope as string) === 'room' ? 'public' : item.scope;
+    }
     switch (item.type) {
         case 'chat':
-            return 'room';
+            return 'public';
         case 'tool':
             return 'trace';
         case 'reasoning':
@@ -647,7 +635,7 @@ export function orderedByAppearance(items: readonly Item[]): Item[] {
  *
  * 为什么要有它：`entity_items` 里 `tool` 条目独占 145MB（真库，5 条 ≥4MB 吃 60MB），
  * 而这些东西没有查询价值 —— 界面要「跑了什么、成没成、头尾几行」，模型要「需要时自己 read 回取」。
- * 目录：`<数据根>/runs/tool/<YYYY-MM-DD>/<roomId>/<toolCallId>.txt`（按日分区，GC 就是删老目录）。
+ * 目录：`<数据根>/runs/tool/<YYYY-MM-DD>/<chatId>/<toolCallId>.txt`（按日分区，GC 就是删老目录）。
  */
 export interface ToolOutputRef {
     /** 相对**数据根**的路径（数据根搬走后引用仍有效） */
@@ -679,7 +667,7 @@ export interface ToolOutputRef {
 export type DeliveryState = 'pending' | 'working' | 'delivered' | 'failed' | 'cancelled';
 
 export interface Delivery {
-    roomId: string;
+    chatId: string;
     messageId: string;
     botId: string;
     state: DeliveryState;
@@ -1039,7 +1027,7 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
 export interface ActivityFrame {
     kind: 'activity';
     /** 有成员在跑的房间：`botIds` 就是那个房间此刻的 running 集合 */
-    rooms: { id: string; botIds: string[] }[];
+    chats: { id: string; botIds: string[] }[];
     /** 在跑的后台作业数（一个实例一张表） */
     jobs: number;
 }
@@ -1298,10 +1286,10 @@ export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
  *
  * **故意不带 `closed`**：任务开/关的判据是 UI 的 `isClosed()` 唯一真源（它还要归一
  * 老数据的 `done`/`todo`，并且只对 `task` 成立）。服务端再算一份就会出现两个口径 ——
- * 消费者需要关没关，就按 `roomId` 去查它本来就有的 room 列表。
+ * 消费者需要关没关，就按 `chatId` 去查它本来就有的 room 列表。
  */
 export interface BotRow {
-    roomId: string;
+    chatId: string;
     /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
     roomTitle: string;
     /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */

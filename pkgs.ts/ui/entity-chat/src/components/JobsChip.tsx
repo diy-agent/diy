@@ -51,7 +51,7 @@ const isRunning = (row: JobRunRow): boolean => row.state === 'running';
  * （旧 `task-mwjddcy0` / 新 `01a2091d-…`，前者在 `rooms_v0` 里查得到）。
  *
  * 两个「不过滤」的兜底，都是为了不把历史藏起来：
- *   · `roomId` 还是空（首屏还没定位到房间）—— 此时滤 = 全滤掉；
+ *   · `chatId` 还是空（首屏还没定位到房间）—— 此时滤 = 全滤掉；
  *   · 这条没有 `origin`（老数据 / 前台命令）—— 归属未知时宁可多显示。
  * 实测 308 条 meta.json 全部带 `origin`，第二条分支基本不会走到。
  */
@@ -67,11 +67,11 @@ export function belongsToBot(row: JobRunRow, botId: string): boolean {
     return uri.split('#')[1] === botId;
 }
 
-export function belongsToRoom(row: JobRunRow, roomId: string): boolean {
-    if (roomId === '') return true;
+export function belongsToRoom(row: JobRunRow, chatId: string): boolean {
+    if (chatId === '') return true;
     const uri = row.origin?.taskUri;
     if (uri === undefined) return true;
-    return uri.split('#')[0] === roomId;
+    return uri.split('#')[0] === chatId;
 }
 
 /**
@@ -449,7 +449,7 @@ export function JobsChip({ botId }: { botId?: string } = {}) {
     // 悬停打开时也要有数据（官方 HoverCard 自己管开合，我们跟着它的 open 拉数）
     const { rows: allRows, error, reload } = useJobs(drawerOpen || hoverOpen);
     const activeJobs = useActiveJobs();
-    const { id: roomId } = useAddress();
+    const { id: chatId } = useAddress();
 
     // activity 流报的「在跑作业数」变了 ⇒ 立刻拉一次，别等轮询（1.2s / 5s 是兜底，不是主路）。
     // 只在**真的变了**时拉：首帧与 useJobs 自己的首次 pull 重合时没必要多打一发。
@@ -465,9 +465,9 @@ export function JobsChip({ botId }: { botId?: string } = {}) {
     const rows = React.useMemo(
         () =>
             allRows.filter((row) =>
-                belongsToRoom(row, roomId) && (botId === undefined || belongsToBot(row, botId)),
+                belongsToRoom(row, chatId) && (botId === undefined || belongsToBot(row, botId)),
             ),
-        [allRows, roomId, botId],
+        [allRows, chatId, botId],
     );
 
     // 秒表：只在本机跳（服务端给的 durationMs 是「拉的那一刻」，两次拉之间靠它补）

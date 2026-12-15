@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { diy2, entityAddressOf, navigate, roomTitle, useRooms } from '@diy-agent/entity-chat';
+import { diy2, entityAddressOf, navigate, roomTitle, useChats } from '@diy-agent/entity-chat';
 import type { UsageBucketPayload, UsageSummaryPayload } from '@diy-agent/chat-transport-rpc';
 import {
     Table,
@@ -28,7 +28,7 @@ import {
 const GROUPS = [
     { id: 'day', label: '按天' },
     { id: 'model', label: '按模型' },
-    { id: 'room', label: '按房间' },
+    { id: 'chat', label: '按会话' },
     { id: 'bot', label: '按 bot' },
 ] as const;
 
@@ -79,7 +79,7 @@ function SortableHead({
 }
 
 export function UsageView() {
-    const rooms = useRooms();
+    const rooms = useChats();
     const [groupBy, setGroupBy] = useState<GroupBy>('day');
     const [summary, setSummary] = useState<UsageSummaryPayload | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -213,13 +213,13 @@ function Row({
     chatOf: (id: string) => { name: string; exists: boolean };
     onOpenRoom: (id: string) => void;
 }) {
-    const room = groupBy === 'room' ? chatOf(bucket.key) : undefined;
-    const owner = bucket.roomId === undefined ? undefined : chatOf(bucket.roomId);
+    const room = groupBy === 'chat' ? chatOf(bucket.key) : undefined;
+    const owner = bucket.chatId === undefined ? undefined : chatOf(bucket.chatId);
 
     return (
         <TableRow>
             <TableCell className="font-medium">
-                {groupBy === 'room' ? (
+                {groupBy === 'chat' ? (
                     room?.exists === true ? (
                         <button type="button" className="hover:underline" onClick={() => onOpenRoom(bucket.key)}>
                             {room.name}
@@ -240,7 +240,7 @@ function Row({
                             type="button"
                             className="hover:underline"
                             onClick={() => {
-                                if (bucket.roomId !== undefined) onOpenRoom(bucket.roomId);
+                                if (bucket.chatId !== undefined) onOpenRoom(bucket.chatId);
                             }}
                         >
                             {owner.name}

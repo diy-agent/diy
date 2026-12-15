@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import * as React from 'react';
 
-import { entityAddressOf, formatAddress, roomAddressOf } from '../address';
+import { entityAddressOf, formatAddress, chatAddressOf } from '../address';
 import { useHasDraft } from '../drafts';
 import {
     formatActivityAgo,
@@ -188,7 +188,7 @@ export function ChatRowView({
      */
     const queued = useQueuedOf(room.id);
     /**
-     * 未读条数（打开即算读，见 `useMarkRoomRead`）。
+     * 未读条数（打开即算读，见 `useMarkChatRead`）。
      *
      * 它和 `?`（等你回答）是两件事：那个是“卡在你这”，这个是“有结果了、去看看吧” ——
      * 所以用蓝点而不是天蓝的 ?，也不进标题栏那颗红点。
@@ -213,7 +213,7 @@ export function ChatRowView({
     //
     // 工作流 room 的地址是**它自己的独立页**（`/workflow/<runId>`，见 `entityAddressOf`）；
     // 其余行保持 `/room/<id>` 的老写法（同一处位置，换写法会牵动一批断言与复制出去的链接）。
-    const href = isWorkflow ? formatAddress(entityAddressOf(room)) : formatAddress(roomAddressOf(room));
+    const href = isWorkflow ? formatAddress(entityAddressOf(room)) : formatAddress(chatAddressOf(room));
     /**
      * 工作流行的悬停全文：状态 + 阶段 + 验收进度 + 打回次数。
      *

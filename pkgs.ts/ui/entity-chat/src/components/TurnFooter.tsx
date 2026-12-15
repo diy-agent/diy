@@ -36,11 +36,11 @@ function isLiveOf(entry: TimelineEntry): boolean {
 
 export function TurnFooter({
     entry,
-    roomId,
+    chatId,
     retryText,
 }: {
     entry: TimelineEntry;
-    roomId: string;
+    chatId: string;
     /** 这一轮人说的话：失败（失联 / 不明原因 / 报错）时卡上的「重试」重发它 */
     retryText?: string;
 }) {
@@ -87,7 +87,7 @@ export function TurnFooter({
              */}
             <div className="mt-2 flex items-center gap-2 border-t border-border pt-1.5 text-xs leading-4">
                 <div className="flex shrink-0 items-center gap-0.5">
-                    {canRetry && retryText !== undefined && <RetryButton roomId={roomId} text={retryText} />}
+                    {canRetry && retryText !== undefined && <RetryButton chatId={chatId} text={retryText} />}
                     {conclusion !== '' && (
                         <CopyButton
                             text={conclusion}

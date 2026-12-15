@@ -16,12 +16,12 @@ import { conversationOf } from '../store';
 type State = 'idle' | 'sending' | 'sent' | 'failed';
 
 export function RetryButton({
-    roomId,
+    chatId,
     text,
     label = '重试',
     className,
 }: {
-    roomId: string;
+    chatId: string;
     /** 要重发的那句话（`retryTextOf` 给的） */
     text: string;
     label?: string;
@@ -34,7 +34,7 @@ export function RetryButton({
         if (state === 'sending' || state === 'sent') return;
         setState('sending');
         setError(undefined);
-        conversationOf(roomId)
+        conversationOf(chatId)
             .send(text)
             .then(() => setState('sent'))
             .catch((cause: unknown) => {

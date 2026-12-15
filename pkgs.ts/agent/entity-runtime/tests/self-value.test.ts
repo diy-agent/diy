@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { buildSelfValue } from '../src/self-value';
+import { buildSelfValue } from '@diy-agent/agent';
 
 describe('buildSelfValue：只给能改变决定的三个数', () => {
     it('一条数都给不出（新进程首步）⇒ 整节缺席', () => {

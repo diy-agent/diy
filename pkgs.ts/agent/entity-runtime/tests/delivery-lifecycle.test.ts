@@ -86,7 +86,7 @@ describe('投递的一生（领域场景）', () => {
         h.room.cancel();
         await running;
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'u-crash-2',
             botId: BOT_A.id,
             state: 'pending',
@@ -114,7 +114,7 @@ describe('投递的一生（领域场景）', () => {
         const h = makeRoom({ reply: () => '不该出现' });
         // 模拟「暂停之前发出的、还没投完的一句话」
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'u-paused-1',
             botId: BOT_A.id,
             state: 'pending',
@@ -136,7 +136,7 @@ describe('投递的一生（领域场景）', () => {
     it('改回 active 之后又能续跑（同一条投递）', async () => {
         const h = makeRoom({ reply: () => '正常回复' });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'u-active-1',
             botId: BOT_A.id,
             state: 'pending',
@@ -161,7 +161,7 @@ describe('投递的一生（领域场景）', () => {
 
         const first = h.store.listDeliveries(h.spec.id)[0]!;
         // 造「崩在 journal.commit 与 delivery 标 delivered 之间」：把投递退回 working
-        h.store.setDelivery({ roomId: h.spec.id, messageId: first.messageId, botId: first.botId, state: 'working' });
+        h.store.setDelivery({ chatId: h.spec.id, messageId: first.messageId, botId: first.botId, state: 'working' });
 
         const restarted = makeRoom({ store: h.store, spec: h.spec });
         const runsBefore = restarted.runs.length;

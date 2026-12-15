@@ -56,7 +56,7 @@ describe('renderPrometheus', () => {
 });
 
 describe('HTTP 请求耗时', () => {
-    it('原始 path 收敛到白名单路由，roomId 之类的高基数不进指标', () => {
+    it('原始 path 收敛到白名单路由，chatId 之类的高基数不进指标', () => {
         expect(httpRouteOf('/api/info')).toBe('/api/info');
         expect(httpRouteOf('/api/rooms/abc/items')).toBe('/api/other');
         expect(httpRouteOf('/room/task-xxx')).toBe('/static');

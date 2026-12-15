@@ -46,14 +46,14 @@ export function resumeIfEnabled(config: Diy2Config, resume: (() => Promise<void>
  */
 export async function recoverAll(
     entries: Iterable<readonly [string, { recover: () => Promise<void> }]>,
-    onError: (roomId: string, error: unknown) => void,
+    onError: (chatId: string, error: unknown) => void,
 ): Promise<void> {
     await Promise.all(
-        [...entries].map(async ([roomId, actor]) => {
+        [...entries].map(async ([chatId, actor]) => {
             try {
                 await actor.recover();
             } catch (error) {
-                onError(roomId, error);
+                onError(chatId, error);
             }
         }),
     );

@@ -18,7 +18,7 @@ import path from 'node:path';
 
 import { capToolOutput, markBashTruncated, TOOL_OUTPUT_POLICY, TOOL_OUTPUT_POLICY_KEEP_LINES } from '@diy-agent/tools';
 
-import { safeName, toolOutputRelPath } from './output-store';
+import { safeName, toolOutputRelPath } from '@diy-agent/agent';
 
 /** 旧目录（`<home>/toolout`）：没有房间上下文时的兜底；新落位统一走 `runs/tool/…` */
 export function toolOutDir(home: string | undefined): string | undefined {
@@ -32,7 +32,7 @@ export function toolOutDir(home: string | undefined): string | undefined {
  * bash 结果头里的 `truncated: false` 在真截断时改写成 true（`markBashTruncated`，
  * 别的工具的输出没有那个头，原样返回）。
  */
-export function createToolOutputCapper(options: { readonly home?: string; readonly roomId?: string } = {}): (
+export function createToolOutputCapper(options: { readonly home?: string; readonly chatId?: string } = {}): (
     text: string,
     toolCallId: string,
     /** 按工具微调策略（今天唯一一档：不裁单行，见 `TOOL_OUTPUT_POLICY_KEEP_LINES`） */
@@ -52,9 +52,9 @@ export function createToolOutputCapper(options: { readonly home?: string; readon
         // 两边各算各的会把同一份原文写两份 —— 投影层先写、投递层再覆盖同内容，等于白写一次。
         // 没有房间上下文（老调用方）⇒ 退回 `<home>/toolout/`，只当兼容。
         const file =
-            options.roomId === undefined || root === undefined
+            options.chatId === undefined || root === undefined
                 ? path.join(dir!, `${safeName(toolCallId)}.txt`)
-                : path.join(root, ...toolOutputRelPath(options.roomId, Date.now(), toolCallId).split('/'));
+                : path.join(root, ...toolOutputRelPath(options.chatId, Date.now(), toolCallId).split('/'));
         try {
             await mkdir(path.dirname(file), { recursive: true });
             await writeFile(file, text, 'utf8');

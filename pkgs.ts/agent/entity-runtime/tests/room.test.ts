@@ -11,10 +11,10 @@ import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
-import type { AgentEvent, RunOptions } from '../src/agent';
+import type { AgentEvent, RunOptions } from '@diy-agent/agent';
 import type { Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
-import type { Item, Chat } from '../src/types';
+import type { Item, Chat } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
 /** 房间里的「中断」轮级事实 */
@@ -46,7 +46,7 @@ describe('BotRuntime', () => {
         // `members()` 全部落空 → 发消息抛 `room has no bot`。
         const instanceId = 'bot-room:1';
         const h = makeRoom({
-            members: [{ botId: instanceId }],
+            botId: instanceId,
             // 2026-12-09：身份就是 `bots` 行（没有出生模板了），这里直接给一行
             bots: () => [{ ...BOT_A, id: instanceId }],
         });
@@ -211,19 +211,19 @@ describe('BotRuntime', () => {
         store.appendItem('room:1', item('u-1', 1));
         store.appendItem('room:1', item('u-2', 2));
         store.appendItem('room:1', item('u-3', 3));
-        store.setDelivery({ roomId: 'room:1', messageId: 'u-1', botId: BOT_A.id, state: 'pending' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'u-1', botId: BOT_A.id, state: 'pending' });
         // 重启残留的 `working` 在 openStore 时已被重置成 `pending`（db.ts 的 migrateDeliveryStates）
-        store.setDelivery({ roomId: 'room:1', messageId: 'u-2', botId: BOT_A.id, state: 'pending' });
-        store.setDelivery({ roomId: 'room:1', messageId: 'u-3', botId: BOT_B.id, state: 'pending' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'u-2', botId: BOT_A.id, state: 'pending' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'u-3', botId: BOT_B.id, state: 'pending' });
         // 已处理完的不算排队
         store.appendItem('room:1', item('u-4', 4));
-        store.setDelivery({ roomId: 'room:1', messageId: 'u-4', botId: BOT_B.id, state: 'delivered' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'u-4', botId: BOT_B.id, state: 'delivered' });
 
         const h = makeRoom({ store });
         expect(Object.fromEntries(h.room.queuedByBot())).toEqual({ [BOT_A.id]: 2, [BOT_B.id]: 1 });
 
         // 跑完一条就少一条（UI 的灰旋转跟着灭）
-        store.setDelivery({ roomId: 'room:1', messageId: 'u-1', botId: BOT_A.id, state: 'delivered' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'u-1', botId: BOT_A.id, state: 'delivered' });
         expect(Object.fromEntries(h.room.queuedByBot())).toEqual({ [BOT_A.id]: 1, [BOT_B.id]: 1 });
     });
 
@@ -293,7 +293,7 @@ describe('BotRuntime', () => {
         };
         store.appendItem('room:1', userItem);
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: userItem.id,
             botId: BOT_A.id,
             state: 'pending',
@@ -314,7 +314,7 @@ describe('BotRuntime', () => {
         seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         // **故意不 appendItem**：正文只在投递行里。以前这条路必判「取不到正文」
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: 'u-self-contained',
             botId: BOT_A.id,
             state: 'pending',
@@ -352,7 +352,7 @@ describe('BotRuntime', () => {
         store.appendItem('room:1', item('u-1', 1, '第一句'));
         store.appendItem('room:1', item('u-2', 2, '第二句'));
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: 'u-1',
             botId: BOT_A.id,
             state: 'pending',
@@ -360,7 +360,7 @@ describe('BotRuntime', () => {
             turnId: 'turn-1',
         });
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: 'u-2',
             botId: BOT_B.id,
             state: 'pending',
@@ -759,7 +759,7 @@ describe('中断的轮次', () => {
         const h = makeRoom();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-resume', at: 1_700_000_000_000 });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'msg-resume',
             botId: BOT_A.id,
             state: 'working',
@@ -789,7 +789,7 @@ describe('中断的轮次', () => {
             data: { text: '上一段进程误报的', kind: 'interrupted', botId: BOT_A.id },
         });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'msg-resume',
             botId: BOT_A.id,
             state: 'working',
@@ -829,7 +829,7 @@ describe('中断的轮次', () => {
             data: { text: '上一段进程报的', kind: 'interrupted', botId: BOT_A.id },
         });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'msg-resume',
             botId: BOT_A.id,
             state: 'working',
@@ -858,7 +858,7 @@ describe('中断的轮次', () => {
         const h = makeRoom();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-old', at: 1_700_000_000_000 });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'msg-old',
             botId: BOT_A.id,
             state: 'working',
@@ -888,7 +888,7 @@ describe('中断的轮次', () => {
         const h = makeRoom();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-race', at: 1_700_000_000_000 });
         h.store.setDelivery({
-            roomId: h.spec.id,
+            chatId: h.spec.id,
             messageId: 'msg-race',
             botId: BOT_A.id,
             state: 'working',
@@ -938,7 +938,7 @@ describe('事件信封（产生侧）', () => {
 
         const item = h.items().find((entry) => entry.type === 'chat');
         expect(item?.source).toEqual({ kind: 'human', id: HUMAN.id, label: HUMAN.name, via: 'ui' });
-        expect(item?.scope).toBe('room');
+        expect(item?.scope).toBe('public');
         // 解析结果当场落库：@ 了谁就只写谁
         expect(item?.target).toMatchObject({ how: 'mention', members: [BOT_B.id] });
     });
@@ -948,7 +948,7 @@ describe('事件信封（产生侧）', () => {
         await h.room.say({ text: '记一笔', author: HUMAN, quiet: true });
 
         const item = h.items().find((entry) => entry.type === 'chat');
-        expect(item?.scope).toBe('room');
+        expect(item?.scope).toBe('public');
         expect(item?.target?.members).toEqual([]);
     });
 });
@@ -969,7 +969,7 @@ describe('作业收口（notifyJobDone）', () => {
         const h = makeRoom();
         const before = h.items().length;
 
-        const ok = h.room.notifyJobDone({ roomId: h.room.id, botId: 'bot:gone' }, doneEvent());
+        const ok = h.room.notifyJobDone({ chatId: h.room.id, botId: 'bot:gone' }, doneEvent());
 
         expect(ok).toBe(false);
         expect(h.items()).toHaveLength(before);
@@ -979,7 +979,7 @@ describe('作业收口（notifyJobDone）', () => {
     it('有归属 ⇒ 落一条 job-done 并叫醒它', async () => {
         const h = makeRoom();
 
-        const ok = h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, doneEvent());
+        const ok = h.room.notifyJobDone({ chatId: h.room.id, botId: BOT_A.id }, doneEvent());
 
         expect(ok).toBe(true);
         await waitFor(() => h.runs.length > 0);
@@ -1038,7 +1038,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         });
         const item = { id: 'msg-paused', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
         store.appendItem('room:1', item as never);
-        store.setDelivery({ roomId: 'room:1', messageId: 'msg-paused', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'msg-paused', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
         const h = makeRoom({ store });
         h.room.pause();
@@ -1054,7 +1054,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         const item = { id: 'msg-resume', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
         store.appendItem('room:1', item as never);
-        store.setDelivery({ roomId: 'room:1', messageId: 'msg-resume', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'msg-resume', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
         const h = makeRoom({ store });
         h.room.pause();
@@ -1075,7 +1075,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         seedBot(store, { id: BOT_B.id, type: 'project', color: '#222', instructions: '另一个', modelKey: '', reasoningEffort: null });
         const item = { id: 'msg-botstate', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
         store.appendItem('room:1', item as never);
-        store.setDelivery({ roomId: 'room:1', messageId: 'msg-botstate', botId: BOT_B.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
+        store.setDelivery({ chatId: 'room:1', messageId: 'msg-botstate', botId: BOT_B.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
         const h = makeRoom({ store, members: [{ botId: BOT_B.id }] });
         store.setRoomStatus(BOT_B.id, 'paused'); // 房间仍 active，只有这个 bot 被停

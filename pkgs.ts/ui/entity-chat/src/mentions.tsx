@@ -14,9 +14,10 @@ import { useStore } from './store';
 export type MentionBot = MentionCandidate;
 
 /** 当前容器里可 @ 的 bot（第一个是 owner） */
-export function useMentionCandidates(roomId: string): MentionCandidate[] {
+export function useMentionCandidates(chatId: string): MentionCandidate[] {
     const shell = useStore();
-    const room = shell.rooms.find((entry) => entry.id === roomId);
-    const botIds = useMemo(() => (room === undefined ? [] : room.members.map((member) => member.botId)), [room]);
+    const room = shell.rooms.find((entry) => entry.id === chatId);
+    // 2026-12-14（#73）：成员表删了，可 @ 的就容器那个 bot
+    const botIds = useMemo(() => (room === undefined ? [] : [room.botId]), [room]);
     return useMemo(() => mentionCandidatesOf(botIds, shell.bots), [botIds, shell.bots]);
 }

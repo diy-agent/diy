@@ -2,8 +2,6 @@
 //
 // 布局（##512 重组后）：
 //   pkgs.ts/<组>/<包>   基础设施 / 对话内核 / 模型 / 远程 / UI（**两层**）
-//   pkgs.ts/flow        例外：单包分组，留在 pkgs.ts 根（一层）
-//   pkgs.ts/room        同上
 //   apps/<app>          可执行应用（一层）
 //
 // 为什么单独成文件：build-order / gen-tsconfig-build-all / check-sync / changed-plan /

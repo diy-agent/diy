@@ -18,7 +18,7 @@ import {
     toolReminder,
     type RemindMode,
 } from '../src/units-remind';
-import { unitBoard, unitsContextValue } from '../src/units';
+import { unitBoard, unitsContextValue } from '@diy-agent/work';
 
 const ALL: RemindMode = { prompt: true, envelope: true, tool: true };
 

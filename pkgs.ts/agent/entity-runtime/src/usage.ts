@@ -18,7 +18,7 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
-export type UsageGroup = 'day' | 'model' | 'room' | 'bot';
+export type UsageGroup = 'day' | 'model' | 'chat' | 'bot';
 
 export interface UsageBucket {
     /** 桶名：`2026-11-30` / `deepseek-v4.1-flash` / 房间 id / bot id / `total` */
@@ -42,7 +42,7 @@ export interface UsageBucket {
      * 所属房间（**只有 bot 维度有**）：一个 bot 可能出现在多个房间（老 profile id），
      * 取它最近出现的那间，够看板「这钱是在哪花的」用。
      */
-    roomId?: string;
+    chatId?: string;
 }
 
 export interface UsageSummary {
@@ -68,7 +68,7 @@ export interface UsageQuery {
      * 房间的总花费」——实测主 bot 在 fl-01a25142 名下显示 $14.5，而那 358 轮里只有 4 轮发生在
      * 工作流房。按房间收窄才能答「**这个 run** 花了多少」。
      */
-    roomId?: string;
+    chatId?: string;
     groupBy?: UsageGroup;
 }
 
@@ -76,7 +76,7 @@ export interface UsageQuery {
 const KEY_EXPR: Record<UsageGroup, string> = {
     day: "date(ended_at / 1000, 'unixepoch', 'localtime')",
     model: "coalesce(json_extract(pricing, '$.modelId'), '(未定价)')",
-    room: 'entity_id',
+    chat: 'entity_id',
     bot: 'bot_id',
 };
 
@@ -145,7 +145,7 @@ function bucketOf(row: Row, withRoom: boolean): UsageBucket {
         cacheReadCost: Number(row.cache_read_cost ?? 0),
         cacheWriteCost: Number(row.cache_write_cost ?? 0),
         ...(withRoom && row.conversation_id !== null && row.conversation_id !== undefined
-            ? { roomId: String(row.conversation_id) }
+            ? { chatId: String(row.conversation_id) }
             : {}),
     };
 }
@@ -159,7 +159,7 @@ function bucketOf(row: Row, withRoom: boolean): UsageBucket {
 export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSummary {
     const groupBy = query.groupBy ?? 'day';
     const where = ['ended_at IS NOT NULL'];
-    // 时间范围是数字、`roomId` 是字符串 —— 都进同一组占位符，所以类型是两者的联合
+    // 时间范围是数字、`chatId` 是字符串 —— 都进同一组占位符，所以类型是两者的联合
     const params: Array<number | string> = [];
     if (query.from !== undefined) {
         where.push('ended_at >= ?');
@@ -169,9 +169,9 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
         where.push('ended_at < ?');
         params.push(query.to);
     }
-    if (query.roomId !== undefined) {
+    if (query.chatId !== undefined) {
         where.push('entity_id = ?');
-        params.push(query.roomId);
+        params.push(query.chatId);
     }
     const whereSql = where.join(' AND ');
 

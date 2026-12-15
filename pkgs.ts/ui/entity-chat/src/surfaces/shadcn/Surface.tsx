@@ -131,7 +131,7 @@ import {
     useBotProfiles,
     useProviders,
     useQueuedOf,
-    useRooms,
+    useChats,
     useVisionModelKey,
     useStore,
     useBots,
@@ -298,7 +298,7 @@ function stringify(value: unknown): string {
  * 折叠的 Trace（摘要一行「执行了 N 步」），展开才看每步；末尾答复由外层单独露出。
  * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
  */
-function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roomId?: string }) {
+function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; chatId?: string }) {
     // 跑的时候默认展开（让人看到正在做什么），答完自动收起；用户一旦手动点过就以手动为准。
     const [userOpen, setUserOpen] = React.useState<boolean | undefined>(undefined);
     const open = userOpen ?? live === true;
@@ -339,7 +339,7 @@ function ProcessGroup({ runs, live, roomId }: { runs: Run[]; live?: boolean; roo
                                 <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
                             ) : run.kind === 'tool' ? (
                                 run.tools.map((tool) => (
-                                    <ToolRow key={tool.id} tool={tool} live={live === true} roomId={roomId} />
+                                    <ToolRow key={tool.id} tool={tool} live={live === true} chatId={chatId} />
                                 ))
                             ) : null,
                         )}
@@ -499,7 +499,7 @@ function ToolText({
     );
 }
 
-function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; roomId?: string }) {
+function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; chatId?: string }) {
     // 后台作业（job / bash background）单独成卡：普通工具行只剩 name + target，而用户要看的
     // 是 run id / 状态 / 退出码 / 输出（判据在 chat-core 的 `jobOf`）
     const job = jobOf(tool);
@@ -512,7 +512,7 @@ function ToolRow({ tool, live, roomId }: { tool: TimelinePart & { kind: 'tool' }
     // 有图时默认展开，否则藏在折叠里跟没显示一样。
     const refs = tool.attachments;
     const hasAttachments = refs !== undefined && refs.length > 0;
-    const readAttachment = roomId === undefined ? undefined : conversationOf(roomId).readAttachment;
+    const readAttachment = chatId === undefined ? undefined : conversationOf(chatId).readAttachment;
     // 入参 / 输出按**工具的已知形状**渲染，而不是一律 `JSON.stringify`：
     // 用户 2026-11-27：「tool 显示的是纯 json，有更好的显示组件吗」。`{"command":"pwd"}`
     // 这层括号是数据结构的痕迹，不是他关心的东西 —— 他要看的是「跑了什么、输出了什么」。
@@ -669,17 +669,17 @@ function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; re
 }
 
 /** 「重发这一轮」需要的东西：房间 + 人说的那句话（`retryTextOf` 给的） */
-type RetrySpec = { roomId: string; text: string };
+type RetrySpec = { chatId: string; text: string };
 
 /** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
 function RunsView({
     runs,
-    roomId,
+    chatId,
     live,
     retryText,
 }: {
     runs: Run[];
-    roomId: string;
+    chatId: string;
     live?: boolean;
     retryText?: string;
 }) {
@@ -705,7 +705,7 @@ function RunsView({
                     return (
                         <AskCard
                             key={`a${index}`}
-                            roomId={roomId}
+                            chatId={chatId}
                             request={block.part.request}
                             {...(block.part.answer === undefined &&
                             block.part.cancelled !== true &&
@@ -726,7 +726,7 @@ function RunsView({
                     return <CompactResultCard key={`c${index}`} notice={block.part.compact} />;
                 if (block.kind === 'text')
                     return <Markdown key={`t${index}`} text={block.text} onLinkClick={openLinkInNewWindow} />;
-                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} roomId={roomId} />;
+                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} chatId={chatId} />;
             })}
         </>
     );
@@ -817,12 +817,12 @@ function SystemLine({
 
 function EntryView({
     entry,
-    roomId,
+    chatId,
     onStopBot,
     retryText,
 }: {
     entry: TimelineEntry;
-    roomId: string;
+    chatId: string;
     onStopBot?: (botId: string) => void;
     /** 这一轮人说的话（重发用）；没有就不给重试按钮 */
     retryText?: string;
@@ -899,7 +899,7 @@ function EntryView({
                     <MessageAttachments
                         {...(entry.attachments === undefined ? {} : { refs: entry.attachments })}
                         read={(attachment) =>
-                            conversationOf(roomId).readAttachment?.(attachment) ??
+                            conversationOf(chatId).readAttachment?.(attachment) ??
                             Promise.reject(new Error('当前后端不支持附件'))
                         }
                     />
@@ -957,13 +957,13 @@ function EntryView({
         // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
         <div className="group">
             <div className="mb-1 flex items-center gap-1.5 text-xs">
-                <BotAvatar author={entry.author} roomId={roomId} size={continuation ? 16 : 20} />
+                <BotAvatar author={entry.author} chatId={chatId} size={continuation ? 16 : 20} />
                 {continuation ? (
                     <>
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author === undefined
                                 ? 'bot'
-                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
+                                : botDisplayName(bots, entry.author.id, chatId, entry.author.name)}
                         </span>
                         <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
                     </>
@@ -972,7 +972,7 @@ function EntryView({
                         <span className="font-medium" style={{ color: entry.author?.color }}>
                             {entry.author === undefined
                                 ? 'bot'
-                                : botDisplayName(bots, entry.author.id, roomId, entry.author.name)}
+                                : botDisplayName(bots, entry.author.id, chatId, entry.author.name)}
                         </span>
                         {/* 工作流归属（2026-12-03）：这条属于哪个工件、哪一步 —— 对话与 Flow view
                             的共同语言。没有 workflow 元数据的普通对话不显示。 */}
@@ -1012,7 +1012,7 @@ function EntryView({
                 )}
             </div>
             <div className="min-w-0">
-                <RunsView runs={runs} roomId={roomId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
+                <RunsView runs={runs} chatId={chatId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
                     // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
@@ -1030,7 +1030,7 @@ function EntryView({
                     见 `chat-core/end-footer` 的 `endFooterOf`） */}
                 <TurnFooter
                     entry={entry}
-                    roomId={roomId}
+                    chatId={chatId}
                     {...(retryText === undefined ? {} : { retryText })}
                 />
             </div>
@@ -1044,12 +1044,12 @@ function EntryView({
  */
 const MessageList = React.memo(function MessageList({
     entries,
-    roomId,
+    chatId,
     onStopBot,
     locate,
 }: {
     entries: readonly TimelineEntry[];
-    roomId: string;
+    chatId: string;
     onStopBot?: (botId: string) => void;
     /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
     locate?: { itemId: string; seq: number } | undefined;
@@ -1064,7 +1064,7 @@ const MessageList = React.memo(function MessageList({
     /** 上一次执行过的外部 locate 序号（同一 seq 不重复滚） */
     const lastLocateSeq = React.useRef(-1);
     React.useEffect(() => {
-        const pending = takeLocate(roomId);
+        const pending = takeLocate(chatId);
         const external =
             locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
         if (locate !== undefined) lastLocateSeq.current = locate.seq;
@@ -1089,7 +1089,7 @@ const MessageList = React.memo(function MessageList({
             }, 1600);
         };
         attempt(0);
-    }, [roomId, entries, locate?.seq]);
+    }, [chatId, entries, locate?.seq]);
 
     const retryTexts = React.useMemo(() => {
         const map = new Map<string, string>();
@@ -1119,11 +1119,11 @@ const MessageList = React.memo(function MessageList({
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
                     {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
                     <div data-message-id={entry.key}>
-                        {/* 跨房间消息：标明来源房间并可跳过去（`post_room`） */}
+                        {/* 跨房间消息：标明来源房间并可跳过去（`post_message`） */}
                         {entry.origin !== undefined && <OriginTag origin={entry.origin} />}
                         <EntryView
                             entry={entry}
-                            roomId={roomId}
+                            chatId={chatId}
                             {...(onStopBot === undefined ? {} : { onStopBot })}
                             {...(retryTexts.get(entry.key) === undefined ? {} : { retryText: retryTexts.get(entry.key)! })}
                         />
@@ -1142,13 +1142,13 @@ const MessageList = React.memo(function MessageList({
  */
 function ThreadViewport({
     entries,
-    roomId,
+    chatId,
     onStopBot,
     locate,
     olderHint,
 }: {
     entries: readonly TimelineEntry[];
-    roomId: string;
+    chatId: string;
     onStopBot?: (botId: string) => void;
     /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
     locate?: { itemId: string; seq: number } | undefined;
@@ -1188,7 +1188,7 @@ function ThreadViewport({
                         还没有消息。发一句，或 @ 一个 bot。
                     </div>
                 ) : (
-                    <MessageList entries={entries} roomId={roomId} onStopBot={onStopBot} />
+                    <MessageList entries={entries} chatId={chatId} onStopBot={onStopBot} />
                 )}
             </MessageScrollerContent>
         </MessageScrollerViewport>
@@ -1312,20 +1312,20 @@ function MentionMenu({
 
 function Composer({
     conversation,
-    roomId,
+    chatId,
     running,
     extras,
     above,
 }: {
     conversation: ReturnType<typeof conversationOf>;
-    roomId: string;
+    chatId: string;
     running: boolean;
     /** 输入框底栏那一行（上下文 / 模型 / 作业）—— 壳层给，surface 只负责摆位置 */
     extras?: React.ReactNode;
     /** 输入框**上方**的块（工作流的 bot 参数卡）—— 与待发附件同一区域，在这儿最近 */
     above?: React.ReactNode;
 }) {
-    const draft = useDraft(roomId, 'composer');
+    const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
     /** `/workflow/...` 命令的失败提示（成功就直接跳走，不留在页面上） */
     const [slashNote, setSlashNote] = React.useState('');
@@ -1335,28 +1335,27 @@ function Composer({
      * 为什么不再是 `textareaRef`：`<textarea>` 只能整份换文本，而技能命令要变成**一个节点**（chip）。
      */
     const editorRef = React.useRef<ComposerEditorHandle | null>(null);
-    const candidates = useMentionCandidates(roomId);
+    const candidates = useMentionCandidates(chatId);
     /** 技能清单（`+` 菜单与 `/skill:` 补全共用；按房间缓存，只拉一次） */
-    const skills = useSkills(roomId);
+    const skills = useSkills(chatId);
     // 底栏的「当前对话对象」读这里：输入框里 @ 谁就跟谁（发送后 draft 清空 → 自动回主 bot）
     React.useEffect(() => {
-        setComposerMentions(roomId, mentionIdsOf(draft.text, candidates));
-    }, [draft.text, candidates, roomId]);
+        setComposerMentions(chatId, mentionIdsOf(draft.text, candidates));
+    }, [draft.text, candidates, chatId]);
     // 粘贴 / 拖拽 / 选图：上传在**发送之前**（失败的图还能重试，不会变成气泡里的裂图）
-    const attachments = useComposerAttachments(conversation, roomId);
+    const attachments = useComposerAttachments(conversation, chatId);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
     // 贴了图、但当前模型不收图 —— 发之前就说清楚，别等上游 400（服务端也会兜一层）
-    const rooms = useRooms();
+    const rooms = useChats();
     const providers = useProviders();
     const visionModelKey = useVisionModelKey();
     // 模型键在**角色**上（房间级 modelKey 已于 2026-11-27 退役）：
     // 取这个房间主成员对应的机器人配置，没有就空串（= 跟随默认模型）
     const botProfiles = useBotProfiles();
-    const room = rooms.find((item) => item.id === roomId);
+    const room = rooms.find((item) => item.id === chatId);
     const modelKeyOfRoom =
         // 成员可能是实例 id（`bot-<领域>`）：优先用它带的 profileId，老库没有就退回 botId
-        botProfiles.find((profile) => profile.id === (room?.members[0]?.profileId ?? room?.members[0]?.botId))
-            ?.modelKey ?? '';
+        botProfiles.find((profile) => profile.id === room?.botId)?.modelKey ?? '';
     // read_image 优先用全局 visionModel；没配置才看当前模型。当前模型只收文字
     // 不再等于「图不可读」—— 只要 visionModel 是 image-capable 就仍然能读。
     const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfRoom;
@@ -1407,11 +1406,22 @@ function Composer({
     const [templates, setTemplates] = React.useState<{ id: string; name: string }[]>([]);
     React.useEffect(() => {
         if (slashQuery === null || templates.length > 0) return;
-        void diy2.workflow
-            .templates()
+        void diy2.flow
+            .specList()
             .then((result) => {
-                const rows = (result as { rows?: unknown[] }).rows ?? [];
-                setTemplates(rows as { id: string; name: string }[]);
+                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
+                // （库里改过的 + 内置的，服务端给两份）。
+                const data = result as {
+                    specs?: { id: string; name: string }[];
+                    builtin?: { id: string; name: string }[];
+                };
+                const seen = new Set<string>();
+                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
+                    if (seen.has(row.id)) return false;
+                    seen.add(row.id);
+                    return true;
+                });
+                setTemplates(rows);
             })
             .catch(() => undefined);
     }, [slashQuery, templates.length]);
@@ -1525,8 +1535,10 @@ function Composer({
             }
             setSlashNote('');
             setSubmitting(true);
-            void diy2.workflow
-                .start({ taskId: roomId, templateId, speech, originRoomId: roomId })
+            void diy2.flow
+                // 2026-12-14（#73）：旧 `workflow.start` 已删，改走 `flow.start`。
+                // title 在 flow 侧是必填，沿用旧壳的截断规则（首 24 字）。
+                .start({ taskId: chatId, title: speech.slice(0, 24), speech, specId: templateId })
                 .then((result) => {
                     draft.clearIfMatches(text);
                     const runId = (result as { runId?: string }).runId ?? '';
@@ -1861,11 +1873,22 @@ function PlusMenu({
 
     React.useEffect(() => {
         if (!open || stage !== 'workflow' || templates.length > 0) return;
-        void diy2.workflow
-            .templates()
+        void diy2.flow
+            .specList()
             .then((result) => {
-                const rows = (result as { rows?: unknown[] }).rows ?? [];
-                setTemplates(rows as { id: string; name: string }[]);
+                // 2026-12-14（#73）：旧 `workflow.templates` 已删；清单改从 `flow.specList` 拿
+                // （库里改过的 + 内置的，服务端给两份）。
+                const data = result as {
+                    specs?: { id: string; name: string }[];
+                    builtin?: { id: string; name: string }[];
+                };
+                const seen = new Set<string>();
+                const rows = [...(data.specs ?? []), ...(data.builtin ?? [])].filter((row) => {
+                    if (seen.has(row.id)) return false;
+                    seen.add(row.id);
+                    return true;
+                });
+                setTemplates(rows);
             })
             .catch(() => undefined);
     }, [open, stage, templates.length]);
@@ -2059,7 +2082,7 @@ export function ShadcnSurface({
                 answered: state.answered,
                 turns: state.turns,
                 // 本房间的 bot 显示名统一成 `bot`（用户 2026-12-10：「发给：」要显示 bot 名）
-                roomId: targetId,
+                chatId: targetId,
             }),
         [
             state.items,
@@ -2185,14 +2208,14 @@ export function ShadcnSurface({
                 // 滚动由 TraceLedger **自己**管：它里面的表格才是真正要滚的那层（上面还有筛选/排序条），
                 // 所以在那边接 MessageScroller（跟对话面同一套：贴底跟随 + 回到底部的箭头）。
                 <div className="min-h-0 flex-1 overflow-hidden">
-                    <TraceLedger roomId={targetId} prompts={turnPrompts} tools={toolItems} />
+                    <TraceLedger chatId={targetId} prompts={turnPrompts} tools={toolItems} />
                 </div>
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">
                         <ThreadViewport
                             entries={entries}
-                            roomId={targetId}
+                            chatId={targetId}
                             onStopBot={stopBot}
                             locate={locate}
                             olderHint={olderHint}
@@ -2217,11 +2240,11 @@ export function ShadcnSurface({
                 11-26 删 astryx 时随它一起消失，全仓零引用 —— 界面上「谁在等你 / 谁没动」
                 就再没地方说了。位置按 d523bf81 定的口径：房间级唯一收容处，在底部一条。 */}
             <div className="px-4">
-                <ChatStatusBar roomId={targetId} surfaceId="shadcn" />
+                <ChatStatusBar chatId={targetId} surfaceId="shadcn" />
             </div>
             <Composer
                 conversation={conversation}
-                roomId={targetId}
+                chatId={targetId}
                 running={state.running}
                 extras={composerExtras}
                 above={
@@ -2232,7 +2255,7 @@ export function ShadcnSurface({
                             <div data-live-status>
                                 <LiveStatusLine
                                     entry={liveEntry}
-                                    roomId={targetId}
+                                    chatId={targetId}
                                     {...(liveEntry.author === undefined ? {} : { name: liveEntry.author.name })}
                                     onStopBot={stopBot}
                                 />

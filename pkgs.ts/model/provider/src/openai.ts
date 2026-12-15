@@ -21,7 +21,7 @@ import type { TrafficPort } from './types.js';
 
 /** `AssistantContent` 是 `string | parts[]` 的联合；要 push 就必须用数组那一半 */
 type AssistantContentParts = Exclude<AssistantContent, string>;
-import type { ChatMessage, ChatOptions, LlmPort, SessionDelta } from '@diy-agent/session';
+import type { ChatMessage, ChatOptions, LlmPort, SessionDelta } from './types.js';
 import {
     ensureReasoningReplay,
     isDeepSeekWire,

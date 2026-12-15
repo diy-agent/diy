@@ -8,13 +8,14 @@ import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageMo
 import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 
-import { runAgent, type RunOptions } from '../../src/agent';
-import type { Compactor } from '../../src/compaction';
+import { runAgent, type RunOptions } from '@diy-agent/agent';
+import type { Compactor } from '@diy-agent/agent';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
-import type { AttachmentReader } from '../../src/session-images';
-import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
+import { buildRoomTools } from '@diy-agent/room-tools';
+import type { AttachmentReader } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '@diy-agent/agent';
 
 export const BOT_A: Bot = {
     // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行
@@ -86,7 +87,8 @@ export function makeRoom(
     options: {
         hang?: boolean;
         reply?: (bot: Bot) => string;
-        members?: Chat['members'];
+        /** 这个房的那个 bot（2026-12-14 #73：成员表删了，单值） */
+        botId?: string;
         store?: Store;
         /** 重启场景：用落库的那份 spec（名字/模型都是上次改过的值） */
         spec?: Chat;
@@ -162,7 +164,7 @@ export function makeRoom(
         id: 'room:1',
         type: 'project',
         data: { name: 'demo' },
-        members: options.members ?? [{ botId: BOT_A.id, primary: true }, { botId: BOT_B.id }],
+        botId: options.botId ?? BOT_A.id,
     };
     /*
      * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问
@@ -272,6 +274,9 @@ export function makeRoom(
     const room = new BotRuntime({
         spec,
         store,
+        // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
+        domainStore: store,
+        buildTools: buildRoomTools,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
         // 身份：fixture 里那两个用它们的名字（与 server 一样「名字现算不存」）；
         // 其余行退成 `bot`（用户 2026-12-09：本 room 里就叫 bot）

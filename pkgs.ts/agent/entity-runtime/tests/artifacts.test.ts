@@ -8,9 +8,9 @@
 //     要挂到具体条目上，agent 显式用 `work_artifact`（2026-12-13）
 import { describe, expect, it } from 'vitest';
 
-import { artifactLabel, detectArtifacts } from '../src/artifacts';
+import { artifactLabel, detectArtifacts } from '@diy-agent/work';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import { workArtifactTool } from '../src/tools/artifacts';
+import { workArtifactTool } from '../../room-tools/src/artifacts';
 
 /** 建任务的最小输入（字段与 store.saveTask 的 TaskInput 一致） */
 function task(id: string) {
@@ -267,7 +267,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-f'));
-        const tool = workArtifactTool({ store, roomId: 'task-f' });
+        const tool = workArtifactTool({ store, chatId: 'task-f' });
         return { store, tool };
     };
 

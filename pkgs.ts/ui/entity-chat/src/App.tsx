@@ -7,9 +7,9 @@ import { ComposerBar } from './components/ComposerBar';
 import { TaskPanel } from './components/TaskPanel';
 import { Sidebar } from './components/Sidebar';
 import { type Chat } from './model';
-import { actions, useError, useLoaded, useMarkRoomRead, useSelectedRoom } from './store';
+import { actions, useError, useLoaded, useMarkChatRead, useSelectedChat } from './store';
 import { useSurfaceId } from './surface';
-import { useRoomDialogs } from './useRoomDialogs';
+import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
 import { Button } from '@diy-agent/ui-shadcn';
 
@@ -109,20 +109,20 @@ export function App({
     // 别的房间来了消息、某个房间多了个待答提问、侧栏换了个高亮 —— 都会把整个 App
     // 连同侧栏、三个 nav 块一起重渲一遍。
     //
-    // `useSelectedRoom` 的快照是 `rooms` 数组里的那个元素：rename / 改状态时会换新对象
+    // `useSelectedChat` 的快照是 `rooms` 数组里的那个元素：rename / 改状态时会换新对象
     // （`refresh` 整份换新），所以「侧栏已改名、头部不动」那个老毛病不会因为去掉整份
     // 快照而回来。
     const loaded = useLoaded();
     const error = useError();
-    const room = useSelectedRoom();
+    const room = useSelectedChat();
     /**
      * 未读水位：「这个房间开着且页面可见」就报到最后一条（含新到达的）—— 判据在 hook 里。
      * 没挂到别的组件上是因为它是**页面级**的事实（哪一页被看），与具体表面无关。
      */
-    useMarkRoomRead(room?.id);
-    // 弹窗（新建项目 / 建任务 / 加成员 / 设置 / 删房间 / 换模型）整体在 useRoomDialogs 里：
+    useMarkChatRead(room?.id);
+    // 弹窗（新建项目 / 建任务 / 加成员 / 设置 / 删房间 / 换模型）整体在 useChatDialogs 里：
     // 工作台要用同一套，状态不能长在这一层。
-    const dialogs = useRoomDialogs();
+    const dialogs = useChatDialogs();
     // 选哪一面：状态在 `surface.ts` 的模块 store（宿主也要画那几颗 tab，见那里的注释）
     const [surfaceId] = useSurfaceId();
 
@@ -141,7 +141,7 @@ export function App({
     const [taskPanelOpen, setTaskPanelOpen] = React.useState(false);
     // 传给侧栏的回调必须 stable：`Sidebar` 把它们放进 `useMemo` 的 host，再传给每一行；
     // 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
-    // useRoomDialogs 返回的动作本身已经是 useCallback，直接透传即可。
+    // useChatDialogs 返回的动作本身已经是 useCallback，直接透传即可。
     const { openProject, openTask, requestDelete, openSettings } = dialogs;
     const onCreateProject = openProject;
     const onCreateTask = openTask;

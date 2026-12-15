@@ -11,9 +11,6 @@
       "path": "pkgs.ts/core/service"
     },
     {
-      "path": "pkgs.ts/agent/talk"
-    },
-    {
       "path": "pkgs.ts/agent/context"
     },
     {
@@ -26,25 +23,7 @@
       "path": "pkgs.ts/core/rpc"
     },
     {
-      "path": "pkgs.ts/remote/link"
-    },
-    {
-      "path": "pkgs.ts/remote/hub"
-    },
-    {
       "path": "pkgs.ts/core/facts"
-    },
-    {
-      "path": "pkgs.ts/core/persistence"
-    },
-    {
-      "path": "pkgs.ts/ui/kit"
-    },
-    {
-      "path": "pkgs.ts/agent/session"
-    },
-    {
-      "path": "pkgs.ts/agent/store-jsonl"
     },
     {
       "path": "pkgs.ts/agent/tools"
@@ -53,19 +32,16 @@
       "path": "pkgs.ts/agent/code-runtime"
     },
     {
-      "path": "pkgs.ts/flow_backup"
-    },
-    {
-      "path": "pkgs.ts/ui/workbench"
+      "path": "pkgs.ts/agent/work"
     },
     {
       "path": "pkgs.ts/ui/workbench-shell"
     },
     {
-      "path": "pkgs.ts/ui/devtools-traffic"
+      "path": "pkgs.ts/model/catalog"
     },
     {
-      "path": "pkgs.ts/model/catalog"
+      "path": "pkgs.ts/model/runtime"
     },
     {
       "path": "pkgs.ts/agent/protocol"
@@ -75,6 +51,9 @@
     },
     {
       "path": "pkgs.ts/agent/entity-runtime"
+    },
+    {
+      "path": "pkgs.ts/agent/agent"
     },
     {
       "path": "pkgs.ts/ui/chat-core"

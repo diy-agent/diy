@@ -18,10 +18,10 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { runAgent } from '../src/agent';
-import { contextWithSpan, startTurnSpan } from '../src/tracing';
-import { modelOf } from '../src/providers';
-import type { Bot } from '../src/types';
+import { runAgent } from '@diy-agent/agent';
+import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
+import { modelOf } from '@diy-agent/model-runtime';
+import type { Bot } from '@diy-agent/agent';
 import { useModelHome, type ModelHome } from './support/model-home';
 
 const bot: Bot = {

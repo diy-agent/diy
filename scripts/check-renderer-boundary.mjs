@@ -7,10 +7,10 @@
 //     → 包入口 barrel 带出 run-registry → @diy-agent/tools/shell/run → node:child_process
 //     → 后者**模块顶层**读 process.platform。
 //
-// 为什么 tsc / oxlint / check-os-boundary 都抓不到：
+// 为什么 tsc / oxlint / 文本正则扫描都抓不到：
 //   · tsc 只做类型检查，看不出「运行时会不会求值到」
 //   · oxlint 不分析跨包 import 图
-//   · check-os-boundary 是**文本正则**扫令牌，而这次的 process.platform 在 node_modules 深处，
+//   · 文本正则扫令牌抓不到：这次的 process.platform 在 node_modules 深处，
 //     源码里只有一行 `export * from "@diy-agent/jobs"` —— 字面上完全干净
 // ⇒ 需要**真遍历 import 图**。
 //
@@ -40,8 +40,8 @@ const BUILTIN = new Set([...builtinModules, ...builtinModules.map((m) => "node:"
 
 /** 入口：renderer 的根文件（页面从这里开始渲染） */
 const ENTRIES = [
-    "apps/diy-app/src/renderer_solid/main.tsx",
-    "apps/diy-app/src/renderer_solid/index.tsx",
+    // 2026-12-14（#73）：diy-app（Electron renderer）已删，入口换成 diy2 的前端。
+    "apps/diy2/src/main.tsx",
     "pkgs.ts/ui/bot-config/src/renderer.ts",
 ];
 
@@ -158,7 +158,9 @@ function auditBarrels() {
 const arg = process.argv[2];
 if (arg === "--self-test") {
     // 注入事故链：把一个 renderer 可达的转发层改成 barrel 引用，断言脚本能抓到
-    const probe = join(ROOT, "apps/diy-app/src/shared/run-view.ts");
+    // 2026-12-14（#73）：diy-app 已删，旧事故形态（shared/run-view → jobs barrel）没等价物，
+    // 探针继续指向一个真实 renderer 入口；不含 `./run-status` 引用时 self-test 会自行跳过。
+    const probe = join(ROOT, "apps/diy2/src/main.tsx");
     if (!isFile(probe)) { console.error("self-test 跳过：探针文件不存在"); process.exit(0); }
     const { writeFileSync } = await import("node:fs");
     const original = readFileSync(probe, "utf-8");

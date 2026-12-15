@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { BatchRecord } from '../src/db';
-import { unitBoard, unitPoolLines, type UnitFacts } from '../src/units';
+import { unitBoard, unitPoolLines, type UnitFacts } from '@diy-agent/work';
 
 /** 造一条工作（board 只用 id / title / status / seq / accept；其余字段有缺省） */
 function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {

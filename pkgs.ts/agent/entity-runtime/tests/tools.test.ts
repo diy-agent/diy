@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildRoomTools, DEFAULT_BASH_TIMEOUT_MS } from '../src/tools/index';
+import { buildRoomTools, DEFAULT_BASH_TIMEOUT_MS } from '../../room-tools/src/index';
 
 /** ToolSet 里的 execute 签名带 SDK 参数，测试只喂输入 */
 type Executable = { execute: (input: unknown) => Promise<unknown> };

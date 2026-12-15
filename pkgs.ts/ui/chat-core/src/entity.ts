@@ -1,23 +1,22 @@
 // entity.ts —— 容器参与者的纯函数（委托给 protocol，前端不另写一份规则）。
 //
-// 词表：Chat 是容器（项目/任务/股票…都行）；Bot 是身份；ChatMember 是它在这个房间里的绑定；
+// 词表：Chat 是容器（项目/任务/股票…都行）；Bot 是身份；一个容器只有一个 bot（`chat.botId`）；
 // BotSession 是 bot 在某个 room 里的那条原生对话（后端概念，前端不需要）。
 
-import { answeringMemberOf, botIdsOf, botsOf as botsInRoom } from '@diy-agent/protocol';
 import type { Bot, ChatLike, ChatView } from './types';
 
-/** 默认应答的 bot：没有 @ 时只有它说话（= 房间里唯一的那个 bot） */
+/** 默认应答的 bot：没有 @ 时只有它说话（= 容器那个 bot） */
 export function answeringBotOf(room: ChatLike, bots: Record<string, Bot>): Bot | undefined {
-    const member = answeringMemberOf(room);
-    return member === undefined ? undefined : bots[member.botId];
+    return bots[room.botId];
 }
 
 export function botsOf(room: ChatLike, bots: Record<string, Bot>): Bot[] {
-    return botsInRoom(room, bots);
+    const bot = bots[room.botId];
+    return bot === undefined ? [] : [bot];
 }
 
 export function memberIdsOf(room: ChatLike): string[] {
-    return botIdsOf(room);
+    return [room.botId];
 }
 
 /**

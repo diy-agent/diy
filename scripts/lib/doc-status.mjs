@@ -1,6 +1,7 @@
 // scripts/lib/doc-status.mjs —— 文档「状态 / 出处」的解析口径（一份实现，三处用）
 //
-// 为什么单独抽出来：`docs.index` 的 `status` 字段（apps/diy-app/src/main/services/docs-index.ts）
+// 为什么单独抽出来：`docs.index` 的 `status` 字段（原实现是已删除的 diy-app docs-index.ts；
+// 2026-12-14 #73 删了那份代码，现由 diy2 的 repo-files / docs 索引消费同一份口径）
 // 已经在做启发式抽取，而这条护栏要按同一口径判「状态行有没有 / 合不合法」。两处各写一份
 // 正则 = 迟早出现「索引里显示定稿、护栏说没状态」。
 //

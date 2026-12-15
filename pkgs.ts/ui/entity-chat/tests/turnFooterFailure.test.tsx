@@ -27,7 +27,7 @@ const STALLED = { type: 'stalled', awaiting: 'model-stream', idleMs: 323_000 } a
 describe('TurnFooter 的失败卡', () => {
     it('失联：卡上有说明 + 重试（不只是一行「本轮失联」）', () => {
         const html = renderToStaticMarkup(
-            <TurnFooter entry={entryWithReason(STALLED)} roomId="r1" retryText="继续做" />,
+            <TurnFooter entry={entryWithReason(STALLED)} chatId="r1" retryText="继续做" />,
         );
         expect(html).toContain('没进展');
         expect(html).toContain('重试');
@@ -35,7 +35,7 @@ describe('TurnFooter 的失败卡', () => {
 
     it('正文里已经有错误条目时不再补一张（同一件事说两遍）', () => {
         const html = renderToStaticMarkup(
-            <TurnFooter entry={entryWithReason(STALLED)} roomId="r1" retryText="继续做" failureCard={false} />,
+            <TurnFooter entry={entryWithReason(STALLED)} chatId="r1" retryText="继续做" failureCard={false} />,
         );
         expect(html).toContain('本轮失联');
         // 页脚的 title 里还有那句 detail，所以判据看「有没有第二张卡」：alert 的数量
@@ -44,7 +44,7 @@ describe('TurnFooter 的失败卡', () => {
 
     it('正常收尾（completed）不出卡', () => {
         const html = renderToStaticMarkup(
-            <TurnFooter entry={entryWithReason({ type: 'completed' })} roomId="r1" retryText="继续做" />,
+            <TurnFooter entry={entryWithReason({ type: 'completed' })} chatId="r1" retryText="继续做" />,
         );
         expect(html).not.toContain('重试');
     });

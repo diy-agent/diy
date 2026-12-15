@@ -7,7 +7,7 @@
 //      会被判「保留区比全文还长」而**无可压**（第一次实现就是这么白配的）。
 
 import { describe, expect, it } from 'vitest';
-import { simpleCompactor, type TranscriptEntry } from '../src/compaction';
+import { simpleCompactor, type TranscriptEntry } from '@diy-agent/agent';
 
 function entry(turn: number, text: string): TranscriptEntry {
     return {

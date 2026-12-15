@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { instrumentDb } from '../src/db-tracing';
-import { contextWithSpan, startTurnSpan } from '../src/tracing';
+import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
 
 const spans = new InMemorySpanExporter();
 let provider: TracerProvider;

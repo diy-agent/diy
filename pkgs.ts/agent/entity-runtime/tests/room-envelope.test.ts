@@ -21,8 +21,8 @@ import type { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import type { AgentEvent } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import type { AgentEvent } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
 /** 每次 run 收到的上下文（按轮次追加） */
@@ -139,7 +139,7 @@ describe('a4：机器事件进 notify，不进 chat', () => {
             run: { id: 'run-1' },
         } as unknown as JobDoneEvent;
 
-        expect(h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
+        expect(h.room.notifyJobDone({ chatId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
         await waitFor(() => h.runs.length > 0);
 
         const run = captureRuns(h).at(-1)!;
@@ -180,7 +180,7 @@ describe('a3：跨房间消息看得出属于哪个房间', () => {
         await h.room.say({
             text: '那边跑完了，你接着看',
             author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
-            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            origin: { chatId: 'room:other', botId: BOT_B.id, name: '别的任务' },
         });
         const run = captureRuns(h).at(-1)!;
         const item = userTexts(run)
@@ -262,7 +262,7 @@ describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信�
         await h.room.say({
             text: '那边跑完了',
             author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
-            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            origin: { chatId: 'room:other', botId: BOT_B.id, name: '别的任务' },
             recipients: [BOT_A.id],
         });
         await waitFor(() => h.runs.length > 0);
@@ -280,7 +280,7 @@ describe('a1/a3 回归：非收件人 ingest / 崩溃重投 也要是合法信�
         void h.room.say({
             text: '那边跑完了',
             author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
-            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            origin: { chatId: 'room:other', botId: BOT_B.id, name: '别的任务' },
             recipients: [BOT_A.id],
         });
         await waitFor(() => h.runs.length > 0);
@@ -369,7 +369,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
         await h.room.say({
             text: '那边跑完了',
             author: { id: BOT_B.id, name: BOT_B.name, color: BOT_B.color, role: 'bot' },
-            origin: { roomId: 'room:other', botId: BOT_B.id, name: '别的任务' },
+            origin: { chatId: 'room:other', botId: BOT_B.id, name: '别的任务' },
             recipients: [BOT_A.id],
         });
         await waitFor(() => h.modelCalls.length > 0, 5000);
@@ -400,7 +400,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
             },
             run: { id: 'run-1' },
         } as unknown as JobDoneEvent;
-        expect(h.room.notifyJobDone({ roomId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
+        expect(h.room.notifyJobDone({ chatId: h.room.id, botId: BOT_A.id }, event)).toBe(true);
         await waitFor(() => h.modelCalls.length > 0, 5000);
 
         const texts = promptUserTexts(h.modelCalls[0]!).filter((text) => text.includes('job-done'));
@@ -425,7 +425,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
                 projectId: 'proj:test',
                 body: '第一版正文',
             } as Record<string, unknown>,
-            members: [{ botId: BOT_A.id, primary: true }],
+            botId: BOT_A.id,
         };
         const h = makeRoom({
             realAgent: true,

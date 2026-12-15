@@ -10,7 +10,7 @@
 import { generateText } from 'ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { modelOf } from '../src/providers';
+import { modelOf } from '@diy-agent/model-runtime';
 import { useModelHome, type ModelHome } from './support/model-home';
 
 interface Captured {

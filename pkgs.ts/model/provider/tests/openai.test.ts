@@ -9,7 +9,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage, SessionDelta } from '@diy-agent/session';
+import type { ChatMessage, SessionDelta } from '../src/types.js';
 import {
     DEFAULT_MODEL_ID,
     LlmProviderError,
@@ -18,7 +18,6 @@ import {
     type UsageDelta,
 } from '../src/index.js';
 import { toolCallDeltaOf, toolResultDeltaOf } from '../src/openai.js';
-import { createSession } from '@diy-agent/session';
 
 const BASE_URL = 'https://example.invalid/v1';
 
@@ -321,16 +320,21 @@ describe('工具调用转发（##514 第 2 步）', () => {
         expect(toolCallDeltaOf({ toolCallId: 'c4', input: null })).toBeUndefined();
     });
 
-    it('接进 session：tool-call 落成 tool-call 消息，args 已解析回对象', async () => {
+    // 2026-12-14：原来这条走 `createSession`（会话内核），那个包已删 —— 改成直接消费
+    // `LlmPort.chat()` 的增量流（本包就是它的实现方，这才是本包该守的边界）。
+    it('接进 LlmPort：tool-call 增量流（上游 part → SessionDelta）', async () => {
         const fake = fakeFetch(() => sseResponse(toolCallChunks()));
-        const session = createSession({ id: 's1', llm: provider(fake.fetch) });
-        for await (const _delta of session.send('读一下 a.txt')) {
-            // 只关心落盘的消息
+        const deltas: SessionDelta[] = [];
+        for await (const delta of provider(fake.fetch).chat([{ role: 'user', text: '读一下 a.txt' }])) {
+            deltas.push(delta);
         }
-        const call = session.messages.find((message) => message.type === 'tool-call');
-        expect(call?.data).toEqual({ tool: { name: 'read', args: { path: 'a.txt' }, id: 'call_1' } });
-        // 调用前没有正文 ⇒ 不该凭空造一条 agent-trace
-        expect(session.messages.some((message) => message.type === 'agent-trace')).toBe(false);
+        expect(deltas.find((delta) => delta.type === 'tool-call')).toMatchObject({
+            type: 'tool-call',
+            id: 'call_1',
+            name: 'read',
+        });
+        // 调用前没有正文 ⇒ 流里不该出现 text 增量
+        expect(deltas.some((delta) => delta.type === 'text')).toBe(false);
     });
 
     it('入向映射：tool-call / tool-result 真的出现在请求体里（第二轮模型才看得到结果）', async () => {
