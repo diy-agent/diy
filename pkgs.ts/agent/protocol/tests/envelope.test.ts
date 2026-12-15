@@ -34,8 +34,8 @@ function notice(kind: string, botId?: string): Item {
 }
 
 describe('eventScopeOf', () => {
-    it('老条目按今天的行为派生：chat=room、tool=trace、error=ui', () => {
-        expect(eventScopeOf(chat('你好'))).toBe('room');
+    it('老条目按今天的行为派生：chat=public、tool=trace、error=ui', () => {
+        expect(eventScopeOf(chat('你好'))).toBe('public');
         expect(
             eventScopeOf({
                 id: 'tool-1',
@@ -58,6 +58,10 @@ describe('eventScopeOf', () => {
                 data: { message: '失败' },
             }),
         ).toBe('ui');
+    });
+
+    it('旧数据里 scope: room（Room → Chat 改名前的落库值）读作 public', () => {
+        expect(eventScopeOf({ ...chat('你好'), scope: 'room' as never })).toBe('public');
     });
 
     it('notice：只有作业收口进「只有它自己」，其余都是「只有人」', () => {
