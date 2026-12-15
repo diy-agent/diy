@@ -794,7 +794,7 @@ function flowOf(): ReturnType<typeof createFlowHost> {
                 author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
                 kind: 'system',
                 recipients: [bot.id],
-                scope: 'room',
+                scope: 'public',
                 ...(meta === undefined ? {} : { workflow: meta }),
                 awaitRecipients: false,
             });

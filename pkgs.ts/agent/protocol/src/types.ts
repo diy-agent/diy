@@ -185,7 +185,7 @@ export type EventSource =
  *
  * 判据只有一条：**谁需要据此改变行为**（不是「错了多严重」）。
  */
-export type EventScope = 'trace' | 'self' | 'room' | 'ui';
+export type EventScope = 'trace' | 'self' | 'public' | 'ui';
 
 /**
  * 工作流元数据（2026-12-03）：这条消息属于哪次运行的**哪个工件、哪一步**。
@@ -535,10 +535,13 @@ export type Item =
  * 那条改动得显式落字段（见 `docs/demo/2026-11-30-event-envelope.html`）。
  */
 export function eventScopeOf(item: Item): EventScope {
-    if (item.scope !== undefined) return item.scope;
+    if (item.scope !== undefined) {
+        // 旧数据：2026-12-14 之前落库的 `scope: 'room'`（Room → Chat 改名）读作 `public`
+        return (item.scope as string) === 'room' ? 'public' : item.scope;
+    }
     switch (item.type) {
         case 'chat':
-            return 'room';
+            return 'public';
         case 'tool':
             return 'trace';
         case 'reasoning':

@@ -714,7 +714,7 @@ export function buildTimeline(
             kind: 'assistant',
             turnId: request.turnId ?? '',
             // 提问卡片是交互消息：全房可见，不叫醒谁
-            visibility: { scope: 'room', members: [] },
+            visibility: { scope: 'public', members: [] },
             ...(bot === undefined
                 ? {}
                 : { author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' as const } }),
@@ -778,7 +778,7 @@ export function buildTimeline(
             kind: 'typing',
             turnId,
             // 占位条目还没条目可读：等真条目到了会换成它的可见性
-            visibility: { scope: 'room', members: [] },
+            visibility: { scope: 'public', members: [] },
             ...(bot === undefined
                 ? {}
                 : { author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' as const } }),
@@ -838,7 +838,7 @@ export function buildTimeline(
             kind: 'notice',
             turnId,
             // 「人按了停止」是房间可见的事实（模型就算知道也不需要为它做什么）
-            visibility: { scope: 'room', members: [] },
+            visibility: { scope: 'public', members: [] },
             parts: [{ kind: 'text', text: note.text }],
             streaming: false,
             deliveries: [],

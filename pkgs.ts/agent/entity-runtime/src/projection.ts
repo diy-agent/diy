@@ -157,7 +157,7 @@ export class Projector {
             type: 'chat',
             // bot 自己说的话：房间可见；不叫醒任何人（结论不唤醒别人）
             source: sourceOf(this.author),
-            scope: 'room',
+            scope: 'public',
             target: { how: 'explicit', members: [] },
             data: { text: '' },
         };

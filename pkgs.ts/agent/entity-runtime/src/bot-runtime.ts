@@ -805,7 +805,7 @@ export class BotRuntime {
             type: 'chat',
             // 事件信封：谁发的 / 谁读得到 / 叫醒谁（三件各管各的，不再由 type 推）
             source: sourceOf(input.author),
-            scope: input.scope ?? 'room',
+            scope: input.scope ?? 'public',
             ...(input.workflow === undefined ? {} : { workflow: input.workflow }),
             target: {
                 how: 'mention',
@@ -935,7 +935,7 @@ export class BotRuntime {
             text: input.text,
             author: input.author ?? { id: 'system', name: '系统', color: '#a1a1aa', role: 'system' },
             kind: 'system',
-            scope: 'room',
+            scope: 'public',
             quiet: true,
             /*
              * 交给模型的形态是 **notify**（a4）：它是环境变化，不是谁在跟它说话。

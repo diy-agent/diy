@@ -938,7 +938,7 @@ describe('事件信封（产生侧）', () => {
 
         const item = h.items().find((entry) => entry.type === 'chat');
         expect(item?.source).toEqual({ kind: 'human', id: HUMAN.id, label: HUMAN.name, via: 'ui' });
-        expect(item?.scope).toBe('room');
+        expect(item?.scope).toBe('public');
         // 解析结果当场落库：@ 了谁就只写谁
         expect(item?.target).toMatchObject({ how: 'mention', members: [BOT_B.id] });
     });
@@ -948,7 +948,7 @@ describe('事件信封（产生侧）', () => {
         await h.room.say({ text: '记一笔', author: HUMAN, quiet: true });
 
         const item = h.items().find((entry) => entry.type === 'chat');
-        expect(item?.scope).toBe('room');
+        expect(item?.scope).toBe('public');
         expect(item?.target?.members).toEqual([]);
     });
 });

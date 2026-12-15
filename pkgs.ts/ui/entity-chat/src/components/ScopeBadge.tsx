@@ -11,11 +11,11 @@
 
 import type { EventScope } from '@diy-agent/protocol';
 
-/** 四阶：阶梯（trace → self → room）+ 一条旁支（ui） */
+/** 四阶：阶梯（trace → self → public）+ 一条旁支（ui） */
 const META: Record<EventScope, { glyph: string; label: string; hint: string }> = {
-    trace: { glyph: '◌', label: '只留档', hint: '不进房间、也不进任何模型，只在会话日志里' },
+    trace: { glyph: '◌', label: '只留档', hint: '不进对话、也不进任何模型，只在会话日志里' },
     self: { glyph: '◑', label: '只有它自己', hint: '只有名单上的人读得到，别人不知道' },
-    room: { glyph: '●', label: '全房可见', hint: '房间所有成员下一轮都读得到' },
+    public: { glyph: '●', label: '全员可见', hint: '这个会话的所有成员下一轮都读得到' },
     ui: { glyph: '○', label: '只有人', hint: '界面上看得见，任何模型都读不到' },
 };
 
