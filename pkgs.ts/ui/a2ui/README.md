@@ -39,5 +39,7 @@ entity-chat（宿主，端口）                    @diy-agent/a2ui（实现，�
 ## 测试
 
 `tests/a2ui.test.tsx`：解析、两个 A2UI 围栏、Express 编译、富组件渲染、图表占位、Mermaid 占位。
+`tests/richView.test.tsx`（happy-dom）：空围栏、列表模板内相对 `@path` 回写 / action context、18 个 Basic 组件覆盖、
+简写容错、组件环保护。
 
 字段速查 / 避坑见仓库知识库 `.diy/knowledge/chat/a2ui.md` 与技能 `.agents/skills/a2ui/SKILL.md`。

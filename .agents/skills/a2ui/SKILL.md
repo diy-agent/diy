@@ -47,8 +47,10 @@ TextField · CheckBox · ChoicePicker · Slider · DateTimeInput
 - 数据图表（折线/柱状/饼图/面积/散点/环图/热力/迷你趋势）：写在 `a2ui` JSON 围栏里用富组件
   `Chart`（chartType: bar|line|area|scatter|pie|donut；data + xKey + series）、`Sparkline`、`Heatmap`；
   `a2ui-express` 编译器只认 Basic 18 组件，别在 Express 里写图表。字段见 `chat/a2ui` 知识库。
-- 表格/对比/卡片目前用 Column/Row/Card/List 组合；富组件 catalog（Heading/DataTable/Callout/…）
-  只在「富组件」表面 tab 下渲染，默认表面不认，别往默认消息里写。
+- 表格/对比/卡片可以用 Basic 组件组合，也可以直接写富组件（`a2ui` JSON 围栏里）：
+  `Heading` / `Caption` / `DataTable`（`columns` 支持 `{key,label}` 或字符串、`rows`、可选 `searchable`/`pageSize`）/
+  `ComparisonTable`（`options` + `rows`）/ `Callout` / `Quote` / `SegmentedControl`；
+  默认表面检测到 Basic 之外组件会自动走富组件渲染器，不切 tab 也能显示（`a2ui-express` 不认，只限 JSON 围栏）。
 
 ## 图形（mermaid，普通 Markdown）
 
