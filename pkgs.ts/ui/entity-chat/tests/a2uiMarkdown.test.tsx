@@ -177,3 +177,32 @@ describe('mermaid 围栏（图形走 Markdown 层）', () => {
         expect(html).not.toContain('data-slot="code-block"');
     });
 });
+
+describe('图表富组件（Chart / Sparkline / Heatmap）', () => {
+    it('默认表面遇到 Chart 也自动走富组件渲染器', () => {
+        const chart = JSON.stringify([
+            {
+                version: '1.0',
+                createSurface: {
+                    surfaceId: 'c1',
+                    catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+                    components: [
+                        { id: 'root', component: 'Column', children: ['rev'] },
+                        {
+                            id: 'rev',
+                            component: 'Chart',
+                            chartType: 'bar',
+                            title: '季度营收',
+                            xKey: 'q',
+                            data: [{ q: 'Q1', rev: 120 }],
+                        },
+                    ],
+                },
+            },
+        ]);
+        const html = render('```a2ui\n' + chart + '\n```');
+        expect(html).toContain('data-style="rich"');
+        expect(html).toContain('chart-placeholder');
+        expect(html).toContain('季度营收');
+    });
+});

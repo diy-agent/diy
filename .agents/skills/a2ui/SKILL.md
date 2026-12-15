@@ -44,7 +44,9 @@ TextField · CheckBox · ChoicePicker · Slider · DateTimeInput
 - Button 的 `action` 必填：`{"event":{"name":"…","context":{…}}}`；点一下会把「（UI 操作）name + context」
   发回房间并触发新一轮 —— 别用 Button 当纯装饰；Modal 的 `trigger` 用 Row/Text。
 - 媒体 `url` 只收 `http(s):` / `data:`；别用 base64 内嵌大素材。
-- 数据图表（折线/柱状/饼图）Basic Catalog **没有**；需要时先用 `mermaid` 图形，或等图表 catalog 接入。
+- 数据图表（折线/柱状/饼图/面积/散点/环图/热力/迷你趋势）：写在 `a2ui` JSON 围栏里用富组件
+  `Chart`（chartType: bar|line|area|scatter|pie|donut；data + xKey + series）、`Sparkline`、`Heatmap`；
+  `a2ui-express` 编译器只认 Basic 18 组件，别在 Express 里写图表。字段见 `chat/a2ui` 知识库。
 - 表格/对比/卡片目前用 Column/Row/Card/List 组合；富组件 catalog（Heading/DataTable/Callout/…）
   只在「富组件」表面 tab 下渲染，默认表面不认，别往默认消息里写。
 

@@ -17,6 +17,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { ActionPayload } from '@a2ui/web_core';
 import { Check, Circle, Cpu, Info, Search, Sparkles, Star } from 'lucide-react';
+import { RichChart, RichHeatmap, RichSparkline } from './A2uiChart';
 
 type Comp = Record<string, any>;
 
@@ -671,6 +672,39 @@ export function RichNode({
                         </div>
                     )}
                 </blockquote>
+            );
+        case 'Chart':
+            return (
+                <RichChart
+                    comp={{
+                        ...comp,
+                        data: val(comp.data),
+                        ...(comp.title === undefined ? {} : { title: val(comp.title) }),
+                        ...(comp.xKey === undefined ? {} : { xKey: val(comp.xKey) }),
+                    }}
+                />
+            );
+        case 'Sparkline':
+            return (
+                <RichSparkline
+                    comp={{
+                        ...comp,
+                        values: val(comp.values),
+                        ...(comp.label === undefined ? {} : { label: val(comp.label) }),
+                        ...(comp.value === undefined ? {} : { value: val(comp.value) }),
+                        ...(comp.delta === undefined ? {} : { delta: val(comp.delta) }),
+                    }}
+                />
+            );
+        case 'Heatmap':
+            return (
+                <RichHeatmap
+                    comp={{
+                        ...comp,
+                        data: val(comp.data),
+                        ...(comp.title === undefined ? {} : { title: val(comp.title) }),
+                    }}
+                />
             );
         case 'DataTable':
             return <DataTableNode comp={comp} ctx={ctx} />;

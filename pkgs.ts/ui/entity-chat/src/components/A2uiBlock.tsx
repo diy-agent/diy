@@ -24,6 +24,49 @@ import type { AgentToRendererMessage } from '@a2ui/web_core/v1_0';
 import { useA2uiRenderStyle } from '../a2uiStyle';
 import { RichA2uiView } from './A2uiRichView';
 
+/** Basic Catalog（v1.0）的 18 个组件名：出现别的（Chart / Heading / DataTable …）就走富组件渲染器。 */
+const BASIC_COMPONENTS = new Set([
+    'Text',
+    'Image',
+    'Icon',
+    'Video',
+    'AudioPlayer',
+    'Row',
+    'Column',
+    'List',
+    'Card',
+    'Tabs',
+    'Modal',
+    'Divider',
+    'Button',
+    'TextField',
+    'CheckBox',
+    'ChoicePicker',
+    'Slider',
+    'DateTimeInput',
+]);
+
+/**
+ * 消息里有没有「Basic Catalog 之外」的东西（富组件 / 图表 / 别的 catalogId）？
+ * 有的话默认表面也回退到 RichA2uiView —— 这样 bot 在普通聊天里写 `Chart` 就能出图，
+ * 不用切到「富组件」tab。
+ */
+function needsRichView(messages: AgentToRendererMessage[]): boolean {
+    for (const message of messages as unknown as Array<Record<string, any>>) {
+        const create = message['createSurface'];
+        if (create?.catalogId !== undefined && create.catalogId !== basicCatalog.id) return true;
+        for (const list of [create?.components, message['updateComponents']?.components]) {
+            if (
+                Array.isArray(list) &&
+                list.some((c: any) => typeof c?.component === 'string' && !BASIC_COMPONENTS.has(c.component))
+            ) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /** v1.0 信封的合法顶层键（与 web_core 的 AgentToRendererMessageSchema 对齐） */
 const ENVELOPE_KEYS = [
     'createSurface',
@@ -70,14 +113,15 @@ export function A2uiBlock({
     fallback?: React.ReactNode;
 }) {
     const style = useA2uiRenderStyle();
+    const rich = style === 'rich' || needsRichView(messages);
     const [surfaces, setSurfaces] = React.useState<SurfaceModel<ReactCatalogComponent>[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
     const onActionRef = React.useRef(onAction);
     onActionRef.current = onAction;
 
     React.useEffect(() => {
-        // 富组件表面用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。
-        if (style === 'rich') return;
+        // 富组件表面 / 含富组件·图表的消息用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。
+        if (rich) return;
         const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog], (action) => {
             onActionRef.current?.(action);
         });
@@ -99,9 +143,9 @@ export function A2uiBlock({
             deleted.unsubscribe();
             processor.dispose();
         };
-    }, [messages, style]);
+    }, [messages, rich]);
 
-    if (style === 'rich') {
+    if (rich) {
         return (
             <RichA2uiView
                 messages={messages as unknown as Record<string, unknown>[]}

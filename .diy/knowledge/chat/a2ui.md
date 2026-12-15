@@ -44,6 +44,29 @@ $/stock = {name: "苹果 · AAPL", price: "332.67 USD"}
 - 表面 id 默认自动生成；要指定/更新已有 surface 可写 `surface("id")`。
 - 编译失败 → 显示错误 + 原代码块；JSON 与 Express 的组件 schema 完全一样（同一份 basic/v1 catalog）。
 
+## 图表（Chart / Sparkline / Heatmap · 富组件）
+
+图表写在 **`a2ui` JSON 围栏**里（富组件；默认表面检测到 Basic 之外组件会自动用富组件渲染器，
+`a2ui-express` 编译器只认 Basic 18 组件，别在 Express 里写 Chart）。
+
+- **Chart**（一个组件覆盖常见图）：`chartType`: `bar`（缺省）| `line` | `area` | `scatter` | `pie` | `donut`；
+  `data`: 长表 `[{xKey: 类别/数值, 系列1: 数值, 系列2: 数值}]`；`xKey`: 类别列名；
+  `series`: 可选，缺省自动取除 xKey 外的数值列（可写 `["营收","利润"]` 或 `[{key:"rev",label:"营收"}]`）；
+  可选 `stacked` / `layout:"horizontal"` / `height`（缺省 240）/ `title` / `showLegend` / `showGrid` /
+  `showTooltip` / `showDots` / `format`（`number`|`currency`|`percent`）。
+- **Sparkline**：`values: [数值…]`；可选 `label` / `value` / `delta` / `tone`（positive|negative|default）。
+- **Heatmap**：`data: [{x, y, value}]`；可选 `title` / `format`。
+
+```json
+{"version":"1.0","createSurface":{"surfaceId":"c1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},
+{"version":"1.0","updateComponents":{"surfaceId":"c1","components":[
+  {"id":"root","component":"Column","children":["rev","spark","hm"]},
+  {"id":"rev","component":"Chart","chartType":"bar","title":"季度营收","xKey":"q","data":[{"q":"Q1","rev":120,"profit":30},{"q":"Q2","rev":150,"profit":42}]},
+  {"id":"spark","component":"Sparkline","label":"DAU","values":[12,18,15,22,28],"value":"2.8 万","delta":"+12%","tone":"positive"},
+  {"id":"hm","component":"Heatmap","title":"活跃时段","data":[{"x":"周一","y":"上午","value":3},{"x":"周一","y":"下午","value":8},{"x":"周二","y":"上午","value":5}]}
+]}}
+```
+
 ## 组件速查（Basic Catalog · 18 个 · 必填字段）
 
 Layout 7：`Row` `Column` `List` `Card` `Tabs` `Modal` `Divider`

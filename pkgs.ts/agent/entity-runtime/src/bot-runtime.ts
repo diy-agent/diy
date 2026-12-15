@@ -264,6 +264,9 @@ export const A2UI_HINT_BODY =
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
     'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '**图表**（常见图走富组件）：在 `a2ui` JSON 围栏里写 `Chart`（`chartType`: bar|line|area|scatter|pie|donut；' +
+    '`data` 长表 + `xKey` + 可选 `series`/`stacked`/`height`/`title`）或 `Sparkline`（`values`）/ `Heatmap`（`data:[{x,y,value}]`）；' +
+    '`a2ui-express` 只认 Basic 18 组件，别写图表。' +
     '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**' +
     '（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）；按钮 action 必须写 ' +
     '`"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
