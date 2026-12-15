@@ -35,8 +35,12 @@ export function MermaidBlock({
         return () => observer.disconnect();
     }, []);
 
+    // 每次渲染用新的临时 id：流式输出 / 切明暗时前一次 mermaid.render 可能还没完，
+    // 同名 id 并发会撞 mermaid 的临时容器（报 element not found / 重复 id）。
+    const runRef = React.useRef(0);
     React.useEffect(() => {
         let cancelled = false;
+        const runId = `${id}-${++runRef.current}`;
         setSvg(undefined);
         setError(undefined);
         void (async () => {
@@ -48,7 +52,7 @@ export function MermaidBlock({
                     theme: dark ? 'dark' : 'neutral',
                     fontFamily: 'inherit',
                 });
-                const rendered = await mermaid.render(id, code);
+                const rendered = await mermaid.render(runId, code);
                 if (!cancelled) setSvg(rendered.svg);
             } catch (cause) {
                 if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));

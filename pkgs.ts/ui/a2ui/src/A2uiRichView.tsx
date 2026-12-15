@@ -6,7 +6,7 @@
 // 这个文件用 **同一套 A2UI 1.0 消息** 做一份轻量复刻：
 //   · 18 个 Basic Catalog 组件用 Tailwind + shadcn 语义色重画（更好看，也支持 playground 的 gap/size 参数）；
 //   · 另加几个 playground 的富组件（Heading / Caption / Callout / Quote / DataTable /
-//     ComparisonTable / SegmentedControl / Badge）。
+//     ComparisonTable / SegmentedControl）。
 // 它不接 CopilotKit 的 runtime / 包 —— 只验证「差距是不是在组件层」。
 //
 // 消费的消息与 A2uiBlock 相同（`parseA2uiMessages` 的 1.0 消息数组），
@@ -75,11 +75,15 @@ function setPath(data: any, path: string, value: any): any {
     return root;
 }
 
-/** 把绑定值写回数据模型（没有绑定就忽略：只读展示件）。 */
-function writeBound(ctx: RenderCtx, raw: any, value: unknown): void {
+/** 把绑定值写回数据模型（没有绑定就忽略：只读展示件）。
+ *
+ * 相对路径按 basePath 解析 —— 和 resolveValue 同一套口径；列表模板里的输入控件必须带 basePath，
+ * 否则写到数据模型根上的同名键去了。 */
+function writeBound(ctx: RenderCtx, raw: any, value: unknown, basePath?: string): void {
     const path = bindingPathOf(raw);
     if (path === undefined) return;
-    ctx.setData((prev: any) => setPath(prev, path, value));
+    const full = path.startsWith('/') ? path : `${basePath ?? ''}/${path}`;
+    ctx.setData((prev: any) => setPath(prev, full, value));
 }
 
 function buildSurface(messages: any[]): { components: Map<string, Comp>; data: any; surfaceId: string } {
@@ -111,13 +115,15 @@ function buildSurface(messages: any[]): { components: Map<string, Comp>; data: a
     return { components, data, surfaceId };
 }
 
-function fireAction(ctx: RenderCtx, sourceId: string, spec: any): void {
+function fireAction(ctx: RenderCtx, _sourceId: string, spec: any, basePath?: string): void {
     if (ctx.onAction === undefined || spec === null || spec === undefined) return;
     const event = spec.event ?? spec;
     const name = typeof event?.name === 'string' ? event.name : undefined;
     if (name === undefined) return;
     const context: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(event.context ?? {})) context[key] = resolveValue(value, ctx.data);
+    for (const [key, value] of Object.entries(event.context ?? {})) {
+        context[key] = resolveValue(value, ctx.data, basePath);
+    }
     ctx.onAction({ name, context });
 }
 
@@ -176,7 +182,7 @@ function MdText({ text }: { text: string }) {
 
 // ── 有状态的子组件 ──────────────────────────────────────────────
 
-function TabsNode({ comp, ctx, basePath }: { comp: Comp; ctx: RenderCtx; basePath?: string }) {
+function TabsNode({ comp, ctx, basePath, depth }: { comp: Comp; ctx: RenderCtx; basePath?: string; depth: number }) {
     const tabs = (comp.tabs ?? []) as Array<{ title?: string; child?: string }>;
     const [active, setActive] = React.useState(0);
     const current = tabs[Math.min(active, Math.max(tabs.length - 1, 0))];
@@ -200,18 +206,20 @@ function TabsNode({ comp, ctx, basePath }: { comp: Comp; ctx: RenderCtx; basePat
                 ))}
             </div>
             <div className="pt-2">
-                {current?.child ? <RichNode id={current.child} ctx={ctx} basePath={basePath} /> : null}
+                {current?.child ? (
+                    <RichNode id={current.child} ctx={ctx} basePath={basePath} depth={depth + 1} />
+                ) : null}
             </div>
         </div>
     );
 }
 
-function ModalNode({ comp, ctx, basePath }: { comp: Comp; ctx: RenderCtx; basePath?: string }) {
+function ModalNode({ comp, ctx, basePath, depth }: { comp: Comp; ctx: RenderCtx; basePath?: string; depth: number }) {
     const [open, setOpen] = React.useState(false);
     return (
         <>
             <div className="inline-block cursor-pointer" onClick={() => setOpen(true)}>
-                <RichNode id={comp.trigger} ctx={ctx} basePath={basePath} />
+                <RichNode id={comp.trigger} ctx={ctx} basePath={basePath} depth={depth + 1} />
             </div>
             {open && (
                 <div
@@ -231,7 +239,7 @@ function ModalNode({ comp, ctx, basePath }: { comp: Comp; ctx: RenderCtx; basePa
                                 关闭
                             </button>
                         </div>
-                        <RichNode id={comp.content} ctx={ctx} basePath={basePath} />
+                        <RichNode id={comp.content} ctx={ctx} basePath={basePath} depth={depth + 1} />
                     </div>
                 </div>
             )}
@@ -240,7 +248,10 @@ function ModalNode({ comp, ctx, basePath }: { comp: Comp; ctx: RenderCtx; basePa
 }
 
 function DataTableNode({ comp, ctx }: { comp: Comp; ctx: RenderCtx }) {
-    const columns = (resolveValue(comp.columns, ctx.data) ?? []) as Array<{ key: string; label?: string }>;
+    // columns 容忍简写：字符串 = 列名（key 与 label 同名）
+    const columns = ((resolveValue(comp.columns, ctx.data) ?? []) as Array<string | { key: string; label?: string }>).map(
+        (column) => (typeof column === 'string' ? { key: column } : column),
+    );
     const rows = (resolveValue(comp.rows, ctx.data) ?? []) as Array<Record<string, unknown>>;
     const [query, setQuery] = React.useState('');
     const filtered =
@@ -352,12 +363,15 @@ function ComparisonTableNode({ comp, ctx }: { comp: Comp; ctx: RenderCtx }) {
 
 // ── 节点渲染 ────────────────────────────────────────────────────
 
-function renderChildren(ids: any, ctx: RenderCtx, basePath?: string): React.ReactNode {
+/** 组件树最大深度：模型写错 id 互引（自环 / 环）时不能把整页栈溢出搞崩 */
+const MAX_DEPTH = 50;
+
+function renderChildren(ids: any, ctx: RenderCtx, basePath: string | undefined, depth: number): React.ReactNode {
     if (Array.isArray(ids)) {
         return ids.map((item, index) => {
             const id = typeof item === 'string' ? item : item?.componentId;
             return id === undefined ? null : (
-                <RichNode key={`${String(id)}-${index}`} id={String(id)} ctx={ctx} basePath={basePath} />
+                <RichNode key={`${String(id)}-${index}`} id={String(id)} ctx={ctx} basePath={basePath} depth={depth + 1} />
             );
         });
     }
@@ -375,6 +389,7 @@ function renderChildren(ids: any, ctx: RenderCtx, basePath?: string): React.Reac
                     id={ids.componentId}
                     ctx={ctx}
                     basePath={`${ids.path.startsWith('/') ? '' : `${basePath ?? ''}/`}${ids.path}/${index}`}
+                    depth={depth + 1}
                 />
             ));
         }
@@ -386,13 +401,18 @@ export function RichNode({
     id,
     ctx,
     basePath,
+    depth = 0,
 }: {
     id: string;
     ctx: RenderCtx;
     basePath?: string;
+    depth?: number;
 }): React.ReactElement | null {
     const comp = ctx.components.get(id);
     if (comp === undefined) return null;
+    if (depth > MAX_DEPTH) {
+        return <div className="text-xs text-destructive">富组件嵌套过深（可能有循环引用）：{id}</div>;
+    }
     const val = (raw: any): any => resolveValue(raw, ctx.data, basePath);
     const type = String(comp.component ?? '');
 
@@ -408,7 +428,7 @@ export function RichNode({
                         alignClass(comp.align),
                     )}
                 >
-                    {renderChildren(comp.children, ctx, basePath)}
+                    {renderChildren(comp.children, ctx, basePath, depth)}
                 </div>
             );
         case 'Row':
@@ -422,7 +442,7 @@ export function RichNode({
                         comp.align === undefined ? 'items-center' : alignClass(comp.align),
                     )}
                 >
-                    {renderChildren(comp.children, ctx, basePath)}
+                    {renderChildren(comp.children, ctx, basePath, depth)}
                 </div>
             );
         case 'List':
@@ -435,15 +455,15 @@ export function RichNode({
                         gapClass(1),
                     )}
                 >
-                    {renderChildren(comp.children, ctx, basePath)}
+                    {renderChildren(comp.children, ctx, basePath, depth)}
                 </div>
             );
         case 'Card': {
             const body =
                 comp.children !== undefined ? (
-                    renderChildren(comp.children, ctx, basePath)
+                    renderChildren(comp.children, ctx, basePath, depth)
                 ) : comp.child !== undefined ? (
-                    <RichNode id={comp.child} ctx={ctx} basePath={basePath} />
+                    <RichNode id={comp.child} ctx={ctx} basePath={basePath} depth={depth + 1} />
                 ) : null;
             return (
                 <div
@@ -505,28 +525,43 @@ export function RichNode({
                         'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
                         style,
                     )}
-                    onClick={() => fireAction(ctx, id, comp.onClick ?? comp.action)}
+                    onClick={() => fireAction(ctx, id, comp.onClick ?? comp.action, basePath)}
                 >
                     {comp.icon !== undefined && <IconOf name={String(val(comp.icon) ?? '')} className="size-3.5" />}
                     {label !== undefined ? (
                         label
                     ) : comp.child !== undefined ? (
-                        <RichNode id={comp.child} ctx={ctx} basePath={basePath} />
+                        <RichNode id={comp.child} ctx={ctx} basePath={basePath} depth={depth + 1} />
                     ) : null}
                 </button>
             );
         }
         case 'TextField': {
             const value = val(comp.value);
+            const variant = String(comp.variant ?? 'shortText');
+            const text = value === undefined || value === null ? '' : String(value);
+            const placeholder = comp.placeholder === undefined ? undefined : String(val(comp.placeholder) ?? '');
+            const fieldClass =
+                'w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring';
             return (
                 <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
                     {comp.label !== undefined && <span>{String(val(comp.label) ?? '')}</span>}
-                    <input
-                        className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-ring"
-                        value={value === undefined || value === null ? '' : String(value)}
-                        placeholder={comp.placeholder === undefined ? undefined : String(val(comp.placeholder) ?? '')}
-                        onChange={(event) => writeBound(ctx, comp.value, event.target.value)}
-                    />
+                    {variant === 'longText' ? (
+                        <textarea
+                            className={`${fieldClass} h-20 py-1.5`}
+                            value={text}
+                            placeholder={placeholder}
+                            onChange={(event) => writeBound(ctx, comp.value, event.target.value, basePath)}
+                        />
+                    ) : (
+                        <input
+                            className={`${fieldClass} h-8`}
+                            type={variant === 'obscured' ? 'password' : variant === 'number' ? 'number' : 'text'}
+                            value={text}
+                            placeholder={placeholder}
+                            onChange={(event) => writeBound(ctx, comp.value, event.target.value, basePath)}
+                        />
+                    )}
                 </label>
             );
         }
@@ -538,7 +573,7 @@ export function RichNode({
                         type="checkbox"
                         className="size-3.5 accent-primary"
                         checked={checked}
-                        onChange={(event) => writeBound(ctx, comp.value, event.target.checked)}
+                        onChange={(event) => writeBound(ctx, comp.value, event.target.checked, basePath)}
                     />
                     {comp.label !== undefined && <span>{String(val(comp.label) ?? '')}</span>}
                 </label>
@@ -561,13 +596,17 @@ export function RichNode({
                         max={max}
                         value={value}
                         className="accent-primary"
-                        onChange={(event) => writeBound(ctx, comp.value, Number(event.target.value))}
+                        onChange={(event) => writeBound(ctx, comp.value, Number(event.target.value), basePath)}
                     />
                 </label>
             );
         }
         case 'ChoicePicker': {
-            const options = (val(comp.options) ?? []) as Array<{ label?: string; value?: string }>;
+            // options 容忍简写：字符串 = { label, value }
+            const rawOptions = (val(comp.options) ?? []) as Array<string | { label?: string; value?: string }>;
+            const options = rawOptions.map((option) =>
+                typeof option === 'string' ? { label: option, value: option } : option,
+            );
             const current = val(comp.value);
             const selected = Array.isArray(current)
                 ? current.map(String)
@@ -594,7 +633,7 @@ export function RichNode({
                                                 ? selected.filter((item) => item !== key)
                                                 : [...selected, key]
                                             : [key];
-                                        writeBound(ctx, comp.value, next);
+                                        writeBound(ctx, comp.value, next, basePath);
                                     }}
                                     className={cn(
                                         'rounded-full border px-2.5 py-1 text-xs transition-colors',
@@ -624,7 +663,7 @@ export function RichNode({
                             <button
                                 key={option}
                                 type="button"
-                                onClick={() => writeBound(ctx, comp.value, option)}
+                                onClick={() => writeBound(ctx, comp.value, option, basePath)}
                                 className={cn(
                                     'rounded-md px-2.5 py-1 text-xs transition-colors',
                                     option === current
@@ -705,9 +744,9 @@ export function RichNode({
         case 'ComparisonTable':
             return <ComparisonTableNode comp={comp} ctx={ctx} />;
         case 'Tabs':
-            return <TabsNode comp={comp} ctx={ctx} basePath={basePath} />;
+            return <TabsNode comp={comp} ctx={ctx} basePath={basePath} depth={depth} />;
         case 'Modal':
-            return <ModalNode comp={comp} ctx={ctx} basePath={basePath} />;
+            return <ModalNode comp={comp} ctx={ctx} basePath={basePath} depth={depth} />;
         case 'Icon':
             return (
                 <span style={growStyle(comp)} className="inline-flex items-center">
@@ -722,6 +761,37 @@ export function RichNode({
                     className="max-h-64 max-w-full rounded-md border border-border"
                 />
             );
+        case 'Video':
+            return (
+                <video
+                    src={String(val(comp.url) ?? '')}
+                    poster={comp.posterUrl === undefined ? undefined : String(val(comp.posterUrl) ?? '')}
+                    controls
+                    className="max-h-64 max-w-full rounded-md border border-border"
+                />
+            );
+        case 'AudioPlayer':
+            return <audio src={String(val(comp.url) ?? '')} controls className="w-full" />;
+        case 'DateTimeInput': {
+            const value = val(comp.value);
+            const type =
+                comp.enableTime === true && comp.enableDate === false
+                    ? 'time'
+                    : comp.enableTime === true
+                      ? 'datetime-local'
+                      : 'date';
+            return (
+                <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                    {comp.label !== undefined && <span>{String(val(comp.label) ?? '')}</span>}
+                    <input
+                        type={type}
+                        className="h-8 w-fit min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus:ring-1 focus:ring-ring"
+                        value={value === undefined || value === null ? '' : String(value)}
+                        onChange={(event) => writeBound(ctx, comp.value, event.target.value, basePath)}
+                    />
+                </label>
+            );
+        }
         default:
             return (
                 <div className="text-xs text-destructive">

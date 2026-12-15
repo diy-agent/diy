@@ -17,7 +17,9 @@ export type { FenceAction, FenceProps } from './types';
  * - 失败 / 流式途中不完整 → 退回原代码块（fallback）。
  */
 export function A2uiJsonFence({ code, fallback, onAction }: FenceProps) {
-    const messages = React.useMemo(() => parseA2uiMessages(code), [code]);
+    // 空围栏（流式输出刚写出 ```a2ui 那一帧）→ 原样退回代码块，别闪一下 Express 编译错误。
+    const empty = code.trim() === '';
+    const messages = React.useMemo(() => (empty ? undefined : parseA2uiMessages(code)), [code, empty]);
     if (messages !== undefined) {
         return (
             <A2uiBlock
@@ -27,6 +29,7 @@ export function A2uiJsonFence({ code, fallback, onAction }: FenceProps) {
             />
         );
     }
+    if (empty) return <>{fallback}</>;
     if (!/^\s*[[{]/.test(code)) {
         return (
             <A2uiExpressBlock

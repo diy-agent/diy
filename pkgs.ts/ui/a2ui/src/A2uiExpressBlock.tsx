@@ -21,8 +21,14 @@ export function A2uiExpressBlock({
 }) {
     // useId 生成的 `:r0:` 里带冒号；surfaceId 用纯标识符更省事
     const id = React.useId().replace(/[^A-Za-z0-9_]/g, '');
-    const result = React.useMemo(() => compileA2uiExpress(source, `expr_${id}`), [source, id]);
+    const empty = source.trim() === '';
+    const result = React.useMemo(
+        () => (empty ? ({ error: '' } as const) : compileA2uiExpress(source, `expr_${id}`)),
+        [source, id, empty],
+    );
 
+    // 空围栏（流式途中刚写出 ```a2ui-express 那一帧）→ 只画原代码块，不报错
+    if (empty) return <>{fallback}</>;
     if ('error' in result) {
         return (
             <>
