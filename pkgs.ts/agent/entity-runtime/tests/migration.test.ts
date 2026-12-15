@@ -1077,8 +1077,7 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
                 .prepare(
                     `SELECT COUNT(*) AS n FROM entity_items i
                       WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
-                        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)
-                        AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = i.entity_id)`,
+                        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)`,
                 )
                 .get() as { n: number };
             expect(orphans.n).toBe(0);

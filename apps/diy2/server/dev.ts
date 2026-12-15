@@ -32,7 +32,7 @@ import { resumeIfEnabled, resumeNotice } from './resume';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './services';
-import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
+import { liveMonitorConfig } from './monitor-config';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
 
@@ -166,19 +166,14 @@ if (chaosInput.length > 0) {
 }
 
 // 前端监控 DSN（u64）：与生产入口同一套取值器（受管 Bugsink 起来后才下发）
-let monitorNow = monitorConfigOf(process.env, config);
-const refreshMonitor = (): void => {
-    void resolveMonitorConfig(process.env, config).then((next) => {
-        monitorNow = next;
-    });
-};
-refreshMonitor();
+const monitor = liveMonitorConfig(process.env, config);
+const refreshMonitor = monitor.refresh;
 
 const buildApp = () =>
     createDiy2App({
         config,
         tracing,
-        monitor: () => monitorNow,
+        monitor: monitor.get,
         // dev 的页面来自 vite，不来自 build/prod/web（null = 明确不要，不是「按配置来」）
         webDir: null,
         port: portOf,
@@ -217,7 +212,6 @@ const migrator = migration.pending
               app = await buildApp();
               const restarted = app;
               resumeIfEnabled(config, () => restarted.resume());
-              restarted?.startWatchdog();
           },
       })
     : null;
@@ -303,9 +297,6 @@ const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
-// 看门狗**不随 --resume 关**（见 app.ts 的 startFlowWatchdog 头注）：
-// 它只收口「已经没有执行主体」的执行，不推进任何东西，关掉只会让界面一直显示「在跑」。
-started?.startWatchdog();
 
 // ── 服务端代码变更 → 请看护循环重启 ──────────────────────────────
 // vite 的 HMR 只管浏览器侧模块图；`server/**` 与 `pkgs.ts/**`（工作区包源码）在服务端的

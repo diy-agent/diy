@@ -101,18 +101,6 @@ const CHECKS: Check[] = [
         detail: 'room_members.bot_id 指向不存在的 bot（会渲染出空成员）',
     },
     {
-        id: 'flow-runs-have-bots',
-        level: 'error',
-        /*
-         * u268（2026-12-12 裁）：每个领域实体在 `bots` 有自己的行 —— task / project 早就有，
-         * flow run 是最后补的（迁移 108 `bots-for-flow-runs`）。这条钉住不变量：
-         * 新建 run 必须同时建 bots 行，否则 `readEntity(runId)` 读不到 bot。
-         */
-        sql: `SELECT COUNT(*) AS n FROM flow_runs f
-              WHERE NOT EXISTS (SELECT 1 FROM bots b WHERE b.id = f.id)`,
-        detail: 'flow run 没有自己的 bots 行（身份断裂：readEntity(runId) 读不到 bot）',
-    },
-    {
         id: 'orphan-entity-items',
         level: 'warn',
         /*
@@ -122,8 +110,7 @@ const CHECKS: Check[] = [
          */
         sql: `SELECT COUNT(*) AS n FROM entity_items i
               WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = i.entity_id)`,
+                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)`,
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
@@ -136,11 +123,10 @@ const CHECKS: Check[] = [
         id: 'bot-domain-mismatch',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM bots b
-              WHERE b.deleted_at IS NULL AND b.type IN ('task','project','workflow')
+              WHERE b.deleted_at IS NULL AND b.type IN ('task','project')
                 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
-                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)
-                AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = b.id)`,
-        detail: '活 bot 自称属于 task / project / workflow，但同 id 的领域行不存在',
+                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)`,
+        detail: '活 bot 自称属于 task / project，但同 id 的领域行不存在',
     },
     {
         id: 'conclusion-without-item',

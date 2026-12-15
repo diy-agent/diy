@@ -39,12 +39,7 @@ import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } 
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
-import { FlowPage } from './FlowPage';
-import { SpecPage } from './SpecPage';
-import { SPEC_PAGE } from './spec';
-import { WORKFLOW_PAGE } from './workflow';
 import { TaskBotsView } from './TaskBots';
-import { TaskWorkflowsView } from './TaskWorkflows';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -162,21 +157,6 @@ export const usagePage = definePage({
     center: area('usage', { slot: 'center', title: '用量花费', size: 'fr', min: 480 }),
 });
 
-/**
- * 「工作流」页（2026-12-02）：独立路由 `/workflow/:id`，盒流形态。
- *
- * 用户定的方向：不塞进任务房 —— 工作流有自己的页面（可寻址、可刷新、可开第二个），
- * 任务房只留入口。单区域页：主内容就是盒流 + 单元列表 + 执行记录。
- */
-export const workflowPage = definePage({
-    type: WORKFLOW_PAGE,
-    title: '工作流',
-    // 区域标题栏右端放运行控制（状态 / 暂停 / 继续 / 停止 / 配置）—— 2026-12-03 用户：
-    // 「这些都挪到 view 标题栏里，现在太占地方了」。图与对话是两个 view（见 wbViews），
-    // 共享这条栏：运行控制是 run 级的，在哪一屏都该点得到。
-    // 新版工作流页自带阶段条与动作（FlowPage），区域标题栏不再挂运行控制
-    center: area('workflow', { slot: 'center', title: '工作流', size: 'fr', min: 640 }),
-});
 
 /**
  * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
@@ -184,17 +164,6 @@ export const workflowPage = definePage({
  * `Chat.type` 是开放字符串（见 agent/protocol 的 Chat），所以必须有兜底：只认
  * `task` / `project`，其余一律 generic。
  */
-/**
- * 「工作流定义」页（2026-12-06，u154/u155）：独立路由 `/spec[/<id>]`。
- *
- * 为什么单独一页而不是塞进工作流 run 页：spec 是**定义**、run 是**实例**；
- * 看定义不该先进某条 run 再找入口。可寻址、可刷新回来、可开第二个（对照两份 spec）。
- */
-export const specPage = definePage({
-    type: SPEC_PAGE,
-    title: '工作流定义',
-    center: area('spec', { slot: 'center', title: '工作流定义', size: 'fr', min: 640 }),
-});
 
 /**
  * 房间类型 → 页模板。**唯一一处**这个判断，别在别处再抄一份。
@@ -522,14 +491,6 @@ export const wbViews = [
         },
         render: () => <DetailArea />,
     }),
-    // 工作流页（2026-12-04 第三轮简化）：单单元 + 阶段序列，一屏搞定 ——
-    // 阶段条 + 需求文档/验收清单 + 对话（FlowPage）。旧的图/对话两个 view 随旧模型一起下线。
-    defineView({
-        id: 'flow',
-        title: '流程',
-        placement: { workflow: { area: 'workflow' } },
-        render: () => <FlowPage />,
-    }),
     // 任务左栏的「工作流」：这个任务跑过的 run 卡片（点一张 → 宿主的子 URL + 中间对话 tab）
     // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
     // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
@@ -538,24 +499,6 @@ export const wbViews = [
         title: 'Bot',
         placement: { task: { area: 'detail' } },
         render: () => <TaskBotsView />,
-    }),
-    // 工作流列表：任务与项目**共用同一个组件** —— 两边回答的是同一个问题
-    //（「这个容器跑过哪些 run、各自到哪了」），差别只在传下去的容器 id。
-    //
-    // 位置（2026-12-06 用户第五条）：**左栏**（与「目标 / 详情 / Bot」同居）。
-    // 12-05 曾把它挪到右侧（理由「左栏答容器是什么、右侧答它跑出过什么」），12-06 改回左栏。
-    //
-    // 2026-12-07 用户又裁了落点：点 run 进**独立的 `/workflow/<runId>` 页**，不包含在任务页里。
-    // 列表仍留在左栏 —— 它只是索引，不是对话；任务页不再开工作流 tab。
-    // 项目页以前完全没有这个入口，项目发起的 run 除了一条地址就再也找不回来（用户：「没有落点」）。
-    defineView({
-        id: 'task-workflows',
-        title: '工作流',
-        placement: {
-            task: { area: 'detail' },
-            project: { area: 'detail' },
-        },
-        render: () => <TaskWorkflowsView />,
     }),
     defineView({
         id: 'chat',
@@ -627,13 +570,6 @@ export const wbViews = [
         title: '用量花费',
         placement: { [USAGE_PAGE]: { area: 'usage' } },
         render: () => <UsageView />,
-    }),
-    // 工作流定义（2026-12-06 u155）：列出所有 spec，可视化 + 源码两种形式看同一份定义
-    defineView({
-        id: 'spec',
-        title: '工作流定义',
-        placement: { [SPEC_PAGE]: { area: 'spec' } },
-        render: () => <SpecPage />,
     }),
     defineView({
         id: 'guide',

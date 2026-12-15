@@ -312,42 +312,11 @@ describe('pageFor：未知类型不许掉进任务页', () => {
             'units',
             'detail',
             'task-bots',
-            'task-workflows',
         ]);
-        // 项目没有内部拆分（unit 是 task 私有的轻实体），但有工作流列表
-        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual([
-            'detail',
-            'task-workflows',
-        ]);
+        // 项目没有内部拆分（unit 是 task 私有的轻实体）
+        expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
     });
 
-    it('工作流列表在**左栏**（任务与项目都在），右侧只剩资产', () => {
-        // 2026-12-06 用户第五、六条：列表挪回左栏、对话开在中间。
-        //
-        // 这条与 12-05 的方向相反，写清为什么改：12-05 的判据是「左栏答容器是什么、
-        // 右侧答它跑出过什么」；但工作流**对话**要开在中间 viewset，入口（列表）必须就在
-        // 旁边 —— 左右各一边时点一条 run 得横跨整页，而右侧那一列同时还要放资产。
-        //
-        // 区域 id 仍然要对得上（`assets` / `detail` 都在 AREA_SLOTS 里）：标题栏那排开关
-        // 按 id 找区域，改了 id 就会说「「资产」不属于这一页」、右侧永远打不开（真机踩过）。
-        const sidesOf = (type: 'task' | 'project'): { right: string[] } => ({
-            right: pageFor(type)
-                .areas.filter((item) => item.slot === 'right')
-                .map((item) => item.id),
-        });
-        // 任务页右侧是「资产」；项目页**没有右侧**了 —— 它那块唯一的内容（工作流列表）
-        // 搬去了左栏，空区域会渲染成永远的空白列（2026-12-06）
-        expect(sidesOf('task').right).toEqual(['assets']);
-        expect(sidesOf('project').right).toEqual([]);
-
-        for (const type of ['task', 'project'] as const) {
-            expect(viewsIn(wbViews, type, 'detail').map((item) => item.id), type).toContain('task-workflows');
-            // 而且不能还留在右侧（两处都出现 = 用户会在两个地方看到同一份列表）
-            expect(viewsIn(wbViews, type, 'assets').map((item) => item.id), type).not.toContain('task-workflows');
-        }
-        // 任务页右侧只剩「资产」一个 view（`artifacts` 那个是「产物」，仍在对话区，别混了）
-        expect(viewsIn(wbViews, 'task', 'assets').map((item) => item.id)).toEqual(['assets']);
-    });
 
     it('每个模板的每个区域都有 view 落进去（否则那块永远是空白，且单 view 区域不给 ⋯）', () => {
         for (const def of [pageFor('task'), pageFor('project'), genericPage]) {

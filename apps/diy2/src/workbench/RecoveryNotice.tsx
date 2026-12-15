@@ -22,7 +22,6 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { diy2, navigate, chatAddressOf } from '@diy-agent/entity-chat';
 import { useCallback, useEffect, useState } from 'react';
 
-import { workflowAddressOf } from './workflow';
 
 /** 一条「还有活在排队」的房间（服务端 `diy2.recovery.list`） */
 interface RecoverableRoom {
@@ -33,18 +32,9 @@ interface RecoverableRoom {
     idleMs?: number;
 }
 
-/** 一条还 `running` 的工作流 */
-interface RecoverableRun {
-    id: string;
-    title: string;
-    chatId: string | null;
-    currentStage: string | null;
-    updatedAt: number;
-}
 
 interface RecoveryList {
     rooms: RecoverableRoom[];
-    runs: RecoverableRun[];
 }
 
 type Phase = 'loading' | 'idle' | 'running' | 'done';
@@ -79,8 +69,7 @@ const DISMISS_KEY = 'diy2:recovery:dismissed';
 /** 清单指纹：按 id 排序拼串。内容没变 = 还是同一批，不该再打扰 */
 function fingerprintOf(list: RecoveryList): string {
     const rooms = list.rooms.map((room) => room.id).sort();
-    const runs = list.runs.map((run) => run.id).sort();
-    return JSON.stringify([rooms, runs]);
+    return JSON.stringify(rooms);
 }
 
 function readDismissed(): string | null {
@@ -119,8 +108,7 @@ const view: {
     dismissed: boolean;
     /** 勾选：`null` = 还没初始化（缺省全选，最常见的选择是「接着上次继续」） */
     checkedRooms: Set<string> | null;
-    checkedRuns: Set<string> | null;
-} = { expanded: false, cached: null, dismissed: false, checkedRooms: null, checkedRuns: null };
+} = { expanded: false, cached: null, dismissed: false, checkedRooms: null };
 
 export function RecoveryNotice() {
     /*
@@ -128,7 +116,7 @@ export function RecoveryNotice() {
      * **真值在 `view`** —— 组件重挂载时从这里读回来。
      */
     const [phase, setPhase] = useState<Phase>(view.cached === null ? 'loading' : 'idle');
-    const [data, setData] = useState<RecoveryList>(view.cached ?? { rooms: [], runs: [] });
+    const [data, setData] = useState<RecoveryList>(view.cached ?? { rooms: [] });
     const [, bump] = useState(0);
     const redraw = useCallback(() => {
         bump((value) => value + 1);
@@ -150,7 +138,6 @@ export function RecoveryNotice() {
                 view.cached ??= list;
                 // 缺省全选
                 view.checkedRooms ??= new Set(view.cached.rooms.map((room) => room.id));
-                view.checkedRuns ??= new Set(view.cached.runs.map((run) => run.id));
                 /*
                  * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
                  * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
@@ -179,7 +166,6 @@ export function RecoveryNotice() {
         try {
             await diy2.recovery.run({
                 rooms: [...(view.checkedRooms ?? [])],
-                runs: [...(view.checkedRuns ?? [])],
             });
         } catch {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
@@ -200,11 +186,10 @@ export function RecoveryNotice() {
     };
 
     const checkedRooms = view.checkedRooms ?? new Set<string>();
-    const checkedRuns = view.checkedRuns ?? new Set<string>();
-    const total = data.rooms.length + data.runs.length;
+    const total = data.rooms.length;
     if (view.dismissed || phase === 'loading' || (phase === 'idle' && total === 0)) return null;
 
-    const selected = checkedRooms.size + checkedRuns.size;
+    const selected = checkedRooms.size;
 
     return (
         <div className="wb-banner wb-banner-notice" role="status">
@@ -285,35 +270,6 @@ export function RecoveryNotice() {
                         </section>
                     )}
 
-                    {data.runs.length === 0 ? null : (
-                        <section className="flex flex-col gap-1">
-                            <h3 className="text-xs font-medium text-muted-foreground">还在跑的工作流</h3>
-                            {data.runs.map((run) => (
-                                <div key={run.id} className="flex items-center gap-2 text-sm">
-                                    <Checkbox
-                                        aria-label={`恢复 ${run.title}`}
-                                        checked={checkedRuns.has(run.id)}
-                                        onCheckedChange={() => {
-                                            view.checkedRuns = toggle(checkedRuns, run.id);
-                                            redraw();
-                                        }}
-                                    />
-                                    <button
-                                        className="truncate text-left underline-offset-2 hover:underline"
-                                        onClick={() => {
-                                            navigate(workflowAddressOf(run.id));
-                                        }}
-                                        title="点开看看它停在哪个阶段（不会启动）"
-                                    >
-                                        {run.title}
-                                    </button>
-                                    {run.currentStage === null ? null : (
-                                        <Badge variant="outline">{run.currentStage}</Badge>
-                                    )}
-                                </div>
-                            ))}
-                        </section>
-                    )}
                 </div>
             ) : null}
         </div>

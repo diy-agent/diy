@@ -28,7 +28,7 @@ import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from './services';
-import { monitorConfigOf, resolveMonitorConfig } from './monitor-config';
+import { liveMonitorConfig } from './monitor-config';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
 import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
@@ -106,13 +106,8 @@ const config = await resolveConfig({
 });
 // 前端监控 DSN（u64）：受管服务是**异步**拉起的，所以这里用取值器 + 起来后刷新一次。
 // 服务没跑时不发 DSN（不假装能上报）；显式 `DIY_SENTRY_DSN` 永远优先。
-let monitorNow = monitorConfigOf(process.env, config);
-const refreshMonitor = (): void => {
-    void resolveMonitorConfig(process.env, config).then((next) => {
-        monitorNow = next;
-    });
-};
-refreshMonitor();
+const monitor = liveMonitorConfig(process.env, config);
+const refreshMonitor = monitor.refresh;
 
 // 日志装配要在一切要说的话之前：此后本进程不再直接碰 console（一处写日志、两处落地）。
 // 级别只看 `DIY_LOG_LEVEL`（不是配置项，不进 argv —— 它是「这次怎么看日志」不是「应用怎么跑」）。
@@ -282,10 +277,9 @@ const migrator = migration.pending
           // 上面已经只读探过一次（版本 + 缺哪几条 + drift）—— 迁移态直接用它，别重复读库
           probe: migration,
           onDone: async () => {
-              app = await createDiy2App({ config, port: portOf, tracing, monitor: () => monitorNow });
+              app = await createDiy2App({ config, port: portOf, tracing, monitor: monitor.get });
               const restarted = app;
               resumeIfEnabled(config, () => restarted.resume());
-              restarted?.startWatchdog();
           },
       })
     : null;
@@ -381,8 +375,6 @@ const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
-// 看门狗不随 --resume 关：它只收口「已经没有执行主体」的执行（见 app.ts 的 startFlowWatchdog）
-started?.startWatchdog();
 
 let shuttingDown = false;
 const shutdown = (signal: string): void => {

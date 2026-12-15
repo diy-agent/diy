@@ -35,26 +35,6 @@ export interface UnitHost {
     sourceOf?: () => string | undefined;
 }
 
-// ── 起工作流（start_workflow）────────────────────────────────
-
-export interface RequirementDraft {
-    readonly title: string;
-    readonly accept: string;
-}
-
-export interface StartWorkflowInput {
-    readonly title: string;
-    readonly templateId: string;
-    readonly objective: string;
-    readonly requirements: readonly { readonly id: string; readonly title: string; readonly accept: string }[];
-}
-
-export interface StartWorkflowHost {
-    readonly start: (input: StartWorkflowInput) => Promise<{ readonly runId: string; readonly chatId: string }>;
-    /** 可用模板（报错时列出来，让模型自己纠正，而不是瞎猜一个 id） */
-    readonly templates: () => readonly { readonly id: string; readonly name: string }[];
-}
-
 // ── 代码执行（run_code）──────────────────────────────────────
 
 export interface RunCodeHost {
@@ -213,11 +193,6 @@ export interface ChatToolsOptions {
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */
     artifacts?: { store: Store; chatId: string };
-    /**
-     * 起一次工作流（`start_workflow` 工具）；不传 = 没这个工具。
-     * 只有任务房会传（工作流房不能起工作流，项目房没有任务归属）。
-     */
-    startWorkflow?: StartWorkflowHost;
     /**
      * 代码执行（`run_code`）；不传 = 没这个工具。
      * 引擎实现由调用方给（进程内 vm / worker / 子进程），本文件只负责把它包成工具。
