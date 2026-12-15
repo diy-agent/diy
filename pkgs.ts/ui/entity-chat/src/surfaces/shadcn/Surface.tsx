@@ -138,6 +138,7 @@ import {
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 import type { Item } from '../../model';
+
 import type { FenceAction } from '../../extensions/fences';
 
 /**
@@ -1792,7 +1793,6 @@ function PlusMenu({
      */
     const [hovered, setHovered] = React.useState<SkillRow | null>(null);
     const detail = hovered ?? skillMatches[0] ?? null;
-
 
     return (
         /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），

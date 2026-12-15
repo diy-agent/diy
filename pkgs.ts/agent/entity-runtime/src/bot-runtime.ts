@@ -251,9 +251,9 @@ export const JOB_HINT_BODY =
 /**
  * A2UI（聊天直接吐 UI）的模型侧说明（2026-12-15 · #108 PoC）。
  *
- * 载体是回复正文里的一个 `a2ui` 围栏代码块：前端 Markdown 识别它、
- * 用 @a2ui/react + Basic Catalog 画成原生组件（不加工具、不改协议）。
- * 当前是真 PoC：只列 Basic Catalog，别看它写得像固定口径。
+ * 载体是回复正文里的围栏代码块（a2ui JSON / a2ui-express / mermaid）：entity-chat 的
+ * Markdown 查注册表交给 @diy-agent/a2ui 渲染（不加工具、不改协议）。这里只列口径与速查入口，
+ * 组件字段以知识库 chat/a2ui.md 为准。
  */
 export const A2UI_HINT_BODY =
     '\n**拿结果说话时优先用 UI**：结构化/可交互的东西（行情卡、对比、表单、按钮）优先用下面两种围栏呈现，' +

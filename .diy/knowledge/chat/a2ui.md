@@ -13,7 +13,8 @@ bot 在回复正文里写一个 `a2ui` 围栏代码块（`a2ui` / `a2ui-json` �
 
 `catalogId` 固定 `https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`（= `basicCatalog.id`）。
 动态值统一写 `{"@path":"/x"}`（v0.9 的 `{path}` 另一套口径，别写）。
-前端 `A2uiBlock`（`pkgs.ts/ui/entity-chat/src/components/A2uiBlock.tsx`）识别围栏 → 用 `@a2ui/react` + Basic Catalog 画成真组件；
+前端 `A2uiBlock`（独立包 `@diy-agent/a2ui`：`pkgs.ts/ui/a2ui/src/A2uiBlock.tsx`，由 apps/diy2 的
+`a2ui-extensions.tsx` 注册到 entity-chat 的围栏注册表）识别围栏 → 用 `@a2ui/react` + Basic Catalog 画成真组件；
 JSON 不完整 / 校验失败 → 退回普通代码块 / 显示错误 + 原代码块。
 
 ## Express 格式（更短的写法）
