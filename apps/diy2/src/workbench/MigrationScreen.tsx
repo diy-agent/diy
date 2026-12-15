@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '@diy-agent/ui-shadcn';
 import { Button } from '@diy-agent/ui-shadcn';
 import { Card } from '@diy-agent/ui-shadcn';
+import { Input } from '@diy-agent/ui-shadcn';
 
 /** 一条计划项（服务端 `migrationPlan()` 的输出；只在「要看详情」时才有） */
 interface PlanItem {
@@ -71,6 +72,12 @@ interface Summary {
     durationMs?: number;
 }
 
+/** 迁移助手（临时内存 bot）的一条对话 */
+interface BotTurn {
+    role: 'human' | 'bot';
+    text: string;
+}
+
 const STATE_LABEL: Record<StepEvent['state'], string> = {
     running: '进行中',
     done: '完成',
@@ -98,6 +105,13 @@ export function MigrationScreen(): React.JSX.Element {
      */
     const [switching, setSwitching] = useState(false);
     const source = useRef<EventSource | null>(null);
+    /** 迁移助手（临时内存 bot）：可用性 + 对话 + 输入框 */
+    const [botAvailable, setBotAvailable] = useState<boolean | null>(null);
+    const [botReason, setBotReason] = useState<string | undefined>(undefined);
+    const [turns, setTurns] = useState<BotTurn[]>([]);
+    const [draft, setDraft] = useState('');
+    const [asking, setAsking] = useState(false);
+    const [botError, setBotError] = useState<string | undefined>(undefined);
 
     // 打开页面先问「我在哪种态」：迁移态要显示版本与待迁移项，不能先渲染工作台。
     // 这个接口现在是毫秒级（服务端不现算计划），首屏不会停在「读取库状态…」。
@@ -109,6 +123,59 @@ export function MigrationScreen(): React.JSX.Element {
     }, []);
 
     useEffect(() => () => source.current?.close(), []);
+
+    // 迁移助手：问一句「你是什么态」+ 拿回已有的对话（服务端内存里，刷新不丢）
+    useEffect(() => {
+        let stopped = false;
+        void fetch('/api/migrate/bot')
+            .then(
+                (response) =>
+                    response.json() as Promise<{
+                        available?: boolean;
+                        reason?: string;
+                        turns?: BotTurn[];
+                    }>,
+            )
+            .then((body) => {
+                if (stopped) return;
+                setBotAvailable(body.available === true);
+                setBotReason(body.reason);
+                setTurns(body.turns ?? []);
+            })
+            .catch(() => {
+                if (!stopped) setBotAvailable(false);
+            });
+        return () => {
+            stopped = true;
+        };
+    }, []);
+
+    const ask = useCallback(() => {
+        const text = draft.trim();
+        if (text === '' || asking) return;
+        setAsking(true);
+        setBotError(undefined);
+        setDraft('');
+        void fetch('/api/migrate/chat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text }),
+        })
+            .then(
+                (response) =>
+                    response.json() as Promise<{ reply?: string; turns?: BotTurn[]; error?: string }>,
+            )
+            .then((body) => {
+                if (body.turns !== undefined) setTurns(body.turns);
+                if (body.error !== undefined) setBotError(body.error);
+            })
+            .catch((error: unknown) => {
+                setBotError(String(error));
+            })
+            .finally(() => {
+                setAsking(false);
+            });
+    }, [draft, asking]);
 
     // 迁完之后（或页面上写着「正在切换」时）轮询到服务端真的 ready 再刷新。
     // 判据用 `switching` / 全部 recorded —— **不能**用 `done`：数据体检的判据会误导
@@ -438,6 +505,66 @@ export function MigrationScreen(): React.JSX.Element {
                         {summary.durationMs === undefined ? null : (
                             <div className="text-muted-foreground">
                                 总耗时 {(summary.durationMs / 1000).toFixed(1)}s
+                            </div>
+                        )}
+                    </Card>
+                )}
+
+                {/* 迁移助手：迁移态里主程序还没起，只有这一个内存 bot 能问 / 能查 */}
+                {botAvailable === null ? null : (
+                    <Card className="space-y-3 p-3">
+                        <div className="flex items-baseline justify-between">
+                            <span className="text-sm font-medium">迁移助手</span>
+                            <span className="text-xs text-muted-foreground">临时内存 bot（不读库）</span>
+                        </div>
+                        {botAvailable ? (
+                            <>
+                                {turns.length === 0 ? (
+                                    <div className="text-sm text-muted-foreground">
+                                        问问这次要迁什么，或者让它看当前的迁移状态。
+                                    </div>
+                                ) : (
+                                    <div className="max-h-72 space-y-2 overflow-auto">
+                                        {turns.map((turn, index) => (
+                                            <div
+                                                key={`${String(index)}-${turn.role}`}
+                                                className={
+                                                    turn.role === 'human'
+                                                        ? 'ml-8 rounded-lg bg-primary/10 px-3 py-2 text-sm whitespace-pre-wrap'
+                                                        : 'mr-8 rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap'
+                                                }
+                                            >
+                                                {turn.text}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                {botError === undefined ? null : (
+                                    <div className="text-sm text-destructive">{botError}</div>
+                                )}
+                                <form
+                                    className="flex items-center gap-2"
+                                    onSubmit={(event) => {
+                                        event.preventDefault();
+                                        ask();
+                                    }}
+                                >
+                                    <Input
+                                        value={draft}
+                                        placeholder="问迁移助手…"
+                                        disabled={asking}
+                                        onChange={(event) => {
+                                            setDraft(event.target.value);
+                                        }}
+                                    />
+                                    <Button type="submit" disabled={asking || draft.trim() === ''}>
+                                        {asking ? '思考中…' : '发送'}
+                                    </Button>
+                                </form>
+                            </>
+                        ) : (
+                            <div className="text-sm text-muted-foreground">
+                                {botReason ?? '模型不可用'}
                             </div>
                         )}
                     </Card>

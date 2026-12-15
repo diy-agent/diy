@@ -19,6 +19,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 
+import { tool, type LanguageModel } from 'ai';
+import { z } from 'zod';
+
 import {
     MIGRATION_STEPS,
     checksumDrift,
@@ -29,6 +32,7 @@ import {
 } from '@diy-agent/migration';
 
 import type { Diy2Config } from './config';
+import { createMigrateBot, migrateBotAvailability } from './migrate-bot';
 import { createStaticHandler } from './static';
 
 /** 这个库里还有没有要做的事（**只读**，不会改库） */
@@ -112,6 +116,26 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     res.end(text);
 }
 
+/** 读一个小 JSON 请求体（超过 64KB 直接拒：迁移页的一句话没道理那么大） */
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+        const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+        size += buffer.length;
+        if (size > 64 * 1024) throw new Error('请求体过大', { cause: { code: 'rpc/body-too-large' } });
+        chunks.push(buffer);
+    }
+    const text = Buffer.concat(chunks).toString('utf8').trim();
+    if (text === '') return {};
+    try {
+        const parsed = JSON.parse(text) as unknown;
+        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
 const WORKER_TS = join(import.meta.dirname, 'migrate-worker.ts');
 const ENTRY_MJS = join(import.meta.dirname, 'index.mjs');
 
@@ -165,6 +189,8 @@ export async function createMigrateModeApp(opts: {
     info: () => unknown;
     /** 入口已经只读探过一次（`probeMigration`）—— 直接复用，别在这里再开库算一遍 */
     probe: MigrationProbe;
+    /** 测试注入：临时 bot 的模型实例（缺省走 model-runtime 按数据根的模型配置） */
+    botModel?: LanguageModel;
 }): Promise<{
     handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
     close: () => void;
@@ -314,6 +340,59 @@ export async function createMigrateModeApp(opts: {
         });
     };
 
+    // ── 临时内存 bot（2026-12-14 用户澄清的「迁移阶段的 Bot 组件」）────────────
+    // 只依赖 model-runtime + agent 核心；库不开（连 sqlite 都不碰）。工具由**本宿主**注入：
+    //   · migrate_state —— 查：版本 / 待迁移项 / 是否在跑
+    //   · migrate_start —— 决定：开始迁移（等同点「开始迁移」按钮）
+    // 注意它的状态来自**本闭包**（snapshot / running / finished），不是现查库。
+    const botAvailability: { available: boolean; reason?: string } =
+        opts.botModel === undefined ? migrateBotAvailability() : { available: true };
+    const bot = createMigrateBot({
+        ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
+        tools: {
+            migrate_state: tool({
+                description: '读当前迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 进度',
+                inputSchema: z.object({}),
+                execute: async () => ({
+                    version: snapshot['version'] ?? null,
+                    missing:
+                        (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ??
+                        opts.probe.missing.map((id) => ({ id, title: TITLE_OF.get(id) ?? id })),
+                    running,
+                    finished,
+                    switching: finished && !swapped,
+                    planReady: planCache !== null,
+                }),
+            }),
+            migrate_start: tool({
+                description: '开始执行数据迁移（等同点页面上的「开始迁移」按钮）。只在用户明确要求时调用。',
+                inputSchema: z.object({}),
+                execute: async () => {
+                    if (running) return { ok: false, message: '迁移已经在跑了' };
+                    if (finished) return { ok: false, message: '迁移已经跑完，正在打开主界面' };
+                    if (opts.probe.missing.length === 0) return { ok: false, message: '这个库没有待迁移项' };
+                    start();
+                    return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
+                },
+            }),
+        },
+        context: () => {
+            const version = snapshot['version'] as { applied: number; total: number } | undefined;
+            const missing = (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [];
+            return [
+                '当前处于「数据迁移态」：主程序未启动，页面上只有迁移屏和这个临时对话。',
+                ...(version === undefined ? [] : [`库版本 ${String(version.applied)} / ${String(version.total)}。`]),
+                missing.length > 0
+                    ? `待迁移 ${String(missing.length)} 项：\n` + missing.map((item) => `- ${item.id}：${item.title}`).join('\n')
+                    : '没有待迁移项。',
+                ...(running ? ['迁移正在跑（进度在页面的步骤列表上）。'] : []),
+                ...(finished ? ['迁移已跑完，正在装配主界面（页面会自动刷新）。'] : []),
+            ].join('\n');
+        },
+    });
+    /** 一轮对话是否在跑（一次只答一句：并发进来直接拒） */
+    let botBusy = false;
+
     const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         const url = new URL(req.url ?? '/', 'http://localhost');
         try {
@@ -365,6 +444,44 @@ export async function createMigrateModeApp(opts: {
             if (url.pathname === '/api/migrate/start' && req.method === 'POST') {
                 start();
                 json(res, 202, { ok: true });
+                return;
+            }
+            // ── 临时内存 bot 的两个接口（迁移页上的对话面板）──────────────
+            if (url.pathname === '/api/migrate/bot' && req.method === 'GET') {
+                json(res, 200, {
+                    available: botAvailability.available,
+                    ...(botAvailability.reason === undefined ? {} : { reason: botAvailability.reason }),
+                    turns: bot.turns,
+                    busy: botBusy,
+                });
+                return;
+            }
+            if (url.pathname === '/api/migrate/chat' && req.method === 'POST') {
+                if (!botAvailability.available) {
+                    json(res, 503, { error: botAvailability.reason ?? '模型不可用' });
+                    return;
+                }
+                if (botBusy) {
+                    json(res, 409, { error: '上一句还在回答' });
+                    return;
+                }
+                const body = await readJson(req);
+                const text = typeof body['text'] === 'string' ? body['text'] : '';
+                if (text.trim() === '') {
+                    json(res, 400, { error: '说点什么' });
+                    return;
+                }
+                botBusy = true;
+                try {
+                    const reply = await bot.say(text);
+                    if (reply.failed === undefined) {
+                        json(res, 200, { reply: reply.text, turns: bot.turns });
+                    } else {
+                        json(res, 502, { error: reply.failed, reply: reply.text, turns: bot.turns });
+                    }
+                } finally {
+                    botBusy = false;
+                }
                 return;
             }
             // 其余 API 一律拒：库还没迁完，读什么都是错的
