@@ -324,36 +324,38 @@ guards.push({
     : '没碰任何 shell 脚本（可执行位只在新增/改脚本时会丢）',
 });
 
-const nodeSrc = /^pkgs\.ts\/diy-app\/src\/(main|serve|preload)\//;
-const nodeSrcTouched = fileList.filter((f) => nodeSrc.test(f));
+// 原子写：扫描根 = pkgs.ts/core/facts/src（2026-12-14 #73：diy-app 删除后只剩它；
+// diy2/server 的三处存量未原子化之前不纳入，见 scripts/check-atomic-write.mjs 头注）
+const factsSrc = fileList.filter((f) => f.startsWith('pkgs.ts/core/facts/src/'));
 guards.push({
   id: 'atomic-write',
   script: 'bash scripts/check-atomic-write.sh',
-  run: nodeSrcTouched.length > 0 || deletedList.length > 0,
-  why: nodeSrcTouched.length
-    ? `${nodeSrcTouched.length} 个 Node 侧源文件改动`
+  run: factsSrc.length > 0 || deletedList.length > 0,
+  why: factsSrc.length
+    ? `${factsSrc.length} 个 facts 源文件改动`
     : deletedList.length
       ? `有 ${deletedList.length} 个文件被删（白名单里的文件必须存在）`
-      : '没碰 Node 侧（src/{main,serve,preload}）源文件、也没删文件',
+      : '没碰 facts 源文件、也没删文件',
 });
 
-const appTests = fileList.filter((f) => f.startsWith('apps/diy-app/tests/'));
+// vi.mock 禁令：扫全仓 *.test.ts（2026-12-14 #73：diy-app 删除后不再只有一个测试目录）
+const testFiles = fileList.filter((f) => /\.test\.(ts|tsx)$/.test(f));
 guards.push({
   id: 'no-vi-mock',
   script: 'bash scripts/check-no-vi-mock.sh',
-  run: appTests.length > 0,
-  why: appTests.length ? `${appTests.length} 个 diy-app 测试文件改动` : '没碰 apps/diy-app/tests',
+  run: testFiles.length > 0,
+  why: testFiles.length ? `${testFiles.length} 个测试文件改动` : '没碰测试文件',
 });
 
-// 异常码：扫描根 = apps/diy-app/src；只看**该扫描根下**新增的 `throw new`
+// 异常码：扫描根 = apps/diy2/server；只看**该扫描根下**新增的 `throw new`
 // （删/改不会让存量基线变差，故不必跑）
-const ecRoot = fileList.filter((f) => /^pkgs\.ts\/diy-app\/src\//.test(f));
+const ecRoot = fileList.filter((f) => f.startsWith('apps/diy2/server/'));
 const throwsNew = addedMatches(ecRoot, /\bthrow new\b/);
 guards.push({
   id: 'error-code',
   script: 'bash scripts/check-error-code.sh',
   run: throwsNew,
-  why: throwsNew ? 'apps/diy-app/src 下有新增的 `throw new`' : 'apps/diy-app/src 下没有新增的 `throw new`（删/改不会让基线变差）',
+  why: throwsNew ? 'apps/diy2/server 下有新增的 `throw new`' : 'apps/diy2/server 下没有新增的 `throw new`（删/改不会让基线变差）',
 });
 
 const manifestTouched = fileList.filter((f) => f.endsWith('package.json'));
@@ -364,12 +366,12 @@ guards.push({
   why: manifestTouched.length ? `${manifestTouched.length} 个 package.json 改动` : '没改 package.json',
 });
 
-const syncIo = fileList.filter((f) => /^pkgs\.ts\/diy-app\/src\/(main|shared|preload)\//.test(f));
+const syncIo = fileList.filter((f) => f.startsWith('apps/diy2/server/'));
 guards.push({
   id: 'sync-io',
   script: 'bash scripts/check-sync-io.sh',
   run: syncIo.length > 0,
-  why: syncIo.length ? `${syncIo.length} 个 src/{main,shared,preload} 文件改动` : '没碰 src/{main,shared,preload}',
+  why: syncIo.length ? `${syncIo.length} 个 apps/diy2/server 文件改动` : '没碰 apps/diy2/server',
 });
 
 // 迁移指纹表：扫描根 = pkgs.ts/core/migration/src（改了迁移文件就必须重新生成 → 否则运行时比对是错的）
