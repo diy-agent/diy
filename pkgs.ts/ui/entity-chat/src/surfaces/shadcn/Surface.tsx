@@ -138,7 +138,7 @@ import {
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 import type { Item } from '../../model';
-import type { A2uiClientAction } from '@a2ui/web_core/v0_9';
+import type { ActionPayload } from '@a2ui/web_core';
 
 /**
  * A2UI 组件上的 action（点按钮 / 提交表单）→ 当作一条人消息发回房间。
@@ -147,7 +147,7 @@ import type { A2uiClientAction } from '@a2ui/web_core/v0_9';
  * 这里把它拍成一句给 bot 读的话（带 context 的 JSON），下一轮 bot 可以据此
  * 再回 `updateComponents` / `updateDataModel`。没有 chatId（预览件）就没有回调。
  */
-function a2uiActionSender(chatId: string | undefined): ((action: A2uiClientAction) => void) | undefined {
+function a2uiActionSender(chatId: string | undefined): ((action: ActionPayload) => void) | undefined {
     if (chatId === undefined) return undefined;
     return (action) => {
         const context = JSON.stringify(action.context ?? {});

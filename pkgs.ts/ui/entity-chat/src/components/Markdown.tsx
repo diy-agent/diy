@@ -17,7 +17,7 @@ import remarkGfm from 'remark-gfm';
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
-import type { A2uiClientAction } from '@a2ui/web_core/v0_9';
+import type { ActionPayload } from '@a2ui/web_core';
 import { CiteChip, refTargetOf } from './CiteChip';
 import {
     CodeBlock,
@@ -81,7 +81,7 @@ export const Markdown = React.memo(function Markdown({
     /** 点击链接时额外处理（桌面端开真正的浏览器窗口）；返回 false = 已拦下默认跳转 */
     onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => false | void;
     /** A2UI 组件上的 action（按钮等）→ 交给宿主；没有就丢弃 */
-    onA2uiAction?: (action: A2uiClientAction) => void;
+    onA2uiAction?: (action: ActionPayload) => void;
 }) {
     // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
     // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
