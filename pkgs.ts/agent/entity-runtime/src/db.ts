@@ -13,18 +13,6 @@ import { defaultBotTraitsOf } from './bot-defaults.js';
 
 /** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
 const ASK_KEEP_SETTLED = 50;
-import {
-    flowRoomData,
-    parseAcceptance,
-    parseHistory,
-    parseStages,
-    type FlowAcceptanceItem,
-    type FlowRun,
-    type FlowStage,
-    type FlowSpec,
-    type FlowSpecInput,
-    type FlowStepRun,
-} from '@diy-agent/work';
 import { LEGACY_TASK_STATUS, TASK_STATUS_SET, createTaskStore, createUnitStore } from '@diy-agent/work/store';
 import type {
     BatchGit,
@@ -554,38 +542,6 @@ export interface Store {
      * 「整个任务共用的东西」（任务文档、扫尾脚本），看哪条需求时都该在。
      */
     listArtifacts(chatId: string, unitId?: string): Artifact[];
-    // ── 新版工作流（flow_runs / flow_step_runs，2026-12-04）──
-    flowRunOf(id: string): FlowRun | undefined;
-    flowRunByRoom(chatId: string): FlowRun | undefined;
-    /**
-     * 某个容器（任务或项目）名下的 run —— 按**归属**查。
-     *
-     * 取代了原先的 `listFlowRuns(taskId)`（按 `task_id` 那张历史字段查）：
-     * 那个字段已于 2026-12-06 删除（u149），归属只走 `owner_type/owner_id`。
-     */
-    listFlowRunsOfOwner(ownerType: 'task' | 'project', ownerId: string): FlowRun[];
-    // ── 可编辑的流程定义（spec，2026-12-06 u150/u151）──
-    //
-    // spec ≠ run.stages：前者可改（改它不影响在跑的 run），后者是启动快照。
-    // 读的时候 **先查库、查不到回落内置常量** —— 出厂就有 dev-review 可用，
-    // 改过之后以库里的为准。
-    listFlowSpecs(): FlowSpec[];
-    flowSpecOf(id: string): FlowSpec | undefined;
-    /** 保存（新建或更新，version 自增）；调用方负责先 `validateStages` */
-    saveFlowSpec(input: FlowSpecInput, options?: { builtin?: boolean }): FlowSpec;
-    /** 删掉非内置的 spec；内置返回 false（内置可改不可删） */
-    dropFlowSpec(id: string): boolean;
-    /**
-     * 还活着的 run（`running`）。
-     *
-     * 只给「重启后把活跃 run 挂回来」用（`FlowHost.recoverActive`）：常驻 actor 的
-     * 加载入口要知道启动时有哪些东西本来在跑。`pending` 不算 —— 那些在等人或等动作，
-     * 没有 bot 在干活，拉起来只会白烧一轮。
-     */
-    listActiveFlowRuns(): FlowRun[];
-    saveFlowRun(input: FlowRun): void;
-    listFlowStepRuns(runId: string): FlowStepRun[];
-    saveFlowStepRun(input: FlowStepRun): void;
     /** 标死 / 救活（lab 停了、文档被删了）；`checked_at` 记这次判断的时刻 */
     setArtifactStatus(chatId: string, url: string, status: 'live' | 'gone'): void;
     /**
@@ -1141,7 +1097,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
         // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
         stmts.domainIds ??= db.prepare(
-            'SELECT id FROM tasks UNION SELECT id FROM projects UNION SELECT id FROM flow_runs',
+            'SELECT id FROM tasks UNION SELECT id FROM projects',
         );
         stmts.itemRoomIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
         const ids = new Set<string>();
@@ -1611,18 +1567,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             UNIQUE (entity_id, url)
         );
         CREATE INDEX IF NOT EXISTS artifacts_unit ON artifacts(entity_id, unit_id);
-        -- 工作流（2026-12-01）：定义是共享模板（steps = 每步 { id, instruction }，id 即 bot 名），
-        -- 实例绑一个目标 + 模板快照 + 每步的 bot（步骤即 bot ⇒ 删/重建同名步骤不能把历史指向错人）。
-        -- 建表语句与 migration 038 保持一致；新库走这里，老库走 038。
-        CREATE TABLE IF NOT EXISTS workflow_templates (
-            id         TEXT PRIMARY KEY,
-            name       TEXT NOT NULL,
-            steps      TEXT NOT NULL,
-            builtin    INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL
-        );
-        -- 旧引擎的两张表（workflow_templates / workflow_runs）由迁移 051 删除；
-        -- 这里曾经还留着 workflow_runs 的建表语句 —— 建了又被 051 删，纯粹是历史残留（2026-12-12 清掉）。
         CREATE TABLE IF NOT EXISTS deliveries (
             entity_id TEXT NOT NULL,
             message_id TEXT NOT NULL,
@@ -1813,10 +1757,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             | { created_at: number }
             | undefined;
         if (project !== undefined) return { id, type: 'project', createdAt: Number(project.created_at) };
-        const run = db.prepare('SELECT created_at FROM flow_runs WHERE id = ?').get(id) as
-            | { created_at: number }
-            | undefined;
-        if (run !== undefined) return { id, type: 'workflow', createdAt: Number(run.created_at) };
         const bot = db.prepare('SELECT type FROM bots WHERE id = ?').get(id) as { type: string } | undefined;
         if (bot !== undefined) return { id, type: String(bot.type) };
         return undefined;
@@ -2634,149 +2574,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         listArtifacts(chatId: string, unitId?: string): Artifact[] {
             return listArtifactsFromDb(db, { entityId: chatId, ...(unitId === undefined ? {} : { unitId }) });
         },
-        flowRunOf(id) {
-            const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(id) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : flowRunOfRow(row);
-        },
-        flowRunByRoom(chatId) {
-            const row = db.prepare('SELECT * FROM flow_runs WHERE id = ?').get(chatId) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : flowRunOfRow(row);
-        },
-        listActiveFlowRuns() {
-            const rows = db
-                .prepare("SELECT * FROM flow_runs WHERE status = 'running' ORDER BY updated_at DESC")
-                .all() as Record<string, unknown>[];
-            return rows.map(flowRunOfRow);
-        },
-        listFlowRunsOfOwner(ownerType, ownerId) {
-            /*
-             * 按**归属**查（2026-12-05）：项目页也要有工作流列表，不能只按 task_id。
-             *
-             * 为什么带着 `owner_type='task' AND owner_id = ?` 这一支：2026-12-05 之前
-             * `flow.start` 不传 owner 时无条件当成 task，于是**项目发起的 run 存成了
-             * owner_type='task' + 项目 id**。那批历史数据不修就得靠这条兼容读出来
-             * ——否则用户「以前跑的那条」永远在界面上看不到（他正是这么报的）。
-             * 新写入已经按真实实体类型推导（`flow.ts` 的 `ownerTypeOf`），不再产生新的脏行。
-             */
-            const rows = db
-                .prepare(
-                    'SELECT * FROM flow_runs WHERE owner_id = ? AND (owner_type = ? OR owner_type = \'task\') ORDER BY updated_at DESC',
-                )
-                .all(ownerId, ownerType) as Record<string, unknown>[];
-            return rows.map(flowRunOfRow);
-        },
-        listFlowSpecs() {
-            const rows = db
-                .prepare('SELECT * FROM flow_specs ORDER BY builtin DESC, id ASC')
-                .all() as Record<string, unknown>[];
-            return rows.map(flowSpecOfRow);
-        },
-
-        flowSpecOf(id) {
-            const row = db.prepare('SELECT * FROM flow_specs WHERE id = ?').get(id) as
-                | Record<string, unknown>
-                | undefined;
-            return row === undefined ? undefined : flowSpecOfRow(row);
-        },
-        saveFlowSpec(input, options) {
-            const now = Date.now();
-            const before = this.flowSpecOf(input.id);
-            const builtin = options?.builtin ?? before?.builtin ?? false;
-            if (before === undefined) {
-                db.prepare(
-                    `INSERT INTO flow_specs (id, name, stages, builtin, version, created_at, updated_at)
-                     VALUES (?,?,?,?,1,?,?)`,
-                ).run(input.id, input.name, JSON.stringify(input.stages), builtin ? 1 : 0, now, now);
-            } else {
-                // version 自增：推送时用它比对「对方是不是已经最新」（u152）
-                db.prepare('UPDATE flow_specs SET name=?, stages=?, version=version+1, updated_at=? WHERE id=?').run(
-                    input.name,
-                    JSON.stringify(input.stages),
-                    now,
-                    input.id,
-                );
-            }
-            const saved = this.flowSpecOf(input.id);
-            if (saved === undefined) throw new Error(`spec ${input.id} 保存后读不回来`);
-            return saved;
-        },
-        dropFlowSpec(id) {
-            const existing = this.flowSpecOf(id);
-            if (existing === undefined) return false;
-            if (existing.builtin) return false; // 内置的能改不能删
-            db.prepare('DELETE FROM flow_specs WHERE id = ?').run(id);
-            return true;
-        },
-        saveFlowRun(run) {
-            db.prepare(
-                `INSERT INTO flow_runs
-                   -- 列名仍叫 template_id：改列名要新开一条迁移，而「名字只给人看」
-                   -- 的价值不值得再动一次表结构。语义以 FlowRun.specId 为准。
-                   (id, owner_type, owner_id, title, template_id, spec_version, stages, current_stage, status, reason, gear,
-                    doc, acceptance, history, bot_id, round, created_at, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                 -- ★ 这份 SET 列表是**手写的第二份字段表**：上面 INSERT 的列 +（除 id/created_at 外）
-                 -- 这里都得出现，否则「改了字段但重存后没变」—— 加 spec_version 时就是这么漏的：
-                 -- 推送改了内存里的 run、写库时 SET 里没有它，库里永远停在旧版本。
-                 -- 漏 template_id 同样致命（推送换了 spec 但库里还是旧的）。
-                 ON CONFLICT(id) DO UPDATE SET
-                   title=excluded.title, template_id=excluded.template_id,
-                   spec_version=excluded.spec_version,
-                   stages=excluded.stages, current_stage=excluded.current_stage,
-                   status=excluded.status, reason=excluded.reason, gear=excluded.gear,
-                   doc=excluded.doc, acceptance=excluded.acceptance,
-                   history=excluded.history, bot_id=excluded.bot_id,
-                   round=excluded.round, updated_at=excluded.updated_at`,
-            ).run(
-                run.id,
-                run.ownerType,
-                run.ownerId,
-                run.title,
-                run.specId,
-                run.specVersion,
-                JSON.stringify(run.stages),
-                run.currentStage,
-                run.status,
-                run.reason,
-                run.gear,
-                run.doc,
-                JSON.stringify(run.acceptance),
-                JSON.stringify(run.history),
-                run.botId,
-                run.round,
-                run.createdAt,
-                run.updatedAt,
-            );
-        },
-        listFlowStepRuns(runId) {
-            const rows = db
-                .prepare('SELECT * FROM flow_step_runs WHERE run_id = ? ORDER BY created_at ASC')
-                .all(runId) as Record<string, unknown>[];
-            return rows.map(flowStepRunOfRow);
-        },
-        saveFlowStepRun(input) {
-            db.prepare(
-                `INSERT INTO flow_step_runs (id, run_id, stage, status, output, input, created_at, updated_at, finished_at)
-                 VALUES (?,?,?,?,?,?,?,?,?)
-                 ON CONFLICT(id) DO UPDATE SET
-                   status=excluded.status, output=excluded.output, input=excluded.input,
-                   updated_at=excluded.updated_at, finished_at=excluded.finished_at`,
-            ).run(
-                input.id,
-                input.runId,
-                input.stage,
-                input.status,
-                input.output === undefined ? null : JSON.stringify(input.output),
-                input.input,
-                input.createdAt,
-                input.updatedAt,
-                input.finishedAt,
-            );
-        },
         attachArtifact(chatId, input) {
             return attachArtifactInDb(db, {
                 entityId: chatId,
@@ -3114,23 +2911,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
         chatStatusOf(chatId: string): ChatStatus {
-            /*
-             * 工作流房：状态来自 **run 自己**（2026-12-11 一房一 bot）。
-             *
-             * 以前暂停/取消会把 `bots.state` 写成 paused/stopped，落在**阶段 bot** 上；
-             * 一房一 bot 之后没有阶段 bot 了，那个 bot 就是任务房那个助手 —— 往它身上写
-             * 等于把派活的人自己停了（实测：取消一条 run，我的 bot 变成 stopped）。
-             * 所以工作流房改成从 `flow_runs` 派生：cancelled → stopped、pending(manual)
-             * → paused、其余 active。判据不变（重启后不续跑），副作用不再外溢。
-             */
-            const run = db
-                .prepare('SELECT status, reason FROM flow_runs WHERE id = ?')
-                .get(chatId) as { status?: string; reason?: string } | undefined;
-            if (run !== undefined) {
-                if (run.status === 'cancelled') return 'stopped';
-                if (run.status === 'pending' && run.reason === 'manual') return 'paused';
-                return 'active';
-            }
             const row = db.prepare('SELECT state FROM bots WHERE id = ?').get(chatId) as
                 | { state?: string }
                 | undefined;
@@ -3150,14 +2930,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 // 2026-12-13 合并 main（第二次）：main 那段是「聚焦指针续着走」的修补，而本分支已把单条焦点
                 // 退役（u6：工作范围就是当前批），`tasks.focus_unit` 连同这个修补一起没了 —— 取本分支。
                 writeTask(roomToTask(room));
-                return;
-            }
-            if (room.type === 'workflow') {
-                /*
-                 * 工作流房：**没有自己的行要写** —— 它的真源是 `flow_runs`（标题 / 步骤 / 游标
-                 * 都在那里），`listChats()` 从 runs 读回来。身份表删掉之后（2026-12-11，u249）
-                 * 这里连身份行都不用落：`flow_runs` 里那一行就是「这个房存在」的答案。
-                 */
                 return;
             }
             throw new Error(
@@ -3181,29 +2953,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                         members[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
-                });
-            }
-            // 新版工作流 room（2026-12-04）：真源是 `flow_runs`。
-            // 旧表已删（迁移 051），旧 run 不再回到侧栏 —— 用户明确不要兼容。
-            //
-            // 投影走 `flowRoomData`（flow.ts）—— 与 `flow.start` / `FlowHost.syncRoom` 同一份。
-            // 这里曾经手写过一份 `{ title, taskId, runId, flow, currentStage }`，两处都烂了：
-            //   · `task_id` 列已被迁移 055 删掉 → `String(undefined)` = 字符串 `"undefined"`，
-            //     侧栏按它找子行永远落空，工作流因此挂不回任务下（本需求的直接成因）；
-            //   · 一个状态字段都没有 → 那一行在侧栏上是个没有状态的灰条。
-            const flows = db
-                .prepare('SELECT * FROM flow_runs ORDER BY created_at ASC')
-                .all() as Array<Record<string, unknown>>;
-            for (const row of flows) {
-                const chatId = String(row['id']);
-                out.push({
-                    createdAt: Number(row['created_at']),
-                    room: {
-                        id: chatId,
-                        type: 'workflow',
-                        data: flowRoomData(flowRunOfRow(row)),
-                        botId: members[chatId] ?? chatId,
-                    },
                 });
             }
             return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.room);
@@ -3852,83 +3601,4 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return Number(result.changes);
         },
     };
-}
-
-// ── flow_runs 行映射（2026-12-04）────────────────────────
-
-function flowRunOfRow(row: Record<string, unknown>): FlowRun {
-    const chatId = row['id'];
-    const currentStage = row['current_stage'];
-    /*
-     * 单 bot（2026-12-11）：以前是「阶段 → bot」的 JSON 映射，现在只有一列 `bot_id`。
-     * 迁移 091 把老映射折叠成一个 id（映射里本来就是同一个值）。
-     */
-    const botId = String(row['bot_id'] ?? '');
-    return {
-        id: String(row['id']),
-        title: String(row['title']),
-        specId: String(row['template_id']),
-        // 0 = 版本未知（迁移 057 之前起的 run、或从内置模版起步还没落盘的）
-        specVersion: Number(row['spec_version'] ?? 0),
-        stages: parseStages(flowJson(row['stages'])),
-        currentStage: typeof currentStage === 'string' ? currentStage : null,
-        status: String(row['status']) as FlowRun['status'],
-        reason: typeof row['reason'] === 'string' ? (row['reason'] as FlowRun['reason']) : null,
-        ownerType: row['owner_type'] === 'project' ? 'project' : 'task',
-        ownerId: String(row['owner_id'] ?? ''),
-        gear: row['gear'] === 'manual' ? 'manual' : 'auto',
-        doc: String(row['doc'] ?? ''),
-        acceptance: parseAcceptance(flowJson(row['acceptance'])),
-        history: parseHistory(flowJson(row['history'])),
-        chatId: typeof chatId === 'string' ? chatId : null,
-        botId,
-        round: Number(row['round'] ?? 0),
-        createdAt: Number(row['created_at']),
-        updatedAt: Number(row['updated_at']),
-    };
-}
-
-/** flow_specs 一行 → FlowSpec（stages 存的是 JSON 文本） */
-function flowSpecOfRow(row: Record<string, unknown>): FlowSpec {
-    let stages: FlowStage[] = [];
-    try {
-        stages = parseStages(JSON.parse(String(row['stages'] ?? '[]')));
-    } catch {
-        stages = [];
-    }
-    return {
-        id: String(row['id']),
-        name: String(row['name'] ?? row['id']),
-        stages,
-        builtin: Number(row['builtin'] ?? 0) === 1,
-        version: Number(row['version'] ?? 1),
-        createdAt: Number(row['created_at'] ?? 0),
-        updatedAt: Number(row['updated_at'] ?? 0),
-    };
-}
-
-function flowStepRunOfRow(row: Record<string, unknown>): FlowStepRun {
-    const output = row['output'];
-    const input = row['input'];
-    const finishedAt = row['finished_at'];
-    return {
-        id: String(row['id']),
-        runId: String(row['run_id']),
-        stage: String(row['stage']),
-        status: String(row['status']) as FlowStepRun['status'],
-        output: output === null || output === undefined ? null : flowJson(output),
-        input: typeof input === 'string' ? input : null,
-        createdAt: Number(row['created_at']),
-        updatedAt: Number(row['updated_at']),
-        finishedAt: typeof finishedAt === 'number' ? finishedAt : null,
-    };
-}
-
-function flowJson(value: unknown): unknown {
-    if (typeof value !== 'string') return value;
-    try {
-        return JSON.parse(value);
-    } catch {
-        return undefined;
-    }
 }

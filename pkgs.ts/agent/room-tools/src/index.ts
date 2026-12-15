@@ -28,7 +28,6 @@ import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
 import { runCodeTool } from './run-code';
-import { startWorkflowTool } from './start-workflow';
 import { unitTools } from './units';
 import { readImageTool } from './read-image';
 
@@ -44,10 +43,7 @@ import type {
     CompressHost,
     CompressOutcome,
     ReadImageOptions,
-    RequirementDraft,
     RunCodeHost,
-    StartWorkflowHost,
-    StartWorkflowInput,
     UnitHost,
     VisionReadInput,
     VisionReadResult,
@@ -63,10 +59,7 @@ export type {
     CompressHost,
     CompressOutcome,
     ReadImageOptions,
-    RequirementDraft,
     RunCodeHost,
-    StartWorkflowHost,
-    StartWorkflowInput,
     UnitHost,
     VisionReadInput,
     VisionReadResult,
@@ -200,7 +193,6 @@ export function buildRoomTools(options: ChatToolsOptions): ToolSet {
     if (options.units !== undefined) Object.assign(extra, batchTools(options.units));
     // 产物：自动捕获只认「当时有 doing 的需求」，改不了；用户要改链接/归属时得有个出口
     if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
-    if (options.startWorkflow !== undefined) extra['start_workflow'] = startWorkflowTool(options.startWorkflow);
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);
     // 「自己截图自己看」：不给它这个入口，它会去 bash+curl 拼 raw API（实测过）。
     // 没有可用视觉模型时**不注册**；用户附件在主消息里只有描述 + path。

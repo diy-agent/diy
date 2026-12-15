@@ -32,13 +32,22 @@ import type { Migration, MigrationRuntime } from './types.js';
  * 删的是不可恢复的历史（16 行调试痕迹）。删前查过：这些 id 在 tasks / projects /
  * flow_runs / bots 里都没有行，界面上没有任何入口能打开它们。
  */
-/** 自检与迁移共用的一条判据：「这个房存在吗」由三张域表回答 */
-const WHERE_ORPHAN = `NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = entity_items.entity_id)
-        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = entity_items.entity_id)
-        AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = entity_items.entity_id)`;
+/**
+ * 自检与迁移共用的一条判据：「这个房存在吗」由域表回答（tasks / projects / flow_runs）。
+ *
+ * 2026-12-15：flow 已整体删除（迁移 113 DROP 掉 flow_runs）。那之后这一条不能再引用
+ * 那张表，否则重跑这条迁移的库会 `no such table` —— 表不在 = 那个域不再存在，子句省略。
+ */
+function whereOrphan(rt: MigrationRuntime): string {
+    const flow = rt.hasTable('flow_runs')
+        ? '\n        AND NOT EXISTS (SELECT 1 FROM flow_runs f WHERE f.id = entity_items.entity_id)'
+        : '';
+    return `NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = entity_items.entity_id)
+        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = entity_items.entity_id)${flow}`;
+}
 
 function orphanCount(rt: MigrationRuntime): number {
-    return (rt.db.prepare(`SELECT COUNT(*) AS n FROM entity_items WHERE ${WHERE_ORPHAN}`).get() as { n: number })
+    return (rt.db.prepare(`SELECT COUNT(*) AS n FROM entity_items WHERE ${whereOrphan(rt)}`).get() as { n: number })
         .n;
 }
 
@@ -67,7 +76,7 @@ export const migration: Migration = {
     up: (rt): void => {
         if (!hasDomainRows(rt)) return;
         rt.transaction(() => {
-            rt.db.prepare(`DELETE FROM entity_items WHERE ${WHERE_ORPHAN}`).run();
+            rt.db.prepare(`DELETE FROM entity_items WHERE ${whereOrphan(rt)}`).run();
         });
     },
 };

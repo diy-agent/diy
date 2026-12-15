@@ -38,11 +38,12 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-bot-room-cursors': 'e78ebb79d161eec2', /* 088-drop-bot-room-cursors.ts */
     'drop-bots-created-at': 'a8f590d94cb36c5e', /* 099-drop-bots-created-at.ts */
     'drop-entities': '596b4ded9db8579b', /* 093-drop-entities.ts */
+    'drop-flow': '845ec0b4ffe7db6a', /* 113-drop-flow.ts */
     'drop-inbox': '281911d40aa8942d', /* 086-drop-inbox.ts */
     'drop-legacy-room-model': 'ef9574bee9dfa08e', /* 016-drop-legacy-room-model.ts */
     'drop-legacy-tables': '921666321d110186', /* 101-drop-legacy-tables.ts */
     'drop-old-workflow': '4ac9fc89c7f232b8', /* 051-drop-old-workflow.ts */
-    'drop-orphan-items': '0b848feccdeed1d0', /* 106-drop-orphan-items.ts */
+    'drop-orphan-items': '29f6978ce5cb5a1c', /* 106-drop-orphan-items.ts */
     'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': 'b51d39c46a03ac0b', /* 030-drop-profile-domain.ts */
     'drop-room-entries-v0': 'fed0c708aa3db8c5', /* 096-drop-room-entries-v0.ts */

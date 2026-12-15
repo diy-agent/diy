@@ -243,28 +243,6 @@ export interface BotRuntimeDeps {
         verdict: 'pass' | 'reject';
         reason: string;
     }) => Promise<void> | void;
-    /**
-     * 起一次工作流（`start_workflow` 工具；2026-12-04）。
-     *
-     * 只有**任务房**注册它：人跟 bot 讨论清楚一件事之后，bot 把工作拆成 N 个单元、
-     * 一次调用就把工作流起起来。工作流房 / 项目房不给（前者不能嵌套，后者没有任务归属）。
-     *
-     * 宿主负责 `taskId`（任务房 id 就是任务 id）与 `originRoomId`（留卡用），这里只传意图。
-     */
-    /** 可选的阶段模板清单（新版 flow 用；旧表已删，不给就是空） */
-    flowTemplates?: () => readonly { id: string; name: string }[];
-    startWorkflow?: (input: {
-        chatId: string;
-        taskId: string;
-        /** 短标题（工作流列表展示用） */
-        title: string;
-        /** 人拍板的模板 id */
-        templateId: string;
-        /** 这批的目的（一句话） */
-        objective: string;
-        /** 需求清单（每条带验收条件） */
-        requirements: readonly { id: string; title: string; accept: string }[];
-    }) => Promise<{ runId: string; chatId: string }>;
 }
 
 /**
@@ -1818,21 +1796,6 @@ export class BotRuntime {
                                      * 模型下一轮的 system 里也有全量树。所以「投递」这一层是纯多余。
                                      */
                                 },
-                                // 讨论 → 拆分 → 启动：bot 的出口（只有任务房有；工作流房不能嵌套）
-                                ...(this.deps.startWorkflow === undefined
-                                    ? {}
-                                    : {
-                                          startWorkflow: {
-                                              start: (input) =>
-                                                  this.deps.startWorkflow!({
-                                                      chatId: this.id,
-                                                      taskId: this.id,
-                                                      ...input,
-                                                  }),
-                                              // 旧模板表已删（迁移 051）：模板清单由宿主注入（新版内置阶段模板）
-                                              templates: () => this.deps.flowTemplates?.() ?? [],
-                                          },
-                                      }),
                             }
                           : {}),
                       ...(() => {

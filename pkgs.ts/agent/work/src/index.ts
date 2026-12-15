@@ -5,4 +5,3 @@
 // 核心要能 copy 出去当 lib，域不能跟着走。
 export * from './units.js';
 export * from './artifacts.js';
-export * from './flow.js';
