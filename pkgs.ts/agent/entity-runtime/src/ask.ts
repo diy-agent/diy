@@ -167,7 +167,7 @@ function normalizeInput(input: AskQuestionInput, index: number): AskQuestion | u
 }
 
 /** 两种入口形式 → 题目数组（丢掉空题；全部为空时就是没问成） */
-export function questionsOfInput(input: AskInput): { questions: AskQuestion[]; note?: string } {
+function questionsOfInput(input: AskInput): { questions: AskQuestion[]; note?: string } {
     const raw = 'questions' in input ? input.questions : [input];
     const questions: AskQuestion[] = [];
     const seen = new Set<string>();

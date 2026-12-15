@@ -501,7 +501,7 @@ export function createSummaryCompactor(options: {
 }
 
 /** 摘要工具名：模型必须调用它，参数就是结构化摘要 */
-export const SUMMARY_TOOL_NAME = 'submit_summary';
+const SUMMARY_TOOL_NAME = 'submit_summary';
 
 /**
  * 摘要工具的参数 schema（模型必须按它填，SDK 负责校验）。

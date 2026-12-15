@@ -15,7 +15,7 @@ let counter = 0;
 export const nextId = (prefix: string): string => `${prefix}-${++counter}`;
 
 /** 失败原因进库的上限：错误里常带整段 stack / 坏 JSON 原文，全存会把条目撑爆 */
-export const TOOL_ERROR_MAX_CHARS = 600;
+const TOOL_ERROR_MAX_CHARS = 600;
 
 /** 压成一行再按码点截断（不切断 emoji / 生僻字；超了标 `…`） */
 function clipError(message: string): string {

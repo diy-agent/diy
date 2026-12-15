@@ -268,13 +268,13 @@ export interface EntityRecord {
  * 与 `unit` 的三种状态（open / doing / done）别混：那是需求账本自己的词，
  * 任务状态里的人手填结论没有「进行中」（真在跑没在跑看会话）。
  */
-export const TASK_STATUSES = ['open', 'closed'] as const;
+const TASK_STATUSES = ['open', 'closed'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 const TASK_STATUS_SET = new Set<string>(TASK_STATUSES);
 
 /** 历史三态 → 两态。只给迁移与老库搬家（`rooms.data`）用，写入路径不再认这些词 */
-export const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
+const LEGACY_TASK_STATUS: Readonly<Record<string, TaskStatus>> = {
     todo: 'open',
     doing: 'open',
     done: 'closed',
@@ -369,7 +369,7 @@ export interface UnitTodo {
 
 /** 解析批次上的 `todos` 列（JSON 数组）—— 2026-12-12 起勾只属于批次 */
 
-export function parseUnitTodos(value: unknown): UnitTodo[] {
+function parseUnitTodos(value: unknown): UnitTodo[] {
     const raw = typeof value === 'string' ? unitChecksJson(value) : value;
     if (!Array.isArray(raw)) return [];
     const out: UnitTodo[] = [];
@@ -469,7 +469,7 @@ export type UnitInput = Omit<
  * 批次的两态（2026-12-12）：`active` = 当前工作包（一任务最多一条）；`closed` = 收过的批。
  * 不造 planning / queued 这些排队态 —— 用户定了「只保留现在这一批」，多态只会变成会烂的目录。
  */
-export const BATCH_STATUSES = ['active', 'closed'] as const;
+const BATCH_STATUSES = ['active', 'closed'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];
 
 function isBatchStatus(value: string): value is BatchStatus {

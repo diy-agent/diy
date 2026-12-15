@@ -258,7 +258,7 @@ export interface SessionLog {
  * 映射：`origin: 'public' → in`（它收到的）、`'self' → out`（它产出的，含 thinking）、
  * `'note' → note`（压缩占位）。这正是 `bot_messages.kind` 的三个值。
  */
-export function forEachLiveTranscriptEntry(
+function forEachLiveTranscriptEntry(
     dataRoot: string,
     visit: (botId: string, kind: 'in' | 'out' | 'note', entry: TranscriptEntry) => void,
 ): { files: number; rows: number } {

@@ -431,7 +431,7 @@ export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
 }
 
 /** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
-export function chatProviders(opts: ChatContextOptions): ContextProvider[] {
+function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
     const chainDirs = ancestorDirs(opts.cwd);
@@ -514,7 +514,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 为什么链要从静态名单里摘掉（2026-12-13，`#18`）：`chain` 整段一个单元时，
  * 改一个 AGENTS.md 就要把整条链（本机约 5 KB）重发一遍；按文件切之后只发那个文件。
  */
-export function roomUnitsOf(globals: Record<string, unknown>): ContextPath[] {
+function roomUnitsOf(globals: Record<string, unknown>): ContextPath[] {
     const chain = globals['chain'];
     const files = isPlainRecord(chain) ? Object.keys(chain) : [];
     return [...unitPaths().filter((p) => p !== 'chain'), ...files.map((p) => childPathOf('chain', p))];

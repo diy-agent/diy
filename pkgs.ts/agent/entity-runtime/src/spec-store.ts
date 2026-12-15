@@ -66,7 +66,7 @@ export function isSpecId(value: string): boolean {
 }
 
 /** 不合法就抛。写路径前的最后一道门 —— 让「算路径」本身不可能算出界外的位置 */
-export function assertSpecId(value: string): string {
+function assertSpecId(value: string): string {
     if (!isSpecId(value)) {
         throw new Error(
             `specId 不合法：${JSON.stringify(value)}（只允许小写字母 / 数字 / - / _，1~64 字）`,

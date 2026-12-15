@@ -39,7 +39,7 @@ export interface CapturedCase {
 }
 
 /** `gateway/429` → `gateway_429`（一个 code 一个目录，扫的时候一眼看得出是哪类） */
-export function caseDir(code: string): string {
+function caseDir(code: string): string {
     return code.replace(/[^\w.-]+/g, '_');
 }
 

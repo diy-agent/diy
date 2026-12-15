@@ -17,7 +17,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 /** 一步的判定（目前只有两态；`hold` 留给审批/ask 节点） */
-export const STEP_VERDICTS = ['pass', 'reject'] as const;
+const STEP_VERDICTS = ['pass', 'reject'] as const;
 export type StepVerdict = (typeof STEP_VERDICTS)[number];
 
 export interface AcceptanceMark {
