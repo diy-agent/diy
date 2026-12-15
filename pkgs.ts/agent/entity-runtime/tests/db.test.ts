@@ -69,17 +69,18 @@ describe('chats 持久化', () => {
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listChats 原样返回它（成员 = domain 指向这个房的 bot）', () => {
+    it('成员是实例 id 时，listChats 原样返回它（成员 = domain_id 指向这个房的 bot）', () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
-        // u238：bot id **就是**领域 id（以前是 `bot-<领域>`）
-        expect(instanceId).toBe('proj:demo');
+        // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 新 bot 拿自己的 UUIDv7，不再是 `proj:demo`
+        expect(instanceId).not.toBe('proj:demo');
+        expect(instanceId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
         store.saveChat({ id: 'proj:demo', type: 'project', data: { name: 'demo' }, botId: '' });
 
         const saved = store.listChats().find((item) => item.id === 'proj:demo');
         expect(saved?.botId).toBe(instanceId);
-        // 身份不靠成员行：`bots` 那行上有颜色 / 人格 / 模型
+        // 归属看 `domain_id`：`bots` 那行上有颜色 / 人格 / 模型
         expect(store.listBots().find((row) => row.id === instanceId)?.domainId).toBe('proj:demo');
     });
 
@@ -116,10 +117,11 @@ describe('删除容器', () => {
             data: { text: '一句话' },
         });
         // 2026-11-30：房间的会话挂在「它自己的那个 bot」名下 —— 先落归属，否则删房间时无从判断。
-        // u238：那个 bot 的 id **就是**房间 id。
-        seedBot(store, { id: chat.id, type: 'task' });
-        store.sessionJournal(chat.id).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
-        store.setDelivery({ chatId: chat.id, messageId: 'msg-1', botId: chat.id, state: 'delivered' });
+        // 2026-12-16（#11）：bot 行按 `domain_id` 归属（bot id 是独立 UUIDv7）
+        const botId = store.ensureBot('task', chat.id);
+        store.sessionJournal(botId).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
+        store.appendBotMessages(botId, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
+        store.setDelivery({ chatId: chat.id, messageId: 'msg-1', botId, state: 'delivered' });
 
         store.deleteChat(chat.id);
 
@@ -127,8 +129,10 @@ describe('删除容器', () => {
         expect(store.itemsOf(chat.id)).toEqual([]);
         expect(store.chatEntries(chat.id)).toEqual([]);
         expect(store.members()[chat.id]).toBeUndefined();
-        expect(store.sessionJournal(chat.id).load()).toBeUndefined();
+        expect(store.sessionJournal(botId).load()).toBeUndefined();
+        expect(store.botMessagesOf(botId)).toEqual([]);
         expect(store.listDeliveries(chat.id)).toEqual([]);
+        expect(store.listBots()).toEqual([]);
     });
 
     it('软删 bot 之后 listBots 不再返回它（行还在，会话也还在）', () => {
@@ -404,17 +408,23 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('每个 bot 都有一行身份；身份行的 type 是**领域类型**（u238）', () => {
+    it('bot id 与领域 id 脱钩（#11）：id 是独立 UUIDv7，归属看 domain_id；实体只有 task / project', () => {
         const store = openTestStore(':memory:');
-        // 走真路径：`ensureBot` 建 bot 的同时建身份行（`bots.id` 是外键到 entities 的）。
-        // u238：`bots.id` 就是领域 id，身份行的 type 是「这是哪种领域」（task），
-        // 而「它是个 bot」由 bots 表里那一行表达 —— 两处不再打架。
         const id = store.ensureBot('task', 'task-b1');
-        expect(id).toBe('task-b1');
-        expect(store.entityOf(id)).toMatchObject({ id, type: 'task' });
-        // 测试里直接塞行的 helper 也会补身份行（否则外键就报错了）
-        seedBot(store, { id: 'b1' });
-        expect(store.entityOf('b1')?.type).toBe('project');
+        // 新 bot 的 id 是自己的 UUIDv7，不再等于领域 id
+        expect(id).not.toBe('task-b1');
+        expect(store.entityOf(id)).toBeUndefined();
+        expect(store.listBots().find((row) => row.id === id)).toMatchObject({
+            id,
+            domainType: 'task',
+            domainId: 'task-b1',
+        });
+        // 域本身（task）还是实体
+        store.saveTask(taskInput('task-b1', { projectId: TEST_PROJECT_ID }));
+        expect(store.entityOf('task-b1')).toMatchObject({ id: 'task-b1', type: 'task' });
+        // 直接塞行的 helper：domain_id 显式给才有归属
+        seedBot(store, { id: 'b1', domainId: 'proj:b1' });
+        expect(store.listBots().find((row) => row.id === 'b1')?.domainId).toBe('proj:b1');
     });
 
     it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {

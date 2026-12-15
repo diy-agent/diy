@@ -1,6 +1,6 @@
 # Bot ID 脱钩：bots.id 与 Task / Project ID 解耦（分析 + 迁移方案）
 
-> 状态：**草稿**（分析稿；能推翻。待用户定 §7 的三条，定了才动手写迁移 114）。
+> 状态：**候选**（三条已定 —— 见 §7；迁移 114 `bot-id-decouple` + 代码已落，分支 73-bot-id-decouple）。
 > 出处：账本 #11（批 4）。盘点基准 = `~/.diy2/diy2.db` 的 `sqlite3 .backup` 只读快照
 > （2026-12-16 00:24，库版本 113 条迁移全就位）。
 > 前情：`docs/plans/2026-12-10-bot-id-migration.md` —— 079 把 `bots.id` 改成了领域 id（B 形态：
@@ -11,7 +11,7 @@
 ## 0. 一句话
 
 今天 `bots.id` **就是** `tasks.id` / `projects.id`（079 的 B 形态：一个领域一个 bot、主键同值）。
-脱钩 = 给每个 bot 一个自己的 id（`bot-<uuid7>`），`bots` 行上加回 `domain_id` 指向所属领域；
+脱钩 = 给每个 bot 一个自己的 id（裸 UUIDv7），`bots` 行上加回 `domain_id` 指向所属领域；
 活状态（投递 / 轮次 / bot 上下文 / 会话文件）的 bot 引用跟着换，历史 JSON 按用户选的深度处理。
 
 ## 1. 现状盘点（快照上查的）
@@ -102,8 +102,8 @@ CREATE TABLE bots (
 CREATE UNIQUE INDEX bots_domain ON bots(domain_id) WHERE domain_id IS NOT NULL; -- 现阶段一房一 bot 的硬约束（将来多 bot 时删）
 ```
 
-- **新 id 规则**：`bot-` + UUIDv7（复用 `entity-runtime/src/id.ts::newEntityId`，时间有序、同毫秒单调）。
-  前缀让 bot id 与 task/project 的 uuidv7、`task-*`、`proj:*` 一眼可分。
+- **新 id 规则**（用户 2026-12-16 定）：**裸 UUIDv7**（与 `entity-runtime/src/id.ts::newEntityId` 同形，无前缀）。
+  迁移包零依赖，114 里用 `node:crypto` 内联生成同形 v7。
 - `BotRow.domainId` 从列来；`listBots()` / `botIdentitiesOf()` / `Bot.homeChatId` 形状不变。
 - 历史引用（旧 id = 领域 id）与 `bots.domain_id` 天然同值 —— 不另建别名表。
 
@@ -114,9 +114,12 @@ CREATE UNIQUE INDEX bots_domain ON bots(domain_id) WHERE domain_id IS NOT NULL; 
 1. **建映射**：读 `bots` 行；`bot-global` 与已独立的软删行进「不动」集合；其余按 `(domain_id → bot-<uuid7>)` 生成映射（旧 id 就是新列 `domain_id` 的值）。
 2. **重写活状态列**：`deliveries.bot_id`、`turns.bot_id`、`bot_messages.bot_id` / `from_bot_id`、`bot_session_state.bot_id`（`UPDATE ... WHERE col = old`）；主键撞车检查（`deliveries` / `turns` 的 PK 含 bot_id；面向 `c59` 那批 4 个旧 id 不做映射）。
 3. **重建 bots 表**：加 `domain_id` 列（回填 = 旧 id）、`id` 换新 id、建唯一索引。
-4. **entity_items 历史引用**（按用户选的深度，见 §7）：
-   - 全量：逐行 JSON 解析，把 `author.id` / `source.botId` / `data.botId` / `origin.botId` 里**命中映射**的值换新 id；工具参数 / 结果里回显的旧 id **不动**（那是原话）；换不掉的孤儿旧式 id 保留并计数报告。
-   - 只活状态：不动 items；读端按 `bots.domain_id` 反查（旧值 = domain id = 仍唯一可解）。
+4. **entity_items 历史引用**（用户 2026-12-16 定：**全量重写**，079 的做法）：
+   - 逐行 JSON 解析，只换**协议里含义就是 bot id 的结构化字段**：`author.id`（role=bot）/
+     `source.botId`（kind bot|job）/ `target.members[]` / `data.botId` / `origin.botId`。
+   - ⚠️ **不能学 079 用正则扫全文**：这一回的旧 id 就是任务/项目 id（`task-mwh80b5n`、`proj:diy`），
+     正文里提到任务号是正常内容 —— 盲换会把历史消息改坏。工具参数 / 结果里回显的旧 id 也不动（原话）。
+   - 换不掉的孤儿旧式 id（`bot-<短名>` 等）原样保留并计数。
 5. **会话文件改名**：`sessions/<old>.jsonl` → `<new>.jsonl`（`rt.sessionStorage.renameBotId`，079 用过同一接口）；撞名先备份再合并（保留丢的那份的 `.bak`）。正文不改（079 的纪律）。
 6. **自检改写**（`verify-migrations.ts`）：
    - 「每个 task/project 都有一行同 id 的 bots」→ 「每个 task/project 恰有一行 `domain_id` 指它的活 bot」；
@@ -139,8 +142,19 @@ CREATE UNIQUE INDEX bots_domain ON bots(domain_id) WHERE domain_id IS NOT NULL; 
 - 启动：`/api/migrate/state` = ready、装配成功、`verify-migrations` error = 0；新建任务 → `ensureBot` 生成 `bot-<uuid7>`；删任务 → bot 行随之删；重启幂等。
 - 回滚：迁移前 `VACUUM INTO` 备份 + `sessions` 目录备份；迁移在事务里，失败即回滚；文件改名放最后一步。
 
-## 7. 待用户定（这三条定了才写 114）
+## 7. 用户已定（2026-12-16）
 
-1. **新 bot id 形状**：`bot-<uuid7>`（推荐）/ 裸 uuidv7 / `bot-<短随机>`？
-2. **历史引用深度**：全量重写（items JSON 里可映射的 bot 引用也换，换不掉的孤儿留着并报告）—— 079 的做法 / 只改活状态（items 不动，读端按 `domain_id` 兼容）？
-3. **特殊行**：`bot-global` 与 3 条软删孤儿 bot 保留原 id 不动（推荐，只给 113 条在用的领域 bot 换） / 全部统一换新 id？
+1. **新 bot id 形状**：**裸 uuidv7**（无前缀）。
+2. **历史引用深度**：**全量重写**（079 的做法；items 结构化字段一并换，换不掉的孤儿留着并报告）。
+3. **特殊行**：**全部换新 id**（`bot-global` 与 3 条软删孤儿也换）。
+
+实现注意：077 的只读 `detail` 在 114 之后会重新看到 `domain_id` 列而去查已删的 `entities` 表 ——
+已给它加 `!rt.hasTable('entities')` 守卫；因为只动 detail 不动 up，114 里顺手把已记账库上 077 的
+checksum 对齐（避免「跑过之后被改过」假警）。
+
+## 8. 实测（生产库副本，2026-12-16 07:31）
+
+<!-- numbers-ok: 一次性演练 —— 对 ~/.diy2/diy2.db 的 sqlite3 .backup 副本 + sessions 拷贝跑 114 所得 -->
+- 迁移：117 个 bot 全换新 id（0 个非 UUIDv7、旧 id 0 残留；global 的 domain_id 为 NULL）；
+  重写投递 4201 行 / 轮次 2089 行 / from_bot_id 710 行 / entity_items 74281 行；会话文件改名 80 个（80/80 命中新 id，旧名 0 残留）；耗时 27.7s。
+- 校验：`missingMigrations` 空、`verifyDatabase` findings 空；`deliveries/turns/bot_messages/bot_session_state` 的「不认识的 bot id」数量前后一致（都是历史孤儿，没有新增）；`checksumDrift` 里**没有** `bot-identity`（077 的 detail 修正已在 114 里对齐记账指纹）。

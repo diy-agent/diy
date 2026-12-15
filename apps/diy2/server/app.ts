@@ -2423,8 +2423,10 @@ export async function createDiy2App(opts: {
                     const started: Array<{ botId: string }> = [];
                     const skipped: Array<{ botId: string; reason: string }> = [];
                     for (const { botId } of input.targets) {
-                        const actor = chatOf(botId);
-                        if (actor === undefined) {
+                        // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 先由 bot 行反查它属于哪个房
+                        const chatId = store.listBots().find((item) => item.id === botId)?.domainId;
+                        const actor = chatId === undefined ? undefined : chatOf(chatId);
+                        if (actor === undefined || chatId === undefined) {
                             skipped.push({ botId, reason: 'bot 不存在' });
                             continue;
                         }
@@ -2436,7 +2438,7 @@ export async function createDiy2App(opts: {
                         void actor
                             .say({ text: RETRY_TEXT, author: HUMAN, recipients: [botId] })
                             .catch((error: unknown) => {
-                                broadcast(botId, {
+                                broadcast(chatId, {
                                     kind: 'error',
                                     message: error instanceof Error ? error.message : String(error),
                                 });

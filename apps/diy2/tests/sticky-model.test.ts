@@ -66,6 +66,8 @@ let server: Server;
 let transport: WsTransport;
 let binding: ChannelClientBinding;
 let previousModelConfig: string | undefined;
+/** 老项目那行 bot 的真 id（#11 起 bot id 与领域 id 脱钩） */
+let oldBotId = '';
 
 beforeEach(async () => {
     home = mkdtempSync(join(tmpdir(), 'diy2-sticky-model-'));
@@ -76,8 +78,8 @@ beforeEach(async () => {
 
     // 先造一个「升级前的老库」：一个项目 + bot，模型列为空
     const seed = openStore(join(home, 'diy2.db'));
-    const botId = seed.ensureBot('project', OLD_PROJECT);
-    seed.saveChat({ id: OLD_PROJECT, type: 'project', data: { name: '老项目' }, botId });
+    oldBotId = seed.ensureBot('project', OLD_PROJECT);
+    seed.saveChat({ id: OLD_PROJECT, type: 'project', data: { name: '老项目' }, botId: oldBotId });
     seed.db.close();
 
     app = await createDiy2App({
@@ -116,38 +118,38 @@ async function modelOfBot(botId: string): Promise<string> {
 
 describe('会话模型粘性', () => {
     it('老会话（model_key 为空）启动时补写当时的缺省模型', async () => {
-        expect(await modelOfBot(OLD_PROJECT)).toBe('main@acme/fast');
+        expect(await modelOfBot(oldBotId)).toBe('main@acme/fast');
     });
 
     it('改缺省模型不影响老会话；新会话才用新的缺省', async () => {
         await call('models.saveDefaultModel', { modelKey: 'spare@acme/slow' });
 
         // 老会话保持原样
-        expect(await modelOfBot(OLD_PROJECT)).toBe('main@acme/fast');
+        expect(await modelOfBot(oldBotId)).toBe('main@acme/fast');
 
         // 新会话 = 此刻的缺省
-        const created = await call<{ id: string }>('projects.create', { name: '新项目' });
-        expect(await modelOfBot(created.id)).toBe('spare@acme/slow');
+        const created = await call<{ id: string; botId: string }>('projects.create', { name: '新项目' });
+        expect(await modelOfBot(created.botId)).toBe('spare@acme/slow');
     });
 
     it('新任务同样拿到创建时的缺省模型', async () => {
-        const task = await call<{ id: string }>('tasks.create', {
+        const task = await call<{ id: string; botId: string }>('tasks.create', {
             projectId: OLD_PROJECT,
             title: '新任务',
         });
-        expect(await modelOfBot(task.id)).toBe('main@acme/fast');
+        expect(await modelOfBot(task.botId)).toBe('main@acme/fast');
     });
 
     it('只改 effort（不传 modelKey）不会把会话模型清掉', async () => {
-        await call('chat.setModel', { botId: OLD_PROJECT, reasoningEffort: 'high' });
-        expect(await modelOfBot(OLD_PROJECT)).toBe('main@acme/fast');
+        await call('chat.setModel', { botId: oldBotId, reasoningEffort: 'high' });
+        expect(await modelOfBot(oldBotId)).toBe('main@acme/fast');
     });
 
     it('显式改模型照常生效（改的是这一个会话自己）', async () => {
-        await call('chat.setModel', { botId: OLD_PROJECT, modelKey: 'spare@acme/slow' });
-        expect(await modelOfBot(OLD_PROJECT)).toBe('spare@acme/slow');
+        await call('chat.setModel', { botId: oldBotId, modelKey: 'spare@acme/slow' });
+        expect(await modelOfBot(oldBotId)).toBe('spare@acme/slow');
         // 别处不受影响
-        const created = await call<{ id: string }>('projects.create', { name: '另一项目' });
-        expect(await modelOfBot(created.id)).toBe('main@acme/fast');
+        const created = await call<{ id: string; botId: string }>('projects.create', { name: '另一项目' });
+        expect(await modelOfBot(created.botId)).toBe('main@acme/fast');
     });
 });

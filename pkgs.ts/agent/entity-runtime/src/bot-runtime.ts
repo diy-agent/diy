@@ -962,8 +962,12 @@ export class BotRuntime {
          */
         const resumed = new Map<string, Turn>();
         for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
-            /* 逐条看「要投给谁、它停没停」，而不只看房间（按目标 bot 甄别，u57） */
-            const targetState = this.deps.store.chatStatusOf(delivery.botId);
+            /*
+             * 逐条看「要投给谁、它停没停」，而不只看房间（按目标 bot 甄别，u57）。
+             * 2026-12-16（#11）：状态在 bots 行上、按 `domain_id` 查 —— 房内那个 bot 就是本房
+             * （一房一 bot），所以传本房 id；`delivery.botId` 是脱钩后的 bot id，不能拿去比 domain_id。
+             */
+            const targetState = this.deps.store.chatStatusOf(this.id);
             if (targetState !== 'active') {
                 this.deps.store.setDelivery({
                     chatId: this.id,

@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 
 import { runAgent } from '@diy-agent/agent';
 import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '@diy-agent/agent';
-import { makeChat } from './support/harness';
+import { BOT_A as FIXTURE_BOT, makeChat } from './support/harness';
 import type { Bot } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
@@ -363,7 +363,8 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
          * 重建房间后再看这个 bot 的上下文 —— 它必须是信封。
          */
         const h = makeChat({ reply: () => '好' });
-        h.store.sessionJournal(BOT_A.id).commit({
+        // 2026-12-16（#11）：bot id 不再是 chat id —— 用夹具 bot 的真 id（不是本文件的 BOT_A 纯函数夹具）
+        h.store.sessionJournal(FIXTURE_BOT.id).commit({
             turn: 1,
             collapsed: 0,
             entries: [
@@ -372,7 +373,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
             logSeqs: {},
         });
         const restarted = h.rebuild();
-        const context = restarted.chat.contextOf(BOT_A.id) ?? [];
+        const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
         const text = JSON.stringify(context);
         expect(text).toContain('system:legacy');
         expect(text).toContain('把导出修一下');

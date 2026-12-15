@@ -1206,7 +1206,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const removeJournalsOfChat = (chatId: string): void => {
         // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
         // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
-        const own = db.prepare('SELECT id FROM bots WHERE id = ?').all(chatId) as Array<{ id: string }>;
+        const own = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
         for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
@@ -1677,7 +1677,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
             .prepare(
-                `SELECT id, type, model_key, color, instructions, reasoning_effort
+                `SELECT id, type, domain_id, model_key, color, instructions, reasoning_effort
                  FROM bots${where} ORDER BY type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
@@ -1688,11 +1688,13 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             const color = text(row['color']);
             const instructions = text(row['instructions']);
             const reasoningEffort = text(row['reasoning_effort']);
+            const domainId = row['domain_id'];
             return {
                 id: String(row['id']),
-                // u238：`bots.id` 就是领域 id —— `domainId` 与 `id` 同值，不再单独存一份
+                // 2026-12-16（#11）：`bots.id` 与领域 id 脱钩 —— 归属看 `domain_id`
+                // （全局 bot 没有领域；旧数据里旧 id 与领域 id 同值）
                 domainType: String(row['type']),
-                domainId: String(row['id']),
+                ...(domainId === null || domainId === undefined ? {} : { domainId: String(domainId) }),
                 ...(modelKey === undefined ? {} : { modelKey }),
                 ...(color === undefined ? {} : { color }),
                 ...(instructions === undefined ? {} : { instructions }),
@@ -1709,11 +1711,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
      */
     const readMembers = (): Record<string, string> => {
-        // u238：`bots.id` 已经是领域 id，于是「谁在这个房」= 「这行 bot 的 id 就是这个房」
-        // 顺序不参与判断（每个房间的数组只有一项），`created_at` 删掉后就不再排序了
-        const rows = db.prepare('SELECT id FROM bots').all() as Array<{ id: string }>;
+        // 2026-12-16（#11）：bot id 与领域 id 脱钩后，「谁在这个房」= 「domain_id 指这个房的 bot」
+        // 顺序不参与判断（每个房间的数组只有一项）；没有领域的行（global）不进表
+        const rows = db.prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL').all() as Array<{
+            id: string;
+            domain_id: string;
+        }>;
         const out: Record<string, string> = {};
-        for (const row of rows) out[row.id] = row.id;
+        for (const row of rows) out[row.domain_id] = row.id;
         return out;
     };
 
@@ -1755,8 +1760,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             | { created_at: number }
             | undefined;
         if (project !== undefined) return { id, type: 'project', createdAt: Number(project.created_at) };
-        const bot = db.prepare('SELECT type FROM bots WHERE id = ?').get(id) as { type: string } | undefined;
-        if (bot !== undefined) return { id, type: String(bot.type) };
+        // 2026-12-16（#11）：bot id 不再是实体 id（脱钩后 bot 拿自己的 UUIDv7）——
+        // 实体只有 task / project 两种（chat 容器）；bots 表不再参与身份判定
         return undefined;
     };
 
@@ -2469,44 +2474,36 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     return {
         db,
         ensureBot(domainType: string, domainId: string): string {
-            const found = db
+            /*
+             * 2026-12-16（#11）：bot id 与领域 id **脱钩** —— 一个领域最多一行 bot（`bots_domain`
+             * 唯一索引，一房一 bot 的硬约束），按 `domain_id` 找，而不是拿领域 id 当主键。
+             */
+            const found = db.prepare('SELECT id, deleted_at FROM bots WHERE domain_id = ? LIMIT 1').get(domainId) as
+                | { id: string; deleted_at: number | null }
+                | undefined;
+            if (found !== undefined) {
                 /*
-                 * 只找活的（059）：软删过的 bot 不能因为「同 domain 又需要一个」就被神秘地复活 ——
-                 * 复活是显式动作（`restoreBot`），由知道房间成员该怎么恢复的调用方发起。
+                 * 软删过的**就地复活**（清 deleted_at，id 不变）：接回它的会话历史（按 botId 索引）；
+                 * 不新建行是因为 `bots_domain` 唯一索引保证一房只有一行。
                  */
-                .prepare('SELECT id FROM bots WHERE id = ? AND deleted_at IS NULL LIMIT 1')
-                .get(domainId) as { id: string } | undefined;
-            if (found !== undefined) return found.id;
-
+                if (found.deleted_at !== null) {
+                    db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ?').run(found.id);
+                }
+                return found.id;
+            }
             /*
-             * u238：**bot id 就是领域 id**（用户 2026-12-10 裁的 B 形态）——
-             * 被 items / events / deliveries / 会话文件引用的那个 id 本来就是领域 id，
-             * 于是这里不再拼 `bot-<domainId>`，直接用它。
+             * 新 bot 拿自己的 **UUIDv7**（与实体 id 同形，无前缀；用户 2026-12-16 定）；
+             * 出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
              */
-            const botId = domainId;
-            /*
-             * 建 bot 时可能撞上一条**软删的老记录**（`id` = `bot-<domainId>` 是拼出来的，同一个
-             * domain 永远拼出同一个 id）。单纯 `INSERT OR IGNORE` 会把它忽略，然后 `return botId`
-             * 返回一个**仍然 deleted_at 非空**的 id —— 调用方拿到一个死的 bot 还以为捡到了。
-             *
-             * 所以两条都做：有旧记录就复活（清 deleted_at），没有就插。复活而不是换 id，是为了
-             * 接回它的 session 历史（那是按 botId 索引的）。
-             *
-             * 2026-12-09：出厂值（颜色 / 人格）在建这一刻就写进本行 —— 没有模板可继承了。
-             */
+            const botId = newEntityId();
             const traits = defaultBotTraitsOf(domainType);
-            /*
-             * 2026-12-11（u249）：身份行没了 —— `bots.type` 就是「这个 id 属于哪种领域」，
-             * 一行表达两件事（它是 bot、它的领域是什么），不再需要先写一张 `entities`。
-             * 099 之后没有 `created_at`（零读端）：建这一刻不再记时刻。
-             */
-            db.prepare('INSERT OR IGNORE INTO bots (id, type, color, instructions) VALUES (?,?,?,?)').run(
+            db.prepare('INSERT INTO bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
                 botId,
                 domainType,
+                domainId,
                 traits.color,
                 traits.instructions,
             );
-            db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return botId;
         },
         listBots(): BotRow[] {
@@ -2762,21 +2759,25 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 以前这两件事靠 `DELETE FROM entities`（身份行）级联完成；身份表删掉之后
              * （2026-12-11，u249）**每一行都得自己点名删**，顺序保持「先文件、后行」。
              */
+            const botRows = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
             removeJournalsOfChat(chatId);
             /*
-             * 一个 id 贯穿（bots → 领域行 → 消息 / 事件），所以这里是「按 id 逐张点名」：
+             * 一个 id 贯穿（领域行 → 消息 / 事件），所以这里是「按 id 逐张点名」：
              * 没有身份行可以级联，漏一张就会留下孤儿（这正是删掉身份表要付的代价）。
+             * bot 那一行现在按 `domain_id` 找（bot id 与领域 id 脱钩，#11）。
              */
-            db.prepare('DELETE FROM bots WHERE id = ?').run(chatId);
+            db.prepare('DELETE FROM bots WHERE domain_id = ?').run(chatId);
             db.prepare('DELETE FROM tasks WHERE id = ?').run(chatId);
             db.prepare('DELETE FROM projects WHERE id = ?').run(chatId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
             // 这里不再有它的清理行。）
             db.prepare(`DELETE FROM journal WHERE ${journalBotColumn()} = ?`).run(chatId);
-            // bot 上下文（2026-12-12，u256）：一房一 bot 之后 bot id = 房间 id，删房要连它一起清
-            db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(chatId);
-            db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(chatId);
+            // bot 上下文（2026-12-12，u256）：按这个房自己的 bot id 清（#11 起 bot id ≠ 房 id）
+            for (const botRow of botRows) {
+                db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(botRow.id);
+                db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(botRow.id);
+            }
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
             db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(chatId);
@@ -2910,7 +2911,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
         chatStatusOf(chatId: string): ChatStatus {
-            const row = db.prepare('SELECT state FROM bots WHERE id = ?').get(chatId) as
+            const row = db.prepare('SELECT state FROM bots WHERE domain_id = ?').get(chatId) as
                 | { state?: string }
                 | undefined;
             const value = row?.state;
@@ -2918,7 +2919,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         setChatStatus(chatId: string, status: ChatStatus): void {
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
-            db.prepare('UPDATE bots SET state = ? WHERE id = ?').run(status, chatId);
+            db.prepare('UPDATE bots SET state = ? WHERE domain_id = ?').run(status, chatId);
         },
         saveChat(chat: Chat): void {
             if (chat.type === 'project') {

@@ -190,14 +190,15 @@ describe('rooms → entities + tasks / projects', () => {
             // 单行组：id / 名字原样，类型取归属容器的类型（task-a 是任务 → task），
             // persona 落进 instructions，model_key 落成角色自己的模型
             // 2026-12-09：折进的去处是 `bots` 本身（出生模板已删）。名字不存 —— 现算。
-            expect(store.listBots()).toEqual([
-                expect.objectContaining({
-                    id: 'bot-1',
-                    domainType: 'task',
-                    instructions: 'p',
-                    modelKey: 'm',
-                }),
-            ]);
+            // 2026-12-16（#11）：全量迁移跑完后 bot id 已换成独立 UUIDv7，旧 id 落在 domain_id 上
+            expect(store.listBots()).toHaveLength(1);
+            expect(store.listBots()[0]).toMatchObject({
+                domainId: 'bot-1',
+                domainType: 'task',
+                instructions: 'p',
+                modelKey: 'm',
+            });
+            expect(store.listBots()[0]?.id).not.toBe('bot-1');
             expect(store.journalOf('task-a')).toEqual([
                 { seq: expect.any(Number), at: 3_000, kind: 'decision', text: '选了 A' },
             ]);
@@ -209,9 +210,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                // 2026-12-16（#11）最终形状：`type` + `domain_id`（归属列回来了，但 id 是独立 UUIDv7）
                 expect(botCols).toContain('type');
-                expect(botCols).not.toContain('domain_id');
+                expect(botCols).toContain('domain_id');
             }
             expect(names).not.toContain('journal_entries_v0');
             expect(names).not.toContain('journal_entries');
@@ -286,19 +287,22 @@ describe('rooms → entities + tasks / projects', () => {
         try {
             const roles = store.listBots();
             expect(roles).toHaveLength(1);
-            // id 复用组内最早那行（会话键因此能原地改过去）
+            // 2026-12-16（#11）：id 换成独立 UUIDv7，旧 id 落在 domain_id 上（全量迁移跑完后）
+            const botId = roles[0]?.id ?? '';
+            expect(botId).not.toBe('bot-task:t1');
             expect(roles[0]).toMatchObject({
-                id: 'bot-task:t1',
+                domainId: 'bot-task:t1',
                 domainType: 'task',
                 instructions: '任务视角：做完要能自己验',
             });
             // 当年的占位键 `none@none/none` 不该变成模型（空 = 继续继承，所以读出来是缺省）
             expect(roles[0]?.modelKey).toBeUndefined();
             // 会话键从 bot-task:t2 改成了它合并后的角色 id（文件也一起改名，见 renameSessionJournals）
-            expect(store.sessionJournal('bot-task:t1').load()?.turn).toBe(3);
+            expect(store.sessionJournal(botId).load()?.turn).toBe(3);
             // 历史消息的 author.id 也要跟着换成合并后的角色 id（否则 UI 对不上成员、整段隐藏）
+            // 2026-12-16（#11）：再换成脱钩后的新 bot id
             const items = store.itemsOf('task:t2', 0) as Array<{ author?: { id: string } }>;
-            expect(items.map((item) => item.author?.id)).toEqual(['bot-task:t1', 'bot-task:t1']);
+            expect(items.map((item) => item.author?.id)).toEqual([botId, botId]);
             // 旧表已在迁移末尾退役：会话真源是 `.jsonl`
             expect(tableNames(store)).not.toContain('session_state');
             const names = tableNames(store);
@@ -309,9 +313,9 @@ describe('rooms → entities + tasks / projects', () => {
                 const botCols = (store.db.prepare('PRAGMA table_info(bots)').all() as Array<{ name: string }>).map(
                     (column) => column.name,
                 );
-                // u238（迁移 079）：最终形状是 `type` + 没有 `domain_id`（bot id 就是领域 id）
+                // 2026-12-16（#11）最终形状：`type` + `domain_id`（归属列回来了，但 id 是独立 UUIDv7）
                 expect(botCols).toContain('type');
-                expect(botCols).not.toContain('domain_id');
+                expect(botCols).toContain('domain_id');
             }
         } finally {
             store.db.close();
@@ -1083,6 +1087,119 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
             expect(orphans.n).toBe(0);
         } finally {
             second.db.close();
+        }
+    });
+});
+
+describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
+    /*
+     * 用户 2026-12-16 定的三条：裸 UUIDv7 / 全量重写历史引用 / bot-global 与软删孤儿也换新 id。
+     * 这里把库摆回 114 之前（去掉 domain_id 列、抹掉记账），种一批「旧形态」数据，重开库让它跑。
+     */
+    it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', () => {
+        const first = openStore(file);
+        // 摆回 114 之前：没有 domain_id 列、没有 bots_domain 索引、版本表里没有这条
+        first.db.exec('DROP INDEX IF EXISTS bots_domain');
+        first.db.exec('ALTER TABLE bots DROP COLUMN domain_id');
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'bot-id-decouple'").run();
+
+        first.saveProject({ id: 'proj:p1', name: 'p1', workspace: null, createdAt: 1 });
+        first.saveTask({
+            id: 'task:t1',
+            title: 't1',
+            summary: '',
+            body: '',
+            projectId: 'proj:p1',
+            workspace: null,
+            status: 'open',
+            closedAt: null,
+            pinnedAt: null,
+            createdAt: 2,
+            updatedAt: 2,
+        } as never);
+        // 旧形态：bots.id = 领域 id；外加 global 与一条软删孤儿
+        const orphanOld = '01a22f63-9be8-7d20-901c-242800a7b922';
+        const insertBot = first.db.prepare('INSERT INTO bots (id, type, color, instructions, deleted_at) VALUES (?,?,?,?,?)');
+        insertBot.run('task:t1', 'task', '#111', '任务视角', null);
+        insertBot.run('proj:p1', 'project', '#222', '项目视角', null);
+        insertBot.run('bot-global', 'global', '#333', '全局', null);
+        insertBot.run(orphanOld, 'task', '#444', '孤儿', 1);
+
+        const item = (id: string, extra: Record<string, unknown>): string => JSON.stringify({ id, type: 'chat', at: 1, data: { text: `正文里提到 task:t1 不动` }, ...extra });
+        const insertItem = first.db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
+        insertItem.run('task:t1', item('a1', { author: { id: 'task:t1', name: 'diy', color: '#111', role: 'bot' } }), 1); // author.id 要换
+        insertItem.run('task:t1', item('a2', { author: { id: 'human:我', name: '我', color: '#999', role: 'human' } }), 2); // 人的不动
+        insertItem.run('task:t1', item('a3', { source: { kind: 'bot', botId: 'task:t1' } }), 3); // source.botId 要换
+        insertItem.run('task:t1', item('a4', { target: { how: 'explicit', members: ['task:t1', 'bot-global'] } }), 4); // members 要换
+        insertItem.run('task:t1', JSON.stringify({ id: 'a5', type: 'notice', at: 5, data: { kind: 'interrupted', text: 'x', botId: 'task:t1' } }), 5); // data.botId 要换
+        insertItem.run('task:t1', item('a6', { origin: { chatId: 'proj:p1', botId: 'proj:p1' } }), 6); // origin.botId 要换
+        insertItem.run('task:t1', item('a7', { author: { id: 'bot-mwh80b5n', name: '旧式', color: '#555', role: 'bot' } }), 7); // 换不掉的孤儿原样
+
+        first.setDelivery({ chatId: 'task:t1', messageId: 'm1', botId: 'task:t1', state: 'pending' });
+        first.openTurn('task:t1', { botId: 'task:t1', turn: 1, turnId: 'turn-1', at: 10 });
+        first.appendBotMessages('task:t1', 'out', [{ message: { role: 'assistant', content: 'x' } }]);
+        first.db
+            .prepare('INSERT INTO bot_messages (bot_id, at, kind, from_bot_id, message) VALUES (?,?,?,?,?)')
+            .run('proj:p1', 11, 'note', 'bot-global', '{}');
+
+        const oldLines = (first.db.prepare('SELECT id FROM bots ORDER BY id').all() as Array<{ id: string }>).map((row) => row.id);
+        first.db.close();
+
+        const store = openTestStore(file);
+        try {
+            const bots = store.db.prepare('SELECT id, type, domain_id, deleted_at FROM bots ORDER BY type, domain_id').all() as Array<{
+                id: string;
+                type: string;
+                domain_id: string | null;
+                deleted_at: number | null;
+            }>;
+            expect(bots).toHaveLength(4);
+            const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+            // 全部换新 id（含 bot-global 与软删孤儿）
+            for (const bot of bots) {
+                expect(uuid.test(bot.id)).toBe(true);
+                expect(oldLines).not.toContain(bot.id);
+            }
+            const byDomain = (domain: string): string => bots.find((bot) => bot.domain_id === domain)?.id ?? '';
+            const taskBot = byDomain('task:t1');
+            const projBot = byDomain('proj:p1');
+            const globalBot = bots.find((bot) => bot.type === 'global')?.id ?? '';
+            expect(taskBot).not.toBe('');
+            expect(projBot).not.toBe('');
+            // global 没有领域；软删孤儿保留旧 id 作 domain_id（历史归属）
+            expect(bots.find((bot) => bot.type === 'global')?.domain_id).toBeNull();
+            expect(byDomain('01a22f63-9be8-7d20-901c-242800a7b922')).not.toBe('');
+
+            // 活状态列换成新 bot id
+            expect(store.db.prepare('SELECT bot_id FROM deliveries').all()).toEqual([{ bot_id: taskBot }]);
+            expect(store.db.prepare('SELECT bot_id FROM turns').all()).toEqual([{ bot_id: taskBot }]);
+            expect(store.botMessagesOf(taskBot)).toHaveLength(1);
+            expect(store.db.prepare('SELECT bot_id, from_bot_id FROM bot_messages WHERE from_bot_id = ?').get(globalBot)).toEqual({
+                bot_id: projBot,
+                from_bot_id: globalBot,
+            });
+
+            // items：结构化字段全换；正文里的 task:t1 原样；换不掉的旧式孤儿原样
+            const items = new Map(
+                (
+                    store.db.prepare('SELECT item FROM entity_items').all() as Array<{ item: string }>
+                ).map((row) => [(JSON.parse(row.item) as { id: string }).id, JSON.parse(row.item) as Record<string, any>]),
+            );
+            expect(items.get('a1')?.author.id).toBe(taskBot);
+            expect(items.get('a1')?.data.text).toContain('task:t1');
+            expect(items.get('a2')?.author.id).toBe('human:我');
+            expect(items.get('a3')?.source.botId).toBe(taskBot);
+            expect(items.get('a4')?.target.members).toEqual([taskBot, globalBot]);
+            expect(items.get('a5')?.data.botId).toBe(taskBot);
+            expect(items.get('a6')?.origin.botId).toBe(projBot);
+            expect(items.get('a7')?.author.id).toBe('bot-mwh80b5n');
+
+            // 自检：bots_domain 唯一索引在；done() 认作已完成
+            const index = store.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='bots_domain'").get();
+            expect(index).toBeDefined();
+            expect(missingMigrations(store.db)).toEqual([]);
+        } finally {
+            store.db.close();
         }
     });
 });
