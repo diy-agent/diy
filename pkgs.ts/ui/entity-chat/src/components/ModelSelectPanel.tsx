@@ -10,7 +10,19 @@
 //
 // 数据全从 useProviders()（目录，真源 model.yaml）：本组件不认识具体 provider，也不猜默认。
 
+import { ChevronDown, Columns3 } from 'lucide-react';
 import * as React from 'react';
+
+import {
+    Button,
+    DropdownMenu,
+    DropdownMenuCheckboxItem,
+    DropdownMenuContent,
+    DropdownMenuGroup,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@diy-agent/ui-shadcn';
 
 import { modelConfig } from '../modelConfig';
 import type { ModelInfo } from '../models';
@@ -36,30 +48,69 @@ type ColKey =
 interface ColDef {
     key: ColKey;
     label: string;
-    /** 默认显示；其余在列选择器里勾出来 */
-    def?: boolean;
     sort?: SortKey;
     align?: 'left' | 'right';
-    /** 固定列：不可隐藏 */
+    /** 固定列：不可隐藏（表列下拉里置灰且恒勾选） */
     fixed?: boolean;
 }
 
 const COLUMNS: readonly ColDef[] = [
-    { key: 'enable', label: '启用', def: true, fixed: true },
-    { key: 'model', label: '模型', def: true, sort: 'model', fixed: true },
-    { key: 'capability', label: '能力', def: true },
+    { key: 'enable', label: '启用', fixed: true },
+    { key: 'model', label: '模型', sort: 'model', fixed: true },
+    { key: 'capability', label: '能力' },
     { key: 'inputs', label: '模态' },
-    { key: 'account', label: '账号', def: true, sort: 'account' },
-    { key: 'context', label: '上下文', def: true, sort: 'context', align: 'right' },
-    { key: 'input', label: 'in', def: true, sort: 'input', align: 'right' },
-    { key: 'output', label: 'out', def: true, sort: 'output', align: 'right' },
+    { key: 'account', label: '账号', sort: 'account' },
+    { key: 'context', label: '上下文', sort: 'context', align: 'right' },
+    { key: 'input', label: 'in', sort: 'input', align: 'right' },
+    { key: 'output', label: 'out', sort: 'output', align: 'right' },
     { key: 'cacheRead', label: '缓存读', sort: 'cacheRead', align: 'right' },
     { key: 'cacheWrite', label: '缓存写', sort: 'cacheWrite', align: 'right' },
     { key: 'release', label: '发布' },
     { key: 'updated', label: '更新' },
 ];
 
-const DEFAULT_COLS = new Set(COLUMNS.filter((column) => column.def === true).map((column) => column.key));
+const ALL_COLS = COLUMNS.map((column) => column.key);
+const FIXED_COLS = COLUMNS.filter((column) => column.fixed === true).map((column) => column.key);
+
+/** 列选择的浏览端持久化键（存 chrome，下次打开面板还是上次那套） */
+const COLS_STORAGE_KEY = 'entity-chat:model-table-cols';
+
+/** 读列选择：没存过 / 存的东西坏了 = 默认全部列（固定列恒在） */
+export function loadCols(): Set<ColKey> {
+    try {
+        const raw = localStorage.getItem(COLS_STORAGE_KEY);
+        if (raw === null) return new Set(ALL_COLS);
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return new Set(ALL_COLS);
+        const picked = new Set<ColKey>();
+        for (const item of parsed) {
+            if (typeof item === 'string' && (ALL_COLS as string[]).includes(item)) picked.add(item as ColKey);
+        }
+        for (const key of FIXED_COLS) picked.add(key);
+        return picked;
+    } catch {
+        return new Set(ALL_COLS);
+    }
+}
+
+export function saveCols(cols: ReadonlySet<ColKey>): void {
+    try {
+        localStorage.setItem(COLS_STORAGE_KEY, JSON.stringify([...cols]));
+    } catch {
+        /* 存不进去（隐私模式 / 配额）：本次会话内仍然生效 */
+    }
+}
+
+/** 「能力」筛选条件（与 `capabilityText` 同一张表） */
+const CAP_OPTIONS = [
+    { key: 'reasoning', label: '推理' },
+    { key: 'vision', label: '视觉' },
+    { key: 'toolCall', label: '工具' },
+    { key: 'attachment', label: '附件' },
+    { key: 'structuredOutput', label: '结构化' },
+] as const;
+
+type CapKey = (typeof CAP_OPTIONS)[number]['key'];
 
 interface Option {
     key: string; // account@provider/model
@@ -128,22 +179,27 @@ export function ModelSelectPanel({
     current,
     onPick,
     onClose,
+    header,
 }: {
     title?: string;
     /** 当前 modelKey（account@provider/model）；空串 = 跟随默认 */
     current: string;
     onPick: (key: string) => void;
     onClose: () => void;
+    /** 面板顶部插一段（会话场景用：当前模型 → 缺省模型那一条） */
+    header?: React.ReactNode;
 }) {
     const providers = useProviders();
     const options = React.useMemo(() => buildOptions(providers), [providers]);
     const [query, setQuery] = React.useState('');
     const [account, setAccount] = React.useState('');
     const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({ key: 'model', desc: false });
-    /** 可见列（默认列 + 用户勾的） */
-    const [cols, setCols] = React.useState<Set<ColKey>>(() => new Set(DEFAULT_COLS));
+    /** 可见列（默认全选；用户的下拉勾选结果存 chrome） */
+    const [cols, setCols] = React.useState<Set<ColKey>>(loadCols);
     /** 切片：模态（空 = 不过滤；选中的必须全部支持） */
     const [modals, setModals] = React.useState<Set<string>>(() => new Set());
+    /** 切片：能力（空 = 不过滤；选中的必须**全部**具备） */
+    const [caps, setCaps] = React.useState<Set<CapKey>>(() => new Set());
     /** 开关写回中（避免连点把配置写乱） */
     const [saving, setSaving] = React.useState(false);
     const [error, setError] = React.useState<string>();
@@ -172,11 +228,14 @@ export function ModelSelectPanel({
     const keyword = query.trim().toLowerCase();
     const rows = React.useMemo(() => {
         const wanted = [...modals];
+        const wantedCaps = [...caps];
         const filtered = options.filter(
             (option) =>
                 (account === '' || `${option.account}@${option.providerId}` === account) &&
                 // 切片：模型必须支持选中的全部模态（AND）
                 wanted.every((modal) => (option.capabilities?.inputs ?? []).includes(modal)) &&
+                // 切片：能力（AND —— 选「推理 + 视觉」= 两样都得有）
+                wantedCaps.every((cap) => option.capabilities?.[cap] === true) &&
                 (keyword === '' ||
                     option.modelId.toLowerCase().includes(keyword) ||
                     option.modelName.toLowerCase().includes(keyword) ||
@@ -208,7 +267,7 @@ export function ModelSelectPanel({
                 typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv));
             return sort.desc ? -cmp : cmp;
         });
-    }, [options, account, keyword, sort, modals]);
+    }, [options, account, keyword, sort, modals, caps]);
 
     // 打开时定位到当前模型所属账号（providers 异步到：等目录有了再定；用户手动切过就不再抢）
     const located = React.useRef(false);
@@ -287,13 +346,16 @@ export function ModelSelectPanel({
         setSort((prev) => (prev.key === key ? { key, desc: !prev.desc } : { key, desc: false }));
     const mark = (key: SortKey): string => (sort.key === key ? (sort.desc ? ' ↓' : ' ↑') : '');
     const money = (v: number | undefined): string => (v === undefined ? '—' : `$${v}`);
-    const toggleCol = (key: ColKey): void =>
+    const toggleCol = (key: ColKey): void => {
+        if (FIXED_COLS.includes(key)) return;
         setCols((prev) => {
             const next = new Set(prev);
             if (next.has(key)) next.delete(key);
             else next.add(key);
+            saveCols(next);
             return next;
         });
+    };
     const toggleModal = (modal: string): void =>
         setModals((prev) => {
             const next = new Set(prev);
@@ -301,8 +363,15 @@ export function ModelSelectPanel({
             else next.add(modal);
             return next;
         });
+    const toggleCap = (cap: CapKey): void =>
+        setCaps((prev) => {
+            const next = new Set(prev);
+            if (next.has(cap)) next.delete(cap);
+            else next.add(cap);
+            return next;
+        });
 
-    const visible = COLUMNS.filter((column) => column.fixed === true || cols.has(column.key));
+    const visible = COLUMNS.filter((column) => cols.has(column.key));
     const canEnableAll = rows.some((row) => !row.enabled);
     const canDisableAll = rows.some((row) => row.enabled);
     const cell = (option: Option, key: ColKey): React.ReactNode => {
@@ -371,13 +440,52 @@ export function ModelSelectPanel({
 
     return (
         <Modal title={title} onClose={onClose} size="wide">
-            <div className="space-y-2">
-                <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="搜索模型 / 服务商"
-                    className="w-full rounded border border-border bg-card px-2 py-1 text-xs outline-none"
-                />
+            <div className="min-w-0 space-y-2">
+                {header === undefined ? null : header}
+                <div className="flex items-center gap-2">
+                    <input
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder="搜索模型 / 服务商"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-card px-2 py-1 text-xs outline-none"
+                    />
+                    {/* 表列选择：标准下下拉菜单 + 勾选（2026-12-15 u5）；勾选结果存 chrome（localStorage） */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger
+                            render={
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    title="选择显示哪些列"
+                                    aria-label="选择显示哪些列"
+                                >
+                                    <Columns3 className="size-3.5" />
+                                    列
+                                    <ChevronDown className="size-3" />
+                                </Button>
+                            }
+                        />
+                        <DropdownMenuContent align="end" className="w-40">
+                            {/* `DropdownMenuLabel` 必须在 `DropdownMenuGroup` 里（DESIGN.md §9：不在就白屏） */}
+                            <DropdownMenuGroup>
+                                <DropdownMenuLabel>显示的列</DropdownMenuLabel>
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                                {COLUMNS.map((column) => (
+                                    <DropdownMenuCheckboxItem
+                                        key={column.key}
+                                        checked={cols.has(column.key)}
+                                        disabled={column.fixed === true}
+                                        onCheckedChange={() => toggleCol(column.key)}
+                                    >
+                                        {column.label}
+                                    </DropdownMenuCheckboxItem>
+                                ))}
+                            </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-muted-foreground">账号</span>
                     <button
@@ -438,22 +546,31 @@ export function ModelSelectPanel({
                     </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-muted-foreground">列</span>
-                    {COLUMNS.filter((column) => column.fixed !== true).map((column) => (
+                    <span className="text-[11px] text-muted-foreground">能力</span>
+                    {CAP_OPTIONS.map((cap) => (
                         <button
-                            key={column.key}
+                            key={cap.key}
                             type="button"
-                            aria-pressed={cols.has(column.key)}
-                            onClick={() => toggleCol(column.key)}
-                            className={`rounded-full border px-1.5 py-0.5 text-[11px] ${
-                                cols.has(column.key)
+                            aria-pressed={caps.has(cap.key)}
+                            onClick={() => toggleCap(cap.key)}
+                            className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                                caps.has(cap.key)
                                     ? 'border-ring bg-muted font-medium'
                                     : 'border-border text-muted-foreground hover:bg-muted/60'
                             }`}
                         >
-                            {column.label}
+                            {cap.label}
                         </button>
                     ))}
+                    {caps.size === 0 ? null : (
+                        <button
+                            type="button"
+                            onClick={() => setCaps(new Set())}
+                            className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted/60"
+                        >
+                            清除
+                        </button>
+                    )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                     <span className="text-muted-foreground">
@@ -482,11 +599,12 @@ export function ModelSelectPanel({
                         </span>
                     )}
                 </div>
+                {/* 横向 / 纵向都在这层滚：`w-max min-w-full` 让列不挤压，宽了就出横向滚动条（不越出弹窗） */}
                 {rows.length === 0 ? (
                     <p className="py-2 text-xs text-muted-foreground">没有匹配的模型 —— 放宽筛选，或先去配置页勾选模型。</p>
                 ) : (
-                    <div className="max-h-[54vh] overflow-auto rounded-lg border border-border">
-                        <table className="w-full min-w-[640px] text-left text-xs">
+                    <div className="max-h-[54vh] min-w-0 overflow-auto rounded-lg border border-border">
+                        <table className="w-max min-w-full text-left text-xs">
                             <thead className="sticky top-0 bg-muted/80 text-[11px] text-muted-foreground backdrop-blur">
                                 <tr>
                                     {visible.map((column) => (

@@ -177,6 +177,11 @@ export function pageFor(type: string): PageDef {
     return genericPage;
 }
 
+/** 会话模型面板里的「缺省模型」链接：跳到设置 → 模型页（模块级常量函数：引用稳定，不破 ComposerBar 的 memo） */
+function openModelSettings(): void {
+    navigate(SETTINGS_SECTIONS.model.address);
+}
+
 // ── 视图 ────────────────────────────────────────────────────────────────────────
 
 /**
@@ -196,6 +201,7 @@ function ChatBody() {
                 sidebar={false}
                 taskPanel={false}
                 bar="host"
+                onOpenModelSettings={openModelSettings}
             />
         </div>
     );
@@ -221,6 +227,7 @@ function TraceBody() {
                 taskPanel={false}
                 bar="host"
                 view="trace"
+                onOpenModelSettings={openModelSettings}
             />
         </div>
     );

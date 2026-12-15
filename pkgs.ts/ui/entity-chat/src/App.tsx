@@ -81,6 +81,7 @@ export function App({
     taskPanel = true,
     bar = 'self',
     onManageRoles,
+    onOpenModelSettings,
     view,
 }: {
     sidebar?: boolean;
@@ -96,6 +97,8 @@ export function App({
     view?: ConversationView;
     /** 底栏机器人配置面板里的「去配置页」：宿主给一个带房间类型深链的动作 */
     onManageRoles?: () => void;
+    /** 会话模型面板里「缺省模型」链接：打开宿主的缺省模型配置页 */
+    onOpenModelSettings?: () => void;
     /**
      * 对话区顶部那条（表面切换 + 房间菜单）谁来画。
      *
@@ -156,8 +159,15 @@ export function App({
      * 那个 memo 就白写了，隐藏着的表面会跟着整块重画。
      */
     const composerExtras = React.useMemo(
-        () => (room === undefined ? undefined : <ComposerBar room={room} onManageRoles={onManageRoles} />),
-        [room, onManageRoles],
+        () =>
+            room === undefined ? undefined : (
+                <ComposerBar
+                    room={room}
+                    onManageRoles={onManageRoles}
+                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
+                />
+            ),
+        [room, onManageRoles, onOpenModelSettings],
     );
 
     const toggleSidebar = React.useCallback(() => {

@@ -72,8 +72,6 @@ export function setDiy2Client(next: ChatClient): void {
     if (withDrafts.drafts !== undefined) drafts.configure(withDrafts.drafts);
 }
 
-/** 本端缺省模型覆盖的存储键（`localStorage`；与 `model.yaml` 的 `defaultModel` 不是一回事） */
-const DEFAULT_MODEL_OVERRIDE_KEY = 'entity-chat:default-model';
 const conversations = new Map<string, ConversationStore>();
 
 /** 回答一次挂起的提问（整批一次提交）。失败会抛，由界面显示原因（含服务端说的差哪几题）。 */
@@ -126,11 +124,13 @@ interface ShellState {
     address: NavAddress;
     selectedId: string;
     /**
-     * 缺省模型（新房间继承的那个）。来源三条，优先级从高到低：
-     *   本端 localStorage（用户在这里改过） → 服务端 `diy2.models.list` 的 `defaultModelKey`
-     *   （= `model.yaml` 的 `defaultModel`） → 目录里第一个配了 key 的模型。
+     * 缺省模型（新会话创建时快照进它自己的那一份的来源）。
      *
-     * 以前是界面里一个写死的常量 —— 与 `model.yaml` 各自演进，换机器就莫名变了。
+     * 真源只有一个：服务端 `diy2.models.list` 的 `defaultModelKey`（= `model.yaml` 的
+     * `defaultModel`）。不兜底：没设就是空串。
+     *
+     * 以前还叠一层本端 localStorage 覆盖（设置弹窗里改的），那和服务端用的不是一个值，
+     * 2026-12-15 去掉（模型粘性那一批）。
      */
     defaultModelKey: string;
     /** `model.yaml` 顶层 `visionModel`（read_image 用它）；空串 = 未配置，走当前模型 */
@@ -209,7 +209,7 @@ let state: ShellState = {
     address: addressOf(DEFAULT_PAGE, ''),
     selectedId: '',
     // 空串 = 「还不知道」：首屏 refresh 会从服务端（model.yaml）补上
-    defaultModelKey: loadDefaultModelOverride() ?? '',
+    defaultModelKey: '',
     visionModelKey: '',
     providers: [],
     // 首屏之前不指控：没问过服务端就说「你没配置」会在每次刷新时闪一下横幅
@@ -947,7 +947,7 @@ export async function refreshCatalog(): Promise<void> {
     const catalog = await client.models.list();
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
-    const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
+    const defaultModelKey = catalog.defaultModelKey ?? '';
     const visionModelKey = catalog.visionModelKey ?? '';
     emit({
         ...state,
@@ -958,7 +958,7 @@ export async function refreshCatalog(): Promise<void> {
             modelConfigPath: catalog.modelConfigPath,
             snapshotMissing: catalog.snapshotMissing,
         },
-        ...(defaultModelKey === '' ? {} : { defaultModelKey }),
+        defaultModelKey,
     });
 }
 
@@ -1102,10 +1102,9 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
     const liveTitles = liveRoomId === '' ? undefined : state.pendingAskTitles[liveRoomId];
     if (liveRoomId !== '' && liveTitles !== undefined) pendingAskTitles[liveRoomId] = [...liveTitles];
     const address = resolveAddress(rooms);
-    // 缺省模型：本端改过的（localStorage）永远优先 —— 那是人的显式选择
     // 用户 2026-11-28 裁：**不兜底**。没设默认就是没有 —— 界面显示「未设置」，
     // 建实体时不带模型，不再悄悄用「第一个可用模型」顶替（那会让配置页与 bot 处两个口径）。
-    const defaultModelKey = loadDefaultModelOverride() ?? catalog.defaultModelKey ?? '';
+    const defaultModelKey = catalog.defaultModelKey ?? '';
     const visionModelKey = catalog.visionModelKey ?? '';
     emit({
         ...state,
@@ -1116,7 +1115,7 @@ async function refresh(opts: { keepError?: boolean } = {}): Promise<void> {
             modelConfigPath: catalog.modelConfigPath,
             snapshotMissing: catalog.snapshotMissing,
         },
-        ...(defaultModelKey === '' ? {} : { defaultModelKey }),
+        defaultModelKey,
         rooms,
         lastActivity,
         pendingAsks,
@@ -1263,9 +1262,10 @@ export const actions = {
         botId: string,
         patch: { modelKey?: string | null; reasoningEffort?: string | null },
     ): Promise<void> {
+        // 只传真要改的那一个列：`modelKey` 不传 = 不动（只改 effort 时就用不着把模型清掉）
         await client.chat.setModel({
             botId,
-            modelKey: patch.modelKey === undefined ? null : patch.modelKey,
+            ...(patch.modelKey === undefined ? {} : { modelKey: patch.modelKey }),
             ...(patch.reasoningEffort === undefined ? {} : { reasoningEffort: patch.reasoningEffort }),
         });
         const chatId = state.bots[botId]?.homeRoomId;
@@ -1479,13 +1479,20 @@ export const actions = {
         void actions.setBotModel(id, { modelKey }).catch(() => undefined);
     },
 
+    /**
+     * 改缺省模型（写 `model.yaml` 的 `defaultModel`）。
+     *
+     * 以前只写本端 localStorage —— 服务端不知道，重开 / 换机器就没，而且界面的「缺省模型」
+     * 与真正发请求用的缺省会变成两条口径。现在跟配置页的箭头走同一条 RPC。
+     * 写完 `refreshCatalog` 拉回新的缺省（旧会话各自快照了模型，不受影响）。
+     */
     setDefaultModel(modelKey: string): void {
-        try {
-            localStorage.setItem(DEFAULT_MODEL_OVERRIDE_KEY, modelKey);
-        } catch {
-            /* 忽略 */
-        }
-        emit({ ...state, defaultModelKey: modelKey });
+        const save = client.models?.saveDefaultModel;
+        if (save === undefined) return;
+        void save.call(client.models, modelKey === '' ? null : modelKey).then(
+            () => refreshCatalog(),
+            (error: unknown) => emit({ ...state, error: `保存默认模型失败：${messageOf(error)}` }),
+        );
     },
 
     createProject(input: { name: string; dir: string }): void {
@@ -1574,17 +1581,3 @@ export function openEntity(target: NavAddress): Promise<void> {
     return actions.openEntity(target);
 }
 
-/**
- * 本端对缺省模型的**覆盖**（用户在设置里点过）—— 没有覆盖 = undefined，交给服务端说。
- *
- * 与「服务端的默认值」分开存：以前两者揉在一个函数里，于是常量既是兜底又被当真相，
- * 换 `model.yaml` 也不生效。
- */
-function loadDefaultModelOverride(): string | undefined {
-    try {
-        const value = localStorage.getItem(DEFAULT_MODEL_OVERRIDE_KEY);
-        return value === null || value === '' ? undefined : value;
-    } catch {
-        return undefined;
-    }
-}
