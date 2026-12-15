@@ -10,7 +10,7 @@
 //
 // 为什么用真进程：这套东西的价值全在「端口 / pid 的真实行为」上，mock 掉的正是要验的部分。
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -24,6 +24,7 @@ import {
     parseServiceDecl,
     portListening,
     readServiceDecl,
+    runDir,
     runningServiceDsn,
     serviceLog,
     superviseServices,
@@ -187,7 +188,12 @@ describe('S4 真起一个服务', () => {
         const port = 40_000 + Math.floor(Math.random() * 500);
         await writeServiceDecl(
             deviceHome,
-            decl({ name: 'shout', port, args: ['-e', `console.log('hello-service');${serverScript}`], env: { PORT: String(port) } }),
+            decl({
+                name: 'shout',
+                port,
+                args: ['-e', `console.log('hello-service');${serverScript}`],
+                env: { PORT: String(port) },
+            }),
         );
         await startService(deviceHome, 'shout');
         cleanups.push(() => stopService(deviceHome, 'shout', { force: true }).then(() => undefined));
@@ -200,18 +206,21 @@ describe('S5 端口被别人占着', () => {
     it('报 blocked + 占用者 pid，不抢占', async () => {
         const port = 40_500 + Math.floor(Math.random() * 500);
         // 一个「不是本应用起的」监听者：直接起一个 node 进程占住端口（不写 pid 文件）
-        const squatter = (await import('node:child_process')).spawn(
-            process.execPath,
-            ['-e', squatterScript],
-            { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' },
-        );
+        const squatter = (await import('node:child_process')).spawn(process.execPath, ['-e', squatterScript], {
+            env: { ...process.env, PORT: String(port) },
+            stdio: 'ignore',
+        });
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
         await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
 
         // 登记里让「健康探测」失败：path 指向 404 —— 于是模块认为占着端口的不是它要的那个服务
-        await writeServiceDecl(deviceHome, { ...httpService('web', port), path: '/nope', args: ['-e', 'process.exit(1)'] });
+        await writeServiceDecl(deviceHome, {
+            ...httpService('web', port),
+            path: '/nope',
+            args: ['-e', 'process.exit(1)'],
+        });
         const status = await startService(deviceHome, 'web', { waitMs: 2_000 });
         expect(status.state).toBe('blocked');
         expect(status.message).toContain('占着');
@@ -257,7 +266,11 @@ describe('S6 autoStart', () => {
     it('起不来时把退出的原因留下（failed + 日志尾）', async () => {
         await writeServiceDecl(
             deviceHome,
-            decl({ name: 'boom', args: ['-e', "console.error('boom: no such config');process.exit(3)"], startTimeoutMs: 3_000 }),
+            decl({
+                name: 'boom',
+                args: ['-e', "console.error('boom: no such config');process.exit(3)"],
+                startTimeoutMs: 3_000,
+            }),
         );
         const status = await startService(deviceHome, 'boom');
         expect(status.state).toBe('failed');
@@ -311,16 +324,20 @@ describe('S7 服务自带的 DSN（Bugsink）', () => {
             { DIY_SENTRY_DSN: 'https://explicit@sentry.example/9', DIY_RELEASE: 'v9' } as NodeJS.ProcessEnv,
             fakeConfig(),
         );
-        expect(resolved).toEqual({ dsn: 'https://explicit@sentry.example/9', environment: 'development', release: 'v9' });
+        expect(resolved).toEqual({
+            dsn: 'https://explicit@sentry.example/9',
+            environment: 'development',
+            release: 'v9',
+        });
     }, 20_000);
 });
 
 describe('S8 命令写错不能把调用方带崩', () => {
     it('登记的 command 不存在 → failed 且 message 说清是哪个命令（不是未捕获异常）', async () => {
-        await writeServiceDecl(
-            deviceHome,
-            { ...decl({ name: 'ghost', startTimeoutMs: 3_000 }), command: join(deviceHome, 'nope', 'bin', 'missing') },
-        );
+        await writeServiceDecl(deviceHome, {
+            ...decl({ name: 'ghost', startTimeoutMs: 3_000 }),
+            command: join(deviceHome, 'nope', 'bin', 'missing'),
+        });
         const status = await startService(deviceHome, 'ghost');
         expect(status.state).toBe('failed');
         expect(status.message).toContain('命令起不来');
@@ -377,7 +394,11 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
     it('连续崩到上限 → 停手，留一条说清「已停止自愈」的 failed', async () => {
         await writeServiceDecl(
             deviceHome,
-            decl({ name: 'boom2', args: ['-e', "console.error('boom2: dead');process.exit(4)"], startTimeoutMs: 3_000 }),
+            decl({
+                name: 'boom2',
+                args: ['-e', "console.error('boom2: dead');process.exit(4)"],
+                startTimeoutMs: 3_000,
+            }),
         );
         const { sup, events } = supervisorOf({ maxRestarts: 2, backoffMs: [0, 0, 0] });
 
@@ -390,6 +411,58 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
         // 同一件事不刷屏：报一次就够
         expect(events.filter((x) => x.includes('已停止自愈')).length).toBe(1);
     }, 40_000);
+
+    it('到上限之后继续巡检：消息不再套娃、不再重复报', async () => {
+        await writeServiceDecl(
+            deviceHome,
+            decl({
+                name: 'boom3',
+                args: ['-e', "console.error('boom3: dead');process.exit(4)"],
+                startTimeoutMs: 3_000,
+            }),
+        );
+        const { sup, events } = supervisorOf({ maxRestarts: 1, backoffMs: [0] });
+
+        await sup.tick(); // 第 1 次重起（这次也失败）
+        await sup.tick(); // 到上限 → 停手
+        const first = await serviceStatus(deviceHome, 'boom3');
+        expect(first?.message).toContain('已停止自愈');
+        const firstLen = first?.message?.length ?? 0;
+        // 之后巡检还会每 5s 跑一遍：消息必须**一模一样**，不能把上一次的结论再包一层
+        for (let i = 0; i < 5; i += 1) await sup.tick();
+        const later = await serviceStatus(deviceHome, 'boom3');
+        expect(later?.message).toBe(first?.message);
+        expect(later?.message?.length).toBe(firstLen);
+        expect((later?.message ?? '').split('已停止自愈').length - 1).toBe(1);
+        expect(events.filter((x) => x.includes('已停止自愈')).length).toBe(1);
+    }, 40_000);
+
+    it('留档里已经是旧版套娃的结论 → 拆干净，用最里面的真实原因重写一条', async () => {
+        await writeServiceDecl(
+            deviceHome,
+            decl({
+                name: 'boom4',
+                args: ['-e', "console.error('boom4: dead');process.exit(4)"],
+                startTimeoutMs: 3_000,
+            }),
+        );
+        const reason = '命令起不来：缺 python';
+        const single = `受管服务 boom4 连续崩溃 0 次，已停止自愈（最后一次：${reason}）`;
+        const nested = `受管服务 boom4 连续崩溃 0 次，已停止自愈（最后一次：${single}）`;
+        const stateFile = join(runDir(deviceHome, 'boom4'), 'state.json');
+        mkdirSync(runDir(deviceHome, 'boom4'), { recursive: true });
+        writeFileSync(stateFile, JSON.stringify({ state: 'failed', message: nested, since: new Date().toISOString() }));
+
+        // maxRestarts=0：一上来就是「已到上限」那一支（不用真把进程崩三次）
+        const { sup, events } = supervisorOf({ maxRestarts: 0 });
+        await sup.tick();
+        // tick 返回的是本轮开始时的快照；写回之后要重新查
+        const status = await serviceStatus(deviceHome, 'boom4');
+        expect(status?.message).toBe(single);
+        expect((status?.message ?? '').split('已停止自愈').length - 1).toBe(1);
+        await sup.tick();
+        expect(events.filter((x) => x.includes('已停止自愈')).length).toBe(1);
+    }, 20_000);
 
     it('端口被别人占着 → 不重起（起了也起不来），只报一次', async () => {
         const port = 43_600 + Math.floor(Math.random() * 200);
@@ -492,7 +565,11 @@ describe('S8 重起不许顺手杀别人的进程', () => {
         await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
 
         // 登记指向一个「起了就退」的命令 + 探活必然失败 ⇒ 状态是 blocked / 认领不来
-        await writeServiceDecl(deviceHome, { ...httpService('web', port), path: '/nope', args: ['-e', 'process.exit(1)'] });
+        await writeServiceDecl(deviceHome, {
+            ...httpService('web', port),
+            path: '/nope',
+            args: ['-e', 'process.exit(1)'],
+        });
         await startService(deviceHome, 'web', { waitMs: 1_000 }).catch(() => undefined);
 
         await expect(restartService(deviceHome, 'web')).rejects.toThrow(/端口|别人的进程/);
