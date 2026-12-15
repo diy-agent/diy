@@ -34,6 +34,9 @@ export const migration: Migration = {
             if (!rt.hasTable('bots')) return '这个库没有 bots';
             // 079 之后没有 domain_id（bot id 就是领域 id），这条统计无从查起
             if (!rt.columns('bots').has('domain_id')) return 'bots 已经是新形状（id = 领域 id）';
+            // 2026-12-16（#11）：114 把 domain_id 加回来了（含义换成「归属」，id 独立）——
+            // 身份表已退役的库上这条统计无从查起，直接说清
+            if (!rt.hasTable('entities')) return '没有 entities 表（身份表已退役）';
             const total = rt.db.prepare('SELECT COUNT(*) AS n FROM bots').get() as { n: number };
             const noIdentity = rt.db
                 .prepare('SELECT COUNT(*) AS n FROM bots b WHERE NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = b.id)')

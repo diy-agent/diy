@@ -115,18 +115,29 @@ const CHECKS: Check[] = [
     },
     {
         /*
-         * u238（`bots.id` 换成领域 id）之后，`domain_id` 这一列没了 —— 归属就是 id 自己。
-         * 原来那条「bot 的 domain_id 指向不存在的实体」改成两条更贴形状的：
-         *   · 活 bot 的 id 必须能在实体表里找到（`bot-without-identity` 已管，这里管「软删但还挂着」）
-         *   · 有领域的 bot（task / project）必须能在同名领域行里找到自己
+         * 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 归属看 `bots.domain_id`（不再是同值 id）。
+         * 活 bot（task / project）必须有一个能对上的领域行；`domain_id` 空也算不匹配。
          */
         id: 'bot-domain-mismatch',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM bots b
               WHERE b.deleted_at IS NULL AND b.type IN ('task','project')
-                AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
-                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)`,
-        detail: '活 bot 自称属于 task / project，但同 id 的领域行不存在',
+                AND (b.domain_id IS NULL
+                     OR (NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.domain_id)
+                         AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.domain_id)))`,
+        detail: '活 bot 自称属于 task / project，但 domain_id 指不到对应的领域行（或 domain_id 为空）',
+    },
+    {
+        /*
+         * 脱钩的另一半：`bots.id` 不应该再与任何领域 id 同值（旧形态 B 的痕迹）。
+         * 新 bot 拿自己的 UUIDv7，撞上任务/项目 id 说明有路径还在拿领域 id 当 bot id 用。
+         */
+        id: 'bot-id-collides-domain',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM bots b
+              WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
+                 OR EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)`,
+        detail: 'bots.id 与 task / project 的 id 同值（脱钩之后不该再出现；有代码还在拿领域 id 当 bot id）',
     },
     {
         id: 'conclusion-without-item',

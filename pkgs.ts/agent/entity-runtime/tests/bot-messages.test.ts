@@ -76,14 +76,15 @@ describe('bot_messages（u256）', () => {
         expect(rows.map((row) => row.kind)).toEqual(['note', 'in', 'out']);
     });
 
-    it('删房间连带清掉它的上下文（bot id = 房间 id）', () => {
+    it('删房间连带清掉它的上下文（按 domain_id 找到这个房自己的 bot）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
-        store.appendBotMessages(chat.id, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
-        expect(store.botMessagesOf(chat.id)).toHaveLength(1);
+        const botId = store.ensureBot('task', chat.id);
+        store.appendBotMessages(botId, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
+        expect(store.botMessagesOf(botId)).toHaveLength(1);
 
         store.deleteChat(chat.id);
-        expect(store.botMessagesOf(chat.id)).toEqual([]);
+        expect(store.botMessagesOf(botId)).toEqual([]);
     });
 });
 

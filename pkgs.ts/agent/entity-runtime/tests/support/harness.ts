@@ -18,8 +18,8 @@ import type { AttachmentReader } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '@diy-agent/agent';
 
 export const BOT_A: Bot = {
-    // u238：bot id **就是**领域 id —— 测试房 `chat:1` 的 bot 就是它自己那行
-    id: 'chat:1',
+    // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 夹具的 bot 有自己的 id（不再是 `chat:1`）
+    id: 'bot:fixture-a',
     name: 'diy',
     color: '#111',
     persona: '工程视角',
@@ -139,33 +139,34 @@ export function makeChat(
      * 测试里的两个 fixture 直接写成 `bots` 行（2026-12-09：出生模板已删）——
      * 名字 / 颜色 / 人格 / 模型都是行上的字段，不再从模板派生。
      */
+    const spec: Chat = options.spec ?? {
+        id: 'chat:1',
+        type: 'project',
+        // 夹具的名字就叫 `diy`（= BOT_A.name）：bot 名字现在从依附对象现算（#11 起 domain_id 有值）
+        data: { name: 'diy' },
+        botId: options.botId ?? BOT_A.id,
+    };
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO bots (id, type, model_key, color, instructions) VALUES (?,?,?,?,?)',
+        'INSERT OR IGNORE INTO bots (id, type, domain_id, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
     );
     // 身份表 2026-12-11（u249）删了：`bots.id` 不再外键到 `entities`，一行就是身份本身
     for (const bot of roles) {
         if (existing.has(bot.id)) continue; // 已存在的不覆盖：rebuild 要看得见「上次改过的模型」
         /*
-         * A 就是被测房间 `chat:1` 的那行 bot（u238：`bots.id` = 领域 id），
-         * B 没有领域（`type: 'orphan'`）—— 「一个领域一个 bot」现在由主键本身保证。
+         * A 就是被测房间的那行 bot（#11：归属看 `domain_id` —— 默认房 `chat:1`）；
+         * B 没有领域（`type: 'orphan'`）。
          */
         insert.run(
             bot.id,
             bot.id === BOT_A.id ? 'project' : 'orphan',
+            bot.id === BOT_A.id ? spec.id : null,
             bot.modelKey === '' ? null : bot.modelKey,
             bot.color,
             bot.persona,
         );
     }
-
-    const spec: Chat = options.spec ?? {
-        id: 'chat:1',
-        type: 'project',
-        data: { name: 'demo' },
-        botId: options.botId ?? BOT_A.id,
-    };
     /*
      * 房间**必须在域表里存在**（2026-12-11 改，u249）：`events` 的写入路径会先问
      * 「这个房存在吗」（`readEntity`），而它现在查的是 tasks / projects / flow_runs。
@@ -179,9 +180,15 @@ export function makeChat(
         store.db
             .prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,?)')
             .run('proj:harness', '夹具项目', 0);
+        const label =
+            typeof spec.data['name'] === 'string'
+                ? spec.data['name']
+                : typeof spec.data['title'] === 'string'
+                  ? spec.data['title']
+                  : spec.id;
         store.db
             .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
-            .run(spec.id, HARNESS_TASK_NUMBER++, spec.id, 'proj:harness', 0);
+            .run(spec.id, HARNESS_TASK_NUMBER++, label, 'proj:harness', 0);
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。
 

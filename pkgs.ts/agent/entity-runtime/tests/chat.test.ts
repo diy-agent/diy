@@ -311,7 +311,7 @@ describe('BotRuntime', () => {
 
     it('崩溃恢复：投递自带正文时，不用回 items 也能重投（2026-11-28）', async () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
+        seedBot(store, { id: BOT_A.id, type: 'project', domainId: 'chat:1', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         // **故意不 appendItem**：正文只在投递行里。以前这条路必判「取不到正文」
         store.setDelivery({
             chatId: 'chat:1',
@@ -1031,6 +1031,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         seedBot(store, {
             id: BOT_A.id,
             type: 'project',
+            domainId: 'chat:1',
             color: BOT_A.color,
             instructions: BOT_A.persona,
             modelKey: BOT_A.modelKey,
@@ -1051,7 +1052,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
 
     it('resume 之后照常续跑（状态回 active）', async () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
+        seedBot(store, { id: BOT_A.id, type: 'project', domainId: 'chat:1', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         const item = { id: 'msg-resume', seq: 1, turnId: 't1', type: 'chat', at: 1, status: 'done', author: { id: 'human:我', name: '我', color: '#000', role: 'human' }, data: { text: '跑一下' } };
         store.appendItem('chat:1', item as never);
         store.setDelivery({ chatId: 'chat:1', messageId: 'msg-resume', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
@@ -1088,7 +1089,7 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
 
     it('halt：记成 stopped（重启同样不续跑）', async () => {
         const store = openTestStore(':memory:');
-        seedBot(store, { id: BOT_A.id, type: 'project', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
+        seedBot(store, { id: BOT_A.id, type: 'project', domainId: 'chat:1', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
         const h = makeChat({ store });
         h.chat.halt();
         expect(store.chatStatusOf('chat:1')).toBe('stopped');

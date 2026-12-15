@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { BOT_A } from './support/harness';
 import {
     createMemorySessionJournal,
     createSessionJournal,
@@ -150,7 +151,7 @@ describe('崩溃恢复的花费', () => {
         const first = makeChat({ store });
         // 模拟「这一轮跑到一半进程被杀」：journal 里开了轮、记了一步用量，但没有 checkpoint；
         // sqlite 里留下 open_turns 标记（真进程崩在这里就是这个形状）
-        const journal = store.sessionJournal('chat:1');
+        const journal = store.sessionJournal(BOT_A.id);
         journal.begin({ turn: 1, turnId: 't-crash' });
         journal.usage({
             turn: 1,
@@ -159,7 +160,7 @@ describe('崩溃恢复的花费', () => {
             modelKey: 'm-default',
             usage: { inputTokens: 900, outputTokens: 40 },
         });
-        store.openTurn('chat:1', { botId: 'chat:1', turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
+        store.openTurn('chat:1', { botId: BOT_A.id, turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
 
         // 「重启」：同一个库重装配房间 —— 构造时 reportOpenTurns 收口未闭合的轮
         makeChat({ store, spec: first.spec });
@@ -200,7 +201,7 @@ describe('续跑轮的花费', () => {
 
         // 崩溃现场（必须在建房间**之前**造好：房间构造时才会把「未闭合轮已花」读进内存表）：
         // 同一 turnId 已经跑过一步（journal 有账），投递还挂着 pending
-        const journal = store.sessionJournal('chat:1');
+        const journal = store.sessionJournal(BOT_A.id);
         journal.begin({ turn: 1, turnId: 't-resume' });
         journal.usage({
             turn: 1,
@@ -212,7 +213,7 @@ describe('续跑轮的花费', () => {
         store.setDelivery({
             chatId: 'chat:1',
             messageId: 'm-crash',
-            botId: 'chat:1',
+            botId: BOT_A.id,
             state: 'pending',
             text: '继续干',
             turn: 1,
@@ -255,7 +256,7 @@ describe('续跑轮的花费', () => {
         const { makeChat, waitFor } = await import('./support/harness');
         const { openTestStore } = await import('./test-store');
         const store = openTestStore(':memory:');
-        const journal = store.sessionJournal('chat:1');
+        const journal = store.sessionJournal(BOT_A.id);
         journal.begin({ turn: 1, turnId: 't-crashed' });
         journal.usage({
             turn: 1,
@@ -265,11 +266,11 @@ describe('续跑轮的花费', () => {
             usage: { inputTokens: 900, outputTokens: 40 },
         });
         // 崩溃的那一轮在 `turns` 里还开着（真库重启时的样子）
-        store.openTurn('chat:1', { botId: 'chat:1', turn: 1, turnId: 't-crashed', at: 1_700_000_000_000 });
+        store.openTurn('chat:1', { botId: BOT_A.id, turn: 1, turnId: 't-crashed', at: 1_700_000_000_000 });
         store.setDelivery({
             chatId: 'chat:1',
             messageId: 'm-crash2',
-            botId: 'chat:1',
+            botId: BOT_A.id,
             state: 'pending',
             text: '继续干',
             turn: 1,
