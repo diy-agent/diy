@@ -11,6 +11,7 @@ vi.mock('../src/store', async () => {
 
 const { Markdown } = await import('../src/components/Markdown');
 const { parseA2uiMessages } = await import('../src/components/A2uiBlock');
+const { compileA2uiExpress } = await import('../src/components/a2uiExpress');
 
 const render = (text: string): string => renderToStaticMarkup(<Markdown text={text} />);
 
@@ -64,5 +65,43 @@ describe('Markdown 里的 a2ui 围栏', () => {
         expect(html).not.toContain('data-slot="a2ui-block"');
         expect(html).toContain('data-slot="code-block"');
         expect(html).toContain('>a2ui<');
+    });
+});
+
+const EXPRESS = [
+    'root = Column([title, btn])',
+    'title = Text($/title)',
+    'btn = Button(btnText, "primary", Event("ping"))',
+    'btnText = Text("点我")',
+    '$/title = "Express 你好"',
+].join('\n');
+
+describe('A2UI Express 围栏（a2ui-express）', () => {
+    it('compileA2uiExpress 把 Express 编译成 1.0 消息（含绑定与 action）', () => {
+        const result = compileA2uiExpress(EXPRESS, 'exp_test');
+        if ('error' in result) throw new Error(result.error);
+        expect(result.messages.length).toBeGreaterThanOrEqual(1);
+        const json = JSON.stringify(result.messages);
+        expect(json).toContain('"version":"1.0"');
+        expect(json).toContain('"@path":"/title"');
+        expect(json).toContain('"name":"ping"');
+        expect(json).toContain('"component":"Column"');
+    });
+
+    it('坏了就报错（不静默产空 UI）', () => {
+        const result = compileA2uiExpress('root = Nope(', 'exp_bad');
+        expect('error' in result).toBe(true);
+    });
+
+    it('Markdown 里 ```a2ui-express 画成 A2uiBlock 容器', () => {
+        const html = render('```a2ui-express\n' + EXPRESS + '\n```');
+        expect(html).toContain('data-slot="a2ui-block"');
+        expect(html).not.toContain('data-slot="code-block"');
+    });
+
+    it('Express 编译失败：显示错误 + 原代码块', () => {
+        const html = render('```a2ui-express\nroot = Nope(\n```');
+        expect(html).toContain('A2UI Express 编译失败');
+        expect(html).toContain('data-slot="code-block"');
     });
 });

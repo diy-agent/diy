@@ -17,6 +17,7 @@ import remarkGfm from 'remark-gfm';
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
+import { A2uiExpressBlock } from './A2uiExpressBlock';
 import type { ActionPayload } from '@a2ui/web_core';
 import { CiteChip, refTargetOf } from './CiteChip';
 import {
@@ -153,14 +154,33 @@ export const Markdown = React.memo(function Markdown({
                         }
                         const language = languageOf(className);
                         const code = String(children ?? '').replace(/\n$/, '');
-                        // `a2ui` 围栏：合法的 A2UI v0.9 消息 → 画成 UI；否则照常显示代码块
-                        // （流式输出时 JSON 还不完整，解析失败就退回代码块，不闪空框）。
+                        // `a2ui-express` 围栏：A2UI Express 紧凑 DSL → 官方 @a2ui/agent 编译成 1.0 消息 → 画成 UI。
+                        if (language === 'a2ui-express') {
+                            return (
+                                <A2uiExpressBlock
+                                    source={code}
+                                    fallback={<MarkdownCodeBlock code={code} language={language} />}
+                                    {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
+                                />
+                            );
+                        }
+                        // `a2ui` 围栏：合法的 A2UI 1.0 消息 → 画成 UI；不是 JSON 的当 Express 试；
+                        // 都不行就照常显示代码块（流式输出时 JSON 还不完整，不闪空框）。
                         if (language === 'a2ui' || language === 'a2ui-json') {
                             const messages = parseA2uiMessages(code);
                             if (messages !== undefined) {
                                 return (
                                     <A2uiBlock
                                         messages={messages}
+                                        fallback={<MarkdownCodeBlock code={code} language={language} />}
+                                        {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
+                                    />
+                                );
+                            }
+                            if (!/^\s*[[{]/.test(code)) {
+                                return (
+                                    <A2uiExpressBlock
+                                        source={code}
                                         fallback={<MarkdownCodeBlock code={code} language={language} />}
                                         {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
                                     />

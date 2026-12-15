@@ -16,6 +16,34 @@ bot 在回复正文里写一个 `a2ui` 围栏代码块（`a2ui` / `a2ui-json` �
 前端 `A2uiBlock`（`pkgs.ts/ui/entity-chat/src/components/A2uiBlock.tsx`）识别围栏 → 用 `@a2ui/react` + Basic Catalog 画成真组件；
 JSON 不完整 / 校验失败 → 退回普通代码块 / 显示错误 + 原代码块。
 
+## Express 格式（更短的写法）
+
+Express 是 A2UI 的模型侧紧凑 DSL（官方 `specification/inference_formats/express`）：宿主用 `@a2ui/agent` 编译成标准 1.0 JSON。
+在聊天里写成 **`a2ui-express` 围栏**即可（也能塞进 `a2ui` 围栏，前端会试 Express）：
+
+```
+root = Column([title, sub, card, btn])
+title = Text("### Express 演示", "body")
+sub = Text("一行一个组件，$ 绑定数据", "caption")
+card = Card(info)
+info = Column([name, price])
+name = Text($/stock/name)
+price = Text($/stock/price)
+btn = Button(btnText, "primary", Event("refresh"))
+btnText = Text("刷新")
+$/stock = {name: "苹果 · AAPL", price: "332.67 USD"}
+```
+
+语法要点：
+
+- 一行一个赋值：`变量 = 组件(位置参数…, 关键字=值)`；保留变量 `root` 是根；组件变量名即组件 id（UAX31 标识符）。
+- 参数按 catalog 签名**位置传**（`Text(text, variant?)`、`Button(child, variant?, action)`、`Column(children, justify?, align?)`），也可用关键字；中间想跳过写 `_`。
+- 数据绑定 `$/path`（绝对）或 `$path`（相对，列表模板里）；初始化数据 `$/path = 值`。
+- 事件 `Event("name", {键: $/path})`；校验规则前缀 `?`（如 `?required`）。
+- 动态列表 `_template($/path/to/list, itemTemplate)`（模板单独一行定义，用相对 `$字段`）。
+- 表面 id 默认自动生成；要指定/更新已有 surface 可写 `surface("id")`。
+- 编译失败 → 显示错误 + 原代码块；JSON 与 Express 的组件 schema 完全一样（同一份 basic/v1 catalog）。
+
 ## 组件速查（Basic Catalog · 18 个 · 必填字段）
 
 Layout 7：`Row` `Column` `List` `Card` `Tabs` `Modal` `Divider`
