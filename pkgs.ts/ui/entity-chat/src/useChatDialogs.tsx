@@ -30,7 +30,7 @@ type Dialog =
     | { kind: 'project' }
     | { kind: 'settings' }
     | { kind: 'task'; projectId: string }
-    | { kind: 'delete'; roomId: string };
+    | { kind: 'delete'; chatId: string };
 
 export interface Dialogs {
     /** 弹窗集合（自身不渲染任何壳：宿主决定挂在 DOM 的哪里） */
@@ -54,10 +54,10 @@ export function useChatDialogs(): Dialogs {
     const openProject = React.useCallback(() => setDialog({ kind: 'project' }), []);
     const openTask = React.useCallback((projectId: string) => setDialog({ kind: 'task', projectId }), []);
     const openSettings = React.useCallback(() => setDialog({ kind: 'settings' }), []);
-    const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', roomId: target.id }), []);
+    const requestDelete = React.useCallback((target: Chat) => setDialog({ kind: 'delete', chatId: target.id }), []);
 
     const taskProject = dialog?.kind === 'task' ? rooms.find((item) => item.id === dialog.projectId) : undefined;
-    const deleteTarget = dialog?.kind === 'delete' ? rooms.find((item) => item.id === dialog.roomId) : undefined;
+    const deleteTarget = dialog?.kind === 'delete' ? rooms.find((item) => item.id === dialog.chatId) : undefined;
 
     const element = (
         <>
@@ -81,9 +81,9 @@ export function useChatDialogs(): Dialogs {
             {dialog?.kind === 'delete' && deleteTarget !== undefined && (
                 <ConfirmDeleteDialog
                     room={deleteTarget}
-                    taskCount={rooms.filter((item) => item.projectId === dialog.roomId).length}
+                    taskCount={rooms.filter((item) => item.projectId === dialog.chatId).length}
                     onClose={() => setDialog(null)}
-                    onConfirm={() => void actions.deleteChat(dialog.roomId)}
+                    onConfirm={() => void actions.deleteChat(dialog.chatId)}
                 />
             )}
             {dialog?.kind === 'settings' && (

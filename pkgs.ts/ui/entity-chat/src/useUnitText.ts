@@ -14,7 +14,7 @@ const POLL_MS = 5000;
  * `enabled=false` 时不拉取（保留上次结果）：源码形态是「按需看一眼」，
  * 跟树的 5 秒轮询一起跑纯属白花 RPC 与 DOM 重排。
  */
-export function useUnitText(roomId: string, enabled = true): { view: UnitTextView | null; error: string | null } {
+export function useUnitText(chatId: string, enabled = true): { view: UnitTextView | null; error: string | null } {
     const [view, setView] = React.useState<UnitTextView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
 
@@ -23,7 +23,7 @@ export function useUnitText(roomId: string, enabled = true): { view: UnitTextVie
         let alive = true;
         const load = (): void => {
             void diy2.units
-                .text(roomId)
+                .text(chatId)
                 .then((body) => {
                     if (!alive) return;
                     setView(body);
@@ -39,7 +39,7 @@ export function useUnitText(roomId: string, enabled = true): { view: UnitTextVie
             alive = false;
             clearInterval(timer);
         };
-    }, [roomId, enabled]);
+    }, [chatId, enabled]);
 
     return { view, error };
 }

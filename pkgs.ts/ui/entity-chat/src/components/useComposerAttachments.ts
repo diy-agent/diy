@@ -93,9 +93,9 @@ export function limitMessage(total: number, limit: number = MAX_PENDING_ATTACHME
 
 /**
  * @param model 会话模型（`ConversationStore`）；`putAttachment` 缺省 = 后端不支持
- * @param roomId 换房间时要清空（草稿按房间分开，附件同理）
+ * @param chatId 换房间时要清空（草稿按房间分开，附件同理）
  */
-export function useComposerAttachments(model: ConversationModel, roomId: string): ComposerAttachments {
+export function useComposerAttachments(model: ConversationModel, chatId: string): ComposerAttachments {
     const [items, setItems] = React.useState<PendingAttachment[]>([]);
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | undefined>(undefined);
@@ -113,7 +113,7 @@ export function useComposerAttachments(model: ConversationModel, roomId: string)
     React.useEffect(() => {
         dropAll();
         setError(undefined);
-    }, [roomId, dropAll]);
+    }, [chatId, dropAll]);
 
     // 组件卸载（关掉对话页）时把 blob URL 一起放掉
     React.useEffect(() => () => dropAll(), [dropAll]);

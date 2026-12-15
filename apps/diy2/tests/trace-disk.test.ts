@@ -61,7 +61,7 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'diy2.llm.request', OTHER),
             span('2026-12-11T10:00:02.000+0800', 'diy2.tool.bash', ROOM),
         ]);
-        const result = recentSpansFromDisk({ home, roomId: ROOM });
+        const result = recentSpansFromDisk({ home, chatId: ROOM });
         expect(result.spans.map((s) => s.name)).toEqual(['diy2.turn', 'diy2.tool.bash']);
     });
 
@@ -78,7 +78,7 @@ describe('recentSpansFromDisk', () => {
                 attrs: { 'diy2.room.id': ROOM },
             }),
         );
-        expect(recentSpansFromDisk({ home, roomId: ROOM }).spans).toHaveLength(1);
+        expect(recentSpansFromDisk({ home, chatId: ROOM }).spans).toHaveLength(1);
     });
 
     it('D2 按 at 排序后取尾部 limit 条', () => {
@@ -87,9 +87,9 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'first', ROOM),
             span('2026-12-11T10:00:02.000+0800', 'second', ROOM),
         ]);
-        const all = recentSpansFromDisk({ home, roomId: ROOM });
+        const all = recentSpansFromDisk({ home, chatId: ROOM });
         expect(all.spans.map((s) => s.name)).toEqual(['first', 'second', 'third']);
-        const tail = recentSpansFromDisk({ home, roomId: ROOM, limit: 2 });
+        const tail = recentSpansFromDisk({ home, chatId: ROOM, limit: 2 });
         expect(tail.spans.map((s) => s.name)).toEqual(['second', 'third']);
     });
 
@@ -98,7 +98,7 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'a', ROOM),
             span('2026-12-11T10:00:02.000+0800', 'b', ROOM),
         ]);
-        const { spans } = recentSpansFromDisk({ home, roomId: ROOM });
+        const { spans } = recentSpansFromDisk({ home, chatId: ROOM });
         expect(spans.map((s) => s.seq)).toEqual([-2, -1]);
         // 与内存环的 1..N 不撞：合并后新 span 一定排在后面
         expect(Math.max(...spans.map((s) => s.seq))).toBeLessThan(1);
@@ -110,7 +110,7 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T02:00:00.000+0800', 'later', ROOM),
             span('2026-12-10T17:00:00.000+0000', 'earlier', ROOM),
         ]);
-        const { spans } = recentSpansFromDisk({ home, roomId: ROOM });
+        const { spans } = recentSpansFromDisk({ home, chatId: ROOM });
         expect(spans.map((s) => s.name)).toEqual(['earlier', 'later']);
     });
 
@@ -119,8 +119,8 @@ describe('recentSpansFromDisk', () => {
             join(home, 'log', 'trace', '2026-12-11.jsonl'),
             `${JSON.stringify(span('2026-12-11T10:00:01.000+0800', 'ok', ROOM))}\n{"at":"2026-12-11T10:00:02`,
         );
-        expect(recentSpansFromDisk({ home, roomId: ROOM }).spans).toHaveLength(1);
-        const empty = recentSpansFromDisk({ home: join(home, 'nope'), roomId: ROOM });
+        expect(recentSpansFromDisk({ home, chatId: ROOM }).spans).toHaveLength(1);
+        const empty = recentSpansFromDisk({ home: join(home, 'nope'), chatId: ROOM });
         expect(empty.spans).toEqual([]);
         expect(empty.stats.files).toBe(0);
     });
@@ -129,7 +129,7 @@ describe('recentSpansFromDisk', () => {
         writeDay('2026-12-09', [span('2026-12-09T10:00:00.000+0800', 'old', ROOM)]);
         writeDay('2026-12-10', [span('2026-12-10T10:00:00.000+0800', 'mid', ROOM)]);
         writeDay('2026-12-11', [span('2026-12-11T10:00:00.000+0800', 'new', ROOM)]);
-        const result = recentSpansFromDisk({ home, roomId: ROOM, files: 2 });
+        const result = recentSpansFromDisk({ home, chatId: ROOM, files: 2 });
         expect(result.spans.map((s) => s.name)).toEqual(['mid', 'new']);
         expect(result.stats.files).toBe(2);
         expect(result.stats.bytes).toBeGreaterThan(0);

@@ -20,7 +20,7 @@ function makeHost(overrides: Partial<StartWorkflowHost> = {}): {
     const host: StartWorkflowHost = {
         start: async (input) => {
             calls.push(input);
-            return { runId: 'wf-test1', roomId: 'room-1' };
+            return { runId: 'wf-test1', chatId: 'room-1' };
         },
         templates: () => [
             { id: 'dev-review', name: '两步开发' },
@@ -116,7 +116,7 @@ describe('start_workflow（需求边界）', () => {
 
 describe('装配条件（任务房才有）', () => {
     const host: StartWorkflowHost = {
-        start: async () => ({ runId: 'wf-x', roomId: 'r' }),
+        start: async () => ({ runId: 'wf-x', chatId: 'r' }),
         templates: () => [{ id: 'dev-review', name: '两步开发' }],
     };
 

@@ -45,7 +45,7 @@ describe('lastItemPerBot', () => {
         expect(rows).toHaveLength(2);
         const a = rows.find((row) => row.item.author?.id === 'a');
         const b = rows.find((row) => row.item.author?.id === 'b');
-        expect(a?.roomId).toBe('r1');
+        expect(a?.chatId).toBe('r1');
         expect(a?.item.type).toBe('notice');
         expect(a?.item.data).toEqual({ text: 'max-tokens', kind: 'max-tokens' });
         expect(b?.item.type).toBe('chat');
@@ -55,7 +55,7 @@ describe('lastItemPerBot', () => {
         const store = openTestStore(':memory:');
         store.appendItem('r1', chat('a'));
         store.appendItem('r2', chat('b'));
-        const rooms = store.lastItemPerBot().map((row) => row.roomId);
+        const rooms = store.lastItemPerBot().map((row) => row.chatId);
         expect(new Set(rooms)).toEqual(new Set(['r1', 'r2']));
     });
 
@@ -77,7 +77,7 @@ describe('lastItemPerBot', () => {
 describe('botLastTurnOf', () => {
     it('最后一条是 error → failed 并带原文', () => {
         const turn = botLastTurnOf('r1', errorItem('网关 500', 'a'));
-        expect(turn).toMatchObject({ roomId: 'r1', botId: 'a', outcome: 'failed', message: '网关 500' });
+        expect(turn).toMatchObject({ chatId: 'r1', botId: 'a', outcome: 'failed', message: '网关 500' });
     });
 
     it.each([
@@ -212,7 +212,7 @@ describe('lastFactPerTurn', () => {
         const store = openTestStore(':memory:');
         store.appendItem('r1', notice('max-tokens'));
         store.appendItem('r2', notice('interrupted'));
-        expect(new Set(store.lastFactPerTurn().map((row) => row.roomId))).toEqual(new Set(['r1', 'r2']));
+        expect(new Set(store.lastFactPerTurn().map((row) => row.chatId))).toEqual(new Set(['r1', 'r2']));
     });
 
     // turnId 是**房间级**的（@all 的各 bot 共享一个），所以归属不能只靠它。

@@ -83,20 +83,20 @@ function useElapsedSeconds(since: number | undefined): number | undefined {
 
 export function RunningIndicator({
     name,
-    roomId,
+    chatId,
     botId,
     since,
     stallable,
 }: {
     name?: string;
     /** 两个 surface 都传：进展事实按 (房间, 成员) 取 */
-    roomId?: string;
+    chatId?: string;
     botId?: string;
     /** 没有 progress 时的兜底秒数起点（见文件头「两条判定」） */
     since?: number;
     stallable?: boolean;
 }) {
-    const progress = useBotProgress(roomId, botId);
+    const progress = useBotProgress(chatId, botId);
     const now = useNow(progress !== undefined);
     const elapsed = useElapsedSeconds(progress === undefined ? since : undefined);
 

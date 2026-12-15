@@ -237,7 +237,7 @@ export interface TimelineEntry {
      * 从**别的房间**转过来的消息（`post_message`）：来源房间 + 名字。
      * 有它就在时间线上挂一个「来自 X」的标签，点一下跳过去。
      */
-    origin?: { roomId: string; name?: string; itemId?: string };
+    origin?: { chatId: string; roomId?: string; name?: string; itemId?: string };
     /**
      * 谁发的（事件信封 `Item.source`，2026-12-10）：`human` / `bot` / `system` / `job` / `plugin`，
      * `plugin` 带 id / label / version。
@@ -316,6 +316,19 @@ function visibilityOf(item: Item): { scope: EventScope; members: readonly string
     return { scope: eventScopeOf(item), members: eventTargetOf(item).members };
 }
 
+/**
+ * 旧数据的 `origin.roomId` 读作 `chatId`（Room → Chat 改名之前的落库键）。
+ * 迁移 110 会把键改成 `chatId`；在那之前新旧两条路都得读得回来。
+ */
+function originOfRoom(origin: {
+    chatId?: string;
+    roomId?: string;
+    name?: string;
+    itemId?: string;
+}): { chatId: string; roomId?: string; name?: string; itemId?: string } {
+    return { ...origin, chatId: origin.chatId ?? origin.roomId ?? '' };
+}
+
 function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, messageId: string): TimelineDelivery[] {
     return deliveries
         .filter((delivery) => delivery.messageId === messageId)
@@ -341,11 +354,11 @@ function chipsOf(deliveries: readonly Delivery[], bots: Record<string, Bot>, mes
 export function botDisplayName(
     bots: Record<string, Bot>,
     botId: string,
-    roomId: string | undefined,
+    chatId: string | undefined,
     fallback?: string,
 ): string {
     const bot = bots[botId];
-    if (bot !== undefined && roomId !== undefined && bot.homeRoomId === roomId) return 'bot';
+    if (bot !== undefined && chatId !== undefined && bot.homeRoomId === chatId) return 'bot';
     return bot?.name ?? fallback ?? botId;
 }
 
@@ -393,7 +406,7 @@ export function buildTimeline(
          */
         turns?: Record<string, TurnSettlement>;
         /** 当前在看哪个房间：本房间的 bot 显示名统一成 `bot`（见 `botDisplayName`） */
-        roomId?: string;
+        chatId?: string;
     } = {},
 ): TimelineEntry[] {
     const entries: TimelineEntry[] = [];
@@ -568,11 +581,11 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: chipsOf(deliveries, bots, item.id),
                 receipt: {
-                    names: (item.target?.members ?? []).map((id) => botDisplayName(bots, id, options.roomId)),
+                    names: (item.target?.members ?? []).map((id) => botDisplayName(bots, id, options.chatId)),
                     ...(item.target?.reason === undefined ? {} : { reason: item.target.reason }),
                 },
                 visibility: visibilityOf(item),
-                ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.origin === undefined ? {} : { origin: originOfRoom(item.origin) }),
                 ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
@@ -602,7 +615,7 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: [],
                 visibility: visibilityOf(item),
-                ...(item.origin === undefined ? {} : { origin: item.origin }),
+                ...(item.origin === undefined ? {} : { origin: originOfRoom(item.origin) }),
                 ...(item.workflow === undefined ? {} : { workflow: item.workflow }),
                 itemIds: [],
                 ...(seg === 0 ? {} : { segment: seg }),

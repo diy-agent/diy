@@ -7,7 +7,7 @@ import * as React from 'react';
 import { diy2 } from './store';
 import type { UnitDetailView } from '@diy-agent/chat-transport-rpc';
 
-export function useUnitDetail(roomId: string, unitId: string | null): { detail: UnitDetailView | null; error: string | null } {
+export function useUnitDetail(chatId: string, unitId: string | null): { detail: UnitDetailView | null; error: string | null } {
     const [detail, setDetail] = React.useState<UnitDetailView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
 
@@ -20,7 +20,7 @@ export function useUnitDetail(roomId: string, unitId: string | null): { detail: 
         let alive = true;
         const load = (): void => {
             void diy2.units
-                .get(roomId, unitId)
+                .get(chatId, unitId)
                 .then((view) => {
                     if (!alive) return;
                     setDetail(view);
@@ -38,7 +38,7 @@ export function useUnitDetail(roomId: string, unitId: string | null): { detail: 
             alive = false;
             clearInterval(timer);
         };
-    }, [roomId, unitId]);
+    }, [chatId, unitId]);
 
     return { detail, error };
 }

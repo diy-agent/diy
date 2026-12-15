@@ -879,11 +879,11 @@ export function FlowPage(): React.JSX.Element {
                         )}
                     {snap.chatId !== null ? (
                         /* 底栏与其它聊天页同一份 chips（上下文 / 花费 / 模型 / 作业）：
-                           run 的房间不是「选中的房间」，壳不会替它画，这里按 roomId 要一份
+                           run 的房间不是「选中的房间」，壳不会替它画，这里按 chatId 要一份
                            （2026-12-12 用户：「执行中的底栏显示不统一」）。 */
                         <ShadcnSurface
                             targetId={snap.chatId}
-                            composerExtras={<ComposerBarForRoom roomId={snap.chatId} />}
+                            composerExtras={<ComposerBarForRoom chatId={snap.chatId} />}
                         />
                     ) : (
                         <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
@@ -900,7 +900,7 @@ export function FlowPage(): React.JSX.Element {
                  */}
                 {snap.chatId !== null && (
                     <WorkflowBotsRoster
-                        roomId={snap.chatId}
+                        chatId={snap.chatId}
                         stages={snap.stages.map((stage) => ({ id: stage.id, name: stage.name }))}
                         botId={snap.botId}
                         currentStage={snap.currentStage}

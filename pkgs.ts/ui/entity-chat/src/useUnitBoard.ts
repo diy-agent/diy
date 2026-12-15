@@ -29,7 +29,7 @@ export interface BatchSaveInput {
     git?: { worktree?: string; branch?: string; pr?: string };
 }
 
-export function useUnitBoard(roomId: string): {
+export function useUnitBoard(chatId: string): {
     board: UnitBoardView | null;
     error: string | null;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
@@ -58,7 +58,7 @@ export function useUnitBoard(roomId: string): {
 
     const load = React.useCallback(() => {
         void diy2.units
-            .list(roomId)
+            .list(chatId)
             .then((body) => {
                 setBoard(body);
                 setError(null);
@@ -66,13 +66,13 @@ export function useUnitBoard(roomId: string): {
             .catch((cause: unknown) => {
                 setError(cause instanceof Error ? cause.message : String(cause));
             });
-    }, [roomId]);
+    }, [chatId]);
 
     React.useEffect(() => {
         let alive = true;
         const tick = (): void => {
             void diy2.units
-                .list(roomId)
+                .list(chatId)
                 .then((body) => {
                     if (!alive) return;
                     setBoard(body);
@@ -88,50 +88,50 @@ export function useUnitBoard(roomId: string): {
             alive = false;
             clearInterval(timer);
         };
-    }, [roomId]);
+    }, [chatId]);
 
 
     const setClosed = React.useCallback(
         (unit: string, closed: boolean): void => {
             // 与聚焦同理：写完立刻重拉，别本地猜（关掉聚焦那条时服务端会顺手清聚焦）
             void diy2.units
-                .close(roomId, unit, closed)
+                .close(chatId, unit, closed)
                 .then(load)
                 .catch((cause: unknown) => {
                     setError(cause instanceof Error ? cause.message : String(cause));
                 });
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const acceptAll = React.useCallback(
         (unit: string): void => {
             void diy2.units
-                .accept(roomId, unit)
+                .accept(chatId, unit)
                 .then(load)
                 .catch((cause: unknown) => {
                     setError(cause instanceof Error ? cause.message : String(cause));
                 });
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const acceptBatch = React.useCallback(
         async (batchId?: string): Promise<void> => {
             try {
-                await diy2.units.acceptBatch(roomId, batchId);
+                await diy2.units.acceptBatch(chatId, batchId);
                 load();
             } catch (cause: unknown) {
                 setError(cause instanceof Error ? cause.message : String(cause));
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const saveBatch = React.useCallback(
         async (input: BatchSaveInput): Promise<boolean> => {
             try {
-                await diy2.units.batches.save(roomId, input);
+                await diy2.units.batches.save(chatId, input);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -139,37 +139,37 @@ export function useUnitBoard(roomId: string): {
                 return false;
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const kickUnit = React.useCallback(
         async (unit: string): Promise<void> => {
             try {
-                await diy2.units.batches.remove(roomId, unit);
+                await diy2.units.batches.remove(chatId, unit);
                 load();
             } catch (cause: unknown) {
                 setError(cause instanceof Error ? cause.message : String(cause));
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const closeBatch = React.useCallback(
         async (): Promise<void> => {
             try {
-                await diy2.units.batches.close(roomId);
+                await diy2.units.batches.close(chatId);
                 load();
             } catch (cause: unknown) {
                 setError(cause instanceof Error ? cause.message : String(cause));
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     const annotate = React.useCallback(
         async (text: string): Promise<boolean> => {
             try {
-                await diy2.units.batches.annotate(roomId, text);
+                await diy2.units.batches.annotate(chatId, text);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -177,12 +177,12 @@ export function useUnitBoard(roomId: string): {
                 return false;
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
     const resolveNote = React.useCallback(
         async (noteId: string): Promise<boolean> => {
             try {
-                await diy2.units.batches.resolveNote(roomId, noteId);
+                await diy2.units.batches.resolveNote(chatId, noteId);
                 load();
                 return true;
             } catch (cause: unknown) {
@@ -190,7 +190,7 @@ export function useUnitBoard(roomId: string): {
                 return false;
             }
         },
-        [roomId, load],
+        [chatId, load],
     );
 
     return { board, error, setClosed, acceptAll, acceptBatch, saveBatch, kickUnit, closeBatch, annotate, resolveNote };

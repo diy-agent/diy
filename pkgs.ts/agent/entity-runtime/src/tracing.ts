@@ -30,7 +30,7 @@ export interface TurnSpanAttrs {
     /** bot 的显示名（`gen_ai.agent.name` 用它：页面上按 agent 分组时看得懂；没给就退回 botId） */
     botName?: string | undefined;
     /** 房间 id（有就给：同一 trace 里分辨是哪间房；trace 是低基数场景，不像 metrics 怕它） */
-    roomId?: string | undefined;
+    chatId?: string | undefined;
     /** 开跑时生效的模型键 */
     modelKey?: string | undefined;
 }
@@ -49,9 +49,9 @@ export function startTurnSpan(attrs: TurnSpanAttrs): Span {
     openTurnSpans.add(span);
     // 记下这一轮的会话身份，供子 span 继承（见 `startChildSpan`）
     identities.set(span, {
-        conversation: attrs.roomId ?? attrs.turnId,
+        conversation: attrs.chatId ?? attrs.turnId,
         turn: attrs.turnId,
-        ...(attrs.roomId === undefined ? {} : { room: attrs.roomId }),
+        ...(attrs.chatId === undefined ? {} : { room: attrs.chatId }),
         bot: attrs.botId,
     });
     return span;
@@ -108,7 +108,7 @@ export function endOpenTurnSpans(reason: string): number {
  *     原本一个 gen_ai 属性都没有，于是整层从瀑布图里消失（实测核对出来的）。
  *
  * 为什么用 span 对象当 key：`trace.getSpan(context.active())` 拿到的就是同一个实例，
- * 于是子 span 能从「当前 active 的父」一路继承，不用每个调用点都传 roomId。
+ * 于是子 span 能从「当前 active 的父」一路继承，不用每个调用点都传 chatId。
  */
 interface TurnIdentity {
     /** `gen_ai.conversation.id`：跨多轮的那条线（房间优先，没房间退回 turnId） */
@@ -179,12 +179,12 @@ function attributesOf(attrs: TurnSpanAttrs): Record<string, string> {
         'gen_ai.agent.id': attrs.botId,
         // 会话 id 用**房间**而不是轮次：semconv 里 conversation 是跨多轮的那条线，
         // 把 turnId 放进去会让每轮都变成一个「新会话」（聚合视图就散了）。没房间时退回轮次。
-        'gen_ai.conversation.id': attrs.roomId ?? attrs.turnId,
+        'gen_ai.conversation.id': attrs.chatId ?? attrs.turnId,
         // ── diy2 自己的语义层 ──
         'diy2.turn.id': attrs.turnId,
         'diy2.bot.id': attrs.botId,
     };
-    if (attrs.roomId !== undefined) out['diy2.room.id'] = attrs.roomId;
+    if (attrs.chatId !== undefined) out['diy2.room.id'] = attrs.chatId;
     if (attrs.modelKey !== undefined) out['diy2.model.key'] = attrs.modelKey;
     return out;
 }

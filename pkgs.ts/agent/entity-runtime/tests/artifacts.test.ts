@@ -267,7 +267,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
     const setup = () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-f'));
-        const tool = workArtifactTool({ store, roomId: 'task-f' });
+        const tool = workArtifactTool({ store, chatId: 'task-f' });
         return { store, tool };
     };
 

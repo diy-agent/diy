@@ -28,8 +28,8 @@ const rooms: Chat[] = [
 ];
 
 const botRows = [
-    { roomId: 'task:a', roomTitle: '甲任务', roomType: 'task' as const, botId: 'role:a', botName: '主程', botColor: '#111', state: 'asking' as const, askId: 'ask-1', askTitle: '要不要删表？' },
-    { roomId: 'proj:b', roomTitle: '乙项目', roomType: 'project' as const, botId: 'role:b', botName: '审阅', botColor: '#222', state: 'needs-attention' as const, outcome: 'interrupted' as const },
+    { chatId: 'task:a', roomTitle: '甲任务', roomType: 'task' as const, botId: 'role:a', botName: '主程', botColor: '#111', state: 'asking' as const, askId: 'ask-1', askTitle: '要不要删表？' },
+    { chatId: 'proj:b', roomTitle: '乙项目', roomType: 'project' as const, botId: 'role:b', botName: '审阅', botColor: '#222', state: 'needs-attention' as const, outcome: 'interrupted' as const },
 ];
 
 let container: HTMLDivElement;
@@ -60,8 +60,8 @@ beforeEach(async () => {
                 return { started: targets.map((t) => ({ botId: t.botId })), skipped: [] };
             },
         },
-        cancelAsk: async (roomId: string, askId: string) => {
-            calls.push(`cancelAsk:${roomId}/${askId}`);
+        cancelAsk: async (chatId: string, askId: string) => {
+            calls.push(`cancelAsk:${chatId}/${askId}`);
         },
         models: { list: async () => ({ providers: [] }) },
         load: async () => ({ items: [], deliveries: [], asks: [], answeredAsks: [] }),

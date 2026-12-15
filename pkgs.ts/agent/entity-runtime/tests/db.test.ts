@@ -119,7 +119,7 @@ describe('删除容器', () => {
         // u238：那个 bot 的 id **就是**房间 id。
         seedBot(store, { id: room.id, type: 'task' });
         store.sessionJournal(room.id).commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {} });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-1', botId: room.id, state: 'delivered' });
+        store.setDelivery({ chatId: room.id, messageId: 'msg-1', botId: room.id, state: 'delivered' });
 
         store.deleteChat(room.id);
 
@@ -336,7 +336,7 @@ describe('任务日志（journal）', () => {
         store.db
             .prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
             .run('ask-1', room.id, 100, JSON.stringify({ questions: [] }), 'pending');
-        store.setDelivery({ roomId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
         store.db
             .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
             .run(room.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
@@ -519,7 +519,7 @@ describe('提问（asks）持久化', () => {
          */
         const store = openTestStore(':memory:');
         store.saveChat({ ...room, botId: '' });
-        const base = { roomId: room.id, messageId: 'msg-1', botId: 'room:1' };
+        const base = { chatId: room.id, messageId: 'msg-1', botId: 'room:1' };
 
         store.setDelivery({ ...base, state: 'pending', text: '你好', mode: 'human', turn: 1, turnId: 'turn-1' });
         store.setDelivery({ ...base, state: 'working' });
@@ -538,7 +538,7 @@ describe('提问（asks）持久化', () => {
     it('坏掉的那条落进 deliveries（state = failed），不再落事件', () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...room, botId: '' });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
+        store.setDelivery({ chatId: room.id, messageId: 'msg-2', botId: 'room:1', state: 'failed' });
 
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-2', botId: 'room:1', state: 'failed' }]);
         expect(eventsRowCount(store)).toBe(0);
@@ -547,7 +547,7 @@ describe('提问（asks）持久化', () => {
     it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...room, botId: '' });
-        store.setDelivery({ roomId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
+        store.setDelivery({ chatId: room.id, messageId: 'msg-3', botId: 'room:1', state: 'cancelled' });
         expect(store.listDeliveries(room.id)).toMatchObject([{ messageId: 'msg-3', state: 'cancelled' }]);
         expect(eventsRowCount(store)).toBe(0);
     });
@@ -1141,7 +1141,7 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
     it('正文跟着投递走：pendingDeliveries 拿得到，不必回 items 查', () => {
         const store = openTestStore(':memory:');
         store.setDelivery({
-            roomId: 'r1',
+            chatId: 'r1',
             messageId: 'm1',
             botId: 'b1',
             state: 'pending',
@@ -1154,8 +1154,8 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
 
     it('老行兜底不覆盖新正文：第二次写不带 text 时保留原来的', () => {
         const store = openTestStore(':memory:');
-        store.setDelivery({ roomId: 'r1', messageId: 'm1', botId: 'b1', state: 'pending', text: '原文' });
-        store.setDelivery({ roomId: 'r1', messageId: 'm1', botId: 'b1', state: 'working' });
+        store.setDelivery({ chatId: 'r1', messageId: 'm1', botId: 'b1', state: 'pending', text: '原文' });
+        store.setDelivery({ chatId: 'r1', messageId: 'm1', botId: 'b1', state: 'working' });
         expect(store.pendingDeliveries('r1')[0]?.text).toBe('原文');
     });
 
@@ -1164,7 +1164,7 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
         const now = Date.now();
         const day = 24 * 60 * 60 * 1000;
         const put = (messageId: string, state: 'pending' | 'working' | 'delivered' | 'failed' | 'cancelled') =>
-            store.setDelivery({ roomId: 'r1', messageId, botId: 'b1', state, text: `${messageId} 的正文` });
+            store.setDelivery({ chatId: 'r1', messageId, botId: 'b1', state, text: `${messageId} 的正文` });
         put('old-delivered', 'delivered');
         put('old-cancelled', 'cancelled');
         put('old-pending', 'pending');
@@ -1307,11 +1307,11 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
         const store = openTestStore(':memory:');
         store.saveChat(room);
         store.saveChat({ id: 'task-quiet', type: 'task', data: { ...room.data }, botId: '' });
-        store.setDelivery({ roomId: room.id, messageId: 'm-pending-1', botId: 'b1', state: 'pending' });
-        store.setDelivery({ roomId: room.id, messageId: 'm-pending-2', botId: 'b2', state: 'pending' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-pending-1', botId: 'b1', state: 'pending' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-pending-2', botId: 'b2', state: 'pending' });
         // working = 正在处理，不是「还在排队」
-        store.setDelivery({ roomId: room.id, messageId: 'm-working', botId: 'b1', state: 'working' });
-        store.setDelivery({ roomId: room.id, messageId: 'm-done', botId: 'b1', state: 'delivered' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-working', botId: 'b1', state: 'working' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-done', botId: 'b1', state: 'delivered' });
 
         const queued = store.queuedByRoom();
         expect(queued[room.id]).toBe(2);

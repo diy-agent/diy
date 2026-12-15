@@ -32,13 +32,13 @@ export function ComposerBar({ room, onManageRoles }: { room: Chat; onManageRoles
             <JobsChip />
             {/* 「全部停止」暂驻在这里（用户 2026-11-24）：房间状态条不再说「谁在跑」，
                 但停的能力不能跟着消失 —— 单停在这一轮的底行，全停在这里。 */}
-            <StopAll roomId={room.id} />
+            <StopAll chatId={room.id} />
         </div>
     );
 }
 
 /**
- * 按 **roomId** 画同一份底栏（2026-12-12）。
+ * 按 **chatId** 画同一份底栏（2026-12-12）。
  *
  * 为什么需要它：`ComposerBar` 一直由壳按「当前选中的房间」画（`App.tsx`）。工作流页的对话
  * 是**别人家的房间**（run 的房间，不是选中房间），于是它的输入框底栏一直是空的 ——
@@ -49,20 +49,20 @@ export function ComposerBar({ room, onManageRoles }: { room: Chat; onManageRoles
  * 取不到（房间还没进列表）时什么都不画 —— 空底栏比一排「0 / —」诚实。
  */
 export function ComposerBarForRoom({
-    roomId,
+    chatId,
     onManageRoles,
 }: {
-    roomId: string;
+    chatId: string;
     onManageRoles?: () => void;
 }) {
-    const room = useChats().find((item) => item.id === roomId);
+    const room = useChats().find((item) => item.id === chatId);
     if (room === undefined) return null;
     return <ComposerBar room={room} {...(onManageRoles === undefined ? {} : { onManageRoles })} />;
 }
 
 /** 有人在跑才出现：没人跑时它只是一枚没用的红按钮 */
-function StopAll({ roomId }: { roomId: string }) {
-    const conversation = React.useMemo(() => conversationOf(roomId), [roomId]);
+function StopAll({ chatId }: { chatId: string }) {
+    const conversation = React.useMemo(() => conversationOf(chatId), [chatId]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     if (!state.running) return null;
     return (

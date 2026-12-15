@@ -210,7 +210,7 @@ describe('续跑轮的花费', () => {
             usage: { inputTokens: 900, outputTokens: 40 },
         });
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: 'm-crash',
             botId: 'room:1',
             state: 'pending',
@@ -267,7 +267,7 @@ describe('续跑轮的花费', () => {
         // 崩溃的那一轮在 `turns` 里还开着（真库重启时的样子）
         store.openTurn('room:1', { botId: 'room:1', turn: 1, turnId: 't-crashed', at: 1_700_000_000_000 });
         store.setDelivery({
-            roomId: 'room:1',
+            chatId: 'room:1',
             messageId: 'm-crash2',
             botId: 'room:1',
             state: 'pending',

@@ -76,12 +76,12 @@ export interface UsageBucketPayload {
     cacheReadCost: number;
     cacheWriteCost: number;
     /** 所属房间（**只有 bot 维度有**） */
-    roomId?: string;
+    chatId?: string;
 }
 
 /** `usage.summary` 的返回（看板只看这些字段） */
 export interface UsageSummaryPayload {
-    groupBy: 'day' | 'model' | 'room' | 'bot';
+    groupBy: 'day' | 'model' | 'chat' | 'bot';
     from?: number;
     to?: number;
     total: UsageBucketPayload;
@@ -577,9 +577,9 @@ export class RpcChatClient implements ChatClient {
         summary: (input: {
             from?: number;
             to?: number;
-            groupBy?: 'day' | 'model' | 'room' | 'bot';
+            groupBy?: 'day' | 'model' | 'chat' | 'bot';
             /** 只看这一个房间：`groupBy:'bot'` 是全实例按 bot 合，要答「**这次 run** 花了多少」必须收窄 */
-            roomId?: string;
+            chatId?: string;
         }): Promise<UsageSummaryPayload> => this.call('usage.summary', input),
     };
 
@@ -609,7 +609,7 @@ export class RpcChatClient implements ChatClient {
     readonly recovery = {
         list: (): Promise<{
             rooms: Array<{ id: string; title: string; messages: number }>;
-            runs: Array<{ id: string; title: string; roomId: string | null; currentStage: string | null; updatedAt: number }>;
+            runs: Array<{ id: string; title: string; chatId: string | null; currentStage: string | null; updatedAt: number }>;
         }> => this.call('recovery.list', {}),
         /** 恢复选中的那几条（房间 = 续跑未投递消息；runs = 把工作流接着推） */
         run: (input: {
@@ -755,10 +755,10 @@ export class RpcChatClient implements ChatClient {
      * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。
      *
      * 只回名字 / 一句说明 / 来源（正文不进这条路径 —— 那是模型 `skill` 工具的事）。
-     * `roomId` 必传：技能跟 cwd 走，服务端按房间算。
+     * `chatId` 必传：技能跟 cwd 走，服务端按房间算。
      */
     readonly skills = {
-        list: (input: { roomId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
+        list: (input: { chatId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
     };
 
     readonly links = {

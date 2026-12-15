@@ -31,7 +31,7 @@ export interface DiskSpansOptions {
     /** 数据根（`<home>/log/trace/` 在里面） */
     readonly home: string;
     /** 房间 / 会话 id（`gen_ai.conversation.id` 或 `diy2.room.id`） */
-    readonly roomId: string;
+    readonly chatId: string;
     readonly limit?: number | undefined;
     readonly files?: number | undefined;
     readonly maxBytes?: number | undefined;
@@ -69,7 +69,7 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
     const limit = Math.max(1, options.limit ?? DEFAULT_LIMIT);
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
     const dir = join(options.home, 'log', 'trace');
-    const roomId = options.roomId;
+    const chatId = options.chatId;
 
     let names: string[];
     try {
@@ -121,7 +121,7 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
             const attrs = (parsed.attrs ?? undefined) as Record<string, unknown> | undefined;
             if (attrs === undefined) continue;
             const chatOf = str(attrs['gen_ai.conversation.id']) ?? str(attrs['diy2.room.id']);
-            if (chatOf !== roomId) continue;
+            if (chatOf !== chatId) continue;
             const at = str(parsed.at);
             const traceId = str(parsed.trace_id);
             const spanId = str(parsed.span_id);

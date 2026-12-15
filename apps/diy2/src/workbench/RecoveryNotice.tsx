@@ -37,7 +37,7 @@ interface RecoverableRoom {
 interface RecoverableRun {
     id: string;
     title: string;
-    roomId: string | null;
+    chatId: string | null;
     currentStage: string | null;
     updatedAt: number;
 }

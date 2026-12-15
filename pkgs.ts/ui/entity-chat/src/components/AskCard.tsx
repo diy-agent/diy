@@ -22,7 +22,7 @@
 // 用户回头看不到当时有哪些选项、自己挑的是哪一个。
 //
 // **半填的内容不丢**：勾了一半的选项、填了两个字段的表单都存在草稿设施里
-// （owner = roomId，field = ask:<askId>，题在里面按 id 分桶），切表面 / 切房间 / 刷新
+// （owner = chatId，field = ask:<askId>，题在里面按 id 分桶），切表面 / 切房间 / 刷新
 // 都会回填；提交成功后按值清、提问有了结局（答过 / 失效）也清。逻辑在 askDraft.ts。
 
 import { Check, Clock, HelpCircle, MinusCircle } from 'lucide-react';
@@ -69,17 +69,17 @@ export interface ResolvedAsk {
 }
 
 export function AskCard({
-    roomId,
+    chatId,
     request,
     resolved,
 }: {
-    roomId: string;
+    chatId: string;
     request: AskRequest;
     resolved?: ResolvedAsk;
 }) {
     // 输入本身不住在 useState 里：真源是草稿（切表面 = 卸载重建，useState 会整块丢）
     const draftField = draftFieldOf(request.askId);
-    const draft = useDraftValue<AskDraft>(roomId, draftField);
+    const draft = useDraftValue<AskDraft>(chatId, draftField);
     const parsed = askDraftOf(draft.value);
     // 提交中 / 报错 / 翻到第几页 / 是否展开全部：这一屏的瞬时状态，不用持久化
     const [busy, setBusy] = React.useState(false);
@@ -155,7 +155,7 @@ export function AskCard({
         const snapshot = parsed;
         // 不用 try/finally：React Compiler 降不了带 finalizer 的 try（`build prod` 报
         // `Handle TryStatement with a finalizer`，整个卡片退优化）
-        await answerAsk(roomId, request.askId, answerOf(request, snapshot)).then(
+        await answerAsk(chatId, request.askId, answerOf(request, snapshot)).then(
             () => draft.clearIfValueMatches(snapshot),
             (cause: unknown) => {
                 // 两种失败要分开说：400 是题对不上（刷新重答），404 是这一问已经没了（卡片作废）
@@ -173,7 +173,7 @@ export function AskCard({
     const withdraw = async () => {
         setBusy(true);
         setError(null);
-        await cancelAsk(roomId, request.askId).then(
+        await cancelAsk(chatId, request.askId).then(
             () => undefined,
             (cause: unknown) => setError(`撤回失败：${cause instanceof Error ? cause.message : String(cause)}`),
         );

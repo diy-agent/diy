@@ -216,8 +216,10 @@ export interface WorkflowEventMeta {
  * （只知道“来自某个房间”是不够的）。
  */
 export interface EventOrigin {
-    /** 来源房间 */
-    roomId: string;
+    /** 来源会话 */
+    chatId: string;
+    /** 旧数据的键（2026-12-14 之前落库的 `origin.roomId`；读端用 `chatId ?? roomId`，迁移 110 改键） */
+    roomId?: string;
     /** 来源 bot（实例 id）—— 回复要指着它 */
     botId: string;
     /** 来源房间的显示名（只是给人看的） */
@@ -633,7 +635,7 @@ export function orderedByAppearance(items: readonly Item[]): Item[] {
  *
  * 为什么要有它：`entity_items` 里 `tool` 条目独占 145MB（真库，5 条 ≥4MB 吃 60MB），
  * 而这些东西没有查询价值 —— 界面要「跑了什么、成没成、头尾几行」，模型要「需要时自己 read 回取」。
- * 目录：`<数据根>/runs/tool/<YYYY-MM-DD>/<roomId>/<toolCallId>.txt`（按日分区，GC 就是删老目录）。
+ * 目录：`<数据根>/runs/tool/<YYYY-MM-DD>/<chatId>/<toolCallId>.txt`（按日分区，GC 就是删老目录）。
  */
 export interface ToolOutputRef {
     /** 相对**数据根**的路径（数据根搬走后引用仍有效） */
@@ -665,7 +667,7 @@ export interface ToolOutputRef {
 export type DeliveryState = 'pending' | 'working' | 'delivered' | 'failed' | 'cancelled';
 
 export interface Delivery {
-    roomId: string;
+    chatId: string;
     messageId: string;
     botId: string;
     state: DeliveryState;
@@ -1284,10 +1286,10 @@ export type BotPhase = 'running' | 'asking' | 'needs-attention' | 'idle';
  *
  * **故意不带 `closed`**：任务开/关的判据是 UI 的 `isClosed()` 唯一真源（它还要归一
  * 老数据的 `done`/`todo`，并且只对 `task` 成立）。服务端再算一份就会出现两个口径 ——
- * 消费者需要关没关，就按 `roomId` 去查它本来就有的 room 列表。
+ * 消费者需要关没关，就按 `chatId` 去查它本来就有的 room 列表。
  */
 export interface BotRow {
-    roomId: string;
+    chatId: string;
     /** 房间标题（任务标题 / 项目名 / 工作流短标题） */
     roomTitle: string;
     /** 工作流房间也列出来（2026-12-04：左栏 bot 列表要看得见步骤 bot） */

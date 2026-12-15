@@ -13,8 +13,8 @@
 // 数据各归各的源（**不新算一份**）：
 //   · 席位名单 ← `flow.status` 的 `bots`（阶段 id → bot id）+ 阶段顺序（用户名就是阶段名）
 //   · 窗口占用 ← `chat.sessions` 的 `stats`（tokens 与压缩判据同一口径）
-//   · 花费 ← `usage.summary({groupBy:'bot', roomId})`；`unpricedTurns > 0` 标 †（无价轮不算 0）
-//     —— **必须带 roomId**：不带时是全实例按 bot 合，房间里的主 bot 会把它在所有房间的
+//   · 花费 ← `usage.summary({groupBy:'bot', chatId})`；`unpricedTurns > 0` 标 †（无价轮不算 0）
+//     —— **必须带 chatId**：不带时是全实例按 bot 合，房间里的主 bot 会把它在所有房间的
 //     花费都算到这一格上（2026-12-08 用户报的「bot 的消费统计有问题」就是这个）
 //   · 作业 ← `jobs.list`，按 `origin.taskUri` 的 `#<botId>` 收窄（工作流 7 个 bot 混着数等于没数）
 //
@@ -82,12 +82,12 @@ interface Seat {
 }
 
 export function WorkflowBotsRoster({
-    roomId,
+    chatId,
     stages,
     botId,
     currentStage,
 }: {
-    roomId: string;
+    chatId: string;
     /** 阶段序列（顺序 = 名册顺序：spec 里的阶段顺序，不按名字排） */
     stages: ReadonlyArray<{ id: string; name: string }>;
     /** `flow.status` 的 `botId`（这个 run 的唯一执行者；2026-12-11 一房一 bot） */
@@ -147,16 +147,16 @@ export function WorkflowBotsRoster({
     }, [stages, botId, currentStage]);
 
     const sessionOf = (botId: string): SessionInfo | undefined => sessions.find((session) => session.botId === botId);
-    const rowOf = (botId: string) => botRows.find((row) => row.botId === botId && row.roomId === roomId);
+    const rowOf = (botId: string) => botRows.find((row) => row.botId === botId && row.chatId === chatId);
     const jobsOf = (botId: string): JobRunRow[] =>
-        jobs.filter((job) => belongsToBot(job, botId) && job.origin?.taskUri?.split('#')[0] === roomId);
+        jobs.filter((job) => belongsToBot(job, botId) && job.origin?.taskUri?.split('#')[0] === chatId);
 
     // ── 拉数：会话 4s、作业 5s、花费 15s（预估只在展开时拉）──
     React.useEffect(() => {
         let alive = true;
         const pullSessions = (): void => {
             void diy2
-                .sessions(roomId)
+                .sessions(chatId)
                 .then((list) => {
                     if (alive) setSessions(list);
                 })
@@ -172,14 +172,14 @@ export function WorkflowBotsRoster({
         };
         const pullCosts = (): void => {
             /*
-             * **必须带 roomId**（2026-12-08 用户报「bot 的消费统计有问题」）。
+             * **必须带 chatId**（2026-12-08 用户报「bot 的消费统计有问题」）。
              *
              * `groupBy:'bot'` 不带范围时是**全实例**按 bot 合，而房间里的主 bot（任务助手）
              * 会被借到它名下每个工作流房跑 —— 名册上那个数字于是成了「它这辈子花过多少」。
              * 实测 fl-01a25142 的 dev 席位显示 $14.5，而该 bot 那 358 轮里只有 4 轮发生在这间。
              */
             void diy2.usage
-                .summary({ groupBy: 'bot', roomId })
+                .summary({ groupBy: 'bot', chatId })
                 .then((summary) => {
                     if (!alive) return;
                     const map = new Map<string, { cost: number; unpriced: number }>();
@@ -202,7 +202,7 @@ export function WorkflowBotsRoster({
             clearInterval(jobsTimer);
             clearInterval(costsTimer);
         };
-    }, [roomId]);
+    }, [chatId]);
 
     const anyCooling = Object.values(cooldowns).some((deadline) => deadline > tick);
     React.useEffect(() => {
@@ -223,13 +223,13 @@ export function WorkflowBotsRoster({
             return;
         }
         const timer = setTimeout(() => {
-            void diy2.compactEstimate(roomId, open, { keepTurns: keep, summarize }).then(
+            void diy2.compactEstimate(chatId, open, { keepTurns: keep, summarize }).then(
                 (value) => setEstimate(value),
                 () => setEstimate(null),
             );
         }, 200);
         return () => clearTimeout(timer);
-    }, [roomId, open, keep, summarize]);
+    }, [chatId, open, keep, summarize]);
 
     /**
      * 发起压缩 = **受理即返**：只发消息叫醒那个 bot（压缩由它自己那一轮调工具完成）。
@@ -239,7 +239,7 @@ export function WorkflowBotsRoster({
         if (cooldownLeftOf(botId) > 0) return;
         setNote(null);
         setCooldowns((prev) => ({ ...prev, [botId]: Date.now() + 5000 }));
-        void diy2.compact(roomId, botId, { keepTurns: keep, summarize }).catch((reason: unknown) => {
+        void diy2.compact(chatId, botId, { keepTurns: keep, summarize }).catch((reason: unknown) => {
             setCooldowns((prev) => ({ ...prev, [botId]: 0 }));
             setNote(`压缩没发出去：${reason instanceof Error ? reason.message : String(reason)}`);
         });
@@ -348,7 +348,7 @@ export function WorkflowBotsRoster({
                                             color: row?.botColor ?? '#9ca3af',
                                             role: 'bot',
                                         }}
-                                        roomId={roomId}
+                                        chatId={chatId}
                                         size={18}
                                     />
                                     <span className="flex min-w-0 flex-1 flex-col">

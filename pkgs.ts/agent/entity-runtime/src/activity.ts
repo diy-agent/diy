@@ -106,18 +106,18 @@ export class ActivityTracker {
  */
 const registry = new Map<string, ActivityTracker>();
 
-function keyOf(roomId: string, botId: string): string {
-    return `${roomId}\u0000${botId}`;
+function keyOf(chatId: string, botId: string): string {
+    return `${chatId}\u0000${botId}`;
 }
 
 /** 记一次活动（房间 / session 侧的唯一写法） */
 export function touchActivity(
-    roomId: string,
+    chatId: string,
     botId: string,
     source: ActivitySource,
     input: { at?: number; detail?: string } = {},
 ): void {
-    const key = keyOf(roomId, botId);
+    const key = keyOf(chatId, botId);
     let tracker = registry.get(key);
     if (tracker === undefined) {
         tracker = new ActivityTracker();
@@ -127,17 +127,17 @@ export function touchActivity(
 }
 
 /** 某个成员最近一次活动（没动过 / 重启后 = undefined） */
-export function activityOf(roomId: string, botId: string): BotActivity | undefined {
-    return registry.get(keyOf(roomId, botId))?.mark();
+export function activityOf(chatId: string, botId: string): BotActivity | undefined {
+    return registry.get(keyOf(chatId, botId))?.mark();
 }
 
 /** 房间被删 / 成员退掉时清掉（否则注册表只增不减） */
-export function forgetActivity(roomId: string, botId?: string): void {
+export function forgetActivity(chatId: string, botId?: string): void {
     if (botId !== undefined) {
-        registry.delete(keyOf(roomId, botId));
+        registry.delete(keyOf(chatId, botId));
         return;
     }
-    const prefix = `${roomId}\u0000`;
+    const prefix = `${chatId}\u0000`;
     for (const key of [...registry.keys()]) {
         if (key.startsWith(prefix)) registry.delete(key);
     }

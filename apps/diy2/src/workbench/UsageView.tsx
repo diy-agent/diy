@@ -28,7 +28,7 @@ import {
 const GROUPS = [
     { id: 'day', label: '按天' },
     { id: 'model', label: '按模型' },
-    { id: 'room', label: '按房间' },
+    { id: 'chat', label: '按会话' },
     { id: 'bot', label: '按 bot' },
 ] as const;
 
@@ -213,13 +213,13 @@ function Row({
     chatOf: (id: string) => { name: string; exists: boolean };
     onOpenRoom: (id: string) => void;
 }) {
-    const room = groupBy === 'room' ? chatOf(bucket.key) : undefined;
-    const owner = bucket.roomId === undefined ? undefined : chatOf(bucket.roomId);
+    const room = groupBy === 'chat' ? chatOf(bucket.key) : undefined;
+    const owner = bucket.chatId === undefined ? undefined : chatOf(bucket.chatId);
 
     return (
         <TableRow>
             <TableCell className="font-medium">
-                {groupBy === 'room' ? (
+                {groupBy === 'chat' ? (
                     room?.exists === true ? (
                         <button type="button" className="hover:underline" onClick={() => onOpenRoom(bucket.key)}>
                             {room.name}
@@ -240,7 +240,7 @@ function Row({
                             type="button"
                             className="hover:underline"
                             onClick={() => {
-                                if (bucket.roomId !== undefined) onOpenRoom(bucket.roomId);
+                                if (bucket.chatId !== undefined) onOpenRoom(bucket.chatId);
                             }}
                         >
                             {owner.name}

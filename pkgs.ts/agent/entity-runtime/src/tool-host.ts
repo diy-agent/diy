@@ -212,7 +212,7 @@ export interface ChatToolsOptions {
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */
-    artifacts?: { store: Store; roomId: string };
+    artifacts?: { store: Store; chatId: string };
     /**
      * 起一次工作流（`start_workflow` 工具）；不传 = 没这个工具。
      * 只有任务房会传（工作流房不能起工作流，项目房没有任务归属）。

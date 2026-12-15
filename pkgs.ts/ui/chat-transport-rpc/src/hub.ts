@@ -25,7 +25,7 @@ export interface StreamHubOptions {
     timeoutMs?: number;
 }
 
-const topicOfRoom = (roomId: string): string => `room:${roomId}`;
+const topicOfRoom = (chatId: string): string => `room:${chatId}`;
 const roomOfTopic = (topic: string): string => topic.slice('room:'.length);
 
 /**

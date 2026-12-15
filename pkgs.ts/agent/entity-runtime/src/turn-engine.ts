@@ -262,7 +262,7 @@ export interface SessionSeed {
     /** 上一轮结束时的上下文占用（最后一步 inputTokens；压缩判据用，不是计费口径） */
     usage?: TokenUsage;
     /**
-     * 已读水位，**按房间分开**（`roomId → 该房读到哪`）。
+     * 已读水位，**按房间分开**（`chatId → 该房读到哪`）。
      *
      * 缺省 / 空 = 老库或首轮，回放从日志开头补（宁可重复也不能少）。
      * 老快照只有一个数字 `logSeq` 的，加载侧会把它落到「这份快照写完时的那个房间」——
@@ -376,7 +376,7 @@ export interface SessionDeps {
      *     必须按 `(房间, 序号)` 这一对回答 —— 只比 seq 会让别的房间的同号条目把这条顶掉
      *     （2026-12-09：人说的话整句不进 prompt）。
      */
-    roomId: string;
+    chatId: string;
     /** 工具输出外置存储（房间按 `home` 造一个；测试 / 无数据根时不给） */
     output?: ReturnType<typeof createOutputStore>;
 }
@@ -491,7 +491,7 @@ export class TurnEngine {
      * 还在队列里等着的消息**不算** —— 重启后要靠回放把它补回来。
      */
     /**
-     * 已读水位：**按房间分开记**（`roomId → 该房读到哪`）。
+     * 已读水位：**按房间分开记**（`chatId → 该房读到哪`）。
      *
      * 为什么要分房：`seq` 是房间自己的计数器，一个数记不下「三个房各读到哪」。
      * 以前是单个数字，于是 A 房读到 39 之后，B 房的 1~24 全被判成「已经读过」——
@@ -519,7 +519,7 @@ export class TurnEngine {
         for (const [room, seq] of Object.entries(seed?.logSeqs ?? {})) {
             // 空键 = 老快照的那个单值水位（房间未知）→ 落到**当前房间**上。
             // 单房间的 bot（绝大多数）由此完全保持原语义；多房间的 bot 各房按各房的算。
-            this.logSeqs.set(room === '' ? deps.roomId : room, seq);
+            this.logSeqs.set(room === '' ? deps.chatId : room, seq);
         }
         this.modelKey = deps.modelKey;
     }
@@ -961,7 +961,7 @@ export class TurnEngine {
             origin: 'public',
             seq: entry.seq,
             // 房间跟着条目走：`seq` 只有和房间一起才唯一（2026-12-09 seq 撞号）
-            room: this.deps.roomId,
+            room: this.deps.chatId,
             ...(entry.turn === undefined ? {} : { turn: entry.turn }),
             // 附件跟着走：ref 小（几百字节），落快照不心疼；字节等发请求时再读
             ...(entry.kind === 'say' && entry.attachments !== undefined && entry.attachments.length > 0
@@ -1026,7 +1026,7 @@ export class TurnEngine {
     }): Promise<void> {
         const kind = input.kind ?? 'human';
         const alreadyInContext =
-            input.alreadyInContext ?? this.hasInContext(this.deps.roomId, input.entry?.seq);
+            input.alreadyInContext ?? this.hasInContext(this.deps.chatId, input.entry?.seq);
         const { promise, resolve } = withResolve();
         /*
          * 信封的**结构来源**：有公共条目就以条目为准。
@@ -1294,7 +1294,7 @@ export class TurnEngine {
             botId: this.deps.bot.id,
             // 显示名给 `gen_ai.agent.name`：页面上按 agent 分组时能认人（缺省退回 id）
             botName: this.deps.bot.name,
-            ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
+            ...(this.deps.chatId === undefined ? {} : { chatId: this.deps.chatId }),
             modelKey: this.modelKey,
         });
         // `context.with` 原样返回 body 的 promise（Noop / AsyncLocalStorage 两个实现都是），
@@ -1331,7 +1331,7 @@ export class TurnEngine {
         // 错误条目带上本轮实际用的模型：403 / 无订阅这类失败，事后只能从 log 里翻
         const projector = new Projector(this.authorOf(), turn.turn, {
             modelKey: this.modelKey,
-            ...(this.deps.roomId === undefined ? {} : { roomId: this.deps.roomId }),
+            ...(this.deps.chatId === undefined ? {} : { chatId: this.deps.chatId }),
             ...(this.deps.output === undefined ? {} : { output: this.deps.output }),
         });
         const abort = new AbortController();
@@ -1419,7 +1419,7 @@ export class TurnEngine {
                 ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
                 ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
                 // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
-                ...(item.entry === undefined ? {} : { room: this.deps.roomId }),
+                ...(item.entry === undefined ? {} : { room: this.deps.chatId }),
                 ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
             }));
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
@@ -1850,7 +1850,7 @@ export class TurnEngine {
             // 到这一步本轮输入才**真的进了 transcript**（= 会被写进快照）。水位只能跟到这里：
             // 在起跑前就推的话，“开了跑没过久崩”这种情形下快照里没它、水位又越过了它 ⇒ 回放不再补，
             // 那句话就只剩在库里和界面上。
-            for (const item of items) this.bumpLogSeq(this.deps.roomId, item.entry?.seq);
+            for (const item of items) this.bumpLogSeq(this.deps.chatId, item.entry?.seq);
             // 跑的过程中到达的公共条目：排在本轮产出之后，下一轮才被读到
             this.drainPending();
 
@@ -2207,7 +2207,7 @@ export class TurnEngine {
     private drainPending(): void {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
-        for (const entry of this.pending) this.bumpLogSeq(entry.room ?? this.deps.roomId, entry.seq);
+        for (const entry of this.pending) this.bumpLogSeq(entry.room ?? this.deps.chatId, entry.seq);
         // 落 `bot_messages`（2026-12-12，u256）：**并进来的那一刻**才算「收到过」
         this.deps.journal?.recordIn?.(this.pending);
         this.transcript.push(...this.pending);

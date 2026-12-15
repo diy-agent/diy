@@ -23,8 +23,8 @@ function sameRetry(a: TurnRetryState, b: TurnRetryState): boolean {
     );
 }
 
-export function useBotRetry(roomId: string | undefined, botId: string | undefined): TurnRetryState | undefined {
-    const conversation = React.useMemo(() => (roomId === undefined ? undefined : conversationOf(roomId)), [roomId]);
+export function useBotRetry(chatId: string | undefined, botId: string | undefined): TurnRetryState | undefined {
+    const conversation = React.useMemo(() => (chatId === undefined ? undefined : conversationOf(chatId)), [chatId]);
     const cache = React.useRef<TurnRetryState | undefined>(undefined);
 
     const getSnapshot = React.useCallback((): TurnRetryState | undefined => {

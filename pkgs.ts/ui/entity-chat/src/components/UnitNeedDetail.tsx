@@ -93,15 +93,15 @@ function FoldRow({
     );
 }
 
-export function UnitNeedDetail({ roomId, unitId }: { roomId: string; unitId: string }): React.JSX.Element {
+export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: string }): React.JSX.Element {
     /* 需求正文的人工编辑（2026-12-10 用户裁：「需求变为可以人工修改」）—— 只在这一处开写口 */
     const [editing, setEditing] = React.useState(false);
     const [draft, setDraft] = React.useState('');
     const [saving, setSaving] = React.useState(false);
     const [editError, setEditError] = React.useState<string | null>(null);
-    const { detail, error } = useUnitDetail(roomId, unitId);
+    const { detail, error } = useUnitDetail(chatId, unitId);
     // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
-    const { rows: allArtifacts } = useRoomArtifacts(roomId);
+    const { rows: allArtifacts } = useRoomArtifacts(chatId);
     const artifacts = allArtifacts.filter((artifact) => artifact.unitId === unitId);
     const roomLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
@@ -159,7 +159,7 @@ export function UnitNeedDetail({ roomId, unitId }: { roomId: string; unitId: str
                                 setSaving(true);
                                 setEditError(null);
                                 void diy2.units
-                                    .setRequirement(roomId, unitId, draft)
+                                    .setRequirement(chatId, unitId, draft)
                                     .then(() => {
                                         setEditing(false);
                                     })

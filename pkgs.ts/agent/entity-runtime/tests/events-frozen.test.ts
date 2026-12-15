@@ -27,8 +27,8 @@ describe('事件流停写（u254）', () => {
         store.saveChat(room);
 
         store.appendJournal(room.id, { kind: 'decision', text: '定了：事件流不再写' });
-        store.setDelivery({ roomId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
-        store.setDelivery({ roomId: room.id, messageId: 'm-1', botId: 'b1', state: 'cancelled' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.setDelivery({ chatId: room.id, messageId: 'm-1', botId: 'b1', state: 'cancelled' });
 
         // 各自的真源都在
         expect(store.journalOf(room.id)).toHaveLength(1);

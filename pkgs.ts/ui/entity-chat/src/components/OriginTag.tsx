@@ -10,17 +10,19 @@ import { chatAddressOf } from '../address';
 import { takeLocate, expectLocate } from '../originLocate';
 import { actions } from '../store';
 
-export function OriginTag({ origin }: { origin: { roomId: string; name?: string; itemId?: string } }) {
-    const label = origin.name ?? origin.roomId;
+export function OriginTag({ origin }: { origin: { chatId: string; roomId?: string; name?: string; itemId?: string } }) {
+    // 旧数据只有 `roomId` 键（Room → Chat 之前落库）；读端双认
+    const chatId = origin.chatId ?? origin.roomId ?? '';
+    const label = origin.name ?? chatId;
     return (
         <button
             type="button"
             className="mb-1 text-xs text-muted-foreground hover:text-foreground"
-            title={`从房间「${label}」转来的（${origin.roomId}）—— 点一下跳过去`}
+            title={`从房间「${label}」转来的（${chatId}）—— 点一下跳过去`}
             onClick={() => {
                 // 有具体条目就登记「到了那边滚到它」（取走即焚）
-                if (origin.itemId !== undefined) expectLocate(origin.roomId, origin.itemId);
-                actions.navigate(chatAddressOf({ id: origin.roomId }));
+                if (origin.itemId !== undefined) expectLocate(chatId, origin.itemId);
+                actions.navigate(chatAddressOf({ id: chatId }));
             }}
         >
             ← 来自 {label}

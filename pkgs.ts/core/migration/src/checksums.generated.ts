@@ -59,7 +59,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
-    'flow-room-id': '68248de021937a44', /* 092-flow-room-id.ts */
+    'flow-room-id': '9fc3bce6a877b407', /* 092-flow-room-id.ts */
     'flow-runs': 'd20a073cc83705b3', /* 050-flow-runs.ts */
     'flow-runs-spec-version': 'cda2a6a20a1d426c', /* 057-flow-run-spec-version.ts */
     'flow-single-bot': '06a2bd090d18936d', /* 091-flow-single-bot.ts */
@@ -73,6 +73,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'legacy-rooms': 'ee709fb164247179', /* 013-legacy-rooms.ts */
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
+    'origin-roomid-to-chatid': '7efad8f582b790c5', /* 110-origin-roomid-to-chatid.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'read-rename': 'abef02c0c390e97e', /* 082-read-rename.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
@@ -80,7 +81,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
-    'session-per-bot': '886a66360db9c2e4', /* 035-session-per-bot.ts */
+    'session-per-bot': 'c564b1bbf88813cf', /* 035-session-per-bot.ts */
     'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
     'step-run-input': 'bf326cb1eb6198dd', /* 045-step-run-input.ts */
     'task-project-required': 'ca495e1f4c00a247', /* 060-task-project-required.ts */

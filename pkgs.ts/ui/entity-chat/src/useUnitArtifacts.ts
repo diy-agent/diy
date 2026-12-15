@@ -14,7 +14,7 @@ import * as React from 'react';
 import { diy2 } from './store';
 import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
 
-export function useRoomArtifacts(roomId: string): { rows: UnitArtifact[]; error: string | null } {
+export function useRoomArtifacts(chatId: string): { rows: UnitArtifact[]; error: string | null } {
     const [rows, setRows] = React.useState<UnitArtifact[]>([]);
     const [error, setError] = React.useState<string | null>(null);
 
@@ -22,7 +22,7 @@ export function useRoomArtifacts(roomId: string): { rows: UnitArtifact[]; error:
         let alive = true;
         const load = (): void => {
             void diy2.units
-                .artifacts(roomId)
+                .artifacts(chatId)
                 .then((view) => {
                     if (!alive) return;
                     setRows(view.rows);
@@ -39,7 +39,7 @@ export function useRoomArtifacts(roomId: string): { rows: UnitArtifact[]; error:
             alive = false;
             clearInterval(timer);
         };
-    }, [roomId]);
+    }, [chatId]);
 
     return { rows, error };
 }

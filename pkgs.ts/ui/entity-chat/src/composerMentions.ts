@@ -13,8 +13,8 @@ const mentions = new Map<string, readonly string[]>();
 const listeners = new Map<string, Set<() => void>>();
 const EMPTY: readonly string[] = [];
 
-function notify(roomId: string): void {
-    for (const listener of listeners.get(roomId) ?? []) listener();
+function notify(chatId: string): void {
+    for (const listener of listeners.get(chatId) ?? []) listener();
 }
 
 /**
@@ -46,35 +46,35 @@ export function mentionIdsOf(
 }
 
 /** 输入框内容变了：把解析出的 bot 名记下来（空数组 = 没有 @，回到主 bot） */
-export function setComposerMentions(roomId: string, names: readonly string[]): void {
-    const previous = mentions.get(roomId) ?? EMPTY;
+export function setComposerMentions(chatId: string, names: readonly string[]): void {
+    const previous = mentions.get(chatId) ?? EMPTY;
     const same = previous.length === names.length && previous.every((name, index) => name === names[index]);
     if (same) return;
-    if (names.length === 0) mentions.delete(roomId);
-    else mentions.set(roomId, names);
-    notify(roomId);
+    if (names.length === 0) mentions.delete(chatId);
+    else mentions.set(chatId, names);
+    notify(chatId);
 }
 
-export function composerMentionsOf(roomId: string): readonly string[] {
-    return mentions.get(roomId) ?? EMPTY;
+export function composerMentionsOf(chatId: string): readonly string[] {
+    return mentions.get(chatId) ?? EMPTY;
 }
 
-export function useComposerMentions(roomId: string): readonly string[] {
+export function useComposerMentions(chatId: string): readonly string[] {
     const subscribe = React.useCallback(
         (listener: () => void) => {
-            const set = listeners.get(roomId) ?? new Set();
+            const set = listeners.get(chatId) ?? new Set();
             set.add(listener);
-            listeners.set(roomId, set);
+            listeners.set(chatId, set);
             return () => {
                 set.delete(listener);
-                if (set.size === 0) listeners.delete(roomId);
+                if (set.size === 0) listeners.delete(chatId);
             };
         },
-        [roomId],
+        [chatId],
     );
     return React.useSyncExternalStore(
         subscribe,
-        () => composerMentionsOf(roomId),
-        () => composerMentionsOf(roomId),
+        () => composerMentionsOf(chatId),
+        () => composerMentionsOf(chatId),
     );
 }

@@ -2,7 +2,7 @@
 //
 // 账本、判活、tail、四态、`job` 工具面全在内核（`@diy-agent/jobs/node`）；
 // 本文件只回答两件内核不知道的事：
-//   1. **一条 run 是谁起的** —— 归属串 `<roomId>#<botId>`（房间 / 成员都是 diy2 的概念）；
+//   1. **一条 run 是谁起的** —— 归属串 `<chatId>#<botId>`（房间 / 成员都是 diy2 的概念）；
 //   2. **收口之后叫醒谁** —— 内核只把 `JobDoneEvent` 交出来，路由回房间是宿主的事。
 //
 // 没有房间身份（CLI / 单测自己 new 的账本）时 `taskUri` 对不上，`parseJobOwner` 返回
@@ -13,11 +13,11 @@ import { RunRegistry, type JobDoneEvent } from '@diy-agent/jobs/node';
 
 import type { JobNotice } from '@diy-agent/protocol';
 
-/** 归属串的分隔符：roomId 里不会有 `#`（id 是 uuid / `proj:xxx` 这类） */
+/** 归属串的分隔符：chatId 里不会有 `#`（id 是 uuid / `proj:xxx` 这类） */
 const SEP = '#';
 
 export interface JobOwner {
-    roomId: string;
+    chatId: string;
     botId: string;
 }
 
@@ -41,8 +41,8 @@ export function jobNoticeOf(notify: NotifyItem): JobNotice | undefined {
     };
 }
 
-export function jobOwnerOf(roomId: string, botId: string): string {
-    return `${roomId}${SEP}${botId}`;
+export function jobOwnerOf(chatId: string, botId: string): string {
+    return `${chatId}${SEP}${botId}`;
 }
 
 /** 归属串 → 房间 / 成员；不是本形态（或被别的宿主起的）返回 undefined */
@@ -50,7 +50,7 @@ export function parseJobOwner(owner: string | undefined): JobOwner | undefined {
     if (owner === undefined) return undefined;
     const at = owner.lastIndexOf(SEP);
     if (at <= 0 || at === owner.length - 1) return undefined;
-    return { roomId: owner.slice(0, at), botId: owner.slice(at + 1) };
+    return { chatId: owner.slice(0, at), botId: owner.slice(at + 1) };
 }
 
 export interface ChatJobsHost {

@@ -293,10 +293,10 @@ function Host() {
     // 正是 React Compiler 报的 `Cannot access refs during render` —— 而且 ref 变了不触发重渲染，
     // 「进设置页 → 齿轮返回」会拿到上一次渲染时的旧房间。state 的这次额外渲染只在切房间时发生。
     const [lastRoomId, setLastRoomId] = useState<string>('');
-    const roomId = room?.id;
+    const chatId = room?.id;
     useEffect(() => {
-        if (roomId !== undefined) setLastRoomId(roomId);
-    }, [roomId]);
+        if (chatId !== undefined) setLastRoomId(chatId);
+    }, [chatId]);
     const backTo = rooms.find((item) => item.id === lastRoomId) ?? rooms[0];
 
     // 导航的开关提到了壳这一层：标题栏左端要放它的按钮，而标题栏是整宽的一条

@@ -11,7 +11,7 @@
 //   · `hasInContext(seq)` 拿这个裸 seq 去 transcript 里比对 ⇒ 另一个房间的同号条目在，
 //     就判「这句已经在我上下文里了」，`post()` 直接不把它当本轮 prompt。
 //
-// 定稿里其实写了这条（不变量 #4「进 session 的每条内容都带来源 {roomId, seq}」），
+// 定稿里其实写了这条（不变量 #4「进 session 的每条内容都带来源 {chatId, seq}」），
 // 实现时只落了 seq。这个测试锁的就是「来源必须是（房间, 序号）这一对」。
 
 import { describe, expect, it } from 'vitest';

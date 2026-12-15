@@ -178,7 +178,7 @@ describe('Projector', () => {
         const root = mkdtempSync(join(tmpdir(), 'diy-proj-'));
         try {
             const output = createOutputStore({ dataRoot: root, minChars: TOOL_RESULT_OFFLOAD_CHARS });
-            const projector = new Projector(AUTHOR, 1, { roomId: 'room-a', output });
+            const projector = new Projector(AUTHOR, 1, { chatId: 'room-a', output });
             const text = '中'.repeat(300);
             const events: AgentEvent[] = [
                 { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },

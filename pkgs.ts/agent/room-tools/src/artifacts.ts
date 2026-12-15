@@ -23,7 +23,7 @@ import type { Store } from '@diy-agent/entity-runtime';
 export interface ArtifactHost {
     store: Store;
     /** 产物住在哪个房（任务/项目） */
-    roomId: string;
+    chatId: string;
 }
 
 const ACTIONS = ['attach', 'update', 'drop'] as const;
@@ -64,7 +64,7 @@ export function workArtifactTool(host: ArtifactHost) {
                         error: '产物必须挂在某个目标/需求下：传 unit（账本条目 id）。不确定挂哪条就先 unit_list / 看 units 节，别挂成任务级。',
                     };
                 }
-                const row = host.store.attachArtifact(host.roomId, {
+                const row = host.store.attachArtifact(host.chatId, {
                     url,
                     ...(kind === undefined ? {} : { kind }),
                     ...(label === undefined ? {} : { label }),
@@ -78,7 +78,7 @@ export function workArtifactTool(host: ArtifactHost) {
                 };
             }
             if (action === 'update') {
-                const changed = host.store.updateArtifact(host.roomId, {
+                const changed = host.store.updateArtifact(host.chatId, {
                     url,
                     ...(newUrl === undefined || newUrl === '' ? {} : { newUrl }),
                     ...(label === undefined ? {} : { label }),
@@ -88,7 +88,7 @@ export function workArtifactTool(host: ArtifactHost) {
                 });
                 if (!changed)
                     return { ok: false, error: `这个任务里没有地址 ${url} 的产物（先用 artifact attach 挂一条）` };
-                const rows = host.store.listArtifacts(host.roomId).filter((row) => row.url === (newUrl ?? url));
+                const rows = host.store.listArtifacts(host.chatId).filter((row) => row.url === (newUrl ?? url));
                 return {
                     ok: true,
                     artifact:
@@ -97,7 +97,7 @@ export function workArtifactTool(host: ArtifactHost) {
                             : { url: rows[0].url, label: rows[0].label, unit: rows[0].unitId, status: rows[0].status },
                 };
             }
-            const dropped = host.store.dropArtifact(host.roomId, url);
+            const dropped = host.store.dropArtifact(host.chatId, url);
             return dropped ? { ok: true } : { ok: false, error: `这个任务里没有地址 ${url} 的产物` };
         },
     });

@@ -8,7 +8,7 @@
 //   · `data.result` 有值    ⇒ 老数据 / 小输出，正文就在条目里；
 //   · `data.output` 有值    ⇒ 正文在文件里（`ref` 相对数据根）。
 //
-// 落盘位置：`<数据根>/runs/tool/<YYYY-MM-DD>/<roomId>/<toolCallId>.txt`
+// 落盘位置：`<数据根>/runs/tool/<YYYY-MM-DD>/<chatId>/<toolCallId>.txt`
 //   · 按日分区 —— GC 天然是「删 N 天前的目录」，不用扫全库；
 //   · 按房间分一层 —— 删房间时整目录带走（现在删房间，`toolout/` 里的文件没人清）。
 //
@@ -50,8 +50,8 @@ export function safeName(value: string): string {
  * 工具输出原文的**相对数据根**路径（投影层与投递层共用这一个函数 —— 两边路径不一致
  * 就会把同一份原文写两遍，那正是这轮要消掉的问题）。
  */
-export function toolOutputRelPath(roomId: string, at: number, toolCallId: string): string {
-    return ['runs', 'tool', dayOf(at), safeName(roomId), `${safeName(toolCallId)}.txt`].join('/');
+export function toolOutputRelPath(chatId: string, at: number, toolCallId: string): string {
+    return ['runs', 'tool', dayOf(at), safeName(chatId), `${safeName(toolCallId)}.txt`].join('/');
 }
 
 /** `<YYYY-MM-DD>`（**本地时区**：人看的日期，不是 UTC 分片） */
@@ -91,9 +91,9 @@ function previewOf(text: string): { head: string; tail: string } {
 export function createOutputStore(options: { readonly dataRoot?: string; readonly minChars?: number }): {
     /**
      * 存一条工具输出：超阈值 → 写文件并返回 ref；没超 / 写失败 / 没有数据根 → undefined。
-     * `roomId` / `at` 只影响放哪（分区与归属），不参与判据。
+     * `chatId` / `at` 只影响放哪（分区与归属），不参与判据。
      */
-    put(roomId: string, at: number, toolCallId: string, text: string): ToolOutputRef | undefined;
+    put(chatId: string, at: number, toolCallId: string, text: string): ToolOutputRef | undefined;
     /** ref → 绝对路径（读取端用；不校验是否越界 —— 调用方只该传自己存下来的 ref） */
     absolute(path: string): string | undefined;
 } {
@@ -103,14 +103,14 @@ export function createOutputStore(options: { readonly dataRoot?: string; readonl
 
     return {
         absolute,
-        put(roomId, at, toolCallId, text) {
+        put(chatId, at, toolCallId, text) {
             if (root === undefined) return undefined;
             const bytes = Buffer.byteLength(text, 'utf8');
             const overBytes = bytes > OUTPUT_OFFLOAD_BYTES;
             const overChars = minChars > 0 && text.length > minChars;
             if (!overBytes && !overChars) return undefined;
 
-            const ref = toolOutputRelPath(roomId, at, toolCallId);
+            const ref = toolOutputRelPath(chatId, at, toolCallId);
             const file = join(root, ref);
             try {
                 mkdirSync(dirname(file), { recursive: true });
@@ -131,16 +131,16 @@ export function createOutputStore(options: { readonly dataRoot?: string; readonl
 }
 
 /**
- * 删房间时清掉它的外置正文：`runs/tool/<每个日期>/<roomId>/`。
+ * 删房间时清掉它的外置正文：`runs/tool/<每个日期>/<chatId>/`。
  *
  * 为什么要逐日遍历：目录是按**日**分区的（GC 友好），房间名埋在第二层 ——
- * 直接删 `runs/tool/<roomId>` 路径根本不存在，会静默什么都不删（删房间看起来「成功」，
+ * 直接删 `runs/tool/<chatId>` 路径根本不存在，会静默什么都不删（删房间看起来「成功」，
  * 但盘上的 30MB 正文留着，而且再也没有入口能发现它）。
  *
  * 失败只当旁路：删不掉目录不该让「删房间」这个用户动作整个失败。
  * 返回删掉的目录数（调试 / 单测看得见）。
  */
-export function removeRoomOutputs(dataRoot: string, roomId: string): number {
+export function removeRoomOutputs(dataRoot: string, chatId: string): number {
     const base = join(dataRoot, 'runs', 'tool');
     let days: string[];
     try {
@@ -150,7 +150,7 @@ export function removeRoomOutputs(dataRoot: string, roomId: string): number {
     }
     let removed = 0;
     for (const day of days) {
-        const dir = join(base, day, safeName(roomId));
+        const dir = join(base, day, safeName(chatId));
         if (!existsSync(dir)) continue;
         try {
             rmSync(dir, { recursive: true, force: true });

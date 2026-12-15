@@ -141,7 +141,7 @@ export interface JournalSnapshot {
     collapsed: number;
     entries: TranscriptEntry[];
     usage?: TokenUsage;
-    /** 已读水位，按房间分开（`roomId → 该房读到哪`；2026-12-09 从单个 `logSeq` 改来） */
+    /** 已读水位，按房间分开（`chatId → 该房读到哪`；2026-12-09 从单个 `logSeq` 改来） */
     logSeqs: Record<string, number>;
     /** 最后一个已收尾的 turnId（见 checkpoint 注释） */
     closedTurnId?: string;
@@ -204,7 +204,7 @@ export interface JournalStep {
     text?: string;
 }
 
-/** 会话日志的对外接口（宿主按 roomId+botId 取一个） */
+/** 会话日志的对外接口（宿主按 chatId+botId 取一个） */
 export interface SessionLog {
     /** 读回快照；没有日志 / 全坏 ⇒ undefined（调用方回退到旧快照或全量回放） */
     load(): JournalSnapshot | undefined;
@@ -246,7 +246,7 @@ export interface SessionLog {
  * 都是同一条会话的连续内容。以前按房间切，同一个 bot 在 N 个房有 N 份记忆，各说各的，
  * 换个模型要改 N 处，压缩也各压各的。
  *
- * 房间维度的信息不再丢：每条 entry 带 `source{roomId, seq}`，「这句是在哪个房说的」照样可查；
+ * 房间维度的信息不再丢：每条 entry 带 `source{chatId, seq}`，「这句是在哪个房说的」照样可查；
  * 读水位（每个房读到哪）单独记在 `bot_room_cursors`。
  */
 /**
@@ -1151,11 +1151,11 @@ export interface JournalRenameResult {
  */
 export function renameSessionJournalInRoom(
     dataRoot: string,
-    roomId: string,
+    chatId: string,
     fromBot: string,
     toBot: string,
 ): { renamed: number; dropped: number } {
-    const prefix = `${safeName(roomId)}__`;
+    const prefix = `${safeName(chatId)}__`;
     let renamed = 0;
     let dropped = 0;
     for (const name of sessionFilesOf(dataRoot)) {
@@ -1198,10 +1198,10 @@ export function renameSessionJournalInRoom(
  */
 export function collapseRoomPrefixedJournal(
     dataRoot: string,
-    roomId: string,
+    chatId: string,
     botId: string,
 ): { renamed: number; dropped: number } {
-    const prefix = `${safeName(roomId)}__`;
+    const prefix = `${safeName(chatId)}__`;
     const dir = join(dataRoot, 'sessions');
     // 关键：**不认原来的 bot 段是什么**。真库实测有一批房间的会话还是 `<room>__<profile id>.jsonl`
     // （那些房间在 ensureBot 生效前建的，文件里记的是 profile 而不是实例）——
@@ -1435,8 +1435,8 @@ interface LegacySessionRow {
 }
 
 /** 老快照文件路径（与已删除的 session-file.ts 同一命名规则） */
-function legacySnapshotPath(dataRoot: string, roomId: string, botId: string): string {
-    return join(dataRoot, 'sessions', `${safeName(roomId)}__${safeName(botId)}.json`);
+function legacySnapshotPath(dataRoot: string, chatId: string, botId: string): string {
+    return join(dataRoot, 'sessions', `${safeName(chatId)}__${safeName(botId)}.json`);
 }
 
 /**
@@ -1462,7 +1462,7 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
     let migrated = 0;
     let skipped = 0;
     for (const row of rows) {
-        const roomId = String(row.entity_id);
+        const chatId = String(row.entity_id);
         const botId = String(row.bot_profile_id);
         const file = sessionJournalPath(dataRoot, botId);
         if (existsSync(file)) {
@@ -1476,7 +1476,7 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
         if (raw.trim() !== '') {
             source = raw;
         } else {
-            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            const legacy = legacySnapshotPath(dataRoot, chatId, botId);
             if (!existsSync(legacy)) {
                 skipped += 1;
                 continue;
@@ -1496,9 +1496,9 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
             try {
                 writeFileSync(`${sessionJournalPath(dataRoot, botId)}.broken`, source, 'utf8');
             } catch (writeError) {
-                throw journalMigrationFailed(`坏会话原文也写不出：${roomId} / ${botId}`, writeError);
+                throw journalMigrationFailed(`坏会话原文也写不出：${chatId} / ${botId}`, writeError);
             }
-            console.warn(`[session-journal] 会话 JSON 已损坏，原文留在 .broken：${roomId} / ${botId}（${(error as Error).message}）`);
+            console.warn(`[session-journal] 会话 JSON 已损坏，原文留在 .broken：${chatId} / ${botId}（${(error as Error).message}）`);
             skipped += 1;
             continue;
         }
@@ -1508,17 +1508,17 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
                 turn: Number(row.turn),
                 collapsed: Number(row.collapsed),
                 entries,
-                // 这里是**旧表迁移**：roomId 就在手上，所以能直接落成「按房间」的水位
+                // 这里是**旧表迁移**：chatId 就在手上，所以能直接落成「按房间」的水位
                 // （老语义 `log_seq` 本来就是「这个房间读到哪」）
-                logSeqs: { [roomId]: Number(row.log_seq ?? 0) },
+                logSeqs: { [chatId]: Number(row.log_seq ?? 0) },
                 ...(row.usage === null || row.usage === undefined ? {} : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
             })));
-            const legacy = legacySnapshotPath(dataRoot, roomId, botId);
+            const legacy = legacySnapshotPath(dataRoot, chatId, botId);
             if (existsSync(legacy)) rmSync(legacy, { force: true });
             migrated += 1;
         } catch (error) {
             // 写不出来就**别 DROP 表**：下一次启动重试，旧数据还在。
-            throw journalMigrationFailed(`迁移会话失败：${roomId} / ${botId}`, error);
+            throw journalMigrationFailed(`迁移会话失败：${chatId} / ${botId}`, error);
         }
     }
 

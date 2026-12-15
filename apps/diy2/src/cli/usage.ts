@@ -18,7 +18,7 @@ import { RpcSchema } from '@diy-agent/rpc';
 
 import { usageSummary, type UsageGroup } from '@diy-agent/entity-runtime';
 
-const GROUP_VALUES = ['day', 'model', 'room', 'bot'] as const satisfies readonly UsageGroup[];
+const GROUP_VALUES = ['day', 'model', 'chat', 'bot'] as const satisfies readonly UsageGroup[];
 
 /** `YYYY-MM-DD` → 本地日零点（epoch 毫秒）；格式不对直接报错，不悄悄当今天 */
 function localDayStart(day: string): number {

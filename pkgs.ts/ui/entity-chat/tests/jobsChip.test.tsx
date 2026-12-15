@@ -38,7 +38,7 @@ describe('作业 chip 的空状态', () => {
 // 房间入口（chip / 抽屉 `scope="room"`）只看本房间起的作业；标题栏的 JobsPanel 不滤。
 // 原来 chip 的 title 已经写着「本房间」但拉的是实例全量 —— 文案与数据不一致，这条锁住数据。
 describe('belongsToRoom —— 按 origin.taskUri 首段收窄', () => {
-    const roomId = '01a2091d-a9b0-7747-aacc-0b53dd48ee4c';
+    const chatId = '01a2091d-a9b0-7747-aacc-0b53dd48ee4c';
 
     const rowOf = (origin?: { taskUri: string; turnId?: string }): JobRunRow => ({
         id: 'r-1',
@@ -52,23 +52,23 @@ describe('belongsToRoom —— 按 origin.taskUri 首段收窄', () => {
     });
 
     it('同房间（新 uuid 形态）→ 算本房间的', () => {
-        expect(belongsToRoom(rowOf({ taskUri: `${roomId}#bot-1` }), roomId)).toBe(true);
+        expect(belongsToRoom(rowOf({ taskUri: `${chatId}#bot-1` }), chatId)).toBe(true);
     });
 
     it('别的房间 → 不算（多任务并行时不看别人的活）', () => {
         // 旧形态 `task-mwjddcy0` 同样是房间 id（在 rooms_v0 里查得到）
-        expect(belongsToRoom(rowOf({ taskUri: 'task-mwjddcy0#bot-2' }), roomId)).toBe(false);
+        expect(belongsToRoom(rowOf({ taskUri: 'task-mwjddcy0#bot-2' }), chatId)).toBe(false);
     });
 
     it('# 后面的 bot id 不参与判定（同房间换个 bot 仍算）', () => {
-        expect(belongsToRoom(rowOf({ taskUri: `${roomId}#bot-anything` }), roomId)).toBe(true);
+        expect(belongsToRoom(rowOf({ taskUri: `${chatId}#bot-anything` }), chatId)).toBe(true);
     });
 
-    it('首屏还没定位到房间（roomId 空）→ 不滤，否则历史全没了', () => {
+    it('首屏还没定位到房间（chatId 空）→ 不滤，否则历史全没了', () => {
         expect(belongsToRoom(rowOf({ taskUri: 'task-x#bot-1' }), '')).toBe(true);
     });
 
     it('没有 origin → 不滤（归属未知时宁可多显示）', () => {
-        expect(belongsToRoom(rowOf(), roomId)).toBe(true);
+        expect(belongsToRoom(rowOf(), chatId)).toBe(true);
     });
 });

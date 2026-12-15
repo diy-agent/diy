@@ -71,7 +71,7 @@ export class Projector {
         private readonly meta: {
             modelKey?: string;
             /** 工具输出外置用：这个房间的 id（分目录）与投递层同一个阈值 64KB */
-            roomId?: string;
+            chatId?: string;
             /** 不传 = 一切留在条目里（测试 / 无数据根的宿主） */
             output?: ReturnType<typeof createOutputStore>;
         } = {},
@@ -287,8 +287,8 @@ export class Projector {
                 // 结果正文超阈值 → 落库外，条目只留引用 + 头尾预览（2026-11-28）。
                 // 只在成功、且原文是**字符串**时外置：结构化结果（图片 / 对象）本来就小，搬走只会更麻烦。
                 const offloaded =
-                    !failed && typeof event.result === 'string' && this.meta.output !== undefined && this.meta.roomId !== undefined
-                        ? this.meta.output.put(this.meta.roomId, Date.now(), event.toolCallId, event.result)
+                    !failed && typeof event.result === 'string' && this.meta.output !== undefined && this.meta.chatId !== undefined
+                        ? this.meta.output.put(this.meta.chatId, Date.now(), event.toolCallId, event.result)
                         : undefined;
                 // 卡上那行要「cwd: 意图 305ms」：耗时只有落库这一刻拿得到（外置预览到前端会截短）。
                 // 只对 shell 认：别的工具的结果里恰好有 `duration_ms:` 不该被当成执行耗时

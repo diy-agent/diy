@@ -38,7 +38,7 @@ export function memberIdOf(author: Author): string {
 
 /** 一条发言 → `chat` 数组的元素（跨房间时带上来源房间，模型才知道这句属于哪边） */
 export function chatItemOf(input: { author: Author; text: string; origin?: EventOrigin | undefined }): ChatItem {
-    const room = input.origin?.name ?? input.origin?.roomId;
+    const room = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
     return {
         from: memberIdOf(input.author),
         text: input.text,

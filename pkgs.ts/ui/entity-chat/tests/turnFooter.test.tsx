@@ -34,11 +34,11 @@ describe('TurnFooter', () => {
     it('还在跑：这一行不出现（状态在末尾那条 LiveStatusLine 上，只有一处）', () => {
         const startedAt = Date.now() - 12_000;
         expect(
-            renderToStaticMarkup(<TurnFooter entry={entry({ streaming: true, turn: { startedAt } })} roomId="r1" />),
+            renderToStaticMarkup(<TurnFooter entry={entry({ streaming: true, turn: { startedAt } })} chatId="r1" />),
         ).toBe('');
         expect(
             renderToStaticMarkup(
-                <TurnFooter entry={entry({ waiting: true, turn: { startedAt } })} roomId="r1" />,
+                <TurnFooter entry={entry({ waiting: true, turn: { startedAt } })} chatId="r1" />,
             ),
         ).toBe('');
     });
@@ -60,7 +60,7 @@ describe('TurnFooter', () => {
                         reason: { type: 'completed', steps: 7 },
                     },
                 })}
-                roomId="r1"
+                chatId="r1"
             />,
         );
         expect(html).toContain('完成');
@@ -76,14 +76,14 @@ describe('TurnFooter', () => {
         const html = renderToStaticMarkup(
             <TurnFooter
                 entry={entry({ turn: { startedAt: 0, endedAt: 1_000, reason: { type: 'max-tokens' } } })}
-                roomId="r1"
+                chatId="r1"
             />,
         );
         expect(html).toContain('被输出上限截断');
     });
 
     it('既没在跑且没有结算事实：这一行不占位置', () => {
-        expect(renderToStaticMarkup(<TurnFooter entry={entry({})} roomId="r1" />)).toBe('');
+        expect(renderToStaticMarkup(<TurnFooter entry={entry({})} chatId="r1" />)).toBe('');
     });
 
     afterEach(() => {
@@ -101,7 +101,7 @@ describe('TurnFooter', () => {
                 entry={entry({
                     turn: { startedAt: endedAt - 192_000, endedAt, reason: { type: 'completed', steps: 1 } },
                 })}
-                roomId="r1"
+                chatId="r1"
             />,
         );
         expect(html).toContain('结束于 22:31');

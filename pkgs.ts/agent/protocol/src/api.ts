@@ -45,7 +45,7 @@ const AttachmentRefInput = z.object({
         .object({
             url: z.string().optional(),
             toolCallId: z.string().optional(),
-            roomId: z.string().optional(),
+            chatId: z.string().optional(),
             originalPath: z.string().optional(),
         })
         .optional(),
@@ -785,8 +785,8 @@ export const usageApi = RpcSchema.group({
             input: {
                 from: z.number().int().nonnegative().optional().describe('起始时间戳（毫秒，含）'),
                 to: z.number().int().nonnegative().optional().describe('结束时间戳（毫秒，含）'),
-                groupBy: z.enum(['day', 'model', 'room', 'bot']).default('day').describe('按什么维度聚合'),
-                roomId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
+                groupBy: z.enum(['day', 'model', 'chat', 'bot']).default('day').describe('按什么维度聚合'),
+                chatId: z.string().optional().describe('只看这一个房间（按 bot 聚合时用它收窄到某个 run）'),
             },
             output: Any,
         }),
@@ -1184,9 +1184,9 @@ export const tracesApi = RpcSchema.group({
     children: {
         turn: RpcSchema.unary({
             input: {
-                turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 roomId 二选一'),
-                roomId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
-                latest: z.boolean().optional().describe('配合 roomId：只取最近一轮（缺省 true）'),
+                turnId: z.string().optional().describe('轮次 id（turn-xxxx）；与 chatId 二选一'),
+                chatId: z.string().optional().describe('房间 id（只给房间时取它最近一轮）'),
+                latest: z.boolean().optional().describe('配合 chatId：只取最近一轮（缺省 true）'),
                 seq: z.number().optional().describe('只取这一步的 system 全文（其余步只给 sha/字节）'),
                 sinceSeq: z.number().optional().describe('从第几步起（长轮次只看后半段）'),
                 limit: z.number().optional().describe('最多几步（取最后 N 步）'),
@@ -1202,21 +1202,21 @@ export const tracesApi = RpcSchema.group({
         }),
         turns: RpcSchema.unary({
             input: {
-                roomId: z.string().describe('房间 id'),
+                chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
         series: RpcSchema.unary({
             input: {
-                roomId: z.string().describe('房间 id'),
+                chatId: z.string().describe('房间 id'),
                 limit: z.number().optional().describe('最多几轮（缺省 20）'),
             },
             output: Any,
         }),
         recent: RpcSchema.unary({
             input: {
-                roomId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
+                chatId: z.string().optional().describe('只看这个房间（缺省 = 内存环里全部）'),
                 turnId: z.string().optional().describe('只看这一轮'),
                 limit: z.number().optional().describe('最多几条（缺省 20）'),
             },
@@ -1239,7 +1239,7 @@ export const skillsApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({
             input: {
-                roomId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
+                chatId: Id.optional().describe('按这个房间的 cwd 取清单；不给 = 进程工作目录'),
             },
             output: Any,
         }),

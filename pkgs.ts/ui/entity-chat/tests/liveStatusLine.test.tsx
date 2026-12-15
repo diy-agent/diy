@@ -43,7 +43,7 @@ function entry(overrides: Partial<TimelineEntry>): TimelineEntry {
 
 describe('LiveStatusLine', () => {
     it('左侧只说「执行中」，秒数只在右侧出现一次', () => {
-        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} chatId="r1" />);
         expect(html).toContain('执行中');
         expect(html).toContain('已用');
         // 同一行里不该有第二份秒数（旧的「执行中 213s」）
@@ -51,7 +51,7 @@ describe('LiveStatusLine', () => {
     });
 
     it('本轮还没有用量：只写「已用」，不拿 0 / 累计顶替', () => {
-        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} chatId="r1" />);
         expect(html).toContain('已用');
         expect(html).not.toContain('tokens');
         expect(html).not.toContain('$');
@@ -68,7 +68,7 @@ describe('LiveStatusLine', () => {
                         cost: 0.036,
                     },
                 })}
-                roomId="r1"
+                chatId="r1"
             />,
         );
         expect(html).toContain('1.4M tokens');
@@ -76,13 +76,13 @@ describe('LiveStatusLine', () => {
     });
 
     it('多成员房间：名字写在「执行中」前面（谁在跑）', () => {
-        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" name="小满" />);
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} chatId="r1" name="小满" />);
         expect(html).toContain('小满 执行中');
     });
 
     it('停这一轮：给了 onStopBot 才有按钮，且按钮在文案左侧', () => {
         const html = renderToStaticMarkup(
-            <LiveStatusLine entry={entry({})} roomId="r1" onStopBot={() => undefined} />,
+            <LiveStatusLine entry={entry({})} chatId="r1" onStopBot={() => undefined} />,
         );
         expect(html).toContain('aria-label="停这一轮"');
         expect(html.indexOf('aria-label="停这一轮"')).toBeLessThan(html.indexOf('执行中'));
@@ -101,7 +101,7 @@ describe('LiveStatusLine', () => {
             delayMs: 2_000,
             at: Date.now(),
         };
-        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} chatId="r1" />);
         expect(html).toContain('第 1/5 次重试');
         expect(html).not.toContain('执行中');
     });
@@ -115,7 +115,7 @@ describe('LiveStatusLine', () => {
             delayMs: 2_000,
             at: Date.now() - 300_000,
         };
-        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} roomId="r1" />);
+        const html = renderToStaticMarkup(<LiveStatusLine entry={entry({})} chatId="r1" />);
         expect(html).not.toContain('次重试');
         expect(html).toContain('执行中');
     });

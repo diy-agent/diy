@@ -270,11 +270,11 @@ let stopSnapshotRefresh: (() => void) | undefined;
 
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
-/** roomId → 聚合根（房间的领域对象） */
+/** chatId → 聚合根（房间的领域对象） */
 let bots = new Map<string, BotRuntime>();
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
- * 收口通知按归属串 `<roomId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
+ * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
  */
 let jobs: ReturnType<typeof createJobRegistry>;
 /**
@@ -305,11 +305,11 @@ type ChatFrame = ChatEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpa
 type Sink = (event: ChatFrame) => void;
 let subscribers = new Map<string, Set<Sink>>();
 
-function attach(roomId: string, sink: Sink): () => void {
-    let set = subscribers.get(roomId);
+function attach(chatId: string, sink: Sink): () => void {
+    let set = subscribers.get(chatId);
     if (set === undefined) {
         set = new Set();
-        subscribers.set(roomId, set);
+        subscribers.set(chatId, set);
     }
     set.add(sink);
     /*
@@ -320,7 +320,7 @@ function attach(roomId: string, sink: Sink): () => void {
      * 「本轮跑了 ≥180s 就报疑似卡住」（13 分钟的活轮次一进页面就中招）。
      * 与 `attachActivity` 的「首帧就是当前快照」同一条道理。
      */
-    for (const row of bots.get(roomId)?.progressFacts() ?? []) {
+    for (const row of bots.get(chatId)?.progressFacts() ?? []) {
         sink({
             kind: 'progress',
             botId: row.botId,
@@ -335,12 +335,12 @@ function attach(roomId: string, sink: Sink): () => void {
     }
     return () => {
         set?.delete(sink);
-        if (set !== undefined && set.size === 0) subscribers.delete(roomId);
+        if (set !== undefined && set.size === 0) subscribers.delete(chatId);
     };
 }
 
-function broadcast(roomId: string, payload: ChatFrame): void {
-    for (const sink of subscribers.get(roomId) ?? []) sink(payload);
+function broadcast(chatId: string, payload: ChatFrame): void {
+    for (const sink of subscribers.get(chatId) ?? []) sink(payload);
 }
 
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
@@ -472,7 +472,7 @@ function cwdOf(spec: Chat): string | undefined {
     return cwdOfRoom(spec, {
         launchDir: config.workDir,
         // 查库而不是查 `rooms`：父项目 / owner 可能没被激活（2026-12-08 懒建后必须）
-        botData: (roomId) => store.listChats().find((room) => room.id === roomId),
+        botData: (chatId) => store.listChats().find((room) => room.id === chatId),
         // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
         projectDir: (projectId) => store.projectOf(projectId)?.workspace ?? undefined,
         taskDir: (taskId) => store.taskOf(taskId)?.workspace ?? undefined,
@@ -710,7 +710,7 @@ function botOf(spec: Chat): BotRuntime {
                         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
                         kind: 'bot',
                         origin: {
-                            roomId: fromBotId,
+                            chatId: fromBotId,
                             botId: bot.id,
                             name: source === undefined ? fromBotId : roomTitleOf(source.spec),
                         },
@@ -772,21 +772,21 @@ function flowOf(): ReturnType<typeof createFlowHost> {
         home: config.home,
         botOf,
         newEntityId,
-        sayAsBot: async (roomId, botId, text, meta) => {
-            let actor = bots.get(roomId);
+        sayAsBot: async (chatId, botId, text, meta) => {
+            let actor = bots.get(chatId);
             // 成员自愈（2026-12-05 实测踩到）：成员现在由 `membersOf` 现派生（2026-12-10 删了
             // `room_members`），所以只要重建 actor 就能拿到最新名单 —— 不再需要「先写库再重建」。
             if (actor === undefined || actor.member(botId) === undefined) {
-                const room = store.listChats().find((item) => item.id === roomId);
+                const room = store.listChats().find((item) => item.id === chatId);
                 if (room !== undefined) {
-                    bots.delete(roomId);
+                    bots.delete(chatId);
                     actor = botOf(room);
                 }
             }
             if (actor === undefined) return;
             const bot = actor.member(botId);
             if (bot === undefined) {
-                console.warn(`[flow] 发不出去：${botId} 不在房间 ${roomId}`);
+                console.warn(`[flow] 发不出去：${botId} 不在房间 ${chatId}`);
                 return;
             }
             await actor.say({
@@ -805,8 +805,8 @@ function flowOf(): ReturnType<typeof createFlowHost> {
          * 与 `saySystem` 分开的理由见 FlowHostDeps 的注释：`saySystem` 是「给界面看的通知」，
          * 这个是「环境变了，模型下一轮要看到」。workflow 的 spec 推送用它（用户 2026-12-06 选）。
          */
-        saySystemEvent: async (roomId, text) => {
-            const actor = bots.get(roomId);
+        saySystemEvent: async (chatId, text) => {
+            const actor = bots.get(chatId);
             if (actor === undefined) return;
             await actor.sayEvent({
                 text,
@@ -905,7 +905,7 @@ function jobRowOf(info: ReturnType<ReturnType<typeof createJobRegistry>['list']>
  * 不是房间的 events 表：压缩只跟某个 bot 的这段会话相关，房间可能有多个 bot、各压各的。
  * 这里只负责把这行**也**打进日志（运维看 tail 时不必翻会话文件）。
  */
-function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
+function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
     const before = `${event.before.entries}msgs/${event.before.chars}c`;
     const after = `${event.after.entries}msgs/${event.after.chars}c`;
     const usage = event.usage === undefined ? '' : ` usage=${event.usage.inputTokens}/${event.usage.outputTokens}`;
@@ -927,7 +927,7 @@ function logCompact(roomId: string, bot: Bot, event: CompactEvent): void {
     // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
     // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
-    log.info(`压缩 ${bot.name} @${roomId}`, fields);
+    log.info(`压缩 ${bot.name} @${chatId}`, fields);
 }
 
 /**
@@ -1170,8 +1170,8 @@ async function resume(): Promise<void> {
      *
      * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
      */
-    await recoverAll(bots, (roomId, error) => {
-        log.warn('续跑房间失败', { roomId, error: (error as Error).message });
+    await recoverAll(bots, (chatId, error) => {
+        log.warn('续跑房间失败', { chatId, error: (error as Error).message });
     });
     /*
      * 把活跃的工作流挂回来（2026-12-05）。
@@ -1235,7 +1235,7 @@ function domainRowOf(room: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
  * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
-function membersOf(roomId: string, type: string): string {
+function membersOf(chatId: string, type: string): string {
     /*
      * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
      *
@@ -1253,19 +1253,19 @@ function membersOf(roomId: string, type: string): string {
      * 就会变回多 bot（`spec.members` 正是用它覆盖的）。
      */
     if (type === 'workflow') {
-        const run = store.flowRunByRoom(roomId);
+        const run = store.flowRunByRoom(chatId);
         if (run !== undefined) {
             /*
              * 一房一 bot（2026-12-11）：阶段 bot 已经不存在，成员就是 owner bot。
              * owner 拿不到（归属被删）→ 空成员（房间仍然存在，只是没人应答）。
              */
             const owner = store.ensureBot(run.ownerType, run.ownerId);
-            return owner ?? roomId;
+            return owner ?? chatId;
         }
     }
-    const own = store.listBots().find((bot) => bot.domainId === roomId);
+    const own = store.listBots().find((bot) => bot.domainId === chatId);
     if (own !== undefined) return own.id;
-    return store.ensureBot(type, roomId);
+    return store.ensureBot(type, chatId);
 }
 
 /**
@@ -1387,7 +1387,7 @@ const HISTORY_LIMIT = 400;
 
 const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 roomId / botId，绝不进指标。
+    // 请求耗时只按白名单路由记（httpRouteOf），原始 path 带 chatId / botId，绝不进指标。
     // 用 finish 而不是 try/finally：SSE 是长连接，只有 finish 才是「真的答完了」。
     const started = performance.now();
     res.once('finish', () =>
@@ -1547,7 +1547,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             const turnId = url.searchParams.get('turn_id') ?? undefined;
             // `room` = 界面手里的房间 id（u51）：给内存环**兜底读盘**用。
             // 不传就还是纯内存口径（CLI / 别的调用方维持原样）。
-            const room = url.searchParams.get('room') ?? undefined;
+            const chat = url.searchParams.get('chat') ?? undefined;
             const ring = tracing?.recentSpans;
             if (ring === undefined) {
                 json(res, 200, { enabled: false, stats: null, spans: [] });
@@ -1563,7 +1563,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                         ...(max === undefined ? {} : { limit: max }),
                         ...(traceId === undefined ? {} : { traceId }),
                         ...(turnId === undefined ? {} : { turnId }),
-                        ...(room === undefined || room === '' ? {} : { roomId: room }),
+                        ...(chat === undefined || chat === '' ? {} : { chatId: chat }),
                     },
                 }),
             );
@@ -1789,7 +1789,7 @@ let tracing: Tracing | undefined;
  */
 function recentSpansOf(opts: {
     home: string;
-    input: { roomId?: string; turnId?: string; traceId?: string; limit?: number };
+    input: { chatId?: string; turnId?: string; traceId?: string; limit?: number };
 }): {
     enabled: boolean;
     stats: unknown;
@@ -1799,7 +1799,7 @@ function recentSpansOf(opts: {
 } {
     const ring = tracing?.recentSpans;
     if (ring === undefined) return { enabled: false, stats: null, source: 'memory', spans: [] };
-    const { roomId, turnId, traceId, limit } = opts.input;
+    const { chatId, turnId, traceId, limit } = opts.input;
     const ringSpans = ring.recent(limit, {
         ...(traceId === undefined ? {} : { traceId }),
         ...(turnId === undefined ? {} : { turnId }),
@@ -1811,14 +1811,14 @@ function recentSpansOf(opts: {
         const roomAttr = attrs?.['diy2.room.id'];
         return typeof roomAttr === 'string' && roomAttr !== '' ? roomAttr : undefined;
     };
-    if (roomId === undefined || roomId === '') {
+    if (chatId === undefined || chatId === '') {
         return { enabled: true, stats: ring.stats(), source: 'memory', spans: ringSpans };
     }
-    const ofRoom = ringSpans.filter((span) => roomOfSpan(span) === roomId);
+    const ofRoom = ringSpans.filter((span) => roomOfSpan(span) === chatId);
     if (ofRoom.length > 0) return { enabled: true, stats: ring.stats(), source: 'memory', spans: ofRoom };
     const fromDisk = recentSpansFromDisk({
         home: opts.home,
-        roomId,
+        chatId,
         ...(limit === undefined ? {} : { limit }),
     });
     return { enabled: true, stats: ring.stats(), source: 'disk', disk: fromDisk.stats, spans: fromDisk.spans };
@@ -1926,8 +1926,8 @@ export async function createDiy2App(opts: {
      */
     if (tracing !== undefined) {
         tracing.recentSpans.setOnEntry((entry) => {
-            const roomId = entry.attrs?.['gen_ai.conversation.id'];
-            if (typeof roomId === 'string' && roomId !== '') broadcast(roomId, { kind: 'trace', span: entry });
+            const chatId = entry.attrs?.['gen_ai.conversation.id'];
+            if (typeof chatId === 'string' && chatId !== '') broadcast(chatId, { kind: 'trace', span: entry });
         });
     }
     /*
@@ -2110,7 +2110,7 @@ export async function createDiy2App(opts: {
      */
     const lookupTurn = createCachedTurnLookup(store);
     /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
-    const turnOf = (roomId: string, botId: string) => timed('turnLookup', () => lookupTurn(roomId, botId));
+    const turnOf = (chatId: string, botId: string) => timed('turnLookup', () => lookupTurn(chatId, botId));
 
     // 作业账本要在 `bootstrapBots()` / 首个房间之前建好：`botOf` 装配工具时要用它。
     // 根目录 `<home>/log/job/runs`：与其余运行产物同根，清 home 就清干净。
@@ -2123,9 +2123,9 @@ export async function createDiy2App(opts: {
             // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
             // 之后没人知道 —— 那正是用户报的「逃逸」之一。
             onDone: (event, owner) => {
-                const actor = bots.get(owner.roomId);
+                const actor = bots.get(owner.chatId);
                 if (actor === undefined) {
-                    console.warn(`[job] 结束通知无人接：房间 ${owner.roomId} 已不存在（run ${event.run.id}）`);
+                    console.warn(`[job] 结束通知无人接：房间 ${owner.chatId} 已不存在（run ${event.run.id}）`);
                     return false;
                 }
                 return actor.notifyJobDone(owner, event);
@@ -2135,7 +2135,7 @@ export async function createDiy2App(opts: {
 
     await bootStageAsync('bootstrap', bootstrapBots);
 
-    // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<roomId>`）：删项目时已级联，
+    // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
     const prunedDialogs = bootStage('pruneDrafts', () => store.pruneDraftOwners('dlg:', Date.now() - DIALOG_DRAFT_TTL));
     if (prunedDialogs > 0) log.info('清掉过期对话框草稿', { count: prunedDialogs });
@@ -2232,11 +2232,11 @@ export async function createDiy2App(opts: {
                               .map((room) => room.id),
                       ]
                     : [input.id];
-            for (const roomId of victims) {
-                bots.get(roomId)?.stop();
-                bots.delete(roomId);
-                store.deleteChat(roomId);
-                broadcast(roomId, { kind: 'done' });
+            for (const chatId of victims) {
+                bots.get(chatId)?.stop();
+                bots.delete(chatId);
+                store.deleteChat(chatId);
+                broadcast(chatId, { kind: 'done' });
             }
             return { id: input.id, deleted: victims };
         };
@@ -2258,7 +2258,7 @@ export async function createDiy2App(opts: {
                     readTurnOf({
                         home: config.home,
                         ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
-                        ...(input.roomId === undefined ? {} : { roomId: input.roomId }),
+                        ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
                         ...(input.latest === undefined ? {} : { latest: input.latest }),
                         ...(input.seq === undefined ? {} : { seq: input.seq }),
                         ...(input.sinceSeq === undefined ? {} : { sinceSeq: input.sinceSeq }),
@@ -2268,13 +2268,13 @@ export async function createDiy2App(opts: {
                 turns: async ({ input }) =>
                     turnsOf({
                         home: config.home,
-                        roomId: input.roomId,
+                        chatId: input.chatId,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 series: async ({ input }) =>
                     seriesOf({
                         home: config.home,
-                        roomId: input.roomId,
+                        chatId: input.chatId,
                         ...(input.limit === undefined ? {} : { limit: input.limit }),
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
@@ -2642,8 +2642,8 @@ export async function createDiy2App(opts: {
                     store.setBotModel(input.botId, input.modelKey, input.reasoningEffort);
                     // 生效：房间的成员身份表重算（session 的 modelKey 是构造时快照 ——
                     // refreshIdentities 会把它换掉，下一轮就用新模型）
-                    const roomId = bot.domainId;
-                    if (roomId !== undefined) bots.get(roomId)?.refreshIdentities();
+                    const chatId = bot.domainId;
+                    if (chatId !== undefined) bots.get(chatId)?.refreshIdentities();
                     return { ok: true, botId: input.botId, modelKey: input.modelKey };
                 },
                 botRows: async () => {
@@ -2728,7 +2728,7 @@ export async function createDiy2App(opts: {
                                 queued.get(candidate.botId) ??
                                 (hot === undefined && candidate === candidates[0] ? (queuedAll[spec.id] ?? 0) : 0);
                             rows.push({
-                                roomId: spec.id,
+                                chatId: spec.id,
                                 roomTitle: roomTitleOf(spec),
                                 roomType:
                                     spec.type === 'project'
@@ -3121,9 +3121,9 @@ export async function createDiy2App(opts: {
                     // 查库而不是查内存里的 actor 表：房间可能是懒建的（没被激活就没有 actor），
                     // 与 `cwdOf` 的 botData 同一判据
                     const spec =
-                        input.roomId === undefined
+                        input.chatId === undefined
                             ? undefined
-                            : store.listChats().find((room) => room.id === input.roomId);
+                            : store.listChats().find((room) => room.id === input.chatId);
                     const cwd = spec === undefined ? config.workDir : (cwdOf(spec) ?? config.workDir);
                     return skillsOfCwd(cwd);
                 },
@@ -3487,7 +3487,7 @@ export async function createDiy2App(opts: {
                         .map((run) => ({
                             id: run.id,
                             title: run.title,
-                            roomId: run.chatId,
+                            chatId: run.chatId,
                             currentStage: run.currentStage,
                             updatedAt: run.updatedAt,
                         }));
@@ -3501,12 +3501,12 @@ export async function createDiy2App(opts: {
                      * 只激活**被选中**的那几个 —— 没选中的房间继续懒着，一个会话文件都不读。
                      */
                     const resumedRooms: string[] = [];
-                    for (const roomId of input.rooms ?? []) {
-                        const actor = chatOf(roomId);
+                    for (const chatId of input.rooms ?? []) {
+                        const actor = chatOf(chatId);
                         if (actor === undefined) continue;
-                        resumedRooms.push(roomId);
+                        resumedRooms.push(chatId);
                         void actor.recover().catch((error: unknown) => {
-                            log.warn('恢复房间失败', { roomId, error: (error as Error).message });
+                            log.warn('恢复房间失败', { chatId, error: (error as Error).message });
                         });
                     }
                     /*
@@ -3529,7 +3529,7 @@ export async function createDiy2App(opts: {
                 },
             },
         };
-        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 roomId / botId（无高基数）
+        // 包一层耗时记录（RPC 方法 p99）；方法名来自路径，不含 chatId / botId（无高基数）
         server.use({
             prefix: 'diy2',
             api: diy2Api,
@@ -3582,7 +3582,7 @@ export async function createDiy2App(opts: {
          * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
          * 判据查库就行（一次主键点查）。
          */
-        hasRoom: (roomId) => store.listChats().some((room) => room.id === roomId),
+        hasRoom: (chatId) => store.listChats().some((room) => room.id === chatId),
         bind: bindDiy2Api,
     });
 

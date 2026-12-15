@@ -293,7 +293,7 @@ export const JOB_HINT_BODY =
  * 投递与重投、条目与序号、暂停 / 恢复 / 停止、未结提问、轮次结算与花费。
  * 名字里再写 room 会让人以为它管的是「多个 bot 的房间」，而那种东西今天不存在。
  *
- * **`roomId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
+ * **`chatId` 这个字段名暂时保留**：它现在是「这个 bot 服务的地址」，改名要动协议与库列
  * （见 u261 的盘点），和这次改名分开做。
  *
  * 为什么不每轮直接问 journal：`load()` 要重放整个会话（实测 27MB 的），而「这一轮是不是
@@ -861,7 +861,7 @@ export class BotRuntime {
             const own = turnOfRecipient.get(bot.id) ?? turn;
             // 入队信息一起落库：崩溃后靠它重新投递
             const delivery = this.deps.store.setDelivery({
-                roomId: this.id,
+                chatId: this.id,
                 messageId: saved.id,
                 botId: bot.id,
                 state: 'pending',
@@ -992,7 +992,7 @@ export class BotRuntime {
         if (lifecycle !== 'active') {
             for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1017,7 +1017,7 @@ export class BotRuntime {
             const targetState = this.deps.store.chatStatusOf(delivery.botId);
             if (targetState !== 'active') {
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1029,7 +1029,7 @@ export class BotRuntime {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
                 // 于是它永远停在 pending，房间的「排队 N」永不消失（2026-11-28 核出）。
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'cancelled',
@@ -1047,7 +1047,7 @@ export class BotRuntime {
                     // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
                     // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
                     this.deps.store.setDelivery({
-                        roomId: this.id,
+                        chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
                         state: 'delivered',
@@ -1063,7 +1063,7 @@ export class BotRuntime {
                 text = this.deps.store.textOf(this.id, delivery.messageId);
                 if (text !== undefined) {
                     this.deps.store.setDelivery({
-                        roomId: this.id,
+                        chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
                         state: delivery.state,
@@ -1077,7 +1077,7 @@ export class BotRuntime {
             if (text === undefined) {
                 // 正文真的没了（被剪 / 被删）→ 无从投递，标「发送失败」而不是「done + note」
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: 'failed',
@@ -1109,7 +1109,7 @@ export class BotRuntime {
                 turn = fresh;
                 // 投递自己也换成新轮：不换的话下次崩溃恢复又拿旧 turnId 去判「续跑」（无限续）。
                 this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
                     state: delivery.state,
@@ -1782,7 +1782,7 @@ export class BotRuntime {
                       toModelOutput: createToolOutputCapper({
                           ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
                           // 跟投影层同一个落位（`runs/tool/…`）：否则同一份原文写两遍
-                          roomId: this.id,
+                          chatId: this.id,
                       }),
                       onJournal: (input) => {
                           /*
@@ -1798,7 +1798,7 @@ export class BotRuntime {
                       },
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
-                      artifacts: { store: this.deps.domainStore, roomId: this.id },
+                      artifacts: { store: this.deps.domainStore, chatId: this.id },
                       // unit 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
@@ -1933,7 +1933,7 @@ export class BotRuntime {
         const batchWaiting = batch !== undefined && batch.todos.length > 0 && batch.todos.every((todo) => todo.done);
         // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
         // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
-        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(roomId)` 把房间**全部**消息读出来
+        // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
@@ -2137,7 +2137,7 @@ export class BotRuntime {
         session = new TurnEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
-            roomId: this.id,
+            chatId: this.id,
             modelKey: bot.modelKey,
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
@@ -2166,7 +2166,7 @@ export class BotRuntime {
             ...(systemContext === '' ? {} : { systemContext }),
             ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
-            ...(this.output === undefined ? {} : { roomId: this.id, output: this.output }),
+            ...(this.output === undefined ? {} : { chatId: this.id, output: this.output }),
             hasVision: this.hasVision,
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
@@ -2232,7 +2232,7 @@ export class BotRuntime {
             }
             case 'delivery': {
                 const delivery = this.deps.store.setDelivery({
-                    roomId: this.id,
+                    chatId: this.id,
                     messageId: event.messageId,
                     botId: bot.id,
                     state: event.state,

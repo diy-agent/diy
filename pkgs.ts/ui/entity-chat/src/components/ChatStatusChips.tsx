@@ -52,10 +52,10 @@ const KINDS: readonly Kind[] = [
 ];
 
 /** 一行而言：它为什么进这个列表（每一行自己算，互不干扰） */
-function WhyLine({ roomId, kind }: { roomId: string; kind: ChatStatusKind }) {
-    const asking = usePendingAskOf(roomId);
-    const running = useRunningOf(roomId);
-    const unread = useUnreadOf(roomId);
+function WhyLine({ chatId, kind }: { chatId: string; kind: ChatStatusKind }) {
+    const asking = usePendingAskOf(chatId);
+    const running = useRunningOf(chatId);
+    const unread = useUnreadOf(chatId);
     const text =
         kind === 'asking'
             ? `${asking} 个提问等你答`
@@ -144,18 +144,18 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
             await (async () => {
                 if (kind === 'attention') {
                     const pairs = botRows
-                        .filter((row) => targets.includes(row.roomId) && row.state === 'needs-attention')
+                        .filter((row) => targets.includes(row.chatId) && row.state === 'needs-attention')
                         .map((row) => ({ botId: row.botId }));
                     const back = await retryRows(pairs);
                     setNote(`已发「继续」给 ${String(back.started.length)} 个 bot`);
                 } else if (kind === 'asking') {
                     const asks = botRows.filter(
-                        (row) => targets.includes(row.roomId) && row.state === 'asking' && row.askId !== undefined,
+                        (row) => targets.includes(row.chatId) && row.state === 'asking' && row.askId !== undefined,
                     );
-                    for (const row of asks) await cancelAsk(row.roomId, row.askId!);
+                    for (const row of asks) await cancelAsk(row.chatId, row.askId!);
                     setNote(`已取消 ${asks.length} 个提问`);
                 } else if (kind === 'unread') {
-                    for (const roomId of targets) await markRead(roomId);
+                    for (const chatId of targets) await markRead(chatId);
                     setNote(`已把 ${targets.length} 个房间设为已读`);
                 }
                 reload();
@@ -188,7 +188,7 @@ function ChatList({ kind, onDone }: { kind: ChatStatusKind; onDone: () => void }
                             }}
                         >
                             <span className="min-w-0 flex-1 truncate text-xs">{roomTitle(room)}</span>
-                            <WhyLine roomId={room.id} kind={kind} />
+                            <WhyLine chatId={room.id} kind={kind} />
                         </Button>
                         {action === undefined ? null : (
                             <Button

@@ -72,22 +72,22 @@ interface GoalDetail {
     status: 'open' | 'closed';
 }
 
-/** roomId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
+/** chatId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
 const goalCache = new Map<string, Map<number, GoalDetail>>();
 const goalLoading = new Map<string, Promise<void>>();
 
-function goalOf(roomId: string, number: string): GoalDetail | undefined {
-    return goalCache.get(roomId)?.get(Number(number));
+function goalOf(chatId: string, number: string): GoalDetail | undefined {
+    return goalCache.get(chatId)?.get(Number(number));
 }
 
 /**
  * 预取整份账本（渲染就拉，不等悬停 —— 2026-12-12 用户：鼠标放上去才显示标题不对）。
  * 失败静默：chip 退回显示原文 `#n`，不假装认得出。
  */
-function ensureGoals(roomId: string, onLoaded: () => void): void {
-    if (goalCache.has(roomId) || goalLoading.has(roomId)) return;
+function ensureGoals(chatId: string, onLoaded: () => void): void {
+    if (goalCache.has(chatId) || goalLoading.has(chatId)) return;
     const loading = diy2.units
-        .list(roomId)
+        .list(chatId)
         .then((body) => {
             const map = new Map<number, GoalDetail>();
             for (const row of body.rows ?? []) {
@@ -98,14 +98,14 @@ function ensureGoals(roomId: string, onLoaded: () => void): void {
                     status: row.status,
                 });
             }
-            goalCache.set(roomId, map);
+            goalCache.set(chatId, map);
         })
         .catch(() => undefined)
         .finally(() => {
-            goalLoading.delete(roomId);
+            goalLoading.delete(chatId);
             onLoaded();
         });
-    goalLoading.set(roomId, loading);
+    goalLoading.set(chatId, loading);
 }
 
 /** 首行截断（没有 title 字段之后，指代用的短形态一律现截） */

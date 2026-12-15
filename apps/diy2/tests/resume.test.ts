@@ -69,8 +69,8 @@ describe('recoverAll：一个房间卡住不堵后面的', () => {
         ];
 
         await expect(
-            recoverAll(rooms, (roomId) => {
-                failures.push(roomId);
+            recoverAll(rooms, (chatId) => {
+                failures.push(chatId);
             }),
         ).resolves.toBeUndefined();
 
