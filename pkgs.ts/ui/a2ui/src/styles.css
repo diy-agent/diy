@@ -1,0 +1,31 @@
+/* @diy-agent/a2ui 的样式：A2UI 富组件 / 图表的色板对齐 diy2 主题（容器带 .a2ui-scope）。 */
+
+/*
+ * A2UI 组件（lit + shadow DOM）的配色（2026-12-15 用户报「很多文字看不清」）。
+ *
+ * A2UI 默认主题用 `light-dark()` + `color-scheme: light dark`，跟着**系统**明暗走；
+ * 而 diy2 的明暗是 `<html class="dark">`（ThemePicker 挂的）—— 两者不一致时，
+ * 系统亮 + diy 暗 → A2UI 挑到浅色调的深灰字，压在暗底上就看不见了。
+ * 这里做两件事：① `color-scheme` 跟着 `html.dark` 走；② 把 `--a2ui-*` 语义色
+ * 映射到 diy 的 shadcn 变量（`--card` / `--foreground` / `--border` …），
+ * 主题切换时整块 A2UI 跟着变，和聊天里其他内容同一套配色。
+ */
+.a2ui-scope {
+    color-scheme: light;
+    --a2ui-color-background: var(--card);
+    --a2ui-color-on-background: var(--card-foreground);
+    --a2ui-color-surface: var(--card);
+    --a2ui-color-on-surface: var(--card-foreground);
+    --a2ui-color-primary: var(--primary);
+    --a2ui-color-on-primary: var(--primary-foreground);
+    --a2ui-color-secondary: var(--secondary);
+    --a2ui-color-on-secondary: var(--secondary-foreground);
+    --a2ui-color-border: var(--border);
+    --a2ui-color-input: var(--background);
+    --a2ui-color-on-input: var(--foreground);
+    --a2ui-border-radius: var(--radius);
+}
+
+html.dark .a2ui-scope {
+    color-scheme: dark;
+}

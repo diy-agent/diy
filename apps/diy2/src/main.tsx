@@ -5,6 +5,8 @@
 //
 // CSS 顺序由 src/workbench/App.tsx 一处维护，这里不再引 —— 入口不该各排一份。
 
+import './a2ui-extensions';
+
 import { MockChatClient } from '@diy-agent/chat-core';
 import { bootstrapStore, setDiy2Client } from '@diy-agent/entity-chat';
 import { StrictMode, useEffect, useState } from 'react';

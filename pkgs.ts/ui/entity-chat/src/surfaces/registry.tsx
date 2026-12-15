@@ -21,11 +21,20 @@
 // 2026-11-26：Astryx 面**已删除**（本文件只剩 shadcn 一条）。数组与 `ChatSurface` 形状
 // 刻意保留 —— 壳层（tab、visited 缓存、surface.ts 的 store）都按「可能是多面」写的，
 // 少一条不需要改它们；将来真要加第三面，只需在这里多一条。
+//
+// 2026-12-15：第三面由**外部包**注册（`registerSurfaceVariant`）—— 宿主不再认识具体实现。
+// 比如「富组件」表面是 `@diy-agent/a2ui` 提供的（组合根 apps/diy2 包一层 provider 注册进来）。
 
 import type { FC, ReactNode } from 'react';
 
 import type { ConversationView } from '../view';
 import { ShadcnSurface } from './shadcn/Surface';
+
+export interface ChatSurfaceProps {
+    targetId: string;
+    composerExtras?: ReactNode;
+    view?: ConversationView;
+}
 
 export interface ChatSurface {
     id: string;
@@ -37,8 +46,14 @@ export interface ChatSurface {
      * 它由**壳层**渲染（`ComposerBar`：模型弹窗、上下文压缩都在壳里），surface 只把它摆进
      * 自己 composer 的底栏 —— 两面各长一份就必然漂移，而这三个 chip 与「哪个 surface」无关。
      */
-    Component: FC<{ targetId: string; composerExtras?: ReactNode; view?: ConversationView }>;
+    Component: FC<ChatSurfaceProps>;
 }
+
+/**
+ * 一个表面变体怎么包住默认面：Base = 默认的 shadcn 表面组件；
+ * 变体只做外层包装（比如塞一个风格 context），不重写聊天本身。
+ */
+export type SurfaceWrap = (Base: FC<ChatSurfaceProps>, props: ChatSurfaceProps) => ReactNode;
 
 export const SURFACES: ChatSurface[] = [
     {
@@ -48,3 +63,21 @@ export const SURFACES: ChatSurface[] = [
         Component: ShadcnSurface,
     },
 ];
+
+/**
+ * 追加一个表面变体（组合根在渲染前调用；重复 id 忽略）。
+ *
+ * 例：`registerSurfaceVariant({ id: 'rich', name: '富组件', hint: '…',
+ *   wrap: (Base, props) => <A2uiStyleProvider value="rich"><Base {...props} /></A2uiStyleProvider> })`
+ */
+export function registerSurfaceVariant(spec: {
+    id: string;
+    name: string;
+    hint: string;
+    wrap: SurfaceWrap;
+}): void {
+    if (SURFACES.some((surface) => surface.id === spec.id)) return;
+    const Base = ShadcnSurface;
+    const Component: FC<ChatSurfaceProps> = (props) => <>{spec.wrap(Base, props)}</>;
+    SURFACES.push({ id: spec.id, name: spec.name, hint: spec.hint, Component });
+}

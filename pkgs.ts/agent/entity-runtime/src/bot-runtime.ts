@@ -249,6 +249,42 @@ export const JOB_HINT_BODY =
     '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
 
 /**
+ * A2UI（聊天直接吐 UI）的模型侧说明（2026-12-15 · #108 PoC）。
+ *
+ * 载体是回复正文里的围栏代码块（a2ui JSON / a2ui-express / mermaid）：entity-chat 的
+ * Markdown 查注册表交给 @diy-agent/a2ui 渲染（不加工具、不改协议）。这里只列口径与速查入口，
+ * 组件字段以知识库 chat/a2ui.md 为准。
+ */
+export const A2UI_HINT_BODY =
+    '\n**拿结果说话时优先用 UI**：结构化/可交互的东西（行情卡、对比、表单、按钮）优先用围栏呈现（`a2ui` / `a2ui-express` / `mermaid`），' +
+    '**别只写文字列表或甩外部 HTML 链接**；流程图/结构图/时序图/脑图用 `mermaid` 围栏（普通 Markdown，自动渲染 SVG）。' +
+    '组件用法技能：`a2ui`（需要时可用 skill 工具读全文）。' +
+    '\n要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
+    '内容是 **A2UI 1.0** 消息数组（JSON：`createSurface` → `updateComponents` → `updateDataModel`），' +
+    '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
+    'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
+    'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '**图表**（常见图走富组件）：在 `a2ui` JSON 围栏里写 `Chart`（`chartType`: bar|line|area|scatter|pie|donut；' +
+    '`data` 长表 + `xKey` + 可选 `series`/`stacked`/`height`/`title`）或 `Sparkline`（`values`）/ `Heatmap`（`data:[{x,y,value}]`）；' +
+    '`a2ui-express` 只认 Basic 18 组件，别写图表。' +
+    '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**' +
+    '（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）；按钮 action 必须写 ' +
+    '`"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
+    '更省的写法：围栏语言写 **`a2ui-express`**，用官方 Express DSL（一行一个组件，token 约省一半）：' +
+    '`root = Column([t1])` / `t1 = Text("你好", "body")` / `b1 = Button(b1t, "primary", Event("ping"))`；' +
+    '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +
+    '两种围栏（`a2ui` = JSON、`a2ui-express` = Express）任选一种，效果一样。' +
+    '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`diy2 facts get chat/a2ui`）。' +
+    '最小例子：\n```a2ui\n' +
+    '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
+    '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
+    '{"id":"root","component":"Column","children":["t1","b1"]},' +
+    '{"id":"t1","component":"Text","text":"你好"},' +
+    '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
+    '"action":{"event":{"name":"ping","context":{}}}},' +
+    '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
+
+/**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
  *
  * ## 为什么叫 BotRuntime 而不是 ChatActor
@@ -1788,8 +1824,7 @@ export class BotRuntime {
                                         // 视觉子请求的 usage 回收到 bot 自己的这一轮：
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
                                         // 请求摘要不再进会话日志（属于 OTel 观测，2026-12-11）。
-                                        onUsage: (usage) =>
-                                            this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
+                                        onUsage: (usage) => this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
                                     },
                                 };
                       })(),
@@ -1902,7 +1937,8 @@ export class BotRuntime {
             unitHint +
             jobHint +
             imageHint +
-            codeHint
+            codeHint +
+            A2UI_HINT_BODY
         );
     }
 
