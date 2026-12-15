@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { makeRoom } from './support/harness';
-import type { AskRequest } from '../src/types';
+import type { AskRequest } from '@diy-agent/agent';
 
 /** 一批两题的提问（choice + text），足够覆盖「按题回传」的形状 */
 const REQUEST: AskRequest = {

@@ -16,9 +16,9 @@ import {
     ProgressWatch,
     progressPolicyFromStall,
     stageOf,
-} from '../src/progress';
-import { DEFAULT_STALL } from '../src/stall-watchdog';
-import type { AgentEvent } from '../src/types';
+} from '@diy-agent/agent';
+import { DEFAULT_STALL } from '@diy-agent/agent';
+import type { AgentEvent } from '@diy-agent/agent';
 
 /** 假时钟：`tick` 推进，`now` 给 ProgressWatch */
 function clock(start = 1_000_000) {

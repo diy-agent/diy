@@ -8,14 +8,14 @@ import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageMo
 import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 
-import { runAgent, type RunOptions } from '../../src/agent';
-import type { Compactor } from '../../src/compaction';
+import { runAgent, type RunOptions } from '@diy-agent/agent';
+import type { Compactor } from '@diy-agent/agent';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
 import { buildRoomTools } from '@diy-agent/room-tools';
-import type { AttachmentReader } from '../../src/session-images';
-import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '../../src/types';
+import type { AttachmentReader } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '@diy-agent/agent';
 
 export const BOT_A: Bot = {
     // u238：bot id **就是**领域 id —— 测试房 `room:1` 的 bot 就是它自己那行

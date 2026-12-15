@@ -17,7 +17,7 @@ import {
     createOutputStore,
     removeRoomOutputs,
     toolOutputRelPath,
-} from '../src/output-store';
+} from '@diy-agent/agent';
 
 let roots: string[] = [];
 

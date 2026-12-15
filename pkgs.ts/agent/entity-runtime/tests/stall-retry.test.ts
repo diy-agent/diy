@@ -10,9 +10,9 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/turn-engine';
-import type { AgentEvent, Bot, Item } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
 
 const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm' };
 

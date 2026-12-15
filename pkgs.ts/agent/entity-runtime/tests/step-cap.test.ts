@@ -14,8 +14,8 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { DEFAULT_MAX_STEPS, runAgent } from '../src/agent';
-import type { AgentEvent, Bot } from '../src/types';
+import { DEFAULT_MAX_STEPS, runAgent } from '@diy-agent/agent';
+import type { AgentEvent, Bot } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },

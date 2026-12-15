@@ -5,11 +5,11 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import { createSummaryCompactor, simpleCompactor, type Compactor } from '../src/compaction';
-import type { TimelineEntry } from '../src/timeline-log';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/turn-engine';
-import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import { createSummaryCompactor, simpleCompactor, type Compactor } from '@diy-agent/agent';
+import type { TimelineEntry } from '@diy-agent/agent';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '@diy-agent/agent';
 
 import { useModelHome, type ModelHome } from './support/model-home';
 

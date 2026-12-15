@@ -23,8 +23,8 @@ import {
     retryCauseOf,
     retryReasonText,
     stallRetryCauseOf,
-} from '../src/retry-policy';
-import type { ErrorFacts } from '../src/types';
+} from '@diy-agent/agent';
+import type { ErrorFacts } from '@diy-agent/agent';
 
 /** 一份最小事实（只填判据要看的那两个字段） */
 function facts(over: Partial<ErrorFacts>): ErrorFacts {

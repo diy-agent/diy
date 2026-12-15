@@ -12,8 +12,8 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { runAgent } from '../src/agent';
-import type { AgentEvent, Bot } from '../src/types';
+import { runAgent } from '@diy-agent/agent';
+import type { AgentEvent, Bot } from '@diy-agent/agent';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

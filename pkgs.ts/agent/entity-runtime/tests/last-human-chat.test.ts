@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import type { Item } from '../src/types';
+import type { Item } from '@diy-agent/agent';
 
 const ROOM = 'task-abc';
 const HUMAN = { id: 'human:我', name: '我', color: '#000', role: 'human' as const };

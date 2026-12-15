@@ -13,10 +13,10 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createFaultFetch, type Scenario } from '@diy-agent/test-llm';
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import { runAgent } from '../src/agent';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '../src/turn-engine';
-import type { Bot, Item } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import { runAgent } from '@diy-agent/agent';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import type { Bot, Item } from '@diy-agent/agent';
 
 const BOT: Bot = { id: 'room:1', name: 'diy', color: '#111', persona: '', homeRoomId: 'room:1', modelKey: 'm-1' };
 

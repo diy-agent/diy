@@ -19,7 +19,7 @@ import {
     mergeTokenUsage,
     parseJournal,
     type JournalUsageRecord,
-} from '../src/session-journal';
+} from '@diy-agent/agent';
 
 const dirs: string[] = [];
 

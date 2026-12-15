@@ -11,10 +11,10 @@ import type { JobDoneEvent } from '@diy-agent/jobs/node';
 import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
-import type { AgentEvent, RunOptions } from '../src/agent';
+import type { AgentEvent, RunOptions } from '@diy-agent/agent';
 import type { Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
-import type { Item, Chat } from '../src/types';
+import type { Item, Chat } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
 /** 房间里的「中断」轮级事实 */

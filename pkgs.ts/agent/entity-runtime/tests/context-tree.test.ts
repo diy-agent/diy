@@ -6,8 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { contextTreeOf, turnUsageRowsOf } from '../src/context-tree';
-import type { TranscriptEntry } from '../src/compaction';
+import { contextTreeOf, turnUsageRowsOf } from '@diy-agent/agent';
+import type { TranscriptEntry } from '@diy-agent/agent';
 
 const entry = (role: 'user' | 'assistant' | 'tool', content: string, turn: number): TranscriptEntry => ({
     message: { role, content },

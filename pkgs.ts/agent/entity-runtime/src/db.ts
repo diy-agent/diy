@@ -31,7 +31,7 @@ import {
     safeName,
     renameSessionJournalFile,
     renameSessionJournalInRoom,
-} from './session-journal';
+} from '@diy-agent/agent';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -39,7 +39,7 @@ import { instrumentDb, type DbTracingOptions } from './db-tracing';
 import { dirname, join, resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-import type { TranscriptEntry, TokenUsage } from './compaction';
+import type { TranscriptEntry, TokenUsage } from '@diy-agent/agent';
 import {
     addOpenUsage,
     beginTurnInState,
@@ -50,7 +50,7 @@ import {
     syncRowsToSnapshot,
     writeBotSessionState,
 } from './session-journal-table';
-import type { JournalSnapshot, JournalTurn, JournalUsageRecord } from './session-journal';
+import type { JournalSnapshot, JournalTurn, JournalUsageRecord } from '@diy-agent/agent';
 import {
     attachArtifact as attachArtifactInDb,
     dropArtifact as dropArtifactInDb,
@@ -61,7 +61,7 @@ import {
     type Artifact,
 } from '@diy-agent/work';
 import { isLinkKind, newEntityId } from './id';
-import { entriesFromItems, type TimelineEntry } from './timeline-log';
+import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent';
 import {
     cleanupLegacySnapshots,
     createMemorySessionJournal,
@@ -73,7 +73,7 @@ import {
     sessionJournalPath,
     verifySessionStorage,
     type SessionLog,
-} from './session-journal';
+} from '@diy-agent/agent';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
 import {
     PLACEHOLDER_MODEL_KEY,
@@ -85,7 +85,7 @@ import {
 } from '@diy-agent/migration';
 
 import { offloadExistingToolOutputs } from './offload-existing';
-import { removeRoomOutputs } from './output-store';
+import { removeRoomOutputs } from '@diy-agent/agent';
 import { describeFindings, verifyDatabase } from './verify-migrations';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 
@@ -102,7 +102,7 @@ import type {
     MessageKind,
     Chat,
     ChatStatus,
-} from './types';
+} from '@diy-agent/agent';
 
 /**
  * 「一轮开了头、还没收尾」的标记（`turn_open`，一行一 bot）。

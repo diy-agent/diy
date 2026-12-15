@@ -10,8 +10,8 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import type { AgentEvent, Item } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import type { AgentEvent, Item } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor } from './support/harness';
 
 /** 上下文里某段文字出现了几次 */

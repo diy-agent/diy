@@ -12,7 +12,7 @@ import type { RunRegistry } from '@diy-agent/jobs/node';
 import type { RequestDigestSink } from '@diy-agent/model-runtime';
 
 import type { AskGate } from './ask';
-import type { TokenUsage } from './compaction';
+import type { TokenUsage } from '@diy-agent/agent';
 import type { JournalKind, Store, UnitRecord } from './db';
 import type { SkillLookup } from './skill-lookup';
 import type { RemindMode } from './units-remind';

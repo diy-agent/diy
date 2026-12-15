@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { endReasonOf } from '../src/end-reason';
+import { endReasonOf } from '@diy-agent/agent';
 import { factsOf, replay, STOP_SCENARIOS } from '../src/stop-scenarios';
 
 describe('停止场景样本', () => {

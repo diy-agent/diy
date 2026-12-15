@@ -11,9 +11,9 @@ import { describe, expect, it } from 'vitest';
 
 import { buildTimeline } from '@diy-agent/chat-core';
 
-import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '../src/output-store';
-import { Projector } from '../src/projection';
-import type { AgentEvent, Author, Item } from '../src/types';
+import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '@diy-agent/agent';
+import { Projector } from '@diy-agent/agent';
+import type { AgentEvent, Author, Item } from '@diy-agent/agent';
 
 const AUTHOR: Author = { id: 'room:1', name: 'diy', color: '#111', role: 'bot' };
 

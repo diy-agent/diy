@@ -24,7 +24,7 @@
 // 过期不是"环境没了"：卡片要留痕标「已过期」，并 notifyOwner（它还在原地，没有 tool call
 // 能回填，不告诉它就永远停在「我问了、等回答」）。
 
-import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from './types';
+import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from '@diy-agent/agent';
 
 // 答案表述与旧快照归一化搬去了 protocol（前端也要用同一份），这里再导出保持调用方路径不变
 export {

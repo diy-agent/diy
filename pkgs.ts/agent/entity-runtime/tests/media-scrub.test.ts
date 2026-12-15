@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { mediaNoteOf, scrubMedia } from '../src/media-scrub';
+import { mediaNoteOf, scrubMedia } from '@diy-agent/agent';
 
 const BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 

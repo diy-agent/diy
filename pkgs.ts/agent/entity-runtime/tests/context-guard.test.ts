@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelMessage } from 'ai';
 
-import { diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '../src/context-guard';
+import { diagnoseWatermark, estimateMessagesTokens, guardMessages, watermarkOf } from '@diy-agent/agent';
 
 const big = (chars: number): string => 'x'.repeat(chars);
 

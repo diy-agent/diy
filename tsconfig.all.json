@@ -53,6 +53,9 @@
       "path": "pkgs.ts/agent/entity-runtime"
     },
     {
+      "path": "pkgs.ts/agent/agent"
+    },
+    {
       "path": "pkgs.ts/ui/chat-core"
     },
     {

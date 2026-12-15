@@ -9,7 +9,7 @@
 // `eventsRowCount(store) === 0`（表不在 = 0 行，表还在时数行数）。
 import { describe, expect, it } from 'vitest';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore } from './test-store';
-import type { Chat } from '../src/types';
+import type { Chat } from '@diy-agent/agent';
 
 const room: Chat = {
     id: 'task-frozen',

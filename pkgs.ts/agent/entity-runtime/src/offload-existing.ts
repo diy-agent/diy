@@ -18,7 +18,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { Item } from '@diy-agent/protocol';
 import { offloadBytesOf, toolOutputsToOffload } from '@diy-agent/migration';
 
-import { createOutputStore } from './output-store';
+import { createOutputStore } from '@diy-agent/agent';
 export interface OffloadStats {
     /** 扫过的 tool 条目 */
     scanned: number;

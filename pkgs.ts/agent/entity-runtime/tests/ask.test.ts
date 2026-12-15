@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { AskGate } from '../src/ask';
-import type { AskRequest } from '../src/types';
+import type { AskRequest } from '@diy-agent/agent';
 
 function makeGate(options: { timeoutMs?: number } = {}) {
     const requests: AskRequest[] = [];

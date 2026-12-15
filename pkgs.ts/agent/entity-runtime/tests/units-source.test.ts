@@ -10,7 +10,7 @@
 //   · `withSourceQuotes` 不改输入 board（handler 里是 `unitBoard(...)` 之后接着拼）
 import { describe, expect, it } from 'vitest';
 
-import type { Item } from '../src/types';
+import type { Item } from '@diy-agent/agent';
 import { SOURCE_QUOTE_MAX_CHARS, sourceQuoteOf, sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
 
 function item(overrides: Partial<Item> & { id: string; type: Item['type'] }): Item {

@@ -21,7 +21,7 @@ import {
     outputAttributesOf,
     outputMessagesOf,
     requestAttributesOf,
-} from '../src/llm-content';
+} from '@diy-agent/agent';
 
 const ON = { enabled: true, maxChars: 4000, maxMessages: 60, maxBytes: 8192 };
 const OFF = { enabled: false, maxChars: 4000, maxMessages: 60, maxBytes: 8192 };

@@ -13,8 +13,8 @@ import type { ModelMessage } from 'ai';
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import type { AgentEvent, RunOptions } from '../src/agent';
-import type { Item } from '../src/types';
+import type { AgentEvent, RunOptions } from '@diy-agent/agent';
+import type { Item } from '@diy-agent/agent';
 import { HUMAN, makeRoom } from './support/harness';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);

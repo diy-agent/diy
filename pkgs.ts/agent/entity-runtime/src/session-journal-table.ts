@@ -8,7 +8,7 @@
 // 边界很清楚（用户 2026-12-12 定）：**core 业务读取不再碰日志文件**。文件继续写只是为了
 // 留档与回滚，读的一侧一律走这里；删文件的代码在 u258。
 import type { DatabaseSync } from 'node:sqlite';
-import type { TranscriptEntry } from './compaction';
+import type { TranscriptEntry } from '@diy-agent/agent';
 import type { BotMessageKind } from './db';
 import type {
     CompactJournalDetail,
@@ -18,7 +18,7 @@ import type {
     JournalUsageRecord,
     SessionLog,
     TurnUsageTotal,
-} from './session-journal';
+} from '@diy-agent/agent';
 
 /** `bot_session_state` 的一行（旁证都在这里；条目在 `bot_messages`） */
 export interface BotSessionStateRow {

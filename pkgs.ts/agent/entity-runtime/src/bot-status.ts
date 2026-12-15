@@ -26,7 +26,7 @@
 // notice 再销掉，见 room.ts 的构造函数）。
 // 在跑 / 等回答由内存侧覆盖（`Actor.runningBots` / `pendingAsks`），不在这个文件里判。
 
-import type { BotOutcome, Item } from './types';
+import type { BotOutcome, Item } from '@diy-agent/agent';
 
 /**
  * 收尾 notice 的 kind → 结局。

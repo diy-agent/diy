@@ -32,7 +32,7 @@ import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
-import type { SelfValue } from './self-value';
+import type { SelfValue } from '@diy-agent/agent';
 import { unitsContextValue, type UnitBoard } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 

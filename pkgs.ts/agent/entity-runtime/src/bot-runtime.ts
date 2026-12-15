@@ -22,7 +22,7 @@
 // 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
-import type { RawRequestSink } from './raw-capture';
+import type { RawRequestSink } from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -39,7 +39,7 @@ import {
     type ProgressStage,
     type WorkflowEventMeta,
 } from '@diy-agent/protocol';
-import type { ProgressFact } from './progress';
+import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ContextSession } from '@diy-agent/context';
@@ -48,13 +48,13 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
-import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from './compaction';
+import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
-import { sourceOf } from './envelope';
+import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
-import { TimelineLog, type TimelineEntry } from './timeline-log';
-import type { AttachmentPathOf, AttachmentReader } from './session-images';
-import type { TurnUsageTotal } from './session-journal';
+import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
+import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
+import type { TurnUsageTotal } from '@diy-agent/agent';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './step-result';
@@ -62,9 +62,9 @@ import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
-import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from './output-store';
+import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent } from './compaction';
+import type { CompactEvent } from '@diy-agent/agent';
 import {
     TurnEngine,
     type CompactOptions,
@@ -72,8 +72,8 @@ import {
     type SessionEvent,
     type SessionStats,
     type Turn,
-} from './turn-engine';
-import { publishable } from './end-reason';
+} from '@diy-agent/agent';
+import { publishable } from '@diy-agent/agent';
 import type {
     AskAnswer,
     AskRequest,
@@ -85,7 +85,7 @@ import type {
     Chat,
     ChatEvent,
     TurnEndReason,
-} from './types';
+} from '@diy-agent/agent';
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。

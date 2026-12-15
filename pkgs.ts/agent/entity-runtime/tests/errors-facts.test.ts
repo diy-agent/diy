@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { errorFactsOf } from '../src/errors';
+import { errorFactsOf } from '@diy-agent/agent';
 
 /** 造一个 ai-sdk 形状的错误（`statusCode` + `responseBody` 都在顶层） */
 function apiError(statusCode: number, message: string, body?: string): Error {

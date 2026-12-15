@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { BOT_A, HUMAN, makeRoom, waitFor } from './support/harness';
-import type { Chat } from '../src/types';
+import type { Chat } from '@diy-agent/agent';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },

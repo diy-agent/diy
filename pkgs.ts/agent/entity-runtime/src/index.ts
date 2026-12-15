@@ -1,6 +1,6 @@
 // index.ts —— entity-runtime 的公开出口（切片阶段，先小后大）
 
-export { runAgent, type RunOptions } from './agent';
+export { runAgent, type RunOptions } from '@diy-agent/agent';
 
 // 重试策略（判据 / 预算 / 人话的唯一出处，见该文件头）
 export {
@@ -12,7 +12,7 @@ export {
     retryCauseOf,
     retryReasonText,
     stallRetryCauseOf,
-} from './retry-policy';
+} from '@diy-agent/agent';
 
 // 迁移体系（实现全在 @diy-agent/migration；这里转手是为了老调用方不用改 import）
 export {
@@ -33,7 +33,7 @@ export {
     type Compactor,
     type TokenUsage,
     type TranscriptEntry,
-} from './compaction';
+} from '@diy-agent/agent';
 export {
     JOURNAL_KINDS,
     MIGRATION_STEPS,
@@ -77,7 +77,7 @@ export {
     newEntityId,
     splitPluginType,
 } from './id';
-export { endItems, endReasonOf, publishable } from './end-reason';
+export { endItems, endReasonOf, publishable } from '@diy-agent/agent';
 export {
     botLastTurnOf,
     createCachedTurnLookup,
@@ -87,7 +87,7 @@ export {
     outcomeText,
     withTurnFact,
 } from './bot-status';
-export { Projector } from './projection';
+export { Projector } from '@diy-agent/agent';
 // 心跳 / 判死（##46）：判据只此一份，看门狗 / 界面 / 单测共用
 export {
     ACTIVITY_SOURCE_TEXT,
@@ -102,7 +102,7 @@ export {
     type BotActivity,
     type StallVerdict,
 } from './activity';
-export { endOpenTurnSpans, withTurnSpan } from './tracing';
+export { endOpenTurnSpans, withTurnSpan } from '@diy-agent/agent';
 export { BotRuntime, type BotRuntimeDeps } from './bot-runtime';
 // 2026-12-14（#73）：flow 的类型与行映射也搬进 `@diy-agent/work`（高层应用，不是核心）
 export * from '@diy-agent/work';
@@ -122,7 +122,7 @@ export {
     writeSpecVersion,
 } from './spec-store';
 
-export type { ChatStatus } from './types';
+export type { ChatStatus } from '@diy-agent/agent';
 export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 export { AskGate } from './ask';
 export { toolReminder, type RemindMode } from './units-remind';
@@ -149,7 +149,7 @@ export type {
 // 房间工具集已切到 @diy-agent/room-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
 // 装配方（apps/diy2）直接从那个包拿 buildRoomTools / ChatToolsOptions
 export { createJobRegistry } from './jobs';
-export { TimelineLog, toMessage, type TimelineEntry } from './timeline-log';
+export { TimelineLog, toMessage, type TimelineEntry } from '@diy-agent/agent';
 export { verifyDatabase } from './verify-migrations';
 export {
     TurnEngine,
@@ -158,7 +158,7 @@ export {
     type SessionStats,
     type Turn,
     type TurnResult,
-} from './turn-engine';
+} from '@diy-agent/agent';
 export {
     DEFAULT_MAX_OUTPUT_TOKENS,
     acceptsImagesOf,
@@ -188,7 +188,7 @@ export type {
     ChatEvent,
     MessageKind,
     Item,
-} from './types';
+} from '@diy-agent/agent';
 export { dayOf, taskDirOf } from './task-dir';
 export {
     createOutputStore,
@@ -196,7 +196,7 @@ export {
     toolOutputRelPath,
     OUTPUT_OFFLOAD_BYTES,
     TOOL_RESULT_OFFLOAD_CHARS,
-} from './output-store';
+} from '@diy-agent/agent';
 export type { ToolOutputRef } from '@diy-agent/protocol';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
 export {
@@ -207,7 +207,7 @@ export {
     verifySessionStorage,
     type JournalSnapshot,
     type SessionLog,
-} from './session-journal';
+} from '@diy-agent/agent';
 export {
     usageSummary,
     type UsageBucket,
@@ -227,10 +227,10 @@ export {
     contentCapturePlanOf,
     outputAttributesOf,
     requestAttributesOf,
-} from './llm-content';
+} from '@diy-agent/agent';
 
 // 上下文树（按位置分段的 token 估算）：回答「这一轮为什么这么大、是哪一块在涨」
-export { contextTreeOf, turnUsageRowsOf, type ContextTree } from './context-tree';
+export { contextTreeOf, turnUsageRowsOf, type ContextTree } from '@diy-agent/agent';
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
 export { defaultBotTraitsOf } from './bot-defaults';

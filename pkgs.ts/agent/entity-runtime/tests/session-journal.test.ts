@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { TranscriptEntry } from '../src/compaction';
+import type { TranscriptEntry } from '@diy-agent/agent';
 import {
     createSessionJournal,
     parseJournal,
@@ -20,7 +20,7 @@ import {
     repairDanglingToolCalls,
     replayJournal,
     sessionJournalPath,
-} from '../src/session-journal';
+} from '@diy-agent/agent';
 
 const dirs: string[] = [];
 

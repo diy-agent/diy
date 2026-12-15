@@ -21,8 +21,8 @@ import type { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
-import type { RunOptions } from '../src/agent';
-import type { AgentEvent } from '../src/types';
+import type { RunOptions } from '@diy-agent/agent';
+import type { AgentEvent } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeRoom, sleep, waitFor, type Harness } from './support/harness';
 
 /** 每次 run 收到的上下文（按轮次追加） */

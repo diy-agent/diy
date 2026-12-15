@@ -33,7 +33,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { context, trace } from '@opentelemetry/api';
 
-import { startChildSpan } from './tracing';
+import { startChildSpan } from '@diy-agent/agent';
 
 /**
  * 慢查询阈值（毫秒）。

@@ -8,7 +8,7 @@ import {
     retainTokensForTurns,
     simpleCompactor,
     type TranscriptEntry,
-} from '../src/compaction';
+} from '@diy-agent/agent';
 
 const entry = (turn: number, text: string): TranscriptEntry => ({
     message: { role: 'user', content: text },

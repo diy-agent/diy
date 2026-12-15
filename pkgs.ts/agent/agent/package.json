@@ -1,0 +1,29 @@
+{
+    "name": "@diy-agent/agent",
+    "version": "0.0.1",
+    "private": true,
+    "description": "最小 agent 组核心：对话循环 / 会话日志 / 上下文 / 压缩 / 投影（不依赖域与工具实现）",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "scripts": {
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/attachment": "*",
+        "@diy-agent/compaction": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/llm-provider": "*",
+        "@diy-agent/migration": "*",
+        "@diy-agent/model-catalog": "*",
+        "@diy-agent/model-runtime": "*",
+        "@diy-agent/protocol": "*",
+        "@diy-agent/time": "*"
+    }
+}

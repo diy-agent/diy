@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { Chat } from '../src/types';
+import type { Chat } from '@diy-agent/agent';
 import { makeRoom, BOT_A } from './support/harness';
 
 const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const };

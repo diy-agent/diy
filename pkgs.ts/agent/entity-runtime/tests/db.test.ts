@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { type TaskInput, openStore } from '../src/db';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore, seedBot } from './test-store';
-import type { Item, Chat } from '../src/types';
+import type { Item, Chat } from '@diy-agent/agent';
 
 const room: Chat = {
     id: 'task-abc',
