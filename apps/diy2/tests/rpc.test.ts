@@ -60,8 +60,8 @@ describe('/rpc 房间事件流', () => {
         const controller = new AbortController();
         try {
             const handle = await binding.serverStream(
-                'room',
-                { input: { room: 'task:t-001' } },
+                'chat',
+                { input: { chat: 'task:t-001' } },
                 { signal: controller.signal },
             );
             const iterator = handle[Symbol.asyncIterator]();
@@ -70,12 +70,12 @@ describe('/rpc 房间事件流', () => {
             expect((await iterator.next()).value).toEqual({ kind: 'ready' });
 
             // 观测：这条连接正在订 task:t-001
-            const streams = await binding.invoke<unknown, Array<{ conn: string; rooms: string[]; since: number }>>(
+            const streams = await binding.invoke<unknown, Array<{ conn: string; chats: string[]; since: number }>>(
                 'streams',
                 { input: {} },
             );
             expect(streams).toEqual([
-                { conn: expect.stringMatching(/^ws-\d+$/), rooms: ['task:t-001'], since: expect.any(Number) },
+                { conn: expect.stringMatching(/^ws-\d+$/), chats: ['task:t-001'], since: expect.any(Number) },
             ]);
 
             // 房间事件：删房间会广播 { kind: 'done' }（不跑模型）
@@ -162,12 +162,12 @@ describe('/rpc 房间事件流', () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            const handle = await binding.serverStream('room', { input: { room: 'nope' } });
+            const handle = await binding.serverStream('chat', { input: { chat: 'nope' } });
             await expect(async () => {
                 for await (const _ of handle) {
                     /* 不应该有值 */
                 }
-            }).rejects.toThrow(/房间不存在/);
+            }).rejects.toThrow(/会话不存在/);
         } finally {
             transport.close();
         }
@@ -396,7 +396,7 @@ describe('/rpc 房间事件流', () => {
     it('客户端 StreamHub：subscribe 能收到 ready 与房间事件，close 后停', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];
-        const off = hub.subscribe('room:task:t-001', (event) => events.push(event as { kind?: string }));
+        const off = hub.subscribe('chat:task:t-001', (event) => events.push(event as { kind?: string }));
         try {
             await waitFor(() => events.some((event) => event.kind === 'ready'));
             // 用另一条连接删房间（广播 done）

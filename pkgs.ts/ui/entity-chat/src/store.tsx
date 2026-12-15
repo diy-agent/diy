@@ -1026,7 +1026,7 @@ function watchActivityFeed(): void {
     activityFeedUnsub = subscribe.call(client, (frame) => {
         activityLive = true;
         const running: Record<string, number> = {};
-        for (const row of frame.rooms) if (row.botIds.length > 0) running[row.id] = row.botIds.length;
+        for (const row of frame.chats) if (row.botIds.length > 0) running[row.id] = row.botIds.length;
         if (sameRunning(state.running, running) && state.activeJobs === frame.jobs) return;
         emit({ ...state, running, activeJobs: frame.jobs });
     });

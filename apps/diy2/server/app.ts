@@ -368,7 +368,7 @@ function activityFrame(): ActivityFrame {
      */
     return {
         kind: 'activity',
-        rooms: [...bots.values()]
+        chats: [...bots.values()]
             .map((actor) => ({ id: actor.spec.id, botIds: actor.runningBots() }))
             .filter((row) => row.botIds.length > 0),
         jobs: jobs.list().filter((run) => run.state === 'running').length,
@@ -3582,7 +3582,7 @@ export async function createDiy2App(opts: {
          * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
          * 判据查库就行（一次主键点查）。
          */
-        hasRoom: (chatId) => store.listChats().some((room) => room.id === chatId),
+        hasChat: (chatId) => store.listChats().some((room) => room.id === chatId),
         bind: bindDiy2Api,
     });
 

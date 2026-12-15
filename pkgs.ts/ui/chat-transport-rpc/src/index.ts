@@ -908,7 +908,7 @@ function toBase64(bytes: Uint8Array): string {
     return btoa(binary);
 }
 
-export { StreamHub, topicOfRoom, type StreamHubOptions } from './hub';
+export { StreamHub, topicOfChat, type StreamHubOptions } from './hub';
 /** 目录视图形状在 protocol（服务端与界面共用一份），这里顺手透出，界面不用多装一个依赖 */
 export type {
     ModelCatalogModel,

@@ -1027,7 +1027,7 @@ export type ChatEvent = Exclude<StreamEvent, { kind: 'done' }>;
 export interface ActivityFrame {
     kind: 'activity';
     /** 有成员在跑的房间：`botIds` 就是那个房间此刻的 running 集合 */
-    rooms: { id: string; botIds: string[] }[];
+    chats: { id: string; botIds: string[] }[];
     /** 在跑的后台作业数（一个实例一张表） */
     jobs: number;
 }
