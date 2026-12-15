@@ -169,3 +169,11 @@ describe('富组件渲染器（RichA2uiView · 对比实验）', () => {
         expect(html).not.toContain('data-slot="code-block"');
     });
 });
+
+describe('mermaid 围栏（图形走 Markdown 层）', () => {
+    it('```mermaid 渲染为 MermaidBlock 容器，不再是代码块', () => {
+        const html = render('```mermaid\nflowchart LR\n  A --> B\n```');
+        expect(html).toContain('data-slot="mermaid-block"');
+        expect(html).not.toContain('data-slot="code-block"');
+    });
+});

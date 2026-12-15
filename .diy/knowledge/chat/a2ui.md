@@ -108,3 +108,19 @@ console.log(JSON.stringify(p.processMessagesWithErrors(msgs), null, 1));
 ```
 
 （在仓库 / worktree 根跑才有 `node_modules`；空的 `[]` = 通过。2026-12-15：还没有 `diy2 a2ui check` 这种一键命令，这是待补的改进项。）
+
+## 图形（mermaid）：流程图 / 结构图 / 时序图 / 脑图
+
+图形走普通 Markdown：写 ` ```mermaid ` 围栏，前端用 mermaid 渲染成 SVG（`securityLevel: strict`，
+明暗跟 diy 主题）。A2UI Basic Catalog 没有图表/图形组件，这类「怎么画出来」的内容用 mermaid 最省事；
+交互 UI（卡片/表单/按钮/数据表）才用 A2UI —— 两者可以同一条回复里并用。
+
+```
+flowchart LR
+  bot[bot 回复] --> F{围栏语言}
+  F -->|a2ui / a2ui-express| UI[A2UI 组件]
+  F -->|mermaid| SVG[SVG 图形]
+```
+
+**何时主动用**：要给用户看结构化/可交互结果（行情卡、对比表、选项、表单、确认按钮）就写 A2UI 围栏，
+别只丢文字列表或外部 HTML 链接；项目技能 `a2ui`（`.agents/skills/a2ui/SKILL.md`）有同样说明。

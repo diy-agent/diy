@@ -25,6 +25,8 @@ describe('A2UI_HINT_BODY（聊天吐 UI · 1.0）', () => {
         expect(A2UI_HINT_BODY).toContain('不是 font-weight');
         expect(A2UI_HINT_BODY).toContain('chat/a2ui');
         expect(A2UI_HINT_BODY).toContain('a2ui-express');
+        expect(A2UI_HINT_BODY).toContain('mermaid');
+        expect(A2UI_HINT_BODY).toContain('别只写文字列表');
     });
 
     it('例子本身带合法 catalogId 与 root（抄了就能画）', () => {

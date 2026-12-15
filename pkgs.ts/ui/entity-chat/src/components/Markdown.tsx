@@ -18,6 +18,7 @@ import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
 import { A2uiExpressBlock } from './A2uiExpressBlock';
+import { MermaidBlock } from './MermaidBlock';
 import type { ActionPayload } from '@a2ui/web_core';
 import { CiteChip, refTargetOf } from './CiteChip';
 import {
@@ -154,6 +155,15 @@ export const Markdown = React.memo(function Markdown({
                         }
                         const language = languageOf(className);
                         const code = String(children ?? '').replace(/\n$/, '');
+                        // `mermaid` 围栏：流程图 / 结构图 / 时序图 / 脑图 → SVG（图形走 Markdown 层，不走 A2UI）。
+                        if (language === 'mermaid') {
+                            return (
+                                <MermaidBlock
+                                    code={code}
+                                    fallback={<MarkdownCodeBlock code={code} language={language} />}
+                                />
+                            );
+                        }
                         // `a2ui-express` 围栏：A2UI Express 紧凑 DSL → 官方 @a2ui/agent 编译成 1.0 消息 → 画成 UI。
                         if (language === 'a2ui-express') {
                             return (

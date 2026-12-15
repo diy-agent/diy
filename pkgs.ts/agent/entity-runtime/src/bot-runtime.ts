@@ -256,7 +256,10 @@ export const JOB_HINT_BODY =
  * 当前是真 PoC：只列 Basic Catalog，别看它写得像固定口径。
  */
 export const A2UI_HINT_BODY =
-    '\n**要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块**：' +
+    '\n**拿结果说话时优先用 UI**：结构化/可交互的东西（行情卡、对比、表单、按钮）优先用下面两种围栏呈现，' +
+    '**别只写文字列表或甩外部 HTML 链接**；流程图/结构图/时序图/脑图用 `mermaid` 围栏（普通 Markdown，自动渲染 SVG）。' +
+    '组件用法技能：`a2ui`（需要时可用 skill 工具读全文）。' +
+    '\n要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
     '内容是 **A2UI 1.0** 消息数组（JSON：`createSurface` → `updateComponents` → `updateDataModel`），' +
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"@path":"/x"}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
