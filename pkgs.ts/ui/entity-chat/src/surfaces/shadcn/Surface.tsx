@@ -138,6 +138,22 @@ import {
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 import type { Item } from '../../model';
+import type { A2uiClientAction } from '@a2ui/web_core/v0_9';
+
+/**
+ * A2UI 组件上的 action（点按钮 / 提交表单）→ 当作一条人消息发回房间。
+ *
+ * A2UI 的 action 形状是 `{name, surfaceId, sourceComponentId, context}`；
+ * 这里把它拍成一句给 bot 读的话（带 context 的 JSON），下一轮 bot 可以据此
+ * 再回 `updateComponents` / `updateDataModel`。没有 chatId（预览件）就没有回调。
+ */
+function a2uiActionSender(chatId: string | undefined): ((action: A2uiClientAction) => void) | undefined {
+    if (chatId === undefined) return undefined;
+    return (action) => {
+        const context = JSON.stringify(action.context ?? {});
+        void conversationOf(chatId).send(`（UI 操作）${action.name} ${context}`);
+    };
+}
 
 const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
 
@@ -187,10 +203,7 @@ function inputOf(args: unknown): { label: string; text: string } | undefined {
         );
         return {
             label,
-            text:
-                rest.length === 0
-                    ? value
-                    : `${value}\n\n（附带参数）\n${toYamlDisplay(Object.fromEntries(rest))}`,
+            text: rest.length === 0 ? value : `${value}\n\n（附带参数）\n${toYamlDisplay(Object.fromEntries(rest))}`,
         };
     }
     return { label: '入参', text: stringify(args) };
@@ -266,15 +279,14 @@ function offloadedOf(
     stripShellHead = false,
 ): { label: string; text: string; failed: boolean } | undefined {
     if (output === undefined) return undefined;
-    const head = stripShellHead ? (parseBashHead(output.preview.head)?.body ?? output.preview.head) : output.preview.head;
+    const head = stripShellHead
+        ? (parseBashHead(output.preview.head)?.body ?? output.preview.head)
+        : output.preview.head;
     const size =
         output.bytes >= 1024 * 1024
             ? `${(output.bytes / 1048576).toFixed(1)}MB`
             : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
-    const text =
-        output.preview.tail === ''
-            ? head
-            : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
+    const text = output.preview.tail === '' ? head : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
     return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
 }
 
@@ -298,6 +310,7 @@ function stringify(value: unknown): string {
  * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
  */
 function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; chatId?: string }) {
+    const sendA2uiAction = a2uiActionSender(chatId);
     // 跑的时候默认展开（让人看到正在做什么），答完自动收起；用户一旦手动点过就以手动为准。
     const [userOpen, setUserOpen] = React.useState<boolean | undefined>(undefined);
     const open = userOpen ?? live === true;
@@ -335,7 +348,12 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
                                     {...(run.turn === undefined ? {} : { turn: run.turn })}
                                 />
                             ) : run.kind === 'text' ? (
-                                <Markdown key={`t${index}`} text={run.text} onLinkClick={openLinkInNewWindow} />
+                                <Markdown
+                                    key={`t${index}`}
+                                    text={run.text}
+                                    onLinkClick={openLinkInNewWindow}
+                                    {...(sendA2uiAction === undefined ? {} : { onA2uiAction: sendA2uiAction })}
+                                />
                             ) : run.kind === 'tool' ? (
                                 run.tools.map((tool) => (
                                     <ToolRow key={tool.id} tool={tool} live={live === true} chatId={chatId} />
@@ -416,7 +434,8 @@ function ReasoningBlock({
             </button>
             {open && (
                 <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
-                    {full ?? text}</pre>
+                    {full ?? text}
+                </pre>
             )}
             {open && loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
             {open && full === undefined && !loading && canLoad && (
@@ -522,7 +541,7 @@ function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }
     // 正文外置时 ops 条目里没有 `result` 全文，但「库外输出」的预览开头就是原文开头 —— 头在那儿。
     const isShell = tool.name === 'bash' || tool.name === 'pwsh';
     const shellText =
-        typeof tool.result === 'string' ? tool.result : (tool.output === undefined ? '' : tool.output.preview.head);
+        typeof tool.result === 'string' ? tool.result : tool.output === undefined ? '' : tool.output.preview.head;
     const bash = isShell ? parseBashHead(shellText) : undefined;
     // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文。
     // 入参校验失败（模型漏给必填参数）翻成人话，原文收在下面 —— 2026-12-12 用户裁「只改显示层」。
@@ -553,8 +572,7 @@ function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }
      * 标题 = `工具名: 目标`（2026-12-12 用户：不要把「正在运行 / 失败 / 已运行」这些动词写进去，
      * 啰嗦）。状态由图标与颜色表达（运行中 = Loader、失败 = X），标题只说清跑的是什么。
      */
-    const title =
-        intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
+    const title = intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
 
     /*
      * bash / pwsh 卡只要**一行**（2026-12-13 用户：`~/git/diy/diy: 列全部 worktree 与哪些分支已合入 main 305ms`）：
@@ -604,11 +622,7 @@ function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }
     // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
     // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
     if (input === undefined && output === undefined && !hasAttachments) {
-        return (
-            <Trace className="my-1">
-                {head}
-            </Trace>
-        );
+        return <Trace className="my-1">{head}</Trace>;
     }
 
     return (
@@ -664,7 +678,13 @@ function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }
 /** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
 function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
-    return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
+    return (
+        <ErrorCard
+            message={text}
+            facts={facts}
+            {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })}
+        />
+    );
 }
 
 /** 「重发这一轮」需要的东西：房间 + 人说的那句话（`retryTextOf` 给的） */
@@ -682,6 +702,7 @@ function RunsView({
     live?: boolean;
     retryText?: string;
 }) {
+    const sendA2uiAction = a2uiActionSender(chatId);
     // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
     // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
     return (
@@ -724,7 +745,14 @@ function RunsView({
                 if (block.kind === 'compact')
                     return <CompactResultCard key={`c${index}`} notice={block.part.compact} />;
                 if (block.kind === 'text')
-                    return <Markdown key={`t${index}`} text={block.text} onLinkClick={openLinkInNewWindow} />;
+                    return (
+                        <Markdown
+                            key={`t${index}`}
+                            text={block.text}
+                            onLinkClick={openLinkInNewWindow}
+                            {...(sendA2uiAction === undefined ? {} : { onA2uiAction: sendA2uiAction })}
+                        />
+                    );
                 return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} chatId={chatId} />;
             })}
         </>
@@ -873,7 +901,9 @@ function EntryView({
                 {/* 出错 ⇒ 下面挂的是**错误卡**（带机器码 / 归因 / HTTP / 原始）；不是一行文字了事 */}
                 <ErrorCard
                     message={text}
-                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined ? { facts: errorPart.facts } : {})}
+                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined
+                        ? { facts: errorPart.facts }
+                        : {})}
                 />
             </>
         );
@@ -1002,7 +1032,12 @@ function EntryView({
                 )}
             </div>
             <div className="min-w-0">
-                <RunsView runs={runs} chatId={chatId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
+                <RunsView
+                    runs={runs}
+                    chatId={chatId}
+                    live={entry.waiting === true}
+                    {...(retryText === undefined ? {} : { retryText })}
+                />
                 {entry.stopNote !== undefined && (
                     // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
                     // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
@@ -1018,11 +1053,7 @@ function EntryView({
                 {/* 轮次最下面一行：运行中「正在调用 bash… 44s / 已用 2m44s」，结束换成结算
                     （`EndFooterLine` 的「这一轮是怎么停的」已并进 TurnFooter 的 settle 标签，
                     见 `chat-core/end-footer` 的 `endFooterOf`） */}
-                <TurnFooter
-                    entry={entry}
-                    chatId={chatId}
-                    {...(retryText === undefined ? {} : { retryText })}
-                />
+                <TurnFooter entry={entry} chatId={chatId} {...(retryText === undefined ? {} : { retryText })} />
             </div>
         </div>
     );
@@ -1055,8 +1086,7 @@ const MessageList = React.memo(function MessageList({
     const lastLocateSeq = React.useRef(-1);
     React.useEffect(() => {
         const pending = takeLocate(chatId);
-        const external =
-            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
+        const external = locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
         if (locate !== undefined) lastLocateSeq.current = locate.seq;
         const itemId = pending ?? external;
         if (itemId === undefined) return;
@@ -1086,7 +1116,10 @@ const MessageList = React.memo(function MessageList({
         let lastUser: string | undefined;
         for (const entry of entries) {
             if (entry.kind === 'user') {
-                const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('').trim();
+                const text = entry.parts
+                    .map((part) => (part.kind === 'text' ? part.text : ''))
+                    .join('')
+                    .trim();
                 lastUser = text === '' ? undefined : text;
                 continue;
             }
@@ -1115,7 +1148,9 @@ const MessageList = React.memo(function MessageList({
                             entry={entry}
                             chatId={chatId}
                             {...(onStopBot === undefined ? {} : { onStopBot })}
-                            {...(retryTexts.get(entry.key) === undefined ? {} : { retryText: retryTexts.get(entry.key)! })}
+                            {...(retryTexts.get(entry.key) === undefined
+                                ? {}
+                                : { retryText: retryTexts.get(entry.key)! })}
                         />
                     </div>
                 </MessageScrollerItem>
@@ -1531,9 +1566,7 @@ function Composer({
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                     if (matches.length === 0) return;
                     event.preventDefault();
-                    setActive((current) =>
-                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
-                    );
+                    setActive((current) => moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length));
                     return;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
@@ -1622,34 +1655,34 @@ function Composer({
                 {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
                     /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
                     <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
-                    <ul
-                        ref={slashListRef}
-                        role="listbox"
-                        /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
+                        <ul
+                            ref={slashListRef}
+                            role="listbox"
+                            /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
                            不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
-                        className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
-                    >
-                        {slashItems.map((item, index) => (
-                            <li key={item.value}>
-                                <button
-                                    role="option"
-                                    data-slash-index={index}
-                                    aria-selected={index === slashActive}
-                                    onMouseEnter={() => setSlashActive(index)}
-                                    onMouseDown={(event) => {
-                                        event.preventDefault();
-                                        pickSlash(item.value);
-                                    }}
-                                    className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
-                                        index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
-                                    }`}
-                                >
-                                    <span className="font-mono">{item.label}</span>
-                                    <span className="text-muted-foreground">{item.hint}</span>
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
+                            className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
+                        >
+                            {slashItems.map((item, index) => (
+                                <li key={item.value}>
+                                    <button
+                                        role="option"
+                                        data-slash-index={index}
+                                        aria-selected={index === slashActive}
+                                        onMouseEnter={() => setSlashActive(index)}
+                                        onMouseDown={(event) => {
+                                            event.preventDefault();
+                                            pickSlash(item.value);
+                                        }}
+                                        className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
+                                            index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
+                                        }`}
+                                    >
+                                        <span className="font-mono">{item.label}</span>
+                                        <span className="text-muted-foreground">{item.hint}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
                         {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
                     </div>
                 )}
@@ -1678,39 +1711,41 @@ function Composer({
                             placeholder="和这个实体对话…（@ 选 bot、粘贴/拖入图片）"
                             handleRef={editorRef}
                         />
-                    {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
                         「+」已经挪到左边（见上方 inline-start）。 */}
 
-                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
-                        {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
+                        <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
+                            {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            multiple
-                            className="hidden"
-                            onChange={(event) => {
-                                const files = Array.from(event.target.files ?? []);
-                                if (files.length > 0) attachments.addFiles(files);
-                                // 清空 value：同一个文件连选两次也要能再触发一次 change
-                                event.target.value = '';
-                            }}
-                        />
-                        {running ? (
-                            <InputGroupButton size="icon-sm" title="停止生成" onClick={() => conversation.cancel()}>
-                                <Square className="size-4" />
-                            </InputGroupButton>
-                        ) : (
-                            <InputGroupButton
-                                size="icon-sm"
-                                title="发送"
-                                disabled={(draft.text.trim() === '' && attachments.refs === undefined) || submitting}
-                                onClick={send}
-                            >
-                                <Send className="size-4" />
-                            </InputGroupButton>
-                        )}
-                    </InputGroupAddon>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                multiple
+                                className="hidden"
+                                onChange={(event) => {
+                                    const files = Array.from(event.target.files ?? []);
+                                    if (files.length > 0) attachments.addFiles(files);
+                                    // 清空 value：同一个文件连选两次也要能再触发一次 change
+                                    event.target.value = '';
+                                }}
+                            />
+                            {running ? (
+                                <InputGroupButton size="icon-sm" title="停止生成" onClick={() => conversation.cancel()}>
+                                    <Square className="size-4" />
+                                </InputGroupButton>
+                            ) : (
+                                <InputGroupButton
+                                    size="icon-sm"
+                                    title="发送"
+                                    disabled={
+                                        (draft.text.trim() === '' && attachments.refs === undefined) || submitting
+                                    }
+                                    onClick={send}
+                                >
+                                    <Send className="size-4" />
+                                </InputGroupButton>
+                            )}
+                        </InputGroupAddon>
                     </div>
                     {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
@@ -1991,8 +2026,7 @@ export function ShadcnSurface({
                 title="每次加载当前的再一倍（不是一次全量）"
                 className="my-1 w-full rounded border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
             >
-                上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
-                点此再加载一倍
+                上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 · 点此再加载一倍
             </button>
         ) : null;
     const inner = (

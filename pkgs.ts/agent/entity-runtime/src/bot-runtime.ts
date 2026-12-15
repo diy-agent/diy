@@ -249,6 +249,25 @@ export const JOB_HINT_BODY =
     '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
 
 /**
+ * A2UI（聊天直接吐 UI）的模型侧说明（2026-12-15 · #108 PoC）。
+ *
+ * 载体是回复正文里的一个 `a2ui` 围栏代码块：前端 Markdown 识别它、
+ * 用 @a2ui/react + Basic Catalog 画成原生组件（不加工具、不改协议）。
+ * 当前是真 PoC：只列 Basic Catalog，别看它写得像固定口径。
+ */
+export const A2UI_HINT_BODY =
+    '\n**要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块**：' +
+    '内容是 A2UI v0.9 消息数组（JSON：`createSurface` → `updateComponents` → `updateDataModel`），' +
+    '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{path}` 数据绑定）。' +
+    'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
+    'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '最小例子：\n```a2ui\n' +
+    '[{"version":"v0.9","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"}},' +
+    '{"version":"v0.9","updateComponents":{"surfaceId":"s1","components":[' +
+    '{"id":"root","component":"Column","children":["t1"]},' +
+    '{"id":"t1","component":"Text","variant":"h2","text":"你好"}]}}]\n```';
+
+/**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
  *
  * ## 为什么叫 BotRuntime 而不是 ChatActor
@@ -1788,8 +1807,7 @@ export class BotRuntime {
                                         // 视觉子请求的 usage 回收到 bot 自己的这一轮：
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
                                         // 请求摘要不再进会话日志（属于 OTel 观测，2026-12-11）。
-                                        onUsage: (usage) =>
-                                            this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
+                                        onUsage: (usage) => this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
                                     },
                                 };
                       })(),
@@ -1902,7 +1920,8 @@ export class BotRuntime {
             unitHint +
             jobHint +
             imageHint +
-            codeHint
+            codeHint +
+            A2UI_HINT_BODY
         );
     }
 

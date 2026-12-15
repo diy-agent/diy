@@ -16,6 +16,8 @@ import remarkGfm from 'remark-gfm';
 
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
+import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
+import type { A2uiClientAction } from '@a2ui/web_core/v0_9';
 import { CiteChip, refTargetOf } from './CiteChip';
 import {
     CodeBlock,
@@ -73,10 +75,13 @@ function MarkdownCodeBlock({ code, language }: { code: string; language: string 
 export const Markdown = React.memo(function Markdown({
     text,
     onLinkClick,
+    onA2uiAction,
 }: {
     text: string;
     /** 点击链接时额外处理（桌面端开真正的浏览器窗口）；返回 false = 已拦下默认跳转 */
     onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => false | void;
+    /** A2UI 组件上的 action（按钮等）→ 交给宿主；没有就丢弃 */
+    onA2uiAction?: (action: A2uiClientAction) => void;
 }) {
     // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
     // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
@@ -90,7 +95,11 @@ export const Markdown = React.memo(function Markdown({
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
-                    url.startsWith('unit:') || url.startsWith('goal:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
+                    url.startsWith('unit:') ||
+                    url.startsWith('goal:') ||
+                    url.startsWith('task:') ||
+                    url.startsWith('gh:') ||
+                    url.startsWith('path:')
                         ? url
                         : defaultUrlTransform(url)
                 }
@@ -142,13 +151,23 @@ export const Markdown = React.memo(function Markdown({
                                 <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>
                             );
                         }
+                        const language = languageOf(className);
+                        const code = String(children ?? '').replace(/\n$/, '');
+                        // `a2ui` 围栏：合法的 A2UI v0.9 消息 → 画成 UI；否则照常显示代码块
+                        // （流式输出时 JSON 还不完整，解析失败就退回代码块，不闪空框）。
+                        if (language === 'a2ui' || language === 'a2ui-json') {
+                            const messages = parseA2uiMessages(code);
+                            if (messages !== undefined) {
+                                return (
+                                    <A2uiBlock
+                                        messages={messages}
+                                        {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
+                                    />
+                                );
+                            }
+                        }
                         // 块级：没写语言也要当代码块画（不写语言 ≠ 行内）
-                        return (
-                            <MarkdownCodeBlock
-                                code={String(children ?? '').replace(/\n$/, '')}
-                                language={languageOf(className)}
-                            />
-                        );
+                        return <MarkdownCodeBlock code={code} language={language} />;
                     },
                     // 这里刻意**不产生 DOM**：块级代码的容器由 CodeBlock 组件画。
                     // 它的唯一职责是把「我在块级」传下去（见文件头的 InBlockCode）。
