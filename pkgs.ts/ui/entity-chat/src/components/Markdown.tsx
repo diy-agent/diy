@@ -16,10 +16,7 @@ import remarkGfm from 'remark-gfm';
 
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
-import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
-import { A2uiExpressBlock } from './A2uiExpressBlock';
-import { MermaidBlock } from './MermaidBlock';
-import type { ActionPayload } from '@a2ui/web_core';
+import { getFenceRenderer, type FenceAction } from '../extensions/fences';
 import { CiteChip, refTargetOf } from './CiteChip';
 import {
     CodeBlock,
@@ -77,13 +74,13 @@ function MarkdownCodeBlock({ code, language }: { code: string; language: string 
 export const Markdown = React.memo(function Markdown({
     text,
     onLinkClick,
-    onA2uiAction,
+    onFenceAction,
 }: {
     text: string;
     /** 点击链接时额外处理（桌面端开真正的浏览器窗口）；返回 false = 已拦下默认跳转 */
     onLinkClick?: (href: string, event: React.MouseEvent<HTMLAnchorElement>) => false | void;
-    /** A2UI 组件上的 action（按钮等）→ 交给宿主；没有就丢弃 */
-    onA2uiAction?: (action: ActionPayload) => void;
+    /** 围栏渲染器里的 UI 操作（A2UI 按钮等）→ 交给宿主；没有就丢弃 */
+    onFenceAction?: (action: FenceAction) => void;
 }) {
     // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
     // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
@@ -155,47 +152,20 @@ export const Markdown = React.memo(function Markdown({
                         }
                         const language = languageOf(className);
                         const code = String(children ?? '').replace(/\n$/, '');
-                        // `mermaid` 围栏：流程图 / 结构图 / 时序图 / 脑图 → SVG（图形走 Markdown 层，不走 A2UI）。
-                        if (language === 'mermaid') {
+                        // 注册表驱动的围栏渲染：语言 → renderer（A2UI / Mermaid 等由组合根注册），
+                        // 没注册的语言走默认代码块。渲染器解析失败时把 fallback 原样画回来。
+                        const renderer = getFenceRenderer(language);
+                        if (renderer !== undefined) {
                             return (
-                                <MermaidBlock
-                                    code={code}
-                                    fallback={<MarkdownCodeBlock code={code} language={language} />}
-                                />
+                                <>
+                                    {renderer({
+                                        code,
+                                        language,
+                                        fallback: <MarkdownCodeBlock code={code} language={language} />,
+                                        ...(onFenceAction === undefined ? {} : { onAction: onFenceAction }),
+                                    })}
+                                </>
                             );
-                        }
-                        // `a2ui-express` 围栏：A2UI Express 紧凑 DSL → 官方 @a2ui/agent 编译成 1.0 消息 → 画成 UI。
-                        if (language === 'a2ui-express') {
-                            return (
-                                <A2uiExpressBlock
-                                    source={code}
-                                    fallback={<MarkdownCodeBlock code={code} language={language} />}
-                                    {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
-                                />
-                            );
-                        }
-                        // `a2ui` 围栏：合法的 A2UI 1.0 消息 → 画成 UI；不是 JSON 的当 Express 试；
-                        // 都不行就照常显示代码块（流式输出时 JSON 还不完整，不闪空框）。
-                        if (language === 'a2ui' || language === 'a2ui-json') {
-                            const messages = parseA2uiMessages(code);
-                            if (messages !== undefined) {
-                                return (
-                                    <A2uiBlock
-                                        messages={messages}
-                                        fallback={<MarkdownCodeBlock code={code} language={language} />}
-                                        {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
-                                    />
-                                );
-                            }
-                            if (!/^\s*[[{]/.test(code)) {
-                                return (
-                                    <A2uiExpressBlock
-                                        source={code}
-                                        fallback={<MarkdownCodeBlock code={code} language={language} />}
-                                        {...(onA2uiAction === undefined ? {} : { onAction: onA2uiAction })}
-                                    />
-                                );
-                            }
                         }
                         // 块级：没写语言也要当代码块画（不写语言 ≠ 行内）
                         return <MarkdownCodeBlock code={code} language={language} />;

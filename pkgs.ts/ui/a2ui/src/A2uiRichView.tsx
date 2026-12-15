@@ -15,7 +15,7 @@
 import * as React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { ActionPayload } from '@a2ui/web_core';
+import type { FenceAction } from './types';
 import { Check, Circle, Cpu, Info, Search, Sparkles, Star } from 'lucide-react';
 import { RichChart, RichHeatmap, RichSparkline } from './A2uiChart';
 
@@ -26,7 +26,7 @@ interface RenderCtx {
     data: any;
     setData: React.Dispatch<React.SetStateAction<any>>;
     surfaceId: string;
-    onAction?: (action: ActionPayload) => void;
+    onAction?: (action: FenceAction) => void;
 }
 
 const cn = (...parts: Array<string | false | undefined | null>): string => parts.filter(Boolean).join(' ');
@@ -118,13 +118,7 @@ function fireAction(ctx: RenderCtx, sourceId: string, spec: any): void {
     if (name === undefined) return;
     const context: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(event.context ?? {})) context[key] = resolveValue(value, ctx.data);
-    ctx.onAction({
-        name,
-        surfaceId: ctx.surfaceId,
-        sourceComponentId: sourceId,
-        timestamp: new Date().toISOString(),
-        context,
-    });
+    ctx.onAction({ name, context });
 }
 
 // ── 样式小工具 ──────────────────────────────────────────────────
@@ -743,7 +737,7 @@ export function RichA2uiView({
     fallback,
 }: {
     messages: any[];
-    onAction?: (action: ActionPayload) => void;
+    onAction?: (action: FenceAction) => void;
     fallback?: React.ReactNode;
 }) {
     const surface = React.useMemo(() => buildSurface(messages), [messages]);

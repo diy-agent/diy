@@ -17,11 +17,13 @@
 import * as React from 'react';
 import { A2uiSurface, MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
 import { renderMarkdown } from '@a2ui/markdown-it';
-import { MessageProcessor, type ActionPayload, type SurfaceModel } from '@a2ui/web_core';
+import { MessageProcessor, type SurfaceModel } from '@a2ui/web_core';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 import type { AgentToRendererMessage } from '@a2ui/web_core/v1_0';
 
-import { useA2uiRenderStyle } from '../a2uiStyle';
+import type { FenceAction } from './types';
+
+import { useA2uiRenderStyle } from './a2uiStyle';
 import { RichA2uiView } from './A2uiRichView';
 
 /** Basic Catalog（v1.0）的 18 个组件名：出现别的（Chart / Heading / DataTable …）就走富组件渲染器。 */
@@ -108,7 +110,7 @@ export function A2uiBlock({
 }: {
     messages: AgentToRendererMessage[];
     /** 组件上的 action（按钮等）→ 交回宿主（聊天里发回一条消息） */
-    onAction?: (action: ActionPayload) => void;
+    onAction?: (action: FenceAction) => void;
     /** 校验/渲染失败时一起显示的内容（通常是原代码块，别把 JSON 吞掉） */
     fallback?: React.ReactNode;
 }) {

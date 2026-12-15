@@ -138,16 +138,16 @@ import {
 import { addressOf } from '../../address';
 import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
 import type { Item } from '../../model';
-import type { ActionPayload } from '@a2ui/web_core';
+import type { FenceAction } from '../../extensions/fences';
 
 /**
- * A2UI 组件上的 action（点按钮 / 提交表单）→ 当作一条人消息发回房间。
+ * 围栏渲染器里的 UI 操作（A2UI 按钮等）→ 当作一条人消息发回房间。
  *
- * A2UI 的 action 形状是 `{name, surfaceId, sourceComponentId, context}`；
- * 这里把它拍成一句给 bot 读的话（带 context 的 JSON），下一轮 bot 可以据此
- * 再回 `updateComponents` / `updateDataModel`。没有 chatId（预览件）就没有回调。
+ * 形状是通用的 `{name, context}`（见 extensions/fences.tsx）；这里把它拍成一句给 bot 读的话
+ * （带 context 的 JSON），下一轮 bot 可以据此回 `updateComponents` / `updateDataModel`。
+ * 没有 chatId（预览件）就没有回调。
  */
-function a2uiActionSender(chatId: string | undefined): ((action: ActionPayload) => void) | undefined {
+function fenceActionSender(chatId: string | undefined): ((action: FenceAction) => void) | undefined {
     if (chatId === undefined) return undefined;
     return (action) => {
         const context = JSON.stringify(action.context ?? {});
@@ -310,7 +310,7 @@ function stringify(value: unknown): string {
  * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
  */
 function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; chatId?: string }) {
-    const sendA2uiAction = a2uiActionSender(chatId);
+    const sendFenceAction = fenceActionSender(chatId);
     // 跑的时候默认展开（让人看到正在做什么），答完自动收起；用户一旦手动点过就以手动为准。
     const [userOpen, setUserOpen] = React.useState<boolean | undefined>(undefined);
     const open = userOpen ?? live === true;
@@ -352,7 +352,7 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
                                     key={`t${index}`}
                                     text={run.text}
                                     onLinkClick={openLinkInNewWindow}
-                                    {...(sendA2uiAction === undefined ? {} : { onA2uiAction: sendA2uiAction })}
+                                    {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
                                 />
                             ) : run.kind === 'tool' ? (
                                 run.tools.map((tool) => (
@@ -702,7 +702,7 @@ function RunsView({
     live?: boolean;
     retryText?: string;
 }) {
-    const sendA2uiAction = a2uiActionSender(chatId);
+    const sendFenceAction = fenceActionSender(chatId);
     // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
     // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
     return (
@@ -750,7 +750,7 @@ function RunsView({
                             key={`t${index}`}
                             text={block.text}
                             onLinkClick={openLinkInNewWindow}
-                            {...(sendA2uiAction === undefined ? {} : { onA2uiAction: sendA2uiAction })}
+                            {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
                         />
                     );
                 return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} chatId={chatId} />;

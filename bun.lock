@@ -31,6 +31,7 @@
         "diy2": "bin/diy2",
       },
       "dependencies": {
+        "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/chat-tools": "*",
@@ -466,6 +467,28 @@
         "ai": "^6.0.0",
       },
     },
+    "pkgs.ts/ui/a2ui": {
+      "name": "@diy-agent/a2ui",
+      "version": "0.0.1",
+      "dependencies": {
+        "@a2ui/agent": "^0.4.0",
+        "@a2ui/markdown-it": "^0.2.6",
+        "@a2ui/react": "^0.17.1",
+        "@a2ui/web_core": "^0.18.0",
+        "lucide-react": "^0.545.0",
+        "mermaid": "^12.4.1",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "react-markdown": "^10.1.0",
+        "recharts": "^3.11.3",
+        "remark-gfm": "^4.0.1",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "typescript": "^7.0.2",
+      },
+    },
     "pkgs.ts/ui/chat-core": {
       "name": "@diy-agent/chat-core",
       "version": "0.0.1",
@@ -490,10 +513,6 @@
       "name": "@diy-agent/entity-chat",
       "version": "0.0.1",
       "dependencies": {
-        "@a2ui/agent": "^0.4.0",
-        "@a2ui/markdown-it": "^0.2.6",
-        "@a2ui/react": "^0.17.1",
-        "@a2ui/web_core": "^0.18.0",
         "@diy-agent/chat-core": "*",
         "@diy-agent/chat-transport-rpc": "*",
         "@diy-agent/protocol": "*",
@@ -501,11 +520,9 @@
         "@lexical/react": "^0.54.0",
         "lexical": "^0.54.0",
         "lucide-react": "^0.545.0",
-        "mermaid": "^12.4.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",
-        "recharts": "^3.11.3",
         "remark-gfm": "^4.0.1",
       },
       "devDependencies": {
@@ -592,6 +609,8 @@
     "@chevrotain/types": ["@chevrotain/types@13.2.0", "https://registry.npmmirror.com/@chevrotain/types/-/types-13.2.0.tgz", {}, "sha512-7qrYHRlKfWf2AvBfJi5eVOrKAkbxvMFsy/iIHTGIiApNcEecCaVIdR+mIQhyCBsTDJxBz4JWXHMo6krbhR9hVg=="],
 
     "@chevrotain/utils": ["@chevrotain/utils@13.2.0", "https://registry.npmmirror.com/@chevrotain/utils/-/utils-13.2.0.tgz", {}, "sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q=="],
+
+    "@diy-agent/a2ui": ["@diy-agent/a2ui@workspace:pkgs.ts/ui/a2ui"],
 
     "@diy-agent/agent": ["@diy-agent/agent@workspace:pkgs.ts/agent/agent"],
 

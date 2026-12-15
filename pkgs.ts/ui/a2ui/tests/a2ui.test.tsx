@@ -1,0 +1,152 @@
+// a2ui.test.tsx —— A2UI 渲染包自测（解析 / 围栏组件 / 富组件 / 图表 / Mermaid 占位）
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import { parseA2uiMessages } from '../src/A2uiBlock';
+import { compileA2uiExpress } from '../src/a2uiExpress';
+import { A2uiStyleProvider } from '../src/a2uiStyle';
+import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '../src/fences';
+import { RichA2uiView } from '../src/A2uiRichView';
+
+const render = (node: React.ReactNode): string => renderToStaticMarkup(<>{node}</>);
+
+const VALID = JSON.stringify([
+    {
+        version: '1.0',
+        createSurface: {
+            surfaceId: 's1',
+            catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        },
+    },
+    {
+        version: '1.0',
+        updateComponents: {
+            surfaceId: 's1',
+            components: [
+                { id: 'root', component: 'Column', children: ['t1'] },
+                { id: 't1', component: 'Text', weight: 700, text: { '@path': '/title' } },
+            ],
+        },
+    },
+    {
+        version: '1.0',
+        updateDataModel: { surfaceId: 's1', path: '/', value: { title: '你好' } },
+    },
+]);
+
+describe('parseA2uiMessages（A2UI 1.0）', () => {
+    it('接受 1.0 消息数组与单条消息，拒绝坏数据 / 旧版本', () => {
+        expect(parseA2uiMessages(VALID)).toHaveLength(3);
+        expect(parseA2uiMessages(JSON.stringify(JSON.parse(VALID)[0]))).toHaveLength(1);
+        expect(parseA2uiMessages('[{"version":"1.0"')).toBeUndefined();
+        expect(parseA2uiMessages('{"foo":1}')).toBeUndefined();
+        expect(parseA2uiMessages('[{"version":"v0.9","createSurface":{}}]')).toBeUndefined();
+    });
+});
+
+describe('围栏组件（宿主注册表只认 FenceProps）', () => {
+    it('A2uiJsonFence：合法 1.0 JSON 画成 A2uiBlock；坏 JSON 退回 fallback', () => {
+        const ok = render(<A2uiJsonFence code={VALID} language="a2ui" fallback={<pre>FALLBACK</pre>} />);
+        expect(ok).toContain('data-slot="a2ui-block"');
+        const bad = render(
+            <A2uiJsonFence code={'[{"version":"1.0",'} language="a2ui" fallback={<pre>FALLBACK</pre>} />,
+        );
+        expect(bad).toContain('FALLBACK');
+    });
+
+    it('A2uiExpressFence：编译 Express / 坏了显示错误 + fallback', () => {
+        const expr = 'root = Column([t1])\nt1 = Text("你好")';
+        const ok = render(<A2uiExpressFence code={expr} language="a2ui-express" fallback={<pre>FALLBACK</pre>} />);
+        expect(ok).toContain('data-slot="a2ui-block"');
+        const bad = render(
+            <A2uiExpressFence code="root = Nope(" language="a2ui-express" fallback={<pre>FALLBACK</pre>} />,
+        );
+        expect(bad).toContain('A2UI Express 编译失败');
+        expect(bad).toContain('FALLBACK');
+    });
+
+    it('MermaidFence：出 mermaid 占位块（浏览器里才真画 SVG）', () => {
+        const html = render(<MermaidFence code="flowchart LR\n A --> B" language="mermaid" />);
+        expect(html).toContain('data-slot="mermaid-block"');
+    });
+
+    it('compileA2uiExpress 单测：产出 1.0 消息含 @path 与 action', () => {
+        const result = compileA2uiExpress(
+            'root = Column([title, btn])\ntitle = Text($/title)\nbtn = Button(btnText, "primary", Event("ping"))\nbtnText = Text("点我")\n$/title = "hello"',
+            'exp_test',
+        );
+        if ('error' in result) throw new Error(result.error);
+        const json = JSON.stringify(result.messages);
+        expect(json).toContain('"@path":"/title"');
+        expect(json).toContain('"name":"ping"');
+    });
+});
+
+const RICH_MESSAGES = [
+    {
+        version: '1.0',
+        createSurface: {
+            surfaceId: 'rich1',
+            catalogId: 'https://copilotkit.ai/a2ui/catalogs/playground/v1',
+            components: [
+                { id: 'root', component: 'Column', children: ['head', 'table'], gap: 3 },
+                { id: 'head', component: 'Heading', text: 'News Search', eyebrow: 'Financial' },
+                {
+                    id: 'table',
+                    component: 'DataTable',
+                    title: 'Top Articles',
+                    columns: [{ key: 'title', label: 'Headline' }],
+                    rows: [{ title: 'Trillium TPU v6e' }],
+                },
+            ],
+            dataModel: {},
+        },
+    },
+];
+
+describe('富组件渲染器（RichA2uiView）', () => {
+    it('画 CopilotKit playground 风格组件（Heading / DataTable）', () => {
+        const html = render(<RichA2uiView messages={RICH_MESSAGES} />);
+        expect(html).toContain('data-style="rich"');
+        expect(html).toContain('Financial');
+        expect(html).toContain('Trillium TPU v6e');
+    });
+
+    it('富风格下 A2uiJsonFence 走 RichA2uiView（data-style=rich）', () => {
+        const html = render(
+            <A2uiStyleProvider value="rich">
+                <A2uiJsonFence code={VALID} language="a2ui" />
+            </A2uiStyleProvider>,
+        );
+        expect(html).toContain('data-style="rich"');
+    });
+});
+
+describe('图表富组件（Chart）', () => {
+    it('默认表面遇到 Chart 也自动走富组件渲染器（SSR 出占位）', () => {
+        const chart = JSON.stringify([
+            {
+                version: '1.0',
+                createSurface: {
+                    surfaceId: 'c1',
+                    catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+                    components: [
+                        { id: 'root', component: 'Column', children: ['rev'] },
+                        {
+                            id: 'rev',
+                            component: 'Chart',
+                            chartType: 'bar',
+                            title: '季度营收',
+                            xKey: 'q',
+                            data: [{ q: 'Q1', rev: 120 }],
+                        },
+                    ],
+                },
+            },
+        ]);
+        const html = render(<A2uiJsonFence code={chart} language="a2ui" />);
+        expect(html).toContain('data-style="rich"');
+        expect(html).toContain('chart-placeholder');
+        expect(html).toContain('季度营收');
+    });
+});

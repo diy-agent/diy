@@ -62,6 +62,9 @@
       "path": "pkgs.ts/ui/chat-transport-rpc"
     },
     {
+      "path": "pkgs.ts/ui/a2ui"
+    },
+    {
       "path": "pkgs.ts/ui/entity-chat"
     },
     {

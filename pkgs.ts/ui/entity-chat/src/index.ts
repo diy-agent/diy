@@ -159,3 +159,18 @@ export {
     useChats,
     useSelectedChat,
 } from './store';
+
+// ── 扩展点（依赖倒置的「端口」）：围栏渲染器 / 聊天表面变体 ──────────────────
+//
+// 宿主不认识 A2UI / Mermaid 这些具体实现：Markdown 块级代码块按语言查这张注册表，
+// 表面注册表可被组合根（apps/diy2）追加变体（如「富组件」表面）。实现在独立包
+// `@diy-agent/a2ui` 里，由 apps/diy2 注册进来。
+export {
+    registerFenceRenderer,
+    getFenceRenderer,
+    clearFenceRenderers,
+    type FenceAction,
+    type FenceRenderer,
+    type FenceRendererProps,
+} from './extensions/fences';
+export { registerSurfaceVariant, type ChatSurfaceProps, type SurfaceWrap } from './surfaces/registry';

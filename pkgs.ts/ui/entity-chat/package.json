@@ -14,10 +14,6 @@
         "./styles.css": "./src/styles.css"
     },
     "dependencies": {
-        "@a2ui/agent": "^0.4.0",
-        "@a2ui/markdown-it": "^0.2.6",
-        "@a2ui/react": "^0.17.1",
-        "@a2ui/web_core": "^0.18.0",
         "@diy-agent/chat-core": "*",
         "@diy-agent/chat-transport-rpc": "*",
         "@diy-agent/protocol": "*",
@@ -25,11 +21,9 @@
         "@lexical/react": "^0.54.0",
         "lexical": "^0.54.0",
         "lucide-react": "^0.545.0",
-        "mermaid": "^12.4.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-markdown": "^10.1.0",
-        "recharts": "^3.11.3",
         "remark-gfm": "^4.0.1"
     },
     "devDependencies": {

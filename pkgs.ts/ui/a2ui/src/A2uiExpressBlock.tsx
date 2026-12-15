@@ -4,7 +4,7 @@
 // 显示错误 + 原代码块；写完整 → 直接变成 UI。和 JSON 版 `a2ui` 围栏同一套渲染。
 
 import * as React from 'react';
-import type { ActionPayload } from '@a2ui/web_core';
+import type { FenceAction } from './types';
 
 import { A2uiBlock } from './A2uiBlock';
 import { compileA2uiExpress } from './a2uiExpress';
@@ -15,7 +15,7 @@ export function A2uiExpressBlock({
     fallback,
 }: {
     source: string;
-    onAction?: (action: ActionPayload) => void;
+    onAction?: (action: FenceAction) => void;
     /** 编译失败时一起显示的内容（原代码块） */
     fallback?: React.ReactNode;
 }) {
