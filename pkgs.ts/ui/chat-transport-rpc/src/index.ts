@@ -88,8 +88,8 @@ export interface UsageSummaryPayload {
     buckets: UsageBucketPayload[];
 }
 
-/** 房间 → 话题名（与 server 的 `room:<id>` 一一对应） */
-const topicOf = (entityId: string): string => `room:${entityId}`;
+/** 会话 → 话题名（与 server 的 `chat:<id>` 一一对应） */
+const topicOf = (entityId: string): string => `chat:${entityId}`;
 
 /**
  * `roles.create` / `roles.update` 的可选字段（与 protocol 的 `rolesApi` 入参对齐）。
