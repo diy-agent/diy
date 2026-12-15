@@ -70,7 +70,7 @@ import {
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
-import { TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
+import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
 import { sourceQuotesOf, unitBoard, unitsContextText, withSourceQuotes } from '@diy-agent/work';
 import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
@@ -2505,32 +2505,53 @@ export async function createDiy2App(opts: {
              * 服务端发不出去」就是这么来的。回包永不含 key 值（账号只有名字与填没填）。
              */
             /**
-             * 压缩策略的**运行配置**（2026-12-09 用户：自动压缩没法测）。
-             *
-             * 只暴露一个数：自动压缩的触发线（token）。默认是「窗口 − max(10%, 16k)」
-             * （几十万），设成 2000 之类的值就能几轮内看见自动压缩真的跑起来。
-             * 落到 `<home>/compact.json`：**重启仍生效**；`null` = 清掉（回到缺省口径）。
+             * 压缩的**运行配置**（系统设置 → 压缩 页）。两个旋钮：
+             *   · `triggerTokens` —— 自动压缩的触发线（token）；null = 按模型窗口推算
+             *     （2026-12-09 用户：默认线几十万，设小值才能测自动压缩）；
+             *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
+             *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
+             * 落到 `<home>/compact.json`：**重启仍生效**；`null` = 复位缺省。
              */
             compact: {
-                get: async () => ({ triggerTokens: config.compact.triggerTokens ?? null }),
+                get: async () => ({
+                    triggerTokens: config.compact.triggerTokens ?? null,
+                    keepTurns: config.compact.keepTurns,
+                }),
                 save: async ({ input }) => {
-                    const value = input.triggerTokens;
-                    const next = value === null || value === undefined ? undefined : Math.floor(value);
-                    if (next !== undefined && !(Number.isFinite(next) && next > 0)) {
-                        throw new Error('触发线要是正整数（或 null = 恢复缺省）');
+                    const triggerIn = input.triggerTokens;
+                    const keepIn = input.keepTurns;
+                    // undefined = 不改这一项；null = 复位到缺省（trigger 按窗口推算 / keepTurns 0）
+                    let triggerTokens = config.compact.triggerTokens;
+                    let keepTurns = config.compact.keepTurns;
+                    if (triggerIn !== undefined) {
+                        const next = triggerIn === null ? undefined : Math.floor(triggerIn);
+                        if (next !== undefined && !(Number.isFinite(next) && next > 0)) {
+                            throw new Error('触发线要是正整数（或 null = 恢复缺省）', {
+                                cause: { code: 'compact/bad-trigger-tokens' },
+                            });
+                        }
+                        triggerTokens = next;
+                    }
+                    if (keepIn !== undefined) {
+                        const next = keepIn === null ? DEFAULT_BUDGET.keepTurns : Math.floor(keepIn);
+                        if (!(Number.isFinite(next) && next >= 0)) {
+                            throw new Error('默认保留轮次要是非负整数（或 null = 恢复缺省 0）', {
+                                cause: { code: 'compact/bad-keep-turns' },
+                            });
+                        }
+                        keepTurns = next;
                     }
                     const file = join(config.home, 'compact.json');
-                    // 写盘 + 立刻改内存（thunk 读的是 config.compact，下一次压缩就用新值）
-                    await writeFile(
-                        file,
-                        `${JSON.stringify(next === undefined ? {} : { triggerTokens: next }, null, 2)}\n`,
-                        'utf8',
-                    );
-                    config.compact = {
-                        ...config.compact,
-                        ...(next === undefined ? { triggerTokens: undefined } : { triggerTokens: next }),
+                    const body = {
+                        ...(triggerTokens === undefined ? {} : { triggerTokens }),
+                        keepTurns,
                     };
-                    return { triggerTokens: config.compact.triggerTokens ?? null };
+                    await writeFile(file, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
+                    // **就地改** config.compact（不是换新对象）：deps.budget 拿的是它的引用，
+                    // 换对象会让已经起来的房间继续读旧值（改了设置要「下一次压缩就生效」）。
+                    config.compact.keepTurns = keepTurns;
+                    config.compact.triggerTokens = triggerTokens;
+                    return { triggerTokens: config.compact.triggerTokens ?? null, keepTurns: config.compact.keepTurns };
                 },
             },
             models: {

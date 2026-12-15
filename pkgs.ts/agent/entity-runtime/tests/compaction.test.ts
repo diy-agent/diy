@@ -16,7 +16,7 @@ const entry = (turn: number, text: string): TranscriptEntry => ({
     turn,
 });
 
-describe('retainTokensForTurns（手工压缩的保留量）', () => {
+describe('retainTokensForTurns（保留轮次的保留量；自动与手工共用）', () => {
     it('从尾往前数轮累加 token；没有轮号的条目各自算一轮', () => {
         const entries = [entry(1, 'x'.repeat(400)), entry(1, 'x'.repeat(400)), entry(2, 'x'.repeat(400))];
         // 保 1 轮 = 最后一条；保 2 轮再多 turn 2 那条
@@ -335,6 +335,78 @@ describe('summary compactor', () => {
 
         expect(result?.summary).toContain('旧摘要内容');
         expect(result?.summarized).toBe(false);
+    });
+});
+
+describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
+    const turnOf = (turn: number, chars = 400): TranscriptEntry => entry(turn, 'x'.repeat(chars));
+
+    it('keepTurns=0（缺省）= 真 0 轮：一条不留', () => {
+        const entries = [turnOf(1), turnOf(2), turnOf(3)];
+        const result = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 0 },
+            windowTokens: 20_000,
+            triggerTokens: 100,
+            turn: 4,
+            turnId: 't4',
+        });
+        expect(result?.dropped).toBe(3);
+        expect(result?.entries).toHaveLength(0);
+    });
+
+    it('keepTurns=2：只保留最后 2 轮（前面都丢）', () => {
+        const entries = [turnOf(1), turnOf(2), turnOf(3), turnOf(4)];
+        const result = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 2 },
+            windowTokens: 20_000,
+            triggerTokens: 100,
+            turn: 5,
+            turnId: 't5',
+        });
+        expect(result?.entries.map((item) => item.turn)).toEqual([3, 4]);
+    });
+
+    it('自动（force=false）与手动（force=true）同一 keepTurns ⇒ 切点一致', () => {
+        const entries = [turnOf(1), turnOf(2), turnOf(3), turnOf(4)];
+        const auto = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 2 },
+            windowTokens: 20_000,
+            triggerTokens: 100,
+            turn: 5,
+            turnId: 't5',
+        });
+        const manual = simpleCompactor.compact({
+            entries,
+            budget: { keepTurns: 2 },
+            turn: 5,
+            turnId: 't5',
+            force: true,
+        });
+        expect(auto).not.toBeNull();
+        expect(manual).not.toBeNull();
+        expect(auto?.dropped).toBe(manual?.dropped);
+        expect(auto?.entries.map((item) => item.turn)).toEqual(manual?.entries.map((item) => item.turn));
+    });
+
+    it('历史 ≤ keepTurns 轮 ⇒ 没有可压的（不压）', () => {
+        const entries = [turnOf(1), turnOf(2)];
+        expect(
+            simpleCompactor.compact({ entries, budget: { keepTurns: 2 }, turn: 3, turnId: 't3', force: true }),
+        ).toBeNull();
+    });
+
+    it('只有旧压缩说明（note）可丢 ⇒ 不压（不空转）', () => {
+        const note: TranscriptEntry = {
+            message: { role: 'user', content: '[更早的 2 条消息已折叠]' },
+            origin: 'note',
+        };
+        const entries = [note, turnOf(3), turnOf(4)];
+        expect(
+            simpleCompactor.compact({ entries, budget: { keepTurns: 2 }, turn: 5, turnId: 't5', force: true }),
+        ).toBeNull();
     });
 });
 

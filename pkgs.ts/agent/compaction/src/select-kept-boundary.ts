@@ -2,10 +2,12 @@
 // 🎯 压缩边界的**唯一判据**（##442，2026-10-27 用户拍板「最大精简」）。
 //
 // ── 算法（只有这三步）──
-//   ① 从最后一条往前累加 token，装到 ≥ `W × 0.16` 为止；
-//   ② 切点往前挪到最近的 **user 消息**；有 turn 字段时再吸附到**轮首**
+//   ① 从最后一条往前累加 token，累到再加就超 `retainTokens` 为止（保留尽可能长的尾段）；
+//      `retainTokens` 缺省 = `W × 0.16`；2026-12-16 起的压缩路径按「最近 keepTurns 轮」换算
+//      （keepTurns=0 → `dropAll` 整段丢）
+//   ② 切点吸附到最近的 **user 消息**；有 turn 字段时再吸附到**轮首**
 //      （消息边界 + 轮首 ⇒ tool call/result 不可能被拆，消息级 ≡ 轮级）；
-//   ③ 压完仍超触发线 ⇒ 不压（空转判据；手动 force = 跳过它）。
+//   ③ 压完仍超触发线 ⇒ 不压（空转判据；`force` / `skipRetainedCheck` 跳过它）。
 //
 // 触发线 = `W − max(W × 0.1, 16000)`（零旋钮：给输出/摘要留 10%，小窗口至少留 16k）。
 //
@@ -98,7 +100,7 @@ const none = (): KeptBoundary => ({ cut: 0, dropped: 0, retainedTokens: 0, kind:
 /**
  * 算保留边界（**唯一判据**）。
  *
- * @param retainTokens 保留量（2026-12-12 起 = 压缩上限：压到总量 ≤ 它；缺省 `W × 0.16`）
+ * @param retainTokens 保留量（缺省 `W × 0.16`；2026-12-16 起的压缩路径按最近 keepTurns 轮换算传进来）
  * @param triggerTokens 触发线 = `W − max(10%W, 16k)`；压完仍超它 ⇒ 不压
  * @param opts.force 手动压缩：跳过「压完仍超触发线」这条（内容再小也要真丢东西）
  * @param opts.dropAll 一条不留（跳过 user/轮首吸附，cut 落在末尾）。只有调用方明确要

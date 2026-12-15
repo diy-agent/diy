@@ -302,4 +302,18 @@ describe('resolveConfig', () => {
         expect(config.tools).toBe('files');
         expect(config.compact).toEqual(DEFAULT_BUDGET);
     });
+
+    it('compact.json 里的 keepTurns / triggerTokens 读进 config.compact（keepTurns 缺省 0）', async () => {
+        const home = tmp();
+        writeFileSync(join(home, 'compact.json'), JSON.stringify({ triggerTokens: 2000, keepTurns: 2 }), 'utf8');
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(config.compact).toEqual({ keepTurns: 2, triggerTokens: 2000 });
+    });
+
+    it('compact.json 的 keepTurns 非法（负数 / 非数字）⇒ 回缺省 0', async () => {
+        const home = tmp();
+        writeFileSync(join(home, 'compact.json'), JSON.stringify({ keepTurns: -1 }), 'utf8');
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(config.compact).toEqual(DEFAULT_BUDGET);
+    });
 });

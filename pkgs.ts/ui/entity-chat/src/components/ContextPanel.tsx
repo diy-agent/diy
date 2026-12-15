@@ -109,7 +109,16 @@ function Row({
     );
 }
 
-export function ContextPanel({ chat, side = 'up' }: { chat: Chat; side?: 'up' | 'down' }) {
+export function ContextPanel({
+    chat,
+    side = 'up',
+    onOpenCompactSettings,
+}: {
+    chat: Chat;
+    side?: 'up' | 'down';
+    /** 跳到宿主的「设置 → 压缩」页（保留轮次 / 触发线在那里改；2026-12-16 用户：面板里给入口） */
+    onOpenCompactSettings?: () => void;
+}) {
     const state = useStore();
     const providers = useProviders();
     const sessions = state.sessions[chat.id] ?? [];
@@ -235,7 +244,21 @@ export function ContextPanel({ chat, side = 'up' }: { chat: Chat; side?: 'up' | 
                             aria-label="压缩时生成摘要"
                         />
                     </label>
-                    {/* 保留量不再是「轮次」：压到 ≤ 压缩上限（2026-12-12 用户裁），滑条已退役 */}
+                    {/* 保留轮次不再放滑条（2026-12-12 滑条退役）：它是全局设置，在「设置 → 压缩」
+                        里改（自动与手工共用同一份）；这里只给入口（2026-12-16 用户：面板里能跳过去） */}
+                    {onOpenCompactSettings === undefined ? null : (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setOpen(false);
+                                onOpenCompactSettings();
+                            }}
+                            title="到「设置 → 压缩」改默认保留轮次 / 触发线"
+                            className="ml-auto text-xs text-muted-foreground hover:text-foreground"
+                        >
+                            压缩配置 →
+                        </button>
+                    )}
                 </div>
 
                 {estimate !== null && (

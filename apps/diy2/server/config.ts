@@ -152,12 +152,11 @@ export interface Diy2Config {
     /** 实例名（`--name`），多实例时人认得出的身份；缺省 null */
     name: string | null;
     /**
-     * 压缩默认保留的轮数（**全局常量**，不来自 argv；值 = `DEFAULT_BUDGET`，现为 0）。
+     * 压缩配置（系统设置页「设置 → 压缩」写 `<home>/compact.json`）。
      *
-     * 两类压缩都读它：
-     *   · 手动 —— 面板滑块的缺省位置；
-     *   · 自动 —— `TurnEngine.budgetWith()` 的兜底值；真触发条件仍是窗口水位
-     *     （窗口 × 0.16 保留 / 窗口 − max(10%,16k) 触发），保留量只是切点处的兜底。
+     *   · `keepTurns` —— 压缩后保留的最近轮数（**默认 0**，= 压到头、一条不留）；
+     *     自动与手工压缩都读它（同一判据）；
+     *   · `triggerTokens` —— 覆盖自动压缩的触发线（token）；undefined = 按窗口推算。
      */
     compact: {
         keepTurns: number;
@@ -532,14 +531,21 @@ export function describeConfig(config: Diy2Config, actualPort?: number): string 
  *
  * 读失败（没有文件 / JSON 坏了）一律当"没配"—— 压缩配置不该挡住启动。
  */
-async function compactOverridesOf(home: string): Promise<{ triggerTokens?: number }> {
+async function compactOverridesOf(home: string): Promise<{ keepTurns?: number; triggerTokens?: number }> {
     try {
         const raw = await readFile(join(home, 'compact.json'), 'utf8');
-        const parsed = JSON.parse(raw) as { triggerTokens?: unknown };
-        const value = parsed.triggerTokens;
-        return typeof value === 'number' && Number.isFinite(value) && value > 0
-            ? { triggerTokens: Math.floor(value) }
-            : {};
+        const parsed = JSON.parse(raw) as { triggerTokens?: unknown; keepTurns?: unknown };
+        const trigger = parsed.triggerTokens;
+        const keep = parsed.keepTurns;
+        return {
+            ...(typeof trigger === 'number' && Number.isFinite(trigger) && trigger > 0
+                ? { triggerTokens: Math.floor(trigger) }
+                : {}),
+            // 0 是合法值（压到头），也是缺省；接受非负整数
+            ...(typeof keep === 'number' && Number.isFinite(keep) && keep >= 0
+                ? { keepTurns: Math.floor(keep) }
+                : {}),
+        };
     } catch {
         return {};
     }

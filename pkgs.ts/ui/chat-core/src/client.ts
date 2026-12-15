@@ -119,12 +119,15 @@ export interface ChatClient {
      */
     compact?(entityId: string, botId: string, options?: { keepTurns?: number; summarize?: boolean }): Promise<CompactOutcome>;
     /**
-     * 压缩的运行配置（自动压缩的触发线）。老服务端没有这一组 ⇒ undefined。
-     * `null` = 恢复缺省（按窗口推算）。
+     * 压缩的运行配置（自动压缩的触发线 + 默认保留轮次）。老服务端没有这一组 ⇒ undefined。
+     * `null` = 恢复缺省（触发线按窗口推算 / 保留轮次 0）。
      */
     compactConfig?: {
-        get(): Promise<{ triggerTokens: number | null }>;
-        save(input: { triggerTokens: number | null }): Promise<{ triggerTokens: number | null }>;
+        get(): Promise<{ triggerTokens: number | null; keepTurns: number }>;
+        save(input: {
+            triggerTokens?: number | null;
+            keepTurns?: number | null;
+        }): Promise<{ triggerTokens: number | null; keepTurns: number }>;
     };
 
     /** 可选：压缩成本预估（只读）：两笔摘要成本（有缓存 / 无缓存）+ 下个请求规模 */

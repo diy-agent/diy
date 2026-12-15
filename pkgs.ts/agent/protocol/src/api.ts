@@ -271,7 +271,12 @@ export const chatApi = RpcSchema.group({
             input: {
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
-                keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                keepTurns: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .optional()
+                    .describe('保留最近几轮（缺省 = 系统设置里的默认保留轮次）'),
                 summarize: z
                     .boolean()
                     .optional()
@@ -289,7 +294,12 @@ export const chatApi = RpcSchema.group({
             input: {
                 id: Id.describe('房间 id'),
                 botId: Id.describe('压哪个 bot 的会话'),
-                keepTurns: z.number().int().min(0).optional().describe('保留最近几轮（缺省 = 全局常量）'),
+                keepTurns: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .optional()
+                    .describe('保留最近几轮（缺省 = 系统设置里的默认保留轮次）'),
                 summarize: z.boolean().optional().describe('是否生成摘要（缺省 true）'),
             },
             output: Any,
@@ -610,11 +620,10 @@ export const linksApi = RpcSchema.group({
  * `FlowHost.recoverActive()`，不存在第二份实现。
  */
 /**
- * 压缩策略的运行配置（2026-12-09 用户：自动压缩没法测）。
- *
- * 只放一个数：**自动压缩的触发线**（token）。缺省由窗口推算（窗口 − max(10%, 16k)），
- * 设一个小值（比如 2000）就能几轮内看见自动压缩真的跑起来 —— 这是给「验证」用的旋钮，
- * 不是日常要调的策略。
+ * 压缩的运行配置（系统设置 → 压缩 页）。两个旋钮：
+ *   · `triggerTokens` —— 自动压缩的触发线（token）；null = 按窗口推算（2026-12-09 用户）；
+ *   · `keepTurns` —— 压缩后保留的最近轮数（默认 0 = 压到头、一条不留）；
+ *     **自动与手工都按它压**（2026-12-16 用户：可调保留轮次 + 两条路同一算法）。
  */
 export const compactApi = RpcSchema.group({
     children: {
@@ -626,7 +635,15 @@ export const compactApi = RpcSchema.group({
                     .int()
                     .positive()
                     .nullable()
-                    .describe('自动压缩的触发线（token）；null = 恢复缺省（按窗口推算）'),
+                    .optional()
+                    .describe('自动压缩的触发线（token）；null = 恢复缺省（按窗口推算）；不传 = 不改'),
+                keepTurns: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .nullable()
+                    .optional()
+                    .describe('压缩后保留的最近轮数（0 = 压到头）；null = 恢复缺省 0；不传 = 不改'),
             },
             output: Any,
         }),
@@ -921,8 +938,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'recovery.list': '启动时可恢复的清单（还有活在排队的房间）',
     'recovery.run': '恢复选中的房间',
     // —— 其它 ——
-    'compact.get': '压缩运行配置（自动压缩的触发线）',
-    'compact.save': '改压缩运行配置（triggerTokens；null = 恢复缺省）',
+    'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
+    'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
     'models.config': '配置页整页快照（含目录里还没接的 provider）',
     'models.saveProvider': '写 provider 段（端点 / 模型覆盖 / 白名单），回整页快照',

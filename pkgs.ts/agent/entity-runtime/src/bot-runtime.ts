@@ -1398,7 +1398,8 @@ export class BotRuntime {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-        const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
+        // 缺省 = 系统设置里的「默认保留轮次」（与自动压缩同一份设置）；没传就用它
+        const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
         /*
          * 默认**不取摘要**（用户 2026-12-09）：
          *
@@ -1570,7 +1571,8 @@ export class BotRuntime {
             compress: async ({ summary, keepTurns }) => {
                 const bot = this.botWithId(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
-                const keep = keepTurns ?? this.compressKeep.get(botId) ?? DEFAULT_BUDGET.keepTurns;
+                const keep =
+                    keepTurns ?? this.compressKeep.get(botId) ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
                 let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
                 try {
                     event = await this.sessionOf(bot).forceCompact({
