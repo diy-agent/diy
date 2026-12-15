@@ -23,7 +23,7 @@ import { installTracing, traceCapText } from './trace';
 import { replaySpool, sendTraceBatch } from './spool';
 import { resolveOtlpAuth } from './otlp';
 import { declareRuntimeEnv } from './runtime-env';
-import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
+import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
 import { listenWithStickyPort } from './listen';

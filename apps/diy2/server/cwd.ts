@@ -10,7 +10,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { Chat } from '@diy-agent/entity-runtime';
+import type { Chat } from '@diy-agent/protocol';
 
 /** 算 cwd 需要的全部外部数据（都是点查，不含遍历） */
 export interface CwdDeps {

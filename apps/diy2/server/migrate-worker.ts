@@ -32,9 +32,9 @@ import {
     MIGRATION_STEPS,
     openStore,
     toolOutputOffloadPlan,
-    verifySessionStorage,
     type MigrationStepEvent,
 } from '@diy-agent/entity-runtime';
+import { verifySessionStorage } from '@diy-agent/agent';
 
 const MARK = '@@';
 

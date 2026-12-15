@@ -16,9 +16,11 @@
         }
     },
     "dependencies": {
+        "@diy-agent/agent": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/jobs": "*",
         "@diy-agent/tools": "*",
+        "@diy-agent/work": "*",
         "ai": "^7.0.173"
     },
     "devDependencies": {

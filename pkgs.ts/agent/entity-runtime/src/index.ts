@@ -1,39 +1,6 @@
-// index.ts —— entity-runtime 的公开出口（切片阶段，先小后大）
-
-export { runAgent, type RunOptions } from '@diy-agent/agent';
-
-// 重试策略（判据 / 预算 / 人话的唯一出处，见该文件头）
-export {
-    BASE_BACKOFF_MS,
-    MAX_BACKOFF_MS,
-    MAX_RETRIES,
-    backoffMsOf,
-    canRetry,
-    retryCauseOf,
-    retryReasonText,
-    stallRetryCauseOf,
-} from '@diy-agent/agent';
-
-// 迁移体系（实现全在 @diy-agent/migration；这里转手是为了老调用方不用改 import）
-export {
-    migrations,
-    migrationPlan,
-    migrationVersion,
-    appliedCount,
-    type MigrationPlanItem,
-    type MigrationVersion,
-    type Migration,
-    type MigrationRuntime,
-} from '@diy-agent/migration';
-export {
-    DEFAULT_BUDGET,
-    retainTokensForTurns,
-    simpleCompactor,
-    type CompactEvent,
-    type Compactor,
-    type TokenUsage,
-    type TranscriptEntry,
-} from '@diy-agent/agent';
+// index.ts —— entity-runtime 的公开出口：只导出本包自己实现的东西。
+// 别的包的符号（@diy-agent/agent / work / migration / model-runtime / protocol）
+// 调用方一律直接从那个包 import（2026-12-15）。
 export {
     JOURNAL_KINDS,
     MIGRATION_STEPS,
@@ -53,22 +20,6 @@ export {
     type UnitStatus,
 } from './db';
 export {
-    SOURCE_QUOTE_MAX_CHARS,
-    sourceQuoteOf,
-    sourceQuotesOf,
-    unitBoard,
-    unitPoolLines,
-    unitsContextValue,
-    unitsContextText,
-    withSourceQuotes,
-    type SourceQuote,
-    type UnitBoard,
-    type UnitBoardRow,
-    type UnitFacts,
-    type UnitsContextText,
-    type UnitsContextValue,
-} from '@diy-agent/work';
-export {
     LINK_KINDS,
     isCoreType,
     isEntityId,
@@ -77,7 +28,6 @@ export {
     newEntityId,
     splitPluginType,
 } from './id';
-export { endItems, endReasonOf, publishable } from '@diy-agent/agent';
 export {
     botLastTurnOf,
     createCachedTurnLookup,
@@ -87,7 +37,6 @@ export {
     outcomeText,
     withTurnFact,
 } from './bot-status';
-export { Projector } from '@diy-agent/agent';
 // 心跳 / 判死（##46）：判据只此一份，看门狗 / 界面 / 单测共用
 export {
     ACTIVITY_SOURCE_TEXT,
@@ -102,11 +51,8 @@ export {
     type BotActivity,
     type StallVerdict,
 } from './activity';
-export { endOpenTurnSpans, withTurnSpan } from '@diy-agent/agent';
 export { BotRuntime, type BotRuntimeDeps } from './bot-runtime';
-export * from '@diy-agent/work';
 
-export type { ChatStatus } from '@diy-agent/agent';
 export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 export { AskGate } from './ask';
 export { toolReminder, type RemindMode } from './units-remind';
@@ -130,81 +76,16 @@ export type {
 // 房间工具集已切到 @diy-agent/room-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
 // 装配方（apps/diy2）直接从那个包拿 buildRoomTools / ChatToolsOptions
 export { createJobRegistry } from './jobs';
-export { TimelineLog, toMessage, type TimelineEntry } from '@diy-agent/agent';
 export { verifyDatabase } from './verify-migrations';
-export {
-    TurnEngine,
-    type SessionDeps,
-    type SessionEvent,
-    type SessionStats,
-    type Turn,
-    type TurnResult,
-} from '@diy-agent/agent';
-export {
-    DEFAULT_MAX_OUTPUT_TOKENS,
-    acceptsImagesOf,
-    defaultModelKeyOf,
-    effectiveVisionModelKeyOf,
-    maxOutputTokensOf,
-    modelConfigPath,
-    modelHome,
-    modelOf,
-    modelProviders,
-    parseModelKey,
-    snapshotAvailable,
-    snapshotPath,
-    type ModelView,
-    type ProviderView,
-} from '@diy-agent/model-runtime';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay } from './stop-scenarios';
-export type {
-    AgentEvent,
-    Author,
-    Bot,
-    BotOutcome,
-    BotRow,
-    BotPhase,
-    Delivery,
-    Chat,
-    ChatEvent,
-    MessageKind,
-    Item,
-} from '@diy-agent/agent';
 export { dayOf, taskDirOf } from './task-dir';
-export {
-    createOutputStore,
-    removeRoomOutputs,
-    toolOutputRelPath,
-    OUTPUT_OFFLOAD_BYTES,
-    TOOL_RESULT_OFFLOAD_CHARS,
-} from '@diy-agent/agent';
-export type { ToolOutputRef } from '@diy-agent/protocol';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
-export {
-    createMemorySessionJournal,
-    createSessionJournal,
-    parseJournal,
-    sessionJournalPath,
-    verifySessionStorage,
-    type JournalSnapshot,
-    type SessionLog,
-} from '@diy-agent/agent';
 export {
     usageSummary,
     type UsageBucket,
     type UsageGroup,
 } from './usage';
 
-// 观测正文的捕获裁决（u7 / u12）：开关三级优先一处定义，装配层与测试都从这里取
-export {
-    capturePlanOf,
-    contentCapturePlanOf,
-    outputAttributesOf,
-    requestAttributesOf,
-} from '@diy-agent/agent';
-
-// 上下文树（按位置分段的 token 估算）：回答「这一轮为什么这么大、是哪一块在涨」
-export { contextTreeOf, turnUsageRowsOf, type ContextTree } from '@diy-agent/agent';
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
 export { defaultBotTraitsOf } from './bot-defaults';

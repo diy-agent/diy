@@ -20,7 +20,8 @@
 
 import { botOf } from '@diy-agent/protocol';
 import { defaultBotTraitsOf } from '@diy-agent/entity-runtime';
-import type { Bot, Chat, Store } from '@diy-agent/entity-runtime';
+import type { Store } from '@diy-agent/entity-runtime';
+import type { Bot, Chat } from '@diy-agent/protocol';
 
 /** 容器自己持有的名字（Chat 没有 name：任务在 `data.title`、项目在 `data.name`） */
 function roomLabel(room: Chat | undefined): string {

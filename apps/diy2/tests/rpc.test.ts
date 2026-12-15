@@ -11,7 +11,8 @@ import { join } from 'node:path';
 import { ChannelClientBinding } from '@diy-agent/rpc';
 import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
 import { StreamHub } from '@diy-agent/chat-transport-rpc';
-import { openStore, type UnitBoard } from '@diy-agent/entity-runtime';
+import { openStore } from '@diy-agent/entity-runtime';
+import type { UnitBoard } from '@diy-agent/work';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 

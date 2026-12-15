@@ -29,7 +29,7 @@ import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
-import type { TokenUsage } from '@diy-agent/entity-runtime';
+import type { TokenUsage } from '@diy-agent/agent';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
 /** 单张图送进 vision 请求前的上限（不落 transcript，但仍是一次请求体） */

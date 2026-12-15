@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { installTracing } from '../server/trace';
-import { withTurnSpan } from '@diy-agent/entity-runtime';
+import { withTurnSpan } from '@diy-agent/agent';
 
 /** 等一个条件成立（并发跑时「立刻断言」会输给真实的网络/IO 时序） */
 async function waitFor(cond: () => boolean, timeoutMs = 8_000): Promise<void> {

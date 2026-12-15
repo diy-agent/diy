@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { contentCapturePlanOf } from '@diy-agent/entity-runtime';
+import { contentCapturePlanOf } from '@diy-agent/agent';
 import { declareRuntimeEnv, tildify } from '../server/runtime-env';
 
 describe('declareRuntimeEnv', () => {

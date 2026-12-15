@@ -36,7 +36,7 @@ import {
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
 import { FileSpanExporter } from '@diy-agent/log';
-import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/entity-runtime';
+import { contentCapturePlanOf, endOpenTurnSpans } from '@diy-agent/agent';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';

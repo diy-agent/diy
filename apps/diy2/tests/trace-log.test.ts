@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { installAppLog, type AppLog } from '../server/log';
-import { withTurnSpan } from '@diy-agent/entity-runtime';
+import { withTurnSpan } from '@diy-agent/agent';
 
 const home = mkdtempSync(join(tmpdir(), 'diy2-trace-log-'));
 const spans = new InMemorySpanExporter();

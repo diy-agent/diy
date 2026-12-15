@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { installTracing } from '../server/trace';
-import { withTurnSpan } from '@diy-agent/entity-runtime';
+import { withTurnSpan } from '@diy-agent/agent';
 
 describe('installTracing → OTLP', () => {
     it('diy2.turn span 能从 /v1/traces 发出去（带 turnId 属性）', async () => {
