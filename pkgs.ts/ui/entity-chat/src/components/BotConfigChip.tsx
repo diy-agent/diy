@@ -7,8 +7,10 @@
 // L1 = 底栏两枚 chip：`account@provider/model` 与 effort；
 // 模型按钮 → ModelSelectPanel（同构搜索表格）；effort 按钮 → 小面板（档位 + 去配置页）。
 
-import { ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react';
 import * as React from 'react';
+
+import { Button } from '@diy-agent/ui-shadcn';
 
 import type { Chat } from '../model';
 import { modelConfig } from '../modelConfig';
@@ -52,20 +54,28 @@ export function profileOfRoom(room: Chat, roles: readonly BotProfile[]): BotProf
     return roles.find((item) => item.id === room.botId) ?? roles.find((item) => item.type === room.type);
 }
 
+/** 模型键拆两段展示：`account@provider` 小字 + `model` 大字（一级视觉） */
+function splitModelKey(key: string): { prefix: string; model: string } {
+    const slash = key.lastIndexOf('/');
+    if (slash <= 0 || slash === key.length - 1) return { prefix: '', model: key };
+    return { prefix: key.slice(0, slash), model: key.slice(slash + 1) };
+}
+
 /**
- * 会话模型面板顶部的那一条（2026-12-15，模型粘性）：
+ * 会话模型面板顶部的「当前模型 ↔ 缺省模型」对照卡（2026-12-15，u4 视觉重做）。
  *
- *   `当前模型 xxx  →  缺省模型 yyy（点开去配置页）  [重置为缺省]`
- *
- * · 箭头 = 「把当前模型设为缺省模型」（写 `model.yaml` 的 `defaultModel`）——
- *   新会话以后用它；已有会话各自快照了模型，不会被改。
- * · 缺省模型可点 = 跳到设置 → 模型页去改（宿主给导航回调；没给就不画成链接）。
- * · 「重置为缺省」= 把这一个会话的模型恢复成当前缺省（仍是快照，后续改缺省不影响它）。
+ * 两个模型是这块面板的**一级视觉**（大号等宽模型名 + 卡片底 + 高对比）；搜索与表格压在下面。
+ * 中间两颗按钮是两个方向的赋值：
+ *   · ←（上）把缺省赋值给当前：本会话回到当前缺省（仍是快照，后续改缺省不影响它）；
+ *   · →（下）把当前赋值给缺省：写 `model.yaml` 的 `defaultModel`（新会话沿用；已有会话各自快照了，不被改）。
+ * 两者相等时两颗都禁用 —— 没有可赋的值。
+ * 缺省卡右上角的「去配置」跳设置 → 模型页（宿主给回调；不给就不画）。
  */
 export function SessionModelHead({
     current,
     defaultKey,
     busy = false,
+    error,
     onSetDefault,
     onResetDefault,
     onOpenDefaultConfig,
@@ -73,49 +83,114 @@ export function SessionModelHead({
     current: string;
     defaultKey: string;
     busy?: boolean;
+    /** 写缺省失败的原因（+ 面板开着时没有别处可看，就摆在这里） */
+    error?: string;
     onSetDefault: () => void;
-    onResetDefault?: () => void;
+    onResetDefault: () => void;
     onOpenDefaultConfig?: () => void;
 }) {
     const same = current !== '' && current === defaultKey;
-    const defaultLabel = defaultKey === '' ? '未设置' : defaultKey;
+    const currentParts = splitModelKey(current === '' ? '未配置' : current);
+    const defaultParts = splitModelKey(defaultKey === '' ? '未设置' : defaultKey);
     return (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-xs">
-            <span className="text-muted-foreground">当前模型</span>
-            <code className="break-all font-mono text-foreground">{current === '' ? '未配置' : current}</code>
-            <button
-                type="button"
-                disabled={busy || same || current === ''}
-                onClick={onSetDefault}
-                title="把当前模型设为缺省模型（新会话用它；已有会话不受影响）"
-                aria-label="把当前模型设为缺省模型"
-                className="rounded border border-border px-1.5 py-0.5 font-mono text-muted-foreground hover:bg-muted disabled:opacity-40"
-            >
-                →
-            </button>
-            <span className="text-muted-foreground">缺省模型</span>
-            {onOpenDefaultConfig === undefined ? (
-                <span className="font-mono">{defaultLabel}</span>
+        <div className="rounded-xl border border-border bg-muted/30 p-3">
+            <div className="flex items-stretch gap-2">
+                <div className="min-w-0 flex-1 rounded-lg bg-card px-3 py-2 ring-1 ring-foreground/10">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-muted-foreground">当前模型</span>
+                        <span className="text-xs text-muted-foreground/70">本会话</span>
+                    </div>
+                    <div className="mt-1 min-w-0">
+                        {currentParts.prefix === '' ? null : (
+                            <span
+                                className="block truncate font-mono text-xs text-muted-foreground"
+                                title={current}
+                            >
+                                {currentParts.prefix}
+                            </span>
+                        )}
+                        <code
+                            className="block truncate font-mono text-base font-semibold text-foreground"
+                            title={current}
+                        >
+                            {currentParts.model}
+                        </code>
+                    </div>
+                </div>
+
+                <div
+                    className="flex shrink-0 flex-col items-center justify-center gap-1"
+                    role="group"
+                    aria-label="模型赋值"
+                >
+                    <Button
+                        variant="secondary"
+                        size="icon"
+                        disabled={busy || same || defaultKey === ''}
+                        onClick={onResetDefault}
+                        title="把缺省赋值给当前（重置本会话）"
+                        aria-label="把缺省模型赋值给当前模型"
+                        className="border-foreground/20 text-foreground"
+                    >
+                        <ArrowLeft aria-hidden />
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        size="icon"
+                        disabled={busy || same || current === ''}
+                        onClick={onSetDefault}
+                        title="把当前赋值给缺省（新会话沿用）"
+                        aria-label="把当前模型赋值给缺省模型"
+                        className="border-foreground/20 text-foreground"
+                    >
+                        <ArrowRight aria-hidden />
+                    </Button>
+                </div>
+
+                <div className="min-w-0 flex-1 rounded-lg bg-card px-3 py-2 ring-1 ring-foreground/10">
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-baseline gap-1.5">
+                            <span className="text-xs font-medium text-muted-foreground">缺省模型</span>
+                            <span className="text-xs text-muted-foreground/70">新会话</span>
+                        </span>
+                        {onOpenDefaultConfig === undefined ? null : (
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={onOpenDefaultConfig}
+                                title="打开缺省模型配置页"
+                                aria-label="打开缺省模型配置页"
+                                className="-my-1 text-muted-foreground"
+                            >
+                                去配置
+                                <ChevronRight aria-hidden />
+                            </Button>
+                        )}
+                    </div>
+                    <div className="mt-1 min-w-0">
+                        {defaultParts.prefix === '' ? null : (
+                            <span
+                                className="block truncate font-mono text-xs text-muted-foreground"
+                                title={defaultKey}
+                            >
+                                {defaultParts.prefix}
+                            </span>
+                        )}
+                        <code
+                            className="block truncate font-mono text-base font-semibold text-foreground"
+                            title={defaultKey}
+                        >
+                            {defaultParts.model}
+                        </code>
+                    </div>
+                </div>
+            </div>
+            {error === undefined ? (
+                <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    当前模型 = 本会话在用的；缺省模型 = 新会话创建时复制的那一份（改它不影响已有会话）。
+                </p>
             ) : (
-                <button
-                    type="button"
-                    onClick={onOpenDefaultConfig}
-                    title="打开缺省模型配置页"
-                    className="break-all font-mono underline decoration-dotted underline-offset-2 hover:text-foreground"
-                >
-                    {defaultLabel}
-                </button>
-            )}
-            {onResetDefault === undefined || same ? null : (
-                <button
-                    type="button"
-                    disabled={busy || defaultKey === ''}
-                    onClick={onResetDefault}
-                    title="把这个会话的模型重置为当前缺省模型"
-                    className="ml-auto text-muted-foreground hover:text-foreground disabled:opacity-40"
-                >
-                    重置为缺省
-                </button>
+                <p className="mt-2 text-xs leading-relaxed text-destructive">保存失败：{error}</p>
             )}
         </div>
     );
@@ -235,6 +310,7 @@ export function BotConfigChip({
                             current={currentKey}
                             defaultKey={defaultKey}
                             busy={busy}
+                            {...(error === undefined ? {} : { error })}
                             onSetDefault={setAsDefault}
                             onResetDefault={resetToDefault}
                             {...(onOpenModelSettings === undefined
