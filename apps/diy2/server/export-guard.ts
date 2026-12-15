@@ -109,10 +109,12 @@ export function isPermanentExportError(error: unknown): boolean {
 
 /** 错误 → 一句话（挂起原因显示在服务处；太长截断） */
 function describeError(error: unknown): string {
+    // 失败回执偶尔不带 error（ExportResult 只有 code）—— 不写「undefined」给人看
+    if (error === undefined || error === null) return '外送失败（没有错误信息）';
     const raw =
         error instanceof Error
             ? error.message
-            : typeof error === 'object' && error !== null && 'message' in error
+            : typeof error === 'object' && 'message' in error
               ? String((error as { message: unknown }).message)
               : String(error);
     const one = raw.replace(/\s+/g, ' ').trim();
@@ -243,7 +245,7 @@ export function exportGuardOf(home: string, signal: ExportSignal, name: string):
     return registry.get(home)?.get(`${signal}:${name}`);
 }
 
-/** 服务处用：这个数据根下全部出口的状态（稳定顺序：traces 在前，按名字） */
+/** 服务处用：这个数据根下全部出口的状态（稳定顺序：按 id 字典序，`logs:*` 在 `traces:*` 前） */
 export function listExportStatuses(home: string): ExportStatus[] {
     const byId = registry.get(home);
     if (byId === undefined) return [];

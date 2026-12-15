@@ -88,6 +88,12 @@ describe('G2 暂态失败连续 maxFailures 次才挂起', () => {
         expect(guard.status().health).toBe('ok');
     });
 
+    it('失败回执没带 error 时不把人话写成 undefined', () => {
+        const { guard } = makeGuard();
+        guard.recordFailure(undefined);
+        expect(guard.status().message).toBe('外送失败（没有错误信息）');
+    });
+
     it('429 / 408 算暂态（限流 / 超时，下次再试比丢掉强）', () => {
         expect(isPermanentExportError(new HttpExportError(429, 'HTTP 429'))).toBe(false);
         expect(isPermanentExportError(new HttpExportError(408, 'HTTP 408'))).toBe(false);
