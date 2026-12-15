@@ -26,10 +26,9 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
-import { acceptsImagesOf, publishSpecVersion, seedBuiltinSpecs, specsRoot } from '@diy-agent/entity-runtime';
+import { acceptsImagesOf } from '@diy-agent/entity-runtime';
 import { buildRoomTools } from '@diy-agent/room-tools';
 import type { RunCodeHost } from '@diy-agent/room-tools';
-import { BUILTIN_FLOWS, BUILTIN_SPEC_NAMES, createFlowHost } from './flow';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -66,12 +65,11 @@ import {
     skillCatalogOf,
     sourceQuotesOf,
     unitBoard,
-    validateStages,
     unitsContextText,
     usageSummary,
     withSourceQuotes,
 } from '@diy-agent/entity-runtime';
-import type { CompactEvent, FlowRun, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
+import type { CompactEvent, BotRuntimeDeps, ChatEvent, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -553,17 +551,6 @@ function adoptDerived(spec: Chat): void {
     if (dir !== undefined && spec.data['taskDir'] !== dir) spec.data['taskDir'] = dir;
 }
 
-/**
- * 这个房间里能不能「再起一个工作流」（u35）。
- *
- * 工作流房里跑的是某个阶段的执行者 —— 给它 `start_workflow` 工具等于允许套娃：
- * 人看到的是「我在跑的工作流自己又开了一条」，而动因藏在它的某一轮里。
- * 判据按房间类型收，而不是靠提示词嘱咐「别这么做」。
- */
-export function allowsStartWorkflow(type: Chat['type']): boolean {
-    return type !== 'workflow';
-}
-
 function botOf(spec: Chat): BotRuntime {
     let actor = bots.get(spec.id);
     if (actor === undefined) {
@@ -595,79 +582,11 @@ function botOf(spec: Chat): BotRuntime {
                 broadcast(spec.id, event);
                 // turn 起停 = 全实例「谁在跑」的开销点：标题栏那颗图标与侧栏每一行都靠这个
                 if (event.kind === 'running') broadcastActivity();
-                /*
-                 * 工作流的接力钩子（2026-12-05 修回）。
-                 *
-                 * 迁移 051 删旧表时这里被摘掉了，注释写着「新版由 submit_step_result 驱动」。
-                 * 那句话只对「bot 交了结论」的场景成立 —— 不交结论时整条链就断了：
-                 * 实测 fl-01a2457a 的 bot 跑了 34 分钟一直没调 submit_step_result，
-                 * 于是 run 永远停在原地。
-                 *
-                 * 现在把它接回来，但**语义变了**：不猜「下一步该谁」，只把「这一轮结束了」
-                 * 这个事实交给引擎，由引擎看 run 状态决定（见 `onTurnEnd`）。
-                 */
-                if (event.kind === 'turn.end' && spec.type === 'workflow') {
-                    void flowOf()
-                        .onTurnEnd({ chatId: spec.id, botId: event.botId, reason: String(event.reason) })
-                        .catch((error: unknown) => {
-                            console.warn(
-                                `[flow] turn.end 处理失败：${error instanceof Error ? error.message : String(error)}`,
-                            );
-                        });
-                }
             },
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
-            // 与 `flow.templates` / `flow.specList` 同一份清单（u245）：磁盘上的自定义 spec 也要能派活
-            flowTemplates: () => specChoices(),
-            // bot 的「讨论 → 拆分 → 启动工作流」出口（2026-12-04）。
-            // 与斜杠命令走同一个 start：units 就是工作项，originRoomId 让任务房留卡。
-            startWorkflow: async (input) => {
-                /*
-                 * bot 的「讨论 → 启动」出口（2026-12-04 改到新版 flow）。
-                 *
-                 * 输入形状是需求边界（title / templateId / objective / requirements），映射成新模型：
-                 * **一个 run 一个单元** —— objective + requirements 合成需求正文 `doc`，
-                 * 每条需求变成一条验收项 `acceptance`。
-                 *
-                 * 工具原本还有一个 `items`（工作项分解，带 covers）。它在 2026-12-06 已从工具上删掉：
-                 * 新模型没有工作项矩阵（表在迁移 051 删了，`flow_step_runs` 也没 unit_id），
-                 * 收到也只能丢 —— 留着它只会让模型白想一遍分解。见 docs/plans/2026-12-06-workitem-vs-goal.md。
-                 */
-                const doc = [
-                    input.objective.trim(),
-                    '',
-                    ...input.requirements.map((need) => `- ${need.title}（验收：${need.accept}）`),
-                ].join('\n');
-                const started = await flowOf().start({
-                    // 这条入口的输入契约仍叫 taskId（requirements 形状，旧客户端用）
-                    ownerId: input.taskId,
-                    title: input.title,
-                    /*
-                     * 未知 spec **不静默回落**（2026-12-06 u151 修）。
-                     *
-                     * 早先写的是 `input.templateId in FLOW_TEMPLATE_NAMES ? input.templateId : 'dev-review'`
-                     * —— 只在两个内置 id 里验，用户改过自己的 spec 之后就等于「传谁的都跑 dev-review」，
-                     * 而且一声不吭。校验交给 flow.start（它知道库里有哪几条），这里原样透传。
-                     */
-                    specId: input.templateId,
-                    doc,
-                    acceptance: input.requirements.map((need) => `${need.title}（验收：${need.accept}）`),
-                });
-                return { runId: started.runId, chatId: started.chatId };
-            },
-            // 工作流步骤的结构化出口：工具调用直达引擎，不再解析正文（2026-12-01）
-            stepReport: (input) => {
-                // 只有新版 flow 的 room 会调这个工具（旧模型已下线）
-                if (store.flowRunByRoom(input.chatId) === undefined) return;
-                void flowOf()
-                    .report(input)
-                    .catch((error: unknown) => {
-                        console.error(`[flow] 结论处理失败：${error instanceof Error ? error.message : String(error)}`);
-                    });
-            },
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
@@ -722,15 +641,6 @@ function botOf(spec: Chat): BotRuntime {
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
         };
-        /*
-         * **工作流房不给「再起一个工作流」的工具**（u35）。
-         *
-         * 2026-12-04 起「起工作流」是 bot 的一个工具（`start_workflow`），而工作流房里的 bot
-         * 是那个阶段的执行者 —— 它能看见这个工具的话，会在执行阶段里另起一条 run（套娃），
-         * 而人看到的是「我在跑的工作流自己又开了一条」。所以按房间类型收掉，
-         * 而不是靠提示词嘱咐它「别这么做」。
-         */
-        if (!allowsStartWorkflow(spec.type)) delete deps.startWorkflow;
         actor = new BotRuntime(deps);
         bots.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
@@ -741,122 +651,6 @@ function botOf(spec: Chat): BotRuntime {
     return actor;
 }
 
-/**
- * 可选的 spec 清单（**唯一一份**）：给 bot 的 `start_workflow` 与 `flow.templates` 共用。
- *
- * 为什么不再只回内置模版（2026-12-11，u245 实测踩到）：`start_workflow` 的
- * `templates()` 以前直接列 `BUILTIN_SPEC_NAMES`，于是**自己刚在磁盘上写好的 spec 反而用不了**
- * —— 工具报「没有这个工作流模板：cleanup（可用的：dev-review / dev-review-pr）」，
- * 而 `flow.specList` 里明明有它。两个列表各读一处源，就必然对不上。
- *
- * 现在与 `specList` 走**同一条路**：磁盘最新版 → 库 → 内置（`listSpecIds` + `specOf`）。
- * 读不出来的（目录坏了 / 解析失败）退回 id 当名字，不让整个列表炸掉。
- */
-function specChoices(): { id: string; name: string }[] {
-    return flowOf()
-        .listSpecIds()
-        .map((id) => {
-            try {
-                return { id, name: flowOf().specOf(id).name };
-            } catch {
-                return { id, name: id };
-            }
-        });
-}
-
-/** 新版工作流宿主（单单元 + 阶段序列，2026-12-04）：与旧的并存，写 flow_runs */
-let flowHostInstance: ReturnType<typeof createFlowHost> | undefined;
-function flowOf(): ReturnType<typeof createFlowHost> {
-    flowHostInstance ??= createFlowHost({
-        store,
-        home: config.home,
-        botOf,
-        newEntityId,
-        sayAsBot: async (chatId, botId, text, meta) => {
-            let actor = bots.get(chatId);
-            // 成员自愈（2026-12-05 实测踩到）：成员现在由 `membersOf` 现派生（2026-12-10 删了
-            // `room_members`），所以只要重建 actor 就能拿到最新名单 —— 不再需要「先写库再重建」。
-            if (actor === undefined || actor.member(botId) === undefined) {
-                const room = store.listChats().find((item) => item.id === chatId);
-                if (room !== undefined) {
-                    bots.delete(chatId);
-                    actor = botOf(room);
-                }
-            }
-            if (actor === undefined) return;
-            const bot = actor.member(botId);
-            if (bot === undefined) {
-                console.warn(`[flow] 发不出去：${botId} 不在房间 ${chatId}`);
-                return;
-            }
-            await actor.say({
-                text: `@${bot.name} ${text}`,
-                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
-                kind: 'system',
-                recipients: [bot.id],
-                scope: 'public',
-                ...(meta === undefined ? {} : { workflow: meta }),
-                awaitRecipients: false,
-            });
-        },
-        /*
-         * 事件消息（进上下文但不叫醒）—— 与账本 / journal 事件同一条通道 `sayEvent`。
-         *
-         * 与 `saySystem` 分开的理由见 FlowHostDeps 的注释：`saySystem` 是「给界面看的通知」，
-         * 这个是「环境变了，模型下一轮要看到」。workflow 的 spec 推送用它（用户 2026-12-06 选）。
-         */
-        saySystemEvent: async (chatId, text) => {
-            const actor = bots.get(chatId);
-            if (actor === undefined) return;
-            await actor.sayEvent({
-                text,
-                author: { id: 'system:workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
-            });
-        },
-        saySystem: async (chatId, text) => {
-            const actor = bots.get(chatId);
-            if (actor === undefined) return;
-            await actor.say({
-                text,
-                author: { id: 'workflow', name: '工作流', color: '#a1a1aa', role: 'system' },
-                kind: 'system',
-                scope: 'ui',
-                quiet: true,
-            });
-        },
-        sayHuman: async (chatId, text) => {
-            const actor = bots.get(chatId);
-            if (actor === undefined) return;
-            // `role` **必须显式给 human**：信封的 `chat[].from` 就靠它（缺了会被当成 agent，
-            // 于是模型把工作流代发的人类指令看成“另一个 bot 说的”）。原先这里是 `as never` 敷衍掉的。
-            await actor.say({
-                text,
-                author: { id: 'human:我', name: '我', color: '#f59e0b', role: 'human' },
-                quiet: true,
-            });
-        },
-        updateChatData: (chatId, data) => {
-            const actor = bots.get(chatId);
-            if (actor === undefined) return;
-            actor.update({ data });
-        },
-        refreshChat: (chatId) => {
-            const room = store.listChats().find((item) => item.id === chatId);
-            if (room === undefined) return;
-            bots.delete(chatId);
-            botOf(room);
-        },
-        isChatBusy: (chatId) => bots.get(chatId)?.busy() === true,
-        // 判死的「真实心跳」：这个房间最后一条消息的时刻。
-        // 拿 step.updated_at 计时不行 —— 它只在 launch() 写一次，bot 干多久都不动
-        // （2026-12-05 实测：bot 一直在干活，却在第 6 分钟被判「没动静」）。
-        lastActivityOf: (chatId) => store.lastItemAtByRoom([chatId])[chatId],
-        cancelTurn: (chatId) => {
-            bots.get(chatId)?.cancel();
-        },
-    });
-    return flowHostInstance;
-}
 
 /**
  * 账本里的一条 → 界面画的那一条（`diy2.jobs.list` 的项）。
@@ -963,21 +757,6 @@ function requireBot(id: string): BotRuntime {
     return actor;
 }
 
-/**
- * 工作流房间 → 它对应的 run（`flow_runs` 那一行）。非工作流房间 / 数据没跟上 → undefined。
- *
- * **只在这一个函数里认 `room.data` 的字段名**（2026-12-06 评审的回归根因）：
- * 原先 chat.send 里两处各写一遍 `actor.spec.data as { flowRunId?: string }`，投影改名成
- * `runId` 之后它们读到的恒为 `undefined` —— 于是**在工作流房间不带 @ 说话会退回任务助手**、
- * @ 人的成员自愈也不再跑，而类型系统一声没吭（`as` 断言把不存在的键变成了合法的 `undefined`）。
- * 现在两个名字都认（投影那边也两个都写），改名只需要改这里一处。
- */
-export function flowRunOfRoom(store: Pick<Store, 'flowRunOf'>, room: Chat): FlowRun | undefined {
-    if (room.type !== 'workflow') return undefined;
-    const id = room.data['runId'] ?? room.data['flowRunId'];
-    if (typeof id !== 'string' || id === '') return undefined;
-    return store.flowRunOf(id);
-}
 
 /** 房间的显示名：任务标题 / 项目名（Chat 自己没有 name，见 protocol 里那段注释） */
 function roomTitleOf(room: Chat): string {
@@ -1080,34 +859,6 @@ const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
  */
 const RECOVERY_STALE_MS = 2 * 60 * 1000;
 
-/**
- * 看门狗的停止函数（`resume()` 里起，重复 resume 时先停旧的再起新的）。
- *
- * 为什么要在意重复：`resume()` 不是只调一次的地方（测试、以及将来可能的「热重启续跑」），
- * 每次起一条新定时器而不停旧的，会变成 N 条回路同时扫同一批 run。
- */
-let stopWatchdog: (() => void) | undefined;
-
-/**
- * 起看门狗（**不受 `--resume` 开关控制**，与 `resume()` 平级、由入口无条件调用）。
- *
- * 为什么不能塞进 `resume()`：`resumeIfEnabled` 在 `--resume off`（lab 缺省）时整个跳过，
- * 于是看门狗一起不启动 —— 实测 lab 重启后那条卡了两小时的 run 依旧 `running`，
- * 代码明明写好了却没跑起来。
- *
- * 为什么「收口卡死」不该算续跑：续跑是**替人把没做完的事推下去**（会发指令、会动分支），
- * 拿生产库副本起来时必须能关掉；而收口是**把已经不存在的执行主体标成事实**
- * （房间不忙 + 超窗口才动手），它不推进任何东西，关掉只会让界面一直显示「在跑」。
- * 两者风险不同，不该共用一个开关。
- */
-function startFlowWatchdog(): void {
-    stopWatchdog?.();
-    try {
-        stopWatchdog = flowOf().startWatchdog();
-    } catch (error) {
-        log.warn('看门狗启动失败（不影响启动）', { error: (error as Error).message });
-    }
-}
 
 async function resume(): Promise<void> {
     // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
@@ -1173,21 +924,6 @@ async function resume(): Promise<void> {
     await recoverAll(bots, (chatId, error) => {
         log.warn('续跑房间失败', { chatId, error: (error as Error).message });
     });
-    /*
-     * 把活跃的工作流挂回来（2026-12-05）。
-     *
-     * 放在房间续跑之后：`recoverActive` 要问「房间忙不忙」来判该不该推，
-     * 而那个信号来自房间的 session —— 房间没恢复完就问，会得到「都不忙」的错误结论。
-     *
-     * 为什么需要这一步：以前工作流没有任何「加载」入口，推进只发生在
-     * `start` / `report` / 人点按钮这几个瞬间。进程一重启，库里 `running` 的 run
-     * 就再也没人管了 —— 界面看到的是永远「处理中」。
-     *
-     * **注意它在 `resume()` 里面**：`recoverActive` 会重新给 bot 发指令（`tick`），
-     * 和续跑未投递消息是同一类会「动手」的活。lab 拿生产库副本起来时必须一起被
-     * `--resume off` 挡住，否则两个实例各推各的、动同一个分支（`resume.ts` 的由来）。
-     */
-    flowOf().recoverActive();
 }
 
 // 装配动作（bootstrap + 草稿清理）在 `createDiy2App` 里做：顶层语句等于「import 即启动」，
@@ -1236,33 +972,6 @@ function domainRowOf(room: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
  * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
  */
 function membersOf(chatId: string, type: string): string {
-    /*
-     * **工作流房间 = 单 bot（2026-12-08 用户裁：保持默认为单一 bot 形式）**。
-     *
-     * 旧口径（2026-12-05）是「阶段 bot 各占一个席位 + 任务 bot 当 owner」，那来自当时
-     * 「一个节点一个 bot」的设计。u198 已裁定「一 room 一 bot：节点只是同一个 bot 的不同要求」
-     * （`use: owner` 默认），于是阶段之间**没有区分执行者的必要**，成员表也就不该再按阶段展开：
-     *
-     *   · `run.bots` 里那些 id 可能全指向同一个 bot（默认），展开只会重复；
-     *   · 旧 run 的快照里还是「每阶段一个 bot」，bot 行删了之后 `rows.get()` 拿不到 ——
-     *     那就会返回一批只有 id、没有 profileId 的成员，@ 列表显示 `bot-fl-xxx:dev` 这种原名；
-     *   · 判据应当取自**现实**：这个 room 现在到底还活哪个 bot。
-     *
-     * 所以这里**只给 owner 一个** —— 与 `start()` / `reconcileStageBots()` 写入的那一份
-     * 必须完全一致，否则两边各算一套：`start()` 存 1 个、这里现拼 2 个，`chat.list`
-     * 就会变回多 bot（`spec.members` 正是用它覆盖的）。
-     */
-    if (type === 'workflow') {
-        const run = store.flowRunByRoom(chatId);
-        if (run !== undefined) {
-            /*
-             * 一房一 bot（2026-12-11）：阶段 bot 已经不存在，成员就是 owner bot。
-             * owner 拿不到（归属被删）→ 空成员（房间仍然存在，只是没人应答）。
-             */
-            const owner = store.ensureBot(run.ownerType, run.ownerId);
-            return owner ?? chatId;
-        }
-    }
     const own = store.listBots().find((bot) => bot.domainId === chatId);
     if (own !== undefined) return own.id;
     return store.ensureBot(type, chatId);
@@ -1737,17 +1446,6 @@ export interface Diy2App {
     /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
     resume: () => Promise<void>;
     /**
-     * 起看门狗：定时收口「房间不忙且超窗口」的执行。
-     *
-     * **与 `resume` 分开、且不受 `--resume` 开关控制**：`resume` 会发指令、会动分支，
-     * 拿生产库副本起来时必须能关；看门狗只把「已经没有执行主体」这个事实写进库，
-     * 不推进任何东西。两者风险不同，不该共用一个开关（实测：塞在 resume 里时
-     * lab 缺省 `--resume off`，看门狗整个不启动，卡两小时的 run 依旧显示「在跑」）。
-     */
-    startWatchdog: () => void;
-    /** 停看门狗（`close` 时顺手调；测试收尾用） */
-    stopWatchdog: () => void;
-    /**
      * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
      * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
      */
@@ -2079,27 +1777,6 @@ export async function createDiy2App(opts: {
      */
     const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.activeBatchOf(taskId));
 
-    /*
-     * 内置模版 → 生产目录（2026-12-06 u164/u165，用户定的模型）。
-     *
-     *   「内置流程发布后的app是没办法直接改动git库的，所以内置的才是模版，初始化时把模版
-     *     复制到生产环境目录 …~/.diy2/flow/specs/<每个定义放到一个目录>/版本/yaml文件」
-     *
-     * 幂等：判据是「这个 spec 一个版本目录都没有」——**不是**「目录不存在」。
-     * 用户改过它（于是有 2/、3/）就不能再拿模版盖回去。
-     *
-     * ★ 为什么放在装配段而不是 `resume()` 里：**它不动 bot**，只是把本地文件种上。
-     *   放 resume 里会被 `--resume off` 一起挡住 —— lab 就是这么起的，于是「初始化」
-     *   在 lab 上从来没跑过（第一次接的时候实测：磁盘上什么都没有，日志也没那行）。
-     *   resume 挡的是「两个实例各推各的、动同一个分支」这类动手的活，种文件不属于那类。
-     */
-    bootStage('seedSpecs', () => {
-        const seeded = seedBuiltinSpecs(config.home, BUILTIN_FLOWS);
-        if (seeded.seeded.length > 0) {
-            log.info(`[flow] 内置模版已初始化到 ${specsRoot(config.home)}：${seeded.seeded.join(' / ')}`);
-        }
-        return seeded;
-    });
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
      *
@@ -2527,42 +2204,11 @@ export async function createDiy2App(opts: {
                     // 发言前先把成员同步一遍：老 run 的成员是启动那会儿的快照（见 syncMembers）。
                     // 同步会删掉内存里那份 actor 重建（refreshRoom），所以必须重新取一次 ——
                     // 拿着旧引用去 say，路由读的还是旧成员表（实测：成员补上了，回执仍「没有接收人」）。
-                    /*
-                     * 工作流房间的成员自愈（2026-12-05 用户：「@ 不出来，只看到工作流助手」）。
-                     * 原来这里调旧引擎的 `syncMembers` —— 它按**已删的** workflow_runs 重算成员，
-                     * 于是把阶段 bot 全删光、只剩任务 bot。新版按 flow_runs.bots 补齐（只补缺，不动已有）。
-                     */
-                    if (actor.spec.type === 'workflow') {
-                        const run = flowRunOfRoom(store, actor.spec);
-                        if (run !== undefined) {
-                            /*
-                             * `membersOf` 已经把「这个房的成员」算全了（workflow ⇒ owner，
-                             * 拿不到 owner 才退回还活着的阶段 bot），所以不再「先写库再重建」：
-                             * 名单变了就直接推给内存里的 actor（2026-12-10，`room_members` 已删）。
-                             */
-                            const botId = membersOf(input.id, 'workflow');
-                            if (!sameMembers(actor.spec.botId, botId)) actor.syncBot(botId);
-                        }
-                    }
-                    /*
-                     * **默认对话对象 = 当前节点的 bot**（用户 2026-12-05：这不是工作流特性，是原来就有的）。
-                     * 旧版从 room.data 的 cursor/stepBots 取，新版 flow 的状态在 flow_runs 里，
-                     * 所以这段一直取到 undefined —— 人在工作流房间说话没人应答（2026-12-03 踩过）。
-                     * 带「@」= 特指，交回正常路由。
-                     */
-                    const stepBot = ((): string | undefined => {
-                        if (actor.spec.type !== 'workflow' || text.includes('@')) return undefined;
-                        const run = flowRunOfRoom(store, actor.spec);
-                        if (run === undefined || run.currentStage === null) return undefined;
-                        // 一房一 bot：当前阶段的执行者就是 run 的唯一 bot
-                        return run.botId === '' ? undefined : run.botId;
-                    })();
                     void actor
                         .say({
                             text,
                             author: HUMAN,
                             attachments,
-                            ...(stepBot === undefined ? {} : { recipients: [stepBot] }),
                         })
                         .catch((error: unknown) => {
                             broadcast(input.id, {
@@ -2733,8 +2379,6 @@ export async function createDiy2App(opts: {
                                 roomType:
                                     spec.type === 'project'
                                         ? 'project'
-                                        : spec.type === 'workflow'
-                                          ? 'workflow'
                                           : 'task',
                                 botId: candidate.botId,
                                 botName:
@@ -2969,148 +2613,6 @@ export async function createDiy2App(opts: {
              *
              * 只有启动是人点的；推进由 `turn.end` 自动触发（见 `botOf` 的 emit）。
              */
-            // 新版工作流（单单元 + 阶段序列，2026-12-04）
-            flow: {
-                start: async ({ input }) =>
-                    flowOf().start({
-                        ownerId: input.ownerId,
-                        ...(input.dir === undefined ? {} : { dir: input.dir }),
-                        title: input.title,
-                        ...(input.speech === undefined ? {} : { speech: input.speech }),
-                        ...(input.specId === undefined ? {} : { specId: input.specId }),
-                        ...(input.doc === undefined ? {} : { doc: input.doc }),
-                        ...(input.acceptance === undefined ? {} : { acceptance: input.acceptance }),
-                    }),
-                list: async ({ input }) => ({ rows: flowOf().list(input.taskId) }),
-                status: async ({ input }) => flowOf().status(input.runId),
-                advance: async ({ input }) => {
-                    await flowOf().advance(input.runId);
-                    return { ok: true };
-                },
-                back: async ({ input }) => {
-                    await flowOf().back(input.runId, input.stageId, input.reason);
-                    return { ok: true };
-                },
-                cancel: async ({ input }) => {
-                    await flowOf().cancel(input.runId);
-                    return { ok: true };
-                },
-                pause: async ({ input }) => {
-                    await flowOf().pause(input.runId);
-                    return { ok: true };
-                },
-                retry: async ({ input }) => {
-                    await flowOf().retry(input.runId);
-                    return { ok: true };
-                },
-                setGear: async ({ input }) => {
-                    await flowOf().setGear(input.runId, input.gear);
-                    return { ok: true };
-                },
-                /*
-                 * ── 可编辑的流程定义 spec（2026-12-06 u150/u151）──
-                 *
-                 * 这几个是**定义侧**：改它不影响任何已在跑的 run（run 用启动快照推进）。
-                 * 让别的 run 用上新定义是另一个动作（u152 推送），不在这里。
-                 */
-                specList: () => {
-                    /*
-                     * 走 `flowOf().specOf` —— 与起 run **同一条路**（磁盘最新版 → 库 → 内置模版）。
-                     *
-                     * 原先这里只列库表 + 内置常量，于是磁盘上落了版本之后界面看不见
-                     * （真机实测：手写 v2 后列表里还是 v0）。定义只有一个真源，
-                     * 读的地方也只该有一处。
-                     */
-                    const specs = flowOf()
-                        .listSpecIds()
-                        .map((id) => {
-                            try {
-                                const spec = flowOf().specOf(id);
-                                return {
-                                    id,
-                                    name: spec.name,
-                                    version: spec.version,
-                                    builtin: spec.builtin,
-                                    stageCount: spec.stages.length,
-                                };
-                            } catch {
-                                return undefined; // 目录坏了 / 解析失败：跳过，不让整个列表炸掉
-                            }
-                        })
-                        .filter((row): row is NonNullable<typeof row> => row !== undefined);
-                    return {
-                        specs,
-                        // 内置模版单列（界面用它做「出厂可选」那一组）
-                        builtin: Object.entries(BUILTIN_SPEC_NAMES).map(([id, name]) => ({ id, name })),
-                    };
-                },
-                specGet: ({ input }) => {
-                    // 同样走 `specOf`：磁盘改了 yaml 要立刻读得到，不能只看库
-                    const spec = flowOf().specOf(input.specId);
-                    return {
-                        id: input.specId,
-                        name: spec.name,
-                        stages: spec.stages,
-                        version: spec.version,
-                        builtin: spec.builtin,
-                    };
-                },
-                specSave: ({ input }) => {
-                    const stages = Array.isArray(input.stages) ? (input.stages as never[]) : [];
-                    // 校验是唯一一道门：spec 可以经 RPC / 将来的导入进来，不能指望每个入口自己验
-                    const errors = validateStages(stages);
-                    if (errors.length > 0) return { ok: false, errors };
-
-                    /*
-                     * 发布 = 新增一个版本目录（2026-12-06 u166）。
-                     *
-                     * 用户：「每次编辑发布后形成新的版本，用以对比差异」—— 所以**不覆盖**旧版本。
-                     * 版本号取目录里现有最大 + 1（不是 db 里那个计数器：目录可能被人删，
-                     * 计数器不知道，用实际目录算才不会撞号）。
-                     *
-                     * 库表仍然写一份：运行的快照来源还是它，且别的地方（specList）按它列。
-                     * 两份真源的过渡期到这里结束 —— 磁盘是**定义**的真源，库是**索引/缓存**。
-                     */
-                    let version: number;
-                    try {
-                        version = publishSpecVersion(config.home, input.specId, {
-                            name: input.name,
-                            stages: stages as never,
-                        });
-                    } catch (error) {
-                        // 目录写不进去时**不假装成功**：库写成功而盘上没版本，用户以为发布了
-                        return { ok: false, errors: [(error as Error).message] };
-                    }
-                    store.saveFlowSpec({ id: input.specId, name: input.name, stages });
-                    return { ok: true, version };
-                },
-                specDrop: ({ input }) => {
-                    const dropped = store.dropFlowSpec(input.specId);
-                    return { ok: dropped, reason: dropped ? undefined : '内置 spec 能改不能删（或它不存在）' };
-                },
-                specPush: async ({ input }) => flowOf().pushSpec(input.runId, input.specId),
-                setDoc: async ({ input }) => {
-                    flowOf().setDoc(input.runId, input.doc);
-                    return { ok: true };
-                },
-                rename: async ({ input }) => {
-                    await flowOf().rename(input.runId, input.title);
-                    return { ok: true };
-                },
-                toggleAcceptance: async ({ input }) => {
-                    flowOf().toggleAcceptance(input.runId, input.itemId, input.field);
-                    return { ok: true };
-                },
-                addAcceptance: async ({ input }) => {
-                    flowOf().addAcceptance(input.runId, input.text);
-                    return { ok: true };
-                },
-                removeAcceptance: async ({ input }) => {
-                    flowOf().removeAcceptance(input.runId, input.itemId);
-                    return { ok: true };
-                },
-                exportDoc: async ({ input }) => ({ markdown: flowOf().exportDoc(input.runId) }),
-            },
             skills: {
                 /**
                  * 技能清单（给 `+` 菜单与 `/skill:<名>` 补全）
@@ -3432,7 +2934,7 @@ export async function createDiy2App(opts: {
             recovery: {
                 list: async () => {
                     // 本实例已经给过一次了（刷新 / 换窗口 / 重挂载一律给空，见文件里的 `recoveryServed`）
-                    if (recoveryServed) return { rooms: [], runs: [] };
+                    if (recoveryServed) return { rooms: [] };
                     /*
                      * 房间侧：**一条 SQL 问完全部**（`store.interruptedByRoom`），判据是
                      * 「上一进程留下的账」—— 不是「现在还有多少未完结」，更不是「多久没产出」
@@ -3461,39 +2963,9 @@ export async function createDiy2App(opts: {
                         })
                         // 消息多的排前面：人最先想恢复的通常是「积压最多」的那个
                         .sort((left, right) => right.messages - left.messages);
-                    /*
-                     * 工作流侧：`listActiveFlowRuns` 就是「还 running 的那批」，
-                     * 与 `recoverActive` 读的是同一个查询 —— 清单与实际恢复不会对不上。
-                     */
-                    /*
-                     * 工作流侧同理：`running` 只是「没人把它收口」，**不等于僵死**。
-                     * 房间还在产出 ⇒ 那条 run 正在被推进（工作流的 tick 由房间事件驱动），
-                     * 拿它去问人「要不要恢复」等于每次开页面都问一遍「要继续跑吗」。
-                     *
-                     * 不能改用「`updated_at` 早于 `bootAt`」：run 没有心跳，长阶段执行中它
-                     * 不更新 —— 会把**正在跑**的那条当成上次遗留。所以单独查一次房间产出。
-                     */
-                    const activeRuns = store.listActiveFlowRuns();
-                    const runLastItemAt = store.lastItemAtByRoom(
-                        activeRuns.map((run) => run.chatId).filter((id): id is string => id !== null),
-                    );
-                    const runs = activeRuns
-                        .filter((run) => {
-                            if (run.chatId === null) return true;
-                            const at = runLastItemAt[run.chatId];
-                            if (at === undefined) return true;
-                            return now - at > RECOVERY_STALE_MS;
-                        })
-                        .map((run) => ({
-                            id: run.id,
-                            title: run.title,
-                            chatId: run.chatId,
-                            currentStage: run.currentStage,
-                            updatedAt: run.updatedAt,
-                        }));
                     // 交出去这一刻就算给过了：之后同实例内不再重复提示（用户 2026-12-09）
                     recoveryServed = true;
-                    return { rooms, runs };
+                    return { rooms };
                 },
                 run: async ({ input }) => {
                     /*
@@ -3509,23 +2981,7 @@ export async function createDiy2App(opts: {
                             log.warn('恢复房间失败', { chatId, error: (error as Error).message });
                         });
                     }
-                    /*
-                     * 工作流：`recoverActive` 只认「running 且房间不忙」，所以**不能只恢复一条** ——
-                     * 它是全量入口。选中的那几条先挑出来，把它标成 running 再走同一条路？
-                     *
-                     * 不：那等于自己再造一个「按 id 推进」的实现，与看门狗 / turn.end 的判据分叉。
-                     * 现在的做法是**照常调全量入口**，但只在人明确点了「恢复工作流」时才调 ——
-                     * 清单的价值在于「要不要让它跑」，而不是「精确到某一条」。
-                     */
-                    const resumedRuns: string[] = [];
-                    if ((input.runs ?? []).length > 0) {
-                        const wanted = new Set(input.runs ?? []);
-                        for (const run of store.listActiveFlowRuns()) {
-                            if (wanted.has(run.id)) resumedRuns.push(run.id);
-                        }
-                        flowOf().recoverActive();
-                    }
-                    return { rooms: resumedRooms, runs: resumedRuns };
+                    return { rooms: resumedRooms };
                 },
             },
         };
@@ -3624,13 +3080,6 @@ export async function createDiy2App(opts: {
     return {
         handle,
         resume,
-        /** 起看门狗（入口无条件调，不随 `--resume` 关） */
-        startWatchdog: startFlowWatchdog,
-        /** 停看门狗（close 时顺手调；测试里也用它收尾） */
-        stopWatchdog: () => {
-            stopWatchdog?.();
-            stopWatchdog = undefined;
-        },
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,

@@ -55,7 +55,6 @@ const LEGACY_THROW_BASELINE = new Map(Object.entries({
   // 2026-12-14（#73）：diy-app 已删，扫描对象换成 diy2 服务端；数字由 `--by-file` 重算（37 处 / 7 文件）。
   // 改好一处就把数字调小（护栏会提示），**不要往上调**。
   "apps/diy2/server/app.ts": 24,
-  "apps/diy2/server/flow.ts": 4,
   "apps/diy2/server/restart-after.ts": 3,
   "apps/diy2/server/migrate-worker.ts": 2,
   "apps/diy2/server/probe.ts": 2,

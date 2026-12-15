@@ -133,101 +133,6 @@ export const projectsApi = RpcSchema.group({
  * `modelKey` / `reasoningEffort` 传 null 表示「清空 → 继续继承」。
  */
 /**
- * 新版工作流（2026-12-04）：一个 run = 一个任务单元 + 模板定义的阶段序列。
- * 与旧的 `workflow` 组并存 —— 旧 run 只读留档，新 run 走这里。
- */
-export const flowApi = RpcSchema.group({
-    children: {
-        start: RpcSchema.unary({
-            input: {
-                /**
-                 * 归属容器 id（任务或项目）。
-                 *
-                 * 2026-12-06 从 `taskId` 改名（u149）：它本来就装「归属容器」，
-                 * 项目发起的 run 也塞在这里 —— 叫 taskId 一直在骗人，
-                 * 并且让 `flow_runs.task_id` 那个冗余列有了存在的错觉。
-                 */
-                ownerId: Id,
-                /**
-                 * 工作目录（可选）。给了就落 `room.data.dir`，`cwdOf` 第一优先级读它。
-                 *
-                 * 为什么需要：`task_id` 删掉后，工作流房定目录不能再反查任务 workspace
-                 * （项目发起的 run 没有任务可查）。不给时 `cwdOf` 会按
-                 * config.workDir → 项目 dir → 任务 workspace 依次兜底。
-                 */
-                dir: z.string().optional(),
-                title: z.string().min(1),
-                /** 用户发出去的原始文本（`/workflow/dev-review 输出pwd` 或按钮合成的文本）——
-                 *  必须先落任务对话再处理，所以它随 start 一起进来 */
-                speech: z.string().optional(),
-                /** 用哪份 **spec** 起步（可编辑的流程定义；改它不影响在跑的 run，推送才生效） */
-                specId: z.string().optional(),
-                doc: z.string().optional(),
-                acceptance: z.array(z.string()).optional(),
-            },
-            output: Any,
-        }),
-        list: RpcSchema.unary({ input: { taskId: Id }, output: Any }),
-        status: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        advance: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        /*
-         * ── 可编辑的流程定义 spec（2026-12-06 u150/u151）──
-         *
-         * spec 改了**不影响任何已在跑的 run**（run 用启动快照推进）——
-         * 用户原话：「快照的目的是给调测 flow 留出空间，不要改一下、改错了，影响现有流程」。
-         * 让别的 run 用上新定义是另一个动作（u152 的「推送」），不是保存就生效。
-         */
-        specList: RpcSchema.unary({ input: {}, output: Any }),
-        specGet: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
-        specSave: RpcSchema.unary({
-            input: {
-                specId: z.string().regex(/^[a-z][a-z0-9_-]{0,23}$/, 'id 只能小写字母开头，限 a-z 0-9 _ -（≤24 字）'),
-                name: z.string().min(1),
-                /** 阶段序列；合法性由服务端 validateStages 统一判（空 / 重复 id / bot 无 instruction…） */
-                stages: z.array(z.unknown()),
-            },
-            output: Any,
-        }),
-        specDrop: RpcSchema.unary({ input: { specId: z.string().min(1) }, output: Any }),
-        /**
-         * 把一份 spec **推给**这条 run：替换它的阶段快照并按新定义重新定位当前阶段。
-         *
-         * 为什么单独一个动作：改 spec 只改库、不影响在跑的 run（快照隔离是调测空间）；
-         * 「推」才是让某条 run 换定义的那一下。用户 2026-12-06 定。
-         *
-         * 当前阶段在新定义里被删 → 退回它的前一个阶段并**重跑**（无条件，不看是否 passed）。
-         */
-        specPush: RpcSchema.unary({
-            input: { runId: z.string().min(1), specId: z.string().min(1) },
-            output: Any,
-        }),
-        back: RpcSchema.unary({
-            input: { runId: Id, stageId: z.string().min(1), reason: z.string().optional() },
-            output: Any,
-        }),
-        cancel: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        pause: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        retry: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-        setGear: RpcSchema.unary({ input: { runId: Id, gear: z.enum(['auto', 'manual']) }, output: Any }),
-        setDoc: RpcSchema.unary({ input: { runId: Id, doc: z.string() }, output: Any }),
-        /**
-         * 改这次运行的短标题（2026-12-06 用户：「可以像任务标题一样双击修改」）。
-         *
-         * 真源是 `flow_runs.title`；`room.data.title` 是它的投影，因此**不能**走 `rooms.update`
-         * （那条路只改 room.data，下一次 `syncRoom` 就盖回去了）。
-         */
-        rename: RpcSchema.unary({ input: { runId: Id, title: z.string().min(1) }, output: Any }),
-        toggleAcceptance: RpcSchema.unary({
-            input: { runId: Id, itemId: z.string().min(1), field: z.enum(['botDone', 'humanDone']) },
-            output: Any,
-        }),
-        addAcceptance: RpcSchema.unary({ input: { runId: Id, text: z.string().min(1) }, output: Any }),
-        removeAcceptance: RpcSchema.unary({ input: { runId: Id, itemId: z.string().min(1) }, output: Any }),
-        exportDoc: RpcSchema.unary({ input: { runId: Id }, output: Any }),
-    },
-});
-
-/**
  * 房间里的 bot（2026-12-09）。
  *
  * 名字从 `botProfiles` 改过来：`bot_profiles`（出生模板）已删，这里只剩「bot 在房间里的
@@ -745,7 +650,6 @@ export const recoveryApi = RpcSchema.group({
         run: RpcSchema.unary({
             input: {
                 rooms: z.array(Id).optional().describe('要续跑未投递消息的房间 id'),
-                runs: z.array(Id).optional().describe('要接着推的工作流 run id'),
             },
             output: Any,
         }),
@@ -1010,26 +914,11 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'links.add': '加一条引用',
     'links.remove': '删一条引用',
     // —— 作业 ——
-    'flow.start': '启动一次新版工作流（单单元 + 阶段序列）',
-    'flow.list': '某个任务下的新版工作流运行',
-    'flow.status': '一次运行的完整快照（阶段 / 需求文档 / 验收项 / 执行记录）',
-    'flow.advance': '人点「下一步」：当前阶段通过，进下一段',
-    'flow.back': '打回到之前的某个阶段（带原因）',
-    'flow.cancel': '取消这次运行',
-    'flow.pause': '暂停（这一轮跑完后不再推进）',
-    'flow.resume': '从暂停继续',
-    'flow.retry': '重试当前阶段（把失败的执行记录重开一次）',
-    'flow.setDoc': '改需求文档正文（markdown）',
-    'flow.rename': '改这次运行的短标题（侧栏 / 面包屑读它）',
-    'flow.toggleAcceptance': '勾选验收项的 bot 完成 / 人验收',
-    'flow.addAcceptance': '加一条验收项',
-    'flow.removeAcceptance': '删一条验收项',
-    'flow.exportDoc': '导出需求文档 + 验收清单（markdown）',
     'jobs.list': '后台作业账本（在跑 / 已结束）',
     'jobs.tail': '取某个作业的输出尾部',
     'jobs.kill': '停掉某个作业（整组）',
-    'recovery.list': '启动时可恢复的清单（还有活在排队的房间 + 还 running 的工作流）',
-    'recovery.run': '恢复选中的房间 / 工作流',
+    'recovery.list': '启动时可恢复的清单（还有活在排队的房间）',
+    'recovery.run': '恢复选中的房间',
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩的触发线）',
     'compact.save': '改压缩运行配置（triggerTokens；null = 恢复缺省）',
@@ -1261,7 +1150,6 @@ export const diy2Api = RpcSchema.group({
         usage: usageApi,
         units: unitsApi,
         skills: skillsApi,
-        flow: flowApi,
         links: linksApi,
         jobs: jobsApi,
         recovery: recoveryApi,

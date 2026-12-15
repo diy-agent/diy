@@ -104,23 +104,7 @@ export {
 } from './activity';
 export { endOpenTurnSpans, withTurnSpan } from '@diy-agent/agent';
 export { BotRuntime, type BotRuntimeDeps } from './bot-runtime';
-// 2026-12-14（#73）：flow 的类型与行映射也搬进 `@diy-agent/work`（高层应用，不是核心）
 export * from '@diy-agent/work';
-// 工作流定义落盘（2026-12-06 u164/u165）：一个 spec = 一个目录，一次发布 = 一个版本目录
-export {
-    latestVersion,
-    listSpecDirs,
-    listVersions,
-    publishSpecVersion,
-    readSpecVersion,
-    readSpecVersionDetailed,
-    renderSpecYaml,
-    seedBuiltinSpecs,
-    specDir,
-    specsRoot,
-    specVersionDir,
-    writeSpecVersion,
-} from './spec-store';
 
 export type { ChatStatus } from '@diy-agent/agent';
 export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
@@ -137,10 +121,7 @@ export type {
     CompressHost,
     CompressOutcome,
     ReadImageOptions,
-    RequirementDraft,
     RunCodeHost,
-    StartWorkflowHost,
-    StartWorkflowInput,
     UnitHost,
     VisionReadInput,
     VisionReadResult,

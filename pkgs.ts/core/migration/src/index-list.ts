@@ -122,6 +122,7 @@ import { migration as m109 } from './109-bots-for-flow-runs.js';
 import { migration as m110 } from './110-origin-roomid-to-chatid.js';
 import { migration as m111 } from './111-scope-room-to-public.js';
 import { migration as m112 } from './112-bot-messages-meta-room-to-chat.js';
+import { migration as m113 } from './113-drop-flow.js';
 import type { Migration } from './types.js';
 
 /**
@@ -244,6 +245,7 @@ export const migrations: readonly Migration[] = [
     m110,
     m111,
     m112,
+    m113,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
