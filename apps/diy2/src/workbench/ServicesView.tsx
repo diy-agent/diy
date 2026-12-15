@@ -10,8 +10,12 @@
 //
 // 两个口径仍然写死：状态是**现算**的（服务端每次 list 都探端口 / pid / 健康）；
 // `autoStart` 是**下次启动**才生效的开关，与「现在起 / 停」是两件事。
+//
+// 2026-12-15（##110）：下面多了一段「外送出口（监控）」—— OTLP 外送（Langfuse 之类）
+// 不是本机进程，状态在服务端熔断器里（正常 / 已挂起 + 原因）。监控类挂起**不通知用户**，
+// 只在这一页显示（用户原话：「只在服务处挂错误，暂停服务即可」）。
 
-import { diy2, type ManagedServiceRow } from '@diy-agent/entity-chat';
+import { diy2, type ManagedExportRow, type ManagedServiceRow } from '@diy-agent/entity-chat';
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Checkbox, Switch } from '@diy-agent/ui-shadcn';
 import * as React from 'react';
 
@@ -48,6 +52,7 @@ function lineOf(row: ManagedServiceRow): string {
 
 export function ServicesView() {
     const [rows, setRows] = React.useState<ManagedServiceRow[] | null>(null);
+    const [exports, setExports] = React.useState<ManagedExportRow[]>([]);
     const [listError, setListError] = React.useState<string | null>(null);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [openLog, setOpenLog] = React.useState<string | null>(null);
@@ -63,6 +68,7 @@ export function ServicesView() {
         try {
             const back = await diy2.services.list();
             setRows(back.services);
+            setExports(back.exports ?? []);
             /* **不在这里清行内错误**：`act` / `toggle` 的 finally 都会调 `load()`，
                清掉就等于「动作失败 → 立刻刷新列表 → 错误框被抹掉」，人只看到按钮闪一下。 */
         } catch (cause) {
@@ -326,6 +332,56 @@ export function ServicesView() {
                     })}
                 </ul>
             )}
+
+            {/* 外送出口（##110）：不是本机进程（没 pid / 端口），状态在服务端熔断器里。
+                监控类：挂起只在这里显示异常，不向用户发通知（提示优先级 N3）。 */}
+            <div className="mt-6">
+                <div className="font-medium">外送出口（监控）</div>
+                <div className="text-muted-foreground text-xs">
+                    调用链 / 日志的 OTLP 外送。后端拒收（401 / 403）或连续失败 3 次会挂起
+                    （暂停发送、不再写 spool、不再刷日志）；冷却后自动试探，成功就恢复。
+                    监控类：只在这里显示异常，不通知用户。
+                </div>
+                {exports.length === 0 ? (
+                    <div className="text-muted-foreground mt-2 text-xs">
+                        没有配置外送出口（OTEL_EXPORTER_OTLP_ENDPOINT 或 <code>~/.diy2/langfuse.json</code>）。
+                    </div>
+                ) : (
+                    <ul className="mt-2 flex flex-col gap-2">
+                        {exports.map((row) => (
+                            <li key={row.id} className="border-border rounded-md border px-3 py-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-medium">{row.name}</span>
+                                    <Badge
+                                        variant="outline"
+                                        className={
+                                            row.health === 'ok'
+                                                ? 'border-transparent bg-primary/15 text-primary'
+                                                : 'border-transparent bg-destructive/15 text-destructive'
+                                        }
+                                    >
+                                        {row.health === 'ok' ? '正常' : '已挂起'}
+                                    </Badge>
+                                    <span className="text-muted-foreground text-xs">{row.signal}</span>
+                                    <span className="text-muted-foreground text-xs">
+                                        {row.importance === 'monitor' ? '监控类（不通知）' : '功能类'}
+                                    </span>
+                                </div>
+                                <div className="text-muted-foreground mt-0.5 text-xs">{row.endpoint}</div>
+                                {row.message !== null ? (
+                                    <div className="text-muted-foreground mt-0.5 text-xs">{row.message}</div>
+                                ) : null}
+                                {row.health === 'suspended' ? (
+                                    <div className="text-muted-foreground mt-0.5 text-xs">
+                                        挂起于 {row.since ?? '—'}（每 {Math.round(row.cooldownMs / 60_000)} 分钟试探一次，
+                                        成功即恢复）
+                                    </div>
+                                ) : null}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
         </div>
     );
 }

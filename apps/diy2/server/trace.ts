@@ -44,7 +44,8 @@ import { CONTENT_ATTRIBUTE_KEYS, contentPolicySpanExporter } from './content-pol
 import { redactingSpanExporter } from './redact';
 import { ringSpanProcessor, SpanRing } from './span-ring';
 import { sampledSpanExporter } from './sample-gate';
-import { sendTraceBatch, spoolingSpanExporter } from './spool';
+import { replaySpool, sendTraceBatch, spoolingSpanExporter } from './spool';
+import { ExportGuard, exportGuardOf, registerExportGuard } from './export-guard';
 
 /** 生产环境缺省采样率（10% 够看分布；**只作用于外送与高频根 span**，见 `rootSamplerOf`） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -109,6 +110,8 @@ export interface TracingOptions {
     sampleAll: boolean;
     /** 环境变量快照（测试注入；缺省 process.env） */
     envVars?: NodeJS.ProcessEnv;
+    /** 说一句人话（外送出口挂起 / 恢复时喊；缺省写 stderr） */
+    log?: (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void;
 }
 
 export interface Tracing {
@@ -302,6 +305,9 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 每条出口**各自**一个 BatchSpanProcessor + 各自一个 spool 目录 —— 这是「一个后端挂了
     // 不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里。
     const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
+    const exportLog = opts.log ?? ((level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => {
+        process.stderr.write(`[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`);
+    });
     // 外送要不要带正文：与「捕获」拆开（u47）—— 捕获永远开（本地要能看全文），
     // 外送仍按 `DIY2_OTEL_CONTENT` 的三级裁决。关着就在导出侧把正文属性剔掉。
     const stripContent = !contentCapturePlanOf(opts.envVars ?? process.env).enabled;
@@ -315,6 +321,16 @@ export function installTracing(opts: TracingOptions): Tracing {
         // 元数据照发。顺序 content(redact(spool(otlp)))：两层都在 spool 之外，
         // 所以盘上留的、补发的，都是「实际会出去的」那一份（与 redact 同理）。
         const strip = stripContent;
+        // 一个出口一个熔断器（##110）：永久拒绝（403 / 401）或连续失败 3 次 → 挂起，
+        // 挂起期间不写 spool 不发、不再刷日志；服务处读注册表显示异常。
+        const guard = new ExportGuard({
+            home: opts.home,
+            signal: 'traces',
+            name: item.name,
+            endpoint: item.endpoint,
+            log: exportLog,
+        });
+        registerExportGuard(opts.home, guard);
         processors.push(
             new BatchSpanProcessor({
                 ...batchOptions,
@@ -329,6 +345,7 @@ export function installTracing(opts: TracingOptions): Tracing {
                                 // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
                                 // `ECONNREFUSED` 从 `provider.shutdown()` 抛出来，把进程带崩（见 ./spool 头注）
                                 send: (body) => sendTraceBatch(item.endpoint, item.headers, body),
+                                guard,
                             }),
                         ),
                         { strip },
@@ -407,4 +424,62 @@ export function installTracing(opts: TracingOptions): Tracing {
             }
         },
     };
+}
+
+export interface ReplayTracesResult {
+    readonly sent: number;
+    readonly kept: number;
+    readonly bytes: number;
+    readonly error?: string;
+}
+
+/**
+ * 启动时补发没发出去的 trace 批次（按出口各补各的 spool 子目录，带上熔断）。
+ *
+ * 2026-12-15 修（##110）：以前 `index.ts` 拿 `tracing.spoolDir`（= spool **根目录**）去补发 ——
+ * 多出口之后批次都落在 `<spool>/<出口名>/`，`listSpool(根)` 一个文件都扫不到，
+ * 于是「启动即补」自 12-09 多出口改造起就**静默失效**了（CLI 的 `traces replay` 早按子目录，
+ * 所以没漏）。这里按出口名字逐个补，并接上熔断：403 这种永久拒绝补一次就停手。
+ */
+export async function replayTraceSpools(opts: {
+    home: string;
+    env?: NodeJS.ProcessEnv;
+    log?: (message: string, detail?: Record<string, unknown>) => void;
+}): Promise<ReplayTracesResult> {
+    const env = opts.env ?? process.env;
+    const log = opts.log ?? (() => undefined);
+    const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
+    const root = join(opts.home, 'log', 'trace', 'spool');
+    let sent = 0;
+    let kept = 0;
+    let bytes = 0;
+    const problems: string[] = [];
+    for (const item of exports) {
+        const guard = exportGuardOf(opts.home, 'traces', item.name);
+        const result = await replaySpool(
+            join(root, item.name),
+            (body) => sendTraceBatch(item.endpoint, item.headers, body),
+            (message, detail) => log(message, { ...detail, export: item.name }),
+            guard,
+        );
+        sent += result.sent;
+        kept += result.kept;
+        bytes += result.bytes;
+        if (result.error !== undefined) problems.push(`${item.name}: ${result.error}`);
+    }
+    // 老布局（多出口之前，批次直接落在 spool 根目录）：有就补到第一条出口上；没有就秒回
+    const first = exports[0];
+    if (first !== undefined) {
+        const legacy = await replaySpool(
+            root,
+            (body) => sendTraceBatch(first.endpoint, first.headers, body),
+            (message, detail) => log(message, { ...detail, export: first.name }),
+            exportGuardOf(opts.home, 'traces', first.name),
+        );
+        sent += legacy.sent;
+        kept += legacy.kept;
+        bytes += legacy.bytes;
+        if (legacy.error !== undefined) problems.push(`legacy: ${legacy.error}`);
+    }
+    return { sent, kept, bytes, ...(problems.length === 0 ? {} : { error: problems.join('; ') }) };
 }

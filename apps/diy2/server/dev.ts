@@ -95,6 +95,8 @@ const tracing = installTracing({
     env: config.env,
     // 与生产入口同一处裁决（config 给布尔），trace 层不比 env
     sampleAll: config.traceSampleAll,
+    // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
+    log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });
 if (tracing.enabled && tracing.dir !== undefined) {
     // 与生产入口同一句话：正文捕获开没开（u12）—— dev 下缺省开，但值得人人看见

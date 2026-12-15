@@ -38,6 +38,7 @@ import { inspectTurn } from './inspect';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
+import { listExportStatuses } from './export-guard';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
@@ -2897,7 +2898,12 @@ export async function createDiy2App(opts: {
              * `list` 每次现算（探端口 / pid / 健康），所以界面刷新就是真相，不需要推送。
              */
             services: {
-                list: async () => ({ services: await listServices(config.deviceHome) }),
+                /* 外送出口（##110）也在这一页：它们不是本机进程（没 pid / 端口），单独一组 `exports`；
+                   监控类，挂起不通知用户、只在服务处显示 */
+                list: async () => ({
+                    services: await listServices(config.deviceHome),
+                    exports: listExportStatuses(config.home),
+                }),
                 start: async ({ input }) => ({ service: await startService(config.deviceHome, input.name) }),
                 stop: async ({ input }) => ({
                     service: await stopService(config.deviceHome, input.name, { force: input.force === true }),

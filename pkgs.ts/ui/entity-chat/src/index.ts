@@ -126,7 +126,7 @@ export { ChaosPanel } from './components/ChaosPanel';
 export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
 
 /** 受管外部服务一行（设置页「外部服务」用；形状来自 RPC 客户端） */
-export type { ManagedServiceRow } from '@diy-agent/chat-transport-rpc';
+export type { ManagedExportRow, ManagedServiceRow } from '@diy-agent/chat-transport-rpc';
 
 /**
  * 机器人配置的写面（设置页「机器人」那一段专用）—— 与 `modelConfig` 同一个理由：
