@@ -18,28 +18,59 @@ import type { ToolSet } from 'ai';
 import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from '@diy-agent/tools';
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
-import type { AskGate } from '@diy-agent/entity-runtime';
 import { workArtifactTool } from './artifacts';
 import { askTool } from './ask';
 import { batchTools } from './batch';
-import { compressTool, type CompressHost } from './compress';
+import { compressTool } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
-import { postMessageTool, type BotPoster } from './post-message';
-import { runCodeTool, type RunCodeHost } from './run-code';
-import { startWorkflowTool, type StartWorkflowHost } from './start-workflow';
-import { unitTools, type UnitHost } from './units';
-import { readImageTool, type ReadImageOptions } from './read-image';
+import { postMessageTool } from './post-message';
+import { runCodeTool } from './run-code';
+import { startWorkflowTool } from './start-workflow';
+import { unitTools } from './units';
+import { readImageTool } from './read-image';
 
-export type { AdoptImage, ReadImageOptions } from './read-image';
-export type { BotsHost, BotPoster, BotBrief } from './post-message';
-export type { UnitHost } from './units';
+// 宿主契约全在核心（`@diy-agent/entity-runtime` 的 `tool-host`）：这里只 re-export，
+// 装配方（apps/diy2）不必为了一个类型多 import 一个包。
+import type {
+    AdoptImage,
+    BotBrief,
+    BotsHost,
+    BotPoster,
+    ChatJobs,
+    ChatToolsOptions,
+    CompressHost,
+    CompressOutcome,
+    ReadImageOptions,
+    RequirementDraft,
+    RunCodeHost,
+    StartWorkflowHost,
+    StartWorkflowInput,
+    UnitHost,
+    VisionReadInput,
+    VisionReadResult,
+} from '@diy-agent/entity-runtime';
 
-export type { StartWorkflowHost, StartWorkflowInput, RequirementDraft } from './start-workflow';
-export type { RunCodeHost } from './run-code';
-export type { CompressHost, CompressOutcome } from './compress';
+export type {
+    AdoptImage,
+    BotBrief,
+    BotsHost,
+    BotPoster,
+    ChatJobs,
+    ChatToolsOptions,
+    CompressHost,
+    CompressOutcome,
+    ReadImageOptions,
+    RequirementDraft,
+    RunCodeHost,
+    StartWorkflowHost,
+    StartWorkflowInput,
+    UnitHost,
+    VisionReadInput,
+    VisionReadResult,
+};
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 
 /**
@@ -52,87 +83,6 @@ export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 export const DEFAULT_BASH_TIMEOUT_MS = 300_000;
 
 /** 房间能看见 / 能动的那部分后台作业（可见性判据 = 归属串） */
-export interface ChatJobs {
-    readonly registry: RunRegistry;
-    /** 本成员的归属串（`<roomId>#<botId>`；与 `jobs.ts::jobOwnerOf` 同源） */
-    readonly owner: string;
-}
-
-export interface ChatToolsOptions {
-    /** 房间的工作目录（相对路径的解析基准，也是命令的 cwd；**不是**可写范围） */
-    cwd: string;
-    /** 是否开放 shell；缺省开放 */
-    shell?: boolean;
-    /**
-     * 技能查找（`skill` 工具）：名字 → SKILL.md 正文 + location。
-     * 不传 = 没这个工具（模型只能照着 `vars.skills[].location` 自己 read）。
-     */
-    skills?: SkillLookup;
-    /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
-    bashTimeoutMs?: number;
-    /** 提问闸门；不传 = 没有 ask 工具 */
-    ask?: AskGate;
-    /** 提问的归属成员（按成员停止时只取消他家的提问） */
-    askOwner?: string;
-    /** 任务日志写入口；不传 = 没有 journal 工具 */
-    onJournal?: (input: { kind: import('@diy-agent/entity-runtime').JournalKind; text: string }) => void;
-    /**
-     * 任务的需求账本树（读写）；不传 = 没有 `unit_*` 工具。
-     * 非 task 房间不该传：unit 是 task 私有的，没有任务就没有图。
-     */
-    units?: UnitHost;
-    /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
-    jobs?: ChatJobs;
-    /**
-     * 工具的「活证据」（`bash` 吐出一块输出就调一次，**已节流**、不带内容）：
-     * 进度账本用它把 `alive` 置真 —— 对着 12 分钟的长命令，界面才是「有进展 3s前」
-     * 而不是一个 5 分钟不动就进 slow 的死秒（2026-12-13）。
-     */
-    onToolOutput?: (info: { tool: string; toolCallId?: string }) => void;
-    /**
-     * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
-     * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
-     */
-    artifacts?: { store: import('@diy-agent/entity-runtime').Store; roomId: string };
-    /**
-     * 起一次工作流（`start_workflow` 工具）；不传 = 没这个工具。
-     * 只有任务房会传（工作流房不能起工作流，项目房没有任务归属）。
-     */
-    startWorkflow?: StartWorkflowHost;
-    /**
-     * 代码执行（`run_code`）；不传 = 没这个工具。
-     * 引擎实现由调用方给（进程内 vm / worker / 子进程），本文件只负责把它包成工具。
-     */
-    code?: RunCodeHost;
-    /**
-     * `read_image` 的配置；不传 = 不注册这个工具（没有可用视觉模型）。
-     *
-     * 模型选择在 room 里完成：全局 `visionModel` 优先，否则当前 image-capable 模型；
-     * 两者都没有就不给工具，而不是给一个调用必错的工具。
-     */
-    readImage?: ReadImageOptions;
-    /**
-     * 跨 bot 发消息（`post_message`）；不传 = 没这个工具。
-     *
-     * 为什么由宿主给：一个 bot 只知道自己的会话，不知道「世界上还有哪些 bot」——
-     * 那属于实例层（`bots` 表 + 删 bot / 权限）。工具层只负责把意图包成工具。
-     */
-    postMessage?: BotPoster;
-    /**
-     * 压缩落盘（`compress` 工具：摘要由模型自己写，这里只执行 + 落结论卡）；不传 = 没这个工具。
-     * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
-     */
-    compress?: CompressHost;
-    /**
-     * 投递层截断（只改"发给模型的那一份"，execute 的返回值仍是全文）；可返回 Promise。
-     *
-     * **不只是 bash 的**（2026-11-27 改）：装配完 ToolSet 后统一遍历注入，见 `./delivery.ts`。
-     * 以前只传给了 makeShellTool，read / run_code / job 各自另立预算 —— 那正是「大输出顶爆
-     * 这一轮」与「被裁两遍」的同一个根因。
-     */
-    toModelOutput?: (text: string, toolCallId: string) => string | Promise<string>;
-}
-
 /** shell 能力探测只做一次（`DIY_SHELL` 是启动期环境事实，不是每房间一份） */
 let shellSpec: ShellSpec | undefined;
 function preferredShell(): ShellSpec {

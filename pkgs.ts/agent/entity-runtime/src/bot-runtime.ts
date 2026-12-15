@@ -58,7 +58,7 @@ import type { TurnUsageTotal } from './session-journal';
 import { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import { stepResultTool } from './step-result';
-import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from '@diy-agent/room-tools';
+import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
 import { unitBoard, type UnitBoard } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';

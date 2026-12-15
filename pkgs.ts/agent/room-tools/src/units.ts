@@ -16,27 +16,11 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import { UNIT_STATUSES, type Store, type UnitRecord } from '@diy-agent/entity-runtime';
+import { UNIT_STATUSES, type UnitHost, type UnitRecord } from '@diy-agent/entity-runtime';
 import { unitBoard, unitLabel, unitPoolLines, type UnitBoard } from '@diy-agent/work';
 import { toolReminder, type RemindMode } from '@diy-agent/entity-runtime';
 
 /** 工具写入落点：只认 store + 一个 taskId（unit 是 task 私有的，id 只在该 task 内唯一） */
-export interface UnitHost {
-    store: Store;
-    /** 这个房间对应的任务 id；unit 都挂它 */
-    taskId: string;
-    /**
-     * C 档提醒（`units-remind.ts`）：把「这句话里如果有新需求就先落一条」写进 `unit_add`
-     * 的描述。不传 = 不提醒（实验里的 `off` / `a` / `b` 档）。
-     */
-    remind?: RemindMode;
-    /**
-     * 这条需求来自哪句人话（**宿主盖章**）。模型根本看不到 message id，让它填只会编错 ——
-     * 所以由房间在「本轮触发消息」上取，`unit_add` 落库时自动带上。
-     */
-    sourceOf?: () => string | undefined;
-}
-
 /**
  * key 的合法形状：小写字母开头，小写英文 / 数字 / `-` / `_`。
  *

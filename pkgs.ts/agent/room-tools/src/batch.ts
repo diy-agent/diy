@@ -17,7 +17,7 @@ import { z } from 'zod';
 
 import type { BatchRecord, UnitTodo } from '@diy-agent/entity-runtime';
 import { ACCOUNT_FLOW } from './units';
-import type { UnitHost } from './units';
+import type { UnitHost } from '@diy-agent/entity-runtime';
 
 /**
  * 用户给的一列勾：只有 bot 的勾（2026-12-10 用户裁 —— 人不再逐条点，

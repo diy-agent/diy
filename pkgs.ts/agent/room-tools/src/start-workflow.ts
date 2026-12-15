@@ -27,25 +27,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
+import type { StartWorkflowHost } from '@diy-agent/entity-runtime';
+
 /** 一条需求草稿（id 由工具生成 r1..rN） */
-export interface RequirementDraft {
-    readonly title: string;
-    readonly accept: string;
-}
-
-export interface StartWorkflowInput {
-    readonly title: string;
-    readonly templateId: string;
-    readonly objective: string;
-    readonly requirements: readonly { readonly id: string; readonly title: string; readonly accept: string }[];
-}
-
-export interface StartWorkflowHost {
-    readonly start: (input: StartWorkflowInput) => Promise<{ readonly runId: string; readonly chatId: string }>;
-    /** 可用模板（报错时列出来，让模型自己纠正，而不是瞎猜一个 id） */
-    readonly templates: () => readonly { readonly id: string; readonly name: string }[];
-}
-
 export function startWorkflowTool(host: StartWorkflowHost) {
     return tool({
         description:

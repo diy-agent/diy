@@ -14,27 +14,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
+import type { BotPoster } from '@diy-agent/entity-runtime';
+
 /** 一个可投的目标 bot（工具描述里要列出来，模型才知道能发给谁） */
-export interface BotBrief {
-    id: string;
-    name: string;
-}
-
-/** 宿主侧的门面：列 bot + 把一条消息投进指定 bot 的会话 */
-export interface BotsHost {
-    /** 现在可投的 bot（`excludeBotId` = 自己，不列免得发给自己） */
-    list(excludeBotId?: string): readonly BotBrief[];
-    /**
-     * 以 `fromBotId` 的身份往 `toBotId` 投一条。
-     * 失败要给人话（bot 不在 / 已删 / 不接受外来消息），不要返回 undefined。
-     */
-    post(input: {
-        fromBotId: string;
-        toBotId: string;
-        text: string;
-    }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
-}
-
 /**
  * 一轮最多发几条。
  *
@@ -42,12 +24,6 @@ export interface BotsHost {
  * 两个 agent 互相 @ 能把机器烧穿（这也是 diy1 时代踩过的）。3 条足够说清一件事。
  */
 const MAX_POSTS_PER_TURN = 3;
-
-/** 工具看到的门面（会话已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
-export interface BotPoster {
-    list(): readonly BotBrief[];
-    post(input: { toBotId: string; text: string }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
-}
 
 export function postMessageTool(host: BotPoster) {
     let posted = 0;

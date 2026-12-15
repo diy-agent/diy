@@ -11,30 +11,9 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import type { CompressHost } from '@diy-agent/entity-runtime';
+
 /** 工具执行结果（宿主包过一层，把「没得压」也变成不报错的回执） */
-export type CompressOutcome =
-    | {
-          ok: true;
-          /** 折叠了几条 */
-          dropped: number;
-          before: { entries: number; chars: number };
-          after: { entries: number; chars: number };
-          keepTurns: number;
-          /** 摘要是否写进折叠说明（空串摘要 = false，见 summaryError） */
-          summarized: boolean;
-          summaryError?: string;
-      }
-    | { ok: false; reason: string };
-
-/**
- * 宿主回调：房间把「压这个成员 + 落结论卡」包成这个接口，工具只管参数和回执。
- * 不传 = 没有这个工具（而不是给了再失败）。
- */
-export interface CompressHost {
-    /** 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM） */
-    compress(input: { summary?: string; keepTurns?: number }): Promise<CompressOutcome>;
-}
-
 export function compressTool(host: CompressHost | undefined): ToolSet[string] | undefined {
     if (host === undefined) return undefined;
     return tool({

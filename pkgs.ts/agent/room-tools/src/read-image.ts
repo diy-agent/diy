@@ -24,6 +24,8 @@ import { promisify } from 'node:util';
 import { generateText, tool } from 'ai';
 import { z } from 'zod';
 
+import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/entity-runtime';
+
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
@@ -53,46 +55,6 @@ const execFileAsync = promisify(execFile);
  * room 已经有 `defaultAttachmentReader` 那套 home → blobs 的约定，写侧跟着它走。
  * 不传 = 图只进这次 vision 请求，人不进图库（测试 / 无 app 宿主的降级）。
  */
-export type AdoptImage = (input: {
-    bytes: Uint8Array;
-    name: string;
-    mime: string;
-    /** 原图路径；已在 blobs 里的用户附件由 room 跳过复制，返回 undefined */
-    path: string;
-}) => Promise<AttachmentRef | undefined>;
-
-export interface VisionReadInput {
-    readonly modelKey: string;
-    readonly sessionId: string;
-    readonly question: string;
-    readonly bytes: Uint8Array;
-    readonly mime: string;
-    readonly filename: string;
-    readonly signal?: AbortSignal;
-    /** 请求体摘要（u142）：视觉子请求也要进 requests 日志 */
-    readonly onRequest?: RequestDigestSink;
-}
-
-export interface VisionReadResult {
-    readonly text: string;
-    readonly usage?: TokenUsage;
-}
-
-export interface ReadImageOptions {
-    /** 已解析好的视觉模型（全局 visionModel 优先；否则当前 image-capable 模型） */
-    readonly modelKey: string;
-    /** provider 会话路由键；与主会话隔离（`<botId>:vision`） */
-    readonly sessionId: string;
-    /** 把图拷进 blobs，供 UI 显示；失败不阻断读图 */
-    readonly adopt?: AdoptImage;
-    /** 测试 / 自定义装配注入；缺省走一次无历史的 generateText */
-    readonly runVision?: (input: VisionReadInput) => Promise<string>;
-    /** 视觉子请求的 usage：计入本轮结算 / 花费 */
-    readonly onUsage?: (usage: TokenUsage) => void;
-    /** 视觉子请求的请求摘要：进 requests 日志 */
-    readonly onRequest?: RequestDigestSink;
-}
-
 interface PreparedVisionImage {
     bytes: Uint8Array;
     mime: string;

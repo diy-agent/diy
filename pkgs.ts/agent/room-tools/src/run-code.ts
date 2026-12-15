@@ -9,7 +9,9 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { formatApiHelp, makeGlobals, type ApiHelpItem, type CodeRuntime } from '@diy-agent/code-runtime';
+import { formatApiHelp, makeGlobals } from '@diy-agent/code-runtime';
+
+import type { RunCodeHost } from '@diy-agent/entity-runtime';
 
 /**
  * 一条代码的缺省预算：比 bash 短得多 —— 代码里不该出现「跑十分钟」的活（那该转后台作业）。
@@ -18,22 +20,6 @@ import { formatApiHelp, makeGlobals, type ApiHelpItem, type CodeRuntime } from '
  * 预算比它小的话「一用就撞超时」；差距留得够开，模型中招的概率才低。
  */
 export const DEFAULT_RUN_CODE_TIMEOUT_MS = 30_000;
-
-export interface RunCodeHost {
-    /** 执行引擎（策略位：进程内 vm / worker / 子进程，换实现不改这里） */
-    readonly runtime: CodeRuntime;
-    /**
-     * 强类型 RPC 调用端（`createTypedClient` 的产物）。
-     * 不传 = 这条房间不给 RPC 能力，只有纯 JS（仍能算数、拼数据）。
-     */
-    readonly api?: unknown;
-    /** `api` 的物化清单（`api` 是 Proxy，模型无法枚举，只能靠这份） */
-    readonly apiHelp?: readonly ApiHelpItem[];
-    /** 本工具的缺省超时；不传 = `DEFAULT_RUN_CODE_TIMEOUT_MS` */
-    readonly timeoutMs?: number;
-    /** 取消（用户点停 / 本轮被中止） */
-    readonly signal?: AbortSignal;
-}
 
 /** `run_code` 的完整说明书 —— 模型只看得到这段文字，写清"能用什么 / 不能用什么" */
 function describe(host: RunCodeHost): string {

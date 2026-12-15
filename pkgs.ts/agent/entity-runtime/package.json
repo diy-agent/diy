@@ -41,7 +41,6 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
-        "@diy-agent/room-tools": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",

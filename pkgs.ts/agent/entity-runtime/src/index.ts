@@ -154,6 +154,24 @@ export { createRoomContext, dirsOfRoom, skillCatalogOf } from './system-context'
 export { AskGate } from './ask';
 export { toolReminder, type RemindMode } from './units-remind';
 export { skillLookupOf, type SkillHit, type SkillLookup } from './skill-lookup';
+export type {
+    AdoptImage,
+    BotBrief,
+    BotsHost,
+    BotPoster,
+    ChatJobs,
+    ChatToolsOptions,
+    CompressHost,
+    CompressOutcome,
+    ReadImageOptions,
+    RequirementDraft,
+    RunCodeHost,
+    StartWorkflowHost,
+    StartWorkflowInput,
+    UnitHost,
+    VisionReadInput,
+    VisionReadResult,
+} from './tool-host';
 export { stepResultTool, type StepResultInput, type StepVerdict } from './step-result';
 // 房间工具集已切到 @diy-agent/room-tools（2026-12-14 ##73）：核心**不**依赖它、也不再 re-export ——
 // 装配方（apps/diy2）直接从那个包拿 buildRoomTools / ChatToolsOptions
