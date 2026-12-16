@@ -6,11 +6,13 @@
 //
 // 2026-12-16 面板重做（用户四条）：
 //   · 信息区（占用 % / 轮次 / tokens）放**卡片上方**、与操作区隔开；**不显示会话名字**；
-//   · 操作区分两个 tab：**压缩**（轮次 / 摘要 / 预估）与**清零**（彻底截断、不去找历史）；
-//   · 两个 tab 最下面都有一颗一级的、占满宽度的长按钮「运行」。
+//   · 操作区分**三个 tab**（三条互斥的路）：**找回记忆**（折叠 + 自查指令，不调摘要）/
+//     **摘要**（折叠 + 生成检查点摘要）/ **清零**（彻底截断、不去找历史）；
+//     轮次滑条与预估只在前两个 tab 有；
+//   · 三个 tab 最下面都有一颗一级的、占满宽度的长按钮「运行」。
 //   顺序固定：信息区 → 操作区（tab + 内容）→ 底部「运行」。
 //
-// 2026-12-02 起的口径仍有效：摘要开关默认关（不摘要 = 只折叠，省掉那次 LLM 调用）；
+// 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
 // 两笔压缩成本预估口径与后端 compactEstimate 同源。
 
@@ -27,7 +29,6 @@ import {
     PopoverTrigger,
     RadialProgress,
     Slider,
-    Switch,
     Tabs,
     TabsContent,
     TabsList,
@@ -90,7 +91,8 @@ function InfoRow({ session, windowTokens }: { session: SessionInfo; windowTokens
     );
 }
 
-type ContextTab = 'compress' | 'reset';
+/** 操作区三条互斥的 route：找回记忆（不摘要）/ 摘要 / 清零 */
+type ContextTab = 'recall' | 'summary' | 'reset';
 
 export function ContextPanel({
     chat,
@@ -108,13 +110,10 @@ export function ContextPanel({
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
-    /** 操作区的 tab：压缩（轮次 / 摘要 / 预估） / 清零（彻底截断） */
-    const [tab, setTab] = React.useState<ContextTab>('compress');
-    /**
-     * 「摘要」开关：**默认关**（用户 2026-12-09：压缩默认不取摘要）。
-     * 关 = 只折叠、不调 LLM，压完叫醒 bot 用工具自查把状态找回来（`selfcheckInstruction`）。
-     */
-    const [summarize, setSummarize] = React.useState(false);
+    /** 操作区的 tab：找回记忆（不摘要）/ 摘要 / 清零（彻底截断）—— 摘要就是第二个 tab，不再是开关 */
+    const [tab, setTab] = React.useState<ContextTab>('recall');
+    /** 「摘要」是否开：= 选了摘要 tab（默认关，2026-12-09 用户：压缩默认不取摘要） */
+    const summarize = tab === 'summary';
     /** 手工压缩保留最近几轮（0 = 压到头）；null = 没拖过 ⇒ 用系统设置的默认保留轮次 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
@@ -226,7 +225,7 @@ export function ContextPanel({
         }
         compressAll();
     };
-    const runDisabled = busy !== null || (tab === 'compress' && anyCooling);
+    const runDisabled = busy !== null || (tab !== 'reset' && anyCooling);
 
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -288,34 +287,41 @@ export function ContextPanel({
                             )}
                         </div>
 
-                        {/* 操作区（与信息区隔开）：两个 tab —— 压缩（轮次 / 摘要 / 预估） / 清零 */}
+                        {/* 操作区（与信息区隔开）：三个 tab —— 找回记忆 / 摘要 / 清零（三条互斥的路） */}
                         <div className="border-t border-border px-3 py-2">
                             <Tabs
                                 value={tab}
-                                onValueChange={(value) => setTab(value === 'reset' ? 'reset' : 'compress')}
+                                onValueChange={(value) =>
+                                    setTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
+                                }
                             >
                                 <TabsList className="w-full">
-                                    <TabsTrigger value="compress">压缩</TabsTrigger>
+                                    <TabsTrigger value="recall">找回记忆</TabsTrigger>
+                                    <TabsTrigger value="summary">摘要</TabsTrigger>
                                     <TabsTrigger value="reset">清零</TabsTrigger>
                                 </TabsList>
 
-                                <TabsContent value="compress" className="space-y-2">
-                                    <div className="flex items-center gap-3">
-                                        <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-                                            摘要
-                                            <Switch
-                                                checked={summarize}
-                                                onCheckedChange={(checked) => setSummarize(checked)}
-                                                title={
-                                                    summarize
-                                                        ? '生成检查点摘要（多一次 LLM 调用）'
-                                                        : '不生成摘要：只折叠，省掉总结那次调用'
-                                                }
-                                                aria-label="压缩时生成摘要"
-                                            />
-                                        </label>
-                                    </div>
+                                <TabsContent value="recall">
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
+                                        折叠 + 自查：不调摘要模型，压完发自查指令，让 bot 自己用工具（journal / git / 文件）
+                                        把状态找回来。
+                                    </p>
+                                </TabsContent>
+                                <TabsContent value="summary">
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
+                                        折叠 + 摘要：先让 bot 读原历史写检查点（多一次 LLM 调用），摘要写进折叠说明。
+                                    </p>
+                                </TabsContent>
+                                <TabsContent value="reset">
+                                    <p className="text-xs leading-relaxed text-muted-foreground">
+                                        彻底截断上下文：不摘要、不发自查指令、不叫醒 bot，下一轮从零开始。
+                                    </p>
+                                </TabsContent>
+                            </Tabs>
 
+                            {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
+                            {tab !== 'reset' && (
+                                <div className="mt-2 space-y-2">
                                     {/* 保留轮次滑条：手工压缩时按滑条传 keepTurns；
                                         没拖过 = 用系统设置的默认保留轮次（0 = 压到头） */}
                                     <div>
@@ -382,14 +388,8 @@ export function ContextPanel({
                                             )}
                                         </div>
                                     )}
-                                </TabsContent>
-
-                                <TabsContent value="reset">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        彻底截断上下文：不摘要、不发自查指令、不叫醒 bot，下一轮从零开始。
-                                    </p>
-                                </TabsContent>
-                            </Tabs>
+                                </div>
+                            )}
                             {note !== null && (
                                 <p className="mt-2 text-xs text-muted-foreground">{note}</p>
                             )}
@@ -402,7 +402,7 @@ export function ContextPanel({
                                 onClick={run}
                                 disabled={runDisabled}
                                 title={
-                                    tab === 'compress'
+                                    tab !== 'reset'
                                         ? '按上面的设置压缩上下文'
                                         : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
                                 }
