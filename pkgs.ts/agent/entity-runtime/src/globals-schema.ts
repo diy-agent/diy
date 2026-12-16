@@ -151,7 +151,7 @@ export const AssembleGlobalsSchema = z.object({
     api: z
         .record(
             z.string().describe('域（如 `chat` / `tasks` / `units`）'),
-            z.string().describe('这个域可调的方法路径（` · ` 分隔，如 `chat.chat · chat.wait`）'),
+            z.string().describe('域用途摘要 + 方法路径（`摘要 — path · path`，如 `房间对话… — chat.chat · chat.wait`）'),
         )
         .optional()
         .describe(

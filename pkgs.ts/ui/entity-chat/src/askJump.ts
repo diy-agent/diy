@@ -5,7 +5,7 @@
 // astryx 是 ChatVirtualizer（只有 anchorToKey）。壳层直接 querySelector 在窗口化表面上会落空。
 //
 // 第一版把条加在某个表面自己的组件里，lab 实机一看：默认表面是 **astryx**，
-// 条根本不出现 —— 表面私有的入口 = 用户看不到的入口（见 docs/plans/2026-11-22-ask-lifecycle.md）。
+// 条根本不出现 —— 表面私有的入口 = 用户看不到的入口（见 ~/.diy2/docs-archive/plans/2026-11-22-ask-lifecycle.md）。
 
 export type AskJumper = (askId: string) => void;
 

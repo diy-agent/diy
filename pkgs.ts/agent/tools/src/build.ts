@@ -105,7 +105,7 @@ export function buildTools(ctx: ToolsContext): ToolSet {
                 `content 上限 ${Math.round(WRITE_MAX_BYTES / 1024)}KB（报 fs/content-too-large）；` +
                 '目标是目录报 fs/is-directory。UTF-8 原样写：行尾不转换，原文件有 BOM 会保留。' +
                 '返回 `+N/-M 行` 与 unified diff 摘要。' +
-                '例：`{"path": "docs/plans/x.md", "content": "# 标题\\n\\n正文\\n"}`。',
+                '例：`{"path": "docs/testing.md", "content": "# 标题\\n\\n正文\\n"}`。',
             inputSchema: z.object({
                 path: z.string().describe('文件路径（相对项目目录解析）'),
                 content: z.string().describe('完整文件内容（UTF-8 文本；原样写入，不做转义处理）'),

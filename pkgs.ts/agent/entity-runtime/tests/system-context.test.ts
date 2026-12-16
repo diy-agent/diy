@@ -60,10 +60,10 @@ describe('buildChatSystemContext', () => {
         expect(text).not.toContain('KB_BODY_ONLY');
     });
 
-    it('api 清单：从 apiHelp 契约清单动态生成（域 → 方法路径），不写死方法名', () => {
+    it('api 清单：从 apiHelp 契约清单动态生成（域摘要 + 方法路径），不写死方法名', () => {
         const apiHelp = [
-            { path: 'chat.chat', desc: '发消息', mode: 'unary' },
-            { path: 'chat.wait', desc: '等新条目', mode: 'unary' },
+            { path: 'chat.chat', desc: '发消息', mode: 'unary', groupDesc: '对话：发消息与等待' },
+            { path: 'chat.wait', desc: '等新条目', mode: 'unary', groupDesc: '对话：发消息与等待' },
             { path: 'tasks.create', desc: '建任务', mode: 'unary' },
         ];
         const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
@@ -74,7 +74,8 @@ describe('buildChatSystemContext', () => {
             apiHelp: () => apiHelp as never,
         }).open().system;
         expect(text).toContain('api:');
-        expect(text).toContain('chat: "chat.chat · chat.wait"');
+        // 域摘要（来自清单项 groupDesc）+ 方法路径；没摘要的域退回纯路径
+        expect(text).toContain('chat: "对话：发消息与等待 — chat.chat · chat.wait"');
         expect(text).toContain('tasks: tasks.create');
         // 契约里没有的不出现（不再写死「建任务 → api.tasks.create」这类静态配方）
         expect(text).not.toContain('recipes:');

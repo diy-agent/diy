@@ -21,7 +21,7 @@ import type { Migration } from './types.js';
  * ## 判据
  *
  * 新库建出来没有这一列；老库跑完这里也没有。`bots` 剩下的八列都能指名读端，
- * 清单在 `docs/plans/2026-12-10-session-model-and-domain-bot.md` §8.5。
+ * 清单在 `~/.diy2/docs-archive/plans/2026-12-10-session-model-and-domain-bot.md` §8.5。
  */
 export const migration: Migration = {
     id: 'drop-bots-created-at',
