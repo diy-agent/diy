@@ -60,7 +60,7 @@ describe('displayOf —— 过程折叠 + 答复露出', () => {
         expect(blocks.map((b) => b.kind)).toEqual(['process', 'ask', 'process']);
     });
 
-    it('压缩结论卡独立成块、且切断过程段（它是结论，不是过程的一步）', () => {
+    it('压缩结论卡算过程里的一步：折进过程组（不单独成块，2026-12-16）', () => {
         const compact: TimelinePart = {
             kind: 'compact',
             compact: {
@@ -73,7 +73,14 @@ describe('displayOf —— 过程折叠 + 答复露出', () => {
             },
         };
         const blocks = displayOf(runsOf([text('读历史'), tool('compress'), compact, text('压完了')]));
-        expect(blocks.map((b) => b.kind)).toEqual(['process', 'compact', 'text']);
+        // 只剩「过程组 + 答复」：压缩卡在过程组里
+        expect(blocks.map((b) => b.kind)).toEqual(['process', 'text']);
+        const process = blocks[0];
+        if (process?.kind !== 'process') return;
+        expect(process.runs.map((r) => r.kind)).toEqual(['text', 'tool', 'compact']);
+        // 无工具的纯压缩轮（轮首压缩 + 一句话答复）：也得有过程组，不能把「压缩过」吞掉
+        const plain = displayOf(runsOf([compact, text('好了')]));
+        expect(plain.map((b) => b.kind)).toEqual(['process', 'text']);
     });
 
     it('error 独立成块、停在原位', () => {

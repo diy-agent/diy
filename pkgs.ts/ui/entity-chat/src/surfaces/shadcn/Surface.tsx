@@ -322,13 +322,17 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
     const running = live ? tools.filter((tool) => TOOL_STATUS[tool.state] === 'running').length : 0;
     const failed = tools.filter((tool) => TOOL_STATUS[tool.state] === 'error').length;
     // 摘要说清发生了多少、「几步」按工具调用数算（中间文本不算一步，它就是过程本身）。
+    // 压缩结论卡也算过程里的一步（2026-12-16 用户）：不计入步骤数，在组头标「压缩 N 次」。
     const steps = tools.length;
-    const summary =
+    const compacts = runs.filter((run) => run.kind === 'compact').length;
+    const base =
         running > 0
             ? `正在执行 ${steps} 步…`
             : failed > 0
               ? `执行了 ${steps} 步（${failed} 步失败）`
               : `执行了 ${steps} 步`;
+    const summary =
+        compacts === 0 ? base : steps === 0 ? `压缩 ${compacts} 次` : `${base} · 压缩 ${compacts} 次`;
     return (
         <Trace className="my-1">
             <TraceCollapsible open={open} onOpenChange={setUserOpen}>
@@ -362,6 +366,8 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
                                 run.tools.map((tool) => (
                                     <ToolRow key={tool.id} tool={tool} live={live === true} chatId={chatId} />
                                 ))
+                            ) : run.kind === 'compact' ? (
+                                <CompactResultCard key={`c${index}`} notice={run.part.compact} />
                             ) : null,
                         )}
                     </div>
@@ -743,9 +749,6 @@ function RunsView({
                                   })}
                         />
                     );
-                // 压缩结论卡：像 ask 卡一样是这一轮回复里的一个块（不是单独的时间线行）
-                if (block.kind === 'compact')
-                    return <CompactResultCard key={`c${index}`} notice={block.part.compact} />;
                 if (block.kind === 'text')
                     return (
                         <Markdown
