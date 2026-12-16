@@ -5,7 +5,8 @@
 //
 // 两件事：
 //   1. 一条 66KB 的 JSON 挤在一行、只能横向滚 —— 按 YAML 的分层展开就是竖着读。
-//      键的顺序按**人关心的次序**（model / messages / tools …），不是对象原序。
+//      键序**保持原 JSON 的顺序**（与「原文（JSON）」视图逐键对得上）：2026-12-15 用户
+//      「json 字段顺序和 yaml 不一致…能否一致化」—— 不再按人关心的次序重排。
 //   2. 消息的 `content` 往往是**一段 YAML 文本**（system 上下文 = diy 的信封）。
 //      原样嵌进去会被转义成 `"你是「diy」…\nhelp:\n  about: |-…"` 一整行；
 //      这里把它按行落下、缩进成子节点，`help:` / `about:` 就能像 YAML 一样顺着读下去。
@@ -42,15 +43,6 @@ function dedent(text: string): string[] {
     const indents = lines.filter((line) => line.trim() !== '').map((line) => /^\s*/.exec(line)?.[0].length ?? 0);
     const common = indents.length === 0 ? 0 : Math.min(...indents);
     return lines.map((line) => (line.trim() === '' ? '' : line.slice(common)));
-}
-
-const KEY_ORDER = ['model', 'max_tokens', 'temperature', 'top_p', 'stream', 'stop', 'messages', 'tools'];
-
-function orderedKeys(value: Record<string, unknown>): string[] {
-    const keys = Object.keys(value);
-    const known = KEY_ORDER.filter((key) => keys.includes(key));
-    const rest = keys.filter((key) => !KEY_ORDER.includes(key));
-    return [...known, ...rest];
 }
 
 const PAD = '  ';
@@ -90,7 +82,7 @@ function emitField(out: string[], indent: number, key: string, value: unknown): 
 }
 
 function emitObject(out: string[], indent: number, value: Record<string, unknown>): void {
-    for (const key of orderedKeys(value)) emitField(out, indent, key, value[key]);
+    for (const key of Object.keys(value)) emitField(out, indent, key, value[key]);
 }
 
 function emitArray(out: string[], indent: number, value: unknown[]): void {
@@ -98,7 +90,7 @@ function emitArray(out: string[], indent: number, value: unknown[]): void {
     for (const item of value) {
         if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
             const record = item as Record<string, unknown>;
-            const keys = orderedKeys(record);
+            const keys = Object.keys(record);
             if (keys.length === 0) {
                 out.push(`${pad}- {}`);
                 continue;
