@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { checksumDrift, checksumOf, migrationPlan, migrationVersion, migrations, missingMigrations } from '@diy-agent/migration';
 
+import { eventTargetOf } from '@diy-agent/protocol';
 import { openStore, type Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
 
@@ -1198,6 +1199,38 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             const index = store.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='bots_domain'").get();
             expect(index).toBeDefined();
             expect(missingMigrations(store.db)).toEqual([]);
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+
+describe('115-target-recipients：Item.target.members → recipients（2026-12-16）', () => {
+    it('旧键改名、数组原样；两键都在以 recipients 为准；正文不动；再开不重做', () => {
+        const first = openTestStore(file);
+        // 摆回 115 之前：抹掉记账，种两条带旧键的 item
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'target-recipients'").run();
+        const insert = first.db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
+        const chatItem = (id: string, target: Record<string, unknown>): string =>
+            JSON.stringify({ id, type: 'chat', at: 1, data: { text: '正文里写 target.members 不动' }, target });
+        insert.run(TEST_PROJECT_ID, chatItem('m1', { how: 'mention', text: '@diy', members: ['bot-a', 'bot-b'] }), 1);
+        insert.run(TEST_PROJECT_ID, chatItem('m2', { how: 'explicit', recipients: ['new'], members: ['old'] }), 2);
+        first.db.close();
+
+        const store = openTestStore(file);
+        try {
+            const rows = store.db.prepare('SELECT item FROM entity_items ORDER BY seq').all() as Array<{ item: string }>;
+            const items = rows.map((row) => JSON.parse(row.item) as Record<string, any>);
+            expect(items[0]?.target).toEqual({ how: 'mention', text: '@diy', recipients: ['bot-a', 'bot-b'] });
+            expect('members' in (items[0]?.target as object)).toBe(false);
+            expect(items[1]?.target).toEqual({ how: 'explicit', recipients: ['new'] });
+            expect(items[0]?.data.text).toContain('target.members');
+            // 读端兼容：老数据（不跑迁移也）走 eventTargetOf 拿得到 recipients
+            expect(eventTargetOf(items[0] as never).recipients).toEqual(['bot-a', 'bot-b']);
+            // 再开不重做（done() 已为 true）
+            const migration115 = migrations.find((item) => item.id === 'target-recipients');
+            expect(migration115?.done(runtimeOf(store))).toBe(true);
         } finally {
             store.db.close();
         }

@@ -442,8 +442,9 @@ export class BotRuntime {
             })),
         );
         this.human = this.deps.human ?? { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
-        // 成员的 session 一开始就建好：上下文、统计、恢复都不需要等第一条消息
-        for (const bot of this.members()) this.sessionOf(bot);
+        // 这个 bot 的 session 一开始就建好：上下文、统计、恢复都不需要等第一条消息
+        const own = this.bot();
+        if (own !== undefined) this.sessionOf(own);
         this.reportOpenTurns();
     }
 
@@ -489,7 +490,7 @@ export class BotRuntime {
             replaying.set(delivery.botId, turns);
         }
         for (const open of opens) {
-            const bot = this.member(open.botId);
+            const bot = this.botWithId(open.botId);
             // 成员已经不在这个房间里（被移出）：没有可归属的事实，直接销标记
             if (bot === undefined) {
                 this.deps.store.closeTurn(this.id, open.botId);
@@ -536,7 +537,7 @@ export class BotRuntime {
             // docs/demo/2026-11-30-event-envelope.html 里那条待定）。
             source: { kind: 'system', id: 'chat.recover', label: '启动恢复' },
             scope: 'ui',
-            target: { how: 'explicit', members: [], reason: '给界面' },
+            target: { how: 'explicit', recipients: [], reason: '给界面' },
             // 不带 author：轮级事实，UI 据此让它独立成条；
             // 归属记在 data.botId（turnId 是房间级的，@all 时认不出是谁）
             data: {
@@ -585,10 +586,10 @@ export class BotRuntime {
      */
     private primeResumeSpend(): void {
         this.resumeSpend.clear();
-        for (const bot of this.members()) {
-            const spend = this.deps.store.sessionJournal(bot.id).load()?.openTurnUsage;
-            if (spend !== undefined) this.resumeSpend.set(bot.id, spend);
-        }
+        const own = this.bot();
+        if (own === undefined) return;
+        const spend = this.deps.store.sessionJournal(own.id).load()?.openTurnUsage;
+        if (spend !== undefined) this.resumeSpend.set(own.id, spend);
     }
 
     get id(): string {
@@ -621,19 +622,10 @@ export class BotRuntime {
         return this.session?.key === botId ? this.session.engine : undefined;
     }
 
-    /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
-    members(): Bot[] {
-        const bot = this.bot();
-        return bot === undefined ? [] : [bot];
-    }
-
-    member(botId: string): Bot | undefined {
+    /** 只有 `botId` 就是这间房自己的 bot 时才返回它（同一个对话只有这一个 bot，没有「成员表」） */
+    private botWithId(botId: string): Bot | undefined {
         const bot = this.bot();
         return bot !== undefined && bot.id === botId ? bot : undefined;
-    }
-
-    primary(): Bot | undefined {
-        return this.bot();
     }
 
     /**
@@ -758,15 +750,17 @@ export class BotRuntime {
         const attachments = input.attachments ?? [];
         if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
 
-        const participants = this.members();
-        if (participants.length === 0) throw new Error('chat has no bot');
+        const own = this.bot();
+        if (own === undefined) throw new Error('chat has no bot');
+        // 列表形态留给下面「收件人循环」的既有形状（一个对话只有这一个 bot）
+        const participants = [own];
 
-        // 先把成员 session 建好（新建的会回放日志），再追加这条公共条目，
-        // 否则被 @ 的人会把同一条消息收两遍（日志 + steering）
-        for (const bot of participants) this.sessionOf(bot);
+        // 先把这个 bot 的 session 建好（新建的会回放日志），再追加这条公共条目，
+        // 否则它会把同一条消息收两遍（日志 + steering）
+        this.sessionOf(own);
 
         // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
-        // 而条目上的 `target.members` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
+        // 而条目上的 `target.recipients` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
         const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
         /*
          * 每个收件人的这一轮 —— **在这里一次算好，后面只读**（2026-12-05 修）。
@@ -801,7 +795,7 @@ export class BotRuntime {
             target: {
                 how: 'mention',
                 text,
-                members: recipients.map((bot) => bot.id),
+                recipients: recipients.map((bot) => bot.id),
                 ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
             },
             data: attachments.length === 0 ? { text } : { text, attachments },
@@ -834,11 +828,11 @@ export class BotRuntime {
             now,
         );
 
-        // 投递读**条目上落库的名单**（`target.members`），不再重算一遍：
+        // 投递读**条目上落库的名单**（`target.recipients`），不再重算一遍：
         // 解析只发生在产生那一刻（route），之后投递 / 崩溃重投 / 界面显示「谁收到」
         // 都读同一个字段 —— 一处真相，不会被后来的成员变动改掉。
         // 空名单 ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒。
-        const recipientIds = new Set(saved.target?.members ?? []);
+        const recipientIds = new Set(saved.target?.recipients ?? []);
         for (const bot of participants) {
             if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
         }
@@ -1013,7 +1007,7 @@ export class BotRuntime {
                 });
                 continue;
             }
-            const bot = this.member(delivery.botId);
+            const bot = this.botWithId(delivery.botId);
             if (bot === undefined) {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
                 // 于是它永远停在 pending，房间的「排队 N」永不消失（2026-11-28 核出）。
@@ -1342,10 +1336,7 @@ export class BotRuntime {
         // 回答投给提问的成员；他已经不在房间了就退给主成员，再退给第一个成员。
         // 不退的话 recipients 会被 route() 过滤成空：消息落库了、没任何成员收到、也不报错 ——
         // 用户看到的是「我答了、时间线上有这条、没人理」。
-        const target =
-            owner !== undefined && this.member(owner) !== undefined
-                ? owner
-                : (this.primary()?.id ?? this.members()[0]?.id);
+        const target = owner !== undefined && this.botWithId(owner) !== undefined ? owner : this.bot()?.id;
         void this.say({
             text: message,
             author: this.human,
@@ -1369,7 +1360,7 @@ export class BotRuntime {
      * 「我问了、他自己把话题撤了」。transcript 里渲染成 `[系统] …`，跟真回答区分得开。
      */
     private notifyAskDropped(request: AskRequest, result: AskResult, owner?: string): void {
-        const target = owner === undefined ? undefined : this.member(owner);
+        const target = owner === undefined ? undefined : this.botWithId(owner);
         // 成员已经不在房间了：没人需要知道（它那一份 pending 在移除时已被 cancelFor 清掉）
         if (target === undefined) return;
         const reason = result.reason;
@@ -1404,7 +1395,7 @@ export class BotRuntime {
         botId: string,
         options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<{ requestId: string }> {
-        const bot = this.member(botId);
+        const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
         const keepTurns = options.keepTurns ?? DEFAULT_BUDGET.keepTurns;
@@ -1443,7 +1434,7 @@ export class BotRuntime {
                     type: 'notice',
                     source: { kind: 'system', id: 'compress', label: '压缩' },
                     scope: 'ui',
-                    target: { how: 'explicit', members: [] },
+                    target: { how: 'explicit', recipients: [] },
                     data: { text: '没有可压缩的内容（历史都在保留轮内，或本来就不长）', kind: 'compact-none' },
                 };
                 this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, none) });
@@ -1517,7 +1508,7 @@ export class BotRuntime {
             source: { kind: 'system', id: 'compress', label: '压缩' },
             // 定向给这个 bot：指令只有它读得到，别的成员不知道有这回事
             scope: 'self',
-            target: { how: 'explicit', members: [input.botId], reason: 'owner' },
+            target: { how: 'explicit', recipients: [input.botId], reason: 'owner' },
             data: { text: input.text, kind: 'compact-request', botId: input.botId, compact: input.compact },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
@@ -1545,7 +1536,7 @@ export class BotRuntime {
             source: { kind: 'system', id: 'compress', label: '压缩' },
             // 只给人看：bot 自己知道压了什么，不需要读回这条
             scope: 'ui',
-            target: { how: 'explicit', members: [] },
+            target: { how: 'explicit', recipients: [] },
             data: {
                 text,
                 kind: 'compact-result',
@@ -1577,7 +1568,7 @@ export class BotRuntime {
     private compressHostFor(botId: string): CompressHost {
         return {
             compress: async ({ summary, keepTurns }) => {
-                const bot = this.member(botId);
+                const bot = this.botWithId(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
                 const keep = keepTurns ?? this.compressKeep.get(botId) ?? DEFAULT_BUDGET.keepTurns;
                 let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
@@ -1617,14 +1608,14 @@ export class BotRuntime {
      * 「不经过消息、立刻执行」的口子。
      */
     async forceCompactFor(botId: string, options: CompactOptions = {}): Promise<CompactEvent | null> {
-        const bot = this.member(botId);
+        const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).forceCompact(options);
     }
 
     /** 压缩成本预估（只读）：面板在点压缩前显示「这次大概花多少」 */
     compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
-        const bot = this.member(botId);
+        const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).compactEstimate(options);
     }
@@ -1670,7 +1661,8 @@ export class BotRuntime {
      * 不推的话，角色页改完人格，房间要重启才生效 —— 而用户刚看到「已保存」。
      */
     refreshIdentities(): void {
-        for (const bot of this.members()) this.engineOf(bot.id)?.setIdentity(bot);
+        const own = this.bot();
+        if (own !== undefined) this.engineOf(own.id)?.setIdentity(own);
     }
 
     /**
@@ -1970,7 +1962,7 @@ export class BotRuntime {
         if (whole.length > 0) return whole;
         const picked = participants.filter((bot) => names.includes(bot.name));
         if (picked.length > 0) return picked;
-        const primary = this.primary();
+        const primary = this.bot();
         return primary === undefined ? [] : [primary];
     }
 
@@ -2046,13 +2038,8 @@ export class BotRuntime {
                   }
                 : {}),
             members: () => {
-                const primary = this.primary();
-                return this.members().map((bot) => ({
-                    id: bot.id,
-                    name: bot.name,
-                    key: bot.name,
-                    main: bot.id === primary?.id,
-                }));
+                const bot = this.bot();
+                return bot === undefined ? [] : [{ id: bot.id, name: bot.name, key: bot.name, main: true }];
             },
             /**
              * 自量：取数在 `TurnEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
@@ -2354,7 +2341,7 @@ export class BotRuntime {
             type: 'chat',
             source: { kind: 'bot', botId: bot.id, label: name },
             scope: 'trace',
-            target: { how: 'explicit', members: [] },
+            target: { how: 'explicit', recipients: [] },
             data: { text: result.text },
         };
     }
@@ -2373,7 +2360,7 @@ export class BotRuntime {
 
         // 名字取**当前**的（deps.bots 实时读）：传进来的 bot 是 session 建好时的快照，
         // 角色改名后它会一直以旧名署名。
-        const name = this.member(bot.id)?.name ?? bot.name;
+        const name = this.botWithId(bot.id)?.name ?? bot.name;
         /*
          * 结论**同时**落一条 item（2026-12-09，storage-convergence 第 1 步）。
          *
@@ -2405,46 +2392,6 @@ export class BotRuntime {
             at,
         );
 
-        const mention = mentionsOf(result.text).find((value) => value !== 'all');
-        const target =
-            mention === undefined
-                ? undefined
-                : this.members().find((candidate) => candidate.name === mention && candidate.id !== bot.id);
-
-        /*
-         * 2026-12-13（u269 批 2）：这段原本是「把结论复制给**其他成员**的会话」
-         * （一房多 bot 时代的开会语义）。一房一 bot 之后没有别的成员可复制 —— 删掉。
-         */
-
-        if (target === undefined) return;
-
-        const now = this.deps.now?.() ?? Date.now();
-        const notice: Item = {
-            id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
-            order: this.nextOrder(),
-            turn: result.turn,
-            turnId: result.turnId,
-            at: now,
-            status: 'done',
-            type: 'notice',
-            // 定向到被 @ 的那一个：只有它读得到（scope:self），别人不知道
-            source: { kind: 'bot', botId: bot.id, label: name },
-            scope: 'self',
-            target: { how: 'mention', text: result.text, members: [target.id], reason: '正文 @ 了它' },
-            data: { text: `${name} 在结论里 @${target.name}，已唤起`, kind: 'mention' },
-        };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-
-        // 被 @ 的人读到的应该是「**<那个人>说的那句话**」，不是「一条系统通知说某人说了话」：
-        // 信封的 chat[].from 写那个 bot，正文只留它真说的内容（a3）。
-        void this.sessionOf(target).post({
-            messageId: notice.id,
-            text: result.text,
-            author: { id: bot.id, name, color: bot.color, role: 'bot' },
-            kind: 'system',
-            turn: { turn: result.turn, turnId: result.turnId },
-        });
     }
 
     /**
@@ -2456,7 +2403,7 @@ export class BotRuntime {
      * 否则它跑完了、谁也不知道，只剩一堆没人认领的产物。
      */
     notifyJobDone(owner: JobOwner, event: JobDoneEvent): boolean {
-        const bot = this.members().find((candidate) => candidate.id === owner.botId);
+        const bot = this.botWithId(owner.botId);
         if (bot === undefined) return false;
         const turn = this.newTurn(bot.id);
         const now = this.deps.now?.() ?? Date.now();
@@ -2472,7 +2419,7 @@ export class BotRuntime {
             // 定向给起它的那个 bot：只有它读得到，别人不知道这条作业存在
             source: { kind: 'job', jobId: event.run.id, botId: owner.botId },
             scope: 'self',
-            target: { how: 'explicit', members: [owner.botId], reason: 'owner' },
+            target: { how: 'explicit', recipients: [owner.botId], reason: 'owner' },
             // 结构化事实一并落库：`text` 是给模型读的人话（分隔线上读不出状态/退出码），
             // 界面拿这份画作业卡片（`JobNotice`，2026-11-23）
             data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },

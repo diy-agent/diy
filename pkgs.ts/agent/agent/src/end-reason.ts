@@ -157,7 +157,7 @@ function endItemsOf(reason: TurnEndReason, ctx: EndItemContext): Item[] {
                 ? ({ kind: 'system', id: 'session' } as const)
                 : ({ kind: 'bot', botId: ctx.botId } as const),
         scope: 'ui' as const,
-        target: { how: 'explicit' as const, members: [] as string[], reason: '只给界面' },
+        target: { how: 'explicit' as const, recipients: [] as string[], reason: '只给界面' },
     };
     /** 结局归属：有 botId 就记上，让消费方能在共享 turnId 的一轮里认出是谁的结局 */
     const who = ctx.botId === undefined ? {} : { botId: ctx.botId };

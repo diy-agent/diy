@@ -598,11 +598,6 @@ export interface Store {
      * 2026-12-10（u235 步 D）：`room_members` 这张拷贝表已删 —— 它存的东西
      * （谁在这个房里）本来就能从 `bots.domain_id` 算出来，而每多存一份就多一处「忘了同步」。
      */
-    /**
-     * chatId → **这个会话那个 bot 的 id**（2026-12-14 #73：原先返回 `ChatMember[]`，恒一项）。
-     * task / project 房就是自己的 id。
-     */
-    members(): Record<string, string>;
     setDelivery(delivery: DeliveryInput): Delivery;
     listDeliveries(chatId: string): Delivery[];
     /** 崩溃恢复：还没送达的投递（queued / delivering） */
@@ -1656,7 +1651,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     /**
      * `bots` 表全部实例（一个领域对象一个）。
      *
-     * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外，`readMembers()` 要给成员
+     * 抽成局部函数是因为两个读路径都要它：`listBots()` 对外、`readChatBotIds()` 给 `listChats()` 投影
      * 回填 `profileId`（实例 id 本身不带人名 / 模型，UI 靠 profileId 反查）。
      *
      * 不再查 `sqlite_master` 确认表在不在（2026-12-06）：本函数只被返回的 store 方法调用，
@@ -1672,7 +1667,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
          *
          * 原来这里还有一段 `sqlite_master` 探表（「表还不存在就返回 []」）：本函数只被
          * 返回的 store 方法调用，而 store 是「迁移跑完才交出去」的 —— 那段不可达，删掉
-         * （与 `readMembers` 同一处理，见上面那段注释）。
+         * （与 `readChatBotIds` 同一处理，见上面那段注释）。
          */
         const where = opts?.includeDeleted === true ? '' : ' WHERE deleted_at IS NULL';
         const rows = db
@@ -1704,15 +1699,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     };
 
     /**
-     * chatId → members[]（`members()` 与 `listChats()` 共用）。
+     * chatId → 这个对话那个 bot 的 id（`listChats()` 投影 `Chat.botId` 用的内部辅助）。
      *
-     * **从 `bots.domain_id` 派生**（2026-12-10，u235 步 D）：一个领域一个 bot、单 bot 私聊，
-     * 所以「谁在这个房里」= 「哪个 bot 的 domain 是这个房」。不再有 `room_members` 那份拷贝。
-     * 工作流房不在这里 —— 它的成员是 `flow_runs` 派生的（owner），宿主自己拼。
+     * **从 `bots.domain_id` 派生**：一个领域一个 bot、单 bot 私聊。没有「成员表」这回事
+     * （2026-12-16：#73 之后一个对话只有一个 bot，`Chat.botId` 是单值）。
      */
-    const readMembers = (): Record<string, string> => {
-        // 2026-12-16（#11）：bot id 与领域 id 脱钩后，「谁在这个房」= 「domain_id 指这个房的 bot」
-        // 顺序不参与判断（每个房间的数组只有一项）；没有领域的行（global）不进表
+    const readChatBotIds = (): Record<string, string> => {
+        // 2026-12-16（#11）：bot id 与领域 id 脱钩后，「这个对话的 bot」= 「domain_id 指它的 bot」
+        // 没有领域的行（global）不进表
         const rows = db.prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL').all() as Array<{
             id: string;
             domain_id: string;
@@ -2798,9 +2792,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 不用 mirror 包：removeChatOutputs 自己吞掉所有失败（删不掉不让删房间失败）
             if (dataRoot !== undefined) removeChatOutputs(dataRoot, chatId);
         },
-        members(): Record<string, string> {
-            return readMembers();
-        },
         entityOf(id: string): EntityRecord | undefined {
             return readEntity(id);
         },
@@ -2937,12 +2928,12 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             );
         },
         listChats(): Chat[] {
-            const members = readMembers();
+            const chatBots = readChatBotIds();
             const out: Array<{ createdAt: number; chat: Chat }> = [];
             for (const project of taskStore.listProjects()) {
                 out.push({
                     createdAt: project.createdAt,
-                    chat: projectToChat(project, members[project.id] ?? project.id),
+                    chat: projectToChat(project, chatBots[project.id] ?? project.id),
                 });
             }
             for (const task of taskStore.listTasks()) {
@@ -2950,7 +2941,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     createdAt: task.createdAt,
                     chat: taskToChat(
                         task,
-                        members[task.id] ?? task.id,
+                        chatBots[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
                 });
@@ -2965,7 +2956,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              *
              * 为什么不能直接「消息进 events 就算送达」（storage-convergence 文档的原设想）：
              * 实测生产库 3255 行投递里只有 **1037 行**的 `bot_id` 出现在同房那条消息的
-             * `item.target.members` 里 —— `target` 记的是「产生那一刻的接收意图」，
+             * `item.target.recipients` 里 —— `target` 记的是「产生那一刻的接收意图」，
              * 不是「实际投给了谁、到没到」。而 `deliveries` 还另有三样 target 里没有的事实：
              * `mode`（human / system）、`turn` / `turn_id`（被哪一轮收下）、`text`（原文）。
              * 直接丢掉等于把「这条消息到底喂进了哪一轮」抹掉。
