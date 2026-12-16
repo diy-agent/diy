@@ -9,7 +9,7 @@
 // ── 判据：什么算「产物」 ───────────────────────────────────────
 // 一条**能被点开/打开的、做完之后还在的东西**：
 //   · service —— `http://127.0.0.1:58062/...`（带端口的本地服务 = lab / staging）
-//   · doc     —— `docs/plans/x.html` / `file:///.../x.md`（阶段性文档、设计稿）
+//   · doc     —— `docs/testing.md` / `file:///.../x.md`（阶段性文档、设计稿）
 //   · evidence—— PR / commit / issue（"它落成什么了"）
 //   · image / report —— 截图、报告文件
 // 不算产物：`https://example.com` 这类随口引用的资料（kind=link 也存，但界面默认不铺）
@@ -59,8 +59,8 @@ export interface Artifact {
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]}，。；、）】]+/g;
 /** 带端口的本地地址 = 服务（`127.0.0.1:58062` 或 `localhost:5192`） */
 const SERVICE_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::(\d+))?/i;
-/** 仓库相对路径的文档（`docs/plans/2026-11-28-x.md`）—— 分支一删就失效的那种 */
-// 前面只要求「不是路径字符」：中文标点（`文档：docs/plans/x.md`）也得认，
+/** 仓库相对路径的文档（`docs/testing.md`）—— 分支一删就失效的那种 */
+// 前面只要求「不是路径字符」：中文标点（`文档：docs/testing.md`）也得认，
 // 固定前缀白名单永远会漏（第一次写就漏了「：」）
 const REL_DOC_RE = /(?<![\w./-])((?:docs|design|research)[\w./-]*\.(?:md|html|css|json))(?!\w)/g;
 /** `file://` 绝对路径：能打开，但**只在当前这台机器当前这个 worktree 有效** */

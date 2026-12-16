@@ -163,6 +163,7 @@ async function resizeForVision(
 export function readImageTool(options: ReadImageOptions) {
     return tool({
         description:
+            '**何时用**：用户消息里出现 [图片附件]，或要读本地截图 / 照片 / 图表时用。' +
             '读取本地图片（截图 / 照片 / 图表）—— 由视觉模型读图，返回文字结论。' +
             '用户消息里出现 [图片附件] 时必须先调用本工具，再回答。' +
             'question 必填：写清要读什么（文字 / 布局 / 颜色 / 是否存在某个控件）。',

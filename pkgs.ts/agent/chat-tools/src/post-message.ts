@@ -29,6 +29,7 @@ export function postMessageTool(host: BotPoster) {
     let posted = 0;
     return tool({
         description:
+            '**何时用**：要把结论 / 请求告诉另一个 bot（任务 / 会议）时用。' +
             '往**另一个 bot** 发一条消息（以你自己的身份，不是用户）。' +
             '用途：把结论 / 请求告诉另一个任务或会议 —— 对方会像收到人话一样读到它。' +
             `一轮最多 ${String(MAX_POSTS_PER_TURN)} 条；能当面说清的事不要发消息。` +

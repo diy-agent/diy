@@ -164,7 +164,7 @@ export interface ChatToolsOptions {
     shell?: boolean;
     /**
      * 技能查找（`skill` 工具）：名字 → SKILL.md 正文 + location。
-     * 不传 = 没这个工具（模型只能照着 `vars.skills[].location` 自己 read）。
+     * 不传 = 没这个工具（模型拿不到技能正文；`vars.skills` 只有技能名 → 一句说明）。
      */
     skills?: SkillLookup;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */

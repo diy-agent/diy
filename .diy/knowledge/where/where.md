@@ -25,7 +25,7 @@ updated: 2026-12-10
 
 ## doc
 
-「设计稿 / 方案 / 计划」→ `diy docs index`（`docs/` 不在 AGENTS.md 链上）。信封的 `docs` 单元只给摘要，且**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样，别以为 docs 单元坏了）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
+「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）；旧方案归档在 `~/.diy2/docs-archive/plans/`（2026-12-16 从 `docs/plans/` 全部迁出）。`docs/` 里只剩现行说明与 `docs/standards/`；信封的 `docs` 单元 = `docs` 根下一级目录 / 文件（目录 → 篇数与最新、文件 → 标题），逐篇去看 `fd docs/<目录>` / `read`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
 
 ## fact
 

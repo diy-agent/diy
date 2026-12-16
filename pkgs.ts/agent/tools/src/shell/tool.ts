@@ -191,6 +191,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
     return tool({
         description: (isBash
             ? [
+                  '**何时用**：要跑命令（构建 / 测试 / git / 搜索 rg / 起服务）时用。',
                   '在项目目录执行 bash 命令并返回输出（查文件、跑命令、看系统信息）。',
                   '**缺省不设超时**（命令跑多久工具就等多久）；要限时就显式给 `timeout`（毫秒，到点整组 SIGKILL，并照样返回已收到的输出）。超时 / 取消 / 输出溢出都会杀掉整个进程组，且**照样返回结果**（不抛错）—— 看头里 timed_out / killed 判断怎么结束的。',
                   '命令退出后若有子孙进程还握着输出管道，最多再等 200ms 就返回（拿到已收到的输出），不会因为 `nohup … &` 这类后台孙进程挂死。',
@@ -214,6 +215,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   SLIM_HEAD_NOTE,
               ]
             : [
+                  '**何时用**：要跑命令（构建 / 测试 / git / 搜索 / 起服务）时用。',
                   '在项目目录执行 **PowerShell** 命令并返回输出（查文件、跑命令、看系统信息）。', // os-boundary-ok: 用户可见文案
                   // os-boundary-ok: 用户可见文案（语法边界）
                   '语法是 PowerShell，不是 bash：没有 `ls -la` / `grep` / `&&` 这套；文件用 `Get-ChildItem` / `Select-String` / `Get-Content`。Windows PowerShell 5.1 不支持 `&&` / `??`，需要串行就写两条命令或用 `;`。',

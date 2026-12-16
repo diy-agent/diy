@@ -84,7 +84,7 @@ import {
 } from '@diy-agent/rpc';
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
-import { METHOD_DESC, diy2Api } from '@diy-agent/protocol';
+import { API_DOMAIN_DESC, METHOD_DESC, diy2Api } from '@diy-agent/protocol';
 import {
     refreshSnapshot as pullModelsSnapshot,
     runtimeSnapshotAge,
@@ -281,7 +281,7 @@ function devChaosOrThrow(): DevChaos {
     return devChaos;
 }
 let serveStatic: StaticHandler | undefined;
-/** 仓库文档（`/repo/docs/plans/x.md`）：产物里那些**仓库相对路径**要有个能点的 URL */
+/** 仓库文档（`/repo/docs/testing.md`）：产物里那些**仓库相对路径**要有个能点的 URL */
 let serveRepoFile: RepoFileHandler | undefined;
 /** `/api/info` 的回包工厂（由 `createDiy2App` 装配：端口要问调用方，模块层答不出） */
 let info: () => Diy2AppInfo;
@@ -2715,7 +2715,7 @@ export async function createDiy2App(opts: {
                  * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
                  *
                  * 由宿主在落消息时**自动识别**（`recordArtifacts`，见 entity-runtime/artifacts.ts）：
-                 * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/plans/` 的文件路径都在里面。
+                 * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/` 的文档路径都在里面。
                  * 界面只读 —— 产物归属靠 `unit_id`（当轮 doing 的那条需求），人不需要手动搬。
                  */
                 artifacts: async ({ input }) => {
@@ -3085,7 +3085,12 @@ export async function createDiy2App(opts: {
             // 前缀 `diy2` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
             // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
             // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
-            apiHelp: apiHelpOf(diy2Api, { prefix: 'diy2', descOf: (path) => METHOD_DESC[path] }),
+            apiHelp: apiHelpOf(diy2Api, {
+                prefix: 'diy2',
+                descOf: (path) => METHOD_DESC[path],
+                // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
+                groupDescOf: (group) => API_DOMAIN_DESC[group],
+            }),
         };
     }
 

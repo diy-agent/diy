@@ -15,8 +15,9 @@ import type { SkillLookup } from '@diy-agent/entity-runtime';
 export function skillTool(lookup: SkillLookup) {
     return tool({
         description:
-            '按名字读一个技能的全文（SKILL.md）。上下文 `vars.skills` 里列了有哪些技能、各自干什么、' +
-            '以及 location（文件路径）；要用某个技能时**先调这个工具**拿正文，不要自己拼路径。' +
+            '**何时用**：要用某个技能（名字在 `vars.skills` 里）时**先调它**拿 SKILL.md 正文。' +
+            '按名字读一个技能的全文（SKILL.md）。上下文 `vars.skills` 里列了有哪些技能、各自干什么' +
+            '（技能名即 key）；要用某个技能时**先调这个工具**拿正文，不要自己拼路径。' +
             '名字不存在时返回候选清单。',
         inputSchema: z.object({
             name: z.string().min(1).describe('技能名（`vars.skills` 里列出的那个 name）'),

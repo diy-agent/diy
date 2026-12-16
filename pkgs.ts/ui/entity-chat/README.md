@@ -28,7 +28,7 @@
 @ 补全 / 消息复制 / 回到底部 / 空态 / 贴底跟随。第三面 assistant-ui 已删 —— 它更完整的是
 「一对一 chat」形态（分支 / 编辑重发 / 语音 / 建议），那些在我们的房间模型里没有对应事实，
 为不消费的能力付 2431 行 registry 件 + 162 行投影 + 10 个传递依赖；判据见
-`docs/plans/2026-11-24-surface-parity.md`。
+`~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md`。
 
 传输：`@diy-agent/chat-transport-rpc` 的 `RpcChatClient`（命令 + 事件都走一条 WebSocket `/rpc`，
 断线退避重连）。**命令用 unary，事件是 `chat` server-stream**（见该包的 `src/hub.ts`）；

@@ -183,7 +183,7 @@ cd apps/diy2 && npm link
 
 UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAvatar`）。历史上的三面
 （assistant-ui 2026-11-23 删、Astryx 2026-11-26 删）与删除理由见
-`docs/plans/2026-11-24-surface-parity.md` §7；注册表 `ChatSurface[]` 的形状刻意保留多面能力。
+`~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7；注册表 `ChatSurface[]` 的形状刻意保留多面能力。
 
 数据：`<数据根>/diy2.db`（node:sqlite；生产数据根 `~/.diy2`，lab 见上表）。落盘的东西：
 
@@ -199,7 +199,7 @@ UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAv
 老库里的 `bots`（每个容器一个同名 bot）由启动时的 `migrateBots` 折成角色，旧表改名 `bots_v0`
 留档；会话文件也按 `from → to` 改名。旧的 `session_state.entries` / `sessions/*.json` 由
 `migrateLegacySessionState` 一次性迁到 `.jsonl` 后删表。为什么这么折见
-`docs/plans/2026-11-24-bot-role.md`。
+`~/.diy2/docs-archive/plans/2026-11-24-bot-role.md`。
 
 聊天走真实模型，模型数据**只来自本数据根**的 `<home>/model.yaml`（+ `<home>/providers.custom.yaml`
 

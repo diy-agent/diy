@@ -126,7 +126,8 @@ export function createMigrateBot(options: MigrateBotOptions = {}): MigrateBot {
                 messages: [...history],
                 signal,
                 // 每轮现算：迁移状态在变（开始前 / 跑的时候 / 迁完），提示不能是建 bot 时那一份
-                ...(options.context === undefined ? {} : { systemContext: options.context() }),
+                // （自由文本 → system YAML 的 `context:` 顶层块标量；不是信封）
+                ...(options.context === undefined ? {} : { systemNote: options.context() }),
                 ...(options.tools === undefined ? {} : { tools: options.tools }),
                 toolsHint: MIGRATE_BOT_TOOLS_HINT,
                 ...(options.model === undefined ? {} : { model: options.model }),

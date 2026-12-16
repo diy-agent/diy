@@ -964,6 +964,34 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
 };
 
 /**
+ * 每个域的**一句用途**（`vars.api` 域摘要的来源；由 `apiHelpOf({ groupDescOf })` 挂到清单项上）。
+ *
+ * 与 `METHOD_DESC` 邻居：域级只写「这个域管什么」，不重复方法说明；方法改名不影响它。
+ * 键 = `diy2Api` 的一级域（漏写/多写由 `api-domain-desc.test.ts` 钉住）。
+ */
+export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
+    asks: '房间的待答提问：看 / 答 / 撤',
+    attachment: '附件：传内容拿 ref / 按 ref 取回',
+    chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型',
+    compact: '自动压缩配置：读 / 改触发线',
+    dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
+    drafts: '输入框草稿：列 / 存 / 删',
+    info: '这个实例是谁：端口 / 数据根 / 版本',
+    jobs: '后台作业账本：列 / 输出尾巴 / 杀',
+    journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
+    links: '引用关系：加 / 列 / 删',
+    models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
+    projects: '项目：建 / 改 / 删',
+    recovery: '启动时可恢复的房间：清单 / 恢复',
+    services: '受管服务：列 / 配置 / 起停 / 重启 / 日志',
+    skills: '技能清单：列（名字 + 说明）',
+    tasks: '任务：建 / 改 / 删',
+    traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
+    units: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
+    usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
+};
+
+/**
  * dev 专用的故障注入（`diy2 dev` 才有；生产实例上这几个方法**不绑**）。
  *
  * 为什么要进协议层而不是各写一份：界面（设置页那块面板）与 CLI 说的是同一套动作，

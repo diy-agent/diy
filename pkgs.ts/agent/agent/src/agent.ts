@@ -21,6 +21,7 @@ import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } fr
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
+import { toYaml } from '@diy-agent/context';
 import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
 import {
@@ -74,13 +75,22 @@ export interface RunOptions {
     steering?: Experimental_Steering;
     /** 房间装配的工具；不传 = 只用内置的 get_time（测试 / 无目录房间） */
     tools?: ToolSet;
-    /** 系统提示里关于工具的一句话（房间知道自己给了哪些能力） */
-    toolsHint?: string;
     /**
-     * 规则上下文（AGENTS.md 链 + 知识库索引）：由房间在构造时组装一次，session 每轮复用。
-     * 不传 = 只有 persona（测试 / 无工作目录的房间）。
+     * 工具用法说明（房间知道自己给了哪些能力）：**结构化 map**（键 = 主题：files / journal /
+     * ask / units / jobs / vision / run_code / a2ui，每值一段），或单个字符串（旧调用方：包成 general）。
+     */
+    toolsHint?: ToolsHint;
+    /**
+     * 上下文信封的 YAML 片段（`help:` + `vars:`；由 `ContextSession.system` 渲染）——
+     * 与 `instructionsOf()` 的静态段拼成**一份合法 YAML**（system 消息）。
+     * 不传 = 只有静态段（测试 / 无工作目录的房间）。
      */
     systemContext?: string;
+    /**
+     * 可选的情境说明（自由文本，如迁移态的当前状态）→ system YAML 的顶层 `context:` 块标量。
+     * 不要用它放规则（规则是 `systemContext` 信封里的变量）。
+     */
+    systemNote?: string;
     /**
      * 本步的变量增量（vars 信封）：**每一步都取一次**，与「人说话 / 恢复 /  agent 间结论」
      * 的时机无关。返回空串 = 这一步什么都没变（不注入）。
@@ -231,29 +241,50 @@ export const OUTPUT_CONVENTIONS = [
     '输出约定（产品级；与上面的风格冲突时以这里为准）：',
     '· 给地址：裸 URL 单独一行；不要用 **、反引号、中文括号包住（那样点不开）。',
     '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
-    '· 引用：指任务写 `#23`、指 PR 写 `PR #787`、指仓库文件直接写相对路径（`docs/plans/x.md`）——',
+    '· 引用：指任务写 `#23`、指 PR 写 `PR #787`、指仓库文件直接写相对路径（`docs/testing.md`）——',
     '  宿主会渲染成可悬停、可跳转的引用，不要自己拼 markdown 链接（拼了反而点不开）。',
     '· 服务地址后面补一句用途与怎么停。',
 ].join('\n');
 
+/** 工具用法说明：结构化 map（键 = 主题）或单串（包成 `general`） */
+export type ToolsHint = string | Readonly<Record<string, string>>;
+
+/** 没有工具时 system 里的工具段默认值（测试 / 无目录房间） */
+const DEFAULT_TOOLS_HINT = '回答简洁；需要时间时调用 get_time 工具。';
+
+function toolsSectionOf(toolsHint: ToolsHint | undefined): Record<string, string> {
+    if (toolsHint === undefined) return { general: DEFAULT_TOOLS_HINT };
+    if (typeof toolsHint === 'string') return { general: toolsHint };
+    return { ...toolsHint };
+}
+
 /**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
- * 顺序：身份 → persona → 规则上下文 → 工具提示 → **产品级输出约定**。
- * 空段跳过（约定段固定非空）。约定放最后：它声明了「冲突时以这里为准」，位置在后才像"最后拍板"。
+ * **整份 system 是一份合法 YAML**（2026-12-16 用户裁：不许有裸散文，每段都有自己的顶层键）：
+ *   - 静态段（这里拼）：`context` → `tools` → `conventions`；
+ *   - 上下文信封（`systemContext`，由 `@diy-agent/context` 的会话渲染）：`help` → `vars`。
+ * 空的可选段（context / systemContext）整键缺席 —— 缺席 ≠ 空串。
+ *（2026-12-16 u28 起：identity / persona 搬进 `vars.identity`，不在静态段顶层。）
+ * 这些键的中文字段说明由 context 的 `buildHelpDoc` 从 zod（`SystemSectionsSchema`）派生。
  */
 export function instructionsOf(opts: {
-    botName: string;
-    persona: string;
+    /** 上下文信封的 YAML 片段（`help:` + `vars:`）—— 原样接在静态段后面 */
     systemContext?: string;
-    toolsHint?: string;
+    /** 可选的情境说明（自由文本）→ 顶层 `context:` 块标量（如迁移态说明） */
+    systemNote?: string;
+    toolsHint?: ToolsHint;
 }): string {
+    const head: Record<string, string> = {};
+    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
+    const tail: Record<string, unknown> = {
+        tools: toolsSectionOf(opts.toolsHint),
+        conventions: OUTPUT_CONVENTIONS,
+    };
     return [
-        `你是「${opts.botName}」，这个实体的专属 bot。`,
-        opts.persona,
-        opts.systemContext ?? '',
-        opts.toolsHint ?? '回答简洁；需要时间时调用 get_time 工具。',
-        OUTPUT_CONVENTIONS,
+        Object.keys(head).length > 0 ? toYaml(head) : '',
+        toYaml(tail),
+        (opts.systemContext ?? '').trim(),
     ]
         .filter((part) => part !== '')
         .join('\n');
@@ -359,9 +390,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     watchdog.start();
 
     const instructions = instructionsOf({
-        botName: options.bot.name,
-        persona: options.bot.persona,
         ...(options.systemContext === undefined ? {} : { systemContext: options.systemContext }),
+        ...(options.systemNote === undefined ? {} : { systemNote: options.systemNote }),
         ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
     });
     /**

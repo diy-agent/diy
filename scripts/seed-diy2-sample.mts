@@ -22,7 +22,7 @@ import { join, resolve } from 'node:path';
 
 import { openStore } from '@diy-agent/entity-runtime';
 
-import { seedSampleRooms } from '../apps/diy2/server/sample-rooms.ts';
+import { seedSampleChats } from '../apps/diy2/server/sample-chats.ts';
 
 function usage(): never {
     console.error('用法：npx tsx scripts/seed-diy2-sample.mts [--home <数据根>] [--force]');
@@ -69,7 +69,7 @@ if (fresh) {
 }
 
 const store = openStore(dbPath);
-const result = seedSampleRooms(store, { force });
+const result = seedSampleChats(store, { force });
 
 console.log(`数据根：${dataRoot}${fresh ? '（新建）' : ''}`);
 for (const name of result.roles) console.log(`  角色：补了 ${name}（该类型原先没有角色）`);

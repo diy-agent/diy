@@ -120,6 +120,7 @@ export function makeJobTool(host: JobToolHost) {
         // 改这里 ⇒ 同步更新 `apps/diy-app/tests/services/tools-surface-golden.test.ts` 的快照，
         // 那个 diff 就是「本次会冷启一次」的签字。
         description:
+            '**何时用**：要管 bash(background: true) 起的后台进程（看状态 / 取输出 / 停止 / 等结束）时用。' +
             // 「别的任务的 run」那个空格是原文案的一部分：抽包时丢了它，一样砸缓存（##519）。
             `管理**${scope}**用 bash(background: true) 起的后台进程（别的${scope === '本任务' ? '任务的 ' : ' '}run 看不见、停不掉）。action：` +
             `list（${scope === '本任务' ? '本任务全部' : '全部'}，活着的在前）· status（一条的详情 + 输出尾巴）· output（取输出 tail）· ` +

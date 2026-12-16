@@ -49,13 +49,43 @@ import type { ContextPath, ContextTreeState } from './types.js';
  * 真正该动版本的只有 `WIRE_ENCODING` 里那些**语义**（信封形态、hash 口径、渲染格式）。
  */
 export const ENVELOPE_ABOUT = [
-    'YAML 信封：role:system 放 help / vars（全量）；role:user 放 vars（增量）/ notify / chat。',
+    'YAML 信封：一条消息 = 一份合法 YAML（没有裸散文；每一段都有自己的顶层键）。',
+    '· role:system 的键：identity（你是谁）/ persona（角色与行为指令）/ context（可选情境说明）/',
+    '  tools（工具用法）/ conventions（输出约定）/ help（结构说明）/ vars（变量树全量）。',
+    '· role:user 的键：vars（增量）/ notify（机器事件）/ chat（人 / agent 发言）。',
     '· vars = 上下文变量树（UI 不显示）：全量在 system 消息里；user 里只列变化 path 的新值，',
     '  后出现者覆盖，`path: null` = 该单元已消失。数组 / map 按整单元替换，不按下标 / key 打补丁。',
     '· notify = 机器事件（UI 显示）：每项必有 kind；text / source / summary 等按 kind 带（compact 只有 source + summary）。',
     '· chat = 人 / agent 发言（UI 显示）：每项 {from, text}，from = human:<名> / agent:<名>。',
-    '· 键序固定：vars → notify → chat。`[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。',
+    '· 键序固定：system 是 context → tools → conventions → help → vars；',
+    '  user 是 vars → notify → chat。`[]` / `{}` = 存在但为空（与「没有这个变量」不是一回事）。',
 ].join('\n');
+
+/**
+ * role:system 里的**静态指令段**（与 `help` / `vars` 并列）。
+ *
+ * 值由 `@diy-agent/agent` 的 `instructionsOf()` 产出（它知道 bot 名字 / 人格 / 工具提示）；
+ * 这里只负责它们的**结构说明**（help 由 zod 派生，不手写）。`context` 只在宿主有自由文本
+ * 补充时出现（如迁移态说明）。
+ *
+ * 为什么要有（2026-12-16 用户裁）：system 原来是**手写散文**（身份 / persona / 工具提示 /
+ * 输出约定）接在信封前后 —— 整份既不是 YAML 也没法解析，`执行→请求→原始` 里一坨混在一起。
+ * 每一段有自己的顶层键之后，整份 system 才是一份可解析的 YAML。
+ */
+export const SystemSectionsSchema = z
+    .object({
+        context: z.string().describe('可选的情境说明（如迁移态的当前状态）'),
+        tools: z
+            .record(z.string(), z.string())
+            .describe(
+                '工具用法（结构化 map：键 = 主题，如 files / journal / ask / units / jobs / vision / run_code / a2ui，每值一条）',
+            ),
+        conventions: z.string().describe('输出约定：产品级写法（地址 / 代码 / 引用）；与风格冲突时以它为准'),
+    })
+    .describe('role:system 的静态指令段（与 help / vars 并列）');
+
+/** system 静态段的顶层键名（help 按定义序排列时用同一份名单） */
+export const SYSTEM_SECTION_KEYS = ['context', 'tools', 'conventions'] as const;
 
 /** 上下文变量树（`system` 消息里是全量；`user` 消息里是增量） */
 export const VarsSchema = z
@@ -178,8 +208,11 @@ export function buildHelpDoc(opts: {
     // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
     // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
     const globalsDoc: SchemaDoc = opts.helps ?? {};
+    const systemDoc = describeSchema(SystemSectionsSchema);
     return {
         about: ENVELOPE_ABOUT,
+        // system 的静态段（context / tools / conventions）—— zod 派生，不手写。
+        ...Object.fromEntries(SYSTEM_SECTION_KEYS.map((key) => [key, systemDoc[key]])),
         // 这里是 **role:system 消息** 里的变量树（全量）；role:user 里的同名键才是增量，
         // 那层语义写在 `about` 里（`VarsSchema` 的 desc 是给增量用的）。
         vars: {

@@ -37,7 +37,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-asks-table': 'f1666041b6c84d26', /* 071-drop-asks-table.ts */
     'drop-bot-profiles': 'e7188b012a910774', /* 064-drop-bot-profiles.ts */
     'drop-bot-room-cursors': 'e78ebb79d161eec2', /* 088-drop-bot-room-cursors.ts */
-    'drop-bots-created-at': 'a8f590d94cb36c5e', /* 099-drop-bots-created-at.ts */
+    'drop-bots-created-at': '40eb7b07d7f5cdad', /* 099-drop-bots-created-at.ts */
     'drop-entities': '596b4ded9db8579b', /* 093-drop-entities.ts */
     'drop-flow': '845ec0b4ffe7db6a', /* 113-drop-flow.ts */
     'drop-inbox': '281911d40aa8942d', /* 086-drop-inbox.ts */
@@ -120,5 +120,5 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'workflow-speech': '51461ec20dd586a0', /* 041-workflow-speech.ts */
     'workflow-status-words': 'e769cf33124bfc3a', /* 044-workflow-status-words.ts */
     'workflow-title': 'e55346d563821657', /* 047-workflow-title.ts */
-    'workflow-units': 'ea169dcf58750af1', /* 040-workflow-units.ts */
+    'workflow-units': 'cecedd4f21e065e5', /* 040-workflow-units.ts */
 };

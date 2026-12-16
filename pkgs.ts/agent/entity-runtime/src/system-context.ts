@@ -15,7 +15,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 import { agentsChain } from '@diy-agent/agents-chain';
 import {
@@ -29,6 +29,9 @@ import {
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
+import { guardProvider } from '@diy-agent/tools';
+
+import type { ApiHelpItem } from '@diy-agent/code-runtime';
 
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
@@ -76,6 +79,12 @@ export interface ChatContextOptions {
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
      */
     readonly unitsHint?: () => string | undefined;
+    /**
+     * 身份（人物名 + 行为指令）：**现取**（改 persona 要能进增量）—— 进 `vars.identity`。
+     * 2026-12-16 u28：原来这节在 system 顶层 `identity` / `persona`（u33），用户裁定搬回
+     * 模版节 `vars.identity`（一个字符串：身份句 + 人物指令）。不传 = 不投 identity 节。
+     */
+    readonly identity?: () => { readonly name: string; readonly persona?: string } | undefined;
     /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 chat 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
     /**
@@ -94,6 +103,11 @@ export interface ChatContextOptions {
      * 前者稳定、后者是产物的家。三样分开投，模型才不用猜（##213/214）。
      */
     readonly dirs?: { readonly project?: string; readonly home?: string };
+    /**
+     * code API 清单的来源（`apiHelp` 的同一份契约清单）：`api` 单元就是它生成的。
+     * 不传 = 不投 `api` 节（测试 / 无 code 宿主的房间）。
+     */
+    readonly apiHelp?: () => readonly ApiHelpItem[] | undefined;
 }
 
 /** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
@@ -108,9 +122,7 @@ function kbProvider(cwd: string, deviceHome: string | undefined): ContextProvide
     if (!sameKbRoot(project, global)) roots.push({ dir: project, scope: 'project' });
     if (deviceHome !== undefined) roots.push({ dir: global, scope: 'global' });
 
-    const compute = ():
-        | { entries: Array<{ path: string; desc: string; sections: number; scope: 'project' | 'global' }> }
-        | undefined => {
+    const compute = (): Record<string, string> | undefined => {
         const byPath = new Map<string, { path: string; desc: string; sections: number; scope: 'project' | 'global' }>();
         for (const root of roots) {
             for (const entry of scanKb(root.dir).entries) {
@@ -129,7 +141,9 @@ function kbProvider(cwd: string, deviceHome: string | undefined): ContextProvide
         // 根本不出现在 system 里，bot 不知道它存在就不会去 `diy2 facts brief app`（实测代价：
         // 「UI 类改动的打法」一条都没被用过）。3 个名字≈20 字节，比全列省、比零个有用。
         const entries = foldKbIndex([...byPath.values()], { showNames: 3 });
-        return entries.length === 0 ? undefined : { entries };
+        if (entries.length === 0) return undefined;
+        // map：目录/文件路径即 key（2026-12-16 用户裁）—— 新增一个目录就多一个 key、一个单元。
+        return Object.fromEntries(entries.map((entry) => [entry.path, entry.desc]));
     };
 
     const cached = watchedValue(
@@ -199,44 +213,55 @@ function titleOf(file: string): string {
     return file.split('/').pop()?.replace(/\.md$/, '') ?? file;
 }
 
-/** 仓库文档索引（摘要 + 惰性索引）：`docs/plans` 优先；没有则退回 `docs/` 顶层 */
+/**
+ * 仓库文档索引：**docs 根下的一级目录 / 文件**（2026-12-16 用户裁）。
+ *
+ * 为什么不再只列 `docs/plans` 下的逐篇文件：
+ *   · 原来只扫 `docs/plans`，docs 根下别的目录（standards / research / …）根本看不见；
+ *   · 143 篇 plan 逐条摊进 system 有 12.5 KB，且每篇加一条就线性涨。
+ * 现在：`docs` 下一个一级目录 / 根 md 文件 = 一个 key（值 = 篇数与最新 / 标题）——
+ * 目录就是 key，新增一个目录就多一个单元；逐篇去看用 `fd docs/<目录>` / `read`。
+ */
 function docsProvider(cwd: string): ContextProvider {
-    const plans = join(cwd, 'docs', 'plans');
     const docs = join(cwd, 'docs');
-    const compute = ():
-        | {
-              roots: string[];
-              count: number;
-              entries: Array<{ path: string; title: string }>;
-              newest?: string;
-          }
-        | undefined => {
-        let roots = ['docs/plans'];
-        let files = mdFiles(plans);
-        if (files.length === 0) {
-            roots = ['docs'];
-            files = mdFiles(docs, 1);
+    const compute = (): Record<string, string> | undefined => {
+        let names: string[];
+        try {
+            names = readdirSync(docs);
+        } catch {
+            return undefined;
         }
-        if (files.length === 0) return undefined;
-        let newest = '';
-        for (const file of files) {
+        const out: Record<string, string> = {};
+        for (const name of names.sort()) {
+            if (name.startsWith('.')) continue;
+            const full = join(docs, name);
+            let stat;
             try {
-                const key = localISOString(new Date(statSync(file).mtimeMs)).slice(2, 10);
-                if (key > newest) newest = key;
+                stat = statSync(full);
             } catch {
-                /* 读不到就跳过 */
+                continue;
+            }
+            if (stat.isDirectory()) {
+                const files = mdFiles(full);
+                if (files.length === 0) continue;
+                let newest = '';
+                for (const file of files) {
+                    try {
+                        const key = localISOString(new Date(statSync(file).mtimeMs)).slice(2, 10);
+                        if (key > newest) newest = key;
+                    } catch {
+                        /* 读不到就跳过 */
+                    }
+                }
+                out[name] = `${String(files.length)} 篇${newest === '' ? '' : `（最新 ${newest}）`}`;
+            } else if (name.endsWith('.md')) {
+                out[name] = titleOf(full);
             }
         }
-        const entries = files
-            .map((file) => ({
-                path: relative(cwd, file).split(sep).join('/'),
-                title: titleOf(file),
-            }))
-            .sort((a, b) => a.path.localeCompare(b.path));
-        return { roots, count: files.length, entries, ...(newest === '' ? {} : { newest }) };
+        return Object.keys(out).length === 0 ? undefined : out;
     };
 
-    const cached = watchedValue(`docs:${cwd}`, [plans, docs], compute, { recursive: true });
+    const cached = watchedValue(`docs:${cwd}`, [docs], compute, { recursive: true });
     return { key: 'docs', provide: () => cached() };
 }
 
@@ -339,6 +364,40 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
     };
 }
 
+/**
+ * code API 清单（2026-12-16 用户裁）：**从 `apiHelp` 的契约清单动态生成**，不写死文本。
+ *
+ * 为什么动态：手写「动词 → 入口」配方会在方法改名时烂掉（`api.tasks.create` → `api.chat.create`）；
+ * 这份清单来自 `apiHelpOf(diy2Api)` —— 契约一变它自动跟（与 tools / skills 同类）。
+ * 形状 = 域 →「域用途摘要 — 方法路径」（`chat: "房间对话与运维… — chat.chat · chat.wait · …"`），
+ * 一域一行（域摘要是 `apiHelpOf({ groupDescOf })` 挂在清单项上的 `groupDesc`，随契约走）；
+ * 方法参数与签名不在此展开，用 `apiHelp("域")` / `apiHelp("域.方法")` 按需取。
+ */
+function apiProvider(get?: () => readonly ApiHelpItem[] | undefined): ContextProvider {
+    return {
+        key: 'api',
+        provide: () => {
+            const items = get?.() ?? [];
+            if (items.length === 0) return undefined;
+            const byDomain = new Map<string, { desc?: string; paths: string[] }>();
+            for (const item of items) {
+                const at = item.path.indexOf('.');
+                const domain = at === -1 ? '' : item.path.slice(0, at);
+                const bucket = byDomain.get(domain) ?? { paths: [] };
+                if (bucket.desc === undefined && item.groupDesc !== undefined) bucket.desc = item.groupDesc;
+                bucket.paths.push(item.path);
+                byDomain.set(domain, bucket);
+            }
+            return Object.fromEntries(
+                [...byDomain].map(([domain, { desc, paths }]) => [
+                    domain === '' ? '_root' : domain,
+                    desc === undefined ? paths.join(' · ') : `${desc} — ${paths.join(' · ')}`,
+                ]),
+            );
+        },
+    };
+}
+
 /** 对话成员（低频）：模型要 @ 谁，得先知道这段对话里有什么名字 */
 function chatProvider(opts: ChatContextOptions): ContextProvider {
     return {
@@ -421,7 +480,21 @@ export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
     return created;
 }
 
-/** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
+/** 身份节（模版节 identity）：身份句 + 人物行为指令；没有名字就缺席 */
+function identityProvider(identity: ChatContextOptions['identity']): ContextProvider {
+    return {
+        key: 'identity',
+        provide: () => {
+            const who = identity?.();
+            if (who === undefined || who.name.trim() === '') return undefined;
+            const head = `你是「${who.name}」，这个实体的专属 bot。`;
+            const persona = (who.persona ?? '').trim();
+            return persona === '' ? head : `${head}\n${persona}`;
+        },
+    };
+}
+
+/** 房间 provider 集：diy / cwd / identity / chain / skills / kb / task（task 仅 task 房间） */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -430,7 +503,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const chainValue = watchedValue(
         `chain:${opts.cwd}:${appHome}`,
         chainDirs,
-        // map（键 = 文件路径）：一个文件一个单元，改一个只发那一条增量（`#18`）
+        // agent_md_chain：map（键 = 文件路径）——一个文件一个单元，改一个只发那一条增量（`#18`）
         () =>
             Object.fromEntries(
                 agentsChain({ appHome, cwd: opts.cwd }).map((item) => [
@@ -445,19 +518,16 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         // watch 的目录 = catalog 真正要扫的那几个根（三源 + worktree 主仓根）
         skillRoots({ cwd: opts.cwd, globalRoot: skillsRoot }).map((root) => root.dir),
         () =>
-            skillCatalogOf(opts.cwd, skillsRoot)
-                .refresh()
-                // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
-                // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上
-                .filter((item) => item.invocation.modelInvocable)
-                .map(({ name, desc, path }) => ({
-                name,
-                // 技能说明动辄几百字；索引只需要「有哪些 + 一句干什么」
-                desc: desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`,
-                // SKILL.md 的位置（#24）：模型看完索引，要能自己 read 全文 ——
-                // 只给 name/desc 的话它知道"有这个技能"却拿不到正文
-                location: path,
-            })),
+            Object.fromEntries(
+                skillCatalogOf(opts.cwd, skillsRoot)
+                    .refresh()
+                    // `disable-model-invocation: true` 不进索引（#26）：告诉模型"有这个技能"却不让它调，
+                    // 只会诱发瞎调；用户仍能用 `/skill:名` 显式带上
+                    .filter((item) => item.invocation.modelInvocable)
+                    // map：技能名即 key（2026-12-16 用户裁）—— 新增/删除一个技能只动那一条单元；
+                    // 正文用 `skill` 工具按名字取（不再靠 location 拼路径）
+                    .map(({ name, desc }) => [name, desc.length <= 120 ? desc : `${desc.slice(0, 119)}…`]),
+            ),
         { recursive: true },
     );
     return [
@@ -475,16 +545,21 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
                 isAppDir: false,
             }),
         },
+        identityProvider(opts.identity),
         {
-            key: 'chain',
+            key: 'agent_md_chain',
             provide: () => chainValue(),
         },
         {
             key: 'skills',
             provide: () => skillsValue(),
         },
+        // 模版节 guard（2026-12-16，u28）：正文在 `@diy-agent/tools` 的 system-sections
+        // （依赖倒置：provider 放对应包，这里只挂 key）。rules 已按 u21 分流（细则进 ~/AGENTS.md）
+        guardProvider(),
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
+        apiProvider(opts.apiHelp),
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
@@ -500,15 +575,23 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * 本轮参与比较与渲染的单元：静态名单 + **链上每个文件一个**（`chain['<path>']`）。
+ * 本轮参与比较与渲染的单元：静态名单 + **map 型节里每个 key 一个**。
  *
- * 为什么链要从静态名单里摘掉（2026-12-13，`#18`）：`chain` 整段一个单元时，
- * 改一个 AGENTS.md 就要把整条链（本机约 5 KB）重发一遍；按文件切之后只发那个文件。
+ * 为什么这些节要从静态名单里摘掉（2026-12-13，`#18`）：整段一个单元时，改一个文件
+ * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
+ * 2026-12-16 用户裁：skills / kb / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api'] as const;
+
 function chatUnitsOf(globals: Record<string, unknown>): ContextPath[] {
-    const chain = globals['chain'];
-    const files = isPlainRecord(chain) ? Object.keys(chain) : [];
-    return [...unitPaths().filter((p) => p !== 'chain'), ...files.map((p) => childPathOf('chain', p))];
+    const dynamic = new Set<string>(MAP_SECTIONS);
+    const out = unitPaths().filter((p) => !dynamic.has(p));
+    for (const section of MAP_SECTIONS) {
+        const map = globals[section];
+        const keys = isPlainRecord(map) ? Object.keys(map) : [];
+        for (const key of keys) out.push(childPathOf(section, key));
+    }
+    return out;
 }
 
 /** 一个房间成员的上下文会话（system 快照 + 每轮增量；每个 bot 各一份 cursor） */

@@ -67,7 +67,7 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
     if (gate === undefined) return undefined;
     return tool({
         description:
-            '需要用户做决定时调用（选方案 / 定范围 / 填参数）。**不要在正文里提问** —— 正文的问题会被淹没。' +
+            '**何时用**：需要用户做决定时用（选方案 / 定范围 / 填参数）。**不要在正文里提问** —— 正文的问题会被淹没。' +
             '**有好几件相关的事要定就一次问完**：传 questions 数组，界面一张卡列出全部、用户一次提交；' +
             '分开问会变成多张卡、用户要逐张点提交、你也会收到多条问候。' +
             '只问一件事时可以简写：直接给 question + options / fields。' +

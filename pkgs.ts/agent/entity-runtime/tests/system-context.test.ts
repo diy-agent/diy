@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { load } from 'js-yaml';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
 import { unitBoard } from '@diy-agent/work';
@@ -44,27 +45,56 @@ function seedKb(repo: string, rel: string, desc: string, sections: Array<[string
 }
 
 describe('buildChatSystemContext', () => {
-    it('AGENTS.md 链 + 知识库索引都在（索引只给路径/desc/节数）', () => {
+    it('AGENTS.md 链 + 知识库索引都在（索引是 路径 → 说明 的 map）', () => {
         const repo = tmp();
         seedAgents(repo, '仓库规则：改代码先开 worktree。');
         seedKb(repo, 'rule/dev.md', '开发规则', [['worktree', 'KB_BODY_ONLY']]);
 
         const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('仓库规则：改代码先开 worktree。');
-        expect(text).toContain('AGENTS.md');
-        expect(text).toContain('path: rule/dev.md');
+        expect(text).toContain('agent_md_chain:');
+        // 路径即 key（map）
+        expect(text).toContain('rule/dev.md:');
         expect(text).toContain('开发规则');
-        expect(text).toContain('scope: project');
         // 索引不投正文
         expect(text).not.toContain('KB_BODY_ONLY');
+    });
+
+    it('api 清单：从 apiHelp 契约清单动态生成（域摘要 + 方法路径），不写死方法名', () => {
+        const apiHelp = [
+            { path: 'chat.chat', desc: '发消息', mode: 'unary', groupDesc: '对话：发消息与等待' },
+            { path: 'chat.wait', desc: '等新条目', mode: 'unary', groupDesc: '对话：发消息与等待' },
+            { path: 'tasks.create', desc: '建任务', mode: 'unary' },
+        ];
+        const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
+        const text = createChatContext({
+            spec,
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'agents'),
+            apiHelp: () => apiHelp as never,
+        }).open().system;
+        expect(text).toContain('api:');
+        // 域摘要（来自清单项 groupDesc）+ 方法路径；没摘要的域退回纯路径
+        expect(text).toContain('chat: "对话：发消息与等待 — chat.chat · chat.wait"');
+        expect(text).toContain('tasks: tasks.create');
+        // 契约里没有的不出现（不再写死「建任务 → api.tasks.create」这类静态配方）
+        expect(text).not.toContain('recipes:');
+        // 方法改名自动跟（不再手写方法路径）
+        const renamed = createChatContext({
+            spec,
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'agents'),
+            apiHelp: () => [{ path: 'chat.create', desc: '改名后', mode: 'unary' }] as never,
+        }).open().system;
+        expect(renamed).toContain('chat.create');
+        expect(renamed).not.toContain('tasks.create');
     });
 
     it('没有 deviceHome 时不读设备级库（不出现 scope=global）', () => {
         const repo = tmp();
         seedKb(repo, 'rule/dev.md', '开发规则', [['a', 'x']]);
         const text = buildChatSystemContext({ cwd: repo });
-        expect(text).toContain('scope: project');
-        expect(text).not.toContain('scope: global');
+        expect(text).toContain('rule/dev.md:');
     });
 
     it('deviceHome 给了就读设备库，且 `DIY_HOME` 完全不参与', () => {
@@ -78,9 +108,8 @@ describe('buildChatSystemContext', () => {
         process.env['DIY_HOME'] = join(tmp(), 'instance-home');
         try {
             const text = buildChatSystemContext({ cwd: repo, deviceHome: join(deviceRoot, '.diy') });
-            expect(text).toContain('path: tool/tool.md');
+            expect(text).toContain('tool/tool.md:');
             expect(text).toContain('工具偏好（设备级）');
-            expect(text).toContain('scope: global');
         } finally {
             if (saved === undefined) delete process.env['DIY_HOME'];
             else process.env['DIY_HOME'] = saved;
@@ -93,7 +122,7 @@ describe('buildChatSystemContext', () => {
         seedKb(repo, 'app/beta.md', 'B', [['b', 'x']]);
         seedKb(repo, 'app/gamma.md', 'C', [['c', 'x']]);
         const text = buildChatSystemContext({ cwd: repo });
-        expect(text).toContain('app/');
+        expect(text).toContain('app/:');
         expect(text).toContain('alpha');
     });
 
@@ -108,8 +137,8 @@ describe('buildChatSystemContext', () => {
         symlinkSync(kbReal, join(cwd, '.diy', 'knowledge'));
 
         const text = buildChatSystemContext({ cwd, deviceHome: join(base, 'devhome') });
-        expect(text).toContain('scope: global');
-        expect(text).not.toContain('scope: project');
+        // 同一份文件只算一条（symlink 不会被当成另一个项目库重复列）
+        expect(varsOf(text).match(/tool\/tool\.md/g)?.length).toBe(1);
     });
 
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', () => {
@@ -117,6 +146,39 @@ describe('buildChatSystemContext', () => {
         expect(text).toContain('vars:');
         // help 里一定有 `AGENTS.md 链` 这类字段说明（见 varsOf 的注释），所以剥掉再判
         expect(varsOf(text)).not.toContain('AGENTS.md');
+    });
+});
+
+describe('identity 节（u28：从 system 顶层搬回 vars.identity，人物名 + 行为指令一个字符串）', () => {
+    it('identity 选项 → vars.identity 含身份句与人物指令', () => {
+        const ctx = createChatContext({
+            spec: { id: 'task:t-id', type: 'task', data: { title: '身份测试' } },
+            cwd: tmp(),
+            identity: () => ({ name: '小满', persona: '产品视角。' }),
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        const system = ctx.open().system;
+        expect(system).toContain('vars:');
+        expect(system).toContain('你是「小满」，这个实体的专属 bot。');
+        expect(system).toContain('产品视角。');
+    });
+
+    it('没有 identity 选项（或名字空）→ 整节缺席', () => {
+        const ctx = createChatContext({
+            spec: { id: 'task:t-id2', type: 'task', data: { title: '无身份' } },
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        expect(ctx.open().system).not.toContain('你是「');
+    });
+});
+
+describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy2 不再投）', () => {
+    it('vars 里有 guard 正文；rules 不单投（provider 在 @diy-agent/tools）', () => {
+        const text = buildChatSystemContext({ cwd: tmp() });
+        expect(text).toContain('  guard: |-');
+        expect(text).toContain('生产实例（数据根 ~/.diy2）等于宿主，绝不可杀');
+        expect(text).not.toContain('  rules: |-');
     });
 });
 
@@ -204,15 +266,22 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
         expect(varsOf(ctx.open().system)).not.toContain('  task:');
     });
 
-    it('docs 索引：docs/plans 的篇数进 vars', () => {
+    it('docs 索引：docs 根下一级目录 / 根 md 文件各占一个 key（不只 plans）', () => {
         const repo = tmp();
         mkdirSync(join(repo, 'docs', 'plans'), { recursive: true });
         writeFileSync(join(repo, 'docs', 'plans', 'a.md'), '# A');
+        mkdirSync(join(repo, 'docs', 'standards'), { recursive: true });
+        writeFileSync(join(repo, 'docs', 'standards', 's1.md'), '# S1');
+        writeFileSync(join(repo, 'docs', 'agents.md'), '# 协作文档');
         const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('docs:');
-        expect(text).toContain('count: 1');
-        expect(text).toContain('docs/plans/a.md');
-        expect(text).toContain('title: A');
+        expect(text).toContain('plans:');
+        expect(text).toContain('standards:');
+        expect(text).toContain('agents.md:');
+        expect(text).toContain('1 篇');
+        expect(text).toContain('协作文档');
+        // 逐篇文件不再进 system（篇数多大就多大，逐篇用 fd / read 去看）
+        expect(varsOf(text)).not.toContain('a.md');
     });
 
     it('journal：最近记录进 vars；追加只走 journal 增量', () => {
@@ -368,16 +437,37 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
 });
 
 describe('instructionsOf', () => {
-    it('没有 systemContext 时：身份 + persona + 工具提示 + **产品级输出约定**', () => {
-        // 约定是 2026-11-30 加的（地址写法那种「所有 bot 都该守」的规矩不能只躺在知识库里）
-        expect(instructionsOf({ botName: '小满', persona: '产品视角。' })).toBe(
-            `你是「小满」，这个实体的专属 bot。\n产品视角。\n回答简洁；需要时间时调用 get_time 工具。\n${OUTPUT_CONVENTIONS}`,
-        );
+    it('整份是 YAML：context / tools / conventions 各占顶层键（identity / persona 已搬进 vars.identity）', () => {
+        const text = instructionsOf({});
+        expect(load(text)).toEqual({
+            tools: { general: '回答简洁；需要时间时调用 get_time 工具。' },
+            conventions: OUTPUT_CONVENTIONS,
+        });
     });
 
-    it('有 systemContext 时插在 persona 与工具提示之间（约定永远在最后）', () => {
-        const text = instructionsOf({ botName: 'a', persona: 'p', systemContext: 'RULES', toolsHint: 'T' });
-        expect(text).toBe(`你是「a」，这个实体的专属 bot。\np\nRULES\nT\n${OUTPUT_CONVENTIONS}`);
+    it('tools 是结构化 map（键 = 主题）；旧单串包成 general', () => {
+        const text = instructionsOf({ toolsHint: { files: 'F', ask: 'A' } });
+        const parsed = load(text) as Record<string, unknown>;
+        expect(parsed['tools']).toEqual({ files: 'F', ask: 'A' });
+        expect(load(instructionsOf({ toolsHint: 'T' }))['tools']).toEqual({ general: 'T' });
+    });
+
+    it('systemContext（上下文信封 YAML）接在静态段之后，整份仍可解析', () => {
+        const envelope = 'help:\n  about: RULES\nvars:\n  task:\n    state: open';
+        const text = instructionsOf({ systemContext: envelope, toolsHint: { files: 'F' } });
+        expect(load(text)).toEqual({
+            tools: { files: 'F' },
+            conventions: OUTPUT_CONVENTIONS,
+            help: { about: 'RULES' },
+            vars: { task: { state: 'open' } },
+        });
+    });
+
+    it('systemNote 进顶层 context: 块标量；空时不投该键', () => {
+        const text = instructionsOf({ systemNote: '当前处于「数据迁移态」。\n待迁移 2 项' });
+        const parsed = load(text) as Record<string, unknown>;
+        expect(parsed['context']).toBe('当前处于「数据迁移态」。\n待迁移 2 项');
+        expect(load(instructionsOf({ systemNote: '  ' }))['context']).toBeUndefined();
     });
 
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', () => {
@@ -425,8 +515,8 @@ describe('dirs 节：目录三层（##213/214）', () => {
 });
 
 
-describe('skills 节：索引要能被寻址（#24）', () => {
-    it('每个技能带 location（SKILL.md 绝对路径），且文件真能读', () => {
+describe('skills 节：索引是 名字 → 说明 map（2026-12-16）', () => {
+    it('技能索引是 名字 → 说明 的 map（技能名即 key，不再带 location）', () => {
         const repo = tmp();
         // globalRoot 下扫 `skills/` 子目录（见 skillRoots）：`<globalRoot>/skills/<名>/SKILL.md`
         const skillsRoot = join(tmp(), 'agents');
@@ -438,12 +528,11 @@ describe('skills 节：索引要能被寻址（#24）', () => {
         const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
         const text = createChatContext({ spec, cwd: repo, skillsRoot }).open().system;
 
-        // 技能在索引里，且带可读路径（不是只有 name/desc —— 那样模型拿不到正文）
-        expect(text).toContain('demo-skill');
-        expect(text).toContain('location:');
-        expect(text).toContain(file);
-        // help 段要说清这个字段是干什么的
-        expect(text).toContain('SKILL.md 的绝对路径');
+        // 技能名即 key（map）；值是一句说明
+        expect(text).toContain('demo-skill:');
+        expect(text).toContain('演示用技能');
+        // 全文走 skill 工具按名字取，索引里不再带文件路径
+        expect(text).not.toContain('location:');
         expect(readFileSync(file, 'utf8')).toContain('正文');
     });
 });

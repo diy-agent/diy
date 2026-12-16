@@ -89,4 +89,4 @@ node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
 | `DESIGN.md` | UI **该长什么样**（色彩角色、字号、圆角、控件高度、Do&Don't） | 本目录 `ui-tokens.md` 只写**判据与自查**，具体取值以 DESIGN.md 为准 |
 | `.diy/knowledge/`、`AGENTS.md` 链 | 流程与跨领域事实（开工前取哪份、会话怎么开、提交怎么签） | 本目录不重复流程，只留代码规范 |
 | `~/SPECS.md` | 跨领域规范的**索引视图**（人 review 用，住家目录） | 那份是「有哪些规范散在链上」；本目录是「仓内、可被机器查的规范性」。两者不互相复制 |
-| `docs/plans/` | 一次任务的方案与结论（带状态、会过期） | 规范定稿才进本目录；还在讨论的写 plans |
+| `docs/plans/`（2026-12-16 已全部迁出 → `~/.diy2/docs-archive/plans/`） | 一次任务的方案与结论（带状态、会过期） | 新方案写任务自己的会话目录（`dirs.home` 的 artifacts）；规范定稿才进本目录 |
