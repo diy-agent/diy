@@ -58,7 +58,7 @@ import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context'
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { unitBoard, type UnitBoard } from '@diy-agent/work';
+import { type UnitsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -1898,34 +1898,30 @@ export class BotRuntime {
     private unitsRemindState(): {
         empty: boolean;
         humanSince: boolean;
-        noBatch: boolean;
+        noActive: boolean;
         batchWaiting: boolean;
     } {
-        const board = this.unitBoardOf();
-        if (board.rows.length === 0) {
-            return { empty: true, humanSince: true, noBatch: false, batchWaiting: false };
-        }
-        /*
-         * 「这批我干完了、在等你收」：todo 全勾（2026-12-12 起 todo 只在批次上）。
-         * 旧口径是「几条 unit 等你验收」—— 那时 todo 还挂在每条 unit 上。
-         */
-        const batch = board.batch;
-        const batchWaiting = batch !== undefined && batch.todos.length > 0 && batch.todos.every((todo) => todo.done);
-        // 「有可做的、但没有一条被钉成现在做的那条」——这时模型该先 unit_focus 再动手，
-        // 否则它会一条条做、账本上没有「现在」，人和模型都看不出在干什么（2026-12-09 实测）。
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
+        const units = this.deps.store.listUnits(this.id);
+        const batches = this.deps.store.listBatches(this.id);
+        const unfinished = batches.filter((batch) => batch.status !== 'closed');
+        if (units.length === 0 && unfinished.length === 0) {
+            return { empty: true, humanSince: true, noActive: false, batchWaiting: false };
+        }
+        const active = batches.find((batch) => batch.status === 'active');
+        const statusOf = new Map(units.map((unit) => [unit.id, unit.status] as const));
+        // 「这批复等验收」= active 批里的需求全被 bot 标了 done（没有 open）
+        const batchWaiting =
+            active !== undefined &&
+            active.requirements.length > 0 &&
+            active.requirements.every((id) => statusOf.get(id) !== 'open');
+        // 「有准备批但还没有进行中的批」→ 该 start 一批了
+        const noActive = active === undefined && unfinished.some((batch) => batch.status === 'prep');
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
-        const lastUnitAt = this.deps.store
-            .listUnits(this.id)
-            .reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return {
-            empty: false,
-            humanSince: lastHuman > lastUnitAt,
-            noBatch: board.batch === undefined,
-            batchWaiting,
-        };
+        const lastUnitAt = units.reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
+        return { empty: false, humanSince: lastHuman > lastUnitAt, noActive, batchWaiting };
     }
 
     /**
@@ -2049,10 +2045,12 @@ export class BotRuntime {
      * 当前任务的需求账本树。工具与上下文走**同一个入口**：
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
-    private unitBoardOf(): UnitBoard {
-        // 当前批次一起带上（2026-12-12）：批级内容只在这一份，不带上它模型就看不到「这批怎么做」；
-        // 单条聚焦已于 2026-12-13 退役（`tasks.focus_unit` 删列）。
-        return unitBoard(this.deps.store.listUnits(this.id), this.deps.store.activeBatchOf(this.id));
+    /**
+     * 上下文 `batches` + `units` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
+     * 工具与上下文走同一个入口（不另算一份）。
+     */
+    private unitsContextSource(): UnitsContextSource {
+        return { units: this.deps.store.listUnits(this.id), batches: this.deps.store.listBatches(this.id) };
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
@@ -2080,7 +2078,7 @@ export class BotRuntime {
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'
                 ? {
-                      units: () => this.unitBoardOf(),
+                      units: () => this.unitsContextSource(),
                       // B 档：账本空 / 上一轮有人发言时，在 units 节挂一行提醒
                       unitsHint: () => envelopeHint(this.remindMode, this.unitsRemindState()),
                   }

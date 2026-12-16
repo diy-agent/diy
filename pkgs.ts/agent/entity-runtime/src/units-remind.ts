@@ -89,7 +89,7 @@ export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string
  */
 const DECOMPOSE =
     '**落条目先定形状**：数这句话里有几件「做完能被人验收的产出」—— ' +
-    '≥2 件就一次 unit_add 出 2~5 条**平级**条目（每件产出一条，账本只有一级、没有父子）；' +
+    '≥2 件就一次 `requirement_upsert` 出 2~5 条**平级**需求（每件产出一条，账本只有一级、没有父子）；' +
     '只有 1 件、验收一句话说得完，才落单条。把整句话概括成一条就完事 = 人还得再说一遍「拆成几步」。' +
     '拆完在正文里用一行说清「拆成了哪几条」，人好核对。';
 
@@ -100,21 +100,17 @@ const DECOMPOSE =
  * 153 条 unit 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
-    '**账本是一张平铺的工作列表（workitem），没有层级**（2026-12-09 用户裁：树取消）。' +
-    '一条 = 一件能被人验收的产出，四个字段：' +
-    '`requirement`（**需求全文**，只有这一份、没有单独的短名）/ `plan`（**怎么做**，步骤，可推翻重写）/ `status` / ' +
-    '`todos`（**这条需求拆成哪几件要做的事**：一条一个勾，只有你勾，见下）/ `owner`（**谁在实现**：bot 名或工作流实例；空 = 还没人领 —— 需求是公共的，可被别的 run 领去干，列表仍挂在父任务下）。' +
-    '**状态只有 open / closed**（与任务同构）；「在做」不是状态，是**任务级的一条聚焦**：' +
-    '上下文 `units.focus` 就是这一轮要做的那条，换它用 `unit_focus`。' +
-    '**「待改」是人的意见，归你处理**（2026-12-10 用户裁）：条目上 `reviewNotes` 是人写的一段话（哪里不行），' +
-    '正文里看到行尾 `待改 N` 就是它。改完后用 `unit_update notes: [{ id, done: true, reply: "改在哪" }]` 盖你的章 —— ' +
-    '它变成 `待复查`，人才知道该回来再看；`resolved` 你动不了（收掉必须是人）。' +
-    '**todos 是你自己的清单**（2026-12-10 用户裁）：一件一行、行首一个勾；做完一件就 `unit_update` 传 `todos` 把那条的 `done` 勾上。' +
-    '建的时候还不知道怎么拆就留空，别硬凑；拆得出来就写「点导出真的落文件」这种**能被自己核对**的句子。' +
-    '**关闭权在人**：`unit_update status=closed` 一律被拒 —— 你把 todo 勾上、在正文里说一句「#N 等你验收」，' +
-    '人看一眼点「完成」收口，或点「取消」放弃。人只做这两个动作，不再逐条勾。' +
-    '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆、或该写进 `plan`；' +
-    '步骤 / 改哪个文件 / 跑什么命令一律进 `plan`，不进 `requirement`。' +
+    '**账本以批次为中心**（2026-12-16 用户裁）：未完成批次在 `vars.batches`（map，key = 批号，含准备批 prep / 进行中 active），' +
+    '每个批有 `title` / `status` / `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`。' +
+    '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
+    '`open`（没做完）/ `done`（**你标注完成**）/ `closed`（**人验收后**）。' +
+    '**你只负责标 done**：做完一条就 `requirement_upsert` 把它 `status: "done"`（人看它就是打勾）；' +
+    '**验收是人点的**：批里需求全 done 后，人点验收（人还可写批注说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
+    '**plan / todos / memo 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；' +
+    '**memo 是记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写进 `memo`；todos 不挡验收，勾不勾都行。' +
+    '**人的意见挂批次（notes）**：改完用 `batch({ action: "reply", noteId, reply: "改在哪" })` 盖章；没收掉会挡验收。' +
+    '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆；' +
+    '步骤 / 改哪个文件 / 跑什么命令一律进批次的 `plan`，不进 `requirement`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
     '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条工作。';
 
@@ -174,9 +170,9 @@ export function promptReminder(mode: RemindMode): string {
     if (!mode.prompt) return '';
     return (
         // 「先看账本再回答」这句是实验里 bot 自己提的（它跑 B 档时把这条需求写进了自己改的文案）：
-        // 光说「有需求就先 unit_add」时，模型倾向于先长篇回答、事后再补（那时已经忘了）。
+        // 光说「有需求就先 requirement_upsert」时，模型倾向于先长篇回答、事后再补（那时已经忘了）。
         '\n**人说话的当轮，先看账本再回答**：用户每句话先问一遍「这要我做点什么」—— ' +
-        '要做就把 unit_add 当第一个动作落成条目，然后才回答；不要先写长篇回答、事后再补账本。' +
+        '要做就把 `requirement_upsert` 当第一个动作落成条目，然后才回答；不要先写长篇回答、事后再补账本。' +
         '只有纯提问（要的只是一句话的答案、没让你改任何东西）才不落条目；别等人说「拆一下」。' +
         '\n' +
         DECOMPOSE +
@@ -186,9 +182,10 @@ export function promptReminder(mode: RemindMode): string {
         ARTIFACT_REPORT +
         '\n' +
         DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：上下文 units 节的 `focus` 是这一轮要做的那条（没有就先用 `unit_focus` 挑一条，' +
-        'ready 里能挑的不必先 unit_list）；**一次只做一条**，做完标 closed、再换聚焦；' +
-        '需求变了就让账本跟着变（unit_update / unit_drop）。'
+        '\n**每轮从账本里挑活**：`vars.batches` 是未完成批次（map）—— 按 active 批的 `requirements` 顺序做，' +
+        '**一次做一条**：做完把该条 `status` 标 `done`（`requirement_upsert`）、在批的 `todos` 勾上、要记的写进 `memo`；' +
+        '没有 active 批就从准备批挑一批用 `batch` 开始（status → active）；全部标 done 后在正文里说「批 N 等你验收」。' +
+        '需求变了就让账本跟着变（`requirement_upsert` / `requirement_drop`）。'
     );
 }
 
@@ -209,19 +206,14 @@ export interface RemindState {
     /** 上一次账本变更之后，有人类发过言（= 这条人话可能带来新需求） */
     humanSince: boolean;
     /**
-     * **当前批的 todo 已全勾完、但还没收口**（「我干完了，在等你收批」）。
-     *
-     * 2026-12-12 起 todo 只长在批次上（unit 上没有），所以这一档也从「几条 unit 等你验收」
-     * 变成「这一批等你收」—— 同一个信号，换了个容器。
+     * **当前 active 批的需求全标了 done、但还没验收**（「我干完了，等人点验收」）。
+     * 2026-12-16 起看的是需求的 done 状态（todos 只是内部记录）。
      */
     batchWaiting: boolean;
     /**
-     * **有活可干、但还没有当前批次**（`task_batches` 没有 active 且池子里有 open）。
-     *
-     * 2026-12-13 用户裁「只允许工作在当前批次上」：没有批就没有工作范围 ——
-     * 这时模型该先开一批（`unit_batch open`），而不是直接开工。
+     * **有准备批但还没有 active 批**：有活要干时先 `batch` 把一批改成 active。
      */
-    noBatch: boolean;
+    noActive: boolean;
 }
 
 /**
@@ -234,25 +226,23 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
     if (!mode.envelope) return undefined;
     if (state.empty)
         return (
-            '账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的条目**（每件产出一条）再动手' +
+            '账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的需求**（`requirement_upsert`，每件产出一条）再动手' +
             '（只有一步的小改就落一条；别记实现步骤）'
         );
     if (state.batchWaiting)
         return (
-            '当前批的 todo 都勾完了 —— 在正文里跟人说一句「批 N 等你收批」（收批是人点一下，`unit_batch accept`）；' +
-            '还有个没收的批注就先按它改完（`unit_batch reply` 盖章）。' +
-            '下一批要等这一批收掉才开得出来（一个任务同时只有一批），所以别急着 open'
+            '当前批的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；' +
+            '还有没收的批注就先按它改完（`batch({ action: "reply" })` 盖章）。没有 active 批才能开下一批'
         );
-    if (state.noBatch)
+    if (state.noActive)
         return (
-            '池子里有需求，但**还没有当前批次**：工作只能在批次里做 —— ' +
-            '挑一起交付的那几条用 `unit_batch({ action: "open", title, requirements })` 开一批，' +
-            '做法与 todo 写在这批上；做完勾 todo，收批是人点一下'
+            '有准备批（prep）但**没有进行中的批**：挑一批用 `batch` 把状态改成 active 再动手；' +
+            '需求都在批里（见 `vars.batches`），别自己另起一份'
         );
     if (state.humanSince)
         return (
-            '上一轮之后有人发言：先数这句话里有几件可验收的产出 —— ≥2 件就 unit_add 出平级的几条' +
-            '（已有条目要改的用 unit_update），再回答；别把需求留在正文里'
+            '上一轮之后有人发言：先数这句话里有几件可验收的产出 —— ≥2 件就 `requirement_upsert` 出平级的几条' +
+            '（已有条目要改的也走它），再回答；别把需求留在正文里'
         );
     return undefined;
 }

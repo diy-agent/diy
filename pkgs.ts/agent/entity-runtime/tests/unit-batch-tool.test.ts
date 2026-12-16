@@ -1,11 +1,12 @@
-// unit-batch-tool.test.ts —— `unit_batch` 工具（批级内容的唯一写入口）的契约。
+// unit-batch-tool.test.ts —— `batch` 工具（批次唯一写入口）的契约（2026-12-16 批次为中心）。
 //
-// 钉的是 2026-12-12 用户定的模型（用法见 `.diy/knowledge/rule/units.md`）：
-//   · 做法 / 统一的勾 / 验收 / 不变量只在批次上，unit 上没有这些字段；
-//   · 一个任务同时只有一批：open 第二批要被拒（先收上一批）；
-//   · 收批 = todo 全勾才允许，一次把成员里还 open 的关掉；放弃 = 条目回池、不关。
+// 用户 2026-12-16 裁：
+//   · 批三态 prep（准备，可多条）→ active（进行中，同时只能一条）→ closed（已收）；
+//   · **验收是人点的**：bot 工具里没有 `accept`（`batch` 的 action 只有 create/update/start/reply/close）；
+//   · plan / todos / memo 是 bot 的内部记录；
+//   · 放弃（close）= 还 open 的需求挪进准备批「收件箱」，不删。
 //
-// 仓储层自己的边界在 `unit-batch.test.ts`，这里只测工具这一层：action 分发、回包、事件。
+// 仓储层边界在 `unit-batch.test.ts`；这里只测工具层：action 分发、回包、与 requirement_upsert 的配合。
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildChatTools } from '../../chat-tools/src/index';
 
-type Executable = { execute: (input: unknown) => Promise<unknown> };
+type Executable = { execute: (input: unknown) => Promise<unknown>; description?: string };
 
 function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executable {
     return tools[name] as unknown as Executable;
@@ -46,144 +47,155 @@ function setup(taskId = 't1') {
         modelKey: 'm',
     });
     const tools = buildChatTools({ cwd: dir, shell: false, units: { store, taskId } });
-    const add = async (requirements: readonly string[]): Promise<string[]> => {
-        const result = (await toolOf(tools, 'unit_add').execute({
-            items: requirements.map((requirement, index) => ({ key: `k${String(index + 1)}`, requirement })),
-        })) as { added: Array<{ id: string }> };
-        return result.added.map((item) => item.id);
+    const add = async (requirements: readonly string[], batch?: string): Promise<string[]> => {
+        const result = (await toolOf(tools, 'requirement_upsert').execute({
+            ...(batch === undefined ? {} : { batch }),
+            items: requirements.map((requirement) => ({ requirement })),
+        })) as { items: Array<{ id: string }> };
+        return result.items.map((item) => item.id);
     };
     return { store, tools, taskId, add };
 }
 
-describe('unit_batch 工具', () => {
-    it('工具面：只有 unit_batch 一个批入口，不散成 batch_* 六个', () => {
+describe('batch 工具', () => {
+    it('没有 accept 动作：验收是人点的（工具 schema 里不存在）', () => {
         const { tools } = setup();
-        const names = Object.keys(tools).filter((name) => name.includes('batch'));
-        expect(names).toEqual(['unit_batch']);
-    });
-
-    it('open：开一批，requirements 有序、回包里带每条的状态与池子', async () => {
-        const { tools, add } = setup();
-        const [u1, u2] = await add(['A', 'B']);
-        const opened = (await toolOf(tools, 'unit_batch').execute({
-            action: 'open',
-            title: '表格重做',
-            requirements: [u2, u1],
-            plan: '改 TraceLedger.tsx',
-            todos: [{ text: '列做完' }, { text: '收批点得到' }],
-            accept: '打开执行视图看一眼',
-            invariant: '基座不认识插件',
-        })) as {
-            id: string;
-            title: string;
-            requirements: Array<{ id: string; status: string }>;
-            todos: Array<{ text: string; done: boolean }>;
-            pool: string[];
+        const batch = toolOf(tools, 'batch') as unknown as {
+            inputSchema: { shape: { action: { options: string[] } } };
         };
-        expect(opened.id).toBe('1');
-        expect(opened.title).toBe('表格重做');
-        // 顺序是信息：不是集合
-        expect(opened.requirements.map((item) => item.id)).toEqual([u2, u1]);
-        expect(opened.todos.map((todo) => todo.text)).toEqual(['列做完', '收批点得到']);
-        // 进了批的条目不在池子里重复出现（同一条不在两处）
-        expect(opened.pool).toEqual([]);
+        expect(batch.inputSchema.shape.action.options.sort()).toEqual(['close', 'create', 'reply', 'start', 'update']);
+        const names = Object.keys(tools).filter((name) => name.includes('batch'));
+        expect(names).toEqual(['batch']);
     });
 
-    it('open 缺 title / requirements 直接报错；已经有一批时再开被拒', async () => {
-        const { tools, add } = setup();
-        const [u1] = await add(['A']);
-        await expect(toolOf(tools, 'unit_batch').execute({ action: 'open', requirements: [u1] })).rejects.toThrow(
-            /title/,
-        );
-        await expect(toolOf(tools, 'unit_batch').execute({ action: 'open', title: 'x' })).rejects.toThrow(
-            /requirements/,
-        );
-        await toolOf(tools, 'unit_batch').execute({ action: 'open', title: '第一批', requirements: [u1] });
+    it('create：默认准备批 prep；给了 status active 才能成为当前批（第二条 active 被拒）', async () => {
+        const { tools, store, taskId } = setup();
+        const created = (await toolOf(tools, 'batch').execute({ action: 'create', title: '准备做' })) as {
+            id: string;
+            status: string;
+        };
+        expect(created).toMatchObject({ id: '1', status: 'prep' });
+        expect(store.activeBatchOf(taskId)).toBeUndefined();
+
+        const active = (await toolOf(tools, 'batch').execute({
+            action: 'create',
+            title: '开始做',
+            status: 'active',
+        })) as { id: string; status: string };
+        expect(active).toMatchObject({ id: '2', status: 'active' });
         await expect(
-            toolOf(tools, 'unit_batch').execute({ action: 'open', title: '第二批', requirements: [u1] }),
+            toolOf(tools, 'batch').execute({ action: 'create', title: '再来一批', status: 'active' }),
         ).rejects.toThrow(/已经有当前批次/);
     });
 
-    it('update / add / kick：批级字段与成员都在同一个入口改', async () => {
-        const { tools, add } = setup();
-        const [u1, u2] = await add(['A', 'B']);
-        await toolOf(tools, 'unit_batch').execute({ action: 'open', title: '一批', requirements: [u1] });
+    it('create 缺 title 报错；update 只写传了的字段（plan / todos / memo / git）', async () => {
+        const { tools } = setup();
+        await expect(toolOf(tools, 'batch').execute({ action: 'create' })).rejects.toThrow(/title/);
 
-        const updated = (await toolOf(tools, 'unit_batch').execute({
+        await toolOf(tools, 'batch').execute({ action: 'create', title: '一批', status: 'active' });
+        const updated = (await toolOf(tools, 'batch').execute({
             action: 'update',
             plan: '先改数据层',
-            todos: [{ text: '表建好', done: true }],
-        })) as { plan: string; todos: Array<{ text: string; done: boolean }> };
-        // 只写传了的那几个：没传的字段原样留着
+            todos: [{ text: '表建好', done: true }, { text: '迁移跑通' }],
+            memo: '卡在迁移 117',
+            git: { worktree: '/tmp/wt' },
+        })) as {
+            plan: string;
+            todos: Array<{ text: string; done: boolean }>;
+            memo: string;
+            git: { worktree: string };
+        };
         expect(updated.plan).toBe('先改数据层');
-        expect(updated.todos).toEqual([{ id: 'c1', text: '表建好', done: true }]);
+        expect(updated.todos.map((todo) => [todo.text, todo.done])).toEqual([
+            ['表建好', true],
+            ['迁移跑通', false],
+        ]);
+        expect(updated.memo).toBe('卡在迁移 117');
+        expect(updated.git.worktree).toBe('/tmp/wt');
 
-        const added = (await toolOf(tools, 'unit_batch').execute({ action: 'add', requirements: [u2] })) as {
-            requirements: Array<{ id: string }>;
+        // 只改 memo：别的字段原样留着
+        const memoOnly = (await toolOf(tools, 'batch').execute({ action: 'update', memo: '更新了' })) as {
+            plan: string;
+            memo: string;
         };
-        expect(added.requirements.map((item) => item.id)).toEqual([u1, u2]);
-
-        const kicked = (await toolOf(tools, 'unit_batch').execute({ action: 'kick', unit: u1 })) as {
-            requirements: Array<{ id: string }>;
-            pool: string[];
-        };
-        expect(kicked.requirements.map((item) => item.id)).toEqual([u2]);
-        // 踢出去的那条回待选池，自己没被关
-        expect(kicked.pool).toEqual([u1]);
+        expect(memoOnly.plan).toBe('先改数据层');
+        expect(memoOnly.memo).toBe('更新了');
     });
 
-    it('accept：todo 没勾完不许收；勾完一次关掉成员、批次消失', async () => {
-        const { tools, add, store, taskId } = setup();
-        const [u1, u2] = await add(['A', 'B']);
-        await toolOf(tools, 'unit_batch').execute({
-            action: 'open',
-            title: '一批',
-            requirements: [u1, u2],
-            todos: [{ text: '甲' }, { text: '乙' }],
-        });
-        await expect(toolOf(tools, 'unit_batch').execute({ action: 'accept' })).rejects.toThrow(/没勾完/);
+    it('start：把准备批改成进行中；没有 active 批时 update / start 报错', async () => {
+        const { tools, store, taskId } = setup();
+        await expect(toolOf(tools, 'batch').execute({ action: 'start' })).rejects.toThrow(/没有进行中的批/);
 
-        await toolOf(tools, 'unit_batch').execute({
-            action: 'update',
-            todos: [{ text: '甲', done: true }, { text: '乙', done: true }],
-        });
-        const accepted = (await toolOf(tools, 'unit_batch').execute({ action: 'accept' })) as {
+        const created = (await toolOf(tools, 'batch').execute({ action: 'create', title: '准备批' })) as { id: string };
+        const started = (await toolOf(tools, 'batch').execute({ action: 'start', batch: created.id })) as {
             status: string;
-            pool: string[];
+        };
+        expect(started.status).toBe('active');
+        expect(store.activeBatchOf(taskId)?.id).toBe(created.id);
+    });
+
+    it('requirement_upsert 自动开的准备批可以 start，之后把需求标 done 就能验收（人点）', async () => {
+        const { store, tools, add, taskId } = setup();
+        const [u1, u2] = await add(['A', 'B']);
+        expect(store.batchOf(taskId, '1')?.status).toBe('prep');
+        await toolOf(tools, 'batch').execute({ action: 'start', batch: '1' });
+
+        // bot 标 done
+        await toolOf(tools, 'requirement_upsert').execute({
+            items: [
+                { id: u1!, status: 'done' },
+                { id: u2!, status: 'done' },
+            ],
+        });
+        // 人的验收动作（工具面没有 accept，走 store 模拟 RPC）
+        const accepted = store.acceptBatch(taskId);
+        expect(accepted.closed.sort()).toEqual([u1, u2].sort());
+        expect(store.activeBatchOf(taskId)).toBeUndefined();
+    });
+
+    it('reply：bot 给人写的批注盖章（todo → check）；没收掉会挡验收', async () => {
+        const { store, tools } = setup();
+        await toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: 'A' }] });
+        await toolOf(tools, 'batch').execute({ action: 'start', batch: '1' });
+        store.annotateBatchNote('t1', '文件名不对');
+
+        const shown = (await toolOf(tools, 'batch').execute({ action: 'update', memo: '看到了' })) as {
+            notes?: Array<{ id: string; state: string }>;
+        };
+        expect(shown.notes?.[0]).toMatchObject({ id: 'n1', state: 'todo' });
+
+        await toolOf(tools, 'batch').execute({ action: 'reply', noteId: 'n1', reply: '改成 export.csv' });
+        const note = store.activeBatchOf('t1')!.notes[0]!;
+        expect(note.state).toBe('check');
+        expect(note.reply).toBe('改成 export.csv');
+    });
+
+    it('close：放弃这批 —— 还 open 的需求挪进准备批「收件箱」，不删；之后再开拿到批号 2', async () => {
+        const { store, tools, add, taskId } = setup();
+        const [u1] = await add(['A']);
+        await toolOf(tools, 'batch').execute({ action: 'start', batch: '1' });
+        const closed = (await toolOf(tools, 'batch').execute({ action: 'close' })) as {
+            status: string;
             next?: string;
         };
-        expect(accepted.status).toBe('closed');
-        expect(store.activeBatchOf(taskId)).toBeUndefined();
-        expect(store.unitOf(taskId, u1!)?.status).toBe('closed');
-        expect(store.unitOf(taskId, u2!)?.status).toBe('closed');
-        // 收完给一句下一步，不然模型停在「批没了」上
-        expect(accepted.next).toContain('挑下一批');
-    });
-
-    it('close：放弃这批 —— 条目回池、不关；之后再开拿到批号 2', async () => {
-        const { tools, add, store, taskId } = setup();
-        const [u1] = await add(['A']);
-        await toolOf(tools, 'unit_batch').execute({ action: 'open', title: '一批', requirements: [u1] });
-        const closed = (await toolOf(tools, 'unit_batch').execute({ action: 'close' })) as {
-            status: string;
-            pool: string[];
-        };
         expect(closed.status).toBe('closed');
+        expect(closed.next).toContain('收件箱');
         expect(store.unitOf(taskId, u1!)?.status).toBe('open');
-        expect(closed.pool).toEqual([u1]);
+        const inbox = store.listBatches(taskId).find((batch) => batch.title === '收件箱');
+        expect(inbox?.status).toBe('prep');
+        expect(inbox?.requirements).toEqual([u1]);
 
-        const second = (await toolOf(tools, 'unit_batch').execute({
-            action: 'open',
-            title: '第二批',
-            requirements: [u1],
-        })) as { id: string };
-        expect(second.id).toBe('2');
+        // close 建了「收件箱」批（批号 2）→ 下一批是 3
+        const second = (await toolOf(tools, 'batch').execute({ action: 'create', title: '第二批' })) as { id: string };
+        expect(second.id).toBe('3');
     });
 
-    it('没有当前批次时 update / kick / accept / close 都报错并指路 open', async () => {
+    it('没有当前批次时 update / reply / close 报错并指路 start', async () => {
         const { tools } = setup();
-        for (const action of ['update', 'accept', 'close']) {
-            await expect(toolOf(tools, 'unit_batch').execute({ action })).rejects.toThrow(/没有当前批次/);
+        for (const action of ['update', 'reply', 'close']) {
+            await expect(toolOf(tools, 'batch').execute({ action, noteId: 'n1', reply: 'x' })).rejects.toThrow(
+                /没有进行中的批|没有当前批次/,
+            );
         }
     });
 });

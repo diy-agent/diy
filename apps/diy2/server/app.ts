@@ -72,7 +72,7 @@ import {
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
-import { sourceQuotesOf, unitBoard, unitsContextText, withSourceQuotes } from '@diy-agent/work';
+import { batchesContextText, sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
 import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
@@ -2745,7 +2745,8 @@ export async function createDiy2App(opts: {
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
-                text: async ({ input }) => unitsContextText(boardOf(input.id)),
+                text: async ({ input }) =>
+                    batchesContextText({ units: store.listUnits(input.id), batches: store.listBatches(input.id) }),
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
                  * `task_units` 与 `task_batches` 的原始行，不补缺省、不做视图投影。
@@ -2888,6 +2889,97 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };
                 },
+            },
+            /**
+             * 批次 API（2026-12-16 u22）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）。
+             * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
+             */
+            batches: {
+                list: async ({ input }) => {
+                    const all = store.listBatches(input.id);
+                    return { batches: input.status === undefined ? all : all.filter((b) => b.status === input.status) };
+                },
+                get: async ({ input }) => {
+                    const batch = store.batchOf(input.id, input.batch);
+                    if (batch === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    return { batch };
+                },
+                upsert: async ({ input }) => {
+                    const batch = store.saveBatch({
+                        taskId: input.id,
+                        ...(input.batch === undefined ? {} : { id: input.batch }),
+                        ...(input.title === undefined ? {} : { title: input.title }),
+                        ...(input.status === undefined ? {} : { status: input.status }),
+                        ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
+                        ...(input.plan === undefined ? {} : { plan: input.plan }),
+                        ...(input.todos === undefined
+                            ? {}
+                            : {
+                                  todos: input.todos.map((todo, index) => ({
+                                      id: todo.id ?? `c${String(index + 1)}`,
+                                      text: todo.text,
+                                      done: todo.done === true,
+                                      note: todo.note ?? '',
+                                  })),
+                              }),
+                        ...(input.accept === undefined ? {} : { accept: input.accept }),
+                        ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
+                        ...(input.git === undefined ? {} : { git: input.git }),
+                        ...(input.memo === undefined ? {} : { memo: input.memo }),
+                    });
+                    return { ok: true, batch };
+                },
+                start: async ({ input }) => {
+                    const batch = store.saveBatch({ taskId: input.id, id: input.batch, status: 'active' });
+                    return { ok: true, batch };
+                },
+                accept: async ({ input }) => {
+                    const result = store.acceptBatch(input.id, input.batch);
+                    return { ok: true, batch: result.batch, closed: result.closed };
+                },
+                close: async ({ input }) => {
+                    const current = store.batchOf(input.id, input.batch);
+                    if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
+                    const remaining = current.requirements.filter((unitId) => {
+                        const unit = store.unitOf(input.id, unitId);
+                        return unit !== undefined && unit.status !== 'closed';
+                    });
+                    let inboxId: string | undefined;
+                    if (remaining.length > 0) {
+                        let inbox = store
+                            .listBatches(input.id)
+                            .find((b) => b.status === 'prep' && b.title === '收件箱' && b.id !== current.id);
+                        if (inbox === undefined) {
+                            inbox = store.saveBatch({ taskId: input.id, title: '收件箱', status: 'prep' });
+                        }
+                        const add = remaining.filter((id) => !inbox.requirements.includes(id));
+                        if (add.length > 0) {
+                            store.saveBatch({
+                                taskId: input.id,
+                                id: inbox.id,
+                                requirements: [...inbox.requirements, ...add],
+                            });
+                        }
+                        inboxId = inbox.id;
+                    }
+                    const batch = store.saveBatch({
+                        taskId: input.id,
+                        id: current.id,
+                        status: 'closed',
+                        closedAt: Date.now(),
+                        ...(remaining.length > 0 ? { requirements: [] } : {}),
+                    });
+                    return { ok: true, batch, ...(inboxId === undefined ? {} : { inbox: inboxId }) };
+                },
+                annotate: async ({ input }) => ({
+                    ok: true,
+                    batch: store.annotateBatchNote(input.id, input.text, input.batch),
+                }),
+                resolveNote: async ({ input }) => ({
+                    ok: true,
+                    batch: store.resolveBatchNote(input.id, input.noteId, input.batch),
+                }),
             },
             links: {
                 list: async ({ input }) => {

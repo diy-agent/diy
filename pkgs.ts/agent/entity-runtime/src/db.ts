@@ -368,6 +368,7 @@ export type CoreStore = Pick<
     | 'lastHumanChatAt'
     | 'lastItemsOf'
     | 'listChats'
+    | 'listBatches'
     | 'listDeliveries'
     | 'listUnits'
     | 'maxOrderTurnOf'
@@ -1540,6 +1541,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             accept       TEXT NOT NULL DEFAULT '',
             invariant    TEXT NOT NULL DEFAULT '',
             git          TEXT NOT NULL DEFAULT '{}',
+            -- bot 记事本（2026-12-16，迁移 117）：防压缩忘事，随时写一两句
+            memo         TEXT NOT NULL DEFAULT '',
             -- 人的意见（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
             notes        TEXT NOT NULL DEFAULT '[]',
             status       TEXT NOT NULL DEFAULT 'active',

@@ -591,6 +591,87 @@ export const unitsApi = RpcSchema.group({
     },
 });
 
+/**
+ * **批次 API**（2026-12-16 u22 用户裁）：批次的查询 / 操作，独立成域。
+ *
+ * 与 `units.*` 的关系：`units.*` 面向需求（账本条目），`batches.*` 面向批次（容器）。
+ * 查询 / 修改一次可操作同一批次的多个 item（`requirements` 整列 / `todos` 整列）。
+ * 验收（`accept`）是人点的动作；bot 工具面只有 `batch`（无 accept）。
+ */
+export const batchesApi = RpcSchema.group({
+    desc: '批次（需求批）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）',
+    children: {
+        list: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                status: z
+                    .enum(['prep', 'active', 'closed'])
+                    .optional()
+                    .describe('按状态筛；不给 = 全部（含已收的历史）'),
+            },
+            output: Any,
+        }),
+        get: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
+        /** 开批 / 改批（给 `batch` 就是改）；一次可给整列 requirements / todos（多值） */
+        upsert: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: z.string().optional().describe('要给 = 改这一批；不给 = 开新的一批'),
+                title: z.string().optional().describe('这批的一句话'),
+                status: z.enum(['prep', 'active']).optional().describe('prep 准备 / active 进行中'),
+                requirements: z.array(Id).optional().describe('这一批是哪几条需求（有序 = 做的顺序；整列替换）'),
+                plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                todos: z
+                    .array(
+                        z.object({
+                            id: z.string().optional(),
+                            text: z.string().min(1),
+                            done: z.boolean().optional(),
+                            note: z.string().optional(),
+                        }),
+                    )
+                    .optional()
+                    .describe('bot 的内部待办（整列替换）'),
+                memo: z.string().optional().describe('bot 记事本'),
+                accept: z.string().optional().describe('验收场景'),
+                invariant: z.string().optional().describe('跨条硬约束'),
+                git: z
+                    .object({ worktree: z.string().optional(), branch: z.string().optional(), pr: z.string().optional() })
+                    .optional()
+                    .describe('这批活落在哪个 git 现场（缺省部分沿用旧值）'),
+            },
+            output: Any,
+        }),
+        /** 把准备批改成进行中（同一任务同时只能一条 active） */
+        start: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
+        /** 人验收：批里需求全 done → 全部 closed + 批 closed（没收掉的批注会挡住） */
+        accept: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
+            output: Any,
+        }),
+        /** 放弃这批：还 open 的需求挪进准备批「收件箱」（不删） */
+        close: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
+        /** 人写一条批注（对整批）；未收掉的批注会挡住验收 */
+        annotate: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                text: z.string().min(1).describe('哪里不行（一句话）'),
+            },
+            output: Any,
+        }),
+        /** 人收掉一条批注：`check → done` */
+        resolveNote: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                noteId: Id.describe('批注 id'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const linksApi = RpcSchema.group({
     children: {
         list: RpcSchema.unary({ input: { id: Id.describe('记录 id') }, output: Any }),
@@ -917,6 +998,14 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 账本 ——
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'units.list': '任务账本树（哪些做完、哪些现在能做）',
+    'batches.list': '这个任务的批次（含已收）；可按状态筛',
+    'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 记事本 / 批注）',
+    'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
+    'batches.start': '把准备批改成进行中（同时只能一条 active）',
+    'batches.accept': '人验收：需求全标 done 的这一批 → 全部关闭 + 批 closed',
+    'batches.close': '放弃这批（还 open 的需求挪进准备批「收件箱」）',
+    'batches.annotate': '人写一条批注（对整批）：没收掉会挡住验收',
+    'batches.resolveNote': '人收掉一条批注（复查通过）',
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'units.text': '账本的纯文本渲染（进提示词用）',
     'units.storage': '库里那几行原样（task_units / task_batches），给人核对存储用',
@@ -924,7 +1013,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'units.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
     'units.batch.resolveNote': '人收掉一条批注（复查通过）',
     'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
-    'units.acceptBatch': '收批：todo 全勾的这一批，把里面还 open 的条目一次关掉（没勾完会被拒）',
+    'units.acceptBatch': '人验收：需求全标 done 的这一批一次关掉（有 open 需求 / 未收批注会被拒）',
     'units.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',
     'units.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
     'units.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
@@ -1227,6 +1316,7 @@ export const diy2Api = RpcSchema.group({
         compact: compactApi,
         usage: usageApi,
         units: unitsApi,
+        batches: batchesApi,
         skills: skillsApi,
         links: linksApi,
         jobs: jobsApi,
