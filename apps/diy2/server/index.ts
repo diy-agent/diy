@@ -21,6 +21,7 @@ import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing, replayTraceSpools, traceCapText } from './trace';
 import { declareRuntimeEnv } from './runtime-env';
+import { markAgentHosted } from './agent-hosted';
 import { contentCapturePlanOf } from '@diy-agent/agent';
 import { announce, retract, snapshotChain } from './registry';
 import { probe } from './probe';
@@ -66,7 +67,9 @@ try {
         if (outcome === 'mismatch') {
             // 端口上自报的 pid/home 跟派单时对不上：pid 可能已被系统复用。
             // 宁可这次不重启，也不误杀别人的进程。
-            console.log('[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy2 web --restart');
+            console.log(
+                '[diy2:boot] 无法确认旧实例身份（端口自报的 pid/home 对不上）—— 放弃自动重启；确认后手动 diy2 web --restart',
+            );
             process.exit(0);
         }
         if (outcome === 'timeout') {
@@ -113,6 +116,9 @@ const refreshMonitor = monitor.refresh;
 // —— 顺序不是洁癖：`installTracing` 之后的启动行要报告「正文捕获开没开」，那条裁决读的正是
 // `process.env.DIY_ENV`；晚一步就会读到外层 shell 继承来的值（见 ./runtime-env）。
 declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
+// 本进程及其全部子进程（bot 的 bash / 后台 job）=「从实例里长出来的」—— CLI 据此拒绝
+// agent 对生产实例的 web / stop（#119；见 ./agent-hosted）。
+markAgentHosted();
 
 const appLog = installAppLog({
     home: config.home,
@@ -132,8 +138,7 @@ const chain = await snapshotChain();
 const parentCommand = chain.hops[0]?.command;
 // `--after` 派出的进程在睡醒时父 CLI 早已退出（父链会显示成 launchd）—— 启动史里记真实原因，
 // 否则过几天没人能从 boot.jsonl 看出「这次是谁拉起来的」。
-const launchVia =
-    restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
+const launchVia = restartPlan === null ? parentCommand : `diy2 web --after ${String(restartPlan.seconds)}s（延迟重启）`;
 const recorded = await recordBoot(config.home, {
     at: Date.now(),
     pid: process.pid,

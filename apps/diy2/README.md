@@ -144,6 +144,8 @@ diy2 facts status                  # 条目 / 小节 / 字节数 + 问题清单�
 
 ```bash
 diy2 web --restart --detach          # 先停同数据根实例再后台起；输出自动落 <home>/log/stdout.log
+# ⚠️ 生产根（~/.diy2）的 `diy2 web` / `diy2 stop` 只给人手动敲；agent 工具里跑会被 CLI 拒
+#   （#119：重启会掐掉页面的 WS、也把正在跑的轮 SIGTERM 掉）。lab / test 数据根不受限。
 tail -f ~/.diy2/log/stdout.log       # 看人读输出（启动期端口 / UI 路径 / ERROR 都在这）
 grep '"level":"error"' ~/.diy2/log/app/$(date +%F).log   # 结构化错误（机器 grep）
 grep <trace_id> ~/.diy2/log/trace/$(date +%F).jsonl        # 一条调用链（一轮对话的 span）

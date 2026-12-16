@@ -14,6 +14,33 @@
 
 import type { Diy2Config } from './config';
 
+/** 续跑要的形状（`BotRuntime` 的 `recover()` 那一面）；`recoverTargets` / `recoverAll` 只认这两个。 */
+export interface RecoverableActor {
+    recover: () => Promise<void>;
+}
+
+/**
+ * 启动续跑要**认领哪些房间**：库里有未完结投递（`pending` / `working`）的那些。
+ *
+ * 为什么不能直接拿内存里的 `bots` 表（#119，2026-12-16 事故）：actor 是懒建的（2026-12-08），
+ * 启动那一刻 `bots` 是**空的** → `recoverAll(bots)` 一个房间也没遍历到，重启前被打断的轮
+ * 全部停在 `working` 不动（真库实测：重启后 #106 / #108 的投递没人续跑，等打开房间才动）。
+ * 这里按库问「谁还有活」（`pendingByChat`），再让宿主 `actorOf` 按需把 actor 懒建出来 ——
+ * 没有未完结投递的房间**不构造 actor**（懒建的收益照旧）。
+ * actor 取不到（房间已被删）的跳过，不让一条脏行拖住其余。
+ */
+export function recoverTargets(
+    store: { pendingByChat: () => Record<string, number> },
+    actorOf: (chatId: string) => RecoverableActor | undefined,
+): Array<readonly [string, RecoverableActor]> {
+    const entries: Array<readonly [string, RecoverableActor]> = [];
+    for (const chatId of Object.keys(store.pendingByChat())) {
+        const actor = actorOf(chatId);
+        if (actor !== undefined) entries.push([chatId, actor]);
+    }
+    return entries;
+}
+
 /** `off` 时的解释（`auto` 返回 null = 没什么好说的）。入口启动时打一次。 */
 export function resumeNotice(config: Diy2Config): string | null {
     if (config.resume !== 'off') return null;
@@ -45,7 +72,7 @@ export function resumeIfEnabled(config: Diy2Config, resume: (() => Promise<void>
  * 单个房间抛错只记一行，不影响其余。
  */
 export async function recoverAll(
-    entries: Iterable<readonly [string, { recover: () => Promise<void> }]>,
+    entries: Iterable<readonly [string, RecoverableActor]>,
     onError: (chatId: string, error: unknown) => void,
 ): Promise<void> {
     await Promise.all(

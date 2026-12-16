@@ -23,7 +23,14 @@ import { existsSync } from 'node:fs';
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
-import { resolveConfig, serverEntryOf, webDirOf, type ConfigOverrides, type Diy2Config } from '../../server/config';
+import {
+    isProdHome,
+    resolveConfig,
+    serverEntryOf,
+    webDirOf,
+    type ConfigOverrides,
+    type Diy2Config,
+} from '../../server/config';
 import { probe, probeMine } from '../../server/probe';
 import { closeDetachLog, detachLogPath, openDetachLog } from './detach-log';
 import { configShape, toArgv, toOverrides } from './options';
@@ -34,6 +41,7 @@ import {
     RESTART_PORT_FLAG,
 } from '../../server/restart-after';
 import { stopOne } from './stop';
+import { assertAgentProdLifecycleAllowed } from './prod-guard';
 
 /** 后台等就绪 / 前台等自报，都最多等这么久 */
 const READY_TIMEOUT_MS = 15_000;
@@ -184,6 +192,9 @@ export function webHandler(moduleDir: string) {
     }): Promise<{ port: number; pid: number; home: string; reused: boolean; afterSeconds?: number }> => {
         const overrides = toOverrides(input);
         const config = await resolveConfig({ moduleDir, mode: 'production', overrides });
+        // 禁止 agent 自动重启 / 起停生产实例（#119）：agent 工具长出来的命令带着
+        // `DIY_AGENT_HOSTED` 标记 → 目标为生产根就拒；人手动敲的（无标记）照常。
+        assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(config.home) });
         for (const note of config.notes) console.warn(`[diy2] ${note}`);
 
         const entry = serverEntryOf(config.appRoot);

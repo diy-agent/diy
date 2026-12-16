@@ -37,7 +37,15 @@ import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics
 import { inspectTurn } from './inspect';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
-import { listServices, logPath, restartService, serviceLog, startService, stopService, updateServiceConfig } from './services';
+import {
+    listServices,
+    logPath,
+    restartService,
+    serviceLog,
+    startService,
+    stopService,
+    updateServiceConfig,
+} from './services';
 import { listExportStatuses } from './export-guard';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
@@ -62,11 +70,7 @@ import {
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
-import {
-    TOOL_RESULT_OFFLOAD_CHARS,
-    type ChatEvent,
-    type CompactEvent,
-} from '@diy-agent/agent';
+import { TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
 import { sourceQuotesOf, unitBoard, unitsContextText, withSourceQuotes } from '@diy-agent/work';
 import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
@@ -112,7 +116,7 @@ import {
     saveVisionModel as writeVisionModel,
     saveProvider as writeProvider,
 } from '@diy-agent/model-catalog';
-import { recoverAll } from './resume';
+import { recoverAll, recoverTargets } from './resume';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
@@ -679,7 +683,6 @@ function botOf(spec: Chat): BotRuntime {
     return actor;
 }
 
-
 /**
  * 账本里的一条 → 界面画的那一条（`diy2.jobs.list` 的项）。
  *
@@ -785,7 +788,6 @@ function requireBot(id: string): BotRuntime {
     return actor;
 }
 
-
 /** 房间的显示名：任务标题 / 项目名（Chat 自己没有 name，见 protocol 里那段注释） */
 function chatTitleOf(chat: Chat): string {
     const title = chat.data['title'];
@@ -887,7 +889,6 @@ const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
  */
 const RECOVERY_STALE_MS = 2 * 60 * 1000;
 
-
 async function resume(): Promise<void> {
     // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
     // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
@@ -930,7 +931,8 @@ async function resume(): Promise<void> {
                 mb: Math.round(swept.bytes / 1024 / 1024),
             });
         }
-        if (swept.overBudget) log.warn('正文仓仍超预算（今天自己就超了，按规矩今天不删）', { dir: contentDirOf(config.home) });
+        if (swept.overBudget)
+            log.warn('正文仓仍超预算（今天自己就超了，按规矩今天不删）', { dir: contentDirOf(config.home) });
     } catch (error) {
         log.warn('正文仓淘汰失败（不影响启动）', { error: (error as Error).message });
     }
@@ -948,8 +950,13 @@ async function resume(): Promise<void> {
      * 而不是用「一个房间卡住全部」这种土办法（那是拿正确性换限流）。
      *
      * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
+     *
+     * **按库里的未完结投递认领房间，不能遍历 `bots`**（#119，2026-12-16）。
+     * actor 2026-12-08 起懒建，启动这一刻 `bots` 是空的 → `recoverAll(bots)` 零个房间，
+     * 重启时被打断的轮全停在 `working` 没人续跑（各任务页于是「什么都没提示就停了」）。
+     * 谁还有活问库（`pendingByChat`），`chatOf` 按需把 actor 建出来；没活的房间继续懒着。
      */
-    await recoverAll(bots, (chatId, error) => {
+    await recoverAll(recoverTargets(store, chatOf), (chatId, error) => {
         log.warn('续跑房间失败', { chatId, error: (error as Error).message });
     });
 }
@@ -1318,7 +1325,11 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             try {
                 // sync-io-ok: 人在界面上点开某一行才读一次，量是当天 trace 文件（几十 MB 内）；
                 // 不在请求热路径上，也不在流式循环里。真要更细再改异步。
-                json(res, 200, await inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }));
+                json(
+                    res,
+                    200,
+                    await inspectTurn({ home: config.home, turnId, ...(botId === undefined ? {} : { botId }) }),
+                );
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }
@@ -1777,15 +1788,15 @@ export async function createDiy2App(opts: {
         const probe = probeWriteLock(store.db, config.dbPath);
         const who = describeDbHolders(probe.holders);
         if (probe.held) {
-            log.error(
-                `[db] 写锁被占着：${who ?? '占用者查不到（lsof 没给结果）'} —— 写入会等到 5 秒后失败`,
-                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
-            );
+            log.error(`[db] 写锁被占着：${who ?? '占用者查不到（lsof 没给结果）'} —— 写入会等到 5 秒后失败`, {
+                dbPath: config.dbPath,
+                holders: probe.holders.map((holder) => holder.pid),
+            });
         } else if (who !== undefined) {
-            log.warn(
-                `[db] 这份库同时被另一个进程开着：${who} —— WAL 下读写不互阻，但它长时间写时这里会等 5 秒`,
-                { dbPath: config.dbPath, holders: probe.holders.map((holder) => holder.pid) },
-            );
+            log.warn(`[db] 这份库同时被另一个进程开着：${who} —— WAL 下读写不互阻，但它长时间写时这里会等 5 秒`, {
+                dbPath: config.dbPath,
+                holders: probe.holders.map((holder) => holder.pid),
+            });
         }
     }
 
@@ -1916,7 +1927,9 @@ export async function createDiy2App(opts: {
             const namePatch =
                 input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
             actor.update({
-                ...(input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } }),
+                ...(input.name === undefined && input.data === undefined
+                    ? {}
+                    : { data: { ...namePatch, ...input.data } }),
             });
             return domainRowOf(actor.spec);
         };
@@ -2034,7 +2047,8 @@ export async function createDiy2App(opts: {
                     const actor = requireBot(input.id);
                     // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
                     // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    if (input.author !== actor.spec.botId) throw new Error(`chats/post-unknown-author: ${input.author}`);
+                    if (input.author !== actor.spec.botId)
+                        throw new Error(`chats/post-unknown-author: ${input.author}`);
                     const bot = botIdentitiesOf(store).find((item) => item.id === actor.spec.botId);
                     if (bot === undefined) throw new Error(`chats/post-unknown-author: ${input.author}`);
                     await actor.say({
@@ -2330,7 +2344,9 @@ export async function createDiy2App(opts: {
                         const hot = bots.get(spec.id);
                         // 一个快照拿全（2026-12-12，u262）：在跑 / 排队 都从它推，不再各问一个方法
                         const snapshots = hot?.snapshots() ?? [];
-                        const running = new Set(snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId));
+                        const running = new Set(
+                            snapshots.filter((snapshot) => snapshot.running).map((snapshot) => snapshot.botId),
+                        );
                         /*
                          * 提问的 `owner` 才是「谁在等回答」；老数据 / 非成员发起的归不到人，不进表。
                          *
@@ -2350,7 +2366,9 @@ export async function createDiy2App(opts: {
                          * 「这房间有活在排队」，不能让「没打开过」等于「没排队」。
                          */
                         const queued = new Map(
-                            snapshots.filter((snapshot) => snapshot.queued > 0).map((snapshot) => [snapshot.botId, snapshot.queued]),
+                            snapshots
+                                .filter((snapshot) => snapshot.queued > 0)
+                                .map((snapshot) => [snapshot.botId, snapshot.queued]),
                         );
                         /* 候选成员 = 房间成员（一房一 bot） */
                         const candidates: { botId: string; stepName: string }[] = [{ botId: spec.botId, stepName: '' }];
@@ -2382,10 +2400,7 @@ export async function createDiy2App(opts: {
                             rows.push({
                                 chatId: spec.id,
                                 chatTitle: chatTitleOf(spec),
-                                chatType:
-                                    spec.type === 'project'
-                                        ? 'project'
-                                          : 'task',
+                                chatType: spec.type === 'project' ? 'project' : 'task',
                                 botId: candidate.botId,
                                 botName:
                                     candidate.stepName !== '' ? candidate.stepName : (role?.name ?? candidate.botId),
@@ -2501,8 +2516,15 @@ export async function createDiy2App(opts: {
                     }
                     const file = join(config.home, 'compact.json');
                     // 写盘 + 立刻改内存（thunk 读的是 config.compact，下一次压缩就用新值）
-                    await writeFile(file, `${JSON.stringify(next === undefined ? {} : { triggerTokens: next }, null, 2)}\n`, 'utf8');
-                    config.compact = { ...config.compact, ...(next === undefined ? { triggerTokens: undefined } : { triggerTokens: next }) };
+                    await writeFile(
+                        file,
+                        `${JSON.stringify(next === undefined ? {} : { triggerTokens: next }, null, 2)}\n`,
+                        'utf8',
+                    );
+                    config.compact = {
+                        ...config.compact,
+                        ...(next === undefined ? { triggerTokens: undefined } : { triggerTokens: next }),
+                    };
                     return { triggerTokens: config.compact.triggerTokens ?? null };
                 },
             },
