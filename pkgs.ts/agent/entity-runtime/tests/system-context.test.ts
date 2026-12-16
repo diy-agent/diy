@@ -149,13 +149,36 @@ describe('buildChatSystemContext', () => {
     });
 });
 
-describe('模版节 rules / guard（u28：从 #73 删掉的模版里找回来）', () => {
-    it('vars 里有 rules / guard 正文（provider 在 @diy-agent/tools，entity-runtime 只挂 key）', () => {
+describe('identity 节（u28：从 system 顶层搬回 vars.identity，人物名 + 行为指令一个字符串）', () => {
+    it('identity 选项 → vars.identity 含身份句与人物指令', () => {
+        const ctx = createChatContext({
+            spec: { id: 'task:t-id', type: 'task', data: { title: '身份测试' } },
+            cwd: tmp(),
+            identity: () => ({ name: '小满', persona: '产品视角。' }),
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        const system = ctx.open().system;
+        expect(system).toContain('vars:');
+        expect(system).toContain('你是「小满」，这个实体的专属 bot。');
+        expect(system).toContain('产品视角。');
+    });
+
+    it('没有 identity 选项（或名字空）→ 整节缺席', () => {
+        const ctx = createChatContext({
+            spec: { id: 'task:t-id2', type: 'task', data: { title: '无身份' } },
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'skills'),
+        });
+        expect(ctx.open().system).not.toContain('你是「');
+    });
+});
+
+describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，diy2 不再投）', () => {
+    it('vars 里有 guard 正文；rules 不单投（provider 在 @diy-agent/tools）', () => {
         const text = buildChatSystemContext({ cwd: tmp() });
-        expect(text).toContain('  rules: |-');
         expect(text).toContain('  guard: |-');
-        expect(text).toContain('对话 ≤5 行');
         expect(text).toContain('生产实例（数据根 ~/.diy2）等于宿主，绝不可杀');
+        expect(text).not.toContain('  rules: |-');
     });
 });
 
@@ -414,34 +437,37 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
 });
 
 describe('instructionsOf', () => {
-    it('整份是 YAML：identity / persona / tools / conventions 各占顶层键（没有裸散文）', () => {
-        const text = instructionsOf({ botName: '小满', persona: '产品视角。' });
+    it('整份是 YAML：context / tools / conventions 各占顶层键（identity / persona 已搬进 vars.identity）', () => {
+        const text = instructionsOf({});
         expect(load(text)).toEqual({
-            identity: '你是「小满」，这个实体的专属 bot。',
-            persona: '产品视角。',
-            tools: '回答简洁；需要时间时调用 get_time 工具。',
+            tools: { general: '回答简洁；需要时间时调用 get_time 工具。' },
             conventions: OUTPUT_CONVENTIONS,
         });
     });
 
+    it('tools 是结构化 map（键 = 主题）；旧单串包成 general', () => {
+        const text = instructionsOf({ toolsHint: { files: 'F', ask: 'A' } });
+        const parsed = load(text) as Record<string, unknown>;
+        expect(parsed['tools']).toEqual({ files: 'F', ask: 'A' });
+        expect(load(instructionsOf({ toolsHint: 'T' }))['tools']).toEqual({ general: 'T' });
+    });
+
     it('systemContext（上下文信封 YAML）接在静态段之后，整份仍可解析', () => {
         const envelope = 'help:\n  about: RULES\nvars:\n  task:\n    state: open';
-        const text = instructionsOf({ botName: 'a', persona: 'p', systemContext: envelope, toolsHint: 'T' });
+        const text = instructionsOf({ systemContext: envelope, toolsHint: { files: 'F' } });
         expect(load(text)).toEqual({
-            identity: '你是「a」，这个实体的专属 bot。',
-            persona: 'p',
-            tools: 'T',
+            tools: { files: 'F' },
             conventions: OUTPUT_CONVENTIONS,
             help: { about: 'RULES' },
             vars: { task: { state: 'open' } },
         });
     });
 
-    it('systemNote 进顶层 context: 块标量；空 persona 整键缺席', () => {
-        const text = instructionsOf({ botName: 'a', persona: '  ', systemNote: '当前处于「数据迁移态」。\n待迁移 2 项' });
+    it('systemNote 进顶层 context: 块标量；空时不投该键', () => {
+        const text = instructionsOf({ systemNote: '当前处于「数据迁移态」。\n待迁移 2 项' });
         const parsed = load(text) as Record<string, unknown>;
-        expect(parsed['persona']).toBeUndefined();
         expect(parsed['context']).toBe('当前处于「数据迁移态」。\n待迁移 2 项');
+        expect(load(instructionsOf({ systemNote: '  ' }))['context']).toBeUndefined();
     });
 
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', () => {

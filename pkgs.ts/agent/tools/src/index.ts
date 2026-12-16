@@ -19,5 +19,5 @@ export * from './unified-diff.js';
 export * from './shell/cap-output.js';
 // 工具输出的唯一预算（64KB / 2000 行 / 单行 2000 字符）：read、投递层、job tail、run_code 都从这里取
 export * from './limits.js';
-// 系统上下文的模版节（rules / guard）正文 + provider（u28）
+// 系统上下文的模版节 guard 正文 + provider（u28）
 export * from './system-sections.js';

@@ -320,7 +320,8 @@ export interface SessionDeps {
     compactTriggerTokens?: () => number | undefined;
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
-    toolsHint?: string;
+    /** 工具用法说明：结构化 map（主题 → 一段）或单串（包成 general）—— 见 RunOptions.toolsHint */
+    toolsHint?: RunOptions['toolsHint'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
     systemContext?: string;
     /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */

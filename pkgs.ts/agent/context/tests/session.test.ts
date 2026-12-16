@@ -181,17 +181,16 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     });
 });
 
-describe('help 段：system 静态段的字段说明（identity / persona / context / tools / conventions）', () => {
+describe('help 段：system 静态段的字段说明（context / tools / conventions）', () => {
     it('help 由 zod 派生、各键自己有一条 desc', () => {
         const providers = [
             { key: 'task', provide: () => ({ state: 'open', body: 'b' }) },
             { key: 'self', provide: () => ({ tokens: 1 }) },
         ];
         const system = createContextSession({ providers, schema }).open().system;
-        for (const key of ['identity', 'persona', 'context', 'tools', 'conventions']) {
+        for (const key of ['context', 'tools', 'conventions']) {
             expect(system).toContain(`\n  ${key}:`);
         }
-        expect(system).toContain('你是「<名>」，这个实体的专属 bot。');
     });
 });
 

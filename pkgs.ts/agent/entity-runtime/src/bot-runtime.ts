@@ -1894,48 +1894,54 @@ export class BotRuntime {
         };
     }
 
-    private toolsHint(botId: string): string {
+    /**
+     * 工具用法说明：**结构化 map**（主题 → 一段）—— 2026-12-16 u20 用户裁。
+     *
+     * 原来这些 hint 用 `\n` 串成一大段 block 字符串进 `tools:`：模型要读整段才找得到规则，
+     * 也没法按主题 diff / 定位。现在键 = 主题（files / journal / ask / units / jobs / vision /
+     * run_code / a2ui），每值一条。另外不把 cwd 的值拼进文本（它已经是 `vars.cwd.path`）。
+     */
+    private toolsHint(botId: string): Record<string, string> {
+        const out: Record<string, string> = {
+            files:
+                '可以用 read / write / edit 读写文件、用 bash 执行命令；相对路径按 `vars.cwd.path` 解析' +
+                '（工作目录就是它）。改文件优先用 edit（不要整份重写）。',
+            journal: '留下决策 / 踩坑 / 评审结论时用 journal（一句话一条，按 kind 分类）。',
+            ask:
+                '需要用户做决定时**必须**调用 ask（选项 / 表单）：不要在正文里提问，' +
+                '也不要在正文里列选项让用户挑——那些都会被大段输出淹没。' +
+                'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。',
+        };
         // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
         // 或 `<home>/units-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
-        const unitHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode) : '';
-        const jobHint = this.deps.jobs === undefined ? '' : `\n${JOB_HINT_BODY}`;
+        const unitHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode).trim() : '';
+        if (unitHint !== '') out['units'] = unitHint;
+        if (this.deps.jobs !== undefined) out['jobs'] = JOB_HINT_BODY;
         // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
         // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
-        const imageHint =
+        out['vision'] =
             effectiveVisionModelKeyOf(
                 effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
             ) === undefined
-                ? '\n当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
+                ? '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
                   '让对方用文字描述或配置 visionModel。'
-                : '\n**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
+                : '**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
                   '回答前必须先调用 `read_image({path, question})`，question 写清用户要你看什么；' +
                   '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `read_image({path:"/tmp/x.png", question:"..."})`。' +
                   '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
         // 代码能力同样必须**明写**：不给这段，模型会一直用 bash 拼 CLI / 读源码猜形状
         // （2026-11-27 实测 task-mwjddcy0：400 条历史里 251 次 bash、`run_code` 只 1 次，
         //  而那 1 次成功了它也没再用）。`read_image` 有专门一段，`run_code` 当时一个字没有。
-        const codeHint =
-            this.deps.code?.() === undefined
-                ? ''
-                : '\n**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
-                  '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
-                  '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
-                  '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
-                  '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';
-        return (
-            '可以用 read / write / edit 读写文件、用 bash 执行命令；' +
-            `工作目录是 ${this.deps.cwd ?? '未设置'}，相对路径按它解析。` +
-            '改文件优先用 edit（不要整份重写）。' +
-            '留下决策 / 踩坑 / 评审结论时用 journal（一句话一条，按 kind 分类）。' +
-            '需要用户做决定时**必须**调用 ask（选项 / 表单）：不要在正文里提问，' +
-            '也不要在正文里列选项让用户挑——那些都会被大段输出淹没。' +
-            'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。' +
-            unitHint +
-            jobHint +
-            imageHint +
-            codeHint +
-            A2UI_HINT_BODY
-        );
+        if (this.deps.code?.() !== undefined) {
+            out['run_code'] =
+                '**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
+                '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
+                '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
+                '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
+                '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';
+        }
+        out['a2ui'] = A2UI_HINT_BODY.trim();
+        return out;
     }
 
     /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
@@ -2024,6 +2030,11 @@ export class BotRuntime {
         const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
+            // 身份（人物名 + 行为指令）→ vars.identity（u28：从 system 顶层搬回模版节，现取）
+            identity: () => {
+                const current = this.deps.bots().find((item) => item.id === bot.id);
+                return current === undefined ? undefined : { name: current.name, persona: current.persona };
+            },
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
             dirs: dirsOfChat({ spec: this.deps.spec }),
             // code API 清单（api 单元）：来自 codeHost 的契约清单（`apiHelpOf(diy2Api)`）——

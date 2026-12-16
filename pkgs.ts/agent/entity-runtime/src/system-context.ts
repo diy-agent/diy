@@ -29,7 +29,7 @@ import {
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
-import { guardProvider, rulesProvider } from '@diy-agent/tools';
+import { guardProvider } from '@diy-agent/tools';
 
 import type { ApiHelpItem } from '@diy-agent/code-runtime';
 
@@ -79,6 +79,12 @@ export interface ChatContextOptions {
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
      */
     readonly unitsHint?: () => string | undefined;
+    /**
+     * 身份（人物名 + 行为指令）：**现取**（改 persona 要能进增量）—— 进 `vars.identity`。
+     * 2026-12-16 u28：原来这节在 system 顶层 `identity` / `persona`（u33），用户裁定搬回
+     * 模版节 `vars.identity`（一个字符串：身份句 + 人物指令）。不传 = 不投 identity 节。
+     */
+    readonly identity?: () => { readonly name: string; readonly persona?: string } | undefined;
     /** 房间成员（@ 键 / 是否主人格）：不传 = 不投 chat 节 */
     readonly members?: () => readonly { id: string; name: string; key: string; main: boolean }[];
     /**
@@ -474,7 +480,21 @@ export function skillCatalogOf(cwd: string, globalRoot: string): SkillCatalog {
     return created;
 }
 
-/** 房间 provider 集：diy / cwd / chain / skills / kb / task（task 仅 task 房间） */
+/** 身份节（模版节 identity）：身份句 + 人物行为指令；没有名字就缺席 */
+function identityProvider(identity: ChatContextOptions['identity']): ContextProvider {
+    return {
+        key: 'identity',
+        provide: () => {
+            const who = identity?.();
+            if (who === undefined || who.name.trim() === '') return undefined;
+            const head = `你是「${who.name}」，这个实体的专属 bot。`;
+            const persona = (who.persona ?? '').trim();
+            return persona === '' ? head : `${head}\n${persona}`;
+        },
+    };
+}
+
+/** 房间 provider 集：diy / cwd / identity / chain / skills / kb / task（task 仅 task 房间） */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -525,6 +545,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
                 isAppDir: false,
             }),
         },
+        identityProvider(opts.identity),
         {
             key: 'agent_md_chain',
             provide: () => chainValue(),
@@ -533,9 +554,8 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
             key: 'skills',
             provide: () => skillsValue(),
         },
-        // 模版节（回 2026-12-16，u28）：正文在 `@diy-agent/tools` 的 system-sections
-        // （依赖倒置：provider 放对应包，这里只挂 key）
-        rulesProvider(),
+        // 模版节 guard（2026-12-16，u28）：正文在 `@diy-agent/tools` 的 system-sections
+        // （依赖倒置：provider 放对应包，这里只挂 key）。rules 已按 u21 分流（细则进 ~/AGENTS.md）
         guardProvider(),
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),

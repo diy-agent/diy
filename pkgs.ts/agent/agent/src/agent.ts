@@ -75,8 +75,11 @@ export interface RunOptions {
     steering?: Experimental_Steering;
     /** 房间装配的工具；不传 = 只用内置的 get_time（测试 / 无目录房间） */
     tools?: ToolSet;
-    /** 系统提示里关于工具的一句话（房间知道自己给了哪些能力） */
-    toolsHint?: string;
+    /**
+     * 工具用法说明（房间知道自己给了哪些能力）：**结构化 map**（键 = 主题：files / journal /
+     * ask / units / jobs / vision / run_code / a2ui，每值一段），或单个字符串（旧调用方：包成 general）。
+     */
+    toolsHint?: ToolsHint;
     /**
      * 上下文信封的 YAML 片段（`help:` + `vars:`；由 `ContextSession.system` 渲染）——
      * 与 `instructionsOf()` 的静态段拼成**一份合法 YAML**（system 消息）。
@@ -243,37 +246,46 @@ export const OUTPUT_CONVENTIONS = [
     '· 服务地址后面补一句用途与怎么停。',
 ].join('\n');
 
+/** 工具用法说明：结构化 map（键 = 主题）或单串（包成 `general`） */
+export type ToolsHint = string | Readonly<Record<string, string>>;
+
 /** 没有工具时 system 里的工具段默认值（测试 / 无目录房间） */
 const DEFAULT_TOOLS_HINT = '回答简洁；需要时间时调用 get_time 工具。';
+
+function toolsSectionOf(toolsHint: ToolsHint | undefined): Record<string, string> {
+    if (toolsHint === undefined) return { general: DEFAULT_TOOLS_HINT };
+    if (typeof toolsHint === 'string') return { general: toolsHint };
+    return { ...toolsHint };
+}
 
 /**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
  * **整份 system 是一份合法 YAML**（2026-12-16 用户裁：不许有裸散文，每段都有自己的顶层键）：
- *   - 静态段（这里拼）：`identity` → `persona` → `context` → `tools` → `conventions`；
+ *   - 静态段（这里拼）：`context` → `tools` → `conventions`；
  *   - 上下文信封（`systemContext`，由 `@diy-agent/context` 的会话渲染）：`help` → `vars`。
- * 空的可选段（persona / context / systemContext）整键缺席 —— 缺席 ≠ 空串。
+ * 空的可选段（context / systemContext）整键缺席 —— 缺席 ≠ 空串。
+ *（2026-12-16 u28 起：identity / persona 搬进 `vars.identity`，不在静态段顶层。）
  * 这些键的中文字段说明由 context 的 `buildHelpDoc` 从 zod（`SystemSectionsSchema`）派生。
  */
 export function instructionsOf(opts: {
-    botName: string;
-    persona?: string;
     /** 上下文信封的 YAML 片段（`help:` + `vars:`）—— 原样接在静态段后面 */
     systemContext?: string;
     /** 可选的情境说明（自由文本）→ 顶层 `context:` 块标量（如迁移态说明） */
     systemNote?: string;
-    toolsHint?: string;
+    toolsHint?: ToolsHint;
 }): string {
-    const head: Record<string, string> = {
-        identity: `你是「${opts.botName}」，这个实体的专属 bot。`,
-    };
-    if (opts.persona !== undefined && opts.persona.trim() !== '') head['persona'] = opts.persona;
+    const head: Record<string, string> = {};
     if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
-    const tail: Record<string, string> = {
-        tools: opts.toolsHint ?? DEFAULT_TOOLS_HINT,
+    const tail: Record<string, unknown> = {
+        tools: toolsSectionOf(opts.toolsHint),
         conventions: OUTPUT_CONVENTIONS,
     };
-    return [toYaml(head), toYaml(tail), (opts.systemContext ?? '').trim()]
+    return [
+        Object.keys(head).length > 0 ? toYaml(head) : '',
+        toYaml(tail),
+        (opts.systemContext ?? '').trim(),
+    ]
         .filter((part) => part !== '')
         .join('\n');
 }
@@ -378,8 +390,6 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     watchdog.start();
 
     const instructions = instructionsOf({
-        botName: options.bot.name,
-        persona: options.bot.persona,
         ...(options.systemContext === undefined ? {} : { systemContext: options.systemContext }),
         ...(options.systemNote === undefined ? {} : { systemNote: options.systemNote }),
         ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
