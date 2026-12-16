@@ -41,7 +41,12 @@ export function stepDeltaOf(
     next: DeltaSnapshot,
     units: readonly ContextPath[] = atomicUnitPaths(),
 ): StepDelta {
-    const changed = changesOf(prev, next, units);
+    // 单元集 = 本轮 units ∪ 上一份快照实际投过的（`prev.tree.places`）。
+    // 为什么要并：map 型单元（`skills['名']` / `kb['路径']` / `agent_md_chain['路径']`）的
+    // key 消失后已经不在本轮的 `units` 里 —— 只按本轮名单比，那条**永远比不出来**，
+    // 模型手里就一直留着旧值（`path: null` 的契约落空；2026-12-16 实测 skills/docs 删除）。
+    const all = [...new Set([...units, ...prev.tree.places])];
+    const changed = changesOf(prev, next, all);
     const paths = changed.map((c) => c.path);
     const part = controlDeltaDelivery(next.tree, paths);
     return { text: part.text, paths, part };

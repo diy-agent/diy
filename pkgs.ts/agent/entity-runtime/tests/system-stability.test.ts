@@ -174,7 +174,7 @@ const CASES: Case[] = [
         expect: 'sub',
     },
     {
-        name: 'chain',
+        name: 'agent_md_chain',
         mutate: (env) => writeFileSync(join(env.repo, 'AGENTS.md'), '仓库规则 v2：改代码先开 worktree。\n'),
         revert: (env) => writeFileSync(join(env.repo, 'AGENTS.md'), '仓库规则：改代码先开 worktree。\n'),
         expect: 'v2',
@@ -205,8 +205,9 @@ const CASES: Case[] = [
     },
     {
         name: 'docs',
-        mutate: (env) => writeFileSync(join(env.repo, 'docs', 'plans', 'b.md'), '# 乙设计稿\n'),
-        revert: (env) => rmSync(join(env.repo, 'docs', 'plans', 'b.md'), { force: true }),
+        // docs 根下一级的 md 文件就是一个 key（值 = 标题）；目录则值 = 篇数
+        mutate: (env) => writeFileSync(join(env.repo, 'docs', 'guide.md'), '# 乙设计稿\n'),
+        revert: (env) => rmSync(join(env.repo, 'docs', 'guide.md'), { force: true }),
         expect: '乙设计稿',
     },
     {

@@ -40,17 +40,17 @@ export const PromptEntrySchema = z.object({
 });
 export type PromptEntry = z.infer<typeof PromptEntrySchema>;
 
-/** 技能条目（skills 的元素类型；命名供变量树显示为 [Skill]） */
-export const SkillSchema = z
-    .object({
-        name: z.string().describe('技能名'),
-        desc: z.string().describe('说明（含「什么时候该用」最好）'),
-        location: z.string().describe('SKILL.md 的绝对路径：要用这个技能就读它'),
-    })
-    .meta({ id: 'Skill' });
+/**
+ * 技能索引的**值**：一句说明（何时用 / 干什么）。键 = 技能名。
+ *
+ * 为什么只留 name + desc（2026-12-16 用户裁）：从数组 `[{name, desc, location}]` 改成
+ * `技能名: 说明` 的 map —— 键本身就是寻址 id，新增/删除一个技能只动那一条（与
+ * `agent_md_chain` 同一个道理）；全文用 `skill` 工具按名字取（不靠 location 拼路径）。
+ */
+export const SkillSchema = z.string().describe('技能说明（含「什么时候该用」；全文用 skill 工具按名字取）');
 
 /**
- * AGENTS.md 链的**一层**（chain 的值；键 = 文件路径）。
+ * AGENTS.md 链的**一层**（`agent_md_chain` 的值；键 = 文件路径）。
  *
  * 为什么是 map 而不是数组（2026-12-13，`#18`）：键本身就是寻址 id —— 数组下标在
  * 链里插一个文件时会让后面全部位移，"哪个文件变了"说不清；map 下改一个文件只发那一条。
@@ -142,10 +142,12 @@ export const AssembleGlobalsSchema = z.object({
             '目录三层（2026-12-08）：**项目目录 / 专属目录 / 工作目录**。' +
                 '只有这三项，**没有「全机 worktree 一览」**——目录名不是归属证据，未登记的目录不是你的',
         ),
-    chain: z
+    agent_md_chain: z
         .record(z.string(), ChainItemSchema)
-        .describe('AGENTS.md 链（键 = 文件路径，逐层；用 :for 迭代，项 {{.f.key}} / {{.f.value.scope}} / {{.f.value.content}}）'),
-    skills: z.array(SkillSchema).describe('技能清单（空则整节跳过）'),
+        .describe('AGENTS.md 链（键 = 文件路径，逐层；项 { scope: 生效目录, content: 正文 }）'),
+    skills: z
+        .record(z.string(), SkillSchema)
+        .describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
      *
@@ -245,60 +247,35 @@ export const AssembleGlobalsSchema = z.object({
      *
      * 真源是 `.diy/knowledge/` 下的 md **文件树**（2026-11-07 `63a5a0dc` 换的：
      * 861 次写入 / 20 次读取 ⇒ 放弃 yaml 事实库，改为模型本来就会用的 md 文件）。
-     * 所以形状跟 `scanKb` 的 `KbEntry` 对齐：路径 + 摘要 + 小节数 + 层级，**没有 claims**。
-     * 字节量只随文件数增长（≈ 1.5 KB），要内容就按路径 `read` / `rg`，不进上下文。
+     * 形状：**路径 → 一句说明** 的 map（2026-12-16 用户裁：目录即 key，每项一个动态单元）。
+     * 字节量只随目录/文件数增长（≈ 1.5 KB），要内容就按路径 `diy2 facts brief` / `read`。
      *
      * ⚠ 形状必须与 `context-providers.ts` 的 `kbProvider` 一致（##519 事故：那边换成 md 真源后，
      * 这里仍是 `{claims, entries:[{subject,claims,ns}]}`，项目库一有数据 `assembleFromProviders`
      * 的 `parse` 就炸，整轮 LLM 请求起不来 —— 回归用例 `tests/core/kb-provider-schema.test.ts`）。
      */
     kb: z
-        .object({
-            entries: z
-                .array(
-                    z.object({
-                        path: z.string().describe('相对知识库根的路径（要内容就 read / rg 这个文件）'),
-                        desc: z.string().describe('这个文件讲什么'),
-                        sections: z.number().describe('正文里 `##` 小节数'),
-                        scope: z
-                            .enum(['project', 'global'])
-                            .describe(
-                                '在哪一层库：project（仓库 `.diy/knowledge/`）/ global（`$DIY_HOME/knowledge/`）',
-                            ),
-                    }),
-                )
-                .describe('可查文件索引（按路径排序）'),
-        })
+        .record(
+            z.string().describe('相对知识库根的路径；折叠目录以 `/` 结尾（如 `app/`），单文件如 `level/level.md`'),
+            z.string().describe('这个目录 / 文件讲什么（目录项含文件数、可查名与 `brief <目录>` 去路）'),
+        )
         .optional()
-        .describe('知识库索引（没有库时缺席）'),
+        .describe('知识库索引（路径 → 说明；目录即 key；没有库时缺席）'),
     /**
-     * **仓库文档索引（摘要）**（##404 / ##5 第 11 轮 B）：`docs/` 是设计的活真源，但它不在任何
-     * AGENTS.md 链上 —— 只给一句"有这些、怎么查"，agent 才知道去 `diy docs index` 看全表。
+     * **仓库文档索引**（2026-12-16 用户裁）：`docs` 根下的**一级目录 / 根 md 文件** → 篇数 / 标题。
      *
-     * 为什么变量树里**只有摘要**、逐篇条目归 CLI：实测逐篇 18 行 ≈ 2 KB/轮，全仓所有任务都付；
-     * 而"有哪些文档"是一次性好奇，不是每轮必需。按需 query 一次比每轮常驻更划算
-     * （判据与账在 `shared/docs.ts` 头注）。这也是它与 `kb` 的差别：kb 主题数有限且稳定，
-     * docs 的篇数随开发线性增长 —— 常驻那份必然越活越贵。
+     * 为什么不再逐篇列 `docs/plans` 的文件（旧形，12.5 KB）：① 只扫 `docs/plans`，docs 根下
+     * 别的目录根本看不见；② 篇数随开发线性涨。现在目录就是 key，逐篇去看用 `fd` / `read`。
      *
      * 缺席（`undefined`）= 这个仓库没有可索引的文档 ⇒ 与未接入前逐字不变。
      */
     docs: z
-        .object({
-            roots: z.array(z.string()).describe('扫描根（仓库相对）：缺省 `docs/plans`，可 `--roots` 扩到 `docs`'),
-            count: z.number().describe('可索引篇数'),
-            entries: z
-                .array(
-                    z.object({
-                        path: z.string().describe('仓库相对路径'),
-                        title: z.string().describe('标题（首个 `#` 行；没有就用文件名）'),
-                    }),
-                )
-                .optional()
-                .describe('惰性索引：只给路径 + 标题，不投正文'),
-            newest: z.string().optional().describe('全部文档最新的 git 改动日（`YY-MM-DD`）；非 git / 未提交则缺席'),
-        })
+        .record(
+            z.string().describe('docs/ 下的一级目录名（如 `plans`）或根上的 md 文件名'),
+            z.string().describe('目录 →「N 篇（最新 YY-MM-DD）」；文件 → 标题（首个 `#` 行）'),
+        )
         .optional()
-        .describe('仓库文档索引摘要；逐篇索引按需取：`diy docs index`'),
+        .describe('仓库文档索引：docs 根下的一级目录 / 文件（逐篇去看就 `fd docs/<目录>` / `read`）'),
     journal: z
         .object({
             entries: z

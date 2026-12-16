@@ -15,6 +15,9 @@ const skillsRoot = join(home, 'agents');
 const cwd = join(home, 'repo');
 mkdirSync(cwd, { recursive: true });
 
+/** 技能名是否出现在 `vars.skills` 的 map 里（形如 `    alpha: "说明"`） */
+const hasSkill = (text: string, name: string): boolean => new RegExp(`\\n\\s+${name}: `).test(text);
+
 function seed(name: string, desc: string, extra = ''): void {
     const dir = join(skillsRoot, 'skills', name);
     mkdirSync(dir, { recursive: true });
@@ -28,7 +31,7 @@ describe('技能清单一份真源（#25）', () => {
         const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
         const text = createChatContext({ spec, cwd, skillsRoot }).open().system;
 
-        const listed = ['alpha', 'beta'].filter((name) => text.includes(`name: ${name}`));
+        const listed = ['alpha', 'beta'].filter((name) => hasSkill(text, name));
         expect(listed).toEqual(['alpha', 'beta']);
 
         // 工具侧读同一个 skillsRoot（缺省是 ~/.agents —— 正是之前分叉的地方）
@@ -44,8 +47,8 @@ describe('技能清单一份真源（#25）', () => {
 
         const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
         const text = createChatContext({ spec, cwd, skillsRoot }).open().system;
-        expect(text).not.toContain('name: hidden');
-        expect(text).toContain('name: alpha'); // 可调的那些照常在
+        expect(hasSkill(text, 'hidden')).toBe(false);
+        expect(hasSkill(text, 'alpha')).toBe(true); // 可调的那些照常在
 
         const lookup = skillLookupOf(skillCatalogOf(cwd, skillsRoot));
         expect(lookup.find('hidden')).toBeNull();
