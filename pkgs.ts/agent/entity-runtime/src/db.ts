@@ -2769,6 +2769,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
             db.prepare('DELETE FROM chat_entries WHERE entity_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turns WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM agent_turn_requests WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_asks WHERE entity_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_deliveries WHERE entity_id = ?').run(chatId);
             /*

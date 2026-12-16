@@ -88,6 +88,7 @@ const TABLES = [
     'agent_turns',
     'agent_session_messages',
     'agent_session_state',
+    'agent_turn_requests',
     'migration_history',
 ];
 
