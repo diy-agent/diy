@@ -52,13 +52,10 @@ export const configShape = {
         desc: '单条 bash 命令的超时毫秒（缺省 = 内核 300s）',
     }),
     allowProdHome: z.boolean().optional().cliOption({ desc: '显式放行生产数据根（只给 dev 入口用）' }),
-    resume: z
-        .enum(['auto', 'off'])
-        .optional()
-        .cliOption({
-            desc: '启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）',
-            placeholder: 'auto|off',
-        }),
+    resume: z.enum(['auto', 'off']).optional().cliOption({
+        desc: '启动时自动恢复未投递消息（缺省 off —— 启动后由恢复清单列出来让人勾选；auto 只续「上次重启断掉的」）',
+        placeholder: 'auto|off',
+    }),
     webDir: z.string().optional().cliOption({
         placeholder: 'dir',
         desc: 'UI 产物目录（缺省 <buildRoot>/web；调试用）',
@@ -89,13 +86,10 @@ export const devOptions = z.object({
      * 为什么不叫 `--fault`：dev 仓那个独立代理用它，而这里注入的是**本进程的 fetch**，
      * 换名字才不会让人以为「还要先起那个代理」。也支持起来后在设置页那块面板上换。
      */
-    chaos: z
-        .string()
-        .optional()
-        .cliOption({
-            placeholder: '剧本',
-            desc: '起实例就开故障注入（逗号分隔：status=500 / epipe / mid-stream-reset@5 / headers-delay=30s）',
-        }),
+    chaos: z.string().optional().cliOption({
+        placeholder: '剧本',
+        desc: '起实例就开故障注入（逗号分隔：status=500 / epipe / mid-stream-reset@5 / headers-delay=30s）',
+    }),
 });
 
 /** argv 选项值 → 配置对象（`undefined` 一律不写进 overrides，免得分不清「没给」和「给了空」） */

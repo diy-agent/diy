@@ -53,7 +53,8 @@ options:
       --web-dir <dir>    UI 产物目录（dev 不用：页面与 HMR 由挂进同一 server 的 vite 提供）
       --allow-prod-home  显式放行生产数据根
       --resume <auto|off>
-                         启动时自动恢复未投递消息（缺省：真生产 auto，lab/test/沙箱 off）
+                         启动时自动恢复未投递消息（缺省 off —— 启动后由恢复清单列出来让人勾选；
+                         auto 只续「上次重启断掉的」）
   -h, --help             本帮助`;
 
 const options = parseEntryOptions(devOptions, process.argv.slice(2), USAGE);
@@ -297,8 +298,8 @@ const supervisor = superviseOnBoot(config, (line) => {
 
 // 续跑同样排在监听之后（生产入口 `index.ts` 同一规矩）：先能连，再干活。
 // 迁移态没有 app：迁完在 onDone 里 resume。
-// **沙箱实例默认不续跑**：lab / test 的库常是生产库副本，副本里带着未投递的 deliveries，
-// 一续就跑一遍和生产同名的任务（见 config.ts::resolveResume）。
+// **默认 off（2026-12-16 用户裁：禁止自动启动会话）**：启动后由恢复清单（界面标题栏）
+// 列出「上次重启断掉的」让人勾选；显式 --resume auto 才自动（见 config.ts::resolveResume）。
 const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);

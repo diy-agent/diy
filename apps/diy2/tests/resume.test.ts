@@ -39,10 +39,10 @@ describe('resumeNotice', () => {
     });
 });
 
-describe('recoverTargets：只认领库里有未完结投递的房间（#119）', () => {
-    it('没活的房间不去取 actor（懒建收益照旧）；有活的取到的都被列上', () => {
+describe('recoverTargets：只认领「上次重启断掉的」那些房间（#119）', () => {
+    it('只对清单里的 chatId 取 actor（清单外的不建 actor）；取到的都被列上', () => {
         const asked: string[] = [];
-        const entries = recoverTargets({ pendingByChat: () => ({ 'chat-a': 2, 'chat-b': 1 }) }, (chatId) => {
+        const entries = recoverTargets({ 'chat-a': 2, 'chat-b': 1 }, (chatId) => {
             asked.push(chatId);
             return { recover: async () => {} };
         });
@@ -51,7 +51,7 @@ describe('recoverTargets：只认领库里有未完结投递的房间（#119）'
     });
 
     it('actor 取不到（房间已删）的跳过，不炸也不占名单', () => {
-        const entries = recoverTargets({ pendingByChat: () => ({ gone: 1, alive: 1 }) }, (chatId) =>
+        const entries = recoverTargets({ gone: 1, alive: 1 }, (chatId) =>
             chatId === 'alive' ? { recover: async () => {} } : undefined,
         );
         expect(entries.map(([id]) => id)).toEqual(['alive']);
@@ -60,9 +60,9 @@ describe('recoverTargets：只认领库里有未完结投递的房间（#119）'
     it('认领到的房间真会跑 recover（接上 recoverAll 那条道）', async () => {
         const ran: string[] = [];
         await recoverAll(
-            recoverTargets({ pendingByChat: () => ({ 'chat-a': 1 }) }, (chatId) => ({
+            recoverTargets({ 'chat-a': 1 }, () => ({
                 recover: async () => {
-                    ran.push(chatId);
+                    ran.push('chat-a');
                 },
             })),
             () => undefined,

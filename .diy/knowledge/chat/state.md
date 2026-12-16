@@ -9,7 +9,7 @@ updated: 2026-12-12
 
 | 轴 | 所有者（真源） | 回答什么 | 崩溃兜底 |
 |---|---|---|---|
-| 投递 | 表 `deliveries.state` | 这条消息送到没有（pending / working / delivered / failed） | 表就是持久化的那一份，重启读它续跑 |
+| 投递 | 表 `deliveries.state` | 这条消息送到没有（pending / working / delivered / failed） | 表就是持久化的那一份；重启**不再自动续跑**（2026-12-16 起缺省 `--resume off`），由恢复清单列出「上次重启断掉的」让人勾选才 `recover()` |
 | 轮（跑到一半） | 内存 `TurnEngine.activeTurn` + 受体 `BotRuntime.currentTurnOf` | 这一轮什么时候开始的、还在不在跑 | 表 `turns.ended_at IS NULL` —— **只有**构造与重启续跑读它 |
 | 席位相位 | 派生 `botPhaseOf()`（`protocol/bot-phase.ts`） | 此刻最要紧的一件事（running / asking / needs-attention / idle） | 不落库；重启后由下面几项重新投影 |
 | 生命周期 | 表 `bots.state`（active / paused / stopped） | 这个 bot 能不能被叫醒 | 表 |
