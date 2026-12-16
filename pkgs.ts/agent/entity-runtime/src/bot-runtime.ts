@@ -1418,7 +1418,7 @@ export class BotRuntime {
                 type: 'notice',
                 source: { kind: 'system', id: 'compress', label: '压缩' },
                 scope: 'ui',
-                target: { how: 'explicit', members: [] },
+                target: { how: 'explicit', recipients: [] },
                 data: {
                     text:
                         dropped > 0
