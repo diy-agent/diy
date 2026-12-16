@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Diy2Config } from '../server/config';
-import { recoverAll, resumeIfEnabled, resumeNotice } from '../server/resume';
+import { recoverAll, recoverTargets, resumeIfEnabled, resumeNotice } from '../server/resume';
 
 const configOf = (resume: 'auto' | 'off'): Diy2Config => ({ resume }) as Diy2Config;
 
@@ -39,6 +39,38 @@ describe('resumeNotice', () => {
     });
 });
 
+describe('recoverTargets：只认领库里有未完结投递的房间（#119）', () => {
+    it('没活的房间不去取 actor（懒建收益照旧）；有活的取到的都被列上', () => {
+        const asked: string[] = [];
+        const entries = recoverTargets({ pendingByChat: () => ({ 'chat-a': 2, 'chat-b': 1 }) }, (chatId) => {
+            asked.push(chatId);
+            return { recover: async () => {} };
+        });
+        expect(asked.sort()).toEqual(['chat-a', 'chat-b']);
+        expect(entries.map(([id]) => id).sort()).toEqual(['chat-a', 'chat-b']);
+    });
+
+    it('actor 取不到（房间已删）的跳过，不炸也不占名单', () => {
+        const entries = recoverTargets({ pendingByChat: () => ({ gone: 1, alive: 1 }) }, (chatId) =>
+            chatId === 'alive' ? { recover: async () => {} } : undefined,
+        );
+        expect(entries.map(([id]) => id)).toEqual(['alive']);
+    });
+
+    it('认领到的房间真会跑 recover（接上 recoverAll 那条道）', async () => {
+        const ran: string[] = [];
+        await recoverAll(
+            recoverTargets({ pendingByChat: () => ({ 'chat-a': 1 }) }, (chatId) => ({
+                recover: async () => {
+                    ran.push(chatId);
+                },
+            })),
+            () => undefined,
+        );
+        expect(ran).toEqual(['chat-a']);
+    });
+});
+
 describe('recoverAll：一个房间卡住不堵后面的', () => {
     const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -47,8 +79,26 @@ describe('recoverAll：一个房间卡住不堵后面的', () => {
         // 从头到尾没被碰过 —— 串行 for-await 让队列被前面堵死。
         const order: string[] = [];
         const chats = new Map<string, { recover: () => Promise<void> }>([
-            ['slow', { recover: async () => { order.push('slow-start'); await sleep(120); order.push('slow-done'); } }],
-            ['fast', { recover: async () => { order.push('fast-start'); await sleep(5); order.push('fast-done'); } }],
+            [
+                'slow',
+                {
+                    recover: async () => {
+                        order.push('slow-start');
+                        await sleep(120);
+                        order.push('slow-done');
+                    },
+                },
+            ],
+            [
+                'fast',
+                {
+                    recover: async () => {
+                        order.push('fast-start');
+                        await sleep(5);
+                        order.push('fast-done');
+                    },
+                },
+            ],
         ]);
 
         await recoverAll(chats, () => undefined);
@@ -63,9 +113,30 @@ describe('recoverAll：一个房间卡住不堵后面的', () => {
         const done: string[] = [];
         const failures: string[] = [];
         const chats: [string, { recover: () => Promise<void> }][] = [
-            ['boom', { recover: async () => { throw new Error('炸了'); } }],
-            ['ok-1', { recover: async () => { done.push('ok-1'); } }],
-            ['ok-2', { recover: async () => { done.push('ok-2'); } }],
+            [
+                'boom',
+                {
+                    recover: async () => {
+                        throw new Error('炸了');
+                    },
+                },
+            ],
+            [
+                'ok-1',
+                {
+                    recover: async () => {
+                        done.push('ok-1');
+                    },
+                },
+            ],
+            [
+                'ok-2',
+                {
+                    recover: async () => {
+                        done.push('ok-2');
+                    },
+                },
+            ],
         ];
 
         await expect(
@@ -85,8 +156,24 @@ describe('recoverAll：一个房间卡住不堵后面的', () => {
     it('全部跑完才 resolve（recoverActive 要等它们都排上）', async () => {
         let finished = 0;
         const chats = new Map<string, { recover: () => Promise<void> }>([
-            ['a', { recover: async () => { await sleep(20); finished += 1; } }],
-            ['b', { recover: async () => { await sleep(10); finished += 1; } }],
+            [
+                'a',
+                {
+                    recover: async () => {
+                        await sleep(20);
+                        finished += 1;
+                    },
+                },
+            ],
+            [
+                'b',
+                {
+                    recover: async () => {
+                        await sleep(10);
+                        finished += 1;
+                    },
+                },
+            ],
         ]);
 
         await recoverAll(chats, () => undefined);
