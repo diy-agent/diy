@@ -184,7 +184,7 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
                 'coalesce(sum(cost), 0) AS cost, count(*) AS turns, ' +
                 'sum(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced, ' +
                 `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, ${chatExpr} ` +
-                `FROM turns WHERE ${whereSql} GROUP BY key ORDER BY cost DESC`,
+                `FROM agent_turns WHERE ${whereSql} GROUP BY key ORDER BY cost DESC`,
         )
         .all(...params) as unknown as Row[];
 
@@ -193,7 +193,7 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
             `SELECT 'total' AS key, coalesce(sum(cost), 0) AS cost, count(*) AS turns, ` +
                 'sum(CASE WHEN cost IS NULL THEN 1 ELSE 0 END) AS unpriced, ' +
                 `${TOKEN_SUMS}, ${BUCKET_COST_SUMS}, NULL AS conversation_id ` +
-                `FROM turns WHERE ${whereSql}`,
+                `FROM agent_turns WHERE ${whereSql}`,
         )
         .get(...params) as unknown as Row;
 

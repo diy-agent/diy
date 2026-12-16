@@ -102,7 +102,7 @@ describe('迁移后自检（verify-migrations）', () => {
     it('记录表孤儿行只报 warn，不拦启动', () => {
         const first = openTestStore(file);
         first.db
-            .prepare('INSERT INTO entity_items (entity_id, seq, at, item) VALUES (?,?,?,?)')
+            .prepare('INSERT INTO chat_entries (entity_id, seq, at, item) VALUES (?,?,?,?)')
             .run('proj:nowhere', 1, 1, JSON.stringify({ type: 'chat' }));
         first.db.close();
 
@@ -127,7 +127,7 @@ describe('迁移后自检（verify-migrations）', () => {
          * 一条挂在不存在的任务上的 unit（`orphan-task-units`）。
          */
         first.db
-            .prepare('INSERT INTO task_units (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO work_units (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
             .run('nobody', 'u1', 1, 1, 1);
         first.db.close();
 
@@ -139,7 +139,7 @@ describe('迁移后自检（verify-migrations）', () => {
         // 这里把一条 check 要读的表删掉，模拟「SQL 跑不动」—— 必须变成一条 error。
         const store = openTestStore(file);
         try {
-            store.db.exec('DROP TABLE entity_items');
+            store.db.exec('DROP TABLE chat_entries');
             const findings = verifyDatabase(runtimeOf(store));
             const broken = findings.find((item) => item.check === 'orphan-entity-items');
             expect(broken?.level).toBe('error');
@@ -199,7 +199,7 @@ describe('迁移后自检（verify-migrations）', () => {
                     }),
                 );
             store.db
-                .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
                 .run(
                     TEST_PROJECT_ID,
                     JSON.stringify({ id: 'c-turn-x-bot-x', type: 'chat', scope: 'trace', data: { text: '有 item 了' } }),
@@ -233,7 +233,7 @@ describe('迁移后自检（verify-migrations）', () => {
                     }),
                 );
             store.db
-                .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
                 .run(
                     TEST_PROJECT_ID,
                     JSON.stringify({ id: 'u-notify-1', type: 'chat', data: { text: '账本新增了一条需求' } }),
@@ -251,7 +251,7 @@ describe('迁移后自检（verify-migrations）', () => {
         const store = openTestStore(file);
         try {
             // 直接看自检判据：重开库会被迁移器补上，测不到这一项
-            store.db.prepare("DELETE FROM schema_migrations WHERE id = 'create-tables'").run();
+            store.db.prepare("DELETE FROM migration_history WHERE id = 'create-tables'").run();
             const findings = verifyDatabase(runtimeOf(store));
             expect(findings.map((item) => item.check)).toContain('version-table');
         } finally {

@@ -116,7 +116,7 @@ describe('任务目录', () => {
         // 身份表 2026-12-11（u249）删了：任务行本身就是身份
         store.db
             .prepare(
-                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, created_at) ' +
+                'INSERT INTO work_tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, created_at) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?)',
             )
             .run('ghost', 99, 'ghost', '', '', TEST_PROJECT_ID, null, 'open', null, createdAt);

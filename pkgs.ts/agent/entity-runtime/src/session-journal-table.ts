@@ -20,6 +20,25 @@ import type {
     TurnUsageTotal,
 } from '@diy-agent/agent';
 
+/**
+ * 表名（2026-12-16 表名前缀改名）：运行时用新名 `agent_*`；
+ * 老库迁移途中（097/098 导入会话文件时）表还叫 `bot_*`，由迁移路径显式传 `LEGACY_SESSION_TABLES`。
+ */
+export interface SessionTableNames {
+    messages: string;
+    state: string;
+}
+
+const SESSION_TABLES: SessionTableNames = {
+    messages: 'agent_session_messages',
+    state: 'agent_session_state',
+};
+
+export const LEGACY_SESSION_TABLES: SessionTableNames = {
+    messages: 'bot_messages',
+    state: 'bot_session_state',
+};
+
 /** `bot_session_state` 的一行（旁证都在这里；条目在 `bot_messages`） */
 export interface BotSessionStateRow {
     turn: number;
@@ -40,10 +59,14 @@ function parseJson<T>(raw: unknown): T | undefined {
     }
 }
 
-export function readBotSessionState(db: DatabaseSync, botId: string): BotSessionStateRow | undefined {
+export function readBotSessionState(
+    db: DatabaseSync,
+    botId: string,
+    tables: SessionTableNames = SESSION_TABLES,
+): BotSessionStateRow | undefined {
     const row = db
         .prepare(
-            'SELECT turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage FROM bot_session_state WHERE bot_id = ?',
+            `SELECT turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage FROM ${tables.state} WHERE bot_id = ?`,
         )
         .get(botId) as Record<string, unknown> | undefined;
     if (row === undefined) return undefined;
@@ -60,9 +83,14 @@ export function readBotSessionState(db: DatabaseSync, botId: string): BotSession
 }
 
 /** 写状态行（整行 UPSERT；字段少、调用点在轮边界，不值得做增量） */
-export function writeBotSessionState(db: DatabaseSync, botId: string, state: BotSessionStateRow): void {
+export function writeBotSessionState(
+    db: DatabaseSync,
+    botId: string,
+    state: BotSessionStateRow,
+    tables: SessionTableNames = SESSION_TABLES,
+): void {
     db.prepare(
-        `INSERT INTO bot_session_state (bot_id, turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage, updated_at)
+        `INSERT INTO ${tables.state} (bot_id, turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage, updated_at)
          VALUES (?,?,?,?,?,?,?,?)
          ON CONFLICT(bot_id) DO UPDATE SET
              turn = excluded.turn,
@@ -149,7 +177,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
     const state = readBotSessionState(db, botId);
     const rows = db
         .prepare(
-            'SELECT seq, at, turn, kind, from_bot_id, from_bot_seq, meta, message FROM bot_messages ' +
+            'SELECT seq, at, turn, kind, from_bot_id, from_bot_seq, meta, message FROM agent_session_messages ' +
                 'WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
         )
         .all(botId) as Array<Record<string, unknown>>;
@@ -200,7 +228,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
 export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: JournalSnapshot): number {
     const live = db
         .prepare(
-            'SELECT seq FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
+            'SELECT seq FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
         )
         .all(botId) as Array<{ seq: number }>;
     // 保留：snapshot 里的 note（刚插入）+ 压缩保留的尾巴 → 条数就是 snapshot.entries.length
@@ -210,7 +238,7 @@ export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: Jour
     const cut = live[drop - 1];
     if (cut === undefined) return 0;
     const now = Date.now();
-    db.prepare('UPDATE bot_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL AND seq <= ?').run(
+    db.prepare('UPDATE agent_session_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL AND seq <= ?').run(
         now,
         botId,
         cut.seq,
@@ -245,7 +273,7 @@ export function syncRowsToSnapshot(
     rewritten = false,
 ): void {
     const live = db
-        .prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL')
+        .prepare('SELECT COUNT(*) AS n FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL')
         .get(botId) as { n: number };
     const keep = snapshot.entries.length;
     if (!rewritten && live.n === keep) return;
@@ -253,7 +281,7 @@ export function syncRowsToSnapshot(
         retireToSnapshot(db, botId, snapshot);
         return;
     }
-    db.prepare('UPDATE bot_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL').run(Date.now(), botId);
+    db.prepare('UPDATE agent_session_messages SET retired_at = ? WHERE bot_id = ? AND retired_at IS NULL').run(Date.now(), botId);
     // 逐条按快照顺序插：按 kind 分组插会把顺序打乱（压缩后摘要行必须排在最前）
     for (const entry of snapshot.entries) {
         const kind: BotMessageKind = entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note';
@@ -275,7 +303,7 @@ export function syncRowsToSnapshot(
  */
 export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionLog {
     const insert = db.prepare(
-        'INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message) ' +
+        'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message) ' +
             'VALUES (?,?,?,?,?,?,?,?,?)',
     );
     const insertRows = (kind: BotMessageKind, entries: readonly TranscriptEntry[]): void => {

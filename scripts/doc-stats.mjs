@@ -39,8 +39,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
  * `columns` 是「指标名」；`sql` 返回的行数要与它一致（group by 那类自己拼）。
  */
 export const QUERIES = {
-    tasks: { label: '任务', sql: 'select count(*) as n from tasks', unit: '个任务' },
-    projects: { label: '项目', sql: 'select count(*) as n from projects', unit: '个项目' },
+    tasks: { label: '任务', sql: 'select count(*) as n from work_tasks', unit: '个任务' },
+    projects: { label: '项目', sql: 'select count(*) as n from work_projects', unit: '个项目' },
     'entities-by-type': {
         label: '实体（按类型）',
         sql: 'select type, count(*) as n from entities group by type order by type',
@@ -59,7 +59,7 @@ export const QUERIES = {
         label: '有聊天记录的房',
         // 2026-12-11（u240）：`room_entries` 退役，公共日志改成 item 的派生视图 ——
         // 口径照旧（「有日志的房」），改成数「能派生出日志条目的 item」所在房。
-        sql: `select count(distinct entity_id) as n from entity_items
+        sql: `select count(distinct entity_id) as n from chat_entries
               where json_extract(item,'$.type')='chat'
                 and (json_extract(item,'$.id') like 'c-%'
                      or (json_extract(item,'$.id') like 'u-%'
@@ -68,7 +68,7 @@ export const QUERIES = {
     },
     'rooms-in-items': {
         label: '出现过消息的房',
-        sql: 'select count(distinct entity_id) as n from entity_items',
+        sql: 'select count(distinct entity_id) as n from chat_entries',
         unit: '个房',
     },
     'session-state': {
@@ -130,18 +130,66 @@ function prettyPath(path) {
     return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
 }
 
+/**
+ * 表名迁移（2026-12-16，116-table-prefix）的过渡兼容：生产库还没跑到 116 时，
+ * 新表名还不存在 —— 回退用旧表名查一遍，文档里的既有 stats 块（写的也是旧 SQL）照样对得上。
+ * 116 上生产后这次回退自然用不到（新名字直接查通）。
+ */
+const LEGACY_TABLE_NAMES = [
+    ['work_tasks', 'tasks'],
+    ['work_projects', 'projects'],
+    ['work_units', 'task_units'],
+    ['work_batches', 'task_batches'],
+    ['work_artifacts', 'artifacts'],
+    ['work_counters', 'counters'],
+    ['work_links', 'entity_links'],
+    ['work_journal', 'journal'],
+    ['chat_entries', 'entity_items'],
+    ['chat_deliveries', 'deliveries'],
+    ['chat_read', 'entity_read'],
+    ['chat_drafts', 'drafts'],
+    ['chat_asks', 'asks'],
+    ['agent_bots', 'bots'],
+    ['agent_turns', 'turns'],
+    ['agent_session_messages', 'bot_messages'],
+    ['agent_session_state', 'bot_session_state'],
+    ['migration_history', 'schema_migrations'],
+];
+
+function withLegacyTableNames(sql) {
+    let out = sql;
+    for (const [newName, oldName] of LEGACY_TABLE_NAMES) {
+        out = out.replace(new RegExp(`(?<![A-Za-z0-9_])${newName}(?![A-Za-z0-9_])`, 'g'), oldName);
+    }
+    return out;
+}
+
 /** 一个块：指标表 + 出处（表名 / 查询 / 时刻 / 库） */
 export function renderBlock(name, { db, path }) {
     const q = QUERIES[name];
     if (q === undefined) throw new Error(`未知的 stats 名：${name}（用 --list 看有哪些）`);
 
     let rows;
+    let usedSql = q.sql;
     try {
-        rows = db.prepare(q.sql).all();
+        rows = db.prepare(usedSql).all();
     } catch (error) {
-        // 表被迁移退役了：写一句人话（带上现役形态），不让护栏崩在 SQL 上
-        if (q.retired === undefined) throw error;
-        rows = [{ n: q.retired }];
+        const legacySql = withLegacyTableNames(usedSql);
+        let retried = false;
+        if (legacySql !== usedSql) {
+            try {
+                rows = db.prepare(legacySql).all();
+                usedSql = legacySql;
+                retried = true;
+            } catch {
+                /* 回退也失败 → 走下面的 retired / 抛错 */
+            }
+        }
+        if (!retried) {
+            // 表被迁移退役了：写一句人话（带上现役形态），不让护栏崩在 SQL 上
+            if (q.retired === undefined) throw error;
+            rows = [{ n: q.retired }];
+        }
     }
     const lines = ['', '| 指标 | 值 |', '|---|---|'];
     for (const row of rows) {
@@ -156,7 +204,7 @@ export function renderBlock(name, { db, path }) {
     }
     lines.push('');
     // 出处压成**一行**：块里嵌 ``` 会把外层 markdown 围栏截断（写文档时真踩了）
-    lines.push(`采集：${stamp()} · 库 \`${prettyPath(path)}\` · 查询 \`${q.sql.replace(/\s+/g, ' ')}\``);
+    lines.push(`采集：${stamp()} · 库 \`${prettyPath(path)}\` · 查询 \`${usedSql.replace(/\s+/g, ' ')}\``);
     lines.push('');
     return lines.join('\n');
 }

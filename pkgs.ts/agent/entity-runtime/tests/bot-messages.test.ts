@@ -187,9 +187,9 @@ describe('load 只读表（u257）', () => {
             const db = store.db as unknown as {
                 prepare: (sql: string) => { all: (...a: unknown[]) => unknown[]; get: (...a: unknown[]) => unknown };
             };
-            const live = db.prepare('SELECT kind FROM bot_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq').all('bot-c') as Array<{ kind: string }>;
+            const live = db.prepare('SELECT kind FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq').all('bot-c') as Array<{ kind: string }>;
             expect(live.map((row) => row.kind)).toEqual(['note', 'out']); // 压缩后摘要行在**开头**
-            const retired = db.prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE bot_id = ? AND retired_at IS NOT NULL').get('bot-c') as { n: number };
+            const retired = db.prepare('SELECT COUNT(*) AS n FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NOT NULL').get('bot-c') as { n: number };
             expect(retired.n).toBe(6); // 压缩是整份重写：6 条老行全部作废但**还在**（不定期删，不设 TTL）
         } finally {
             store.db.close();

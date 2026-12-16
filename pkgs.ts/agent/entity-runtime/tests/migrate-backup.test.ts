@@ -46,9 +46,9 @@ describe('启动路径的迁移前备份（u241）', () => {
         // ① 先建一个「已经迁移过」的库，再删掉最后一条迁移记录 → 制造一条待跑
         const first = openStore(file);
         const last = first.db
-            .prepare('SELECT id FROM schema_migrations ORDER BY rowid DESC LIMIT 1')
+            .prepare('SELECT id FROM migration_history ORDER BY rowid DESC LIMIT 1')
             .get() as { id: string };
-        first.db.prepare('DELETE FROM schema_migrations WHERE id = ?').run(last.id);
+        first.db.prepare('DELETE FROM migration_history WHERE id = ?').run(last.id);
         first.db.close();
 
         // ② 造一份会话文件（备份要覆盖它：会话迁移会写 / 删 / 改名文件）

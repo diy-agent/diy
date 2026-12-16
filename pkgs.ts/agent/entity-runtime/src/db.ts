@@ -70,6 +70,7 @@ import {
     addOpenUsage,
     beginTurnInState,
     createTableSessionJournal,
+    LEGACY_SESSION_TABLES,
     loadSnapshotFromTable,
     readBotSessionState,
     retireToSnapshot,
@@ -1091,9 +1092,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         // 房间全集 = 域表（任务 / 项目 / 工作流 run）∪ items 里出现过的房
         // （2026-12-11，u249：以前还有一张 `entities` 身份表，删掉之后域表就是全集）
         stmts.domainIds ??= db.prepare(
-            'SELECT id FROM tasks UNION SELECT id FROM projects',
+            'SELECT id FROM work_tasks UNION SELECT id FROM work_projects',
         );
-        stmts.itemChatIds ??= db.prepare('SELECT DISTINCT entity_id FROM entity_items');
+        stmts.itemChatIds ??= db.prepare('SELECT DISTINCT entity_id FROM chat_entries');
         const ids = new Set<string>();
         for (const row of stmts.domainIds.all() as Array<{ id: string }>) ids.add(String(row.id));
         for (const row of stmts.itemChatIds.all() as Array<{ entity_id: string }>) ids.add(String(row.entity_id));
@@ -1158,7 +1159,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             files += 1;
             const botId = aliases[fileBotId] ?? fileBotId;
             // 已经有状态行 ⇒ 这个 bot 导过了，别再导一遍（`in` 行有唯一索引兜底，`out` 会重复）
-            if (readBotSessionState(db, botId) !== undefined) return;
+            if (readBotSessionState(db, botId, LEGACY_SESSION_TABLES) !== undefined) return;
             rows += insertSnapshotRows(botId, snapshot);
             bots += 1;
         });
@@ -1171,14 +1172,19 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             insertBotMessages(botId, entry.origin === 'public' ? 'in' : entry.origin === 'self' ? 'out' : 'note', [entry]);
             n += 1;
         }
-        writeBotSessionState(db, botId, {
-            turn: snapshot.turn,
-            collapsed: snapshot.collapsed,
-            ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
-            logSeqs: snapshot.logSeqs,
-            ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
-            ...(snapshot.openTurnUsage === undefined ? {} : { openUsage: snapshot.openTurnUsage }),
-        });
+        writeBotSessionState(
+            db,
+            botId,
+            {
+                turn: snapshot.turn,
+                collapsed: snapshot.collapsed,
+                ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
+                logSeqs: snapshot.logSeqs,
+                ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+                ...(snapshot.openTurnUsage === undefined ? {} : { openUsage: snapshot.openTurnUsage }),
+            },
+            LEGACY_SESSION_TABLES,
+        );
         return n;
     };
     /**
@@ -1193,7 +1199,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const hasTable = (name: string): boolean =>
             db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
         if (!hasTable('bot_messages') || !hasTable('bot_session_state')) return;
-        if (readBotSessionState(db, botId) !== undefined) return;
+        if (readBotSessionState(db, botId, LEGACY_SESSION_TABLES) !== undefined) return;
         const snapshot = createSessionJournal(sessionJournalPath(dataRoot, botId), { readOnly: true }).load();
         if (snapshot === undefined) return;
         insertSnapshotRows(botId, snapshot);
@@ -1201,12 +1207,12 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const removeJournalsOfChat = (chatId: string): void => {
         // 「这个房间自己的 bot」= `bots.domain_id = 本房间`。
         // 会议室那种「把别人的 bot 拉进来」的房间不该删人家的会话 —— 那些 bot 的 domain 在别处。
-        const own = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
+        const own = db.prepare('SELECT id FROM agent_bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
         for (const row of own) removeJournalsOfBot(row.id);
     };
     const removeJournalsOfBot = (botId: string): void => {
-        db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(botId);
-        db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(botId);
+        db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(botId);
+        db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(botId);
         // 历史文件是「升级前留下的」，删房间顺手清掉（磁盘卫生；运行时早已不读它）
         if (dataRoot !== undefined) removeSessionJournalsOfBot(dataRoot, botId);
     };
@@ -1673,7 +1679,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         const rows = db
             .prepare(
                 `SELECT id, type, domain_id, model_key, color, instructions, reasoning_effort
-                 FROM bots${where} ORDER BY type ASC, id ASC`,
+                 FROM agent_bots${where} ORDER BY type ASC, id ASC`,
             )
             .all() as Record<string, unknown>[];
         const text = (value: unknown): string | undefined =>
@@ -1707,7 +1713,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const readChatBotIds = (): Record<string, string> => {
         // 2026-12-16（#11）：bot id 与领域 id 脱钩后，「这个对话的 bot」= 「domain_id 指它的 bot」
         // 没有领域的行（global）不进表
-        const rows = db.prepare('SELECT id, domain_id FROM bots WHERE domain_id IS NOT NULL').all() as Array<{
+        const rows = db.prepare('SELECT id, domain_id FROM agent_bots WHERE domain_id IS NOT NULL').all() as Array<{
             id: string;
             domain_id: string;
         }>;
@@ -1748,9 +1754,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 等于换个名字把同一张表重造一遍（见 093-drop-entities）。
      */
     const readEntity = (id: string): EntityRecord | undefined => {
-        const task = db.prepare('SELECT created_at FROM tasks WHERE id = ?').get(id) as { created_at: number } | undefined;
+        const task = db.prepare('SELECT created_at FROM work_tasks WHERE id = ?').get(id) as { created_at: number } | undefined;
         if (task !== undefined) return { id, type: 'task', createdAt: Number(task.created_at) };
-        const project = db.prepare('SELECT created_at FROM projects WHERE id = ?').get(id) as
+        const project = db.prepare('SELECT created_at FROM work_projects WHERE id = ?').get(id) as
             | { created_at: number }
             | undefined;
         if (project !== undefined) return { id, type: 'project', createdAt: Number(project.created_at) };
@@ -1769,7 +1775,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             if (seen.has(current)) continue;
             seen.add(current);
             const rows = db
-                .prepare("SELECT to_id FROM entity_links WHERE from_id = ? AND kind = 'blocks'")
+                .prepare("SELECT to_id FROM work_links WHERE from_id = ? AND kind = 'blocks'")
                 .all(current) as Array<Record<string, unknown>>;
             for (const row of rows) stack.push(String(row['to_id']));
         }
@@ -1816,13 +1822,20 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      * 一条语句原子完成（counters 不存在就种 1，否则 +1 并返回旧值），所以删掉最大号也不会被回收。
      */
     // 任务 / 项目域的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
-    const taskStore = createTaskStore(db, {
+    const taskStoreDeps = {
         transaction,
         writeLegacyIdentity,
-        onTaskSaved: (record, changed) => {
+        onTaskSaved: (record: TaskRecord, changed: boolean) => {
             // 导出物：task.md（DB 仍是真源；文件失败只记日志）
             if (changed && dataRoot !== undefined) mirror(() => writeTaskDoc(dataRoot, record));
         },
+    };
+    const taskStore = createTaskStore(db, taskStoreDeps);
+    // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 之前，表还叫 tasks / projects / counters
+    const legacyTaskStore = createTaskStore(db, taskStoreDeps, {
+        tasks: 'tasks',
+        projects: 'projects',
+        counters: 'counters',
     });
     const { allocateTaskNumber, readTask, readProject, writeTask, writeProject } = taskStore;
 /**
@@ -1847,9 +1860,14 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
  * **不缓存**：迁移 100 会在同一个 store 的生命周期里把列改名，缓存下来就永远停在老名字上
  *（实测：老库打开 → 100 改名 → 后续 `journalOf` 报 `no such column: room_id`）。
  */
+const journalTable = (): string =>
+    db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'work_journal'").get() !== undefined
+        ? 'work_journal'
+        : 'journal';
+
 const journalBotColumn = (): string => {
     return (
-        db.prepare('PRAGMA table_info(journal)').all() as Array<{ name: string }>
+        db.prepare(`PRAGMA table_info(${journalTable()})`).all() as Array<{ name: string }>
     ).some((column) => column.name === 'bot_id')
         ? 'bot_id'
         : 'room_id';
@@ -1873,9 +1891,16 @@ const metaOf = (entry: BotMessageInput): string | null => {
  * `no column named from_bot_id`（实测 `bot-messages.test.ts` 的 097/098 用例）。
  * 100 跑完之后这里永远命中新名字，两条分支各自都是对的。
  */
-const botMessageColumns = (): { conversation: string; seq: string } => {
+/** 会话消息表名（2026-12-16 表名迁移：116 之前叫 bot_messages，之后叫 agent_session_messages） */
+const botMessageTable = (): string =>
+    db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'agent_session_messages'").get() !==
+    undefined
+        ? 'agent_session_messages'
+        : 'bot_messages';
+
+const botMessageColumns = (table: string): { conversation: string; seq: string } => {
     const names = new Set(
-        (db.prepare('PRAGMA table_info(bot_messages)').all() as Array<{ name: string }>).map((column) => column.name),
+        (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name),
     );
     return names.has('from_bot_id')
         ? { conversation: 'from_bot_id', seq: 'from_bot_seq' }
@@ -1889,9 +1914,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 崩溃重投 / 重启回放会把同一条 `in` 再喂一次，靠 source 挡住第二行。
          * `out` / `note` 的 source 是 NULL（部分索引不覆盖 NULL），所以不受影响。
          */
-        const columns = botMessageColumns();
+        const table = botMessageTable();
+        const columns = botMessageColumns(table);
         const insert = db.prepare(
-            `INSERT OR IGNORE INTO bot_messages (bot_id, at, turn, kind, source, ${columns.conversation}, ${columns.seq}, meta, message) ` +
+            `INSERT OR IGNORE INTO ${table} (bot_id, at, turn, kind, source, ${columns.conversation}, ${columns.seq}, meta, message) ` +
                 'VALUES (?,?,?,?,?,?,?,?,?)',
         );
         const at = Date.now();
@@ -1938,7 +1964,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
      */
     const ensureRehouseProject = (): string => {
         if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(REHOUSE_PROJECT.id) === undefined) {
-            writeProject({ id: REHOUSE_PROJECT.id, name: REHOUSE_PROJECT.name, workspace: null, createdAt: Date.now() });
+            legacyTaskStore.writeProject({ id: REHOUSE_PROJECT.id, name: REHOUSE_PROJECT.name, workspace: null, createdAt: Date.now() });
         }
         return REHOUSE_PROJECT.id;
     };
@@ -1969,7 +1995,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         for (const row of rows) {
             if (String(row['type']) !== 'project') continue;
             const data = dataOf(row);
-            writeProject({
+            legacyTaskStore.writeProject({
                 id: String(row['id']),
                 name: String(row['name']),
                 workspace: typeof data['dir'] === 'string' ? data['dir'] : null,
@@ -1998,7 +2024,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                         `[migrate] 任务 ${id}「${String(row['name'])}」的 projectId「${declared}」不存在 → ${REHOUSE_PROJECT.name}`,
                     );
                 }
-                writeTask({
+                legacyTaskStore.writeTask({
                     id,
                     title: String(row['name']),
                     summary: text('desc'),
@@ -2390,8 +2416,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 以前看 `entities` —— 那张身份表 2026-12-11（u249）删掉了，任何库都没有它；
          * 继续用它当判据会把**每个老库都当成新的**（于是破坏性迁移不备份，正好反了）。
          * 取 `tasks`：它是最早由 003 建出来的域表之一，老库一定有。
+         * 2026-12-16 表名迁移之后它叫 `work_tasks` —— 两个名字都认，别把已迁库当新库。
          */
-        const fresh = !runtime.hasTable('tasks');
+        const fresh = !runtime.hasTable('tasks') && !runtime.hasTable('work_tasks');
         if (pending.length > 0 && !fresh) {
             try {
                 const backup = backupBeforeMigrate(file);
@@ -2472,7 +2499,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 2026-12-16（#11）：bot id 与领域 id **脱钩** —— 一个领域最多一行 bot（`bots_domain`
              * 唯一索引，一房一 bot 的硬约束），按 `domain_id` 找，而不是拿领域 id 当主键。
              */
-            const found = db.prepare('SELECT id, deleted_at FROM bots WHERE domain_id = ? LIMIT 1').get(domainId) as
+            const found = db.prepare('SELECT id, deleted_at FROM agent_bots WHERE domain_id = ? LIMIT 1').get(domainId) as
                 | { id: string; deleted_at: number | null }
                 | undefined;
             if (found !== undefined) {
@@ -2481,7 +2508,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                  * 不新建行是因为 `bots_domain` 唯一索引保证一房只有一行。
                  */
                 if (found.deleted_at !== null) {
-                    db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ?').run(found.id);
+                    db.prepare('UPDATE agent_bots SET deleted_at = NULL WHERE id = ?').run(found.id);
                 }
                 return found.id;
             }
@@ -2491,7 +2518,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const botId = newEntityId();
             const traits = defaultBotTraitsOf(domainType);
-            db.prepare('INSERT INTO bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
+            db.prepare('INSERT INTO agent_bots (id, type, domain_id, color, instructions) VALUES (?,?,?,?,?)').run(
                 botId,
                 domainType,
                 domainId,
@@ -2505,7 +2532,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         softDeleteBot(botId: string): boolean {
             const result = db
-                .prepare('UPDATE bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+                .prepare('UPDATE agent_bots SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
                 .run(Date.now(), botId);
             /*
              * 不用再同步成员表（2026-12-10，u235 步 D）：成员是 `bots.domain_id` 派生的，
@@ -2515,20 +2542,20 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return result.changes > 0;
         },
         restoreBot(botId: string): boolean {
-            const result = db.prepare('UPDATE bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
+            const result = db.prepare('UPDATE agent_bots SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL').run(botId);
             return result.changes > 0;
         },
         setBotModel(botId: string, modelKey: string | null | undefined, reasoningEffort?: string | null): void {
             // `undefined` = 不动这一列（只改 effort 时用）；`null` / 空串 = 清掉
             if (modelKey !== undefined) {
-                db.prepare('UPDATE bots SET model_key = ? WHERE id = ?').run(
+                db.prepare('UPDATE agent_bots SET model_key = ? WHERE id = ?').run(
                     modelKey === null || modelKey.trim() === '' ? null : modelKey.trim(),
                     botId,
                 );
             }
             // effort 不传 = 不动（模型 chip 与 effort chip 各自只改自己那个）
             if (reasoningEffort !== undefined) {
-                db.prepare('UPDATE bots SET reasoning_effort = ? WHERE id = ?').run(
+                db.prepare('UPDATE agent_bots SET reasoning_effort = ? WHERE id = ?').run(
                     reasoningEffort === null || reasoningEffort.trim() === '' ? null : reasoningEffort.trim(),
                     botId,
                 );
@@ -2536,7 +2563,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         appendItem(chatId: string, item: Item): Item {
             const result = db
-                .prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)')
+                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
                 .run(chatId, JSON.stringify(item), item.at);
             const saved = { ...item, seq: Number(result.lastInsertRowid) };
             // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条需求」名下。
@@ -2597,7 +2624,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const result = db
                 .prepare(
-                    `INSERT INTO journal (${journalBotColumn()}, at, kind, text, unit) VALUES (?,?,?,?,?)`,
+                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, unit) VALUES (?,?,?,?,?)`,
                 )
                 .run(chatId, at, input.kind, input.text, unit ?? null);
             const seq = Number(result.lastInsertRowid);
@@ -2620,7 +2647,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    `SELECT seq, at, kind, text, unit FROM journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
+                    `SELECT seq, at, kind, text, unit FROM work_journal WHERE ${journalBotColumn()} = ? ORDER BY seq DESC LIMIT ?`,
                 )
                 .all(chatId, limit) as Array<Record<string, unknown>>;
             return rows
@@ -2648,7 +2675,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         botMessagesOf(botId: string, limit = Number.MAX_SAFE_INTEGER): BotMessageRow[] {
             const rows = db
                 .prepare(
-                    'SELECT seq, at, turn, kind, source, message FROM bot_messages WHERE bot_id = ? ' +
+                    'SELECT seq, at, turn, kind, source, message FROM agent_session_messages WHERE bot_id = ? ' +
                         'ORDER BY seq DESC LIMIT ?',
                 )
                 .all(botId, limit) as Array<Record<string, unknown>>;
@@ -2686,13 +2713,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 存在性由域表回答（2026-12-11，u249：身份表已删）
             if (readEntity(record.entityId) === undefined) return;
             db.prepare(
-                `INSERT INTO asks (ask_id, entity_id, at, request, state, answer, reason, settled_at)
+                `INSERT INTO chat_asks (ask_id, entity_id, at, request, state, answer, reason, settled_at)
                  VALUES (?,?,?,?,?,?,?,?)
                  ON CONFLICT(ask_id) DO UPDATE SET
                      state=excluded.state,
-                     answer=COALESCE(excluded.answer, asks.answer),
-                     reason=COALESCE(excluded.reason, asks.reason),
-                     settled_at=COALESCE(excluded.settled_at, asks.settled_at)`,
+                     answer=COALESCE(excluded.answer, chat_asks.answer),
+                     reason=COALESCE(excluded.reason, chat_asks.reason),
+                     settled_at=COALESCE(excluded.settled_at, chat_asks.settled_at)`,
             ).run(
                 record.askId,
                 record.entityId,
@@ -2707,7 +2734,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         asksOf(entityId: string): AskRecord[] {
             const rows = db
                 .prepare(
-                    'SELECT ask_id, entity_id, at, request, state, answer, reason, settled_at FROM asks ' +
+                    'SELECT ask_id, entity_id, at, request, state, answer, reason, settled_at FROM chat_asks ' +
                         'WHERE entity_id = ? ORDER BY at ASC, ask_id ASC',
                 )
                 .all(entityId) as Array<Record<string, unknown>>;
@@ -2740,10 +2767,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
             const task = dataRoot === undefined ? undefined : readTask(chatId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
-            db.prepare('DELETE FROM entity_items WHERE entity_id = ?').run(chatId);
-            db.prepare('DELETE FROM turns WHERE entity_id = ?').run(chatId);
-            db.prepare('DELETE FROM asks WHERE entity_id = ?').run(chatId);
-            db.prepare('DELETE FROM deliveries WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM chat_entries WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM agent_turns WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM chat_asks WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM chat_deliveries WHERE entity_id = ?').run(chatId);
             /*
              * 这个领域自己的 bot：**先收拾会话，再删行**。
              *
@@ -2753,38 +2780,38 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 以前这两件事靠 `DELETE FROM entities`（身份行）级联完成；身份表删掉之后
              * （2026-12-11，u249）**每一行都得自己点名删**，顺序保持「先文件、后行」。
              */
-            const botRows = db.prepare('SELECT id FROM bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
+            const botRows = db.prepare('SELECT id FROM agent_bots WHERE domain_id = ?').all(chatId) as Array<{ id: string }>;
             removeJournalsOfChat(chatId);
             /*
              * 一个 id 贯穿（领域行 → 消息 / 事件），所以这里是「按 id 逐张点名」：
              * 没有身份行可以级联，漏一张就会留下孤儿（这正是删掉身份表要付的代价）。
              * bot 那一行现在按 `domain_id` 找（bot id 与领域 id 脱钩，#11）。
              */
-            db.prepare('DELETE FROM bots WHERE domain_id = ?').run(chatId);
-            db.prepare('DELETE FROM tasks WHERE id = ?').run(chatId);
-            db.prepare('DELETE FROM projects WHERE id = ?').run(chatId);
+            db.prepare('DELETE FROM agent_bots WHERE domain_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_tasks WHERE id = ?').run(chatId);
+            db.prepare('DELETE FROM work_projects WHERE id = ?').run(chatId);
             // 日志是自己的表（2026-12-12，u252）：以前随 `events.subject` 的级联 / 显式删一起没了，
             // 现在得单独点名 —— 漏掉就是删了房间还留着一串日志。（`events` 表本身已在迁移 101 删掉，
             // 这里不再有它的清理行。）
-            db.prepare(`DELETE FROM journal WHERE ${journalBotColumn()} = ?`).run(chatId);
+            db.prepare(`DELETE FROM work_journal WHERE ${journalBotColumn()} = ?`).run(chatId);
             // bot 上下文（2026-12-12，u256）：按这个房自己的 bot id 清（#11 起 bot id ≠ 房 id）
             for (const botRow of botRows) {
-                db.prepare('DELETE FROM bot_messages WHERE bot_id = ?').run(botRow.id);
-                db.prepare('DELETE FROM bot_session_state WHERE bot_id = ?').run(botRow.id);
+                db.prepare('DELETE FROM agent_session_messages WHERE bot_id = ?').run(botRow.id);
+                db.prepare('DELETE FROM agent_session_state WHERE bot_id = ?').run(botRow.id);
             }
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
-            db.prepare('DELETE FROM entity_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
-            db.prepare('DELETE FROM drafts WHERE owner_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
+            db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
             // unit 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
             // 发号游标一起清 —— 「号不回收」说的是同一个任务内，任务本身没了就没有「同任务内」了
-            db.prepare('DELETE FROM task_units WHERE task_id = ?').run(chatId);
-            db.prepare('DELETE FROM counters WHERE scope = ?').run(`unit:${chatId}`);
+            db.prepare('DELETE FROM work_units WHERE task_id = ?').run(chatId);
+            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`unit:${chatId}`);
             // 号游标（`unitnum:<task>`）同样要清：房间都没了，号留着只会在重建同名任务时接着往上跳
-            db.prepare('DELETE FROM counters WHERE scope = ?').run(`unitnum:${chatId}`);
+            db.prepare('DELETE FROM work_counters WHERE scope = ?').run(`unitnum:${chatId}`);
             // 对话框草稿（synthetic scope，见 docs/drafts-design.md）挂在房间后面：
             // `dlg:<用途>:<chatId>`。删房间时一起清，不等 TTL
-            db.prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
+            db.prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\'").run(`dlg:%:${likeEscape(chatId)}`);
             // 产物目录不删，挪进 _trash（截图 / 日志是排查材料，删任务通常只是不想再看到它）
             if (dataRoot !== undefined && task !== undefined) mirror(() => trashTaskDir(dataRoot, task));
             // 外置的工具输出正文**真删**（不是挪 _trash）：它是可重建的中间产物，
@@ -2832,12 +2859,12 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             if (kind === 'blocks' && blocksReaches(to, from)) {
                 throw new Error(`blocks 会成环：${from} → ${to} → … → ${from}`);
             }
-            db.prepare('INSERT OR IGNORE INTO entity_links (from_id, to_id, kind) VALUES (?,?,?)').run(from, to, kind);
+            db.prepare('INSERT OR IGNORE INTO work_links (from_id, to_id, kind) VALUES (?,?,?)').run(from, to, kind);
             return { from, to, kind };
         },
         unlink(from: string, to: string, kind: string): boolean {
             const result = db
-                .prepare('DELETE FROM entity_links WHERE from_id = ? AND to_id = ? AND kind = ?')
+                .prepare('DELETE FROM work_links WHERE from_id = ? AND to_id = ? AND kind = ?')
                 .run(from, to, kind);
             return Number(result.changes) > 0;
         },
@@ -2882,10 +2909,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         linksOf(id: string): LinkSets {
             const outRows = db
-                .prepare('SELECT from_id, to_id, kind FROM entity_links WHERE from_id = ? ORDER BY rowid ASC')
+                .prepare('SELECT from_id, to_id, kind FROM work_links WHERE from_id = ? ORDER BY rowid ASC')
                 .all(id) as Array<Record<string, unknown>>;
             const inRows = db
-                .prepare('SELECT from_id, to_id, kind FROM entity_links WHERE to_id = ? ORDER BY rowid ASC')
+                .prepare('SELECT from_id, to_id, kind FROM work_links WHERE to_id = ? ORDER BY rowid ASC')
                 .all(id) as Array<Record<string, unknown>>;
             const toLink = (row: Record<string, unknown>): EntityLink => ({
                 from: String(row['from_id']),
@@ -2902,7 +2929,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
          * 没有 bot 行（还没建）⇒ active：没起过的东西谈不上停。
          */
         chatStatusOf(chatId: string): ChatStatus {
-            const row = db.prepare('SELECT state FROM bots WHERE domain_id = ?').get(chatId) as
+            const row = db.prepare('SELECT state FROM agent_bots WHERE domain_id = ?').get(chatId) as
                 | { state?: string }
                 | undefined;
             const value = row?.state;
@@ -2910,7 +2937,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         setChatStatus(chatId: string, status: ChatStatus): void {
             // 只改已存在的 bot 行：没起过的房间没有状态可存（调用方自己该先 ensureBot）
-            db.prepare('UPDATE bots SET state = ? WHERE domain_id = ?').run(status, chatId);
+            db.prepare('UPDATE agent_bots SET state = ? WHERE domain_id = ?').run(status, chatId);
         },
         saveChat(chat: Chat): void {
             if (chat.type === 'project') {
@@ -2962,13 +2989,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 直接丢掉等于把「这条消息到底喂进了哪一轮」抹掉。
              */
             const previous = db
-                .prepare('SELECT state FROM deliveries WHERE entity_id = ? AND message_id = ? AND bot_id = ?')
+                .prepare('SELECT state FROM chat_deliveries WHERE entity_id = ? AND message_id = ? AND bot_id = ?')
                 .get(delivery.chatId, delivery.messageId, delivery.botId) as { state: string } | undefined;
             // `note` 列已由迁移 021 删掉：状态自己说结局（delivered / failed / cancelled）。
             // `text=COALESCE(?, text)`：后续状态推进（claim / complete）不传正文，不能把已存的
             // 正文冲成 NULL —— 那等于随机丢一句话的原文。
             db.prepare(
-                'INSERT INTO deliveries (entity_id, message_id, bot_id, state, text, updated_at, mode, turn, turn_id) ' +
+                'INSERT INTO chat_deliveries (entity_id, message_id, bot_id, state, text, updated_at, mode, turn, turn_id) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(entity_id, message_id, bot_id) DO UPDATE SET ' +
                     'state=?, text=COALESCE(?, text), updated_at=?, mode=COALESCE(?, mode), ' +
                     'turn=COALESCE(?, turn), turn_id=COALESCE(?, turn_id)',
@@ -2999,7 +3026,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         listDeliveries(chatId: string): Delivery[] {
             const rows = db
-                .prepare('SELECT * FROM deliveries WHERE entity_id = ? ORDER BY updated_at ASC')
+                .prepare('SELECT * FROM chat_deliveries WHERE entity_id = ? ORDER BY updated_at ASC')
                 .all(chatId) as Record<string, unknown>[];
             return rows.map((row) => ({
                 chatId: String(row['entity_id']),
@@ -3017,7 +3044,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state IN ('pending','working') GROUP BY entity_id",
+                    "SELECT entity_id, COUNT(*) AS n FROM chat_deliveries WHERE state IN ('pending','working') GROUP BY entity_id",
                 )
                 .all() as Array<Record<string, unknown>>;
             const out: Record<string, number> = {};
@@ -3045,10 +3072,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    `SELECT d.entity_id AS entity_id, COUNT(*) AS n FROM deliveries d
+                    `SELECT d.entity_id AS entity_id, COUNT(*) AS n FROM chat_deliveries d
                      WHERE (d.state = 'pending' AND d.updated_at < ?)
                         OR (d.state = 'working' AND EXISTS (
-                              SELECT 1 FROM turns t
+                              SELECT 1 FROM agent_turns t
                               WHERE t.entity_id = d.entity_id AND t.bot_id = d.bot_id AND t.turn_id = d.turn_id
                                 AND t.ended_at IS NULL AND t.started_at < ?))
                      GROUP BY d.entity_id`,
@@ -3066,7 +3093,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .prepare(
                     // 未完成的两种都算：`pending` 还没轮到，`working` 是「上次跑时正在处理」——
                     // 进程重启后它是孤儿，`recover()` 要把它重投一遍。
-                    "SELECT * FROM deliveries WHERE entity_id = ? AND state IN ('pending','working') ORDER BY updated_at ASC",
+                    "SELECT * FROM chat_deliveries WHERE entity_id = ? AND state IN ('pending','working') ORDER BY updated_at ASC",
                 )
                 .all(chatId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -3087,10 +3114,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 只动终态：`pending` / `working` 还没投到，删了就是丢消息（那是不可恢复的）。
             const terminal = "state IN ('delivered', 'failed', 'cancelled')";
             const cleared = db
-                .prepare(`UPDATE deliveries SET text = NULL WHERE ${terminal} AND text IS NOT NULL AND updated_at < ?`)
+                .prepare(`UPDATE chat_deliveries SET text = NULL WHERE ${terminal} AND text IS NOT NULL AND updated_at < ?`)
                 .run(options.clearTextBefore).changes;
             const dropped = db
-                .prepare(`DELETE FROM deliveries WHERE ${terminal} AND updated_at < ?`)
+                .prepare(`DELETE FROM chat_deliveries WHERE ${terminal} AND updated_at < ?`)
                 .run(options.dropBefore).changes;
             return { cleared: Number(cleared), dropped: Number(dropped) };
         },
@@ -3100,7 +3127,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 把一条好消息记成发送失败（正文其实还在库里）。恢复是启动期一次性动作，
             // 按 id 查慢一点无所谓；错误地判失败才是真代价。
             const row = db
-                .prepare("SELECT item FROM entity_items WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1")
+                .prepare("SELECT item FROM chat_entries WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1")
                 .all(chatId, messageId) as Array<Record<string, unknown>>;
             for (const rowItem of row) {
                 const item = JSON.parse(String(rowItem['item'])) as Item;
@@ -3128,24 +3155,24 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * 现在同一张表里既有开的也有收尾过的，覆盖改成「先删掉这个 bot 还开着的旧行」
              * （语义不变：没收尾的旧轮本来就没有结算，不留下假行）。
              */
-            db.prepare('DELETE FROM turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(
+            db.prepare('DELETE FROM agent_turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(
                 chatId,
                 record.botId,
             );
             db.prepare(
-                'INSERT INTO turns (entity_id, bot_id, turn, turn_id, started_at) VALUES (?,?,?,?,?) ' +
+                'INSERT INTO agent_turns (entity_id, bot_id, turn, turn_id, started_at) VALUES (?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
-                    'turn=excluded.turn, started_at=COALESCE(turns.started_at, excluded.started_at)',
+                    'turn=excluded.turn, started_at=COALESCE(agent_turns.started_at, excluded.started_at)',
             ).run(chatId, record.botId, record.turn, record.turnId, record.at);
         },
         closeTurn(chatId: string, botId: string): void {
             // 收尾**不删行**（那行就是结算行）：只把「开着」这个标记收掉 → 见 saveSettlement
-            db.prepare('DELETE FROM turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(chatId, botId);
+            db.prepare('DELETE FROM agent_turns WHERE entity_id = ? AND bot_id = ? AND ended_at IS NULL').run(chatId, botId);
         },
         openTurns(chatId: string): OpenTurn[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn, turn_id, started_at AS at FROM turns ' +
+                    'SELECT bot_id, turn, turn_id, started_at AS at FROM agent_turns ' +
                         'WHERE entity_id = ? AND ended_at IS NULL ORDER BY started_at ASC',
                 )
                 .all(chatId) as Array<Record<string, unknown>>;
@@ -3159,15 +3186,15 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         saveSettlement(chatId: string, fact: TurnSettlementRow): void {
             // UPSERT：同一轮被收尾两次（续跑后又收一次）不报错，后一次覆盖前一次
             db.prepare(
-                'INSERT INTO turns (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
+                'INSERT INTO agent_turns (entity_id, turn_id, bot_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, retries, reason, model_key) ' +
                     'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                     'ON CONFLICT(entity_id, turn_id, bot_id) DO UPDATE SET ' +
                     'started_at=excluded.started_at, ended_at=excluded.ended_at, usage=excluded.usage, ' +
                     'cost=excluded.cost, pricing=excluded.pricing, tool_calls=excluded.tool_calls, ' +
                     // 续跑收尾时没带 retries（老调用方）不能把已知值抹掉 —— 与 model_key 同一个理由
-                    'retries=COALESCE(excluded.retries, turns.retries), reason=excluded.reason, ' +
+                    'retries=COALESCE(excluded.retries, agent_turns.retries), reason=excluded.reason, ' +
                     // 被收尾两次时，后一次没带 modelKey（老调用方）不能把已知值抹掉
-                    'model_key=COALESCE(excluded.model_key, turns.model_key)',
+                    'model_key=COALESCE(excluded.model_key, agent_turns.model_key)',
             ).run(
                 chatId,
                 fact.turnId,
@@ -3187,7 +3214,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         turnSettlements(chatId: string): TurnSettlementRow[] {
             const rows = db
                 .prepare(
-                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key, retries FROM turns WHERE entity_id = ? AND ended_at IS NOT NULL ORDER BY turn ASC',
+                    'SELECT bot_id, turn_id, turn, started_at, ended_at, usage, cost, pricing, tool_calls, reason, model_key, retries FROM agent_turns WHERE entity_id = ? AND ended_at IS NOT NULL ORDER BY turn ASC',
                 )
                 .all(chatId) as Array<Record<string, unknown>>;
             return rows.map((row) => ({
@@ -3208,7 +3235,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         deleteInterruptedFacts(chatId: string, turnId: string, botId: string): number {
             const result = db
                 .prepare(
-                    'DELETE FROM entity_items WHERE entity_id = ? ' +
+                    'DELETE FROM chat_entries WHERE entity_id = ? ' +
                         "AND json_extract(item, '$.data.kind') = 'interrupted' " +
                         "AND json_extract(item, '$.turnId') = ? " +
                         "AND json_extract(item, '$.data.botId') = ?",
@@ -3229,7 +3256,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    `SELECT seq, item FROM entity_items
+                    `SELECT seq, item FROM chat_entries
                      WHERE entity_id = ? AND item LIKE '%"type":"chat"%'
                      ORDER BY seq ASC`,
                 )
@@ -3256,14 +3283,14 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const row = db
                 .prepare(
                     `SELECT MAX(json_extract(item, '$.order')) AS ord, MAX(json_extract(item, '$.turn')) AS turn
-                     FROM entity_items WHERE entity_id = ?`,
+                     FROM chat_entries WHERE entity_id = ?`,
                 )
                 .get(chatId) as { ord: number | null; turn: number | null } | undefined;
             return { order: Number(row?.ord ?? 0) || 0, turn: Number(row?.turn ?? 0) || 0 };
         },
         itemsOf(chatId: string, afterSeq = 0): Item[] {
             const rows = db
-                .prepare('SELECT seq, item FROM entity_items WHERE entity_id = ? AND seq > ? ORDER BY seq ASC')
+                .prepare('SELECT seq, item FROM chat_entries WHERE entity_id = ? AND seq > ? ORDER BY seq ASC')
                 .all(chatId, afterSeq) as Record<string, unknown>[];
             return rows.map((row) => ({ ...(JSON.parse(String(row['item'])) as Item), seq: Number(row['seq']) }));
         },
@@ -3275,7 +3302,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 那种「看起来更安全」的条件 —— 它会把跨房间的来源静默变成「不知道」。
             const rows = db
                 .prepare(
-                    `SELECT seq, item FROM entity_items WHERE json_extract(item, '$.id') IN (${wanted
+                    `SELECT seq, item FROM chat_entries WHERE json_extract(item, '$.id') IN (${wanted
                         .map(() => '?')
                         .join(',')})`,
                 )
@@ -3292,7 +3319,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         lastItemsOf(chatId: string, n: number): Item[] {
             const rows = db
-                .prepare('SELECT seq, item FROM entity_items WHERE entity_id = ? ORDER BY seq DESC LIMIT ?')
+                .prepare('SELECT seq, item FROM chat_entries WHERE entity_id = ? ORDER BY seq DESC LIMIT ?')
                 .all(chatId, n) as Record<string, unknown>[];
             // 倒序取完再翻回来：调用方要的是时间线顺序
             return rows
@@ -3300,20 +3327,20 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .reverse();
         },
         countItemsOf(chatId: string): number {
-            const row = db.prepare('SELECT COUNT(*) AS n FROM entity_items WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT COUNT(*) AS n FROM chat_entries WHERE entity_id = ?').get(chatId) as
                 | { n: number }
                 | undefined;
             return row?.n ?? 0;
         },
         seqOf(chatId: string): number {
-            const row = db.prepare('SELECT MAX(seq) AS max FROM entity_items WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT MAX(seq) AS max FROM chat_entries WHERE entity_id = ?').get(chatId) as
                 | { max: number | null }
                 | undefined;
             return row?.max ?? 0;
         },
         listDrafts(chatId: string): Draft[] {
             const rows = db
-                .prepare('SELECT field, value, updated_at FROM drafts WHERE owner_id = ? ORDER BY updated_at ASC')
+                .prepare('SELECT field, value, updated_at FROM chat_drafts WHERE owner_id = ? ORDER BY updated_at ASC')
                 .all(chatId) as Array<Record<string, unknown>>;
             const drafts: Draft[] = [];
             for (const row of rows) {
@@ -3330,26 +3357,26 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         putDraft(chatId: string, field: string, value: unknown): Draft | undefined {
             if (isEmptyDraft(value)) {
-                db.prepare('DELETE FROM drafts WHERE owner_id = ? AND field = ?').run(chatId, field);
+                db.prepare('DELETE FROM chat_drafts WHERE owner_id = ? AND field = ?').run(chatId, field);
                 return undefined;
             }
             const updatedAt = Date.now();
             const serialized = JSON.stringify(value);
             db.prepare(
-                'INSERT INTO drafts (owner_id, field, value, updated_at) VALUES (?,?,?,?) ' +
+                'INSERT INTO chat_drafts (owner_id, field, value, updated_at) VALUES (?,?,?,?) ' +
                     'ON CONFLICT(owner_id, field) DO UPDATE SET value=?, updated_at=?',
             ).run(chatId, field, serialized, updatedAt, serialized, updatedAt);
             return { field, value, updatedAt };
         },
         deleteDraft(chatId: string, field: string): void {
-            db.prepare('DELETE FROM drafts WHERE owner_id = ? AND field = ?').run(chatId, field);
+            db.prepare('DELETE FROM chat_drafts WHERE owner_id = ? AND field = ?').run(chatId, field);
         },
         lastItemAtByChat(chatIds?: readonly string[]): Record<string, number> {
             // 逐房间 seek（2026-11-28）：`GROUP BY entity_id` 要扫完整条 `(entity_id, at)` 索引，
             // 真库 4 万条时 9ms 起步且随历史线性涨；而每个房间只要最后一条的时刻，
             // `ORDER BY at DESC LIMIT 1` 天然是 items_entity_at 的 seek（40 个房间 0.7ms）。
             stmts.lastAtOfChat ??= db.prepare(
-                'SELECT at FROM entity_items WHERE entity_id = ? ORDER BY at DESC LIMIT 1',
+                'SELECT at FROM chat_entries WHERE entity_id = ? ORDER BY at DESC LIMIT 1',
             );
             const out: Record<string, number> = {};
             for (const chatId of chatIdsOf(chatIds)) {
@@ -3361,7 +3388,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return out;
         },
         maxSeqOf(chatId: string): number | undefined {
-            const row = db.prepare('SELECT MAX(seq) AS seq FROM entity_items WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE entity_id = ?').get(chatId) as
                 | Record<string, unknown>
                 | undefined;
             const seq = row === undefined ? NaN : Number(row['seq']);
@@ -3373,7 +3400,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 那样 this 就丢了 —— 直接写一段同样的查询，5 行重复换一个不会静的磊。
             let target = seq;
             if (target === undefined) {
-                const row = db.prepare('SELECT MAX(seq) AS seq FROM entity_items WHERE entity_id = ?').get(chatId) as
+                const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE entity_id = ?').get(chatId) as
                     | Record<string, unknown>
                     | undefined;
                 const max = row === undefined ? NaN : Number(row['seq']);
@@ -3381,14 +3408,14 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             if (target === undefined) return;
             db.prepare(
-                `INSERT INTO entity_read (entity_id, last_read_seq, updated_at) VALUES (?, ?, ?)
+                `INSERT INTO chat_read (entity_id, last_read_seq, updated_at) VALUES (?, ?, ?)
                  ON CONFLICT(entity_id) DO UPDATE SET
-                     last_read_seq = MAX(entity_read.last_read_seq, excluded.last_read_seq),
+                     last_read_seq = MAX(chat_read.last_read_seq, excluded.last_read_seq),
                      updated_at = excluded.updated_at`,
             ).run(chatId, Math.floor(target), Date.now());
         },
         readSeqOf(chatId: string): number | undefined {
-            const row = db.prepare('SELECT last_read_seq FROM entity_read WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT last_read_seq FROM chat_read WHERE entity_id = ?').get(chatId) as
                 | Record<string, unknown>
                 | undefined;
             if (row === undefined) return undefined;
@@ -3405,13 +3432,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 每个房间 `(entity_id, type='chat', role, seq)` 走 items_chat_role 的 seek，
             // 只扫该房间 chat 行、且只扫水位之后那一小段（40 个房间实测 6.4ms → 0.7ms）。
             stmts.unreadOfChat ??= db.prepare(
-                `SELECT COUNT(*) AS n FROM entity_items
+                `SELECT COUNT(*) AS n FROM chat_entries
                   WHERE entity_id = ? AND seq > ?
                     AND json_extract(item, '$.type') = 'chat'
                     AND COALESCE(json_extract(item, '$.author.role'), '') <> 'human'`,
             );
             const reads = new Map<string, number>();
-            for (const row of db.prepare('SELECT entity_id, last_read_seq FROM entity_read').all() as Array<
+            for (const row of db.prepare('SELECT entity_id, last_read_seq FROM chat_read').all() as Array<
                 Record<string, unknown>
             >) {
                 reads.set(String(row['entity_id']), Number(row['last_read_seq']));
@@ -3434,7 +3461,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    "SELECT entity_id, COUNT(*) AS n FROM deliveries WHERE state = 'pending' GROUP BY entity_id",
+                    "SELECT entity_id, COUNT(*) AS n FROM chat_deliveries WHERE state = 'pending' GROUP BY entity_id",
                 )
                 .all() as Array<Record<string, unknown>>;
             const out: Record<string, number> = {};
@@ -3455,7 +3482,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const rows = db
                 .prepare(
-                    "SELECT entity_id, request FROM asks WHERE state = 'pending' ORDER BY at ASC, ask_id ASC",
+                    "SELECT entity_id, request FROM chat_asks WHERE state = 'pending' ORDER BY at ASC, ask_id ASC",
                 )
                 .all() as Array<{ entity_id: string; request: string }>;
             const out: Record<string, string[]> = {};
@@ -3477,7 +3504,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 让它们自成一组只会给调用方多一份要过滤的垃圾。
             const filter = "json_extract(item, '$.author.id') IS NOT NULL";
             const sql =
-                'SELECT entity_id, MAX(seq) AS seq, item FROM entity_items ' +
+                'SELECT entity_id, MAX(seq) AS seq, item FROM chat_entries ' +
                 (chatIds === undefined
                     ? `WHERE ${filter} `
                     : `WHERE entity_id IN (SELECT value FROM json_each(?)) AND ${filter} `) +
@@ -3499,7 +3526,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         lastFactPerTurn(chatIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }> {
             const owner = "COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId'))";
             const sql =
-                `SELECT entity_id, ${owner} AS owner, MAX(seq) AS seq, item FROM entity_items ` +
+                `SELECT entity_id, ${owner} AS owner, MAX(seq) AS seq, item FROM chat_entries ` +
                 "WHERE json_extract(item, '$.author.id') IS NULL " +
                 "AND json_extract(item, '$.type') IN ('notice','error') " +
                 (chatIds === undefined ? '' : 'AND entity_id IN (SELECT value FROM json_each(?)) ') +
@@ -3525,7 +3552,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         lastItemOfBot(chatId: string, botId: string): Item | undefined {
             // 预编译一次、用一辈子：这条每几秒被问上百次，每次 `db.prepare` 都要重新编译 SQL。
             stmts.lastItemOfBot ??= db.prepare(
-                'SELECT seq, item FROM entity_items ' +
+                'SELECT seq, item FROM chat_entries ' +
                     "WHERE entity_id = ? AND json_extract(item, '$.author.id') = ? " +
                     'ORDER BY seq DESC LIMIT 1',
             );
@@ -3533,7 +3560,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         lastHumanChatAt(chatId: string): number {
             stmts.lastHumanChatAt ??= db.prepare(
-                'SELECT at FROM entity_items ' +
+                'SELECT at FROM chat_entries ' +
                     'WHERE entity_id = ? ' +
                     "AND json_extract(item, '$.type') = 'chat' " +
                     "AND json_extract(item, '$.author.role') = 'human' " +
@@ -3544,7 +3571,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         lastFactOfOwner(chatId: string, owner: string): Item | undefined {
             stmts.lastFactOfOwner ??= db.prepare(
-                'SELECT seq, item FROM entity_items ' +
+                'SELECT seq, item FROM chat_entries ' +
                     'WHERE entity_id = ? ' +
                     "AND COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')) = ? " +
                     "AND json_extract(item, '$.author.id') IS NULL " +
@@ -3554,7 +3581,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return itemOfRow(stmts.lastFactOfOwner.get(chatId, owner));
         },
         draftOwnersByKind(): { input: string[]; ask: string[] } {
-            const rows = db.prepare('SELECT owner_id, field, value FROM drafts').all() as Array<
+            const rows = db.prepare('SELECT owner_id, field, value FROM chat_drafts').all() as Array<
                 Record<string, unknown>
             >;
             const input = new Set<string>();
@@ -3573,9 +3600,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         pruneAskDrafts(chatId: string, keepAskIds: ReadonlySet<string>, olderThan: number): number {
             const stale = db
-                .prepare("SELECT field FROM drafts WHERE owner_id = ? AND field LIKE ? || '%' AND updated_at < ?")
+                .prepare("SELECT field FROM chat_drafts WHERE owner_id = ? AND field LIKE ? || '%' AND updated_at < ?")
                 .all(chatId, ASK_DRAFT_PREFIX, olderThan) as Array<Record<string, unknown>>;
-            const remove = db.prepare('DELETE FROM drafts WHERE owner_id = ? AND field = ?');
+            const remove = db.prepare('DELETE FROM chat_drafts WHERE owner_id = ? AND field = ?');
             let count = 0;
             for (const row of stale) {
                 const field = String(row['field']);
@@ -3587,7 +3614,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         pruneDraftOwners(ownerPrefix: string, olderThan: number): number {
             const result = db
-                .prepare("DELETE FROM drafts WHERE owner_id LIKE ? ESCAPE '\\' AND updated_at < ?")
+                .prepare("DELETE FROM chat_drafts WHERE owner_id LIKE ? ESCAPE '\\' AND updated_at < ?")
                 .run(likePrefix(ownerPrefix), olderThan);
             return Number(result.changes);
         },

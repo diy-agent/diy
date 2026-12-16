@@ -130,7 +130,7 @@ describe('升级路径：老库里的孤儿任务', () => {
 
             // 约束真的落到老库上了（不是只有代码在拦）
             const column = (
-                store.db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string; notnull: number }>
+                store.db.prepare('PRAGMA table_info(work_tasks)').all() as Array<{ name: string; notnull: number }>
             ).find((item) => item.name === 'project_id');
             expect(column?.notnull).toBe(1);
 
@@ -181,7 +181,7 @@ describe('任务状态只有两态（2026-12-06）', () => {
         expect(() =>
             store.db
                 .prepare(
-                    'INSERT INTO tasks (id, number, title, project_id, status, created_at) VALUES (?,?,?,?,?,?)',
+                    'INSERT INTO work_tasks (id, number, title, project_id, status, created_at) VALUES (?,?,?,?,?,?)',
                 )
                 .run('t-sql', 99, 'sql', TEST_PROJECT_ID, 'doing', 0),
         ).toThrow();
@@ -221,7 +221,7 @@ describe('任务状态只有两态（2026-12-06）', () => {
             expect(byId.get('t3')).toBe('open'); // 认不出 → open（并打日志）
             // 约束也落到老库上了
             expect(() =>
-                store.db.prepare("UPDATE tasks SET status = 'doing' WHERE id = 't1'").run(),
+                store.db.prepare("UPDATE work_tasks SET status = 'doing' WHERE id = 't1'").run(),
             ).toThrow();
         } finally {
             store.db.close();

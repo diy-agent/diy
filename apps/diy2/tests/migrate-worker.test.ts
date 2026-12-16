@@ -54,7 +54,7 @@ function staleDb(dir: string): string {
     const file = join(dir, 'diy2.db');
     const store = openStore(file);
     store.appendItem('task-a', bigToolItem());
-    store.db.prepare("DELETE FROM schema_migrations WHERE id = 'offload-tool-outputs'").run();
+    store.db.prepare("DELETE FROM migration_history WHERE id = 'offload-tool-outputs'").run();
     store.db.close();
     return file;
 }
@@ -87,7 +87,7 @@ function legacySessionDb(dir: string): string {
         2,
         Date.now(),
     );
-    store.db.prepare("DELETE FROM schema_migrations WHERE id = 'session-storage'").run();
+    store.db.prepare("DELETE FROM migration_history WHERE id = 'session-storage'").run();
     store.db.close();
     mkdirSync(join(dir, 'sessions'), { recursive: true });
     writeFileSync(
@@ -147,7 +147,7 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
         const file = join(dir, 'diy2.db');
         const store = openStore(file);
         // 制造一条待跑：删掉最近这条的记账（up 是幂等的，重跑安全）
-        store.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-primary-and-persona-ref'").run();
+        store.db.prepare("DELETE FROM migration_history WHERE id = 'drop-primary-and-persona-ref'").run();
         store.db.close();
 
         // 真库里那种「新房间 + 第一轮没收尾」的会话文件
@@ -198,7 +198,7 @@ describe('migrate-worker', () => {    it('备份 → 外置迁移 → 校验 →
         const dir = tmpRoot();
         const file = join(dir, 'diy2.db');
         const store = openStore(file);
-        store.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-primary-and-persona-ref'").run();
+        store.db.prepare("DELETE FROM migration_history WHERE id = 'drop-primary-and-persona-ref'").run();
         store.db.close();
 
         mkdirSync(join(dir, 'sessions'), { recursive: true });

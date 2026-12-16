@@ -93,7 +93,7 @@ const TITLE_OF = new Map(MIGRATION_STEPS.map((step) => [step.id, step.title]));
  * `migrationPlan(…, { only: 'all', withDone: true })` 在 321MB 库上要 3.4s，
  * 25 条 pending 的库上 7.3s —— 而它是在 `listen()` 之前跑的，端口在这段时间根本没开
  * （用户看到的就是「进不去」）。首屏真正需要的只是「版本 + 还差哪几条」，
- * 这两样一次 `SELECT id FROM schema_migrations` 就够；计划详情由 `planLater()` 后台补。
+ * 这两样一次 `SELECT id FROM migration_history` 就够；计划详情由 `planLater()` 后台补。
  */
 function cheapStateOf(probe: MigrationProbe): Record<string, unknown> {
     return {

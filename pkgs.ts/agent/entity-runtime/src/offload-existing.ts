@@ -73,14 +73,18 @@ export function offloadExistingToolOutputs(
         bytesMoved: 0,
     };
 
+    // 2026-12-16 表名迁移：迁移 021 跑在 116 之前（叫 entity_items），CLI 跑在之后（叫 chat_entries）
+    const has = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const itemsTable = has('chat_entries') ? 'chat_entries' : 'entity_items';
     const select = db.prepare(
         `SELECT seq, entity_id, json_extract(item, '$.at') AS at, item
-           FROM entity_items
+           FROM ${itemsTable}
           WHERE json_extract(item, '$.type') = 'tool' AND seq > ?
           ORDER BY seq
           LIMIT ${BATCH}`,
     );
-    const update = db.prepare('UPDATE entity_items SET item = ? WHERE seq = ?');
+    const update = db.prepare(`UPDATE ${itemsTable} SET item = ? WHERE seq = ?`);
 
     // 进度分母：这一批批扫的其实是整张 tool 表，但「真会被搬的」只有体检出来的那些。
     // 分母给总数（体检一次，和页面看到的是同一个数），不然进度条是自己的扫描量、不是搬的量。

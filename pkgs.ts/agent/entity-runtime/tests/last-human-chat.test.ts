@@ -72,12 +72,12 @@ describe('lastHumanChatAt', () => {
         expect(store.lastHumanChatAt('task-b')).toBe(2_000);
     });
 
-    it('查询计划走 items_chat_role 的 seek（退化成全表扫 = 启动期慢回 4 秒，且不报错）', () => {
+    it('查询计划走 chat_entries_chat_role 的 seek（退化成全表扫 = 启动期慢回 4 秒，且不报错）', () => {
         const store = openTestStore(':memory:');
         const plan = (
             store.db
                 .prepare(
-                    'EXPLAIN QUERY PLAN SELECT at FROM entity_items ' +
+                    'EXPLAIN QUERY PLAN SELECT at FROM chat_entries ' +
                         'WHERE entity_id = ? ' +
                         "AND json_extract(item, '$.type') = 'chat' " +
                         "AND json_extract(item, '$.author.role') = 'human' " +
@@ -87,7 +87,7 @@ describe('lastHumanChatAt', () => {
         )
             .map((row) => row.detail)
             .join(' | ');
-        expect(plan).toContain('items_chat_role');
-        expect(plan).not.toContain('SCAN entity_items');
+        expect(plan).toContain('chat_entries_chat_role');
+        expect(plan).not.toContain('SCAN chat_entries');
     });
 });

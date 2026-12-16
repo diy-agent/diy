@@ -255,7 +255,7 @@ export function createUnitStore(db: DatabaseSync) {
     });
 
     const readUnit = (taskId: string, unitId: string): UnitRecord | undefined => {
-        const row = db.prepare('SELECT * FROM task_units WHERE task_id = ? AND id = ?').get(taskId, unitId) as
+        const row = db.prepare('SELECT * FROM work_units WHERE task_id = ? AND id = ?').get(taskId, unitId) as
             | Record<string, unknown>
             | undefined;
         return row === undefined ? undefined : readUnitRow(row);
@@ -269,7 +269,7 @@ export function createUnitStore(db: DatabaseSync) {
     const allocateUnitNumber = (taskId: string): number => {
         const row = db
             .prepare(
-                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
             .get(`unitnum:${taskId}`) as { n: number };
@@ -279,7 +279,7 @@ export function createUnitStore(db: DatabaseSync) {
     const allocateUnitId = (taskId: string): string => {
         const row = db
             .prepare(
-                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
             .get(`unit:${taskId}`) as { n: number };
@@ -309,7 +309,7 @@ export function createUnitStore(db: DatabaseSync) {
         const now = Date.now();
         // seq 的作用域 = **整个任务**（2026-12-09 一级账本：没有父，也就没有「同父兄弟」这层）
         const nextSeq = (
-            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM task_units WHERE task_id = ?').get(unit.taskId) as {
+            db.prepare('SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM work_units WHERE task_id = ?').get(unit.taskId) as {
                 n: number;
             }
         ).n;
@@ -333,7 +333,7 @@ export function createUnitStore(db: DatabaseSync) {
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO task_units (task_id, id, number, requirement, source_message_id, status, seq, created_at, updated_at) ' +
+            'INSERT INTO work_units (task_id, id, number, requirement, source_message_id, status, seq, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
                 'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, status=?, updated_at=?',
@@ -357,7 +357,7 @@ export function createUnitStore(db: DatabaseSync) {
 
     /** 删一条 unit（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropUnit = (taskId: string, unitId: string): boolean => {
-        const result = db.prepare('DELETE FROM task_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
+        const result = db.prepare('DELETE FROM work_units WHERE task_id = ? AND id = ?').run(taskId, unitId);
         return Number(result.changes) > 0;
     };
 
@@ -437,7 +437,7 @@ export function createUnitStore(db: DatabaseSync) {
     });
 
     const readBatch = (taskId: string, batchId: string): BatchRecord | undefined => {
-        const row = db.prepare('SELECT * FROM task_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
+        const row = db.prepare('SELECT * FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
             | Record<string, unknown>
             | undefined;
         return row === undefined ? undefined : readBatchRow(row);
@@ -446,7 +446,7 @@ export function createUnitStore(db: DatabaseSync) {
     /** 当前批（`status='active'`）：部分唯一索引保证最多一条 */
     const readActiveBatch = (taskId: string): BatchRecord | undefined => {
         const row = db
-            .prepare("SELECT * FROM task_batches WHERE task_id = ? AND status = 'active' LIMIT 1")
+            .prepare("SELECT * FROM work_batches WHERE task_id = ? AND status = 'active' LIMIT 1")
             .get(taskId) as Record<string, unknown> | undefined;
         return row === undefined ? undefined : readBatchRow(row);
     };
@@ -455,7 +455,7 @@ export function createUnitStore(db: DatabaseSync) {
     const allocateBatchId = (taskId: string): string => {
         const row = db
             .prepare(
-                'INSERT INTO counters (scope, next) VALUES (?, 2) ' +
+                'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
             .get(`batch:${taskId}`) as { n: number };
@@ -518,7 +518,7 @@ export function createUnitStore(db: DatabaseSync) {
                 status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
         };
         db.prepare(
-            'INSERT INTO task_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, notes, status, created_at, closed_at) ' +
+            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, notes, status, created_at, closed_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
                 'invariant=?, git=?, notes=?, status=?, closed_at=?',
@@ -657,14 +657,14 @@ export function createUnitStore(db: DatabaseSync) {
 
 
     const listUnits = (taskId: string): UnitRecord[] => {
-        const rows = db.prepare('SELECT * FROM task_units WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
+        const rows = db.prepare('SELECT * FROM work_units WHERE task_id = ? ORDER BY seq ASC').all(taskId) as Array<
             Record<string, unknown>
         >;
         return rows.map(readUnitRow);
     };
 
     const listBatches = (taskId: string): BatchRecord[] => {
-        const rows = db.prepare('SELECT * FROM task_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId) as Array<
+        const rows = db.prepare('SELECT * FROM work_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId) as Array<
             Record<string, unknown>
         >;
         return rows.map(readBatchRow);
@@ -773,11 +773,24 @@ export type ProjectInput = Omit<ProjectRecord, 'createdAt'> & { createdAt?: numb
 
 /** 一条实体关系（有向）：`from --kind--> to` */
 
-export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
+/** 表名（2026-12-16 表名前缀改名：默认走 `work_*`；老库迁移途中还叫原名时由宿主显式传旧名） */
+export interface TaskStoreTables {
+    tasks: string;
+    projects: string;
+    counters: string;
+}
+
+const DEFAULT_TASK_TABLES: TaskStoreTables = {
+    tasks: 'work_tasks',
+    projects: 'work_projects',
+    counters: 'work_counters',
+};
+
+export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: TaskStoreTables = DEFAULT_TASK_TABLES) {
     const allocateTaskNumber = (): number => {
         const row = db
             .prepare(
-                "INSERT INTO counters (scope, next) VALUES ('task', 2) " +
+                `INSERT INTO ${tables.counters} (scope, next) VALUES ('task', 2) ` +
                     'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
             )
             .get() as { n: number };
@@ -808,7 +821,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
     });
 
     const readTask = (id: string): TaskRecord | undefined => {
-        const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+        const row = db.prepare(`SELECT * FROM ${tables.tasks} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
         return row === undefined ? undefined : readTaskRow(row);
     };
 
@@ -836,7 +849,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
         if (typeof projectId !== 'string' || projectId === '') {
             throw new Error(`任务「${task.title}」没有所属项目：projectId 必填（侧栏按它分组，缺了等于隐身）`);
         }
-        if (db.prepare('SELECT 1 AS x FROM projects WHERE id = ?').get(projectId) === undefined) {
+        if (db.prepare(`SELECT 1 AS x FROM ${tables.projects} WHERE id = ?`).get(projectId) === undefined) {
             throw new Error(`任务「${task.title}」的 projectId「${projectId}」不存在：不能挂在已删或不存在的项目下`);
         }
         const status = task.status;
@@ -868,7 +881,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
             db.prepare(
-                'INSERT INTO tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
+                `INSERT INTO ${tables.tasks} (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ` +
                     'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
                     'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
                     'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
@@ -894,7 +907,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
     };
 
     const writeProject = (project: ProjectInput): ProjectRecord => {
-        const existing = db.prepare('SELECT created_at FROM projects WHERE id = ?').get(project.id) as
+        const existing = db.prepare(`SELECT created_at FROM ${tables.projects} WHERE id = ?`).get(project.id) as
             | { created_at: number }
             | undefined;
         const createdAt = existing?.created_at ?? project.createdAt ?? Date.now();
@@ -903,7 +916,7 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
             deps.writeLegacyIdentity(project.id, 'project', createdAt);
             db.prepare(
-                'INSERT INTO projects (id, name, workspace, created_at) VALUES (?,?,?,?) ' +
+                `INSERT INTO ${tables.projects} (id, name, workspace, created_at) VALUES (?,?,?,?) ` +
                     'ON CONFLICT(id) DO UPDATE SET name=excluded.name, workspace=excluded.workspace',
             ).run(project.id, project.name, project.workspace ?? null, createdAt);
         });
@@ -912,19 +925,19 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps) {
 
 
     const readProject = (id: string): ProjectRecord | undefined => {
-        const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+        const row = db.prepare(`SELECT * FROM ${tables.projects} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
         return row === undefined ? undefined : readProjectRow(row);
     };
 
     const listTasks = (): TaskRecord[] => {
-        const rows = db.prepare('SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC').all() as Array<
+        const rows = db.prepare(`SELECT * FROM ${tables.tasks} ORDER BY created_at ASC, rowid ASC`).all() as Array<
             Record<string, unknown>
         >;
         return rows.map(readTaskRow);
     };
 
     const listProjects = (): ProjectRecord[] => {
-        const rows = db.prepare('SELECT * FROM projects ORDER BY created_at ASC, rowid ASC').all() as Array<
+        const rows = db.prepare(`SELECT * FROM ${tables.projects} ORDER BY created_at ASC, rowid ASC`).all() as Array<
             Record<string, unknown>
         >;
         return rows.map(readProjectRow);

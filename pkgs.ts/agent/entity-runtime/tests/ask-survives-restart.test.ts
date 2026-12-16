@@ -29,7 +29,7 @@ const REQUEST: AskRequest = {
 /** 这个房间里提问表的现状（ask_id → state）：状态是唯一真源，重建不该改变它 */
 const askRowsOf = (store: ReturnType<typeof makeChat>['store'], chatId: string): Array<[string, string]> =>
     (
-        store.db.prepare('SELECT ask_id, state FROM asks WHERE entity_id = ? ORDER BY ask_id ASC').all(chatId) as Array<{
+        store.db.prepare('SELECT ask_id, state FROM chat_asks WHERE entity_id = ? ORDER BY ask_id ASC').all(chatId) as Array<{
             ask_id: string;
             state: string;
         }>

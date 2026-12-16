@@ -24,7 +24,7 @@ const interruptedOf = (h: Harness): Item[] =>
 /** 投递行上实际记的轮（`listDeliveries` 只给五个公共字段，没带 turnId，测试直接查库） */
 const storedTurnIdOf = (store: Store, messageId: string): string | undefined => {
     const row = store.db
-        .prepare('SELECT turn_id FROM deliveries WHERE message_id = ? LIMIT 1')
+        .prepare('SELECT turn_id FROM chat_deliveries WHERE message_id = ? LIMIT 1')
         .get(messageId) as { turn_id: string | null } | undefined;
     return row?.turn_id ?? undefined;
 };
