@@ -20,12 +20,13 @@ import {
     Hourglass,
     Loader2,
     Brain as BrainIcon,
-    ChevronDown as ChevronDownIcon,
+    ListTree as ListTreeIcon,
     Paperclip,
     Sparkles,
     Plus,
     Send,
     Square,
+    SquareTerminal as SquareTerminalIcon,
     Terminal as TerminalIcon,
     X as XIcon,
 } from 'lucide-react';
@@ -322,18 +323,28 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
     const running = live ? tools.filter((tool) => TOOL_STATUS[tool.state] === 'running').length : 0;
     const failed = tools.filter((tool) => TOOL_STATUS[tool.state] === 'error').length;
     // 摘要说清发生了多少、「几步」按工具调用数算（中间文本不算一步，它就是过程本身）。
+    // 压缩结论卡也算过程里的一步（2026-12-16 用户）：不计入步骤数，在组头标「压缩 N 次」。
     const steps = tools.length;
-    const summary =
+    const compacts = runs.filter((run) => run.kind === 'compact').length;
+    const base =
         running > 0
             ? `正在执行 ${steps} 步…`
             : failed > 0
               ? `执行了 ${steps} 步（${failed} 步失败）`
               : `执行了 ${steps} 步`;
+    const summary =
+        compacts === 0 ? base : steps === 0 ? `压缩 ${compacts} 次` : `${base} · 压缩 ${compacts} 次`;
     return (
         <Trace className="my-1">
             <TraceCollapsible open={open} onOpenChange={setUserOpen}>
                 <TraceCollapsibleTrigger>
-                    <TraceLine status={running > 0 ? 'running' : failed > 0 ? 'error' : undefined}>
+                    <TraceLine
+                        status={running > 0 ? 'running' : failed > 0 ? 'error' : undefined}
+                        title="执行步骤"
+                    >
+                        <TraceIcon>
+                            <ListTreeIcon />
+                        </TraceIcon>
                         <TraceTitle>{summary}</TraceTitle>
                     </TraceLine>
                 </TraceCollapsibleTrigger>
@@ -346,7 +357,6 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
                                 <ReasoningBlock
                                     key={`r${index}`}
                                     text={run.text}
-                                    chars={run.chars}
                                     truncated={run.truncated === true}
                                     {...(run.botId === undefined ? {} : { botId: run.botId })}
                                     {...(run.turn === undefined ? {} : { turn: run.turn })}
@@ -362,6 +372,8 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
                                 run.tools.map((tool) => (
                                     <ToolRow key={tool.id} tool={tool} live={live === true} chatId={chatId} />
                                 ))
+                            ) : run.kind === 'compact' ? (
+                                <CompactResultCard key={`c${index}`} notice={run.part.compact} />
                             ) : null,
                         )}
                     </div>
@@ -371,42 +383,32 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
     );
 }
 
-/** 思考的字数：`812 字` / `1.2k 字`（折叠行上只给这个量级，不给全文） */
-function fmtChars(n: number): string {
-    if (n < 1000) return `${String(n)} 字`;
-    if (n < 10_000) return `${(n / 1000).toFixed(1)}k 字`;
-    return `${String(Math.round(n / 1000))}k 字`;
-}
-
 /**
- * 一段思考：**单行**折叠态 ——「🧠 想了想 · 1.2k 字 <开头文本…>」，点一下才展开全文。
+ * 一段思考：**单行折叠态**，点一下展开全文。
  *
- * 形态对齐 shadcn/ai-elements 的 `Reasoning`（`vercel/workflow-examples/.../ai-elements/reasoning.tsx`）：
- * `Collapsible` + 一行 trigger（图标 + 文案 + chevron 旋转）+ 展开体。
- * 差别只有两处：① 默认**不展开**（用户 2026-12-13：「默认单行折叠态，点击后才展开」）；
- * ② trigger 上带正文开头（ai-elements 默认写「Thought for N seconds」，我们要看到在说什么）。
+ * 2026-12-16 用户：去掉「想了想 · N 字 /（只存了开头）」这些字 —— 只留图标 + 正文开头，
+ * 行上 tooltip 写「思考」（类型靠 tooltip，省地方）；形式跟 bash / 压缩步骤完全一致
+ * （TraceLine + TraceIcon + 统一 chevron，不再自己手写 button）。
+ *
+ * 全文**按需加载**：时间线里只存开头 400 字（投影层的选择），展开时才去 /api/reasoning 取 ——
+ * 历史里有几十上百条思考，首屏不该把它们的正文一起拖下来（2026-12-13 用户：「惰性加载」）。
  */
 function ReasoningBlock({
     text,
-    chars,
     truncated,
     botId,
     turn,
 }: {
     text: string;
-    chars: number;
     truncated: boolean;
     botId?: string;
     turn?: number;
 }) {
     const [open, setOpen] = React.useState(false);
-    // 全文**按需加载**：时间线里只存开头 400 字（投影层的选择），展开时才去 /api/reasoning 取 ——
-    // 历史里有几十上百条思考，首屏不该把它们的正文一起拖下来（2026-12-13 用户：「惰性加载」）。
     const [full, setFull] = React.useState<string | undefined>(undefined);
     const [loading, setLoading] = React.useState(false);
     const canLoad = truncated && botId !== undefined && turn !== undefined;
-    const toggle = () => {
-        const next = !open;
+    const onOpenChange = (next: boolean): void => {
         setOpen(next);
         if (!next || !canLoad || full !== undefined || loading) return;
         setLoading(true);
@@ -419,32 +421,26 @@ function ReasoningBlock({
     // 单行：换行压成空格，剩下交给 `truncate`
     const oneLine = text.replace(/\s+/g, ' ').trim();
     return (
-        <div className="min-w-0">
-            <button
-                type="button"
-                aria-expanded={open}
-                onClick={toggle}
-                className="flex w-full min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-            >
-                <BrainIcon className="size-3 shrink-0" />
-                <span className="shrink-0">
-                    想了想 · {fmtChars(chars)}
-                    {truncated ? '（只存了开头）' : ''}
-                </span>
-                {!open && <span className="min-w-0 truncate">{oneLine}</span>}
-                <ChevronDownIcon
-                    className={`ml-auto size-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
-                />
-            </button>
-            {open && (
-                <pre className="mt-1 max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
-                    {full ?? text}</pre>
-            )}
-            {open && loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
-            {open && full === undefined && !loading && canLoad && (
-                <span className="text-xs text-destructive">取全文失败（先显示已存的开头）</span>
-            )}
-        </div>
+        <Trace className="my-1">
+            <TraceCollapsible open={open} onOpenChange={onOpenChange}>
+                <TraceCollapsibleTrigger>
+                    <TraceLine title="思考">
+                        <TraceIcon>
+                            <BrainIcon />
+                        </TraceIcon>
+                        <TraceTitle>{oneLine}</TraceTitle>
+                    </TraceLine>
+                </TraceCollapsibleTrigger>
+                <TraceCollapsibleContent>
+                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
+                        {full ?? text}</pre>
+                    {loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
+                    {full === undefined && !loading && canLoad && (
+                        <span className="text-xs text-destructive">取全文失败（先显示已存的开头）</span>
+                    )}
+                </TraceCollapsibleContent>
+            </TraceCollapsible>
+        </Trace>
     );
 }
 
@@ -617,8 +613,9 @@ function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }
         </>
     );
     const head = (
-        <TraceLine status={failed ? 'error' : undefined}>
-            <TraceIcon>{failed ? <XIcon /> : <TerminalIcon />}</TraceIcon>
+        <TraceLine status={failed ? 'error' : undefined} title={tool.name}>
+            {/* bash/pwsh 用 SquareTerminal（原来的 Terminal `>_` 像一个折叠 chevron，2026-12-16 用户） */}
+            <TraceIcon>{failed ? <XIcon /> : isShell ? <SquareTerminalIcon /> : <TerminalIcon />}</TraceIcon>
             {isShell ? shellHead : <TraceTitle className="truncate">{title}</TraceTitle>}
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
@@ -743,9 +740,6 @@ function RunsView({
                                   })}
                         />
                     );
-                // 压缩结论卡：像 ask 卡一样是这一轮回复里的一个块（不是单独的时间线行）
-                if (block.kind === 'compact')
-                    return <CompactResultCard key={`c${index}`} notice={block.part.compact} />;
                 if (block.kind === 'text')
                     return (
                         <Markdown

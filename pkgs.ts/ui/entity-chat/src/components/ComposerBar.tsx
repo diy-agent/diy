@@ -18,17 +18,24 @@ export function ComposerBar({
     chat,
     onManageRoles,
     onOpenModelSettings,
+    onOpenCompactSettings,
 }: {
     chat: Chat;
     onManageRoles?: () => void;
     /** 打开「设置 → 模型」页（缺省模型配置链接） */
     onOpenModelSettings?: () => void;
+    /** 打开「设置 → 压缩」页（上下文面板里的入口） */
+    onOpenCompactSettings?: () => void;
 }) {
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             {/* 底栏不再画「bot 头像 + 名字」（用户 2026-12-09：没啥用，白占地方）——
                 「这句话发给谁」看输入框里的 @ 候选：没 @ 就是主 bot，@ 了谁候选里就剩谁。 */}
-            <ContextPanel chat={chat} side="up" />
+            <ContextPanel
+                chat={chat}
+                side="up"
+                {...(onOpenCompactSettings === undefined ? {} : { onOpenCompactSettings })}
+            />
             {/* 底栏原来有枚「执行链」按钮（u28）：弹一个小树看这一轮怎么跑的。
                 2026-12-11 用户：「顺便把『执行链』这个按钮删掉」—— 区域 tab「执行」就是
                 同一份数据（而且能排序、能看详情），底栏这枚是重复入口，白占一格。 */}
@@ -60,10 +67,12 @@ export function ComposerBarForChat({
     chatId,
     onManageRoles,
     onOpenModelSettings,
+    onOpenCompactSettings,
 }: {
     chatId: string;
     onManageRoles?: () => void;
     onOpenModelSettings?: () => void;
+    onOpenCompactSettings?: () => void;
 }) {
     const chat = useChats().find((item) => item.id === chatId);
     if (chat === undefined) return null;
@@ -72,6 +81,7 @@ export function ComposerBarForChat({
             chat={chat}
             {...(onManageRoles === undefined ? {} : { onManageRoles })}
             {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
+            {...(onOpenCompactSettings === undefined ? {} : { onOpenCompactSettings })}
         />
     );
 }

@@ -449,14 +449,15 @@ describe('TurnEngine', () => {
                 },
             ],
         });
-        const a = makeSession({ seed, windowTokens: 20_000 });
+        // 保留 1 轮：老的那轮丢、最后一轮留着（默认 keepTurns=0 是压到头，本条测「只压自己」不依赖那个）
+        const a = makeSession({ seed, windowTokens: 20_000, budget: { keepTurns: 1 } });
         const b = makeSession({ bot: BOT_B, seed, windowTokens: 20_000 });
 
         await a.session.post({ messageId: 'm1', text: '继续' });
 
         const sent = a.seen[0]!;
         const text = JSON.stringify(sent);
-        // 压到 ≤ 压缩上限（窗口 20k ⇒ 上限 4k）：老的那轮丢掉，「最新一句」那一轮留着
+        // 保留最近 1 轮：老的那轮丢掉，「最新一句」那一轮留着
         expect(text).not.toContain('工具输出');
         expect(text).not.toContain('tool-result');
         expect(text).not.toContain('麻烦修改 bug 并提交');
@@ -585,20 +586,32 @@ describe('TurnEngine', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
-    it('手动 forceCompact：按压缩上限压（窗口未知时压到只留最后一条）', async () => {
+    it('手动 forceCompact：保留 0 轮 = 压到头（一条不留）', async () => {
         const h = makeSession({ seed: compressibleSeed });
         const before = h.session.stats().entries;
 
         const event = await h.session.forceCompact({ keepTurns: 0 });
 
         expect(event).not.toBeNull();
-        // 保留量不再是「轮次 / 0.16W」（2026-12-12 用户裁：按设置的上限算）：
-        // 窗口未知时压到「只留最后一条」，切点仍由同一份判据吸到 user / 轮首
+        // 2026-12-16 用户：可调保留轮次、默认 0（真 0 轮 = dropAll）
+        expect(event?.dropped).toBe(before);
+        expect(JSON.stringify(h.session.context())).not.toContain('最新一句');
+        expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
+    });
+
+    it('手动 forceCompact：保留 1 轮 = 只留最后一轮', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        const before = h.session.stats().entries;
+
+        const event = await h.session.forceCompact({ keepTurns: 1 });
+
+        expect(event).not.toBeNull();
         expect(event?.dropped).toBeGreaterThan(0);
         expect(event?.dropped).toBeLessThan(before);
         expect(h.session.stats().entries).toBeLessThan(before);
-        // 最后一轮原样留着
+        // 最后一轮原样留着，上一轮没了
         expect(JSON.stringify(h.session.context())).toContain('最新一句');
+        expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
     });
 
     it('手动 forceCompact：单轮且保留 1 轮 ⇒ 没有可压的（切点必须在 user 上）', async () => {

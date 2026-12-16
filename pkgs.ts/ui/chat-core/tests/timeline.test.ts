@@ -513,6 +513,9 @@ describe('压缩结论卡：回复里的一个块（不是单独一行）', () =
         const assistant = entries.find((entry) => entry.turnId === 't2' && entry.kind === 'assistant');
         expect(assistant).toBeDefined();
         expect(assistant?.parts.some((part) => part.kind === 'compact')).toBe(true);
+        // 卡在整轮之前（轮首 / 受理时落的）⇒ 排在这轮 parts 的**最前面**，不能放末尾——
+        // 否则后续每一步都把它往下推（2026-12-16）
+        expect(assistant?.parts.map((part) => part.kind)).toEqual(['compact', 'text']);
         // 剩下的 notice 只有自查指令那一条（它仍是独立消息）
         expect(entries.filter((entry) => entry.kind === 'notice')).toHaveLength(1);
     });

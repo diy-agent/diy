@@ -523,9 +523,11 @@ export class RpcChatClient implements ChatClient {
     };
 
     readonly compactConfig = {
-        get: (): Promise<{ triggerTokens: number | null }> => this.call('compact.get', {}),
-        save: (input: { triggerTokens: number | null }): Promise<{ triggerTokens: number | null }> =>
-            this.call('compact.save', input),
+        get: (): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.get', {}),
+        save: (input: {
+            triggerTokens?: number | null;
+            keepTurns?: number | null;
+        }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
     };
 
     readonly models = {
@@ -776,7 +778,7 @@ export class RpcChatClient implements ChatClient {
     async compact(
         entityId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
     ): Promise<CompactOutcome> {
         return this.call<CompactOutcome>('chat.compact', { id: entityId, botId, ...options });
     }

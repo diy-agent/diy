@@ -3,8 +3,9 @@
 //
 // 算法本体在 `./select-kept-boundary.ts`：
 //   · 触发线 = `W − max(10%W, 16k)`（零旋钮）
-//   · 保留量 = `W × 0.16`（固定）
-//   · 切点 = 从尾往前装够后，往前挪到最近的 user
+//   · 保留量 = `retainTokens` 覆盖（缺省 `W × 0.16`；2026-12-16 起的压缩路径按最近 keepTurns 轮换算，
+//     keepTurns=0 → `dropAll`）
+//   · 切点 = 从尾往前累到再加就超保留量，再吸附到 user / 轮首
 //
 // 这里只负责 ① 摘要模式 schema ② 消息 → 边界形状的适配 ③ token 粗估。
 // 没有 limitTokens / 下限夹取 / 保头 / 事后配平 / windowOverRatio。

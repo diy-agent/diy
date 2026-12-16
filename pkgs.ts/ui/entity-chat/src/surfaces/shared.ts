@@ -156,23 +156,27 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
  *
  * `ask` / `error` 是硬边界：它们各自独立成块（提问卡要人点、失败要停在原位），
  * 且把过程段切断 —— 绝不折进过程组里（否则用户看不到提问 / 看不见哪一步失败了）。
+ *
+ * 压缩结论卡（`compact`）**不是**硬边界：它确实属于这个轮次的一步（2026-12-16 用户），
+ * 跟 reasoning / tool 一样归进过程折叠组（组头标「压缩 N 次」，展开看卡）。
  */
 export type DisplayBlock =
     | { kind: 'process'; runs: Run[] }
     | { kind: 'text'; text: string }
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
-    | { kind: 'compact'; part: TimelinePart & { kind: 'compact' } }
     | { kind: 'error'; message: string; facts?: ErrorFacts };
 
-/** 把一个 text/tool 段切成「过程组 + 末尾答复」；不含工具时整段原样露出 */
+/** 把一个 text/tool/compact 段切成「过程组 + 末尾答复」；既无工具也无压缩时整段原样露出 */
 function blocksOfSegment(segment: readonly Run[]): DisplayBlock[] {
     const hasTool = segment.some((run) => run.kind === 'tool');
-    if (!hasTool) {
+    // 压缩也是「过程里的一步」：没工具也要成组（轮首压缩 + 一句话答复的轮次得看得到压缩）
+    const hasCompact = segment.some((run) => run.kind === 'compact');
+    if (!hasTool && !hasCompact) {
         // 纯文本段：不折叠（普通对话保持原样，不因为这次改动被塞进折叠组）
         return segment.flatMap((run): DisplayBlock[] => (run.kind === 'text' ? [{ kind: 'text', text: run.text }] : []));
     }
     const last = segment.at(-1);
-    // 以正文结尾：最后那段 text 是答复，露出；前面所有（text + tool）进过程组
+    // 以正文结尾：最后那段 text 是答复，露出；前面所有（text + tool + compact）进过程组
     if (last?.kind === 'text') {
         const process = segment.slice(0, -1);
         const blocks: DisplayBlock[] = [];
@@ -180,7 +184,7 @@ function blocksOfSegment(segment: readonly Run[]): DisplayBlock[] {
         blocks.push({ kind: 'text', text: last.text });
         return blocks;
     }
-    // 以工具结尾（没有收尾正文）：整段进过程组
+    // 以工具/压缩结尾（没有收尾正文）：整段进过程组
     return [{ kind: 'process', runs: [...segment] }];
 }
 
@@ -194,20 +198,17 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
         segment = [];
     };
     for (const run of runs) {
-        if (run.kind === 'ask' || run.kind === 'error' || run.kind === 'compact') {
-            // ask / compact / error 是硬边界：先把已累积的过程段收口，再让它自己独立成块
-            // （压缩结论卡也要单独成块：它不是过程的一部分，而是这一轮的一个结论）
+        if (run.kind === 'ask' || run.kind === 'error') {
+            // ask / error 是硬边界：先把已累积的过程段收口，再让它自己独立成块
             flush();
             blocks.push(
                 run.kind === 'ask'
                     ? { kind: 'ask', part: run.part }
-                    : run.kind === 'compact'
-                      ? { kind: 'compact', part: run.part }
-                      : {
-                            kind: 'error',
-                            message: run.message,
-                            ...(run.facts === undefined ? {} : { facts: run.facts }),
-                        },
+                    : {
+                          kind: 'error',
+                          message: run.message,
+                          ...(run.facts === undefined ? {} : { facts: run.facts }),
+                      },
             );
             continue;
         }

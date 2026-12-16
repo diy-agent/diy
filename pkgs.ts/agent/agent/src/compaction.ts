@@ -5,8 +5,10 @@
 //   · 默认 `createSummaryCompactor` 在同一边界上摘要被丢弃的内容
 //
 // 判据（2026-11-25 用户拍板「直接复用 @diy-agent/compaction」）：
-//   · 触发线 = 窗口 − max(10%W, 16k)；保留量 = 窗口 × 0.16；切点吸附 user + 轮首
-//   · 压完仍超触发线 ⇒ 不压（空转判据）；手工 force 跳过它
+//   · 触发线 = 窗口 − max(10%W, 16k)（什么时候压）
+//   · 保留量 = 最近 keepTurns 轮的 token 估算（压到哪；keepTurns=0 → 一条不留）
+//     ——— 2026-12-16 用户：可调保留轮次，默认 0，**自动与手工同一算法**
+//   · 切点吸附 user + 轮首（不切半轮）
 // 这里**不再有第二个旋钮**：原先的 `maxChars`（字符上限）已删 —— 字符与 token 在中英文之间
 // 差 4 倍，同一个 24000 在中英会话里含义不同，等于一个没人能自圆其说的常量。
 //
@@ -99,8 +101,11 @@ export interface TokenUsage {
 
 export interface CompactionBudget {
     /**
-     * **手工压缩**保留的最近**轮数**（0 = 压到头）。自动压缩不看它：自动判据是 token 水位
-     * （窗口 × 0.16），与 diy1 一致 —— 两个判据各自回答不同的问题，不该共用一个数。
+     * 压缩后保留的最近**轮数**（0 = 压到头、一条不留）。**自动与手工都看它**
+     * （2026-12-16 用户：手工和自动的算法要一致）。
+     *
+     * 自动压缩的**触发**仍看 token 水位（triggerTokens），**压到哪**由这个数决定 ——
+     * 两条路走同一个判据（`simpleCompactor` → `selectCompactableRange`）。
      */
     keepTurns: number;
 }
@@ -248,21 +253,20 @@ export interface CompactEvent {
 }
 
 /*
- * 缺省保留轮数 = **0**（用户 2026-12-09 裁：压缩默认不取摘要、保留 0 轮）。
+ * 缺省保留轮数 = **0**（用户 2026-12-09 裁：压缩默认不取摘要、保留 0 轮；2026-12-16 复核）。
  *
- * 0 不是「什么都不压」：`retainTokensForTurns(entries, 0)` 给的是最小值 1，
- * 于是 `selectCompactableRange` 的切点尽量靠后（历史基本全折），剩下的几轮由窗口
- * 判据自己吸（`selectKeptBoundary`）—— 即用户说的「自动寻找历史模式」：不再靠人
- * 祈祷留几轮，压完由 bot 用工具（journal / git / 文件）把状态找回来。
+ * 0 的真语义 = **真 0 轮**（`dropAll`：一条不留）—— 不是「留最后 1 轮」。
+ * 用户可在系统设置「设置 → 压缩 → 默认保留轮次」调成 N；自动与手工都按它压。
  */
 export const DEFAULT_BUDGET: CompactionBudget = { keepTurns: 0 };
 
 /**
- * 尾部 `keepTurns` 轮的 token 估算 —— **手工压缩**的保留量。
+ * 尾部 `keepTurns` 轮的 token 估算 —— 保留轮次的保留量（**自动与手工共用**）。
  *
- * 手工压缩不是「按水位压」，是「人指定留最近几轮」；换算成 token 后仍交给同一份判据
- * （`selectCompactableRange` 的 `retainTokens` 覆盖），切在哪一步不许自己另算。
+ * 「保留最近 N 轮」换算成 token 后交给同一份判据（`selectCompactableRange` 的
+ * `retainTokens` 覆盖），切在哪一步不许自己另算。
  * 无轮号的条目各自算一轮，否则「保 2 轮」会变成「保住整段种子」。
+ * 返回 0 = 保留 0 轮（真 0 轮，由判据的 `dropAll` 分支整段丢）。
  */
 export function retainTokensForTurns(entries: readonly TranscriptEntry[], keepTurns: number): number {
     // 保留 0 轮 = **一条不留**（2026-12-12 用户要的「真 0 轮」实验）：
@@ -332,7 +336,6 @@ export const simpleCompactor: Compactor = {
             if (used < triggerTokens) return null;
         }
         // ② 压到哪：判据全在 `selectCompactableRange`（保留量 / 吸附 user + 轮首 / 空转判据）。
-        //    手工 force 时把「留最近几轮」换成 token 覆盖同一个判据 —— 切点仍由它吸，不另算。
         // 每条的成本交进判据；主请求里只有文本，图片已移到 read_image 的独立请求。
         const costOf = (entry: TranscriptEntry): number =>
             estimateTokensOf(JSON.stringify(entry.message.content ?? ''));
@@ -342,46 +345,41 @@ export const simpleCompactor: Compactor = {
             ...(entry.turn === undefined ? {} : { turn: String(entry.turn) }),
         }));
         /*
-         * 压到哪：**按设置的压缩上限算**（2026-12-12 用户裁：去掉保留轮次 / 0.16W 那一套）。
+         * 压到哪 = **保留最近 keepTurns 轮**（2026-12-16 用户：可调保留轮次，默认 0；
+         * 手工与自动同一算法）。判据本体仍是 `selectCompactableRange`（user / 轮首吸附那份），
+         * 这里只把「轮数」换算成它要的「保留量」：
+         *   · keepTurns <= 0 → 真 0 轮 = `dropAll`（一条不留）；
+         *   · keepTurns > 0  → 尾部 keepTurns 轮的 token 估算（`retainTokensForTurns`）。
          *
-         * 以前有两条「保留量」：窗口 ×0.16（自动）、最近 N 轮（手动），再加一个全局 keepTurns。
-         * 现在只有一个数：**触发线**（= 设置里的压缩上限）——它既决定「什么时候压」，
-         * 也决定「压到多少」（压到总量 ≤ 上限）。没有独立的保留计算。
+         * 为什么不再按「压缩上限（triggerTokens）」当保留量（12-12 的旧口径）：用户
+         * 2026-12-16 要「可调保留轮次」，且手工与自动必须一致 —— 触发线只回答「什么时候压」，
+         * 保留轮次回答「压到哪」，两个问题分开。
          *
-         * `skipRetainedCheck` 的理由：「压完仍超上限 ⇒ 不压」对「保留区」口径成立，
-         * 但目标 = 上限时它恒成立（保留区肯定 ≥ 上限），于是永不压。该丢的是**老消息**，
-         * 不是拿「压完还超」当理由什么都不做（一轮本身就超上限时，能丢多少算多少）。
+         * `skipRetainedCheck` 的理由：判据的「压完仍超触发线 ⇒ 不压」只对「压到 ≤ 上限」的
+         * 口径成立；按轮次保留时，保留区多大由轮次说了算，不能拿触发线把它否掉。
          */
-        /*
-         * 目标就是上限；但**估算本就不超过上限**时不能就此不打（真实用量可能高于估算 ——
-         * 中文/JSON 的估算与 provider 计数不是一把尺子）。那种情形压到「只留最后一条」：
-         * 切点仍由同一份判据吸到 user / 轮首，不会切出半轮。
-         */
-        const totalTokens = entries.reduce(
-            (sum, entry) => sum + estimateTokensOf(JSON.stringify(entry.message.content ?? '')),
-            0,
-        );
-        /*
-         * 窗口未知（`triggerTokens` 算不出来）时：自动不压（上游已拦），但**手动 force 要能压** ——
-         * 人点了压缩，总得丢点东西；压到「只留最后一条」。
-         */
-        const retainTokens =
-            triggerTokens <= 0 ? (force ? 1 : undefined) : totalTokens > triggerTokens ? triggerTokens : 1;
+        const keepTurns = budget.keepTurns;
         const rangeOpts = {
             windowTokens: windowTokens ?? 0,
-            force,
+            // 不传 force：上面那个 if 已经用它跳过了触发线早退；切点完全由 keepTurns 决定 ——
+            // 不再有「force 时至少多丢一轮」的旁路（否则「保 N 轮」会被 force 破坏）。
             costOf: (_message: CompactableMessage, index: number) => costOf(entries[index]!),
-            // 触发线与目标：上限既是「什么时候压」也是「压到多少」
             ...(triggerTokens > 0 ? { triggerTokens } : {}),
-            ...(retainTokens === undefined ? {} : { retainTokens }),
+            ...(keepTurns > 0
+                ? { retainTokens: retainTokensForTurns(entries, keepTurns) }
+                : { dropAll: true }),
             skipRetainedCheck: true,
         };
         const range = selectCompactableRange(messages, rangeOpts);
         if (range === null || range.cut <= 0) return null;
+        const removedEntries = entries.slice(0, range.cut);
+        // 被丢的全是旧的压缩说明（`note`）= 没有新的东西可丢（再压一次也是同样的说明）
+        // ⇒ 不压。否则「保留 N 轮」压完后再触发一次，会反复丢 note 再补 note（空转）。
+        if (removedEntries.every((entry) => entry.origin === 'note')) return null;
         return {
             entries: entries.slice(range.cut),
             dropped: range.cut,
-            removedEntries: entries.slice(0, range.cut),
+            removedEntries,
             summarized: false,
         };
     },
@@ -659,9 +657,9 @@ export function selfcheckInstruction(
     return [
         trigger === 'auto'
             ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
-                  `较老的历史已经折叠掉了（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`
+                  `较老的历史已经折叠掉了（折叠 ${dropped} 条，按设置的保留轮次压的），你不需要再压缩。`
             : `[压缩已完成] 系统指令：用户点了「压缩」，这次**不生成摘要** —— 较老的历史已经折叠掉了` +
-                  `（折叠 ${dropped} 条，历史已压到压缩上限以内），你不需要再压缩。`,
+                  `（折叠 ${dropped} 条，按设置的保留轮次压的），你不需要再压缩。`,
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
         '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',

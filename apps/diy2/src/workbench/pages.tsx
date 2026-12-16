@@ -182,6 +182,11 @@ function openModelSettings(): void {
     navigate(SETTINGS_SECTIONS.model.address);
 }
 
+/** 上下文面板里的「压缩配置」入口：跳到设置 → 压缩页（保留轮次 / 触发线在那里改） */
+function openCompactSettings(): void {
+    navigate(SETTINGS_SECTIONS.compact.address);
+}
+
 // ── 视图 ────────────────────────────────────────────────────────────────────────
 
 /**
@@ -202,6 +207,7 @@ function ChatBody() {
                 taskPanel={false}
                 bar="host"
                 onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
             />
         </div>
     );
@@ -228,6 +234,7 @@ function TraceBody() {
                 bar="host"
                 view="trace"
                 onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
             />
         </div>
     );

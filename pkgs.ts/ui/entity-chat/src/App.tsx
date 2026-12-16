@@ -82,6 +82,7 @@ export function App({
     bar = 'self',
     onManageRoles,
     onOpenModelSettings,
+    onOpenCompactSettings,
     view,
 }: {
     sidebar?: boolean;
@@ -99,6 +100,8 @@ export function App({
     onManageRoles?: () => void;
     /** 会话模型面板里「缺省模型」链接：打开宿主的缺省模型配置页 */
     onOpenModelSettings?: () => void;
+    /** 上下文面板里「压缩配置」入口：打开宿主的「设置 → 压缩」页 */
+    onOpenCompactSettings?: () => void;
     /**
      * 对话区顶部那条（表面切换 + 房间菜单）谁来画。
      *
@@ -165,9 +168,10 @@ export function App({
                     chat={chat}
                     onManageRoles={onManageRoles}
                     {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
+                    {...(onOpenCompactSettings === undefined ? {} : { onOpenCompactSettings })}
                 />
             ),
-        [chat, onManageRoles, onOpenModelSettings],
+        [chat, onManageRoles, onOpenModelSettings, onOpenCompactSettings],
     );
 
     const toggleSidebar = React.useCallback(() => {
