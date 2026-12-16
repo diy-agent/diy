@@ -29,6 +29,7 @@ import {
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
+import { guardProvider, rulesProvider } from '@diy-agent/tools';
 
 import type { ApiHelpItem } from '@diy-agent/code-runtime';
 
@@ -532,6 +533,10 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
             key: 'skills',
             provide: () => skillsValue(),
         },
+        // 模版节（回 2026-12-16，u28）：正文在 `@diy-agent/tools` 的 system-sections
+        // （依赖倒置：provider 放对应包，这里只挂 key）
+        rulesProvider(),
+        guardProvider(),
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
         apiProvider(opts.apiHelp),

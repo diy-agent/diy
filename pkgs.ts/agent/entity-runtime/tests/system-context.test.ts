@@ -149,6 +149,16 @@ describe('buildChatSystemContext', () => {
     });
 });
 
+describe('模版节 rules / guard（u28：从 #73 删掉的模版里找回来）', () => {
+    it('vars 里有 rules / guard 正文（provider 在 @diy-agent/tools，entity-runtime 只挂 key）', () => {
+        const text = buildChatSystemContext({ cwd: tmp() });
+        expect(text).toContain('  rules: |-');
+        expect(text).toContain('  guard: |-');
+        expect(text).toContain('对话 ≤5 行');
+        expect(text).toContain('生产实例（数据根 ~/.diy2）等于宿主，绝不可杀');
+    });
+});
+
 describe('createChatContext：任务字段是变量单元（改正文不重建 system）', () => {
     it('任务 body/state 进 system；改一个字段只走 user 增量', () => {
         const repo = tmp();
