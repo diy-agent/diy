@@ -77,9 +77,9 @@ worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目
 - **非生产拒绝生产数据根**：`--home ~/.diy2` 在 dev 入口直接报错（`--allow-prod-home` 才放行）。
   非生产也**不吃**记录里的 5192 —— 那会把生产门牌占住。
 - **非生产没给 `--home` → 报错退出**：不按 launch 推导（那条回落会把数据根放进产物树，`clean` 一跑就删库）。
-- **自动续跑（重投未投递消息）只给真生产**：`--resume auto|off`，缺省 = `mode=production` 且
-  `home=~/.diy2` 才 `auto`，lab / test / `--home` 沙箱一律 `off`。理由：沙箱的库常是**生产库副本**，
-  副本里带着 `deliveries(pending|working)`，一续跑就把同一件事再执行一遍（两头各改一遍同一个仓库）。
+- **不自动续跑（默认 `--resume off`）**（2026-12-16 用户裁：禁止自动启动会话）：启动后由恢复清单
+  （界面标题栏提示卡）列出「上次重启断掉的」让人勾选恢复；显式 `--resume auto` 才自动，且只认
+  `interruptedByChat(bootAt)`（不再拿 `pendingByChat()` 全量——那会把几天前就停掉的历史脏行也叫起来跑）。
 
 实例在启动时**自报**到 `~/.diy/dev/apps/<pid>.json`（与 diy-app / workbench 同一张表，
 口径来自 `@diy-agent/dev-paths`）：dev 启动器、remote 发现、`./sha.sh list` 都读它。

@@ -373,8 +373,8 @@ const supervisor = superviseOnBoot(config, (line) => {
 // 重活再慢慢做」—— 用户在 UI 里看到的是实例已经可用，而不是一屏启动期错误日志。
 // 后台跑、不 await：它是串行背景活（可能跑很久），启动不等它
 // （迁移态没有 app：等迁完在 onDone 里 resume）
-// **沙箱不续跑**：数据根不是真生产（lab / test / --home 沙箱）时缺省 off，
-// 否则生产库副本里的未投递消息会被这边再跑一遍（见 config.ts::resolveResume）。
+// **默认 off（2026-12-16 用户裁：禁止自动启动会话）**：启动后由恢复清单（界面标题栏）
+// 列出「上次重启断掉的」让人勾选；显式 --resume auto 才自动（见 config.ts::resolveResume）。
 const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);

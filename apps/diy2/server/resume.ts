@@ -5,7 +5,8 @@
 // 被两个实例各跑一遍 —— 而且 lab 那边**不知道自己和生产撞了**（各自一份会话副本、
 // 各自一套 worktree 认知）。表现是「两个 bot 在动同一个分支」。
 //
-// 判据与缺省在 `config.ts::resolveResume`：真生产 auto，其余 off；`--resume auto|off` 可覆盖。
+// 判据与缺省在 `config.ts::resolveResume`：缺省 off（2026-12-16 用户裁「禁止自动启动会话」）；
+// 显式 `--resume auto` 才自动。默认路径是「恢复清单列出来让人勾选」，不走这里。
 // 这里只负责两件小事：**执行**（off 就不点火）与**一行解释**（off 时告诉人怎么开）。
 //
 // 两者分开的理由：解释是「本实例的策略」，一个进程只说一次；执行可能被调多次
@@ -20,21 +21,22 @@ export interface RecoverableActor {
 }
 
 /**
- * 启动续跑要**认领哪些房间**：库里有未完结投递（`pending` / `working`）的那些。
+ * 启动续跑要**认领哪些房间**：只认 `store.interruptedByChat(bootAt)` 那份账
+ * （「上次重启断掉的」——pending 是上进程没投出去的，working 是上进程还开着轮的）。
  *
  * 为什么不能直接拿内存里的 `bots` 表（#119，2026-12-16 事故）：actor 是懒建的（2026-12-08），
- * 启动那一刻 `bots` 是**空的** → `recoverAll(bots)` 一个房间也没遍历到，重启前被打断的轮
- * 全部停在 `working` 不动（真库实测：重启后 #106 / #108 的投递没人续跑，等打开房间才动）。
- * 这里按库问「谁还有活」（`pendingByChat`），再让宿主 `actorOf` 按需把 actor 懒建出来 ——
- * 没有未完结投递的房间**不构造 actor**（懒建的收益照旧）。
- * actor 取不到（房间已被删）的跳过，不让一条脏行拖住其余。
+ * 启动那一刻 `bots` 是**空的** → `recoverAll(bots)` 一个房间也没遍历到。
+ * 为什么也不能拿 `pendingByChat()`（同一天更早的那版修法）：它把**历史脏行**也数进来
+ * （几天前就停掉、投递行还挂着 `working` 的，实测 9 个被一次重启全叫起来跑）——
+ * 「上次重启断掉的」只有 `interruptedByChat` 分得清。
+ * 宿主 `actorOf` 按 chatId 懒建 actor（没活的房间不构造）；取不到（房间已删）的跳过。
  */
 export function recoverTargets(
-    store: { pendingByChat: () => Record<string, number> },
+    interrupted: Record<string, number>,
     actorOf: (chatId: string) => RecoverableActor | undefined,
 ): Array<readonly [string, RecoverableActor]> {
     const entries: Array<readonly [string, RecoverableActor]> = [];
-    for (const chatId of Object.keys(store.pendingByChat())) {
+    for (const chatId of Object.keys(interrupted)) {
         const actor = actorOf(chatId);
         if (actor !== undefined) entries.push([chatId, actor]);
     }
@@ -44,7 +46,7 @@ export function recoverTargets(
 /** `off` 时的解释（`auto` 返回 null = 没什么好说的）。入口启动时打一次。 */
 export function resumeNotice(config: Diy2Config): string | null {
     if (config.resume !== 'off') return null;
-    return '不自动恢复未投递消息（沙箱缺省；要像生产那样续跑加 --resume auto）';
+    return '不自动续跑未投递消息（默认：启动后由恢复清单列出来让人勾选；要自动续跑加 --resume auto）';
 }
 
 /**

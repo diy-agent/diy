@@ -119,25 +119,21 @@ describe('resolveHome', () => {
 describe('resolveResume（启动续跑缺省）', () => {
     const sandbox = () => tmp();
 
-    it('真生产（production + 生产数据根）才 auto', () => {
-        expect(resolveResume({ mode: 'production', home: prodHome() })).toBe('auto');
-    });
-
-    it('lab / test / 沙箱一律 off（库常是生产副本，续跑会重跑同一任务）', () => {
+    it('缺省一律 off —— 真生产根也不例外（2026-12-16 用户裁：禁止自动启动会话）', () => {
+        expect(resolveResume({ mode: 'production', home: prodHome() })).toBe('off');
         expect(resolveResume({ mode: 'development', home: sandbox() })).toBe('off');
         expect(resolveResume({ mode: 'test', home: sandbox() })).toBe('off');
-        // 生产入口 + 沙箱数据根：仍然不是真生产
         expect(resolveResume({ mode: 'production', home: sandbox() })).toBe('off');
-        // dev 入口显式放行生产根：按数据根判就是生产，但 env 不是 production → 仍 off
         expect(resolveResume({ mode: 'development', home: prodHome() })).toBe('off');
     });
 
-    it('显式 --resume 覆盖缺省（两边都能开都能关）', () => {
+    it('只有显式 --resume auto 才自动；显式 off 仍 off', () => {
+        expect(resolveResume({ mode: 'production', home: prodHome(), explicit: 'auto' })).toBe('auto');
         expect(resolveResume({ mode: 'development', home: sandbox(), explicit: 'auto' })).toBe('auto');
         expect(resolveResume({ mode: 'production', home: prodHome(), explicit: 'off' })).toBe('off');
     });
 
-    it('resolveConfig 把它接到 resume 字段上', async () => {
+    it('resolveConfig 把它接到 resume 字段上（缺省 off）', async () => {
         const dir = tmp();
         const config = await resolveConfig({ mode: 'development', overrides: { home: dir } });
         expect(config.resume).toBe('off');

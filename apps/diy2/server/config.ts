@@ -67,7 +67,7 @@ export interface ConfigOverrides {
     // 手工压缩在 UI 上按「保留最近几轮」调（2026-11-25 对齐 diy1 的 keepRounds）。
     /** 显式放行生产数据根（只给 dev 入口用；生产入口不需要） */
     allowProdHome?: boolean | undefined;
-    /** 启动后要不要自动恢复未投递消息（`--resume auto|off`）；缺省见 `resolveResume` */
+    /** 启动后要不要自动恢复未投递消息（`--resume auto|off`）；缺省 off（见 `resolveResume`） */
     resume?: ResumeMode | undefined;
     /** 显式 UI 产物目录（调试用；缺省 `<buildRoot>/web`，不存在 = 不提供静态） */
     webDir?: string | undefined;
@@ -115,7 +115,7 @@ export interface Diy2Config {
     workDir: string;
     /** UI 产物目录；undefined = 不提供静态服务（开发期交给 vite） */
     webDir: string | undefined;
-    /** 启动时自动恢复未投递消息：auto = 恢复（生产缺省）；off = 不恢复（沙箱缺省） */
+    /** 启动时自动恢复未投递消息：auto = 恢复；off = 不恢复（**缺省**，2026-12-16 用户裁「禁止自动启动会话」） */
     resume: ResumeMode;
     /**
      * 数据根本身就是生产根（`isProdHome`）。
@@ -328,22 +328,18 @@ export function resolveHome(opts: {
 }
 
 /**
- * 自动恢复的裁决：显式 `--resume` 优先；否则**只有真生产那份数据根**才恢复。
+ * 自动续跑的裁决：**缺省 off**（2026-12-16 用户裁「禁止自动启动会话」）。
  *
- * 为什么缺省按数据根判、而不是只看 env：lab / test 的库经常是**生产库副本**（`cp ~/.diy2/diy2.db
- * run/diy2/lab/`），副本里带着 `deliveries(state=pending|working)` —— 进程一起来就把它们重投一遍，
- * 于是同一件事被两个实例各跑一遍（lab 不知道 prod 也在跑），两边还各写各的会话副本。
- * 反过来 `diy2 web --home run/diy2/lab`（生产入口 + 沙箱数据）同样不是真生产，也该关。
+ * 为什么不再按「真生产 auto」：`pendingByChat()` 分不清「上次重启打断的」与「几天前就停掉、
+ * 投递行还挂着的」—— 2026-12-16 实测一次重启把 9 个早就停掉的会话一个个叫起来跑
+ * （01a21533 等，全是历史脏行）。「上次重启断掉」的账只有 `store.interruptedByChat(bootAt)`
+ * 分得清，那份清单由界面（`diy2.recovery.list` + 标题栏提示卡）列出来让人勾选恢复。
  *
- * 真生产（`~/.diy2`）不受影响：机器上通常只有它一个实例，崩溃后续跑正是要的行为。
+ * 显式 `--resume auto` 仍可开自动续跑 —— 认领也走 `interruptedByChat`（只上次重启断掉的）。
+ * `mode` / `home` 仍收着（调用点与测试说得出语境），但缺省不再看它们。
  */
-export function resolveResume(opts: {
-    mode: Diy2Env;
-    home: string;
-    explicit?: ResumeMode | undefined;
-}): ResumeMode {
-    if (opts.explicit !== undefined) return opts.explicit;
-    return opts.mode === 'production' && isProdHome(opts.home) ? 'auto' : 'off';
+export function resolveResume(opts: { mode?: Diy2Env; home?: string; explicit?: ResumeMode | undefined }): ResumeMode {
+    return opts.explicit ?? 'off';
 }
 
 /**

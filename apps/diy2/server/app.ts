@@ -297,6 +297,14 @@ let stopSnapshotRefresh: (() => void) | undefined;
 /** chatId → 聚合根（房间的领域对象） */
 let bots = new Map<string, BotRuntime>();
 /**
+ * 本 app 的装配时刻：恢复清单（`diy2.recovery.list`）与自动续跑（`resume()`）只认**早于它**的账
+ * （`store.interruptedByChat`）。
+ *
+ * 为什么是模块级而不是 `createDiy2App` 的局部量：`resume()` 是模块级函数（要用 `chatOf`）；
+ * 一个进程里可能起多个 app（测试），每次装配重写这个值。
+ */
+let appBootAt = Date.now();
+/**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
  */
@@ -951,12 +959,14 @@ async function resume(): Promise<void> {
      *
      * 单个房间失败/超时不影响其余：recover 内部已逐条兜住，这里再兜一层房间级。
      *
-     * **按库里的未完结投递认领房间，不能遍历 `bots`**（#119，2026-12-16）。
-     * actor 2026-12-08 起懒建，启动这一刻 `bots` 是空的 → `recoverAll(bots)` 零个房间，
-     * 重启时被打断的轮全停在 `working` 没人续跑（各任务页于是「什么都没提示就停了」）。
-     * 谁还有活问库（`pendingByChat`），`chatOf` 按需把 actor 建出来；没活的房间继续懒着。
+     * **按 `interruptedByChat(appBootAt)` 认领房间**（#119，2026-12-16）：
+     *   · 不能遍历 `bots`：actor 2026-12-08 起懒建，启动这一刻 `bots` 是空的（一个也没有）；
+     *   · 也不能用 `pendingByChat()`：它把历史脏行也数进来（几天前就停掉、投递行还挂
+     *     `working` 的，实测一次重启把 9 个早停会话全叫起来跑）；「上次重启断掉的」
+     *     只有 `interruptedByChat(bootAt)` 分得清（与恢复清单同一份判据）。
+     * 默认 `resume` 是 off（见 config.ts::resolveResume），这里只在显式 `--resume auto` 时走。
      */
-    await recoverAll(recoverTargets(store, chatOf), (chatId, error) => {
+    await recoverAll(recoverTargets(store.interruptedByChat(appBootAt), chatOf), (chatId, error) => {
         log.warn('续跑房间失败', { chatId, error: (error as Error).message });
     });
 }
@@ -1633,13 +1643,8 @@ export async function createDiy2App(opts: {
 }): Promise<Diy2App> {
     const monitorOf = opts.monitor ?? ((): MonitorConfig | null => monitorConfigOf(process.env, config));
 
-    /*
-     * 本 app 的启动时刻：恢复清单只认**早于它**的账（`store.interruptedByChat`）。
-     *
-     * 为什么取在装配时刻而不是模块加载时刻：一个进程里可能起多个 app（测试就是），
-     * 每个 app 的「上次」都是它自己之前的那份进程。
-     */
-    const appBootAt = Date.now();
+    // 本 app 的启动时刻：恢复清单与自动续跑只认**早于它**的账（见模块级 `appBootAt`）
+    appBootAt = Date.now();
 
     config = opts.config;
     tracing = opts.tracing;
