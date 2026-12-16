@@ -362,6 +362,11 @@ export function ContextPanel({
                                             </button>
                                             {showEstimate && (
                                                 <div className="mt-1 space-y-0.5 pl-4 tabular-nums text-muted-foreground/60">
+                                                    {/* 跟着轮次滑条变的就是这两个数：明写出来（钱数四舍五入后经常看着一样） */}
+                                                    <div>
+                                                        折叠 {fmt(estimate.foldTokens)} tok · 保留{' '}
+                                                        {fmt(estimate.retainedTokens)} tok
+                                                    </div>
                                                     <div>
                                                         {summarize
                                                             ? `压缩 ≈ ${estimate.summaryCostCached === undefined ? '—' : moneyText(estimate.summaryCostCached)}（缓存） / ${estimate.summaryCostUncached === undefined ? '—' : moneyText(estimate.summaryCostUncached)}`
