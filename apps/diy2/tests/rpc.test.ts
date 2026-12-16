@@ -265,14 +265,10 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('批次（当前工作包）：开批 → 收批按批号 · todo 没勾完不许收 · 踢出的回池', async () => {
+    it('批次（2026-12-16）：batches.upsert 开 active 批 → 需求全 done 才能验收 · 踢出移走不关', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
-            /*
-             * 2026-12-12 批次成为独立实体：批级内容（plan / todos / accept / invariant / git）
-             * 只落在批上，收批按**批号**；unit 只回答「要什么」。
-             */
             const seed = openStore(join(home, 'diy2.db'));
             const id = { a1: '', a2: '', a3: '' };
             try {
@@ -283,16 +279,18 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
 
-            // 开批：这一批两条（有序）+ 一条统一 todo（还没勾）
+            // 开批（batches.upsert，直接 active）：两条（有序）+ plan / todos / memo
             const opened = await binding.invoke<unknown, { batch: { id: string; requirements: string[] } }>(
-                'diy2.units.batch.save',
+                'diy2.batches.upsert',
                 {
                     input: {
                         id: 'task:t-001',
                         title: '表格重做',
+                        status: 'active',
                         requirements: [id.a2, id.a1],
                         plan: '改 TraceLedger.tsx',
                         todos: [{ text: '列做完' }],
+                        memo: '记一笔',
                         accept: '打开执行视图看一眼',
                         invariant: '基座不认识插件',
                         git: { worktree: '/tmp/wt', branch: 'unit-batch' },
@@ -300,52 +298,54 @@ describe('/rpc 房间事件流', () => {
                 },
             );
             expect(opened.batch.id).toBe('1');
-            // 顺序是信息（不是集合）
             expect(opened.batch.requirements).toEqual([id.a2, id.a1]);
 
-            // 同一任务第二批被拒（一个任务同时只有一批）
+            // 同一任务第二批 active 被拒
             await expect(
-                binding.invoke('diy2.units.batch.save', { input: { id: 'task:t-001', title: '第二批' } }),
+                binding.invoke('diy2.batches.upsert', { input: { id: 'task:t-001', title: '第二批', status: 'active' } }),
             ).rejects.toThrow();
 
-            // 踢出：那条回池子，批里只剩一条
+            // 踢出：那条从批里移走，不关
             const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
                 'diy2.units.batch.remove',
                 { input: { id: 'task:t-001', unit: id.a2 } },
             );
             expect(kicked.batch.requirements).toEqual([id.a1]);
 
-            // todo 还没勾完 → 收批被拒
-            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001' } })).rejects.toThrow();
+            // 需求还是 open → 验收被拒
+            await expect(binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: '1' } })).rejects.toThrow(
+                /没标完成/,
+            );
 
-            // 勾上再收：批内那条关掉、批变 closed，池子里的与踢出的都不动
-            await binding.invoke('diy2.units.batch.save', {
-                input: { id: 'task:t-001', batchId: '1', todos: [{ text: '列做完', done: true }] },
-            });
+            // bot 把需求标 done（工具那条路；这里直接改库模拟）→ 人点验收
+            const seed2 = openStore(join(home, 'diy2.db'));
+            try {
+                const unit = seed2.unitOf('task:t-001', id.a1)!;
+                seed2.saveUnit({ taskId: 'task:t-001', id: id.a1, requirement: unit.requirement, status: 'done' });
+            } finally {
+                seed2.db.close();
+            }
             const accepted = await binding.invoke<unknown, { batch: { status: string }; closed: string[] }>(
-                'diy2.units.acceptBatch',
+                'diy2.batches.accept',
                 { input: { id: 'task:t-001', batch: '1' } },
             );
             expect(accepted.closed).toEqual([id.a1]);
             expect(accepted.batch.status).toBe('closed');
 
-            // 账本带着「当前批次」一起回（服务端在 board 上多挂一个 `batch` 字段）
             const board = await binding.invoke<unknown, UnitBoard & { batch?: unknown }>('diy2.units.list', {
                 input: { id: 'task:t-001' },
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
             expect(byId.get(id.a1)!.status).toBe('closed');
             expect(byId.get(id.a3)!.status).toBe('open');
-            // 被踢出的那条从没被关过（踢出 ≠ 取消）
             expect(byId.get(id.a2)!.status).toBe('open');
-            // 收完这批 → 账本上不再挂当前批次
             expect(board.batch ?? null).toBeNull();
         } finally {
             transport.close();
         }
     });
 
-    it('批注（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡收批', async () => {
+    it('批注（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡验收', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -356,38 +356,39 @@ describe('/rpc 房间事件流', () => {
             } finally {
                 seed.db.close();
             }
-            await binding.invoke('diy2.units.batch.save', {
-                input: { id: 'task:t-001', title: '这批', requirements: [unitId] },
+            await binding.invoke('diy2.batches.upsert', {
+                input: { id: 'task:t-001', title: '这批', status: 'active', requirements: [unitId] },
             });
 
-            // ① 人写一条批注（RPC 这条链：写库、回批次）
+            // ① 人写一条批注（RPC：写库、回批次）
             const written = await binding.invoke<unknown, { ok: boolean; batch: { notes?: Array<{ id: string; state: string }> } }>(
-                'diy2.units.batch.annotate',
-                { input: { id: 'task:t-001', text: '文件名不对' } },
+                'diy2.batches.annotate',
+                { input: { id: 'task:t-001', batch: '1', text: '文件名不对' } },
             );
             expect(written.batch.notes).toEqual([expect.objectContaining({ id: 'n1', state: 'todo' })]);
 
-            // ② 还有批注没收 ⇒ 收批被拒（同「有待改就不给收」口径）
-            await expect(binding.invoke('diy2.units.acceptBatch', { input: { id: 'task:t-001' } })).rejects.toThrow(
+            // ② 还有批注没收 ⇒ 验收被拒
+            await expect(binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: '1' } })).rejects.toThrow(
                 /批注/,
             );
 
-            // ③ bot 盖章走工具那条路（这里直接改库模拟）→ 人收掉，从「check」变「done」
+            // ③ bot 盖章（工具那条路，这里直接改库模拟）→ 人收掉，从 check 变 done
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
                 seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv');
+                seed2.saveUnit({ taskId: 'task:t-001', id: unitId, requirement: '批内·甲', status: 'done' });
             } finally {
                 seed2.db.close();
             }
             const resolved = await binding.invoke<unknown, { batch: { notes?: Array<{ state: string }> } }>(
-                'diy2.units.batch.resolveNote',
-                { input: { id: 'task:t-001', noteId: 'n1' } },
+                'diy2.batches.resolveNote',
+                { input: { id: 'task:t-001', batch: '1', noteId: 'n1' } },
             );
             expect(resolved.batch.notes?.[0]?.state).toBe('done');
 
-            // ④ 收掉之后：todo 本来就是空的 ⇒ 收批通过
-            const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.units.acceptBatch', {
-                input: { id: 'task:t-001' },
+            // ④ 收掉之后：批注清空 + 需求全 done ⇒ 验收通过
+            const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
+                input: { id: 'task:t-001', batch: '1' },
             });
             expect(accepted.closed).toEqual([unitId]);
         } finally {
