@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { load } from 'js-yaml';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
 import { unitBoard } from '@diy-agent/work';
@@ -375,16 +376,34 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
 });
 
 describe('instructionsOf', () => {
-    it('没有 systemContext 时：身份 + persona + 工具提示 + **产品级输出约定**', () => {
-        // 约定是 2026-11-30 加的（地址写法那种「所有 bot 都该守」的规矩不能只躺在知识库里）
-        expect(instructionsOf({ botName: '小满', persona: '产品视角。' })).toBe(
-            `你是「小满」，这个实体的专属 bot。\n产品视角。\n回答简洁；需要时间时调用 get_time 工具。\n${OUTPUT_CONVENTIONS}`,
-        );
+    it('整份是 YAML：identity / persona / tools / conventions 各占顶层键（没有裸散文）', () => {
+        const text = instructionsOf({ botName: '小满', persona: '产品视角。' });
+        expect(load(text)).toEqual({
+            identity: '你是「小满」，这个实体的专属 bot。',
+            persona: '产品视角。',
+            tools: '回答简洁；需要时间时调用 get_time 工具。',
+            conventions: OUTPUT_CONVENTIONS,
+        });
     });
 
-    it('有 systemContext 时插在 persona 与工具提示之间（约定永远在最后）', () => {
-        const text = instructionsOf({ botName: 'a', persona: 'p', systemContext: 'RULES', toolsHint: 'T' });
-        expect(text).toBe(`你是「a」，这个实体的专属 bot。\np\nRULES\nT\n${OUTPUT_CONVENTIONS}`);
+    it('systemContext（上下文信封 YAML）接在静态段之后，整份仍可解析', () => {
+        const envelope = 'help:\n  about: RULES\nvars:\n  task:\n    state: open';
+        const text = instructionsOf({ botName: 'a', persona: 'p', systemContext: envelope, toolsHint: 'T' });
+        expect(load(text)).toEqual({
+            identity: '你是「a」，这个实体的专属 bot。',
+            persona: 'p',
+            tools: 'T',
+            conventions: OUTPUT_CONVENTIONS,
+            help: { about: 'RULES' },
+            vars: { task: { state: 'open' } },
+        });
+    });
+
+    it('systemNote 进顶层 context: 块标量；空 persona 整键缺席', () => {
+        const text = instructionsOf({ botName: 'a', persona: '  ', systemNote: '当前处于「数据迁移态」。\n待迁移 2 项' });
+        const parsed = load(text) as Record<string, unknown>;
+        expect(parsed['persona']).toBeUndefined();
+        expect(parsed['context']).toBe('当前处于「数据迁移态」。\n待迁移 2 项');
     });
 
     it('输出约定里钉住最要紧的一条：地址要裸写、别裹强调/反引号/中文括号', () => {

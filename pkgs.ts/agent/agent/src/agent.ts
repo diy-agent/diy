@@ -21,6 +21,7 @@ import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } fr
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
 import { endChildSpan, startChildSpan } from './tracing';
+import { toYaml } from '@diy-agent/context';
 import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
 import {
@@ -77,10 +78,16 @@ export interface RunOptions {
     /** 系统提示里关于工具的一句话（房间知道自己给了哪些能力） */
     toolsHint?: string;
     /**
-     * 规则上下文（AGENTS.md 链 + 知识库索引）：由房间在构造时组装一次，session 每轮复用。
-     * 不传 = 只有 persona（测试 / 无工作目录的房间）。
+     * 上下文信封的 YAML 片段（`help:` + `vars:`；由 `ContextSession.system` 渲染）——
+     * 与 `instructionsOf()` 的静态段拼成**一份合法 YAML**（system 消息）。
+     * 不传 = 只有静态段（测试 / 无工作目录的房间）。
      */
     systemContext?: string;
+    /**
+     * 可选的情境说明（自由文本，如迁移态的当前状态）→ system YAML 的顶层 `context:` 块标量。
+     * 不要用它放规则（规则是 `systemContext` 信封里的变量）。
+     */
+    systemNote?: string;
     /**
      * 本步的变量增量（vars 信封）：**每一步都取一次**，与「人说话 / 恢复 /  agent 间结论」
      * 的时机无关。返回空串 = 这一步什么都没变（不注入）。
@@ -236,25 +243,37 @@ export const OUTPUT_CONVENTIONS = [
     '· 服务地址后面补一句用途与怎么停。',
 ].join('\n');
 
+/** 没有工具时 system 里的工具段默认值（测试 / 无目录房间） */
+const DEFAULT_TOOLS_HINT = '回答简洁；需要时间时调用 get_time 工具。';
+
 /**
  * system 的唯一拼装点（纯函数，便于单测）。
  *
- * 顺序：身份 → persona → 规则上下文 → 工具提示 → **产品级输出约定**。
- * 空段跳过（约定段固定非空）。约定放最后：它声明了「冲突时以这里为准」，位置在后才像"最后拍板"。
+ * **整份 system 是一份合法 YAML**（2026-12-16 用户裁：不许有裸散文，每段都有自己的顶层键）：
+ *   - 静态段（这里拼）：`identity` → `persona` → `context` → `tools` → `conventions`；
+ *   - 上下文信封（`systemContext`，由 `@diy-agent/context` 的会话渲染）：`help` → `vars`。
+ * 空的可选段（persona / context / systemContext）整键缺席 —— 缺席 ≠ 空串。
+ * 这些键的中文字段说明由 context 的 `buildHelpDoc` 从 zod（`SystemSectionsSchema`）派生。
  */
 export function instructionsOf(opts: {
     botName: string;
-    persona: string;
+    persona?: string;
+    /** 上下文信封的 YAML 片段（`help:` + `vars:`）—— 原样接在静态段后面 */
     systemContext?: string;
+    /** 可选的情境说明（自由文本）→ 顶层 `context:` 块标量（如迁移态说明） */
+    systemNote?: string;
     toolsHint?: string;
 }): string {
-    return [
-        `你是「${opts.botName}」，这个实体的专属 bot。`,
-        opts.persona,
-        opts.systemContext ?? '',
-        opts.toolsHint ?? '回答简洁；需要时间时调用 get_time 工具。',
-        OUTPUT_CONVENTIONS,
-    ]
+    const head: Record<string, string> = {
+        identity: `你是「${opts.botName}」，这个实体的专属 bot。`,
+    };
+    if (opts.persona !== undefined && opts.persona.trim() !== '') head['persona'] = opts.persona;
+    if (opts.systemNote !== undefined && opts.systemNote.trim() !== '') head['context'] = opts.systemNote;
+    const tail: Record<string, string> = {
+        tools: opts.toolsHint ?? DEFAULT_TOOLS_HINT,
+        conventions: OUTPUT_CONVENTIONS,
+    };
+    return [toYaml(head), toYaml(tail), (opts.systemContext ?? '').trim()]
         .filter((part) => part !== '')
         .join('\n');
 }
@@ -362,6 +381,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         botName: options.bot.name,
         persona: options.bot.persona,
         ...(options.systemContext === undefined ? {} : { systemContext: options.systemContext }),
+        ...(options.systemNote === undefined ? {} : { systemNote: options.systemNote }),
         ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
     });
     /**

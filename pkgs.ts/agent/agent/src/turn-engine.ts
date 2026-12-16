@@ -321,8 +321,10 @@ export interface SessionDeps {
     /** 房间装配的工具（不传 = 内置 get_time） */
     tools?: ToolSet;
     toolsHint?: string;
-    /** 规则上下文（AGENTS.md 链 + 知识库索引）；房间构造时组装一次，session 每轮复用 */
+    /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
     systemContext?: string;
+    /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */
+    systemNote?: string;
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
     onRawRequest?: RawRequestSink;
     /** 每步的变量增量（由房间的 ContextSession 提供；与触发时机无关） */
@@ -1580,6 +1582,7 @@ export class TurnEngine {
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
                     ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+                    ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
                     /*
