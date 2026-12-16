@@ -206,6 +206,8 @@ export function buildDelivery(
      * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
      */
     units?: readonly ContextPath[],
+    /** 「动词 → 入口」配方（help 段；缺省不发，见 `buildHelpDoc`） */
+    recipes?: readonly string[],
 ): Delivery {
     const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
@@ -235,7 +237,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, candidates, helps);
+    const env = varsEnvelope(tree, places, candidates, helps, recipes);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,

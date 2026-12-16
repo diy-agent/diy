@@ -77,6 +77,13 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      * “下一轮拿来比的单元”会对不上。
      */
     readonly units?: (globals: Record<string, unknown>) => readonly ContextPath[];
+    /**
+     * 「动词 → 入口」配方（help 段，一行动词一条）：宿主的**常用动作怎么做**。
+     *
+     * 为什么给宿主的入口：api 表、工具名这些是每个宿主自己才有的，机制层不知道；
+     * 配方进 help 而不是另起一段 instructions 的理：它和 help 一样是**结构说明**，且要前置。
+     */
+    readonly recipes?: readonly string[];
 }
 
 export interface ContextOpenResult {
@@ -127,7 +134,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         const globals = assembleFromProviders(opts.providers, opts.schema as T);
         const asObject = globals as unknown as Record<string, unknown>;
         const units = opts.units?.(asObject);
-        const delivery = buildDelivery(asObject, helps, units);
+        const delivery = buildDelivery(asObject, helps, units, opts.recipes);
         return { delivery, snapshot: { tree: delivery.tree, valueHashes: delivery.valueHashes }, units };
     }
 

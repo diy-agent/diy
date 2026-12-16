@@ -12,6 +12,7 @@ import { JOURNAL_KINDS, type JournalKind } from '@diy-agent/entity-runtime';
 export function journalTool(onJournal: (input: { kind: JournalKind; text: string; unit?: string }) => void) {
     return tool({
         description:
+            '**何时用**：要留下决策 / 踩坑 / 评审结论 / 进展 / 学到的东西时用。' +
             '记一条任务日志（append-only，一句话一条，不记流水账）：' +
             'decision=定了什么 / pitfall=踩了什么坑 / review=评审结论 / progress=里程碑 / learn=学到什么。' +
             '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `unit` 挂上去 —— ' +

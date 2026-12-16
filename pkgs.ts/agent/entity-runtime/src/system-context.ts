@@ -32,6 +32,7 @@ import { localISOString } from '@diy-agent/time';
 
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
+import { CHAT_RECIPES } from './chat-recipes';
 import type { SelfValue } from '@diy-agent/agent';
 import { unitsContextValue, type UnitBoard } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
@@ -517,6 +518,9 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatUnitsOf,
+        // 「动词 → 入口」配方（help.recipes）：每轮常驻（放在 about 后、vars 前）——
+        // 实验（2026-12-16）：一条配方把「建任务」从 23 次工具调用压到 4 次。
+        recipes: CHAT_RECIPES,
     });
 }
 

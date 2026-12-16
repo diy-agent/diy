@@ -94,8 +94,8 @@ export function batchTools(host: UnitHost): ToolSet {
     return {
         unit_batch: tool({
             description: [
+                '**何时用**：几条要一起做 / 一起验时用（第一件事是开一批，不是逐条改 unit）。',
                 '当前工作包（批次）：**批级内容的唯一写入口**（做法 / 统一的勾 / 一次验完的场景 / 跨条不变量 / git 现场）。',
-                '**什么时候用**：几条要一起做、一起验时 —— 第一件事是开一批（不是逐条改 unit）。',
                 '**别拿它干什么**：不要在这里写需求正文（那是 `unit_add` / `unit_update`）。',
                 '',
                 ACCOUNT_FLOW,

@@ -101,6 +101,7 @@ export function unitTools(host: UnitHost): ToolSet {
     return {
         unit_list: tool({
             description:
+                '**何时用**：要拿准某条 unit 的 id、或看账本快照（pool / counts / batch）时用。' +
                 '看这张账本的当前状态：`pool` 是待选池（一行一条：`- [>] #5 需求首行 (u5)`）、' +
                 '`counts` 是条数、`batch` 是当前批（含 todo 勾到哪、人的意见收了没）。' +
                 '**每轮的 system 上下文里已经有全量**（units 节），所以只在「要拿准某个 id」时才调它。' +
@@ -114,6 +115,7 @@ export function unitTools(host: UnitHost): ToolSet {
                 ...(toolReminder(host.remind ?? { prompt: false, envelope: false, tool: false }) === ''
                     ? []
                     : [toolReminder(host.remind as RemindMode)]),
+                '**何时用**：用户给了新需求、或需求变了时**第一步**用它（先把「要做成哪些东西」写下来）。',
                 '往账本里加条目：**一次调用 = 几条需求**（这件事要做的几条一次给全最好）。',
                 '**接到需求、或需求变了的时候，这是第一步** —— 先把「要做成哪些东西」写下来，再动手。',
                 '',
@@ -228,8 +230,8 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_update: tool({
             description:
+                '**何时用**：人把需求说变了、或这条要退回重做（`status: "open"`）时用。' +
                 '改一条 unit：需求正文（人改口径时照抄人的话）或状态。' +
-                '**什么时候用**：人把需求说变了、或这条要退回重做（`status: "open"`）。' +
                 '**别拿它干什么**：做法 / 勾 / 验收 / 人的意见都不在 unit 上 —— 那些用 `unit_batch`；' +
                 'bot **关不掉**一条需求（关闭权在人），要把活收回用 `unit_drop` 并写 reason。' +
                 '拿不准这条现在是什么，先 `unit_get`。',
@@ -286,8 +288,8 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_drop: tool({
             description:
+                '**何时用**：这条需求不做了 / 记错了 / 与别条重复时用（真删）。' +
                 '取消一条 unit：**从账本里真删掉**（账本只有一级，不牵连别的条目）。' +
-                '**什么时候用**：这条需求不做了 / 记错了 / 与别条重复。' +
                 '**别拿它干什么**：不是「这条做完了」（做完走收批），也不是「从这批移走」' +
                 '（那是 `unit_batch({ action: "kick" })`，条目回池、不删）。必须给 reason。',
             inputSchema: z.object({
@@ -315,8 +317,8 @@ export function unitTools(host: UnitHost): ToolSet {
 
         unit_get: tool({
             description:
+                '**何时用**：要复述 / 引用某条、或核对它到底是不是人说的那句时用。' +
                 '看一条 unit 的全文：需求正文、状态、它来自哪句人话、以及它在哪一批。' +
-                '**什么时候用**：要复述/引用某条、或核对它到底是不是人说的那句。' +
                 '**别拿它干什么**：批级内容（做法 / 勾 / 验收 / 人的意见）不在这条里 —— 看 `unit_batch`。',
             inputSchema: z.object({ id: z.string() }),
             execute: async ({ id }) => {

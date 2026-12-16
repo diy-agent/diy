@@ -49,6 +49,8 @@ export function buildTools(ctx: ToolsContext): ToolSet {
     const built: ToolSet = {
         read: tool({
             description:
+                // 触发句前置（2026-12-16 用户裁）：先一句「何时用」，再写是什么（四段结构照旧）。
+                '**何时用**：要看文件内容（带行号、可 offset 续读）时用。' +
                 // 四段结构（2026-12-12 u10，对齐 dsh 的"说清干什么 / 边界 / 与别的工具的分工"）：
                 // 一句话干什么 → 上限 → 分工（别用谁）→ 例子。缺的从来不是第一句，是后面两段。
                 '读取文件的文本内容（带行号；相对路径按项目目录解析）。' +
@@ -96,6 +98,7 @@ export function buildTools(ctx: ToolsContext): ToolSet {
          */
         write: tool({
             description:
+                '**何时用**：要新建整份文件、或整份覆盖时用。' +
                 '整文件写入（**新建**或**整份覆盖**；相对路径按项目目录解析）。' +
                 '**改几行不要用本工具** —— 那用 `edit`（否则整份重写、diff 一堆噪音）；只想看内容用 `read`。' +
                 `**父目录不存在会自动创建**（mkdir -p），这不是错误。` +
@@ -128,6 +131,7 @@ export function buildTools(ctx: ToolsContext): ToolSet {
             // ⚠️ 文案进 wire 的 tools 段（排在 system 之前）—— 改一个字节 = 整段前缀缓存作废（##519）。
             // 改这里 ⇒ 同步更新 tools-surface-golden 快照（那个 diff 就是「本次冷启一次」的签字）。
             description:
+                '**何时用**：只改文件里几处（局部替换）时用。' +
                 '对**单个已存在的文件**做局部替换（不要为了改几行就重写整个文件，那是 write 的事）。' +
                 '**改之前先 `read`**：oldText 必须逐字来自文件（含缩进与行尾空格），没读就写等于瞎猜。' +
                 'edits 是**有序**的：后一条基于前一条的结果匹配。每条 oldText 必须逐字来自文件且**唯一命中**' +

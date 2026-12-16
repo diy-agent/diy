@@ -59,6 +59,13 @@ describe('buildChatSystemContext', () => {
         expect(text).not.toContain('KB_BODY_ONLY');
     });
 
+    it('help 段带 recipes（动词 → 入口）', () => {
+        const text = buildChatSystemContext({ cwd: tmp() });
+        expect(text).toContain('recipes:');
+        expect(text).toContain('apiHelp()');
+        expect(text).toContain('api.tasks.create');
+    });
+
     it('没有 deviceHome 时不读设备级库（不出现 scope=global）', () => {
         const repo = tmp();
         seedKb(repo, 'rule/dev.md', '开发规则', [['a', 'x']]);

@@ -31,6 +31,7 @@ const ACTIONS = ['attach', 'update', 'drop'] as const;
 export function workArtifactTool(host: ArtifactHost) {
     return tool({
         description:
+            '**何时用**：用户说「这条是 X 的产物」「地址换了」「更新一下产物链接」，或你要挂 / 改产物时用。' +
             '维护这个任务的**工作产物清单**（lab 地址 / 阶段文档 / PR / 截图）。' +
             '落消息时宿主会自动认一批，但**归属经常落不到具体需求上**（实测 83/106 落在任务级）；' +
             '用户说「这条是 X 的产物」「lab 换端口了」「更新一下产物链接」时，用这个工具改，**不要只在正文里答应**。' +
