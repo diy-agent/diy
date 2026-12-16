@@ -195,32 +195,3 @@ describe('help 段：system 静态段的字段说明（identity / persona / cont
     });
 });
 
-describe('help.recipes（「动词 → 入口」配方）', () => {
-    const providers = [
-        { key: 'task', provide: () => ({ state: 'open', body: 'b' }) },
-        { key: 'self', provide: () => ({ tokens: 1 }) },
-    ];
-
-    it('缺省不发（没有 recipes 时 help 段不出现这个键）', () => {
-        const system = createContextSession({ providers, schema }).open().system;
-        expect(system).not.toContain('\n  recipes:');
-    });
-
-    it('给了 recipes ⇒ help 段里出现 recipes（排 about 后、vars 前）', () => {
-        const system = createContextSession({
-            providers,
-            schema,
-            recipes: ['建任务 → api.tasks.create({ projectId: "proj:diy", title, body })'],
-        }).open().system;
-        const at = (needle: string): number => system.indexOf(needle);
-        expect(system).toContain('  recipes:');
-        expect(system).toContain('建任务 → api.tasks.create');
-        expect(at('recipes:')).toBeGreaterThan(at('about:'));
-        expect(at('recipes:')).toBeLessThan(at('  vars:'));
-    });
-
-    it('空数组 = 不发（与缺省同口径）', () => {
-        const system = createContextSession({ providers, schema, recipes: [] }).open().system;
-        expect(system).not.toContain('\n  recipes:');
-    });
-});

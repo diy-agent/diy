@@ -148,6 +148,16 @@ export const AssembleGlobalsSchema = z.object({
     skills: z
         .record(z.string(), SkillSchema)
         .describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
+    api: z
+        .record(
+            z.string().describe('域（如 `chat` / `tasks` / `units`）'),
+            z.string().describe('这个域可调的方法路径（` · ` 分隔，如 `chat.chat · chat.wait`）'),
+        )
+        .optional()
+        .describe(
+            'code API 清单（RPC 方法，**随契约动态生成**）：run_code 里 `api.<路径>({...})` 调；' +
+                '说明 / 参数 / 返回看 `apiHelp("域")` 或 `apiHelp("域.方法")`；全量 `apiHelp()`',
+        ),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
      *

@@ -30,9 +30,10 @@ import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-ag
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
 
+import type { ApiHelpItem } from '@diy-agent/code-runtime';
+
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
-import { CHAT_RECIPES } from './chat-recipes';
 import type { SelfValue } from '@diy-agent/agent';
 import { unitsContextValue, type UnitBoard } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
@@ -95,6 +96,11 @@ export interface ChatContextOptions {
      * 前者稳定、后者是产物的家。三样分开投，模型才不用猜（##213/214）。
      */
     readonly dirs?: { readonly project?: string; readonly home?: string };
+    /**
+     * code API 清单的来源（`apiHelp` 的同一份契约清单）：`api` 单元就是它生成的。
+     * 不传 = 不投 `api` 节（测试 / 无 code 宿主的房间）。
+     */
+    readonly apiHelp?: () => readonly ApiHelpItem[] | undefined;
 }
 
 /** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
@@ -351,6 +357,35 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
     };
 }
 
+/**
+ * code API 清单（2026-12-16 用户裁）：**从 `apiHelp` 的契约清单动态生成**，不写死文本。
+ *
+ * 为什么动态：手写「动词 → 入口」配方会在方法改名时烂掉（`api.tasks.create` → `api.chat.create`）；
+ * 这份清单来自 `apiHelpOf(diy2Api)` —— 契约一变它自动跟（与 tools / skills 同类）。
+ * 形状 = 域 → 方法路径（`chat: "chat.chat · chat.wait · …"`），一域一行；
+ * 说明与签名不在此展开，用 `apiHelp("域")` / `apiHelp("域.方法")` 按需取。
+ */
+function apiProvider(get?: () => readonly ApiHelpItem[] | undefined): ContextProvider {
+    return {
+        key: 'api',
+        provide: () => {
+            const items = get?.() ?? [];
+            if (items.length === 0) return undefined;
+            const byDomain = new Map<string, string[]>();
+            for (const item of items) {
+                const at = item.path.indexOf('.');
+                const domain = at === -1 ? '' : item.path.slice(0, at);
+                const list = byDomain.get(domain);
+                if (list === undefined) byDomain.set(domain, [item.path]);
+                else list.push(item.path);
+            }
+            return Object.fromEntries(
+                [...byDomain].map(([domain, paths]) => [domain === '' ? '_root' : domain, paths.join(' · ')]),
+            );
+        },
+    };
+}
+
 /** 对话成员（低频）：模型要 @ 谁，得先知道这段对话里有什么名字 */
 function chatProvider(opts: ChatContextOptions): ContextProvider {
     return {
@@ -494,6 +529,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         },
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
+        apiProvider(opts.apiHelp),
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
@@ -515,7 +551,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
  * 2026-12-16 用户裁：skills / kb / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
-const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs'] as const;
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api'] as const;
 
 function chatUnitsOf(globals: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);
@@ -534,9 +570,6 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatUnitsOf,
-        // 「动词 → 入口」配方（help.recipes）：每轮常驻（放在 about 后、vars 前）——
-        // 实验（2026-12-16）：一条配方把「建任务」从 23 次工具调用压到 4 次。
-        recipes: CHAT_RECIPES,
     });
 }
 

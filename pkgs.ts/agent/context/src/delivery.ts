@@ -81,6 +81,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'reqlog', reason: '真发请求的流量日志在哪：文件名按天变；只是定位信息、本就不常查' },
     { path: 'task.body', reason: '任务正文：每次编辑正文就变；散文，与结构化单元分开' },
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
+    { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
     { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
@@ -206,8 +207,6 @@ export function buildDelivery(
      * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
      */
     units?: readonly ContextPath[],
-    /** 「动词 → 入口」配方（help 段；缺省不发，见 `buildHelpDoc`） */
-    recipes?: readonly string[],
 ): Delivery {
     const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
@@ -237,7 +236,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, candidates, helps, recipes);
+    const env = varsEnvelope(tree, places, candidates, helps);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,

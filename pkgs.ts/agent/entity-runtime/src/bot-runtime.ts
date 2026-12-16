@@ -2026,6 +2026,9 @@ export class BotRuntime {
             cwd,
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
             dirs: dirsOfChat({ spec: this.deps.spec }),
+            // code API 清单（api 单元）：来自 codeHost 的契约清单（`apiHelpOf(diy2Api)`）——
+            // 与 run_code 里的 `apiHelp()` 同一份，契约一变自动跟（不写死方法名）
+            ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.()?.apiHelp }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),

@@ -60,11 +60,33 @@ describe('buildChatSystemContext', () => {
         expect(text).not.toContain('KB_BODY_ONLY');
     });
 
-    it('help 段带 recipes（动词 → 入口）', () => {
-        const text = buildChatSystemContext({ cwd: tmp() });
-        expect(text).toContain('recipes:');
-        expect(text).toContain('apiHelp()');
-        expect(text).toContain('api.tasks.create');
+    it('api 清单：从 apiHelp 契约清单动态生成（域 → 方法路径），不写死方法名', () => {
+        const apiHelp = [
+            { path: 'chat.chat', desc: '发消息', mode: 'unary' },
+            { path: 'chat.wait', desc: '等新条目', mode: 'unary' },
+            { path: 'tasks.create', desc: '建任务', mode: 'unary' },
+        ];
+        const spec = { id: 'task:t-1', type: 'task', data: {} as Record<string, unknown> };
+        const text = createChatContext({
+            spec,
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'agents'),
+            apiHelp: () => apiHelp as never,
+        }).open().system;
+        expect(text).toContain('api:');
+        expect(text).toContain('chat: "chat.chat · chat.wait"');
+        expect(text).toContain('tasks: tasks.create');
+        // 契约里没有的不出现（不再写死「建任务 → api.tasks.create」这类静态配方）
+        expect(text).not.toContain('recipes:');
+        // 方法改名自动跟（不再手写方法路径）
+        const renamed = createChatContext({
+            spec,
+            cwd: tmp(),
+            skillsRoot: join(tmp(), 'agents'),
+            apiHelp: () => [{ path: 'chat.create', desc: '改名后', mode: 'unary' }] as never,
+        }).open().system;
+        expect(renamed).toContain('chat.create');
+        expect(renamed).not.toContain('tasks.create');
     });
 
     it('没有 deviceHome 时不读设备级库（不出现 scope=global）', () => {
@@ -456,7 +478,7 @@ describe('dirs 节：目录三层（##213/214）', () => {
 });
 
 
-describe('skills 节：索引要能被寻址（#24）', () => {
+describe('skills 节：索引是 名字 → 说明 map（2026-12-16）', () => {
     it('技能索引是 名字 → 说明 的 map（技能名即 key，不再带 location）', () => {
         const repo = tmp();
         // globalRoot 下扫 `skills/` 子目录（见 skillRoots）：`<globalRoot>/skills/<名>/SKILL.md`

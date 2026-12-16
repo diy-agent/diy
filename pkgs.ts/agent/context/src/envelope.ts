@@ -202,17 +202,6 @@ export function buildHelpDoc(opts: {
      * 关键是有一个**中性的结构化描述**，谁生成都行。
      */
     helps?: Record<string, SchemaDoc>;
-    /**
-     * 「动词 → 入口」配方（模型可执行的短句清单，缺省不发）。
-     *
-     * 为什么进 help 段：help 是**唯一的结构说明源**，但原来只讲「字段是什么意思」——
-     * 没有一行讲「要干 X 用 Y」。实验（2026-12-16）：裸需求要 23 次工具调用才找到入口；
-     * 一条配方直中只要 2~4 次。配方**前置在 help 里**（靠前）而不是埋在长字段说明后面。
-     *
-     * 缺省不发（undefined / 空数组 ⇒ 这一节不出现）：不是所有宿主都有「动词 → 入口」可给，
-     * 没有就保持原样（与未接入前逐字不变）。
-     */
-    recipes?: readonly string[];
 }): HelpDoc {
     // `SchemaDoc` 是 `Record<string, unknown>` —— helps 拼起来与产物形状一致，`pruneSchemaDoc` 可直接用
     // 没有 helps ⇒ help 段只剩 about（机制层不再替宿主猜契约长什么样，见 `#18`）
@@ -222,8 +211,6 @@ export function buildHelpDoc(opts: {
         about: ENVELOPE_ABOUT,
         // system 的静态段（identity / persona / context / tools / conventions）—— zod 派生，不手写。
         ...Object.fromEntries(SYSTEM_SECTION_KEYS.map((key) => [key, systemDoc[key]])),
-        // 配方放 about 之后、vars 之前：模型先看到「要干 X 用 Y」，再看字段说明。
-        ...(opts.recipes !== undefined && opts.recipes.length > 0 ? { recipes: [...opts.recipes] } : {}),
         // 这里是 **role:system 消息** 里的变量树（全量）；role:user 里的同名键才是增量，
         // 那层语义写在 `about` 里（`VarsSchema` 的 desc 是给增量用的）。
         vars: {
@@ -422,13 +409,10 @@ export function varsEnvelope(
     helpPlaces: readonly ContextPath[] = places,
     /** 各 provider 交上来的结构说明；缺省 = 从 zod 派生（向后兼容） */
     helps?: Record<string, SchemaDoc>,
-    /** 「动词 → 入口」配方（缺省不发；见 buildHelpDoc） */
-    recipes?: readonly string[],
 ): EnvelopeRendering {
     const help = buildHelpDoc({
         places: helpPlaces,
         ...(helps === undefined ? {} : { helps }),
-        ...(recipes === undefined ? {} : { recipes }),
     });
     const r = emitYamlTraced({ help, vars: subsetOf(tree, places) });
     return { text: r.text, lines: strip(r.lines as never, 'vars') };
