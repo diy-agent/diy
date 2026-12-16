@@ -3,7 +3,7 @@ import type { Migration } from './types.js';
 /**
  * 单元级工作流（2026-12-02）：WorkSet（拆分集合）+ StepRun（执行记录）。
  *
- * 口径来自用户 2026-12-02 的简化模型（docs/plans/2026-12-01-workflow-domain.md §1）：
+ * 口径来自用户 2026-12-02 的简化模型（~/.diy2/docs-archive/plans/2026-12-01-workflow-domain.md §1）：
  *   · **一条主流程**：`workflow_runs` 仍管游标（run 级节点）；
  *   · **WorkSet**：一个 plan 节点产出的「这一批工作单元」——存成 `workflow_runs.work_set`
  *     JSON（`{ status: 'open'|'sealed', items: [{ id, title, instruction }] }`）；

@@ -17,7 +17,7 @@
 //   · `u41`                → 需求号（workitem id，账本里的 `#41 (u41)`）
 //   · `t23`                → 任务号（应用内实体，能定位到侧栏那一行）
 //   · `PR #787` / `gh#787` → GitHub PR（显式写法，仍然认）
-//   · `docs/plans/x.md` 这类仓库路径 → path:（悬停看路径，点开交给宿主）
+//   · `docs/testing.md` 这类仓库路径 → path:（悬停看路径，点开交给宿主）
 
 /** 一个引用记号（`kind` 决定 chip 怎么画、往哪跳） */
 export interface CitationToken {

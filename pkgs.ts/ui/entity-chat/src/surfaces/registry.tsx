@@ -4,7 +4,7 @@
 // shadcn 面全裸 Tailwind —— 同一份时间线、同一套 chat-core，两种画法。
 // 2026-11-23 已把两面能力对齐（共用 shared.ts 的映射与业务件，缺的复制 / @ 补全 /
 // 回到底部 / 空态都补齐），第三面 assistant-ui 已删（它 2491 行 registry 件里大半能力
-// 没有对应事实可接，见 docs/plans/2026-11-24-surface-parity.md）。
+// 没有对应事实可接，见 ~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md）。
 //
 // 2026-11-25 裁决（见 surface-parity 文档 §7）：**Astryx 面冻结为参考实现** ——
 // 不再追新功能、不进「每次 UI 改动双面验证」的门，只保编译通过与一条冒烟；
@@ -14,7 +14,7 @@
 // 2026-11-26 裁决（用户）：**Astryx 面标记为废弃（deprecated）**。区别在于措辞与
 // 后续动作：「冻结」是「先别动它」，「废弃」是「不要再往上加东西，且随时可删」。
 // 具体落到三件事：① 注册表的 hint 与 UI 上的 tab 标明废弃；② 新代码不 import 这一面；
-// ③ 删除的前置条件只剩一条 —— 见 `docs/plans/2026-11-24-surface-parity.md` §7 末尾。
+// ③ 删除的前置条件只剩一条 —— 见 `~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7 末尾。
 //
 // 缺省是哪一面由壳层决定（现在取 'shadcn'），这里不排序含义。
 //

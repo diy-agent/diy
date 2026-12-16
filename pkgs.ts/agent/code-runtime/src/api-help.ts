@@ -34,6 +34,11 @@ export function apiHelpOf(
          * 也就是模型看到的那一个 —— 这样宿主那张表和清单用的是同一套名字。
          */
         descOf?: ((path: string) => string | undefined) | undefined;
+        /**
+         * 域用途说明（`chat` → 「房间对话与运维」）：挂到该域每条清单项的 `groupDesc` 上，
+         * 歧 `vars.api` 的域摘要用（模型看清单就知道每个域干嘛，不必再调一次 `apiHelp('域')`）。
+         */
+        groupDescOf?: ((group: string) => string | undefined) | undefined;
         /** 只取一个域（`chat`）；不传 = 全部。模型通常只想知道「这个域有什么」 */
         group?: string | undefined;
     } = {},
@@ -50,9 +55,13 @@ export function apiHelpOf(
                 // 详情视图要看到对象参数的子字段（`attachment.get` 的 ref 是 8 个必填字段）；
                 // 全量清单只渲染签名，多带这一层不花 token
                 const params = fieldsOf(meta.inputSchema, 1);
+                const dot = path.indexOf('.');
+                const group = dot === -1 ? '' : path.slice(0, dot);
+                const groupDesc = group === '' ? undefined : opts.groupDescOf?.(group);
                 return {
                     path,
                     ...(desc === undefined ? {} : { desc }),
+                    ...(groupDesc === undefined ? {} : { groupDesc }),
                     mode: meta._streamMode,
                     sig: signatureOf(meta.inputSchema),
                     ret: returnSummaryOf(meta.outputSchema),

@@ -56,7 +56,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'diy', reason: '进程身份（CLI / 数据根）：整个会话不变' },
     { path: 'project', reason: '项目路径：只在切项目时变' },
     { path: 'cwd', reason: '工作目录整段含 note/isFallback/isTaskDir/isAppDir —— 目录判定会变；体量小' },
-    { path: 'chain', reason: 'AGENTS.md 链：只在目录/文件改动时变' },
+    { path: 'agent_md_chain', reason: 'AGENTS.md 链：只在目录/文件改动时变（每个文件一个动态单元）' },
     // 任务头（frontmatter）字段（##322：**读侧显式给头**，确认任务/取父级不必去 cat 文件）。
     // 它们就是文件头的同一份（不是副本），随文件走；**逐键一个单元**（改正文不该重发整头）。
     // **名单不在此手抄**：path 从 TASK_HEAD_FIELDS 派生（##322 review R3），reason 必须逐键齐全
@@ -81,6 +81,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'reqlog', reason: '真发请求的流量日志在哪：文件名按天变；只是定位信息、本就不常查' },
     { path: 'task.body', reason: '任务正文：每次编辑正文就变；散文，与结构化单元分开' },
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
+    { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
     { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
@@ -92,10 +93,10 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 知识库索引（##404 待办 1）：agent 靠它知道**库里有什么**。
     // 为什么单列而不并进 facts：二者字节量与变化频率差一个量级，合并后"改一个主题名"会把
     // 4 KB 投影整段重发。
-    { path: 'kb', reason: '知识库索引：随库文件增删/改标题变（低频）；真源是 md 文件树' },
+    { path: 'kb', reason: '知识库索引（路径 → 说明）：随库文件增删/改标题变（低频；目录即 key、每项一个动态单元）' },
     // 仓库文档索引（##5 第 11 轮 B）：`docs/` 不在 AGENTS.md 链上，不列出来 agent 就不知道
     // 有哪些设计稿。与 kb 同样：真源不同（文件树 vs 事实库），变更频率也不同。
-    { path: 'docs', reason: '仓库文档索引：随文档增删/改标题变（低频）；真源是文件树' },
+    { path: 'docs', reason: '仓库文档索引（docs 根下一级目录/文件）：随文档增删变（低频；每项一个动态单元）' },
     // 任务日志：append-only 的事件句（决策 / 踩坑 / 评审），与 body 的散文分开
     { path: 'journal', reason: '任务日志：追加才变（低频）；事件句，与 body 的散文分开' },
     // 任务的需求账本树：**状态**（要做成哪些东西、现在能挑哪几条），与 journal 的**事件**分开——
@@ -206,8 +207,6 @@ export function buildDelivery(
      * 由调用方（session）把“这一轮到底有哪些单元”算好传进来，这里只管用。
      */
     units?: readonly ContextPath[],
-    /** 「动词 → 入口」配方（help 段；缺省不发，见 `buildHelpDoc`） */
-    recipes?: readonly string[],
 ): Delivery {
     const candidates = units ?? unitPaths();
     const inTree = (p: ContextPath): boolean => {
@@ -237,7 +236,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, candidates, helps, recipes);
+    const env = varsEnvelope(tree, places, candidates, helps);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,

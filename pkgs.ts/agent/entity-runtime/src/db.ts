@@ -1,6 +1,6 @@
 // db.ts —— node:sqlite：实体身份 + 域表 + 记录表。
 //
-// 三层（设计见 docs/plans/2026-11-21-identity.md）：
+// 三层（设计见 ~/.diy2/docs-archive/plans/2026-11-21-identity.md）：
 //   entities  身份：一切可被引用的东西一行（id / type / created_at）。不做存储。
 //   tasks     任务域：真源。标题、编号、正文、状态、工作目录都是真列。
 //   projects  项目域：真源。项目只是任务的**字段**，不参与目录层级。
@@ -1290,7 +1290,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
      */
     const createSchema = (): void => {
         db.exec(`
-        -- 角色：一种工作对象类型上的固定席位（见 docs/plans/2026-11-24-bot-role.md）。
+        -- 角色：一种工作对象类型上的固定席位（见 ~/.diy2/docs-archive/plans/2026-11-24-bot-role.md）。
         -- 旧的 bots 表按「每个容器一个同名 bot」建，35 行里 27 行 persona 一模一样；
         -- 角色改成类型级：新建任务自动出现在任务房间里，一个房间一份会话。
         CREATE TABLE IF NOT EXISTS bot_profiles (
@@ -2924,7 +2924,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 return;
             }
             throw new Error(
-                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 docs/plans/2026-11-21-identity.md）`,
+                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 ~/.diy2/docs-archive/plans/2026-11-21-identity.md）`,
             );
         },
         listChats(): Chat[] {

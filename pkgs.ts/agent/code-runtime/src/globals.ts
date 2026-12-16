@@ -43,6 +43,8 @@ export interface ApiHelpItem {
     readonly ret?: string;
     /** 入参字段表 —— 只在 `apiHelp('某方法')` 的详情视图里渲染 */
     readonly params?: readonly ApiHelpField[];
+    /** 该域的一句话用途（`apiHelpOf({ groupDescOf })` 给的；`vars.api` 的域摘要用它） */
+    readonly groupDesc?: string;
 }
 
 export interface GlobalsOptions {

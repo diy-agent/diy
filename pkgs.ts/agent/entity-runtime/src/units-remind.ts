@@ -130,7 +130,7 @@ export const LEDGER_SHAPE =
  */
 export const ARTIFACT_REPORT =
     '**产物要给地址、用途、寿命**（起服务 / 写文档 / 出报告之后，汇报里**必须有**这三样，缺一样等于没汇报）：' +
-    '① 地址 —— 能点的 URL 或**仓库相对路径**（`docs/plans/x.md`；**别贴 worktree 绝对路径 / `file://`**，' +
+    '① 地址 —— 能点的 URL 或**仓库相对路径**（`docs/testing.md`；**别贴 worktree 绝对路径 / `file://`**，' +
     '分支一删就打不开）；' +
     '② 用途 —— 一句话，点开能看到什么；' +
     '③ 寿命 —— 怎么停（`./sha.sh stop`）/ 什么时候失效（"分支合并后失效"）；' +
