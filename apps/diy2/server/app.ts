@@ -632,15 +632,21 @@ function botOf(spec: Chat): BotRuntime {
                         .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) })),
                 post: async ({ fromBotId, toBotId, text }) => {
                     /*
-                     * 目标 bot **按需激活**：发消息这件事本身就要 actor 去投递，
+                     * 目标 **按需激活**：发消息这件事本身就要 actor 去投递，
                      * 所以这里该 `chatOf`（它会懒建）而不是只查 `bots.get`。
-                     * bot 真不存在时 `chatOf` 返回 undefined —— 那时才报错。
+                     * 对话真不存在时 `chatOf` 返回 undefined —— 那时才报错。
+                     * (`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，
+                     *  老名字是成员时代的遗留。)
                      */
                     const target = chatOf(toBotId);
-                    if (target === undefined) return { ok: false as const, error: `bot ${toBotId} 不存在` };
-                    const source = chatOf(fromBotId);
-                    const bot = source?.member(fromBotId);
-                    if (bot === undefined) return { ok: false as const, error: '这条消息的来源 bot 已不在' };
+                    if (target === undefined) return { ok: false as const, error: `对话 ${toBotId} 不存在` };
+                    // 2026-12-16：#11 起 `fromBotId` 是 bot 的独立 id（≠ 对话 id）——先反查它在哪个对话
+                    const fromChatId = store.listBots().find((item) => item.id === fromBotId)?.domainId;
+                    const source = fromChatId === undefined ? undefined : chatOf(fromChatId);
+                    const bot = source?.bot();
+                    if (fromChatId === undefined || source === undefined || bot === undefined || bot.id !== fromBotId) {
+                        return { ok: false as const, error: '这条消息的来源 bot 已不在' };
+                    }
                     // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
                     // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
                     // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
@@ -651,9 +657,9 @@ function botOf(spec: Chat): BotRuntime {
                         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
                         kind: 'bot',
                         origin: {
-                            chatId: fromBotId,
+                            chatId: fromChatId,
                             botId: bot.id,
-                            name: source === undefined ? fromBotId : chatTitleOf(source.spec),
+                            name: chatTitleOf(source.spec),
                         },
                         awaitRecipients: false,
                     });
@@ -823,7 +829,7 @@ async function bootstrapBots(): Promise<void> {
             () => {
                 /*
                  * `saveChat` 与成员表都不在这里写了（2026-12-10，u235 步 D）：
-                 * 成员是 `membersOf` 派生的，`room_members` 已经退役。
+                 * 对话的 bot 是 `chatBotIdOf` 派生的（`bots.domain_id`），没有成员表。
                  * 这一段保留只为打点（真库实测这里是启动卡顿的全部来源，得能按房间看耗时）。
                  */
             },
@@ -985,15 +991,8 @@ function domainRowOf(chat: Chat): Omit<Chat, 'data'> & Record<string, unknown> {
     return { ...data, ...skeleton };
 }
 
-/** 一类房间的成员名单：**派生的**，不看 room_members（见 protocol 的 membersOfType） */
-/**
- * 房间的成员：**它自己的 bot**（`bots` 表里 domain_id = 房间 id 的那行）优先；
- * 老库还没跑 028 时退回「按类型取模板」的旧口径。
- *
- * 2026-11-29：`botId` 的语义在这里从 profile id 换成**实例 id**（`bot-<领域>`）。
- * 会话文件名 / `deliveries.bot_id` 都由它派生，所以 029 迁移必须和这里同批上线。
- */
-function membersOf(chatId: string, type: string): string {
+/** 这个对话的 bot id（`bots.domain_id = chatId` 的那行）；没有就先建一个（`ensureBot`） */
+function chatBotIdOf(chatId: string, type: string): string {
     const own = store.listBots().find((bot) => bot.domainId === chatId);
     if (own !== undefined) return own.id;
     return store.ensureBot(type, chatId);
@@ -1007,7 +1006,7 @@ function membersOf(chatId: string, type: string): string {
  */
 function refreshChatsOf(type: string): void {
     /*
-     * 不落库了（2026-12-10，u235 步 D）：成员是 `membersOf` **现派生**的，`room_members` 已退役 ——
+     * 不落库了（2026-12-10，u235 步 D）：对话的 bot 是 `chatBotIdOf` **现派生**的，`room_members` 已退役 ——
      * 没激活的房间下次打开时自己会算，不需要提前「盖一遍库」。
      * 剩下要推的只有内存侧的 actor（名字 / 人格 / 模型改在成员**身上**）。
      */
@@ -1898,7 +1897,7 @@ export async function createDiy2App(opts: {
                 type,
                 // 容器名跟着容器走：任务的标题 / 项目的名字都在 data 里
                 data: type === 'task' ? { status: 'open', title: name, ...input.data } : { name, ...input.data },
-                botId: membersOf(id, type),
+                botId: chatBotIdOf(id, type),
             };
             store.saveChat(spec);
             botOf(spec);

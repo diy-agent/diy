@@ -1,6 +1,6 @@
 ---
 desc: diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则
-updated: 2026-12-13
+updated: 2026-12-16
 ---
 
 ## 结构
@@ -63,7 +63,8 @@ updated: 2026-12-13
 
 ## Chat 的形状（原「Room 兼容层」）
 
-2026-12-13（u267）之后协议里叫 `Chat`（`Room` 系全改）：`{ id, type, data, members }`，
+2026-12-13（u267）之后协议里叫 `Chat`（`Room` 系全改）：`{ id, type, data, botId }` ——
+2026-12-14 #73 把 `members: ChatMember[]` 换成**单值 `botId`**（一个对话一个 bot，成员表没有了），
 `ChatView` 是下发给 UI 的摊平形状（没有 `data`）。服务端 `store` 仍做单向映射
 （`title↔data.title`、`name↔data.name`、`summary↔data.desc`、`workspace↔data.dir`、
 `project_id↔data.projectId`、`status/closed_at↔data.status/closedAt`）。
@@ -72,7 +73,8 @@ updated: 2026-12-13
 任务是 `data.title`、项目是 `data.name`，其它退主成员的 bot 名。另有两个**只读投影**：
 `data.number`（任务号）与 `data.taskDir`（产物目录）—— 回写时忽略。`data` 里其它键**不读也不写**。
 
-**一房一 bot**（u246）之后 `members` 恒一个 —— 它是「这个 bot 在本房的身份 + 覆盖（modelKey / persona）」。
+**一个任务/项目一个 bot**（u246）：`Chat.botId` 就是 `bots` 表里 `domain_id` 指这个对话的那行
+（2026-12-16 #11 起 bot id 是独立 UUIDv7，与领域 id 脱钩）。没有「成员」这一层。
 `saveChat` 只接受 project / task。
 
 ## 迁移

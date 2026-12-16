@@ -80,23 +80,34 @@ describe('eventScopeOf', () => {
 
 describe('eventTargetOf', () => {
     it('chat：名单为空 = 没 @ 谁，正文当原文留下', () => {
-        expect(eventTargetOf(chat('@小满 看下'))).toEqual({ how: 'mention', text: '@小满 看下', members: [] });
+        expect(eventTargetOf(chat('@小满 看下'))).toEqual({ how: 'mention', text: '@小满 看下', recipients: [] });
     });
 
     it('job-done：定向给它的 owner（今天的行为）', () => {
         expect(eventTargetOf(notice('job-done', 'bot-a'))).toEqual({
             how: 'explicit',
-            members: ['bot-a'],
+            recipients: ['bot-a'],
             reason: 'owner',
         });
     });
 
     it('其余条目不叫醒任何人', () => {
-        expect(eventTargetOf(notice('stalled'))).toEqual({ how: 'explicit', members: [] });
+        expect(eventTargetOf(notice('stalled'))).toEqual({ how: 'explicit', recipients: [] });
     });
 
     it('新条目自己写了 target ⇒ 原样返回', () => {
-        const target = { how: 'explicit' as const, members: ['bot-b'], reason: '订阅' };
+        const target = { how: 'explicit' as const, recipients: ['bot-b'], reason: '订阅' };
         expect(eventTargetOf({ ...chat('…'), target })).toEqual(target);
+    });
+
+    it('旧数据：target 里还是 members 键 → eventTargetOf 归一成 recipients（2026-12-16 改名前的落库形状）', () => {
+        const legacy = { ...chat('…'), target: { how: 'explicit', members: ['bot-b'], reason: '订阅' } };
+        const target = eventTargetOf(legacy as never);
+        expect(target.recipients).toEqual(['bot-b']);
+        expect(target.how).toBe('explicit');
+        expect(target.reason).toBe('订阅');
+        // 两键都在时以 recipients 为准
+        const both = { ...chat('…'), target: { how: 'explicit', recipients: ['new'], members: ['old'] } };
+        expect(eventTargetOf(both as never).recipients).toEqual(['new']);
     });
 });

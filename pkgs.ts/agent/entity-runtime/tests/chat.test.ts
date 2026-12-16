@@ -51,7 +51,7 @@ describe('BotRuntime', () => {
             bots: () => [{ ...BOT_A, id: instanceId }],
         });
 
-        expect(h.chat.members().map((bot) => bot.id)).toEqual([instanceId]);
+        expect(h.chat.bot()?.id).toBe(instanceId);
         // quiet：只留痕、不叫醒模型 —— 成员为空时这一步就会抛错
         await h.chat.say({ text: '记一笔', author: HUMAN, quiet: true });
         expect(h.items()).toHaveLength(1);
@@ -122,10 +122,10 @@ describe('BotRuntime', () => {
         });
 
         // 成员/房间的 modelKey 已退役：模型只认角色（bot）自己的
-        expect(h.chat.member(BOT_A.id)?.modelKey).toBe('m-default');
-        expect(h.chat.member(BOT_A.id)?.persona).toBe('借用视角');
-        expect(h.chat.member(BOT_B.id)?.modelKey).toBe('m-default');
-        expect(h.chat.member(BOT_B.id)?.persona).toBe('产品视角');
+        expect(h.chat.bot()?.modelKey).toBe('m-default');
+        expect(h.chat.bot()?.persona).toBe('借用视角');
+        expect(h.chat.bot()?.modelKey).toBe('m-default');
+        expect(h.chat.bot()?.persona).toBe('产品视角');
     });
 
     it("空的 modelKey（''）不再有继承链 —— 模型恒等于 bot 自己的", () => {
@@ -134,7 +134,7 @@ describe('BotRuntime', () => {
             members: [{ botId: BOT_A.id, primary: true, modelKey: '' }],
         });
 
-        expect(h.chat.member(BOT_A.id)?.modelKey).toBe('m-default');
+        expect(h.chat.bot()?.modelKey).toBe('m-default');
     });
 
     it('cancel：在跑的会话被中止，投递仍算已送达（失败体现在 bot 的回复上）', async () => {
@@ -940,16 +940,16 @@ describe('事件信封（产生侧）', () => {
         expect(item?.source).toEqual({ kind: 'human', id: HUMAN.id, label: HUMAN.name, via: 'ui' });
         expect(item?.scope).toBe('public');
         // 解析结果当场落库：@ 了谁就只写谁
-        expect(item?.target).toMatchObject({ how: 'mention', members: [BOT_B.id] });
+        expect(item?.target).toMatchObject({ how: 'mention', recipients: [BOT_B.id] });
     });
 
-    it('quiet 消息 ⇒ 同样全房可见，但 target.members 为空（谁也不叫醒）', async () => {
+    it('quiet 消息 ⇒ 同样全房可见，但 target.recipients 为空（谁也不叫醒）', async () => {
         const h = makeChat();
         await h.chat.say({ text: '记一笔', author: HUMAN, quiet: true });
 
         const item = h.items().find((entry) => entry.type === 'chat');
         expect(item?.scope).toBe('public');
-        expect(item?.target?.members).toEqual([]);
+        expect(item?.target?.recipients).toEqual([]);
     });
 });
 

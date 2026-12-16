@@ -128,7 +128,6 @@ describe('删除容器', () => {
         expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
         expect(store.itemsOf(chat.id)).toEqual([]);
         expect(store.chatEntries(chat.id)).toEqual([]);
-        expect(store.members()[chat.id]).toBeUndefined();
         expect(store.sessionJournal(botId).load()).toBeUndefined();
         expect(store.botMessagesOf(botId)).toEqual([]);
         expect(store.listDeliveries(chat.id)).toEqual([]);

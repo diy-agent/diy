@@ -188,14 +188,16 @@ export interface EventOrigin {
 }
 
 /**
- * 叫醒谁 —— **与 `scope` 正交**：`scope` 管「谁读得到」，这一项只管「定向投递给谁」。
+ * 叫醒谁（收件人）—— **与 `scope` 正交**：`scope` 管「谁读得到」，这一项只管「定向投递给谁」。
  *
- * `members` 永远是**最终送达名单**（落库事实）：成员会变，事后按当前成员重算等于改历史。
+ * `recipients` 永远是**最终送达名单**（落库事实）：事后重算等于改历史。
+ * 2026-12-16：原字段名 `members`（一房多 bot 的成员语义）→ `recipients`；
+ * 旧数据里还是 `members` 键 —— 读端统一走 `eventTargetOf()`，它认旧键。
  */
 export interface EventTarget {
     /** 名单怎么来的：文本 `@` 解析出来 / 发送方直接给 */
     how: 'mention' | 'explicit';
-    members: string[];
+    recipients: string[];
     /** `how:'mention'` 时的正文原文 */
     text?: string;
     /** 一句为什么是这批（owner / 订阅 / 只给界面） */
@@ -514,18 +516,34 @@ export function eventScopeOf(item: Item): EventScope {
     }
 }
 
-/** 老条目没有 `target` 时派生：只有带 `botId` 的定向通知叫得动别人，其余一律不叫醒。 */
+/**
+ * 老条目没有 `target` 时派生：只有带 `botId` 的定向通知叫得动别人，其余一律不叫醒。
+ *
+ * 旧数据里 `target` 的收件人键叫 `members`（2026-12-16 改名 `recipients`）——
+ * 这里统一归一，调用方只读 `.recipients`。
+ */
 export function eventTargetOf(item: Item): EventTarget {
-    if (item.target !== undefined) return item.target;
-    if (item.type === 'chat') return { how: 'mention', text: item.data.text, members: [] };
+    if (item.target !== undefined) {
+        const raw = item.target as EventTarget & { members?: unknown };
+        if (Array.isArray(raw.members)) {
+            return {
+                ...item.target,
+                recipients: Array.isArray(raw.recipients)
+                    ? raw.recipients
+                    : (raw.members.filter((value): value is string => typeof value === 'string') as string[]),
+            } as EventTarget;
+        }
+        return item.target;
+    }
+    if (item.type === 'chat') return { how: 'mention', text: item.data.text, recipients: [] };
     if (
         item.type === 'notice' &&
         (item.data.kind === 'job-done' || item.data.kind === 'compact-request') &&
         item.data.botId !== undefined
     ) {
-        return { how: 'explicit', members: [item.data.botId], reason: 'owner' };
+        return { how: 'explicit', recipients: [item.data.botId], reason: 'owner' };
     }
-    return { how: 'explicit', members: [] };
+    return { how: 'explicit', recipients: [] };
 }
 
 // ── 出现顺序（2026-12-09 引入 / 2026-12-11 提到协议层）────────

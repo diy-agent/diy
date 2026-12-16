@@ -44,7 +44,7 @@ describe('endItems', () => {
             const item = endItems(reason(over as Partial<TurnEndReason>), ctx)[0];
             expect(item?.scope, String(over.type)).toBe('ui');
             expect(item?.source, String(over.type)).toEqual({ kind: 'bot', botId: 'chat:1' });
-            expect(item?.target?.members, String(over.type)).toEqual([]);
+            expect(item?.target?.recipients, String(over.type)).toEqual([]);
         }
     });
 

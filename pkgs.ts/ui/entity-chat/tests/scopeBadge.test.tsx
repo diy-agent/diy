@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { ScopeBadge } from '../src/components/ScopeBadge';
 
 const markup = (scope: 'trace' | 'self' | 'public' | 'ui', members: string[] = []) =>
-    renderToStaticMarkup(<ScopeBadge visibility={{ scope, members }} />);
+    renderToStaticMarkup(<ScopeBadge visibility={{ scope, recipients: members }} />);
 
 describe('ScopeBadge', () => {
     it('四阶的符号互不相同，并且带 data-scope 供样式 / 测试定位', () => {

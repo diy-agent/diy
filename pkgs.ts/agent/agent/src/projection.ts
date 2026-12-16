@@ -158,7 +158,7 @@ export class Projector {
             // bot 自己说的话：房间可见；不叫醒任何人（结论不唤醒别人）
             source: sourceOf(this.author),
             scope: 'public',
-            target: { how: 'explicit', members: [] },
+            target: { how: 'explicit', recipients: [] },
             data: { text: '' },
         };
         this.items.set(item.id, item);
@@ -236,7 +236,7 @@ export class Projector {
                               // 思考是**过程**：只有发起它的这个 bot 的上下文里有（与 tool 同口径）
                               source: sourceOf(this.author),
                               scope: 'trace',
-                              target: { how: 'explicit', members: [] },
+                              target: { how: 'explicit', recipients: [] },
                               data,
                           }
                         : { ...current, seq, data };
@@ -266,7 +266,7 @@ export class Projector {
                     // 工具调用是**过程**：只有发起它的这个 bot 的上下文里有，别人读不到
                     source: sourceOf(this.author),
                     scope: 'trace',
-                    target: { how: 'explicit', members: [] },
+                    target: { how: 'explicit', recipients: [] },
                     data: { name: event.name, args: event.args, state: 'running' },
                 };
                 this.items.set(id, item);
@@ -352,7 +352,7 @@ export class Projector {
                     // 错误收口：人必须看见，但绝不进模型上下文（模型看到自己的报错会开始道歉、自我解释）
                     source: sourceOf(this.author),
                     scope: 'ui',
-                    target: { how: 'explicit', members: [], reason: '只给界面' },
+                    target: { how: 'explicit', recipients: [], reason: '只给界面' },
                     data: {
                         message: event.message,
                         ...(this.meta.modelKey === undefined ? {} : { modelKey: this.meta.modelKey }),
