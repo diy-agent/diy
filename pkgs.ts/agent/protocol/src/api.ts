@@ -281,6 +281,10 @@ export const chatApi = RpcSchema.group({
                     .boolean()
                     .optional()
                     .describe('是否生成摘要（缺省 true）；false = 只折叠，省掉总结那次 LLM 调用'),
+                reset: z
+                    .boolean()
+                    .optional()
+                    .describe('清零：彻底截断上下文（不摘要、不发自查指令、不叫醒 bot）；true 时忽略 keepTurns/summarize'),
             },
             output: Any,
         }),

@@ -17,12 +17,14 @@ import type { UnitBoard } from '@diy-agent/work';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
-import { resolveConfig } from '../server/config';
+import { resolveConfig, type Diy2Config } from '../server/config';
 import { seedSampleChats } from '../server/sample-chats';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';
 let app: Diy2App;
+/** 运行配置：留着引用 —— 「改设置热生效」靠的就是已建好的 TurnEngine 拿着这同一个对象 */
+let config: Diy2Config;
 let server: Server;
 let rpcUrl = '';
 
@@ -33,10 +35,8 @@ beforeEach(async () => {
     const fixture = openStore(join(home, 'diy2.db'));
     seedSampleChats(fixture);
     fixture.db.close();
-    app = await createDiy2App({
-        config: await resolveConfig({ moduleDir, mode: 'development', overrides: { home } }),
-        webDir: null,
-    });
+    config = await resolveConfig({ moduleDir, mode: 'development', overrides: { home } });
+    app = await createDiy2App({ config, webDir: null });
     server = createServer(app.handle);
     server.on('upgrade', (req, socket, head) => {
         app.handleUpgrade(req, socket, head);
@@ -518,6 +518,50 @@ describe('附件：字节进 / 字节出', () => {
             await expect(
                 binding.invoke('diy2.attachment.put', { input: { base64: '', source: 'paste' } }),
             ).rejects.toThrow();
+        } finally {
+            transport.close();
+        }
+    });
+});
+
+describe('压缩配置 RPC（compact.get / compact.save，2026-12-16）', () => {
+    type CompactConfig = { triggerTokens: number | null; keepTurns: number };
+
+    it('get 默认 {triggerTokens:null, keepTurns:0}；save 落地 + **就地**改 config.compact（热生效）', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            expect(await binding.invoke<unknown, CompactConfig>('diy2.compact.get', { input: {} })).toEqual({
+                triggerTokens: null,
+                keepTurns: 0,
+            });
+
+            const saved = await binding.invoke<unknown, CompactConfig>('diy2.compact.save', {
+                input: { triggerTokens: 2000, keepTurns: 2 },
+            });
+            expect(saved).toEqual({ triggerTokens: 2000, keepTurns: 2 });
+            // 落盘：<home>/compact.json
+            expect(JSON.parse(readFileSync(join(home, 'compact.json'), 'utf8'))).toEqual({
+                triggerTokens: 2000,
+                keepTurns: 2,
+            });
+            // **同一对象**被就地改写（不换引用）：已建好的 TurnEngine 的 deps.budget 就是它
+            expect(config.compact.keepTurns).toBe(2);
+            expect(config.compact.triggerTokens).toBe(2000);
+
+            // 只改一项不覆盖另一项；null = 该项复位（keepTurns → 0）
+            const resetKeep = await binding.invoke<unknown, CompactConfig>('diy2.compact.save', {
+                input: { keepTurns: null },
+            });
+            expect(resetKeep).toEqual({ triggerTokens: 2000, keepTurns: 0 });
+            expect(config.compact.keepTurns).toBe(0);
+            expect(config.compact.triggerTokens).toBe(2000);
+
+            const resetTrigger = await binding.invoke<unknown, CompactConfig>('diy2.compact.save', {
+                input: { triggerTokens: null },
+            });
+            expect(resetTrigger).toEqual({ triggerTokens: null, keepTurns: 0 });
+            expect(config.compact.triggerTokens).toBeUndefined();
         } finally {
             transport.close();
         }

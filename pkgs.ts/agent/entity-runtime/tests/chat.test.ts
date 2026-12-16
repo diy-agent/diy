@@ -689,6 +689,26 @@ describe('BotRuntime', () => {
             expect(off.nextTokens).toBe(off.retainedTokens);
         });
 
+        it('清零（reset:true）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {
+            const h = makeChat();
+            await h.chat.say({ text: '第零轮', author: HUMAN });
+            await h.chat.say({ text: '第一轮', author: HUMAN });
+            expect(h.chat.sessionInfo()?.stats.entries ?? 0).toBeGreaterThan(0);
+            const runsBefore = h.runs.length;
+
+            await h.chat.compact(BOT_A.id, { reset: true });
+
+            // 截断：上下文一条不留（也不留「已折叠」说明），下一轮从零开始
+            expect(h.chat.sessionInfo()?.stats.entries ?? 0).toBe(0);
+            expect(h.chat.contextOf(BOT_A.id) ?? []).toEqual([]);
+            const items = h.items();
+            expect(items.some((item) => item.type === 'notice' && item.data.kind === 'compact-reset')).toBe(true);
+            expect(items.some((item) => item.type === 'notice' && item.data.kind === 'compact-request')).toBe(false);
+            expect(items.some((item) => item.type === 'notice' && item.data.kind === 'compact-result')).toBe(false);
+            // 不叫醒：没有新开一轮
+            expect(h.runs.length).toBe(runsBefore);
+        });
+
         it('bot 不在房间 ⇒ 抛（RPC 侧转成 error 广播）', async () => {
             const h = makeChat();
             await expect(h.chat.compact('bot:gone')).rejects.toThrow('bot not in chat');

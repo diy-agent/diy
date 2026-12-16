@@ -2275,6 +2275,7 @@ export async function createDiy2App(opts: {
                         .compact(input.botId, {
                             ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
                             ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
+                            ...(input.reset === true ? { reset: true } : {}),
                         })
                         .catch((error: unknown) => {
                             // bot 不在房间里：让用户看得见，不能静默

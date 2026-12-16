@@ -104,7 +104,7 @@ const none = (): KeptBoundary => ({ cut: 0, dropped: 0, retainedTokens: 0, kind:
  * @param triggerTokens 触发线 = `W − max(10%W, 16k)`；压完仍超它 ⇒ 不压
  * @param opts.force 手动压缩：跳过「压完仍超触发线」这条（内容再小也要真丢东西）
  * @param opts.dropAll 一条不留（跳过 user/轮首吸附，cut 落在末尾）。只有调用方明确要
- *   「真 0 轮」时才给；2026-12-12 起自动 / 手动都按上限压，生产路径不再用它。
+ *   「真 0 轮」时才给；**2026-12-16 起 keepTurns=0（默认）就走它**（自动 / 手动同一份）。
  */
 export function selectKeptBoundary(
     messages: readonly BoundaryMessage[],

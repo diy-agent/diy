@@ -986,6 +986,33 @@ export class TurnEngine {
         });
     }
 
+    /**
+     * 「清零」：把上下文**彻底截断**（transcript 清空、一条不留，**不写**「已折叠」说明）——
+     * 不摘要、不发自查指令、不叫醒 bot（2026-12-16 用户：有些对话不需要上下文）。
+     *
+     * 与 `forceCompact` 的区别：那是「折叠 + 留说明/摘要/自查」，这是「当没发生过」：
+     *   · transcript 清空，`collapsed` / `lastUsage` 归零（下一轮从零开始算）；
+     *   · 立刻落空快照（checkpoint）—— 重启后不会把旧历史恢复回来；
+     *   · 水位（logSeqs）**不动**：房间里的旧消息不会重新灌进上下文，之后的新消息照常进。
+     *
+     * @returns 被清掉的条目数（0 = 本来就是空的，什么都没做）
+     */
+    resetContext(): number {
+        const dropped = this.transcript.length;
+        if (dropped === 0) return 0;
+        this.transcript = [];
+        this.collapsed = 0;
+        this.lastUsage = undefined;
+        this.deps.journal?.step({
+            turn: this.turnNow,
+            turnId: `reset-${Date.now().toString(36)}`,
+            step: 'context-reset',
+            text: `上下文清零：丢弃 ${dropped} 条`,
+        });
+        this.deps.journal?.commit(this.snapshot());
+        return dropped;
+    }
+
     /** 投一条消息；返回的 promise 在它所属 turn 结束时 resolve */
     post(input: {
         messageId: string;

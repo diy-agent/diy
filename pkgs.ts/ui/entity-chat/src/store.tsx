@@ -1526,7 +1526,7 @@ export const actions = {
     compactSession(
         chatId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
     ): Promise<CompactOutcome | null> {
         if (client.compact === undefined) return Promise.resolve(null);
         return client.compact(chatId, botId, options).catch(() => null);

@@ -1393,11 +1393,43 @@ export class BotRuntime {
      */
     async compact(
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number; summarize?: boolean; reset?: boolean } = {},
     ): Promise<{ requestId: string }> {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         const requestId = `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        /*
+         * 「清零」（2026-12-16 用户）：彻底截断上下文 —— transcript 清空、不留说明，
+         * **不摘要、不发自查指令、不叫醒 bot**（有些对话不需要上下文，下一轮从零开始）。
+         * 与压缩的区别：压缩是「折叠 + 让 bot 去找回状态」，清零是「当没发生过」。
+         */
+        if (options.reset === true) {
+            const dropped = this.sessionOf(bot).resetContext();
+            const now = this.deps.now?.() ?? Date.now();
+            const turn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
+            const item: Item = {
+                id: `n-${now.toString(36)}-${this.order + 1}`,
+                seq: this.deps.store.seqOf(this.id) + 1,
+                order: this.nextOrder(),
+                turn: turn.turn,
+                turnId: turn.turnId,
+                at: now,
+                status: 'done',
+                type: 'notice',
+                source: { kind: 'system', id: 'compress', label: '压缩' },
+                scope: 'ui',
+                target: { how: 'explicit', members: [] },
+                data: {
+                    text:
+                        dropped > 0
+                            ? `上下文已清零：丢弃 ${dropped} 条（不摘要、不发自查指令；下一轮从零开始）`
+                            : '上下文已经是空的，无需清零',
+                    kind: 'compact-reset',
+                },
+            };
+            this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, item) });
+            return { requestId };
+        }
         // 缺省 = 系统设置里的「默认保留轮次」（与自动压缩同一份设置）；没传就用它
         const keepTurns = options.keepTurns ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
         /*

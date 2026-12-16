@@ -117,7 +117,11 @@ export interface ChatClient {
      * 房间会落一条「要开始压缩了」的普通消息并把 bot 叫醒；压缩由它那一轮自己调工具完成。
      * `summarize: false` = 不生成摘要（只折叠，省掉总结那次 LLM 调用）。
      */
-    compact?(entityId: string, botId: string, options?: { keepTurns?: number; summarize?: boolean }): Promise<CompactOutcome>;
+    compact?(
+        entityId: string,
+        botId: string,
+        options?: { keepTurns?: number; summarize?: boolean; reset?: boolean },
+    ): Promise<CompactOutcome>;
     /**
      * 压缩的运行配置（自动压缩的触发线 + 默认保留轮次）。老服务端没有这一组 ⇒ undefined。
      * `null` = 恢复缺省（触发线按窗口推算 / 保留轮次 0）。
