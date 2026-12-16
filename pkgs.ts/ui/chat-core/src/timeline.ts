@@ -806,14 +806,18 @@ export function buildTimeline(
     for (const item of deferredCompact.values()) {
         if (item.type !== 'notice' || item.data.compact?.kind !== 'result') continue;
         const botId = item.data.botId;
+        // 这条卡落库时这一轮**还没有任何 part**（轮首自动压缩 / 手动不摘要）⇒ 它在整轮之前：
+        // 挂到最早那段（段 0）的 parts **最前面** —— 不能 push 到末尾，否则之后每一步
+        // 都把它往下推（2026-12-16 用户：压缩完成会被一直推着下走）。
         let target: TimelineEntry | undefined;
         for (const candidate of replies.values()) {
             if (candidate.turnId !== item.turnId) continue;
             if (botId !== undefined && candidate.author?.id !== botId) continue;
             target = candidate;
+            break;
         }
         if (target !== undefined) {
-            target.parts.push({ kind: 'compact', compact: item.data.compact });
+            target.parts.unshift({ kind: 'compact', compact: item.data.compact });
             continue;
         }
         const standalone: TimelineEntry = {

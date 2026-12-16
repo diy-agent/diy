@@ -287,8 +287,9 @@ export function ContextPanel({
                             )}
                         </div>
 
-                        {/* 操作区（与信息区隔开）：三个 tab —— 找回记忆 / 摘要 / 清零（三条互斥的路） */}
-                        <div className="border-t border-border px-3 py-2">
+                        {/* 操作区（与信息区隔开）：三个 tab —— 找回记忆 / 摘要 / 清零（三条互斥的路）。
+                            min-h-48 定住最小高度：清零 tab 内容少，不设的话卡片会缩 —— 「飘」（2026-12-16） */}
+                        <div className="min-h-48 border-t border-border px-3 py-2">
                             <Tabs
                                 value={tab}
                                 onValueChange={(value) =>
