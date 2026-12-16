@@ -35,9 +35,7 @@ CLI 的 `readFile` 选项（如 `task edit --append-body <file|->`）**在调用
 
 ## rpc-gap
 
-**CLI 骨架优势已用足、皮囊与 RPC 并发力未用**（2026-07 评估，结论仍成立的方向）：单一事实源（RPC meta 反射）+ 强类型 + 与 RPC 一体是多数 CLI 没有的架构；缺的是 help 示例 / 拼写建议 / TTY·颜色感知 / exit code 细分，以及「RPC 原生 + 并发执行」这个差异化能力**没暴露给用户**（当前死板的一进程一命令）。落地顺序见文档第五节，`docs/cli-meta-gen-evaluation.md` 是 help 生成侧的评估。
-
-（见 8ef8f82a:docs/rpc-cli-modern-design.md:11）
+**CLI 骨架优势已用足、皮囊与 RPC 并发力未用**（2026-07 评估，结论仍成立的方向）：单一事实源（RPC meta 反射）+ 强类型 + 与 RPC 一体是多数 CLI 没有的架构；缺的是 help 示例 / 拼写建议 / TTY·颜色感知 / exit code 细分，以及「RPC 原生 + 并发执行」这个差异化能力**没暴露给用户**（当前死板的一进程一命令）。
 
 ## rpc-output-schema
 

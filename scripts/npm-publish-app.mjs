@@ -38,7 +38,7 @@ if (!appDirArg) {
 const appDir = path.resolve(appDirArg);
 const pkg = JSON.parse(readFileSync(path.join(appDir, 'package.json'), 'utf8'));
 const stageDir = path.join(appDir, opt('out', 'dist'));
-// 产物根固定 build/prod（变体轴已废：一份产物跑所有实例，见 docs/plans/2026-11-23-build-run-layout.md）
+// 产物根固定 build/prod（变体轴已废：一份产物跑所有实例；设计见归档 ~/.diy2/docs-archive/plans/2026-11-23-build-run-layout.md）
 const buildDir = path.join(appDir, 'build', 'prod');
 
 const required = ['main/index.mjs', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js'];

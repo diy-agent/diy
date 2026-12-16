@@ -40,4 +40,4 @@ updated: 2026-11-22
   `item` / `delivery` 帧。没有 `ready` = 连接没建起来，先查端口与 `/rpc` 路由。
 - dev app「实例」页展开 diy2 行也能看到同一份订阅快照（`diy.instances.streams`）。
 
-设计记录：`docs/plans/2026-11-22-rpc-stream.md`。
+设计记录：`~/.diy2/docs-archive/plans/2026-11-22-rpc-stream.md`。
