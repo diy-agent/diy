@@ -47,6 +47,6 @@ describe('事件流停写（u254）', () => {
         store.appendJournal(chat.id, { kind: 'progress', text: 'x' });
 
         store.deleteChat(chat.id);
-        expect(countOf(store, 'journal')).toBe(0);
+        expect(countOf(store, 'work_journal')).toBe(0);
     });
 });

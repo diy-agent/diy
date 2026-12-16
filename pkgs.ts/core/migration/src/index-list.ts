@@ -125,6 +125,7 @@ import { migration as m112 } from './112-bot-messages-meta-room-to-chat.js';
 import { migration as m113 } from './113-drop-flow.js';
 import { migration as m114 } from './114-bot-id-decouple.js';
 import { migration as m115 } from './115-target-recipients.js';
+import { migration as m116 } from './116-table-prefix.js';
 import type { Migration } from './types.js';
 
 /**
@@ -250,6 +251,7 @@ export const migrations: readonly Migration[] = [
     m113,
     m114,
     m115,
+    m116,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

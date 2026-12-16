@@ -9,8 +9,19 @@ import type { MigrationReporter, MigrationRuntime } from './types.js';
  *  - 老迁移永远留在启动路径上，只增不减；
  *  - 库没有版本概念 —— 页面、日志、排障全靠现场推断；
  *  - 没法写非幂等的迁移（「把某列按新规则重算一遍」这种每次重启都会重跑）。
+ *
+ * 2026-12-16：表名按模块组前缀 —— `schema_migrations` → `migration_history`（迁移模块组，
+ * 由迁移 116 改名）。但历史迁移（114）还会直接 `UPDATE schema_migrations`，且版本表在 116
+ * 之前就要被读写 —— 所以这里按需取名：116 之前叫 `schema_migrations`，之后叫 `migration_history`。
  */
-const TABLE = 'schema_migrations';
+const TABLE = 'migration_history';
+const LEGACY_TABLE = 'schema_migrations';
+
+function tableName(db: MigrationRuntime['db']): string {
+    const has = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    return has(TABLE) ? TABLE : LEGACY_TABLE;
+}
 
 /**
  * 跑迁移。
@@ -36,42 +47,61 @@ export function applyMigrations(runtime: MigrationRuntime, report: MigrationRepo
     const { db } = runtime;
     const ran: string[] = [];
     const baselined: string[] = [];
-    db.exec(
-        `CREATE TABLE IF NOT EXISTS ${TABLE} (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            applied_at INTEGER NOT NULL,
-            -- 1 = 首次引入版本表时按体检判据认定的基线（没有真正跑过 up）
-            baseline INTEGER NOT NULL DEFAULT 0,
-            -- 跑过的那一版的文件指纹（Flyway 的 checksum）：改文件不改库 → 启动时比对就发现
-            checksum TEXT
-        )`,
-    );
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    if (!hasTable(TABLE) && !hasTable(LEGACY_TABLE)) {
+        db.exec(
+            `CREATE TABLE IF NOT EXISTS ${LEGACY_TABLE} (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                applied_at INTEGER NOT NULL,
+                -- 1 = 首次引入版本表时按体检判据认定的基线（没有真正跑过 up）
+                baseline INTEGER NOT NULL DEFAULT 0,
+                -- 跑过的那一版的文件指纹（Flyway 的 checksum）：改文件不改库 → 启动时比对就发现
+                checksum TEXT
+            )`,
+        );
+    }
     // 老库的版本表没有 checksum 列（2026-11-27 之前建的）：补一列，别让整条迁移路径带病跑
+    const versionTable = tableName(db);
     const versionColumns = new Set(
-        (db.prepare(`PRAGMA table_info(${TABLE})`).all() as Array<{ name: string }>).map((column) => column.name),
+        (db.prepare(`PRAGMA table_info(${versionTable})`).all() as Array<{ name: string }>).map((column) => column.name),
     );
-    if (!versionColumns.has('checksum')) db.exec(`ALTER TABLE ${TABLE} ADD COLUMN checksum TEXT`);
+    if (!versionColumns.has('checksum')) db.exec(`ALTER TABLE ${versionTable} ADD COLUMN checksum TEXT`);
     const applied = new Set(
-        (db.prepare(`SELECT id FROM ${TABLE}`).all() as Array<{ id: string }>).map((row) => row.id),
+        (db.prepare(`SELECT id FROM ${versionTable}`).all() as Array<{ id: string }>).map((row) => row.id),
     );
 
     const record = (id: string, title: string, baseline: boolean): void => {
+        const table = tableName(db);
         db.prepare(
-            `INSERT OR REPLACE INTO ${TABLE} (id, title, applied_at, baseline, checksum) VALUES (?,?,?,?,?)`,
+            `INSERT OR REPLACE INTO ${table} (id, title, applied_at, baseline, checksum) VALUES (?,?,?,?,?)`,
         ).run(id, title, Date.now(), baseline ? 1 : 0, checksumOf(id) ?? null);
     };
     // 老库的记账没有指纹（加列之前跑的）：静默补成当前文件指纹 —— 那之前本来就无从比对
     for (const migration of migrations) {
-        db.prepare(`UPDATE ${TABLE} SET checksum = ? WHERE id = ? AND checksum IS NULL`).run(
+        db.prepare(`UPDATE ${tableName(db)} SET checksum = ? WHERE id = ? AND checksum IS NULL`).run(
             checksumOf(migration.id) ?? null,
             migration.id,
         );
     }
 
+    /*
+     * 2026-12-16 表名迁移（116）之后，历史迁移的 `done()` 里写死的旧表名已不存在（会抛
+     * `no such table`）—— 这些迁移已经跑完，按 done=true 处理（只在 migration_history 存在、
+     * 即 116 已跑过时兜底；116 之前照旧抛错，不吞）。
+     */
+    const safeDone = (migration: (typeof migrations)[number]): boolean => {
+        try {
+            return migration.done(runtime);
+        } catch (error) {
+            if (hasTable(TABLE)) return true;
+            throw error;
+        }
+    };
     for (const migration of migrations) {
         // 已记账 → 默认跳过；但 `converge` 类（不变量，如清占位值）要每次复查
-        if (applied.has(migration.id) && !(migration.converge === true && !migration.done(runtime))) continue;
+        if (applied.has(migration.id) && !(migration.converge === true && !safeDone(migration))) continue;
         if (applied.has(migration.id)) {
             // converge 再次跑：不重复记账，直接跑
             const startedAt = Date.now();
@@ -95,7 +125,7 @@ export function applyMigrations(runtime: MigrationRuntime, report: MigrationRepo
         }
 
         // 老库基线：这一项在库里已经是完成状态，只补一行记账，不重放
-        if (migration.done(runtime)) {
+        if (safeDone(migration)) {
             runtime.transaction(() => record(migration.id, migration.title, true));
             baselined.push(migration.id);
             report({

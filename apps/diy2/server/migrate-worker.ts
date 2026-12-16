@@ -98,7 +98,7 @@ function verifyOffload(store: ReturnType<typeof openStore>, dbPath: string): { o
     const left = toolOutputOffloadPlan(store.db);
     if (left.rows > 0) throw new Error(`外置校验失败：还有 ${String(left.rows)} 条 >64KB 的正文没搬走`);
     const rows = store.db
-        .prepare('SELECT item FROM entity_items WHERE item LIKE \'%"output":{"ref"%\'')
+        .prepare('SELECT item FROM chat_entries WHERE item LIKE \'%"output":{"ref"%\'')
         .all() as Array<{ item: string }>;
     let checked = 0;
     const missing: string[] = [];

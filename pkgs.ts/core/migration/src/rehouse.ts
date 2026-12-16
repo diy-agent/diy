@@ -23,14 +23,20 @@ export const REHOUSE_PROJECT = { id: 'proj:unsorted', name: '未归属（待认�
  * 不写 `INSERT OR REPLACE`：重新覆盖会把 `created_at` 刷成今天，而这个项目可能已经
  * 被人改过名字（认领了一部分）—— 迁移只该补它缺的那一行。
  */
+function hasTable(db: DatabaseSync, name: string): boolean {
+    return db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
 export function ensureRehouseProject(db: DatabaseSync, now: number = Date.now()): string {
     db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING').run(
         REHOUSE_PROJECT.id,
         'project',
         now,
     );
+    // 2026-12-16 表名迁移：迁移途中还叫 `projects`（迁移 116 之后叫 `work_projects`）
+    const table = hasTable(db, 'work_projects') ? 'work_projects' : 'projects';
     db.prepare(
-        'INSERT INTO projects (id, name, workspace, created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING',
+        `INSERT INTO ${table} (id, name, workspace, created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING`,
     ).run(REHOUSE_PROJECT.id, REHOUSE_PROJECT.name, null, now);
     return REHOUSE_PROJECT.id;
 }

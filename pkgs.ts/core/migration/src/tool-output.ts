@@ -50,11 +50,16 @@ export interface ToolOutputOffloadPlan {
 export function toolOutputsToOffload(db: { prepare(sql: string): { all(...params: unknown[]): unknown[] } }): ToolOutputOffloadPlan {
     let rows: Array<{ item: string }>;
     try {
-        rows = db.prepare('SELECT item FROM entity_items WHERE length(item) > ?').all(PREFILTER_CHARS) as Array<{
+        // 2026-12-16 表名迁移：116 之前叫 entity_items，之后叫 chat_entries（体检会在迁移途中被调）
+        const exists = (name: string): boolean =>
+            (db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").all(name) as unknown[])
+                .length > 0;
+        const table = exists('chat_entries') ? 'chat_entries' : 'entity_items';
+        rows = db.prepare(`SELECT item FROM ${table} WHERE length(item) > ?`).all(PREFILTER_CHARS) as Array<{
             item: string;
         }>;
     } catch {
-        return { rows: 0, bytes: 0 }; // 老库还没有 entity_items：没什么可搬
+        return { rows: 0, bytes: 0 }; // 老库还没有这张表：没什么可搬
     }
     let count = 0;
     let bytes = 0;

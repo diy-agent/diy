@@ -21,7 +21,11 @@ export interface MigrationVersion {
 /** 库里记了账的迁移 id（没有版本表 = 空集，不报错） */
 function recordedIds(db: DatabaseSync): Set<string> {
     try {
-        const rows = db.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>;
+        // 2026-12-16 表名迁移：116 之前叫 schema_migrations，之后叫 migration_history
+        const has = (name: string): boolean =>
+            db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+        const table = has('migration_history') ? 'migration_history' : 'schema_migrations';
+        const rows = db.prepare(`SELECT id FROM ${table}`).all() as Array<{ id: string }>;
         return new Set(rows.map((row) => row.id));
     } catch {
         return new Set();
@@ -29,7 +33,7 @@ function recordedIds(db: DatabaseSync): Set<string> {
 }
 
 /**
- * 「这个库是什么版本」—— 读 `schema_migrations`。
+ * 「这个库是什么版本」—— 读 `migration_history`。
  *
  * 没有这张表（从没跑过迁移的老库）当 0 算，不报错。
  * 只数**代码里认得的 id**：库里多出来的账不算「已迁」（否则会出现 17/16 这种数）。
@@ -167,18 +171,44 @@ export function migrationPlan(db: DatabaseSync, options: MigrationPlanOptions): 
         options.only === 'all' ? migrations : migrations.filter((migration) => options.only.includes(migration.id));
     const withDone = options.withDone === true;
     const withDetail = options.withDetail !== false;
+    /*
+     * 2026-12-16 表名迁移（116）之后，历史迁移的 `rows()/detail()/done()` 里写死的旧表名
+     * （`entity_items` / `tasks` / …）已不存在 —— 它们查旧名会抛 `no such table`。
+     * 这些迁移已经跑完（版本表 116 之后叫 `migration_history`），计划页不该因此崩：
+     * 按「没有可报」处理（rows -1 / 无 detail / done true）。116 之前的老库照旧抛，不吞错。
+     */
+    const postRename = ((): boolean => {
+        try {
+            return (
+                db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'migration_history'").get() !==
+                undefined
+            );
+        } catch {
+            return false;
+        }
+    })();
+    const safe = <T>(fallback: T, fn: () => T): T => {
+        try {
+            return fn();
+        } catch (error) {
+            if (postRename) return fallback;
+            throw error;
+        }
+    };
     return wanted.map((migration) => {
         // 一次算完的钩子优先：rows 与 detail 来自同一次扫描时（021 / 084），
         // 分别调两个字段就是白扫两遍
-        const inspected = migration.plan.inspect?.(runtime);
+        const inspected = safe<{ rows?: number; detail?: string } | undefined>(undefined, () =>
+            migration.plan.inspect?.(runtime),
+        );
         return {
             step: migration.id,
             from: migration.plan.from,
             to: migration.plan.to,
             note: migration.plan.note,
-            rows: inspected?.rows ?? migration.plan.rows?.(runtime) ?? -1,
-            detail: withDetail ? (inspected?.detail ?? migration.plan.detail?.(runtime)) : undefined,
-            ...(withDone ? { done: migration.done(runtime) } : {}),
+            rows: inspected?.rows ?? safe(-1, () => migration.plan.rows?.(runtime)) ?? -1,
+            detail: withDetail ? (inspected?.detail ?? safe(undefined, () => migration.plan.detail?.(runtime))) : undefined,
+            ...(withDone ? { done: safe(true, () => migration.done(runtime)) } : {}),
             recorded: recorded.has(migration.id),
         };
     });

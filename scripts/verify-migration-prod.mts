@@ -69,20 +69,26 @@ function rowsOf(db: DatabaseSync, table: string): number {
     }
 }
 
+// 2026-12-16 表名迁移（116）之后的现役表名；老名（tasks / entity_items / …）在迁移前统计时会是 -1
 const TABLES = [
-    'entities',
-    'projects',
-    'tasks',
-    'task_units',
-    'bots',
-    'bot_profiles',
-    'room_members',
-    'entity_items',
-    'deliveries',
-    'artifacts',
-    'turns',
-    'events',
-    'schema_migrations',
+    'work_projects',
+    'work_tasks',
+    'work_units',
+    'work_batches',
+    'work_artifacts',
+    'work_counters',
+    'work_links',
+    'work_journal',
+    'chat_entries',
+    'chat_deliveries',
+    'chat_read',
+    'chat_drafts',
+    'chat_asks',
+    'agent_bots',
+    'agent_turns',
+    'agent_session_messages',
+    'agent_session_state',
+    'migration_history',
 ];
 
 async function main(): Promise<void> {
@@ -114,7 +120,10 @@ async function main(): Promise<void> {
 
     const pre = new DatabaseSync(copyDb, { readOnly: true });
     const beforeRows = new Map(TABLES.map((table) => [table, rowsOf(pre, table)]));
-    const beforeVersion = rowsOf(pre, 'schema_migrations');
+    const beforeVersion = (() => {
+        const v = rowsOf(pre, 'migration_history');
+        return v >= 0 ? v : rowsOf(pre, 'schema_migrations');
+    })();
     pre.close();
     console.log(`迁移前：版本 ${String(beforeVersion)} 条`);
     for (const [table, n] of beforeRows) if (n >= 0) console.log(`  ${table.padEnd(20)} ${String(n)}`);
@@ -144,13 +153,13 @@ async function main(): Promise<void> {
 
     console.log('\n=== 关键不变量');
     const orphan = store.db
-        .prepare("SELECT COUNT(*) AS n FROM tasks WHERE project_id IS NULL OR length(project_id) = 0")
+        .prepare("SELECT COUNT(*) AS n FROM work_tasks WHERE project_id IS NULL OR length(project_id) = 0")
         .get() as { n: number };
     const oddStatus = store.db
-        .prepare("SELECT COUNT(*) AS n FROM tasks WHERE status NOT IN ('open','closed')")
+        .prepare("SELECT COUNT(*) AS n FROM work_tasks WHERE status NOT IN ('open','closed')")
         .get() as { n: number };
     const rehoused = store.db
-        .prepare("SELECT number, title FROM tasks WHERE project_id = 'proj:unsorted' ORDER BY number")
+        .prepare("SELECT number, title FROM work_tasks WHERE project_id = 'proj:unsorted' ORDER BY number")
         .all() as Array<{ number: number; title: string }>;
     const findings = verifyDatabase({
         db: store.db,

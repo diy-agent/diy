@@ -66,7 +66,7 @@ describe('offload-existing', () => {
 
         const check = new DatabaseSync(file);
         const items = check
-            .prepare("SELECT item FROM entity_items WHERE json_extract(item, '$.type') = 'tool' ORDER BY seq")
+            .prepare("SELECT item FROM chat_entries WHERE json_extract(item, '$.type') = 'tool' ORDER BY seq")
             .all() as { item: string }[];
         const [first] = items.map((r) => JSON.parse(r.item) as Item);
         expect(first!.type).toBe('tool');
@@ -103,7 +103,7 @@ describe('offload-existing', () => {
 
         const db = new DatabaseSync(file);
         const stats = offloadExistingToolOutputs(db, { dataRoot: root, dryRun: true });
-        const row = db.prepare('SELECT item FROM entity_items').get() as { item: string };
+        const row = db.prepare('SELECT item FROM chat_entries').get() as { item: string };
         db.close();
 
         expect(stats.offloaded).toBe(1);
@@ -118,7 +118,7 @@ describe('offload-existing', () => {
         expect(toolOutputOffloadPlan(store.db).rows).toBe(0);
         store.appendItem('task-a', toolItem('tool-call_big', big));
         // 模拟「存量库」：条目在、迁移还没记账
-        store.db.prepare("DELETE FROM schema_migrations WHERE id = 'offload-tool-outputs'").run();
+        store.db.prepare("DELETE FROM migration_history WHERE id = 'offload-tool-outputs'").run();
         store.db.close();
 
         // 第二次开库：迁移器看见这条没记账 → 在事务里把正文搬出去
@@ -126,11 +126,11 @@ describe('offload-existing', () => {
         try {
             expect(toolOutputOffloadPlan(again.db).rows).toBe(0);
             const recorded = again.db
-                .prepare("SELECT baseline FROM schema_migrations WHERE id = 'offload-tool-outputs'")
+                .prepare("SELECT baseline FROM migration_history WHERE id = 'offload-tool-outputs'")
                 .get() as { baseline: number } | undefined;
             expect(recorded?.baseline).toBe(0); // 真跑过，不是基线
             const row = again.db
-                .prepare("SELECT item FROM entity_items WHERE json_extract(item, '$.type') = 'tool'")
+                .prepare("SELECT item FROM chat_entries WHERE json_extract(item, '$.type') = 'tool'")
                 .get() as { item: string };
             const data = (JSON.parse(row.item) as Extract<Item, { type: 'tool' }>).data;
             expect(data.result).toBeUndefined();
@@ -146,7 +146,7 @@ describe('offload-existing', () => {
         try {
             expect(toolOutputOffloadPlan(third.db).rows).toBe(0);
             const row = third.db
-                .prepare("SELECT item FROM entity_items WHERE json_extract(item, '$.type') = 'tool'")
+                .prepare("SELECT item FROM chat_entries WHERE json_extract(item, '$.type') = 'tool'")
                 .get() as { item: string };
             expect((JSON.parse(row.item) as Extract<Item, { type: 'tool' }>).data.result).toBeUndefined();
         } finally {

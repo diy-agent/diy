@@ -88,7 +88,7 @@ function tempDir(): string {
 }
 
 describe('createMigrateBot：内存 bot（不碰库）', () => {
-    it('人说的话包成合法信封（from human:我）；History 续得上；turns 给界面回放', async () => {
+    it('人说的话包成合法信封（from human:我）；History 续得上；agent_turns 给界面回放', async () => {
         const model = scriptedModel([() => textReply('这是本次要迁的 2 项'), () => textReply('刚查过，还没开始')]);
         const bot = createMigrateBot({ model, context: () => '当前迁移态上下文' });
 

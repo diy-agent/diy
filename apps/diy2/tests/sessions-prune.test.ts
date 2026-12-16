@@ -39,7 +39,7 @@ function seedRows(retiredAt: number | null): void {
         store.appendBotMessages('bot-1', 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         if (retiredAt !== null) {
             const db = store.db as unknown as { prepare: (sql: string) => { run: (...a: unknown[]) => unknown } };
-            db.prepare('UPDATE bot_messages SET retired_at = ? WHERE bot_id = ?').run(retiredAt, 'bot-1');
+            db.prepare('UPDATE agent_session_messages SET retired_at = ? WHERE bot_id = ?').run(retiredAt, 'bot-1');
         }
     } finally {
         store.db.close();

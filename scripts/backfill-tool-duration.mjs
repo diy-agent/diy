@@ -41,7 +41,7 @@ for (const arg of process.argv.slice(2)) {
     const db = new DatabaseSync(dbPath);
     const rows = db
         .prepare(
-            `select seq, item from entity_items
+            `select seq, item from chat_entries
              where json_extract(item, '$.type') = 'tool'
                and json_extract(item, '$.data.name') in ('bash', 'pwsh')
                and (json_extract(item, '$.data.durationMs') is null or json_extract(item, '$.data.exitCode') is null)
@@ -49,8 +49,8 @@ for (const arg of process.argv.slice(2)) {
                     or json_extract(item, '$.data.result') is not null)`,
         )
         .all();
-    const updateMs = db.prepare(`update entity_items set item = json_set(item, '$.data.durationMs', ?) where seq = ?`);
-    const updateExit = db.prepare(`update entity_items set item = json_set(item, '$.data.exitCode', ?) where seq = ?`);
+    const updateMs = db.prepare(`update chat_entries set item = json_set(item, '$.data.durationMs', ?) where seq = ?`);
+    const updateExit = db.prepare(`update chat_entries set item = json_set(item, '$.data.exitCode', ?) where seq = ?`);
     let filled = 0;
     db.exec('begin');
     for (const row of rows) {

@@ -77,18 +77,18 @@ export function sessionsHandlers(): {
                     // 新库 / 还没跑过迁移：没有这张表就没有可清的行（不报错，vacuum 也不做；
                     // 但历史文件照样按 `--files` 清）
                     const exists = db
-                        .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='bot_messages'")
+                        .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='agent_session_messages'")
                         .get();
                     if (exists === undefined) throw new NoTable();
                     const count = db
-                        .prepare('SELECT COUNT(*) AS n FROM bot_messages WHERE retired_at IS NOT NULL AND retired_at < ?')
+                        .prepare('SELECT COUNT(*) AS n FROM agent_session_messages WHERE retired_at IS NOT NULL AND retired_at < ?')
                         .get(cutoff) as { n: number };
                     rows = count.n;
                     const size = db.prepare('PRAGMA page_count').get() as { page_count: number };
                     const page = db.prepare('PRAGMA page_size').get() as { page_size: number };
                     bytesBefore = size.page_count * page.page_size;
                     if (!input.dryRun && rows > 0) {
-                        db.prepare('DELETE FROM bot_messages WHERE retired_at IS NOT NULL AND retired_at < ?').run(cutoff);
+                        db.prepare('DELETE FROM agent_session_messages WHERE retired_at IS NOT NULL AND retired_at < ?').run(cutoff);
                         // 不 VACUUM 就只是「标记空页」：文件不会变小（删完立刻收缩，一次性命令不怕慢）
                         db.exec('VACUUM');
                     }

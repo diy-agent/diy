@@ -112,7 +112,7 @@ describe('当前工作包（task_batches）', () => {
 
     it('老列已在下一期清掉：task_units 里没有 plan / todos / batch，内容留在 task_units_legacy（u14）', () => {
         const store = setup();
-        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+        const columns = (store.db.prepare('PRAGMA table_info(work_units)').all() as Array<{ name: string }>).map(
             (row) => row.name,
         );
         for (const dead of ['plan', 'todos', 'batch', 'accept', 'owner', 'review_notes', 'parent_id', 'kind']) {

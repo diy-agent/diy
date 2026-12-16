@@ -149,7 +149,7 @@ export function makeChat(
     const existing = new Set(store.listBots().map((row) => row.id));
     const roles = [BOT_A, BOT_B];
     const insert = store.db.prepare(
-        'INSERT OR IGNORE INTO bots (id, type, domain_id, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO agent_bots (id, type, domain_id, model_key, color, instructions) VALUES (?,?,?,?,?,?)',
     );
     // 身份表 2026-12-11（u249）删了：`bots.id` 不再外键到 `entities`，一行就是身份本身
     for (const bot of roles) {
@@ -178,7 +178,7 @@ export function makeChat(
     if (store.entityOf(spec.id) === undefined) {
         // 先项目后任务：`tasks.project_id` 还留着外键（u249 只删了指向身份表的那几条）
         store.db
-            .prepare('INSERT OR IGNORE INTO projects (id, name, created_at) VALUES (?,?,?)')
+            .prepare('INSERT OR IGNORE INTO work_projects (id, name, created_at) VALUES (?,?,?)')
             .run('proj:harness', '夹具项目', 0);
         const label =
             typeof spec.data['name'] === 'string'
@@ -187,7 +187,7 @@ export function makeChat(
                   ? spec.data['title']
                   : spec.id;
         store.db
-            .prepare('INSERT OR IGNORE INTO tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
+            .prepare('INSERT OR IGNORE INTO work_tasks (id, number, title, project_id, created_at) VALUES (?,?,?,?,?)')
             .run(spec.id, HARNESS_TASK_NUMBER++, label, 'proj:harness', 0);
     }
     // 成员不落库（2026-12-10 起 `room_members` 已退役）：名单走 `spec.members`，不用写一遍。

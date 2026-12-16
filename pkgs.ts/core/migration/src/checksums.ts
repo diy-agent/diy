@@ -10,7 +10,9 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { MIGRATION_CHECKSUMS } from './checksums.generated.js';
 
-const TABLE = 'schema_migrations';
+// 2026-12-16 表名迁移：116 之前叫 schema_migrations，之后叫 migration_history（两个名字都认）
+const TABLE = 'migration_history';
+const LEGACY_TABLE = 'schema_migrations';
 
 /** 一条「跑过之后又被改了」的迁移 */
 export interface ChecksumDrift {
@@ -35,7 +37,12 @@ export function checksumOf(id: string): string | undefined {
 export function checksumDrift(db: DatabaseSync): ChecksumDrift[] {
     let rows: Array<{ id: string; checksum: string | null }>;
     try {
-        rows = db.prepare(`SELECT id, checksum FROM ${TABLE}`).all() as Array<{ id: string; checksum: string | null }>;
+        const table = (() => {
+            const has = (name: string): boolean =>
+                db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+            return has(TABLE) ? TABLE : LEGACY_TABLE;
+        })();
+        rows = db.prepare(`SELECT id, checksum FROM ${table}`).all() as Array<{ id: string; checksum: string | null }>;
     } catch {
         return [];
     }

@@ -43,7 +43,7 @@ export function seedBot(
     // 也说「它的领域类型是什么」（`bots.type`）
     store.db
         .prepare(
-            'INSERT OR REPLACE INTO bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
+            'INSERT OR REPLACE INTO agent_bots (id, type, domain_id, model_key, deleted_at, color, instructions, reasoning_effort) VALUES (?,?,?,?,?,?,?,?)',
         )
         .run(
             bot.id,

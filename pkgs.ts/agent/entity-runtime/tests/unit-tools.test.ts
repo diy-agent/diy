@@ -140,7 +140,7 @@ describe('unit 工具', () => {
                 } as never,
             ],
         });
-        const columns = (store.db.prepare('PRAGMA table_info(task_units)').all() as Array<{ name: string }>).map(
+        const columns = (store.db.prepare('PRAGMA table_info(work_units)').all() as Array<{ name: string }>).map(
             (row) => row.name,
         );
         for (const dead of ['owner', 'plan', 'todos', 'accept', 'review_notes', 'batch', 'parent_id', 'kind']) {

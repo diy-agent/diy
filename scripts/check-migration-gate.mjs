@@ -244,7 +244,7 @@ try {
     const homeB = path.join(tmpRoot, 'b');
     cpSync(homeA, homeB, { recursive: true });
     const raw = new DatabaseSync(path.join(homeB, 'diy2.db'));
-    raw.prepare("DELETE FROM schema_migrations WHERE id = 'legacy-journal'").run();
+    raw.prepare("DELETE FROM migration_history WHERE id = 'legacy-work_journal'").run();
     raw.close();
     const serverB = await startServer(homeB);
     try {

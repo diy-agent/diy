@@ -692,6 +692,67 @@ function tableNames(store: Store): string[] {
     ).map((row) => row.name);
 }
 
+/** 116 表名迁移的逆操作（测试专用）：把库摆回「116 之前」（老表名 + 老索引名），并抹掉 table-prefix 记账 */
+function rollbackTablePrefix(db: DatabaseSync): void {
+    const tables: Array<[string, string]> = [
+        ['tasks', 'work_tasks'],
+        ['projects', 'work_projects'],
+        ['task_units', 'work_units'],
+        ['task_batches', 'work_batches'],
+        ['artifacts', 'work_artifacts'],
+        ['counters', 'work_counters'],
+        ['entity_links', 'work_links'],
+        ['journal', 'work_journal'],
+        ['entity_items', 'chat_entries'],
+        ['deliveries', 'chat_deliveries'],
+        ['entity_read', 'chat_read'],
+        ['drafts', 'chat_drafts'],
+        ['asks', 'chat_asks'],
+        ['bots', 'agent_bots'],
+        ['turns', 'agent_turns'],
+        ['bot_messages', 'agent_session_messages'],
+        ['bot_session_state', 'agent_session_state'],
+        ['schema_migrations', 'migration_history'],
+    ];
+    const indexes: Array<[string, string]> = [
+        ['artifacts_unit', 'work_artifacts_unit'],
+        ['asks_entity', 'chat_asks_entity'],
+        ['bot_messages_bot', 'agent_session_messages_bot'],
+        ['bot_messages_source', 'agent_session_messages_source'],
+        ['bots_domain', 'agent_bots_domain'],
+        ['items_author_seq', 'chat_entries_author_seq'],
+        ['items_chat_role', 'chat_entries_chat_role'],
+        ['items_entity', 'chat_entries_chat_seq'],
+        ['items_entity_at', 'chat_entries_chat_at'],
+        ['items_fact_owner_seq', 'chat_entries_fact_owner_seq'],
+        ['items_interrupted', 'chat_entries_interrupted'],
+        ['items_item_id', 'chat_entries_item_id'],
+        ['entity_links_to', 'work_links_to'],
+        ['journal_bot_id', 'work_journal_bot_id'],
+        ['task_batches_one_active', 'work_batches_one_active'],
+        ['task_batches_task', 'work_batches_task'],
+        ['task_units_number', 'work_units_number'],
+        ['task_units_task', 'work_units_task'],
+        ['tasks_project', 'work_tasks_project'],
+        ['turns_entity', 'agent_turns_entity'],
+        ['turns_open_one', 'agent_turns_open_one'],
+    ];
+    const has = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    db.prepare("DELETE FROM migration_history WHERE id = 'table-prefix'").run();
+    for (const [oldName, newName] of tables) {
+        if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
+    }
+    for (const [oldIdx, newIdx] of indexes) {
+        const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(newIdx) as
+            | { sql?: string }
+            | undefined;
+        if (row?.sql === undefined) continue;
+        db.exec(`DROP INDEX "${newIdx}"`);
+        db.exec(row.sql.replace(new RegExp(`(?<![A-Za-z0-9_])${newIdx}(?![A-Za-z0-9_])`), oldIdx));
+    }
+}
+
 describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
     // 病根：闸门曾用 migrationPlan().some(!done) 判「有待迁移」——
     // done() 是**数据体检**（「这张表还在吗」「还有占位值吗」），数据一变就可能变回 false，
@@ -704,9 +765,9 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
         // 造一条「已记账、但数据体检不过」的状态：把 bots 改名，
         // 003-create-tables 的 done() 就会认为「表不在」→ 旧闸门判 pending。
         const raw = new DatabaseSync(file);
-        raw.exec('ALTER TABLE bots RENAME TO bots_moved');
+        raw.exec('ALTER TABLE agent_bots RENAME TO bots_moved');
         const recorded = new Set(
-            (raw.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>).map((row) => row.id),
+            (raw.prepare('SELECT id FROM migration_history').all() as Array<{ id: string }>).map((row) => row.id),
         );
         const plan = migrationPlan(raw, { only: 'all', withDone: true });
         const notDone = plan.filter((item) => !item.done).map((item) => item.step);
@@ -722,7 +783,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
         first.db.close();
 
         const raw = new DatabaseSync(file);
-        raw.prepare('INSERT INTO schema_migrations (id, title, applied_at, baseline) VALUES (?,?,?,0)').run(
+        raw.prepare('INSERT INTO migration_history (id, title, applied_at, baseline) VALUES (?,?,?,0)').run(
             'from-another-branch',
             '别的分支的迁移',
             Date.now(),
@@ -739,7 +800,7 @@ describe('迁移指纹（Flyway 式 checksum）', () => {
     it('记账时写入当前文件指纹；库里的指纹被改过 → drift 报出来', () => {
         const store = openTestStore(file);
         try {
-            const row = store.db.prepare("SELECT checksum FROM schema_migrations WHERE id = 'create-tables'").get() as {
+            const row = store.db.prepare("SELECT checksum FROM migration_history WHERE id = 'create-tables'").get() as {
                 checksum: string | null;
             };
             expect(row.checksum).toMatch(/^[0-9a-f]{16}$/);
@@ -747,7 +808,7 @@ describe('迁移指纹（Flyway 式 checksum）', () => {
 
             // 模拟「文件跑过之后被改了」：库里的指纹与当前代码对不上
             store.db
-                .prepare("UPDATE schema_migrations SET checksum = 'deadbeefdeadbeef' WHERE id = 'create-tables'")
+                .prepare("UPDATE migration_history SET checksum = 'deadbeefdeadbeef' WHERE id = 'create-tables'")
                 .run();
             expect(checksumDrift(store.db)).toEqual([
                 { id: 'create-tables', recorded: 'deadbeefdeadbeef', current: checksumOf('create-tables') },
@@ -780,6 +841,48 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
             // 不抛就是通过；顺带确认没有「因为查不到表就把自己算成待迁移」
             expect(() => migrationPlan(store.db, { only: 'all', withDone: true })).not.toThrow();
             expect(missingMigrations(store.db)).toEqual([]);
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', () => {
+    it('18 张表改成新名、旧名不留；具名索引跟着改名；记账表叫 migration_history', () => {
+        const store = openStore(file);
+        try {
+            const names = tableNames(store);
+            const NEW_TABLES = [
+                'work_tasks', 'work_projects', 'work_units', 'work_batches', 'work_artifacts', 'work_counters',
+                'work_links', 'work_journal', 'chat_entries', 'chat_deliveries', 'chat_read', 'chat_drafts',
+                'chat_asks', 'agent_bots', 'agent_turns', 'agent_session_messages', 'agent_session_state',
+                'migration_history',
+            ];
+            const OLD_TABLES = [
+                'tasks', 'projects', 'task_units', 'task_batches', 'artifacts', 'counters', 'entity_links',
+                'journal', 'entity_items', 'deliveries', 'entity_read', 'drafts', 'asks', 'bots', 'turns',
+                'bot_messages', 'bot_session_state', 'schema_migrations',
+            ];
+            for (const name of NEW_TABLES) expect(names).toContain(name);
+            for (const name of OLD_TABLES) expect(names).not.toContain(name);
+            const indexes = new Set(
+                (
+                    store.db
+                        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+                        .all() as Array<{ name: string }>
+                ).map((row) => row.name),
+            );
+            expect(indexes.has('chat_entries_chat_role')).toBe(true);
+            expect(indexes.has('items_chat_role')).toBe(false);
+            expect(indexes.has('agent_bots_domain')).toBe(true);
+            expect(indexes.has('turns_open_one')).toBe(false);
+            const record = store.db
+                .prepare("SELECT COUNT(*) AS n FROM migration_history WHERE id = 'table-prefix'")
+                .get() as { n: number };
+            expect(Number(record.n)).toBe(1);
+            // 外键引用也跟表名一起改了（tasks.project_id → work_projects）
+            const fk = store.db.prepare('PRAGMA foreign_key_list(work_tasks)').all() as Array<{ table: string }>;
+            expect(fk.some((row) => row.table === 'work_projects')).toBe(true);
         } finally {
             store.db.close();
         }
@@ -850,6 +953,7 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         // 把这条迁移的记账抹掉，重开库让它再跑一遍。
         // 表要一起丢掉：100（列改名）已经跑过，留着新列名的表 094 的 `CREATE TABLE IF NOT EXISTS`
         // 就变成空操作、后面的 INSERT 会撞列名 —— 这也是「100 之后的库不会再重放 094」的事实。
+        rollbackTablePrefix(first.db);
         first.db.exec('DROP TABLE IF EXISTS journal');
         first.db
             .prepare("DELETE FROM schema_migrations WHERE id IN ('journal-table','bot-column')")
@@ -859,7 +963,7 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT bot_id, at, kind, text, unit FROM journal ORDER BY seq ASC')
+                .prepare('SELECT bot_id, at, kind, text, unit FROM work_journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
                 { bot_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
@@ -886,7 +990,7 @@ describe('095 账本档案搬进 unit_events 表（u253）', () => {
         insert.run(1_000, 'task.unit.added', 'task:t', JSON.stringify({ unit: 'u1', title: '第一件' }), 1);
         insert.run(2_000, 'task.unit.dropped', 'task:t', JSON.stringify({ unit: 'u1', reason: '不要了' }), 2);
         insert.run(3_000, 'custom.event', 'task:t', JSON.stringify({ hello: 1 }), 3);
-        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'unit-events-table'").run();
+        first.db.prepare("DELETE FROM migration_history WHERE id = 'unit-events-table'").run();
         first.db.close();
 
         const second = openTestStore(file);
@@ -914,8 +1018,8 @@ describe('096 删掉留档表 room_entries_v0（u259）', () => {
         // 造一张「085 留档」表（老形状：只要名字对，096 就是按名字删）
         first.db.exec('CREATE TABLE room_entries_v0 (seq INTEGER PRIMARY KEY, entity_id TEXT, entry TEXT)');
         first.db.prepare('INSERT INTO room_entries_v0 (entity_id, entry) VALUES (?,?)').run('r', '{}');
-        const itemsBefore = (first.db.prepare('SELECT COUNT(*) AS n FROM entity_items').get() as { n: number }).n;
-        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-room-entries-v0'").run();
+        const itemsBefore = (first.db.prepare('SELECT COUNT(*) AS n FROM chat_entries').get() as { n: number }).n;
+        first.db.prepare("DELETE FROM migration_history WHERE id = 'drop-room-entries-v0'").run();
         first.db.close();
 
         const second = openTestStore(file);
@@ -924,7 +1028,7 @@ describe('096 删掉留档表 room_entries_v0（u259）', () => {
                 .prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='room_entries_v0'")
                 .get();
             expect(gone).toBeUndefined();
-            const itemsAfter = (second.db.prepare('SELECT COUNT(*) AS n FROM entity_items').get() as { n: number }).n;
+            const itemsAfter = (second.db.prepare('SELECT COUNT(*) AS n FROM chat_entries').get() as { n: number }).n;
             expect(itemsAfter).toBe(itemsBefore);
         } finally {
             second.db.close();
@@ -941,6 +1045,7 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
      */
     it('两个房间同 seq 的条目互不覆盖', () => {
         const store = openStore(file);
+        rollbackTablePrefix(store.db);
         try {
             const botId = 'task-keep-me';
             // 身份表 2026-12-11（u249）删了：直接落三行域行（房间 = 项目，bot = 任务）
@@ -1060,6 +1165,7 @@ describe('088 删 bot_room_cursors（旧的 bot 读水位表）', () => {
 describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', () => {
     it('孤儿行删掉；房还在的行原样不动', () => {
         const first = openTestStore(file);
+        rollbackTablePrefix(first.db);
         const insert = first.db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
         const item = JSON.stringify({ kind: 'chat', at: 1, data: {} });
         insert.run(TEST_PROJECT_ID, item, 1); // 合法的房（项目还在）
@@ -1072,7 +1178,7 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
         const second = openTestStore(file);
         try {
             const ids = (
-                second.db.prepare('SELECT entity_id FROM entity_items ORDER BY seq ASC').all() as Array<{
+                second.db.prepare('SELECT entity_id FROM chat_entries ORDER BY seq ASC').all() as Array<{
                     entity_id: string;
                 }>
             ).map((row) => row.entity_id);
@@ -1080,9 +1186,9 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
             // 判据与迁移自检同一条 SQL：跑完 entities 不再有认不出归属的行
             const orphans = second.db
                 .prepare(
-                    `SELECT COUNT(*) AS n FROM entity_items i
-                      WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
-                        AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)`,
+                    `SELECT COUNT(*) AS n FROM chat_entries i
+                      WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.entity_id)
+                        AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.entity_id)`,
                 )
                 .get() as { n: number };
             expect(orphans.n).toBe(0);
@@ -1099,11 +1205,6 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
      */
     it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', () => {
         const first = openStore(file);
-        // 摆回 114 之前：没有 domain_id 列、没有 bots_domain 索引、版本表里没有这条
-        first.db.exec('DROP INDEX IF EXISTS bots_domain');
-        first.db.exec('ALTER TABLE bots DROP COLUMN domain_id');
-        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'bot-id-decouple'").run();
-
         first.saveProject({ id: 'proj:p1', name: 'p1', workspace: null, createdAt: 1 });
         first.saveTask({
             id: 'task:t1',
@@ -1118,6 +1219,16 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             createdAt: 2,
             updatedAt: 2,
         } as never);
+        first.setDelivery({ chatId: 'task:t1', messageId: 'm1', botId: 'task:t1', state: 'pending' });
+        first.openTurn('task:t1', { botId: 'task:t1', turn: 1, turnId: 'turn-1', at: 10 });
+        first.appendBotMessages('task:t1', 'out', [{ message: { role: 'assistant', content: 'x' } }]);
+
+        // 摆回 114 之前：老表名（116 逆操作）+ 没有 domain_id 列 / bots_domain 索引 / 版本表里没有这条
+        rollbackTablePrefix(first.db);
+        first.db.exec('DROP INDEX IF EXISTS bots_domain');
+        first.db.exec('ALTER TABLE bots DROP COLUMN domain_id');
+        first.db.prepare("DELETE FROM schema_migrations WHERE id = 'bot-id-decouple'").run();
+
         // 旧形态：bots.id = 领域 id；外加 global 与一条软删孤儿
         const orphanOld = '01a22f63-9be8-7d20-901c-242800a7b922';
         const insertBot = first.db.prepare('INSERT INTO bots (id, type, color, instructions, deleted_at) VALUES (?,?,?,?,?)');
@@ -1136,9 +1247,6 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
         insertItem.run('task:t1', item('a6', { origin: { chatId: 'proj:p1', botId: 'proj:p1' } }), 6); // origin.botId 要换
         insertItem.run('task:t1', item('a7', { author: { id: 'bot-mwh80b5n', name: '旧式', color: '#555', role: 'bot' } }), 7); // 换不掉的孤儿原样
 
-        first.setDelivery({ chatId: 'task:t1', messageId: 'm1', botId: 'task:t1', state: 'pending' });
-        first.openTurn('task:t1', { botId: 'task:t1', turn: 1, turnId: 'turn-1', at: 10 });
-        first.appendBotMessages('task:t1', 'out', [{ message: { role: 'assistant', content: 'x' } }]);
         first.db
             .prepare('INSERT INTO bot_messages (bot_id, at, kind, from_bot_id, message) VALUES (?,?,?,?,?)')
             .run('proj:p1', 11, 'note', 'bot-global', '{}');
@@ -1148,7 +1256,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
 
         const store = openTestStore(file);
         try {
-            const bots = store.db.prepare('SELECT id, type, domain_id, deleted_at FROM bots ORDER BY type, domain_id').all() as Array<{
+            const bots = store.db.prepare('SELECT id, type, domain_id, deleted_at FROM agent_bots ORDER BY type, domain_id').all() as Array<{
                 id: string;
                 type: string;
                 domain_id: string | null;
@@ -1172,10 +1280,10 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             expect(byDomain('01a22f63-9be8-7d20-901c-242800a7b922')).not.toBe('');
 
             // 活状态列换成新 bot id
-            expect(store.db.prepare('SELECT bot_id FROM deliveries').all()).toEqual([{ bot_id: taskBot }]);
-            expect(store.db.prepare('SELECT bot_id FROM turns').all()).toEqual([{ bot_id: taskBot }]);
+            expect(store.db.prepare('SELECT bot_id FROM chat_deliveries').all()).toEqual([{ bot_id: taskBot }]);
+            expect(store.db.prepare('SELECT bot_id FROM agent_turns').all()).toEqual([{ bot_id: taskBot }]);
             expect(store.botMessagesOf(taskBot)).toHaveLength(1);
-            expect(store.db.prepare('SELECT bot_id, from_bot_id FROM bot_messages WHERE from_bot_id = ?').get(globalBot)).toEqual({
+            expect(store.db.prepare('SELECT bot_id, from_bot_id FROM agent_session_messages WHERE from_bot_id = ?').get(globalBot)).toEqual({
                 bot_id: projBot,
                 from_bot_id: globalBot,
             });
@@ -1183,7 +1291,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             // items：结构化字段全换；正文里的 task:t1 原样；换不掉的旧式孤儿原样
             const items = new Map(
                 (
-                    store.db.prepare('SELECT item FROM entity_items').all() as Array<{ item: string }>
+                    store.db.prepare('SELECT item FROM chat_entries').all() as Array<{ item: string }>
                 ).map((row) => [(JSON.parse(row.item) as { id: string }).id, JSON.parse(row.item) as Record<string, any>]),
             );
             expect(items.get('a1')?.author.id).toBe(taskBot);
@@ -1196,7 +1304,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
             expect(items.get('a7')?.author.id).toBe('bot-mwh80b5n');
 
             // 自检：bots_domain 唯一索引在；done() 认作已完成
-            const index = store.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='bots_domain'").get();
+            const index = store.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='agent_bots_domain'").get();
             expect(index).toBeDefined();
             expect(missingMigrations(store.db)).toEqual([]);
         } finally {
@@ -1209,7 +1317,8 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
 describe('115-target-recipients：Item.target.members → recipients（2026-12-16）', () => {
     it('旧键改名、数组原样；两键都在以 recipients 为准；正文不动；再开不重做', () => {
         const first = openTestStore(file);
-        // 摆回 115 之前：抹掉记账，种两条带旧键的 item
+        // 摆回 115 之前：老表名（116 逆操作）+ 抹掉记账，种两条带旧键的 item
+        rollbackTablePrefix(first.db);
         first.db.prepare("DELETE FROM schema_migrations WHERE id = 'target-recipients'").run();
         const insert = first.db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
         const chatItem = (id: string, target: Record<string, unknown>): string =>
@@ -1220,7 +1329,7 @@ describe('115-target-recipients：Item.target.members → recipients（2026-12-1
 
         const store = openTestStore(file);
         try {
-            const rows = store.db.prepare('SELECT item FROM entity_items ORDER BY seq').all() as Array<{ item: string }>;
+            const rows = store.db.prepare('SELECT item FROM chat_entries ORDER BY seq').all() as Array<{ item: string }>;
             const items = rows.map((row) => JSON.parse(row.item) as Record<string, any>);
             expect(items[0]?.target).toEqual({ how: 'mention', text: '@diy', recipients: ['bot-a', 'bot-b'] });
             expect('members' in (items[0]?.target as object)).toBe(false);

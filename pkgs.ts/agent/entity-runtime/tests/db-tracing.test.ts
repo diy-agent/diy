@@ -164,7 +164,7 @@ describe('D5 包一层之后行为不变', () => {
         const { openStore } = await import('../src/db');
         const store = openStore(':memory:', { dbTracing: { slowMs: 0 } });
         try {
-            await insideTurn(() => store.db.prepare('SELECT count(*) AS n FROM bots').get());
+            await insideTurn(() => store.db.prepare('SELECT count(*) AS n FROM agent_bots').get());
             expect(dbSpans().length).toBeGreaterThan(0);
         } finally {
             store.db.close();

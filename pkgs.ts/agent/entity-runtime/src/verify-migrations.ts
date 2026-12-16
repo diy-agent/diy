@@ -61,7 +61,7 @@ const CHECKS: Check[] = [
     {
         id: 'dangling-project',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM tasks t LEFT JOIN projects p ON p.id = t.project_id WHERE t.project_id IS NOT NULL AND p.id IS NULL',
+        sql: 'SELECT COUNT(*) AS n FROM work_tasks t LEFT JOIN work_projects p ON p.id = t.project_id WHERE t.project_id IS NOT NULL AND p.id IS NULL',
         detail: 'tasks.project_id 指向不存在的项目',
     },
     {
@@ -70,13 +70,13 @@ const CHECKS: Check[] = [
         // 建表语句写进来的行）—— 那种库不该静默启动。
         id: 'task-without-project',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM tasks WHERE project_id IS NULL OR length(project_id) = 0',
+        sql: 'SELECT COUNT(*) AS n FROM work_tasks WHERE project_id IS NULL OR length(project_id) = 0',
         detail: '任务没有所属项目（任务必须有归属：project_id NOT NULL，见 039-task-project-required）',
     },
     {
         id: 'orphan-task-units',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM task_units u LEFT JOIN tasks t ON t.id = u.task_id WHERE t.id IS NULL',
+        sql: 'SELECT COUNT(*) AS n FROM work_units u LEFT JOIN work_tasks t ON t.id = u.task_id WHERE t.id IS NULL',
         detail: 'task_units 挂在不存在的任务上',
     },
     {
@@ -96,7 +96,7 @@ const CHECKS: Check[] = [
         level: 'error',
         table: 'room_members',
         sql: `SELECT COUNT(*) AS n FROM room_members m
-              LEFT JOIN bots b ON b.id = m.bot_id
+              LEFT JOIN agent_bots b ON b.id = m.bot_id
               WHERE b.id IS NULL`,
         detail: 'room_members.bot_id 指向不存在的 bot（会渲染出空成员）',
     },
@@ -108,9 +108,9 @@ const CHECKS: Check[] = [
          * 任务 / 项目 / 工作流 run 三处都认不出 ⇒ 这批 items 挂在一个已经没有入口的房上。
          * 历史调试行会留在这里（记录表本来就没有外键）。
          */
-        sql: `SELECT COUNT(*) AS n FROM entity_items i
-              WHERE NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = i.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = i.entity_id)`,
+        sql: `SELECT COUNT(*) AS n FROM chat_entries i
+              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.entity_id)
+                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.entity_id)`,
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
@@ -120,11 +120,11 @@ const CHECKS: Check[] = [
          */
         id: 'bot-domain-mismatch',
         level: 'warn',
-        sql: `SELECT COUNT(*) AS n FROM bots b
+        sql: `SELECT COUNT(*) AS n FROM agent_bots b
               WHERE b.deleted_at IS NULL AND b.type IN ('task','project')
                 AND (b.domain_id IS NULL
-                     OR (NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.domain_id)
-                         AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = b.domain_id)))`,
+                     OR (NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = b.domain_id)
+                         AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = b.domain_id)))`,
         detail: '活 bot 自称属于 task / project，但 domain_id 指不到对应的领域行（或 domain_id 为空）',
     },
     {
@@ -134,9 +134,9 @@ const CHECKS: Check[] = [
          */
         id: 'bot-id-collides-domain',
         level: 'warn',
-        sql: `SELECT COUNT(*) AS n FROM bots b
-              WHERE EXISTS (SELECT 1 FROM tasks t WHERE t.id = b.id)
-                 OR EXISTS (SELECT 1 FROM projects p WHERE p.id = b.id)`,
+        sql: `SELECT COUNT(*) AS n FROM agent_bots b
+              WHERE EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = b.id)
+                 OR EXISTS (SELECT 1 FROM work_projects p WHERE p.id = b.id)`,
         detail: 'bots.id 与 task / project 的 id 同值（脱钩之后不该再出现；有代码还在拿领域 id 当 bot id）',
     },
     {
@@ -146,7 +146,7 @@ const CHECKS: Check[] = [
         sql: `SELECT COUNT(*) AS n FROM room_entries re
               WHERE json_extract(re.entry,'$.kind') = 'conclusion'
                 AND NOT EXISTS (
-                  SELECT 1 FROM entity_items ei
+                  SELECT 1 FROM chat_entries ei
                   WHERE ei.entity_id = re.entity_id
                     AND json_extract(ei.item,'$.id') =
                         'c-' || json_extract(re.entry,'$.turnId') || '-' || json_extract(re.entry,'$.botId')
@@ -161,7 +161,7 @@ const CHECKS: Check[] = [
               WHERE json_extract(re.entry,'$.notify') IS NOT NULL
                 AND json_extract(re.entry,'$.messageId') IS NOT NULL
                 AND EXISTS (
-                  SELECT 1 FROM entity_items ei
+                  SELECT 1 FROM chat_entries ei
                   WHERE ei.entity_id = re.entity_id
                     AND json_extract(ei.item,'$.id') = json_extract(re.entry,'$.messageId')
                     AND json_extract(ei.item,'$.notify') IS NULL
@@ -174,7 +174,7 @@ const CHECKS: Check[] = [
         // —— 那种库里留着 todo / doing，UI 一改状态就会把老值当成内容变化写回并被拒。
         id: 'task-status-legacy',
         level: 'error',
-        sql: "SELECT COUNT(*) AS n FROM tasks WHERE status NOT IN ('open','closed')",
+        sql: "SELECT COUNT(*) AS n FROM work_tasks WHERE status NOT IN ('open','closed')",
         detail: "任务状态不是 open / closed（历史三态见 040-task-status-two-states）",
     },
 ];
