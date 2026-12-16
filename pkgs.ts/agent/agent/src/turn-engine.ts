@@ -1009,7 +1009,13 @@ export class TurnEngine {
             step: 'context-reset',
             text: `上下文清零：丢弃 ${dropped} 条`,
         });
-        this.deps.journal?.commit(this.snapshot());
+        // 保留上一轮的 `closedTurnId`：清零不是「一轮收尾」—— 丢了它，恢复侧会把
+        // 「已跑完但投递还停在 pending」的那句当成没跑过重发（见 bot-runtime.recover 的 H4）。
+        const closedTurnId = this.deps.journal?.load()?.closedTurnId;
+        this.deps.journal?.commit({
+            ...this.snapshot(),
+            ...(closedTurnId === undefined ? {} : { closedTurnId }),
+        });
         return dropped;
     }
 
