@@ -26,6 +26,8 @@ const cliEntry = join(pkgRoot, 'build', 'prod', 'cli', 'index.mjs');
 for (const key of Object.keys(process.env)) {
     if (/^DIY2_/.test(key)) delete process.env[key];
 }
+// 只清配置面（`DIY2_*`）。`DIY_AGENT_HOSTED`（`server/agent-hosted.ts`）**不清**：
+// 它不是配置，是「调用方是 diy2 实例 / agent 工具」的判据（#119，禁 agent 重启生产）。
 
 if (!existsSync(cliEntry)) {
     let version = '';

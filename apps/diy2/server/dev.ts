@@ -23,6 +23,7 @@ import { createServer as createViteServer } from 'vite';
 
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { declareRuntimeEnv } from './runtime-env';
+import { markAgentHosted } from './agent-hosted';
 import { contentCapturePlanOf } from '@diy-agent/agent';
 import { installAppLog } from './log';
 import { installTracing, traceCapText } from './trace';
@@ -77,6 +78,9 @@ const config = await resolveConfig({
 // —— 顺序不是洁癖：`installTracing` 之后的启动行要报告「正文捕获开没开」，那条裁决读的正是
 // `process.env.DIY_ENV`；晚一步就会读到外层 shell 继承来的值（见 ./runtime-env）。
 declareRuntimeEnv({ home: config.home, modelConfigPath: config.modelConfigPath, env: config.env });
+// 本进程及其全部子进程（bot 的 bash / 后台 job）=「从实例里长出来的」—— CLI 据此拒绝
+// agent 对生产实例的 web / stop（#119；见 ./agent-hosted）。
+markAgentHosted();
 
 // dev 入口也装配日志：agent 的 onError 走 OTel 接口（默认 noop），不装就只有文件里看得见
 // —— 开发时反而更要看终端。装配在 config 之后（要 home）。
