@@ -112,6 +112,37 @@ describe('createAgentRuntime + createMemoryStore', () => {
         ).rejects.toThrow(/没有注册的 agent/);
     });
 
+    it('adapter 发的 item 事件（step/tool 等）也落 store 并转发', async () => {
+        const adapter: AgentAdapter = {
+            id: 'a',
+            run(input) {
+                return {
+                    subscribe(observer) {
+                        queueMicrotask(() => {
+                            observer.next?.({
+                                type: 'item',
+                                item: {
+                                    id: 'step-r1-0',
+                                    at: 1,
+                                    type: 'step',
+                                    status: 'done',
+                                    data: { stepInfo: { step: 0 } },
+                                },
+                            });
+                            observer.next?.({ type: 'text.delta', runId: input.runId, delta: 'ok' });
+                            observer.complete?.();
+                        });
+                        return { unsubscribe() {} };
+                    },
+                };
+            },
+        };
+        const runtime = createAgentRuntime({ agents: { default: adapter } });
+        const events = await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: 'hi' } }));
+        expect(events.some((event) => event.type === 'item' && event.item.id === 'step-r1-0')).toBe(true);
+        expect((await runtime.snapshot('t1')).items.map((item) => item.id)).toContain('step-r1-0');
+    });
+
     it('createMemoryStore 单独用：append 补 seq，load 拿副本', async () => {
         const store = createMemoryStore();
         await store.append('t1', [{ id: 'a', at: 1, type: 'chat', text: 'x' }]);

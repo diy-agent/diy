@@ -104,6 +104,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     active.set(input.threadId, { abort });
                     let reply = '';
                     let failed: string | undefined;
+                    /** adapter 发的 `item` 事件（step / tool 等）→ 收尾时一并落 store */
+                    const extraItems: AgentItem[] = [];
 
                     const runInput: AgentRunInput = {
                         runId,
@@ -119,6 +121,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         subscription = adapter.run(runInput).subscribe({
                             next: (event) => {
                                 if (event.type === 'text.delta') reply += event.delta;
+                                if (event.type === 'item') extraItems.push(event.item);
                                 emit(event);
                             },
                             error: (error) => {
@@ -131,6 +134,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         });
                     });
                     active.delete(input.threadId);
+                    if (extraItems.length > 0) await store.append(input.threadId, extraItems);
 
                     if (failed !== undefined) {
                         emit({ type: 'run.failed', runId, message: failed });
