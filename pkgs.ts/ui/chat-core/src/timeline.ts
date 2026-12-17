@@ -532,6 +532,8 @@ export function buildTimeline(
                 streaming: false,
                 deliveries: [],
                 visibility: visibilityOf(item),
+                // 原始条目 id：界面「源代码」要回头拿 `state.items` 里的 Item 原文（不是本派生视图）
+                itemIds: [item.id],
                 at: item.at,
                 ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),

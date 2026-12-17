@@ -764,25 +764,27 @@ function RunsView({
     );
 }
 
-/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始 JSON） */
+/**
+ * 原始条目（`state.items`，chat_entries 里的 Item 原文）按 id 索引 —— 系统卡的「源代码」要显示它。
+ *
+ * 为什么不显示 `TimelineEntry`：那是展示层派生视图（`parts` 合并/拼接后的文本、去掉了 `data.display/text/note`
+ * 的区别），当「源代码」展示会骗人（用户 2026-12-17：「派生的貌似没啥用，还误导」）。
+ */
+const RawItemsContext = React.createContext<ReadonlyMap<string, Item> | undefined>(undefined);
+
+/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始条目 JSON） */
 function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
-    const raw = React.useMemo(
-        () =>
-            JSON.stringify(
-                {
-                    kind: entry.kind,
-                    at: entry.at,
-                    author: entry.author,
-                    visibility: entry.visibility,
-                    parts: entry.parts,
-                    deliveries: entry.deliveries,
-                },
-                null,
-                2,
-            ),
-        [entry],
-    );
+    const itemsById = React.useContext(RawItemsContext);
+    const raw = React.useMemo(() => {
+        // `itemIds` 是时间线条目回指原始 Item 的键（notice / 系统身份发言都带）
+        const picked = (entry.itemIds ?? [])
+            .map((id) => itemsById?.get(id))
+            .filter((item): item is Item => item !== undefined);
+        // 兜底（测试 / 拿不到原始列表）：退回条目视图，总比空着强
+        const value = picked.length === 0 ? entry : picked.length === 1 ? picked[0] : picked;
+        return JSON.stringify(value, null, 2);
+    }, [entry, itemsById]);
     return (
         <>
             {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
@@ -2031,6 +2033,12 @@ export function ShadcnSurface({
         ],
     );
 
+    /** 原始条目按 id 索引（系统卡「源代码」用）：`state.items` 就是库里的 Item 原文 */
+    const rawItemById = React.useMemo(
+        () => new Map(state.items.map((item) => [item.id, item] as const)),
+        [state.items],
+    );
+
     /**
      * 每一轮「人说的那句话」（u98）：`turnId → 第一条 human 的 chat`。
      *
@@ -2148,13 +2156,15 @@ export function ShadcnSurface({
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">
-                        <ThreadViewport
-                            entries={entries}
-                            chatId={targetId}
-                            onStopBot={stopBot}
-                            locate={locate}
-                            olderHint={olderHint}
-                        />
+                        <RawItemsContext.Provider value={rawItemById}>
+                            <ThreadViewport
+                                entries={entries}
+                                chatId={targetId}
+                                onStopBot={stopBot}
+                                locate={locate}
+                                olderHint={olderHint}
+                            />
+                        </RawItemsContext.Provider>
                         {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                         <MessageScrollerButton className="rounded-full" />
                     </MessageScroller>

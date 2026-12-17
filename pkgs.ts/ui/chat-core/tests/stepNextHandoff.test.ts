@@ -81,6 +81,10 @@ describe('step_next 交接的时间线表达', () => {
         expect(turnSettleOf(second?.turn)?.label).toBe('完成');
     });
 
+    it('notice 带 itemIds（界面「源代码」凭它回查原始 Item，而不是显示派生视图）', () => {
+        expect(noticeEntry?.itemIds).toEqual(['i3']);
+    });
+
     it('正文优先用 display（给人看的图示），note 拼在后面；指令文本不混进展示', () => {
         const text = noticeEntry?.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
         expect(text).toContain('**步骤 2/5 · 复审 → 打回 1 开发**');
