@@ -18,7 +18,7 @@ import {
     type Bot,
     type ToolsHint,
 } from '@diy-agent/agent';
-import type { AgentAuthor, AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
 import type { AgentAdapter, AgentRunInput, Observable } from './types';
 
@@ -116,6 +116,8 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const messages = historyMessages(input.history);
                             messages.push({ role: 'user', content: promptOf({ text: cmd.text, author: human }) });
                             const systemContext = identityContextOf(bot);
+                            /** 每步明细（runAgent 的 onStepUsage）→ 结束时发成 step 条目（执行视图） */
+                            const steps: AgentStepInfo[] = [];
                             const tools = options.tools ?? input.tools;
                             const events = runAgent({
                                 bot,
@@ -129,10 +131,41 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(options.model === undefined ? {} : { model: options.model }),
                                 ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
                                 ...(options.stallTimeouts === undefined ? {} : { stallTimeouts: options.stallTimeouts }),
+                                onStepUsage: (info) => {
+                                    steps.push({
+                                        step: info.step,
+                                        ...(info.modelKey === '' ? {} : { modelKey: info.modelKey }),
+                                        ...(info.status === undefined ? {} : { status: info.status }),
+                                        ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
+                                        ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),
+                                        usage: {
+                                            inputTokens: info.usage.inputTokens,
+                                            outputTokens: info.usage.outputTokens,
+                                            ...(info.usage.cacheReadTokens === undefined
+                                                ? {}
+                                                : { cacheReadTokens: info.usage.cacheReadTokens }),
+                                            ...(info.usage.cacheWriteTokens === undefined
+                                                ? {}
+                                                : { cacheWriteTokens: info.usage.cacheWriteTokens }),
+                                        },
+                                    });
+                                },
                             });
                             for await (const event of events) {
                                 const mapped = mapCoreEvent(event, input.runId);
                                 if (mapped !== undefined) observer.next?.(mapped);
+                            }
+                            for (const stepInfo of steps) {
+                                observer.next?.({
+                                    type: 'item',
+                                    item: {
+                                        id: `step-${input.runId}-${String(stepInfo.step)}`,
+                                        at: Date.now(),
+                                        type: 'step',
+                                        status: 'done',
+                                        data: { stepInfo },
+                                    },
+                                });
                             }
                             observer.complete?.();
                         } catch (error) {

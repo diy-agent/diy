@@ -28,6 +28,21 @@ export interface AgentUsage {
     cacheWriteTokens?: number;
 }
 
+/** 一次模型步（step）的明细：执行视图 / 每步花销用 */
+export interface AgentStepInfo {
+    /** 本轮内的步序号（0 起，与 ai-sdk 的 stepNumber 同口径） */
+    step: number;
+    /** 这一步实际用的模型键（空串 = 跟随数据根缺省） */
+    modelKey?: string;
+    /** 调用状态（缺省视为 ok）；error = 请求失败 / 出错 */
+    status?: 'ok' | 'error';
+    /** 模型收尾原因（stop / tool-calls / length …） */
+    finishReason?: string;
+    /** 一步的总耗时（毫秒） */
+    durationMs?: number;
+    usage?: AgentUsage;
+}
+
 export interface AgentAttachmentRef {
     id: string;
     name?: string;
@@ -90,7 +105,7 @@ export interface AgentCommandRequest {
 
 // ── 时间线条目（通用子集；域字段放 data）────────────────────────
 
-export type AgentItemType = 'chat' | 'notice' | 'tool' | 'ask' | 'error' | 'reasoning' | 'a2ui' | (string & {});
+export type AgentItemType = 'chat' | 'notice' | 'tool' | 'ask' | 'error' | 'reasoning' | 'a2ui' | 'step' | (string & {});
 
 export type AgentItemStatus = 'pending' | 'streaming' | 'done' | 'failed';
 

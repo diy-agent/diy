@@ -99,18 +99,22 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         const events = await collect(runtime, 'demo', '在吗');
 
         expect(events.map((event) => event.type)).toEqual([
-            'item',
+            'item', // user 条目
             'run.started',
             'text.delta',
-            'item',
+            'item', // step 明细（执行视图）
+            'item', // assistant 条目
             'run.finished',
         ]);
         const textDelta = events.find((event) => event.type === 'text.delta');
         expect(textDelta?.type === 'text.delta' && textDelta.delta).toBe('你好，我在');
 
         const snapshot = await runtime.snapshot('demo');
-        expect(snapshot.items.map((item) => item.text)).toEqual(['在吗', '你好，我在']);
-        expect(snapshot.items[1]!.author).toEqual({ id: 'demo-bot', name: '演示助手', color: '#123456', role: 'bot' });
+        const chatItems = snapshot.items.filter((item) => item.type === 'chat');
+        expect(chatItems.map((item) => item.text)).toEqual(['在吗', '你好，我在']);
+        expect(chatItems[1]!.author).toEqual({ id: 'demo-bot', name: '演示助手', color: '#123456', role: 'bot' });
+        // 条目间夹着 step 明细（执行视图）
+        expect(snapshot.items.some((item) => item.type === 'step')).toBe(true);
 
         // 第一份 system：宿主注入的 context + 身份（vars.identity）
         const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
@@ -174,5 +178,22 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         expect(failed?.type === 'run.failed' && failed.message).toContain('500');
         const snapshot = await runtime.snapshot('demo');
         expect(snapshot.items).toHaveLength(1); // 只有 user 条目；失败没有 assistant 条目
+    });
+
+    it('每步明细：step 条目（step 序号 / usage / status）落进 store，snapshot 读得到', async () => {
+        const model = scriptedModel([() => textReply('好')]);
+        const runtime = createAgentRuntime({ agents: { default: createSafeAgent({ bot: BOT, model }) } });
+        await collect(runtime, 'demo', '你好');
+        const snapshot = await runtime.snapshot('demo');
+        const steps = snapshot.items.filter((item) => item.type === 'step');
+        expect(steps).toHaveLength(1);
+        expect(steps[0]!.id).toMatch(/^step-/);
+        const info = steps[0]!.data?.['stepInfo'] as
+            | { step?: number; status?: string; usage?: { inputTokens?: number; outputTokens?: number } }
+            | undefined;
+        expect(info?.step).toBe(0);
+        expect(info?.status).toBe('ok');
+        expect(info?.usage?.inputTokens).toBe(10);
+        expect(info?.usage?.outputTokens).toBe(5);
     });
 });
