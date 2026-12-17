@@ -73,7 +73,7 @@ function rowsOf(db: DatabaseSync, table: string): number {
 const TABLES = [
     'work_projects',
     'work_tasks',
-    'work_units',
+    'work_requirements',
     'work_batches',
     'work_artifacts',
     'work_counters',

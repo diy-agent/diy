@@ -14,7 +14,7 @@ updated: 2026-12-16
   （不写反向）。core kind：`related` / `blocks` / `duplicate`；插件自定义必须 `<plugin_id>/<kind>`。
   `blocks` 建边前查环（A→B→…→A 会让两边永远等对方）；`related` 不查。自连、任一端认不出 → 拒绝。
   （`entities` 删了之后它没有外键了 —— 两端是裸 id。）
-- **记录表**（`entity_items` / `asks` / `deliveries` / `journal` / `unit_events` / `turns`）：
+- **记录表**（`chat_entries` / `chat_asks` / `chat_deliveries` / `work_journal` / `agent_turns`）：
   属于某个房 / bot、无独立身份、不参与引用。**都没有外键** —— 删房时逐张点名清（`deleteChat`）。
 
 插件实体：payload 在 `~/.diy/plugins/<plugin_id>/` —— 宿主不碰。
@@ -36,8 +36,8 @@ updated: 2026-12-16
 `events(seq, at, event, subject, actor, data)` 曾经是「什么发生了什么」的唯一流水。
 2026-12-12 起它**整张表都没了**（u254 停写 → u271 迁移 101 删表）：
 
-- 日志 → `journal(bot_id, at, kind, text, unit)`（u252，迁移 094）
-- 账本变更 → `unit_events(task_id, at, event, data)`（u253，迁移 095）
+- 日志 → `work_journal(chat_id, at, kind, text, requirement)`（u252，迁移 094）
+- 账本变更 → 旧事件表（u253，后退役；现以 `work_requirements` + `work_batches` 为准）
 - 提问 → `asks`（u242，迁移 090）；投递终态 → `deliveries.state`（本就是真源）
 - 时间线要看的 → `entity_items`
 

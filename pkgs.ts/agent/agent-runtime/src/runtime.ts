@@ -1,0 +1,180 @@
+// runtime.ts —— createAgentRuntime：服务端装配点（agent 注册表 + store 端口 + 命令/事件管线）。
+//
+// 与 CopilotKit 的 `CopilotRuntime({ agents })` 对应；不绑任何 HTTP 框架（handler 在 handler.ts）。
+//
+// 一轮 `user.message` 的固定动作（adapter 只管内容事件，其余 runtime 统一做）：
+//   1. 载入快照 → 追加一条 user 时间线条目（store.append）并 emit `item`；
+//   2. emit `run.started`；
+//   3. 订阅 `adapter.run(...)`（cold Observable）→ 原样转发内容事件；
+//   4. 收尾：把累积的 assistant 文本落成一条 chat 条目（store.append + emit `item`），
+//      emit `run.finished`（取消 → `cancelled`；error → `run.failed`）。
+
+import { randomUUID } from 'node:crypto';
+
+import type { AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
+
+import { createMemoryStore } from './memory-store';
+import type {
+    AgentAdapter,
+    AgentCommandInput,
+    AgentRuntime,
+    AgentRuntimeOptions,
+    AgentRunInput,
+    Observable,
+} from './types';
+
+const HUMAN_AUTHOR = { id: 'human:me', name: '我', role: 'human' as const };
+
+export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
+    const store = options.store ?? createMemoryStore();
+    /** 正在跑的轮：threadId → abort 控制器（run.cancel / unsubscribe 都停它） */
+    const active = new Map<string, { abort: AbortController }>();
+
+    const adapterOf = (agentId: string | undefined): AgentAdapter => {
+        const key = agentId ?? 'default';
+        const adapter = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
+        if (adapter === undefined) throw new Error(`没有注册的 agent：${key}`);
+        return adapter;
+    };
+
+    const snapshot = async (threadId: string) => {
+        const snap = await store.load(threadId);
+        return { ...snap, running: active.has(threadId) };
+    };
+
+    const command = (input: AgentCommandInput): Observable<AgentEvent> => ({
+        subscribe(observer) {
+            let closed = false;
+            let subscription: { unsubscribe(): void } | undefined;
+            const emit = (event: AgentEvent): void => {
+                if (closed) return;
+                options.hooks?.onEvent?.(input.threadId, event);
+                observer.next?.(event);
+            };
+            const finish = (): void => {
+                if (closed) return;
+                closed = true;
+                observer.complete?.();
+            };
+            const fail = (error: unknown): void => {
+                if (closed) return;
+                closed = true;
+                observer.error?.(error);
+            };
+
+            void (async () => {
+                try {
+                    const cmd = input.command;
+                    if (cmd.type === 'run.cancel') {
+                        active.get(input.threadId)?.abort.abort();
+                        emit({ type: 'notice', kind: 'cancelled', text: '已请求取消当前轮' });
+                        finish();
+                        return;
+                    }
+                    if (cmd.type === 'state.patch') {
+                        await store.saveState?.(input.threadId, cmd.patch);
+                        const snap = await store.load(input.threadId);
+                        emit({ type: 'state', state: snap.state ?? cmd.patch });
+                        finish();
+                        return;
+                    }
+                    if (cmd.type === 'ask.answer') {
+                        // 阶段 2：提问回答只确认收到（adapter 侧支持 ask 后再接进 run）
+                        emit({ type: 'notice', kind: 'ask.answered', text: `已收到提问回答（${cmd.askId}）` });
+                        finish();
+                        return;
+                    }
+
+                    const adapter = adapterOf(input.agentId);
+                    const runId = randomUUID();
+                    const snap = await store.load(input.threadId);
+                    const userItem: AgentItem = {
+                        id: `u-${runId}`,
+                        at: Date.now(),
+                        type: 'chat',
+                        author: HUMAN_AUTHOR,
+                        status: 'done',
+                        text: cmd.text,
+                    };
+                    await store.append(input.threadId, [userItem]);
+                    emit({ type: 'item', item: userItem });
+                    emit({ type: 'run.started', runId, at: Date.now() });
+
+                    const abort = new AbortController();
+                    active.set(input.threadId, { abort });
+                    let reply = '';
+                    let failed: string | undefined;
+
+                    const runInput: AgentRunInput = {
+                        runId,
+                        threadId: input.threadId,
+                        command: cmd,
+                        history: snap.items,
+                        ...(snap.state === undefined ? {} : { state: snap.state }),
+                        signal: abort.signal,
+                        ...(options.tools === undefined ? {} : { tools: options.tools }),
+                    };
+
+                    await new Promise<void>((resolve) => {
+                        subscription = adapter.run(runInput).subscribe({
+                            next: (event) => {
+                                if (event.type === 'text.delta') reply += event.delta;
+                                emit(event);
+                            },
+                            error: (error) => {
+                                failed = error instanceof Error ? error.message : String(error);
+                                resolve();
+                            },
+                            complete: () => {
+                                resolve();
+                            },
+                        });
+                    });
+                    active.delete(input.threadId);
+
+                    if (failed !== undefined) {
+                        emit({ type: 'run.failed', runId, message: failed });
+                        finish();
+                        return;
+                    }
+
+                    if (reply.trim() !== '') {
+                        const botItem: AgentItem = {
+                            id: `b-${runId}`,
+                            at: Date.now(),
+                            type: 'chat',
+                            author: adapter.author ?? { id: adapter.id, name: adapter.id, role: 'bot' },
+                            status: 'done',
+                            text: reply,
+                        };
+                        await store.append(input.threadId, [botItem]);
+                        emit({ type: 'item', item: botItem });
+                    }
+                    emit({
+                        type: 'run.finished',
+                        runId,
+                        reason: abort.signal.aborted ? 'cancelled' : 'done',
+                    });
+                    finish();
+                } catch (error) {
+                    fail(error);
+                }
+            })();
+
+            return {
+                unsubscribe(): void {
+                    closed = true;
+                    subscription?.unsubscribe();
+                    active.get(input.threadId)?.abort.abort();
+                },
+            };
+        },
+    });
+
+    return {
+        store,
+        ...(options.auth === undefined ? {} : { auth: options.auth }),
+        snapshot,
+        command,
+    };
+}

@@ -423,6 +423,12 @@ export class TurnEngine {
     private transcript: TranscriptEntry[];
     /** 已 ingest、还没并进 transcript 的公共条目（运行中到达的要排在本轮产出之后） */
     private pending: TranscriptEntry[] = [];
+    /**
+     * 正在跑的这一轮里的产出（供「下一次请求预估」拼消息用）：`produced` 是数组引用，
+     * `onStepTranscript`/`userEntries` 往里 push 时这里能实时看到。`null` = 空闲。
+     */
+    private liveTurn: { userEntries: TranscriptEntry[]; produced: TranscriptEntry[]; postCompactEntries: TranscriptEntry[] } | null =
+        null;
     private running = false;
     /** `pump` 因异常提前退出后，自动重试消费 `queue` 的次数（见 `reschedulePump`） */
     private pumpRetries = 0;
@@ -642,6 +648,56 @@ export class TurnEngine {
     /** 当前上下文快照（调试 / 测试用）：已并入的 + 待并入的 */
     context(): readonly ModelMessage[] {
         return [...this.transcript, ...this.pending].map((entry) => entry.message);
+    }
+
+    /**
+     * 预估「下一次请求」的消息列表（只读、无副作用；不发送、不提交 cursor、不落盘）：
+     *   · 空闲 ⇒ 下一轮首步：已入账的 transcript + 待并入 pending + 队列里还没消费的消息；
+     *   · 运行中 ⇒ 当前轮下一步：transcript + 本轮已发出/已产出的条目（含已落 transcript 的增量）；
+     * 末尾按 `prepareStep` 的口径接上 `deltaText`（非空时）。
+     *
+     * 与真发出去的那份共用同一批组装函数（去重 / 悬空 tool-call 修复 / 附件说明），
+     * 所以「预估」与「实际」不会各拼一套。
+     */
+    async previewNextMessages(options: { deltaText?: string } = {}): Promise<ModelMessage[]> {
+        const base =
+            this.liveTurn !== null
+                ? dropRetriedUserDuplicates([
+                      ...this.transcript,
+                      ...this.liveTurn.postCompactEntries,
+                      ...this.liveTurn.userEntries,
+                      ...this.liveTurn.produced,
+                  ])
+                : dropRetriedUserDuplicates([...this.transcript, ...this.pending, ...this.userEntriesOf(this.queue)]);
+        const repaired = repairDanglingToolCalls(base);
+        const hasVision = this.deps.hasVision?.(this.modelKey) ?? false;
+        const messages = await Promise.all(
+            repaired.map((entry) =>
+                messageWithAttachments(entry, {
+                    hasVision,
+                    ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
+                }),
+            ),
+        );
+        const deltaText = options.deltaText ?? '';
+        if (deltaText === '') return messages;
+        return [...messages, { role: 'user', content: deltaText }];
+    }
+
+    /** 队列项 → 本轮用户条目（真发与预估共用一份；堆物消息先在入队时定稿信封） */
+    private userEntriesOf(items: readonly QueueItem[]): TranscriptEntry[] {
+        return items
+            .filter((item) => item.alreadyInContext !== true)
+            .map((item) => ({
+                message: { role: 'user', content: item.prompt ?? item.text },
+                origin: 'public',
+                ...(item.parts === undefined ? {} : { envelope: item.parts }),
+                ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
+                ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
+                // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
+                ...(item.entry === undefined ? {} : { chat: this.deps.chatId }),
+                ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
+            }));
     }
 
     /**
@@ -1495,18 +1551,7 @@ export class TurnEngine {
         //
         // `content` 用**入队时定稿的信封**（`item.prompt`）：块里存的就是模型真正看到的那份字节。
         // 没给（老队列 / 兜底路径）才退回裸文本 —— 那也就等于「这条没有发言人信息」。
-        const userEntries: TranscriptEntry[] = items
-            .filter((item) => item.alreadyInContext !== true)
-            .map((item) => ({
-                message: { role: 'user', content: item.prompt ?? item.text },
-                origin: 'public',
-                ...(item.parts === undefined ? {} : { envelope: item.parts }),
-                ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
-                ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
-                // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
-                ...(item.entry === undefined ? {} : { chat: this.deps.chatId }),
-                ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
-            }));
+        const userEntries: TranscriptEntry[] = this.userEntriesOf(items);
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
         this.deps.journal?.append(userEntries);
         // 展开附件：transcript 里只有 ref，**这里**才读字节换成 ai-sdk 的 file part。
@@ -1517,6 +1562,8 @@ export class TurnEngine {
         // 注意：投递状态的 `working` 由上面 `post()` 那一侧发（main 上已合并过去），这里不再重发一遍
 
         const produced: TranscriptEntry[] = [];
+        // 预估下一步请求时看这几份引用（produced 会被 push 原地变）
+        this.liveTurn = { userEntries, produced, postCompactEntries: [] };
         let text = '';
         let failed = false;
         /** 运行给的失败原文（`run.failed.message`）：错误条目要把它说出来，别把话丢了 */
@@ -1638,6 +1685,7 @@ export class TurnEngine {
                                   origin: 'note',
                               },
                           ];
+                if (this.liveTurn !== null) this.liveTurn.postCompactEntries = postCompactEntries;
                 const pendingMessages = dropRetriedUserDuplicates([
                     ...this.transcript,
                     ...postCompactEntries,
@@ -2036,6 +2084,7 @@ export class TurnEngine {
             this.steering = null;
             this.abort = null;
             this.activeTurn = null;
+            this.liveTurn = null;
             this.liveProgress = null;
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);

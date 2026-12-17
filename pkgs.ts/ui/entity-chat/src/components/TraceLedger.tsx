@@ -51,9 +51,10 @@ import {
 
 import { diy2 as client } from '../store';
 import { intentFromArgs, toolTargetFromArgs } from '../surfaces/shared';
-import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
-import { yamlOfRawBody, yamlOfValue } from '../lib/raw-yaml';
-import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
+import { reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
+import { yamlOfValue } from '../lib/raw-yaml';
+import { CodePane, SideBySideDiff } from './CodePane';
+import { EditorDiff, YAML_DIFF_FORMAT } from './EditorDiff';
 
 /** 后端 `agent_turn_requests` 的一行（`/api/traces/requests`；117/119 起逐请求落库） */
 export interface TurnRequestView {
@@ -168,7 +169,7 @@ interface LedgerRow {
      * 相对**上一次模型请求**的增量摘要（u38）：`+2 条 · +685 B · system 未变 · 工具 未变`。
      *
      * 只从 span 算（`diy2.request.*`）—— 不进 inspect、不等落盘，所以账本一渲染就有；
-     * 点开后的逐条差异是服务端算的（`inspect.deltas`），两边口径同源。
+     * 点开后的全文差异看「差异」页签（请求原文的编辑器 diff，与账本同一份请求）。
      */
     deltaBadge?: string;
 }
@@ -658,49 +659,9 @@ interface InspectRequestView {
     modelKey?: string;
 }
 
-/** 一条消息的变化（与后端 `inspect.ts` 的 `DeltaItem` 同形） */
-interface DeltaItemView {
-    change: 'added' | 'removed' | 'modified';
-    role: string;
-    index: number;
-    /** 改写 / 删除时，它在上一次请求里是第几条（1 起）：拿旧正文做并排 diff 靠它 */
-    prevIndex?: number;
-    bytes: number;
-    deltaBytes: number;
-    preview?: string;
-    before?: string;
-}
-
-/** system 节 / 工具的名字级变化 */
-interface DeltaPartView {
-    label: string;
-    change: 'added' | 'removed' | 'modified';
-    deltaBytes: number;
-}
-
-/** 这一步相对上一步的变化（后端算好，命令与界面共用同一句话） */
-interface RequestDeltaView {
-    index: number;
-    comparedTo?: number;
-    /** 初始请求（没有上一步）：带上的东西全是「新增」，标题写「初始上下文」 */
-    initial?: boolean;
-    countDelta: number;
-    bytesDelta: number;
-    rewritten: boolean;
-    alignment: 'hash' | 'position';
-    items: DeltaItemView[];
-    system: 'same' | 'changed' | 'unknown';
-    systemItems?: DeltaPartView[];
-    tools: 'same' | 'changed' | 'unknown';
-    toolItems?: DeltaPartView[];
-    summary: string;
-}
-
 interface TurnInspect {
     turnId: string;
     requests: InspectRequestView[];
-    /** 与 `requests` 下标对齐（u37）：`deltas[i]` 相对第 i-1 次 */
-    deltas?: RequestDeltaView[];
     contentSource: string;
     note?: string;
 }
@@ -763,12 +724,14 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
 }
 
 /**
- * 页签 id：模型请求共四个平级页签 `概览 / 差异 / 全量 / 输出`（默认差异）。
- * `系统提示词` / `工具` 单开页签**取消**：
- * 「如果系统提示词 / 工具变了，理应在差异 tab 里看到」。system / 工具的全文交给
- * `diy2 traces inspect`，界面上不再重复一份。
+ * 页签 id：模型请求共平级页签 `概览 / 分节 / 差异 / 全量 / 体量 / 输出`（默认差异）。
+ *
+ * 2026-12-17 用户：「差异 + 原始合并到一个 tab」（u60）—— 原来「差异」是服务端算好的
+ * 逐条摘要、「原始」是这一步实际发出去的请求体；现在同一个「差异」页签直接展示
+ * 本步相对上一步的**请求全文编辑器 diff**（YAML 化 + 层次折叠，公共组件 `EditorDiff`），
+ * 元信息（地址 / 字节 / 指纹 / 来源）与 system 对账留在框上方。
  */
-type PaneId = 'overview' | 'sections' | 'diff' | 'full' | 'bytes' | 'raw' | 'output' | 'callInput' | 'callOutput';
+type PaneId = 'overview' | 'sections' | 'diff' | 'full' | 'bytes' | 'output' | 'callInput' | 'callOutput';
 
 const PANE_LABEL: Record<PaneId, string> = {
     overview: '概览',
@@ -776,7 +739,6 @@ const PANE_LABEL: Record<PaneId, string> = {
     diff: '差异',
     full: '全量',
     bytes: '体量',
-    raw: '原始',
     output: '输出',
     callInput: '入参',
     callOutput: '结果',
@@ -784,32 +746,10 @@ const PANE_LABEL: Record<PaneId, string> = {
 
 function panesOf(kind: RowKind): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
-    // 原来是「输入」页签里再一排二级切换，多占一行高度；现在四个平级页签。
-    if (kind === 'request') return ['overview', 'sections', 'diff', 'full', 'bytes', 'raw', 'output'];
+    // 原来是「输入」页签里再一排二级切换，多占一行高度；现在平级页签。
+    if (kind === 'request') return ['overview', 'sections', 'diff', 'full', 'bytes', 'output'];
     if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
-}
-
-/**
- * span 上的 system 全文是否被预算截断（`fittedSystemOf` 会留 `…(+N chars)` 尾巴）。
- *
- * 为什么要判：这份全文受 span 属性预算管，44KB 的 system 只能留一段 —— 不标出来的话，
- * 人会把它当成「上游真收到的那一份」。
- */
-function isTruncated(text: string): boolean {
-    return /…\(\+\d+ chars\)$/.test(text);
-}
-
-/** 一段（消息 / system 节 / 工具）共用的变化标记 */
-function ChangeTag({ change }: { change: 'added' | 'removed' | 'modified' }): React.JSX.Element {
-    const text = change === 'added' ? '新增' : change === 'removed' ? '删除' : '改写';
-    const cls =
-        change === 'added'
-            ? 'bg-primary/10 text-primary'
-            : change === 'removed'
-              ? 'bg-destructive/10 text-destructive'
-              : 'bg-amber/10 text-amber';
-    return <span className={`shrink-0 rounded px-1 py-0.5 text-xs ${cls}`}>{text}</span>;
 }
 
 /**
@@ -1040,229 +980,6 @@ function contentNoteOf(detail: InspectRequestView | undefined): string | undefin
     return '这一步没有正文：正文仓（`~/.diy2/content/`）里没有这一轮、会话日志也没存 —— 可能早于正文仓（##75，2026-12-12）上线，或已按保留期清掉。下面只有 80 字 preview，做不了逐行 diff。';
 }
 
-/** 一条消息的变化：改写 → 左右并排 diff；新增 / 删除 → 单侧正文 */
-function MessageDelta({
-    item,
-    detail,
-    previous,
-}: {
-    item: DeltaItemView;
-    detail: InspectRequestView | undefined;
-    previous: InspectRequestView | undefined;
-}): React.JSX.Element {
-    const next = item.change === 'removed' ? undefined : detail?.messages[item.index - 1];
-    const oldOne = item.prevIndex === undefined ? undefined : previous?.messages[item.prevIndex - 1];
-    const after = messageTextOf(next);
-    const before = messageTextOf(oldOne);
-    const canDiff = item.change === 'modified' && before !== '' && after !== '';
-    return (
-        <div className="rounded-md border border-border/60 p-2">
-            <div className="flex flex-wrap items-center gap-2 pb-1 text-xs">
-                <ChangeTag change={item.change} />
-                <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">{item.role}</span>
-                <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
-                {item.prevIndex === undefined ? null : (
-                    <span className="tabular-nums text-muted-foreground">旧 #{String(item.prevIndex)}</span>
-                )}
-                {item.change === 'modified' ? <span className="text-muted-foreground">左旧 / 右新</span> : null}
-            </div>
-            {canDiff ? (
-                <SideBySideDiff before={before} after={after} height="max-h-96" />
-            ) : (
-                <CodePane
-                    text={after === '' ? before : after}
-                    empty="（这一条没有正文可看，只有 preview）"
-                    height="max-h-96"
-                />
-            )}
-        </div>
-    );
-}
-
-/**
- * 「差异」页签：这一步相对上一步变了什么（u38）。
- *
- * 数据是服务端算好的（`inspect.deltas`）—— 命令 `diy2 traces inspect` 用的是同一份，
- * 所以「行上写 +2 条、点开写 +3 条」这种事不会发生。
- *
- * 2026-12-10 用户：正文要用编辑器的质感、字节数从这里拿走（挪去「体量」页签）。
- */
-function DeltaBody({
-    delta,
-    detail,
-    previous,
-}: {
-    delta?: RequestDeltaView;
-    detail?: InspectRequestView;
-    previous?: InspectRequestView;
-}): React.JSX.Element {
-    if (delta === undefined) {
-        return (
-            <div className="py-1 text-xs text-muted-foreground">
-                拿不到这一步的增量（旧数据 / 落盘已轮转）。切「全量」可以看这次发出去的消息。
-            </div>
-        );
-    }
-    if (delta.initial === true) return <InitialContext delta={delta} detail={detail} />;
-    if (delta.comparedTo === undefined) {
-        return <div className="py-1 text-xs text-muted-foreground">首个请求：没有上一步可比。</div>;
-    }
-    const added = delta.items.filter((item) => item.change === 'added').length;
-    const removed = delta.items.filter((item) => item.change === 'removed').length;
-    const modified = delta.items.filter((item) => item.change === 'modified').length;
-    const note = contentNoteOf(detail);
-    return (
-        <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-                <span>
-                    相对第 {String(delta.comparedTo)} 次：
-                    <span className="ml-1 font-medium text-foreground">新增 {String(added)}</span>
-                    <span className="ml-2 font-medium text-foreground">改写 {String(modified)}</span>
-                    <span className="ml-2 font-medium text-foreground">删除 {String(removed)}</span>
-                </span>
-                <span className="text-muted-foreground">{delta.summary}</span>
-            </div>
-            {delta.rewritten ? (
-                <div className="text-xs text-muted-foreground">
-                    历史被整体重写（压缩之后），逐条对齐不可靠 —— 只给计数。
-                </div>
-            ) : null}
-            {delta.alignment === 'position' ? (
-                <div className="text-xs text-muted-foreground">
-                    按位置对齐：这一轮缺逐条指纹，改写与错位可能分不清。
-                </div>
-            ) : null}
-            {note === undefined ? null : <div className="text-xs text-amber">{note}</div>}
-            {delta.items.map((item) => (
-                <MessageDelta
-                    key={`${item.change}-${String(item.index)}`}
-                    item={item}
-                    detail={detail}
-                    previous={previous}
-                />
-            ))}
-            {(delta.systemItems ?? []).length === 0 ? null : (
-                <div className="space-y-0.5">
-                    <div className="text-xs text-muted-foreground">system 变了的地方</div>
-                    {(delta.systemItems ?? []).map((part) => (
-                        <div key={`sys-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
-                            <ChangeTag change={part.change} />
-                            <span className="min-w-0 truncate text-foreground">{part.label}</span>
-                        </div>
-                    ))}
-                </div>
-            )}
-            {(delta.toolItems ?? []).length === 0 ? null : (
-                <div className="space-y-0.5">
-                    <div className="text-xs text-muted-foreground">工具变了的地方</div>
-                    {(delta.toolItems ?? []).map((part) => (
-                        <div key={`tool-${part.label}-${part.change}`} className="flex items-center gap-2 text-xs">
-                            <ChangeTag change={part.change} />
-                            <span className="min-w-0 truncate font-mono text-foreground">{part.label}</span>
-                        </div>
-                    ))}
-                </div>
-            )}
-            {delta.items.length === 0 && !delta.rewritten ? (
-                <div className="text-xs text-muted-foreground">
-                    {delta.countDelta === 0 && delta.bytesDelta === 0
-                        ? '消息没变（变了的是 system / 工具，见上面）。'
-                        : // 条数 / 字节变了却列不出哪几条 —— 那是缺正文或指纹，不是「没变」（u99：真机上写过 +3 条 · +8.1KB 却同屏说「消息没变」）
-                          `逐条变化算不出来（缺正文 / 指纹）—— 只知条数 ${delta.countDelta > 0 ? '+' : ''}${String(delta.countDelta)}、字节 ${delta.bytesDelta > 0 ? '+' : ''}${String(delta.bytesDelta)}B，不能说成「没变」。`}
-                </div>
-            ) : null}
-        </div>
-    );
-}
-
-/**
- * 初始请求：这一轮**开工时带了什么**（system / 工具 / 首条输入）。
- *
- * 2026-12-10 用户：「第一行为啥是空的，第一行应该是有系统提示词」。
- * 现在 system 用编辑器的样子铺开（可折叠），字节数不在这一页 —— 它去「体量」页签。
- */
-function InitialContext({
-    delta,
-    detail,
-}: {
-    delta: RequestDeltaView;
-    detail?: InspectRequestView;
-}): React.JSX.Element {
-    const [showSystem, setShowSystem] = React.useState(false);
-    return (
-        <div className="space-y-2">
-            <div className="text-xs">
-                <span className="font-medium text-foreground">初始上下文</span>
-                {/* 这里只报「有什么」，字节数全在「体量」页签（用户 2026-12-10：
-                    正文区只讲内容） */}
-                <span className="ml-2 text-muted-foreground">
-                    system {String((delta.systemItems ?? []).length)} 节 · 工具 {String((delta.toolItems ?? []).length)}{' '}
-                    个 · {String(delta.items.length)} 条输入消息
-                </span>
-            </div>
-            {(delta.systemItems ?? []).length === 0 ? null : (
-                <div className="space-y-1">
-                    {/* 折叠时只留这一行「system 上下文」（用户 2026-12-10：别在框外铺节名）；
-                        内容全在展开后的代码框里，框下再补一句节数 / 是否被截断 */}
-                    <FoldHeader open={showSystem} onToggle={() => setShowSystem((value) => !value)}>
-                        system 上下文
-                    </FoldHeader>
-                    {showSystem ? (
-                        <>
-                            <CodePane
-                                text={detail?.system}
-                                empty="拿不到 system 全文：正文开关关着，或 trace 文件已轮转（`diy2 traces inspect` 也是同一份）"
-                                height="max-h-96"
-                            />
-                            <div className="text-xs text-muted-foreground">
-                                {String((delta.systemItems ?? []).length)} 节
-                                {detail?.system === undefined
-                                    ? ''
-                                    : isTruncated(detail.system)
-                                      ? '；全文在 span 上被截断（末尾 …(+N chars)），完整那份用 `diy2 traces inspect`'
-                                      : ''}
-                            </div>
-                        </>
-                    ) : null}
-                </div>
-            )}
-            {(delta.toolItems ?? []).length === 0 ? null : (
-                <div className="space-y-1">
-                    <div className="text-xs text-muted-foreground">
-                        工具（{String((delta.toolItems ?? []).length)} 个）
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-4 font-mono text-xs text-foreground">
-                        {(delta.toolItems ?? []).map((part) => (
-                            <span key={part.label}>{part.label}</span>
-                        ))}
-                    </div>
-                </div>
-            )}
-            <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">输入消息（{String(delta.items.length)} 条）</div>
-                {delta.items.map((item) => (
-                    <div
-                        key={`${item.change}-${String(item.index)}`}
-                        className="rounded-md border border-border/60 p-2"
-                    >
-                        <div className="flex items-center gap-2 pb-1 text-xs">
-                            <span className="rounded bg-muted px-1 py-0.5 font-medium text-foreground">
-                                {item.role}
-                            </span>
-                            <span className="tabular-nums text-muted-foreground">#{String(item.index)}</span>
-                        </div>
-                        <CodePane
-                            text={messageTextOf(detail?.messages[item.index - 1])}
-                            empty="（这条没有正文可看，只有 preview）"
-                            height="max-h-64"
-                        />
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
-}
-
 /** 「全量」主体：这次实际发出去的全部消息（正文用编辑器的样子铺开） */
 function FullInputBody({ detail }: { detail: InspectRequestView }): React.JSX.Element {
     if (detail.messages.length === 0) {
@@ -1433,22 +1150,82 @@ function SystemReconcile({
     );
 }
 
+/**
+ * 「差异」页签（u60：合并原「差异」+「原始」）：本步请求全文 ↔ 上一步请求全文的编辑器文本 diff。
+ *
+ * 原来两个页签看的是同一件事的两半 —— 「差异」是服务端算好的逐条摘要（受内容捕获与
+ * 对齐口径影响），「原始」是这一步实际发出去的请求体；现在直接用同一份原件做
+ * VS Code 式全文 diff（公共组件 `EditorDiff`，YAML 化 + 层次折叠），一步的完整内容与
+ * 变化一起看到。原件元信息（地址 / 字节 / 指纹 / 来源）与 system 对账留在框上方。
+ */
+function RequestDiffBody({
+    raw,
+    previousRaw,
+    detail,
+    previousSeq,
+}: {
+    raw: { data?: RawRequestView; reason?: string };
+    previousRaw: { data?: RawRequestView; reason?: string };
+    detail: InspectRequestView | undefined;
+    previousSeq: number | undefined;
+}): React.JSX.Element {
+    if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
+    if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+    // 有上一步时，上一步的正文也拉一次：两者都到齐再 diff（否则会先闪一帧单栏）
+    const expectPrevious = previousSeq !== undefined && previousSeq >= 2;
+    if (expectPrevious && previousRaw.data === undefined && previousRaw.reason === undefined) {
+        return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+    }
+    const shape = shapeOfRawBody(raw.data.body);
+    return (
+        <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+                <span>
+                    {raw.data.method} {raw.data.url}
+                </span>
+                <span className="tabular-nums">{kb(raw.data.bytes)}</span>
+                <span className="font-mono">sha256 {raw.data.sha256.slice(0, 12)}…</span>
+                {/* 正文来自哪儿要说清：内容仓那份是**分段重组**的（逐字节原件不再单独保存） */}
+                <span>
+                    {raw.data.source === 'content'
+                        ? raw.data.reconstructed === true
+                            ? '内容仓（分段重组）'
+                            : '内容仓'
+                        : '旧 raw（逐字节）'}
+                </span>
+                {raw.data.modelKey === undefined ? null : <span>{raw.data.modelKey}</span>}
+                <span>（解压后校验一致）</span>
+            </div>
+            <SystemReconcile rawSystem={shape?.system} localSystem={detail?.system} />
+            {expectPrevious && previousRaw.reason !== undefined ? (
+                <div className="text-xs text-muted-foreground">
+                    上一步正文拿不到（{previousRaw.reason}），下面只显示本步全文。
+                </div>
+            ) : null}
+            <EditorDiff
+                before={previousRaw.data?.body}
+                after={raw.data.body}
+                format={YAML_DIFF_FORMAT}
+                height="max-h-112"
+                empty="（请求体是空的）"
+            />
+        </div>
+    );
+}
+
 function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
     const panes = panesOf(row.kind);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
-    // 原始请求怎么读：YAML 形状（缺省，人读）还是逐字节原文（对账 / 复制）
-    const [rawView, setRawView] = React.useState<'yaml' | 'json'>('yaml');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
-    // `raw` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
-    const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes' || pane === 'raw';
+    // `diff` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
+    const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
-    const delta = row.requestIndex === undefined ? undefined : data?.deltas?.[row.requestIndex - 1];
-    const raw = useRawRequest(turnId, row.requestIndex, pane === 'raw' && row.kind === 'request');
-    // 改写要拿「上一步的那一条」正文做并排 diff，所以上一步的整份请求也要在手上
-    const previous =
-        row.requestIndex === undefined || row.requestIndex < 2 ? undefined : data?.requests[row.requestIndex - 2];
+    const raw = useRawRequest(turnId, row.requestIndex, pane === 'diff' && row.kind === 'request');
+    // 上一步的请求正文做并排 diff（同轮前一次请求；seq 1 没有上一步）
+    const previousSeq = row.requestIndex === undefined || row.requestIndex < 2 ? undefined : row.requestIndex - 1;
+    const previousRaw = useRawRequest(turnId, previousSeq, pane === 'diff' && row.kind === 'request');
 
     const bodyOf = (): React.JSX.Element => {
         if (pane === 'overview') return <AttrList attrs={row.attrs} />;
@@ -1483,69 +1260,19 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                 </div>
             );
         }
-        // 两个页签分开（用户 2026-12-10：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」）
-        if (pane === 'diff') return <DeltaBody delta={delta} detail={detail} previous={previous} />;
-        if (pane === 'bytes') return <BytesBody detail={detail} />;
-        if (pane === 'raw') {
-            // 原件：逐字节的请求体。拉不到就说清原因（没存 / 已轮转 / 指纹对不上）
-            if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
-            if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
-            const shape = shapeOfRawBody(raw.data.body);
+        // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」；
+        // 2026-12-17：「差异」+「原始」合并成一个 tab（u60）
+        if (pane === 'diff') {
             return (
-                <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-                        <span>
-                            {raw.data.method} {raw.data.url}
-                        </span>
-                        <span className="tabular-nums">{kb(raw.data.bytes)}</span>
-                        <span className="font-mono">sha256 {raw.data.sha256.slice(0, 12)}…</span>
-                        {/* 正文来自哪儿要说清：内容仓那份是**分段重组**的（逐字节原件不再单独保存） */}
-                        <span className="text-muted-foreground">
-                            {raw.data.source === 'content'
-                                ? raw.data.reconstructed === true
-                                    ? '内容仓（分段重组）'
-                                    : '内容仓'
-                                : '旧 raw（逐字节）'}
-                        </span>
-                        {raw.data.modelKey === undefined ? null : <span>{raw.data.modelKey}</span>}
-                        <span>（解压后校验一致）</span>
-                    </div>
-                    {shape === undefined ? null : (
-                        <div className="text-xs text-muted-foreground">
-                            请求里：system {kb(bytesOf(shape.system ?? ''))} · 消息 {shape.messages}{' '}
-                            条 · 工具 {shape.tools} 个
-                        </div>
-                    )}
-                    <SystemReconcile rawSystem={shape?.system} localSystem={detail?.system} />
-                    <div className="flex items-center gap-1 text-xs">
-                        {(['yaml', 'json'] as const).map((view) => (
-                            <button
-                                key={view}
-                                type="button"
-                                onClick={() => {
-                                    setRawView(view);
-                                }}
-                                className={
-                                    rawView === view
-                                        ? 'rounded border border-border px-1.5 py-0.5 text-foreground'
-                                        : 'rounded border border-transparent px-1.5 py-0.5 text-muted-foreground hover:text-foreground'
-                                }
-                            >
-                                {view === 'yaml' ? 'YAML' : '原文'}
-                            </button>
-                        ))}
-                        <span className="text-muted-foreground">
-                            {rawView === 'yaml' ? '（按 YAML 展开；内部 YAML 接成子节点，不回写原件）' : '（逐字节，对账 / 复制用）'}
-                        </span>
-                    </div>
-                    <CodePane
-                        text={rawView === 'yaml' ? yamlOfRawBody(raw.data.body) : raw.data.body}
-                        empty="（请求体是空的）"
-                        height="max-h-96"
-                    />
-                </div>
+                <RequestDiffBody
+                    raw={raw}
+                    previousRaw={previousRaw}
+                    detail={detail}
+                    previousSeq={row.requestIndex}
+                />
             );
         }
+        if (pane === 'bytes') return <BytesBody detail={detail} />;
         return <FullInputBody detail={detail} />;
     };
 

@@ -32,6 +32,7 @@ import {
     orderLadderOf as ladderOf,
     orderKeyOf as positionKeyOf,
     orderedByAppearance,
+    type ChatSkillRef,
     type EventScope,
 } from '@diy-agent/protocol';
 
@@ -136,7 +137,7 @@ export type TimelinePart =
            *
            * 为什么必须带着走（2026-11-27）：失败的工具常常**没有 result**
            * （模型入参是坏 JSON 时连结果是空的），只靠 `state: 'error'` 界面上只能显示一个
-           * 「失败 unit_update」—— 到底为什么失败，人得去翻 session_state。
+           * 「失败 requirement_upsert」—— 到底为什么失败，人得去翻 session_state。
            */
           error?: { message: string };
           /**
@@ -247,6 +248,11 @@ export interface TimelineEntry {
      * 形状归 protocol（`Item.chat.data.attachments`），这里只是把它带出来给界面画。
      */
     attachments?: readonly AttachmentRef[];
+    /**
+     * 仅 user 条目：用户显式调用的技能引用（`/skill:<名>`，u16）—— UI 画 chip。
+     * 正文走挂载进 vars，不在这条消息里。
+     */
+    skills?: readonly ChatSkillRef[];
     /**
      * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
      *
@@ -586,6 +592,9 @@ export function buildTimeline(
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
+                    : {}),
+                ...(item.type === 'chat' && item.data.skills !== undefined && item.data.skills.length > 0
+                    ? { skills: item.data.skills }
                     : {}),
                 at: item.at,
             };

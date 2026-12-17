@@ -13,24 +13,24 @@ import type { RequestDigestSink } from '@diy-agent/model-runtime';
 
 import type { AskGate } from './ask';
 import type { TokenUsage } from '@diy-agent/agent';
-import type { JournalKind, Store, UnitRecord } from './db';
+import type { JournalKind, Store, RequirementRecord } from './db';
 import type { SkillLookup } from './skill-lookup';
-import type { RemindMode } from './units-remind';
+import type { RemindMode } from './requirements-remind';
 
-// ── 需求账本（unit_*）────────────────────────────────────────
+// ── 需求账本（requirement_*）────────────────────────────────────────
 
-export interface UnitHost {
+export interface RequirementHost {
     store: Store;
-    /** 这个房间对应的任务 id；unit 都挂它 */
+    /** 这个房间对应的任务 id；requirement 都挂它 */
     taskId: string;
     /**
-     * C 档提醒（`units-remind.ts`）：把「这句话里如果有新需求就先落一条」写进 `unit_add`
+     * C 档提醒（`requirements-remind.ts`）：把「这句话里如果有新需求就先落一条」写进 `requirement_upsert`
      * 的描述。不传 = 不提醒（实验里的 `off` / `a` / `b` 档）。
      */
     remind?: RemindMode;
     /**
      * 这条需求来自哪句人话（**宿主盖章**）。模型根本看不到 message id，让它填只会编错 ——
-     * 所以由房间在「本轮触发消息」上取，`unit_add` 落库时自动带上。
+     * 所以由房间在「本轮触发消息」上取，`requirement_upsert` 落库时自动带上。
      */
     sourceOf?: () => string | undefined;
 }
@@ -157,6 +157,19 @@ export interface ChatJobs {
     readonly owner: string;
 }
 
+/**
+ * 可挂载上下文资源（u17）：bot 工具 `mount` / `unmount` / `mount_list` 的宿主口。
+ *
+ * 形状与 `@diy-agent/context` 的 `MountLayer` 兼容（结构化子集）：工具包不依赖 context，
+ * 只认「能列可挂项 / 挂 / 卸」这三个动作。
+ */
+export interface MountHost {
+    list(): readonly { id: string; namespace: string; key: string; desc?: string; mounted: boolean }[];
+    mounted(): readonly string[];
+    mount(id: string): { ok: boolean; reason?: string };
+    unmount(id: string): { ok: boolean; reason?: string };
+}
+
 export interface ChatToolsOptions {
     /** 房间的工作目录（相对路径的解析基准，也是命令的 cwd；**不是**可写范围） */
     cwd: string;
@@ -167,6 +180,11 @@ export interface ChatToolsOptions {
      * 不传 = 没这个工具（模型拿不到技能正文；`vars.skills` 只有技能名 → 一句说明）。
      */
     skills?: SkillLookup;
+    /**
+     * 可挂载上下文资源（u17）：bot 的 `mount` / `unmount` / `mount_list` 工具。
+     * 不传 = 没这三个工具。
+     */
+    mounts?: MountHost;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
     bashTimeoutMs?: number;
     /** 提问闸门；不传 = 没有 ask 工具 */
@@ -176,10 +194,10 @@ export interface ChatToolsOptions {
     /** 任务日志写入口；不传 = 没有 journal 工具 */
     onJournal?: (input: { kind: JournalKind; text: string }) => void;
     /**
-     * 任务的需求账本树（读写）；不传 = 没有 `unit_*` 工具。
-     * 非 task 房间不该传：unit 是 task 私有的，没有任务就没有图。
+     * 任务的需求账本树（读写）；不传 = 没有 `requirement_*` 工具。
+     * 非 task 房间不该传：requirement 是 task 私有的，没有任务就没有图。
      */
-    units?: UnitHost;
+    requirements?: RequirementHost;
     /** 后台作业；不传 = bash 没有 `background`、也没有 `job` 工具 */
     jobs?: ChatJobs;
     /**

@@ -74,10 +74,10 @@ const CHECKS: Check[] = [
         detail: '任务没有所属项目（任务必须有归属：project_id NOT NULL，见 039-task-project-required）',
     },
     {
-        id: 'orphan-task-units',
+        id: 'orphan-task-requirements',
         level: 'error',
-        sql: 'SELECT COUNT(*) AS n FROM work_units u LEFT JOIN work_tasks t ON t.id = u.task_id WHERE t.id IS NULL',
-        detail: 'task_units 挂在不存在的任务上',
+        sql: 'SELECT COUNT(*) AS n FROM work_requirements u LEFT JOIN work_tasks t ON t.id = u.task_id WHERE t.id IS NULL',
+        detail: 'work_requirements 挂在不存在的任务上',
     },
     {
         id: 'orphan-room-members',

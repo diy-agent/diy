@@ -175,8 +175,8 @@ const JSON_COLUMNS = new Set(['todos', 'review_notes', 'checks']);
  * 工具输出 / 任意对象 → 展示用 YAML（`todos` 这类 JSON 列先解开）。
  *
  * 为什么不是 `JSON.stringify`：用户 2026-12-11 又提了一次「嵌套 JSON 很难阅读」——
- * 那次贴的正是 `unit_get` 的输出，`todos` 是 `"[{\"id\":\"c1\"…}]"` 一坨转义串。
- * 源码视图（`unitRowToYaml`）早就是 YAML 了，工具结果这块还落在 JSON 上，两边不一致。
+ * 那次贴的正是 `requirement_get` 的输出，`todos` 是 `"[{\"id\":\"c1\"…}]"` 一坨转义串。
+ * 源码视图（`requirementRowToYaml`）早就是 YAML 了，工具结果这块还落在 JSON 上，两边不一致。
  */
 export function toYamlDisplay(value: unknown): string {
     const decode = (v: unknown): unknown => {

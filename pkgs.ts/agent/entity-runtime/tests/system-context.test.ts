@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
-import type { BatchFacts, UnitFacts } from '@diy-agent/work';
+import type { BatchFacts, RequirementFacts } from '@diy-agent/work';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -25,7 +25,7 @@ afterEach(() => {
  * 只取 `vars:` 之后的部分（变量树本体）。
  *
  * 为什么要剥（2026-12-09）：`help:` 段由 zod 派生，**描述的是可能出现的字段**，
- * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `units` 这些键名。
+ * 而不是本轮真出现了什么 —— 它里面必然写着 `AGENTS.md 链` / `task` / `requirements` 这些键名。
  * 断言「本轮没投某一节」只能看变量树；拿整份 system 判会永远为真（或永远为假）。
  */
 function varsOf(system: string): string {
@@ -306,9 +306,9 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('batches：未完成批次以 map 注入（key = 批号）；units 只剩 counts 汇总', () => {
+    it('batches：未完成批次以 map 注入（key = 批号）；requirements 只剩 counts 汇总', () => {
         const repo = tmp();
-        const facts: UnitFacts[] = [
+        const facts: RequirementFacts[] = [
             { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
             { id: 'u2', requirement: '第二步', status: 'done', seq: 2 },
             { id: 'u3', requirement: '已收的', status: 'closed', seq: 3 },
@@ -356,7 +356,7 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => ({ units: facts, batches }),
+            requirements: () => ({ requirements: facts, batches }),
         });
         const system = ctx.open().system;
         expect(system).toContain('batches:');
@@ -367,27 +367,27 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
         // 已收批不进上下文；旧的待选池字段也没有了
         expect(system).not.toContain('已收批');
         expect(system).not.toContain('pool:');
-        expect(system).toContain('units:');
+        expect(system).toContain('requirements:');
         expect(system).toContain('counts:');
     });
 
-    it('空账本：batches / units 两节都缺席（不造空壳冒充）', () => {
+    it('空账本：batches / requirements 两节都缺席（不造空壳冒充）', () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => ({ units: [], batches: [] }),
+            requirements: () => ({ requirements: [], batches: [] }),
         });
-        // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nunits:` 永远为真 = 白测）
+        // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nrequirements:` 永远为真 = 白测）
         const vars = varsOf(ctx.open().system);
-        expect(vars).not.toContain('  units:');
+        expect(vars).not.toContain('  requirements:');
         expect(vars).not.toContain('  batches:');
     });
 
     it('batches：改一批只走那一批的增量（map 单元），system 逐字不动', () => {
         const repo = tmp();
-        const facts: UnitFacts[] = [
+        const facts: RequirementFacts[] = [
             { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
             { id: 'u2', requirement: '第二步', status: 'open', seq: 2 },
         ];
@@ -409,19 +409,19 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => ({ units: facts, batches }),
+            requirements: () => ({ requirements: facts, batches }),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
 
         ctx.step();
         ctx.commit();
-        // 改这批的一个字段（memo）→ 只有 `batches.1` 这一单元变；units 汇总不变
+        // 改这批的一个字段（memo）→ 只有 `batches.1` 这一单元变；requirements 汇总不变
         batches[0] = { ...batches[0]!, memo: '更新了' };
         const step = ctx.step();
         expect(step.delta?.paths).toContain('batches.1');
         expect(step.user).toContain('更新了');
-        expect(step.delta?.paths).not.toContain('units');
+        expect(step.delta?.paths).not.toContain('requirements');
         expect(ctx.system).toBe(open.system);
     });
 

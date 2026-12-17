@@ -390,6 +390,25 @@ export interface JobRunRow {
     delivered?: boolean;
 }
 
+/**
+ * 结构化技能引用（用户显式 `/skill:<名>` 调用留下的那一条，2026-12-17 u16）。
+ *
+ * 正文不进用户消息了：技能走挂载（`mounts['skill:名']`）进上下文，消息里只留
+ * 人写的那句话 + 这个结构化字段（UI 画 chip / 悬停看 desc）。
+ */
+export interface ChatSkillRef {
+    /** 技能名（挂载 id = `skill:${name}`） */
+    readonly name: string;
+    /** 技能说明（来自 catalog 的 desc） */
+    readonly desc?: string;
+    /** SKILL.md 的绝对路径（UI 展开组件里看来源路径） */
+    readonly path?: string;
+    /** 技能正文（发送时从 SKILL.md 读到的正文、去 frontmatter；UI 信息模式看；读不了就缺席） */
+    readonly content?: string;
+    /** SKILL.md 的完整原文（含 frontmatter；UI 编辑器模式看实际内容；读不了就缺席） */
+    readonly source?: string;
+}
+
 export type Item =
     | (ItemBase & {
           type: 'chat';
@@ -399,8 +418,15 @@ export type Item =
            * 为什么放在 `data` 里而不是新开一个 item 类型：附件**永远属于某条消息**
            * （没有「悬空的附件」），单独成 item 会让「这条图是哪句的」变成要拼的推断。
            * 形状归 `@diy-agent/attachment`（stored / linked 两支），协议层只管装得下。
+           *
+           * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+           * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
            */
-          data: { text: string; attachments?: readonly AttachmentRef[] };
+          data: {
+              text: string;
+              attachments?: readonly AttachmentRef[];
+              skills?: readonly ChatSkillRef[];
+          };
       })
     /**
      * 模型的思考（`reasoning.delta` 流出来的那一段）。
@@ -465,7 +491,7 @@ export type Item =
                *
                * 为什么单独一个字段（2026-11-27）：`state: 'error'` 只说明「失败了」，
                * 不说明为什么 —— 模型入参是坏 JSON 时（`AI_JSONParseError`）它根本没有 result，
-               * 于是界面上只剩一行「失败 unit_update」，排查得去翻 session_state 里的原始事件。
+               * 于是界面上只剩一行「失败 requirement_upsert」，排查得去翻 session_state 里的原始事件。
                */
               error?: { message: string };
               /**
@@ -1648,3 +1674,32 @@ export interface ModelConfigSnapshot {
  * 把 bot 的话塞进 system，将来做会议时分不出「机制」和「参与者」。
  */
 export type MessageKind = 'human' | 'bot' | 'system';
+
+
+// ── 下一次请求预估（`chat.nextRequest` 的回包）────────────────────────
+
+/**
+ * 上一次 / 下一次请求的**全文**（pretty JSON 文本，同一形状 `{model?, system?, messages, tools?}`）。
+ *
+ * 请求本身就是一个 JSON/YAML 数据结构 —— 这里不再拆成 system/tools/messages 的指标，
+ * 给文本让界面（VS Code 式文本 diff）与 bot 都能直接比较（同一份文本，不各算一套）。
+ */
+export interface NextRequestPreview {
+    readonly ok: boolean;
+    readonly chatId: string;
+    readonly botId?: string;
+    readonly at: string;
+    readonly modelKey?: string;
+    /** 正在跑一轮（此时 next 是当前轮下一步的预估；false = 下一轮首步） */
+    readonly running: boolean;
+    /** 预估的下一次请求全文（pretty JSON，可直接文本 diff） */
+    readonly next: { readonly text: string };
+    /** 上一次实际请求全文（内容仓最新一轮最后一步）；没有记录时缺席并给 note */
+    readonly previous?: {
+        readonly turnId: string;
+        readonly seq: number;
+        readonly at: string;
+        readonly text: string;
+    };
+    readonly note?: string;
+}

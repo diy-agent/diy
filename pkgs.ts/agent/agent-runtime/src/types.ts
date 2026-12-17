@@ -1,0 +1,88 @@
+// types.ts —— @diy-agent/agent-runtime 的公开接口类型（服务端 api）。
+//
+// 与 CopilotKit/AG-UI 的对应：`AgentAdapter` = `AbstractAgent`（`run()` 返回 Observable），
+// `AgentStore` = 线程/消息存储端口（不传 = 内存，即安全模式），`createAgentRuntimeHandler`
+// = `createCopilotRuntimeHandler`（WHATWG Request/Response，框架无关）。
+
+import type { ToolSet } from 'ai';
+
+import type { AgentAuthor, AgentCommand, AgentEvent, AgentItem, AgentSnapshot } from '@diy-agent/agent-protocol';
+
+/** 极简 Observable（AG-UI / CopilotKit 同形状；不引 RxJS，兼容 RxJS 的 subscribe 对象） */
+export interface Observable<T> {
+    subscribe(observer: {
+        next?(value: T): void;
+        error?(error: unknown): void;
+        complete?(): void;
+    }): { unsubscribe(): void };
+}
+
+/** 一轮运行的输入（runtime 交给 adapter） */
+export interface AgentRunInput {
+    /** 本轮 id（runtime 分配；事件里的 runId 用它） */
+    runId: string;
+    threadId: string;
+    /** 触发这一轮的命令（目前只有 `user.message` 会走 `adapter.run`） */
+    command: AgentCommand;
+    /** 线程已有的时间线条目（由 store 载入；安全模式为空） */
+    history: readonly AgentItem[];
+    /** 共享状态快照（可选） */
+    state?: Record<string, unknown>;
+    /** 取消信号（`run.cancel` / 客户端断开 / unsubscribe 都会触发） */
+    signal: AbortSignal;
+    /** runtime 注入的宿主工具（adapter 可覆盖） */
+    tools?: ToolSet;
+}
+
+/**
+ * 一个 agent 的适配器：怎么跑一轮。
+ *
+ * 契约：`run()` 返回 **cold** Observable —— 订阅才开跑；`unsubscribe` = 取消这一轮。
+ * adapter 只发**内容事件**（text.delta / reasoning.delta / tool.call / tool.result / ask /
+ * state / notice）；`run.started` / `run.finished` / `run.failed` 与时间线条目由 runtime 统一发。
+ */
+export interface AgentAdapter {
+    readonly id: string;
+    /** 这个 agent 在时间线上的身份（runtime 落 assistant 条目时用；缺省 = `{ id, name: id, role: 'bot' }`） */
+    readonly author?: AgentAuthor;
+    run(input: AgentRunInput): Observable<AgentEvent>;
+    /** 可选：取消当前 run（不传 = runtime 靠 unsubscribe 关） */
+    cancel?(runId: string): void;
+}
+
+/** 存储端口（可选）：不传 = `createMemoryStore()`（进程内、退即失） */
+export interface AgentStore {
+    load(threadId: string): Promise<AgentSnapshot>;
+    append(threadId: string, items: readonly AgentItem[]): Promise<void>;
+    saveState?(threadId: string, state: Record<string, unknown>): Promise<void>;
+    delete?(threadId: string): Promise<void>;
+}
+
+export interface AgentRuntimeOptions {
+    /** 注册的 agent：按 `agentId` 取（缺省 `'default'`） */
+    agents: Record<string, AgentAdapter> | ((id: string) => AgentAdapter | undefined);
+    /** 存储端口；缺省 = 内存（安全模式） */
+    store?: AgentStore;
+    /** 宿主工具（传给每个 adapter 的 `run()`；adapter 可用自己的覆盖） */
+    tools?: ToolSet;
+    /** 观测钩子（每个事件都会调；可选） */
+    hooks?: { onEvent?(threadId: string, event: AgentEvent): void };
+    /** 鉴权（可选）：handler 每次请求先调它；抛错 = 拒绝（handler 转成 401/403） */
+    auth?: (req: Request) => Promise<void> | void;
+}
+
+/** 提交一条命令的输入 */
+export interface AgentCommandInput {
+    threadId: string;
+    agentId?: string;
+    command: AgentCommand;
+}
+
+export interface AgentRuntime {
+    readonly store: AgentStore;
+    readonly auth?: (req: Request) => Promise<void> | void;
+    /** 读快照（含 `running` 事实） */
+    snapshot(threadId: string): Promise<AgentSnapshot>;
+    /** 提交命令 → 事件流（cold Observable：订阅才跑） */
+    command(input: AgentCommandInput): Observable<AgentEvent>;
+}

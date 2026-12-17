@@ -38,6 +38,22 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(ctx.system).toBe(open.system);
     });
 
+    it('preview() 不推进 cursor、不设 pending：预估与实际下一步一致', () => {
+        const { ctx, state } = make();
+        const open = ctx.open();
+        ctx.step();
+        ctx.commit();
+
+        state.task.state = 'closed';
+        const peeked = ctx.preview();
+        expect(peeked.delta?.paths).toEqual(['task.state']);
+        expect(peeked.user).toContain('closed');
+        // 再 preview 一次仍是同一份；真正的 step 也还是同一份（cursor 没被偷推）
+        expect(ctx.preview().user).toBe(peeked.user);
+        expect(ctx.step().user).toBe(peeked.user);
+        expect(ctx.system).toBe(open.system);
+    });
+
     it('★ 改一个任务字段：system 不动，增量只含该单元（不重发正文）', () => {
         const { ctx, state } = make();
         const open = ctx.open();

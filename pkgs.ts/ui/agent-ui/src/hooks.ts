@@ -1,0 +1,60 @@
+// hooks.ts —— agent-ui 的公开 hooks：useAgent / useAgentState / useAgentAction。
+//
+// 全部只读 AgentContext（AgentProvider 提供）；不直接碰 client（除 state.patch 走 client.post）。
+
+import { useEffect } from 'react';
+
+import type { AgentItem } from '@diy-agent/agent-protocol';
+
+import { useAgentContext, type AgentAction } from './provider';
+
+export interface UseAgentResult {
+    items: readonly AgentItem[];
+    running: boolean;
+    state?: Record<string, unknown>;
+    /** 流式中的文本（text.delta 累积；落定后消失） */
+    streaming?: string;
+    send(text: string): Promise<void>;
+    stop(): Promise<void>;
+}
+
+export function useAgent(): UseAgentResult {
+    const { conversation, send, stop } = useAgentContext();
+    return {
+        items: conversation.items,
+        running: conversation.running,
+        ...(conversation.state === undefined ? {} : { state: conversation.state }),
+        ...(conversation.streaming === undefined ? {} : { streaming: conversation.streaming }),
+        send,
+        stop,
+    };
+}
+
+/** 与模型共享的状态：`[state, patch]`（patch 走 `state.patch` 命令） */
+export function useAgentState<T extends Record<string, unknown> = Record<string, unknown>>(): readonly [
+    T | undefined,
+    (patch: Partial<T>) => Promise<void>,
+] {
+    const { conversation, client, threadId } = useAgentContext();
+    const patch = async (value: Partial<T>): Promise<void> => {
+        await client.post(
+            { threadId, command: { type: 'state.patch', patch: value as Record<string, unknown> } },
+            () => {},
+        );
+    };
+    return [conversation.state as T | undefined, patch] as const;
+}
+
+/**
+ * 登记一个前端工具：模型调用它 → 在浏览器执行 `handler`（结果回模型由后续阶段接上；
+ * 阶段 3 先把 API 与登记表钉住，`actions` 表在 Provider 的 context 里）。
+ */
+export function useAgentAction(action: AgentAction): void {
+    const { actions } = useAgentContext();
+    useEffect(() => {
+        actions.set(action.name, action);
+        return () => {
+            actions.delete(action.name);
+        };
+    }, [actions, action]);
+}

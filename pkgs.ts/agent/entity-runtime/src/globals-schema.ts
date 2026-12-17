@@ -76,13 +76,13 @@ export const FactsCellSchema = z
 export type FactsCell = z.infer<typeof FactsCellSchema>;
 
 /**
- * 任务分解图里的一个 unit 引用（只给定位与原因所需的最小信息）。
- * 正文（body）不进上下文：要全文用 `unit_get`。
+ * 任务分解图里的一个 requirement 引用（只给定位与原因所需的最小信息）。
+ * 正文（body）不进上下文：要全文用 `requirement_get`。
  *
- * 两种粒度：`UNIT_REF`
+ * 两种粒度：`REQUIREMENT_REF`
  * （+ deps，给 `layers` 里的全图）。blocked / done 不单列 —— 它们是 `layers` 的派生读法。
  */
-/** 一条 unit 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
+/** 一条 requirement 在「行动指令」里的样子：只点名 id + 需求首行（2026-12-09 起没有 title 字段） */
 
 
 /**
@@ -148,9 +148,13 @@ export const AssembleGlobalsSchema = z.object({
     skills: z
         .record(z.string(), SkillSchema)
         .describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
+    mounts: z
+        .record(z.string().describe('挂载项 id（`namespace:key`，如 `skill:名`）'), z.unknown())
+        .optional()
+        .describe('挂载的上下文资源（键 = `namespace:key`；值 = 该资源提供的内容；空则整节跳过）'),
     api: z
         .record(
-            z.string().describe('域（如 `chat` / `tasks` / `units`）'),
+            z.string().describe('域（如 `chat` / `tasks` / `requirements`）'),
             z.string().describe('域用途摘要 + 方法路径（`摘要 — path · path`，如 `房间对话… — chat.chat · chat.wait`）'),
         )
         .optional()
@@ -359,13 +363,16 @@ export const AssembleGlobalsSchema = z.object({
         .optional()
         .describe('未完成批次（prep / active）按批号成 map —— 需求都在批里；已收的批不在上下文里'),
     /** 账本汇总（2026-12-16）：条数 + 提醒 hint（全量需求在 `batches` 里） */
-    units: z
+    requirements: z
         .object({
             counts: z
                 .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                 .optional()
                 .describe('需求条数（按状态：open / done / closed）'),
-            hint: z.string().optional().describe('账本提醒（B 档）：账本空 / 上一轮有人发言 / 这批复等验收'),
+            hint: z
+                .string()
+                .optional()
+                .describe('账本提醒（B 档）：账本空 / 进行中批还有 open 需求 / 上一轮有人发言 / 这批复等验收'),
         })
         .optional()
         .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),

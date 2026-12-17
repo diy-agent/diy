@@ -2,7 +2,7 @@
 //
 // 为什么要有这个文件（2026-11-27 的根因）：
 //   `toModelOutput` 的注释一直写着「投递层是唯一每条工具结果进模型前的钩子」，但实际只传给了
-//   bash —— read / run_code / job / unit_* 全都没走这一层，各自另立一套预算（read 100KB、
+//   bash —— read / run_code / job / requirement_* 全都没走这一层，各自另立一套预算（read 100KB、
 //   run_code 返回值 32KB、job tail 16KB）。真出现大输出时，要么当场顶爆这一轮请求（没接投递层
 //   的工具），要么被裁两遍（自己裁一次、投递层再裁一次）。
 //
@@ -73,7 +73,7 @@ function isTextPart(v: unknown): v is { type: 'text'; text: string } {
  * 三条分支各有理由：
  *   · 字符串（read / write / edit / bash 的 execute 返回值）⇒ 原样，逐字符不动；
  *   · `{type:'text'|'content'}`（bash 自己的 toModelOutput / read_image 的图片）⇒ 原样；
- *   · 结构化对象（run_code / job / unit_* / ask / journal）⇒ JSON，且用 `indent 2`：
+ *   · 结构化对象（run_code / job / requirement_* / ask / journal）⇒ JSON，且用 `indent 2`：
  *     紧凑 JSON 是**一整行**，会被投递层的「单行 2000 字符」上限切掉中段 ——
  *     而那正是 `file-read.ts` 头注里警告过的「一行就是一条记录」。
  */

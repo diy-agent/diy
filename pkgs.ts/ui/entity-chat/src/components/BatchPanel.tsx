@@ -22,22 +22,22 @@ import {
 } from '@diy-agent/ui-shadcn';
 import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil } from 'lucide-react';
 
-import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
 
 import { Markdown } from './Markdown';
 
-function membersOf(batch: UnitBatchView, units: readonly UnitItem[]): UnitItem[] {
+function membersOf(batch: RequirementBatchView, requirements: readonly RequirementItem[]): RequirementItem[] {
     return batch.requirements
-        .map((id) => units.find((unit) => unit.id === id))
-        .filter((unit): unit is UnitItem => unit !== undefined);
+        .map((id) => requirements.find((requirement) => requirement.id === id))
+        .filter((requirement): requirement is RequirementItem => requirement !== undefined);
 }
 
-function statsOf(members: readonly UnitItem[]): { total: number; checked: number; closed: number } {
+function statsOf(members: readonly RequirementItem[]): { total: number; checked: number; closed: number } {
     return {
         total: members.length,
         // done + closed 都算「打勾了」（closed 是人验收收口后的终态）
-        checked: members.filter((unit) => unit.status === 'done' || unit.status === 'closed').length,
-        closed: members.filter((unit) => unit.status === 'closed').length,
+        checked: members.filter((requirement) => requirement.status === 'done' || requirement.status === 'closed').length,
+        closed: members.filter((requirement) => requirement.status === 'closed').length,
     };
 }
 
@@ -46,7 +46,7 @@ function InternalRecords({
     batch,
     onSaveGit,
 }: {
-    batch: UnitBatchView;
+    batch: RequirementBatchView;
     onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
 }): React.JSX.Element {
     const todosDone = batch.todos.filter((todo) => todo.done).length;
@@ -173,7 +173,7 @@ function BatchNotes({
     onAnnotate,
     onResolveNote,
 }: {
-    notes: NonNullable<UnitBatchView['notes']>;
+    notes: NonNullable<RequirementBatchView['notes']>;
     onAnnotate: (text: string) => Promise<boolean>;
     onResolveNote: (noteId: string) => Promise<boolean>;
 }): React.JSX.Element {
@@ -196,7 +196,6 @@ function BatchNotes({
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">我的意见</span>
                 <Button
                     variant="ghost"
                     size="xs"
@@ -345,13 +344,16 @@ function NeedEditor({
 }
 
 export interface BatchCardProps {
-    batch: UnitBatchView;
-    units: readonly UnitItem[];
+    batch: RequirementBatchView;
+    requirements: readonly RequirementItem[];
+    /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
+    expanded: ReadonlySet<string>;
+    onToggleRequirement: (id: string) => void;
     /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起，现场编辑） */
-    editingUnit: string | null;
-    onEditUnit: (id: string) => void;
+    editingRequirement: string | null;
+    onEditRequirement: (id: string) => void;
     onEndEdit: () => void;
-    onSaveRequirement: (unitId: string, text: string) => Promise<boolean>;
+    onSaveRequirement: (requirementId: string, text: string) => Promise<boolean>;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
     /** 取消这批（prep / active 都能取消；成员不动） */
@@ -376,9 +378,11 @@ export interface BatchCardProps {
  */
 export function BatchCard({
     batch,
-    units,
-    editingUnit,
-    onEditUnit,
+    requirements,
+    expanded,
+    onToggleRequirement,
+    editingRequirement,
+    onEditRequirement,
     onEndEdit,
     onSaveRequirement,
     onAccept,
@@ -388,14 +392,15 @@ export function BatchCard({
     onResolveNote,
     onSaveGit,
 }: BatchCardProps): React.JSX.Element {
-    const members = membersOf(batch, units);
+    const members = membersOf(batch, requirements);
     const stats = statsOf(members);
     const notes = batch.notes ?? [];
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const active = batch.status === 'active';
     const isClosed = batch.status === 'closed';
-    const canAccept = active && allChecked && notesPending === 0;
+    // prep / active 都能验收（未激活的批也能审）；closed 不显示验收
+    const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
@@ -425,7 +430,7 @@ export function BatchCard({
                     <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
                 )}
                 <span className="ml-auto flex shrink-0 items-center gap-1">
-                    {active && (
+                    {!isClosed && (
                         <Button
                             variant="outline"
                             size="xs"
@@ -473,7 +478,7 @@ export function BatchCard({
 
             {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
             {batch.title !== '' && (
-                <div className={`min-w-0 truncate text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
+                <div className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
                     {batch.title}
                 </div>
             )}
@@ -481,18 +486,19 @@ export function BatchCard({
             {/* 需求行：人只看「这条打勾了没有」；编辑 = 现场把这一行文本换成唯一一个框 */}
             {members.length > 0 ? (
                 <ol className="m-0 flex min-w-0 list-none flex-col p-0">
-                    {members.map((unit) => {
-                        const done = unit.status === 'done' || unit.status === 'closed';
-                        const closed = unit.status === 'closed';
-                        const editing = editingUnit === unit.id;
+                    {members.map((requirement) => {
+                        const done = requirement.status === 'done' || requirement.status === 'closed';
+                        const closed = requirement.status === 'closed';
+                        const editing = editingRequirement === requirement.id;
+                        const open = expanded.has(requirement.id);
                         return (
-                            <li key={unit.id} data-unit-id={unit.id} className="min-w-0">
+                            <li key={requirement.id} data-requirement-id={requirement.id} className="min-w-0">
                                 {editing ? (
                                     <div className="flex min-w-0 items-start gap-1.5 px-1 py-1 text-xs">
                                         <NeedEditor
-                                            initial={unit.requirement}
+                                            initial={requirement.requirement}
                                             onSave={(text) =>
-                                                onSaveRequirement(unit.id, text).then((ok) => {
+                                                onSaveRequirement(requirement.id, text).then((ok) => {
                                                     if (ok) onEndEdit();
                                                     return ok;
                                                 })
@@ -501,7 +507,19 @@ export function BatchCard({
                                         />
                                     </div>
                                 ) : (
-                                    <div className="group flex min-w-0 items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted">
+                                    <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => onToggleRequirement(requirement.id)}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter' || event.key === ' ') {
+                                                event.preventDefault();
+                                                onToggleRequirement(requirement.id);
+                                            }
+                                        }}
+                                        aria-expanded={open}
+                                        className="group flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted"
+                                    >
                                         <span
                                             className="mt-0.5 shrink-0"
                                             title={done ? (closed ? '已验收' : '已完成（bot 标注）') : '还没完成'}
@@ -516,33 +534,34 @@ export function BatchCard({
                                                 <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
                                             )}
                                         </span>
-                                        {unit.number > 0 && (
+                                        {requirement.number > 0 && (
                                             <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
-                                                {`#${String(unit.number)}`}
+                                                {`#${String(requirement.number)}`}
                                             </span>
                                         )}
                                         <div
                                             onDoubleClick={(event) => {
                                                 event.preventDefault();
-                                                onEditUnit(unit.id);
+                                                event.stopPropagation();
+                                                onEditRequirement(requirement.id);
                                             }}
                                             title="双击编辑需求"
-                                            className={`line-clamp-2 min-w-0 flex-1 [&_p]:m-0 ${
+                                            className={`min-w-0 flex-1 [&_p]:m-0 ${
                                                 closed
                                                     ? 'text-muted-foreground'
                                                     : done
                                                       ? 'text-foreground/80'
                                                       : 'text-foreground/90'
-                                            }`}
+                                            } ${open ? '' : 'line-clamp-2'}`}
                                         >
-                                            <Markdown text={unit.requirement} />
+                                            <Markdown text={requirement.requirement} />
                                         </div>
                                         {/* 编辑按钮悬浮出现（不占一行）；双击需求正文也能编辑 */}
                                         <button
                                             type="button"
                                             onClick={(event) => {
                                                 event.stopPropagation();
-                                                onEditUnit(unit.id);
+                                                onEditRequirement(requirement.id);
                                             }}
                                             title="编辑需求"
                                             aria-label="编辑需求"
@@ -550,6 +569,12 @@ export function BatchCard({
                                         >
                                             <Pencil className="size-3" aria-hidden />
                                         </button>
+                                        <ChevronRight
+                                            aria-hidden
+                                            className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
+                                                open ? 'rotate-90' : ''
+                                            }`}
+                                        />
                                     </div>
                                 )}
                             </li>

@@ -28,7 +28,7 @@ import {
     CodeBlockTitle,
     useHighlightedCode,
 } from '@diy-agent/ui-shadcn';
-import { UnitRefChip } from './UnitRefChip';
+import { RequirementRefChip } from './RequirementRefChip';
 
 /**
  * 「这段 code 处在 <pre> 里」= 块级代码块。
@@ -90,11 +90,11 @@ export const Markdown = React.memo(function Markdown({
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
                 remarkPlugins={[remarkGfm, remarkCitations]}
-                // react-markdown 默认会把**不认识的协议**抹成空串（`unit:xxx` → ''），
+                // react-markdown 默认会把**不认识的协议**抹成空串（`requirement:xxx` → ''），
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
-                    url.startsWith('unit:') || url.startsWith('goal:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
+                    url.startsWith('requirement:') || url.startsWith('goal:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
                         ? url
                         : defaultUrlTransform(url)
                 }
@@ -108,10 +108,10 @@ export const Markdown = React.memo(function Markdown({
                     ol: ({ children }) => <ol className="my-1.5 list-decimal pl-5">{children}</ol>,
                     li: ({ children }) => <li className="my-0.5">{children}</li>,
                     a: ({ children, href }) => {
-                        // `[标题](unit:ID)` —— 需求引用：渲染成 chip（悬停看状态/验收，点开跳过去）。
-                        // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/UnitRefChip.tsx 头注）。
-                        if (href !== undefined && href.startsWith('unit:')) {
-                            return <UnitRefChip unitId={href.slice('unit:'.length)} label={children} />;
+                        // `[标题](requirement:ID)` —— 需求引用：渲染成 chip（悬停看状态/验收，点开跳过去）。
+                        // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/RequirementRefChip.tsx 头注）。
+                        if (href !== undefined && href.startsWith('requirement:')) {
+                            return <RequirementRefChip requirementId={href.slice('requirement:'.length)} label={children} />;
                         }
                         // `#23` / `PR #787` / `docs/x.md` —— 引用记号（remarkCitations 拆出来的）
                         const target = refTargetOf(href);

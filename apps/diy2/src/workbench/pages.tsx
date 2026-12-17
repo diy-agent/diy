@@ -19,8 +19,8 @@ import {
     EntityChatApp,
     navigate,
     ChatStatusBoard,
-    UnitBoardView,
-    UnitSourceToggle,
+    RequirementBoardView,
+    RequirementSourceToggle,
     useAddress,
     useSelectedChat,
     ChaosPanel,
@@ -72,7 +72,7 @@ const taskPage = definePage({
     sides: [
         // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）；
         // 源码开关挂在区域标题栏右端（视图内部不再占一行）
-        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <UnitSourceToggle /> }),
+        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <RequirementSourceToggle /> }),
         // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
         area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
@@ -195,8 +195,8 @@ function openCompactSettings(): void {
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
 function ChatBody() {
-    // 正文里的 `[标题](unit:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
-    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `unit-detail`
+    // 正文里的 `[标题](requirement:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
+    //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `requirement-detail`
     // 的运行时 tab —— 那个功能随目标层改成就地展开已下线，只剩「刷新后回来一个死 tab
     // （没有这条需求：u197）」，所以整套运行时视图机制一起删掉了（见 workbench-shell 的 `ViewDef`）。
     return (
@@ -220,16 +220,30 @@ function ChatBody() {
  * 第一版不是这么做的：在手写的 `ViewTabs` 里存了一份模块 store，结果标题栏出现
  * 两组「对话」—— `对话|产物` + `对话|执行`（用户 2026-12-09 当场指出）。
  *
- * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `unit:` 引用也不再导航（只给悬停卡片）。
+ * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `requirement:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
-    const chat = useSelectedChat();
     return (
         <div className="wb-chat">
             <EntityChatApp
                 sidebar={false}
                 bar="host"
                 view="trace"
+                onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
+            />
+        </div>
+    );
+}
+
+/** 下次请求：估算下一次请求的上下文与相对上次实际请求的 diff（只读） */
+function NextRequestBody() {
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                bar="host"
+                view="next"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
             />
@@ -289,15 +303,15 @@ function SettingsBody() {
  * 为什么树和源码在同一个视图里而不是两个 tab（2026-11-25 用户裁）：它们是同一份数据的
  * 两种读法 —— 一个是扫一眼，一个是核对模型输入。两个 tab 会让人以为有两份东西。
  */
-function UnitsBody() {
+function RequirementsBody() {
     const chat = useSelectedChat();
     if (!chat) return <Empty>没有选中房间</Empty>;
     return (
         <div className="wb-fill">
-            {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenUnit ——
-                详情只跟卡片走。`unit-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
-                `unit:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
-            <UnitBoardView chat={chat} />
+            {/* 2026-12-09 第三轮：点卡片就地展开（不开对话旁的 tab），所以这里不再传 onOpenRequirement ——
+                详情只跟卡片走。`requirement-detail` 运行时 tab 已在 2026-12-12 整套删掉（正文里的
+                `requirement:` 引用现在也只给悬停卡片），所以这条路径上没有任何 tab 了。 */}
+            <RequirementBoardView chat={chat} />
         </div>
     );
 }
@@ -444,14 +458,14 @@ function Empty({ children }: { children: string }) {
 
 export const wbViews = [
     defineView({
-        id: 'units',
+        id: 'requirements',
         title: '目标',
         placement: { task: { area: 'detail' } },
-        render: () => <UnitsBody />,
+        render: () => <RequirementsBody />,
         // 正文里的 `#41` 点一下 → 滚到那张卡并闪边（不改展开 / 聚焦；2026-12-12 用户裁）
         locate: (target) => {
-            if (target.kind !== 'unit') return false;
-            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(target.id)}"]`);
+            if (target.kind !== 'requirement') return false;
+            const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(target.id)}"]`);
             if (card === null) return false;
             card.scrollIntoView({ block: 'center', behavior: 'smooth' });
             card.classList.add('ring-2', 'ring-amber-400');
@@ -489,6 +503,17 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <TraceBody />,
+    }),
+    // 下次请求：预估下一次要发出去的上下文 + 与上次实际请求的 diff（只读、不发送）
+    defineView({
+        id: 'next-request',
+        title: '下次请求',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <NextRequestBody />,
     }),
     defineView({
         id: 'assets',

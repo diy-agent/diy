@@ -63,6 +63,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'entries-derived': '09aa851cf766d2cd', /* 085-entries-derived.ts */
     'entry-message-id': '26d741dff0e29bb3', /* 083-entry-message-id.ts */
     'entry-not-logged': '8e1e930e2515f3bc', /* 084-entry-not-logged.ts */
+    'entry-seq-refs': '7908646ce24fc1a5', /* 123-entry-seq-refs.ts */
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
@@ -73,6 +74,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
+    'index-and-context-usage': 'f01b4849110ab265', /* 124-index-and-context-usage.ts */
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'journal-kind': 'b7d7eb5670900756', /* 087-journal-kind.ts */
     'journal-table': 'fe91ad12f5847a71', /* 094-journal-table.ts */
@@ -85,6 +87,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'read-rename': 'abef02c0c390e97e', /* 082-read-rename.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */
     'rename-role-config': '47eff0e2027425ab', /* 002-rename-role-config.ts */
+    'requirement-rename': '6326cdb1ba8529ca', /* 125-requirement-rename.ts */
     'room-status': 'c148fc7d05d9da5d', /* 046-room-status.ts */
     'scope-room-to-public': '27fdac94c8dd21fc', /* 111-scope-room-to-public.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */

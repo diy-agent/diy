@@ -100,6 +100,39 @@
         "@diy-agent/time": "*",
       },
     },
+    "pkgs.ts/agent/agent-client": {
+      "name": "@diy-agent/agent-client",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent-protocol": "*",
+      },
+      "devDependencies": {
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/agent-protocol": {
+      "name": "@diy-agent/agent-protocol",
+      "version": "0.0.1",
+      "devDependencies": {
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/agent-runtime": {
+      "name": "@diy-agent/agent-runtime",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/protocol": "*",
+        "ai": "^7.0.173",
+      },
+      "devDependencies": {
+        "@ai-sdk/provider": "^4.0.38",
+        "vitest": "^4.1.10",
+        "zod": "^4.2.0",
+      },
+    },
     "pkgs.ts/agent/agents-chain": {
       "name": "@diy-agent/agents-chain",
       "version": "0.1.0",
@@ -491,6 +524,21 @@
         "typescript": "^7.0.2",
       },
     },
+    "pkgs.ts/ui/agent-ui": {
+      "name": "@diy-agent/agent-ui",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
+        "react": "^19.3.1",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "react-dom": "^19.3.1",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/ui/chat-core": {
       "name": "@diy-agent/chat-core",
       "version": "0.0.1",
@@ -615,6 +663,14 @@
     "@diy-agent/a2ui": ["@diy-agent/a2ui@workspace:pkgs.ts/ui/a2ui"],
 
     "@diy-agent/agent": ["@diy-agent/agent@workspace:pkgs.ts/agent/agent"],
+
+    "@diy-agent/agent-client": ["@diy-agent/agent-client@workspace:pkgs.ts/agent/agent-client"],
+
+    "@diy-agent/agent-protocol": ["@diy-agent/agent-protocol@workspace:pkgs.ts/agent/agent-protocol"],
+
+    "@diy-agent/agent-runtime": ["@diy-agent/agent-runtime@workspace:pkgs.ts/agent/agent-runtime"],
+
+    "@diy-agent/agent-ui": ["@diy-agent/agent-ui@workspace:pkgs.ts/ui/agent-ui"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
 

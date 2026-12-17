@@ -28,10 +28,16 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
+import { convertToLanguageModelPrompt, prepareTools as prepareCoreTools } from 'ai/internal';
+import {
+    convertToOpenAICompatibleChatMessages,
+    prepareTools as prepareOpenAICompatibleTools,
+} from '@ai-sdk/openai-compatible/internal';
 
 import {
     effectiveModelOf,
     mentionsOf,
+    type ChatSkillRef,
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
@@ -41,24 +47,32 @@ import {
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import type { ContextSession } from '@diy-agent/context';
+import { createMountLayer, type ContextSession, type MountLayer } from '@diy-agent/context';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
-import { compactInstruction, DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
+import {
+    compactInstruction,
+    DEFAULT_BUDGET,
+    instructionsOf,
+    selfcheckInstruction,
+    type Compactor,
+} from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@diy-agent/model-runtime';
 import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
+import { loadMountedIds, saveMountedIds } from './mount-store';
+import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
-import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
+import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
-import { type UnitsContextSource } from '@diy-agent/work';
+import { type RequirementsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
@@ -100,6 +114,29 @@ export interface BotSnapshot {
     readonly turn?: { readonly turnId: string; readonly startedAt: number };
 }
 
+/**
+ * 「下一次请求预估」的原始素材（只读快照；不发送、不推进 cursor、不落盘）。
+ *
+ * 只给本进程的读口（`chat.nextRequest` / 预览 tab）：system / tools / messages + 下一步变量增量。
+ * 为什么不让调用方自己拼：消息组装有去重、悬空 tool-call 修复、附件说明三道口径，
+ * 预估必须与 `TurnEngine` 真发的那份共用同一批函数（详见 `previewNextMessages`）。
+ */
+export interface NextRequestEstimate {
+    /** 估算时刻（ISO） */
+    readonly at: string;
+    readonly modelKey: string;
+    /** 正在跑一轮（此时预览的是当前轮的下一步；false = 下一轮首步） */
+    readonly running: boolean;
+    /**
+     * 下一次请求的**全文**（pretty JSON，形状 `{model?, system?, messages, tools?}`）。
+     *
+     * 与内容仓 `stepOf` 读出来的上一次请求同形 —— 界面直接拿两份文本做编辑器 diff，
+     * bot 也能拿同一份文本校验（不再拆 system/tools/messages 指标）。
+     */
+    readonly text: string;
+    readonly note?: string;
+}
+
 export interface SessionInfo {
     botId: string;
     name: string;
@@ -139,7 +176,7 @@ export interface BotRuntimeDeps {
      */
     buildTools?: (options: ChatToolsOptions) => ToolSet;
     /**
-     * 全量 store：**只给工具装配**（artifacts / units 那些工具确实要读写域表）。
+     * 全量 store：**只给工具装配**（artifacts / requirements 那些工具确实要读写域表）。
      * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
      * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
      */
@@ -245,8 +282,8 @@ export const JOB_HINT_BODY =
     '都是**轮次内的工具步骤**，不是后台任务：后台化只会让 job 结束通知刷屏、状态分散到 job status，' +
     '而你反正要等它的结果才能继续）；' +
     '不要、且它会一直活着 → 才 `background: true`（起服务给人开窗口看的 `lab` / `staging` / `dev`、' +
-    '用户会离开的超长跑、跨轮次才收口的活）。' +
-    '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
+    '用户会离开的超长跑、跨轮次才收口的活）。';
+// 「起完别轮询 / 查状态 / 取输出 / 停用 job」不再重复：bash / job 的工具描述里已经有。
 
 /**
  * A2UI（聊天直接吐 UI）的模型侧说明（2026-12-15 · #108 PoC）。
@@ -283,6 +320,36 @@ export const A2UI_HINT_BODY =
     '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
     '"action":{"event":{"name":"ping","context":{}}}},' +
     '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
+
+/**
+ * system `tools:` 段的内容（**只放工具描述里没有的东西**）。
+ *
+ * `read` / `write` / `edit` / `bash` / `journal` / `ask` / `job` / `run_code` / `read_image`
+ * 的 description 已经在 wire 的 `tools` 字段里（u31 把触发句前置到那里）——这里只留：
+ * `requirements` 提醒（A 档）、`a2ui` 输出协议、`jobs` 的取舍判据、没有视觉模型时的动态告知。
+ * 2026-12-17 用户指：tools 描述两层重复——以前这里还摆了 files / journal / ask /
+ * run_code / 有视觉模型时的 vision，全是工具描述的同义重复。
+ */
+export function chatToolsHint(input: {
+    chatType: string;
+    remindMode: RemindMode;
+    jobsEnabled: boolean;
+    visionAvailable: boolean;
+}): Record<string, string> {
+    const out: Record<string, string> = {};
+    // 任务房间才有账本树。三处提醒的开关在 `requirements-remind.ts`（实验用 `DIY2_REQUIREMENTS_REMIND`
+    // 或 `<home>/requirements-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
+    const requirementHint = input.chatType === 'task' ? promptReminder(input.remindMode).trim() : '';
+    if (requirementHint !== '') out['requirements'] = requirementHint;
+    if (input.jobsEnabled) out['jobs'] = JOB_HINT_BODY;
+    if (!input.visionAvailable) {
+        out['vision'] =
+            '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
+            '让对方用文字描述或配置 visionModel。';
+    }
+    out['a2ui'] = A2UI_HINT_BODY.trim();
+    return out;
+}
 
 /**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
@@ -391,6 +458,8 @@ export class BotRuntime {
      * 每个 actor 一份（不是每 session）：它只是路径拼装，无状态，但没必要重复构造。
      */
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
+    /** 可挂载上下文资源（u15）：namespace:key 注册表 + 当前挂载集；持久化在 `<home>/mounts/<房间>.json` */
+    readonly mounts: MountLayer;
 
     constructor(private readonly deps: BotRuntimeDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
@@ -412,6 +481,20 @@ export class BotRuntime {
         this.hasVision =
             deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
+        // 可挂载上下文资源（u15）：挂载集从磁盘恢复；变化时写回（home 不传 = 只活内存）
+        this.mounts = createMountLayer({
+            initial: loadMountedIds(deps.home, this.id),
+            ...(deps.home === undefined
+                ? {}
+                : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
+        });
+        // 技能命名空间（u16）：`/skill:<名>` 与 bot 工具挂的就是这里的 `skill:<名>` 条目
+        if (deps.cwd !== undefined) {
+            registerSkillNamespace(this.mounts, {
+                cwd: deps.cwd,
+                skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
+            });
+        }
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
         this.gate = new AskGate({
@@ -723,6 +806,11 @@ export class BotRuntime {
          */
         attachments?: readonly AttachmentRef[];
         /**
+         * 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+         * 消息上只留结构化字段（UI 画 chip）。
+         */
+        skills?: readonly ChatSkillRef[];
+        /**
          * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
@@ -748,7 +836,10 @@ export class BotRuntime {
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
-        if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
+        const skills = input.skills ?? [];
+        if (text === '' && attachments.length === 0 && skills.length === 0) {
+            throw new Error('text or attachments required');
+        }
 
         const own = this.bot();
         if (own === undefined) throw new Error('chat has no bot');
@@ -798,7 +889,11 @@ export class BotRuntime {
                 recipients: recipients.map((bot) => bot.id),
                 ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
             },
-            data: attachments.length === 0 ? { text } : { text, attachments },
+            data: {
+                text,
+                ...(attachments.length === 0 ? {} : { attachments }),
+                ...(skills.length === 0 ? {} : { skills }),
+            },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
             // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
@@ -815,6 +910,8 @@ export class BotRuntime {
                 text,
                 // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
                 ...(attachments.length === 0 ? {} : { attachments }),
+                // 技能引用跟着条目走（u16）：正文在挂载层（vars.mounts），这里只留 name/desc
+                ...(skills.length === 0 ? {} : { skills }),
                 // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
                 messageId: saved.id,
                 turn: turn.turn,
@@ -864,7 +961,7 @@ export class BotRuntime {
             participants
                 .filter((bot) => recipientIds.has(bot.id))
                 .map(async (bot) => {
-                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（unit_add 靠它记来源）
+                    // 盖章：这一轮是这个成员被**这条消息**叫醒的（requirement_upsert 靠它记来源）
                     this.turnSources.set(bot.id, saved.id);
                     try {
                         await this.sessionOf(bot).post({
@@ -906,7 +1003,7 @@ export class BotRuntime {
      *
      * 与 `say` 的区别只有两件，都很关键：
      *   · `quiet: true` —— 进所有人的上下文（ingest），但**不叫醒任何人**。
-     *     事件通常发生在某个 bot 自己那一轮里（它调 `unit_add` / `journal` 写下的），
+     *     事件通常发生在某个 bot 自己那一轮里（它调 `requirement_upsert` / `journal` 写下的），
      *     要是走普通投递，等于它自己把自己叫醒再来一轮，直接把这一轮搅乱。
      *   · `kind: 'system'` —— 界面按系统消息卡片显示，人一眼看出「这是环境变化，不是谁在说话」。
      *
@@ -1679,6 +1776,59 @@ export class BotRuntime {
     }
 
     /**
+     * 预估下一次请求（只读、无副作用）：给预览 tab 与 bot 校验 API 用同一份实现。
+     *
+     * - system：`instructionsOf` 拿当前 `ContextSession.system` + 同一份 toolsHint（与 runAgent 同口径）
+     * - 变量增量：`context.preview()`（**不 commit**，所以不会偷推 cursor）
+     * - messages：`TurnEngine.previewNextMessages`（空闲=下一轮首步，运行中=本轮下一步）
+     * - tools：当前 `toolsFor()` 的名字 + description（schema 未展开）
+     */
+    async nextRequestEstimate(): Promise<NextRequestEstimate> {
+        const bot = this.bot();
+        if (bot === undefined) throw new Error('房间没有 bot');
+        const engine = this.sessionOf(bot);
+        const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
+        const peeked = context === null ? null : context.preview();
+        const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
+        const systemContext = context?.system ?? '';
+        const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
+        const system = instructionsOf({
+            ...(systemContext === '' ? {} : { systemContext }),
+            ...(toolsHint === undefined ? {} : { toolsHint }),
+        });
+        const messages = await engine.previewNextMessages({ deltaText });
+        // 与 streamText → openai-compatible 同一条转换链（ai/internal + provider/internal），
+        // 得到与真发出去的请求体相同的消息 / 工具 JSON（去掉了 baseline 不存的其余字段）。
+        const prompt = await convertToLanguageModelPrompt({
+            prompt: { instructions: undefined, messages },
+            supportedUrls: {},
+            download: undefined,
+        });
+        const chatMessages = convertToOpenAICompatibleChatMessages(prompt);
+        const coreTools = await prepareCoreTools({ tools: this.toolsFor(bot.id) });
+        const { tools: wireTools } = prepareOpenAICompatibleTools({ tools: coreTools, toolChoice: undefined });
+        let modelId: string | undefined;
+        try {
+            modelId = parseModelKey(engine.effectiveModelKey()).model;
+        } catch {
+            /* 解析不出就不带 model 键 */
+        }
+        const body = {
+            ...(modelId === undefined ? {} : { model: modelId }),
+            ...(system === '' ? {} : { system }),
+            messages: chatMessages,
+            ...(wireTools === undefined ? {} : { tools: wireTools }),
+        };
+        return {
+            at: new Date().toISOString(),
+            modelKey: engine.effectiveModelKey(),
+            running: engine.pumping,
+            text: JSON.stringify(body, null, 2),
+            ...(context === null ? { note: '房间没有 cwd，未装配上下文会话（system 只有静态段）' } : {}),
+        };
+    }
+
+    /**
      * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
      * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
@@ -1766,6 +1916,8 @@ export class BotRuntime {
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
                       skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
+                      // 可挂载上下文资源（u17）：mount / unmount / mount_list 直接操作挂载层
+                      mounts: this.mounts,
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined
@@ -1814,10 +1966,10 @@ export class BotRuntime {
                       // 产物清单的显式出口（挂 / 改 / 删）。自动捕获在 appendItem 里，
                       // 但那条路只认「当时有 doing 的需求」，用户要改链接/改归属时得走这里。
                       artifacts: { store: this.deps.domainStore, chatId: this.id },
-                      // unit 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
+                      // requirement 是 task 私有的：非任务房间不给这套工具（它们没有图，也没有 #号可挂）
                       ...(this.deps.spec.type === 'task'
                           ? {
-                                units: {
+                                requirements: {
                                     store: this.deps.domainStore,
                                     taskId: this.id,
                                     remind: this.remindMode,
@@ -1825,10 +1977,10 @@ export class BotRuntime {
                                     sourceOf: () => this.turnSources.get(botId),
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
-                                     * 以前每次 `unit_add` / `unit_update` 都发一条「账本新增：…」的
+                                     * 以前每次 `requirement_upsert` / `requirement_upsert` 都发一条「账本新增：…」的
                                      * notify 卡片，时间线被这些卡片刷满、下一轮上下文里也都是它们。
                                      *
-                                     * 账本自己的事实没变：`task.unit.*` 事件照记（`tools/units.ts` 的
+                                     * 账本自己的事实没变：`task.requirement.*` 事件照记（`tools/requirements.ts` 的
                                      * `emit`），账本页读它；工具的返回结果仍然告诉模型改了什么；
                                      * 模型下一轮的 system 里也有全量树。所以「投递」这一层是纯多余。
                                      */
@@ -1868,7 +2020,7 @@ export class BotRuntime {
     }
 
     /**
-     * 提醒档位（`units-remind.ts`）：开房时读一次（环境变量 → `<home>/units-remind.txt`）。
+     * 提醒档位（`requirements-remind.ts`）：开房时读一次（环境变量 → `<home>/requirements-remind.txt`）。
      * 实验要在同一个实例上连跑几档，所以按**房间**读而不是进程启动时读死。
      */
     private get remindMode(): RemindMode {
@@ -1884,7 +2036,7 @@ export class BotRuntime {
     /**
      * 每个成员**这一轮**是被哪条消息叫醒的（`entity_items.id`）。
      *
-     * 用途：`unit_add` 落条目时自动盖「来源」（模型看不到 message id，让它填只会编错）。
+     * 用途：`requirement_upsert` 落条目时自动盖「来源」（模型看不到 message id，让它填只会编错）。
      * 为什么按成员分表而不是一个字段：多个 bot 可以同时被不同消息叫醒，一个字段会互相覆盖。
      */
     private readonly turnSources = new Map<string, string>();
@@ -1895,82 +2047,67 @@ export class BotRuntime {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): {
-        empty: boolean;
-        humanSince: boolean;
-        noActive: boolean;
-        batchWaiting: boolean;
-    } {
+    private requirementsRemindState(): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
-        const units = this.deps.store.listUnits(this.id);
+        const requirements = this.deps.store.listRequirements(this.id);
         const batches = this.deps.store.listBatches(this.id);
         const unfinished = batches.filter((batch) => batch.status !== 'closed');
-        if (units.length === 0 && unfinished.length === 0) {
-            return { empty: true, humanSince: true, noActive: false, batchWaiting: false };
+        if (requirements.length === 0 && unfinished.length === 0) {
+            return {
+                empty: true,
+                humanSince: true,
+                noActive: false,
+                batchWaiting: false,
+                activeId: null,
+                activeOpen: 0,
+            };
         }
         const active = batches.find((batch) => batch.status === 'active');
-        const statusOf = new Map(units.map((unit) => [unit.id, unit.status] as const));
-        // 「这批复等验收」= active 批里的需求全被 bot 标了 done（没有 open）
-        const batchWaiting =
-            active !== undefined &&
-            active.requirements.length > 0 &&
-            active.requirements.every((id) => statusOf.get(id) !== 'open');
+        const statusOf = new Map(requirements.map((requirement) => [requirement.id, requirement.status] as const));
+        // active 批里还 open 的需求数（>0 时 B 档提醒「勾选只有 bot 能做，做完立刻标 done」）
+        const activeOpen =
+            active === undefined
+                ? 0
+                : active.requirements.filter((id) => statusOf.get(id) === 'open').length;
+        const allDone = (batch: { requirements: string[] }): boolean =>
+            batch.requirements.length > 0 && batch.requirements.every((id) => statusOf.get(id) !== 'open');
+        // 「这批复等验收」= active 批或者（没有 active 时）已全 done 的 prep 批；
+        // 2026-12-17 用户：未激活的 prep 批也能直接验收，不该逼人先 start
+        const prepWaiting = active === undefined ? batches.find((batch) => batch.status === 'prep' && allDone(batch)) : undefined;
+        const batchWaiting = (active !== undefined && allDone(active)) || prepWaiting !== undefined;
         // 「有准备批但还没有进行中的批」→ 该 start 一批了
         const noActive = active === undefined && unfinished.some((batch) => batch.status === 'prep');
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
-        const lastUnitAt = units.reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return { empty: false, humanSince: lastHuman > lastUnitAt, noActive, batchWaiting };
+        const lastRequirementAt = requirements.reduce((max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max), 0);
+        return {
+            empty: false,
+            humanSince: lastHuman > lastRequirementAt,
+            noActive,
+            batchWaiting,
+            activeId: active?.id ?? prepWaiting?.id ?? null,
+            activeOpen,
+        };
     }
 
     /**
      * 工具用法说明：**结构化 map**（主题 → 一段）—— 2026-12-16 u20 用户裁。
      *
-     * 原来这些 hint 用 `\n` 串成一大段 block 字符串进 `tools:`：模型要读整段才找得到规则，
-     * 也没法按主题 diff / 定位。现在键 = 主题（files / journal / ask / units / jobs / vision /
-     * run_code / a2ui），每值一条。另外不把 cwd 的值拼进文本（它已经是 `vars.cwd.path`）。
+     * 内容只放工具描述里没有的东西 —— 见 `chatToolsHint()` 头注。
      */
     private toolsHint(botId: string): Record<string, string> {
-        const out: Record<string, string> = {
-            files:
-                '可以用 read / write / edit 读写文件、用 bash 执行命令；相对路径按 `vars.cwd.path` 解析' +
-                '（工作目录就是它）。改文件优先用 edit（不要整份重写）。',
-            journal: '留下决策 / 踩坑 / 评审结论时用 journal（一句话一条，按 kind 分类）。',
-            ask:
-                '需要用户做决定时**必须**调用 ask（选项 / 表单）：不要在正文里提问，' +
-                '也不要在正文里列选项让用户挑——那些都会被大段输出淹没。' +
-                'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。',
-        };
-        // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
-        // 或 `<home>/units-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
-        const unitHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode).trim() : '';
-        if (unitHint !== '') out['units'] = unitHint;
-        if (this.deps.jobs !== undefined) out['jobs'] = JOB_HINT_BODY;
-        // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
-        // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
-        out['vision'] =
-            effectiveVisionModelKeyOf(
-                effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
-            ) === undefined
-                ? '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
-                  '让对方用文字描述或配置 visionModel。'
-                : '**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
-                  '回答前必须先调用 `read_image({path, question})`，question 写清用户要你看什么；' +
-                  '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `read_image({path:"/tmp/x.png", question:"..."})`。' +
-                  '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
-        // 代码能力同样必须**明写**：不给这段，模型会一直用 bash 拼 CLI / 读源码猜形状
-        // （2026-11-27 实测 task-mwjddcy0：400 条历史里 251 次 bash、`run_code` 只 1 次，
-        //  而那 1 次成功了它也没再用）。`read_image` 有专门一段，`run_code` 当时一个字没有。
-        if (this.deps.code?.() !== undefined) {
-            out['run_code'] =
-                '**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
-                '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
-                '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
-                '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
-                '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';
-        }
-        out['a2ui'] = A2UI_HINT_BODY.trim();
+        const bot = this.deps.bots().find((item) => item.id === botId);
+        const out = chatToolsHint({
+            chatType: this.deps.spec.type,
+            remindMode: this.remindMode,
+            jobsEnabled: this.deps.jobs !== undefined,
+            visionAvailable:
+                effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
+        });
+        out['mounts'] =
+            '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
+            '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
         return out;
     }
 
@@ -2046,11 +2183,11 @@ export class BotRuntime {
      * 不然「agent 改完看到的」与「注入 system 的」会各算一份，迟早不一致。
      */
     /**
-     * 上下文 `batches` + `units` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
+     * 上下文 `batches` + `requirements` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
      * 工具与上下文走同一个入口（不另算一份）。
      */
-    private unitsContextSource(): UnitsContextSource {
-        return { units: this.deps.store.listUnits(this.id), batches: this.deps.store.listBatches(this.id) };
+    private requirementsContextSource(): RequirementsContextSource {
+        return { requirements: this.deps.store.listRequirements(this.id), batches: this.deps.store.listBatches(this.id) };
     }
 
     /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
@@ -2075,12 +2212,13 @@ export class BotRuntime {
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
+            mounts: this.mounts,
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'
                 ? {
-                      units: () => this.unitsContextSource(),
-                      // B 档：账本空 / 上一轮有人发言时，在 units 节挂一行提醒
-                      unitsHint: () => envelopeHint(this.remindMode, this.unitsRemindState()),
+                      requirements: () => this.requirementsContextSource(),
+                      // B 档：账本空 / 上一轮有人发言时，在 requirements 节挂一行提醒
+                      requirementsHint: () => envelopeHint(this.remindMode, this.requirementsRemindState()),
                   }
                 : {}),
             members: () => {

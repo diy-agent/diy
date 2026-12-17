@@ -14,6 +14,7 @@
 
 import { z } from 'zod';
 import type { ZodObject, ZodType } from 'zod';
+import { parsePath } from '../path.js';
 
 /** 一个字段的**说明性**文档（不含任何校验细节） */
 export interface FieldDoc {
@@ -226,13 +227,25 @@ export function pruneSchemaDoc(doc: SchemaDoc, paths: readonly string[]): Schema
     const out: SchemaDoc = {};
     if (typeof doc['desc'] === 'string') out['desc'] = doc['desc'];
     for (const path of [...paths].sort()) {
-        const segs = path.split('.');
+        // 路径段要按 JSONPath 口径切（与 `parsePath` 同源）：map 型节（skills / kb / docs /
+        // mounts / agent_md_chain / api / batches）的单元是引号段（`skills['diy-dev']` /
+        // `mounts['skill:diy-dev']`），按 `.` 裸切整条就匹配不上，这套节的 help 整段丢失。
+        const segs = parsePath(path) ?? path.split('.');
         let src: SchemaDoc | undefined = doc;
         let dst = out;
         for (let i = 0; i < segs.length; i++) {
             const k = segs[i]!;
             const next = src?.[k];
-            if (next === undefined || typeof next !== 'object' || Array.isArray(next)) break;
+            if (next === undefined || typeof next !== 'object' || Array.isArray(next)) {
+                // 文档里没有这个键 = record 型的动态子键（技能名 / 挂载 id / 文件路径）：
+                // 没往下钻的余地，把当前节点的**结构说明**整份带上，别把这一节丢出 help。
+                if (i > 0 && dst !== undefined && src !== undefined) {
+                    for (const [key, value] of Object.entries(src)) {
+                        if (key !== 'desc' && !(key in dst)) dst[key] = value;
+                    }
+                }
+                break;
+            }
             const child = next as SchemaDoc;
             if (i === segs.length - 1) {
                 // 叶子：整棵子树照抄（数组元素结构就是在这里带上的）

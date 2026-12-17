@@ -25,10 +25,11 @@ import { compressTool } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
+import { mountTools } from './mounts';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
 import { runCodeTool } from './run-code';
-import { unitTools } from './units';
+import { requirementTools } from './requirements';
 import { readImageTool } from './read-image';
 
 // 宿主契约全在核心（`@diy-agent/entity-runtime` 的 `tool-host`）：这里只 re-export，
@@ -44,7 +45,7 @@ import type {
     CompressOutcome,
     ReadImageOptions,
     RunCodeHost,
-    UnitHost,
+    RequirementHost,
     VisionReadInput,
     VisionReadResult,
 } from '@diy-agent/entity-runtime';
@@ -60,7 +61,7 @@ export type {
     CompressOutcome,
     ReadImageOptions,
     RunCodeHost,
-    UnitHost,
+    RequirementHost,
     VisionReadInput,
     VisionReadResult,
 };
@@ -120,6 +121,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);
+    // 可挂载上下文资源（u17）：bot 自己看可挂什么、挂上/卸下（`vars.mounts` 动态单元）
+    if (options.mounts !== undefined) Object.assign(extra, mountTools(options.mounts));
 
     if (options.shell !== false) {
         const spec = preferredShell();
@@ -187,10 +190,10 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     const ask = askTool(options.ask, options.askOwner);
     if (ask !== undefined) extra['ask'] = ask;
     if (options.onJournal !== undefined) extra['journal'] = journalTool(options.onJournal);
-    if (options.units !== undefined) Object.assign(extra, unitTools(options.units));
-    // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——unit 上不再有 plan / todos，
-    // 所以它必须与 `unit_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
-    if (options.units !== undefined) Object.assign(extra, batchTools(options.units));
+    if (options.requirements !== undefined) Object.assign(extra, requirementTools(options.requirements));
+    // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——requirement 上不再有 plan / todos，
+    // 所以它必须与 `requirement_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
+    if (options.requirements !== undefined) Object.assign(extra, batchTools(options.requirements));
     // 产物：自动捕获只认「当时有 doing 的需求」，改不了；用户要改链接/归属时得有个出口
     if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);

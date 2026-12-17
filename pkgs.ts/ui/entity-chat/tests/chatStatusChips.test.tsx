@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// chatStatusChips.test.tsx —— 标题栏那四颗「符号 + 数字」：数房间，不数席位。
+// chatStatusChips.test.tsx —— 标题栏那四颗「图标 + 数字」：数房间，不数席位。
 //
 // 用户 2026-11-29 定的口径：「指示器应该指出的是 chat 状态，因为 chat 有页面实体 url，
 // 可以导航过去；投递状态/bot 都太小太细了」。这条测试就钉两件事：
@@ -88,9 +88,12 @@ describe('标题栏的房间状态四颗', () => {
         expect(chip('有未读').getAttribute('aria-label')).toBe('有未读 1 个房间');
     });
 
-    it('四颗常显（含 0），符号 + 数字并排，没有图标角标那种叠层', async () => {
+    it('四颗常显（含 0），lucide 图标 + 数字并排，没有符号也没有图标角标叠层', async () => {
         for (const label of ['等你回答', '上一轮出错', '在跑', '有未读']) {
-            expect(chip(label).textContent ?? '').toMatch(/[?!▶●]\d/);
+            const el = chip(label);
+            expect(el.querySelector('svg')).not.toBeNull();
+            expect(el.textContent ?? '').toMatch(/\d/);
+            expect(el.textContent ?? '').not.toMatch(/[?!▶●]/);
         }
     });
 

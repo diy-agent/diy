@@ -3,7 +3,7 @@
 // 用户 2026-12-16 裁：
 //   · 批次是唯一容器：所有需求都在某批里（含还没开始的准备批 prep）；
 //   · 批次三态：`prep`（准备，可多条）→ `active`（进行中，同时只能一条）→ `closed`（已收）；
-//   · **验收是人点的**：bot 只标需求 `done`；`accept` 不在这里（人在界面上点 / `units.acceptBatch`）。
+//   · **验收是人点的**：bot 只标需求 `done`；`accept` 不在这里（人在界面上点 / `requirements.acceptBatch`）。
 //   · 批的 `plan` / `todos` / `memo` 是 bot 的内部记录（人只看批次与需求完成状态）。
 //
 // 为什么不拆成多个工具：参数几乎相同（batch + 字段），一个工具 + `action` 判别式就能把
@@ -12,12 +12,12 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { BatchRecord, UnitTodo } from '@diy-agent/work/store';
-import { ACCOUNT_FLOW } from './units';
-import type { UnitHost } from '@diy-agent/entity-runtime';
+import type { BatchRecord, RequirementTodo } from '@diy-agent/work/store';
+import { ACCOUNT_FLOW } from './requirements';
+import type { RequirementHost } from '@diy-agent/entity-runtime';
 
 /** 用户给的一列勾：只有 bot 的内部记录（`todos` 不再挡验收） */
-function todosOf(items: readonly { text: string; done?: boolean; note?: string }[]): UnitTodo[] {
+function todosOf(items: readonly { text: string; done?: boolean; note?: string }[]): RequirementTodo[] {
     return items.map((todo, index) => ({
         id: `c${String(index + 1)}`,
         text: todo.text,
@@ -51,8 +51,8 @@ function summarize(batch: BatchRecord, statusOf: (id: string) => string) {
     };
 }
 
-export function batchTools(host: UnitHost): ToolSet {
-    const statusOf = (unitId: string): string => host.store.unitOf(host.taskId, unitId)?.status ?? 'missing';
+export function batchTools(host: RequirementHost): ToolSet {
+    const statusOf = (requirementId: string): string => host.store.requirementOf(host.taskId, requirementId)?.status ?? 'missing';
     const activeOf = (): BatchRecord => {
         const batch = host.store.activeBatchOf(host.taskId);
         if (batch === undefined) {

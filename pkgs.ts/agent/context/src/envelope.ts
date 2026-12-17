@@ -78,7 +78,7 @@ export const SystemSectionsSchema = z
         tools: z
             .record(z.string(), z.string())
             .describe(
-                '工具用法（结构化 map：键 = 主题，如 files / journal / ask / units / jobs / vision / run_code / a2ui，每值一条）',
+                '工具用法（结构化 map：键 = 主题，如 files / journal / ask / requirements / jobs / vision / run_code / a2ui，每值一条）',
             ),
         conventions: z.string().describe('输出约定：产品级写法（地址 / 代码 / 引用）；与风格冲突时以它为准'),
     })

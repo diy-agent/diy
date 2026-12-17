@@ -1,7 +1,9 @@
 // index.ts —— @diy-agent/agent 的公开出口：最小 agent 组（对话循环 / 会话 / 上下文 / 压缩 / 投影）。
 //
 // 2026-12-14（#73）从 entity-runtime 切出来：本包**不认识** task / unit / batch / tools（域与工具在
-// `@diy-agent/work`、装配方注入）；对外只暴露这 25 个核心模块的符号 + 几个端口类型。
+// `@diy-agent/work`、装配方注入）；对外只暴露这 26 个核心模块的符号 + 几个端口类型。
+// 其中 `safe-bot` 是「安全模式（内存）Bot」的公开装配面（宿主注入身份 / 工具 / 上下文，
+// 唯一外部输入是模型配置）—— 别的 app 要嵌一个小对话直接 `createSafeBot`。
 
 export * from './agent';
 export * from './case-capture';
@@ -19,6 +21,7 @@ export * from './progress';
 export * from './projection';
 export * from './raw-capture';
 export * from './retry-policy';
+export * from './safe-bot';
 export * from './self-value';
 export * from './session-images';
 export * from './session-journal';

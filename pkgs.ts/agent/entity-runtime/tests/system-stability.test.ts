@@ -105,7 +105,7 @@ function make(env: Env): ReturnType<typeof createChatContext> {
         home: join(env.repo, '.app'),
         members: () => env.members,
         journal: () => env.journal as never,
-        units: () => ({ units: env.facts as never, batches: env.batches }),
+        requirements: () => ({ requirements: env.facts as never, batches: env.batches }),
         self: () => env.self as never,
         dirs: env.dirs,
     };
@@ -244,7 +244,7 @@ const CASES: Case[] = [
         expect: '第二条日志',
     },
     {
-        name: 'units',
+        name: 'requirements',
         mutate: (env) => {
             env.facts.push({ id: 'u2', requirement: '第二条需求', status: 'open', seq: 2, parent: null });
             (env.batches[0]!.requirements as string[]).push('u2');
