@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from '@diy-agent/agent-client';
 import type { AgentSnapshot } from '@diy-agent/agent-protocol';
 import { AgentProvider, clearFenceRenderers, registerFenceRenderer } from '@diy-agent/agent-ui';
-import { AgentChatShadcn, AgentComposerShadcn, AgentTracePanel, StepCard } from '@diy-agent/agent-ui-shadcn';
+import { AgentChatShadcn, AgentComposerShadcn, AgentTracePanel, CompactPanel, StepCard } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
     threadId: 'demo',
@@ -202,5 +202,28 @@ describe('执行视图（shadcn 皮肤）', () => {
         expect(panel.indexOf('步骤 0')).toBeLessThan(panel.indexOf('lookup'));
 
         expect(renderToStaticMarkup(<AgentTracePanel items={[]} />)).toContain('还没有执行明细');
+    });
+});
+
+describe('CompactPanel（压缩面板）', () => {
+    it('显示上下文占用 tokens / window / 百分比；传 onCompact 才显示压缩按钮', () => {
+        const withButton = renderToStaticMarkup(
+            <CompactPanel tokens={2000} windowTokens={8000} onCompact={() => {}} />,
+        );
+        expect(withButton).toContain('上下文占用 2000 / 8000 tokens（25%）');
+        expect(withButton).toContain('压缩上下文');
+
+        const noButton = renderToStaticMarkup(<CompactPanel tokens={2000} windowTokens={8000} />);
+        expect(noButton).toContain('上下文占用 2000 / 8000 tokens（25%）');
+        expect(noButton).not.toContain('压缩上下文');
+    });
+
+    it('tokens 缺省显示上下文未知；busy 时按钮禁用', () => {
+        const unknown = renderToStaticMarkup(<CompactPanel />);
+        expect(unknown).toContain('上下文未知');
+        expect(unknown).not.toContain('压缩上下文');
+
+        const busy = renderToStaticMarkup(<CompactPanel tokens={10} windowTokens={100} onCompact={() => {}} busy />);
+        expect(busy).toContain('disabled');
     });
 });

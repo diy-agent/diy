@@ -380,3 +380,14 @@ describe('stepsOf + step 条目默认渲染', () => {
         expect(custom).toContain('S:step-r1-0');
     });
 });
+
+describe('context.usage 归约', () => {
+    it('context.usage 事件更新 contextUsage（tokens / windowTokens），缺省保留已有值', () => {
+        let state = emptyConversation('demo');
+        expect(state.contextUsage).toBeUndefined();
+        state = applyAgentEvent(state, { type: 'context.usage', runId: 'r1', tokens: 1000, windowTokens: 8000 });
+        expect(state.contextUsage).toEqual({ tokens: 1000, windowTokens: 8000 });
+        state = applyAgentEvent(state, { type: 'context.usage', runId: 'r2', tokens: 2000 });
+        expect(state.contextUsage).toEqual({ tokens: 2000, windowTokens: 8000 });
+    });
+});

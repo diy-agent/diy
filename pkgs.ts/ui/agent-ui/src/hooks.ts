@@ -6,7 +6,7 @@ import { useEffect } from 'react';
 
 import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
-import { stepsOf } from './reducer';
+import { stepsOf, type ContextUsage } from './reducer';
 import { useAgentContext, type AgentAction } from './provider';
 
 export interface UseAgentResult {
@@ -19,13 +19,17 @@ export interface UseAgentResult {
     asks: readonly AgentAskRequest[];
     /** 执行步骤明细（type === 'step' 的条目，按 step 升序）—— 执行视图用 */
     steps: readonly AgentStepInfo[];
+    /** 上下文占用（context.usage 事件；压缩面板用） */
+    contextUsage?: ContextUsage;
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
+    /** 压缩上下文（可传保留轮数） */
+    compact(options?: { keepTurns?: number }): Promise<void>;
 }
 
 export function useAgent(): UseAgentResult {
-    const { conversation, send, stop, answerAsk } = useAgentContext();
+    const { conversation, send, stop, answerAsk, compact } = useAgentContext();
     return {
         items: conversation.items,
         running: conversation.running,
@@ -33,9 +37,11 @@ export function useAgent(): UseAgentResult {
         ...(conversation.streaming === undefined ? {} : { streaming: conversation.streaming }),
         asks: conversation.asks,
         steps: stepsOf(conversation.items),
+        ...(conversation.contextUsage === undefined ? {} : { contextUsage: conversation.contextUsage }),
         send,
         stop,
         answerAsk,
+        compact,
     };
 }
 
