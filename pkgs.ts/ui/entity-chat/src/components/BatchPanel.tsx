@@ -261,6 +261,8 @@ function BatchNotes({
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
                         onKeyDown={(event) => {
+                            // IME 组合态（中文选词回车）绝不能提交：否则拼音选词那一下回车会把半截话提交出去
+                            if (event.nativeEvent.isComposing) return;
                             // Enter 提交、Shift+Enter 换行：这是一句话的意见，不是写文档
                             if (event.key === 'Enter' && !event.shiftKey) {
                                 event.preventDefault();
