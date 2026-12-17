@@ -117,8 +117,8 @@ const CHECKS: Check[] = [
         id: 'orphan-artifacts',
         level: 'warn',
         sql: `SELECT COUNT(*) AS n FROM work_artifacts a
-              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = a.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = a.entity_id)`,
+              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = a.chat_id)
+                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = a.chat_id)`,
         detail: 'work_artifacts 挂在不存在的工作室（任务 / 项目）上（记录表无外键；历史调试行会留在这里）',
     },
     {

@@ -60,7 +60,7 @@ export interface UsageQuery {
     /** 终点（不含），epoch 毫秒 */
     to?: number;
     /**
-     * 只看这一个房间（`turn_settlements.entity_id`）。
+     * 只看这一个房间（`turn_settlements.chat_id`）。
      *
      * 为什么需要它（2026-12-08 用户报「bot 的消费统计有问题」）：`groupBy: 'bot'` 是
      * **全实例**按 bot 合，而一个 bot id 会出现在**多个房间**（任务房的主 bot 会被借到
@@ -76,7 +76,7 @@ export interface UsageQuery {
 const KEY_EXPR: Record<UsageGroup, string> = {
     day: "date(ended_at / 1000, 'unixepoch', 'localtime')",
     model: "coalesce(json_extract(pricing, '$.modelId'), '(未定价)')",
-    chat: 'entity_id',
+    chat: 'chat_id',
     bot: 'bot_id',
 };
 
@@ -170,13 +170,13 @@ export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSum
         params.push(query.to);
     }
     if (query.chatId !== undefined) {
-        where.push('entity_id = ?');
+        where.push('chat_id = ?');
         params.push(query.chatId);
     }
     const whereSql = where.join(' AND ');
 
     // bot 维度多带一列「最近出现的房间」；其它维度不带（`NULL AS conversation_id` 保持列数一致）
-    const chatExpr = groupBy === 'bot' ? 'max(entity_id) AS conversation_id' : 'NULL AS conversation_id';
+    const chatExpr = groupBy === 'bot' ? 'max(chat_id) AS conversation_id' : 'NULL AS conversation_id';
 
     const rows = db
         .prepare(

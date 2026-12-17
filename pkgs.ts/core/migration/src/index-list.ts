@@ -131,6 +131,7 @@ import { migration as m118 } from './118-chat-entries-columns.js';
 import { migration as m119 } from './119-batch-center.js';
 import { migration as m120 } from './120-batch-partition.js';
 import { migration as m121 } from './121-turn-request-facts.js';
+import { migration as m122 } from './122-chat-column-naming.js';
 import type { Migration } from './types.js';
 
 /**
@@ -262,6 +263,7 @@ export const migrations: readonly Migration[] = [
     m119,
     m120,
     m121,
+    m122,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

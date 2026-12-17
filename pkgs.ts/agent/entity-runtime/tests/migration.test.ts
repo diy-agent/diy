@@ -715,6 +715,20 @@ function rollbackChatEntriesColumns(db: DatabaseSync): void {
     `);
 }
 
+/** 122 的逆操作（测试专用）：把六张表的归属列改回 122 之前（entity_id / work_journal.bot_id） */
+function rollbackChatColumnNames(db: DatabaseSync): void {
+    const has = (table: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    for (const table of ['chat_asks', 'chat_deliveries', 'chat_read', 'agent_turns', 'work_artifacts']) {
+        if (has(table) && colsOf(table).has('chat_id')) db.exec(`ALTER TABLE ${table} RENAME COLUMN chat_id TO entity_id`);
+    }
+    if (has('work_journal') && colsOf('work_journal').has('chat_id')) {
+        db.exec('ALTER TABLE work_journal RENAME COLUMN chat_id TO bot_id');
+    }
+}
+
 /** 116 表名迁移的逆操作（测试专用）：把库摆回「116 之前」（老表名 + 老索引名），并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
@@ -762,8 +776,9 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming')").run();
     rollbackChatEntriesColumns(db);
+    rollbackChatColumnNames(db);
     for (const [oldName, newName] of tables) {
         if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
     }
@@ -987,11 +1002,11 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT bot_id, at, kind, text, unit FROM work_journal ORDER BY seq ASC')
+                .prepare('SELECT chat_id, at, kind, text, unit FROM work_journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
-                { bot_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
-                { bot_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
+                { chat_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
+                { chat_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
             ]);
             // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
             const left = second.db

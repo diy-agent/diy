@@ -15,7 +15,7 @@
 // 不算产物：`https://example.com` 这类随口引用的资料（kind=link 也存，但界面默认不铺）
 //
 // ── 挂在哪 ─────────────────────────────────────────────────────
-// **房间是容器，条目是归属**：一行产物同时记 `entity_id`（住在哪个房）与 `unit_id`
+// **房间是容器，条目是归属**：一行产物同时记 `chat_id`（住在哪个房）与 `unit_id`
 // （哪条需求/目标的）。`unit_id` 由宿主盖：这一轮在做哪条需求，就挂到它名下；
 // 没有在做的那就是房间级（界面上归「这个房的产物」）。
 //
@@ -127,7 +127,7 @@ export interface DbLike {
 }
 
 /**
- * 把一条文本里认出的产物写进表（幂等：同 `(entity_id, url)` 只留一行，首次见到的时间不改）。
+ * 把一条文本里认出的产物写进表（幂等：同 `(chat_id, url)` 只留一行，首次见到的时间不改）。
  *
  * 返回**新写入**的条数。`unitId` 由调用方给：宿主按「这一轮在做哪条需求」盖章；
  * 没有在做的那条就留空 = 房间级（这比硬塞一条错误的归属好：错的归属比没有更坏）。
@@ -147,9 +147,9 @@ export function recordArtifacts(
     if (found.length === 0) return 0;
     const at = input.at ?? Date.now();
     const stmt = db.prepare(
-        'INSERT INTO work_artifacts (id, entity_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
+        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
-            'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
+            'ON CONFLICT(chat_id, url) DO UPDATE SET ' +
             // 归属只补不改：先挂到房间级、后来才做那条需求时补上；已经有归属就不动（谁先认领算谁的）
             "unit_id = CASE WHEN work_artifacts.unit_id = '' THEN excluded.unit_id ELSE work_artifacts.unit_id END",
     );
@@ -157,7 +157,7 @@ export function recordArtifacts(
     for (const [index, found1] of found.entries()) {
         const before = (
             db
-                .prepare('SELECT COUNT(*) AS n FROM work_artifacts WHERE entity_id = ? AND url = ?')
+                .prepare('SELECT COUNT(*) AS n FROM work_artifacts WHERE chat_id = ? AND url = ?')
                 .get(input.entityId, found1.url) as { n: number }
         ).n;
         stmt.run(
@@ -182,7 +182,7 @@ export function recordArtifacts(
 function toArtifact(row: Record<string, unknown>): Artifact {
     return {
         id: String(row['id']),
-        entityId: String(row['entity_id']),
+        entityId: String(row['chat_id']),
         unitId: String(row['unit_id'] ?? ''),
         kind: String(row['kind']) as ArtifactKind,
         url: String(row['url']),
@@ -219,15 +219,15 @@ export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: st
     // 再让 UI 去查一遍等于每个房间里 N+1 次 RPC。
     const base =
         'SELECT a.*, u.requirement AS unit_title, u.status AS unit_status FROM work_artifacts a ' +
-        'LEFT JOIN work_units u ON u.task_id = a.entity_id AND u.id = a.unit_id ';
+        'LEFT JOIN work_units u ON u.task_id = a.chat_id AND u.id = a.unit_id ';
     const rows =
         query.unitId === undefined || query.unitId === ''
-            ? (db.prepare(`${base}WHERE a.entity_id = ? ORDER BY a.id DESC`).all(query.entityId) as Record<
+            ? (db.prepare(`${base}WHERE a.chat_id = ? ORDER BY a.id DESC`).all(query.entityId) as Record<
                   string,
                   unknown
               >[])
             : (db
-                  .prepare(`${base}WHERE a.entity_id = ? AND a.unit_id = ? ORDER BY a.id DESC`)
+                  .prepare(`${base}WHERE a.chat_id = ? AND a.unit_id = ? ORDER BY a.id DESC`)
                   .all(query.entityId, query.unitId) as Record<string, unknown>[]);
     return rows.map(toArtifact);
 }
@@ -237,7 +237,7 @@ export function setArtifactStatus(
     db: DbLike,
     input: { entityId: string; url: string; status: ArtifactStatus; at?: number },
 ): void {
-    db.prepare('UPDATE work_artifacts SET status = ?, checked_at = ? WHERE entity_id = ? AND url = ?').run(
+    db.prepare('UPDATE work_artifacts SET status = ?, checked_at = ? WHERE chat_id = ? AND url = ?').run(
         input.status,
         input.at ?? Date.now(),
         input.entityId,
@@ -271,9 +271,9 @@ export function attachArtifact(
     const kind = input.kind ?? kindOfUrl(input.url);
     const label = input.label ?? artifactLabel(kind, input.url);
     db.prepare(
-        'INSERT INTO work_artifacts (id, entity_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
+        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
-            'ON CONFLICT(entity_id, url) DO UPDATE SET ' +
+            'ON CONFLICT(chat_id, url) DO UPDATE SET ' +
             'kind = excluded.kind, label = excluded.label, ' +
             "unit_id = CASE WHEN excluded.unit_id = '' THEN work_artifacts.unit_id ELSE excluded.unit_id END, " +
             "status = 'live'",
@@ -290,7 +290,7 @@ export function attachArtifact(
         at,
     );
     return toArtifact(
-        db.prepare('SELECT * FROM work_artifacts WHERE entity_id = ? AND url = ?').get(input.entityId, input.url) as Record<
+        db.prepare('SELECT * FROM work_artifacts WHERE chat_id = ? AND url = ?').get(input.entityId, input.url) as Record<
             string,
             unknown
         >,
@@ -313,38 +313,38 @@ export function updateArtifact(
 ): number {
     const at = input.at ?? Date.now();
     const exists = db
-        .prepare('SELECT id FROM work_artifacts WHERE entity_id = ? AND url = ?')
+        .prepare('SELECT id FROM work_artifacts WHERE chat_id = ? AND url = ?')
         .get(input.entityId, input.url);
     if (exists === undefined) return 0;
     if (input.newUrl !== undefined && input.newUrl !== '' && input.newUrl !== input.url) {
         const kind = kindOfUrl(input.newUrl);
         db.prepare(
-            'UPDATE work_artifacts SET url = ?, kind = ?, label = ?, checked_at = ? WHERE entity_id = ? AND url = ?',
+            'UPDATE work_artifacts SET url = ?, kind = ?, label = ?, checked_at = ? WHERE chat_id = ? AND url = ?',
         ).run(input.newUrl, kind, input.label ?? artifactLabel(kind, input.newUrl), at, input.entityId, input.url);
     }
     if (input.title !== undefined) {
-        db.prepare('UPDATE work_artifacts SET title = ? WHERE entity_id = ? AND url = ?').run(
+        db.prepare('UPDATE work_artifacts SET title = ? WHERE chat_id = ? AND url = ?').run(
             input.title,
             input.entityId,
             input.newUrl ?? input.url,
         );
     }
     if (input.label !== undefined && input.newUrl === undefined) {
-        db.prepare('UPDATE work_artifacts SET label = ? WHERE entity_id = ? AND url = ?').run(
+        db.prepare('UPDATE work_artifacts SET label = ? WHERE chat_id = ? AND url = ?').run(
             input.label,
             input.entityId,
             input.url,
         );
     }
     if (input.unitId !== undefined) {
-        db.prepare('UPDATE work_artifacts SET unit_id = ? WHERE entity_id = ? AND url = ?').run(
+        db.prepare('UPDATE work_artifacts SET unit_id = ? WHERE chat_id = ? AND url = ?').run(
             input.unitId,
             input.entityId,
             input.newUrl ?? input.url,
         );
     }
     if (input.status !== undefined) {
-        db.prepare('UPDATE work_artifacts SET status = ?, checked_at = ? WHERE entity_id = ? AND url = ?').run(
+        db.prepare('UPDATE work_artifacts SET status = ?, checked_at = ? WHERE chat_id = ? AND url = ?').run(
             input.status,
             at,
             input.entityId,
@@ -357,7 +357,7 @@ export function updateArtifact(
 /** 删一条产物（认错了的；lab 停了请用 `updateArtifact(status:'gone')` 而不是删） */
 export function dropArtifact(db: DbLike, input: { entityId: string; url: string }): number {
     const result = db
-        .prepare('DELETE FROM work_artifacts WHERE entity_id = ? AND url = ?')
+        .prepare('DELETE FROM work_artifacts WHERE chat_id = ? AND url = ?')
         .run(input.entityId, input.url) as {
         changes?: number;
     };
