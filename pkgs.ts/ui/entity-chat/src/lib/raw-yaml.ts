@@ -153,3 +153,33 @@ export function yamlOfRawBody(body: string): string {
     else emitObject(out, 0, parsed as Record<string, unknown>);
     return out.join('\n');
 }
+
+/** 一段 YAML 形状文本的最大缩进层次（每 2 空格一层；空行不算） */
+export function yamlMaxDepth(text: string): number {
+    let max = 0;
+    for (const line of text.split('\n')) {
+        if (line.trim() === '') continue;
+        const indent = /^ */.exec(line)?.[0].length ?? 0;
+        max = Math.max(max, Math.floor(indent / 2));
+    }
+    return max;
+}
+
+/**
+ * 只保留缩进层次 ≤ `level` 的行（「展开一个层次」的折叠视图）。
+ *
+ * 与 `yamlOfRawBody` 的缩进口径一致（每层 2 空格）：顶层键 = 0 层；`level >= maxDepth`
+ * 时原样返回（含空行）。用于编辑器右上角的「循环展开层次」按钮 —— 0 = 只剩顶层键，
+ * 每加 1 多露出下一层子节点。
+ */
+export function foldYamlToDepth(text: string, level: number): string {
+    const max = yamlMaxDepth(text);
+    if (level >= max) return text;
+    const out: string[] = [];
+    for (const line of text.split('\n')) {
+        if (line.trim() === '') continue;
+        const indent = /^ */.exec(line)?.[0].length ?? 0;
+        if (Math.floor(indent / 2) <= level) out.push(line);
+    }
+    return out.join('\n');
+}

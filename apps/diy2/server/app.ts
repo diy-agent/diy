@@ -35,6 +35,7 @@ import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './lo
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
+import { nextRequestPreview } from './next-request';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import {
@@ -2282,6 +2283,17 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
+                nextRequest: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const estimate = await actor.nextRequestEstimate();
+                    const bot = actor.bot();
+                    return nextRequestPreview({
+                        home: config.home,
+                        chatId: input.id,
+                        ...(bot === undefined ? {} : { botId: bot.id }),
+                        estimate,
+                    });
+                },
                 /**
                  * **受理即返**：只发一条「要开始压缩了」的普通消息把 bot 叫醒，不跑压缩。
                  *

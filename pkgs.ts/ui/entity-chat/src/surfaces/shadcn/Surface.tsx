@@ -97,6 +97,7 @@ import { toYamlDisplay } from '../../lib/yaml';
 
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
+import { NextRequestView } from '../../components/NextRequestView';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from '../../view';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
@@ -2061,6 +2062,8 @@ export function ShadcnSurface({
                 <div className="min-h-0 flex-1 overflow-hidden">
                     <TraceLedger chatId={targetId} prompts={turnPrompts} tools={toolItems} />
                 </div>
+            ) : conversationView === 'next' ? (
+                <NextRequestView chatId={targetId} />
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">

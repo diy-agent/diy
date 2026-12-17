@@ -28,6 +28,11 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
+import { convertToLanguageModelPrompt, prepareTools as prepareCoreTools } from 'ai/internal';
+import {
+    convertToOpenAICompatibleChatMessages,
+    prepareTools as prepareOpenAICompatibleTools,
+} from '@ai-sdk/openai-compatible/internal';
 
 import {
     effectiveModelOf,
@@ -47,10 +52,10 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
-import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
+import { DEFAULT_BUDGET, instructionsOf, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@diy-agent/model-runtime';
 import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
@@ -98,6 +103,29 @@ export interface BotSnapshot {
     readonly running: boolean;
     readonly hasWork: boolean;
     readonly turn?: { readonly turnId: string; readonly startedAt: number };
+}
+
+/**
+ * 「下一次请求预估」的原始素材（只读快照；不发送、不推进 cursor、不落盘）。
+ *
+ * 只给本进程的读口（`chat.nextRequest` / 预览 tab）：system / tools / messages + 下一步变量增量。
+ * 为什么不让调用方自己拼：消息组装有去重、悬空 tool-call 修复、附件说明三道口径，
+ * 预估必须与 `TurnEngine` 真发的那份共用同一批函数（详见 `previewNextMessages`）。
+ */
+export interface NextRequestEstimate {
+    /** 估算时刻（ISO） */
+    readonly at: string;
+    readonly modelKey: string;
+    /** 正在跑一轮（此时预览的是当前轮的下一步；false = 下一轮首步） */
+    readonly running: boolean;
+    /**
+     * 下一次请求的**全文**（pretty JSON，形状 `{model?, system?, messages, tools?}`）。
+     *
+     * 与内容仓 `stepOf` 读出来的上一次请求同形 —— 界面直接拿两份文本做编辑器 diff，
+     * bot 也能拿同一份文本校验（不再拆 system/tools/messages 指标）。
+     */
+    readonly text: string;
+    readonly note?: string;
 }
 
 export interface SessionInfo {
@@ -1676,6 +1704,59 @@ export class BotRuntime {
     sessionsInfo(): SessionInfo[] {
         const info = this.sessionInfo();
         return info === undefined ? [] : [info];
+    }
+
+    /**
+     * 预估下一次请求（只读、无副作用）：给预览 tab 与 bot 校验 API 用同一份实现。
+     *
+     * - system：`instructionsOf` 拿当前 `ContextSession.system` + 同一份 toolsHint（与 runAgent 同口径）
+     * - 变量增量：`context.preview()`（**不 commit**，所以不会偷推 cursor）
+     * - messages：`TurnEngine.previewNextMessages`（空闲=下一轮首步，运行中=本轮下一步）
+     * - tools：当前 `toolsFor()` 的名字 + description（schema 未展开）
+     */
+    async nextRequestEstimate(): Promise<NextRequestEstimate> {
+        const bot = this.bot();
+        if (bot === undefined) throw new Error('房间没有 bot');
+        const engine = this.sessionOf(bot);
+        const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
+        const peeked = context === null ? null : context.preview();
+        const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
+        const systemContext = context?.system ?? '';
+        const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
+        const system = instructionsOf({
+            ...(systemContext === '' ? {} : { systemContext }),
+            ...(toolsHint === undefined ? {} : { toolsHint }),
+        });
+        const messages = await engine.previewNextMessages({ deltaText });
+        // 与 streamText → openai-compatible 同一条转换链（ai/internal + provider/internal），
+        // 得到与真发出去的请求体相同的消息 / 工具 JSON（去掉了 baseline 不存的其余字段）。
+        const prompt = await convertToLanguageModelPrompt({
+            prompt: { instructions: undefined, messages },
+            supportedUrls: {},
+            download: undefined,
+        });
+        const chatMessages = convertToOpenAICompatibleChatMessages(prompt);
+        const coreTools = await prepareCoreTools({ tools: this.toolsFor(bot.id) });
+        const { tools: wireTools } = prepareOpenAICompatibleTools({ tools: coreTools, toolChoice: undefined });
+        let modelId: string | undefined;
+        try {
+            modelId = parseModelKey(engine.effectiveModelKey()).model;
+        } catch {
+            /* 解析不出就不带 model 键 */
+        }
+        const body = {
+            ...(modelId === undefined ? {} : { model: modelId }),
+            ...(system === '' ? {} : { system }),
+            messages: chatMessages,
+            ...(wireTools === undefined ? {} : { tools: wireTools }),
+        };
+        return {
+            at: new Date().toISOString(),
+            modelKey: engine.effectiveModelKey(),
+            running: engine.pumping,
+            text: JSON.stringify(body, null, 2),
+            ...(context === null ? { note: '房间没有 cwd，未装配上下文会话（system 只有静态段）' } : {}),
+        };
     }
 
     /**

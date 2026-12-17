@@ -261,6 +261,11 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
+         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
+         * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
+         */
+        nextRequest: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        /**
          * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
          * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
@@ -1065,7 +1070,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     asks: '房间的待答提问：看 / 答 / 撤',
     batches: '批次（需求批）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）',
     attachment: '附件：传内容拿 ref / 按 ref 取回',
-    chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型',
+    chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',

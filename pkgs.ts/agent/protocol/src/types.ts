@@ -1632,3 +1632,32 @@ export interface ModelConfigSnapshot {
  * 把 bot 的话塞进 system，将来做会议时分不出「机制」和「参与者」。
  */
 export type MessageKind = 'human' | 'bot' | 'system';
+
+
+// ── 下一次请求预估（`chat.nextRequest` 的回包）────────────────────────
+
+/**
+ * 上一次 / 下一次请求的**全文**（pretty JSON 文本，同一形状 `{model?, system?, messages, tools?}`）。
+ *
+ * 请求本身就是一个 JSON/YAML 数据结构 —— 这里不再拆成 system/tools/messages 的指标，
+ * 给文本让界面（VS Code 式文本 diff）与 bot 都能直接比较（同一份文本，不各算一套）。
+ */
+export interface NextRequestPreview {
+    readonly ok: boolean;
+    readonly chatId: string;
+    readonly botId?: string;
+    readonly at: string;
+    readonly modelKey?: string;
+    /** 正在跑一轮（此时 next 是当前轮下一步的预估；false = 下一轮首步） */
+    readonly running: boolean;
+    /** 预估的下一次请求全文（pretty JSON，可直接文本 diff） */
+    readonly next: { readonly text: string };
+    /** 上一次实际请求全文（内容仓最新一轮最后一步）；没有记录时缺席并给 note */
+    readonly previous?: {
+        readonly turnId: string;
+        readonly seq: number;
+        readonly at: string;
+        readonly text: string;
+    };
+    readonly note?: string;
+}

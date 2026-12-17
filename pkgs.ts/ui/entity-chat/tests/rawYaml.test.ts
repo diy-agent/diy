@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
+import { foldYamlToDepth, yamlMaxDepth, yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
 
 const SYSTEM = '你是「diy」，这个实体的专属 bot。\nhelp:\n  about: |-\n    YAML 信封\n  vars:\n    - a\n    - b';
 
@@ -101,5 +101,32 @@ describe('Y6 yamlOfValue —— 属性表也排成 YAML，内层 YAML 接成子�
             '    - 2',
             'empty: null',
         ]);
+    });
+});
+
+describe('Y7 按层次折叠（编辑器循环展开按钮）', () => {
+    const body = yamlOfRawBody(
+        JSON.stringify({
+            model: 'm',
+            system: 'tools:\n  files: x\n  ask: y',
+            messages: [{ role: 'user', content: 'hi' }],
+        }),
+    );
+
+    it('最大层次按每 2 空格一层算', () => {
+        // messages → `  - role: user`（1）→ `    content: hi`（2）；system → tools（1）→ files（2）
+        expect(yamlMaxDepth(body)).toBe(2);
+    });
+
+    it('0 层只剩顶层键；每展开一层多露出下一层；到头原样返回', () => {
+        expect(foldYamlToDepth(body, 0).split('\n')).toEqual(['model: m', 'system:', 'messages:']);
+        expect(foldYamlToDepth(body, 1).split('\n')).toEqual([
+            'model: m',
+            'system:',
+            '  tools:',
+            'messages:',
+            '  - role: user',
+        ]);
+        expect(foldYamlToDepth(body, 2)).toBe(body);
     });
 });

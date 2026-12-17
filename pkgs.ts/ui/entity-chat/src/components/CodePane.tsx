@@ -16,7 +16,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
 import { codeLinesOf, hiddenCountOf, visibleLines, type CodeLine } from '../lib/code-lines';
-import { diffRowsOf, expandGap, lineDiff, type DiffRow } from '../lib/code-diff';
+import { foldDiff, lineDiff, numberDiff } from '../lib/code-diff';
 
 /** 一行文本按「键: 值」拆开上色；拆不出来就整行按值色 */
 function LineText({ line }: { line: CodeLine }): React.JSX.Element {
@@ -116,11 +116,13 @@ function DiffCell({
         tone === 'add' ? 'bg-primary/10' : tone === 'del' ? 'bg-destructive/10' : tone === 'empty' ? 'bg-muted/40' : '';
     const fg = tone === 'add' ? 'text-foreground' : tone === 'del' ? 'text-destructive' : 'text-foreground';
     return (
-        <div className={`flex min-w-0 items-baseline ${bg}`}>
+        <div className={`flex w-full min-w-0 items-baseline ${bg}`}>
             <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/60">
                 {no ?? ''}
             </span>
-            <span className={`whitespace-pre ${fg}`}>{text ?? ''}</span>
+            {/* 超长行**折行**而不是撑宽列：否则一行的 1200 字会把右列推到屏幕外很远处
+                （YAML 里的长段说明 / 长 URL 很常见）。两列各占一半，行号仍只在首行。 */}
+            <span className={`min-w-0 whitespace-pre-wrap break-words pr-2 ${fg}`}>{text ?? ''}</span>
         </div>
     );
 }
@@ -141,47 +143,99 @@ export function SideBySideDiff({
     height?: string;
 }): React.JSX.Element {
     const diff = React.useMemo(() => lineDiff(before, after), [before, after]);
-    const folded = React.useMemo(() => diffRowsOf(before, after), [before, after]);
-    const [rows, setRows] = React.useState<DiffRow[]>(folded);
+    const numbered = React.useMemo(() => numberDiff(diff), [diff]);
+    const folded = React.useMemo(() => foldDiff(diff), [diff]);
+    /** 已展开的 gap id（点开 = 加进来；再点一次 = 折叠回去） */
+    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(() => new Set());
     // 换了一对文本就重置（否则会拿着上一对的展开状态）
-    React.useEffect(() => setRows(folded), [folded]);
+    React.useEffect(() => setExpanded(new Set()), [before, after]);
 
     const changed = diff.filter((line) => line.t !== ' ').length;
     if (changed === 0) {
         return <div className="py-1 text-xs text-muted-foreground">两侧文本逐行相同（没有实质变化）。</div>;
     }
 
+    const toggle = (id: string): void => {
+        setExpanded((current) => {
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const rows: React.ReactNode[] = [];
+    folded.forEach((row) => {
+        if (row.kind === 'gap') {
+            const open = expanded.has(row.id);
+            rows.push(
+                <button
+                    key={`gap-${row.id}`}
+                    type="button"
+                    onClick={() => toggle(row.id)}
+                    className="col-span-2 w-full bg-muted/50 px-2 py-0.5 text-left text-muted-foreground hover:bg-accent"
+                >
+                    {open ? '▾' : '⋯'} {String(row.count)} 行未变
+                    {row.truncated === true
+                        ? '（后面的太长，没全列）'
+                        : open
+                          ? '（点此折叠）'
+                          : '（点开）'}
+                </button>,
+            );
+            if (!open) return;
+            // 展开的未变行放进一个**限高内滚框**（而不是把后面所有行推下去）：
+            // 不然像「657 行未变（点开）」这种会把下面的变更行推出屏幕 —— 用户以为 diff 没了。
+            const body: React.ReactNode[] = [];
+            for (let index = row.fromIdx; index <= row.toIdx; index += 1) {
+                const line = numbered[index];
+                if (line === undefined) continue;
+                body.push(
+                    <React.Fragment key={`expanded-${row.id}-${String(index)}`}>
+                        <DiffCell
+                            no={line.oldNo}
+                            text={line.t === '+' ? null : line.s}
+                            tone={line.t === '-' ? 'del' : line.t === '+' ? 'empty' : 'same'}
+                        />
+                        <DiffCell
+                            no={line.newNo}
+                            text={line.t === '-' ? null : line.s}
+                            tone={line.t === '+' ? 'add' : line.t === '-' ? 'empty' : 'same'}
+                        />
+                    </React.Fragment>,
+                );
+            }
+            rows.push(
+                <div
+                    key={`expanded-${row.id}`}
+                    className="col-span-2 max-h-64 overflow-auto border-y border-border/60"
+                >
+                    <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{body}</div>
+                </div>,
+            );
+            return;
+        }
+        rows.push(
+            <React.Fragment key={`row-${String(row.line.oldNo ?? '')}-${String(row.line.newNo ?? '')}-${row.line.t}`}>
+                <DiffCell
+                    no={row.line.oldNo}
+                    text={row.line.t === '+' ? null : row.line.s}
+                    tone={row.line.t === '-' ? 'del' : row.line.t === '+' ? 'empty' : 'same'}
+                />
+                <DiffCell
+                    no={row.line.newNo}
+                    text={row.line.t === '-' ? null : row.line.s}
+                    tone={row.line.t === '+' ? 'add' : row.line.t === '-' ? 'empty' : 'same'}
+                />
+            </React.Fragment>,
+        );
+    });
+
     return (
         <div
             className={`${height} overflow-auto rounded-md border border-border/60 bg-background font-mono text-xs leading-5`}
         >
-            <div className="grid min-w-max grid-cols-2 divide-x divide-border/60">
-                {rows.map((row, index) =>
-                    row.kind === 'gap' ? (
-                        <button
-                            key={`gap-${row.id}`}
-                            type="button"
-                            onClick={() => setRows((current) => expandGap(current, diff, row.id))}
-                            className="col-span-2 w-full bg-muted/50 px-2 py-0.5 text-left text-muted-foreground hover:bg-accent"
-                        >
-                            ⋯ {String(row.count)} 行未变{row.truncated === true ? '（后面的太长，没全列）' : '（点开）'}
-                        </button>
-                    ) : (
-                        <React.Fragment key={`row-${String(index)}`}>
-                            <DiffCell
-                                no={row.line.oldNo}
-                                text={row.line.t === '+' ? null : row.line.s}
-                                tone={row.line.t === '-' ? 'del' : row.line.t === '+' ? 'empty' : 'same'}
-                            />
-                            <DiffCell
-                                no={row.line.newNo}
-                                text={row.line.t === '-' ? null : row.line.s}
-                                tone={row.line.t === '+' ? 'add' : row.line.t === '-' ? 'empty' : 'same'}
-                            />
-                        </React.Fragment>
-                    ),
-                )}
-            </div>
+            <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{rows}</div>
         </div>
     );
 }
