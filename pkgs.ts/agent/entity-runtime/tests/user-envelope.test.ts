@@ -382,4 +382,20 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         const content = legacy === undefined ? '' : String((legacy as { content?: unknown }).content ?? '');
         expect(load(content)).toMatchObject({ chat: [{ from: 'system:legacy' }] });
     });
+
+    it('verbatim 的 user 消息（vars 增量块）载入时不套信封，原字节不动', () => {
+        const h = makeChat({ reply: () => '好' });
+        const delta = 'vars:\n  docs.zz-vars.md: v2';
+        h.store.sessionJournal(FIXTURE_BOT.id).commit({
+            turn: 1,
+            collapsed: 0,
+            entries: [{ message: { role: 'user', content: delta }, origin: 'self', turn: 1, verbatim: true }],
+            logSeqs: {},
+        });
+        const restarted = h.rebuild();
+        const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
+        const deltaEntry = context.find((message) => JSON.stringify(message).includes('zz-vars.md'));
+        expect(deltaEntry === undefined ? '' : String((deltaEntry as { content?: unknown }).content ?? '')).toBe(delta);
+        expect(JSON.stringify(context)).not.toContain('system:legacy');
+    });
 });

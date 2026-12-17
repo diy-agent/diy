@@ -502,7 +502,9 @@ export class TurnEngine {
          * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
          */
         this.transcript = (seed?.entries ?? []).map((entry) => {
-            if (entry.message.role !== 'user' || entry.envelope !== undefined) return entry;
+            // `verbatim` = content 已是最终给模型的字节（每步注入的 vars 增量块）：
+            // 不套 chat 信封 —— 套上变成 `from: system:legacy` 包住原文，重放时模型读到的就变了。
+            if (entry.message.role !== 'user' || entry.envelope !== undefined || entry.verbatim === true) return entry;
             const content = entry.message.content;
             const text = typeof content === 'string' ? content : '';
             if (text.trim() === '') return entry;
@@ -1641,12 +1643,14 @@ export class TurnEngine {
                             toolName: call.toolName,
                             input: call.input,
                         }),
-                    onStepTranscript: (added) => {
+                    onStepTranscript: (added, info) => {
                         // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
                         const entries: TranscriptEntry[] = added.map((message) => ({
                             message: scrubMedia(message),
                             origin: 'self',
                             turn: turn.turn,
+                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封
+                            ...(message === info?.contextDelta ? { verbatim: true } : {}),
                         }));
                         produced.push(...entries);
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
