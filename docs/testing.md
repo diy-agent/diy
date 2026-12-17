@@ -134,7 +134,8 @@ cd apps/diy-app && ./sha.sh test-e2e # E2E（需 DIY_VARIANT=test ./sha.sh build
 
 判据：每轮被唤醒且只唤醒一次；卡上能看出第几步 / 状态 / 下一步；打回那轮能退回第 1 步。
 
+崩溃/重启恢复：排好的下一轮会落一条 `chat_deliveries`（pending）。宿主崩在下一轮起跑前 / 跑一半，重启后它出现在启动恢复清单（`diy2.recovery.list`）里，人点「恢复」后按 notice 原文还原 `notify: step-next` 重投（同 bot、同 session、新 turnId）。
+
 ### 已知缺口
 
-- **崩溃/重启恢复未做**：宿主进程崩了或重启后，已排的下一轮不保证续上，也不补排 —— 冒烟只在同一个活着进程里验。
 - **连续自动推进 12 轮封顶**：同一个 bot 连续 12 轮排过下一轮后，`step_next` 不再受理（`ok:false`，见 `pkgs.ts/agent/entity-runtime/src/bot-runtime.ts` 的 `MAX_STEP_NEXT_TURNS`）；本轮照常收尾，模型得自己汇报或改用 `ask`。某轮没排下一轮（正常收尾 / 人插话 / 失败）链就清零。
