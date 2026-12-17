@@ -105,7 +105,7 @@ import { OriginTag } from '../../components/OriginTag';
 import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
-import { MessageSkills } from '../../components/MessageSkills';
+import { UserMessageText } from '../../components/SkillCitation';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
 import { acceptsImages, modelLabel } from '../../models';
 import { CopyButton } from '../../components/CopyButton';
@@ -927,8 +927,6 @@ function EntryView({
                             Promise.reject(new Error('当前后端不支持附件'))
                         }
                     />
-                    {/* 显式调用的技能（`/skill:<名>`，u16/u64）：折叠的附属引用组件，展开看 path 与正文 */}
-                    <MessageSkills skills={entry.skills} />
                     {/*
                       * 人说的话走 `default`（`bg-primary` 实心）：
                             2026-11-27 用户报「翻历史很难一眼看出哪些是我说的」。
@@ -944,7 +942,10 @@ function EntryView({
                         // variant 对齐 shadcn ai-elements base chat 的示例：人的气泡是 `muted` 浅色，
                         // 靠**右对齐**区分「我说的」，不是靠一块实心深色（2026-12-10 用户对照 ~/git-ref）
                         <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
-                            <BubbleContent className="whitespace-pre-wrap break-words">{text}</BubbleContent>
+                            <BubbleContent className="whitespace-pre-wrap break-words">
+                                {/* `/skill:<名>` 就地渲染成 inline 技能块，hover 弹出信息卡（path / 正文） */}
+                                <UserMessageText text={text} skills={entry.skills} />
+                            </BubbleContent>
                         </Bubble>
                     )}
                     <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
