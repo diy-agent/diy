@@ -4,8 +4,9 @@
 //   1. 批次来自 `batches.list`（prep / active / closed 都算），不靠旧的 `board.batch`
 //   2. 头部计数是「未完成批次 N」（不是「工作 N」）
 //   3. 内部记录（待办 / 做法 / 验收场景 / 不变量 / 记事本 / 现场）默认折叠
-//   4. 需求全部打勾 → 验收横幅（类似 ask 的提示）；未打完 → 不出横幅，卡上「验收」按钮禁用
+//   4. 需求全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
 //   5. 历史批次折叠在最下面
+//   6. 我的意见：默认只列已有意见（输入框收起），点「提意见」才开；内部记录放在卡片最下面
 //
 // 判据只认渲染出来的 html：这些是布局决定，不是纯函数。
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -136,23 +137,24 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('统一的勾');
     });
 
-    it('需求全打勾（done）→ 出现验收横幅；未打完不出横幅、卡上的验收按钮禁用', () => {
+    it('需求全打勾（done）→ 卡上写明可以验收、按钮可点；未打完 → 按钮禁用（不另画横幅）', () => {
         board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
         const ready = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(ready).toContain('等你验收');
+        expect(ready).toContain('需求全部打勾了');
         expect(ready).toContain('验收');
-        expect(ready).toContain('给意见');
+        // 2026-12-16 用户批注：顶部那张「等你验收」横幅多余了（与批次卡两套），删掉
+        expect(ready).not.toContain('data-accept-banner');
+        expect(ready).not.toContain('等你验收');
 
         board.value = boardOf([unit('a', { number: 1, status: 'open' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
         const pending = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(pending).not.toContain('等你验收');
         expect(pending).toContain('disabled');
         expect(pending).toContain('还差 1 条需求没打勾');
     });
 
-    it('还有批注没收：不出验收横幅，卡上写明「N 条意见没收」', () => {
+    it('我的意见：输入框默认不显示（只列已有意见），点「提意见」才开；内部记录放在卡片最下面', () => {
         board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
         batches.value = [
             batchFull({
@@ -163,9 +165,23 @@ describe('批次中心（2026-12-16）', () => {
             }),
         ];
         const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(html).not.toContain('等你验收');
         expect(html).toContain('1 条没收');
         expect(html).toContain('这里不对');
+        expect(html).toContain('提意见');
+        // 输入框默认收起（没有 textarea）
+        expect(html).not.toContain('<textarea');
+        // 意见区域在内部记录之前（内部记录放卡片最下面）
+        expect(html.indexOf('我的意见')).toBeLessThan(html.indexOf('内部记录'));
+    });
+
+    it('放弃改叫取消；需求编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
+        board.value = boardOf([unit('a', { number: 1 })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        expect(html).toContain('取消');
+        expect(html).not.toContain('放弃');
+        expect(html).toContain('aria-label="编辑需求"');
+        expect(html).toContain('opacity-0');
     });
 
     it('已收的批折叠在视图最下面：条数 + 最近批号；成员与意见在 ClosedBatchPanel 里', async () => {

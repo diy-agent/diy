@@ -178,6 +178,8 @@ function BatchNotes({
     onAnnotate: (text: string) => Promise<boolean>;
     onResolveNote: (noteId: string) => Promise<boolean>;
 }): React.JSX.Element {
+    // 2026-12-16 用户批注：输入框默认不显示 —— 只列已有意见；点「提意见」再开输入
+    const [draftOpen, setDraftOpen] = React.useState(false);
     const [draft, setDraft] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const pending = notes.filter((note) => note.state !== 'done');
@@ -187,20 +189,44 @@ function BatchNotes({
         setBusy(true);
         void onAnnotate(text).then((ok) => {
             setBusy(false);
-            if (ok) setDraft('');
+            if (ok) {
+                setDraft('');
+                setDraftOpen(false);
+            }
         });
     };
     return (
-        <div className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
-            <span className="text-muted-foreground">
-                {'我的意见'}
-                {pending.length > 0 && <span className="ml-1 text-foreground/80">{`${String(pending.length)} 条没收`}</span>}
-            </span>
-            {pending.map((note) => (
+        <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
+            <div className="flex items-center gap-2">
+                <span className="text-muted-foreground">
+                    {'我的意见'}
+                    {pending.length > 0 && <span className="ml-1 text-foreground/80">{`${String(pending.length)} 条没收`}</span>}
+                </span>
+                <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setDraftOpen((prev) => !prev)}
+                    aria-expanded={draftOpen}
+                    title={draftOpen ? '收起' : '写一条意见（对整批）'}
+                    className="ml-auto shrink-0 text-muted-foreground"
+                >
+                    {draftOpen ? '收起' : '提意见'}
+                </Button>
+            </div>
+            {notes.length === 0 && !draftOpen && (
+                <span className="text-muted-foreground/70">还没有意见</span>
+            )}
+            {notes.map((note) => (
                 <div key={note.id} className="flex min-w-0 items-start gap-1.5 rounded-md border border-border px-1.5 py-1">
                     <Pencil className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
                     <div className="min-w-0 flex-1">
-                        <div className="whitespace-pre-wrap break-words text-foreground/90">{note.text}</div>
+                        <div
+                            className={`whitespace-pre-wrap break-words ${
+                                note.state === 'done' ? 'text-muted-foreground' : 'text-foreground/90'
+                            }`}
+                        >
+                            {note.text}
+                        </div>
                         {note.reply !== '' && (
                             <div className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
                                 {`bot：${note.reply}`}
@@ -217,31 +243,35 @@ function BatchNotes({
                         >
                             收掉
                         </Button>
-                    ) : (
+                    ) : note.state === 'todo' ? (
                         <span className="shrink-0 text-muted-foreground">等 bot 改</span>
+                    ) : (
+                        <span className="shrink-0 text-muted-foreground/70">已收</span>
                     )}
                 </div>
             ))}
-            <div className="flex items-start gap-1.5">
-                <Textarea
-                    value={draft}
-                    onChange={(event) => setDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                        // Enter 提交、Shift+Enter 换行：这是一句话的意见，不是写文档
-                        if (event.key === 'Enter' && !event.shiftKey) {
-                            event.preventDefault();
-                            submit();
-                        }
-                    }}
-                    rows={2}
-                    placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
-                    className="min-h-8 min-w-0 flex-1 resize-y text-xs"
-                />
-                <Button variant="outline" size="xs" onClick={submit} disabled={busy || draft.trim() === ''}>
-                    给意见
-                </Button>
-            </div>
-        </div>
+            {draftOpen && (
+                <div className="flex items-start gap-1.5">
+                    <Textarea
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                            // Enter 提交、Shift+Enter 换行：这是一句话的意见，不是写文档
+                            if (event.key === 'Enter' && !event.shiftKey) {
+                                event.preventDefault();
+                                submit();
+                            }
+                        }}
+                        rows={2}
+                        placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
+                        className="min-h-8 min-w-0 flex-1 resize-y text-xs"
+                    />
+                    <Button variant="outline" size="xs" onClick={submit} disabled={busy || draft.trim() === ''}>
+                        提意见
+                    </Button>
+                </div>
+            )}
+        </section>
     );
 }
 
@@ -259,7 +289,11 @@ export interface BatchCardProps {
     units: readonly UnitItem[];
     /** 展开的需求（点需求行展开详情，同一份展开态由列表持有） */
     expanded: ReadonlySet<string>;
+    /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起） */
+    editingUnit: string | null;
     onToggleUnit: (id: string) => void;
+    onEditUnit: (id: string) => void;
+    onEditingChange: (unitId: string, open: boolean) => void;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
     /** 放弃这批（还 open 的需求挪进收件箱，不删） */
@@ -285,7 +319,10 @@ export function BatchCard({
     batch,
     units,
     expanded,
+    editingUnit,
     onToggleUnit,
+    onEditUnit,
+    onEditingChange,
     onAccept,
     onClose,
     onAnnotate,
@@ -335,10 +372,10 @@ export function BatchCard({
                         variant="ghost"
                         size="xs"
                         onClick={onClose}
-                        title="放弃这批：还 open 的需求挪进准备批「收件箱」（不删）"
+                        title="取消这批：还 open 的需求挪进准备批「收件箱」（不删）"
                         className="ml-auto shrink-0 text-muted-foreground"
                     >
-                        放弃
+                        取消
                     </Button>
                 )}
             </div>
@@ -363,7 +400,7 @@ export function BatchCard({
                                         }
                                     }}
                                     aria-expanded={open}
-                                    className="flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted"
+                                    className="group flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted"
                                 >
                                     <span
                                         className="mt-0.5 shrink-0"
@@ -385,12 +422,31 @@ export function BatchCard({
                                         </span>
                                     )}
                                     <div
+                                        onDoubleClick={(event) => {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            onEditUnit(unit.id);
+                                        }}
+                                        title="双击编辑需求"
                                         className={`min-w-0 flex-1 [&_p]:m-0 ${
                                             closed ? 'text-muted-foreground' : done ? 'text-foreground/80' : 'text-foreground/90'
                                         } ${open ? '' : 'max-h-10 overflow-hidden'}`}
                                     >
                                         <Markdown text={unit.requirement} />
                                     </div>
+                                    {/* 编辑按钮悬浮出现（不占一行）；双击需求正文也能编辑 */}
+                                    <button
+                                        type="button"
+                                        onClick={(event) => {
+                                            event.stopPropagation();
+                                            onEditUnit(unit.id);
+                                        }}
+                                        title="编辑需求"
+                                        aria-label="编辑需求"
+                                        className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
+                                    >
+                                        <Pencil className="size-3" aria-hidden />
+                                    </button>
                                     <ChevronRight
                                         aria-hidden
                                         className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
@@ -400,7 +456,12 @@ export function BatchCard({
                                 </div>
                                 {open && (
                                     <div className="mb-1 ml-1 rounded-md border border-border bg-muted/40">
-                                        <UnitNeedDetail chatId={chatId} unitId={unit.id} />
+                                        <UnitNeedDetail
+                                            chatId={chatId}
+                                            unitId={unit.id}
+                                            editing={editingUnit === unit.id}
+                                            onEditingChange={(next) => onEditingChange(unit.id, next)}
+                                        />
                                     </div>
                                 )}
                             </li>
@@ -436,40 +497,43 @@ export function BatchCard({
                 </div>
             )}
 
-            {/* 内部记录：步骤 / todo / plan / 验收场景全折叠在这里（默认收起） */}
-            <Collapsible open={recordsOpen} onOpenChange={setRecordsOpen}>
-                <CollapsibleTrigger
-                    render={
-                        <button
-                            type="button"
-                            className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted"
-                        />
-                    }
-                >
-                    <ChevronRight
-                        aria-hidden
-                        className={`size-3 transition-transform ${recordsOpen ? 'rotate-90' : ''}`}
-                    />
-                    <span>内部记录</span>
-                    <span className="truncate text-muted-foreground/70">
-                        {[
-                            batch.todos.length > 0 ? `待办 ${String(todosDone)}/${String(batch.todos.length)}` : '',
-                            batch.plan.trim() === '' ? '' : '做法',
-                            batch.accept.trim() === '' ? '' : '验收场景',
-                            batch.memo.trim() === '' ? '' : '记事本',
-                        ]
-                            .filter((part) => part !== '')
-                            .join(' · ')}
-                    </span>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                    <div className="border-t border-border px-1 pt-2">
-                        <InternalRecords batch={batch} onSaveGit={onSaveGit} />
-                    </div>
-                </CollapsibleContent>
-            </Collapsible>
-
+            {/* 人的意见（独立区域）：默认只列已有意见，点「提意见」才开输入框 */}
             <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} />
+
+            {/* 内部记录：步骤 / 待办 / 做法 / 验收场景全折叠在这里（默认收起，放在卡片最下面） */}
+            <div className="border-t border-border pt-2">
+                <Collapsible open={recordsOpen} onOpenChange={setRecordsOpen}>
+                    <CollapsibleTrigger
+                        render={
+                            <button
+                                type="button"
+                                className="flex w-full items-center gap-1 rounded-md px-1 py-0.5 text-left text-xs text-muted-foreground hover:bg-muted"
+                            />
+                        }
+                    >
+                        <ChevronRight
+                            aria-hidden
+                            className={`size-3 transition-transform ${recordsOpen ? 'rotate-90' : ''}`}
+                        />
+                        <span>内部记录</span>
+                        <span className="truncate text-muted-foreground/70">
+                            {[
+                                batch.todos.length > 0 ? `待办 ${String(todosDone)}/${String(batch.todos.length)}` : '',
+                                batch.plan.trim() === '' ? '' : '做法',
+                                batch.accept.trim() === '' ? '' : '验收场景',
+                                batch.memo.trim() === '' ? '' : '记事本',
+                            ]
+                                .filter((part) => part !== '')
+                                .join(' · ')}
+                        </span>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                        <div className="px-1 pt-2">
+                            <InternalRecords batch={batch} onSaveGit={onSaveGit} />
+                        </div>
+                    </CollapsibleContent>
+                </Collapsible>
+            </div>
         </section>
     );
 }

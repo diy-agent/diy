@@ -14,7 +14,6 @@
 //
 // 2026-12-13 用户裁「去掉档案需求这个概念」：原来的「源码 / 决策 / 日志」三块一并撤掉
 // （源码那套本来就是库行的投影 —— 投影会补缺省值、换字段名，拿它当「原文」等于让人以为库里就长这样）。
-import { Pencil } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
@@ -55,42 +54,43 @@ function Block({
     );
 }
 
-export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: string }): React.JSX.Element {
+export function UnitNeedDetail({
+    chatId,
+    unitId,
+    editing: editingProp,
+    onEditingChange,
+}: {
+    chatId: string;
+    unitId: string;
+    /** 受控编辑态：悬浮铅笔 / 双击需求行在批次卡上发起（不再单独占一行按钮） */
+    editing?: boolean;
+    onEditingChange?: (editing: boolean) => void;
+}): React.JSX.Element {
     /* 需求正文的人工编辑（2026-12-10 用户裁：「需求变为可以人工修改」）—— 只在这一处开写口 */
-    const [editing, setEditing] = React.useState(false);
+    const [internalEditing, setInternalEditing] = React.useState(false);
+    const editing = editingProp ?? internalEditing;
+    const setEditing = (next: boolean): void => {
+        onEditingChange?.(next);
+        if (editingProp === undefined) setInternalEditing(next);
+    };
     const [draft, setDraft] = React.useState('');
     const [saving, setSaving] = React.useState(false);
     const [editError, setEditError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(chatId, unitId);
+    const initializedRef = React.useRef(false);
+    React.useEffect(() => {
+        if (!editing) {
+            initializedRef.current = false;
+            return;
+        }
+        if (initializedRef.current || detail === null) return;
+        initializedRef.current = true;
+        setDraft(detail.need.requirement);
+        setEditError(null);
+    }, [editing, detail]);
 
     return (
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
-            {/* 头只剩「改需求正文」一颗按钮：标题 / 状态 / 号都在卡片正面上 —— 这里再打一遍
-                就是用户 2026-12-09 报的「同一句话显示三次」的其中一处。 */}
-            <div className="flex justify-end gap-1">
-                <button
-                    type="button"
-                    onClick={() => {
-                        if (editing) {
-                            setEditing(false);
-                            return;
-                        }
-                        setDraft(detail?.need.requirement ?? '');
-                        setEditError(null);
-                        setEditing(true);
-                    }}
-                    title={editing ? '不改了' : '改需求正文（这是人的原话，人的口子）'}
-                    aria-pressed={editing}
-                    className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
-                        editing
-                            ? 'border-foreground/25 bg-foreground/10 text-foreground'
-                            : 'border-border text-muted-foreground hover:bg-muted'
-                    }`}
-                >
-                    <Pencil className="size-3" />
-                </button>
-            </div>
-
             {error !== null && <div className="text-[11px] text-destructive">{error}</div>}
 
             {editing && (

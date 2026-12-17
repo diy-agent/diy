@@ -15,12 +15,12 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text`），核对上下文预算时离不开它。
-import { CheckCircle2, Code2, ListTree, Package } from 'lucide-react';
+import { Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
-import { Button, TooltipProvider } from '@diy-agent/ui-shadcn';
+import { TooltipProvider } from '@diy-agent/ui-shadcn';
 
-import type { UnitBatchView, UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
+import type { UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard, ClosedBatchPanel } from './BatchPanel';
 import { chatTitle, type Chat } from '../model';
 import { Markdown } from './Markdown';
@@ -33,19 +33,6 @@ import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
 const TOKENS_PER_CHAR = 0.78;
-
-/** 这一批是不是「全部打勾了」（done/closed 都算勾上；人验收看的是这档） */
-function allChecked(batch: UnitBatchView, units: readonly UnitItem[]): boolean {
-    const members = batch.requirements
-        .map((id) => units.find((unit) => unit.id === id))
-        .filter((unit): unit is UnitItem => unit !== undefined);
-    if (members.length === 0) return false;
-    return members.every((unit) => unit.status === 'done' || unit.status === 'closed');
-}
-
-function pendingNotesOf(batch: UnitBatchView): number {
-    return (batch.notes ?? []).filter((note) => note.state !== 'done').length;
-}
 
 /** 折叠区标题行（「历史批次 N」「未入批需求 N」共用）：对齐与留白只在这一处定义 */
 function FoldHeader({
@@ -72,97 +59,6 @@ function FoldHeader({
             {title}
             {meta !== undefined && meta !== '' && <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>}
         </button>
-    );
-}
-
-/**
- * 验收提示横幅（2026-12-16 u19：完成后用类似 ask 的提示选择形式）。
- *
- * 像 AskCard 一样就地渲染在正文里（不做浮层）：一批的需求全打勾了，就把它摆在一屏最上面，
- * 人看一眼点「验收」或写条意见退回。层级用设计 token（描边 + 底 + 字重），不上颜色。
- */
-function AcceptBanner({
-    batch,
-    onAccept,
-    onAnnotate,
-}: {
-    batch: UnitBatchView;
-    onAccept: () => Promise<boolean>;
-    onAnnotate: (text: string) => Promise<boolean>;
-}): React.JSX.Element {
-    const [draftOpen, setDraftOpen] = React.useState(false);
-    const [draft, setDraft] = React.useState('');
-    const [busy, setBusy] = React.useState(false);
-    const submitNote = (): void => {
-        const text = draft.trim();
-        if (text === '' || busy) return;
-        setBusy(true);
-        void onAnnotate(text).then((ok) => {
-            setBusy(false);
-            if (ok) {
-                setDraft('');
-                setDraftOpen(false);
-            }
-        });
-    };
-    const accept = (): void => {
-        if (busy) return;
-        setBusy(true);
-        void onAccept().then(() => setBusy(false));
-    };
-    return (
-        <section
-            data-accept-banner={batch.id}
-            className="mb-2 flex flex-col gap-1.5 rounded-lg border border-foreground/25 bg-card px-2.5 py-2 text-xs shadow-sm"
-        >
-            <div className="flex items-center gap-1.5">
-                <Package className="size-3.5 shrink-0 text-foreground/80" aria-hidden />
-                <span className="text-sm font-medium text-foreground">{`批 ${batch.id} 全部打勾了 —— 等你验收`}</span>
-            </div>
-            <div className="leading-relaxed text-muted-foreground">
-                需求都勾上了（打勾 = bot 标注完成）。看一遍没问题就点「验收」；不满意写条意见退回。
-            </div>
-            {draftOpen ? (
-                <div className="flex items-start gap-1.5">
-                    <textarea
-                        value={draft}
-                        onChange={(event) => setDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                            if (event.key === 'Enter' && !event.shiftKey) {
-                                event.preventDefault();
-                                submitNote();
-                            }
-                        }}
-                        rows={2}
-                        placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
-                        className="min-h-8 min-w-0 flex-1 resize-y rounded-md border border-input bg-background px-1.5 py-1 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:outline-none"
-                    />
-                    <Button variant="outline" size="xs" onClick={submitNote} disabled={busy || draft.trim() === ''}>
-                        给意见
-                    </Button>
-                </div>
-            ) : (
-                <div className="flex items-center justify-end gap-1.5">
-                    <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setDraftOpen(true)}
-                        className="text-muted-foreground"
-                    >
-                        给意见
-                    </Button>
-                    <Button
-                        variant="outline"
-                        size="xs"
-                        onClick={accept}
-                        disabled={busy}
-                        className="border-foreground/30 bg-foreground/10 font-medium text-foreground"
-                    >
-                        验收
-                    </Button>
-                </div>
-            )}
-        </section>
     );
 }
 
@@ -205,6 +101,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
     // 展开的是**哪几条需求**（可以同时展开多条）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+    // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条
+    const [editingUnit, setEditingUnit] = React.useState<string | null>(null);
     const toggleExpanded = (id: string): void =>
         setExpanded((prev) => {
             const next = new Set(prev);
@@ -212,6 +110,10 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
             else next.add(id);
             return next;
         });
+    const editUnit = (id: string): void => {
+        setExpanded((prev) => new Set(prev).add(id));
+        setEditingUnit(id);
+    };
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
     const { board, error, acceptBatch, closeBatch, annotate, resolveNote, saveBatch } = useUnitBoard(chat.id);
@@ -268,9 +170,6 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const prepBatches = batches.filter((batch) => batch.status === 'prep');
     const closedBatches = batches.filter((batch) => batch.status === 'closed').slice().reverse();
     const openBatchCount = activeBatches.length + prepBatches.length;
-    const readyBatch = activeBatches.find(
-        (batch) => allChecked(batch, units) && pendingNotesOf(batch) === 0 && batch.status === 'active',
-    );
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
     const orphans = units.filter((unit) => unit.status !== 'closed' && !claimed.has(unit.id));
@@ -374,16 +273,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
-                        {/* 验收提示横幅：当前批需求全打勾了 → 人只看这一条 */}
-                        {readyBatch !== undefined && (
-                            <AcceptBanner
-                                batch={readyBatch}
-                                onAccept={() => acceptBatch(readyBatch.id)}
-                                onAnnotate={(text) => annotate(readyBatch.id, text)}
-                            />
-                        )}
-
-                        {/* 当前批（active） → 准备批（prep） */}
+                        {/* 当前批（active） → 准备批（prep）；验收/意见都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
                             {[...activeBatches, ...prepBatches].map((batch) => (
                                 <BatchCard
@@ -392,7 +282,13 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                     batch={batch}
                                     units={units}
                                     expanded={expanded}
-                                    onToggleUnit={toggleExpanded}
+                                    editingUnit={editingUnit}
+                                    onToggleUnit={(id) => {
+                                        if (editingUnit === id) setEditingUnit(null);
+                                        toggleExpanded(id);
+                                    }}
+                                    onEditUnit={editUnit}
+                                    onEditingChange={(unitId, open) => setEditingUnit(open ? unitId : null)}
                                     onAccept={() => void acceptBatch(batch.id)}
                                     onClose={() => void closeBatch(batch.id)}
                                     onAnnotate={(text) => annotate(batch.id, text)}
