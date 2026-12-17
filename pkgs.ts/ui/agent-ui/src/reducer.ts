@@ -1,55 +1,191 @@
 // reducer.ts —— 会话状态的无框架归约（纯函数，便于单测；Provider 用它消费 AgentEvent）。
 //
-// 状态只装「通用」的东西：items（时间线）/ running / state（共享状态）/ streaming（未落定的文本）。
-// 域字段（任务、需求、产物…）在 item.data 里，归约不解释。
+// 状态只装「通用」的东西：items（时间线，含 chat / reasoning / tool / ask / notice）/ running /
+// state（共享状态）/ streaming（未落定的文本）/ asks（还在等的提问）。域字段在 item.data 里，归约不解释。
+//
+// 归约规则（与事件一一对应）：
+//   · reasoning.delta  → items 里 `reasoning-<runId>` 条目（text 累积；跑完 status=done）
+//   · tool.call / tool.result → items 里 `tool-<callId>` 条目（status running → done/error；data 带 name/input/output）
+//   · ask              → items 里 `ask-<askId>` 条目（status pending）+ asks 列表（待回答）
+//   · notice           → items 里一条 notice 条目
+//   · text.delta       → streaming 字段（落定的文本由 runtime 发 item(bot)）
 
-import type { AgentEvent, AgentItem, AgentSnapshot } from '@diy-agent/agent-protocol';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentEvent,
+    AgentItem,
+    AgentSnapshot,
+} from '@diy-agent/agent-protocol';
 
 export interface ConversationState {
     threadId: string;
+    /** 已分配的最大 seq（归约自产条目的号；item 事件自带的 seq 不重复发） */
+    seq: number;
     items: readonly AgentItem[];
     running: boolean;
     state?: Record<string, unknown>;
     /** 流式中的文本（text.delta 累积；run.finished / item(bot) 落定后清掉） */
     streaming?: string;
+    /** 还在等回答的提问（ask 事件并入；answerAsk 后移除） */
+    asks: readonly AgentAskRequest[];
 }
 
 export function emptyConversation(threadId: string): ConversationState {
-    return { threadId, items: [], running: false };
+    return { threadId, seq: 0, items: [], running: false, asks: [] };
 }
 
 export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
     return {
         threadId: snapshot.threadId,
+        seq: snapshot.seq,
         items: [...snapshot.items],
         running: snapshot.running === true,
         ...(snapshot.state === undefined ? {} : { state: snapshot.state }),
+        asks: [...(snapshot.asks ?? [])],
     };
+}
+
+function upsertItem(items: readonly AgentItem[], item: AgentItem): AgentItem[] {
+    const index = items.findIndex((existing) => existing.id === item.id);
+    return index >= 0 ? items.map((existing, i) => (i === index ? item : existing)) : [...items, item];
 }
 
 /** 一条事件 → 新状态（未知事件原样返回：向前兼容） */
 export function applyAgentEvent(state: ConversationState, event: AgentEvent): ConversationState {
     switch (event.type) {
         case 'item': {
-            const index = state.items.findIndex((item) => item.id === event.item.id);
-            const items =
-                index >= 0
-                    ? state.items.map((item, i) => (i === index ? event.item : item))
-                    : [...state.items, event.item];
-            return { ...state, items };
+            const seq = Math.max(state.seq, event.item.seq ?? 0);
+            return { ...state, items: upsertItem(state.items, event.item), seq };
         }
         case 'run.started':
             return { ...state, running: true, streaming: '' };
         case 'text.delta':
             return { ...state, streaming: `${state.streaming ?? ''}${event.delta}` };
+        case 'reasoning.delta': {
+            const id = `reasoning-${event.runId}`;
+            const existing = state.items.find((item) => item.id === id);
+            const text = `${typeof existing?.text === 'string' ? existing.text : ''}${event.delta}`;
+            if (existing !== undefined) {
+                return { ...state, items: upsertItem(state.items, { ...existing, text }) };
+            }
+            const seq = state.seq + 1;
+            const item: AgentItem = { id, seq, at: Date.now(), type: 'reasoning', status: 'streaming', text };
+            return { ...state, seq, items: upsertItem(state.items, item) };
+        }
+        case 'tool.call': {
+            const id = `tool-${event.callId}`;
+            const existing = state.items.find((item) => item.id === id);
+            if (existing !== undefined) {
+                return {
+                    ...state,
+                    items: upsertItem(state.items, {
+                        ...existing,
+                        status: 'streaming',
+                        data: { ...existing.data, callId: event.callId, name: event.name, input: event.input },
+                    }),
+                };
+            }
+            const seq = state.seq + 1;
+            const item: AgentItem = {
+                id,
+                seq,
+                at: Date.now(),
+                type: 'tool',
+                status: 'streaming',
+                data: { callId: event.callId, name: event.name, input: event.input },
+            };
+            return { ...state, seq, items: upsertItem(state.items, item) };
+        }
+        case 'tool.result': {
+            const id = `tool-${event.callId}`;
+            const status = event.isError === true ? 'failed' : 'done';
+            const existing = state.items.find((item) => item.id === id);
+            if (existing !== undefined) {
+                return {
+                    ...state,
+                    items: upsertItem(state.items, {
+                        ...existing,
+                        status,
+                        data: {
+                            ...existing.data,
+                            callId: event.callId,
+                            output: event.output,
+                            ...(event.isError === true ? { isError: true } : {}),
+                        },
+                    }),
+                };
+            }
+            const seq = state.seq + 1;
+            const item: AgentItem = {
+                id,
+                seq,
+                at: Date.now(),
+                type: 'tool',
+                status,
+                data: {
+                    callId: event.callId,
+                    output: event.output,
+                    ...(event.isError === true ? { isError: true } : {}),
+                },
+            };
+            return { ...state, seq, items: upsertItem(state.items, item) };
+        }
+        case 'ask': {
+            const id = `ask-${event.ask.id}`;
+            const existing = state.items.find((item) => item.id === id);
+            const seq = existing === undefined ? state.seq + 1 : state.seq;
+            const item: AgentItem = {
+                ...(existing ?? {}),
+                id,
+                seq: existing?.seq ?? seq,
+                at: existing?.at ?? Date.now(),
+                type: 'ask',
+                status: 'pending',
+                data: { ...(existing?.data ?? {}), ask: event.ask },
+            };
+            const asks = state.asks.some((ask) => ask.id === event.ask.id)
+                ? state.asks.map((ask) => (ask.id === event.ask.id ? event.ask : ask))
+                : [...state.asks, event.ask];
+            return { ...state, seq, items: upsertItem(state.items, item), asks };
+        }
+        case 'notice': {
+            const seq = state.seq + 1;
+            const item: AgentItem = {
+                id: `notice-${seq}`,
+                seq,
+                at: Date.now(),
+                type: 'notice',
+                text: event.text,
+                data: { kind: event.kind },
+            };
+            return { ...state, seq, items: [...state.items, item] };
+        }
         case 'run.finished':
         case 'run.failed': {
             const { streaming: _streaming, ...rest } = state;
-            return { ...rest, running: false };
+            const reasoningId = `reasoning-${event.runId}`;
+            const items = state.items.map((item) =>
+                item.id === reasoningId && item.status === 'streaming' ? { ...item, status: 'done' as const } : item,
+            );
+            return { ...rest, items, running: false };
         }
         case 'state':
             return { ...state, state: event.state };
         default:
             return state;
     }
+}
+
+/** 本地把一条 ask 标成已回答（Provider 在 ask.answer 成功后调；不等服务端回事件） */
+export function applyLocalAskAnswer(
+    state: ConversationState,
+    askId: string,
+    answer: AgentAskAnswer,
+): ConversationState {
+    const id = `ask-${askId}`;
+    const items = state.items.map((item) =>
+        item.id === id ? { ...item, status: 'done' as const, data: { ...item.data, answer } } : item,
+    );
+    return { ...state, items, asks: state.asks.filter((ask) => ask.id !== askId) };
 }

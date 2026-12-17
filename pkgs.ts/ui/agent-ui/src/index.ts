@@ -5,7 +5,13 @@
 // （wire 类型）—— 不认识 diy2 域，也不 import node 内置模块 / sqlite / rpc server。
 // 皮肤包 `@diy-agent/agent-ui-shadcn`（阶段 4）用槽位铺样式。
 
-export { applyAgentEvent, emptyConversation, fromSnapshot, type ConversationState } from './reducer';
+export {
+    applyAgentEvent,
+    applyLocalAskAnswer,
+    emptyConversation,
+    fromSnapshot,
+    type ConversationState,
+} from './reducer';
 export {
     AgentProvider,
     useAgentContext,
