@@ -1,22 +1,24 @@
-// ChatStatusChips —— 标题栏那四颗「符号 + 数字」：按 **chat** 计数（##43，2026-11-29）。
+// ChatStatusChips —— 标题栏那四颗「图标 + 数字」：按 **chat** 计数（##43，2026-11-29）。
 //
-// 用户定的形态（demo 里比过 6 轮）：
+// 用户定的形态（demo 里比过 6 轮；2026-12-17 用户裁：符号太丑，改用 lucide 图标 + 数字）：
 //
-//     ?1   !1   ▶12   ●4
-//     等你  出错   在跑   未读
+//     [?]1   [!]1   [▶]12   [✉]4
+//      等你   出错    在跑    未读
 //
 // 三条设计约束，每条都是踩过坑之后定的：
 //
 // 1. **数 chat，不数席位**。chat 有 URL（`/chat/proj/diy`），点开就能导航过去；
 //    席位级计数（同一房间 3 个席位出错算 3）既没有名字、也点不进去 —— 用户原话
 //    「投递状态 / bot 都太小太细了」。
-// 2. **符号在前、数字在后，两个都是文字尺寸**。不用"图标 + 角标"：标题栏只有 28px，
+// 2. **图标在前、数字在后，并排写**。不用"图标 + 角标"：标题栏只有 28px，
 //    角标叠在图标上既容易溢出（`overflow:hidden` 裁掉）又要和图标底色抢对比度
-//    （M3 的口径是角标用 error 色，不跟随图标色）。直接并排写反而最清楚。
+//    （M3 的口径是角标用 error 色，不跟随图标色）。图标 14px（`size-3.5`，与同排
+//    后台任务 / 出错一致）+ 文字尺寸数字直接并排写最清楚。
 // 3. **0 也显示**（灰显）。不显示的话，人分不清「没有」和「这块坏了」。
 //
 // 每颗都是一个独立的下拉：点开列出该类别的房间（每行可点、导航到 `/chat/...`）。
 
+import { CircleAlert, CircleHelp, Mail, Play, type LucideIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
@@ -36,7 +38,7 @@ import {
 
 interface Kind {
     key: ChatStatusKind;
-    sym: string;
+    icon: LucideIcon;
     label: string;
     /** 有数时的高亮色（语义四档，见 DESIGN.md §1） */
     on: string;
@@ -45,10 +47,10 @@ interface Kind {
 }
 
 const KINDS: readonly Kind[] = [
-    { key: 'asking', sym: '?', label: '等你回答', on: 'text-sky-400', hint: '有提问在等你答' },
-    { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-destructive', hint: '最后一轮没正常结束' },
-    { key: 'running', sym: '▶', label: '在跑', on: 'text-emerald-400', hint: '有成员正在干活' },
-    { key: 'unread', sym: '●', label: '有未读', on: 'text-blue-400', hint: '有结果你还没看' },
+    { key: 'asking', icon: CircleHelp, label: '等你回答', on: 'text-sky-400', hint: '有提问在等你答' },
+    { key: 'attention', icon: CircleAlert, label: '上一轮出错', on: 'text-destructive', hint: '最后一轮没正常结束' },
+    { key: 'running', icon: Play, label: '在跑', on: 'text-emerald-400', hint: '有成员正在干活' },
+    { key: 'unread', icon: Mail, label: '有未读', on: 'text-blue-400', hint: '有结果你还没看' },
 ];
 
 /** 一行而言：它为什么进这个列表（每一行自己算，互不干扰） */
@@ -70,6 +72,7 @@ function WhyLine({ chatId, kind }: { chatId: string; kind: ChatStatusKind }) {
 function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenTable?: (() => void) | undefined }) {
     const [open, setOpen] = React.useState(false);
     const live = count > 0;
+    const Icon = kind.icon;
     return (
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger
@@ -79,19 +82,20 @@ function Chip({ kind, count, onOpenTable }: { kind: Kind; count: number; onOpenT
                         variant="ghost"
                         size="xs"
                         // 20px 与同排的「后台任务」「设置」逐像素对齐（标题栏 24px，按钮留 2px 上下留白）
-                        className={`h-[20px] gap-0 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
+                        className={`h-[20px] gap-1 px-1.5 leading-none ${live ? kind.on : 'text-muted-foreground/60'}`}
                         title={live ? `${kind.label}：${count} 个房间` : `没有房间${kind.label}`}
                         aria-label={`${kind.label} ${count} 个房间`}
                     />
                 }
             >
-                <span className="text-xs leading-none">{kind.sym}</span>
+                <Icon className="size-3.5 shrink-0" />
                 <span className="text-xs tabular-nums leading-none">{count}</span>
             </PopoverTrigger>
             <PopoverContent side="bottom" align="end" aria-label={`${kind.label}的房间`} className="w-80 p-1">
                 <div className="flex items-center gap-2 px-2 py-1">
-                    <span className={`text-xs ${live ? kind.on : 'text-muted-foreground'}`}>
-                        {kind.sym} {kind.label}
+                    <span className={`inline-flex items-center gap-1 text-xs ${live ? kind.on : 'text-muted-foreground'}`}>
+                        <Icon className="size-3.5 shrink-0" />
+                        {kind.label}
                     </span>
                     <span className="text-xs text-muted-foreground">{count} 个房间</span>
                     {/* 右上角这一个是**全实例席位表**的入口（chat 列表回答「哪几个房间」，
