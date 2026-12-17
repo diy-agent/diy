@@ -391,7 +391,7 @@ export function BatchCard({
                                     ? '验收整批：需求全关闭、这批收口'
                                     : !allChecked
                                       ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
-                                      : '有意见没收掉，先收掉再验收'
+                                      : '还不能验收：有未处理的意见'
                             }
                             className={`shrink-0 ${
                                 canAccept
