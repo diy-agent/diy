@@ -2573,8 +2573,8 @@ export class BotRuntime {
             at: now,
             status: 'done',
             type: 'notice',
-            // 定向给它自己：别的成员不知道有这个交接
-            source: { kind: 'system', id: 'step-next', label: '下一轮' },
+            // 定向给它自己：别的成员不知道有这个交接（label 就是时间线分隔线上那句「系统: …」）
+            source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
             scope: 'self',
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
             data: { text: instruction, kind: 'step-next', botId },

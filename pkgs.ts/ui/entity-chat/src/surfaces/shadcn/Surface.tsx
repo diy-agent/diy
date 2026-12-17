@@ -34,6 +34,8 @@ import * as React from 'react';
 
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
+import { WorkModeChip } from '../../components/WorkModeChip';
+import { workModeOf, withWorkMode } from '../../workModes';
 
 import {
     buildTimeline,
@@ -1338,6 +1340,12 @@ function Composer({
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
     /**
+     * 工作方式（只在 UI 记，缺省普通对话）：选中后发送时把工作规范接在正文后面
+     * （`workModes.ts`）—— 后端 / 协议不动；切回普通对话后原样发送。
+     */
+    const [workModeId, setWorkModeId] = React.useState('normal');
+    const workMode = workModeOf(workModeId);
+    /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
      * 为什么不再是 `textareaRef`：`<textarea>` 只能整份换文本，而技能命令要变成**一个节点**（chip）。
@@ -1490,9 +1498,11 @@ function Composer({
         // 空正文 + 有附件是合法的（贴一张图什么都不打）
         if (text === '' && attachments.refs === undefined) return;
         setSubmitting(true);
+        // 工作规范接在原文后面（普通对话原样；草稿比对的仍是用户打的原文，不含规范）
+        const outgoing = withWorkMode(workMode, text);
         // 发送成功才清草稿与附件；失败两者都留着（用户能重发，不用重新贴一遍）
         void conversation
-            .send(text, attachments.refs)
+            .send(outgoing, attachments.refs)
             .then(() => {
                 draft.clearIfMatches(text);
                 attachments.clear();
@@ -1739,7 +1749,13 @@ function Composer({
                     {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
-                        {extras}
+                        <div className="flex w-full flex-wrap items-center gap-1">
+                            <WorkModeChip
+                                value={workMode}
+                                onChange={(mode) => setWorkModeId(mode.id)}
+                            />
+                            {extras}
+                        </div>
                     </InputGroupAddon>
                 </InputGroup>
             </div>
