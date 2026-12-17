@@ -69,3 +69,39 @@ describe('D2/D3/D4 折成改动块', () => {
         );
     });
 });
+
+describe('D6 大文本不再卡死（3 万行 / 3.8GB DP 的教训，2026-12-17）', () => {
+    it('3 万行只差尾部：先剥前缀 → 不走 O(n×m)，结果仍对', () => {
+        const base = Array.from({ length: 30_000 }, (_, i) => `line ${String(i)}`);
+        const before = base.join('\n');
+        const after = [...base, 'added 1', 'added 2'].join('\n');
+        const t0 = performance.now();
+        const diff = lineDiff(before, after);
+        const took = performance.now() - t0;
+        expect(diff.filter((line) => line.t === ' ')).toHaveLength(30_000);
+        expect(diff.filter((line) => line.t === '+').map((line) => line.s)).toEqual(['added 1', 'added 2']);
+        expect(diff.some((line) => line.t === '-')).toBe(false);
+        // 原来这条路径要 3.8GB 的 Int32Array；现在应该几十毫秒级
+        expect(took).toBeLessThan(500);
+    });
+
+    it('两份 5000 行完全不同 → 粗 diff（不分配大 DP），不抛不卡', () => {
+        const before = Array.from({ length: 5000 }, (_, i) => `old ${String(i)}`).join('\n');
+        const after = Array.from({ length: 5000 }, (_, i) => `new ${String(i)}`).join('\n');
+        const t0 = performance.now();
+        const diff = lineDiff(before, after);
+        expect(performance.now() - t0).toBeLessThan(500);
+        expect(diff.filter((line) => line.t === '-')).toHaveLength(5000);
+        expect(diff.filter((line) => line.t === '+')).toHaveLength(5000);
+    });
+
+    it('中间改一行、两头相同 → 前后缀剥完只 diff 中间那一行', () => {
+        const base = Array.from({ length: 10_000 }, (_, i) => `line ${String(i)}`);
+        const after = [...base];
+        after[5000] = 'line 5000 changed';
+        const diff = lineDiff(base.join('\n'), after.join('\n'));
+        expect(diff.filter((line) => line.t === '-').map((line) => line.s)).toEqual(['line 5000']);
+        expect(diff.filter((line) => line.t === '+').map((line) => line.s)).toEqual(['line 5000 changed']);
+        expect(diff.filter((line) => line.t === ' ')).toHaveLength(9999);
+    });
+});
