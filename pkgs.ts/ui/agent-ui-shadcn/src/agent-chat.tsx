@@ -1,13 +1,16 @@
 // @diy-agent/agent-ui-shadcn —— agent-ui 的 shadcn 皮肤（可选包）。
 //
-// 用 `@diy-agent/ui-shadcn` 的组件铺 `AgentChat` 的两个槽位（item 气泡 / composer 输入区）；
-// 别的 app 可以不用它（`AgentProvider + AgentChat` headless，自带样式），diy2 的 shadcn 面复用它。
+// 用 `@diy-agent/ui-shadcn` 的组件铺 `AgentChat` 的槽位：
+//   chat 气泡 / markdown / reasoning 折叠 / tool 卡 / ask 表单 / notice / composer。
+// 别的 app 可以不用它（`AgentProvider + AgentChat` headless，自带样式）。
 
 import { useState, type FormEvent, type ReactNode } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
-import type { AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
 import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
-import { Button, Input, cn } from '@diy-agent/ui-shadcn';
+import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     slots?: AgentChatSlots;
@@ -17,9 +20,14 @@ export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
 export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
     const slots: AgentChatSlots = {
-        item: ({ item }) => <ShadcnItem item={item} />,
+        chat: ({ item, children }) => <ChatBubble item={item}>{children}</ChatBubble>,
+        markdown: ({ text }) => <ShadcnMarkdown text={text} />,
+        reasoning: ({ item }) => <ReasoningCard item={item} />,
+        tool: ({ item }) => <ToolCard item={item} />,
+        ask: ({ item, answer }) => <AskCard item={item} answer={answer} />,
+        notice: ({ item }) => <NoticeLine item={item} />,
         composer: ({ send, stop, running }) => (
-            <ShadcnComposer send={send} stop={stop} running={running} placeholder={props.placeholder} />
+            <Composer send={send} stop={stop} running={running} placeholder={props.placeholder} />
         ),
         ...props.slots,
     };
@@ -30,25 +38,254 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
     );
 }
 
-function ShadcnItem({ item }: { item: AgentItem }): ReactNode {
+function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }): ReactNode {
     const isHuman = item.author?.role === 'human';
     return (
         <div className={cn('flex w-full', isHuman ? 'justify-end' : 'justify-start')}>
             <div
                 data-role={item.author?.role ?? 'unknown'}
                 className={cn(
-                    'max-w-prose rounded-lg px-3 py-2 text-sm whitespace-pre-wrap',
+                    'max-w-prose rounded-lg px-3 py-2 text-sm',
                     isHuman ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
                 )}
             >
                 <div className="text-xs opacity-70">{item.author?.name ?? ''}</div>
-                <div>{item.text ?? ''}</div>
+                <div>{children}</div>
             </div>
         </div>
     );
 }
 
-function ShadcnComposer(props: {
+/** markdown 渲染（react-markdown + gfm）：标题/列表/表格/链接/行内代码；``` 围栏已由 AgentChat 拆走 */
+function ShadcnMarkdown({ text }: { text: string }): ReactNode {
+    return (
+        <div className="text-sm leading-relaxed break-words">
+            <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                    p: ({ children }) => <p className="my-1">{children}</p>,
+                    h1: ({ children }) => <h1 className="mt-2 mb-1 text-base font-semibold">{children}</h1>,
+                    h2: ({ children }) => <h2 className="mt-2 mb-1 text-sm font-semibold">{children}</h2>,
+                    h3: ({ children }) => <h3 className="mt-1.5 mb-0.5 text-sm font-medium">{children}</h3>,
+                    ul: ({ children }) => <ul className="my-1 list-disc pl-5">{children}</ul>,
+                    ol: ({ children }) => <ol className="my-1 list-decimal pl-5">{children}</ol>,
+                    li: ({ children }) => <li className="my-0.5">{children}</li>,
+                    a: ({ children, href }) => (
+                        <a href={href} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+                            {children}
+                        </a>
+                    ),
+                    code: ({ className, children }) => (
+                        <code className={cn('rounded bg-muted px-1 py-0.5 font-mono text-xs', className)}>{children}</code>
+                    ),
+                    pre: ({ children }) => (
+                        <pre className="my-1 overflow-auto rounded-lg bg-muted p-2 font-mono text-xs">{children}</pre>
+                    ),
+                    blockquote: ({ children }) => (
+                        <blockquote className="my-1 border-l-2 border-border pl-2 text-muted-foreground">{children}</blockquote>
+                    ),
+                    table: ({ children }) => <table className="my-1 w-full border-collapse text-xs">{children}</table>,
+                    th: ({ children }) => (
+                        <th className="border border-border px-1.5 py-1 text-left font-medium">{children}</th>
+                    ),
+                    td: ({ children }) => <td className="border border-border px-1.5 py-1">{children}</td>,
+                }}
+            >
+                {text}
+            </ReactMarkdown>
+        </div>
+    );
+}
+
+function ReasoningCard({ item }: { item: AgentItem }): ReactNode {
+    const text = item.text ?? '';
+    return (
+        <details className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm" data-status={item.status ?? 'done'}>
+            <summary className="cursor-pointer text-xs text-muted-foreground">思考（{text.length} 字）</summary>
+            <pre className="mt-1 font-sans text-xs whitespace-pre-wrap text-muted-foreground">{text}</pre>
+        </details>
+    );
+}
+
+function safeJson(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (value === undefined) return '';
+    try {
+        return JSON.stringify(value, null, 2) ?? '';
+    } catch {
+        return String(value);
+    }
+}
+
+const TOOL_STATUS_LABEL: Record<string, string> = { streaming: '运行中', done: '完成', failed: '失败' };
+const TOOL_STATUS_VARIANT: Record<string, 'secondary' | 'destructive'> = { streaming: 'secondary', done: 'secondary', failed: 'destructive' };
+
+function ToolCard({ item }: { item: AgentItem }): ReactNode {
+    const data = item.data ?? {};
+    const name = typeof data['name'] === 'string' ? data['name'] : 'tool';
+    const status = item.status ?? 'done';
+    const hasOutput = status === 'done' || status === 'failed';
+    return (
+        <details className="rounded-lg border border-border text-sm" data-tool-status={status}>
+            <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
+                <span className="font-mono text-xs">{name}</span>
+                <Badge variant={TOOL_STATUS_VARIANT[status] ?? 'secondary'}>{TOOL_STATUS_LABEL[status] ?? status}</Badge>
+            </summary>
+            <div className="space-y-1 px-3 pb-2">
+                {data['input'] !== undefined ? (
+                    <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{safeJson(data['input'])}</pre>
+                ) : null}
+                {hasOutput && data['output'] !== undefined ? (
+                    <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{safeJson(data['output'])}</pre>
+                ) : null}
+            </div>
+        </details>
+    );
+}
+
+function NoticeLine({ item }: { item: AgentItem }): ReactNode {
+    return <div className="px-1 text-xs text-muted-foreground">{item.text ?? ''}</div>;
+}
+
+/** shadcn 版提问卡：选项用 Button（选中高亮）/ 文本用 Input·Textarea / 提交走 answer */
+function AskCard({ item, answer }: { item: AgentItem; answer(value: AgentAskAnswer): Promise<void> }): ReactNode {
+    const ask = item.data?.['ask'] as AgentAskRequest | undefined;
+    const answered = item.data?.['answer'] as AgentAskAnswer | undefined;
+    const [values, setValues] = useState<Record<string, string | string[]>>({});
+    if (ask === undefined) return <div className="text-sm text-muted-foreground">提问数据缺失</div>;
+    const disabled = item.status !== 'pending';
+    const setValue = (key: string, value: string | string[]): void => {
+        setValues((prev) => ({ ...prev, [key]: value }));
+    };
+    const submit = (event: FormEvent<HTMLFormElement>): void => {
+        event.preventDefault();
+        if (disabled) return;
+        const result: AgentAskAnswer = {};
+        for (const question of ask.questions) {
+            if (question.kind === 'form') {
+                const fields: Record<string, string | number> = {};
+                for (const field of question.fields ?? []) {
+                    const raw = values[`${question.id}.${field.name}`];
+                    const value = typeof raw === 'string' ? raw : '';
+                    fields[field.name] = field.type === 'number' && value !== '' ? Number(value) : value;
+                }
+                result[question.id] = fields;
+            } else if (question.kind === 'choice') {
+                const raw = values[question.id];
+                result[question.id] =
+                    question.multiple === true
+                        ? Array.isArray(raw)
+                            ? raw
+                            : raw === undefined
+                              ? []
+                              : [raw]
+                        : typeof raw === 'string'
+                          ? raw
+                          : '';
+            } else {
+                const raw = values[question.id];
+                result[question.id] = typeof raw === 'string' ? raw : '';
+            }
+        }
+        void answer(result);
+    };
+    return (
+        <form
+            className="space-y-2 rounded-lg border border-border bg-card p-3 text-sm"
+            data-ask-id={ask.id}
+            onSubmit={submit}
+        >
+            {ask.questions.map((question) => {
+                const raw = values[question.id];
+                const chosen = (value: string): boolean =>
+                    question.multiple === true ? Array.isArray(raw) && raw.includes(value) : raw === value;
+                return (
+                    <fieldset key={question.id} className="space-y-1.5">
+                        <legend className="text-sm font-medium">{question.question}</legend>
+                        {question.kind === 'choice' ? (
+                            <div className="flex flex-wrap gap-1.5">
+                                {(question.options ?? []).map((option) => (
+                                    <Button
+                                        key={option.value}
+                                        type="button"
+                                        variant={chosen(option.value) ? 'default' : 'outline'}
+                                        size="sm"
+                                        aria-pressed={chosen(option.value)}
+                                        disabled={disabled}
+                                        onClick={() => {
+                                            if (question.multiple === true) {
+                                                const list = Array.isArray(raw) ? [...raw] : [];
+                                                setValue(
+                                                    question.id,
+                                                    list.includes(option.value)
+                                                        ? list.filter((value) => value !== option.value)
+                                                        : [...list, option.value],
+                                                );
+                                            } else {
+                                                setValue(question.id, option.value);
+                                            }
+                                        }}
+                                    >
+                                        {option.label}
+                                    </Button>
+                                ))}
+                            </div>
+                        ) : null}
+                        {question.kind === 'text' ? (
+                            <Input
+                                aria-label={question.question}
+                                disabled={disabled}
+                                value={typeof raw === 'string' ? raw : ''}
+                                onChange={(event) => setValue(question.id, event.target.value)}
+                            />
+                        ) : null}
+                        {question.kind === 'form'
+                            ? (question.fields ?? []).map((field) => {
+                                  const key = `${question.id}.${field.name}`;
+                                  const fieldValue = values[key];
+                                  const text = typeof fieldValue === 'string' ? fieldValue : '';
+                                  return (
+                                      <div key={field.name} className="space-y-1">
+                                          <div className="text-xs text-muted-foreground">{field.label}</div>
+                                          {field.type === 'textarea' ? (
+                                              <Textarea
+                                                  aria-label={field.label}
+                                                  disabled={disabled}
+                                                  placeholder={field.placeholder ?? ''}
+                                                  value={text}
+                                                  onChange={(event) => setValue(key, event.target.value)}
+                                              />
+                                          ) : (
+                                              <Input
+                                                  aria-label={field.label}
+                                                  type={field.type === 'number' ? 'number' : 'text'}
+                                                  disabled={disabled}
+                                                  placeholder={field.placeholder ?? ''}
+                                                  value={text}
+                                                  onChange={(event) => setValue(key, event.target.value)}
+                                              />
+                                          )}
+                                      </div>
+                                  );
+                              })
+                            : null}
+                    </fieldset>
+                );
+            })}
+            {disabled ? (
+                <div className="text-xs text-muted-foreground">
+                    已回答{answered !== undefined ? `：${safeJson(answered)}` : ''}
+                </div>
+            ) : (
+                <Button type="submit" size="sm">
+                    提交
+                </Button>
+            )}
+        </form>
+    );
+}
+
+function Composer(props: {
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     running: boolean;
