@@ -31,8 +31,15 @@ import {
     type MigrationPlanItem,
 } from '@diy-agent/migration';
 
+import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+
 import type { Diy2Config } from './config';
-import { createMigrateBot, migrateBotAvailability } from './migrate-bot';
+import {
+    MIGRATE_BOT,
+    MIGRATE_BOT_TOOLS_HINT,
+    createMigrateBot,
+    migrateBotAvailability,
+} from './migrate-bot';
 import { createStaticHandler } from './static';
 
 /** 这个库里还有没有要做的事（**只读**，不会改库） */
@@ -134,6 +141,46 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     } catch {
         return {};
     }
+}
+
+/** node http ↔ WHATWG Request/Response 桥：把 @diy-agent/agent-runtime 的 handler 挂上 node 的 req/res */
+async function bridgeAgentRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    handler: (request: Request) => Promise<Response>,
+): Promise<void> {
+    const method = req.method ?? 'GET';
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === 'string') headers.set(key, value);
+        else if (Array.isArray(value)) headers.set(key, value.join(', '));
+    }
+    let body: string | undefined;
+    if (method !== 'GET' && method !== 'HEAD') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+        }
+        body = Buffer.concat(chunks).toString('utf8');
+    }
+    const request = new Request(new URL(req.url ?? '/', 'http://localhost'), {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+    });
+    const response = await handler(request);
+    res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
+    if (response.body === null) {
+        res.end();
+        return;
+    }
+    const reader = response.body.getReader();
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(Buffer.from(value));
+    }
+    res.end();
 }
 
 const WORKER_TS = join(import.meta.dirname, 'migrate-worker.ts');
@@ -347,49 +394,65 @@ export async function createMigrateModeApp(opts: {
     // 注意它的状态来自**本闭包**（snapshot / running / finished），不是现查库。
     const botAvailability: { available: boolean; reason?: string } =
         opts.botModel === undefined ? migrateBotAvailability() : { available: true };
+    const migrateTools = {
+        migrate_state: tool({
+            description: '读当前迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 进度',
+            inputSchema: z.object({}),
+            execute: async () => ({
+                version: snapshot['version'] ?? null,
+                missing:
+                    (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ??
+                    opts.probe.missing.map((id) => ({ id, title: TITLE_OF.get(id) ?? id })),
+                running,
+                finished,
+                switching: finished && !swapped,
+                planReady: planCache !== null,
+            }),
+        }),
+        migrate_start: tool({
+            description: '开始执行数据迁移（等同点页面上的「开始迁移」按钮）。只在用户明确要求时调用。',
+            inputSchema: z.object({}),
+            execute: async () => {
+                if (running) return { ok: false, message: '迁移已经在跑了' };
+                if (finished) return { ok: false, message: '迁移已经跑完，正在打开主界面' };
+                if (opts.probe.missing.length === 0) return { ok: false, message: '这个库没有待迁移项' };
+                start();
+                return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
+            },
+        }),
+    };
+    const migrateContext = (): string => {
+        const version = snapshot['version'] as { applied: number; total: number } | undefined;
+        const missing = (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [];
+        return [
+            '当前处于「数据迁移态」：主程序未启动，页面上只有迁移屏和这个临时对话。',
+            ...(version === undefined ? [] : [`库版本 ${String(version.applied)} / ${String(version.total)}。`]),
+            missing.length > 0
+                ? `待迁移 ${String(missing.length)} 项：\n` + missing.map((item) => `- ${item.id}：${item.title}`).join('\n')
+                : '没有待迁移项。',
+            ...(running ? ['迁移正在跑（进度在页面的步骤列表上）。'] : []),
+            ...(finished ? ['迁移已跑完，正在装配主界面（页面会自动刷新）。'] : []),
+        ].join('\n');
+    };
     const bot = createMigrateBot({
         ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
-        tools: {
-            migrate_state: tool({
-                description: '读当前迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 进度',
-                inputSchema: z.object({}),
-                execute: async () => ({
-                    version: snapshot['version'] ?? null,
-                    missing:
-                        (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ??
-                        opts.probe.missing.map((id) => ({ id, title: TITLE_OF.get(id) ?? id })),
-                    running,
-                    finished,
-                    switching: finished && !swapped,
-                    planReady: planCache !== null,
-                }),
+        tools: migrateTools,
+        context: migrateContext,
+    });
+    // 迁移页的助手也走公开的 @diy-agent/agent-runtime（安全模式 + 内存 store）：
+    //   GET  /api/migrate/agent/snapshot?threadId=…   POST /api/migrate/agent/command → NDJSON 流
+    const agentRuntime = createAgentRuntime({
+        agents: {
+            default: createSafeAgent({
+                bot: MIGRATE_BOT,
+                ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
+                tools: migrateTools,
+                toolsHint: MIGRATE_BOT_TOOLS_HINT,
+                context: migrateContext,
             }),
-            migrate_start: tool({
-                description: '开始执行数据迁移（等同点页面上的「开始迁移」按钮）。只在用户明确要求时调用。',
-                inputSchema: z.object({}),
-                execute: async () => {
-                    if (running) return { ok: false, message: '迁移已经在跑了' };
-                    if (finished) return { ok: false, message: '迁移已经跑完，正在打开主界面' };
-                    if (opts.probe.missing.length === 0) return { ok: false, message: '这个库没有待迁移项' };
-                    start();
-                    return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
-                },
-            }),
-        },
-        context: () => {
-            const version = snapshot['version'] as { applied: number; total: number } | undefined;
-            const missing = (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [];
-            return [
-                '当前处于「数据迁移态」：主程序未启动，页面上只有迁移屏和这个临时对话。',
-                ...(version === undefined ? [] : [`库版本 ${String(version.applied)} / ${String(version.total)}。`]),
-                missing.length > 0
-                    ? `待迁移 ${String(missing.length)} 项：\n` + missing.map((item) => `- ${item.id}：${item.title}`).join('\n')
-                    : '没有待迁移项。',
-                ...(running ? ['迁移正在跑（进度在页面的步骤列表上）。'] : []),
-                ...(finished ? ['迁移已跑完，正在装配主界面（页面会自动刷新）。'] : []),
-            ].join('\n');
         },
     });
+    const agentHandler = createAgentRuntimeHandler({ runtime: agentRuntime, basePath: '/api/migrate/agent' });
     /** 一轮对话是否在跑（一次只答一句：并发进来直接拒） */
     let botBusy = false;
 
@@ -446,7 +509,12 @@ export async function createMigrateModeApp(opts: {
                 json(res, 202, { ok: true });
                 return;
             }
-            // ── 临时内存 bot 的两个接口（迁移页上的对话面板）──────────────
+            // ── 迁移页助手（@diy-agent/agent-runtime 的 handler，桥接 node http）────
+            if (url.pathname === '/api/migrate/agent' || url.pathname.startsWith('/api/migrate/agent/')) {
+                await bridgeAgentRequest(req, res, agentHandler);
+                return;
+            }
+            // ── 临时内存 bot 的两个接口（旧接口，保留兼容）───────────────────
             if (url.pathname === '/api/migrate/bot' && req.method === 'GET') {
                 json(res, 200, {
                     available: botAvailability.available,

@@ -71,6 +71,9 @@
       "path": "pkgs.ts/ui/agent-ui"
     },
     {
+      "path": "pkgs.ts/ui/agent-ui-shadcn"
+    },
+    {
       "path": "pkgs.ts/ui/chat-transport-rpc"
     },
     {

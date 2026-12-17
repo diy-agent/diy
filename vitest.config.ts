@@ -24,6 +24,7 @@ export default defineConfig({
         'pkgs.ts/agent/tools',
         'pkgs.ts/ui/chat-core',
         'pkgs.ts/ui/agent-ui',
+        'pkgs.ts/ui/agent-ui-shadcn',
         'pkgs.ts/ui/chat-transport-rpc',
         'pkgs.ts/ui/entity-chat',
         'pkgs.ts/agent/entity-runtime',
