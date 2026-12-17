@@ -13,6 +13,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 
 import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
 
+import { AgentComposer } from './composer';
 import { getFenceRenderer, splitFences } from './fences';
 import { useAgent } from './hooks';
 
@@ -43,15 +44,7 @@ export interface AgentChatProps {
 
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
     const { items, running, streaming, send, stop, answerAsk } = useAgent();
-    const [draft, setDraft] = useState('');
     const slots = props.slots;
-
-    const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-        event.preventDefault();
-        const text = draft;
-        setDraft('');
-        void send(text);
-    };
 
     return (
         <div className="agent-chat" data-running={running ? 'true' : 'false'}>
@@ -68,22 +61,12 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
             {slots?.composer !== undefined ? (
                 slots.composer({ send, stop, running })
             ) : (
-                <form className="agent-chat-composer" onSubmit={onSubmit}>
-                    <input
-                        value={draft}
-                        onChange={(event) => setDraft(event.target.value)}
-                        placeholder={props.placeholder ?? '说点什么…'}
-                        aria-label="消息"
-                    />
-                    <button type="submit" disabled={running}>
-                        发送
-                    </button>
-                    {running ? (
-                        <button type="button" onClick={() => void stop()}>
-                            停止
-                        </button>
-                    ) : null}
-                </form>
+                <AgentComposer
+                    onSend={send}
+                    onStop={stop}
+                    running={running}
+                    {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+                />
             )}
         </div>
     );

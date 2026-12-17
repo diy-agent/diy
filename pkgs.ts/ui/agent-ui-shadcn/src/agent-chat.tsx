@@ -12,6 +12,8 @@ import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agen
 import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
 import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
 
+import { AgentComposerShadcn } from './composer';
+
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     slots?: AgentChatSlots;
     className?: string;
@@ -27,7 +29,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         ask: ({ item, answer }) => <AskCard item={item} answer={answer} />,
         notice: ({ item }) => <NoticeLine item={item} />,
         composer: ({ send, stop, running }) => (
-            <Composer send={send} stop={stop} running={running} placeholder={props.placeholder} />
+            <AgentComposerShadcn onSend={send} onStop={stop} running={running} placeholder={props.placeholder} />
         ),
         ...props.slots,
     };
@@ -281,40 +283,6 @@ function AskCard({ item, answer }: { item: AgentItem; answer(value: AgentAskAnsw
                     提交
                 </Button>
             )}
-        </form>
-    );
-}
-
-function Composer(props: {
-    send(text: string): Promise<void>;
-    stop(): Promise<void>;
-    running: boolean;
-    placeholder?: string;
-}): ReactNode {
-    const [draft, setDraft] = useState('');
-    const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
-        event.preventDefault();
-        if (props.running) return;
-        const text = draft;
-        setDraft('');
-        void props.send(text);
-    };
-    return (
-        <form onSubmit={onSubmit} className="flex items-center gap-2">
-            <Input
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder={props.placeholder ?? '说点什么…'}
-                aria-label="消息"
-            />
-            <Button type="submit" disabled={props.running}>
-                发送
-            </Button>
-            {props.running ? (
-                <Button type="button" variant="outline" onClick={() => void props.stop()}>
-                    停止
-                </Button>
-            ) : null}
         </form>
     );
 }

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from '@diy-agent/agent-client';
 import type { AgentSnapshot } from '@diy-agent/agent-protocol';
 import { AgentProvider, clearFenceRenderers, registerFenceRenderer } from '@diy-agent/agent-ui';
-import { AgentChatShadcn } from '@diy-agent/agent-ui-shadcn';
+import { AgentChatShadcn, AgentComposerShadcn } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
     threadId: 'demo',
@@ -34,6 +34,18 @@ describe('AgentChatShadcn（shadcn 皮肤）', () => {
         expect(html).toContain('data-role="bot"');
         expect(html).toContain('发送');
         expect(html).toContain('aria-label="消息"');
+        expect(html).toContain('<textarea');
+    });
+
+    it('AgentComposerShadcn：Textarea + 发送/停止 + extras', () => {
+        const html = renderToStaticMarkup(
+            <AgentComposerShadcn onSend={() => {}} onStop={() => {}} running extras={<span data-extras>模型</span>} />,
+        );
+        expect(html).toContain('<textarea');
+        expect(html).toContain('aria-label="消息"');
+        expect(html).toContain('发送');
+        expect(html).toContain('停止');
+        expect(html).toContain('data-extras');
     });
 });
 
