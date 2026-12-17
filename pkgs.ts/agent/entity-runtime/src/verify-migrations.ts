@@ -109,8 +109,8 @@ const CHECKS: Check[] = [
          * 历史调试行会留在这里（记录表本来就没有外键）。
          */
         sql: `SELECT COUNT(*) AS n FROM chat_entries i
-              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.entity_id)
-                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.entity_id)`,
+              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.chat_id)
+                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.chat_id)`,
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
@@ -147,7 +147,7 @@ const CHECKS: Check[] = [
               WHERE json_extract(re.entry,'$.kind') = 'conclusion'
                 AND NOT EXISTS (
                   SELECT 1 FROM chat_entries ei
-                  WHERE ei.entity_id = re.entity_id
+                  WHERE ei.chat_id = re.entity_id
                     AND json_extract(ei.item,'$.id') =
                         'c-' || json_extract(re.entry,'$.turnId') || '-' || json_extract(re.entry,'$.botId')
                 )`,
@@ -162,7 +162,7 @@ const CHECKS: Check[] = [
                 AND json_extract(re.entry,'$.messageId') IS NOT NULL
                 AND EXISTS (
                   SELECT 1 FROM chat_entries ei
-                  WHERE ei.entity_id = re.entity_id
+                  WHERE ei.chat_id = re.entity_id
                     AND json_extract(ei.item,'$.id') = json_extract(re.entry,'$.messageId')
                     AND json_extract(ei.item,'$.notify') IS NULL
                 )`,

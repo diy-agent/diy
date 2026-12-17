@@ -31,6 +31,29 @@ function taskInput(id: string, extra: Partial<TaskInput> = {}): TaskInput {
     };
 }
 
+/** 118 的逆操作（测试专用）：把 chat_entries 摆回 (seq, entity_id, item, at) + 7 条表达式索引 */
+function rollbackChatEntriesColumns(db: DatabaseSync): void {
+    const cols = (db.prepare('PRAGMA table_info(chat_entries)').all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes('item_id')) return;
+    for (const name of [
+        'chat_entries_chat_seq', 'chat_entries_chat_at', 'chat_entries_author_seq', 'chat_entries_chat_role',
+        'chat_entries_fact_owner_seq', 'chat_entries_interrupted', 'chat_entries_item_id',
+    ]) db.exec(`DROP INDEX IF EXISTS ${name}`);
+    for (const col of ['item_id', 'type', 'scope', 'status', 'turn', 'turn_id', 'author_id', 'author_role']) {
+        db.exec(`ALTER TABLE chat_entries DROP COLUMN ${col}`);
+    }
+    if (cols.includes('chat_id')) db.exec('ALTER TABLE chat_entries RENAME COLUMN chat_id TO entity_id');
+    db.exec(`
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_seq ON chat_entries(entity_id, seq);
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_at ON chat_entries(entity_id, at);
+        CREATE INDEX IF NOT EXISTS chat_entries_author_seq ON chat_entries(entity_id, json_extract(item, '$.author.id'), seq) WHERE json_extract(item, '$.author.id') IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS chat_entries_fact_owner_seq ON chat_entries(entity_id, COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')), seq) WHERE json_extract(item, '$.author.id') IS NULL AND json_extract(item, '$.type') IN ('notice', 'error');
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_role ON chat_entries(entity_id, json_extract(item, '$.type'), json_extract(item, '$.author.role'), seq) WHERE json_extract(item, '$.type') = 'chat';
+        CREATE INDEX IF NOT EXISTS chat_entries_interrupted ON chat_entries(entity_id, json_extract(item, '$.turnId'), json_extract(item, '$.data.botId')) WHERE json_extract(item, '$.data.kind') = 'interrupted';
+        CREATE INDEX IF NOT EXISTS chat_entries_item_id ON chat_entries(json_extract(item, '$.id')) WHERE json_extract(item, '$.id') IS NOT NULL;
+    `);
+}
+
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
@@ -57,7 +80,8 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id = 'table-prefix'").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns')").run();
+    rollbackChatEntriesColumns(db);
     for (const [oldName, newName] of tables) {
         if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
     }
@@ -381,19 +405,24 @@ describe('任务日志（journal）', () => {
             .run('ask-1', chat.id, 100, JSON.stringify({ questions: [] }), 'pending');
         store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
         store.db
-            .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
+            .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
             .run(chat.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
 
         store.deleteChat(chat.id);
 
-        const left = (table: string): number =>
+        const left = (table: string, key = 'entity_id'): number =>
             Number(
-                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE entity_id = ?`).get(chat.id) as {
+                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key} = ?`).get(chat.id) as {
                     n: number;
                 }).n,
             );
         // 记录表无外键（2026-12-12，u272）：漏一张就是删了房还在库里留下行，自检会报
-        expect(['chat_entries', 'agent_turns', 'chat_asks', 'chat_deliveries'].map((table) => [table, left(table)])).toEqual([
+        expect([
+            ['chat_entries', left('chat_entries', 'chat_id')],
+            ['agent_turns', left('agent_turns')],
+            ['chat_asks', left('chat_asks')],
+            ['chat_deliveries', left('chat_deliveries')],
+        ]).toEqual([
             ['chat_entries', 0],
             ['agent_turns', 0],
             ['chat_asks', 0],
@@ -915,7 +944,7 @@ describe('unit（需求账本树的节点）', () => {
         const plan = (
             store.db
                 .prepare(
-                    "EXPLAIN QUERY PLAN SELECT seq, item FROM chat_entries WHERE json_extract(item, '$.id') IN (?)",
+                    'EXPLAIN QUERY PLAN SELECT seq, item FROM chat_entries WHERE item_id IN (?)',
                 )
                 .all('u-1') as Array<{ detail: string }>
         )
@@ -1013,9 +1042,9 @@ describe('分组查询走表达式索引', () => {
     // 下面两条 SQL 是 db.ts 里 lastItemPerBot / lastFactPerTurn 的逐字副本 ——
     // 实现里的 SQL 改了这里要同步，否则断言会变成假绿。
     const LAST_ITEM_PER_BOT =
-        "SELECT entity_id, MAX(seq) AS seq, item FROM chat_entries WHERE json_extract(item, '$.author.id') IS NOT NULL GROUP BY entity_id, json_extract(item, '$.author.id')";
+        'SELECT chat_id, MAX(seq) AS seq, item FROM chat_entries WHERE author_id IS NOT NULL GROUP BY chat_id, author_id';
     const LAST_FACT_PER_TURN =
-        "SELECT entity_id, COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')) AS owner, MAX(seq) AS seq, item FROM chat_entries WHERE json_extract(item, '$.author.id') IS NULL AND json_extract(item, '$.type') IN ('notice','error') GROUP BY entity_id, COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId'))";
+        "SELECT chat_id, COALESCE(json_extract(item, '$.data.botId'), turn_id) AS owner, MAX(seq) AS seq, item FROM chat_entries WHERE author_id IS NULL AND type IN ('notice','error') GROUP BY chat_id, COALESCE(json_extract(item, '$.data.botId'), turn_id)";
 
     /** 查询计划里命中了哪条索引（全表扫的 detail 里不会出现索引名） */
     const planOf = (store: ReturnType<typeof openStore>, sql: string): string =>
@@ -1039,7 +1068,7 @@ describe('分组查询走表达式索引', () => {
     });
 
     const DELETE_INTERRUPTED =
-        "DELETE FROM chat_entries WHERE entity_id = ? AND json_extract(item, '$.data.kind') = 'interrupted' AND json_extract(item, '$.turnId') = ? AND json_extract(item, '$.data.botId') = ?";
+        "DELETE FROM chat_entries WHERE chat_id = ? AND json_extract(item, '$.data.kind') = 'interrupted' AND turn_id = ? AND json_extract(item, '$.data.botId') = ?";
 
     it('lastFactPerTurn 走 chat_entries_fact_owner_seq', () => {
         const store = openTestStore(':memory:');

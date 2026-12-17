@@ -78,9 +78,9 @@ describe('lastHumanChatAt', () => {
             store.db
                 .prepare(
                     'EXPLAIN QUERY PLAN SELECT at FROM chat_entries ' +
-                        'WHERE entity_id = ? ' +
-                        "AND json_extract(item, '$.type') = 'chat' " +
-                        "AND json_extract(item, '$.author.role') = 'human' " +
+                        'WHERE chat_id = ? ' +
+                        "AND type = 'chat' " +
+                        "AND author_role = 'human' " +
                         'ORDER BY seq DESC LIMIT 1',
                 )
                 .all(CHAT) as Array<{ detail: string }>

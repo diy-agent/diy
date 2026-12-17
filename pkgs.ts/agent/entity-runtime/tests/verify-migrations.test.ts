@@ -102,7 +102,7 @@ describe('迁移后自检（verify-migrations）', () => {
     it('记录表孤儿行只报 warn，不拦启动', () => {
         const first = openTestStore(file);
         first.db
-            .prepare('INSERT INTO chat_entries (entity_id, seq, at, item) VALUES (?,?,?,?)')
+            .prepare('INSERT INTO chat_entries (chat_id, seq, at, item) VALUES (?,?,?,?)')
             .run('proj:nowhere', 1, 1, JSON.stringify({ type: 'chat' }));
         first.db.close();
 
@@ -199,7 +199,7 @@ describe('迁移后自检（verify-migrations）', () => {
                     }),
                 );
             store.db
-                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
+                .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
                 .run(
                     TEST_PROJECT_ID,
                     JSON.stringify({ id: 'c-turn-x-bot-x', type: 'chat', scope: 'trace', data: { text: '有 item 了' } }),
@@ -233,7 +233,7 @@ describe('迁移后自检（verify-migrations）', () => {
                     }),
                 );
             store.db
-                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
+                .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
                 .run(
                     TEST_PROJECT_ID,
                     JSON.stringify({ id: 'u-notify-1', type: 'chat', data: { text: '账本新增了一条需求' } }),
