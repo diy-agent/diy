@@ -106,6 +106,22 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/agent-runtime": {
+      "name": "@diy-agent/agent-runtime",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/protocol": "*",
+        "ai": "^7.0.173",
+      },
+      "devDependencies": {
+        "@ai-sdk/provider": "^4.0.38",
+        "vitest": "^4.1.10",
+        "zod": "^4.2.0",
+      },
+    },
     "pkgs.ts/agent/agents-chain": {
       "name": "@diy-agent/agents-chain",
       "version": "0.1.0",
@@ -622,6 +638,8 @@
     "@diy-agent/agent": ["@diy-agent/agent@workspace:pkgs.ts/agent/agent"],
 
     "@diy-agent/agent-protocol": ["@diy-agent/agent-protocol@workspace:pkgs.ts/agent/agent-protocol"],
+
+    "@diy-agent/agent-runtime": ["@diy-agent/agent-runtime@workspace:pkgs.ts/agent/agent-runtime"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
 

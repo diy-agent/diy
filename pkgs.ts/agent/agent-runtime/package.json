@@ -1,0 +1,30 @@
+{
+    "name": "@diy-agent/agent-runtime",
+    "version": "0.0.1",
+    "private": true,
+    "description": "agent 轻量化组件的服务端 api：createAgentRuntime + handler（HTTP/NDJSON）+ AgentAdapter（Observable）/ AgentStore + createSafeAgent。不依赖 React / apps / diy2 域",
+    "type": "module",
+    "scripts": {
+        "test": "vitest run"
+    },
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/protocol": "*",
+        "ai": "^7.0.173"
+    },
+    "devDependencies": {
+        "@ai-sdk/provider": "^4.0.38",
+        "vitest": "^4.1.10",
+        "zod": "^4.2.0"
+    }
+}
