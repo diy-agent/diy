@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from '@diy-agent/agent-client';
 import type { AgentSnapshot } from '@diy-agent/agent-protocol';
 import { AgentProvider, clearFenceRenderers, registerFenceRenderer } from '@diy-agent/agent-ui';
-import { AgentChatShadcn, AgentComposerShadcn } from '@diy-agent/agent-ui-shadcn';
+import { AgentChatShadcn, AgentComposerShadcn, AgentTracePanel, StepCard } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
     threadId: 'demo',
@@ -149,5 +149,58 @@ describe('AgentChatShadcn：皮肤槽位补齐', () => {
         } finally {
             clearFenceRenderers();
         }
+    });
+});
+
+describe('执行视图（shadcn 皮肤）', () => {
+    it('AgentChatShadcn 渲染 step 条目（StepCard）', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'step-r1-0',
+                    seq: 1,
+                    at: 1,
+                    type: 'step',
+                    status: 'done',
+                    data: { stepInfo: { step: 0, modelKey: 'm', usage: { inputTokens: 10, outputTokens: 5 }, durationMs: 12, status: 'ok' } },
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChatShadcn />
+            </AgentProvider>,
+        );
+        expect(html).toContain('步骤 0');
+        expect(html).toContain('in 10 / out 5 tokens');
+        expect(html).toContain('12ms');
+    });
+
+    it('StepCard 渲染错误状态；AgentTracePanel 按 seq 列出 step + tool，空态给一句', () => {
+        const failed = renderToStaticMarkup(<StepCard info={{ step: 2, status: 'error' }} />);
+        expect(failed).toContain('步骤 2');
+        expect(failed).toContain('错误');
+
+        const items: AgentSnapshot['items'] = [
+            { id: 'step-0', seq: 2, at: 2, type: 'step', status: 'done', data: { stepInfo: { step: 0, modelKey: 'm' } } },
+            {
+                id: 'tool-c1',
+                seq: 3,
+                at: 3,
+                type: 'tool',
+                status: 'done',
+                data: { callId: 'c1', name: 'lookup', input: {}, output: {} },
+            },
+            { id: 'chat-1', seq: 1, at: 1, type: 'chat', text: 'hi' },
+        ];
+        const panel = renderToStaticMarkup(<AgentTracePanel items={items} />);
+        expect(panel).toContain('agent-trace-panel');
+        expect(panel).toContain('步骤 0');
+        expect(panel).toContain('lookup');
+        expect(panel.indexOf('步骤 0')).toBeLessThan(panel.indexOf('lookup'));
+
+        expect(renderToStaticMarkup(<AgentTracePanel items={[]} />)).toContain('还没有执行明细');
     });
 });

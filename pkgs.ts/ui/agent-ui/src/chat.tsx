@@ -11,7 +11,7 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
 import { AgentComposer } from './composer';
 import { getFenceRenderer, splitFences } from './fences';
@@ -32,6 +32,8 @@ export interface AgentChatSlots {
     ask?(props: { item: AgentItem; answer(answer: AgentAskAnswer): Promise<void> }): ReactNode;
     /** notice 条目 */
     notice?(props: { item: AgentItem }): ReactNode;
+    /** step 明细条目（执行视图） */
+    step?(props: { item: AgentItem }): ReactNode;
     /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
     composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
 }
@@ -95,6 +97,8 @@ function renderItem(
             );
         case 'notice':
             return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
+        case 'step':
+            return slots?.step !== undefined ? slots.step({ item }) : <StepDefault item={item} />;
         default:
             return null;
     }
@@ -187,6 +191,26 @@ function ToolDefault({ item }: { item: AgentItem }): ReactNode {
 
 function NoticeDefault({ item }: { item: AgentItem }): ReactNode {
     return <div className="agent-notice">{item.text ?? ''}</div>;
+}
+
+/** 无皮肤步骤明细：<details> 摘要（步骤序号 / 模型 / 用量 / 耗时 / 状态）+ JSON 详情 */
+function StepDefault({ item }: { item: AgentItem }): ReactNode {
+    const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+    const step = typeof info?.step === 'number' ? String(info.step) : '?';
+    const usage = info?.usage;
+    const parts = [`步骤 ${step}`];
+    if (info?.modelKey !== undefined) parts.push(info.modelKey);
+    if (usage !== undefined && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
+        parts.push(`输入 ${String(usage.inputTokens ?? '?')} / 输出 ${String(usage.outputTokens ?? '?')} tokens`);
+    }
+    if (info?.durationMs !== undefined) parts.push(`${String(info.durationMs)}ms`);
+    if (info?.status !== undefined) parts.push(info.status);
+    return (
+        <details className="agent-step" data-status={info?.status ?? 'ok'}>
+            <summary>{parts.join(' · ')}</summary>
+            <pre className="agent-step-detail">{JSON.stringify(info ?? {}, null, 2)}</pre>
+        </details>
+    );
 }
 
 /** 无皮肤提问卡：choice（选项）/ text（输入）/ form（字段）→ 提交（answerAsk） */

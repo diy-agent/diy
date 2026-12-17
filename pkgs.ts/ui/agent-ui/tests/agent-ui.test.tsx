@@ -20,6 +20,7 @@ import {
     fromSnapshot,
     registerFenceRenderer,
     splitFences,
+    stepsOf,
     useAgent,
 } from '@diy-agent/agent-ui';
 
@@ -333,5 +334,49 @@ describe('splitFences', () => {
         ]);
         expect(splitFences('a\n```ts\nxx')).toEqual([{ kind: 'text', text: 'a\n```ts\nxx' }]);
         expect(splitFences('纯文本')).toEqual([{ kind: 'text', text: '纯文本' }]);
+    });
+});
+
+describe('stepsOf + step 条目默认渲染', () => {
+    it('stepsOf：只取 type=step 的 data.stepInfo，按 step 升序', () => {
+        const items = [
+            { id: 's1', seq: 1, at: 1, type: 'step', data: { stepInfo: { step: 1, modelKey: 'm' } } },
+            { id: 'c1', seq: 2, at: 2, type: 'chat', text: 'hi' },
+            { id: 's0', seq: 3, at: 3, type: 'step', data: { stepInfo: { step: 0, modelKey: 'm' } } },
+            { id: 'bad', seq: 4, at: 4, type: 'step', data: {} },
+        ] as unknown as AgentSnapshot['items'];
+        expect(stepsOf(items).map((info) => info.step)).toEqual([0, 1]);
+    });
+
+    it('AgentChat 默认渲染 step 条目（步骤序号 / 模型 / 用量 / 耗时）；slots.step 可接管', () => {
+        const snap: AgentSnapshot = {
+            ...SNAPSHOT,
+            items: [
+                {
+                    id: 'step-r1-0',
+                    seq: 1,
+                    at: 1,
+                    type: 'step',
+                    status: 'done',
+                    data: { stepInfo: { step: 0, modelKey: 'm', usage: { inputTokens: 10, outputTokens: 5 }, durationMs: 12, status: 'ok' } },
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat />
+            </AgentProvider>,
+        );
+        expect(html).toContain('agent-step');
+        expect(html).toContain('步骤 0');
+        expect(html).toContain('输入 10 / 输出 5 tokens');
+        expect(html).toContain('12ms');
+
+        const custom = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat slots={{ step: ({ item }) => <b>S:{item.id}</b> }} />
+            </AgentProvider>,
+        );
+        expect(custom).toContain('S:step-r1-0');
     });
 });

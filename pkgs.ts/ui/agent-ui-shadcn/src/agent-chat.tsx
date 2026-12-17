@@ -8,11 +8,12 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
 import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 import { AgentComposerShadcn } from './composer';
+import { StepCard } from './trace';
 
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     slots?: AgentChatSlots;
@@ -28,6 +29,10 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         tool: ({ item }) => <ToolCard item={item} />,
         ask: ({ item, answer }) => <AskCard item={item} answer={answer} />,
         notice: ({ item }) => <NoticeLine item={item} />,
+        step: ({ item }) => {
+            const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+            return info === undefined ? null : <StepCard info={info} />;
+        },
         composer: ({ send, stop, running }) => (
             <AgentComposerShadcn onSend={send} onStop={stop} running={running} placeholder={props.placeholder} />
         ),

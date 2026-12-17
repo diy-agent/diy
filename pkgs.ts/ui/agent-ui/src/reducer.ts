@@ -16,6 +16,7 @@ import type {
     AgentEvent,
     AgentItem,
     AgentSnapshot,
+    AgentStepInfo,
 } from '@diy-agent/agent-protocol';
 
 export interface ConversationState {
@@ -188,4 +189,15 @@ export function applyLocalAskAnswer(
         item.id === id ? { ...item, status: 'done' as const, data: { ...item.data, answer } } : item,
     );
     return { ...state, items, asks: state.asks.filter((ask) => ask.id !== askId) };
+}
+
+/** 执行视图：从 items 里取 step 明细（type === 'step' 的 data.stepInfo），按 step 升序 */
+export function stepsOf(items: readonly AgentItem[]): AgentStepInfo[] {
+    const steps: AgentStepInfo[] = [];
+    for (const item of items) {
+        if (item.type !== 'step') continue;
+        const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+        if (info !== undefined && typeof info.step === 'number') steps.push(info);
+    }
+    return steps.sort((a, b) => a.step - b.step);
 }
