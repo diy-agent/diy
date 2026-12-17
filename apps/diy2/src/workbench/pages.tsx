@@ -11,17 +11,14 @@
 // 所以折叠入口只能长在区域自己身上：不存在的区域没有条可收，也不该有开关。
 //
 // 第三个模板 `generic` 兜的不是「以后再说」，而是一个**安全边界**：`Chat.type` 是开放
-// 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页，详情区拿 `TaskPanel`
-// 渲染一个非任务房间 —— 那一按保存就写 `title`、清 `desc`，把别的容器的数据改脏。
-// 未知类型只配一个只读信息卡。
+// 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页。
+// 未知类型只配一个只读信息卡（任务页 2026-12-16 起也没有任务详情了）。
 
 import {
     addressOf,
     EntityChatApp,
     navigate,
     ChatStatusBoard,
-    TaskPanel,
-    ArtifactsView,
     UnitBoardView,
     useAddress,
     useSelectedChat,
@@ -39,7 +36,6 @@ import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } 
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
 import { UsageView } from './UsageView';
-import { TaskBotsView } from './TaskBots';
 
 // ── 页模板：位置写死，尺寸可拖 ───────────────────────────────────────────────────
 //
@@ -73,7 +69,8 @@ const taskPage = definePage({
     center: conversation(),
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
-        area('detail', { slot: 'left', title: '任务详情', size: 320, min: 240 }),
+        // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）
+        area('detail', { slot: 'left', title: '目标', size: 320, min: 240 }),
         // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
         area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
@@ -204,7 +201,6 @@ function ChatBody() {
         <div className="wb-chat">
             <EntityChatApp
                 sidebar={false}
-                taskPanel={false}
                 bar="host"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
@@ -230,7 +226,6 @@ function TraceBody() {
         <div className="wb-chat">
             <EntityChatApp
                 sidebar={false}
-                taskPanel={false}
                 bar="host"
                 view="trace"
                 onOpenModelSettings={openModelSettings}
@@ -282,21 +277,6 @@ function SettingsBody() {
                     <ModelConfigView />
                 )}
             </div>
-        </div>
-    );
-}
-
-/**
- * 任务详情。TaskPanel 自带 `w-[340px]`，在区域里换成 100%（见 workbench.css 的 `.wb-fill`）：
- * 固定宽度 + 区域固定宽度是两套真源，窄了溢出、宽了留白。
- *
- * **不传 `onClose`**：面板右上角自带一个 X，与区域的折叠按钮位置重叠且动作相同
- * （都是把这块收起来）。收起归布局管，内容不再自带第二个入口。
- */
-function TaskDetail({ chat }: { chat: Chat }) {
-    return (
-        <div className="wb-fill">
-            <TaskPanel chat={chat} />
         </div>
     );
 }
@@ -355,17 +335,15 @@ function InfoCard({ chat }: { chat: Chat }) {
 }
 
 /**
- * 详情区：任务页给真任务面板，其它页给只读信息卡。
+ * 详情区：只给项目页 / 未知类型页一个只读信息卡。
  *
- * 判据用 `page.type`（页模板）而不是 `chat.type` —— 页模板是 `pageFor` 算出来的，
- * 同一个房间将来可能被别的东西覆盖成另一页；两处各判一次迟早对不上。未知类型
- * 落到 generic 页，自然拿到信息卡，不会拿到一个会写数据的任务面板。
+ * 2026-12-16 u23 用户裁：「彻底删除任务详情、相关任务等字段，把任务简化成 chat 聊天的概念」——
+ * 任务页不再有详情视图，只有对话 + 目标（批次账本）；信息卡只留给非任务房间。
  */
 function DetailArea() {
-    const api = useWb();
     const chat = useSelectedChat();
     if (!chat) return <Empty>没有选中房间</Empty>;
-    return api.page.type === 'task' ? <TaskDetail chat={chat} /> : <InfoCard chat={chat} />;
+    return <InfoCard chat={chat} />;
 }
 
 /**
@@ -462,22 +440,6 @@ function Empty({ children }: { children: string }) {
     return <div className="wb-empty">{children}</div>;
 }
 
-/**
- * 产物：整个任务的产物清单（2026-11-30 用户裁：单独一页，默认列表，可切按归属/种类/路径/卡片）。
- *
- * 为什么不能只挂在需求详情里：一条 lab 地址要「目标 → 某条需求 → 产物块」三次点击才看得到，
- * 而它往往是**整个任务共用**的东西 —— 层级太低等于找不到。
- */
-function ArtifactsBody() {
-    const chat = useSelectedChat();
-    if (!chat) return <Empty>没有选中房间</Empty>;
-    return (
-        <div className="wb-fill">
-            <ArtifactsView chat={chat} />
-        </div>
-    );
-}
-
 export const wbViews = [
     defineView({
         id: 'units',
@@ -495,24 +457,15 @@ export const wbViews = [
             return true;
         },
     }),
+    // 详情只在项目页 / 未知类型页给只读信息卡（任务页 2026-12-16 u23：没有任务详情了）
     defineView({
         id: 'detail',
         title: '详情',
         placement: {
-            task: { area: 'detail' },
             project: { area: 'detail' },
             generic: { area: 'detail' },
         },
         render: () => <DetailArea />,
-    }),
-    // 任务左栏的「工作流」：这个任务跑过的 run 卡片（点一张 → 宿主的子 URL + 中间对话 tab）
-    // 任务左栏的「Bot」：这个任务相关的 bot（助手 + 工作流步骤 bot）与它们的模型
-    // （2026-12-04 用户：bot 列表是新东西，列到左栏；组件复用会话面的头像与模型 chip）
-    defineView({
-        id: 'task-bots',
-        title: 'Bot',
-        placement: { task: { area: 'detail' } },
-        render: () => <TaskBotsView />,
     }),
     defineView({
         id: 'chat',
@@ -523,18 +476,6 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <ChatBody />,
-    }),
-    // 产物与对话并列（2026-11-30 用户：「产物卡 tab 挪到聊天 tab 里」）：
-    // 它是「这一轮产出了什么」的旁注，和对话一起看；放左侧详情列会让人以为它是账本的一部分。
-    // 排在 chat 之后：对话仍是打开房间时选中的那个。
-    defineView({
-        id: 'artifacts',
-        title: '产物',
-        placement: {
-            task: { area: 'conversation' },
-            project: { area: 'conversation' },
-        },
-        render: () => <ArtifactsBody />,
     }),
     // 执行：同一份会话的「运行机制」看法（u30）。排行末位：对话仍是打开房间时选中的那个。
     defineView({

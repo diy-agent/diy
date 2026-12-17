@@ -1426,31 +1426,6 @@ export const actions = {
     },
 
     /**
-     * 建一条实体关系（相关性 / 阻塞 / 重复）。失败亮全局错误并抛给调用方，
-     * 面板据此保留选择、不假装成功。
-     */
-    addLink(id: string, to: string, kind: string): Promise<void> {
-        return client.links
-            .add(id, to, kind)
-            .then(() => undefined)
-            .catch((error: unknown) => {
-                emit({ ...state, error: `建立关系失败：${messageOf(error)}` });
-                throw error;
-            });
-    },
-
-    /** 删一条关系（服务端幂等：删不存在的也返回 ok） */
-    removeLink(id: string, to: string, kind: string): Promise<void> {
-        return client.links
-            .remove(id, to, kind)
-            .then(() => undefined)
-            .catch((error: unknown) => {
-                emit({ ...state, error: `取消关系失败：${messageOf(error)}` });
-                throw error;
-            });
-    },
-
-    /**
      * 给某个房间的 bot 换模型。
      *
      * 老实现走的是 `chats.update({ modelKey })` —— 而服务端那个 handler 从来**没落过**

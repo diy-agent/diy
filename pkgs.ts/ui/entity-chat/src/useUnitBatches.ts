@@ -1,9 +1,8 @@
-// useUnitBatches —— 账本的**批次历史**（含已收的批）数据源。
+// useUnitBatches —— 账本的**全部批次**（prep / active / closed）数据源。
 //
-// 为什么单独一个 hook（2026-12-13，u13）：`units.list` 只带**当前那一批**，而人还要能回头看
-// 「上一批做了啥、当时提了什么意见」—— 那在 `units.batch.list`（RPC 早就有，之前零调用方）。
-// 历史是「按需看一眼」的量，但折叠行上要显示条数，所以默认就拉一次、跟着 5 秒轮询走
-// （一次索引查询，比轮询整棵树便宜）。
+// 2026-12-16 批次为中心：`units.list` 只带 units 行，批次（含准备批 prep 与已收的）走
+// 新 `batches.list` 域一次拉全 —— 界面上「未完成批次」就是这里不在 closed 的那些。
+// 历史是「按需看一眼」的量，但折叠行上要显示条数，所以默认就拉一次、跟着 5 秒轮询走。
 import * as React from 'react';
 
 import { diy2 } from './store';
@@ -19,7 +18,7 @@ export function useUnitBatches(chatId: string, enabled = true): { batches: UnitB
         if (!enabled) return;
         let alive = true;
         const load = (): void => {
-            void diy2.units.batches
+            void diy2.batches
                 .list(chatId)
                 .then((body) => {
                     if (!alive) return;

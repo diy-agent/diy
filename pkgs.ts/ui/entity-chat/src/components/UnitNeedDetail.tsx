@@ -14,18 +14,15 @@
 //
 // 2026-12-13 用户裁「去掉档案需求这个概念」：原来的「源码 / 决策 / 日志」三块一并撤掉
 // （源码那套本来就是库行的投影 —— 投影会补缺省值、换字段名，拿它当「原文」等于让人以为库里就长这样）。
-import { ChevronRight, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
 
 
-import type { UnitArtifact, UnitDetailView } from '@diy-agent/chat-transport-rpc';
+import type { UnitDetailView } from '@diy-agent/chat-transport-rpc';
 import { diy2 } from '../store';
 import { useUnitDetail } from '../useUnitDetail';
-import { useChatArtifacts } from '../useUnitArtifacts';
-import { ArtifactRow } from './ArtifactRow';
-import { unitStatusMeta } from './unitStatus';
 
 function fmtTime(at: number): string {
     const date = new Date(at);
@@ -58,41 +55,6 @@ function Block({
     );
 }
 
-/**
- * 折叠行：**一行**说清「这里有一批东西」+ 数量，点开才铺（产物 / 子项）。
- * 2026-12-09 用户裁：它们不该各占一个带框的块 —— 那是把详情做成了一张表。
- */
-function FoldRow({
-    label,
-    meta,
-    children,
-}: {
-    label: string;
-    meta: string;
-    children: React.ReactNode;
-}): React.JSX.Element {
-    const [open, setOpen] = React.useState(false);
-    return (
-        <div className="rounded border border-border">
-            <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => setOpen((prev) => !prev)}
-                className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-[11px] hover:bg-muted/40"
-            >
-                <ChevronRight
-                    className={`size-3 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-90' : ''}`}
-                />
-                <span className="text-foreground">{label}</span>
-                <span className="ml-auto tabular-nums text-muted-foreground">{meta}</span>
-            </button>
-            {/* 收起时只隐藏、不卸 —— 两个理由：切来切去不丢滚动位置；
-                静态渲染的测试（renderToStaticMarkup）也能断言里面到底有没有东西。 */}
-            <div className={`border-t border-border px-1 py-1 ${open ? '' : 'hidden'}`}>{children}</div>
-        </div>
-    );
-}
-
 export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: string }): React.JSX.Element {
     /* 需求正文的人工编辑（2026-12-10 用户裁：「需求变为可以人工修改」）—— 只在这一处开写口 */
     const [editing, setEditing] = React.useState(false);
@@ -100,10 +62,6 @@ export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: str
     const [saving, setSaving] = React.useState(false);
     const [editError, setEditError] = React.useState<string | null>(null);
     const { detail, error } = useUnitDetail(chatId, unitId);
-    // 只拿自己的那几条；任务级（unitId = ''）在这里只报个数，不重复铺（2026-11-29 用户报「每个 goal 里都有一样的产物」）
-    const { rows: allArtifacts } = useChatArtifacts(chatId);
-    const artifacts = allArtifacts.filter((artifact) => artifact.unitId === unitId);
-    const chatLevelCount = allArtifacts.filter((artifact) => artifact.unitId === '').length;
 
     return (
         <div className="flex min-h-0 flex-col gap-3 overflow-auto p-3">
@@ -186,24 +144,6 @@ export function UnitNeedDetail({ chatId, unitId }: { chatId: string; unitId: str
                         {/* 右侧不再重复「x/y 已验收」：卡面右上那颗胶囊就是它（2026-12-09 人评「同一个 0/1 出现两次」） */}
                         {/* 2026-12-12 用户：批次是容器 —— plan / todos / 验收都归批次，
                             需求卡只回答「要什么」；这两块从这里撤掉（批次卡上有）。 */}
-
-                        {artifacts.length > 0 && (
-                            <FoldRow label="产物" meta={`${artifacts.length} 项`}>
-                                <ul className="m-0 flex list-none flex-col p-0">
-                                    {artifacts.map((artifact) => (
-                                        <li key={artifact.id}>
-                                            <ArtifactRow artifact={artifact} />
-                                        </li>
-                                    ))}
-                                </ul>
-                            </FoldRow>
-                        )}
-
-                        {chatLevelCount > 0 && (
-                            <div className="text-xs text-muted-foreground">
-                                另有 {chatLevelCount} 条任务级产物（整个任务共用）—— 在「目标」页顶部「产物」里看
-                            </div>
-                        )}
 
                     </>
                 ))(detail)

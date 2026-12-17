@@ -302,17 +302,11 @@ describe('pageFor：未知类型不许掉进任务页', () => {
         expect(genericPage.center.id).toBe('conversation');
     });
 
-    it('任务页的左栏（detail）：目标 / 详情 / Bot / 工作流', () => {
-        // 需求账本树是任务本体的一部分（与正文同级），而「详情」已经在那；
-        // 两个 view 同一区域 = 界面自己长 tab，不需要新增区域 / 改模板约束。
-        // 「目标」在前（默认选中 = 数组首位）：账本是这一页最常看的东西。
-        // 依赖图（units-dag）随「不记执行规划」删掉；「文本」并进了「目标」做成源码开关
-        // （2026-11-25 裁：同一份数据的两种读法，不该摆成两个并列 tab）。
-        expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual([
-            'units',
-            'detail',
-            'task-bots',
-        ]);
+    it('任务页的左栏（detail）：只剩目标（批次账本）—— 任务详情 / Bot tab 已删（2026-12-16 u23）', () => {
+        // 用户裁：「彻底删除任务详情、相关任务等字段，把任务简化成 chat 聊天的概念，并去掉 BOT viewtab」
+        expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual(['units']);
+        // 产物 view 也已删（2026-12-16 u24）：对话区只剩 chat / trace
+        expect(viewsIn(wbViews, 'task', 'conversation').map((item) => item.id)).toEqual(['chat', 'trace']);
         // 项目没有内部拆分（unit 是 task 私有的轻实体）
         expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
     });
