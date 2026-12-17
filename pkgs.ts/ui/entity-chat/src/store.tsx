@@ -56,7 +56,7 @@ import { mergePendingAsks } from './pendingAsk';
 
 // 传输层唯一注入点：换 diy-rpc 时只改这一行
 let client = new RpcChatClient();
-/** 命令面出口：TaskPanel / drafts 用它（同一条 RPC 连接） */
+/** 命令面出口：drafts 等用它（同一条 RPC 连接） */
 export { client as diy2 };
 drafts.configure(client.drafts);
 
@@ -1421,31 +1421,6 @@ export const actions = {
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `保存失败：${messageOf(error)}` });
-                throw error;
-            });
-    },
-
-    /**
-     * 建一条实体关系（相关性 / 阻塞 / 重复）。失败亮全局错误并抛给调用方，
-     * 面板据此保留选择、不假装成功。
-     */
-    addLink(id: string, to: string, kind: string): Promise<void> {
-        return client.links
-            .add(id, to, kind)
-            .then(() => undefined)
-            .catch((error: unknown) => {
-                emit({ ...state, error: `建立关系失败：${messageOf(error)}` });
-                throw error;
-            });
-    },
-
-    /** 删一条关系（服务端幂等：删不存在的也返回 ok） */
-    removeLink(id: string, to: string, kind: string): Promise<void> {
-        return client.links
-            .remove(id, to, kind)
-            .then(() => undefined)
-            .catch((error: unknown) => {
-                emit({ ...state, error: `取消关系失败：${messageOf(error)}` });
                 throw error;
             });
     },

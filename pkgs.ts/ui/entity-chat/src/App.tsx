@@ -1,10 +1,8 @@
-import { PanelRight } from 'lucide-react';
 import * as React from 'react';
 
 import { SURFACES } from './surfaces/registry';
 import { ChatMenu, SurfaceTabs } from './components/ConversationBar';
 import { ComposerBar } from './components/ComposerBar';
-import { TaskPanel } from './components/TaskPanel';
 import { Sidebar } from './components/Sidebar';
 import { type Chat } from './model';
 import { actions, useError, useLoaded, useMarkChatRead, useSelectedChat } from './store';
@@ -31,36 +29,15 @@ const ConversationBar = React.memo(function ConversationBar({
     chat,
     onAddMember,
     onOpenSettings,
-    taskPanelOpen,
-    taskPanelShown,
-    onToggleTaskPanel,
 }: {
     chat: Chat;
     onAddMember?: (() => void) | undefined;
     onOpenSettings: () => void;
-    taskPanelOpen: boolean;
-    /** 宿主是否接管了右侧面板（接管后这个按钮不归本层画 —— 点了也没有本层面板可开） */
-    taskPanelShown: boolean;
-    onToggleTaskPanel: () => void;
 }) {
     return (
         <div className="flex items-center gap-1 border-b px-4 py-1.5">
             <SurfaceTabs />
             <span className="ml-auto flex shrink-0 items-center gap-1">
-                {taskPanelShown && chat.type === 'task' && (
-                    <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={onToggleTaskPanel}
-                        title="任务描述与正文"
-                        aria-label="任务面板"
-                        // 展开态靠 variant 的 aria-expanded 样式（不用再手拼 bg-muted）
-                        aria-expanded={taskPanelOpen}
-                        className="text-muted-foreground"
-                    >
-                        <PanelRight className="size-3.5" />
-                    </Button>
-                )}
                 <ChatMenu chat={chat} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
             </span>
         </div>
@@ -73,12 +50,12 @@ const ConversationBar = React.memo(function ConversationBar({
  * `sidebar: false` —— 宿主管导航（工作台把「有哪些房间」画在自己的左栏里，
  *   再让这一层画一遍就是两条侧栏，还各带一套宽度拖拽）；裁掉的是**壳**，
  *   不是能力：房间切换、新建、设置这些仍然由宿主通过 store 的钩子做。
- * `taskPanel: false` —— 宿主管右侧区域（把任务面板放进 dock 的 right area，
- *   尺寸/收起就是布局的一部分，不该在 view 内部再长一个自绘面板）。
+ *
+ * 2026-12-16 u23：任务面板（任务详情 / 相关任务）整套删掉了 —— 任务就是一个 chat 房间，
+ * 不再有自绘的详情面板。
  */
 export function App({
     sidebar = true,
-    taskPanel = true,
     bar = 'self',
     onManageRoles,
     onOpenModelSettings,
@@ -86,7 +63,6 @@ export function App({
     view,
 }: {
     sidebar?: boolean;
-    taskPanel?: boolean;
     /**
      * 会话区看哪一面（`chat` / `trace`）。
      *
@@ -143,8 +119,6 @@ export function App({
             return true;
         }
     });
-    /** 右侧「任务」面板（描述 / 正文）：只有 task 房间能开 */
-    const [taskPanelOpen, setTaskPanelOpen] = React.useState(false);
     // 传给侧栏的回调必须 stable：`Sidebar` 把它们放进 `useMemo` 的 host，再传给每一行；
     // 每次渲染新建一个函数，行上的 `React.memo` 就永远拦不住（props 比不等）。
     // useChatDialogs 返回的动作本身已经是 useCallback，直接透传即可。
@@ -153,8 +127,6 @@ export function App({
     const onCreateTask = openTask;
     const onRequestDelete = requestDelete;
     const onOpenSettings = openSettings;
-    const onToggleTaskPanel = React.useCallback(() => setTaskPanelOpen((open) => !open), []);
-    const onCloseTaskPanel = React.useCallback(() => setTaskPanelOpen(false), []);
 
     /**
      * 输入框底栏那一行。**必须 memo**：它是 `SurfaceHost` 的 prop，而 `SurfaceHost` 是
@@ -230,13 +202,7 @@ export function App({
                     ) : (
                         <>
                             {bar === 'self' && (
-                            <ConversationBar
-                                chat={chat}
-                                onOpenSettings={onOpenSettings}
-                                taskPanelOpen={taskPanelOpen}
-                                taskPanelShown={taskPanel}
-                                onToggleTaskPanel={onToggleTaskPanel}
-                            />
+                            <ConversationBar chat={chat} onOpenSettings={onOpenSettings} />
                             )}
                             {/*
                              * 房间状态条（谁在等你 / 谁没动）**只在 surface 里那一处**渲染（贴输入框上沿）。
@@ -258,9 +224,6 @@ export function App({
                         </div>
                     )}
                 </div>
-                {taskPanel && taskPanelOpen && chat !== undefined && chat.type === 'task' && (
-                    <TaskPanel chat={chat} onClose={onCloseTaskPanel} />
-                )}
             </main>
 
             {dialogs.element}

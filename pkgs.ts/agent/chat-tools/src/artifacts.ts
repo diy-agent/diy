@@ -62,7 +62,7 @@ export function workArtifactTool(host: ArtifactHost) {
                 if (unit === undefined || unit === '') {
                     return {
                         ok: false,
-                        error: '产物必须挂在某个目标/需求下：传 unit（账本条目 id）。不确定挂哪条就先 unit_list / 看 units 节，别挂成任务级。',
+                        error: '产物必须挂在某个目标/需求下：传 unit（账本条目 id）。不确定挂哪条就先 requirement_list / 看 vars.batches，别挂成任务级。',
                     };
                 }
                 const row = host.store.attachArtifact(host.chatId, {

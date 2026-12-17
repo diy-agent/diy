@@ -67,7 +67,7 @@ function taskChat(): Chat {
 }
 
 describe('账本 / 日志不投递进会话窗口（##236）', () => {
-    it('bot 调 unit_add 与 journal：档案与日志都落了，时间线里没有 notify 卡片', async () => {
+    it('bot 调 requirement_upsert 与 journal：账本与日志都落了，时间线里没有 notify 卡片', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
 
@@ -79,7 +79,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
             // 三次模型调用：建一条需求 → 记一条日志 → 收尾
             mockStream: (call) => {
                 if (call === 0) {
-                    return toolCall('c1', 'unit_add', { items: [{ key: 'a', requirement: '把投递关掉' }] });
+                    return toolCall('c1', 'requirement_upsert', { items: [{ requirement: '把投递关掉' }] });
                 }
                 if (call === 1) {
                     return toolCall('c2', 'journal', { kind: 'decision', text: '定了：账本不再投递' });

@@ -69,7 +69,7 @@ interface GoalDetail {
     id: string;
     requirement: string;
     number: number;
-    status: 'open' | 'closed';
+    status: 'open' | 'done' | 'closed';
 }
 
 /** chatId → (number → 需求)；页面里首次用到 `#n` 时就整份拉一次，之后走缓存 */
