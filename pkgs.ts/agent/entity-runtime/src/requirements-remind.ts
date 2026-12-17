@@ -171,16 +171,16 @@ const REQUIREMENT_NARRATION =
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {
     if (!mode.prompt) return '';
+    // A / C 共用同一份判据：C 档（requirement_upsert 描述）开着时由工具描述负责，
+    // system 里不再重复第二遍（2026-12-17 用户指 tools 描述两层重复）。
+    const shared = mode.tool ? '' : '\n' + DECOMPOSE + '\n' + LEDGER_SHAPE;
     return (
         // 「先看账本再回答」这句是实验里 bot 自己提的（它跑 B 档时把这条需求写进了自己改的文案）：
         // 光说「有需求就先 requirement_upsert」时，模型倾向于先长篇回答、事后再补（那时已经忘了）。
         '\n**人说话的当轮，先看账本再回答**：用户每句话先问一遍「这要我做点什么」—— ' +
         '要做就把 `requirement_upsert` 当第一个动作落成条目，然后才回答；不要先写长篇回答、事后再补账本。' +
         '只有纯提问（要的只是一句话的答案、没让你改任何东西）才不落条目；别等人说「拆一下」。' +
-        '\n' +
-        DECOMPOSE +
-        '\n' +
-        LEDGER_SHAPE +
+        shared +
         '\n' +
         ARTIFACT_REPORT +
         '\n' +

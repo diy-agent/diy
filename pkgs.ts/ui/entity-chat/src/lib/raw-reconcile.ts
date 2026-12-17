@@ -20,11 +20,21 @@ export interface RawShape {
 /** 解析原件；不是 JSON（比如网关包了一层）就返回 undefined —— 界面照原话说「解不出结构」 */
 export function shapeOfRawBody(body: string): RawShape | undefined {
     try {
-        const parsed = JSON.parse(body) as { messages?: { role?: string; content?: unknown }[]; tools?: unknown[] };
-        const system = parsed.messages?.find((message) => message.role === 'system');
-        const content = system?.content;
+        const parsed = JSON.parse(body) as {
+            system?: unknown;
+            messages?: { role?: string; content?: unknown }[];
+            tools?: unknown[];
+        };
+        // 两种形状都要认：
+        //   · 真·OpenAI 请求体 —— system 在 `messages[0]`（role=system）；
+        //   · 内容仓重组出来的（`traces-read.stepOf`）—— system 被拆成顶层 `system` 字段，
+        //     不在 messages 里。只认前者会把「有 system」误报成「请求里没有 system」。
+        const topLevel = typeof parsed.system === 'string' ? parsed.system : undefined;
+        const message = parsed.messages?.find((item) => item.role === 'system');
+        const content = message?.content;
+        const system = topLevel ?? (typeof content === 'string' ? content : undefined);
         return {
-            ...(typeof content === 'string' ? { system: content } : {}),
+            ...(system === undefined ? {} : { system }),
             messages: parsed.messages?.length ?? 0,
             tools: parsed.tools?.length ?? 0,
         };

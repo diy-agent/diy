@@ -65,6 +65,16 @@ describe('X6 解析原件', () => {
         expect(shapeOfRawBody(body)).toEqual({ system: 'S', messages: 2, tools: 2 });
     });
 
+    it('顶层 system 字段（内容仓重组形状）也认得出 —— 不在 messages 里不算没有', () => {
+        const body = JSON.stringify({
+            model: 'm',
+            system: 'S',
+            messages: [{ role: 'user', content: 'U' }],
+            tools: [{ name: 'a' }],
+        });
+        expect(shapeOfRawBody(body)).toEqual({ system: 'S', messages: 1, tools: 1 });
+    });
+
     it('不是 JSON ⇒ undefined（不抛）', () => {
         expect(shapeOfRawBody('<html>502</html>')).toBeUndefined();
     });

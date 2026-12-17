@@ -48,9 +48,11 @@ describe('档位解析', () => {
 });
 
 describe('三档措辞', () => {
-    it('A / C 都带上同一条判据（账本以批次为中心）', () => {
-        expect(promptReminder(ALL)).toContain(LEDGER_SHAPE);
+    it('同一份判据只出现一份：C 开着时 A 不再重复（C 关着时退回 A）', () => {
         expect(toolReminder(ALL)).toContain(LEDGER_SHAPE);
+        expect(promptReminder(ALL)).not.toContain(LEDGER_SHAPE);
+        expect(promptReminder(ALL)).not.toContain('落条目先定形状');
+        expect(promptReminder({ prompt: true, envelope: false, tool: false })).toContain(LEDGER_SHAPE);
         expect(promptReminder(ALL)).toContain('requirement_upsert');
         expect(promptReminder(ALL)).toContain('vars.batches');
         expect(promptReminder(ALL)).not.toContain('requirement_add');
