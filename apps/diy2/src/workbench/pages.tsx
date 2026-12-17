@@ -242,7 +242,6 @@ function NextRequestBody() {
         <div className="wb-chat">
             <EntityChatApp
                 sidebar={false}
-                taskPanel={false}
                 bar="host"
                 view="next"
                 onOpenModelSettings={openModelSettings}
