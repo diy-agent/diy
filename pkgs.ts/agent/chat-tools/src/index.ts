@@ -25,6 +25,7 @@ import { compressTool } from './compress';
 import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
+import { mountTools } from './mounts';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
 import { runCodeTool } from './run-code';
@@ -120,6 +121,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);
+    // 可挂载上下文资源（u17）：bot 自己看可挂什么、挂上/卸下（`vars.mounts` 动态单元）
+    if (options.mounts !== undefined) Object.assign(extra, mountTools(options.mounts));
 
     if (options.shell !== false) {
         const spec = preferredShell();

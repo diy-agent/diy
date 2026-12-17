@@ -32,6 +32,7 @@ import {
     orderLadderOf as ladderOf,
     orderKeyOf as positionKeyOf,
     orderedByAppearance,
+    type ChatSkillRef,
     type EventScope,
 } from '@diy-agent/protocol';
 
@@ -247,6 +248,11 @@ export interface TimelineEntry {
      * 形状归 protocol（`Item.chat.data.attachments`），这里只是把它带出来给界面画。
      */
     attachments?: readonly AttachmentRef[];
+    /**
+     * 仅 user 条目：用户显式调用的技能引用（`/skill:<名>`，u16）—— UI 画 chip。
+     * 正文走挂载进 vars，不在这条消息里。
+     */
+    skills?: readonly ChatSkillRef[];
     /**
      * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
      *
@@ -586,6 +592,9 @@ export function buildTimeline(
                 itemIds: [item.id],
                 ...(item.type === 'chat' && item.data.attachments !== undefined
                     ? { attachments: item.data.attachments }
+                    : {}),
+                ...(item.type === 'chat' && item.data.skills !== undefined && item.data.skills.length > 0
+                    ? { skills: item.data.skills }
                     : {}),
                 at: item.at,
             };

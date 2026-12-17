@@ -157,6 +157,19 @@ export interface ChatJobs {
     readonly owner: string;
 }
 
+/**
+ * 可挂载上下文资源（u17）：bot 工具 `mount` / `unmount` / `mount_list` 的宿主口。
+ *
+ * 形状与 `@diy-agent/context` 的 `MountLayer` 兼容（结构化子集）：工具包不依赖 context，
+ * 只认「能列可挂项 / 挂 / 卸」这三个动作。
+ */
+export interface MountHost {
+    list(): readonly { id: string; namespace: string; key: string; desc?: string; mounted: boolean }[];
+    mounted(): readonly string[];
+    mount(id: string): { ok: boolean; reason?: string };
+    unmount(id: string): { ok: boolean; reason?: string };
+}
+
 export interface ChatToolsOptions {
     /** 房间的工作目录（相对路径的解析基准，也是命令的 cwd；**不是**可写范围） */
     cwd: string;
@@ -167,6 +180,11 @@ export interface ChatToolsOptions {
      * 不传 = 没这个工具（模型拿不到技能正文；`vars.skills` 只有技能名 → 一句说明）。
      */
     skills?: SkillLookup;
+    /**
+     * 可挂载上下文资源（u17）：bot 的 `mount` / `unmount` / `mount_list` 工具。
+     * 不传 = 没这三个工具。
+     */
+    mounts?: MountHost;
     /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
     bashTimeoutMs?: number;
     /** 提问闸门；不传 = 没有 ask 工具 */

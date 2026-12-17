@@ -148,6 +148,10 @@ export const AssembleGlobalsSchema = z.object({
     skills: z
         .record(z.string(), SkillSchema)
         .describe('技能清单（键 = 技能名，值 = 一句说明；空则整节跳过）'),
+    mounts: z
+        .record(z.string().describe('挂载项 id（`namespace:key`，如 `skill:名`）'), z.unknown())
+        .optional()
+        .describe('挂载的上下文资源（键 = `namespace:key`；值 = 该资源提供的内容；空则整节跳过）'),
     api: z
         .record(
             z.string().describe('域（如 `chat` / `tasks` / `requirements`）'),

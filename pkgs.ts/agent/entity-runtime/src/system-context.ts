@@ -25,6 +25,7 @@ import {
     type ContextPath,
     type ContextProvider,
     type ContextSession,
+    type MountLayer,
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
@@ -70,6 +71,8 @@ export interface ChatContextOptions {
     readonly deviceHome?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
     readonly skillsRoot?: string;
+    /** 可挂载上下文资源（u15）：挂载层（不传 = 这个房间没有 mounts 节） */
+    readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
     /** 任务的需求与批次（`requirements` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
@@ -584,6 +587,7 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd),
+        ...(opts.mounts === undefined ? [] : [opts.mounts.provider]),
     ];
 }
 
@@ -599,7 +603,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
  * 2026-12-16 用户裁：skills / kb / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
-const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api', 'batches'] as const;
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api', 'batches', 'mounts'] as const;
 
 function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);

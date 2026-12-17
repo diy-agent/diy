@@ -81,6 +81,9 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'reqlog', reason: '真发请求的流量日志在哪：文件名按天变；只是定位信息、本就不常查' },
     { path: 'task.body', reason: '任务正文：每次编辑正文就变；散文，与结构化单元分开' },
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
+    // 可挂载上下文资源（u15）：顶层 `mounts` map（键 = `namespace:key`）；宿主用 units 回调时
+    // 会按项拆成动态单元（`mounts['skill:名']`），不走这里的静态单元
+    { path: 'mounts', reason: '挂载的上下文资源（namespace:key → 值）：挂载/卸载/资源更新就变' },
     { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。

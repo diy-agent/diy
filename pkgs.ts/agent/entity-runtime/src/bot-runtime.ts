@@ -37,6 +37,7 @@ import {
 import {
     effectiveModelOf,
     mentionsOf,
+    type ChatSkillRef,
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
@@ -46,7 +47,7 @@ import {
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import type { ContextSession } from '@diy-agent/context';
+import { createMountLayer, type ContextSession, type MountLayer } from '@diy-agent/context';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
@@ -59,6 +60,8 @@ import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@
 import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
+import { loadMountedIds, saveMountedIds } from './mount-store';
+import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
@@ -449,6 +452,8 @@ export class BotRuntime {
      * 每个 actor 一份（不是每 session）：它只是路径拼装，无状态，但没必要重复构造。
      */
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
+    /** 可挂载上下文资源（u15）：namespace:key 注册表 + 当前挂载集；持久化在 `<home>/mounts/<房间>.json` */
+    readonly mounts: MountLayer;
 
     constructor(private readonly deps: BotRuntimeDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
@@ -470,6 +475,20 @@ export class BotRuntime {
         this.hasVision =
             deps.hasVision ?? ((modelKey) => effectiveVisionModelKeyOf(effectiveModelKeyOf(modelKey)) !== undefined);
         this.attachmentPath = deps.attachmentPath ?? defaultAttachmentPath(deps.home);
+        // 可挂载上下文资源（u15）：挂载集从磁盘恢复；变化时写回（home 不传 = 只活内存）
+        this.mounts = createMountLayer({
+            initial: loadMountedIds(deps.home, this.id),
+            ...(deps.home === undefined
+                ? {}
+                : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
+        });
+        // 技能命名空间（u16）：`/skill:<名>` 与 bot 工具挂的就是这里的 `skill:<名>` 条目
+        if (deps.cwd !== undefined) {
+            registerSkillNamespace(this.mounts, {
+                cwd: deps.cwd,
+                skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
+            });
+        }
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
         this.gate = new AskGate({
@@ -781,6 +800,11 @@ export class BotRuntime {
          */
         attachments?: readonly AttachmentRef[];
         /**
+         * 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+         * 消息上只留结构化字段（UI 画 chip）。
+         */
+        skills?: readonly ChatSkillRef[];
+        /**
          * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
@@ -806,7 +830,10 @@ export class BotRuntime {
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
-        if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
+        const skills = input.skills ?? [];
+        if (text === '' && attachments.length === 0 && skills.length === 0) {
+            throw new Error('text or attachments required');
+        }
 
         const own = this.bot();
         if (own === undefined) throw new Error('chat has no bot');
@@ -856,7 +883,11 @@ export class BotRuntime {
                 recipients: recipients.map((bot) => bot.id),
                 ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
             },
-            data: attachments.length === 0 ? { text } : { text, attachments },
+            data: {
+                text,
+                ...(attachments.length === 0 ? {} : { attachments }),
+                ...(skills.length === 0 ? {} : { skills }),
+            },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
             // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
@@ -873,6 +904,8 @@ export class BotRuntime {
                 text,
                 // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
                 ...(attachments.length === 0 ? {} : { attachments }),
+                // 技能引用跟着条目走（u16）：正文在挂载层（vars.mounts），这里只留 name/desc
+                ...(skills.length === 0 ? {} : { skills }),
                 // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
                 messageId: saved.id,
                 turn: turn.turn,
@@ -1877,6 +1910,8 @@ export class BotRuntime {
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
                       skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
+                      // 可挂载上下文资源（u17）：mount / unmount / mount_list 直接操作挂载层
+                      mounts: this.mounts,
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined
@@ -2057,13 +2092,17 @@ export class BotRuntime {
      */
     private toolsHint(botId: string): Record<string, string> {
         const bot = this.deps.bots().find((item) => item.id === botId);
-        return chatToolsHint({
+        const out = chatToolsHint({
             chatType: this.deps.spec.type,
             remindMode: this.remindMode,
             jobsEnabled: this.deps.jobs !== undefined,
             visionAvailable:
                 effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
         });
+        out['mounts'] =
+            '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
+            '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
+        return out;
     }
 
     /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
@@ -2167,6 +2206,7 @@ export class BotRuntime {
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
+            mounts: this.mounts,
             journal: () => this.deps.store.journalOf(this.id),
             ...(this.deps.spec.type === 'task'
                 ? {

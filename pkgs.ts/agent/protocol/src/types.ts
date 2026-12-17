@@ -374,6 +374,25 @@ export interface JobRunRow {
     delivered?: boolean;
 }
 
+/**
+ * 结构化技能引用（用户显式 `/skill:<名>` 调用留下的那一条，2026-12-17 u16）。
+ *
+ * 正文不进用户消息了：技能走挂载（`mounts['skill:名']`）进上下文，消息里只留
+ * 人写的那句话 + 这个结构化字段（UI 画 chip / 悬停看 desc）。
+ */
+export interface ChatSkillRef {
+    /** 技能名（挂载 id = `skill:${name}`） */
+    readonly name: string;
+    /** 技能说明（来自 catalog 的 desc） */
+    readonly desc?: string;
+    /** SKILL.md 的绝对路径（UI 展开组件里看来源路径） */
+    readonly path?: string;
+    /** 技能正文（发送时从 SKILL.md 读到的正文、去 frontmatter；UI 信息模式看；读不了就缺席） */
+    readonly content?: string;
+    /** SKILL.md 的完整原文（含 frontmatter；UI 编辑器模式看实际内容；读不了就缺席） */
+    readonly source?: string;
+}
+
 export type Item =
     | (ItemBase & {
           type: 'chat';
@@ -383,8 +402,15 @@ export type Item =
            * 为什么放在 `data` 里而不是新开一个 item 类型：附件**永远属于某条消息**
            * （没有「悬空的附件」），单独成 item 会让「这条图是哪句的」变成要拼的推断。
            * 形状归 `@diy-agent/attachment`（stored / linked 两支），协议层只管装得下。
+           *
+           * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+           * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
            */
-          data: { text: string; attachments?: readonly AttachmentRef[] };
+          data: {
+              text: string;
+              attachments?: readonly AttachmentRef[];
+              skills?: readonly ChatSkillRef[];
+          };
       })
     /**
      * 模型的思考（`reasoning.delta` 流出来的那一段）。

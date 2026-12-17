@@ -36,6 +36,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { nextRequestPreview } from './next-request';
+import { openDirectoryOf } from './open-dir';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import {
@@ -102,6 +103,7 @@ import type {
     Bot,
     BotRow,
     BotPhase,
+    ChatSkillRef,
     Item,
     JobRunRow,
     ModelConfigSnapshot,
@@ -462,43 +464,60 @@ function skillsOfCwd(
     };
 }
 
+/** `/skill:<名> [args]` 的结构化结果（u16） */
+export interface ParsedSkillCommand {
+    /** 用户消息**原文**（含 `/skill:<名>` 命令，不过滤；不匹配技能命令时也是原文） */
+    readonly text: string;
+    /** 结构化技能引用（正文同时由挂载层 `skill:<名>` 随 vars 投递；这里带 path/content 给 UI 展开看） */
+    readonly skills: readonly ChatSkillRef[];
+}
+
 /**
- * `/skill:<名> [args]` → 展开成 `<skill name location>` 块（2026-12-12）。
+ * `/skill:<名> [args]` 解析（2026-12-12 内联展开 → 2026-12-17 u16 改走挂载）。
  *
- * 为什么在**服务端**展开：正文在磁盘上，渲染进程拿不到；而且展开是「这条消息的内容」
- * 而不是界面的事 —— 落库、投给模型、以后回看都该是展开后的样子（pi / opencode / dsh 同口径，
- * 三家都是把技能全文当这轮用户消息的一部分注进去，没有一家是「只插个路径让模型自己 read」）。
+ * 与旧口径的差别：不再把 `<skill name location>` 正文块拼进用户消息（那是 pi 的最旧做法）
+ * —— 用户消息保留**原文**（含 `/skill:<名>` 命令，不过滤）+ 结构化 `skills` 字段
+ * （name/desc/path/content，UI 用附属折叠组件展示）；正文由调用方挂到 context 的
+ * `mounts['skill:名']`（纯 YAML 结构化值 `{ path, dir, content }`；增量投递 / 可卸载 / 跨轮持久）。
  *
  * 未知名字**原样发**：别把人写的字吃掉（认不出的命令就是普通文本，模型自己会看）。
+ * `user-invocable: false` 给一句解释（#26）：静默返回原文会让人以为命令没生效。
  */
-export async function expandSkillCommand(cwd: string, text: string): Promise<string> {
+export async function parseSkillCommand(cwd: string, text: string): Promise<ParsedSkillCommand> {
     // `/skill:` 与 `/skills:` 都收 —— 界面上写的是前者（照 pi / dsh），但两种写法都别报错
     const matched = /^\/(?:skills?):([A-Za-z0-9_.-]+)\s*([\s\S]*)$/.exec(text);
-    if (matched === null) return text;
+    if (matched === null) return { text, skills: [] };
     const name = matched[1] ?? '';
     const args = (matched[2] ?? '').trim();
-    // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」——后者该给人一句解释，
-    // 静默返回原文会让用户以为命令没生效（#26）
+    // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」（#26）
     const skill = skillsOfCwd(cwd, { all: true }).rows.find((row) => row.name === name);
-    if (skill === undefined) return text;
+    if (skill === undefined) return { text, skills: [] };
     if (!skill.userInvocable) {
-        return `（技能 ${name} 标记了 user-invocable: false，不能由用户这样调用）\n\n${args}`.trim();
+        return {
+            text: `（技能 ${name} 标记了 user-invocable: false，不能由用户这样调用）\n\n${args}`.trim(),
+            skills: [],
+        };
     }
-    let body: string;
+    // 原文 / 正文都给 UI（信息模式看 content、编辑器模式看 source 实际文件内容）；读不了就只给 path
+    let source: string | undefined;
     try {
-        body = readBody(await readFile(skill.path, 'utf8'));
+        source = await readFile(skill.path, 'utf8');
     } catch {
-        // 文件在但读不了（权限 / 正好被删）：说清楚，别让模型对着一个空块编
-        return `（技能 ${name} 的文件读不了：${skill.path}）\n\n${args}`.trim();
+        /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
     }
-    const block = [
-        `<skill name="${name}" location="${skill.path}">`,
-        `相对路径（scripts/、references/）相对这个技能目录：${skill.path.replace(/\/SKILL\.md$/, '')}`,
-        '',
-        body,
-        '</skill>',
-    ].join('\n');
-    return args === '' ? block : `${block}\n\n${args}`;
+    const content = source === undefined ? undefined : readBody(source);
+    return {
+        text,
+        skills: [
+            {
+                name: skill.name,
+                desc: skill.desc,
+                path: skill.path,
+                ...(content === undefined ? {} : { content }),
+                ...(source === undefined ? {} : { source }),
+            },
+        ],
+    };
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -1156,6 +1175,35 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 而且探针本来是正常流程的一环，不是「找不到」。
         if (req.method === 'GET' && url.pathname === '/api/migrate/state') {
             json(res, 200, { mode: 'ready' });
+            return;
+        }
+
+        // POST /api/open-directory —— 技能卡「打开目录」：平台差异只在 open-dir.ts（宿主层）
+        if (req.method === 'POST' && url.pathname === '/api/open-directory') {
+            let size = 0;
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+                const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+                size += buf.length;
+                if (size > 8 * 1024) {
+                    json(res, 413, { ok: false, reason: '请求体过大' });
+                    return;
+                }
+                chunks.push(buf);
+            }
+            let body: { path?: unknown } = {};
+            try {
+                body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { path?: unknown };
+            } catch {
+                json(res, 400, { ok: false, reason: '请求体不是合法 JSON' });
+                return;
+            }
+            if (typeof body.path !== 'string') {
+                json(res, 400, { ok: false, reason: 'path 必须是字符串' });
+                return;
+            }
+            const result = await openDirectoryOf(body.path);
+            json(res, result.ok ? 200 : 400, result);
             return;
         }
 
@@ -2251,21 +2299,33 @@ export async function createDiy2App(opts: {
                     }
                 },
                 chat: async ({ input }) => {
-                    let actor = requireBot(input.id);
-                    // `/skill:<名> …` 在这里就展开成技能块（见 expandSkillCommand 的注释）
-                    const text = await expandSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
+                    const actor = requireBot(input.id);
+                    // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
+                    // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
+                    const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
                         input.attachments === undefined
                             ? []
                             : parseAttachmentRefs(input.attachments, 'chat.attachments');
-                    if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
+                    if (parsed.text === '' && attachments.length === 0 && parsed.skills.length === 0) {
+                        throw new Error('text or attachments required');
+                    }
+                    // 挂载技能：失败要说出来（不静默丢掉用户要用的技能；挂上后正文随下一步 vars 增量去模型）
+                    for (const skill of parsed.skills) {
+                        const mounted = actor.mounts.mount(`skill:${skill.name}`);
+                        if (!mounted.ok)
+                            throw new Error(`挂载技能失败：${skill.name} —— ${mounted.reason ?? '未知原因'}`, {
+                                cause: { code: 'chat/skill-mount-failed' },
+                            });
+                    }
                     void actor
                         .say({
-                            text,
+                            text: parsed.text,
                             author: HUMAN,
                             attachments,
+                            ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
                         })
                         .catch((error: unknown) => {
                             broadcast(input.id, {
