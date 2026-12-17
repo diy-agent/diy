@@ -568,3 +568,59 @@ describe('压缩配置 RPC（compact.get / compact.save，2026-12-16）', () => 
         }
     });
 });
+
+describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）', () => {
+    it('WS 上挂成 diy2.compact.ui.contextPanel，回包是面板语义快照', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const snapshot = await binding.invoke<
+                unknown,
+                {
+                    chatId: string;
+                    botId: string;
+                    info: { usedTokens: number; turns: number; rows: unknown[] };
+                    keepTurns: { value: number; max: number; default: number };
+                    tabs: string[];
+                    tab: string;
+                    estimate: { tokens: number; compress: { tokens: number }; after: { tokens: number } };
+                    chart: {
+                        useCached: boolean;
+                        optionLabel: string;
+                        maxBars: number;
+                        requests: unknown[];
+                        forecast: { compress: unknown; after: { tokens: number } };
+                    };
+                }
+            >('diy2.compact.ui.contextPanel', { input: { id: 'task:t-001' } });
+            expect(snapshot.chatId).toBe('task:t-001');
+            expect(typeof snapshot.botId).toBe('string');
+            expect(typeof snapshot.info.usedTokens).toBe('number');
+            expect(snapshot.info.rows).toHaveLength(1);
+            expect(typeof snapshot.keepTurns.max).toBe('number');
+            expect(snapshot.tabs).toEqual(['recall', 'summary', 'reset']);
+            expect(snapshot.tab).toBe('recall');
+            expect(typeof snapshot.estimate.tokens).toBe('number');
+            expect(snapshot.chart.useCached).toBe(true);
+            expect(snapshot.chart.maxBars).toBe(32);
+            expect(Array.isArray(snapshot.chart.requests)).toBe(true);
+            expect(typeof snapshot.chart.forecast.after.tokens).toBe('number');
+
+            // 选项透传：摘要 tab + 无缓存开关
+            const summarized = await binding.invoke<unknown, { tab: string; chart: { useCached: boolean; optionLabel: string } }>(
+                'diy2.compact.ui.contextPanel',
+                { input: { id: 'task:t-001', summarize: true, useCached: false } },
+            );
+            expect(summarized.tab).toBe('summary');
+            expect(summarized.chart.useCached).toBe(false);
+            expect(summarized.chart.optionLabel).toBe('摘要');
+
+            // 房间不存在 → RPC 错误
+            await expect(
+                binding.invoke('diy2.compact.ui.contextPanel', { input: { id: 'no-such-chat' } }),
+            ).rejects.toThrow();
+        } finally {
+            transport.close();
+        }
+    });
+});

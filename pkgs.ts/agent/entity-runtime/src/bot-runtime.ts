@@ -53,7 +53,13 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
-import { DEFAULT_BUDGET, instructionsOf, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
+import {
+    compactInstruction,
+    DEFAULT_BUDGET,
+    instructionsOf,
+    selfcheckInstruction,
+    type Compactor,
+} from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@diy-agent/model-runtime';
@@ -1738,8 +1744,8 @@ export class BotRuntime {
         return this.sessionOf(bot).forceCompact(options);
     }
 
-    /** 压缩整体成本预估（只读，不分摘要/不摘要）：面板在点压缩前显示「这次大概花多少」 */
-    compactEstimate(botId: string, options: { keepTurns?: number } = {}): CompactEstimate {
+    /** 压缩对比预测（只读）：不压缩下一请求 vs 当前压缩选项整体（核算时不单独拆摘要） */
+    compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).compactEstimate(options);
@@ -2657,33 +2663,3 @@ function compactNotifyOf(instruction: string): { kind: string; summary: string }
     return { kind: 'compact', summary: instruction };
 }
 
-function compactInstruction(keepTurns: number): string {
-    return [
-        '[要开始压缩了] 系统指令：用户点了「压缩」。把当前上下文里较早的历史压成一份**交给下一个接手者用的检查点**' +
-            `（不是给人看的报告），然后调用 compress 工具落盘：summary = 检查点正文，keepTurns = ${keepTurns}（0 = 全压）。`,
-        '',
-        '检查点按下面的分节写（简洁单行要点，不要散文；某节没内容写「（无）」，**不要漏节**）：',
-        '## 目标 —— 一两句：用户要达成什么',
-        '## 当前聚焦 —— 一条：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
-        '## 需求与约束 —— 用户明确的要求 / 偏好 / 范围边界',
-        '## 已定决策 —— 定了什么 + 为什么（含改过的主意、用户纠正）',
-        '## 工作状态 —— 已完成 / 进行中 / 卡住，各自列点',
-        '## 下一步 —— 有序列表：紧接着该做什么',
-        '## 相关文件 —— ≤ 15 条，`路径`：为什么要看它；只列接手者需要的，不是读过的都列',
-        '## 关键上下文 —— 不能从代码 / 文件里自己找回来的事实（坑、未决问题、数据位置）',
-        '',
-        '写法要求：',
-        '- 只总结**用户和你真正说过、做过**的；AGENTS.md / 环境 / 任务设置 / 工程守则（GPG、UI 规范这类）接手者会单独拿到，不要复述。',
-        '- 路径、命令、错误串、标识符、数字、函数签名**原样保留**。',
-        '- 未回答 / 未解决的用户问题带下去（保留原话）；已被后来历史回答或解决的，不重复。',
-        '- 上下文开头如果已有「更早的 N 条消息已折叠」的旧摘要：合并它 —— 仍成立的事实保留、过时的丢掉，写一份统一的检查点，不要无视也不要照抄。',
-        '- **需求清单不要复述**：任务的需求清单（账本）每轮都会重新给你，抄一遍只会过期；' +
-            '「当前聚焦」那一节要写的是「为什么是这一条、卡在哪」，不是清单本身。',
-        '- 不要提及「压缩」「摘要」这件事本身；summary 里只有检查点正文，没有前言或解释。',
-        '',
-        // 2026-12-01 实测收敛：不写这一句，bot 会把它当开工指令 —— 压完再去跑 git / 读文件 / 记日志，
-        // 一轮里多出一堆与压缩无关的步骤（用户报的「后面执行了很多步不知道干啥」）。
-        '**这一轮只做压缩这一件事**：调完 compress 工具、把结果回一句就收尾 ——' +
-            '不要跑 git、不要读文件、不要记日志、不要顺手做其他任务（这不是开发任务）。',
-    ].join('\n');
-}

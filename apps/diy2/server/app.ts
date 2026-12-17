@@ -88,6 +88,9 @@ import {
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { API_DOMAIN_DESC, METHOD_DESC, diy2Api } from '@diy-agent/protocol';
+import { createCompactUiRpc } from '@diy-agent/compaction';
+import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
+import type { UiRpcPiece } from '@diy-agent/rpc';
 import {
     refreshSnapshot as pullModelsSnapshot,
     runtimeSnapshotAge,
@@ -1937,6 +1940,25 @@ export async function createDiy2App(opts: {
     type Diy2Handlers = HandlersOf<typeof diy2Api>;
 
     /**
+     * 模块自报的 **UI RPC**（`<namespace>.ui.*`）：依赖倒置的装配点。
+     *
+     * 契约与「数据 → 面板语义」的映射归各模块（如压缩包的 `compact.ui.contextPanel`），
+     * 宿主这里只做两件事：① 把数据端口（store / actor / turn requests）注入模块的工厂；
+     * ② 把每个贡献通用地挂上（`bindDiy2Api` 里 `uiRpcMountOf` + `withUiRpcs` 给 apiHelp）。
+     * 加新模块的 UI RPC = 往这个数组里放一块，不改 `diy2Api` 的域清单。
+     */
+    const uiRpcPieces: readonly UiRpcPiece[] = [
+        createCompactUiRpc({
+            sessionsOf: (chatId) => requireBot(chatId).sessionsInfo(),
+            estimateOf: (chatId, botId, options) => requireBot(chatId).compactEstimate(botId, options),
+            requestRowsOf: (chatId, limit) => readTurnRequests(store.db, { chatId, limit }),
+        }),
+    ];
+
+    /** diy2 的完整契约树 = 手写的 `diy2Api` + 各模块自报的 UI RPC（run_code 与 apiHelp 同一份） */
+    const fullApi = withUiRpcs(diy2Api, uiRpcPieces);
+
+    /**
      * 附件库（懒建一次）：`<home>/blobs`。
      *
      * 与 entity-runtime 里 `defaultAttachmentReader` 写的是同一个路径 —— 上传落这里、
@@ -2381,9 +2403,10 @@ export async function createDiy2App(opts: {
                     return { requestId };
                 },
                 compactEstimate: async ({ input }) => {
-                    // 只读：给面板画「这次大概花多少」（整体成本，不分摘要/不摘要），不产生任何状态
+                    // 只读：给面板画「不压缩 vs 当前压缩选项」的对比预测（不单独拆摘要成本），不产生任何状态
                     return requireBot(input.id).compactEstimate(input.botId, {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
                     });
                 },
                 bots: async () => {
@@ -3259,6 +3282,11 @@ export async function createDiy2App(opts: {
                 },
             }),
         });
+        // 模块自报的 UI RPC（`<namespace>.ui.*`）：逐个通用挂载，路径与 diy2Api 已有方法不重叠
+        for (const piece of uiRpcPieces) {
+            const mount = uiRpcMountOf(piece);
+            server.use({ prefix: 'diy2', api: mount.api, handlers: mount.handlers as never });
+        }
     };
 
     // ── 进程内的第二份命令面：给 `run_code` 用 ──
@@ -3271,11 +3299,11 @@ export async function createDiy2App(opts: {
         bindDiy2Api(new ChannelServerBinding(mem.serverTx));
         codeHost = {
             runtime: defaultCodeRuntime,
-            api: createTypedClient(new ChannelClientBinding(mem.clientTx), diy2Api, { prefix: 'diy2' }),
+            api: createTypedClient(new ChannelClientBinding(mem.clientTx), fullApi, { prefix: 'diy2' }),
             // 前缀 `diy2` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
             // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
             // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
-            apiHelp: apiHelpOf(diy2Api, {
+            apiHelp: apiHelpOf(fullApi, {
                 prefix: 'diy2',
                 descOf: (path) => METHOD_DESC[path],
                 // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住

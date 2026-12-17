@@ -21,6 +21,7 @@
         "@diy-agent/attachment": "*",
         "@diy-agent/chat-transport-rpc": "*",
         "@diy-agent/code-runtime": "*",
+        "@diy-agent/compaction": "*",
         "@diy-agent/entity-chat": "*",
         "@diy-agent/entity-runtime": "*",
         "@diy-agent/log": "*",

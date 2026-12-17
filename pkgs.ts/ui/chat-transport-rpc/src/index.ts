@@ -846,7 +846,7 @@ export class RpcChatClient implements ChatClient {
     async compactEstimate(
         entityId: string,
         botId: string,
-        options: { keepTurns?: number } = {},
+        options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactEstimate> {
         return this.call<CompactEstimate>('chat.compactEstimate', { id: entityId, botId, ...options });
     }
