@@ -179,7 +179,7 @@ export function SkillInlineCitation({
     );
 }
 
-const SKILL_TOKEN_SOURCE = '\\/skills?:([A-Za-z0-9_.-]+)';
+const SKILL_TOKEN_SOURCE = '(^|[^A-Za-z0-9_/:.-])(\\/skills?:([A-Za-z0-9_.-]+))';
 
 /** 正文里的 `/skill:<名>` → inline 技能块（匹配到的技能才换；没匹配的保持原文） */
 export function UserMessageText({
@@ -195,14 +195,16 @@ export function UserMessageText({
     let last = 0;
     let key = 0;
     for (const match of text.matchAll(new RegExp(SKILL_TOKEN_SOURCE, 'g'))) {
-        const index = match.index ?? 0;
-        const name = match[1] ?? '';
+        const prefix = match[1] ?? '';
+        const label = match[2] ?? '';
+        const name = match[3] ?? '';
         const skill = byName.get(name);
         if (skill === undefined) continue;
+        const index = (match.index ?? 0) + prefix.length;
         if (index > last) nodes.push(text.slice(last, index));
-        nodes.push(<SkillInlineCitation key={`${name}-${String(key)}`} skill={skill} label={match[0]} />);
+        nodes.push(<SkillInlineCitation key={`${name}-${String(key)}`} skill={skill} label={label} />);
         key += 1;
-        last = index + match[0].length;
+        last = index + label.length;
     }
     if (nodes.length === 0) return <>{text}</>;
     if (last < text.length) nodes.push(text.slice(last));
