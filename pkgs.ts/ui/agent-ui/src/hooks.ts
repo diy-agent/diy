@@ -4,7 +4,7 @@
 
 import { useEffect } from 'react';
 
-import type { AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
 
 import { useAgentContext, type AgentAction } from './provider';
 
@@ -14,19 +14,24 @@ export interface UseAgentResult {
     state?: Record<string, unknown>;
     /** 流式中的文本（text.delta 累积；落定后消失） */
     streaming?: string;
+    /** 还在等回答的提问（ask.answer 后消失） */
+    asks: readonly AgentAskRequest[];
     send(text: string): Promise<void>;
     stop(): Promise<void>;
+    answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
 }
 
 export function useAgent(): UseAgentResult {
-    const { conversation, send, stop } = useAgentContext();
+    const { conversation, send, stop, answerAsk } = useAgentContext();
     return {
         items: conversation.items,
         running: conversation.running,
         ...(conversation.state === undefined ? {} : { state: conversation.state }),
         ...(conversation.streaming === undefined ? {} : { streaming: conversation.streaming }),
+        asks: conversation.asks,
         send,
         stop,
+        answerAsk,
     };
 }
 

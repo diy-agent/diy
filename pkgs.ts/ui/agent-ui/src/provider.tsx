@@ -5,9 +5,15 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { AgentClient } from '@diy-agent/agent-client';
-import type { AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
 
-import { applyAgentEvent, emptyConversation, fromSnapshot, type ConversationState } from './reducer';
+import {
+    applyAgentEvent,
+    applyLocalAskAnswer,
+    emptyConversation,
+    fromSnapshot,
+    type ConversationState,
+} from './reducer';
 
 /** 前端工具（useAgentAction）：模型调用 → 在浏览器执行宿主代码 */
 export interface AgentAction {
@@ -31,6 +37,8 @@ export interface AgentContextValue {
     send(text: string): Promise<void>;
     /** 取消当前轮（client.cancel 缺省 = post run.cancel） */
     stop(): Promise<void>;
+    /** 回答一条挂起的提问（post ask.answer；本地立即标成已回答） */
+    answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
 }
 
 const AgentContext = createContext<AgentContextValue | null>(null);
@@ -108,6 +116,17 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                     return;
                 }
                 await client.post({ threadId, command: { type: 'run.cancel' } }, () => {});
+            },
+            async answerAsk(askId: string, answer: AgentAskAnswer): Promise<void> {
+                await client.post(
+                    {
+                        threadId,
+                        ...(agentId === undefined ? {} : { agentId }),
+                        command: { type: 'ask.answer', askId, answer },
+                    },
+                    (event) => setConversation((prev) => applyAgentEvent(prev, event)),
+                );
+                setConversation((prev) => applyLocalAskAnswer(prev, askId, answer));
             },
         }),
         [client, threadId, agentId, conversation, actions],

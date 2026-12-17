@@ -131,6 +131,8 @@ export interface AgentSnapshot {
     running?: boolean;
     totalItems?: number;
     truncated?: boolean;
+    /** 还在等回答的提问（刷新 / 重连后卡片能恢复） */
+    asks?: readonly AgentAskRequest[];
 }
 
 // ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──
