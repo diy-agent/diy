@@ -66,6 +66,7 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    MountHost,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,

@@ -1910,6 +1910,8 @@ export class BotRuntime {
                       cwd,
                       // 技能按名字取全文（#24 第二步）：与 context 的 skills 节共用同一份 catalog（带缓存）
                       skills: skillLookupOf(skillCatalogOf(cwd, this.deps.skillsRoot ?? join(homedir(), '.agents'))),
+                      // 可挂载上下文资源（u17）：mount / unmount / mount_list 直接操作挂载层
+                      mounts: this.mounts,
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
                       ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
                       ...(this.deps.jobs === undefined
@@ -2090,13 +2092,17 @@ export class BotRuntime {
      */
     private toolsHint(botId: string): Record<string, string> {
         const bot = this.deps.bots().find((item) => item.id === botId);
-        return chatToolsHint({
+        const out = chatToolsHint({
             chatType: this.deps.spec.type,
             remindMode: this.remindMode,
             jobsEnabled: this.deps.jobs !== undefined,
             visionAvailable:
                 effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
         });
+        out['mounts'] =
+            '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
+            '再用 `mount` / `unmount`；挂上的项进 `vars.mounts` 随下一步增量投递，不要自己拼路径读文件。';
+        return out;
     }
 
     /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */
