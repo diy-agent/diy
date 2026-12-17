@@ -477,7 +477,7 @@ export function BatchCard({
 
             {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
             {batch.title !== '' && (
-                <div className={`min-w-0 truncate text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
+                <div className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
                     {batch.title}
                 </div>
             )}
