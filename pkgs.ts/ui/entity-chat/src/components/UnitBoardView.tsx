@@ -83,6 +83,15 @@ function OrphanRow({ unit }: { unit: UnitItem }): React.JSX.Element {
 export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     // 源码开关在区域标题栏（`UnitSourceToggle`），两边共用这一份状态（unitsSource.ts）
     const [source] = useUnitsSource();
+    // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
+    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+    const toggleExpanded = (id: string): void =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
     // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条；现场编辑，不再展开详情区
     const [editingUnit, setEditingUnit] = React.useState<string | null>(null);
     const editUnit = (id: string): void => setEditingUnit(id);
@@ -236,6 +245,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                     key={batch.id}
                                     batch={batch}
                                     units={units}
+                                    expanded={expanded}
+                                    onToggleUnit={toggleExpanded}
                                     editingUnit={editingUnit}
                                     onEditUnit={editUnit}
                                     onEndEdit={() => setEditingUnit(null)}
@@ -284,6 +295,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                                 key={item.id}
                                                 batch={item}
                                                 units={units}
+                                                expanded={expanded}
+                                                onToggleUnit={toggleExpanded}
                                                 editingUnit={editingUnit}
                                                 onEditUnit={editUnit}
                                                 onEndEdit={() => setEditingUnit(null)}

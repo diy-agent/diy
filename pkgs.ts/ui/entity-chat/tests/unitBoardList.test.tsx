@@ -6,7 +6,7 @@
 //   3. 内部记录（待办 / 做法 / 验收场景 / 不变量 / 记事本 / 现场）默认折叠
 //   4. 需求全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
 //   5. 历史批次折叠在最下面
-//   6. 我的意见：默认只列已有意见（输入框收起），点「提意见」才开；内部记录放在卡片最下面
+//   6. 意见区：默认只列已有意见（输入框收起），点「提意见」才开；不写「我的意见」标签；内部记录放在卡片最下面
 //
 // 判据只认渲染出来的 html：这些是布局决定，不是纯函数。
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -150,7 +150,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(pending).toContain('还差 1 条需求没打勾');
     });
 
-    it('我的意见：输入框默认不显示（只列已有意见），点「提意见」才开；内部记录放在卡片最下面', () => {
+    it('意见区：输入框默认不显示（只列已有意见），点「提意见」才开；不写「我的意见」；内部记录放在卡片最下面', () => {
         board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
         batches.value = [
             batchFull({
@@ -171,7 +171,8 @@ describe('批次中心（2026-12-16）', () => {
         // 输入框默认收起（没有 textarea）
         expect(html).not.toContain('<textarea');
         // 意见区域在内部记录之前（内部记录放卡片最下面）
-        expect(html.indexOf('我的意见')).toBeLessThan(html.indexOf('内部记录'));
+        expect(html).not.toContain('我的意见');
+        expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
     });
 
     it('放弃改叫取消；需求编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
@@ -208,6 +209,8 @@ describe('批次中心（2026-12-16）', () => {
             <BatchCard
                 batch={batches.value[0]!}
                 units={[unit('a', { number: 4 })]}
+                expanded={new Set()}
+                onToggleUnit={noop}
                 editingUnit={null}
                 onEditUnit={noop}
                 onEndEdit={noop}
@@ -226,8 +229,10 @@ describe('批次中心（2026-12-16）', () => {
         expect(panel).toContain('文件名不对');
         expect(panel).toContain('改成 export.csv');
         expect(panel).toContain('#4');
-        expect(panel).toContain('我的意见');
+        expect(panel).not.toContain('我的意见');
+        expect(panel).toContain('提意见');
         expect(panel).toContain('内部记录');
+        expect(panel).toContain('line-clamp-2');
         expect(panel).not.toContain('已完成 1 / 1');
         batches.value = [];
     });

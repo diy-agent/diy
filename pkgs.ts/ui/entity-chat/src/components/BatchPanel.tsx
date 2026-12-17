@@ -196,7 +196,6 @@ function BatchNotes({
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">我的意见</span>
                 <Button
                     variant="ghost"
                     size="xs"
@@ -347,6 +346,9 @@ function NeedEditor({
 export interface BatchCardProps {
     batch: UnitBatchView;
     units: readonly UnitItem[];
+    /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
+    expanded: ReadonlySet<string>;
+    onToggleUnit: (id: string) => void;
     /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起，现场编辑） */
     editingUnit: string | null;
     onEditUnit: (id: string) => void;
@@ -377,6 +379,8 @@ export interface BatchCardProps {
 export function BatchCard({
     batch,
     units,
+    expanded,
+    onToggleUnit,
     editingUnit,
     onEditUnit,
     onEndEdit,
@@ -485,6 +489,7 @@ export function BatchCard({
                         const done = unit.status === 'done' || unit.status === 'closed';
                         const closed = unit.status === 'closed';
                         const editing = editingUnit === unit.id;
+                        const open = expanded.has(unit.id);
                         return (
                             <li key={unit.id} data-unit-id={unit.id} className="min-w-0">
                                 {editing ? (
@@ -501,7 +506,19 @@ export function BatchCard({
                                         />
                                     </div>
                                 ) : (
-                                    <div className="group flex min-w-0 items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted">
+                                    <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => onToggleUnit(unit.id)}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter' || event.key === ' ') {
+                                                event.preventDefault();
+                                                onToggleUnit(unit.id);
+                                            }
+                                        }}
+                                        aria-expanded={open}
+                                        className="group flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted"
+                                    >
                                         <span
                                             className="mt-0.5 shrink-0"
                                             title={done ? (closed ? '已验收' : '已完成（bot 标注）') : '还没完成'}
@@ -524,16 +541,17 @@ export function BatchCard({
                                         <div
                                             onDoubleClick={(event) => {
                                                 event.preventDefault();
+                                                event.stopPropagation();
                                                 onEditUnit(unit.id);
                                             }}
                                             title="双击编辑需求"
-                                            className={`line-clamp-2 min-w-0 flex-1 [&_p]:m-0 ${
+                                            className={`min-w-0 flex-1 [&_p]:m-0 ${
                                                 closed
                                                     ? 'text-muted-foreground'
                                                     : done
                                                       ? 'text-foreground/80'
                                                       : 'text-foreground/90'
-                                            }`}
+                                            } ${open ? '' : 'line-clamp-2'}`}
                                         >
                                             <Markdown text={unit.requirement} />
                                         </div>
@@ -550,6 +568,12 @@ export function BatchCard({
                                         >
                                             <Pencil className="size-3" aria-hidden />
                                         </button>
+                                        <ChevronRight
+                                            aria-hidden
+                                            className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
+                                                open ? 'rotate-90' : ''
+                                            }`}
+                                        />
                                     </div>
                                 )}
                             </li>
