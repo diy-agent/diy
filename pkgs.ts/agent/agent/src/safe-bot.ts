@@ -82,7 +82,7 @@ export interface SafeBot {
  * 身份节 `vars.identity`（与正式房间同一形状）：「你是「X」，这个实体的专属 bot。」+ persona。
  * 没有名字 / 没有 persona = 整节缺席，不编。
  */
-function identityContextOf(bot: Bot): string | undefined {
+export function identityContextOf(bot: Bot): string | undefined {
     const name = bot.name.trim();
     const persona = bot.persona.trim();
     if (name === '' && persona === '') return undefined;

@@ -1,0 +1,178 @@
+// safe-agent.test.ts —— createSafeAgent：安全模式（内存）Bot 接进 runtime 的端到端。
+//
+// 钉三件事：
+//   ① 真跑 runAgent（MockLanguageModelV3）：text.delta / assistant 条目 / run.finished；
+//   ② 宿主注入工具 → tool.call / tool.result，且工具返回进第二次模型请求；
+//   ③ 历史续接：第二轮发给模型的消息带着上一轮的 user + assistant（来自 store 的条目）。
+
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { tool } from 'ai';
+import { MockLanguageModelV3 } from 'ai/test';
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import type { AgentEvent } from '@diy-agent/agent-protocol';
+import type { Bot } from '@diy-agent/agent';
+import { createAgentRuntime, createSafeAgent } from '@diy-agent/agent-runtime';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+function stream(parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                for (const part of parts) controller.enqueue(part);
+                controller.close();
+            },
+        }),
+    };
+}
+
+function textReply(text: string): LanguageModelV3StreamResult {
+    return stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: text },
+        { type: 'text-end', id: 't' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+    ]);
+}
+
+function toolCallReply(toolName: string, input: Record<string, unknown> = {}): LanguageModelV3StreamResult {
+    return stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'tool-input-start', id: 'c1', toolName },
+        { type: 'tool-input-delta', id: 'c1', delta: JSON.stringify(input) },
+        { type: 'tool-input-end', id: 'c1' },
+        { type: 'tool-call', toolCallId: 'c1', toolName, input: JSON.stringify(input) },
+        { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+    ]);
+}
+
+function scriptedModel(replies: Array<() => LanguageModelV3StreamResult>): MockLanguageModelV3 {
+    let index = 0;
+    return new MockLanguageModelV3({
+        provider: 'stub',
+        modelId: 'm',
+        doStream: () => {
+            const reply = replies[Math.min(index, replies.length - 1)]!;
+            index += 1;
+            return Promise.resolve(reply());
+        },
+    });
+}
+
+const BOT: Bot = {
+    id: 'demo-bot',
+    name: '演示助手',
+    color: '#123456',
+    persona: '你在一个单页演示里，回答要短。',
+    modelKey: '',
+};
+
+function collect(
+    runtime: ReturnType<typeof createAgentRuntime>,
+    threadId: string,
+    text: string,
+): Promise<AgentEvent[]> {
+    return new Promise((resolve, reject) => {
+        const events: AgentEvent[] = [];
+        runtime
+            .command({ threadId, command: { type: 'user.message', text } })
+            .subscribe({
+                next: (event) => events.push(event),
+                error: (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
+                complete: () => resolve(events),
+            });
+    });
+}
+
+describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）', () => {
+    it('真跑一轮：text.delta → assistant 条目（author 用 bot 身份）→ run.finished', async () => {
+        const model = scriptedModel([() => textReply('你好，我在')]);
+        const runtime = createAgentRuntime({
+            agents: { default: createSafeAgent({ bot: BOT, model, context: () => '当前是演示态。' }) },
+        });
+        const events = await collect(runtime, 'demo', '在吗');
+
+        expect(events.map((event) => event.type)).toEqual([
+            'item',
+            'run.started',
+            'text.delta',
+            'item',
+            'run.finished',
+        ]);
+        const textDelta = events.find((event) => event.type === 'text.delta');
+        expect(textDelta?.type === 'text.delta' && textDelta.delta).toBe('你好，我在');
+
+        const snapshot = await runtime.snapshot('demo');
+        expect(snapshot.items.map((item) => item.text)).toEqual(['在吗', '你好，我在']);
+        expect(snapshot.items[1]!.author).toEqual({ id: 'demo-bot', name: '演示助手', color: '#123456', role: 'bot' });
+
+        // 第一份 system：宿主注入的 context + 身份（vars.identity）
+        const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
+        const system = prompt.find((message) => message.role === 'system');
+        const systemText = typeof system?.content === 'string' ? system.content : JSON.stringify(system?.content);
+        expect(systemText).toContain('当前是演示态。');
+        expect(systemText).toContain('演示助手');
+    });
+
+    it('宿主注入的工具：tool.call / tool.result，工具返回进第二次模型请求', async () => {
+        const model = scriptedModel([() => toolCallReply('lookup'), () => textReply('查到 42')]);
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({
+                    bot: BOT,
+                    model,
+                    tools: {
+                        lookup: tool({
+                            description: '查一个值',
+                            inputSchema: z.object({}),
+                            execute: async () => ({ value: 42 }),
+                        }),
+                    },
+                    toolsHint: { lookup: '查值用 lookup' },
+                }),
+            },
+        });
+        const events = await collect(runtime, 'demo', '查一下');
+
+        const toolCall = events.find((event) => event.type === 'tool.call');
+        expect(toolCall?.type === 'tool.call' && toolCall.name).toBe('lookup');
+        const toolResult = events.find((event) => event.type === 'tool.result');
+        expect(toolResult?.type === 'tool.result' && toolResult.isError).toBeUndefined();
+        expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain('42');
+    });
+
+    it('第二轮历史续接：发给模型的消息带着上一轮 user + assistant', async () => {
+        const model = scriptedModel([() => textReply('第一答'), () => textReply('第二答')]);
+        const runtime = createAgentRuntime({
+            agents: { default: createSafeAgent({ bot: BOT, model }) },
+        });
+        await collect(runtime, 'demo', '第一问');
+        await collect(runtime, 'demo', '第二问');
+
+        const secondPrompt = model.doStreamCalls[1]!.prompt as Array<{ role: string }>;
+        expect(secondPrompt.filter((message) => message.role === 'user')).toHaveLength(2);
+        expect(secondPrompt.filter((message) => message.role === 'assistant')).toHaveLength(1);
+    });
+
+    it('模型失败：流以 run.failed 收尾（不是静默完成）', async () => {
+        const failing = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: () => Promise.reject(new Error('网关 500')),
+        });
+        const runtime = createAgentRuntime({
+            agents: { default: createSafeAgent({ bot: BOT, model: failing }) },
+        });
+        const events = await collect(runtime, 'demo', '在吗');
+        const failed = events.find((event) => event.type === 'run.failed');
+        expect(failed?.type === 'run.failed' && failed.message).toContain('500');
+        const snapshot = await runtime.snapshot('demo');
+        expect(snapshot.items).toHaveLength(1); // 只有 user 条目；失败没有 assistant 条目
+    });
+});
