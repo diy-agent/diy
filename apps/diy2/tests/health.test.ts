@@ -21,6 +21,7 @@ import {
     type Footprint,
 } from '../server/health';
 import { renderPrometheus } from '../server/prom-metrics';
+import { traceRotateOf } from '../server/trace';
 
 let home: string;
 
@@ -129,6 +130,18 @@ describe('healthOf', () => {
         expect(report.verdict).toBe('bad');
     });
 
+    it('H2c1 最慢项带 brief：慢在哪里一眼看出来（375s bash 的教训）', () => {
+        const report = healthOf({
+            footprint: footprintWith([]),
+            slowest: [
+                { name: 'diy2.tool.bash', ms: 375_735, brief: '轮询回测房间进展（最多约 8 分钟）' },
+            ],
+        });
+        const slow = report.checks.find((check) => check.what === 'slow_span');
+        expect(slow?.detail).toContain('375.7s');
+        expect(slow?.detail).toContain('轮询回测房间进展');
+    });
+
     it('H2c2 「等上游模型」不算本机不健康：只给 warn，并说清不是本机的耗时', () => {
         const report = healthOf({
             footprint: footprintWith([]),
@@ -185,6 +198,11 @@ describe('healthOf', () => {
         });
         expect(report.checks.some((check) => check.what === 'slow_span')).toBe(false);
         expect(report.verdict).toBe('ok');
+    });
+
+    it('trace 预算与轮转配置同一真源（不再写死 64MB）', () => {
+        const rotate = traceRotateOf();
+        expect(DATA_BUDGETS.trace).toBe(rotate.maxBytes * (rotate.maxFiles + 1) * rotate.maxDays);
     });
 
     it('H2d 超预算的数据类只有 sessions/trace 这些有预算的才判（backup 等不给预算）', () => {

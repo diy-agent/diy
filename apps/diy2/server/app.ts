@@ -1665,11 +1665,13 @@ function slowestSpansOf(limit: number): SlowItem[] {
         if (isContainerSpan(span.name)) continue;
         const ms = typeof span.duration_ms === 'number' ? span.duration_ms : 0;
         if (ms <= 0) continue;
+        const brief = span.attrs?.['diy2.tool.brief'];
         items.push({
             name: span.name,
             ms,
             ...(span.at === undefined ? {} : { at: span.at }),
             ...(span.trace_id === undefined ? {} : { traceId: span.trace_id }),
+            ...(typeof brief === 'string' && brief !== '' ? { brief } : {}),
         });
     }
     items.sort((a, b) => b.ms - a.ms);

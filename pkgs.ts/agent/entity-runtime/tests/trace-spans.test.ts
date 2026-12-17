@@ -69,6 +69,12 @@ const tools = {
     echo: tool({ description: 'echo', inputSchema: z.object({}), execute: async () => 'ok' }),
     // 必填字段：调它却不给 `x` ⇒ 入参过不了校验，`execute` 根本不会跑（2026-12-13）
     need: tool({ description: 'need', inputSchema: z.object({ x: z.string() }), execute: async () => 'ok' }),
+    // 带说明字段的工具（入参 description 进 span 摘要；见 `diy2.tool.brief` 那条）
+    briefed: tool({
+        description: 'briefed',
+        inputSchema: z.object({ description: z.string() }),
+        execute: async () => 'ok',
+    }),
     // 跑了但抛错：`tool-error` 的另一种来源（不该被当成「入参被拒」再记一条）
     boom: tool({
         description: 'boom',
@@ -204,6 +210,21 @@ describe('P2 子 span', () => {
         expect(tool.attributes['langfuse.observation.input']).toBeDefined();
         // 出参：工具返回的值
         expect(tool.attributes['langfuse.observation.output']).toBeDefined();
+    });
+
+    it('工具 span 带一句话摘要 diy2.tool.brief（入参 description）—— 本地 trace strip 正文后仍看得出慢的是什么', async () => {
+        const { spans: exported } = await runTurn([
+            () => toolCallReplyFor('c1', 'briefed', '{"description":"轮询回测房间进展（最多约 8 分钟）"}'),
+            () => textReply(),
+        ]);
+        const tool = exported.find((s) => s.name === 'diy2.tool.briefed')!;
+        expect(tool.attributes['diy2.tool.brief']).toBe('轮询回测房间进展（最多约 8 分钟）');
+    });
+
+    it('入参没有说明字段的工具不写 diy2.tool.brief（不退 JSON 片段 —— 外送会带出去）', async () => {
+        const { spans: exported } = await runTurn([() => toolCallReply('c1'), () => textReply()]);
+        const tool = exported.find((s) => s.name === 'diy2.tool.echo')!;
+        expect(tool.attributes['diy2.tool.brief']).toBeUndefined();
     });
 
     it('入参被 schema 拒掉的调用也留一条 error span（`execute` 没跑，不然统计不到这类失败）', async () => {
