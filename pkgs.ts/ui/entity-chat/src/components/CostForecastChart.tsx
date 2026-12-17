@@ -1,9 +1,9 @@
-// CostForecastChart —— 上下文面板里的「历史每请求花费柱状图 + 压缩预估虚柱」。
+// CostForecastChart —— 上下文面板里的「历史每请求花费柱状图 + 压缩成本/压缩后成本预估虚柱」。
 //
 // 2026-12-17 用户：历史花费改成柱状图，**每个请求一根柱子**、纵轴标注金额刻度、
-// hover 显示实际花钱明细；末尾用一根不同颜色的**虚柱**画当前压缩选项的预估成本
-// （用户后续：「不压缩那个柱去掉，只要压缩预测」）。
-// 为什么手写 SVG：340px 面板里反复开关，引图表库不划算；颜色走语义变量（chart-1/2）。
+// hover 显示实际花钱明细；末尾两根不同颜色的**虚柱** = 「压缩成本预估」与「压缩后成本预估」
+// （单值柱高，不要区间柱；「不压缩」不再展示）。
+// 为什么手写 SVG：340px 面板里反复开关，引图表库不划算；颜色走语义变量（chart-1/2/3）。
 
 import * as React from 'react';
 
@@ -18,8 +18,8 @@ const PLOT_LEFT = 48;
 const PLOT_RIGHT = 296;
 const PLOT_TOP = 20;
 const PLOT_BOTTOM = 98;
-/** 右侧留给压缩预估虚柱的固定宽度（不随历史柱数变窄，标签才放得下） */
-const FORECAST_AREA = 50;
+/** 右侧留给两根预估虚柱的固定宽度（两列各 48px，`压缩成本` 4 字标签才放得下） */
+const FORECAST_AREA = 96;
 const HISTORY_RIGHT = PLOT_RIGHT - FORECAST_AREA;
 /** 最多画多少个历史请求柱（面板宽度有限，取最近一截） */
 const MAX_BARS = 32;
@@ -72,12 +72,17 @@ function yOf(value: number, max: number): number {
     return PLOT_TOP + (1 - Math.min(1, value / max)) * plotHeight;
 }
 
-function rangeOf(forecast: CompactCostForecast): { lo: number; hi: number } | undefined {
+/** 柱高取的单一值：缓存过期（input 全价）档 —— 预算的保守口径，不画区间 */
+function singleValueOf(forecast: CompactCostForecast): number {
+    return forecast.uncached ?? forecast.cached ?? 0;
+}
+
+function forecastRangeText(forecast: CompactCostForecast): string {
     const { cached, uncached } = forecast;
-    if (cached === undefined && uncached === undefined) return undefined;
-    const lo = cached ?? uncached ?? 0;
-    const hi = uncached ?? cached ?? 0;
-    return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
+    if (cached === undefined && uncached === undefined) return '';
+    const lo = Math.min(cached ?? uncached ?? 0, uncached ?? cached ?? 0);
+    const hi = Math.max(cached ?? uncached ?? 0, uncached ?? cached ?? 0);
+    return `${moneyText(lo)} ~ ${moneyText(hi)}`;
 }
 
 function timeText(at: number): string {
@@ -100,35 +105,47 @@ function durationText(ms: number | null): string {
     return `${ms}ms`;
 }
 
-type Hover = { kind: 'request'; index: number } | { kind: 'forecast' } | null;
+type Hover = { kind: 'request'; index: number } | { kind: 'forecast'; index: number } | null;
 
 /**
- * 历史每请求花费柱状图 + 末尾一根压缩预估虚柱（只画当前选项，不画「不压缩」）。
+ * 历史每请求花费柱状图 + 末尾两根预估虚柱（压缩成本 / 压缩后）。
  *
- * - 历史柱：一根一个模型请求（`/api/traces/requests` 的 cost），按时间从左到右；
+ * - 历史柱：一根一个模型请求（`/api/traces/requests` 的 cost），按时间从左到右（压缩前）；
  * - 纵轴：0 / 一半 / 最大值三条网格线 + 金额刻度（USD）；
  * - hover：柱高亮 + 图下方明细行显示实际花费（模型 / 输入含缓存 / 输出 / 耗时 / 时刻）；
- * - 预估虚柱：虚线描边 + 淡填充，柱顶到缓存过期上限，柱内横线标缓存命中档。
+ * - 预估虚柱：单值柱高（缓存过期全价档），两个阶段不同颜色（chart-2 / chart-3）。
  */
 export function CostForecastChart({
     requests,
     compress,
-    compressLabel,
+    after,
+    optionLabel,
 }: {
     requests: readonly RequestCostPoint[];
+    /** 压缩成本预估（执行当前压缩选项的动作） */
     compress: CompactCostForecast;
-    /** 当前压缩选项的名字（找回记忆 / 摘要） */
-    compressLabel: string;
+    /** 压缩后成本预估（压缩后下一请求） */
+    after: CompactCostForecast;
+    /** 当前压缩选项的名字（找回记忆 / 摘要），hover 明细里说清是哪条路 */
+    optionLabel: string;
 }) {
     const points = requests.slice(-MAX_BARS);
     const [hover, setHover] = React.useState<Hover>(null);
-    const range = rangeOf(compress);
-    const max = Math.max(0, ...points.map((point) => point.cost), range?.hi ?? 0);
+    const forecasts = [
+        { key: 'compress', label: '压缩成本', forecast: compress },
+        { key: 'after', label: '压缩后', forecast: after },
+    ] as const;
+    const max = Math.max(
+        0,
+        ...points.map((point) => point.cost),
+        ...forecasts.map((item) => singleValueOf(item.forecast)),
+    );
     const scale = max > 0 ? max : 1;
 
     // 历史柱：均分左侧区域；柱宽按槽宽比例但封顶 12px（避免少柱时宽得像色块）
     const slotW = points.length > 0 ? (HISTORY_RIGHT - PLOT_LEFT) / points.length : 0;
     const historyBarW = Math.max(1.5, Math.min(12, slotW * 0.72));
+    const forecastColumnW = FORECAST_AREA / 2;
     const forecastBarW = 14;
 
     const hoverDetail = (() => {
@@ -154,8 +171,10 @@ export function CostForecastChart({
             if (model !== undefined && model !== '') parts.push(model);
             return parts.join(' · ');
         }
-        if (range === undefined) return '';
-        return `${compressLabel} 预估：输入 ${tokensText(compress.tokens)} tok · 缓存命中 ${moneyText(range.lo)} ~ 缓存过期 ${moneyText(range.hi)}`;
+        const item = forecasts[hover.index];
+        if (item === undefined) return '';
+        const range = forecastRangeText(item.forecast);
+        return `${item.label}（${optionLabel}）：输入 ${tokensText(item.forecast.tokens)} tok · ${moneyText(singleValueOf(item.forecast))}（缓存过期档${range === '' ? '' : `；命中~过期 ${range}`}）`;
     })();
 
     return (
@@ -164,7 +183,7 @@ export function CostForecastChart({
                 viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
                 className="w-full"
                 role="img"
-                aria-label={`历史每请求花费柱状图，以及${compressLabel}的预估虚柱`}
+                aria-label={`历史每请求花费柱状图，以及压缩成本与压缩后成本的预估虚柱`}
             >
                 {/* 纵轴网格 + 金额刻度（0 / 一半 / 最大值） */}
                 {[0, 0.5, 1].map((ratio) => {
@@ -192,7 +211,7 @@ export function CostForecastChart({
                     );
                 })}
 
-                {/* 历史柱：一根一个请求 */}
+                {/* 历史柱（压缩前）：一根一个请求 */}
                 {points.map((point, index) => {
                     const x = PLOT_LEFT + index * slotW + (slotW - historyBarW) / 2;
                     const y = yOf(point.cost, scale);
@@ -220,22 +239,27 @@ export function CostForecastChart({
                     </text>
                 )}
 
-                {/* 压缩预估虚柱（当前选项）：柱顶 = 缓存过期（上限），柱内横线 = 缓存命中（下限） */}
-                {(() => {
-                    const x = HISTORY_RIGHT + (FORECAST_AREA - forecastBarW) / 2;
-                    const top = yOf(range?.hi ?? 0, scale);
-                    const bottom = yOf(range?.lo ?? 0, scale);
+                {/* 两根预估虚柱：单值柱高（缓存过期全价档），不同颜色 */}
+                {forecasts.map((item, index) => {
+                    const color = index === 0 ? '2' : '3';
+                    const strokeClass = index === 0 ? 'stroke-chart-2' : 'stroke-chart-3';
+                    const fillClass = index === 0 ? 'fill-chart-2' : 'fill-chart-3';
+                    const textClass = index === 0 ? 'fill-chart-2' : 'fill-chart-3';
+                    const columnLeft = HISTORY_RIGHT + index * forecastColumnW;
+                    const x = columnLeft + (forecastColumnW - forecastBarW) / 2;
+                    const value = singleValueOf(item.forecast);
+                    const top = yOf(value, scale);
                     const height = Math.max(2, PLOT_BOTTOM - top);
-                    const active = hover?.kind === 'forecast';
+                    const active = hover?.kind === 'forecast' && hover.index === index;
                     return (
-                        <g>
+                        <g key={`${item.key}-${color}`}>
                             <text
                                 x={x + forecastBarW / 2}
                                 y={12}
                                 textAnchor="middle"
-                                className="fill-chart-2 text-xs"
+                                className={`${textClass} text-xs`}
                             >
-                                {compressLabel}
+                                {item.label}
                             </text>
                             <rect
                                 x={x}
@@ -243,8 +267,8 @@ export function CostForecastChart({
                                 width={forecastBarW}
                                 height={height}
                                 rx={2}
-                                className={`fill-chart-2 ${active ? 'opacity-40' : 'opacity-20'}`}
-                                onMouseEnter={() => setHover({ kind: 'forecast' })}
+                                className={`${fillClass} ${active ? 'opacity-40' : 'opacity-20'}`}
+                                onMouseEnter={() => setHover({ kind: 'forecast', index })}
                                 onMouseLeave={() => setHover(null)}
                             />
                             <rect
@@ -256,26 +280,13 @@ export function CostForecastChart({
                                 fill="none"
                                 strokeWidth={1.5}
                                 strokeDasharray="3 2"
-                                className="stroke-chart-2"
+                                className={strokeClass}
                                 pointerEvents="none"
                             />
-                            {range !== undefined && (
-                                <line
-                                    x1={x}
-                                    y1={bottom}
-                                    x2={x + forecastBarW}
-                                    y2={bottom}
-                                    className="stroke-chart-2"
-                                    strokeWidth={1.5}
-                                    pointerEvents="none"
-                                />
-                            )}
-                            {range !== undefined && (
-                                <title>{`${compressLabel} ≈ ${moneyText(range.lo)} ~ ${moneyText(range.hi)}（${compress.tokens} tok）`}</title>
-                            )}
+                            <title>{`${item.label} ≈ ${moneyText(value)}（输入 ${item.forecast.tokens} tok）`}</title>
                         </g>
                     );
-                })()}
+                })}
             </svg>
 
             {/* hover 明细行（固定一行高，避免面板抖动）：不 hover 时是概览 */}
@@ -290,7 +301,11 @@ export function CostForecastChart({
                 </span>
                 <span className="inline-flex items-center gap-1">
                     <span className="size-2 rounded-sm border border-dashed border-chart-2" />
-                    压缩预估（虚柱到缓存过期上限）
+                    压缩成本预估
+                </span>
+                <span className="inline-flex items-center gap-1">
+                    <span className="size-2 rounded-sm border border-dashed border-chart-3" />
+                    压缩后预估
                 </span>
             </div>
         </div>

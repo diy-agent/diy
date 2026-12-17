@@ -13,9 +13,8 @@
 //   顺序固定：信息区 → 操作区（tab + 内容）→ 底部「运行」。
 //
 // 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗**；
-// 预估块改成对比预测：**不压缩的下一请求** vs **当前压缩选项整体**（各带 tokens 与
-// 缓存命中 ~ 过期两档），再加一张历史**每请求花费柱状图**（纵轴金额坐标 / hover 明细 /
-// 末尾两根不同颜色虚柱 = 压缩与不压缩预估）。
+// 预估块给两段（单值，不画区间）：**压缩成本预估**与**压缩后成本预估**，再加一张历史
+// **每请求花费柱状图**（纵轴金额坐标 / hover 明细 / 末尾两根虚柱 = 压缩成本与压缩后）。
 //
 // 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
@@ -68,12 +67,12 @@ function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
     const lines = [
         `当前 ${fmt(estimate.tokens)} tok = 折叠区 ${fmt(estimate.foldTokens)} + 保留 ${fmt(estimate.retainedTokens)}`,
         `每请求固定开销 system+tools ≈ ${fmt(estimate.fixedTokens)} tok`,
-        '不压缩 = 下一请求（固定开销 + 当前全部上下文）',
         summarize
-            ? '摘要整体 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
-            : '找回记忆整体 = 折叠（纯计算 $0）+ 自查请求 1 次',
-        '两档 = 缓存全命中（cacheRead 价） / 缓存过期（input 全价）；已含峰谷倍率，不含输出 token',
-        '缓存时长不可预测：TTL 由上游决定，实际可能落在区间内任一点',
+            ? '压缩成本 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
+            : '压缩成本 = 折叠（纯计算 $0）+ 自查请求 1 次',
+        '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）',
+        `显示单值 = 缓存过期（input 全价）档，含峰谷倍率、不含输出 token；命中缓存时：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
+        '缓存时长不可预测：TTL 由上游决定，命中与否差异很大',
         '估算口径与真压缩同源，不是 provider 账单',
     ];
     return lines.join('\n');
@@ -85,6 +84,12 @@ function costRangeText(forecast: CompactCostForecast): string {
     const lo = forecast.cached ?? forecast.uncached ?? 0;
     const hi = forecast.uncached ?? forecast.cached ?? 0;
     return `${moneyText(lo)} ~ ${moneyText(hi)}`;
+}
+
+/** 单值成本文本（缓存过期全价档：预算的保守口径）；无价目 = 「—」 */
+function singleCostText(forecast: CompactCostForecast): string {
+    if (forecast.uncached === undefined && forecast.cached === undefined) return '—';
+    return moneyText(forecast.uncached ?? forecast.cached ?? 0);
 }
 
 /** 信息区一行：占用环 + 百分比 + 轮次 / tokens（**不显示名字**，2026-12-16） */
@@ -418,23 +423,23 @@ export function ContextPanel({
                                             </button>
                                             {showEstimate && (
                                                 <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
-                                                    {/* 对比预测：不压缩的下一请求 vs 当前压缩选项整体（不拆摘要消耗） */}
+                                                    {/* 两段预估（单值，不画区间）：压缩成本 + 压缩后成本 */}
                                                     <div>
-                                                        不压缩：下一请求 ≈ {fmt(estimate.noCompress.tokens)} tok ≈{' '}
-                                                        {costRangeText(estimate.noCompress)}
+                                                        压缩成本 ≈ {fmt(estimate.compress.tokens)} tok ≈{' '}
+                                                        {singleCostText(estimate.compress)}
                                                     </div>
                                                     <div>
-                                                        {summarize ? '摘要压缩' : '找回记忆'}：整体 ≈{' '}
-                                                        {fmt(estimate.compress.tokens)} tok ≈{' '}
-                                                        {costRangeText(estimate.compress)}
+                                                        压缩后成本 ≈ {fmt(estimate.after.tokens)} tok ≈{' '}
+                                                        {singleCostText(estimate.after)}
                                                     </div>
                                                     <div className="text-amber-600/80">
-                                                        每行都是缓存全命中 ~ 缓存过期两档；缓存时长不可预测，实际落在区间内
+                                                        单值按缓存过期（全价）估；命中缓存会低很多，缓存时长不可预测
                                                     </div>
                                                     <CostForecastChart
                                                         requests={requestPoints}
                                                         compress={estimate.compress}
-                                                        compressLabel={summarize ? '摘要压缩' : '找回记忆'}
+                                                        after={estimate.after}
+                                                        optionLabel={summarize ? '摘要' : '找回记忆'}
                                                     />
                                                 </div>
                                             )}

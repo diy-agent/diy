@@ -925,6 +925,7 @@ export class TurnEngine {
             fixedTokens,
             noCompress: forecastOf(noCompressTokens),
             compress: forecastOf(compressTokens),
+            after: forecastOf(nextTokens),
             nextTokens,
         };
     }
