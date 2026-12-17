@@ -102,6 +102,7 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
             'item', // user 条目
             'run.started',
             'text.delta',
+            'context.usage', // 上下文占用（最后一步 inputTokens）
             'item', // step 明细（执行视图）
             'item', // assistant 条目
             'run.finished',

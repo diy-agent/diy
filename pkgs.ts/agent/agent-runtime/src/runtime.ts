@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
 
+import { compactItems } from './compact';
 import { createMemoryStore } from './memory-store';
 import type {
     AgentAdapter,
@@ -29,6 +30,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const store = options.store ?? createMemoryStore();
     /** 正在跑的轮：threadId → abort 控制器（run.cancel / unsubscribe 都停它） */
     const active = new Map<string, { abort: AbortController }>();
+    /** 每条线程上一步的 context tokens（context.usage 事件）—— 自动压缩水位用 */
+    const lastContextTokens = new Map<string, number>();
 
     const adapterOf = (agentId: string | undefined): AgentAdapter => {
         const key = agentId ?? 'default';
@@ -84,6 +87,40 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         finish();
                         return;
                     }
+                    if (cmd.type === 'compact') {
+                        const keepTurns = cmd.keepTurns ?? options.compact?.keepTurns ?? 2;
+                        const snap = await store.load(input.threadId);
+                        const result = compactItems(snap.items, { keepTurns });
+                        if (result.dropped > 0 && store.replace !== undefined) {
+                            await store.replace(input.threadId, result.items);
+                            emit({ type: 'item', item: result.items[0]! });
+                            emit({
+                                type: 'notice',
+                                kind: 'compacted',
+                                text: `已折叠 ${String(result.dropped)} 条更早的消息`,
+                            });
+                        } else {
+                            emit({ type: 'notice', kind: 'compacted', text: '没有可折叠的历史' });
+                        }
+                        finish();
+                        return;
+                    }
+                    if (cmd.type === 'user.message' && options.compact?.triggerTokens !== undefined) {
+                        const tokens = lastContextTokens.get(input.threadId);
+                        if (tokens !== undefined && tokens >= options.compact.triggerTokens && store.replace !== undefined) {
+                            const before = await store.load(input.threadId);
+                            const result = compactItems(before.items, { keepTurns: options.compact.keepTurns ?? 2 });
+                            if (result.dropped > 0) {
+                                await store.replace(input.threadId, result.items);
+                                emit({ type: 'item', item: result.items[0]! });
+                                emit({
+                                    type: 'notice',
+                                    kind: 'compacted',
+                                    text: `上下文达到水位，自动折叠 ${String(result.dropped)} 条更早的消息`,
+                                });
+                            }
+                        }
+                    }
 
                     const adapter = adapterOf(input.agentId);
                     const runId = randomUUID();
@@ -122,6 +159,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                             next: (event) => {
                                 if (event.type === 'text.delta') reply += event.delta;
                                 if (event.type === 'item') extraItems.push(event.item);
+                                if (event.type === 'context.usage' && event.tokens !== undefined) {
+                                    lastContextTokens.set(input.threadId, event.tokens);
+                                }
                                 emit(event);
                             },
                             error: (error) => {

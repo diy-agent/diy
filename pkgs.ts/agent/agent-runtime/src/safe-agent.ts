@@ -18,6 +18,8 @@ import {
     type Bot,
     type ToolsHint,
 } from '@diy-agent/agent';
+import { contextWindowOf } from '@diy-agent/model-runtime';
+
 import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
 import type { AgentAdapter, AgentRunInput, Observable } from './types';
@@ -119,9 +121,11 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             /** 每步明细（runAgent 的 onStepUsage）→ 结束时发成 step 条目（执行视图） */
                             const steps: AgentStepInfo[] = [];
                             const tools = options.tools ?? input.tools;
+                            const modelKey = options.modelKey ?? bot.modelKey;
+                            const windowTokens = contextWindowOf(modelKey);
                             const events = runAgent({
                                 bot,
-                                modelKey: options.modelKey ?? bot.modelKey,
+                                modelKey,
                                 messages,
                                 signal: controller.signal,
                                 ...(systemContext === undefined ? {} : { systemContext }),
@@ -131,6 +135,14 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(options.model === undefined ? {} : { model: options.model }),
                                 ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
                                 ...(options.stallTimeouts === undefined ? {} : { stallTimeouts: options.stallTimeouts }),
+                                onContextUsage: (usage) => {
+                                    observer.next?.({
+                                        type: 'context.usage',
+                                        runId: input.runId,
+                                        tokens: usage.inputTokens,
+                                        ...(windowTokens === undefined ? {} : { windowTokens }),
+                                    });
+                                },
                                 onStepUsage: (info) => {
                                     steps.push({
                                         step: info.step,
