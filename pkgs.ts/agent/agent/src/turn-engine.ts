@@ -922,19 +922,37 @@ export class TurnEngine {
             };
         };
 
+        const costOfUsage = (
+            inputTokens: number,
+            cacheReadTokens: number,
+            outputTokens: number,
+        ): number | undefined => {
+            if (rates?.cost === undefined) return undefined;
+            return costOf(
+                rates.cost,
+                { inputTokens, cacheReadTokens, outputTokens },
+                { providerId: rates.providerId, modelId: rates.modelId, at },
+            );
+        };
+
         // 压缩后成本：
         //   · 找回记忆 = 保留轮次（前缀变了 → 缓存失效，按全价）+ 紧接着的自查多步查询
-        //     （日志案例 turn-mxr5xzfx：6 步合计输入 196,481 tok）；
+        //     （日志案例 turn-mxr5xzfx：6 步合计输入 196,481 tok，其中 cacheRead 168,704 /
+        //      非缓存 27,777、输出 1,963）；有缓存档按案例的真实 token 构成算（不是全命中）。
         //   · 摘要 = 下一请求输入（按缓存命中/过期两档）。
         let after: CompactCostForecast;
         if (summarize) {
             after = forecastOf(nextTokens);
         } else {
             const afterTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
+            const sampleHit = costOfUsage(
+                SELFCHECK_SAMPLE_INPUT_TOKENS,
+                SELFCHECK_SAMPLE_CACHE_READ_TOKENS,
+                SELFCHECK_SAMPLE_OUTPUT_TOKENS,
+            );
             const retainedMiss = costOfTokens(retainedTokens, false);
-            const sampleHit = costOfTokens(SELFCHECK_SAMPLE_INPUT_TOKENS, true);
             const cached = retainedMiss === undefined || sampleHit === undefined ? undefined : retainedMiss + sampleHit;
-            const uncached = costOfTokens(afterTokens, false);
+            const uncached = costOfUsage(afterTokens, 0, SELFCHECK_SAMPLE_OUTPUT_TOKENS);
             after = {
                 tokens: afterTokens,
                 ...(cached === undefined ? {} : { cached }),
@@ -2351,6 +2369,10 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
  * 用户 2026-12-17：“搜一下日志找个案例 token 数进行预估即可”。
  */
 const SELFCHECK_SAMPLE_INPUT_TOKENS = 196_481;
+/** 同案例里命中缓存读的输入 tokens（非缓存部分 = 196,481 - 168,704 = 27,777） */
+const SELFCHECK_SAMPLE_CACHE_READ_TOKENS = 168_704;
+/** 同案例的输出 tokens（1,963） */
+const SELFCHECK_SAMPLE_OUTPUT_TOKENS = 1_963;
 /** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;
 /** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */

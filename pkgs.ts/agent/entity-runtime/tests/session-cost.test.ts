@@ -188,7 +188,16 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.after.tokens).toBeGreaterThan(190_000);
         expect(estimate.after.cached).toBeGreaterThan(0);
         expect(estimate.after.cached).toBeLessThan(estimate.after.uncached ?? 0);
-        expect(estimate.after.uncached).toBeCloseTo((estimate.after.tokens * 0.1) / 1_000_000, 12);
+        // 有缓存档按案例真实构成：cacheRead 168,704 + 非缓存 27,777 + 输出 1,963
+        expect(estimate.after.cached).toBeCloseTo(
+            (168_704 * 0.02) / 1_000_000 + (27_777 * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
+        // 无缓存档：全部输入全价 + 输出
+        expect(estimate.after.uncached).toBeCloseTo(
+            (estimate.after.tokens * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
     });
 
     it('保留轮数影响 retained / fold；摘要选项整体 = 2 次全上下文请求的输入合计', async () => {
@@ -200,7 +209,10 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
         // 找回记忆：压缩后成本 = 保留轮次 + 样例自查多步查询
         expect(estimate.after.tokens).toBeGreaterThan(estimate.retainedTokens + 190_000);
-        expect(estimate.after.uncached).toBeCloseTo((estimate.after.tokens * 0.1) / 1_000_000, 12);
+        expect(estimate.after.uncached).toBeCloseTo(
+            (estimate.after.tokens * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
 
         const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
         // 不压缩预测与选项无关
