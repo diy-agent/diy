@@ -356,7 +356,7 @@ const MODE_ICON: Record<Mode, ReactNode> = {
     grid: <Grid2x2 className="size-3.5" />,
 };
 
-/** 菜单宽度（px）：与 `.wb-menu` 的 CSS 同值，用来算右对齐的位置 */
+/** 菜单宽度（px） */
 const MENU_WIDTH = 132;
 
 /**
@@ -731,8 +731,13 @@ function MaximizedArea({ def, views }: { def: AreaDef; views: readonly ViewDef[]
     return (
         <div className="wb-area wb-max" data-area={def.id} data-maximized="true">
             <div className="wb-max-bar" title="双击还原到原来的大小" onClick={gesture}>
-                <span className="wb-max-name">{def.title}</span>
-                {list.length > 1 ? <AreaTabs areaId={def.id} list={list} /> : null}
+                {/* 2026-12-17 用户：不显示区域（viewset）的标题 —— 多 view 时 tabs 就是标题，
+                    单 view 时给 **view 的 title**（如 对话/执行/目标），不再念一遍区域名 */}
+                {list.length > 1 ? (
+                    <AreaTabs areaId={def.id} list={list} />
+                ) : (
+                    <span className="wb-max-name">{list[0]!.title}</span>
+                )}
                 <span className="wb-max-hint">最大化 · 双击还原</span>
             </div>
             <AreaContent areaId={def.id} list={list} />

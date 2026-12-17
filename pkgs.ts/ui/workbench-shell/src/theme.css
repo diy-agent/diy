@@ -387,11 +387,11 @@ body.wb-resizing-y * {
     background: var(--wb-tint-strong);
 }
 
-/* 形态菜单：portal 到 body、fixed 定位 ——
+/* 形态菜单：portal 到 body，定位交给 base-ui 的 Positioner（它负责防溢出/翻转）；
  * 区域是 `overflow: hidden` 的，菜单若留在里面，「格子」那种矮区域会把它裁掉半截。
+ * 2026-12-17：不在这里写 `position: fixed` —— 那会覆盖 Positioner 的定位，菜单跑到屏幕外。
  */
 .wb-menu {
-    position: fixed;
     z-index: 50;
     display: flex;
     flex-direction: column;
