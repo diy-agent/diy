@@ -856,7 +856,10 @@ export class TurnEngine {
      *       - 找回记忆（不摘要）：折叠纯计算，不调 LLM → 0 tok / $0；
      *       - 摘要：先叫醒 bot 写检查点（旧全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
      *         （折叠下轮生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求；
-     *   · `after`：压缩后成本 —— 压缩后紧接着的下一请求输入（固定开销 + 折叠说明/摘要 + 保留区）。
+     *   · `after`：压缩后成本：
+     *       - 找回记忆：保留轮次（缓存已失效 → 全价）+ 紧接着的自查多步查询（按日志案例
+     *         turn-mxr5xzfx 的 6 步合计 196,481 输入 tok 估）；
+     *       - 摘要：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区）。
      *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
      * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
      * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 给区间，不给单点。
@@ -893,8 +896,7 @@ export class TurnEngine {
             // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
             nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
         } else {
-            // 找回记忆：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）；
-            // 花钱的是压缩后紧接着的自查请求（after = nextTokens，按有缓存/无缓存估）。
+            // 找回记忆：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）
             const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
             nextTokens = compressedContextTokens + instructionTokens;
             compressTokens = 0;
@@ -903,22 +905,42 @@ export class TurnEngine {
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
         const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey));
         const at = new Date();
+        const costOfTokens = (inputTokens: number, cacheRead: boolean): number | undefined => {
+            if (rates?.cost === undefined) return undefined;
+            const usage = cacheRead
+                ? { inputTokens, cacheReadTokens: inputTokens, outputTokens: 0 }
+                : { inputTokens, outputTokens: 0 };
+            return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
+        };
         const forecastOf = (inputTokens: number): CompactCostForecast => {
-            const cost = (cacheRead: boolean): number | undefined => {
-                if (rates?.cost === undefined) return undefined;
-                const usage = cacheRead
-                    ? { inputTokens, cacheReadTokens: inputTokens, outputTokens: 0 }
-                    : { inputTokens, outputTokens: 0 };
-                return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
-            };
-            const cached = cost(true);
-            const uncached = cost(false);
+            const cached = costOfTokens(inputTokens, true);
+            const uncached = costOfTokens(inputTokens, false);
             return {
                 tokens: inputTokens,
                 ...(cached === undefined ? {} : { cached }),
                 ...(uncached === undefined ? {} : { uncached }),
             };
         };
+
+        // 压缩后成本：
+        //   · 找回记忆 = 保留轮次（前缀变了 → 缓存失效，按全价）+ 紧接着的自查多步查询
+        //     （日志案例 turn-mxr5xzfx：6 步合计输入 196,481 tok）；
+        //   · 摘要 = 下一请求输入（按缓存命中/过期两档）。
+        let after: CompactCostForecast;
+        if (summarize) {
+            after = forecastOf(nextTokens);
+        } else {
+            const afterTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
+            const retainedMiss = costOfTokens(retainedTokens, false);
+            const sampleHit = costOfTokens(SELFCHECK_SAMPLE_INPUT_TOKENS, true);
+            const cached = retainedMiss === undefined || sampleHit === undefined ? undefined : retainedMiss + sampleHit;
+            const uncached = costOfTokens(afterTokens, false);
+            after = {
+                tokens: afterTokens,
+                ...(cached === undefined ? {} : { cached }),
+                ...(uncached === undefined ? {} : { uncached }),
+            };
+        }
         return {
             tokens,
             retainedTokens,
@@ -926,7 +948,7 @@ export class TurnEngine {
             fixedTokens,
             noCompress: forecastOf(noCompressTokens),
             compress: forecastOf(compressTokens),
-            after: forecastOf(nextTokens),
+            after,
             nextTokens,
         };
     }
@@ -2323,6 +2345,12 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
     return out;
 }
 
+/**
+ * 找回记忆「紧接着的自查多步查询」样例 token 数（输入）：生产日志 turn-mxr5xzfx
+ * （找回记忆压缩后 bot 自查，6 步 · 合计 input 196,481 tok · output 1,963 tok）。
+ * 用户 2026-12-17：“搜一下日志找个案例 token 数进行预估即可”。
+ */
+const SELFCHECK_SAMPLE_INPUT_TOKENS = 196_481;
 /** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
 const SUMMARY_DRAFT_TOKENS = 1_500;
 /** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */

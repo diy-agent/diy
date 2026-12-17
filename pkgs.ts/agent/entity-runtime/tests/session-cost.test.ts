@@ -184,11 +184,11 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.compress.tokens).toBe(0);
         expect(estimate.compress.cached).toBe(0);
         expect(estimate.compress.uncached).toBe(0);
-        // 压缩后成本 = 紧接着的请求（nextTokens）的两档，> 固定开销 + 说明/指令
-        expect(estimate.after.tokens).toBe(estimate.nextTokens);
-        expect(estimate.after.tokens).toBeGreaterThan(estimate.fixedTokens);
-        expect(estimate.after.cached).toBeCloseTo((estimate.nextTokens * 0.02) / 1_000_000, 12);
-        expect(estimate.after.uncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
+        // 压缩后成本 = 保留轮次（缓存失效全价）+ 自查多步查询（样例 6 步 ≈ 196,481 输入 tok）
+        expect(estimate.after.tokens).toBeGreaterThan(190_000);
+        expect(estimate.after.cached).toBeGreaterThan(0);
+        expect(estimate.after.cached).toBeLessThan(estimate.after.uncached ?? 0);
+        expect(estimate.after.uncached).toBeCloseTo((estimate.after.tokens * 0.1) / 1_000_000, 12);
     });
 
     it('保留轮数影响 retained / fold；摘要选项整体 = 2 次全上下文请求的输入合计', async () => {
@@ -198,6 +198,9 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
         expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
         expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
+        // 找回记忆：压缩后成本 = 保留轮次 + 样例自查多步查询
+        expect(estimate.after.tokens).toBeGreaterThan(estimate.retainedTokens + 190_000);
+        expect(estimate.after.uncached).toBeCloseTo((estimate.after.tokens * 0.1) / 1_000_000, 12);
 
         const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
         // 不压缩预测与选项无关
