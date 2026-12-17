@@ -254,6 +254,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 - `disabled`：`disabled:opacity-50 disabled:pointer-events-none`。
 - 选中态：实心用 `bg-accent text-accent-foreground`（或 `--primary`），描边用 `border-ring`。
 - 链接：宿主不引 preflight ⇒ `<a>` 会回到 UA 蓝字下划线。正文里的链接要显式 `text-foreground underline underline-offset-2`，或依赖 `entity-chat/styles.css` 的 `a { color: inherit; text-decoration: inherit }` 兜底后自己给样式。
+- 输入框的 `Enter` 提交**必须排除输入法组合态**：`if (event.nativeEvent.isComposing) return;`（中文拼音选词时的回车是上屏，不是提交）。对话输入框 Enter 发送 / Shift+Enter 换行；单行输入 / 行内改名 Enter 提交、Esc 取消、失焦提交。公共判定 `isSubmitKey` 在 `pkgs.ts/ui/agent-ui/src/composer.tsx`，全仓盘点与抽象结论见 `docs/ui-inputs.md`。
 
 ---
 
@@ -291,6 +292,7 @@ Sheet 那层壳已删。剩下 `JobsDrawer` 仍是 Sheet —— 它要成 page �
 | Tailwind 缺 `--color-*` | 类名不报错、规则不生成，**静默失效** | 语义变量跟着组件走（已在 `ui-shadcn/styles.css`）；新组件先跑一遍变量比对 |
 | `npx shadcn add` 落盘 | `from "cn"` 被当 npm 包、`IconPlaceholder` 残留、aliases 不吃相对路径 | 用 `pkgs.ts/ui/shadcn/AGENTS.md` 里的一次性脚本替换三处占位 |
 | 自由类名拼错（`px-4x` / `bg-primry`） | 构建通过、产物里被静默丢弃 | 没有编译期保护；靠 §8 的自查清单 + 375/1280 两档看一眼 |
+| 输入框 `Enter` 提交没排除 IME 组合态（`isComposing`） | 拼音选词按回车 → 半截话被自动提交 / 输入框清空收起（2026-12-17 用户实测，PR #1049） | 进键盘处理先 `if (event.nativeEvent.isComposing) return;`（或 `isSubmitKey`）；Shift+Enter 换行不受影响。盘点见 `docs/ui-inputs.md` |
 
 ---
 
