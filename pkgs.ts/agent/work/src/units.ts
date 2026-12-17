@@ -37,6 +37,7 @@ export interface UnitFacts {
     readonly seq: number;
     readonly requirement?: string;
     readonly source?: string;
+    readonly sourceSeq?: number;
     readonly taskId?: string;
     readonly number?: number;
     readonly createdAt?: number;
@@ -121,8 +122,10 @@ export interface UnitBoardRow {
      * 需要短形态时现截：`unitLabel()` / 卡片按视图宽度截断，不存第二份。
      */
     requirement: string;
-    /** 来自哪句人话（`entity_items.id`；空串 = 不知道 —— 不编造来源） */
+    /** 来自哪句人话（`chat_entries.item_id`；空串 = 不知道 —— 不编造来源） */
     source: string;
+    /** 来源消息的可靠行身份（`chat_entries.seq`；与 `source` 同源，老数据可能没有） */
+    sourceSeq?: number;
     /**
      * `source` 解开后的原话（谁 + 说了什么）；**没有就不带这个键**（老数据 / 消息已删 / 非人类触发）。
      *
@@ -178,6 +181,7 @@ export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchFacts | n
         number: unit.number ?? 0,
         requirement: unit.requirement ?? '',
         source: unit.source ?? '',
+        ...(unit.sourceSeq === undefined ? {} : { sourceSeq: unit.sourceSeq }),
         status: unit.status,
         seq: unit.seq,
     }));
@@ -247,7 +251,10 @@ export function sourceQuotesOf(items: readonly Item[]): Map<string, SourceQuote>
     const quotes = new Map<string, SourceQuote>();
     for (const item of items) {
         const quote = sourceQuoteOf(item);
-        if (quote !== undefined) quotes.set(item.id, quote);
+        if (quote === undefined) continue;
+        quotes.set(item.id, quote);
+        // `seq:<n>` 是可靠行身份键（item.id 历史上有重复；调用方有 seq 时优先查它）
+        if (item.seq !== undefined) quotes.set(`seq:${String(item.seq)}`, quote);
     }
     return quotes;
 }
@@ -261,7 +268,9 @@ export function sourceQuotesOf(items: readonly Item[]): Map<string, SourceQuote>
 export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, SourceQuote>): UnitBoard {
     if (quotes.size === 0) return board;
     const rows = board.rows.map((row) => {
-        const quote = row.source === '' ? undefined : quotes.get(row.source);
+        const quote =
+            (row.sourceSeq === undefined ? undefined : quotes.get(`seq:${String(row.sourceSeq)}`)) ??
+            (row.source === '' ? undefined : quotes.get(row.source));
         return quote === undefined ? row : { ...row, sourceQuote: quote };
     });
     return { ...board, rows };

@@ -712,6 +712,10 @@ export interface Store {
      */
     itemsByIds(ids: readonly string[]): Item[];
     /**
+     * 按**行号**取若干条（`chat_entries.seq`）—— 来源引用的可靠身份（`item.id` 历史上有重复）。
+     */
+    itemsBySeqs(seqs: readonly number[]): Item[];
+    /**
      * 某个房间**最后 n 条**（仍按 seq 升序返回）。
      *
      * 为什么要有（2026-11-26 实测）：`chat.history` 一次回包 **5.7 MB** —— 6000+ 条 items
@@ -2598,6 +2602,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                         entityId: chatId,
                         unitId: '',
                         messageId: item.id,
+                        sourceSeq: saved.seq,
                         text,
                         at: item.at,
                         newId: newEntityId,
@@ -3014,14 +3019,20 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const previous = db
                 .prepare('SELECT state FROM chat_deliveries WHERE chat_id = ? AND message_id = ? AND bot_id = ?')
                 .get(delivery.chatId, delivery.messageId, delivery.botId) as { state: string } | undefined;
+            // 可靠引用：消息行在 chat_entries 里的 seq（item.id 可能重复；找不到就留旧行为 null）
+            const entryRow = db
+                .prepare('SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1')
+                .get(delivery.chatId, delivery.messageId) as { seq?: number } | undefined;
+            const entrySeq = entryRow?.seq === undefined ? null : Number(entryRow.seq);
             // `note` 列已由迁移 021 删掉：状态自己说结局（delivered / failed / cancelled）。
             // `text=COALESCE(?, text)`：后续状态推进（claim / complete）不传正文，不能把已存的
             // 正文冲成 NULL —— 那等于随机丢一句话的原文。
             db.prepare(
-                'INSERT INTO chat_deliveries (chat_id, message_id, bot_id, state, text, updated_at, mode, turn, turn_id) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id, message_id, bot_id) DO UPDATE SET ' +
+                'INSERT INTO chat_deliveries (chat_id, message_id, bot_id, state, text, updated_at, mode, turn, turn_id, entry_seq) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id, message_id, bot_id) DO UPDATE SET ' +
                     'state=?, text=COALESCE(?, text), updated_at=?, mode=COALESCE(?, mode), ' +
-                    'turn=COALESCE(?, turn), turn_id=COALESCE(?, turn_id)',
+                    'turn=COALESCE(?, turn), turn_id=COALESCE(?, turn_id), ' +
+                    'entry_seq=COALESCE(excluded.entry_seq, chat_deliveries.entry_seq)',
             ).run(
                 delivery.chatId,
                 delivery.messageId,
@@ -3032,6 +3043,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 delivery.mode ?? null,
                 delivery.turn ?? null,
                 delivery.turnId ?? null,
+                entrySeq,
                 delivery.state,
                 delivery.text ?? null,
                 updatedAt,
@@ -3336,6 +3348,24 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     items.push({ ...(JSON.parse(String(row['item'])) as Item), seq: Number(row['seq']) });
                 } catch {
                     continue; // 坏行不该让整批来源都读不出来（与 lastItemPerBot 同策）
+                }
+            }
+            return items;
+        },
+        itemsBySeqs(seqs: readonly number[]): Item[] {
+            const wanted = [...new Set(seqs.filter((seq) => Number.isInteger(seq) && seq > 0))];
+            if (wanted.length === 0) return [];
+            const rows = db
+                .prepare(
+                    `SELECT seq, item FROM chat_entries WHERE seq IN (${wanted.map(() => '?').join(',')})`,
+                )
+                .all(...wanted) as Record<string, unknown>[];
+            const items: Item[] = [];
+            for (const row of rows) {
+                try {
+                    items.push({ ...(JSON.parse(String(row['item'])) as Item), seq: Number(row['seq']) });
+                } catch {
+                    continue;
                 }
             }
             return items;

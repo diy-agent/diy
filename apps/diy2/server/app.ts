@@ -2718,7 +2718,11 @@ export async function createDiy2App(opts: {
                     const board = boardOf(input.id);
                     const row = board.rows.find((item) => item.id === input.unit);
                     if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
-                    const quotes = sourceQuotesOf(store.itemsByIds([row.source]));
+                    const sourceItems =
+                        row.sourceSeq === undefined
+                            ? store.itemsByIds([row.source])
+                            : store.itemsBySeqs([row.sourceSeq]);
+                    const quotes = sourceQuotesOf(sourceItems);
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
                     // 决策 / 其它日志：journal 上是 append-only 的，按 unit 过滤就是这条需求的决策清单
                     const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
@@ -2753,10 +2757,18 @@ export async function createDiy2App(opts: {
                     // 「来自哪句话」要能当场核对：光有 message id，人还得自己点进去看是谁说的。
                     // 所以这里把 source 解开成「发言人 + 原话」贴上（纯函数 `withSourceQuotes`），
                     // 解不开的（消息已剪 / 老数据 / 非人类触发）就**不贴** —— 不知道比编一个强。
-                    const ids = board.rows.map((row) => row.source).filter((id) => id !== '');
+                    // 来源优先按可靠行号（seq）取；老数据没有 seq 时退回 item id
+                    const seqs = board.rows
+                        .map((row) => row.sourceSeq)
+                        .filter((seq): seq is number => typeof seq === 'number');
+                    const ids = board.rows
+                        .filter((row) => row.sourceSeq === undefined)
+                        .map((row) => row.source)
+                        .filter((id) => id !== '');
+                    const items = [...store.itemsBySeqs(seqs), ...store.itemsByIds(ids)];
                     // 账本一眼要看的是「现在做哪一批」（2026-12-12）：批级内容（怎么做 / 统一的勾 /
                     // 验收场景 / worktree）只在批上，`boardOf` 已经带回来了（不在这里再查一次）。
-                    return withSourceQuotes(board, sourceQuotesOf(store.itemsByIds(ids)));
+                    return withSourceQuotes(board, sourceQuotesOf(items));
                 },
                 /**
                  * 模型读到的 `units` 节原文。

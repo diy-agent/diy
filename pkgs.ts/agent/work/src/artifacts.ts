@@ -42,8 +42,10 @@ export interface Artifact {
     /** 一句话短描述（「四状态 UI：执行中 / 暂停 / 会议 / 完成」）；空串 = 没写，界面回退 label */
     title: string;
     status: ArtifactStatus;
-    /** 从哪条消息认出来的（entity_items.id）；人手动加的为空 */
+    /** 从哪条消息认出来的（chat_entries.item_id）；人手动加的为空 */
     sourceMessageId: string;
+    /** 来源消息的可靠行身份（`chat_entries.seq`；老数据/人手动可能没有） */
+    sourceEntrySeq?: number;
     createdAt: number;
     checkedAt: number | null;
     /**
@@ -138,6 +140,8 @@ export function recordArtifacts(
         entityId: string;
         unitId?: string;
         messageId?: string;
+        /** 来源消息行号（`chat_entries.seq`）；不给时按 entityId+messageId 查 */
+        sourceSeq?: number;
         text: string;
         at?: number;
         newId: (now: number) => string;
@@ -146,12 +150,28 @@ export function recordArtifacts(
     const found = detectArtifacts(input.text);
     if (found.length === 0) return 0;
     const at = input.at ?? Date.now();
+    const sourceSeq =
+        input.sourceSeq ??
+        (() => {
+            if (input.messageId === undefined || input.messageId === '') return undefined;
+            try {
+                const row = db
+                    .prepare(
+                        'SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1',
+                    )
+                    .get(input.entityId, input.messageId) as { seq?: number } | undefined;
+                return row?.seq === undefined ? undefined : Number(row.seq);
+            } catch {
+                return undefined;
+            }
+        })();
     const stmt = db.prepare(
-        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
+        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, source_entry_seq, created_at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
             'ON CONFLICT(chat_id, url) DO UPDATE SET ' +
             // 归属只补不改：先挂到房间级、后来才做那条需求时补上；已经有归属就不动（谁先认领算谁的）
-            "unit_id = CASE WHEN work_artifacts.unit_id = '' THEN excluded.unit_id ELSE work_artifacts.unit_id END",
+            "unit_id = CASE WHEN work_artifacts.unit_id = '' THEN excluded.unit_id ELSE work_artifacts.unit_id END, " +
+            'source_entry_seq = COALESCE(work_artifacts.source_entry_seq, excluded.source_entry_seq)',
     );
     let inserted = 0;
     for (const [index, found1] of found.entries()) {
@@ -172,6 +192,7 @@ export function recordArtifacts(
             '',
             'live',
             input.messageId ?? '',
+            sourceSeq ?? null,
             at,
         );
         if (before === 0) inserted += 1;
@@ -190,6 +211,9 @@ function toArtifact(row: Record<string, unknown>): Artifact {
         title: String(row['title'] ?? ''),
         status: String(row['status'] ?? 'live') as ArtifactStatus,
         sourceMessageId: String(row['source_message_id'] ?? ''),
+        ...(row['source_entry_seq'] === null || row['source_entry_seq'] === undefined
+            ? {}
+            : { sourceEntrySeq: Number(row['source_entry_seq']) }),
         createdAt: Number(row['created_at']),
         checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
         // 归属的「名字」= 需求首行短形态（2026-12-09 起没有 title 字段）

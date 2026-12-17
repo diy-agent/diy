@@ -63,6 +63,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'entries-derived': '09aa851cf766d2cd', /* 085-entries-derived.ts */
     'entry-message-id': '26d741dff0e29bb3', /* 083-entry-message-id.ts */
     'entry-not-logged': '8e1e930e2515f3bc', /* 084-entry-not-logged.ts */
+    'entry-seq-refs': '7908646ce24fc1a5', /* 123-entry-seq-refs.ts */
     'events-room-seq': '7ae1763e44a4bbdf', /* 075-events-room-seq.ts */
     'flow-drop-task-id': '982b46dbb83ed92c', /* 055-flow-drop-task-id.ts */
     'flow-owner': '7bc0367c8c6e9900', /* 053-flow-owner.ts */
