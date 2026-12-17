@@ -316,4 +316,24 @@ describe('resolveConfig', () => {
         const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
         expect(config.compact).toEqual(DEFAULT_BUDGET);
     });
+
+    it('retention.json 读进 config.retention（#15 策略可配）；非法值回缺省', async () => {
+        const home = tmp();
+        writeFileSync(
+            join(home, 'retention.json'),
+            JSON.stringify({ archiveIdleDays: 14, toolKeepDays: 60, sweepIntervalHours: 6 }),
+            'utf8',
+        );
+        const config = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home } });
+        expect(config.retention).toEqual({ archiveIdleDays: 14, toolKeepDays: 60, sweepIntervalHours: 6 });
+
+        const bad = tmp();
+        writeFileSync(
+            join(bad, 'retention.json'),
+            JSON.stringify({ archiveIdleDays: -1, toolKeepDays: 'x', sweepIntervalHours: 0 }),
+            'utf8',
+        );
+        const fallback = await resolveConfig({ moduleDir: APP_ROOT, mode: 'development', overrides: { home: bad } });
+        expect(fallback.retention).toEqual({ archiveIdleDays: 30, toolKeepDays: 30, sweepIntervalHours: 24 });
+    });
 });

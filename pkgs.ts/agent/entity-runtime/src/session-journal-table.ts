@@ -306,6 +306,21 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
         'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message) ' +
             'VALUES (?,?,?,?,?,?,?,?,?)',
     );
+    const insertRequest = db.prepare(
+        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    );
+    /** bot 归哪个 chat（`agent_bots.domain_id`；老 fixture 没有这行时留空串） */
+    const chatIdOf = (): string => {
+        try {
+            const row = db.prepare('SELECT domain_id FROM agent_bots WHERE id = ?').get(botId) as
+                | { domain_id?: string | null }
+                | undefined;
+            return typeof row?.domain_id === 'string' ? row.domain_id : '';
+        } catch {
+            return '';
+        }
+    };
     const insertRows = (kind: BotMessageKind, entries: readonly TranscriptEntry[]): void => {
         const at = Date.now();
         for (const entry of entries) {
@@ -354,6 +369,27 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
         toolStart(): void {},
         step(_record: JournalStep): void {},
         usage(record: JournalUsageRecord): void {
+            /*
+             * 2026-12-16（#17）：每请求一条账落 `agent_turn_requests`（花费统计真源）——
+             * 与下面「未闭合轮累加」同一刻写：进程崩了这一步的账也还在，不用等轮末结算。
+             * cache / cost 没报就写 NULL（「不知道」不写 0）。
+             */
+            const now = Date.now();
+            insertRequest.run(
+                chatIdOf(),
+                botId,
+                record.turn,
+                record.turnId,
+                record.step,
+                record.kind ?? 'main',
+                record.modelKey,
+                record.usage.inputTokens,
+                record.usage.outputTokens,
+                record.usage.cacheReadTokens ?? null,
+                record.usage.cacheWriteTokens ?? null,
+                record.cost ?? null,
+                now,
+            );
             const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };
             writeBotSessionState(db, botId, { ...state, openUsage: addOpenUsage(state.openUsage, record) });
         },

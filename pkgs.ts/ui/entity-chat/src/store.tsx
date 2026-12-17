@@ -56,7 +56,7 @@ import { mergePendingAsks } from './pendingAsk';
 
 // 传输层唯一注入点：换 diy-rpc 时只改这一行
 let client = new RpcChatClient();
-/** 命令面出口：TaskPanel / drafts 用它（同一条 RPC 连接） */
+/** 命令面出口：drafts 等用它（同一条 RPC 连接） */
 export { client as diy2 };
 drafts.configure(client.drafts);
 
@@ -1507,11 +1507,11 @@ export const actions = {
         return client.compact(chatId, botId, options).catch(() => null);
     },
 
-    /** 压缩成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
+    /** 压缩整体成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
     estimateCompact(
         chatId: string,
         botId: string,
-        options: { keepTurns?: number; summarize?: boolean } = {},
+        options: { keepTurns?: number } = {},
     ): Promise<CompactEstimate | null> {
         if (client.compactEstimate === undefined) return Promise.resolve(null);
         return client.compactEstimate(chatId, botId, options).catch(() => null);

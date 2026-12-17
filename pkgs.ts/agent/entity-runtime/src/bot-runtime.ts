@@ -1647,8 +1647,8 @@ export class BotRuntime {
         return this.sessionOf(bot).forceCompact(options);
     }
 
-    /** 压缩成本预估（只读）：面板在点压缩前显示「这次大概花多少」 */
-    compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+    /** 压缩整体成本预估（只读，不分摘要/不摘要）：面板在点压缩前显示「这次大概花多少」 */
+    compactEstimate(botId: string, options: { keepTurns?: number } = {}): CompactEstimate {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
         return this.sessionOf(bot).compactEstimate(options);

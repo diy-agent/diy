@@ -61,6 +61,14 @@ export interface TranscriptEntry {
      */
     origin: 'public' | 'self' | 'note';
     /**
+     * 这条 user 消息的 `content` 已经是**最终给模型的字节**（例如每步注入的 `vars:` 变量增量块），
+     * 载入时不要当「信封之前的老消息」套一层 chat 信封。
+     *
+     * `turn-engine` 构造时会把没有 `envelope` 的旧 user 消息升级成信封（u222 c1）；增量块不是
+     * 发言、也不是 YAML 信封，升级后会变成 `chat: from system:legacy` 包住原文，换轮 / 重启重放就坏了。
+     */
+    verbatim?: boolean;
+    /**
      * 这条 user 消息的**信封三段**（chat / notify）：附件说明要追加进 chat 正文时靠它重建。
      *
      * 只在能重建的场合才带（房间投递那条路径）；`message.content` 就是它渲染出的字节。

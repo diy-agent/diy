@@ -120,9 +120,12 @@ export interface RunOptions {
     onRawRequest?: RawRequestSink;
     /**
      * 每一步结束时回传"本步新增的消息"，按 step 顺序拼接就是这一轮的完整增量：
-     *   本步被插入的 steering 用户消息 + 模型产出的 assistant / tool 消息。
+     *   本步被插入的 steering 用户消息 + 每步注入的 vars 变量增量（`contextDelta`）+ 模型产出的 assistant / tool 消息。
+     *
+     * `info.contextDelta` 是那条 `vars:` 增量消息的引用：宿主据此把它标成 `verbatim`（原字节重放，
+     * 载入时不要当老消息升级成信封）。
      */
-    onStepTranscript?: (messages: ModelMessage[]) => void;
+    onStepTranscript?: (messages: ModelMessage[], info?: { contextDelta?: ModelMessage }) => void;
     /**
      * 顶层工具**真正执行之前**回传这次调用（`onToolExecutionStart`）。
      *
@@ -363,6 +366,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     let emittedAtStall: boolean | undefined;
     /** 轮内首次超线是否已经叫过 `onWatermark`（一轮只压一次，不每步压） */
     let watermarkCompacted = false;
+    /**
+     * 本步 `prepareStep` 注入的 `vars:` 增量原文（没有变化 = undefined）。
+     *
+     * 注入的这条 user 消息只存在于 SDK 的临时 messages 里，不在 `step.response.messages` 中；
+     * 不把它跟着本步一起交给 `onStepTranscript`，它就不会落 transcript —— 换轮重建 messages
+     * 时消失，而 system 快照又是冻结的，模型就会跨轮回退到旧值（2026-12-16 实测）。
+     * 重试会再次进 prepareStep（同一步号、cursor 未 commit），覆盖成同一份文本，落盘只落一次。
+     */
+    let pendingDeltaText: string | undefined;
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
@@ -551,6 +563,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
             const delta = options.takeDelta?.() ?? '';
+            pendingDeltaText = delta === '' ? undefined : delta;
             if (delta !== '') patch.messages = [...base, { role: 'user', content: delta }];
             else if (guarded !== null) patch.messages = base;
             return patch;
@@ -780,10 +793,23 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             }
             // 这一步成功收尾 ⇒ 快照前移（失败 / 重试不进这里，下一轮会重新算同一份增量）
             options.commitDelta?.();
+            // 本步注入的 vars 增量 user 消息要跟本步产物一起落 transcript（下一轮重建 messages
+            // 才看得到；它不在 step.response.messages 里）。取走就清掉，失败/重试重进 prepareStep
+            // 会重新写入同一份，本步只会交出去一次。
+            const injectedDelta = pendingDeltaText;
+            pendingDeltaText = undefined;
             if (options.onStepTranscript === undefined) return;
             // 工具输出已在**投递层**截过（`toModelOutput` → `tool-output.ts`）：这里拿到的
             // `step.response.messages` 就是模型实际收到的版本，不需要再裁开。
-            options.onStepTranscript([...(step.experimental_steeringMessages ?? []), ...step.response.messages]);
+            const contextDelta = injectedDelta === undefined ? undefined : { role: 'user' as const, content: injectedDelta };
+            options.onStepTranscript(
+                [
+                    ...(step.experimental_steeringMessages ?? []),
+                    ...(contextDelta === undefined ? [] : [contextDelta]),
+                    ...step.response.messages,
+                ],
+                contextDelta === undefined ? undefined : { contextDelta },
+            );
         },
     });
 

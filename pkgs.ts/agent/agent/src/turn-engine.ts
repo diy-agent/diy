@@ -24,7 +24,8 @@ import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
-import { runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
+import { instructionsOf, runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
+import { estimateMessagesTokens } from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
@@ -502,7 +503,9 @@ export class TurnEngine {
          * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
          */
         this.transcript = (seed?.entries ?? []).map((entry) => {
-            if (entry.message.role !== 'user' || entry.envelope !== undefined) return entry;
+            // `verbatim` = content 已是最终给模型的字节（每步注入的 vars 增量块）：
+            // 不套 chat 信封 —— 套上变成 `from: system:legacy` 包住原文，重放时模型读到的就变了。
+            if (entry.message.role !== 'user' || entry.envelope !== undefined || entry.verbatim === true) return entry;
             const content = entry.message.content;
             const text = typeof content === 'string' ? content : '';
             if (text.trim() === '') return entry;
@@ -846,56 +849,54 @@ export class TurnEngine {
     /**
      * 压缩成本预估（面板显示用，**零副作用**）。
      *
-     * 口径与真压缩同源，不另算一份：
-     *   · `tokens` / `retainedTokens` 走 `estimateTokens` + `retainTokensForTurns` ——
-     *     就是手动压缩算切点用的那两个数，所以「保 2 轮后约多大」与真压后一致；
-     *   · 摘要成本的**两笔**：命中 prompt cache（被折叠的历史正是上一请求的前缀，
-     *     按 cacheRead 价）/ 缓存过期（input 全价）。价目走 `modelRatesOf`（USD / 1M tokens），
-     *     与计费同一份，不另编；无价目就不给数字（UI 显示「—」）；
-     *   · 下个请求 = 保留区 + 摘要（两者都留在上下文里），按输入价（无缓存档）。
-     *
-     * 输入用 CJK 粗估（与压缩判据同源），不是 provider 账单；用途是「点下去之前心里有数」。
+     * **只预估整体成本**（2026-12-17 用户裁：不再区分摘要 / 不摘要）：压缩动作 = 折叠
+     * （纯计算 $0）+ 叫醒 bot 的那一次自查请求 —— 整次唯一花钱的就是那次请求。
+     *   · `tokens` / `retainedTokens` 走 `estimateTokens` + `retainTokensForTurns`（与真压缩同一份
+     *     切点估算），所以「保 N 轮后约多大」与真压后一致；
+     *   · `fixedTokens` = 每请求固定开销：system（`instructionsOf`，与 runAgent 同一份拼法）
+     *     + tools 声明。**以前没算它** ⇒ 保留 0 轮时直接把金额算成 $0（每次都带的部分）；
+     *   · `nextTokens` = 压缩后自查请求的输入 = 固定开销 + 折叠说明 + 保留区 + 自查指令；
+     *   · `costCached` / `costUncached` = 整体成本两档：缓存全命中（cacheRead 价）/ 缓存全过期
+     *     （input 全价），**含峰谷倍率**（与计费同一份 `costOf`）；无价目就不给数字（UI「—」）。
+     * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 所以给区间，不给单点。
      */
-    compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+    compactEstimate(options: { keepTurns?: number } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
-        // 默认**不摘要**（用户 2026-12-09）：预估也得按同一个默认算，否则面板上的两笔钱
-        // 会跟点下去真花的对不上
-        const summarize = options.summarize === true;
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
-        const summaryText = summarize ? this.currentSummary() : undefined;
-        // 没有既有摘要时按一份典型 7 节检查点的长度估（实测 1.2k~2.3k 字，取 1.5k tok）
-        const summaryTokens = summarize
-            ? summaryText === undefined
-                ? SUMMARY_DRAFT_TOKENS
-                : estimateTokensOf(summaryText)
-            : 0;
-        // 摘要请求的输入 = 被折叠区 + 指令本身（模板 + 分节要求；常量估算）
-        const promptTokens = foldTokens + SUMMARY_PROMPT_TOKENS;
+        // 固定开销：system 与 runAgent 同一份拼法 + 工具声明（每请求都带）
+        const systemText = instructionsOf({
+            ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+            ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
+            ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+        });
+        const fixedTokens =
+            estimateMessagesTokens([{ role: 'system', content: systemText }]) + estimateToolsTokens(this.deps.tools);
+        // 折叠后留下的说明条（`[更早的 N 条消息已折叠]`）+ 自查指令
+        const noteTokens = estimateTokensOf(collapsedLabel(this.collapsed));
+        const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
+        const nextTokens = fixedTokens + retainedTokens + noteTokens + instructionTokens;
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
-        const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey))?.cost;
-        const cachedCost =
-            rates === undefined
-                ? undefined
-                : costOf(rates, {
-                      inputTokens: promptTokens,
-                      cacheReadTokens: promptTokens,
-                      outputTokens: summaryTokens,
-                  });
-        const uncachedCost =
-            rates === undefined ? undefined : costOf(rates, { inputTokens: promptTokens, outputTokens: summaryTokens });
-        const nextTokens = retainedTokens + summaryTokens;
-        const nextCost = rates === undefined ? undefined : costOf(rates, { inputTokens: nextTokens, outputTokens: 0 });
+        const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey));
+        const at = new Date();
+        const costOfInput = (cacheRead: boolean): number | undefined => {
+            if (rates?.cost === undefined) return undefined;
+            const usage = cacheRead
+                ? { inputTokens: nextTokens, cacheReadTokens: nextTokens, outputTokens: 0 }
+                : { inputTokens: nextTokens, outputTokens: 0 };
+            return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
+        };
+        const costCached = costOfInput(true);
+        const costUncached = costOfInput(false);
         return {
             tokens,
             retainedTokens,
             foldTokens,
-            summaryTokens,
-            ...(cachedCost === undefined ? {} : { summaryCostCached: cachedCost }),
-            ...(uncachedCost === undefined ? {} : { summaryCostUncached: uncachedCost }),
+            fixedTokens,
             nextTokens,
-            ...(nextCost === undefined ? {} : { nextCost }),
+            ...(costCached === undefined ? {} : { costCached }),
+            ...(costUncached === undefined ? {} : { costUncached }),
         };
     }
 
@@ -1641,12 +1642,14 @@ export class TurnEngine {
                             toolName: call.toolName,
                             input: call.input,
                         }),
-                    onStepTranscript: (added) => {
+                    onStepTranscript: (added, info) => {
                         // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
                         const entries: TranscriptEntry[] = added.map((message) => ({
                             message: scrubMedia(message),
                             origin: 'self',
                             turn: turn.turn,
+                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封
+                            ...(message === info?.contextDelta ? { verbatim: true } : {}),
                         }));
                         produced.push(...entries);
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
@@ -2286,10 +2289,40 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
     return out;
 }
 
-/** 摘要草稿量（token）：没有既有摘要时，按 7 节检查点的典型长度估（实测 1.2k~2.3k 字） */
-const SUMMARY_DRAFT_TOKENS = 1_500;
-/** 摘要请求里除历史以外的开销（指令模板 + 分节要求 ≈ 500 tok） */
-const SUMMARY_PROMPT_TOKENS = 500;
+/**
+ * 工具声明的 token 估算（每请求固定带上，compactEstimate 用）。
+ *
+ * 与 runAgent 的 systemTokens 互补：那边只算了 system 文本（没算 tools）；这里把每个工具
+ * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
+ * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
+ */
+function estimateToolsTokens(tools: ToolSet | undefined): number {
+    if (tools === undefined) return 0;
+    const defs: unknown[] = [];
+    for (const [name, item] of Object.entries(tools)) {
+        const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
+        let parameters: unknown;
+        try {
+            parameters =
+                typeof tool.inputSchema?.toJSONSchema === 'function' ? tool.inputSchema.toJSONSchema() : undefined;
+        } catch {
+            parameters = undefined;
+        }
+        defs.push({
+            type: 'function',
+            function: {
+                name,
+                description: typeof tool.description === 'string' ? tool.description : '',
+                ...(parameters === undefined ? {} : { parameters }),
+            },
+        });
+    }
+    try {
+        return estimateTokensOf(JSON.stringify(defs));
+    } catch {
+        return 0;
+    }
+}
 
 function collapsedLabel(count: number): string {
     return `[更早的 ${String(count)} 条消息已折叠]`;

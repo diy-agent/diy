@@ -77,8 +77,14 @@ export function offloadExistingToolOutputs(
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     const itemsTable = has('chat_entries') ? 'chat_entries' : 'entity_items';
+    // 118 之后 chat_entries 的归属列叫 chat_id；更早的库还叫 entity_id
+    const chatCol =
+        itemsTable === 'chat_entries' &&
+        db.prepare("SELECT 1 AS x FROM pragma_table_info('chat_entries') WHERE name = 'chat_id'").get() !== undefined
+            ? 'chat_id'
+            : 'entity_id';
     const select = db.prepare(
-        `SELECT seq, entity_id, json_extract(item, '$.at') AS at, item
+        `SELECT seq, ${chatCol} AS entity_id, json_extract(item, '$.at') AS at, item
            FROM ${itemsTable}
           WHERE json_extract(item, '$.type') = 'tool' AND seq > ?
           ORDER BY seq

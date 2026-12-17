@@ -130,11 +130,11 @@ describe('一轮的花费（session 级）', () => {
     });
 });
 
-describe('压缩成本预估（compactEstimate）', () => {
+describe('压缩整体成本预估（compactEstimate）', () => {
     /** 造一个有历史的会话：跑一轮拿到 transcript，然后直接问预估 */
     async function estimateFor(
         config: string,
-        options: { keepTurns?: number; summarize?: boolean },
+        options: { keepTurns?: number },
     ): Promise<{ estimate: ReturnType<TurnEngine['compactEstimate']> }> {
         const previous = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = config;
@@ -171,29 +171,25 @@ describe('压缩成本预估（compactEstimate）', () => {
         }
     }
 
-    it('折叠/保留与判据同源；两笔只差输入价（缓存读 $0.02 vs 全价 $0.1）', async () => {
-        const { estimate } = await estimateFor(writeHome(), { keepTurns: 0, summarize: false });
+    it('整体成本 = 固定开销 + 折叠说明 + 保留区 + 自查指令；两档只差输入价（$0.02 缓存 vs $0.1 全价）', async () => {
+        const { estimate } = await estimateFor(writeHome(), { keepTurns: 0 });
 
-        // 摘要关：不产生输出 token，压缩成本只剩输入
-        expect(estimate.summaryTokens).toBe(0);
-        expect(estimate.nextTokens).toBe(estimate.retainedTokens);
-        // 输入 = 折叠区 + 指令开销（500）
-        const promptTokens = estimate.foldTokens + 500;
-        expect(estimate.summaryCostUncached).toBeCloseTo((promptTokens * 0.1) / 1_000_000, 12);
-        expect(estimate.summaryCostCached).toBeCloseTo((promptTokens * 0.02) / 1_000_000, 12);
-        // 下个请求 = 保留区 × 输入价
-        expect(estimate.nextCost).toBeCloseTo((estimate.retainedTokens * 0.1) / 1_000_000, 12);
+        // 保留 0 轮：保留区 0，但压缩后的自查请求至少还有固定 system+tools 与说明/指令。
+        expect(estimate.retainedTokens).toBe(0);
+        expect(estimate.fixedTokens).toBeGreaterThan(0);
+        expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens);
+        // 无摘要档：两档单价就是 cacheRead($0.02) vs input($0.1)，乘的是同一份 nextTokens
+        expect(estimate.costCached).toBeCloseTo((estimate.nextTokens * 0.02) / 1_000_000, 12);
+        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
     });
 
-    it('摘要开：输出按 $0.4/1M 计；没有既有摘要按草稿 1500 tok', async () => {
-        const { estimate } = await estimateFor(writeHome(), { keepTurns: 0, summarize: true });
+    it('保留轮数影响 retained / fold；nextTokens = fixed + retained + 说明/指令', async () => {
+        const { estimate } = await estimateFor(writeHome(), { keepTurns: 2 });
 
-        expect(estimate.summaryTokens).toBe(1500);
-        const promptTokens = estimate.foldTokens + 500;
-        expect(estimate.summaryCostUncached).toBeCloseTo(
-            (promptTokens * 0.1) / 1_000_000 + (1500 * 0.4) / 1_000_000,
-            12,
-        );
-        expect(estimate.nextTokens).toBe(estimate.retainedTokens + 1500);
+        expect(estimate.retainedTokens).toBeGreaterThan(0);
+        expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
+        expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
+        expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
+        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
     });
 });

@@ -63,7 +63,7 @@ function FoldHeader({
     );
 }
 
-/** 没进任何批的遗留需求（正常不会有：迁移 117 把它们放进「迁移遗留」准备批） */
+/** 没进任何批的遗留需求（正常不会有：迁移 119/120 把未入批需求全归进「待处理」/「已完成未分批次」批） */
 function OrphanRow({ unit }: { unit: UnitItem }): React.JSX.Element {
     const meta = unitStatusMeta(unit.status);
     return (

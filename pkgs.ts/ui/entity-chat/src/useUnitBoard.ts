@@ -2,7 +2,7 @@
 //
 // 2026-12-16 批次为中心：写入一律走新 `batches.*` 域（u22）——
 //   · 验收是人点的动作：`batches.accept`（需求全部由 bot 标 `done` 之后才通过）；
-//   · 放弃批：`batches.close`（还 open 的需求挪进收件箱 prep 批）；
+//   · 取消批：`batches.close`（prep / active 都能取消，成员留在批上）；恢复：`batches.restore`；
 //   · 意见：`batches.annotate` / `batches.resolveNote`（只挂批次）。
 //
 // 为什么轮询而不是订阅事件：账本只有 agent 写，改图频率是「分钟级」，

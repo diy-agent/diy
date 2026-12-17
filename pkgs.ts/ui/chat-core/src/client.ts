@@ -134,11 +134,11 @@ export interface ChatClient {
         }): Promise<{ triggerTokens: number | null; keepTurns: number }>;
     };
 
-    /** 可选：压缩成本预估（只读）：两笔摘要成本（有缓存 / 无缓存）+ 下个请求规模 */
+    /** 可选：压缩整体成本预估（只读）：固定开销 + 压缩后自查请求规模 + 两档区间（缓存全命中 / 全过期） */
     compactEstimate?(
         entityId: string,
         botId: string,
-        options?: { keepTurns?: number; summarize?: boolean },
+        options?: { keepTurns?: number },
     ): Promise<CompactEstimate>;
 
     /**

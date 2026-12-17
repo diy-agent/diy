@@ -1,0 +1,82 @@
+// turn-requests.test.ts —— 每模型请求一条账（2026-12-16 #17）。
+//
+// 为什么：每步用量原先进不了库（只在 open_usage 里累加、轮收尾即清；整轮合计在 turns），
+// 「第 N 步花了多少」只能翻 OTel trace。花费统计是核心诉求，所以每次请求同步落一行。
+import { describe, expect, it } from 'vitest';
+
+import { openTestStore, seedBot } from './test-store';
+
+describe('agent_turn_requests（每请求一条）', () => {
+    it('journal.usage 写一行：归属 / step / token / cost / vision / 缺省 NULL；收尾不清账', () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: 'bot-r', type: 'task', domainId: 'task-r' });
+        const journal = store.sessionJournal('bot-r');
+        journal.begin({ turn: 1, turnId: 't1' });
+        journal.usage({
+            turn: 1,
+            turnId: 't1',
+            step: 0,
+            modelKey: 'm-a',
+            usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 20, cacheWriteTokens: 3 },
+            cost: 0.5,
+        });
+        journal.usage({
+            turn: 1,
+            turnId: 't1',
+            step: 0,
+            modelKey: 'm-v',
+            kind: 'vision',
+            usage: { inputTokens: 7, outputTokens: 1 },
+        });
+        journal.commit({ turn: 1, collapsed: 0, entries: [], logSeqs: {}, closedTurnId: 't1' });
+
+        const rows = store.db
+            .prepare(
+                'SELECT chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost FROM agent_turn_requests ORDER BY id ASC',
+            )
+            .all();
+        expect(rows).toEqual([
+            {
+                chat_id: 'task-r',
+                bot_id: 'bot-r',
+                turn: 1,
+                turn_id: 't1',
+                step: 0,
+                kind: 'main',
+                model_key: 'm-a',
+                input_tokens: 100,
+                output_tokens: 10,
+                cache_read_tokens: 20,
+                cache_write_tokens: 3,
+                cost: 0.5,
+            },
+            {
+                chat_id: 'task-r',
+                bot_id: 'bot-r',
+                turn: 1,
+                turn_id: 't1',
+                step: 0,
+                kind: 'vision',
+                model_key: 'm-v',
+                input_tokens: 7,
+                output_tokens: 1,
+                cache_read_tokens: null,
+                cache_write_tokens: null,
+                cost: null,
+            },
+        ]);
+    });
+
+    it('deleteChat 连带清掉这个房的请求账', () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: 'bot-d', type: 'project', domainId: 'proj:d' });
+        const journal = store.sessionJournal('bot-d');
+        journal.begin({ turn: 1, turnId: 'td' });
+        journal.usage({ turn: 1, turnId: 'td', step: 0, modelKey: 'm', usage: { inputTokens: 1, outputTokens: 1 } });
+        store.saveProject({ id: 'proj:d', name: 'd', workspace: null, createdAt: 1 });
+
+        store.deleteChat('proj:d');
+        const left = store.db.prepare('SELECT COUNT(*) AS n FROM agent_turn_requests').get() as { n: number };
+        expect(Number(left.n)).toBe(0);
+    });
+});
