@@ -287,3 +287,104 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
         expect(h.modelCalls[MAX_STEP_NEXT_TURNS]!.doStreamCalls.length).toBe(2);
     });
 });
+
+describe('step_next × 崩溃恢复（重启清单 → 人点恢复）', () => {
+    it('排好的下一轮落成一条投递（走完 = delivered）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (h.modelCalls.length === 1 && call === 0) {
+                    return toolCalls([{ id: 'c1', name: 'step_next', input: { instruction: '复审刚写的代码' } }]);
+                }
+                return sayAndStop('收尾');
+            },
+        });
+        await h.chat.say({ text: '开始', author: HUMAN });
+        await waitFor(() => h.modelCalls.length >= 2, 15_000);
+        await waitFor(() => !h.chat.busy(), 15_000);
+
+        const notice = stepNextNotices(h)[0]!;
+        const delivery = h.store.listDeliveries(h.spec.id).find((d) => d.messageId === notice.id);
+        expect(delivery?.state).toBe('delivered');
+    });
+
+    it('崩在下一轮起跑前：interruptedByChat 列出来，recover 重投并让模型收到 notify: step-next', { timeout: 20_000 }, async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (h.modelCalls.length === 1 && call === 0) {
+                    return toolCalls([
+                        {
+                            id: 'c1',
+                            name: 'step_next',
+                            input: { instruction: '复审刚写的代码', note: '本轮没建 worktree' },
+                        },
+                    ]);
+                }
+                return sayAndStop('收尾');
+            },
+        });
+        await h.chat.say({ text: '开始', author: HUMAN });
+        await waitFor(() => h.modelCalls.length >= 2, 15_000);
+        await waitFor(() => !h.chat.busy(), 15_000);
+        // 再跑一轮普通对话，让 journal 的 closedTurnId 落到更后面的轮（否则 H4 会按
+        // 「那轮已收尾」把旧投递直接收口，测不到重投）—— 在真崩溃里那轮根本没跑完。
+        await h.chat.say({ text: '再问一句', author: HUMAN });
+        await waitFor(() => h.modelCalls.length >= 3, 15_000);
+        await waitFor(() => !h.chat.busy(), 15_000);
+
+        // 造「崩在下一轮起跑前」：那条投递还停在 pending（正文行里本来就有）
+        const notice = stepNextNotices(h)[0]!;
+        const delivery = h.store.listDeliveries(h.spec.id).find((d) => d.messageId === notice.id)!;
+        h.store.setDelivery({
+            chatId: h.spec.id,
+            messageId: notice.id,
+            botId: delivery.botId,
+            state: 'pending',
+        });
+
+        // 启动恢复清单：这条 pending 就是「上次被打断」
+        expect(h.store.interruptedByChat(Date.now() + 10)[h.spec.id]).toBe(1);
+
+        const restarted = makeChat({
+            store: h.store,
+            spec: h.spec,
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => sayAndStop('恢复了继续干'),
+        });
+        void restarted.chat.recover();
+        await waitFor(() => restarted.modelCalls.length >= 1, 15_000);
+        await waitFor(() => !restarted.chat.busy(), 15_000);
+
+        // 重投的信封与首投一致：instruction 落在 notify: step-next（带 note），不是一条 chat 人话
+        const envelopes = userTextsOf(restarted.modelCalls[0]!)
+            .map((text) => {
+                try {
+                    return load(text) as unknown;
+                } catch {
+                    return undefined;
+                }
+            })
+            .filter(
+                (parsed): parsed is Record<string, unknown> =>
+                    parsed !== undefined && typeof parsed === 'object' && !Array.isArray(parsed),
+            );
+        const notifyItems = envelopes.flatMap((parsed) =>
+            Array.isArray(parsed['notify']) ? (parsed['notify'] as Array<Record<string, unknown>>) : [],
+        );
+        expect(notifyItems).toContainEqual({
+            kind: 'step-next',
+            text: '复审刚写的代码',
+            note: '本轮没建 worktree',
+        });
+        const chatItems = envelopes.flatMap((parsed) =>
+            Array.isArray(parsed['chat']) ? (parsed['chat'] as Array<Record<string, unknown>>) : [],
+        );
+        expect(chatItems.some((item) => String(item['text'] ?? '').includes('复审刚写的代码'))).toBe(false);
+    });
+});

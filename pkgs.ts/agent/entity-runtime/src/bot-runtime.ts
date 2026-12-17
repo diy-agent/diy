@@ -1220,7 +1220,11 @@ export class BotRuntime {
             // 这条投递对应的公共条目（只有 say 带 messageId）。拿到它才能问 session
             // 「你上下文里到底有没有它」—— 不传的话 session 无处可查，只像个眼瞎的盲标。
             const entry = this.log.all().find((item) => item.kind === 'say' && item.messageId === delivery.messageId);
-            await this.postOrWarn(bot, delivery, text, entry, turn);
+            // step_next 排的下一轮不是 say：它的条目是 `type:'notice'`（`data.kind:'step-next'`），
+            // 不在公共日志里（`chatEntries` 只认 `type:'chat'`）。重投时按 notice 原文还原 `notify`
+            // 形状，否则模型会把 instruction 当成一条普通 chat 人话。
+            const notify = entry === undefined ? this.stepNextNotifyOf(delivery.messageId) : undefined;
+            await this.postOrWarn(bot, delivery, text, entry, turn, notify);
         }
     }
 
@@ -1237,6 +1241,7 @@ export class BotRuntime {
         text: string,
         entry: TimelineEntry | undefined,
         turn: Turn | undefined,
+        notify?: NotifyItem,
     ): Promise<void> {
         try {
             this.turnSources.set(bot.id, delivery.messageId);
@@ -1250,6 +1255,7 @@ export class BotRuntime {
                 // 不写 alreadyInContext：由 session 按序号自己判断（回放带了就带上它，
                 // 水位跳过了就当普通消息补上）。原先无条件写 true 就是把消息凭空抹掉的那一刀。
                 ...(entry === undefined ? {} : { entry }),
+                ...(notify === undefined ? {} : { notify }),
                 ...(turn === undefined ? {} : { turn }),
             });
         } catch (error) {
@@ -2679,8 +2685,9 @@ export class BotRuntime {
      * ⚠ 不能 await `session.post()`：它的 promise 要等**下一轮跑完**才 resolve，而下一轮得等当前轮
      * 结束 —— 在那里等它就成了死锁（与 `notifyJobDone` 同一条纪律）。
      *
-     * 已知缺口（2026-12-17 评审）：崩溃恢复不会重投这条 —— notice 条目不在 `textOf` 认可的 chat
-     * 条目里（`db.ts::textOf` 只认 `type==='chat'`），窗口只到下一轮起跑前；丢了人说一句「继续」。
+     * 崩溃恢复（2026-12-17）：这一条要落 `chat_deliveries`（pending）—— 进程若在下一轮起跑前
+     * 死掉/重启，启动恢复清单（`interruptedByChat`）靠它认出「这里断了一轮」，人点恢复后
+     * `recover()` 按 notice 原文还原 notify 重投（`stepNextNotifyOf`）。
      */
     private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
         const bot = this.botWithId(botId);
@@ -2722,6 +2729,19 @@ export class BotRuntime {
             data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        // 投递落库（pending）：崩溃/重启后恢复清单靠 chat_deliveries 认出这条排好的下一轮；
+        // 随后引擎的 delivery 事件照常把它推到 working / delivered（setDelivery 按同一个键 upsert）。
+        const delivery = this.deps.store.setDelivery({
+            chatId: this.id,
+            messageId: notice.id,
+            botId,
+            state: 'pending',
+            text: instruction,
+            mode: 'system',
+            turn: turn.turn,
+            turnId: turn.turnId,
+        });
+        this.deps.emit({ kind: 'delivery', delivery });
         this.stepNextTurnOf.set(botId, running.turnId);
         this.stepNextChain.set(botId, n);
         void this.sessionOf(bot)
@@ -2737,6 +2757,24 @@ export class BotRuntime {
             });
         // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
         return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
+    }
+
+    /**
+     * 按 item id 还原 step_next 那条 notice 的 `notify` 形状（崩溃恢复重投用）。
+     *
+     * 首投的 envelope 来自 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；重投走
+     * `recover()`，它只能从投递行拿正文。notice 不在公共日志（只认 chat），拿不到 entry ——
+     * 所以在这里从原始 item 还原，让重投的信封与首投逐字一致。
+     */
+    private stepNextNotifyOf(itemId: string): NotifyItem | undefined {
+        const item = this.deps.store.itemOf(this.id, itemId);
+        if (item?.type !== 'notice' || item.data.kind !== 'step-next') return undefined;
+        const note = item.data.note;
+        return {
+            kind: 'step-next',
+            text: item.data.text,
+            ...(typeof note === 'string' && note !== '' ? { note } : {}),
+        };
     }
 }
 

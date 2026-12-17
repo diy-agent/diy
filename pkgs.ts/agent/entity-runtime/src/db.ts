@@ -364,6 +364,7 @@ export type CoreStore = Pick<
     | 'countItemsOf'
     | 'deleteDraft'
     | 'deleteInterruptedFacts'
+    | 'itemOf'
     | 'itemsOf'
     | 'journalOf'
     | 'lastHumanChatAt'
@@ -635,6 +636,14 @@ export interface Store {
      * 不再需要外部世界配合。这里留给迁移前写下的历史行（它们的 `text` 是 NULL）。
      */
     textOf(chatId: string, messageId: string): string | undefined;
+    /**
+     * 任意类型的条目原文（按 item id）。
+     *
+     * `textOf` 只认 `type === 'chat'`（重投人话用）；崩溃恢复**重投 step_next 排的下一轮**时
+     * 要还原那条 notice（`type === 'notice'`、`data.kind === 'step-next'`）——恢复投递不能丢
+     * 掉它的 `notify` 身份，否则下一轮模型会把它当成一条普通 chat 消息。故另开这个只按 id 查的入口。
+     */
+    itemOf(chatId: string, itemId: string): Item | undefined;
     /**
      * 清理已完结的投递（2026-11-28）。**未完成的永不删**。
      *
@@ -3169,6 +3178,18 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 if (item.id === messageId && item.type === 'chat') return item.data.text;
             }
             return undefined;
+        },
+        itemOf(chatId: string, itemId: string): Item | undefined {
+            const row = db
+                .prepare('SELECT item FROM chat_entries WHERE chat_id = ? AND item_id = ? LIMIT 1')
+                .get(chatId, itemId) as Record<string, unknown> | undefined;
+            if (row === undefined) return undefined;
+            try {
+                const item = JSON.parse(String(row['item'])) as Item;
+                return item.id === itemId ? item : undefined;
+            } catch {
+                return undefined;
+            }
         },
         sessionJournal(botId: string): SessionLog {
             /*
