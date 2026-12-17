@@ -737,8 +737,11 @@ export class RpcChatClient implements ChatClient {
             this.call('batches.start', { id, batch }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
-        close: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView; inbox?: string }> =>
+        close: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
             this.call('batches.close', { id, batch }),
+        /** 恢复取消的批（closed → prep；成员还在） */
+        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.restore', { id, batch }),
         annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
             this.call('batches.annotate', { id, batch, text }),
         resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>

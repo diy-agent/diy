@@ -25,7 +25,6 @@ import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil } from '
 import type { UnitBatchView, UnitItem } from '@diy-agent/chat-transport-rpc';
 
 import { Markdown } from './Markdown';
-import { UnitNeedDetail } from './UnitNeedDetail';
 
 function membersOf(batch: UnitBatchView, units: readonly UnitItem[]): UnitItem[] {
     return batch.requirements
@@ -290,21 +289,75 @@ function fmtClosedAt(at: number | null): string {
     return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/**
+ * 需求的**现场编辑**（2026-12-16 用户：「需求编辑上级后应该现场编辑，不要多处一个框，
+ * 就像任务标题编辑一样只有一个文本，点编辑只有一个框」）——
+ * 点悬浮铅笔 / 双击需求：那一行文本直接换成唯一一个输入框，不再另开详情区里的第二个框。
+ */
+function NeedEditor({
+    initial,
+    onSave,
+    onCancel,
+}: {
+    initial: string;
+    onSave: (text: string) => Promise<boolean>;
+    onCancel: () => void;
+}): React.JSX.Element {
+    const [draft, setDraft] = React.useState(initial);
+    const [saving, setSaving] = React.useState(false);
+    const save = (): void => {
+        const text = draft.trim();
+        if (text === '' || saving) return;
+        setSaving(true);
+        void onSave(text).then((ok) => {
+            if (!ok) setSaving(false);
+        });
+    };
+    return (
+        <div className="flex min-w-0 flex-1 items-start gap-1">
+            <textarea
+                autoFocus
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        onCancel();
+                    }
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault();
+                        save();
+                    }
+                }}
+                rows={2}
+                className="min-h-12 min-w-0 flex-1 resize-y rounded-md border border-input bg-background px-1.5 py-1 text-xs leading-relaxed text-foreground outline-none focus-visible:border-ring"
+            />
+            <span className="flex shrink-0 flex-col gap-1">
+                <Button variant="outline" size="xs" onClick={save} disabled={saving || draft.trim() === ''}>
+                    保存
+                </Button>
+                <Button variant="ghost" size="xs" onClick={onCancel} className="text-muted-foreground">
+                    不改了
+                </Button>
+            </span>
+        </div>
+    );
+}
+
 export interface BatchCardProps {
-    chatId: string;
     batch: UnitBatchView;
     units: readonly UnitItem[];
-    /** 展开的需求（点需求行展开详情，同一份展开态由列表持有） */
-    expanded: ReadonlySet<string>;
-    /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起） */
+    /** 当前正在编辑的需求 id（悬浮铅笔 / 双击发起，现场编辑） */
     editingUnit: string | null;
-    onToggleUnit: (id: string) => void;
     onEditUnit: (id: string) => void;
-    onEditingChange: (unitId: string, open: boolean) => void;
+    onEndEdit: () => void;
+    onSaveRequirement: (unitId: string, text: string) => Promise<boolean>;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
-    /** 放弃这批（还 open 的需求挪进收件箱，不删） */
+    /** 取消这批（prep / active 都能取消；成员不动） */
     onClose: () => void;
+    /** 恢复取消的批（closed → prep） */
+    onRestore: () => void;
     /** 写一条批注（对整批） */
     onAnnotate: (text: string) => Promise<boolean>;
     /** 收掉一条批注（复查通过） */
@@ -322,16 +375,15 @@ export interface BatchCardProps {
  * **不上任何颜色**（DESIGN §1.5：列表里不许填色）。
  */
 export function BatchCard({
-    chatId,
     batch,
     units,
-    expanded,
     editingUnit,
-    onToggleUnit,
     onEditUnit,
-    onEditingChange,
+    onEndEdit,
+    onSaveRequirement,
     onAccept,
     onClose,
+    onRestore,
     onAnnotate,
     onResolveNote,
     onSaveGit,
@@ -342,18 +394,21 @@ export function BatchCard({
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const active = batch.status === 'active';
+    const isClosed = batch.status === 'closed';
     const canAccept = active && allChecked && notesPending === 0;
+    const closedAt = fmtClosedAt(batch.closedAt);
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
 
     return (
         <section
             data-batch-id={batch.id}
+            data-batch-status={batch.status}
             className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-2 py-2 ${
                 active ? 'border-foreground/25 shadow-sm' : 'border-border'
             }`}
         >
-            {/* 标题行：批号 + 状态 + 进度 + 标题 */}
+            {/* 标题行：批号 + 状态 + （历史）收于时间 + 动作；历史批用同一张卡（2026-12-16 用户：同构） */}
             <div className="flex min-w-0 items-center gap-2 text-xs">
                 <Package className={`size-3.5 shrink-0 ${active ? 'text-foreground/80' : 'text-muted-foreground'}`} aria-hidden />
                 <span className={`shrink-0 font-medium ${active ? 'text-sm text-foreground' : 'text-sm text-foreground/80'}`}>
@@ -364,11 +419,13 @@ export function BatchCard({
                         active ? 'bg-foreground/10 text-foreground' : 'bg-muted text-muted-foreground'
                     }`}
                 >
-                    {active ? '进行中' : '准备'}
+                    {active ? '进行中' : isClosed ? '已收' : '准备'}
                 </span>
-                {active && (
-                    <span className="ml-auto flex shrink-0 items-center gap-1">
-                        {/* 2026-12-16 用户批注：验收按钮放上面（标题行），不再单独占一行 */}
+                {isClosed && closedAt !== '' && (
+                    <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
+                )}
+                <span className="ml-auto flex shrink-0 items-center gap-1">
+                    {active && (
                         <Button
                             variant="outline"
                             size="xs"
@@ -389,17 +446,29 @@ export function BatchCard({
                         >
                             验收
                         </Button>
+                    )}
+                    {isClosed ? (
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={onRestore}
+                            title="恢复这批（回到准备批；成员原样还在）"
+                            className="shrink-0 text-muted-foreground"
+                        >
+                            恢复
+                        </Button>
+                    ) : (
                         <Button
                             variant="ghost"
                             size="xs"
                             onClick={onClose}
-                            title="取消这批：还 open 的需求挪进准备批「收件箱」（不删）"
+                            title="取消这批（成员留在批上，可恢复）"
                             className="shrink-0 text-muted-foreground"
                         >
                             取消
                         </Button>
-                    </span>
-                )}
+                    )}
+                </span>
             </div>
 
             {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
@@ -409,88 +478,78 @@ export function BatchCard({
                 </div>
             )}
 
-            {/* 需求行：人只看「这条打勾了没有」；点一下展开详情（改需求正文等） */}
+            {/* 需求行：人只看「这条打勾了没有」；编辑 = 现场把这一行文本换成唯一一个框 */}
             {members.length > 0 ? (
                 <ol className="m-0 flex min-w-0 list-none flex-col p-0">
                     {members.map((unit) => {
                         const done = unit.status === 'done' || unit.status === 'closed';
                         const closed = unit.status === 'closed';
-                        const open = expanded.has(unit.id);
+                        const editing = editingUnit === unit.id;
                         return (
                             <li key={unit.id} data-unit-id={unit.id} className="min-w-0">
-                                <div
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={() => onToggleUnit(unit.id)}
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') {
-                                            event.preventDefault();
-                                            onToggleUnit(unit.id);
-                                        }
-                                    }}
-                                    aria-expanded={open}
-                                    className="group flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted"
-                                >
-                                    <span
-                                        className="mt-0.5 shrink-0"
-                                        title={done ? (closed ? '已验收' : '已完成（bot 标注）') : '还没完成'}
-                                        aria-label={done ? (closed ? '已验收' : '已完成') : '还没完成'}
-                                    >
-                                        {done ? (
-                                            <CheckCircle2
-                                                className={`size-3.5 ${closed ? 'text-muted-foreground/50' : 'text-foreground/70'}`}
-                                                aria-hidden
-                                            />
-                                        ) : (
-                                            <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
-                                        )}
-                                    </span>
-                                    {unit.number > 0 && (
-                                        <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
-                                            {`#${String(unit.number)}`}
-                                        </span>
-                                    )}
-                                    <div
-                                        onDoubleClick={(event) => {
-                                            event.preventDefault();
-                                            event.stopPropagation();
-                                            onEditUnit(unit.id);
-                                        }}
-                                        title="双击编辑需求"
-                                        className={`min-w-0 flex-1 [&_p]:m-0 ${
-                                            closed ? 'text-muted-foreground' : done ? 'text-foreground/80' : 'text-foreground/90'
-                                        } ${open ? '' : 'max-h-10 overflow-hidden'}`}
-                                    >
-                                        <Markdown text={unit.requirement} />
-                                    </div>
-                                    {/* 编辑按钮悬浮出现（不占一行）；双击需求正文也能编辑 */}
-                                    <button
-                                        type="button"
-                                        onClick={(event) => {
-                                            event.stopPropagation();
-                                            onEditUnit(unit.id);
-                                        }}
-                                        title="编辑需求"
-                                        aria-label="编辑需求"
-                                        className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
-                                    >
-                                        <Pencil className="size-3" aria-hidden />
-                                    </button>
-                                    <ChevronRight
-                                        aria-hidden
-                                        className={`mt-0.5 size-3.5 shrink-0 text-muted-foreground/60 transition-transform ${
-                                            open ? 'rotate-90' : ''
-                                        }`}
-                                    />
-                                </div>
-                                {open && (
-                                    <div className="mb-1 ml-1 rounded-md border border-border bg-muted/40">
-                                        <UnitNeedDetail
-                                            chatId={chatId}
-                                            unitId={unit.id}
-                                            editing={editingUnit === unit.id}
-                                            onEditingChange={(next) => onEditingChange(unit.id, next)}
+                                {editing ? (
+                                    <div className="flex min-w-0 items-start gap-1.5 px-1 py-1 text-xs">
+                                        <NeedEditor
+                                            initial={unit.requirement}
+                                            onSave={(text) =>
+                                                onSaveRequirement(unit.id, text).then((ok) => {
+                                                    if (ok) onEndEdit();
+                                                    return ok;
+                                                })
+                                            }
+                                            onCancel={onEndEdit}
                                         />
+                                    </div>
+                                ) : (
+                                    <div className="group flex min-w-0 items-start gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-muted">
+                                        <span
+                                            className="mt-0.5 shrink-0"
+                                            title={done ? (closed ? '已验收' : '已完成（bot 标注）') : '还没完成'}
+                                            aria-label={done ? (closed ? '已验收' : '已完成') : '还没完成'}
+                                        >
+                                            {done ? (
+                                                <CheckCircle2
+                                                    className={`size-3.5 ${closed ? 'text-muted-foreground/50' : 'text-foreground/70'}`}
+                                                    aria-hidden
+                                                />
+                                            ) : (
+                                                <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
+                                            )}
+                                        </span>
+                                        {unit.number > 0 && (
+                                            <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
+                                                {`#${String(unit.number)}`}
+                                            </span>
+                                        )}
+                                        <div
+                                            onDoubleClick={(event) => {
+                                                event.preventDefault();
+                                                onEditUnit(unit.id);
+                                            }}
+                                            title="双击编辑需求"
+                                            className={`line-clamp-2 min-w-0 flex-1 [&_p]:m-0 ${
+                                                closed
+                                                    ? 'text-muted-foreground'
+                                                    : done
+                                                      ? 'text-foreground/80'
+                                                      : 'text-foreground/90'
+                                            }`}
+                                        >
+                                            <Markdown text={unit.requirement} />
+                                        </div>
+                                        {/* 编辑按钮悬浮出现（不占一行）；双击需求正文也能编辑 */}
+                                        <button
+                                            type="button"
+                                            onClick={(event) => {
+                                                event.stopPropagation();
+                                                onEditUnit(unit.id);
+                                            }}
+                                            title="编辑需求"
+                                            aria-label="编辑需求"
+                                            className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
+                                        >
+                                            <Pencil className="size-3" aria-hidden />
+                                        </button>
                                     </div>
                                 )}
                             </li>
@@ -542,57 +601,3 @@ export function BatchCard({
     );
 }
 
-/**
- * 一批**已经过去**的样子（2026-12-13，u13）：批号 / 收批时间 / 成员 / 当时人的意见与 bot 的答复。
- */
-export function ClosedBatchPanel({
-    batch,
-    units,
-}: {
-    batch: UnitBatchView;
-    units: readonly UnitItem[];
-}): React.JSX.Element {
-    const members = membersOf(batch, units);
-    const stats = statsOf(members);
-    const notes = batch.notes ?? [];
-    const at = fmtClosedAt(batch.closedAt);
-    return (
-        <div className="flex flex-col gap-1 rounded-lg border border-border bg-card px-2 py-1.5 text-xs">
-            <div className="flex min-w-0 items-center gap-2">
-                <Package className="size-3.5 shrink-0 text-muted-foreground/70" aria-hidden />
-                <span className="shrink-0 font-medium text-foreground/80">{`批 ${batch.id}`}</span>
-                <span className="shrink-0 text-muted-foreground">{`已完成 ${String(stats.closed)} / ${String(stats.total)}`}</span>
-                {at !== '' && <span className="shrink-0 text-muted-foreground">{`收于 ${at}`}</span>}
-                {batch.title !== '' && <span className="min-w-0 truncate text-muted-foreground/80">{batch.title}</span>}
-            </div>
-            {members.length > 0 && (
-                <div className="flex min-w-0 flex-col gap-0.5">
-                    {members.map((unit) => (
-                        <span key={unit.id} className="min-w-0 truncate text-foreground/70">
-                            {`${unit.number > 0 ? `#${String(unit.number)} ` : ''}${unit.requirement.split('\n')[0] ?? ''}`}
-                        </span>
-                    ))}
-                </div>
-            )}
-            {notes.length > 0 && (
-                <div className="flex flex-col gap-0.5 border-t border-border pt-1">
-                    <span className="text-muted-foreground">{`人的意见 ${String(notes.length)} 条`}</span>
-                    {notes.map((note) => (
-                        <div key={note.id} className="flex min-w-0 flex-col">
-                            <span
-                                className={`min-w-0 break-words ${
-                                    note.state === 'done' ? 'text-muted-foreground' : 'text-foreground/80'
-                                }`}
-                            >
-                                {`· ${note.text}`}
-                            </span>
-                            {note.reply !== '' && (
-                                <span className="min-w-0 break-words pl-2 text-muted-foreground">{`bot：${note.reply}`}</span>
-                            )}
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-}

@@ -2937,40 +2937,30 @@ export async function createDiy2App(opts: {
                     const result = store.acceptBatch(input.id, input.batch);
                     return { ok: true, batch: result.batch, closed: result.closed };
                 },
+                /**
+                 * 取消这批（2026-12-16 用户：「没激活的批次也可以取消，取消的批次也可以恢复」）：
+                 * 任何未收的批（prep / active）都能取消 —— 只打 closed 标记，**成员留在批上不动**
+                 * （以前会挪进「收件箱」批；现在可恢复，挪走就找不回来了）。
+                 */
                 close: async ({ input }) => {
                     const current = store.batchOf(input.id, input.batch);
                     if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
                     if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
-                    const remaining = current.requirements.filter((unitId) => {
-                        const unit = store.unitOf(input.id, unitId);
-                        return unit !== undefined && unit.status !== 'closed';
-                    });
-                    let inboxId: string | undefined;
-                    if (remaining.length > 0) {
-                        let inbox = store
-                            .listBatches(input.id)
-                            .find((b) => b.status === 'prep' && b.title === '收件箱' && b.id !== current.id);
-                        if (inbox === undefined) {
-                            inbox = store.saveBatch({ taskId: input.id, title: '收件箱', status: 'prep' });
-                        }
-                        const add = remaining.filter((id) => !inbox.requirements.includes(id));
-                        if (add.length > 0) {
-                            store.saveBatch({
-                                taskId: input.id,
-                                id: inbox.id,
-                                requirements: [...inbox.requirements, ...add],
-                            });
-                        }
-                        inboxId = inbox.id;
-                    }
                     const batch = store.saveBatch({
                         taskId: input.id,
                         id: current.id,
                         status: 'closed',
                         closedAt: Date.now(),
-                        ...(remaining.length > 0 ? { requirements: [] } : {}),
                     });
-                    return { ok: true, batch, ...(inboxId === undefined ? {} : { inbox: inboxId }) };
+                    return { ok: true, batch };
+                },
+                /** 恢复取消的批（closed → prep；成员原样还在批上；恢复后可以再 start/验收） */
+                restore: async ({ input }) => {
+                    const current = store.batchOf(input.id, input.batch);
+                    if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
+                    const batch = store.saveBatch({ taskId: input.id, id: current.id, status: 'prep' });
+                    return { ok: true, batch };
                 },
                 annotate: async ({ input }) => ({
                     ok: true,

@@ -20,7 +20,7 @@ import * as React from 'react';
 import { TooltipProvider } from '@diy-agent/ui-shadcn';
 
 import type { UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
-import { BatchCard, ClosedBatchPanel } from './BatchPanel';
+import { BatchCard } from './BatchPanel';
 import { CodePane } from './CodePane';
 import { type Chat } from '../model';
 import { useUnitsSource } from '../unitsSource';
@@ -64,30 +64,12 @@ function FoldHeader({
 }
 
 /** 没进任何批的遗留需求（正常不会有：迁移 117 把它们放进「迁移遗留」准备批） */
-function OrphanRow({
-    unit,
-    expanded,
-    onToggle,
-}: {
-    unit: UnitItem;
-    expanded: boolean;
-    onToggle: () => void;
-}): React.JSX.Element {
+function OrphanRow({ unit }: { unit: UnitItem }): React.JSX.Element {
     const meta = unitStatusMeta(unit.status);
     return (
         <div
             data-unit-id={unit.id}
-            role="button"
-            tabIndex={0}
-            onClick={onToggle}
-            onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    onToggle();
-                }
-            }}
-            aria-expanded={expanded}
-            className="flex min-w-0 cursor-pointer items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
+            className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
             {unit.number > 0 && <span className="shrink-0 font-mono text-muted-foreground">{`#${String(unit.number)}`}</span>}
             <div className="min-w-0 flex-1 overflow-hidden">
@@ -101,24 +83,13 @@ function OrphanRow({
 export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     // 源码开关在区域标题栏（`UnitSourceToggle`），两边共用这一份状态（unitsSource.ts）
     const [source] = useUnitsSource();
-    // 展开的是**哪几条需求**（可以同时展开多条）
-    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
-    // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条
+    // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条；现场编辑，不再展开详情区
     const [editingUnit, setEditingUnit] = React.useState<string | null>(null);
-    const toggleExpanded = (id: string): void =>
-        setExpanded((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-    const editUnit = (id: string): void => {
-        setExpanded((prev) => new Set(prev).add(id));
-        setEditingUnit(id);
-    };
+    const editUnit = (id: string): void => setEditingUnit(id);
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
-    const { board, error, acceptBatch, closeBatch, annotate, resolveNote, saveBatch } = useUnitBoard(chat.id);
+    const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, saveBatch, saveRequirement } =
+        useUnitBoard(chat.id);
     const { batches } = useUnitBatches(chat.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useUnitText(chat.id, source);
@@ -263,19 +234,15 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             {[...activeBatches, ...prepBatches].map((batch) => (
                                 <BatchCard
                                     key={batch.id}
-                                    chatId={chat.id}
                                     batch={batch}
                                     units={units}
-                                    expanded={expanded}
                                     editingUnit={editingUnit}
-                                    onToggleUnit={(id) => {
-                                        if (editingUnit === id) setEditingUnit(null);
-                                        toggleExpanded(id);
-                                    }}
                                     onEditUnit={editUnit}
-                                    onEditingChange={(unitId, open) => setEditingUnit(open ? unitId : null)}
+                                    onEndEdit={() => setEditingUnit(null)}
+                                    onSaveRequirement={saveRequirement}
                                     onAccept={() => void acceptBatch(batch.id)}
                                     onClose={() => void closeBatch(batch.id)}
+                                    onRestore={() => void restoreBatch(batch.id)}
                                     onAnnotate={(text) => annotate(batch.id, text)}
                                     onResolveNote={(noteId) => resolveNote(batch.id, noteId)}
                                     onSaveGit={(git) => saveBatch({ batch: batch.id, git })}
@@ -293,19 +260,15 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 {orphansOpen && (
                                     <div className="flex flex-col gap-1.5">
                                         {orphans.map((unit) => (
-                                            <OrphanRow
-                                                key={unit.id}
-                                                unit={unit}
-                                                expanded={expanded.has(unit.id)}
-                                                onToggle={() => toggleExpanded(unit.id)}
-                                            />
+                                            <OrphanRow key={unit.id} unit={unit} />
                                         ))}
                                     </div>
                                 )}
                             </div>
                         )}
 
-                        {/* 历史批次（已收的批）：视图最下面、默认收起 */}
+                        {/* 历史批次（已收 / 已取消）：视图最下面、默认收起；
+                            2026-12-16 用户：历史批与非历史批**同构**（同一张 BatchCard，只是无验收、多一颗「恢复」） */}
                         {closedBatches.length > 0 && (
                             <div className="mt-2 flex flex-col gap-1.5">
                                 <FoldHeader
@@ -315,9 +278,23 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                     meta={`最近 批 ${closedBatches[0]?.id ?? ''}`}
                                 />
                                 {historyOpen && (
-                                    <div className="flex flex-col gap-1.5">
+                                    <div className="flex flex-col gap-2">
                                         {closedBatches.map((item) => (
-                                            <ClosedBatchPanel key={item.id} batch={item} units={units} />
+                                            <BatchCard
+                                                key={item.id}
+                                                batch={item}
+                                                units={units}
+                                                editingUnit={editingUnit}
+                                                onEditUnit={editUnit}
+                                                onEndEdit={() => setEditingUnit(null)}
+                                                onSaveRequirement={saveRequirement}
+                                                onAccept={() => void acceptBatch(item.id)}
+                                                onClose={() => void closeBatch(item.id)}
+                                                onRestore={() => void restoreBatch(item.id)}
+                                                onAnnotate={(text) => annotate(item.id, text)}
+                                                onResolveNote={(noteId) => resolveNote(item.id, noteId)}
+                                                onSaveGit={(git) => saveBatch({ batch: item.id, git })}
+                                            />
                                         ))}
                                     </div>
                                 )}

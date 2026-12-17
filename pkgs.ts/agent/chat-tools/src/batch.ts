@@ -89,10 +89,11 @@ export function batchTools(host: UnitHost): ToolSet {
                 '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo` / `status`）；',
                 '· `start`  —— 把准备批改成进行中（`prep → active`；同一任务同时只能一条 active）；',
                 '· `reply`  —— 回应人写的批注：`noteId` + 一句「改在哪」；',
-                '· `close`  —— 放弃这批（还 open 的需求会挪进准备批「收件箱」，不删）。',
+                '· `close`  —— 取消这批（prep / active 都能取消；成员留在批上不动）。',
+                '· `restore`—— 恢复取消的批（`closed → prep`；要 `batch`，成员原样还在）。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'start', 'reply', 'close']),
+                action: z.enum(['create', 'update', 'start', 'reply', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
@@ -183,43 +184,24 @@ export function batchTools(host: UnitHost): ToolSet {
                     return after(updated);
                 }
 
-                // close：放弃这批 —— 还 open 的需求挪进准备批「收件箱」（不删、不关）
+                if (action === 'restore') {
+                    if (input.batch === undefined || input.batch === '') throw new Error('restore 要给 batch：恢复哪一批');
+                    const current = batchOr(input.batch);
+                    if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
+                    const restored = host.store.saveBatch({ taskId: host.taskId, id: current.id, status: 'prep' });
+                    return after(restored, '已恢复为准备批');
+                }
+
+                // close：取消这批（prep / active 都能取消）—— 成员留在批上不动（可恢复）
                 const current = batchOr(input.batch);
                 if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收过了`);
-                const remaining = current.requirements.filter((id) => {
-                    const unit = host.store.unitOf(host.taskId, id);
-                    return unit !== undefined && unit.status !== 'closed';
-                });
-                let movedTo: string | undefined;
-                if (remaining.length > 0) {
-                    const batches = host.store.listBatches(host.taskId);
-                    let inbox = batches.find((b) => b.status === 'prep' && b.title === '收件箱' && b.id !== current.id);
-                    if (inbox === undefined) {
-                        inbox = host.store.saveBatch({ taskId: host.taskId, title: '收件箱', status: 'prep' });
-                    }
-                    const add = remaining.filter((id) => !inbox.requirements.includes(id));
-                    if (add.length > 0) {
-                        host.store.saveBatch({
-                            taskId: host.taskId,
-                            id: inbox.id,
-                            requirements: [...inbox.requirements, ...add],
-                        });
-                    }
-                    movedTo = inbox.id;
-                }
                 const closed = host.store.saveBatch({
                     taskId: host.taskId,
                     id: current.id,
                     status: 'closed',
                     closedAt: Date.now(),
-                    ...(remaining.length > 0 ? { requirements: [] } : {}),
                 });
-                return after(
-                    closed,
-                    movedTo === undefined
-                        ? '这批放弃了'
-                        : `这批放弃了；还 open 的需求挪到了准备批「收件箱」（批 ${movedTo}）`,
-                );
+                return after(closed, '这批已取消');
             },
         }),
     };

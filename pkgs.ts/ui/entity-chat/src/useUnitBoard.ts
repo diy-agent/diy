@@ -36,14 +36,18 @@ export function useUnitBoard(chatId: string): {
     setClosed: (unit: string, closed: boolean) => void;
     /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收批注会挡） */
     acceptBatch: (batchId: string) => Promise<boolean>;
-    /** 放弃这批（还 open 的需求挪进「收件箱」准备批，不删） */
+    /** 取消这批（prep / active 都能取消；成员不动） */
     closeBatch: (batchId: string) => Promise<boolean>;
+    /** 恢复取消的批（closed → prep；成员原样还在） */
+    restoreBatch: (batchId: string) => Promise<boolean>;
     /** 写一条批注（对整批）；没收掉会挡住验收 */
     annotate: (batchId: string, text: string) => Promise<boolean>;
     /** 收掉一条批注（复查通过：`check → done`） */
     resolveNote: (batchId: string, noteId: string) => Promise<boolean>;
     /** 改批（git 现场等） */
     saveBatch: (input: BatchSaveInput) => Promise<boolean>;
+    /** 现场改需求正文（只动 requirement 一格；人在需求行内编辑） */
+    saveRequirement: (unitId: string, requirement: string) => Promise<boolean>;
 } {
     const [board, setBoard] = React.useState<UnitBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
@@ -122,6 +126,20 @@ export function useUnitBoard(chatId: string): {
         [chatId, load],
     );
 
+    const restoreBatch = React.useCallback(
+        async (batchId: string): Promise<boolean> => {
+            try {
+                await diy2.batches.restore(chatId, batchId);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
     const saveBatch = React.useCallback(
         async (input: BatchSaveInput): Promise<boolean> => {
             try {
@@ -164,5 +182,30 @@ export function useUnitBoard(chatId: string): {
         [chatId, load],
     );
 
-    return { board, error, setClosed, acceptBatch, closeBatch, annotate, resolveNote, saveBatch };
+    const saveRequirement = React.useCallback(
+        async (unitId: string, requirement: string): Promise<boolean> => {
+            try {
+                await diy2.units.setRequirement(chatId, unitId, requirement);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
+    return {
+        board,
+        error,
+        setClosed,
+        acceptBatch,
+        closeBatch,
+        restoreBatch,
+        annotate,
+        resolveNote,
+        saveBatch,
+        saveRequirement,
+    };
 }

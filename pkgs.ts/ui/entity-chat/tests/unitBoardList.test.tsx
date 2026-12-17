@@ -12,11 +12,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { UnitBatchView, UnitBoardView as Board, UnitDetailView, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { UnitBatchView, UnitBoardView as Board, UnitItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
 const batches = { value: [] as UnitBatchView[] };
-const detail = { value: null as UnitDetailView | null };
 
 vi.mock('../src/useUnitBoard', () => ({
     useUnitBoard: () => ({
@@ -25,9 +24,11 @@ vi.mock('../src/useUnitBoard', () => ({
         setClosed: () => undefined,
         acceptBatch: async () => true,
         closeBatch: async () => true,
+        restoreBatch: async () => true,
         annotate: async () => true,
         resolveNote: async () => true,
         saveBatch: async () => true,
+        saveRequirement: async () => true,
     }),
 }));
 vi.mock('../src/useUnitText', () => ({
@@ -36,12 +37,7 @@ vi.mock('../src/useUnitText', () => ({
 vi.mock('../src/useUnitBatches', () => ({
     useUnitBatches: () => ({ batches: batches.value, error: null }),
 }));
-vi.mock('../src/useUnitDetail', () => ({
-    useUnitDetail: () => ({ detail: detail.value, error: null }),
-}));
-
 const { UnitBoardView } = await import('../src/components/UnitBoardView');
-const { UnitNeedDetail } = await import('../src/components/UnitNeedDetail');
 
 function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
     return {
@@ -188,7 +184,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('opacity-0');
     });
 
-    it('已收的批折叠在视图最下面：条数 + 最近批号；成员与意见在 ClosedBatchPanel 里', async () => {
+    it('已收的批折叠在视图最下面：条数 + 最近批号；历史批与非历史批同构（同一张 BatchCard）+ 有「恢复」', async () => {
         board.value = boardOf([unit('a', { number: 4, requirement: '把表导出来', status: 'closed' })]);
         batches.value = [
             batchFull({
@@ -206,15 +202,44 @@ describe('批次中心（2026-12-16）', () => {
         // 默认收起，成员与意见不在外面
         expect(html).not.toContain('把表导出来');
 
-        const { ClosedBatchPanel } = await import('../src/components/BatchPanel');
+        const { BatchCard } = await import('../src/components/BatchPanel');
+        const noop = (): void => undefined;
         const panel = renderToStaticMarkup(
-            <ClosedBatchPanel batch={batches.value[0]!} units={[unit('a', { number: 4 })]} />,
+            <BatchCard
+                batch={batches.value[0]!}
+                units={[unit('a', { number: 4 })]}
+                editingUnit={null}
+                onEditUnit={noop}
+                onEndEdit={noop}
+                onSaveRequirement={async () => true}
+                onAccept={noop}
+                onClose={noop}
+                onRestore={noop}
+                onAnnotate={async () => true}
+                onResolveNote={async () => true}
+                onSaveGit={async () => true}
+            />,
         );
         expect(panel).toContain('批 1');
+        expect(panel).toContain('已收');
+        expect(panel).toContain('恢复');
         expect(panel).toContain('文件名不对');
         expect(panel).toContain('改成 export.csv');
         expect(panel).toContain('#4');
+        expect(panel).toContain('我的意见');
+        expect(panel).toContain('内部记录');
+        expect(panel).not.toContain('已完成 1 / 1');
         batches.value = [];
+    });
+
+    it('没激活的准备批也可以取消（取消按钮在 prep / active 上都有）', () => {
+        board.value = boardOf([unit('a', { number: 1 })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'prep' })];
+        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        expect(html).toContain('准备');
+        expect(html).toContain('取消');
+        expect(html).not.toContain('>恢复<');
+        expect(html).not.toContain('>验收<');
     });
 
     it('没进任何批的 open 需求折在「未入批需求 N」里（迁移兜底，不该把它们藏没）', () => {
@@ -247,19 +272,3 @@ describe('批次中心（2026-12-16）', () => {
     });
 });
 
-describe('卡片展开区：只放卡面上没有的字段（2026-12-09 第二轮）', () => {
-    it('标题 / 状态不再出现第二遍（展开头已删）', () => {
-        detail.value = { need: unit('solo', { requirement: '导出能用', number: 7 }), children: [], decisions: [], notes: [] };
-        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="solo" />);
-        expect(html).not.toContain('导出能用');
-        expect(html).not.toContain('#7');
-        expect(html).not.toContain('todo');
-    });
-
-    it('详情里既没有 todo、也没有意见（都归批次卡）', () => {
-        detail.value = { need: unit('flush'), children: [], decisions: [], notes: [] };
-        const html = renderToStaticMarkup(<UnitNeedDetail chatId="task-1" unitId="flush" />);
-        expect(html).not.toContain('我的意见');
-        expect(html).not.toContain('<textarea');
-    });
-});

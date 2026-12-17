@@ -649,8 +649,10 @@ export const batchesApi = RpcSchema.group({
             input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
             output: Any,
         }),
-        /** 放弃这批：还 open 的需求挪进准备批「收件箱」（不删） */
+        /** 取消这批（prep / active 都能取消；成员留在批上不挪走） */
         close: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
+        /** 恢复取消的批（closed → prep；成员原样还在批上） */
+        restore: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
         /** 人写一条批注（对整批）；未收掉的批注会挡住验收 */
         annotate: RpcSchema.unary({
             input: {
@@ -1003,7 +1005,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
     'batches.start': '把准备批改成进行中（同时只能一条 active）',
     'batches.accept': '人验收：需求全标 done 的这一批 → 全部关闭 + 批 closed',
-    'batches.close': '放弃这批（还 open 的需求挪进准备批「收件箱」）',
+    'batches.close': '取消这批（prep / active 都能取消；成员不动）',
+    'batches.restore': '恢复取消的批（closed → prep）',
     'batches.annotate': '人写一条批注（对整批）：没收掉会挡住验收',
     'batches.resolveNote': '人收掉一条批注（复查通过）',
     'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',

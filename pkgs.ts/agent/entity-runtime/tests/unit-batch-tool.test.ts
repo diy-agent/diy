@@ -2,9 +2,9 @@
 //
 // 用户 2026-12-16 裁：
 //   · 批三态 prep（准备，可多条）→ active（进行中，同时只能一条）→ closed（已收）；
-//   · **验收是人点的**：bot 工具里没有 `accept`（`batch` 的 action 只有 create/update/start/reply/close）；
+//   · **验收是人点的**：bot 工具里没有 `accept`（`batch` 的 action 只有 create/update/start/reply/close/restore）；
 //   · plan / todos / memo 是 bot 的内部记录；
-//   · 放弃（close）= 还 open 的需求挪进准备批「收件箱」，不删。
+//   · 取消（close）=(prep/active 都能取消) 成员留在批上不动；restore = 恢复取消的批。
 //
 // 仓储层边界在 `unit-batch.test.ts`；这里只测工具层：action 分发、回包、与 requirement_upsert 的配合。
 
@@ -63,7 +63,14 @@ describe('batch 工具', () => {
         const batch = toolOf(tools, 'batch') as unknown as {
             inputSchema: { shape: { action: { options: string[] } } };
         };
-        expect(batch.inputSchema.shape.action.options.sort()).toEqual(['close', 'create', 'reply', 'start', 'update']);
+        expect(batch.inputSchema.shape.action.options.sort()).toEqual([
+            'close',
+            'create',
+            'reply',
+            'restore',
+            'start',
+            'update',
+        ]);
         const names = Object.keys(tools).filter((name) => name.includes('batch'));
         expect(names).toEqual(['batch']);
     });
@@ -170,7 +177,7 @@ describe('batch 工具', () => {
         expect(note.reply).toBe('改成 export.csv');
     });
 
-    it('close：放弃这批 —— 还 open 的需求挪进准备批「收件箱」，不删；之后再开拿到批号 2', async () => {
+    it('close：取消这批（成员留在批上不动）；之后再开拿批号 2；restore 恢复成准备批且成员原样', async () => {
         const { store, tools, add, taskId } = setup();
         const [u1] = await add(['A']);
         await toolOf(tools, 'batch').execute({ action: 'start', batch: '1' });
@@ -179,15 +186,22 @@ describe('batch 工具', () => {
             next?: string;
         };
         expect(closed.status).toBe('closed');
-        expect(closed.next).toContain('收件箱');
+        expect(closed.next).toContain('取消');
         expect(store.unitOf(taskId, u1!)?.status).toBe('open');
-        const inbox = store.listBatches(taskId).find((batch) => batch.title === '收件箱');
-        expect(inbox?.status).toBe('prep');
-        expect(inbox?.requirements).toEqual([u1]);
+        // 成员留在批上（不挪去收件箱）—— 恢复后原样还在
+        const batch1 = store.listBatches(taskId).find((batch) => batch.id === '1');
+        expect(batch1?.status).toBe('closed');
+        expect(batch1?.requirements).toEqual([u1]);
 
-        // close 建了「收件箱」批（批号 2）→ 下一批是 3
+        // 取消不建收件箱批 → 下一批是 2
         const second = (await toolOf(tools, 'batch').execute({ action: 'create', title: '第二批' })) as { id: string };
-        expect(second.id).toBe('3');
+        expect(second.id).toBe('2');
+
+        const restored = (await toolOf(tools, 'batch').execute({ action: 'restore', batch: '1' })) as { status: string };
+        expect(restored.status).toBe('prep');
+        const again = store.listBatches(taskId).find((batch) => batch.id === '1');
+        expect(again?.status).toBe('prep');
+        expect(again?.requirements).toEqual([u1]);
     });
 
     it('没有当前批次时 update / reply / close 报错并指路 start', async () => {
