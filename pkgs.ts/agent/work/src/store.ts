@@ -614,7 +614,8 @@ export function createRequirementStore(db: DatabaseSync) {
     const acceptBatchRequirements = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        if (batch.status === 'prep') throw new Error(`批 ${batch.id} 还没开始（准备批）——先开始再做、做完才能验收`);
+        // prep 也能直接验收（2026-12-17 用户：未激活的批次无法审批导致卡壳）——
+        // 只按需求是否全 done + 批注是否收掉两道闸判，不要求先 start。
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         if (pendingNotes.length > 0) {
             throw new Error(

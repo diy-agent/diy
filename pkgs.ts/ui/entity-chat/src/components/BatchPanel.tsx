@@ -399,7 +399,8 @@ export function BatchCard({
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const active = batch.status === 'active';
     const isClosed = batch.status === 'closed';
-    const canAccept = active && allChecked && notesPending === 0;
+    // prep / active 都能验收（未激活的批也能审）；closed 不显示验收
+    const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
@@ -429,7 +430,7 @@ export function BatchCard({
                     <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
                 )}
                 <span className="ml-auto flex shrink-0 items-center gap-1">
-                    {active && (
+                    {!isClosed && (
                         <Button
                             variant="outline"
                             size="xs"

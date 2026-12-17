@@ -2000,8 +2000,12 @@ export class BotRuntime {
             active === undefined
                 ? 0
                 : active.requirements.filter((id) => statusOf.get(id) === 'open').length;
-        // 「这批复等验收」= active 批里的需求全被 bot 标了 done（没有 open）
-        const batchWaiting = active !== undefined && active.requirements.length > 0 && activeOpen === 0;
+        const allDone = (batch: { requirements: string[] }): boolean =>
+            batch.requirements.length > 0 && batch.requirements.every((id) => statusOf.get(id) !== 'open');
+        // 「这批复等验收」= active 批或者（没有 active 时）已全 done 的 prep 批；
+        // 2026-12-17 用户：未激活的 prep 批也能直接验收，不该逼人先 start
+        const prepWaiting = active === undefined ? batches.find((batch) => batch.status === 'prep' && allDone(batch)) : undefined;
+        const batchWaiting = (active !== undefined && allDone(active)) || prepWaiting !== undefined;
         // 「有准备批但还没有进行中的批」→ 该 start 一批了
         const noActive = active === undefined && unfinished.some((batch) => batch.status === 'prep');
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
@@ -2011,7 +2015,7 @@ export class BotRuntime {
             humanSince: lastHuman > lastRequirementAt,
             noActive,
             batchWaiting,
-            activeId: active?.id ?? null,
+            activeId: active?.id ?? prepWaiting?.id ?? null,
             activeOpen,
         };
     }

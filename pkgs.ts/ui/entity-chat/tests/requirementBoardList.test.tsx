@@ -175,6 +175,19 @@ describe('批次中心（2026-12-16）', () => {
         expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
     });
 
+    it('未激活的准备批也能验收（不再卡在无法审批）：验收按钮在 prep 卡上也有', () => {
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'prep' })];
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(html).toContain('验收整批：需求全关闭、这批收口');
+        expect(html).toContain('准备');
+        expect(html).not.toContain('>恢复<');
+        // 需求没打完时按钮在但禁用
+        board.value = boardOf([requirement('a', { number: 1, status: 'open' })]);
+        const pending = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        expect(pending).toContain('还差 1 条需求没打勾');
+    });
+
     it('放弃改叫取消；需求编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
         board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
@@ -244,7 +257,9 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('准备');
         expect(html).toContain('取消');
         expect(html).not.toContain('>恢复<');
-        expect(html).not.toContain('>验收<');
+        // prep 卡也有验收按钮（需求未打完时禁用）
+        expect(html).toContain('>验收<');
+        expect(html).toContain('disabled');
     });
 
     it('没进任何批的 open 需求折在「未入批需求 N」里（迁移兜底，不该把它们藏没）', () => {
