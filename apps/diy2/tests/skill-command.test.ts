@@ -106,4 +106,16 @@ describe('parseSkillCommand', () => {
         expect(mixed.text).toBe('/skill:nope /skill:demo 继续');
         expect(mixed.skills.map((skill) => skill.name)).toEqual(['demo']);
     });
+
+    it('URL / 路径里紧贴字母的 `/skill:` 不算命令（边界与输入框补全一致）', async () => {
+        const url = '看 https://example.com/skill:demo 这个链接';
+        expect(await parseSkillCommand(root, url)).toEqual({ text: url, skills: [] });
+        const relPath = '路径 foo/skill:demo 不动';
+        expect(await parseSkillCommand(root, relPath)).toEqual({ text: relPath, skills: [] });
+        // 空格 / 中文后的算命令
+        const afterText = '你好 /skill:demo 和 你好/skill:other';
+        const parsed = await parseSkillCommand(root, afterText);
+        expect(parsed.text).toBe(afterText);
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo', 'other']);
+    });
 });

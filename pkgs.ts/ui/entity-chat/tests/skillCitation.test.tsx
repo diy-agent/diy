@@ -35,4 +35,23 @@ describe('UserMessageText（inline SkillCitation）', () => {
         expect(html).not.toContain('inline-citation-card-trigger');
         expect(renderToStaticMarkup(<UserMessageText text="普通一句" />)).toBe('普通一句');
     });
+
+    it('同一个技能出现两次：两个位置都渲染成 inline citation（不吞字）', () => {
+        const html = renderToStaticMarkup(
+            <UserMessageText text="先 /skill:demo 再写 /skill:demo 收尾" skills={[skill]} />,
+        );
+        expect(html.split('data-slot="inline-citation-card-trigger"')).toHaveLength(3);
+        expect(html).toContain('先 ');
+        expect(html).toContain('再写 ');
+        expect(html).toContain('收尾');
+    });
+
+    it('路径 / URL 里紧贴字母的 /skill:demo 不替换（边界与解析一致）', () => {
+        const html = renderToStaticMarkup(
+            <UserMessageText text="看 https://example.com/skill:demo 和 foo/skill:demo，然后用 /skill:demo" skills={[skill]} />,
+        );
+        expect(html.split('data-slot="inline-citation-card-trigger"')).toHaveLength(2);
+        expect(html).toContain('https://example.com/skill:demo');
+        expect(html).toContain('foo/skill:demo');
+    });
 });

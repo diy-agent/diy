@@ -36,6 +36,7 @@ import { skillCommand, useSkills, type SkillRow } from '../../skills';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
 import { WorkModeChip } from '../../components/WorkModeChip';
 import { applyWorkMode, loadWorkMode, saveWorkMode, type WorkModeState } from '../../workModes';
+import { slashTriggerOf } from '../../composer/slashTrigger';
 
 import {
     buildTimeline,
@@ -1444,17 +1445,8 @@ function Composer({
     /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选。
      *
      * 2026-12-17 起不限行首：前面已经写过文字（或已插过技能标签）后再敲 `/…` 也能触发；
-     * 只取**末尾**那一段 `/...` 查询，前面的正文原样不动。 */
-    const slashTrigger = React.useMemo(() => {
-        const matched = /(?:^|[^A-Za-z0-9_/:.-])(\/[A-Za-z0-9_:/-]*)$/.exec(draft.text);
-        if (matched === null) return null;
-        const token = matched[1] ?? '';
-        // 分隔符统一成空格：匹配串里写的是 `skill diy-dev …`，而用户敲的是 `/skill:diy-dev`
-        return {
-            query: token.slice(1).replace(/[/:]/g, ' ').trim(),
-            tokenLength: token.length,
-        };
-    }, [draft.text]);
+     * 只取**末尾**那一段 `/...` 查询，前面的正文原样不动。规则在 `slashTrigger.ts`（有单测）。 */
+    const slashTrigger = React.useMemo(() => slashTriggerOf(draft.text), [draft.text]);
     const slashQuery = slashTrigger?.query ?? null;
     const slashTokenLength = slashTrigger?.tokenLength ?? 0;
     const slashItems = React.useMemo(() => {

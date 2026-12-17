@@ -127,7 +127,9 @@ function HandlePlugin({
                         const nodes = root.getAllTextNodes();
                         for (let index = nodes.length - 1; index >= 0 && remaining > 0; index -= 1) {
                             const node = nodes[index];
-                            if (node === undefined || node instanceof SkillChipNode) continue;
+                            if (node === undefined) continue;
+                            // 查询不会跨过已有 chip 往前吃字；碰到 chip 就停，避免把前文啃掉
+                            if (node instanceof SkillChipNode) break;
                             const text = node.getTextContent();
                             const take = Math.min(remaining, text.length);
                             if (take <= 0) continue;

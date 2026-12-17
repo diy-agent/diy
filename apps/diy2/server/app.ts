@@ -487,8 +487,9 @@ export interface ParsedSkillCommand {
  * `user-invocable: false` 给一句解释（#26）：静默返回原文会让人以为命令没生效。
  */
 export async function parseSkillCommand(cwd: string, text: string): Promise<ParsedSkillCommand> {
-    // `/skill:` 与 `/skills:` 都收；一条消息里可嵌多个（前后可以有正文），按出现顺序收集
-    const matches = [...text.matchAll(/\/skills?:([A-Za-z0-9_.-]+)/g)];
+    // `/skill:` 与 `/skills:` 都收；一条消息里可嵌多个（前后可以有正文），按出现顺序收集。
+    // 边界与输入框 `slashTriggerOf` 一致：前面不能紧贴 `[A-Za-z0-9_/:.-]`（防 URL / 路径误判）。
+    const matches = [...text.matchAll(/(?:^|[^A-Za-z0-9_/:.-])\/skills?:([A-Za-z0-9_.-]+)/g)];
     if (matches.length === 0) return { text, skills: [] };
     // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」（#26）
     const catalog = skillsOfCwd(cwd, { all: true }).rows;
