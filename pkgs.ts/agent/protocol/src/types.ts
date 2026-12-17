@@ -1632,3 +1632,106 @@ export interface ModelConfigSnapshot {
  * 把 bot 的话塞进 system，将来做会议时分不出「机制」和「参与者」。
  */
 export type MessageKind = 'human' | 'bot' | 'system';
+
+// ── 下一次请求预估（`chat.nextRequest` 的回包）────────────────────────
+
+/**
+ * 预估请求内容里的一条消息（归一后的正文 + 归一字节）。
+ *
+ * 与 traces / inspect 的 `InspectMessage` 同形：`bytes` 是**归一正文**（role/content/toolCalls/
+ * reasoning 的 canonical JSON）的 UTF-8 字节，不是上游 wire 字节 —— 预估与基线都用这把尺子，
+ * 所以增量里的 `deltaBytes` 不受 wire 编码细节影响。
+ */
+export interface NextRequestMessage {
+    readonly role: string;
+    readonly bytes: number;
+    readonly content?: string;
+    readonly toolCalls?: readonly { readonly name: string; readonly id?: string; readonly arguments?: string }[];
+    readonly reasoning?: string;
+    readonly preview?: string;
+}
+
+/** 工具描述（名字 + description，bytes = 归一字节的 UTF-8 长） */
+export interface NextRequestTool {
+    readonly name: string;
+    readonly bytes: number;
+    readonly description?: string;
+}
+
+/** system 分节（preamble / help / vars）的字节与指纹 */
+export interface NextRequestSystemChunk {
+    readonly label: string;
+    readonly bytes: number;
+    readonly hash: string;
+}
+
+/** 一份请求内容（预估的「下一次」或基线「上一次」） */
+export interface NextRequestContent {
+    readonly at: string;
+    readonly bytes: { readonly system: number; readonly tools: number; readonly messages: number; readonly total: number };
+    readonly system?: string;
+    readonly systemChunks?: readonly NextRequestSystemChunk[];
+    readonly tools?: readonly NextRequestTool[];
+    readonly messages: readonly NextRequestMessage[];
+    readonly modelKey?: string;
+}
+
+/** 消息级变化（与 inspect 的 `DeltaItem` 同形，界面复用同一套 diff 渲染） */
+export interface NextRequestDeltaItem {
+    readonly change: 'added' | 'removed' | 'modified';
+    readonly role: string;
+    /** 位置（1 起）：added / modified 用新位置，removed 用旧位置 */
+    readonly index: number;
+    readonly prevIndex?: number;
+    readonly bytes: number;
+    readonly deltaBytes: number;
+    readonly preview?: string;
+    readonly before?: string;
+}
+
+/** system 节 / 工具的名字级变化 */
+export interface NextRequestDeltaPart {
+    readonly label: string;
+    readonly change: 'added' | 'removed' | 'modified';
+    readonly deltaBytes: number;
+}
+
+/** 预估下一次请求相对上一次实际请求的变化 */
+export interface NextRequestDelta {
+    readonly index: number;
+    readonly comparedTo?: number;
+    readonly initial?: boolean;
+    readonly countDelta: number;
+    readonly bytesDelta: number;
+    readonly rewritten: boolean;
+    readonly alignment: 'hash' | 'position';
+    readonly items: readonly NextRequestDeltaItem[];
+    readonly system: 'same' | 'changed' | 'unknown';
+    readonly systemItems?: readonly NextRequestDeltaPart[];
+    readonly tools: 'same' | 'changed' | 'unknown';
+    readonly toolItems?: readonly NextRequestDeltaPart[];
+    readonly summary: string;
+}
+
+/** `diy2.chat.nextRequest` 的回包：预估下一次请求 + 与上次实际请求的 diff */
+export interface NextRequestPreview {
+    readonly ok: boolean;
+    readonly chatId: string;
+    readonly botId?: string;
+    readonly at: string;
+    readonly modelKey?: string;
+    /** 正在跑一轮（此时是当前轮下一步的预估；false = 下一轮首步） */
+    readonly running: boolean;
+    readonly next: NextRequestContent;
+    /** 上一次实际请求（最新一轮的最后一步）—— 没有记录时缺席并给 note */
+    readonly baseline?: {
+        readonly turnId: string;
+        readonly seq: number;
+        readonly at: string;
+        readonly request: NextRequestContent;
+    };
+    readonly delta?: NextRequestDelta;
+    /** 下一次将被注入的变量增量（`vars:` 块原文 + 变化单元路径）；无变化 = null */
+    readonly varsDelta?: { readonly text: string; readonly paths: readonly string[] } | null;
+    readonly note?: string;
+}

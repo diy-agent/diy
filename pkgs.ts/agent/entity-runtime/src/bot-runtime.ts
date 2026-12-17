@@ -47,7 +47,7 @@ import type { NotifyItem } from '@diy-agent/context/envelope';
 import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
-import { DEFAULT_BUDGET, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
+import { DEFAULT_BUDGET, instructionsOf, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
@@ -98,6 +98,30 @@ export interface BotSnapshot {
     readonly running: boolean;
     readonly hasWork: boolean;
     readonly turn?: { readonly turnId: string; readonly startedAt: number };
+}
+
+/**
+ * 「下一次请求预估」的原始素材（只读快照；不发送、不推进 cursor、不落盘）。
+ *
+ * 只给本进程的读口（`chat.nextRequest` / 预览 tab）：system / tools / messages + 下一步变量增量。
+ * 为什么不让调用方自己拼：消息组装有去重、悬空 tool-call 修复、附件说明三道口径，
+ * 预估必须与 `TurnEngine` 真发的那份共用同一批函数（详见 `previewNextMessages`）。
+ */
+export interface NextRequestEstimate {
+    /** 估算时刻（ISO） */
+    readonly at: string;
+    readonly modelKey: string;
+    /** 正在跑一轮（此时预览的是当前轮的下一步；false = 下一轮首步） */
+    readonly running: boolean;
+    /** 完整 system 原文（instructionsOf 之后、实际会发的那个字符串） */
+    readonly system: string;
+    /** 当前装配的工具（名字 + 描述；schema 未展开） */
+    readonly tools: readonly { readonly name: string; readonly description: string }[];
+    /** 重建好的消息列表（末尾已接上本步的 vars 增量 user 消息，若有） */
+    readonly messages: readonly ModelMessage[];
+    /** 下一步将被注入的变量增量（text = 将作为 user 消息追加的 `vars:` 块；无变化 = null） */
+    readonly delta: { readonly text: string; readonly paths: readonly string[] } | null;
+    readonly note?: string;
 }
 
 export interface SessionInfo {
@@ -1676,6 +1700,47 @@ export class BotRuntime {
     sessionsInfo(): SessionInfo[] {
         const info = this.sessionInfo();
         return info === undefined ? [] : [info];
+    }
+
+    /**
+     * 预估下一次请求（只读、无副作用）：给预览 tab 与 bot 校验 API 用同一份实现。
+     *
+     * - system：`instructionsOf` 拿当前 `ContextSession.system` + 同一份 toolsHint（与 runAgent 同口径）
+     * - 变量增量：`context.preview()`（**不 commit**，所以不会偷推 cursor）
+     * - messages：`TurnEngine.previewNextMessages`（空闲=下一轮首步，运行中=本轮下一步）
+     * - tools：当前 `toolsFor()` 的名字 + description（schema 未展开）
+     */
+    async nextRequestEstimate(): Promise<NextRequestEstimate> {
+        const bot = this.bot();
+        if (bot === undefined) throw new Error('房间没有 bot');
+        const engine = this.sessionOf(bot);
+        const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
+        const peeked = context === null ? null : context.preview();
+        const delta =
+            peeked === null || peeked.delta === null ? null : { text: peeked.user, paths: peeked.delta.paths };
+        const systemContext = context?.system ?? '';
+        const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
+        const system = instructionsOf({
+            ...(systemContext === '' ? {} : { systemContext }),
+            ...(toolsHint === undefined ? {} : { toolsHint }),
+        });
+        const tools = Object.entries(this.toolsFor(bot.id) ?? {}).map(([name, tool]) => ({
+            name,
+            description: typeof (tool as { description?: unknown }).description === 'string'
+                ? ((tool as { description?: string }).description ?? '')
+                : '',
+        }));
+        const messages = await engine.previewNextMessages({ deltaText: delta?.text ?? '' });
+        return {
+            at: new Date().toISOString(),
+            modelKey: engine.effectiveModelKey(),
+            running: engine.pumping,
+            system,
+            tools,
+            messages,
+            delta,
+            ...(context === null ? { note: '房间没有 cwd，未装配上下文会话（system 只有静态段）' } : {}),
+        };
     }
 
     /**

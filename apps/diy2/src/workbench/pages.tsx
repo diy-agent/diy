@@ -223,13 +223,28 @@ function ChatBody() {
  * 账本里的内容是 span 属性，不是正文引用 —— 正文里的 `unit:` 引用也不再导航（只给悬停卡片）。
  */
 function TraceBody() {
-    const chat = useSelectedChat();
     return (
         <div className="wb-chat">
             <EntityChatApp
                 sidebar={false}
                 bar="host"
                 view="trace"
+                onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
+            />
+        </div>
+    );
+}
+
+/** 下次请求：估算下一次请求的上下文与相对上次实际请求的 diff（只读） */
+function NextRequestBody() {
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                taskPanel={false}
+                bar="host"
+                view="next"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
             />
@@ -489,6 +504,17 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <TraceBody />,
+    }),
+    // 下次请求：预估下一次要发出去的上下文 + 与上次实际请求的 diff（只读、不发送）
+    defineView({
+        id: 'next-request',
+        title: '下次请求',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <NextRequestBody />,
     }),
     defineView({
         id: 'assets',
