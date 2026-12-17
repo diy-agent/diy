@@ -168,6 +168,10 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('1 条没收');
         expect(html).toContain('这里不对');
         expect(html).toContain('提意见');
+        // 意见行不包框、状态不用文字（「已收」/「等 bot 改」/「意见没收」都删了）
+        expect(html).not.toContain('等 bot 改');
+        expect(html).not.toContain('已收');
+        expect(html).not.toContain('意见没收');
         // 输入框默认收起（没有 textarea）
         expect(html).not.toContain('<textarea');
         // 意见区域在内部记录之前（内部记录放卡片最下面）

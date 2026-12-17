@@ -216,40 +216,51 @@ function BatchNotes({
             {notes.length === 0 && !draftOpen && (
                 <span className="text-muted-foreground/70">还没有意见</span>
             )}
-            {notes.map((note) => (
-                <div key={note.id} className="flex min-w-0 items-start gap-1.5 rounded-md border border-border px-1.5 py-1">
-                    <Pencil className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
-                    <div className="min-w-0 flex-1">
-                        <div
-                            className={`whitespace-pre-wrap break-words ${
-                                note.state === 'done' ? 'text-muted-foreground' : 'text-foreground/90'
-                            }`}
+            {/* 2026-12-16 用户批注：意见就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
+                去掉「已收」「等 bot 改」文字（只有待复查那条还留一颗「收掉」动作） */}
+            {notes.map((note) => {
+                const done = note.state === 'done';
+                return (
+                    <div key={note.id} className="flex min-w-0 items-start gap-1.5 px-1 py-0.5">
+                        <span
+                            className="mt-0.5 shrink-0"
+                            title={done ? '已收掉' : '还没收掉'}
+                            aria-label={done ? '已收掉' : '还没收掉'}
                         >
-                            {note.text}
-                        </div>
-                        {note.reply !== '' && (
-                            <div className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
-                                {`bot：${note.reply}`}
+                            {done ? (
+                                <CheckCircle2 className="size-3.5 text-foreground/70" aria-hidden />
+                            ) : (
+                                <Circle className="size-3.5 text-muted-foreground/40" aria-hidden />
+                            )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <div
+                                className={`whitespace-pre-wrap break-words text-xs ${
+                                    done ? 'text-muted-foreground' : 'text-foreground/90'
+                                }`}
+                            >
+                                {note.text}
                             </div>
+                            {note.reply !== '' && (
+                                <div className="mt-0.5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                                    {`bot：${note.reply}`}
+                                </div>
+                            )}
+                        </div>
+                        {note.state === 'check' && (
+                            <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() => void onResolveNote(note.id)}
+                                title="复查通过：收掉这条意见"
+                                className="shrink-0 text-muted-foreground"
+                            >
+                                收掉
+                            </Button>
                         )}
                     </div>
-                    {note.state === 'check' ? (
-                        <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={() => void onResolveNote(note.id)}
-                            title="复查通过：收掉这条意见"
-                            className="shrink-0 text-muted-foreground"
-                        >
-                            收掉
-                        </Button>
-                    ) : note.state === 'todo' ? (
-                        <span className="shrink-0 text-muted-foreground">等 bot 改</span>
-                    ) : (
-                        <span className="shrink-0 text-muted-foreground/70">已收</span>
-                    )}
-                </div>
-            ))}
+                );
+            })}
             {draftOpen && (
                 <div className="flex items-start gap-1.5">
                     <Textarea
@@ -478,9 +489,9 @@ export function BatchCard({
                     <span className="text-muted-foreground">
                         {canAccept
                             ? '需求全部打勾了 —— 看一遍没问题就点验收；不满意写条意见退回'
-                            : notesPending > 0
-                              ? `还有 ${String(notesPending)} 条意见没收 —— 先按意见改完、人复查收掉再验收`
-                              : `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`}
+                            : !allChecked
+                              ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
+                              : ''}
                     </span>
                     <Button
                         variant="outline"
