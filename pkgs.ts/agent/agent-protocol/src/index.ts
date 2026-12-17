@@ -1,0 +1,152 @@
+// index.ts —— @diy-agent/agent-protocol：agent 轻量化组件的 wire 契约。
+//
+// 三方（agent-runtime 服务端 / agent-client 传输 / agent-ui 前端）只依赖这一份类型：
+// 换传输（HTTP + NDJSON/SSE ↔ diy-rpc）不换事件形状；别的 app 自己写 runtime / client
+// 也照这套对接。这里**不认识** diy2 的域概念（task / unit / batch / artifact / job / compact）——
+// 那些挂在 `AgentItem.data` 扩展命名空间里，protocol 不校验。
+//
+// 参考：AG-UI（`@ag-ui/core`）/ CopilotKit 的 wire 事件；命名故意用 `Agent*` 前缀，
+// 与 diy2 的 `@diy-agent/protocol`（实体对话：Item / StreamEvent / Command）分开。
+
+export const AGENT_PROTOCOL_VERSION = 1;
+
+// ── 基本 ────────────────────────────────────────────────────────
+
+export type AgentRole = 'human' | 'bot' | 'system' | 'tool';
+
+export interface AgentAuthor {
+    id: string;
+    name: string;
+    color?: string;
+    role: AgentRole;
+}
+
+export interface AgentUsage {
+    inputTokens?: number;
+    outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+}
+
+export interface AgentAttachmentRef {
+    id: string;
+    name?: string;
+    mime?: string;
+    size?: number;
+    url?: string;
+}
+
+// ── 向用户提问（human-in-the-loop）───────────────────────────────
+
+export interface AgentAskOption {
+    value: string;
+    label: string;
+    description?: string;
+}
+
+export interface AgentAskField {
+    name: string;
+    label: string;
+    type: 'text' | 'textarea' | 'number';
+    placeholder?: string;
+    required?: boolean;
+}
+
+export interface AgentAskQuestion {
+    id: string;
+    question: string;
+    kind: 'choice' | 'form' | 'text';
+    options?: readonly AgentAskOption[];
+    fields?: readonly AgentAskField[];
+    multiple?: boolean;
+    required?: boolean;
+}
+
+export interface AgentAskRequest {
+    id: string;
+    questions: readonly AgentAskQuestion[];
+}
+
+/** 回答：键 = question.id；值是选项 value（多选 = 数组）/ 表单字段 map / 文本 */
+export type AgentAskAnswer = Record<
+    string,
+    string | number | readonly string[] | Record<string, string | number> | undefined
+>;
+
+// ── 命令（客户端 → 服务端）──────────────────────────────────────
+
+export type AgentCommand =
+    | { type: 'user.message'; text: string; attachments?: readonly AgentAttachmentRef[] }
+    | { type: 'run.cancel'; runId?: string }
+    | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
+    | { type: 'state.patch'; patch: Record<string, unknown> };
+
+/** POST `{basePath}/command` 的请求体 */
+export interface AgentCommandRequest {
+    threadId: string;
+    agentId?: string;
+    command: AgentCommand;
+}
+
+// ── 时间线条目（通用子集；域字段放 data）────────────────────────
+
+export type AgentItemType = 'chat' | 'notice' | 'tool' | 'ask' | 'error' | 'reasoning' | 'a2ui' | (string & {});
+
+export type AgentItemStatus = 'pending' | 'streaming' | 'done' | 'failed';
+
+export interface AgentItem {
+    id: string;
+    seq?: number;
+    at: number;
+    type: AgentItemType;
+    author?: AgentAuthor;
+    status?: AgentItemStatus;
+    text?: string;
+    /** 域扩展载荷（diy2 的 units / artifacts / job / compact… 全在这里，protocol 不校验） */
+    data?: Record<string, unknown>;
+}
+
+// ── 事件（服务端 → 客户端流）────────────────────────────────────
+
+export type AgentRunEndReason = 'done' | 'cancelled' | 'max-steps' | 'failed' | 'stalled' | (string & {});
+
+export type AgentEvent =
+    | { type: 'run.started'; runId: string; at: number }
+    | { type: 'text.delta'; runId: string; delta: string }
+    | { type: 'reasoning.delta'; runId: string; delta: string }
+    | { type: 'tool.call'; runId: string; callId: string; name: string; input: unknown }
+    | { type: 'tool.result'; runId: string; callId: string; output: unknown; isError?: boolean }
+    | { type: 'ask'; runId: string; ask: AgentAskRequest }
+    | { type: 'state'; state: Record<string, unknown> }
+    | { type: 'notice'; kind: string; text: string }
+    | { type: 'item'; item: AgentItem }
+    | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
+    | { type: 'run.failed'; runId: string; message: string };
+
+export interface AgentSnapshot {
+    threadId: string;
+    seq: number;
+    items: readonly AgentItem[];
+    state?: Record<string, unknown>;
+    running?: boolean;
+    totalItems?: number;
+    truncated?: boolean;
+}
+
+// ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──
+
+/** 一个事件 → 一行 NDJSON（带换行） */
+export function encodeNdjson(event: AgentEvent): string {
+    return `${JSON.stringify(event)}\n`;
+}
+
+/** 一行 NDJSON → 事件（空行 = undefined；缺 type 的行抛错，别静默吞） */
+export function decodeNdjson(line: string): AgentEvent | undefined {
+    const trimmed = line.trim();
+    if (trimmed === '') return undefined;
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed === null || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
+        throw new Error('不是合法的 AgentEvent 行：缺 type');
+    }
+    return parsed as AgentEvent;
+}

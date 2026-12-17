@@ -47,6 +47,9 @@
       "path": "pkgs.ts/agent/protocol"
     },
     {
+      "path": "pkgs.ts/agent/agent-protocol"
+    },
+    {
       "path": "pkgs.ts/agent/attachment"
     },
     {

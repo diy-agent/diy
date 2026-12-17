@@ -99,6 +99,13 @@
         "@diy-agent/time": "*",
       },
     },
+    "pkgs.ts/agent/agent-protocol": {
+      "name": "@diy-agent/agent-protocol",
+      "version": "0.0.1",
+      "devDependencies": {
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/agent/agents-chain": {
       "name": "@diy-agent/agents-chain",
       "version": "0.1.0",
@@ -613,6 +620,8 @@
     "@diy-agent/a2ui": ["@diy-agent/a2ui@workspace:pkgs.ts/ui/a2ui"],
 
     "@diy-agent/agent": ["@diy-agent/agent@workspace:pkgs.ts/agent/agent"],
+
+    "@diy-agent/agent-protocol": ["@diy-agent/agent-protocol@workspace:pkgs.ts/agent/agent-protocol"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
 
