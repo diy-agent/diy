@@ -1,19 +1,35 @@
 // chat.tsx —— AgentChat：无皮肤（语义化 DOM）的聊天组件 + 槽位。
 //
-// 皮肤（@diy-agent/agent-ui-shadcn）在阶段 4 用它铺样式；别的 app 也可以只用自己的 CSS 或槽位。
-// 只渲染通用条目：type === 'chat' 的气泡 + 流式文本 + composer；域条目（tool / ask / notice）
-// 由宿主用 `slots.item` 接管。
+// 皮肤（@diy-agent/agent-ui-shadcn）用它铺样式；别的 app 也可以只用自己的 CSS 或槽位。
+// 按 items 的 type 分发（无槽位时的默认渲染都是语义化 DOM）：
+//   chat → 作者 + 文本（```lang 围栏交给 registerFenceRenderer 注册的渲染器，缺省 <pre><code>）
+//   reasoning → <details> 折叠的思考
+//   tool → <details> 工具卡（入参 / 输出）
+//   ask → 无皮肤提问表单（提交走 answerAsk；已回答则显示已答）
+//   notice → 一条 notice
+// 任一类型都可以被 `slots.<type>` 接管；`slots.item` 是万能覆盖（优先于按类型分发）。
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
 
+import { getFenceRenderer, splitFences } from './fences';
 import { useAgent } from './hooks';
 
 export interface AgentChatSlots {
-    /** 接管一条条目的渲染（默认：`作者：文本`） */
+    /** 万能覆盖：接管一条条目的渲染（优先于按类型分发） */
     item?(props: { item: AgentItem }): ReactNode;
-    /** 接管输入区（默认：input + 发送 + 运行中时的停止按钮） */
+    /** chat 文本里的非围栏文本（markdown）怎么渲染；缺省纯文本 */
+    markdown?(props: { text: string }): ReactNode;
+    /** reasoning 条目 */
+    reasoning?(props: { item: AgentItem }): ReactNode;
+    /** tool 条目 */
+    tool?(props: { item: AgentItem }): ReactNode;
+    /** ask 条目；`answer` 回答后本地立即标成已回答 */
+    ask?(props: { item: AgentItem; answer(answer: AgentAskAnswer): Promise<void> }): ReactNode;
+    /** notice 条目 */
+    notice?(props: { item: AgentItem }): ReactNode;
+    /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
     composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
 }
 
@@ -24,7 +40,7 @@ export interface AgentChatProps {
 }
 
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
-    const { items, running, streaming, send, stop } = useAgent();
+    const { items, running, streaming, send, stop, answerAsk } = useAgent();
     const [draft, setDraft] = useState('');
     const slots = props.slots;
 
@@ -38,19 +54,11 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
     return (
         <div className="agent-chat" data-running={running ? 'true' : 'false'}>
             <div className="agent-chat-items">
-                {items
-                    .filter((item) => item.type === 'chat')
-                    .map((item) => (
-                        <div key={item.id} className="agent-chat-item" data-role={item.author?.role ?? 'unknown'}>
-                            {slots?.item !== undefined ? (
-                                slots.item({ item })
-                            ) : (
-                                <span>
-                                    {item.author?.name ?? ''}：{item.text ?? ''}
-                                </span>
-                            )}
-                        </div>
-                    ))}
+                {items.map((item) => (
+                    <div key={item.id} className="agent-chat-item" data-role={item.author?.role ?? 'unknown'} data-type={item.type}>
+                        {renderItem(item, slots, answerAsk)}
+                    </div>
+                ))}
                 {streaming !== undefined && streaming !== '' ? (
                     <div className="agent-chat-streaming">{streaming}</div>
                 ) : null}
@@ -76,5 +84,242 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
                 </form>
             )}
         </div>
+    );
+}
+
+function renderItem(
+    item: AgentItem,
+    slots: AgentChatSlots | undefined,
+    answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+): ReactNode {
+    if (slots?.item !== undefined) return slots.item({ item });
+    switch (item.type) {
+        case 'chat':
+            return <ChatBody item={item} slots={slots} />;
+        case 'reasoning':
+            return slots?.reasoning !== undefined ? slots.reasoning({ item }) : <ReasoningDefault item={item} />;
+        case 'tool':
+            return slots?.tool !== undefined ? slots.tool({ item }) : <ToolDefault item={item} />;
+        case 'ask':
+            return slots?.ask !== undefined ? (
+                slots.ask({ item, answer: (answer) => answerAskFor(item, answerAsk, answer) })
+            ) : (
+                <AskDefault item={item} onAnswer={(answer) => answerAskFor(item, answerAsk, answer)} />
+            );
+        case 'notice':
+            return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
+        default:
+            return null;
+    }
+}
+
+function answerAskFor(
+    item: AgentItem,
+    answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+    answer: AgentAskAnswer,
+): Promise<void> {
+    const ask = item.data?.['ask'] as AgentAskRequest | undefined;
+    if (ask === undefined) return Promise.resolve();
+    return answerAsk(ask.id, answer);
+}
+
+/** chat 条目：作者 + 文本（``` 围栏交给注册的渲染器 / 缺省 pre code；非围栏文本交给 slots.markdown） */
+function ChatBody({ item, slots }: { item: AgentItem; slots: AgentChatSlots | undefined }): ReactNode {
+    const text = item.text ?? '';
+    const author = item.author?.name ?? '';
+    const blocks = splitFences(text);
+    const single = blocks.length === 0 ? text : blocks.length === 1 && blocks[0]!.kind === 'text' ? blocks[0]!.text : undefined;
+    if (single !== undefined) {
+        return (
+            <span>
+                {author}：{slots?.markdown !== undefined ? slots.markdown({ text: single }) : single}
+            </span>
+        );
+    }
+    return (
+        <>
+            <span>{author}：</span>
+            {blocks.map((block, index) =>
+                block.kind === 'text' ? (
+                    <span key={index}>{slots?.markdown !== undefined ? slots.markdown({ text: block.text }) : block.text}</span>
+                ) : (
+                    <FenceBlock key={index} language={block.language} code={block.code} />
+                ),
+            )}
+        </>
+    );
+}
+
+function FenceBlock({ language, code }: { language: string; code: string }): ReactNode {
+    const fallback = (
+        <pre className="agent-chat-code" data-language={language}>
+            <code>{code}</code>
+        </pre>
+    );
+    const renderer = getFenceRenderer(language);
+    return renderer !== undefined ? <>{renderer({ code, language, fallback })}</> : fallback;
+}
+
+function ReasoningDefault({ item }: { item: AgentItem }): ReactNode {
+    const text = item.text ?? '';
+    return (
+        <details className="agent-reasoning" data-status={item.status ?? 'done'}>
+            <summary>思考（{text.length} 字）</summary>
+            <pre className="whitespace-pre-wrap">{text}</pre>
+        </details>
+    );
+}
+
+function safeJson(value: unknown): string {
+    if (typeof value === 'string') return value;
+    if (value === undefined) return '';
+    try {
+        return JSON.stringify(value, null, 2) ?? '';
+    } catch {
+        return String(value);
+    }
+}
+
+function ToolDefault({ item }: { item: AgentItem }): ReactNode {
+    const data = item.data ?? {};
+    const name = typeof data['name'] === 'string' ? data['name'] : 'tool';
+    const status = item.status ?? 'done';
+    const hasOutput = status === 'done' || status === 'failed';
+    return (
+        <details className="agent-tool" data-tool-status={status}>
+            <summary>
+                {name}（{status}）
+            </summary>
+            {data['input'] !== undefined ? <pre className="agent-tool-input">{safeJson(data['input'])}</pre> : null}
+            {hasOutput && data['output'] !== undefined ? (
+                <pre className="agent-tool-output">{safeJson(data['output'])}</pre>
+            ) : null}
+        </details>
+    );
+}
+
+function NoticeDefault({ item }: { item: AgentItem }): ReactNode {
+    return <div className="agent-notice">{item.text ?? ''}</div>;
+}
+
+/** 无皮肤提问卡：choice（选项）/ text（输入）/ form（字段）→ 提交（answerAsk） */
+function AskDefault({ item, onAnswer }: { item: AgentItem; onAnswer: (answer: AgentAskAnswer) => Promise<void> }): ReactNode {
+    const ask = item.data?.['ask'] as AgentAskRequest | undefined;
+    const answered = item.data?.['answer'] as AgentAskAnswer | undefined;
+    const [values, setValues] = useState<Record<string, string | string[]>>({});
+    if (ask === undefined) return <div className="agent-ask">提问数据缺失</div>;
+    const disabled = item.status !== 'pending';
+    const setValue = (key: string, value: string | string[]): void => {
+        setValues((prev) => ({ ...prev, [key]: value }));
+    };
+    const submit = (event: FormEvent<HTMLFormElement>): void => {
+        event.preventDefault();
+        if (disabled) return;
+        const result: AgentAskAnswer = {};
+        for (const question of ask.questions) {
+            if (question.kind === 'form') {
+                const fields: Record<string, string | number> = {};
+                for (const field of question.fields ?? []) {
+                    const raw = values[`${question.id}.${field.name}`];
+                    const value = typeof raw === 'string' ? raw : '';
+                    fields[field.name] = field.type === 'number' && value !== '' ? Number(value) : value;
+                }
+                result[question.id] = fields;
+            } else if (question.kind === 'choice') {
+                const raw = values[question.id];
+                result[question.id] = question.multiple === true ? (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]) : typeof raw === 'string' ? raw : '';
+            } else {
+                const raw = values[question.id];
+                result[question.id] = typeof raw === 'string' ? raw : '';
+            }
+        }
+        void onAnswer(result);
+    };
+    return (
+        <form className="agent-ask" data-ask-id={ask.id} onSubmit={submit}>
+            {ask.questions.map((question) => {
+                const raw = values[question.id];
+                return (
+                    <fieldset key={question.id} className="agent-ask-question">
+                        <legend>{question.question}</legend>
+                        {question.kind === 'choice'
+                            ? (question.options ?? []).map((option) => {
+                                  const checked =
+                                      question.multiple === true
+                                          ? Array.isArray(raw) && raw.includes(option.value)
+                                          : raw === option.value;
+                                  return (
+                                      <label key={option.value}>
+                                          <input
+                                              type={question.multiple === true ? 'checkbox' : 'radio'}
+                                              name={`${ask.id}-${question.id}`}
+                                              value={option.value}
+                                              checked={checked}
+                                              disabled={disabled}
+                                              onChange={() => {
+                                                  if (question.multiple === true) {
+                                                      const list = Array.isArray(raw) ? [...raw] : [];
+                                                      const next = list.includes(option.value)
+                                                          ? list.filter((value) => value !== option.value)
+                                                          : [...list, option.value];
+                                                      setValue(question.id, next);
+                                                  } else {
+                                                      setValue(question.id, option.value);
+                                                  }
+                                              }}
+                                          />
+                                          {option.label}
+                                      </label>
+                                  );
+                              })
+                            : null}
+                        {question.kind === 'text' ? (
+                            <input
+                                aria-label={question.question}
+                                disabled={disabled}
+                                value={typeof raw === 'string' ? raw : ''}
+                                onChange={(event) => setValue(question.id, event.target.value)}
+                            />
+                        ) : null}
+                        {question.kind === 'form'
+                            ? (question.fields ?? []).map((field) => {
+                                  const key = `${question.id}.${field.name}`;
+                                  const fieldValue = values[key];
+                                  return (
+                                      <label key={field.name}>
+                                          {field.label}
+                                          {field.type === 'textarea' ? (
+                                              <textarea
+                                                  aria-label={field.label}
+                                                  disabled={disabled}
+                                                  placeholder={field.placeholder ?? ''}
+                                                  value={typeof fieldValue === 'string' ? fieldValue : ''}
+                                                  onChange={(event) => setValue(key, event.target.value)}
+                                              />
+                                          ) : (
+                                              <input
+                                                  aria-label={field.label}
+                                                  type={field.type === 'number' ? 'number' : 'text'}
+                                                  disabled={disabled}
+                                                  placeholder={field.placeholder ?? ''}
+                                                  value={typeof fieldValue === 'string' ? fieldValue : ''}
+                                                  onChange={(event) => setValue(key, event.target.value)}
+                                              />
+                                          )}
+                                      </label>
+                                  );
+                              })
+                            : null}
+                    </fieldset>
+                );
+            })}
+            {disabled ? (
+                <div className="agent-ask-answered">
+                    已回答{answered !== undefined ? `：${safeJson(answered)}` : ''}
+                </div>
+            ) : (
+                <button type="submit">提交</button>
+            )}
+        </form>
     );
 }

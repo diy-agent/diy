@@ -21,3 +21,13 @@ export {
 } from './provider';
 export { useAgent, useAgentAction, useAgentState, type UseAgentResult } from './hooks';
 export { AgentChat, type AgentChatProps, type AgentChatSlots } from './chat';
+export {
+    clearFenceRenderers,
+    getFenceRenderer,
+    registerFenceRenderer,
+    splitFences,
+    type FenceAction,
+    type FenceRenderer,
+    type FenceRendererProps,
+    type TextFenceBlock,
+} from './fences';
