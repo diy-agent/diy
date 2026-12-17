@@ -28,6 +28,11 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
 import type { ModelMessage, ToolSet } from 'ai';
+import { convertToLanguageModelPrompt, prepareTools as prepareCoreTools } from 'ai/internal';
+import {
+    convertToOpenAICompatibleChatMessages,
+    prepareTools as prepareOpenAICompatibleTools,
+} from '@ai-sdk/openai-compatible/internal';
 
 import {
     effectiveModelOf,
@@ -50,7 +55,7 @@ import { skillLookupOf } from './skill-lookup';
 import { DEFAULT_BUDGET, instructionsOf, selfcheckInstruction, type Compactor } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf } from '@diy-agent/model-runtime';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@diy-agent/model-runtime';
 import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
@@ -113,14 +118,13 @@ export interface NextRequestEstimate {
     readonly modelKey: string;
     /** 正在跑一轮（此时预览的是当前轮的下一步；false = 下一轮首步） */
     readonly running: boolean;
-    /** 完整 system 原文（instructionsOf 之后、实际会发的那个字符串） */
-    readonly system: string;
-    /** 当前装配的工具（名字 + 描述；schema 未展开） */
-    readonly tools: readonly { readonly name: string; readonly description: string }[];
-    /** 重建好的消息列表（末尾已接上本步的 vars 增量 user 消息，若有） */
-    readonly messages: readonly ModelMessage[];
-    /** 下一步将被注入的变量增量（text = 将作为 user 消息追加的 `vars:` 块；无变化 = null） */
-    readonly delta: { readonly text: string; readonly paths: readonly string[] } | null;
+    /**
+     * 下一次请求的**全文**（pretty JSON，形状 `{model?, system?, messages, tools?}`）。
+     *
+     * 与内容仓 `stepOf` 读出来的上一次请求同形 —— 界面直接拿两份文本做编辑器 diff，
+     * bot 也能拿同一份文本校验（不再拆 system/tools/messages 指标）。
+     */
+    readonly text: string;
     readonly note?: string;
 }
 
@@ -1716,29 +1720,41 @@ export class BotRuntime {
         const engine = this.sessionOf(bot);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const peeked = context === null ? null : context.preview();
-        const delta =
-            peeked === null || peeked.delta === null ? null : { text: peeked.user, paths: peeked.delta.paths };
+        const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
         const systemContext = context?.system ?? '';
         const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
         const system = instructionsOf({
             ...(systemContext === '' ? {} : { systemContext }),
             ...(toolsHint === undefined ? {} : { toolsHint }),
         });
-        const tools = Object.entries(this.toolsFor(bot.id) ?? {}).map(([name, tool]) => ({
-            name,
-            description: typeof (tool as { description?: unknown }).description === 'string'
-                ? ((tool as { description?: string }).description ?? '')
-                : '',
-        }));
-        const messages = await engine.previewNextMessages({ deltaText: delta?.text ?? '' });
+        const messages = await engine.previewNextMessages({ deltaText });
+        // 与 streamText → openai-compatible 同一条转换链（ai/internal + provider/internal），
+        // 得到与真发出去的请求体相同的消息 / 工具 JSON（去掉了 baseline 不存的其余字段）。
+        const prompt = await convertToLanguageModelPrompt({
+            prompt: { instructions: undefined, messages },
+            supportedUrls: {},
+            download: undefined,
+        });
+        const chatMessages = convertToOpenAICompatibleChatMessages(prompt);
+        const coreTools = await prepareCoreTools({ tools: this.toolsFor(bot.id) });
+        const { tools: wireTools } = prepareOpenAICompatibleTools({ tools: coreTools, toolChoice: undefined });
+        let modelId: string | undefined;
+        try {
+            modelId = parseModelKey(engine.effectiveModelKey()).model;
+        } catch {
+            /* 解析不出就不带 model 键 */
+        }
+        const body = {
+            ...(modelId === undefined ? {} : { model: modelId }),
+            ...(system === '' ? {} : { system }),
+            messages: chatMessages,
+            ...(wireTools === undefined ? {} : { tools: wireTools }),
+        };
         return {
             at: new Date().toISOString(),
             modelKey: engine.effectiveModelKey(),
             running: engine.pumping,
-            system,
-            tools,
-            messages,
-            delta,
+            text: JSON.stringify(body, null, 2),
             ...(context === null ? { note: '房间没有 cwd，未装配上下文会话（system 只有静态段）' } : {}),
         };
     }
