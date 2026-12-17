@@ -6,10 +6,13 @@
 //   （用户 2026-12-10：「即实际的 history 消息的比较，这个以前做过，你搜一下」）。
 //   那边是 Solid 的 renderer，这边是 React 的包 —— 纯函数部分原样搬过来，改成仓库风格。
 //
-// ── 代价（照搬那段基准）──
-//   O(n×m) 两维 DP：40 行 <5ms、200 行 ~5ms、1000 行 ~120ms、3000 行 ~1.1s。
-//   用在「点开某一步看差异」这种一次性动作上可接受；**不要**放进实时更新的路径。
-//   真要大文本/实时，顺序是：限流 → 换线性空间 Myers → Worker。
+// ── 代价 ──
+//   「下次请求」/「模型请求详情」两份文本都可能有几万行（1.6MB 请求体排成 YAML 形状 ~3 万行）：
+//   原来的朴素 O(n×m) DP 在那里要 (3 万)²×4B ≈ 3.8GB 的 Int32Array → 浏览器分配失败或卡死
+//   （2026-12-17 用户：「下次请求 view 让系统卡死黑屏」）。所以先剥公共前缀 / 后缀（典型
+//   「下一步只是尾部多几条消息」—— 中间段小到可以照旧 LCS），中间段再设格子上限，超了
+//   就用粗 diff（中间整体 `-` 后 `+`）；单张 DP 表 ≤ 16MB。
+//   真要大文本/实时，再往后是：换线性空间 Myers → Worker。
 
 export interface DiffLine {
     /** `' '` 原文 / `'-'` 删除 / `'+'` 新增 */
@@ -17,46 +20,70 @@ export interface DiffLine {
     readonly s: string;
 }
 
-/** 朴素 LCS 行 diff */
+/** 中间段做完整 LCS 的格子数上限（4e6 → Int32Array ≤ 16MB） */
+const MAX_LCS_CELLS = 4_000_000;
+
+/** 朴素 LCS 行 diff（先剥公共前缀 / 后缀；中间段过大时退化为整段替换） */
 export function lineDiff(before: string, after: string): DiffLine[] {
     const a = before.split('\n');
     const b = after.split('\n');
-    const n = a.length;
-    const m = b.length;
-    const width = m + 1;
-    const dp = new Int32Array((n + 1) * width);
-    for (let i = n - 1; i >= 0; i -= 1) {
-        for (let j = m - 1; j >= 0; j -= 1) {
-            dp[i * width + j] =
-                a[i] === b[j]
-                    ? dp[(i + 1) * width + j + 1]! + 1
-                    : Math.max(dp[(i + 1) * width + j]!, dp[i * width + j + 1]!);
-        }
+    // 公共前缀 / 后缀：典型的两份请求只差尾部几条消息
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+    let endA = a.length - 1;
+    let endB = b.length - 1;
+    while (endA >= start && endB >= start && a[endA] === b[endB]) {
+        endA -= 1;
+        endB -= 1;
     }
+    const midA = a.slice(start, endA + 1);
+    const midB = b.slice(start, endB + 1);
     const out: DiffLine[] = [];
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-        if (a[i] === b[j]) {
-            out.push({ t: ' ', s: a[i]! });
+    for (let k = 0; k < start; k += 1) out.push({ t: ' ', s: a[k]! });
+
+    const n = midA.length;
+    const m = midB.length;
+    if (n > 0 && m > 0 && n * m <= MAX_LCS_CELLS) {
+        const width = m + 1;
+        const dp = new Int32Array((n + 1) * width);
+        for (let i = n - 1; i >= 0; i -= 1) {
+            for (let j = m - 1; j >= 0; j -= 1) {
+                dp[i * width + j] =
+                    midA[i] === midB[j]
+                        ? dp[(i + 1) * width + j + 1]! + 1
+                        : Math.max(dp[(i + 1) * width + j]!, dp[i * width + j + 1]!);
+            }
+        }
+        let i = 0;
+        let j = 0;
+        while (i < n && j < m) {
+            if (midA[i] === midB[j]) {
+                out.push({ t: ' ', s: midA[i]! });
+                i += 1;
+                j += 1;
+            } else if (dp[(i + 1) * width + j]! >= dp[i * width + j + 1]!) {
+                out.push({ t: '-', s: midA[i]! });
+                i += 1;
+            } else {
+                out.push({ t: '+', s: midB[j]! });
+                j += 1;
+            }
+        }
+        while (i < n) {
+            out.push({ t: '-', s: midA[i]! });
             i += 1;
-            j += 1;
-        } else if (dp[(i + 1) * width + j]! >= dp[i * width + j + 1]!) {
-            out.push({ t: '-', s: a[i]! });
-            i += 1;
-        } else {
-            out.push({ t: '+', s: b[j]! });
+        }
+        while (j < m) {
+            out.push({ t: '+', s: midB[j]! });
             j += 1;
         }
+    } else {
+        // 中间段太大（或只有一侧有内容）：粗 diff —— 旧全部 `-`，新全部 `+`
+        for (const line of midA) out.push({ t: '-', s: line });
+        for (const line of midB) out.push({ t: '+', s: line });
     }
-    while (i < n) {
-        out.push({ t: '-', s: a[i]! });
-        i += 1;
-    }
-    while (j < m) {
-        out.push({ t: '+', s: b[j]! });
-        j += 1;
-    }
+
+    for (let k = endA + 1; k < a.length; k += 1) out.push({ t: ' ', s: a[k]! });
     return out;
 }
 
