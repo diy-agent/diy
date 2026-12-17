@@ -3,7 +3,8 @@
     "private": true,
     "workspaces": [
         "pkgs.ts/*/*",
-        "apps/diy2"
+        "apps/diy2",
+        "apps/agent-demo"
     ],
     "devDependencies": {
         "@ai-sdk/provider": "4.0.38",

@@ -1,0 +1,124 @@
+// server.ts —— 最小 demo 的服务端：只依赖 agent api 包（agent-runtime 的
+// createAgentRuntime / createAgentRuntimeHandler / createSafeAgent；安全模式 = 内存 store）。
+//
+// 没有 diy2 的 task / unit / 账本 / sqlite。安全模式唯一外部输入是模型配置（model.yaml）：
+// 没显式给 DIY_HOME / DIY_MODEL_CONFIG 时，借本仓 lab 数据根（run/diy2/lab）的 model.yaml
+// —— 只读配置，不碰库（demo 没有库）。
+
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, join, resolve } from 'node:path';
+
+import { tool } from 'ai';
+import { z } from 'zod';
+
+import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+
+const repoRoot = resolve(import.meta.dirname, '..', '..');
+if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] === undefined) {
+    const fallback = join(repoRoot, 'run', 'diy2', 'lab');
+    if (existsSync(join(fallback, 'model.yaml'))) process.env['DIY_HOME'] = fallback;
+}
+
+const PORT = Number(process.env['DEMO_PORT'] ?? '5300');
+const DIST = join(import.meta.dirname, 'dist');
+
+const runtime = createAgentRuntime({
+    agents: {
+        default: createSafeAgent({
+            bot: {
+                id: 'demo-bot',
+                name: '演示助手',
+                color: '#6366f1',
+                persona: '你在一个最小 demo 页面里（不是 diy2）。回答简洁；问时间可以调 now 工具。',
+                modelKey: '',
+            },
+            tools: {
+                now: tool({
+                    description: '返回当前本地时间（ISO）',
+                    inputSchema: z.object({}),
+                    execute: async () => ({ now: new Date().toISOString() }),
+                }),
+            },
+            toolsHint: { now: '问时间时用 now' },
+            context: () => '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包；没有任务域、没有 sqlite，存储是内存。',
+        }),
+    },
+});
+const agentHandler = createAgentRuntimeHandler({ runtime, basePath: '/api/agent' });
+
+/** node http ↔ WHATWG Request/Response 桥（挂 agent-runtime 的 handler） */
+async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const method = req.method ?? 'GET';
+    const headers = new Headers();
+    for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === 'string') headers.set(key, value);
+        else if (Array.isArray(value)) headers.set(key, value.join(', '));
+    }
+    let body: string | undefined;
+    if (method !== 'GET' && method !== 'HEAD') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
+        }
+        body = Buffer.concat(chunks).toString('utf8');
+    }
+    const request = new Request(new URL(req.url ?? '/', 'http://localhost'), {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+    });
+    const response = await agentHandler(request);
+    res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
+    if (response.body === null) {
+        res.end();
+        return;
+    }
+    const reader = response.body.getReader();
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        res.write(Buffer.from(value));
+    }
+    res.end();
+}
+
+const MIME: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+};
+
+const server = createServer((req, res) => {
+    void (async () => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        if (url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
+            await bridge(req, res);
+            return;
+        }
+        const rel = url.pathname === '/' ? '/index.html' : url.pathname;
+        let file = join(DIST, rel);
+        if (!file.startsWith(DIST)) {
+            res.writeHead(403);
+            res.end();
+            return;
+        }
+        if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
+        if (!existsSync(file)) {
+            res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end('先构建：./sha.sh build');
+            return;
+        }
+        res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+        res.end(readFileSync(file));
+    })().catch((error: unknown) => {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(error instanceof Error ? error.message : String(error));
+    });
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+    console.log(`[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；安全模式内存 store）`);
+});
