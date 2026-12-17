@@ -116,11 +116,13 @@ function DiffCell({
         tone === 'add' ? 'bg-primary/10' : tone === 'del' ? 'bg-destructive/10' : tone === 'empty' ? 'bg-muted/40' : '';
     const fg = tone === 'add' ? 'text-foreground' : tone === 'del' ? 'text-destructive' : 'text-foreground';
     return (
-        <div className={`flex min-w-0 items-baseline ${bg}`}>
+        <div className={`flex w-full min-w-0 items-baseline ${bg}`}>
             <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/60">
                 {no ?? ''}
             </span>
-            <span className={`whitespace-pre ${fg}`}>{text ?? ''}</span>
+            {/* 超长行**折行**而不是撑宽列：否则一行的 1200 字会把右列推到屏幕外很远处
+                （YAML 里的长段说明 / 长 URL 很常见）。两列各占一半，行号仍只在首行。 */}
+            <span className={`min-w-0 whitespace-pre-wrap break-words pr-2 ${fg}`}>{text ?? ''}</span>
         </div>
     );
 }
@@ -208,7 +210,7 @@ export function SideBySideDiff({
                     key={`expanded-${row.id}`}
                     className="col-span-2 max-h-64 overflow-auto border-y border-border/60"
                 >
-                    <div className="grid min-w-max grid-cols-2 divide-x divide-border/60">{body}</div>
+                    <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{body}</div>
                 </div>,
             );
             return;
@@ -233,7 +235,7 @@ export function SideBySideDiff({
         <div
             className={`${height} overflow-auto rounded-md border border-border/60 bg-background font-mono text-xs leading-5`}
         >
-            <div className="grid min-w-max grid-cols-2 divide-x divide-border/60">{rows}</div>
+            <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{rows}</div>
         </div>
     );
 }

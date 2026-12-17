@@ -12,7 +12,7 @@ import * as React from 'react';
 import type { NextRequestPreview } from '@diy-agent/protocol';
 
 import { diy2 } from '../store';
-import { yamlOfRawBody } from '../lib/raw-yaml';
+import { foldYamlToDepth, yamlMaxDepth, yamlOfRawBody } from '../lib/raw-yaml';
 import { SideBySideDiff } from './CodePane';
 
 export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Element {
@@ -51,16 +51,39 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
             after: yamlOfRawBody(data.next.text),
         };
     }, [data]);
+    const maxDepth = React.useMemo(
+        () => (texts === undefined ? 0 : Math.max(yamlMaxDepth(texts.before), yamlMaxDepth(texts.after))),
+        [texts],
+    );
+    /** YAML 展开到第几层（`undefined` = 初始的全展开 / 到头）；按钮循环 0 → 1 → … → max → 0 */
+    const [level, setLevel] = React.useState<number | undefined>(undefined);
+    const activeLevel = level === undefined ? maxDepth : Math.min(level, maxDepth);
+    const folded = React.useMemo(() => {
+        if (texts === undefined) return undefined;
+        if (activeLevel >= maxDepth) return texts;
+        return {
+            before: foldYamlToDepth(texts.before, activeLevel),
+            after: foldYamlToDepth(texts.after, activeLevel),
+        };
+    }, [texts, activeLevel, maxDepth]);
 
     if (error !== undefined) {
         return <div className="p-3 text-xs text-destructive">{error}</div>;
     }
-    if (data === undefined || texts === undefined) {
+    if (data === undefined || folded === undefined) {
         return <div className="p-3 text-xs text-muted-foreground">读取中…</div>;
     }
     return (
-        <div className="flex min-h-0 flex-1 flex-col p-2">
-            <SideBySideDiff before={texts.before} after={texts.after} height="min-h-0 flex-1" />
+        <div className="relative flex min-h-0 flex-1 flex-col p-2">
+            <button
+                type="button"
+                onClick={() => setLevel(activeLevel >= maxDepth ? 0 : activeLevel + 1)}
+                title="折叠 / 展开 YAML 层次：点击展开下一层，到头后归零重新展开"
+                className="absolute right-4 top-4 z-10 rounded border border-border bg-background/90 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground shadow-sm hover:text-foreground"
+            >
+                展开 {String(activeLevel)}/{String(maxDepth)}
+            </button>
+            <SideBySideDiff before={folded.before} after={folded.after} height="min-h-0 flex-1" />
         </div>
     );
 }
