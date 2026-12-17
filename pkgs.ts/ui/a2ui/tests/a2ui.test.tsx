@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 
 import { parseA2uiMessages } from '../src/A2uiBlock';
 import { compileA2uiExpress } from '../src/a2uiExpress';
-import { A2uiStyleProvider } from '../src/a2uiStyle';
 import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '../src/fences';
 import { RichA2uiView } from '../src/A2uiRichView';
 
@@ -112,12 +111,8 @@ describe('富组件渲染器（RichA2uiView）', () => {
         expect(html).toContain('Trillium TPU v6e');
     });
 
-    it('富风格下 A2uiJsonFence 走 RichA2uiView（data-style=rich）', () => {
-        const html = render(
-            <A2uiStyleProvider value="rich">
-                <A2uiJsonFence code={VALID} language="a2ui" />
-            </A2uiStyleProvider>,
-        );
+    it('含富组件（DataTable）的 a2ui 围栏自动走 RichA2uiView（data-style=rich）', () => {
+        const html = render(<A2uiJsonFence code={JSON.stringify(RICH_MESSAGES)} language="a2ui" />);
         expect(html).toContain('data-style="rich"');
     });
 });

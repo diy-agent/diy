@@ -19,8 +19,8 @@ const KEY = 'entity-chat:surface';
 function load(): string {
     try {
         const saved = localStorage.getItem(KEY);
-        // 这里**不**校验 `SURFACES`：表面变体由外部包在模块初始化之后才注册（apps/diy2 的
-        // a2ui-extensions），此刻校验会把上次选的 'rich' 吞掉。校验放到 getSurfaceId / setSurfaceId。
+        // 这里**不**校验 `SURFACES`：老数据里可能存过已删的表面（如曾注册过的 'rich'），
+        // 校验放到 getSurfaceId / setSurfaceId（不认识的 id 落回缺省）。
         if (saved !== null) return saved;
     } catch {
         /* 存储不可用：用缺省 */

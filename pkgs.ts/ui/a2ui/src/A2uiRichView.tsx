@@ -10,7 +10,7 @@
 // 它不接 CopilotKit 的 runtime / 包 —— 只验证「差距是不是在组件层」。
 //
 // 消费的消息与 A2uiBlock 相同（`parseA2uiMessages` 的 1.0 消息数组），
-// 由 `A2uiBlock` 在 `useA2uiRenderStyle() === 'rich'` 时挂载（表面 tab「富组件」）。
+// 由 `A2uiBlock` 在消息含 Basic Catalog 之外的组件 / 图表时自动挂载。
 
 import * as React from 'react';
 import ReactMarkdown from 'react-markdown';
