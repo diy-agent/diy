@@ -42,6 +42,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/kb': { dir: 'pkgs.ts/core/kb', entry: 'src/index.ts' },
     '@diy-agent/dev-paths': { dir: 'pkgs.ts/core/dev-paths', entry: 'src/index.ts' },
     '@diy-agent/protocol': { dir: 'pkgs.ts/agent/protocol', entry: 'src/index.ts' },
+    '@diy-agent/agent-protocol': { dir: 'pkgs.ts/agent/agent-protocol', entry: 'src/index.ts' },
     '@diy-agent/attachment': { dir: 'pkgs.ts/agent/attachment', entry: 'src/index.ts' },
     '@diy-agent/agent': { dir: 'pkgs.ts/agent/agent', entry: 'src/index.ts' },
     '@diy-agent/entity-runtime': { dir: 'pkgs.ts/agent/entity-runtime', entry: 'src/index.ts' },
