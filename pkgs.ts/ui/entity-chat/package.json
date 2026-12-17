@@ -14,6 +14,7 @@
         "./styles.css": "./src/styles.css"
     },
     "dependencies": {
+        "@diy-agent/agent-ui": "*",
         "@diy-agent/chat-core": "*",
         "@diy-agent/chat-transport-rpc": "*",
         "@diy-agent/protocol": "*",

@@ -1,7 +1,8 @@
 # @diy-agent/agent-demo —— agent 轻量化组件的最小 demo
 
 只依赖 5 个 agent api 包（`@diy-agent/agent-protocol` / `agent-runtime` / `agent-client` / `agent-ui` /
-`agent-ui-shadcn`），不依赖 diy2 的任何域包（task / unit / 账本）与 sqlite：
+`agent-ui-shadcn`），外加可选渲染扩展 `@diy-agent/a2ui`（注册 a2ui / mermaid 围栏渲染器）；不依赖 diy2 的任何域包
+（task / unit / 账本）与 sqlite：
 
 - `server.ts`：`createAgentRuntime` + `createSafeAgent`（安全模式：内存 store、无 sqlite、宿主注入 `now` 工具）
   + `createAgentRuntimeHandler`（`GET /api/agent/snapshot?threadId=`、`POST /api/agent/command` → NDJSON 流）
