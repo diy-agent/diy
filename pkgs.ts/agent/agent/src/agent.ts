@@ -352,6 +352,29 @@ function contentAttrsOf(key: string, value: unknown, plan: ContentCapturePlan): 
     };
 }
 
+/**
+ * 工具调用的**一句话摘要**（`diy2.tool.brief`）：给人看的「这一步在干嘛」。
+ *
+ * 为什么单独要这么个短标记：本地 trace 落盘只留骨架（`CONTENT_ATTRIBUTE_KEYS` 被 strip），
+ * 于是最慢工具 span（`diy2.tool.bash 375.7s`）看不出跑的是什么 —— 2026-12-17 实测只能回 DB 翻。
+ *
+ * 只取入参里**人写的说明字段**（`bash` 的 `description` 等）；没有就不写这个属性。
+ * **绝不**退化成 JSON 片段：`diy2.tool.brief` 不在 `CONTENT_ATTRIBUTE_KEYS` 里，
+ * 入参正文片段会随外送出口（Langfuse / OTLP）出去 —— 复审 2026-12-17 打回过这条路。
+ */
+const TOOL_BRIEF_MAX_CHARS = 120;
+function toolBriefOf(input: unknown): string | undefined {
+    if (input === null || typeof input !== 'object') return undefined;
+    const record = input as Record<string, unknown>;
+    for (const key of ['description', 'summary', 'title', 'purpose']) {
+        const value = record[key];
+        if (typeof value === 'string' && value.trim() !== '') {
+            return value.trim().slice(0, TOOL_BRIEF_MAX_CHARS);
+        }
+    }
+    return undefined;
+}
+
 export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> {
     /**
      * 事件序号：**只有结构性事件才 +1**（开跑 / 工具调用 / 收尾），增量不带新号。
@@ -698,6 +721,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         'gen_ai.tool.name': toolCall.toolName,
                         'gen_ai.tool.call.id': toolCall.toolCallId,
                         'diy2.tool.name': toolCall.toolName,
+                        // 一句话摘要（短、不含正文）：本地落盘 strip 正文后仍能看出「这一步在干嘛」
+                        ...(toolBriefOf(toolCall.input) === undefined
+                            ? {}
+                            : { 'diy2.tool.brief': toolBriefOf(toolCall.input) }),
                         // 工具的**入参**：Langfuse 的 TOOL observation 靠它显示「调了什么」
                         // （实测不写 ⇒ 面板里 input 一栏是空的，只剩名字）
                         ...contentAttrsOf('langfuse.observation.input', toolCall.input, contentPlan),

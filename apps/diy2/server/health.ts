@@ -18,6 +18,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, type StormStats } from './boot-history';
+import { traceRotateOf } from './trace';
 
 /** 目录体积快照（缺键 = 该目录不存在） */
 export interface FootprintEntry {
@@ -40,10 +41,21 @@ export interface Footprint {
  * 没有 `sessions` 这一项了（2026-12-12，u258）：会话日志已退役（运行时只读写 `bot_messages`），
  * 磁盘上剩下的 `sessions/` 只是升级前留下的**历史备份**，归「不定期清」管，不再判预算
  * —— 否则一条永远超标的告警会盖住真正的异常。
+ *
+ * trace 这一项不写死：由轮转配置推导（`maxBytes × (maxFiles + 1) × maxDays`，
+ * 与 `traceRotateOf` 同一真源）。曾写死 64MB（按「留 5 份」估的），而默认轮转口径是
+ * 10MB × 6 份 × 14 天 —— 真机上一个 96MB 的目录被判 bad，其实完全在轮转上限内（2026-12-17）。
+ * 没开按大小滚 / 不限天数时退回旧值（无从算上限）。
  */
+function traceBudgetBytes(env: NodeJS.ProcessEnv = process.env): number {
+    const rotate = traceRotateOf(env);
+    if (rotate.maxBytes <= 0 || rotate.maxDays <= 0) return 64 * 1024 * 1024;
+    return rotate.maxBytes * (rotate.maxFiles + 1) * rotate.maxDays;
+}
+
 export const DATA_BUDGETS = {
-    /** trace 目录合计（按天轮转，留 5 份） */
-    trace: 64 * 1024 * 1024,
+    /** trace 目录合计（= 轮转配置的最坏上限，见 traceBudgetBytes） */
+    trace: traceBudgetBytes(),
     /** raw 请求原件（含完整 prompt，保留期另算） */
     request: 512 * 1024 * 1024,
     /** CPU profile（一份几十 MB，无上限时会堆到几百 MB） */
@@ -181,6 +193,8 @@ export interface SlowItem {
     readonly ms: number;
     readonly at?: string;
     readonly traceId?: string;
+    /** 一句话摘要（`diy2.tool.brief`：那一步在干嘛）—— 本地落盘 strip 正文后仍能看出慢的是什么调用 */
+    readonly brief?: string;
 }
 
 export interface HealthReport {
@@ -327,7 +341,7 @@ export function healthOf(input: HealthInput): HealthReport {
         checks.push({
             level: worst.ms >= 5000 ? 'bad' : 'warn',
             what: 'slow_span',
-            detail: `本机最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}`,
+            detail: `本机最慢一项 ${worst.name} ${(worst.ms / 1000).toFixed(1)}s${worst.traceId === undefined ? '' : `（trace ${worst.traceId.slice(0, 8)}）`}${worst.brief === undefined ? '' : ` — ${worst.brief}`}`,
             hint: '点开界面的「执行」视图，或 `diy2 traces inspect --turn-id …` 看它这一步发了什么',
         });
     }
