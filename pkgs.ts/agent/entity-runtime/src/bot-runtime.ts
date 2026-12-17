@@ -55,7 +55,7 @@ import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
-import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode } from './units-remind';
+import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './units-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
 import { type UnitsContextSource } from '@diy-agent/work';
@@ -1895,12 +1895,7 @@ export class BotRuntime {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private unitsRemindState(): {
-        empty: boolean;
-        humanSince: boolean;
-        noActive: boolean;
-        batchWaiting: boolean;
-    } {
+    private unitsRemindState(): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
@@ -1908,20 +1903,36 @@ export class BotRuntime {
         const batches = this.deps.store.listBatches(this.id);
         const unfinished = batches.filter((batch) => batch.status !== 'closed');
         if (units.length === 0 && unfinished.length === 0) {
-            return { empty: true, humanSince: true, noActive: false, batchWaiting: false };
+            return {
+                empty: true,
+                humanSince: true,
+                noActive: false,
+                batchWaiting: false,
+                activeId: null,
+                activeOpen: 0,
+            };
         }
         const active = batches.find((batch) => batch.status === 'active');
         const statusOf = new Map(units.map((unit) => [unit.id, unit.status] as const));
+        // active 批里还 open 的需求数（>0 时 B 档提醒「勾选只有 bot 能做，做完立刻标 done」）
+        const activeOpen =
+            active === undefined
+                ? 0
+                : active.requirements.filter((id) => statusOf.get(id) === 'open').length;
         // 「这批复等验收」= active 批里的需求全被 bot 标了 done（没有 open）
-        const batchWaiting =
-            active !== undefined &&
-            active.requirements.length > 0 &&
-            active.requirements.every((id) => statusOf.get(id) !== 'open');
+        const batchWaiting = active !== undefined && active.requirements.length > 0 && activeOpen === 0;
         // 「有准备批但还没有进行中的批」→ 该 start 一批了
         const noActive = active === undefined && unfinished.some((batch) => batch.status === 'prep');
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
         const lastUnitAt = units.reduce((max, unit) => (unit.updatedAt > max ? unit.updatedAt : max), 0);
-        return { empty: false, humanSince: lastHuman > lastUnitAt, noActive, batchWaiting };
+        return {
+            empty: false,
+            humanSince: lastHuman > lastUnitAt,
+            noActive,
+            batchWaiting,
+            activeId: active?.id ?? null,
+            activeOpen,
+        };
     }
 
     /**

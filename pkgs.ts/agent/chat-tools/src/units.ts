@@ -39,10 +39,11 @@ export const ACCOUNT_FLOW = [
     '1. `requirement_upsert({ items, batch? })` —— 先落「要做成哪些东西」：一条 = 一件能被验收的产出；',
     '   没给 `batch` 就自动开一批（准备批 prep）；',
     '2. `batch({ action: "start", batch })` —— 把准备批改成进行中（同一任务同时只能一批 active）；',
-    '3. 做活时 `requirement_upsert({ items: [{ id, status: "done" }] })` 把做完的需求标完成；',
+    '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
+    '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写意见（notes）和点验收**；没标 done = 人无法验收；',
     '   批的 `plan` / `todos` / `memo` 是你自己的内部记录（`batch update`）；',
-    '4. 批里需求全 done 后，在正文里说一句「批 N 等你验收」—— **验收是人点的**（人可写批注；',
-    '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）。',
+    '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写批注；',
+    '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
 ].join('\n');
 
 function requireUnit(host: UnitHost, id: string): UnitRecord {

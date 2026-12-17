@@ -17,13 +17,16 @@ updated: 2026-12-16
 
 ## 工具面（2026-12-16：`unit_*` → `requirement_*`，多值）
 
-- `requirement_upsert({ items, batch? })`：新建 / 修改，一次多条；**没给 `batch` 就自动开一批准备批**；做完一条把它的 `status` 标 `"done"`。
+- `requirement_upsert({ items, batch? })`：新建 / 修改，一次多条；**没给 `batch` 就自动开一批准备批**；做完一条**立刻**把它的 `status` 标 `"done"`（可一次多条）。
 - `requirement_get({ ids? | batch? })` / `requirement_list({ batch?, status? })`：查询也能一次多条 / 按批取。
 - `requirement_drop({ ids, reason })`：一次删多条（从所在批移走 + journal 记原因）。
 - `batch({ action })`：`create` / `update` / `start`（prep → active）/ `reply`（给人批注盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
 - **没有 `accept`**：验收是人点的（RPC `batches.accept` / `units.acceptBatch`）。
 
-## 验收（人点）
+## 勾选与验收（2026-12-17 用户：全 AI 负责）
+
+- **需求勾选只有 bot / AI 能做**：人界面**没有打勾 / 勾选按钮**；人只写意见（`notes`）和点「验收」。
+- bot 没标 `done` = 人无法验收 = 活没交付；不要没标 `done` 就说「等你验收」。
 
 1. 批里**需求全部标成 `done`**（bot 标注的完成）；
 2. 人的批注全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；

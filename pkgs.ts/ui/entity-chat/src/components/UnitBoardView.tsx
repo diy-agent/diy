@@ -232,8 +232,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
-                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡，
-                            打完勾点一下「验收」。
+                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡；
+                            需求打勾由 AI 完成，全部打勾后你点一下「验收」（人只写意见和验收）。
                         </p>
                     </div>
                 ) : (

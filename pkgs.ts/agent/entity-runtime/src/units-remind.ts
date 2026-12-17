@@ -103,9 +103,12 @@ export const LEDGER_SHAPE =
     '**账本以批次为中心**（2026-12-16 用户裁）：未完成批次在 `vars.batches`（map，key = 批号，含准备批 prep / 进行中 active），' +
     '每个批有 `title` / `status` / `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`。' +
     '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
-    '`open`（没做完）/ `done`（**你标注完成**）/ `closed`（**人验收后**）。' +
-    '**你只负责标 done**：做完一条就 `requirement_upsert` 把它 `status: "done"`（人看它就是打勾）；' +
-    '**验收是人点的**：批里需求全 done 后，人点验收（人还可写批注说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
+    '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**人验收后自动关**）。' +
+    '**需求勾选只有 AI（你）能做——人界面没有打勾 / 勾选按钮**：以前把人的角色当勾选者，现已改为全 AI 负责；' +
+    '**人只写意见（notes）和点「验收」**。' +
+    '**你负责标 done**：每做完一条**立刻**用 `requirement_upsert` 把它 `status: "done"`（可一次多条；人看它就是打勾）；' +
+    '**没标 done = 人无法验收 = 你的活没交付**——不要没标 done 就说「等你验收」。' +
+    '**验收是人点的**：批里需求全标 done 后，在正文明确说一句「批 N 等你验收」；人点验收（人还可写批注说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
     '**plan / todos / memo 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；' +
     '**memo 是记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写进 `memo`；todos 不挡验收，勾不勾都行。' +
     '**人的意见挂批次（notes）**：改完用 `batch({ action: "reply", noteId, reply: "改在哪" })` 盖章；没收掉会挡验收。' +
@@ -214,6 +217,10 @@ export interface RemindState {
      * **有准备批但还没有 active 批**：有活要干时先 `batch` 把一批改成 active。
      */
     noActive: boolean;
+    /** 当前 active 批的批号（无 active = null） */
+    activeId: string | null;
+    /** active 批里还 open 的需求数（全 done / 无 active = 0） */
+    activeOpen: number;
 }
 
 /**
@@ -231,8 +238,14 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
         );
     if (state.batchWaiting)
         return (
-            '当前批的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；' +
+            `当前批${state.activeId === null ? '' : `（批 ${state.activeId}）`}的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；` +
             '还有没收的批注就先按它改完（`batch({ action: "reply" })` 盖章）。没有 active 批才能开下一批'
+        );
+    if (state.activeOpen > 0)
+        return (
+            `当前进行中的批${state.activeId === null ? '' : ` ${state.activeId}`} 还有 ${String(state.activeOpen)} 条需求是 open：` +
+            '**需求勾选只有你能做（人的界面没有打勾按钮，人只写意见 + 点验收）** —— ' +
+            '每做完一条立刻 `requirement_upsert` 标 `status: "done"`（可一次多条）；全批都标 done 才说「批 N 等你验收」'
         );
     if (state.noActive)
         return (

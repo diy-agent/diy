@@ -56,6 +56,10 @@ describe('三档措辞', () => {
         expect(promptReminder(ALL)).not.toContain('unit_add');
         expect(LEDGER_SHAPE).not.toContain('unit_focus');
         expect(LEDGER_SHAPE).not.toContain('unit_update');
+        // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
+        expect(LEDGER_SHAPE).toContain('人界面没有打勾');
+        expect(LEDGER_SHAPE).toContain('人只写意见');
+        expect(LEDGER_SHAPE).toContain('没标 done = 人无法验收');
     });
 
     it('常驻提示词要求产物带「地址 / 用途 / 寿命」，且点名禁止 worktree 绝对路径', () => {
@@ -82,44 +86,62 @@ describe('三档措辞', () => {
         const off: RemindMode = { prompt: false, envelope: false, tool: false };
         expect(promptReminder(off)).toBe('');
         expect(toolReminder(off)).toBe('');
-        expect(envelopeHint(off, { empty: true, humanSince: true, noActive: false, batchWaiting: false })).toBeUndefined();
+        expect(envelopeHint(off, { empty: true, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 })).toBeUndefined();
     });
 });
 
 describe('B 档的触发条件', () => {
     it('账本空 ⇒ 给一条「先落一条需求」', () => {
-        expect(envelopeHint(ALL, { empty: true, humanSince: false, noActive: false, batchWaiting: false })).toContain(
+        expect(envelopeHint(ALL, { empty: true, humanSince: false, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 })).toContain(
             '账本还是空的',
         );
     });
 
     it('上次账本变更之后有人发言 ⇒ 提醒判新需求', () => {
         expect(
-            envelopeHint(ALL, { empty: false, humanSince: true, noActive: false, batchWaiting: false }),
+            envelopeHint(ALL, { empty: false, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 }),
         ).toContain('有人发言');
     });
 
     it('当前批需求全标 done ⇒ 提醒去喊一句「等你验收」（验收是人点一下）', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: true });
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: true, activeId: null, activeOpen: 0 });
         expect(hint).toContain('等你验收');
         expect(hint).toContain('验收是人点一下');
     });
 
+    it('active 批还有 open 需求 ⇒ 每轮提醒「勾选只有你能做人界面没有打勾按钮」并立刻标 done', () => {
+        const hint = envelopeHint(ALL, {
+            empty: false,
+            humanSince: true,
+            noActive: false,
+            batchWaiting: false,
+            activeId: '2',
+            activeOpen: 3,
+        });
+        expect(hint).toContain('批 2');
+        expect(hint).toContain('3 条需求是 open');
+        expect(hint).toContain('人的界面没有打勾按钮');
+        expect(hint).toContain('requirement_upsert');
+        expect(hint).toContain('status: "done"');
+        // 不能又跑回「有人发言就先拆新需求」而漏掉当前批标 done
+        expect(hint).not.toContain('有人发言');
+    });
+
     it('有准备批但没有进行中的批 ⇒ 提醒先 start 再动手', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: true, batchWaiting: false });
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: true, batchWaiting: false, activeId: null, activeOpen: 0 });
         expect(hint).toContain('batch');
         expect(hint).toContain('active');
     });
 
     it('空账本优先说「先拆」—— 不叠加别的提醒', () => {
-        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noActive: false, batchWaiting: false });
+        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 });
         expect(hint).toContain('账本还是空的');
         expect(hint).not.toContain('unit_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', () => {
         expect(
-            envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: false }),
+            envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 }),
         ).toBeUndefined();
     });
 });
