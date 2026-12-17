@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-// costForecastChart.test.tsx —— 上下文面板的预估柱状图：历史每请求一根柱 + 压缩/不压缩虚柱。
+// costForecastChart.test.tsx —— 上下文面板的预估柱状图：历史每请求一根柱 + 压缩预估虚柱。
 //
 // 2026-12-17 用户：柱状图，每个请求一根柱、标注金额坐标、hover 显示实际花费明细，
-// 末尾用不同颜色虚柱画压缩/不压缩的预估。锁：历史柱数 = 请求数、纵轴有 $ 刻度、
-// hover 出明细、两根虚柱带标签与 range title、没有请求时也能渲染。
+// 末尾用虚柱画当前压缩选项的预估（「不压缩那个柱去掉，只要压缩预测」）。
+// 锁：历史柱数 = 请求数、纵轴有 $ 刻度、hover 出明细、只有一根虚柱、没有请求时也能渲染。
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -54,7 +54,6 @@ async function renderChart(points: ReturnType<typeof requestCostPoints>): Promis
             <CostForecastChart
                 requests={points}
                 compress={{ tokens: 50_000, cached: 0.0003, uncached: 0.016 }}
-                noCompress={{ tokens: 300_000, cached: 0.0018, uncached: 0.092 }}
                 compressLabel="摘要压缩"
             />,
         );
@@ -69,7 +68,7 @@ describe('CostForecastChart', () => {
         expect(points[0]?.inputTokens).toBe(8000);
     });
 
-    it('柱状图：每请求一根历史柱、纵轴 $ 刻度、两根虚柱带标签与区间 title', async () => {
+    it('柱状图：每请求一根历史柱、纵轴 $ 刻度、只保留压缩预估一根虚柱', async () => {
         const container = await renderChart(requestCostPoints(rows));
         expect(container.querySelector('svg')).not.toBeNull();
         // 每请求一根柱（3 个有金额的请求 → 3 根 fill-chart-1 柱）
@@ -78,12 +77,12 @@ describe('CostForecastChart', () => {
         const text = container.textContent ?? '';
         expect(text).toContain('$0');
         expect(text).toContain('$0.100');
-        // 两根虚柱标签
+        // 虚柱只有压缩预估这一根；「不压缩」不再画
         expect(text).toContain('摘要压缩');
-        expect(text).toContain('不压缩');
+        expect(text).not.toContain('不压缩');
         const titles = Array.from(container.querySelectorAll('title')).map((node) => node.textContent ?? '');
         expect(titles.some((title) => title.startsWith('摘要压缩 ≈'))).toBe(true);
-        expect(titles.some((title) => title.startsWith('不压缩 ≈'))).toBe(true);
+        expect(titles.some((title) => title.startsWith('不压缩 ≈'))).toBe(false);
         // 概览行
         expect(text).toContain('最近 3 个请求');
     });
@@ -102,11 +101,11 @@ describe('CostForecastChart', () => {
         expect(text).toContain('$0.100');
     });
 
-    it('没有历史请求：仍画两根预估虚柱，不崩', async () => {
+    it('没有历史请求：仍画压缩预估虚柱，不崩', async () => {
         const container = await renderChart([]);
         expect(container.querySelector('svg')).not.toBeNull();
         expect(container.querySelectorAll('rect.fill-chart-1').length).toBe(0);
         expect(container.textContent).toContain('还没有历史请求花费');
-        expect(container.querySelectorAll('title').length).toBe(2);
+        expect(container.querySelectorAll('title').length).toBe(1);
     });
 });

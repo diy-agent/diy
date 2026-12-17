@@ -434,7 +434,6 @@ export function ContextPanel({
                                                     <CostForecastChart
                                                         requests={requestPoints}
                                                         compress={estimate.compress}
-                                                        noCompress={estimate.noCompress}
                                                         compressLabel={summarize ? '摘要压缩' : '找回记忆'}
                                                     />
                                                 </div>
