@@ -12,7 +12,28 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
+import type { RunStopWhen } from '@diy-agent/agent';
 import type { NextTurnHost } from '@diy-agent/entity-runtime';
+
+/** 「安排下一轮」的控制工具名（工具名/受理形状归本工具包，核心引擎不认识它） */
+export const STEP_NEXT_TOOL = 'step_next';
+
+/** `step_next` 的工具结果是否「已受理」（`{ ok: true }`）：只有受理了才停这一轮 */
+function stepNextAccepted(output: unknown): boolean {
+    return typeof output === 'object' && output !== null && (output as { ok?: unknown }).ok === true;
+}
+
+/**
+ * 配套的停止条件：装配根注入 `RunOptions.stopWhen`（`TurnEngine` → `runAgent`），
+ * 当最近一步里 `step_next` 已受理时停在这一步。
+ *
+ * 引擎只负责「条件命中 ⇒ 停在这一步并把 finishReason 归一为 stop」；它不知道工具名与
+ * `{ ok: true }` 形状 —— 这是本工具包（及其装配方）自己的知识。
+ */
+export const stepNextStopWhen: RunStopWhen = ({ steps }) => {
+    const last = steps[steps.length - 1];
+    return last?.toolResults?.some((result) => result.toolName === STEP_NEXT_TOOL && stepNextAccepted(result.output)) ?? false;
+};
 
 export function stepNextTool(host: NextTurnHost) {
     return tool({

@@ -16,7 +16,8 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { runAgent, STEP_NEXT_TOOL } from '@diy-agent/agent';
+import { runAgent } from '@diy-agent/agent';
+import { STEP_NEXT_TOOL, stepNextStopWhen } from '@diy-agent/chat-tools';
 import type { AgentEvent, Bot, ChatEvent } from '@diy-agent/agent';
 import { MAX_STEP_NEXT_TURNS } from '../src/bot-runtime';
 import { BOT_A, HUMAN, makeChat, waitFor, type Harness } from './support/harness';
@@ -124,6 +125,8 @@ describe('runAgent × step_next：受理即停在这一步', () => {
                 }),
             },
             maxSteps: 5,
+            // 停止条件由工具方提供、装配方注入（引擎不认识 step_next）
+            stopWhen: stepNextStopWhen,
         })) {
             events.push(event);
         }

@@ -15,8 +15,6 @@
 
 import type { ToolSet } from 'ai';
 
-import { STEP_NEXT_TOOL } from '@diy-agent/agent';
-
 import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from '@diy-agent/tools';
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
@@ -29,7 +27,7 @@ import { journalTool } from './journal';
 import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
-import { stepNextTool } from './step-next';
+import { stepNextTool, STEP_NEXT_TOOL } from './step-next';
 import { runCodeTool } from './run-code';
 import { unitTools } from './units';
 import { readImageTool } from './read-image';
@@ -72,6 +70,7 @@ export type {
     VisionReadResult,
 };
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
+export { STEP_NEXT_TOOL, stepNextStopWhen } from './step-next';
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。

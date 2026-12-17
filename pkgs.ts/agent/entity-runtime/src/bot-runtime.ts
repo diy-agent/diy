@@ -22,7 +22,7 @@
 // 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
-import type { RawRequestSink } from '@diy-agent/agent';
+import type { RawRequestSink, RunStopWhen } from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -215,6 +215,11 @@ export interface BotRuntimeDeps {
     postMessage?: import('@diy-agent/chat-tools').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
+    /**
+     * 额外停止条件（装配方注入；原样透传给 `runAgent`）。核心不认识哪个工具会结束本轮：
+     * 比如 step_next 的受理判据（工具名 + ok 形状）归 chat-tools，由装配根（apps/diy2）接线。
+     */
+    stopWhen?: RunStopWhen;
     /** shell 缺省超时 */
     bashTimeoutMs?: number;
 
@@ -2174,6 +2179,7 @@ export class BotRuntime {
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
+            ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
             ...(systemContext === '' ? {} : { systemContext }),

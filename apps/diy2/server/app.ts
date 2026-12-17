@@ -27,7 +27,7 @@ import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
-import { buildChatTools } from '@diy-agent/chat-tools';
+import { buildChatTools, stepNextStopWhen } from '@diy-agent/chat-tools';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -597,6 +597,8 @@ function botOf(spec: Chat): BotRuntime {
             domainStore: store,
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
             buildTools: buildChatTools,
+            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
+            stopWhen: stepNextStopWhen,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用

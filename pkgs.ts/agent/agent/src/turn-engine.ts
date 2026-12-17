@@ -323,6 +323,8 @@ export interface SessionDeps {
     tools?: ToolSet;
     /** 工具用法说明：结构化 map（主题 → 一段）或单串（包成 general）—— 见 RunOptions.toolsHint */
     toolsHint?: RunOptions['toolsHint'];
+    /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
+    stopWhen?: RunOptions['stopWhen'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
     systemContext?: string;
     /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */
@@ -1616,6 +1618,7 @@ export class TurnEngine {
                     maxSteps,
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
+                    ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
                     ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
