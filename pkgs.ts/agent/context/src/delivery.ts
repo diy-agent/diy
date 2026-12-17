@@ -81,6 +81,9 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'reqlog', reason: '真发请求的流量日志在哪：文件名按天变；只是定位信息、本就不常查' },
     { path: 'task.body', reason: '任务正文：每次编辑正文就变；散文，与结构化单元分开' },
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
+    // 可挂载上下文资源（u15）：顶层 `mounts` map（键 = `namespace:key`）；宿主用 units 回调时
+    // 会按项拆成动态单元（`mounts['skill:名']`），不走这里的静态单元
+    { path: 'mounts', reason: '挂载的上下文资源（namespace:key → 值）：挂载/卸载/资源更新就变' },
     { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
@@ -102,7 +105,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 任务的需求账本树：**状态**（要做成哪些东西、现在能挑哪几条），与 journal 的**事件**分开——
     // 同一份变化若两边都投，等于模型每轮读两遍（设计见 2026-11-24-task-units-dag.md §6，
     // 2026-11-25 已收窄成纯树：执行规划不进账本）。
-    { path: 'units', reason: '需求账本树：agent 改树才变（低频）；给的是当前树，不是变更事件' },
+    { path: 'requirements', reason: '需求账本树：agent 改树才变（低频）；给的是当前树，不是变更事件' },
     // 目录三层（##213/214）：项目目录 / 专属目录 / 本次干活目录。**只投和本次工作有关的**——
     // 不再投「全机 worktree 一览」（2026-12-08 删掉 worktrees 节：目录名 + mtime 不是归属证据）。
     { path: 'dirs', reason: '目录三层（项目 / 专属 / 工作目录）：跟着任务与运行变（低频）' },

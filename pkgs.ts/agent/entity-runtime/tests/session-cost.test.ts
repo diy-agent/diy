@@ -130,11 +130,11 @@ describe('一轮的花费（session 级）', () => {
     });
 });
 
-describe('压缩整体成本预估（compactEstimate）', () => {
+describe('压缩对比预测（compactEstimate）', () => {
     /** 造一个有历史的会话：跑一轮拿到 transcript，然后直接问预估 */
     async function estimateFor(
         config: string,
-        options: { keepTurns?: number },
+        options: { keepTurns?: number; summarize?: boolean },
     ): Promise<{ estimate: ReturnType<TurnEngine['compactEstimate']> }> {
         const previous = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = config;
@@ -171,25 +171,54 @@ describe('压缩整体成本预估（compactEstimate）', () => {
         }
     }
 
-    it('整体成本 = 固定开销 + 折叠说明 + 保留区 + 自查指令；两档只差输入价（$0.02 缓存 vs $0.1 全价）', async () => {
+    it('不压缩 = 固定开销 + 全部上下文；找回记忆整体 = 自查请求 1 次；两档只差输入价（$0.02 缓存 vs $0.1 全价）', async () => {
         const { estimate } = await estimateFor(writeHome(), { keepTurns: 0 });
 
-        // 保留 0 轮：保留区 0，但压缩后的自查请求至少还有固定 system+tools 与说明/指令。
-        expect(estimate.retainedTokens).toBe(0);
         expect(estimate.fixedTokens).toBeGreaterThan(0);
-        expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens);
-        // 无摘要档：两档单价就是 cacheRead($0.02) vs input($0.1)，乘的是同一份 nextTokens
-        expect(estimate.costCached).toBeCloseTo((estimate.nextTokens * 0.02) / 1_000_000, 12);
-        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
+        // 不压缩：下一请求 = 固定开销 + 当前全部上下文
+        expect(estimate.noCompress.tokens).toBe(estimate.fixedTokens + estimate.tokens);
+        expect(estimate.noCompress.cached).toBeCloseTo((estimate.noCompress.tokens * 0.02) / 1_000_000, 12);
+        expect(estimate.noCompress.uncached).toBeCloseTo((estimate.noCompress.tokens * 0.1) / 1_000_000, 12);
+        // 找回记忆（不摘要）：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）
+        expect(estimate.retainedTokens).toBe(0);
+        expect(estimate.compress.tokens).toBe(0);
+        expect(estimate.compress.cached).toBe(0);
+        expect(estimate.compress.uncached).toBe(0);
+        // 压缩后成本 = 保留轮次（缓存失效全价）+ 自查多步查询（样例 6 步 ≈ 196,481 输入 tok）
+        expect(estimate.after.tokens).toBeGreaterThan(190_000);
+        expect(estimate.after.cached).toBeGreaterThan(0);
+        expect(estimate.after.cached).toBeLessThan(estimate.after.uncached ?? 0);
+        // 有缓存档按案例真实构成：cacheRead 168,704 + 非缓存 27,777 + 输出 1,963
+        expect(estimate.after.cached).toBeCloseTo(
+            (168_704 * 0.02) / 1_000_000 + (27_777 * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
+        // 无缓存档：全部输入全价 + 输出
+        expect(estimate.after.uncached).toBeCloseTo(
+            (estimate.after.tokens * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
     });
 
-    it('保留轮数影响 retained / fold；nextTokens = fixed + retained + 说明/指令', async () => {
+    it('保留轮数影响 retained / fold；摘要选项整体 = 2 次全上下文请求的输入合计', async () => {
         const { estimate } = await estimateFor(writeHome(), { keepTurns: 2 });
 
         expect(estimate.retainedTokens).toBeGreaterThan(0);
         expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
         expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
         expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
-        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
+        // 找回记忆：压缩后成本 = 保留轮次 + 样例自查多步查询
+        expect(estimate.after.tokens).toBeGreaterThan(estimate.retainedTokens + 190_000);
+        expect(estimate.after.uncached).toBeCloseTo(
+            (estimate.after.tokens * 0.1) / 1_000_000 + (1_963 * 0.4) / 1_000_000,
+            12,
+        );
+
+        const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
+        // 不压缩预测与选项无关
+        expect(summary.noCompress.tokens).toBe(summary.fixedTokens + summary.tokens);
+        // 摘要整体 ≥ 2 次全上下文请求（旧预估只算 fold，漏了收尾请求与固定开销）
+        expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
+        expect(summary.compress.uncached).toBeCloseTo((summary.compress.tokens * 0.1) / 1_000_000, 12);
     });
 });

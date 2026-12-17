@@ -106,6 +106,7 @@ import { toYamlDisplay } from '../../lib/yaml';
 
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
+import { NextRequestView } from '../../components/NextRequestView';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from '../../view';
 import { AuthorName } from '../../components/AuthorName';
 import { ScopeBadge } from '../../components/ScopeBadge';
@@ -113,6 +114,7 @@ import { OriginTag } from '../../components/OriginTag';
 import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
+import { UserMessageText } from '../../components/SkillCitation';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
 import { acceptsImages, modelLabel } from '../../models';
 import { CopyButton } from '../../components/CopyButton';
@@ -965,7 +967,10 @@ function EntryView({
                         // variant 对齐 shadcn ai-elements base chat 的示例：人的气泡是 `muted` 浅色，
                         // 靠**右对齐**区分「我说的」，不是靠一块实心深色（2026-12-10 用户对照 ~/git-ref）
                         <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
-                            <BubbleContent className="whitespace-pre-wrap break-words">{text}</BubbleContent>
+                            <BubbleContent className="whitespace-pre-wrap break-words">
+                                {/* `/skill:<名>` 就地渲染成 inline 技能块，hover 弹出信息卡（path / 正文） */}
+                                <UserMessageText text={text} skills={entry.skills} />
+                            </BubbleContent>
                         </Bubble>
                     )}
                     <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
@@ -1436,17 +1441,22 @@ function Composer({
         setActive(0);
     }, [query]);
 
-    /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选 */
-    const slashQuery = React.useMemo(() => {
-        const text = draft.text.trim();
-        if (!text.startsWith('/')) return null;
-        const rest = text.slice(1);
-        // 只允许命令字符（含 `/` 与 `:`）—— 写了空格就说明在写需求，菜单该收起。
-        // `:` 是 2026-12-12 加的：技能子命令是 `/skill:<名>`（照 pi / dsh 的口径）。
-        if (!/^[A-Za-z0-9_:/-]*$/.test(rest)) return null;
+    /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选。
+     *
+     * 2026-12-17 起不限行首：前面已经写过文字（或已插过技能标签）后再敲 `/…` 也能触发；
+     * 只取**末尾**那一段 `/...` 查询，前面的正文原样不动。 */
+    const slashTrigger = React.useMemo(() => {
+        const matched = /(?:^|[^A-Za-z0-9_/:.-])(\/[A-Za-z0-9_:/-]*)$/.exec(draft.text);
+        if (matched === null) return null;
+        const token = matched[1] ?? '';
         // 分隔符统一成空格：匹配串里写的是 `skill diy-dev …`，而用户敲的是 `/skill:diy-dev`
-        return rest.replace(/[/:]/g, ' ').trim();
+        return {
+            query: token.slice(1).replace(/[/:]/g, ' ').trim(),
+            tokenLength: token.length,
+        };
     }, [draft.text]);
+    const slashQuery = slashTrigger?.query ?? null;
+    const slashTokenLength = slashTrigger?.tokenLength ?? 0;
     const slashItems = React.useMemo(() => {
         if (slashQuery === null) return [];
         /*
@@ -1495,19 +1505,17 @@ function Composer({
     const insertCommand = (text: string, options: { replace?: boolean } = {}): void => {
         const editor = editorRef.current;
         /*
-         * `replace` = 这条命令是**从敲 `/…` 来的**：先把那串查询文本抹掉再插。
-         *
-         * 2026-12-12 用户报：「输入选择后输入框会留下 / /skill:c-mac-os 这两块文本」——
-         * 因为插入是「追加到末尾」，而输入框里原来就躺着 `/……` 那段查询。
-         * `+` 菜单进来的不清空（那种场合输入框里可能是已经写好的正文）。
+         * `replace` = 这条命令是**从敲 `/…` 来的**：只抹掉末尾那串正在敲的查询，
+         * 前面已经写好的正文 / 已插入的技能标签都保留（`+` 菜单进来时不清空）。
          */
-        if (options.replace === true && editor !== null) editor.clear();
         const skill = /^\/skill:([A-Za-z0-9_.-]+)\s*$/.exec(text);
         if (skill !== null) {
-            if (editor !== null) editor.insertSkill(skill[1]!);
-            else draft.setText(text);
+            if (editor !== null) {
+                editor.insertSkill(skill[1]!, options.replace === true ? slashTokenLength : 0);
+            } else draft.setText(text);
             return;
         }
+        if (options.replace === true && editor !== null) editor.clear();
         if (editor !== null) editor.insertText(text);
         else draft.setText(text);
     };
@@ -1568,11 +1576,11 @@ function Composer({
         (event: KeyboardEvent): void => {
             // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
             if (event.isComposing) return;
-            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不然 `/` 一按回车就发出去了）
-            if (!menuOpen && slashItems.length > 0) {
+            // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不把前面已经写好的正文清掉）
+            if (!menuOpen && !dismissed && slashItems.length > 0) {
                 if (event.key === 'Escape') {
                     event.preventDefault();
-                    draft.setText('');
+                    setDismissed(true);
                     return;
                 }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -1625,7 +1633,7 @@ function Composer({
                 send();
             }
         },
-        [menuOpen, slashItems, slashActive, matches, active, pickSlash, pick, send, draft],
+        [menuOpen, dismissed, slashItems, slashActive, matches, active, pickSlash, pick, send, draft],
     );
 
     return (
@@ -1693,7 +1701,7 @@ function Composer({
                 {menuOpen && (
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
                 )}
-                {!menuOpen && slashQuery !== null && slashItems.length > 0 && (
+                {!menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0 && (
                     /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
                     <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
                     <ul
@@ -2153,6 +2161,8 @@ export function ShadcnSurface({
                 <div className="min-h-0 flex-1 overflow-hidden">
                     <TraceLedger chatId={targetId} prompts={turnPrompts} tools={toolItems} />
                 </div>
+            ) : conversationView === 'next' ? (
+                <NextRequestView chatId={targetId} />
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">

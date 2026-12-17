@@ -104,6 +104,8 @@ export interface ContextSession {
     readonly snapshot: DeltaSnapshot | null;
     open(): ContextOpenResult;
     step(): ContextStepResult;
+    /** 预估下一步的增量（**不提交、不设 pending**）：预览 / 校验 API 用，之后真的 step 仍从同一 cursor 算 */
+    preview(): ContextStepResult;
     commit(): void;
     reset(): void;
 }
@@ -153,6 +155,11 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
             // 用本轮算出的单元去比（缺省时 stepDeltaOf 自己退回静态名单）
             const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
             pending = snapshot;
+            return { user: delta === null ? '' : delta.text, delta, snapshot };
+        },
+        preview() {
+            const { snapshot, units } = assemble();
+            const delta = cursor === null ? null : stepDeltaOf(cursor, snapshot, units);
             return { user: delta === null ? '' : delta.text, delta, snapshot };
         },
         commit() {

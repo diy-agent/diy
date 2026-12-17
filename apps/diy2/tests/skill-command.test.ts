@@ -1,16 +1,16 @@
-// `/skill:<名> [args]` 的展开（2026-12-12）。
+// `/skill:<名> [args]` 的解析（u16，2026-12-17 从内联展开改走挂载）。
 //
-// 判据只看一件事：**人敲的那一串命令，到模型眼前时已经是技能全文 + 人写的那句话**。
-// 三家参考实现（pi `/skill:name args`、opencode prompt.skills、dsh `/name`）同一口径：
-// 注入的是全文块，不是「一个路径，模型自己去读」。
+// 判据：用户消息**保留原文**（不过滤 `/skill:<名>` 命令）+ 结构化 skills 字段（name/desc/path/content，
+// UI 展开看）；技能正文不再拼进用户消息，而由挂载层 `skill:<名>` 随 vars 增量投递（纯 YAML 结构化值）。
+// 未知技能原样发；`user-invocable: false` 给一句解释（#26）。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { expandSkillCommand } from '../server/app';
+import { parseSkillCommand } from '../server/app';
 
-describe('expandSkillCommand', () => {
+describe('parseSkillCommand', () => {
     let root: string;
 
     beforeEach(() => {
@@ -22,40 +22,88 @@ describe('expandSkillCommand', () => {
             '---\nname: demo\ndescription: 演示技能\n---\n\n# demo\n\n先看 references/x.md 再动手。\n',
             'utf-8',
         );
+        const other = join(root, '.agents', 'skills', 'other');
+        mkdirSync(other, { recursive: true });
+        writeFileSync(
+            join(other, 'SKILL.md'),
+            '---\nname: other\ndescription: 第二个技能\n---\n\n# other\n\n另一个正文。\n',
+            'utf-8',
+        );
+        const hidden = join(root, '.agents', 'skills', 'hidden');
+        mkdirSync(hidden, { recursive: true });
+        writeFileSync(
+            join(hidden, 'SKILL.md'),
+            '---\nname: hidden\ndescription: 用户不可调\nuser-invocable: false\n---\n\n正文\n',
+            'utf-8',
+        );
     });
     afterEach(() => {
         rmSync(root, { recursive: true, force: true });
     });
 
-    it('命中：包成 <skill name location> 块，正文去掉 frontmatter，参数接在块后面', async () => {
-        const out = await expandSkillCommand(root, '/skill:demo 把这份报告跑一遍');
-        expect(out).toContain('<skill name="demo" location=');
-        // 正文在，yaml 头不在
-        expect(out).toContain('先看 references/x.md 再动手。');
-        expect(out).not.toContain('description: 演示技能');
-        // 相对资源的基准目录要说清（模型要靠它解析 scripts/ references/）
-        expect(out).toContain('相对这个技能目录');
-        // 人写的那句话仍然在（顺序：技能在前，话在后 —— 模型最后读到的是要做的事）
-        expect(out.trimEnd().endsWith('把这份报告跑一遍')).toBe(true);
+    it('命中：text 保留原文，skills 带 name/desc/path/content（UI 展开看）', async () => {
+        const raw = '/skill:demo 把这份报告跑一遍';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
+        expect(parsed.skills).toHaveLength(1);
+        expect(parsed.skills[0]).toMatchObject({
+            name: 'demo',
+            desc: '演示技能',
+            path: join(root, '.agents', 'skills', 'demo', 'SKILL.md'),
+        });
+        // content 是去 frontmatter 的正文（给 UI 信息模式看，不是拼进用户消息）
+        expect(parsed.skills[0]?.content).toContain('先看 references/x.md 再动手。');
+        expect(parsed.skills[0]?.content).not.toContain('description: 演示技能');
+        // source 是 SKILL.md 原文（含 frontmatter；UI 编辑器模式看实际内容）
+        expect(parsed.skills[0]?.source).toContain('description: 演示技能');
+        expect(parsed.skills[0]?.source).toContain('先看 references/x.md 再动手。');
     });
 
-    it('不写参数也能用（块就是全部）', async () => {
-        const out = await expandSkillCommand(root, '/skill:demo');
-        expect(out).toContain('<skill name="demo"');
-        expect(out.trimEnd().endsWith('</skill>')).toBe(true);
+    it('换行写多行命令：text 整段原文保留', async () => {
+        const raw = '/skill:demo\n测试 skill，请输出收到即可';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
+    });
+
+    it('只敲命令没写话：text 仍是原文，skills 仍在', async () => {
+        const parsed = await parseSkillCommand(root, '/skill:demo');
+        expect(parsed.text).toBe('/skill:demo');
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
     });
 
     it('`/skills:` 这种复数写法也认（界面上写的是单数，但别让人踩坑）', async () => {
-        expect(await expandSkillCommand(root, '/skills:demo 干活')).toContain('<skill name="demo"');
+        const parsed = await parseSkillCommand(root, '/skills:demo 干活');
+        expect(parsed.text).toBe('/skills:demo 干活');
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
+    });
+
+    it('user-invocable: false：给一句解释，不挂技能', async () => {
+        const parsed = await parseSkillCommand(root, '/skill:hidden 试试');
+        expect(parsed.skills).toEqual([]);
+        expect(parsed.text).toContain('user-invocable: false');
+        expect(parsed.text).toContain('试试');
     });
 
     it('未知技能 / 不是命令：原样返回，不吃掉人写的话', async () => {
         const unknown = '/skill:nope 你好';
-        expect(await expandSkillCommand(root, unknown)).toBe(unknown);
+        expect(await parseSkillCommand(root, unknown)).toEqual({ text: unknown, skills: [] });
         const plain = '帮我看看 skills 这块';
-        expect(await expandSkillCommand(root, plain)).toBe(plain);
-        // 前面有别的字就不算命令（避免正文里引用命令语法时被当成调用）
-        const quoted = '他说 /skill:demo 很好用';
-        expect(await expandSkillCommand(root, quoted)).toBe(quoted);
+        expect(await parseSkillCommand(root, plain)).toEqual({ text: plain, skills: [] });
+    });
+
+    it('正文后面也能调 skill；一条消息可有多个 `/skill:` 命令（按出现顺序）', async () => {
+        const raw = '先写一点正文，再 /skill:demo 跑一遍，最后用 /skills:other 收尾';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo', 'other']);
+        expect(parsed.skills[1]?.content).toContain('另一个正文。');
+        // 同一个技能写两次只留一条引用（挂载也是幂等的）
+        const duplicated = await parseSkillCommand(root, '/skill:demo /skill:demo');
+        expect(duplicated.skills.map((skill) => skill.name)).toEqual(['demo']);
+        // 未知命令夹在中间不挡后面的有效技能
+        const mixed = await parseSkillCommand(root, '/skill:nope /skill:demo 继续');
+        expect(mixed.text).toBe('/skill:nope /skill:demo 继续');
+        expect(mixed.skills.map((skill) => skill.name)).toEqual(['demo']);
     });
 });

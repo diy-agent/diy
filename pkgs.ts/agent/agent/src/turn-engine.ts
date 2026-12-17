@@ -18,7 +18,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
 
-import type { CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
+import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
@@ -45,6 +45,7 @@ import {
     type RetryCause,
 } from './retry-policy';
 import {
+    compactInstruction,
     DEFAULT_BUDGET,
     deriveCompactPosition,
     estimateChars,
@@ -424,6 +425,12 @@ export class TurnEngine {
     private transcript: TranscriptEntry[];
     /** 已 ingest、还没并进 transcript 的公共条目（运行中到达的要排在本轮产出之后） */
     private pending: TranscriptEntry[] = [];
+    /**
+     * 正在跑的这一轮里的产出（供「下一次请求预估」拼消息用）：`produced` 是数组引用，
+     * `onStepTranscript`/`userEntries` 往里 push 时这里能实时看到。`null` = 空闲。
+     */
+    private liveTurn: { userEntries: TranscriptEntry[]; produced: TranscriptEntry[]; postCompactEntries: TranscriptEntry[] } | null =
+        null;
     private running = false;
     /** `pump` 因异常提前退出后，自动重试消费 `queue` 的次数（见 `reschedulePump`） */
     private pumpRetries = 0;
@@ -646,6 +653,56 @@ export class TurnEngine {
     }
 
     /**
+     * 预估「下一次请求」的消息列表（只读、无副作用；不发送、不提交 cursor、不落盘）：
+     *   · 空闲 ⇒ 下一轮首步：已入账的 transcript + 待并入 pending + 队列里还没消费的消息；
+     *   · 运行中 ⇒ 当前轮下一步：transcript + 本轮已发出/已产出的条目（含已落 transcript 的增量）；
+     * 末尾按 `prepareStep` 的口径接上 `deltaText`（非空时）。
+     *
+     * 与真发出去的那份共用同一批组装函数（去重 / 悬空 tool-call 修复 / 附件说明），
+     * 所以「预估」与「实际」不会各拼一套。
+     */
+    async previewNextMessages(options: { deltaText?: string } = {}): Promise<ModelMessage[]> {
+        const base =
+            this.liveTurn !== null
+                ? dropRetriedUserDuplicates([
+                      ...this.transcript,
+                      ...this.liveTurn.postCompactEntries,
+                      ...this.liveTurn.userEntries,
+                      ...this.liveTurn.produced,
+                  ])
+                : dropRetriedUserDuplicates([...this.transcript, ...this.pending, ...this.userEntriesOf(this.queue)]);
+        const repaired = repairDanglingToolCalls(base);
+        const hasVision = this.deps.hasVision?.(this.modelKey) ?? false;
+        const messages = await Promise.all(
+            repaired.map((entry) =>
+                messageWithAttachments(entry, {
+                    hasVision,
+                    ...(this.deps.attachmentPath === undefined ? {} : { pathOf: this.deps.attachmentPath }),
+                }),
+            ),
+        );
+        const deltaText = options.deltaText ?? '';
+        if (deltaText === '') return messages;
+        return [...messages, { role: 'user', content: deltaText }];
+    }
+
+    /** 队列项 → 本轮用户条目（真发与预估共用一份；堆物消息先在入队时定稿信封） */
+    private userEntriesOf(items: readonly QueueItem[]): TranscriptEntry[] {
+        return items
+            .filter((item) => item.alreadyInContext !== true)
+            .map((item) => ({
+                message: { role: 'user', content: item.prompt ?? item.text },
+                origin: 'public',
+                ...(item.parts === undefined ? {} : { envelope: item.parts }),
+                ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
+                ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
+                // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
+                ...(item.entry === undefined ? {} : { chat: this.deps.chatId }),
+                ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
+            }));
+    }
+
+    /**
      * 记一次 vision 子请求的 usage（read_image 内部 generateText 回传）。
      *
      * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
@@ -851,19 +908,25 @@ export class TurnEngine {
     /**
      * 压缩成本预估（面板显示用，**零副作用**）。
      *
-     * **只预估整体成本**（2026-12-17 用户裁：不再区分摘要 / 不摘要）：压缩动作 = 折叠
-     * （纯计算 $0）+ 叫醒 bot 的那一次自查请求 —— 整次唯一花钱的就是那次请求。
-     *   · `tokens` / `retainedTokens` 走 `estimateTokens` + `retainTokensForTurns`（与真压缩同一份
-     *     切点估算），所以「保 N 轮后约多大」与真压后一致；
-     *   · `fixedTokens` = 每请求固定开销：system（`instructionsOf`，与 runAgent 同一份拼法）
-     *     + tools 声明。**以前没算它** ⇒ 保留 0 轮时直接把金额算成 $0（每次都带的部分）；
-     *   · `nextTokens` = 压缩后自查请求的输入 = 固定开销 + 折叠说明 + 保留区 + 自查指令；
-     *   · `costCached` / `costUncached` = 整体成本两档：缓存全命中（cacheRead 价）/ 缓存全过期
-     *     （input 全价），**含峰谷倍率**（与计费同一份 `costOf`）；无价目就不给数字（UI「—」）。
-     * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 所以给区间，不给单点。
+     * 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗** ——
+     * 预估分两段（`compress` / `after`，另保留 `noCompress` 供对比）：
+     *   · `compress`：压缩成本 —— 压缩那一下本身的 LLM 输入合计：
+     *       - 找回记忆（不摘要）：折叠纯计算，不调 LLM → 0 tok / $0；
+     *       - 摘要：先叫醒 bot 写检查点（旧全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
+     *         （折叠下轮生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求；
+     *   · `after`：压缩后成本：
+     *       - 找回记忆：保留轮次（缓存已失效 → 全价）+ 紧接着的自查多步查询（按日志案例
+     *         turn-mxr5xzfx 的 6 步合计 196,481 输入 tok 估）；
+     *       - 摘要：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区）。
+     *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
+     * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
+     * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 给区间，不给单点。
+     * `fixedTokens` 走 `instructionsOf` 与 runAgent 同一份 system 拼法 + 工具声明估算（以前没算它，
+     * 保留 0 轮时把金额算成 $0）。全是估算（仅输入，不含输出），不是 provider 账单。
      */
-    compactEstimate(options: { keepTurns?: number } = {}): CompactEstimate {
+    compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
+        const summarize = options.summarize === true;
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
@@ -875,30 +938,94 @@ export class TurnEngine {
         });
         const fixedTokens =
             estimateMessagesTokens([{ role: 'system', content: systemText }]) + estimateToolsTokens(this.deps.tools);
-        // 折叠后留下的说明条（`[更早的 N 条消息已折叠]`）+ 自查指令
         const noteTokens = estimateTokensOf(collapsedLabel(this.collapsed));
-        const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
-        const nextTokens = fixedTokens + retainedTokens + noteTokens + instructionTokens;
+        const compressedContextTokens = fixedTokens + retainedTokens + noteTokens;
+
+        // 不压缩：下一请求带当前全部上下文
+        const noCompressTokens = fixedTokens + tokens;
+        let compressTokens: number;
+        let nextTokens: number;
+        if (summarize) {
+            // 第 1 次：叫醒 bot 写检查点（旧全上下文 + 摘要指令）
+            const promptTokens = fixedTokens + tokens + estimateTokensOf(compactInstruction(keepTurns));
+            // 第 2 次：同轮收尾回复（折叠下轮生效 ⇒ 依旧是旧上下文 + 摘要/工具结果）
+            const wrapUpTokens = promptTokens + SUMMARY_DRAFT_TOKENS + COMPACT_WRAP_UP_TOKENS;
+            compressTokens = promptTokens + wrapUpTokens;
+            // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
+            nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
+        } else {
+            // 找回记忆：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）
+            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
+            nextTokens = compressedContextTokens + instructionTokens;
+            compressTokens = 0;
+        }
+
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
         const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey));
         const at = new Date();
-        const costOfInput = (cacheRead: boolean): number | undefined => {
+        const costOfTokens = (inputTokens: number, cacheRead: boolean): number | undefined => {
             if (rates?.cost === undefined) return undefined;
             const usage = cacheRead
-                ? { inputTokens: nextTokens, cacheReadTokens: nextTokens, outputTokens: 0 }
-                : { inputTokens: nextTokens, outputTokens: 0 };
+                ? { inputTokens, cacheReadTokens: inputTokens, outputTokens: 0 }
+                : { inputTokens, outputTokens: 0 };
             return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
         };
-        const costCached = costOfInput(true);
-        const costUncached = costOfInput(false);
+        const forecastOf = (inputTokens: number): CompactCostForecast => {
+            const cached = costOfTokens(inputTokens, true);
+            const uncached = costOfTokens(inputTokens, false);
+            return {
+                tokens: inputTokens,
+                ...(cached === undefined ? {} : { cached }),
+                ...(uncached === undefined ? {} : { uncached }),
+            };
+        };
+
+        const costOfUsage = (
+            inputTokens: number,
+            cacheReadTokens: number,
+            outputTokens: number,
+        ): number | undefined => {
+            if (rates?.cost === undefined) return undefined;
+            return costOf(
+                rates.cost,
+                { inputTokens, cacheReadTokens, outputTokens },
+                { providerId: rates.providerId, modelId: rates.modelId, at },
+            );
+        };
+
+        // 压缩后成本：
+        //   · 找回记忆 = 保留轮次（前缀变了 → 缓存失效，按全价）+ 紧接着的自查多步查询
+        //     （日志案例 turn-mxr5xzfx：6 步合计输入 196,481 tok，其中 cacheRead 168,704 /
+        //      非缓存 27,777、输出 1,963）；有缓存档按案例的真实 token 构成算（不是全命中）。
+        //   · 摘要 = 下一请求输入（按缓存命中/过期两档）。
+        let after: CompactCostForecast;
+        if (summarize) {
+            after = forecastOf(nextTokens);
+        } else {
+            const afterTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
+            const sampleHit = costOfUsage(
+                SELFCHECK_SAMPLE_INPUT_TOKENS,
+                SELFCHECK_SAMPLE_CACHE_READ_TOKENS,
+                SELFCHECK_SAMPLE_OUTPUT_TOKENS,
+            );
+            const retainedMiss = costOfTokens(retainedTokens, false);
+            const cached = retainedMiss === undefined || sampleHit === undefined ? undefined : retainedMiss + sampleHit;
+            const uncached = costOfUsage(afterTokens, 0, SELFCHECK_SAMPLE_OUTPUT_TOKENS);
+            after = {
+                tokens: afterTokens,
+                ...(cached === undefined ? {} : { cached }),
+                ...(uncached === undefined ? {} : { uncached }),
+            };
+        }
         return {
             tokens,
             retainedTokens,
             foldTokens,
             fixedTokens,
+            noCompress: forecastOf(noCompressTokens),
+            compress: forecastOf(compressTokens),
+            after,
             nextTokens,
-            ...(costCached === undefined ? {} : { costCached }),
-            ...(costUncached === undefined ? {} : { costUncached }),
         };
     }
 
@@ -1426,18 +1553,7 @@ export class TurnEngine {
         //
         // `content` 用**入队时定稿的信封**（`item.prompt`）：块里存的就是模型真正看到的那份字节。
         // 没给（老队列 / 兜底路径）才退回裸文本 —— 那也就等于「这条没有发言人信息」。
-        const userEntries: TranscriptEntry[] = items
-            .filter((item) => item.alreadyInContext !== true)
-            .map((item) => ({
-                message: { role: 'user', content: item.prompt ?? item.text },
-                origin: 'public',
-                ...(item.parts === undefined ? {} : { envelope: item.parts }),
-                ...(item.turn === undefined ? {} : { turn: item.turn.turn }),
-                ...(item.entry === undefined ? {} : { seq: item.entry.seq }),
-                // 房间跟着走（2026-12-09）：`seq` 是各房自己的计数，只存数字没法区分来源
-                ...(item.entry === undefined ? {} : { chat: this.deps.chatId }),
-                ...(item.attachments === undefined ? {} : { attachments: item.attachments }),
-            }));
+        const userEntries: TranscriptEntry[] = this.userEntriesOf(items);
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
         this.deps.journal?.append(userEntries);
         // 展开附件：transcript 里只有 ref，**这里**才读字节换成 ai-sdk 的 file part。
@@ -1448,6 +1564,8 @@ export class TurnEngine {
         // 注意：投递状态的 `working` 由上面 `post()` 那一侧发（main 上已合并过去），这里不再重发一遍
 
         const produced: TranscriptEntry[] = [];
+        // 预估下一步请求时看这几份引用（produced 会被 push 原地变）
+        this.liveTurn = { userEntries, produced, postCompactEntries: [] };
         let text = '';
         let failed = false;
         /** 运行给的失败原文（`run.failed.message`）：错误条目要把它说出来，别把话丢了 */
@@ -1569,6 +1687,7 @@ export class TurnEngine {
                                   origin: 'note',
                               },
                           ];
+                if (this.liveTurn !== null) this.liveTurn.postCompactEntries = postCompactEntries;
                 const pendingMessages = dropRetriedUserDuplicates([
                     ...this.transcript,
                     ...postCompactEntries,
@@ -1968,6 +2087,7 @@ export class TurnEngine {
             this.steering = null;
             this.abort = null;
             this.activeTurn = null;
+            this.liveTurn = null;
             this.liveProgress = null;
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);
@@ -2294,6 +2414,21 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
     }
     return out;
 }
+
+/**
+ * 找回记忆「紧接着的自查多步查询」样例 token 数（输入）：生产日志 turn-mxr5xzfx
+ * （找回记忆压缩后 bot 自查，6 步 · 合计 input 196,481 tok · output 1,963 tok）。
+ * 用户 2026-12-17：“搜一下日志找个案例 token 数进行预估即可”。
+ */
+const SELFCHECK_SAMPLE_INPUT_TOKENS = 196_481;
+/** 同案例里命中缓存读的输入 tokens（非缓存部分 = 196,481 - 168,704 = 27,777） */
+const SELFCHECK_SAMPLE_CACHE_READ_TOKENS = 168_704;
+/** 同案例的输出 tokens（1,963） */
+const SELFCHECK_SAMPLE_OUTPUT_TOKENS = 1_963;
+/** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
+const SUMMARY_DRAFT_TOKENS = 1_500;
+/** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */
+const COMPACT_WRAP_UP_TOKENS = 200;
 
 /**
  * 工具声明的 token 估算（每请求固定带上，compactEstimate 用）。

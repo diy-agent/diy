@@ -15,8 +15,8 @@
 // 不算产物：`https://example.com` 这类随口引用的资料（kind=link 也存，但界面默认不铺）
 //
 // ── 挂在哪 ─────────────────────────────────────────────────────
-// **房间是容器，条目是归属**：一行产物同时记 `chat_id`（住在哪个房）与 `unit_id`
-// （哪条需求/目标的）。`unit_id` 由宿主盖：这一轮在做哪条需求，就挂到它名下；
+// **房间是容器，条目是归属**：一行产物同时记 `chat_id`（住在哪个房）与 `requirement_id`
+// （哪条需求/目标的）。`requirement_id` 由宿主盖：这一轮在做哪条需求，就挂到它名下；
 // 没有在做的那就是房间级（界面上归「这个房的产物」）。
 //
 // 为什么不做成「消息的一部分」：消息是**流水**（压缩会吞掉、翻页会翻走），
@@ -34,7 +34,7 @@ export interface Artifact {
     id: string;
     entityId: string;
     /** 挂在哪条需求/目标下；空串 = 房间级 */
-    unitId: string;
+    requirementId: string;
     kind: ArtifactKind;
     url: string;
     /** 从地址里截出来的文件名（`2026-11-30-x.html`）—— 给人当兜底显示 */
@@ -49,13 +49,13 @@ export interface Artifact {
     createdAt: number;
     checkedAt: number | null;
     /**
-     * 归属的显示名与状态（读的时候 join `task_units` 填）。
+     * 归属的显示名与状态（读的时候 join `work_requirements` 填）。
      *
      * 为什么在**读**的时候补而不是存一份：需求标题会改、状态会变；存副本就是给自己造一份会过期的影子。
-     * `unitId === ''`（任务级）时这两个字段为空。
+     * `requirementId === ''`（任务级）时这两个字段为空。
      */
-    unitTitle: string;
-    unitStatus: string;
+    requirementTitle: string;
+    requirementStatus: string;
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]}，。；、）】]+/g;
@@ -131,14 +131,14 @@ export interface DbLike {
 /**
  * 把一条文本里认出的产物写进表（幂等：同 `(chat_id, url)` 只留一行，首次见到的时间不改）。
  *
- * 返回**新写入**的条数。`unitId` 由调用方给：宿主按「这一轮在做哪条需求」盖章；
+ * 返回**新写入**的条数。`requirementId` 由调用方给：宿主按「这一轮在做哪条需求」盖章；
  * 没有在做的那条就留空 = 房间级（这比硬塞一条错误的归属好：错的归属比没有更坏）。
  */
 export function recordArtifacts(
     db: DbLike,
     input: {
         entityId: string;
-        unitId?: string;
+        requirementId?: string;
         messageId?: string;
         /** 来源消息行号（`chat_entries.seq`）；不给时按 entityId+messageId 查 */
         sourceSeq?: number;
@@ -166,11 +166,11 @@ export function recordArtifacts(
             }
         })();
     const stmt = db.prepare(
-        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, source_entry_seq, created_at) ' +
+        'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, source_message_id, source_entry_seq, created_at) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?,?) ' +
             'ON CONFLICT(chat_id, url) DO UPDATE SET ' +
             // 归属只补不改：先挂到房间级、后来才做那条需求时补上；已经有归属就不动（谁先认领算谁的）
-            "unit_id = CASE WHEN work_artifacts.unit_id = '' THEN excluded.unit_id ELSE work_artifacts.unit_id END, " +
+            "requirement_id = CASE WHEN work_artifacts.requirement_id = '' THEN excluded.requirement_id ELSE work_artifacts.requirement_id END, " +
             'source_entry_seq = COALESCE(work_artifacts.source_entry_seq, excluded.source_entry_seq)',
     );
     let inserted = 0;
@@ -184,7 +184,7 @@ export function recordArtifacts(
             // 同一毫秒里多条产物：用 index 挤开顺序位，保证 id 单调
             input.newId(at + index),
             input.entityId,
-            input.unitId ?? '',
+            input.requirementId ?? '',
             found1.kind,
             found1.url,
             artifactLabel(found1.kind, found1.url),
@@ -204,7 +204,7 @@ function toArtifact(row: Record<string, unknown>): Artifact {
     return {
         id: String(row['id']),
         entityId: String(row['chat_id']),
-        unitId: String(row['unit_id'] ?? ''),
+        requirementId: String(row['requirement_id'] ?? ''),
         kind: String(row['kind']) as ArtifactKind,
         url: String(row['url']),
         label: String(row['label'] ?? ''),
@@ -217,8 +217,8 @@ function toArtifact(row: Record<string, unknown>): Artifact {
         createdAt: Number(row['created_at']),
         checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
         // 归属的「名字」= 需求首行短形态（2026-12-09 起没有 title 字段）
-        unitTitle: shortRequirement(String(row['unit_title'] ?? '')),
-        unitStatus: String(row['unit_status'] ?? ''),
+        requirementTitle: shortRequirement(String(row['requirement_title'] ?? '')),
+        requirementStatus: String(row['requirement_status'] ?? ''),
     };
 }
 
@@ -231,28 +231,28 @@ function shortRequirement(text: string, max = 40): string {
 /**
  * 一个房里的产物（新→旧）。
  *
- * `unitId` 给了就**只**返回挂在那条需求/目标名下的；不给 = 整个任务级（含 `unit_id = ''` 的）。
+ * `requirementId` 给了就**只**返回挂在那条需求/目标名下的；不给 = 整个任务级（含 `requirement_id = ''` 的）。
  *
- * 2026-11-29 改：以前「给 unitId 时把房间级的一并带上」，理由是「整个任务共用的东西，
+ * 2026-11-29 改：以前「给 requirementId 时把房间级的一并带上」，理由是「整个任务共用的东西，
  * 看哪条需求时都该在」。实际效果是**每条目标/需求的详情里都重复列同一批产物** ——
  * 用户报「每个 goal 里都有一样的产物」。共用 ≠ 复制：任务级的应该在**一处**（任务概览）出现，
  * 需求详情里只放它自己的，另加一行「另有 N 条任务级」指过去。
  */
-export function listArtifacts(db: DbLike, query: { entityId: string; unitId?: string }): Artifact[] {
-    // join 一次 `task_units` 拿归属的标题与状态：界面要显示「这条产物属于哪个目标/需求」，
+export function listArtifacts(db: DbLike, query: { entityId: string; requirementId?: string }): Artifact[] {
+    // join 一次 `work_requirements` 拿归属的标题与状态：界面要显示「这条产物属于哪个目标/需求」，
     // 再让 UI 去查一遍等于每个房间里 N+1 次 RPC。
     const base =
-        'SELECT a.*, u.requirement AS unit_title, u.status AS unit_status FROM work_artifacts a ' +
-        'LEFT JOIN work_units u ON u.task_id = a.chat_id AND u.id = a.unit_id ';
+        'SELECT a.*, u.requirement AS requirement_title, u.status AS requirement_status FROM work_artifacts a ' +
+        'LEFT JOIN work_requirements u ON u.task_id = a.chat_id AND u.id = a.requirement_id ';
     const rows =
-        query.unitId === undefined || query.unitId === ''
+        query.requirementId === undefined || query.requirementId === ''
             ? (db.prepare(`${base}WHERE a.chat_id = ? ORDER BY a.id DESC`).all(query.entityId) as Record<
                   string,
                   unknown
               >[])
             : (db
-                  .prepare(`${base}WHERE a.chat_id = ? AND a.unit_id = ? ORDER BY a.id DESC`)
-                  .all(query.entityId, query.unitId) as Record<string, unknown>[]);
+                  .prepare(`${base}WHERE a.chat_id = ? AND a.requirement_id = ? ORDER BY a.id DESC`)
+                  .all(query.entityId, query.requirementId) as Record<string, unknown>[]);
     return rows.map(toArtifact);
 }
 
@@ -276,7 +276,7 @@ export function setArtifactStatus(
  * 归属对不上具体需求。用户说「这条是 X 的产物」「把那个 lab 地址更新一下」时，
  * 模型得有个**结构化出口**去改，而不是在正文里承诺（正文会被压缩改写，账本里什么也没变）。
  *
- * 语义：同 `(entityId, url)` 就更新那几列（kind / label / unitId），没有就插入。
+ * 语义：同 `(entityId, url)` 就更新那几列（kind / label / requirementId），没有就插入。
  */
 export function attachArtifact(
     db: DbLike,
@@ -286,7 +286,7 @@ export function attachArtifact(
         kind?: ArtifactKind;
         label?: string;
         title?: string;
-        unitId?: string;
+        requirementId?: string;
         at?: number;
         newId: (now: number) => string;
     },
@@ -295,16 +295,16 @@ export function attachArtifact(
     const kind = input.kind ?? kindOfUrl(input.url);
     const label = input.label ?? artifactLabel(kind, input.url);
     db.prepare(
-        'INSERT INTO work_artifacts (id, chat_id, unit_id, kind, url, label, title, status, source_message_id, created_at) ' +
+        'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, source_message_id, created_at) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
             'ON CONFLICT(chat_id, url) DO UPDATE SET ' +
             'kind = excluded.kind, label = excluded.label, ' +
-            "unit_id = CASE WHEN excluded.unit_id = '' THEN work_artifacts.unit_id ELSE excluded.unit_id END, " +
+            "requirement_id = CASE WHEN excluded.requirement_id = '' THEN work_artifacts.requirement_id ELSE excluded.requirement_id END, " +
             "status = 'live'",
     ).run(
         input.newId(at),
         input.entityId,
-        input.unitId ?? '',
+        input.requirementId ?? '',
         kind,
         input.url,
         label,
@@ -330,7 +330,7 @@ export function updateArtifact(
         newUrl?: string;
         label?: string;
         title?: string;
-        unitId?: string;
+        requirementId?: string;
         status?: ArtifactStatus;
         at?: number;
     },
@@ -360,9 +360,9 @@ export function updateArtifact(
             input.url,
         );
     }
-    if (input.unitId !== undefined) {
-        db.prepare('UPDATE work_artifacts SET unit_id = ? WHERE chat_id = ? AND url = ?').run(
-            input.unitId,
+    if (input.requirementId !== undefined) {
+        db.prepare('UPDATE work_artifacts SET requirement_id = ? WHERE chat_id = ? AND url = ?').run(
+            input.requirementId,
             input.entityId,
             input.newUrl ?? input.url,
         );

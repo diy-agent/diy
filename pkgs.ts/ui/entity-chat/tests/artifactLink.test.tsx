@@ -7,16 +7,16 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import type { UnitArtifact } from '@diy-agent/chat-transport-rpc';
+import type { RequirementArtifact } from '@diy-agent/chat-transport-rpc';
 
 import { artifactHref } from '../src/artifactLink';
 import { ArtifactRow } from '../src/components/ArtifactRow';
 
-function artifact(extra: Partial<UnitArtifact> = {}): UnitArtifact {
+function artifact(extra: Partial<RequirementArtifact> = {}): RequirementArtifact {
     return {
         id: 'art-1',
         entityId: 'task-1',
-        unitId: '',
+        requirementId: '',
         kind: 'doc',
         url: 'docs/plans/2026-11-28-x.md',
         label: '2026-11-28-x.md',

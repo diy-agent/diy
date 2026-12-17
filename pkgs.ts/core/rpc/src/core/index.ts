@@ -37,6 +37,8 @@ export type { TypedClient } from './rpc.js';
 
 // 模块化的 API 单元（defineService / HandlersOf）
 export * from './service.js';
+// 模块自报的 UI RPC（`<namespace>.ui.*`）通用装配：依赖倒置的挂载点
+export * from './ui-rpc.js';
 
 // 挂载点（prefix）与模块（api）分离：同一个 api 能挂到多个前缀，换部署位置不改模块源码
 export { mountService, createScopedClient } from './scope.js';

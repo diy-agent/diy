@@ -1507,11 +1507,11 @@ export const actions = {
         return client.compact(chatId, botId, options).catch(() => null);
     },
 
-    /** 压缩整体成本预估（只读，不产生状态）：面板点压缩前显示「这次大概花多少」 */
+    /** 压缩对比预测（只读，不产生状态）：不压缩下一请求 vs 当前压缩选项整体 */
     estimateCompact(
         chatId: string,
         botId: string,
-        options: { keepTurns?: number } = {},
+        options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactEstimate | null> {
         if (client.compactEstimate === undefined) return Promise.resolve(null);
         return client.compactEstimate(chatId, botId, options).catch(() => null);

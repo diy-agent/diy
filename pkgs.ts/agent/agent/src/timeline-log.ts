@@ -13,7 +13,7 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
-import type { Item } from '@diy-agent/protocol';
+import type { ChatSkillRef, Item } from '@diy-agent/protocol';
 import { orderedByAppearance } from '@diy-agent/protocol';
 
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -45,6 +45,11 @@ export type TimelineEntry =
            */
           attachments?: readonly AttachmentRef[];
           /**
+           * 随这句进来的技能引用（用户显式 `/skill:<名>`，u16）：正文走挂载进 vars，
+           * 条目上只留结构化引用（别的房间 ingest / 重投也看得到）。
+           */
+          skills?: readonly ChatSkillRef[];
+          /**
            * 这条“发言”其实是一件**机器事件**（账本变更 / 写日志 / 压缩完成…）。
            *
            * 给了它就**不进 chat 段**，而是落进 `notify:`（与 diy-app 同一口径：
@@ -69,6 +74,7 @@ export type TimelineEntryInput =
           text: string;
           messageId?: string;
           attachments?: readonly AttachmentRef[];
+          skills?: readonly ChatSkillRef[];
           notify?: NotifyItem;
           origin?: EventOrigin;
           turn?: number;
@@ -131,6 +137,9 @@ export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
             ...(item.data.attachments === undefined || item.data.attachments.length === 0
                 ? {}
                 : { attachments: item.data.attachments }),
+            ...(item.data.skills === undefined || item.data.skills.length === 0
+                ? {}
+                : { skills: item.data.skills }),
             ...(item.notify === undefined ? {} : { notify: item.notify }),
             ...(item.origin === undefined ? {} : { origin: item.origin }),
         } satisfies TimelineEntry;

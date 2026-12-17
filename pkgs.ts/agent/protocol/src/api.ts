@@ -261,6 +261,11 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
+         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
+         * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
+         */
+        nextRequest: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        /**
          * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
          * 房间落一条「要开始压缩了」的普通消息（含给 bot 的指令原文 + keepTurns），
@@ -291,9 +296,9 @@ export const chatApi = RpcSchema.group({
         /**
          * 压缩成本预估（只读，不产生任何副作用）：面板在点压缩前显示「这次大概花多少」。
          *
-         * 返回 `CompactEstimate`：**只预估整体成本**（2026-12-17 用户裁：不分摘要 / 不摘要）：
-         * 折叠区 / 保留区的 tokens、每请求固定开销（system+tools）、压缩后自查请求的输入估算，
-         * 以及整体成本两档（缓存全命中 / 缓存全过期，含峰谷倍率）。口径与真压缩同源。
+         * 返回 `CompactEstimate`：两个场景的对比预测（`noCompress` 不压缩下一请求 / `compress`
+         * 当前压缩选项整体），各带 tokens 与缓存全命中 ~ 缓存全过期两档（含峰谷倍率）。
+         * 口径与真压缩同源。
          */
         compactEstimate: RpcSchema.unary({
             input: {
@@ -305,6 +310,10 @@ export const chatApi = RpcSchema.group({
                     .min(0)
                     .optional()
                     .describe('保留最近几轮（缺省 = 系统设置里的默认保留轮次）'),
+                summarize: z
+                    .boolean()
+                    .optional()
+                    .describe('当前选项是否走摘要（决定 compress 预测算 1 次自查请求还是 2 次全上下文请求）'),
             },
             output: Any,
         }),
@@ -399,18 +408,18 @@ export const journalApi = RpcSchema.group({
 });
 
 /**
- * 任务的需求账本树（要做成哪些东西）。**只读**：writer 只有 agent 的 `unit_*` 工具，
+ * 任务的需求账本树（要做成哪些东西）。**只读**：writer 只有 agent 的 `requirement_*` 工具，
  * 界面是旁观窗口。
  */
-export const unitsApi = RpcSchema.group({
+export const requirementsApi = RpcSchema.group({
     children: {
         /**
          * **当前工作包**（2026-12-12 用户定：批次升级成独立实体，用法见
-         * `.diy/knowledge/rule/units.md`）。
+         * `.diy/knowledge/rule/requirements.md`）。
          *
          * 形状为什么这么小：一个任务**同时只有一批**（`status='active'`，唯一索引兜底），
          * 所以没有排队 / 优先级 / 多批并行这些面。批级的 plan / todos / accept / invariant /
-         * git 只落在这里一份 —— unit 只回答「要什么」。
+         * git 只落在这里一份 —— requirement 只回答「要什么」。
          */
         batch: RpcSchema.group({
             children: {
@@ -428,7 +437,7 @@ export const unitsApi = RpcSchema.group({
                         requirements: z
                             .array(Id)
                             .optional()
-                            .describe('这批是哪几条 unit（有序 = 做的顺序；整列替换）'),
+                            .describe('这批是哪几条 requirement（有序 = 做的顺序；整列替换）'),
                         plan: z.string().optional().describe('这几条怎么做（整批一份）'),
                         todos: z
                             .array(
@@ -480,7 +489,7 @@ export const unitsApi = RpcSchema.group({
                     input: {
                         id: Id.describe('任务房间 id'),
                         batchId: z.string().optional().describe('哪一批；不给 = 当前批'),
-                        unit: Id.describe('要踢出的条目 id'),
+                        requirementId: Id.describe('要踢出的需求 id'),
                     },
                     output: Any,
                 }),
@@ -499,19 +508,19 @@ export const unitsApi = RpcSchema.group({
          * 「目标」页首屏只需要需求层（12 个任务 125 条，一次全给等于每 5 秒轮询几百条详情）。
          */
         get: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            input: { id: Id.describe('任务房间 id'), requirementId: Id.describe('需求 id') },
             output: Any,
         }),
         /**
-         * 模型实际读到的那段文本（`units` 节的 YAML）。
+         * 模型实际读到的那段文本（`requirements` 节的 YAML）。
          *
          * 为什么要开这个口子：界面能画树、能画图，但「模型到底读到了什么」此前只能靠 demo 推断。
-         * 文本由 `unitsContextValue()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
+         * 文本由 `requirementsContextValue()` 生成、`toYaml()` 落字 —— 与上下文注入同一份代码，
          * 所以这里显示的不是「另一种表达」，就是原文。
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
-         * 库里那几行**原样**：`task_units` + `task_batches`（含已关闭的批）。
+         * 库里那几行**原样**：`work_requirements` + `work_batches`（含已关闭的批）。
          *
          * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
          * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
@@ -521,13 +530,13 @@ export const unitsApi = RpcSchema.group({
          * 产物清单（2026-11-28）：lab 地址 / 阶段文档 / PR / 截图。
          *
          * 为什么挂在账本下面而不是「消息里翻」：产物要能按名字找、要知道它还活着没 ——
-         * 实测人反复问「链接呢」就是因为它们只活在聊天流水里。`unit` 给了就只要挂在它名下的
+         * 实测人反复问「链接呢」就是因为它们只活在聊天流水里。`requirement` 给了就只要挂在它名下的
          * 加房间级的（整个任务共用的那些）。
          */
         artifacts: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
-                unit: z.string().optional().describe('只看挂在某条需求下的（不给 = 全房间的）'),
+                requirementId: z.string().optional().describe('只看挂在某条需求下的（不给 = 全房间的）'),
             },
             output: Any,
         }),
@@ -544,7 +553,7 @@ export const unitsApi = RpcSchema.group({
         setRequirement: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
-                unit: Id.describe('条目 id'),
+                requirementId: Id.describe('需求 id'),
                 requirement: z.string().describe('新的需求正文（多行原样存；空串会被拒）'),
             },
             output: Any,
@@ -556,7 +565,7 @@ export const unitsApi = RpcSchema.group({
          * 勾满即视为「我看着都过了」—— 顺手把条目关掉（关闭权在人，这一点等于人亲手关）。
          */
         accept: RpcSchema.unary({
-            input: { id: Id.describe('任务房间 id'), unit: Id.describe('条目 id') },
+            input: { id: Id.describe('任务房间 id'), requirementId: Id.describe('需求 id') },
             output: Any,
         }),
         /**
@@ -576,14 +585,14 @@ export const unitsApi = RpcSchema.group({
         /**
          * 人自己关闭 / 重开一条（2026-12-09 用户裁：「关闭权在人」）。
          *
-         * 为什么人这一侧不走 `unit_update` 的那道查验收的闸：验收没通过而人还是要关，
+         * 为什么人这一侧不走 `requirement_upsert` 的那道查验收的闸：验收没通过而人还是要关，
          * 语义就是**取消**（用户原话：「关闭没有完成的任务本质应该就是取消了」）——
-         * 所以不另设 cancelled 状态，人点关闭即收口，留 `unit.closed` 事件可查是谁关的。
+         * 所以不另设 cancelled 状态，人点关闭即收口，留 `requirement.closed` 事件可查是谁关的。
          */
         close: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
-                unit: Id.describe('条目 id'),
+                requirementId: Id.describe('需求 id'),
                 closed: z.boolean().default(true).describe('true = 关闭；false = 重开'),
             },
             output: Any,
@@ -594,7 +603,7 @@ export const unitsApi = RpcSchema.group({
 /**
  * **批次 API**（2026-12-16 u22 用户裁）：批次的查询 / 操作，独立成域。
  *
- * 与 `units.*` 的关系：`units.*` 面向需求（账本条目），`batches.*` 面向批次（容器）。
+ * 与 `requirements.*` 的关系：`requirements.*` 面向需求（账本条目），`batches.*` 面向批次（容器）。
  * 查询 / 修改一次可操作同一批次的多个 item（`requirements` 整列 / `todos` 整列）。
  * 验收（`accept`）是人点的动作；bot 工具面只有 `batch`（无 accept）。
  */
@@ -985,7 +994,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
-    'chat.compactEstimate': '压缩整体成本预估：固定开销 + 压缩后自查请求规模 + 两档区间（缓存全命中 / 全过期）',
+    'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
     'asks.answer': '回答问题（选项 / 表单值）',
@@ -999,7 +1008,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'drafts.remove': '删草稿',
     // —— 账本 ——
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
-    'units.list': '任务账本树（哪些做完、哪些现在能做）',
+    'requirements.list': '任务账本树（哪些做完、哪些现在能做）',
     'batches.list': '这个任务的批次（含已收）；可按状态筛',
     'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 记事本 / 批注）',
     'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
@@ -1009,20 +1018,20 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.restore': '恢复取消的批（closed → prep）',
     'batches.annotate': '人写一条批注（对整批）：没收掉会挡住验收',
     'batches.resolveNote': '人收掉一条批注（复查通过）',
-    'units.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
-    'units.text': '账本的纯文本渲染（进提示词用）',
-    'units.storage': '库里那几行原样（task_units / task_batches），给人核对存储用',
-    'units.setRequirement': '人改需求正文（只动 requirement 一格）',
-    'units.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
-    'units.batch.resolveNote': '人收掉一条批注（复查通过）',
-    'units.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
-    'units.acceptBatch': '人验收：需求全标 done 的这一批一次关掉（有 open 需求 / 未收批注会被拒）',
-    'units.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',
-    'units.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
-    'units.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
-    'units.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
-    'units.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
-    'units.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
+    'requirements.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
+    'requirements.text': '账本的纯文本渲染（进提示词用）',
+    'requirements.storage': '库里那几行原样（work_requirements / work_batches），给人核对存储用',
+    'requirements.setRequirement': '人改需求正文（只动 requirement 一格）',
+    'requirements.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
+    'requirements.batch.resolveNote': '人收掉一条批注（复查通过）',
+    'requirements.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
+    'requirements.acceptBatch': '人验收：需求全标 done 的这一批一次关掉（有 open 需求 / 未收批注会被拒）',
+    'requirements.batch.list': '这个任务的批（含已关）；日常只用 active 那条（一个任务同时只有一批）',
+    'requirements.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
+    'requirements.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
+    'requirements.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
+    'requirements.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
+    'requirements.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',
     'links.add': '加一条引用',
@@ -1065,8 +1074,8 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     asks: '房间的待答提问：看 / 答 / 撤',
     batches: '批次（需求批）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）',
     attachment: '附件：传内容拿 ref / 按 ref 取回',
-    chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型',
-    compact: '自动压缩配置：读 / 改触发线',
+    chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
+    compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
     info: '这个实例是谁：端口 / 数据根 / 版本',
@@ -1080,7 +1089,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     skills: '技能清单：列（名字 + 说明）',
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
-    units: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
+    requirements: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
 };
 
@@ -1319,7 +1328,7 @@ export const diy2Api = RpcSchema.group({
         models: modelsApi,
         compact: compactApi,
         usage: usageApi,
-        units: unitsApi,
+        requirements: requirementsApi,
         batches: batchesApi,
         skills: skillsApi,
         links: linksApi,

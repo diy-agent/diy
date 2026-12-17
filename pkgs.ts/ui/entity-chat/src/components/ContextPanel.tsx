@@ -6,22 +6,30 @@
 //
 // 2026-12-16 面板重做（用户四条）：
 //   · 信息区（占用 % / 轮次 / tokens）放**卡片上方**、与操作区隔开；**不显示会话名字**；
-//   · 操作区分**两个 tab**（两条互斥的路）：**找回记忆**（折叠 + 自查指令，不调摘要）/
-//     **清零**（彻底截断、不去找历史）；轮次滑条与预估只在找回记忆 tab 有；
-//   · 两个 tab 最下面都有一颗一级的、占满宽度的长按钮「运行」。
+//   · 操作区分**三个 tab**（三条互斥的路）：**找回记忆**（折叠 + 自查指令，不调摘要）/
+//     **摘要**（折叠 + 检查点摘要）/ **清零**（彻底截断、不去找历史）；
+//     轮次滑条与预估只在前两个 tab 有；
+//   · 三个 tab 最下面都有一颗一级的、占满宽度的长按钮「运行」。
 //   顺序固定：信息区 → 操作区（tab + 内容）→ 底部「运行」。
 //
-// 2026-12-17 用户裁：**不再区分摘要** —— 压缩只有一条路（折叠 + 自查）；预估只给
-// 「整体成本」（压缩动作唯一花钱的那次自查请求；含固定开销与峰谷倍率，分缓存命中/过期两档）。
+// 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗**；
+// 预估区只留一张历史**每请求花费柱状图**（纵轴金额坐标 / hover 明细 / 末尾两根虚柱
+// = 压缩成本与压缩后）+ 一个开关：开 = 按有缓存（cacheRead 价，默认）/ 关 = 按无缓存（input 全价）。
+// 三个 tab 下的说明段落已删（用户：「这些都删了」）。
 //
 // 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
-// 整体成本预估口径与后端 compactEstimate 同源。
+// 对比预估口径与后端 compactEstimate 同源。
 
 import { Settings } from 'lucide-react';
 import * as React from 'react';
 
-import { moneyText, type CompactEstimate, type SessionInfo } from '@diy-agent/chat-core';
+import {
+    moneyText,
+    type CompactCostForecast,
+    type CompactEstimate,
+    type SessionInfo,
+} from '@diy-agent/chat-core';
 import type { Chat } from '../model';
 
 import {
@@ -31,14 +39,16 @@ import {
     PopoverTrigger,
     RadialProgress,
     Slider,
+    Switch,
     Tabs,
-    TabsContent,
     TabsList,
     TabsTrigger,
 } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
 import { actions, useProviders, useStore } from '../store';
+import { CostForecastChart, requestCostPoints } from './CostForecastChart';
+import type { TurnRequestView } from './TraceLedger';
 
 function fmt(value: number): string {
     // 窗口动辄 1M：一行里「1048.6k」太长，到 M 就换单位
@@ -54,15 +64,29 @@ function toneOf(ratio: number): 'primary' | 'amber' | 'destructive' {
 }
 
 /** 预估 tooltip：把算式摊开，数字对得上才信 */
-function estimateTitle(estimate: CompactEstimate): string {
+function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
     const lines = [
         `当前 ${fmt(estimate.tokens)} tok = 折叠区 ${fmt(estimate.foldTokens)} + 保留 ${fmt(estimate.retainedTokens)}`,
-        `压缩后自查请求 ≈ ${fmt(estimate.nextTokens)} tok（固定 system+tools ${fmt(estimate.fixedTokens)} + 折叠说明 + 保留区 + 自查指令）`,
-        '整体成本两档 = 缓存全命中（cacheRead 价） / 缓存过期（input 全价）；已含峰谷倍率，不含输出 token',
-        '缓存时长不可预测：TTL 由上游决定，实际可能落在区间内任一点',
+        `每请求固定开销 system+tools ≈ ${fmt(estimate.fixedTokens)} tok`,
+        summarize
+            ? '压缩成本 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
+            : '压缩成本 = 折叠那一下（纯计算，不调 LLM → $0）',
+        summarize
+            ? '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）'
+            : '压缩后成本 = 保留轮次（缓存失效按全价）+ 自查多步查询（样例 6 步：输入 196.5k，其中缓存 168.7k / 非缓存 27.8k / 输出 2.0k）',
+        `开关：开 = 有缓存（cacheRead 价，默认）/ 关 = 无缓存（input 全价）；两档区间：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
+        '已含峰谷倍率、不含输出 token；缓存时长不可预测：TTL 由上游决定',
         '估算口径与真压缩同源，不是 provider 账单',
     ];
     return lines.join('\n');
+}
+
+/** 场景预测的金额区间：「$低 ~ $高」；无价目 = 「—」 */
+function costRangeText(forecast: CompactCostForecast): string {
+    if (forecast.cached === undefined && forecast.uncached === undefined) return '—';
+    const lo = forecast.cached ?? forecast.uncached ?? 0;
+    const hi = forecast.uncached ?? forecast.cached ?? 0;
+    return `${moneyText(lo)} ~ ${moneyText(hi)}`;
 }
 
 /** 信息区一行：占用环 + 百分比 + 轮次 / tokens（**不显示名字**，2026-12-16） */
@@ -91,8 +115,8 @@ function InfoRow({ session, windowTokens }: { session: SessionInfo; windowTokens
     );
 }
 
-/** 操作区两条互斥的 route：找回记忆（折叠 + 自查）/ 清零（2026-12-17 去掉了摘要档） */
-type ContextTab = 'recall' | 'reset';
+/** 操作区三条互斥的 route：找回记忆（折叠 + 自查）/ 摘要 / 清零 */
+type ContextTab = 'recall' | 'summary' | 'reset';
 
 export function ContextPanel({
     chat,
@@ -107,16 +131,23 @@ export function ContextPanel({
     const state = useStore();
     const providers = useProviders();
     const sessions = state.sessions[chat.id] ?? [];
+    /** 逐请求花费（`/api/traces/requests`，与执行视图请求行同一份 DB 主源）：柱状图一根 = 一次模型请求 */
+    const [requestRows, setRequestRows] = React.useState<TurnRequestView[]>([]);
+    const requestPoints = React.useMemo(() => requestCostPoints(requestRows), [requestRows]);
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
-    /** 操作区的 tab：找回记忆 / 清零（不区分摘要，2026-12-17） */
+    /** 操作区的 tab：找回记忆 / 摘要 / 清零（摘要独立 tab 保留，2026-12-17 修订） */
     const [tab, setTab] = React.useState<ContextTab>('recall');
+    /** 「摘要」是否开：= 选了摘要 tab（缺省关，2026-12-09） */
+    const summarize = tab === 'summary';
     /** 手工压缩保留最近几轮（0 = 压到头）；null = 没拖过 ⇒ 用系统设置的默认保留轮次 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
-    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开整体成本与两档 */
+    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开图表与开关 */
     const [showEstimate, setShowEstimate] = React.useState(false);
+    /** 预估开关：true = 有缓存（cacheRead 价，默认）；false = 无缓存（input 全价） */
+    const [useCached, setUseCached] = React.useState(true);
     /**
      * 压缩按钮的「冷冻期」：点下去后 5 秒内 disable 并显示倒计时。
      *
@@ -165,11 +196,35 @@ export function ContextPanel({
         if (!open || estimateBot === undefined) return;
         const timer = setTimeout(() => {
             void actions
-                .estimateCompact(chat.id, estimateBot, { keepTurns: keep })
+                .estimateCompact(chat.id, estimateBot, { keepTurns: keep, summarize })
                 .then((value) => setEstimate(value));
         }, 200);
         return () => clearTimeout(timer);
-    }, [open, chat.id, estimateBot, keep]);
+    }, [open, chat.id, estimateBot, keep, summarize]);
+
+    // 逐请求花费柱状图的数据：只在预估展开时拉，8s 刷一次（历史请求不会变，但新请求会进来）
+    React.useEffect(() => {
+        if (!open || !showEstimate) return;
+        let alive = true;
+        const load = async (): Promise<void> => {
+            try {
+                const res = await fetch(`/api/traces/requests?chat=${encodeURIComponent(chat.id)}&limit=300`, {
+                    headers: { accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const body = (await res.json()) as { requests?: TurnRequestView[] };
+                if (alive) setRequestRows(body.requests ?? []);
+            } catch {
+                /* 读不到就不画历史柱（预估虚柱仍在） */
+            }
+        };
+        void load();
+        const timer = setInterval(() => void load(), 8000);
+        return () => {
+            alive = false;
+            clearInterval(timer);
+        };
+    }, [open, showEstimate, chat.id]);
 
     /**
      * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
@@ -183,7 +238,7 @@ export function ContextPanel({
         // 先起冷冻期再发 RPC：点下去的那一帧就能看到「5s」在走
         const deadline = Date.now() + 5000;
         setCooldowns((prev) => ({ ...prev, [botId]: deadline }));
-        const outcome = await actions.compactSession(chat.id, botId, { keepTurns: keep });
+        const outcome = await actions.compactSession(chat.id, botId, { keepTurns: keep, summarize });
         setBusy(null);
         if (outcome === null) {
             // 没发出去就不该继续冻着：清掉，让人能立刻重试
@@ -285,32 +340,23 @@ export function ContextPanel({
                             )}
                         </div>
 
-                        {/* 操作区（与信息区隔开）：两个 tab —— 找回记忆 / 清零（两条互斥的路）。
+                        {/* 操作区（与信息区隔开）：三个 tab —— 找回记忆 / 摘要 / 清零（三条互斥的路）。
                             min-h-48 定住最小高度：清零 tab 内容少，不设的话卡片会缩 —— 「飘」（2026-12-16） */}
                         <div className="min-h-48 border-t border-border px-3 py-2">
                             <Tabs
                                 value={tab}
-                                onValueChange={(value) => setTab(value === 'reset' ? 'reset' : 'recall')}
+                                onValueChange={(value) =>
+                                    setTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
+                                }
                             >
                                 <TabsList className="w-full">
                                     <TabsTrigger value="recall">找回记忆</TabsTrigger>
+                                    <TabsTrigger value="summary">摘要</TabsTrigger>
                                     <TabsTrigger value="reset">清零</TabsTrigger>
                                 </TabsList>
-
-                                <TabsContent value="recall">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        折叠 + 自查：不调摘要模型，压完发自查指令，让 bot 自己用工具（journal / git / 文件）
-                                        把状态找回来。
-                                    </p>
-                                </TabsContent>
-                                <TabsContent value="reset">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        彻底截断上下文：不摘要、不发自查指令、不叫醒 bot，下一轮从零开始。
-                                    </p>
-                                </TabsContent>
                             </Tabs>
 
-                            {/* 轮次滑条 + 预估：只在找回记忆 tab 有（清零 tab 没有） */}
+                            {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
                             {tab !== 'reset' && (
                                 <div className="mt-2 space-y-2">
                                     {/* 保留轮次滑条：手工压缩时按滑条传 keepTurns；
@@ -346,7 +392,7 @@ export function ContextPanel({
                                                 type="button"
                                                 onClick={() => setShowEstimate((value) => !value)}
                                                 aria-expanded={showEstimate}
-                                                title={estimateTitle(estimate)}
+                                                title={estimateTitle(estimate, summarize)}
                                                 className="flex w-full items-center gap-1 text-left text-muted-foreground/60 hover:text-muted-foreground"
                                             >
                                                 <span
@@ -358,26 +404,32 @@ export function ContextPanel({
                                                 预估
                                             </button>
                                             {showEstimate && (
-                                                <div className="mt-1 space-y-0.5 pl-4 tabular-nums text-muted-foreground/60">
-                                                    {/* 跟着轮次滑条变的就是这两个数：明写出来（钱数四舍五入后经常看着一样） */}
-                                                    <div>
-                                                        折叠 {fmt(estimate.foldTokens)} tok · 保留{' '}
-                                                        {fmt(estimate.retainedTokens)} tok
+                                                <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
+                                                    {/* 预估开关：默认有缓存；关 = 无缓存（全价） */}
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <label
+                                                            className="inline-flex cursor-pointer items-center gap-1.5"
+                                                            title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
+                                                        >
+                                                            <Switch
+                                                                size="sm"
+                                                                checked={useCached}
+                                                                onCheckedChange={(next) => setUseCached(next === true)}
+                                                                aria-label="按有缓存价预估"
+                                                            />
+                                                            <span>{useCached ? '有缓存' : '无缓存'}</span>
+                                                        </label>
+                                                        <span className="text-xs opacity-60">
+                                                            {useCached ? '按命中缓存价' : '按缓存过期全价'}
+                                                        </span>
                                                     </div>
-                                                    {/* 2026-12-17 用户裁：不分摘要，只给整体成本；两档必须分开算 */}
-                                                    <div>
-                                                        整体成本 ≈{' '}
-                                                        {estimate.costCached === undefined
-                                                            ? '—'
-                                                            : moneyText(estimate.costCached)}
-                                                        {' ~ '}
-                                                        {estimate.costUncached === undefined
-                                                            ? '—'
-                                                            : moneyText(estimate.costUncached)}
-                                                    </div>
-                                                    <div className="text-amber-600/80">
-                                                        命中缓存 ~ 缓存过期；缓存时长不可预测，实际落在这段区间内
-                                                    </div>
+                                                    <CostForecastChart
+                                                        requests={requestPoints}
+                                                        compress={estimate.compress}
+                                                        after={estimate.after}
+                                                        optionLabel={summarize ? '摘要' : '找回记忆'}
+                                                        useCached={useCached}
+                                                    />
                                                 </div>
                                             )}
                                         </div>

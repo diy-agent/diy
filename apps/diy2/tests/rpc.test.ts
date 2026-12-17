@@ -12,7 +12,7 @@ import { ChannelClientBinding } from '@diy-agent/rpc';
 import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
 import { StreamHub } from '@diy-agent/chat-transport-rpc';
 import { openStore } from '@diy-agent/entity-runtime';
-import type { UnitBoard } from '@diy-agent/work';
+import type { RequirementBoard } from '@diy-agent/work';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -198,12 +198,12 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('units.list：只读 board 的推导在服务端（空图也是同一形状）', async () => {
+    it('requirements.list：只读 board 的推导在服务端（空图也是同一形状）', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
             // 空树不能是 undefined / 404：界面直接画 `rows`，拿不到就会白屏
-            const empty = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+            const empty = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: 'task:t-001' },
             });
             expect(empty.rows).toEqual([]);
@@ -214,15 +214,15 @@ describe('/rpc 房间事件流', () => {
             let first = '';
             let second = '';
             try {
-                first = seed.saveUnit({ taskId: 'task:t-001', requirement: '一条需求', status: 'open' }).id;
-                second = seed.saveUnit({ taskId: 'task:t-001', requirement: '另一条', status: 'closed' }).id;
+                first = seed.saveRequirement({ taskId: 'task:t-001', requirement: '一条需求', status: 'open' }).id;
+                second = seed.saveRequirement({ taskId: 'task:t-001', requirement: '另一条', status: 'closed' }).id;
             } finally {
                 seed.db.close();
             }
 
-            // 服务端算的是 unitBoard（与 agent 工具 / 上下文注入同一份纯函数）：
+            // 服务端算的是 requirementBoard（与 agent 工具 / 上下文注入同一份纯函数）：
             // 这里只验「存进库 → RPC 回来」的这条链真的通，且 ready / done 划分对
-            const board = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: 'task:t-001' },
             });
             // 2026-12-09 一级账本：一行一条，没有 depth / group，也没有「母项不进 ready」
@@ -231,11 +231,11 @@ describe('/rpc 房间事件流', () => {
             expect(board.ready).toEqual([first]);
 
             // 人自己关闭（关闭权在人）：不查验收，关掉未完成的就是取消
-            const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.units.close', {
-                input: { id: 'task:t-001', unit: first },
+            const closedByHuman = await binding.invoke<unknown, { status: string }>('diy2.requirements.close', {
+                input: { id: 'task:t-001', requirementId: first },
             });
             expect(closedByHuman.status).toBe('closed');
-            const afterClose = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+            const afterClose = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: 'task:t-001' },
             });
             expect(afterClose.closed).toContain(first);
@@ -243,20 +243,20 @@ describe('/rpc 房间事件流', () => {
             // 完成（2026-12-10）：人点一次就收口；todo 不再需要人逐条勾
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
-                const unit = seed2.unitOf('task:t-001', first)!;
-                void unit;
+                const requirement = seed2.requirementOf('task:t-001', first)!;
+                void requirement;
             } finally {
                 seed2.db.close();
             }
             // 2026-12-10 之后「完成」不再回 done（逐条勾没了，只有 ok + status）
-            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy2.units.accept', {
-                input: { id: 'task:t-001', unit: first },
+            const accepted = await binding.invoke<unknown, { ok: boolean; status: string }>('diy2.requirements.accept', {
+                input: { id: 'task:t-001', requirementId: first },
             });
             expect(accepted).toMatchObject({ ok: true, status: 'closed' });
 
             // 也能重开
-            await binding.invoke('diy2.units.close', { input: { id: 'task:t-001', unit: first, closed: false } });
-            const afterReopen = await binding.invoke<unknown, UnitBoard>('diy2.units.list', {
+            await binding.invoke('diy2.requirements.close', { input: { id: 'task:t-001', requirementId: first, closed: false } });
+            const afterReopen = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
                 input: { id: 'task:t-001' },
             });
             expect(afterReopen.ready).toContain(first);
@@ -272,9 +272,9 @@ describe('/rpc 房间事件流', () => {
             const seed = openStore(join(home, 'diy2.db'));
             const id = { a1: '', a2: '', a3: '' };
             try {
-                id.a1 = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
-                id.a2 = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·乙', status: 'open' }).id;
-                id.a3 = seed.saveUnit({ taskId: 'task:t-001', requirement: '池子里·丙', status: 'open' }).id;
+                id.a1 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
+                id.a2 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·乙', status: 'open' }).id;
+                id.a3 = seed.saveRequirement({ taskId: 'task:t-001', requirement: '池子里·丙', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
@@ -293,7 +293,7 @@ describe('/rpc 房间事件流', () => {
                         memo: '记一笔',
                         accept: '打开执行视图看一眼',
                         invariant: '基座不认识插件',
-                        git: { worktree: '/tmp/wt', branch: 'unit-batch' },
+                        git: { worktree: '/tmp/wt', branch: 'requirement-batch' },
                     },
                 },
             );
@@ -307,8 +307,8 @@ describe('/rpc 房间事件流', () => {
 
             // 踢出：那条从批里移走，不关
             const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
-                'diy2.units.batch.remove',
-                { input: { id: 'task:t-001', unit: id.a2 } },
+                'diy2.requirements.batch.remove',
+                { input: { id: 'task:t-001', requirementId: id.a2 } },
             );
             expect(kicked.batch.requirements).toEqual([id.a1]);
 
@@ -320,8 +320,8 @@ describe('/rpc 房间事件流', () => {
             // bot 把需求标 done（工具那条路；这里直接改库模拟）→ 人点验收
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
-                const unit = seed2.unitOf('task:t-001', id.a1)!;
-                seed2.saveUnit({ taskId: 'task:t-001', id: id.a1, requirement: unit.requirement, status: 'done' });
+                const requirement = seed2.requirementOf('task:t-001', id.a1)!;
+                seed2.saveRequirement({ taskId: 'task:t-001', id: id.a1, requirement: requirement.requirement, status: 'done' });
             } finally {
                 seed2.db.close();
             }
@@ -332,7 +332,7 @@ describe('/rpc 房间事件流', () => {
             expect(accepted.closed).toEqual([id.a1]);
             expect(accepted.batch.status).toBe('closed');
 
-            const board = await binding.invoke<unknown, UnitBoard & { batch?: unknown }>('diy2.units.list', {
+            const board = await binding.invoke<unknown, RequirementBoard & { batch?: unknown }>('diy2.requirements.list', {
                 input: { id: 'task:t-001' },
             });
             const byId = new Map(board.rows.map((row) => [row.id, row]));
@@ -350,14 +350,14 @@ describe('/rpc 房间事件流', () => {
         const binding = new ChannelClientBinding(transport);
         try {
             const seed = openStore(join(home, 'diy2.db'));
-            let unitId = '';
+            let requirementId = '';
             try {
-                unitId = seed.saveUnit({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
+                requirementId = seed.saveRequirement({ taskId: 'task:t-001', requirement: '批内·甲', status: 'open' }).id;
             } finally {
                 seed.db.close();
             }
             await binding.invoke('diy2.batches.upsert', {
-                input: { id: 'task:t-001', title: '这批', status: 'active', requirements: [unitId] },
+                input: { id: 'task:t-001', title: '这批', status: 'active', requirements: [requirementId] },
             });
 
             // ① 人写一条批注（RPC：写库、回批次）
@@ -376,7 +376,7 @@ describe('/rpc 房间事件流', () => {
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
                 seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv');
-                seed2.saveUnit({ taskId: 'task:t-001', id: unitId, requirement: '批内·甲', status: 'done' });
+                seed2.saveRequirement({ taskId: 'task:t-001', id: requirementId, requirement: '批内·甲', status: 'done' });
             } finally {
                 seed2.db.close();
             }
@@ -390,7 +390,7 @@ describe('/rpc 房间事件流', () => {
             const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
                 input: { id: 'task:t-001', batch: '1' },
             });
-            expect(accepted.closed).toEqual([unitId]);
+            expect(accepted.closed).toEqual([requirementId]);
         } finally {
             transport.close();
         }
@@ -563,6 +563,62 @@ describe('压缩配置 RPC（compact.get / compact.save，2026-12-16）', () => 
             });
             expect(resetTrigger).toEqual({ triggerTokens: null, keepTurns: 0 });
             expect(config.compact.triggerTokens).toBeUndefined();
+        } finally {
+            transport.close();
+        }
+    });
+});
+
+describe('压缩面板 UI RPC（compact.ui.contextPanel，依赖倒置挂载）', () => {
+    it('WS 上挂成 diy2.compact.ui.contextPanel，回包是面板语义快照', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const snapshot = await binding.invoke<
+                unknown,
+                {
+                    chatId: string;
+                    botId: string;
+                    info: { usedTokens: number; turns: number; rows: unknown[] };
+                    keepTurns: { value: number; max: number; default: number };
+                    tabs: string[];
+                    tab: string;
+                    estimate: { tokens: number; compress: { tokens: number }; after: { tokens: number } };
+                    chart: {
+                        useCached: boolean;
+                        optionLabel: string;
+                        maxBars: number;
+                        requests: unknown[];
+                        forecast: { compress: unknown; after: { tokens: number } };
+                    };
+                }
+            >('diy2.compact.ui.contextPanel', { input: { id: 'task:t-001' } });
+            expect(snapshot.chatId).toBe('task:t-001');
+            expect(typeof snapshot.botId).toBe('string');
+            expect(typeof snapshot.info.usedTokens).toBe('number');
+            expect(snapshot.info.rows).toHaveLength(1);
+            expect(typeof snapshot.keepTurns.max).toBe('number');
+            expect(snapshot.tabs).toEqual(['recall', 'summary', 'reset']);
+            expect(snapshot.tab).toBe('recall');
+            expect(typeof snapshot.estimate.tokens).toBe('number');
+            expect(snapshot.chart.useCached).toBe(true);
+            expect(snapshot.chart.maxBars).toBe(32);
+            expect(Array.isArray(snapshot.chart.requests)).toBe(true);
+            expect(typeof snapshot.chart.forecast.after.tokens).toBe('number');
+
+            // 选项透传：摘要 tab + 无缓存开关
+            const summarized = await binding.invoke<unknown, { tab: string; chart: { useCached: boolean; optionLabel: string } }>(
+                'diy2.compact.ui.contextPanel',
+                { input: { id: 'task:t-001', summarize: true, useCached: false } },
+            );
+            expect(summarized.tab).toBe('summary');
+            expect(summarized.chart.useCached).toBe(false);
+            expect(summarized.chart.optionLabel).toBe('摘要');
+
+            // 房间不存在 → RPC 错误
+            await expect(
+                binding.invoke('diy2.compact.ui.contextPanel', { input: { id: 'no-such-chat' } }),
+            ).rejects.toThrow();
         } finally {
             transport.close();
         }

@@ -1,0 +1,117 @@
+// provider.tsx —— AgentProvider：把 AgentClient + threadId 接进 React（订阅快照 / watch / 事件）。
+//
+// 只认通用 wire（agent-protocol）与 AgentClient 接口：不认识 diy2 域，也不认识传输（HTTP / rpc / mock）。
+
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+
+import type { AgentClient } from '@diy-agent/agent-client';
+import type { AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
+
+import { applyAgentEvent, emptyConversation, fromSnapshot, type ConversationState } from './reducer';
+
+/** 前端工具（useAgentAction）：模型调用 → 在浏览器执行宿主代码 */
+export interface AgentAction {
+    name: string;
+    description?: string;
+    /** 参数的 JSON Schema（或任意描述；后续上报给服务端时用） */
+    parameters?: unknown;
+    handler: (input: unknown) => unknown | Promise<unknown>;
+    /** 可选：把这次调用渲染成 UI（槽位可复用） */
+    render?: unknown;
+}
+
+export interface AgentContextValue {
+    client: AgentClient;
+    threadId: string;
+    agentId?: string;
+    conversation: ConversationState;
+    /** 前端工具表（useAgentAction 登记） */
+    actions: Map<string, AgentAction>;
+    /** 说一句话（user.message） */
+    send(text: string): Promise<void>;
+    /** 取消当前轮（client.cancel 缺省 = post run.cancel） */
+    stop(): Promise<void>;
+}
+
+const AgentContext = createContext<AgentContextValue | null>(null);
+
+export function useAgentContext(): AgentContextValue {
+    const value = useContext(AgentContext);
+    if (value === null) throw new Error('useAgent* 必须在 <AgentProvider> 内使用');
+    return value;
+}
+
+export interface AgentProviderProps {
+    client: AgentClient;
+    threadId: string;
+    agentId?: string;
+    /** 初始快照（SSR / 静态渲染 / 测试）；不传 = 挂载后拉 snapshot */
+    initialSnapshot?: AgentSnapshot;
+    children: ReactNode;
+}
+
+export function AgentProvider(props: AgentProviderProps): ReactNode {
+    const { client, threadId, agentId, initialSnapshot } = props;
+    const [conversation, setConversation] = useState<ConversationState>(() =>
+        initialSnapshot === undefined ? emptyConversation(threadId) : fromSnapshot(initialSnapshot),
+    );
+    const actions = useRef(new Map<string, AgentAction>()).current;
+
+    // threadId 变了（或首屏）：拉一次快照
+    useEffect(() => {
+        if (initialSnapshot !== undefined) return;
+        let cancelled = false;
+        void client
+            .snapshot(threadId)
+            .then((snapshot) => {
+                if (!cancelled) setConversation(fromSnapshot(snapshot));
+            })
+            .catch(() => {
+                // 拉不到快照：保留空态（界面仍可发消息）
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [client, threadId, initialSnapshot]);
+
+    // 常驻订阅（传输支持 watch 才有）
+    useEffect(() => {
+        const watch = client.watch;
+        if (watch === undefined) return;
+        return watch.call(client, threadId, (event: AgentEvent) => {
+            setConversation((prev) => applyAgentEvent(prev, event));
+        });
+    }, [client, threadId]);
+
+    const value = useMemo<AgentContextValue>(
+        () => ({
+            client,
+            threadId,
+            ...(agentId === undefined ? {} : { agentId }),
+            conversation,
+            actions,
+            async send(text: string): Promise<void> {
+                const trimmed = text.trim();
+                if (trimmed === '') return;
+                await client.post(
+                    {
+                        threadId,
+                        ...(agentId === undefined ? {} : { agentId }),
+                        command: { type: 'user.message', text: trimmed },
+                    },
+                    (event) => setConversation((prev) => applyAgentEvent(prev, event)),
+                );
+            },
+            async stop(): Promise<void> {
+                if (client.cancel !== undefined) {
+                    await client.cancel(threadId);
+                    return;
+                }
+                await client.post({ threadId, command: { type: 'run.cancel' } }, () => {});
+            },
+        }),
+        [client, threadId, agentId, conversation, actions],
+    );
+
+    return <AgentContext.Provider value={value}>{props.children}</AgentContext.Provider>;
+}

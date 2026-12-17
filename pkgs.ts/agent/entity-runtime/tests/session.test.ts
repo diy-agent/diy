@@ -233,6 +233,23 @@ describe('TurnEngine', () => {
         expect(h.items.some((item) => item.type === 'chat' && item.status === 'done')).toBe(true);
     });
 
+    it('previewNextMessages：空闲带增量、运行中带本轮用户与已产出，结束后不重复', async () => {
+        const h = makeSession();
+        // 空闲（还没有 transcript）：队列里的下一条 + delta 接在末尾
+        const withDelta = await h.session.previewNextMessages({ deltaText: 'vars:\n  task.state: open' });
+        expect(withDelta).toEqual([{ role: 'user', content: 'vars:\n  task.state: open' }]);
+
+        const posting = h.session.post({ messageId: 'm1', text: '问一句' });
+        await sleep(1); // 本轮已开跑、模型还在等首包（run 里 sleep(5)）
+        const during = await h.session.previewNextMessages();
+        expect(during.map((m) => m.role)).toEqual(['user']);
+        await posting;
+
+        // 轮末收尾后 liveTurn 已清：本轮 user + assistant 各一次（不会因引用残留重复）
+        const after = await h.session.previewNextMessages();
+        expect(after.map((m) => m.role)).toEqual(['user', 'assistant']);
+    });
+
     it('运行中投一个人的话：不新开 turn（插进当前步边界）', async () => {
         const h = makeSession();
         const first = h.session.post({ messageId: 'm1', text: '第一句' });

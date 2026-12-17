@@ -36,6 +36,7 @@ import type {
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
     ModelCostView,
+    NextRequestPreview,
 } from '@diy-agent/protocol';
 
 export type { Bot, BotRow, JobRunRow };
@@ -106,7 +107,7 @@ export interface RoleInput {
 }
 
 /**
- * 需求账本树上的一个节点（与 `@diy-agent/entity-runtime` 的 `UnitBoardRow` 同形）。
+ * 需求账本树上的一个节点（与 `@diy-agent/entity-runtime` 的 `RequirementBoardRow` 同形）。
  *
  * 2026-11-25 裁：账本只记「要做什么」，所以这里没有 deps / layer —— 谁先做、一次做几条
  * 是执行时的判断，不进账本（模型每轮自己从 `ready` 里挑）。
@@ -117,7 +118,7 @@ export interface RoleInput {
  * **只有一个勾**：`done` = bot 说这件做完了。人不再逐条点 —— 「验收」收缩成人在卡片上
  * 点一次（完成 / 取消）。为什么不再有两个勾：全库 916 条验收里人勾过 0 条，那一列是死的。
  */
-export interface UnitItem {
+export interface RequirementItem {
     id: string;
     /**
      * 给人看的**任务内编号**（`#3`）：创建时分配、永不复用。
@@ -180,30 +181,30 @@ export interface SourceQuoteView {
  * `service` = lab / staging 的地址（会停），`doc` = 阶段文档（分支一删就失效），
  * `evidence` = PR / commit，`image` / `report` = 截图与报告，`link` = 随口引用的网页。
  */
-export interface UnitArtifact {
+export interface RequirementArtifact {
     id: string;
     /** 挂在哪个房（任务） */
     entityId: string;
     /** 挂在哪条需求/目标下；空串 = 房间级（整个任务共用的东西） */
-    unitId: string;
+    requirementId: string;
     kind: 'service' | 'doc' | 'evidence' | 'image' | 'report' | 'link';
     url: string;
     /** 从地址截出来的文件名（兜底显示） */
     label: string;
     /** 一句话短描述（空串 = 没写，界面回退 `label`） */
     title: string;
-    /** 归属的那条目标/需求叫什么（`unitId` 空时为空串） */
-    unitTitle: string;
+    /** 归属的那条目标/需求叫什么（`requirementId` 空时为空串） */
+    requirementTitle: string;
     /** 归属的状态：`open` / `closed`（空 = 任务级） */
-    unitStatus: string;
+    requirementStatus: string;
     /** `gone` = 服务停了 / 文件被删了（由检查或人手动标） */
     status: 'live' | 'gone';
     createdAt: number;
     checkedAt: number | null;
 }
 
-export interface UnitDetailView {
-    need: UnitItem;
+export interface RequirementDetailView {
+    need: RequirementItem;
     /**
      * @deprecated 一级账本（2026-12-09）之后没有子项了：服务端固定给空数组，
      * 保留这个键只为不让老前端崩。新代码别读它。
@@ -216,40 +217,40 @@ export interface UnitDetailView {
 }
 
 
-/** journal 的一条（`unit` 是它所属的需求） */
+/** journal 的一条（`requirement` 是它所属的需求） */
 export interface JournalLineView {
     seq: number;
     at: number;
     kind: string;
     text: string;
-    unit?: string;
+    requirement?: string;
 }
 
 /**
  * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落点**（2026-12-12 用户定）。
  *
- * 与 unit 的分工：unit 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
- * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/units.md`）。
+ * 与 requirement 的分工：requirement 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
+ * 跨条不变量 / worktree 与 PR」只写在这里一份（用法见 `.diy/knowledge/rule/requirements.md`）。
  */
-/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；unit 上不再有 todo） */
-export interface UnitTodoView {
+/** 批次的「统一的勾」（2026-12-12 起勾只属于批次；requirement 上不再有 todo） */
+export interface RequirementTodoView {
     id: string;
     text: string;
     done: boolean;
     note: string;
 }
 
-export interface UnitBatchView {
+export interface RequirementBatchView {
     /** 任务内递增的批号（`1` / `2`…，界面显示「批 1」） */
     id: string;
     /** 这批的一句话 */
     title: string;
-    /** 这一批是哪几条 unit：**有序 = 做的顺序** */
+    /** 这一批是哪几条 requirement：**有序 = 做的顺序** */
     requirements: string[];
     /** 这几条怎么做（整批一份） */
     plan: string;
     /** 整批统一的勾 */
-    todos: UnitTodoView[];
+    todos: RequirementTodoView[];
     /** 一次把这几条都验掉的那段操作 */
     accept: string;
     /** 跨条硬约束 */
@@ -274,16 +275,16 @@ export interface UnitBatchView {
  * 2026-12-09 一级账本之后没有「树」了：`rows` 就是清单（按书写顺序），
  * 也不再需要 `roots` / `groups` / `danglingParents` 这些为父子关系存在的派生量。
  */
-export interface UnitBoardView {
+export interface RequirementBoardView {
     /** 全部条目，按书写顺序（seq） */
-    rows: UnitItem[];
+    rows: RequirementItem[];
     /**
      * 这个任务**当前的批**（`status='active'`）；`null` / 缺省 = 现在没有批。
      *
      * 跟着 board 一起回（2026-12-12）：批级内容只在批上，界面不用再打一个 RPC
      * 才能画出顶部那张「当前批次」卡。
      */
-    batch?: UnitBatchView | null;
+    batch?: RequirementBatchView | null;
     /** 现在能挑的：open 且**不在当前批里**（批内成员在 `batch.requirements` 里） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
@@ -297,12 +298,12 @@ export interface UnitBoardView {
 }
 
 /**
- * `units` 节原文（模型读到的就是它）。
+ * `requirements` 节原文（模型读到的就是它）。
  *
  * `mode` 说明服务端走的是哪条路：`full` 给全树，`summary` 是超过硬线后退成的摘要 ——
  * 界面要能把「为什么我看得到全树、模型只看到 ready」说清楚，否则容易以为上下文丢了。
  */
-export interface UnitTextView {
+export interface RequirementTextView {
     /** 原文（空字符串 = 这个任务还没有拆分，整节缺席） */
     text: string;
     /** 字符数（界面上标「≈ 多少 tok」用，与 ContextPanel 同一口径 *0.78） */
@@ -312,11 +313,11 @@ export interface UnitTextView {
     treeLines: number;
 }
 
-/** 库里那两张表的原始行（`units.storage`）—— 不加工，界面「存储」段直接摊开给人看 */
-export interface UnitStorageView {
-    /** `task_units` 的行（每条需求一行，原样字段） */
-    units: Array<Record<string, unknown>>;
-    /** `task_batches` 的行（含已关闭的批） */
+/** 库里那两张表的原始行（`requirements.storage`）—— 不加工，界面「存储」段直接摊开给人看 */
+export interface RequirementStorageView {
+    /** `work_requirements` 的行（每条需求一行，原样字段） */
+    requirements: Array<Record<string, unknown>>;
+    /** `work_batches` 的行（含已关闭的批） */
     batches: Array<Record<string, unknown>>;
 }
 
@@ -453,6 +454,8 @@ export class RpcChatClient implements ChatClient {
             started: Array<{ botId: string }>;
             skipped: Array<{ botId: string; reason: string }>;
         }> => this.call('chat.retry', { targets: [...targets] }),
+        /** 预估下一次请求（system / tools / messages + 变量增量）与相对上一次实际请求的 diff */
+        nextRequest: (id: string): Promise<NextRequestPreview> => this.call('chat.nextRequest', { id }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `chats.*` 分出来） */
@@ -630,42 +633,47 @@ export class RpcChatClient implements ChatClient {
     };
 
     /**
-     * 任务的需求账本树。**只读**：writer 只有 agent 的 `unit_*` 工具，
+     * 任务的需求账本树。**只读**：writer 只有 agent 的 `requirement_*` 工具，
      * 界面是旁观窗口 —— 想改就在聊天里说。
      */
-    readonly units = {
-        list: (id: string): Promise<UnitBoardView> => this.call('units.list', { id }),
+    readonly requirements = {
+        list: (id: string): Promise<RequirementBoardView> => this.call('requirements.list', { id }),
         /** 一条需求的全貌：需求 + 决策 + 过程记录 */
-        get: (id: string, unit: string): Promise<UnitDetailView> => this.call('units.get', { id, unit }),
+        get: (id: string, requirementId: string): Promise<RequirementDetailView> =>
+            this.call('requirements.get', { id, requirementId }),
         /** 库里存的那几行（真源，不加工）：界面上「数据」面板用它当场核对投影 */
-        /** 模型实际读到的 `units` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
-        text: (id: string): Promise<UnitTextView> => this.call('units.text', { id }),
-        /** 库里那几行（task_units / task_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
-        storage: (id: string): Promise<UnitStorageView> => this.call('units.storage', { id }),
-        /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`unit` 给了就只要挂在它名下的 + 房间级的 */
-        artifacts: (id: string, unit?: string): Promise<{ rows: UnitArtifact[] }> =>
-            this.call('units.artifacts', { id, ...(unit === undefined ? {} : { unit }) }),
+        /** 模型实际读到的 `requirements` 节原文（YAML）：树视图与图视图共用这一段，不是两份 */
+        text: (id: string): Promise<RequirementTextView> => this.call('requirements.text', { id }),
+        /** 库里那几行（work_requirements / work_batches 原样）：与 `text` 对照着看，确认「存」与「拼」是两件事 */
+        storage: (id: string): Promise<RequirementStorageView> => this.call('requirements.storage', { id }),
+        /** 产物清单（lab 地址 / 阶段文档 / PR / 截图）：`requirementId` 给了就只要挂在它名下的 + 房间级的 */
+        artifacts: (id: string, requirementId?: string): Promise<{ rows: RequirementArtifact[] }> =>
+            this.call('requirements.artifacts', { id, ...(requirementId === undefined ? {} : { requirementId }) }),
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
          *
          * 只动 `requirement` 一格 —— 改口径不该顺手把 todo 勾和状态也改了。
          */
-        setRequirement: (id: string, unit: string, requirement: string): Promise<{ ok: boolean; requirement: string }> =>
-            this.call('units.setRequirement', { id, unit, requirement }),
+        setRequirement: (
+            id: string,
+            requirementId: string,
+            requirement: string,
+        ): Promise<{ ok: boolean; requirement: string }> =>
+            this.call('requirements.setRequirement', { id, requirementId, requirement }),
         /**
          * 人自己关闭 / 重开一条（**关闭权在人**）。`closed: false` = 重开。
          *
-         * 与 agent 的 `unit_update` 不同：人关一条没完成的条目就是**取消**，不查验收。
+         * 与 agent 的 `requirement_upsert` 不同：人关一条没完成的条目就是**取消**，不查验收。
          */
-        close: (id: string, unit: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
-            this.call('units.close', { id, unit, closed }),
+        close: (id: string, requirementId: string, closed = true): Promise<{ ok: boolean; status: 'open' | 'closed' }> =>
+            this.call('requirements.close', { id, requirementId, closed }),
         /**
          * **完成**：人验收并收口（2026-12-10 用户裁，把「等你验收 / 关闭」合并成「完成 / 取消」）。
          *
          * todo 上只有 bot 的勾，所以人这一步不需要先勾什么 —— 看一眼觉得行就点。
          */
-        accept: (id: string, unit: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
-            this.call('units.accept', { id, unit }),
+        accept: (id: string, requirementId: string): Promise<{ ok: boolean; done: number; total: number; status: 'closed' }> =>
+            this.call('requirements.accept', { id, requirementId }),
         /**
          * **收批**（2026-12-12 批次成实体后按**批号**收）：todo 已全勾 →
          * requirements 里还 open 的一次关掉，这批变 `closed`；没勾完直接报错。
@@ -673,16 +681,16 @@ export class RpcChatClient implements ChatClient {
         acceptBatch: (
             id: string,
             batch?: string,
-        ): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
-            this.call('units.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
+        ): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
+            this.call('requirements.acceptBatch', { id, ...(batch === undefined ? {} : { batch }) }),
         /**
          * 当前工作包（2026-12-12）：看 / 开（改）/ 踢出 / 放弃。
          *
          * 一个任务同时只有一批（服务端唯一索引兜底），所以没有排队 / 优先级 / 多批并行。
          */
         batches: {
-            list: (id: string): Promise<{ batches: UnitBatchView[]; active: UnitBatchView | null }> =>
-                this.call('units.batch.list', { id }),
+            list: (id: string): Promise<{ batches: RequirementBatchView[]; active: RequirementBatchView | null }> =>
+                this.call('requirements.batch.list', { id }),
             save: (
                 id: string,
                 input: {
@@ -695,17 +703,25 @@ export class RpcChatClient implements ChatClient {
                     invariant?: string;
                     git?: { worktree?: string; branch?: string; pr?: string };
                 },
-            ): Promise<{ ok: boolean; batch: UnitBatchView }> => this.call('units.batch.save', { id, ...input }),
-            remove: (id: string, unit: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
-                this.call('units.batch.remove', { id, unit, ...(batchId === undefined ? {} : { batchId }) }),
-            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
-                this.call('units.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
+            ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('requirements.batch.save', { id, ...input }),
+            remove: (
+                id: string,
+                requirementId: string,
+                batchId?: string,
+            ): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+                this.call('requirements.batch.remove', {
+                    id,
+                    requirementId,
+                    ...(batchId === undefined ? {} : { batchId }),
+                }),
+            close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+                this.call('requirements.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
             /** 写一条批注（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
-            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
-                this.call('units.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
+            annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+                this.call('requirements.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
             /** 收掉一条批注（按批注改完、复查通过） */
-            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
-                this.call('units.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
+            resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+                this.call('requirements.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
         },
     };
 
@@ -715,9 +731,9 @@ export class RpcChatClient implements ChatClient {
      * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
      */
     readonly batches = {
-        list: (id: string, status?: 'prep' | 'active' | 'closed'): Promise<{ batches: UnitBatchView[] }> =>
+        list: (id: string, status?: 'prep' | 'active' | 'closed'): Promise<{ batches: RequirementBatchView[] }> =>
             this.call('batches.list', { id, ...(status === undefined ? {} : { status }) }),
-        get: (id: string, batch: string): Promise<{ batch: UnitBatchView }> => this.call('batches.get', { id, batch }),
+        get: (id: string, batch: string): Promise<{ batch: RequirementBatchView }> => this.call('batches.get', { id, batch }),
         upsert: (
             id: string,
             input: {
@@ -732,19 +748,19 @@ export class RpcChatClient implements ChatClient {
                 invariant?: string;
                 git?: { worktree?: string; branch?: string; pr?: string };
             },
-        ): Promise<{ ok: boolean; batch: UnitBatchView }> => this.call('batches.upsert', { id, ...input }),
-        start: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+        ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
+        start: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.start', { id, batch }),
-        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
+        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
-        close: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+        close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
         /** 恢复取消的批（closed → prep；成员还在） */
-        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.restore', { id, batch }),
-        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.annotate', { id, batch, text }),
-        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.resolveNote', { id, batch, noteId }),
     };
 
@@ -830,7 +846,7 @@ export class RpcChatClient implements ChatClient {
     async compactEstimate(
         entityId: string,
         botId: string,
-        options: { keepTurns?: number } = {},
+        options: { keepTurns?: number; summarize?: boolean } = {},
     ): Promise<CompactEstimate> {
         return this.call<CompactEstimate>('chat.compactEstimate', { id: entityId, botId, ...options });
     }

@@ -104,7 +104,7 @@ describe('a1/a3：房间投出去的每条 user 消息都是合法 YAML 且带 f
 describe('a4：机器事件进 notify，不进 chat', () => {
     it('账本 / 日志事件（sayEvent）：模型看到 notify 段，没有 chat', async () => {
         const h = makeChat();
-        await h.chat.sayEvent({ text: '账本新增：把 X 做完', kind: 'units' });
+        await h.chat.sayEvent({ text: '账本新增：把 X 做完', kind: 'requirements' });
         // 事件是 quiet 的：不叫醒任何人，但会进上下文（ingest）
         await waitFor(() => !h.chat.busy());
         const context = h.chat.contextOf(BOT_A.id) ?? [];
@@ -115,7 +115,7 @@ describe('a4：机器事件进 notify，不进 chat', () => {
         expect(Object.keys(event!.parsed)).toEqual(['notify']);
         expect(event!.parsed).not.toHaveProperty('chat');
         expect((event!.parsed as { notify: Array<Record<string, unknown>> }).notify[0]).toMatchObject({
-            kind: 'units',
+            kind: 'requirements',
             text: '账本新增：把 X 做完',
         });
     });

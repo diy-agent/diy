@@ -312,16 +312,30 @@ export type CompactNotice =
       };
 
 /**
+ * 一个场景的成本预测（输入 token 估算 + 两档花费）。
+ *
+ * 两档 = prompt cache 全命中（cacheRead 价）/ 缓存全过期（input 全价），都含峰谷倍率；
+ * 缓存 TTL 不可预测，实际落在两档之间 —— 界面给区间并显式提示，不给单点值。
+ */
+export interface CompactCostForecast {
+    /** 输入 tokens 估算（多笔请求 = 合计） */
+    tokens: number;
+    /** 缓存全命中档（USD；无价目 = 缺省） */
+    cached?: number;
+    /** 缓存全过期档（USD；无价目 = 缺省） */
+    uncached?: number;
+}
+
+/**
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
- * **只预估整体成本**（2026-12-17 用户裁：不再区分摘要 / 不摘要）：压缩动作 = 折叠（纯计算 $0）
- * + 叫醒 bot 的那一次自查请求。口径与真压缩同源（`TurnEngine.compactEstimate`）：
- *   · tokens / retainedTokens / foldTokens 用压缩判据同一份估算；
- *   · fixedTokens = 每请求固定开销（system + tools）—— 每次请求都带，不带它会把成本算成 $0；
- *   · nextTokens = 压缩后自查请求的输入估算 = fixedTokens + 折叠说明 + 保留区 + 自查指令；
- *   · costCached / costUncached = 整体成本两档：prompt cache 全命中（cacheRead 价）/
- *     缓存全过期（input 全价），含峰谷倍率（DeepSeek 峰时 ×2）。缓存 TTL 不可预测，实际落
- *     在两档之间 —— 界面必须显式提示，不给单点值。
+ * 2026-12-17 用户裁（修订）：**核算时不单独显示摘要消耗** —— 预估分两段：
+ *   · `compress`：压缩成本预估 —— 当前选项整次压缩动作的输入合计
+ *     （找回记忆 = 折叠 + 自查请求 1 次；摘要 = 写摘要 + 收尾 2 次全上下文请求）；
+ *   · `after`：压缩后成本预估 —— 压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区）。
+ *   · `noCompress`：不压缩下一请求（保留在协议里供对比/其他消费方；界面已不再展示）。
+ * 口径与真压缩同源（`TurnEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
+ * 估算；fixedTokens = 每请求固定开销（system + tools）—— 每次请求都带，不带它会把成本算成 $0。
  * 全是估算，不是 provider 账单，也不含输出 token（按实际）。
  */
 export interface CompactEstimate {
@@ -333,12 +347,14 @@ export interface CompactEstimate {
     foldTokens: number;
     /** 每请求固定开销估算 tokens（system + tools；压缩前后的请求都带） */
     fixedTokens: number;
-    /** 压缩后自查请求的输入估算（fixedTokens + 折叠说明 + 保留区 + 自查指令） */
+    /** 不压缩：下一请求的预测（界面已不再展示，保留供对比） */
+    noCompress: CompactCostForecast;
+    /** 压缩成本预估：当前压缩选项整次压缩动作的输入合计 */
+    compress: CompactCostForecast;
+    /** 压缩后成本预估：压缩后下一请求的预测（= nextTokens 的两档成本） */
+    after: CompactCostForecast;
+    /** 压缩后下一请求的输入估算（固定开销 + 折叠说明/摘要 + 保留区；摘要模式含摘要正文） */
     nextTokens: number;
-    /** 整体成本（USD）：缓存全命中档（cacheRead 价，含峰谷倍率）；无价目 = 缺省 */
-    costCached?: number;
-    /** 整体成本（USD）：缓存全过期档（input 全价，含峰谷倍率）；无价目 = 缺省 */
-    costUncached?: number;
 }
 
 /**
@@ -374,6 +390,25 @@ export interface JobRunRow {
     delivered?: boolean;
 }
 
+/**
+ * 结构化技能引用（用户显式 `/skill:<名>` 调用留下的那一条，2026-12-17 u16）。
+ *
+ * 正文不进用户消息了：技能走挂载（`mounts['skill:名']`）进上下文，消息里只留
+ * 人写的那句话 + 这个结构化字段（UI 画 chip / 悬停看 desc）。
+ */
+export interface ChatSkillRef {
+    /** 技能名（挂载 id = `skill:${name}`） */
+    readonly name: string;
+    /** 技能说明（来自 catalog 的 desc） */
+    readonly desc?: string;
+    /** SKILL.md 的绝对路径（UI 展开组件里看来源路径） */
+    readonly path?: string;
+    /** 技能正文（发送时从 SKILL.md 读到的正文、去 frontmatter；UI 信息模式看；读不了就缺席） */
+    readonly content?: string;
+    /** SKILL.md 的完整原文（含 frontmatter；UI 编辑器模式看实际内容；读不了就缺席） */
+    readonly source?: string;
+}
+
 export type Item =
     | (ItemBase & {
           type: 'chat';
@@ -383,8 +418,15 @@ export type Item =
            * 为什么放在 `data` 里而不是新开一个 item 类型：附件**永远属于某条消息**
            * （没有「悬空的附件」），单独成 item 会让「这条图是哪句的」变成要拼的推断。
            * 形状归 `@diy-agent/attachment`（stored / linked 两支），协议层只管装得下。
+           *
+           * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+           * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
            */
-          data: { text: string; attachments?: readonly AttachmentRef[] };
+          data: {
+              text: string;
+              attachments?: readonly AttachmentRef[];
+              skills?: readonly ChatSkillRef[];
+          };
       })
     /**
      * 模型的思考（`reasoning.delta` 流出来的那一段）。
@@ -454,7 +496,7 @@ export type Item =
                *
                * 为什么单独一个字段（2026-11-27）：`state: 'error'` 只说明「失败了」，
                * 不说明为什么 —— 模型入参是坏 JSON 时（`AI_JSONParseError`）它根本没有 result，
-               * 于是界面上只剩一行「失败 unit_update」，排查得去翻 session_state 里的原始事件。
+               * 于是界面上只剩一行「失败 requirement_upsert」，排查得去翻 session_state 里的原始事件。
                */
               error?: { message: string };
               /**
@@ -1637,3 +1679,32 @@ export interface ModelConfigSnapshot {
  * 把 bot 的话塞进 system，将来做会议时分不出「机制」和「参与者」。
  */
 export type MessageKind = 'human' | 'bot' | 'system';
+
+
+// ── 下一次请求预估（`chat.nextRequest` 的回包）────────────────────────
+
+/**
+ * 上一次 / 下一次请求的**全文**（pretty JSON 文本，同一形状 `{model?, system?, messages, tools?}`）。
+ *
+ * 请求本身就是一个 JSON/YAML 数据结构 —— 这里不再拆成 system/tools/messages 的指标，
+ * 给文本让界面（VS Code 式文本 diff）与 bot 都能直接比较（同一份文本，不各算一套）。
+ */
+export interface NextRequestPreview {
+    readonly ok: boolean;
+    readonly chatId: string;
+    readonly botId?: string;
+    readonly at: string;
+    readonly modelKey?: string;
+    /** 正在跑一轮（此时 next 是当前轮下一步的预估；false = 下一轮首步） */
+    readonly running: boolean;
+    /** 预估的下一次请求全文（pretty JSON，可直接文本 diff） */
+    readonly next: { readonly text: string };
+    /** 上一次实际请求全文（内容仓最新一轮最后一步）；没有记录时缺席并给 note */
+    readonly previous?: {
+        readonly turnId: string;
+        readonly seq: number;
+        readonly at: string;
+        readonly text: string;
+    };
+    readonly note?: string;
+}

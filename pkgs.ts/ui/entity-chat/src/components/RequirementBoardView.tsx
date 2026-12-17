@@ -1,0 +1,323 @@
+// RequirementBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
+//
+// 用户裁（2026-12-16）：
+//   · 「把 todo 验收等信息折叠起来，人只看批次，由 bot 对需求标注完成，人去点『验收』，
+//      当需求全部打勾，人可以去验收，人不关注步骤」
+//   · 「账本界面以批次为中心、减少信息增加层次」「『统一的勾』改叫『待办』」
+//   · 「『工作17』改为未完成批次数」「『验收』与当前批次用更强层次的设计 token 强调」
+//   · 「提醒 / 提示补横幅式表达」
+//
+// 所以这一页只回答两个问题：**哪些批还没收**、**这批做完没有**。
+// 批次里的 plan / todos / accept / invariant / git 全部收进「内部记录」折叠区（默认收起）。
+//
+// 为什么仍然只读：writer 只有 agent 的 `requirement_*` / `batch` 工具；
+// 人只做两个动作 —— 点「验收」整批收口、写意见（批注）。意见永远挂在批次上。
+//
+// 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
+// （`requirements.text`），核对上下文预算时离不开它。
+import * as React from 'react';
+
+import { TooltipProvider } from '@diy-agent/ui-shadcn';
+
+import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
+import { BatchCard } from './BatchPanel';
+import { CodePane } from './CodePane';
+import { type Chat } from '../model';
+import { useRequirementsSource } from '../requirementsSource';
+import { Markdown } from './Markdown';
+import { requirementStatusMeta } from './requirementStatus';
+import { locateRequirement, onLocateRequirement } from '../requirementLocate';
+import { useRequirementBoard } from '../useRequirementBoard';
+import { useRequirementText } from '../useRequirementText';
+import { useRequirementBatches } from '../useRequirementBatches';
+import { diy2 } from '../store';
+
+/** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
+const TOKENS_PER_CHAR = 0.78;
+
+/** 折叠区标题行（「历史批次 N」「未入批需求 N」共用）：对齐与留白只在这一处定义 */
+function FoldHeader({
+    open,
+    onToggle,
+    title,
+    meta,
+}: {
+    open: boolean;
+    onToggle: () => void;
+    title: string;
+    /** 右侧的补充（「最近 批 4」） */
+    meta?: string;
+}): React.JSX.Element {
+    return (
+        <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={open}
+            title={open ? '收起' : '展开'}
+            className="mt-2 flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted"
+        >
+            <span className={`text-xs transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
+            {title}
+            {meta !== undefined && meta !== '' && <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>}
+        </button>
+    );
+}
+
+/** 没进任何批的遗留需求（正常不会有：迁移 119/120 把未入批需求全归进「待处理」/「已完成未分批次」批） */
+function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX.Element {
+    const meta = requirementStatusMeta(requirement.status);
+    return (
+        <div
+            data-requirement-id={requirement.id}
+            className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
+        >
+            {requirement.number > 0 && <span className="shrink-0 font-mono text-muted-foreground">{`#${String(requirement.number)}`}</span>}
+            <div className="min-w-0 flex-1 overflow-hidden">
+                <Markdown text={requirement.requirement} />
+            </div>
+            <span className="shrink-0 text-muted-foreground">{meta.label}</span>
+        </div>
+    );
+}
+
+export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Element {
+    // 源码开关在区域标题栏（`RequirementSourceToggle`），两边共用这一份状态（requirementsSource.ts）
+    const [source] = useRequirementsSource();
+    // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
+    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+    const toggleExpanded = (id: string): void =>
+        setExpanded((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条；现场编辑，不再展开详情区
+    const [editingRequirement, setEditingRequirement] = React.useState<string | null>(null);
+    const editRequirement = (id: string): void => setEditingRequirement(id);
+    // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
+    // 这一页不再拉产物清单。
+    const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, saveBatch, saveRequirement } =
+        useRequirementBoard(chat.id);
+    const { batches } = useRequirementBatches(chat.id);
+    // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
+    const { view: textView, error: textError } = useRequirementText(chat.id, source);
+    // 「源码」面板分两段：默认给库里那几行原样，切到「上下文」才看注入 system 的 requirements 节。
+    const [sourceTab, setSourceTab] = React.useState<'storage' | 'context'>('storage');
+    const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
+    const [storageError, setStorageError] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        if (!source || sourceTab !== 'storage') return;
+        let alive = true;
+        const load = (): void => {
+            void diy2.requirements
+                .storage(chat.id)
+                .then((body) => {
+                    if (!alive) return;
+                    setStorage(body);
+                    setStorageError(null);
+                })
+                .catch((cause: unknown) => {
+                    if (alive) setStorageError(cause instanceof Error ? cause.message : String(cause));
+                });
+        };
+        load();
+        const timer = setInterval(load, 5000);
+        return () => {
+            alive = false;
+            clearInterval(timer);
+        };
+    }, [chat.id, source, sourceTab]);
+    // 正文里的 `#41` 点一下就定位到这里（不改状态，只把 UI 指到那条）
+    React.useEffect(() => {
+        return onLocateRequirement((requirementId) => {
+            const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(requirementId)}"]`);
+            if (card === null) return;
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
+
+    if (chat.type !== 'task') {
+        return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;
+    }
+
+    const loading = board === null;
+    const requirements = board?.rows ?? [];
+    const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
+
+    // 批次分三组：active 在最上（当前批）、准备批 prep 其次、已收的折叠在底部历史
+    const activeBatches = batches.filter((batch) => batch.status === 'active');
+    const prepBatches = batches.filter((batch) => batch.status === 'prep');
+    const closedBatches = batches.filter((batch) => batch.status === 'closed').slice().reverse();
+    // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
+    const claimed = new Set(batches.flatMap((batch) => batch.requirements));
+    const orphans = requirements.filter((requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id));
+    const [historyOpen, setHistoryOpen] = React.useState(false);
+    const [orphansOpen, setOrphansOpen] = React.useState(false);
+
+    return (
+        <TooltipProvider>
+            <div className="flex h-full min-w-0 flex-col">
+                {/* 2026-12-16 用户：顶部「任务名 / 未完成批次 N」去掉；源码开关已移去区域标题栏 */}
+                {source ? (
+                    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-0.5 rounded border border-border p-0.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setSourceTab('storage')}
+                                    aria-current={sourceTab === 'storage' ? 'true' : undefined}
+                                    className={`rounded-sm px-1.5 py-0.5 ${
+                                        sourceTab === 'storage' ? 'bg-foreground/10 text-foreground' : 'hover:bg-muted'
+                                    }`}
+                                >
+                                    存储
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setSourceTab('context')}
+                                    aria-current={sourceTab === 'context' ? 'true' : undefined}
+                                    className={`rounded-sm px-1.5 py-0.5 ${
+                                        sourceTab === 'context' ? 'bg-foreground/10 text-foreground' : 'hover:bg-muted'
+                                    }`}
+                                >
+                                    上下文
+                                </button>
+                            </span>
+                            {sourceTab === 'storage' ? (
+                                <span>库里 work_requirements / work_batches 原样（不补缺省、不做投影）</span>
+                            ) : (
+                                <span>注入 system 的 vars.batches / requirements 原文</span>
+                            )}
+                            {sourceTab === 'context' && textView !== null && (
+                                <span>
+                                    {textView.chars} 字 · ≈{tokens} tok
+                                </span>
+                            )}
+                            {(sourceTab === 'storage' ? storageError : textError) !== null && (
+                                <span className="text-destructive">{sourceTab === 'storage' ? storageError : textError}</span>
+                            )}
+                        </div>
+                        {sourceTab === 'storage' ? (
+                            storage === null ? (
+                                <div className="text-muted-foreground">读取中…</div>
+                            ) : (
+                                // 2026-12-16 用户：存储 / 上下文原文都给「编辑器质感」（行号 + 缩进导轨 + 折叠），
+                                // 与 TraceLedger 同一套 CodePane，不再裸 <pre>
+                                <CodePane
+                                    text={JSON.stringify(
+                                        { work_batches: storage.batches, work_requirements: storage.requirements },
+                                        null,
+                                        2,
+                                    )}
+                                    empty="库里没有这两张表的行。"
+                                    height="min-h-0 flex-1"
+                                />
+                            )
+                        ) : textView === null ? (
+                            <div className="text-muted-foreground">读取中…</div>
+                        ) : (
+                            <CodePane
+                                text={textView.text}
+                                empty="还没有工作：这一节不注入（整段缺席，不是空节）。"
+                                height="min-h-0 flex-1"
+                            />
+                        )}
+                    </div>
+                ) : loading ? (
+                    <div className="p-3 text-xs text-muted-foreground">读取中…</div>
+                ) : batches.length === 0 && orphans.length === 0 && requirements.length === 0 ? (
+                    <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
+                        <div className="font-medium text-foreground">还没有工作</div>
+                        <p className="leading-relaxed">
+                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡；
+                            需求打勾由 AI 完成，全部打勾后你点一下「验收」（人只写意见和验收）。
+                        </p>
+                    </div>
+                ) : (
+                    <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
+                        {/* 当前批（active） → 准备批（prep）；验收/意见都在各自的批次卡上（不再另画横幅） */}
+                        <div className="flex flex-col gap-2">
+                            {[...activeBatches, ...prepBatches].map((batch) => (
+                                <BatchCard
+                                    key={batch.id}
+                                    batch={batch}
+                                    requirements={requirements}
+                                    expanded={expanded}
+                                    onToggleRequirement={toggleExpanded}
+                                    editingRequirement={editingRequirement}
+                                    onEditRequirement={editRequirement}
+                                    onEndEdit={() => setEditingRequirement(null)}
+                                    onSaveRequirement={saveRequirement}
+                                    onAccept={() => void acceptBatch(batch.id)}
+                                    onClose={() => void closeBatch(batch.id)}
+                                    onRestore={() => void restoreBatch(batch.id)}
+                                    onAnnotate={(text) => annotate(batch.id, text)}
+                                    onResolveNote={(noteId) => resolveNote(batch.id, noteId)}
+                                    onSaveGit={(git) => saveBatch({ batch: batch.id, git })}
+                                />
+                            ))}
+                        </div>
+
+                        {orphans.length > 0 && (
+                            <div className="mt-2 flex flex-col gap-1.5">
+                                <FoldHeader
+                                    open={orphansOpen}
+                                    onToggle={() => setOrphansOpen((prev) => !prev)}
+                                    title={`未入批需求 ${String(orphans.length)}`}
+                                />
+                                {orphansOpen && (
+                                    <div className="flex flex-col gap-1.5">
+                                        {orphans.map((requirement) => (
+                                            <OrphanRow key={requirement.id} requirement={requirement} />
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* 历史批次（已收 / 已取消）：视图最下面、默认收起；
+                            2026-12-16 用户：历史批与非历史批**同构**（同一张 BatchCard，只是无验收、多一颗「恢复」） */}
+                        {closedBatches.length > 0 && (
+                            <div className="mt-2 flex flex-col gap-1.5">
+                                <FoldHeader
+                                    open={historyOpen}
+                                    onToggle={() => setHistoryOpen((prev) => !prev)}
+                                    title={`历史批次 ${String(closedBatches.length)}`}
+                                    meta={`最近 批 ${closedBatches[0]?.id ?? ''}`}
+                                />
+                                {historyOpen && (
+                                    <div className="flex flex-col gap-2">
+                                        {closedBatches.map((item) => (
+                                            <BatchCard
+                                                key={item.id}
+                                                batch={item}
+                                                requirements={requirements}
+                                                expanded={expanded}
+                                                onToggleRequirement={toggleExpanded}
+                                                editingRequirement={editingRequirement}
+                                                onEditRequirement={editRequirement}
+                                                onEndEdit={() => setEditingRequirement(null)}
+                                                onSaveRequirement={saveRequirement}
+                                                onAccept={() => void acceptBatch(item.id)}
+                                                onClose={() => void closeBatch(item.id)}
+                                                onRestore={() => void restoreBatch(item.id)}
+                                                onAnnotate={(text) => annotate(item.id, text)}
+                                                onResolveNote={(noteId) => resolveNote(item.id, noteId)}
+                                                onSaveGit={(git) => saveBatch({ batch: item.id, git })}
+                                            />
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {error !== null && <div className="px-3 py-1 text-xs text-destructive">{error}</div>}
+            </div>
+        </TooltipProvider>
+    );
+}

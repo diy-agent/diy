@@ -75,7 +75,7 @@ describe('typing', () => {
             at: 200,
             status: 'done' as const,
             type: 'notice' as const,
-            data: { text: '账本新增：1 条', kind: 'units' },
+            data: { text: '账本新增：1 条', kind: 'requirements' },
         };
         const entries = buildTimeline([human, ledger], [], { b1: bot }, { speaking: ['b1'] });
         expect(entries.map((e) => e.kind)).toEqual(['user', 'notice', 'typing']);

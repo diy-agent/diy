@@ -8,3 +8,4 @@ export * from './compaction.js';
 export * from './compact-points.js';
 export * from './compact-example.js';
 export * from './summary.js';
+export * from './ui-rpc.js';
