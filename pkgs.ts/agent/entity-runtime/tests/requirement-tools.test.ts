@@ -220,3 +220,35 @@ describe('帮助文字', () => {
         }
     });
 });
+
+describe('requirement 号分配要对齐库里已有的号（防覆盖）', () => {
+    it('库里有旧号（迁移来的 25）而计数器没走过时：新号 26，不撞已有效 id、不覆盖旧条', () => {
+        const { store } = setup('t-align');
+        // 模拟迁移：老号直接落库，不走计数器（计数器还停在起点）
+        store.db
+            .prepare(
+                'INSERT INTO work_requirements (task_id, id, number, requirement, status, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+            )
+            .run('t-align', 'u25', 25, '老需求', 'open', 1, 1, 1);
+        expect(store.db.prepare('SELECT next FROM work_counters WHERE scope = ?').get('requirementnum:t-align')).toBeUndefined();
+
+        const created = store.saveRequirement({ taskId: 't-align', requirement: '新需求', status: 'open' });
+        expect(created.number).toBe(26);
+        expect(created.id).toBe('u26');
+        expect(store.listRequirements('t-align').map((r) => r.id)).toEqual(['u25', 'u26']);
+        expect(store.requirementOf('t-align', 'u25')?.requirement).toBe('老需求');
+        // 再建一条继续 +1（没有被 MAX 卡住）
+        expect(store.saveRequirement({ taskId: 't-align', requirement: '再来一条', status: 'open' }).number).toBe(27);
+    });
+
+    it('计数器领先（删过号）时不回收：仍按计数器走', () => {
+        const { store } = setup('t-lead');
+        store.saveRequirement({ taskId: 't-lead', requirement: 'A', status: 'open' }); // #1
+        store.saveRequirement({ taskId: 't-lead', requirement: 'B', status: 'open' }); // #2
+        const b = store.listRequirements('t-lead').find((r) => r.number === 2);
+        expect(b).toBeDefined();
+        expect(store.removeRequirement('t-lead', b?.id ?? '')).toBe(true);
+        // 库里最大号是 1，计数器 next=3 → 下一条还是 3（2 不回收）
+        expect(store.saveRequirement({ taskId: 't-lead', requirement: 'C', status: 'open' }).number).toBe(3);
+    });
+});
