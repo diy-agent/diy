@@ -14,7 +14,7 @@ export interface AgentChatSlots {
     /** 接管一条条目的渲染（默认：`作者：文本`） */
     item?(props: { item: AgentItem }): ReactNode;
     /** 接管输入区（默认：input + 发送 + 运行中时的停止按钮） */
-    composer?(props: { send(text: string): Promise<void>; running: boolean }): ReactNode;
+    composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
 }
 
 export interface AgentChatProps {
@@ -56,7 +56,7 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
                 ) : null}
             </div>
             {slots?.composer !== undefined ? (
-                slots.composer({ send, running })
+                slots.composer({ send, stop, running })
             ) : (
                 <form className="agent-chat-composer" onSubmit={onSubmit}>
                     <input

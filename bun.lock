@@ -33,6 +33,11 @@
       "dependencies": {
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
+        "@diy-agent/agent-ui": "*",
+        "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/chat-tools": "*",
         "@diy-agent/chat-transport-rpc": "*",
@@ -537,6 +542,22 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/ui/agent-ui-shadcn": {
+      "name": "@diy-agent/agent-ui-shadcn",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-ui": "*",
+        "@diy-agent/ui-shadcn": "*",
+        "react": "^19.3.1",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "react-dom": "^19.3.1",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/ui/chat-core": {
       "name": "@diy-agent/chat-core",
       "version": "0.0.1",
@@ -669,6 +690,8 @@
     "@diy-agent/agent-runtime": ["@diy-agent/agent-runtime@workspace:pkgs.ts/agent/agent-runtime"],
 
     "@diy-agent/agent-ui": ["@diy-agent/agent-ui@workspace:pkgs.ts/ui/agent-ui"],
+
+    "@diy-agent/agent-ui-shadcn": ["@diy-agent/agent-ui-shadcn@workspace:pkgs.ts/ui/agent-ui-shadcn"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
 
