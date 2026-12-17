@@ -15,8 +15,11 @@ import {
     AgentProvider,
     applyAgentEvent,
     applyLocalAskAnswer,
+    clearFenceRenderers,
     emptyConversation,
     fromSnapshot,
+    registerFenceRenderer,
+    splitFences,
     useAgent,
 } from '@diy-agent/agent-ui';
 
@@ -207,5 +210,128 @@ describe('reducer：reasoning / tool / ask / notice 归约', () => {
         const state = fromSnapshot({ ...SNAPSHOT, asks: [ask] });
         expect(state.asks).toEqual([ask]);
         expect(state.seq).toBe(SNAPSHOT.seq);
+    });
+});
+
+const MULTI: AgentSnapshot = {
+    threadId: 'demo',
+    seq: 5,
+    items: [
+        { id: 'u-1', seq: 1, at: 1, type: 'chat', author: { id: 'human:me', name: '我', role: 'human' }, text: '查一下' },
+        { id: 'reasoning-r1', seq: 2, at: 2, type: 'reasoning', status: 'done', text: '先想想' },
+        {
+            id: 'tool-c1',
+            seq: 3,
+            at: 3,
+            type: 'tool',
+            status: 'done',
+            data: { callId: 'c1', name: 'lookup', input: { q: 1 }, output: { value: 42 } },
+        },
+        {
+            id: 'ask-a1',
+            seq: 4,
+            at: 4,
+            type: 'ask',
+            status: 'pending',
+            data: {
+                ask: {
+                    id: 'a1',
+                    questions: [{ id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] }],
+                },
+            },
+        },
+        { id: 'notice-5', seq: 5, at: 5, type: 'notice', text: '后台任务完成' },
+    ],
+};
+
+describe('AgentChat：reasoning / tool / ask / notice 默认渲染 + 围栏注册', () => {
+    it('reasoning / tool / ask / notice 都有无皮肤默认渲染', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={MULTI}>
+                <AgentChat />
+            </AgentProvider>,
+        );
+        expect(html).toContain('agent-reasoning');
+        expect(html).toContain('思考（3 字）');
+        expect(html).toContain('先想想');
+        expect(html).toContain('agent-tool');
+        expect(html).toContain('lookup（done）');
+        expect(html).toContain('42');
+        expect(html).toContain('data-ask-id="a1"');
+        expect(html).toContain('选哪个？');
+        expect(html).toContain('选项X');
+        expect(html).toContain('提交');
+        expect(html).toContain('agent-notice');
+        expect(html).toContain('后台任务完成');
+    });
+
+    it('槽位按类型接管（reasoning / tool / ask / notice / markdown）', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={MULTI}>
+                <AgentChat
+                    slots={{
+                        reasoning: ({ item }) => <i>R:{item.id}</i>,
+                        tool: ({ item }) => <i>T:{item.id}</i>,
+                        ask: ({ item }) => <i>Q:{item.id}</i>,
+                        notice: ({ item }) => <i>N:{item.id}</i>,
+                        markdown: ({ text }) => <em>MD:{text}</em>,
+                    }}
+                />
+            </AgentProvider>,
+        );
+        expect(html).toContain('R:reasoning-r1');
+        expect(html).toContain('T:tool-c1');
+        expect(html).toContain('Q:ask-a1');
+        expect(html).toContain('N:notice-5');
+        expect(html).toContain('MD:查一下');
+        expect(html).not.toContain('agent-reasoning');
+    });
+
+    it('chat 文本里的 ```lang 围栏：缺省 pre code；注册渲染器后交给它', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'b-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'chat',
+                    author: { id: 'bot', name: 'bot', role: 'bot' },
+                    text: '看：\n```demo\nX\n```',
+                },
+            ],
+        };
+        const render = (): string =>
+            renderToStaticMarkup(
+                <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                    <AgentChat />
+                </AgentProvider>,
+            );
+        const plain = render();
+        expect(plain).toContain('agent-chat-code');
+        expect(plain).toContain('data-language="demo"');
+        expect(plain).toContain('X');
+
+        registerFenceRenderer('demo', ({ code }) => <div data-custom-fence>{code}</div>);
+        try {
+            const rendered = render();
+            expect(rendered).toContain('data-custom-fence');
+            expect(rendered).not.toContain('agent-chat-code');
+        } finally {
+            clearFenceRenderers();
+        }
+    });
+});
+
+describe('splitFences', () => {
+    it('拆 text / code；未闭合围栏回退 text', () => {
+        expect(splitFences('a\n```ts\nconst x = 1\n```\nb')).toEqual([
+            { kind: 'text', text: 'a' },
+            { kind: 'code', language: 'ts', code: 'const x = 1' },
+            { kind: 'text', text: 'b' },
+        ]);
+        expect(splitFences('a\n```ts\nxx')).toEqual([{ kind: 'text', text: 'a\n```ts\nxx' }]);
+        expect(splitFences('纯文本')).toEqual([{ kind: 'text', text: '纯文本' }]);
     });
 });
