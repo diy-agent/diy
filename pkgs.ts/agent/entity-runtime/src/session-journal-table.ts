@@ -307,8 +307,8 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
             'VALUES (?,?,?,?,?,?,?,?,?)',
     );
     const insertRequest = db.prepare(
-        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, at) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
     /** bot 归哪个 chat（`agent_bots.domain_id`；老 fixture 没有这行时留空串） */
     const chatIdOf = (): string => {
@@ -388,6 +388,9 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 record.usage.cacheReadTokens ?? null,
                 record.usage.cacheWriteTokens ?? null,
                 record.cost ?? null,
+                record.durationMs ?? null,
+                record.status ?? null,
+                record.finishReason ?? null,
                 now,
             );
             const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };

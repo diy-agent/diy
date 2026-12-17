@@ -1674,6 +1674,9 @@ export class TurnEngine {
                             modelKey,
                             usage,
                             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+                            ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),
+                            ...(info.status === undefined ? {} : { status: info.status }),
+                            ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
                         });
                         this.emit({
                             type: 'usage',

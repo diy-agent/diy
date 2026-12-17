@@ -153,6 +153,12 @@ export interface RunOptions {
             cacheReadTokens?: number;
             cacheWriteTokens?: number;
         };
+        /** 一次模型调用的耗时（毫秒；onLanguageModelCallEnd 的 responseTimeMs） */
+        durationMs?: number;
+        /** 调用结束状态 */
+        status?: 'ok' | 'error';
+        /** 模型收尾原因（stop / tool-calls / length …） */
+        finishReason?: string;
     }) => void;
     /**
      * 本轮**全部步**的真实用量（token）—— 计费口径（多步时是各步之和）。
@@ -596,6 +602,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         },
         onLanguageModelCallStart: (event: { provider?: string; modelId?: string }) => {
             emittedInCall = false;
+            lastCallDurationMs = undefined;
+            lastCallStatus = undefined;
+            lastCallFinishReason = undefined;
             watchdog.beginFirst();
             // 新一次调用（含重试）：输出资源清空。重试不该把上一次的半截文本当成这次的输出
             callOutputText = '';
@@ -697,6 +706,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (perf.timeToFirstOutputMs !== undefined) {
                 llmSpan.setAttribute('diy2.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
             }
+            lastCallDurationMs =
+                perf.responseTimeMs === undefined ? undefined : Math.round(perf.responseTimeMs);
+            lastCallStatus = event.finishReason === 'error' ? 'error' : 'ok';
+            lastCallFinishReason = event.finishReason;
             if (event.finishReason !== undefined) {
                 llmSpan.setAttribute('diy2.llm.finish_reason', event.finishReason);
                 llmSpan.setAttribute('gen_ai.response.finish_reasons', [event.finishReason]);
@@ -776,6 +789,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 step: stepIndex,
                 modelKey: currentModelKey,
                 usage: tokenUsageOf(step.usage),
+                ...(lastCallDurationMs === undefined ? {} : { durationMs: lastCallDurationMs }),
+                ...(lastCallStatus === undefined ? {} : { status: lastCallStatus }),
+                ...(lastCallFinishReason === undefined ? {} : { finishReason: lastCallFinishReason }),
             });
             stepIndex += 1;
             if (stepSpan !== undefined) {
@@ -850,6 +866,10 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      */
     let stepSpan: Span | undefined;
     let llmSpan: Span | undefined;
+    /** 最近一次模型调用（onLanguageModelCallEnd）的事实；onStepFinish 一并交给 usage 落库 */
+    let lastCallDurationMs: number | undefined;
+    let lastCallStatus: 'ok' | 'error' | undefined;
+    let lastCallFinishReason: string | undefined;
     const toolSpans = new Map<string, Span>();
     /** 跑过 execute 的 toolCallId（区分「入参被拒、没执行」与「执行了但失败」） */
     const executedToolCalls = new Set<string>();
