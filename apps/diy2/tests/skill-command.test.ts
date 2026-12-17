@@ -22,6 +22,13 @@ describe('parseSkillCommand', () => {
             '---\nname: demo\ndescription: 演示技能\n---\n\n# demo\n\n先看 references/x.md 再动手。\n',
             'utf-8',
         );
+        const other = join(root, '.agents', 'skills', 'other');
+        mkdirSync(other, { recursive: true });
+        writeFileSync(
+            join(other, 'SKILL.md'),
+            '---\nname: other\ndescription: 第二个技能\n---\n\n# other\n\n另一个正文。\n',
+            'utf-8',
+        );
         const hidden = join(root, '.agents', 'skills', 'hidden');
         mkdirSync(hidden, { recursive: true });
         writeFileSync(
@@ -83,8 +90,20 @@ describe('parseSkillCommand', () => {
         expect(await parseSkillCommand(root, unknown)).toEqual({ text: unknown, skills: [] });
         const plain = '帮我看看 skills 这块';
         expect(await parseSkillCommand(root, plain)).toEqual({ text: plain, skills: [] });
-        // 前面有别的字就不算命令（避免正文里引用命令语法时被当成调用）
-        const quoted = '他说 /skill:demo 很好用';
-        expect(await parseSkillCommand(root, quoted)).toEqual({ text: quoted, skills: [] });
+    });
+
+    it('正文后面也能调 skill；一条消息可有多个 `/skill:` 命令（按出现顺序）', async () => {
+        const raw = '先写一点正文，再 /skill:demo 跑一遍，最后用 /skills:other 收尾';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo', 'other']);
+        expect(parsed.skills[1]?.content).toContain('另一个正文。');
+        // 同一个技能写两次只留一条引用（挂载也是幂等的）
+        const duplicated = await parseSkillCommand(root, '/skill:demo /skill:demo');
+        expect(duplicated.skills.map((skill) => skill.name)).toEqual(['demo']);
+        // 未知命令夹在中间不挡后面的有效技能
+        const mixed = await parseSkillCommand(root, '/skill:nope /skill:demo 继续');
+        expect(mixed.text).toBe('/skill:nope /skill:demo 继续');
+        expect(mixed.skills.map((skill) => skill.name)).toEqual(['demo']);
     });
 });
