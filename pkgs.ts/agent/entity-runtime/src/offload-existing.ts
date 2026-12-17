@@ -36,7 +36,7 @@ export interface OffloadStats {
 
 interface Row {
     seq: number;
-    entity_id: string;
+    chat_id: string;
     item: string;
     at: number | null;
 }
@@ -84,7 +84,7 @@ export function offloadExistingToolOutputs(
             ? 'chat_id'
             : 'entity_id';
     const select = db.prepare(
-        `SELECT seq, ${chatCol} AS entity_id, json_extract(item, '$.at') AS at, item
+        `SELECT seq, ${chatCol} AS chat_id, json_extract(item, '$.at') AS at, item
            FROM ${itemsTable}
           WHERE json_extract(item, '$.type') = 'tool' AND seq > ?
           ORDER BY seq
@@ -129,7 +129,7 @@ export function offloadExistingToolOutputs(
                 }
                 // item.id 形如 `tool-${toolCallId}`（projection 的 tool.started）；迁移时按它还原
                 const callId = item.id.startsWith('tool-') ? item.id.slice('tool-'.length) : item.id;
-                const ref = store.put(row.entity_id, row.at ?? Date.now(), callId, result);
+                const ref = store.put(row.chat_id, row.at ?? Date.now(), callId, result);
                 if (ref === undefined) {
                     stats.failed += 1;
                     continue;

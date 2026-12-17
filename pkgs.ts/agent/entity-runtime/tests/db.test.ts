@@ -54,6 +54,20 @@ function rollbackChatEntriesColumns(db: DatabaseSync): void {
     `);
 }
 
+/** 122 的逆操作（测试专用）：把六张表的归属列改回 122 之前（entity_id / work_journal.bot_id） */
+function rollbackChatColumnNames(db: DatabaseSync): void {
+    const has = (table: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    for (const table of ['chat_asks', 'chat_deliveries', 'chat_read', 'agent_turns', 'work_artifacts']) {
+        if (has(table) && colsOf(table).has('chat_id')) db.exec(`ALTER TABLE ${table} RENAME COLUMN chat_id TO entity_id`);
+    }
+    if (has('work_journal') && colsOf('work_journal').has('chat_id')) {
+        db.exec('ALTER TABLE work_journal RENAME COLUMN chat_id TO bot_id');
+    }
+}
+
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
@@ -80,8 +94,9 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming')").run();
     rollbackChatEntriesColumns(db);
+    rollbackChatColumnNames(db);
     for (const [oldName, newName] of tables) {
         if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
     }
@@ -387,8 +402,8 @@ describe('任务日志（journal）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'decision', text: '选了 A', unit: 'u1' });
-        const row = store.db.prepare('SELECT bot_id, kind, text, unit FROM work_journal').get() as Record<string, unknown>;
-        expect(row['bot_id']).toBe(chat.id);
+        const row = store.db.prepare('SELECT chat_id, kind, text, unit FROM work_journal').get() as Record<string, unknown>;
+        expect(row['chat_id']).toBe(chat.id);
         expect(row['kind']).toBe('decision');
         expect(row['text']).toBe('选了 A');
         expect(row['unit']).toBe('u1');
@@ -401,7 +416,7 @@ describe('任务日志（journal）', () => {
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'progress', text: 'x' });
         store.db
-            .prepare('INSERT INTO chat_asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO chat_asks (ask_id, chat_id, at, request, state) VALUES (?,?,?,?,?)')
             .run('ask-1', chat.id, 100, JSON.stringify({ questions: [] }), 'pending');
         store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
         store.attachArtifact(chat.id, { url: 'docs/plans/artifact.md' });
@@ -411,7 +426,7 @@ describe('任务日志（journal）', () => {
 
         store.deleteChat(chat.id);
 
-        const left = (table: string, key = 'entity_id'): number =>
+        const left = (table: string, key = 'chat_id'): number =>
             Number(
                 (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key} = ?`).get(chat.id) as {
                     n: number;
@@ -419,7 +434,7 @@ describe('任务日志（journal）', () => {
             );
         // 记录表无外键（2026-12-12，u272）：漏一张就是删了房还在库里留下行，自检会报
         expect([
-            ['chat_entries', left('chat_entries', 'chat_id')],
+            ['chat_entries', left('chat_entries')],
             ['agent_turns', left('agent_turns')],
             ['chat_asks', left('chat_asks')],
             ['chat_deliveries', left('chat_deliveries')],
@@ -655,7 +670,7 @@ describe('提问（asks）持久化', () => {
         });
 
         const row = store.db
-            .prepare('SELECT ask_id, at, state, answer, settled_at FROM chat_asks WHERE entity_id = ?')
+            .prepare('SELECT ask_id, at, state, answer, settled_at FROM chat_asks WHERE chat_id = ?')
             .all(chat.id) as Array<{ ask_id: string; at: number; state: string; answer: string; settled_at: number }>;
         // 同一 askId 只有一行（UPSERT），结论都在这行上
         expect(row).toHaveLength(1);
@@ -682,7 +697,7 @@ describe('提问（asks）持久化', () => {
         });
 
         const row = store.db
-            .prepare('SELECT state, reason, settled_at FROM chat_asks WHERE entity_id = ? AND ask_id = ?')
+            .prepare('SELECT state, reason, settled_at FROM chat_asks WHERE chat_id = ? AND ask_id = ?')
             .get(chat.id, 'ask-2') as { state: string; reason: string; settled_at: number } | undefined;
         expect(row).toBeDefined();
         // expired 与 cancelled 是两种终态（界面文案与动作都不一样）—— 表里存的就是这个区分
@@ -780,7 +795,7 @@ describe('提问（asks）持久化', () => {
         expect(shown).toHaveLength(51);
         expect(shown.some((record) => record.askId === 'live')).toBe(true);
         // 但行一条没删 —— 这就是「读时截断」的收益（旧实现是真删，删了就找不回来）
-        const rows = store.db.prepare('SELECT COUNT(*) AS n FROM chat_asks WHERE entity_id = ?').get(chat.id) as {
+        const rows = store.db.prepare('SELECT COUNT(*) AS n FROM chat_asks WHERE chat_id = ?').get(chat.id) as {
             n: number;
         };
         expect(Number(rows.n)).toBe(56);
@@ -905,7 +920,7 @@ describe('unit（需求账本树的节点）', () => {
         // appendJournal 只会写合法 kind，所以这条脏数据直接从表里造（2026-12-12，u252：
         // 日志已是 `journal` 表，「老名字兼容」也不再需要 —— 迁移 094 把旧名行统一搬过表）
         store.db
-            .prepare('INSERT INTO work_journal (bot_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO work_journal (chat_id, at, kind, text, unit) VALUES (?,?,?,?,?)')
             .run(chat.id, Date.now(), 'step', '读现有的表渲染路径', 'cells');
         const entries = store.journalOf(chat.id, 10);
         expect(entries.at(-1)?.kind).toBe('progress');

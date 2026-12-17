@@ -13,7 +13,7 @@ function freshDb(): DatabaseSync {
     const db = new DatabaseSync(':memory:');
     db.exec(`
         CREATE TABLE agent_turns (
-            entity_id TEXT NOT NULL,
+            chat_id TEXT NOT NULL,
             bot_id TEXT NOT NULL,
             turn INTEGER NOT NULL,
             started_at INTEGER,
@@ -43,7 +43,7 @@ interface Row {
 
 function insert(db: DatabaseSync, row: Row): void {
     db.prepare(
-        'INSERT INTO agent_turns (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turns (chat_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
     ).run(
         row.entity,
         `bot-${row.entity}`,
@@ -185,7 +185,7 @@ describe('usageSummary', () => {
         const shared = 'bot-shared';
         const put = (entity: string, turn: number, cost: number): void => {
             db.prepare(
-                'INSERT INTO agent_turns (entity_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
+                'INSERT INTO agent_turns (chat_id, bot_id, turn, started_at, ended_at, usage, cost, pricing) VALUES (?,?,?,?,?,?,?,?)',
             ).run(
                 entity,
                 shared,

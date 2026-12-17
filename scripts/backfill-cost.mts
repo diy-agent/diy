@@ -77,16 +77,16 @@ function entryOf(modelKey: string) {
 // ── 逐行估算 ──────────────────────────────────────────────
 const rows = db
     .prepare(
-        `SELECT entity_id, turn_id, bot_id, ended_at, usage
+        `SELECT chat_id, turn_id, bot_id, ended_at, usage
          FROM agent_turns
          WHERE cost IS NULL AND usage IS NOT NULL
            AND json_extract(usage, '$.cacheReadTokens') IS NOT NULL`,
     )
-    .all() as Array<{ entity_id: string; turn_id: string; bot_id: string; ended_at: number; usage: string }>;
+    .all() as Array<{ chat_id: string; turn_id: string; bot_id: string; ended_at: number; usage: string }>;
 
 const update = apply
     ? db.prepare(
-          'UPDATE agent_turns SET cost = ?, pricing = ? WHERE entity_id = ? AND turn_id = ? AND bot_id = ? AND cost IS NULL',
+          'UPDATE agent_turns SET cost = ?, pricing = ? WHERE chat_id = ? AND turn_id = ? AND bot_id = ? AND cost IS NULL',
       )
     : undefined;
 
@@ -134,13 +134,13 @@ for (const row of rows) {
             ...(entry.cost.cacheWrite === undefined ? {} : { cacheWrite: entry.cost.cacheWrite }),
         },
     };
-    update?.run(cost, JSON.stringify(pricing), row.entity_id, row.turn_id, row.bot_id);
+    update?.run(cost, JSON.stringify(pricing), row.chat_id, row.turn_id, row.bot_id);
     total += cost;
     priced += 1;
-    const bucket = byRoom.get(row.entity_id) ?? { cost: 0, turns: 0 };
+    const bucket = byRoom.get(row.chat_id) ?? { cost: 0, turns: 0 };
     bucket.cost += cost;
     bucket.turns += 1;
-    byRoom.set(row.entity_id, bucket);
+    byRoom.set(row.chat_id, bucket);
 }
 
 console.log(`${apply ? '已写库' : '干跑（不写库）'}：${dbPath}`);
