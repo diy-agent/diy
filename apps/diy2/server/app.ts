@@ -487,40 +487,47 @@ export interface ParsedSkillCommand {
  * `user-invocable: false` 给一句解释（#26）：静默返回原文会让人以为命令没生效。
  */
 export async function parseSkillCommand(cwd: string, text: string): Promise<ParsedSkillCommand> {
-    // `/skill:` 与 `/skills:` 都收 —— 界面上写的是前者（照 pi / dsh），但两种写法都别报错
-    const matched = /^\/(?:skills?):([A-Za-z0-9_.-]+)\s*([\s\S]*)$/.exec(text);
-    if (matched === null) return { text, skills: [] };
-    const name = matched[1] ?? '';
-    const args = (matched[2] ?? '').trim();
+    // `/skill:` 与 `/skills:` 都收；一条消息里可嵌多个（前后可以有正文），按出现顺序收集
+    const matches = [...text.matchAll(/\/skills?:([A-Za-z0-9_.-]+)/g)];
+    if (matches.length === 0) return { text, skills: [] };
     // 用 all：要区分「没有这个技能」与「有但 user-invocable: false」（#26）
-    const skill = skillsOfCwd(cwd, { all: true }).rows.find((row) => row.name === name);
-    if (skill === undefined) return { text, skills: [] };
-    if (!skill.userInvocable) {
+    const catalog = skillsOfCwd(cwd, { all: true }).rows;
+    const skills: ChatSkillRef[] = [];
+    const denied: string[] = [];
+    const seen = new Set<string>();
+    for (const matched of matches) {
+        const name = matched[1] ?? '';
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const skill = catalog.find((row) => row.name === name);
+        if (skill === undefined) continue;
+        if (!skill.userInvocable) {
+            denied.push(name);
+            continue;
+        }
+        // 原文 / 正文都给 UI（信息模式看 content、编辑器模式看 source 实际文件内容）；读不了就只给 path
+        let source: string | undefined;
+        try {
+            source = await readFile(skill.path, 'utf8');
+        } catch {
+            /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
+        }
+        const content = source === undefined ? undefined : readBody(source);
+        skills.push({
+            name: skill.name,
+            desc: skill.desc,
+            path: skill.path,
+            ...(content === undefined ? {} : { content }),
+            ...(source === undefined ? {} : { source }),
+        });
+    }
+    if (denied.length > 0) {
         return {
-            text: `（技能 ${name} 标记了 user-invocable: false，不能由用户这样调用）\n\n${args}`.trim(),
-            skills: [],
+            text: `（技能 ${denied.join('、')} 标记了 user-invocable: false，不能由用户这样调用）\n\n${text}`.trim(),
+            skills,
         };
     }
-    // 原文 / 正文都给 UI（信息模式看 content、编辑器模式看 source 实际文件内容）；读不了就只给 path
-    let source: string | undefined;
-    try {
-        source = await readFile(skill.path, 'utf8');
-    } catch {
-        /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
-    }
-    const content = source === undefined ? undefined : readBody(source);
-    return {
-        text,
-        skills: [
-            {
-                name: skill.name,
-                desc: skill.desc,
-                path: skill.path,
-                ...(content === undefined ? {} : { content }),
-                ...(source === undefined ? {} : { source }),
-            },
-        ],
-    };
+    return { text, skills };
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */

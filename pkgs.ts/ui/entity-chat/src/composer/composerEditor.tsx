@@ -94,8 +94,8 @@ export function $createSkillChipNode(text: string): SkillChipNode {
 
 /** 输入框对外暴露的编程接口（斜杠补全 / `+` 菜单 / 发送后清空都走它） */
 export interface ComposerEditorHandle {
-    /** 插一个技能标签（整块，退格一次删掉）+ 尾空格，光标落到空格后 */
-    insertSkill: (name: string) => void;
+    /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
+    insertSkill: (name: string, replaceTail?: number) => void;
     /** 插纯文本（不是 chip 的命令） */
     insertText: (text: string) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
@@ -118,9 +118,25 @@ function HandlePlugin({
     React.useEffect(() => {
         const readText = (): string => editor.getEditorState().read(() => $getRoot().getTextContent());
         const api: ComposerEditorHandle = {
-            insertSkill: (name: string) => {
+            insertSkill: (name: string, replaceTail = 0) => {
                 editor.update(() => {
                     const root = $getRoot();
+                    // 只抹掉末尾正在敲的命令查询，前面已经写好的正文 / 已插入的 chip 都保留
+                    if (replaceTail > 0) {
+                        let remaining = replaceTail;
+                        const nodes = root.getAllTextNodes();
+                        for (let index = nodes.length - 1; index >= 0 && remaining > 0; index -= 1) {
+                            const node = nodes[index];
+                            if (node === undefined || node instanceof SkillChipNode) continue;
+                            const text = node.getTextContent();
+                            const take = Math.min(remaining, text.length);
+                            if (take <= 0) continue;
+                            const next = text.slice(0, text.length - take);
+                            if (next === '') node.remove();
+                            else node.setTextContent(next);
+                            remaining -= take;
+                        }
+                    }
                     // 补全总是**追加在末尾**（输入框语义：人接着往下写）
                     root.selectEnd();
                     $insertNodes([$createSkillChipNode(`/skill:${name}`), $createTextNode(' ')]);
