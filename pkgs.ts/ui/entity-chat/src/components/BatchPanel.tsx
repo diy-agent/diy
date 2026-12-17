@@ -373,11 +373,6 @@ export function BatchCard({
                 <span className="shrink-0 tabular-nums text-muted-foreground">
                     {`已完成 ${String(stats.checked)} / ${String(stats.total)}`}
                 </span>
-                {batch.title !== '' && (
-                    <span className={`min-w-0 truncate ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
-                        {batch.title}
-                    </span>
-                )}
                 {active && (
                     <span className="ml-auto flex shrink-0 items-center gap-1">
                         {/* 2026-12-16 用户批注：验收按钮放上面（标题行），不再单独占一行 */}
@@ -413,6 +408,13 @@ export function BatchCard({
                     </span>
                 )}
             </div>
+
+            {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
+            {batch.title !== '' && (
+                <div className={`min-w-0 truncate text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
+                    {batch.title}
+                </div>
+            )}
 
             {/* 需求行：人只看「这条打勾了没有」；点一下展开详情（改需求正文等） */}
             {members.length > 0 ? (
