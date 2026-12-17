@@ -670,7 +670,7 @@ describe('BotRuntime', () => {
             expect(h.runs).toEqual([]);
         });
 
-        it('compactEstimate：只读，保留轮数影响 fold/retained；整体成本含固定开销（不分摘要）', async () => {
+        it('compactEstimate：只读，对比预测（不压缩 vs 当前选项）含固定开销', async () => {
             const h = makeChat();
             await h.chat.say({ text: '一句话', author: HUMAN });
 
@@ -681,11 +681,15 @@ describe('BotRuntime', () => {
             expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
             // 每请求固定开销（system+tools）必须算进去——旧预算没算它，才把下个请求算成 0 tok
             expect(estimate.fixedTokens).toBeGreaterThan(0);
+            expect(estimate.noCompress.tokens).toBe(estimate.fixedTokens + estimate.tokens);
             expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
             // 保留 0 轮：retained 0，但仍有一笔固定开销 + 说明/指令（不再是 0 tok ≈ $0）
             const off = h.chat.compactEstimate(BOT_A.id, { keepTurns: 0 });
             expect(off.retainedTokens).toBe(0);
             expect(off.nextTokens).toBeGreaterThan(off.fixedTokens);
+            // 摘要选项的整体预估算 2 次全上下文请求（旧预估漏了收尾请求）
+            const summary = h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true });
+            expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
         });
 
         it('清零（reset:true）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {

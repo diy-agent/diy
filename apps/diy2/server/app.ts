@@ -2309,9 +2309,10 @@ export async function createDiy2App(opts: {
                     return { requestId };
                 },
                 compactEstimate: async ({ input }) => {
-                    // 只读：给面板画「这次大概花多少」（整体成本，不分摘要/不摘要），不产生任何状态
+                    // 只读：给面板画「不压缩 vs 当前压缩选项」的对比预测（不单独拆摘要成本），不产生任何状态
                     return requireBot(input.id).compactEstimate(input.botId, {
                         ...(typeof input.keepTurns === 'number' ? { keepTurns: input.keepTurns } : {}),
+                        ...(input.summarize === undefined ? {} : { summarize: input.summarize }),
                     });
                 },
                 bots: async () => {

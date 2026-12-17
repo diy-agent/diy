@@ -18,7 +18,7 @@
 //
 // 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
 
-import type { CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
+import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
@@ -45,6 +45,7 @@ import {
     type RetryCause,
 } from './retry-policy';
 import {
+    compactInstruction,
     DEFAULT_BUDGET,
     deriveCompactPosition,
     estimateChars,
@@ -849,19 +850,22 @@ export class TurnEngine {
     /**
      * 压缩成本预估（面板显示用，**零副作用**）。
      *
-     * **只预估整体成本**（2026-12-17 用户裁：不再区分摘要 / 不摘要）：压缩动作 = 折叠
-     * （纯计算 $0）+ 叫醒 bot 的那一次自查请求 —— 整次唯一花钱的就是那次请求。
-     *   · `tokens` / `retainedTokens` 走 `estimateTokens` + `retainTokensForTurns`（与真压缩同一份
-     *     切点估算），所以「保 N 轮后约多大」与真压后一致；
-     *   · `fixedTokens` = 每请求固定开销：system（`instructionsOf`，与 runAgent 同一份拼法）
-     *     + tools 声明。**以前没算它** ⇒ 保留 0 轮时直接把金额算成 $0（每次都带的部分）；
-     *   · `nextTokens` = 压缩后自查请求的输入 = 固定开销 + 折叠说明 + 保留区 + 自查指令；
-     *   · `costCached` / `costUncached` = 整体成本两档：缓存全命中（cacheRead 价）/ 缓存全过期
-     *     （input 全价），**含峰谷倍率**（与计费同一份 `costOf`）；无价目就不给数字（UI「—」）。
-     * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 所以给区间，不给单点。
+     * 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗** ——
+     * 只给两个场景的整体预测做对比（上下文 / 下一请求 / 历史花费曲线的未来点都读它）：
+     *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文；
+     *   · `compress`：当前压缩选项整次压缩动作的输入合计：
+     *       - 找回记忆（不摘要）：压缩已在受理时完成（纯计算 $0）→ 只有自查请求 1 次
+     *         （固定开销 + 保留区 + 折叠说明 + 自查指令）；
+     *       - 摘要：先叫醒 bot 写检查点（古全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
+     *         （折叠下一个生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求。
+     * 两场景各给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
+     * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 给区间，不给单点。
+     * `fixedTokens` 走 `instructionsOf` 与 runAgent 同一份 system 拼法 + 工具声明估算（以前没算它，
+     * 保留 0 轮时把金额算成 $0）。全是估算（仅输入，不含输出），不是 provider 账单。
      */
-    compactEstimate(options: { keepTurns?: number } = {}): CompactEstimate {
+    compactEstimate(options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
         const keepTurns = options.keepTurns ?? this.budgetWith({}).keepTurns;
+        const summarize = options.summarize === true;
         const tokens = estimateTokens(this.transcript);
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
@@ -873,30 +877,55 @@ export class TurnEngine {
         });
         const fixedTokens =
             estimateMessagesTokens([{ role: 'system', content: systemText }]) + estimateToolsTokens(this.deps.tools);
-        // 折叠后留下的说明条（`[更早的 N 条消息已折叠]`）+ 自查指令
         const noteTokens = estimateTokensOf(collapsedLabel(this.collapsed));
-        const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
-        const nextTokens = fixedTokens + retainedTokens + noteTokens + instructionTokens;
+        const compressedContextTokens = fixedTokens + retainedTokens + noteTokens;
+
+        // 不压缩：下一请求带当前全部上下文
+        const noCompressTokens = fixedTokens + tokens;
+        let compressTokens: number;
+        let nextTokens: number;
+        if (summarize) {
+            // 第 1 次：叫醒 bot 写检查点（旧全上下文 + 摘要指令）
+            const promptTokens = fixedTokens + tokens + estimateTokensOf(compactInstruction(keepTurns));
+            // 第 2 次：同轮收尾回复（折叠下轮生效 ⇒ 依旧是旧上下文 + 摘要/工具结果）
+            const wrapUpTokens = promptTokens + SUMMARY_DRAFT_TOKENS + COMPACT_WRAP_UP_TOKENS;
+            compressTokens = promptTokens + wrapUpTokens;
+            // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
+            nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
+        } else {
+            // 找回记忆：自查请求 1 次（固定开销 + 保留区 + 说明 + 自查指令）
+            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
+            nextTokens = compressedContextTokens + instructionTokens;
+            compressTokens = nextTokens;
+        }
+
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
         const rates = modelRatesOf(effectiveModelKeyOf(this.modelKey));
         const at = new Date();
-        const costOfInput = (cacheRead: boolean): number | undefined => {
-            if (rates?.cost === undefined) return undefined;
-            const usage = cacheRead
-                ? { inputTokens: nextTokens, cacheReadTokens: nextTokens, outputTokens: 0 }
-                : { inputTokens: nextTokens, outputTokens: 0 };
-            return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
+        const forecastOf = (inputTokens: number): CompactCostForecast => {
+            const cost = (cacheRead: boolean): number | undefined => {
+                if (rates?.cost === undefined) return undefined;
+                const usage = cacheRead
+                    ? { inputTokens, cacheReadTokens: inputTokens, outputTokens: 0 }
+                    : { inputTokens, outputTokens: 0 };
+                return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
+            };
+            const cached = cost(true);
+            const uncached = cost(false);
+            return {
+                tokens: inputTokens,
+                ...(cached === undefined ? {} : { cached }),
+                ...(uncached === undefined ? {} : { uncached }),
+            };
         };
-        const costCached = costOfInput(true);
-        const costUncached = costOfInput(false);
         return {
             tokens,
             retainedTokens,
             foldTokens,
             fixedTokens,
+            noCompress: forecastOf(noCompressTokens),
+            compress: forecastOf(compressTokens),
             nextTokens,
-            ...(costCached === undefined ? {} : { costCached }),
-            ...(costUncached === undefined ? {} : { costUncached }),
         };
     }
 
@@ -2291,6 +2320,11 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
     }
     return out;
 }
+
+/** 摘要草稿量（token）：摘要模式预估里，摘要正文的典型长度（实测 1.2k~2.3k 字） */
+const SUMMARY_DRAFT_TOKENS = 1_500;
+/** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */
+const COMPACT_WRAP_UP_TOKENS = 200;
 
 /**
  * 工具声明的 token 估算（每请求固定带上，compactEstimate 用）。

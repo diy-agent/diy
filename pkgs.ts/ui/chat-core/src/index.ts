@@ -80,6 +80,7 @@ export {
     type Bot,
     type Capabilities,
     type Command,
+    type CompactCostForecast,
     type CompactEstimate,
     type CompactNotice,
     type Delivery,

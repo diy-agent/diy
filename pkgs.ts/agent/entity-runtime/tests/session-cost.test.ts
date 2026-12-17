@@ -130,11 +130,11 @@ describe('一轮的花费（session 级）', () => {
     });
 });
 
-describe('压缩整体成本预估（compactEstimate）', () => {
+describe('压缩对比预测（compactEstimate）', () => {
     /** 造一个有历史的会话：跑一轮拿到 transcript，然后直接问预估 */
     async function estimateFor(
         config: string,
-        options: { keepTurns?: number },
+        options: { keepTurns?: number; summarize?: boolean },
     ): Promise<{ estimate: ReturnType<TurnEngine['compactEstimate']> }> {
         const previous = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = config;
@@ -171,25 +171,35 @@ describe('压缩整体成本预估（compactEstimate）', () => {
         }
     }
 
-    it('整体成本 = 固定开销 + 折叠说明 + 保留区 + 自查指令；两档只差输入价（$0.02 缓存 vs $0.1 全价）', async () => {
+    it('不压缩 = 固定开销 + 全部上下文；找回记忆整体 = 自查请求 1 次；两档只差输入价（$0.02 缓存 vs $0.1 全价）', async () => {
         const { estimate } = await estimateFor(writeHome(), { keepTurns: 0 });
 
-        // 保留 0 轮：保留区 0，但压缩后的自查请求至少还有固定 system+tools 与说明/指令。
-        expect(estimate.retainedTokens).toBe(0);
         expect(estimate.fixedTokens).toBeGreaterThan(0);
-        expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens);
-        // 无摘要档：两档单价就是 cacheRead($0.02) vs input($0.1)，乘的是同一份 nextTokens
-        expect(estimate.costCached).toBeCloseTo((estimate.nextTokens * 0.02) / 1_000_000, 12);
-        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
+        // 不压缩：下一请求 = 固定开销 + 当前全部上下文
+        expect(estimate.noCompress.tokens).toBe(estimate.fixedTokens + estimate.tokens);
+        expect(estimate.noCompress.cached).toBeCloseTo((estimate.noCompress.tokens * 0.02) / 1_000_000, 12);
+        expect(estimate.noCompress.uncached).toBeCloseTo((estimate.noCompress.tokens * 0.1) / 1_000_000, 12);
+        // 找回记忆（不摘要）：retained 0，但压缩后仍有固定开销 + 说明/指令
+        expect(estimate.retainedTokens).toBe(0);
+        expect(estimate.compress.tokens).toBe(estimate.nextTokens);
+        expect(estimate.compress.tokens).toBeGreaterThan(estimate.fixedTokens);
+        expect(estimate.compress.cached).toBeCloseTo((estimate.compress.tokens * 0.02) / 1_000_000, 12);
+        expect(estimate.compress.uncached).toBeCloseTo((estimate.compress.tokens * 0.1) / 1_000_000, 12);
     });
 
-    it('保留轮数影响 retained / fold；nextTokens = fixed + retained + 说明/指令', async () => {
+    it('保留轮数影响 retained / fold；摘要选项整体 = 2 次全上下文请求的输入合计', async () => {
         const { estimate } = await estimateFor(writeHome(), { keepTurns: 2 });
 
         expect(estimate.retainedTokens).toBeGreaterThan(0);
         expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
         expect(estimate.foldTokens).toBe(Math.max(0, estimate.tokens - estimate.retainedTokens));
         expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
-        expect(estimate.costUncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
+
+        const summary = (await estimateFor(writeHome(), { keepTurns: 2, summarize: true })).estimate;
+        // 不压缩预测与选项无关
+        expect(summary.noCompress.tokens).toBe(summary.fixedTokens + summary.tokens);
+        // 摘要整体 ≥ 2 次全上下文请求（旧预估只算 fold，漏了收尾请求与固定开销）
+        expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
+        expect(summary.compress.uncached).toBeCloseTo((summary.compress.tokens * 0.1) / 1_000_000, 12);
     });
 });
