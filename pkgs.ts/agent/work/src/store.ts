@@ -285,14 +285,22 @@ export function createRequirementStore(db: DatabaseSync) {
      * 分配 requirement id（`u1` / `u2`…）。scope 按 task 分开 —— 删掉的号**不会被后来者顶替**
      *（同 task 内 u3 永远是 u3），这也是「聊天里引用过的号还能对得上」的前提。
      */
-    /** 任务内递增的**号**（`#3`）；scope 与 id 分开，号一旦发出永不回收 */
+    /** 任务内递增的**号**（`#3`）；scope 与 id 分开，号一旦发出永不回收。
+     *
+     * 号必须与库里**已有的号**对齐（不能只看计数器）：迁移 / 导入进来的旧号（`1,6,12,17,25`…）
+     * 没走过计数器，计数器还停在起点 —— 这时只按计数器发就会重新发出 `u6`（id = `u<号>`），
+     * `ON CONFLICT(task_id, id) DO UPDATE` 于是**覆盖掉已有的那条需求**（实测 2026-12-17：
+     * 批 1 的 u1 被一条新需求顶掉）。所以取 `max(计数器 + 1, MAX(number) + 2)`：
+     * 既保持「删掉的号不回收」（计数器单调），又保证新号 ≥ 库里最大号 + 1。
+     */
     const allocateRequirementNumber = (taskId: string): number => {
         const row = db
             .prepare(
-                'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
-                    'ON CONFLICT(scope) DO UPDATE SET next = next + 1 RETURNING next - 1 AS n',
+                'INSERT INTO work_counters (scope, next) VALUES (?, COALESCE((SELECT MAX(number) FROM work_requirements WHERE task_id = ?), 0) + 2) ' +
+                    'ON CONFLICT(scope) DO UPDATE SET next = MAX(work_counters.next + 1, excluded.next) ' +
+                    'RETURNING next - 1 AS n',
             )
-            .get(`requirementnum:${taskId}`) as { n: number };
+            .get(`requirementnum:${taskId}`, taskId) as { n: number };
         return Number(row.n);
     };
 
