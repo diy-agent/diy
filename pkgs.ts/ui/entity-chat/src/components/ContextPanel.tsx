@@ -14,7 +14,8 @@
 //
 // 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗**；
 // 预估块改成对比预测：**不压缩的下一请求** vs **当前压缩选项整体**（各带 tokens 与
-// 缓存命中 ~ 过期两档），再加一条历史每轮花费折线，线上标注这两根预估区间。
+// 缓存命中 ~ 过期两档），再加一张历史**每请求花费柱状图**（纵轴金额坐标 / hover 明细 /
+// 末尾两根不同颜色虚柱 = 压缩与不压缩预估）。
 //
 // 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
@@ -28,7 +29,6 @@ import {
     type CompactCostForecast,
     type CompactEstimate,
     type SessionInfo,
-    type TurnSettlement,
 } from '@diy-agent/chat-core';
 import type { Chat } from '../model';
 
@@ -46,8 +46,9 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
-import { actions, conversationOf, useProviders, useStore } from '../store';
-import { CostForecastChart, type CostHistoryPoint } from './CostForecastChart';
+import { actions, useProviders, useStore } from '../store';
+import { CostForecastChart, requestCostPoints } from './CostForecastChart';
+import type { TurnRequestView } from './TraceLedger';
 
 function fmt(value: number): string {
     // 窗口动辄 1M：一行里「1048.6k」太长，到 M 就换单位
@@ -84,18 +85,6 @@ function costRangeText(forecast: CompactCostForecast): string {
     const lo = forecast.cached ?? forecast.uncached ?? 0;
     const hi = forecast.uncached ?? forecast.cached ?? 0;
     return `${moneyText(lo)} ~ ${moneyText(hi)}`;
-}
-
-/** 历史每轮花费 → 折线点（仅取有金额的轮，按时间排序，最近 24 轮） */
-function costHistoryOf(turns: Record<string, TurnSettlement>): CostHistoryPoint[] {
-    return Object.values(turns)
-        .flatMap((turn) => {
-            if (typeof turn.cost !== 'number' || !Number.isFinite(turn.cost)) return [];
-            const at = turn.startedAt ?? turn.endedAt ?? 0;
-            return at > 0 ? [{ at, cost: turn.cost }] : [];
-        })
-        .sort((a, b) => a.at - b.at)
-        .slice(-24);
 }
 
 /** 信息区一行：占用环 + 百分比 + 轮次 / tokens（**不显示名字**，2026-12-16） */
@@ -140,10 +129,9 @@ export function ContextPanel({
     const state = useStore();
     const providers = useProviders();
     const sessions = state.sessions[chat.id] ?? [];
-    // 历史花费折线：读会话的结算行（`turnSettlements` → state.turns），与 CostChip 同一份来源
-    const conversation = React.useMemo(() => conversationOf(chat.id), [chat.id]);
-    const convState = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
-    const costHistory = React.useMemo(() => costHistoryOf(convState.turns), [convState.turns]);
+    /** 逐请求花费（`/api/traces/requests`，与执行视图请求行同一份 DB 主源）：柱状图一根 = 一次模型请求 */
+    const [requestRows, setRequestRows] = React.useState<TurnRequestView[]>([]);
+    const requestPoints = React.useMemo(() => requestCostPoints(requestRows), [requestRows]);
     const [open, setOpen] = React.useState(false);
     const [busy, setBusy] = React.useState<string | null>(null);
     const [note, setNote] = React.useState<string | null>(null);
@@ -209,6 +197,30 @@ export function ContextPanel({
         }, 200);
         return () => clearTimeout(timer);
     }, [open, chat.id, estimateBot, keep, summarize]);
+
+    // 逐请求花费柱状图的数据：只在预估展开时拉，8s 刷一次（历史请求不会变，但新请求会进来）
+    React.useEffect(() => {
+        if (!open || !showEstimate) return;
+        let alive = true;
+        const load = async (): Promise<void> => {
+            try {
+                const res = await fetch(`/api/traces/requests?chat=${encodeURIComponent(chat.id)}&limit=300`, {
+                    headers: { accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const body = (await res.json()) as { requests?: TurnRequestView[] };
+                if (alive) setRequestRows(body.requests ?? []);
+            } catch {
+                /* 读不到就不画历史柱（预估虚柱仍在） */
+            }
+        };
+        void load();
+        const timer = setInterval(() => void load(), 8000);
+        return () => {
+            alive = false;
+            clearInterval(timer);
+        };
+    }, [open, showEstimate, chat.id]);
 
     /**
      * 发起压缩是**受理即返**：这一下只负责把「要开始压缩了」的消息发出去、叫醒 bot，
@@ -420,7 +432,7 @@ export function ContextPanel({
                                                         每行都是缓存全命中 ~ 缓存过期两档；缓存时长不可预测，实际落在区间内
                                                     </div>
                                                     <CostForecastChart
-                                                        history={costHistory}
+                                                        requests={requestPoints}
                                                         compress={estimate.compress}
                                                         noCompress={estimate.noCompress}
                                                         compressLabel={summarize ? '摘要压缩' : '找回记忆'}
