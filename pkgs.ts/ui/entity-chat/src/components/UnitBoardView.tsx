@@ -22,6 +22,7 @@ import { TooltipProvider } from '@diy-agent/ui-shadcn';
 
 import type { UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard, ClosedBatchPanel } from './BatchPanel';
+import { CodePane } from './CodePane';
 import { chatTitle, type Chat } from '../model';
 import { Markdown } from './Markdown';
 import { unitStatusMeta } from './unitStatus';
@@ -247,18 +248,26 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                             storage === null ? (
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
-                                <pre className="min-h-0 flex-1 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
-                                    {JSON.stringify({ task_batches: storage.batches, task_units: storage.units }, null, 2)}
-                                </pre>
+                                // 2026-12-16 用户：存储 / 上下文原文都给「编辑器质感」（行号 + 缩进导轨 + 折叠），
+                                // 与 TraceLedger 同一套 CodePane，不再裸 <pre>
+                                <CodePane
+                                    text={JSON.stringify(
+                                        { task_batches: storage.batches, task_units: storage.units },
+                                        null,
+                                        2,
+                                    )}
+                                    empty="库里没有这两张表的行。"
+                                    height="min-h-0 flex-1"
+                                />
                             )
                         ) : textView === null ? (
                             <div className="text-muted-foreground">读取中…</div>
-                        ) : textView.text === '' ? (
-                            <div className="text-muted-foreground">还没有工作：这一节不注入（整段缺席，不是空节）。</div>
                         ) : (
-                            <pre className="min-h-0 flex-1 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs leading-relaxed whitespace-pre text-foreground">
-                                {textView.text}
-                            </pre>
+                            <CodePane
+                                text={textView.text}
+                                empty="还没有工作：这一节不注入（整段缺席，不是空节）。"
+                                height="min-h-0 flex-1"
+                            />
                         )}
                     </div>
                 ) : loading ? (
