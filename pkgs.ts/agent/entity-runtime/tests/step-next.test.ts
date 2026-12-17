@@ -153,7 +153,11 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
             mockStream: (call) => {
                 if (h.modelCalls.length === 1 && call === 0) {
                     return toolCalls([
-                        { id: 'c1', name: 'step_next', input: { instruction: '复审刚写的代码，找 bug' } },
+                        {
+                            id: 'c1',
+                            name: 'step_next',
+                            input: { instruction: '复审刚写的代码，找 bug', note: '本轮没按计划建 worktree（路径依赖断了）' },
+                        },
                     ]);
                 }
                 return sayAndStop('这一轮收尾了');
@@ -189,7 +193,12 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
         expect(notices[0]).toMatchObject({
             scope: 'self',
             target: { recipients: [BOT_A.id] },
-            data: { kind: 'step-next', text: '复审刚写的代码，找 bug', botId: BOT_A.id },
+            data: {
+                kind: 'step-next',
+                text: '复审刚写的代码，找 bug',
+                botId: BOT_A.id,
+                note: '本轮没按计划建 worktree（路径依赖断了）',
+            },
         });
 
         // 下一轮 prompt：instruction 落在 notify 段（kind: step-next），chat 里没有它
@@ -211,7 +220,12 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
         expect(notifyItems.find((item) => item['kind'] === 'step-next')).toMatchObject({
             kind: 'step-next',
             text: '复审刚写的代码，找 bug',
+            note: '本轮没按计划建 worktree（路径依赖断了）',
         });
+        // 受理回执带额度：第一轮 n=1、left=11（MAX 12）——工具结果进了 transcript，模型下一轮看得到
+        const secondPrompt = JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {}).replaceAll('\\"', '"');
+        expect(secondPrompt).toMatch(/"n":\s*1/);
+        expect(secondPrompt).toMatch(/"left":\s*11/);
         const chatItems = envelopes.flatMap((parsed) =>
             Array.isArray(parsed['chat']) ? (parsed['chat'] as Array<Record<string, unknown>>) : [],
         );

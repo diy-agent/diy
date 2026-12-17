@@ -146,7 +146,7 @@ export const ChatItemSchema = z
  */
 export const NotifyItemSchema = z
     .object({
-        kind: z.string().describe('事件类型：compact（会话压缩）/ job-done（后台进程结束）'),
+        kind: z.string().describe('事件类型：compact（会话压缩）/ job-done（后台进程结束）/ step-next（自己安排的下一轮）'),
         text: z.string().optional().describe('一行摘要（可省：compact 用 summary / source，job-done 用排障字段）'),
         // ── kind=compact（##442 最大精简：只有 source + summary） ──
         source: z.string().optional().describe('compact：llm.jsonl 绝对路径（逐行 = 一条消息）'),
@@ -160,6 +160,8 @@ export const NotifyItemSchema = z
         command: z.string().optional().describe('job-done：启动命令首行'),
         tail: z.string().optional().describe('job-done：输出尾部（最多 20 行）'),
         truncatedBytes: z.number().optional().describe('job-done：tail 之前被截掉的字节数'),
+        // ── kind=step-next ──
+        note: z.string().optional().describe('step-next：调用方给的偏离 / 受阻 / 已知问题备注（可选）'),
     })
     .describe('一条机器事件（UI 可见）');
 

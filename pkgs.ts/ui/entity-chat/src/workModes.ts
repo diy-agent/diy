@@ -1,54 +1,82 @@
-// workModes.ts —— 输入框的「工作方式」：给消息附一份工作规范（持续工作 / step_next 循环）。
+// workModes.ts —— 输入框的「工作方式」：引擎只提供 step_next 机制，规范来自**外部**。
 //
-// 为什么在 UI 拼文本而不是加协议字段（2026-12-17 第一版）：
-//   · 它只是**一段给模型读的规范**，与用户原话一起作为同一条人话发出去 —— 后端 / 协议 /
-//     落库全都不动，选错方式、切回普通对话都没有任何副作用；
-//   · 想换别的规范就加一条表项（`id` / 标题 / 一句话说明 / `instruction`）。
-// 代价：用户气泡里也能看见这段规范（它就是发出去的正文），第一版接受。
+// 2026-12-17 用户裁：真正的形态是「我们提供引擎，由外部规则（skill / 文本）驱动」——
+// 于是这里**不再内置业务流程模板**，只留三种来源：
+//   · 普通对话：原样发送（默认）；
+//   · 技能：选一个 skill，发送时把 `/skill:<名>` 顶在最前面 —— 服务端 `expandSkillCommand`
+//     会把 SKILL.md 全文展开成 `<skill …>` 块交给模型（既有通道，见 apps/diy2/server/app.ts）；
+//   · 自定义规范：一段文本接在用户原文后面（本地 per-chat 持久化）。
+// 引擎侧的 step_next 工具描述 / toolsHint 也只讲机制（一轮一步 + action contract + note），
+// 不含「开发→复审→交付」这类具体业务步骤。
 
-export interface WorkMode {
-    readonly id: string;
-    /** 底栏 chip 上显示的名字 */
-    readonly label: string;
-    /** 菜单里的一行说明「这种工作方式是什么样的」 */
-    readonly summary: string;
-    /** 随消息附上的工作规范；缺省 = 普通对话，不加任何东西 */
-    readonly instruction?: string;
-}
+export type WorkModeState =
+    | { kind: 'normal' }
+    | { kind: 'skill'; skill: string }
+    | { kind: 'custom'; text: string };
 
-export const WORK_MODES: readonly WorkMode[] = [
-    {
-        id: 'normal',
-        label: '普通对话',
-        summary: '照常对话；这一轮答完就等你接下句',
-    },
-    {
-        id: 'dev-review',
-        label: 'Agent 开发 / 自我复审',
-        summary: '开发 → 自我复审 → 交付，每轮一步、做完自己安排下一轮',
-        instruction: [
-            '【工作方式：Agent 开发 / 自我复审】',
-            '按这个规范分轮做，每次只做当前一步：',
-            '1. 开发：按上面的用户要求实现。',
-            '2. 自我复审：检查刚做的开发成果（读 diff、跑测试），找出 bug 与遗漏并修复；问题大就退回开发。',
-            '3. 交付：复审没问题后创建 PR 或合并；有遗留问题回到上一步。',
-            '每做完一步、整个要求还没完成时，调用 step_next 工具（instruction 写清下一轮具体要做什么），',
-            '它会结束本轮并再激活你继续下一轮（同一个会话，上下文都在）。',
-            '全部完成就直接汇报，不要再调用 step_next；需要用户决定时用 ask。',
-        ].join('\n'),
-    },
-];
+export const NORMAL_WORK_MODE: WorkModeState = { kind: 'normal' };
 
-/** 按 id 取一种；未知 id 退回普通对话（不抛错：UI 状态可能是旧的） */
-export function workModeOf(id: string): WorkMode {
-    return WORK_MODES.find((mode) => mode.id === id) ?? WORK_MODES[0]!;
+/** chip 上的名字 */
+export function workModeLabel(state: WorkModeState): string {
+    if (state.kind === 'skill') return `技能：${state.skill}`;
+    if (state.kind === 'custom') return '自定义规范';
+    return '普通对话';
 }
 
 /**
- * 发送时的正文：有工作规范就把它接在**用户原文后面**（原文在前，人先读得懂自己说了什么）。
- * 普通对话原样返回（不动一个字节）。
+ * 拼出**真正发出去的正文**。
+ *   · 普通对话：原样（不动一个字节）；
+ *   · 技能：`/skill:<名> <原文>` —— 命令必须在最前（服务端按 `^/skill:` 匹配展开）；
+ *   · 自定义：原文在前、规范在后（人先看懂自己说了什么）；空白规范当普通对话。
  */
-export function withWorkMode(mode: WorkMode, text: string): string {
-    if (mode.instruction === undefined) return text;
-    return `${text}\n\n${mode.instruction}`;
+export function applyWorkMode(state: WorkModeState, input: string): string {
+    if (state.kind === 'skill') return `/skill:${state.skill} ${input}`;
+    if (state.kind === 'custom') {
+        const rule = state.text.trim();
+        return rule === '' ? input : `${input}\n\n${rule}`;
+    }
+    return input;
+}
+
+// ── 持久化（localStorage，按房间）────────────────────────────
+
+const STORAGE_PREFIX = 'diy2.workMode.';
+
+function storageOf(): Storage | undefined {
+    try {
+        return globalThis.localStorage;
+    } catch {
+        return undefined;
+    }
+}
+
+/** 读这个房间上次选的工作方式；没有 / 坏数据 ⇒ 普通对话（不抛错） */
+export function loadWorkMode(chatId: string, storage: Storage | undefined = storageOf()): WorkModeState {
+    try {
+        const raw = storage?.getItem(STORAGE_PREFIX + chatId);
+        if (raw === null || raw === undefined) return NORMAL_WORK_MODE;
+        const parsed = JSON.parse(raw) as Partial<{ kind: string; skill: string; text: string }>;
+        if (parsed.kind === 'skill' && typeof parsed.skill === 'string' && parsed.skill !== '') {
+            return { kind: 'skill', skill: parsed.skill };
+        }
+        if (parsed.kind === 'custom' && typeof parsed.text === 'string' && parsed.text.trim() !== '') {
+            return { kind: 'custom', text: parsed.text };
+        }
+    } catch {
+        // 存储不可用 / JSON 坏了：退回默认，不拖累发送
+    }
+    return NORMAL_WORK_MODE;
+}
+
+/** 存这个房间的工作方式（普通对话 = 删 key，不占地方） */
+export function saveWorkMode(chatId: string, state: WorkModeState, storage: Storage | undefined = storageOf()): void {
+    try {
+        if (state.kind === 'normal') {
+            storage?.removeItem(STORAGE_PREFIX + chatId);
+            return;
+        }
+        storage?.setItem(STORAGE_PREFIX + chatId, JSON.stringify(state));
+    } catch {
+        // 存不下（隐私模式 / 配额满）：本次会话仍然生效，只是刷新不回填
+    }
 }

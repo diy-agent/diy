@@ -158,7 +158,16 @@ export interface CompressHost {
  * 所以拒绝时模型还在这一轮里，看得到这句话、自己决定收尾还是汇报（每轮一次 / 达上限
  * 都走这条）。
  */
-export type NextTurnOutcome = { ok: true; itemId: string } | { ok: false; error: string };
+export type NextTurnOutcome =
+    | {
+          ok: true;
+          itemId: string;
+          /** 这是这条连续链的第几轮（1 起）：模型据此知道自己是第几次自动推进 */
+          n: number;
+          /** 本轮之后还剩几次自动推进额度（到 0 后下一次会被拒） */
+          left: number;
+      }
+    | { ok: false; error: string };
 
 /**
  * 宿主回调：把「下一轮做什么」排进这个成员自己的队列（当前轮结束后自动再激活一轮）。
@@ -168,7 +177,7 @@ export type NextTurnOutcome = { ok: true; itemId: string } | { ok: false; error:
  * 若这里 `await` 下一轮的 promise 就成了死锁（当前轮等工具返回、下一轮等当前轮结束）。
  */
 export interface NextTurnHost {
-    schedule(input: { instruction: string }): NextTurnOutcome;
+    schedule(input: { instruction: string; note?: string }): NextTurnOutcome;
 }
 
 // ── 装配参数（buildChatTools 的入参）──────────────────────────

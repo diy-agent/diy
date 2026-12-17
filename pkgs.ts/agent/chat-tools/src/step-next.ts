@@ -18,12 +18,21 @@ export function stepNextTool(host: NextTurnHost) {
     return tool({
         description:
             '安排下一轮工作：当前这一轮做完了，但用户要的事还没完时调用。\n' +
-            'instruction 写清下一轮要做什么（一句话：刚做完什么、下一步做什么 / 查什么）。\n' +
-            '**受理后当前这一轮立即结束**，系统会带着这条 instruction 再激活你（同一个会话，上下文都在）。\n' +
+            'instruction 写成行动契约（三四句话）：① 下一轮做什么（带路径 / 命令 / 标识）；' +
+            '② 通过 / 不通过的硬判据（怎么验）；③ 通过去哪、不通过退回哪。\n' +
+            '本轮有偏离 / 受阻 / 遗留问题就写进 note（会随 instruction 一起带进下一轮）。\n' +
+            '**受理后当前这一轮立即结束**，系统会带着这条 instruction 再激活你（同一个会话，上下文都在）；' +
+            '回执里有 n / left（第几轮、还剩几次额度）。\n' +
             '整个要求都完成了就不要调用（直接汇报结果）；需要用户决定用 ask，不要用这个。',
         inputSchema: z.object({
-            instruction: z.string().min(1).describe('下一轮要做的具体工作'),
+            instruction: z.string().min(1).describe('下一轮要做的具体工作（做什么 + 硬判据 + 通过/退回去向）'),
+            note: z
+                .string()
+                .min(1)
+                .optional()
+                .describe('本轮偏离 / 受阻 / 已知问题的备注（可选，随 instruction 带进下一轮）'),
         }),
-        execute: async ({ instruction }) => host.schedule({ instruction }),
+        execute: async ({ instruction, note }) =>
+            host.schedule({ instruction, ...(note === undefined ? {} : { note }) }),
     });
 }

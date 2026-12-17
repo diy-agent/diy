@@ -35,7 +35,7 @@ import * as React from 'react';
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
 import { WorkModeChip } from '../../components/WorkModeChip';
-import { workModeOf, withWorkMode } from '../../workModes';
+import { applyWorkMode, loadWorkMode, saveWorkMode, type WorkModeState } from '../../workModes';
 
 import {
     buildTimeline,
@@ -70,6 +70,12 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -93,6 +99,7 @@ import {
     useMessageScroller,
     Marker,
     MarkerContent,
+    Textarea,
 } from '@diy-agent/ui-shadcn';
 
 import { toYamlDisplay } from '../../lib/yaml';
@@ -1340,11 +1347,28 @@ function Composer({
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
     /**
-     * 工作方式（只在 UI 记，缺省普通对话）：选中后发送时把工作规范接在正文后面
-     * （`workModes.ts`）—— 后端 / 协议不动；切回普通对话后原样发送。
+     * 工作方式（本地状态，按房间持久化）：引擎只给 step_next，规范来自外部 —
+     * 选 skill（发 `/skill:<名>` 由服务端展开 SKILL.md）或自定义一段文本（贴文末）。
      */
-    const [workModeId, setWorkModeId] = React.useState('normal');
-    const workMode = workModeOf(workModeId);
+    const [workMode, setWorkMode] = React.useState<WorkModeState>(() => loadWorkMode(chatId));
+    React.useEffect(() => {
+        setWorkMode(loadWorkMode(chatId));
+    }, [chatId]);
+    const updateWorkMode = (next: WorkModeState): void => {
+        setWorkMode(next);
+        saveWorkMode(chatId, next);
+    };
+    const [customOpen, setCustomOpen] = React.useState(false);
+    const [customDraft, setCustomDraft] = React.useState('');
+    const openCustomEditor = (): void => {
+        setCustomDraft(workMode.kind === 'custom' ? workMode.text : '');
+        setCustomOpen(true);
+    };
+    const saveCustomEditor = (): void => {
+        const rule = customDraft.trim();
+        updateWorkMode(rule === '' ? { kind: 'normal' } : { kind: 'custom', text: rule });
+        setCustomOpen(false);
+    };
     /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
@@ -1498,8 +1522,8 @@ function Composer({
         // 空正文 + 有附件是合法的（贴一张图什么都不打）
         if (text === '' && attachments.refs === undefined) return;
         setSubmitting(true);
-        // 工作规范接在原文后面（普通对话原样；草稿比对的仍是用户打的原文，不含规范）
-        const outgoing = withWorkMode(workMode, text);
+        // 工作方式拼正文（普通原样 / 技能置顶 `/skill:` / 自定义贴文末）；草稿比对的仍是用户原文
+        const outgoing = applyWorkMode(workMode, text);
         // 发送成功才清草稿与附件；失败两者都留着（用户能重发，不用重新贴一遍）
         void conversation
             .send(outgoing, attachments.refs)
@@ -1752,13 +1776,43 @@ function Composer({
                         <div className="flex w-full flex-wrap items-center gap-1">
                             <WorkModeChip
                                 value={workMode}
-                                onChange={(mode) => setWorkModeId(mode.id)}
+                                skills={skills}
+                                onChange={updateWorkMode}
+                                onEditCustom={openCustomEditor}
                             />
                             {extras}
                         </div>
                     </InputGroupAddon>
                 </InputGroup>
             </div>
+            <Dialog
+                open={customOpen}
+                onOpenChange={(open) => {
+                    if (!open) setCustomOpen(false);
+                }}
+            >
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>自定义工作规范</DialogTitle>
+                        <DialogDescription>
+                            这段文字会接在你发的消息后面交给模型当工作规范（分步、判据、退回规则……）。留空保存 = 普通对话。
+                        </DialogDescription>
+                    </DialogHeader>
+                    <Textarea
+                        value={customDraft}
+                        onChange={(event) => setCustomDraft(event.target.value)}
+                        rows={8}
+                        placeholder="例：每轮只做一步……"
+                        className="min-h-32 text-xs"
+                    />
+                    <DialogFooter>
+                        <Button variant="ghost" onClick={() => setCustomOpen(false)}>
+                            取消
+                        </Button>
+                        <Button onClick={saveCustomEditor}>保存</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

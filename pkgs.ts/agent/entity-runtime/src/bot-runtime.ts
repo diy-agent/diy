@@ -1808,7 +1808,8 @@ export class BotRuntime {
                       compress: this.compressHostFor(botId),
                       // 下一轮（step_next）：受理判据 + notice + 投递都在宿主这边（同 bot、同会话、新 turnId）
                       nextTurn: {
-                          schedule: (input: { instruction: string }) => this.scheduleNextTurn(botId, input.instruction),
+                          schedule: (input: { instruction: string; note?: string }) =>
+                              this.scheduleNextTurn(botId, input.instruction, input.note),
                       },
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
@@ -1961,9 +1962,10 @@ export class BotRuntime {
                 '也不要在正文里列选项让用户挑——那些都会被大段输出淹没。' +
                 'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。',
             step_next:
-                '**一轮只做一步、做完自己排下一轮**：用户要的事分阶段（如 开发 → 自我复审 → 交付）' +
-                '或一轮做不完时，每做完当前这一步就调 `step_next({instruction:"下一轮要做的具体工作"})` —— ' +
-                '受理后本轮立刻结束，系统会带着这条 instruction 再激活你（同会话，上下文都在）。' +
+                '**一轮只做一步、做完自己排下一轮**：用户要的事分多步（规范可来自用户消息 / 技能 / 你自己在前一轮定的计划）时，' +
+                '每做完当前一步就调 `step_next({instruction, note?})` —— 受理后本轮立刻结束，系统带着 instruction 再激活你（同会话，上下文都在）。' +
+                'instruction 写成行动契约：下一轮做什么（带路径 / 命令 / 标识）+ 通过·不通过的硬判据 + 通过去哪、不通过退回哪；' +
+                '本轮有偏离 / 受阻 / 遗留问题写进 note。回执里的 left 是剩余自动推进额度。' +
                 '整个要求都完成就直接汇报，**不要**为凑循环调它；需要用户决定用 ask；普通问答不要用。',
         };
         // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
@@ -2542,7 +2544,7 @@ export class BotRuntime {
      * 已知缺口（2026-12-17 评审）：崩溃恢复不会重投这条 —— notice 条目不在 `textOf` 认可的 chat
      * 条目里（`db.ts::textOf` 只认 `type==='chat'`），窗口只到下一轮起跑前；丢了人说一句「继续」。
      */
-    private scheduleNextTurn(botId: string, instruction: string): NextTurnOutcome {
+    private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
         const bot = this.botWithId(botId);
         const engine = this.engineOf(botId);
         // 正在跑的那一轮：用引擎的 activeTurn（不是 currentTurnOf —— 下面 newTurn 会把它换成下一轮）
@@ -2563,6 +2565,7 @@ export class BotRuntime {
             };
         }
         const turn = this.newTurn(botId);
+        const n = used + 1;
         const now = this.deps.now?.() ?? Date.now();
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
@@ -2577,23 +2580,25 @@ export class BotRuntime {
             source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
             scope: 'self',
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
-            data: { text: instruction, kind: 'step-next', botId },
+            // `note`（可选）= 调用方给的偏离 / 受阻 / 遗留备注：落 notice（界面拼在 instruction 后）也进下一轮 notify
+            data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
         this.stepNextTurnOf.set(botId, running.turnId);
-        this.stepNextChain.set(botId, used + 1);
+        this.stepNextChain.set(botId, n);
         void this.sessionOf(bot)
             .post({
                 messageId: notice.id,
                 turn,
                 kind: 'system',
                 text: instruction,
-                notify: { kind: 'step-next', text: instruction },
+                notify: { kind: 'step-next', text: instruction, ...(note === undefined ? {} : { note }) },
             })
             .catch((e: unknown) => {
                 console.warn(`[step-next] 下一轮投递失败 turn=${turn.turnId}:`, e);
             });
-        return { ok: true, itemId: notice.id };
+        // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
+        return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
     }
 }
 

@@ -107,8 +107,14 @@ export interface TurnSettle {
  * 注意 `endFooterOf(completed)` 返回 undefined（页脚不说话），但结算行**要**说「完成」：
  * 那是"这一轮到此为止"的分界，没有它，用户看到的就是一段话孤零零停在那里。
  */
-export function turnSettleOf(turn: { endedAt?: number; reason?: TurnEndReason } | undefined): TurnSettle | undefined {
+export function turnSettleOf(
+    turn: { endedAt?: number; reason?: TurnEndReason; handedOff?: boolean } | undefined,
+): TurnSettle | undefined {
     if (turn?.endedAt === undefined) return undefined;
+    // step_next 交接：这一轮正常结束、已安排下一轮 —— 别写「完成」，那会读成「整个活干完了」
+    if (turn.handedOff === true && (turn.reason === undefined || turn.reason.type === 'completed')) {
+        return { label: '已交接下一轮', tone: 'muted' };
+    }
     const footer = endFooterOf(turn.reason);
     return footer ?? { label: '完成', tone: 'muted' };
 }
