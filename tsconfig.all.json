@@ -53,6 +53,9 @@
       "path": "pkgs.ts/agent/agent-runtime"
     },
     {
+      "path": "pkgs.ts/agent/agent-client"
+    },
+    {
       "path": "pkgs.ts/agent/attachment"
     },
     {
@@ -63,6 +66,9 @@
     },
     {
       "path": "pkgs.ts/ui/chat-core"
+    },
+    {
+      "path": "pkgs.ts/ui/agent-ui"
     },
     {
       "path": "pkgs.ts/ui/chat-transport-rpc"
