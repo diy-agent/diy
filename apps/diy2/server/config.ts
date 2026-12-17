@@ -26,6 +26,8 @@
 // 因为这三条都是「错了不会报错，只会静默用错数据」的类型。
 
 import { DEFAULT_BUDGET } from '@diy-agent/agent';
+
+import { DEFAULT_CONTENT_RETENTION, type ContentRetentionPolicy } from './retention';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, userInfo } from 'node:os';
@@ -117,6 +119,8 @@ export interface Diy2Config {
     webDir: string | undefined;
     /** 启动时自动恢复未投递消息：auto = 恢复；off = 不恢复（**缺省**，2026-12-16 用户裁「禁止自动启动会话」） */
     resume: ResumeMode;
+    /** 业务存储执行内容的清理策略（`<home>/retention.json`；#15） */
+    retention: ContentRetentionPolicy;
     /**
      * 数据根本身就是生产根（`isProdHome`）。
      *
@@ -475,6 +479,7 @@ export async function resolveConfig(opts?: {
         workDir: opts?.launchDir ?? process.cwd(),
         webDir,
         resume: resolveResume({ mode, home, explicit: overrides.resume }),
+        retention: { ...DEFAULT_CONTENT_RETENTION, ...(await retentionOverridesOf(home)) },
         homeIsProd: isProdHome(home),
         portDrift: mode !== 'production',
         traceSampleAll: mode !== 'production',
@@ -546,6 +551,28 @@ async function compactOverridesOf(home: string): Promise<{ keepTurns?: number; t
                 ? { keepTurns: Math.floor(keep) }
                 : {}),
         };
+    } catch {
+        return {};
+    }
+}
+
+
+/**
+ * `<home>/retention.json` 的执行内容清理覆盖项（#15；策略可配置）。
+ * 读失败 / 非法值一律回缺省（清理策略不该挡住启动）。
+ */
+async function retentionOverridesOf(home: string): Promise<Partial<ContentRetentionPolicy>> {
+    try {
+        const raw = await readFile(join(home, 'retention.json'), 'utf8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const out: Partial<ContentRetentionPolicy> = {};
+        const idle = parsed['archiveIdleDays'];
+        if (typeof idle === 'number' && Number.isFinite(idle) && idle > 0) out.archiveIdleDays = Math.floor(idle);
+        const tool = parsed['toolKeepDays'];
+        if (typeof tool === 'number' && Number.isFinite(tool) && tool >= 0) out.toolKeepDays = Math.floor(tool);
+        const interval = parsed['sweepIntervalHours'];
+        if (typeof interval === 'number' && Number.isFinite(interval) && interval > 0) out.sweepIntervalHours = interval;
+        return out;
     } catch {
         return {};
     }

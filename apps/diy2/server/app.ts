@@ -52,7 +52,7 @@ import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
 import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
-import { pruneDebugLogs } from './retention';
+import { pruneDebugLogs, sweepExecutionRetention, type ExecutionSweepResult } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
@@ -1487,6 +1487,8 @@ export interface Diy2App {
      */
     /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
     resume: () => Promise<void>;
+    /** 跑一遍业务存储执行内容的清理（#15；entry 启动 + 定时调） */
+    sweepRetention: () => Promise<ExecutionSweepResult>;
     /**
      * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
      * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
@@ -3147,6 +3149,7 @@ export async function createDiy2App(opts: {
     return {
         handle,
         resume,
+        sweepRetention: () => sweepExecutionRetention({ home: config.home, store, policy: config.retention }),
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,
