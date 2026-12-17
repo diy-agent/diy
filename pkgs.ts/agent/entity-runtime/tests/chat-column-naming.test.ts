@@ -19,9 +19,9 @@ describe('chat 列命名统一（迁移 122）', () => {
                 .get() as { sql: string };
             expect(openOne.sql).toContain('chat_id');
             expect(openOne.sql).not.toContain('entity_id');
-            // chat_asks_entity 是 116 留下的索引名（含 entity_id 字样），但定义已指向 chat_id
+            // 124 起索引名也跟着列名统一（chat_asks_entity → chat_asks_chat）
             const asksIdx = store.db
-                .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='chat_asks_entity'")
+                .prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='chat_asks_chat'")
                 .get() as { sql: string };
             expect(asksIdx.sql).toContain('chat_id');
         } finally {

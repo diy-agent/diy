@@ -59,23 +59,37 @@ function parseJson<T>(raw: unknown): T | undefined {
     }
 }
 
+/** 状态表的「最后一步上下文占用」列名：124 起是 context_usage，老库/迁移途中还是 last_usage */
+function contextUsageColumn(db: DatabaseSync, table: string): string {
+    try {
+        const cols = new Set(
+            (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
+        );
+        return cols.has('context_usage') ? 'context_usage' : 'last_usage';
+    } catch {
+        return 'last_usage';
+    }
+}
+
 export function readBotSessionState(
     db: DatabaseSync,
     botId: string,
     tables: SessionTableNames = SESSION_TABLES,
 ): BotSessionStateRow | undefined {
+    const usageCol = contextUsageColumn(db, tables.state);
     const row = db
         .prepare(
-            `SELECT turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage FROM ${tables.state} WHERE bot_id = ?`,
+            `SELECT turn, collapsed, closed_turn_id, log_seqs, ${usageCol}, open_usage FROM ${tables.state} WHERE bot_id = ?`,
         )
         .get(botId) as Record<string, unknown> | undefined;
     if (row === undefined) return undefined;
+    const parsedUsage = parseJson<unknown>(row[usageCol]);
     return {
         turn: Number(row['turn'] ?? 0),
         collapsed: Number(row['collapsed'] ?? 0),
         ...(typeof row['closed_turn_id'] === 'string' ? { closedTurnId: row['closed_turn_id'] } : {}),
         logSeqs: parseJson<Record<string, number>>(row['log_seqs']) ?? {},
-        ...(parseJson<unknown>(row['last_usage']) === undefined ? {} : { usage: parseJson<unknown>(row['last_usage']) }),
+        ...(parsedUsage === undefined ? {} : { usage: parsedUsage }),
         ...(parseJson<TurnUsageTotal>(row['open_usage']) === undefined
             ? {}
             : { openUsage: parseJson<TurnUsageTotal>(row['open_usage']) }),
@@ -89,15 +103,16 @@ export function writeBotSessionState(
     state: BotSessionStateRow,
     tables: SessionTableNames = SESSION_TABLES,
 ): void {
+    const usageCol = contextUsageColumn(db, tables.state);
     db.prepare(
-        `INSERT INTO ${tables.state} (bot_id, turn, collapsed, closed_turn_id, log_seqs, last_usage, open_usage, updated_at)
+        `INSERT INTO ${tables.state} (bot_id, turn, collapsed, closed_turn_id, log_seqs, ${usageCol}, open_usage, updated_at)
          VALUES (?,?,?,?,?,?,?,?)
          ON CONFLICT(bot_id) DO UPDATE SET
              turn = excluded.turn,
              collapsed = excluded.collapsed,
              closed_turn_id = excluded.closed_turn_id,
              log_seqs = excluded.log_seqs,
-             last_usage = excluded.last_usage,
+             ${usageCol} = excluded.${usageCol},
              open_usage = excluded.open_usage,
              updated_at = excluded.updated_at`,
     ).run(

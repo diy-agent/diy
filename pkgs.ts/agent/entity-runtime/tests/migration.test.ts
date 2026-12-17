@@ -753,7 +753,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     ];
     const indexes: Array<[string, string]> = [
         ['artifacts_unit', 'work_artifacts_unit'],
-        ['asks_entity', 'chat_asks_entity'],
+        ['asks_entity', 'chat_asks_chat'],
         ['bot_messages_bot', 'agent_session_messages_bot'],
         ['bot_messages_source', 'agent_session_messages_source'],
         ['bots_domain', 'agent_bots_domain'],
@@ -765,20 +765,28 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['items_interrupted', 'chat_entries_interrupted'],
         ['items_item_id', 'chat_entries_item_id'],
         ['entity_links_to', 'work_links_to'],
-        ['journal_bot_id', 'work_journal_bot_id'],
+        ['journal_bot_id', 'work_journal_chat'],
         ['task_batches_one_active', 'work_batches_one_active'],
         ['task_batches_task', 'work_batches_task'],
         ['task_units_number', 'work_units_number'],
         ['task_units_task', 'work_units_task'],
         ['tasks_project', 'work_tasks_project'],
-        ['turns_entity', 'agent_turns_entity'],
+        ['turns_entity', 'agent_turns_chat'],
         ['turns_open_one', 'agent_turns_open_one'],
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage')").run();
     rollbackChatEntriesColumns(db);
     rollbackChatColumnNames(db);
+    if (has('agent_session_state')) {
+        const cols = new Set(
+            (db.prepare('PRAGMA table_info(agent_session_state)').all() as Array<{ name: string }>).map((c) => c.name),
+        );
+        if (cols.has('context_usage') && !cols.has('last_usage')) {
+            db.exec('ALTER TABLE agent_session_state RENAME COLUMN context_usage TO last_usage');
+        }
+    }
     for (const [oldName, newName] of tables) {
         if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
     }
