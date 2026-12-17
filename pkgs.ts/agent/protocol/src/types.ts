@@ -330,9 +330,11 @@ export interface CompactCostForecast {
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
  * 2026-12-17 用户裁（修订）：**核算时不单独显示摘要消耗** —— 预估分两段：
- *   · `compress`：压缩成本预估 —— 当前选项整次压缩动作的输入合计
- *     （找回记忆 = 折叠 + 自查请求 1 次；摘要 = 写摘要 + 收尾 2 次全上下文请求）；
- *   · `after`：压缩后成本预估 —— 压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区）。
+ *   · `compress`：压缩成本预估 —— 执行当前选项这一下的花费：
+ *     - 找回记忆：折叠（$0）+ 保留轮次（缓存失效 → 全价）+ 紧接着的自查多步查询
+ *       （按生产日志案例估：6 步合计输入 196,481 tok / cacheRead 168,704 / 输出 1,963）；
+ *     - 摘要：写摘要 + 同轮收尾回复（2 次全上下文请求）；
+ *   · `after`：压缩后成本预估 —— 压缩后下一请求的预测（= `nextTokens` 的两档成本）。
  *   · `noCompress`：不压缩下一请求（保留在协议里供对比/其他消费方；界面已不再展示）。
  * 口径与真压缩同源（`TurnEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
  * 估算；fixedTokens = 每请求固定开销（system + tools）—— 每次请求都带，不带它会把成本算成 $0。
@@ -349,7 +351,7 @@ export interface CompactEstimate {
     fixedTokens: number;
     /** 不压缩：下一请求的预测（界面已不再展示，保留供对比） */
     noCompress: CompactCostForecast;
-    /** 压缩成本预估：当前压缩选项整次压缩动作的输入合计 */
+    /** 压缩成本预估：执行当前选项这一下的花费（找回记忆 = 保留轮次 + 自查多步预估；摘要 = 2 次全上下文请求） */
     compress: CompactCostForecast;
     /** 压缩后成本预估：压缩后下一请求的预测（= nextTokens 的两档成本） */
     after: CompactCostForecast;

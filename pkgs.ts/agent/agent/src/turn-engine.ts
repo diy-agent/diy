@@ -910,14 +910,13 @@ export class TurnEngine {
      *
      * 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗** ——
      * 预估分两段（`compress` / `after`，另保留 `noCompress` 供对比）：
-     *   · `compress`：压缩成本 —— 压缩那一下本身的 LLM 输入合计：
-     *       - 找回记忆（不摘要）：折叠纯计算，不调 LLM → 0 tok / $0；
+     *   · `compress`：压缩成本 —— 执行当前选项这一下的花费：
+     *       - 找回记忆（不摘要）：折叠本身不调 LLM（$0），但压完会立刻叫醒 bot 做自查
+     *         （一整个多步轮）—— 保留轮次（缓存已失效 → 全价）+ 自查多步预估值
+     *         （按生产日志案例估，见 `SELFCHECK_SAMPLE_*`）；
      *       - 摘要：先叫醒 bot 写检查点（旧全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
      *         （折叠下轮生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求；
-     *   · `after`：压缩后成本：
-     *       - 找回记忆：保留轮次（缓存已失效 → 全价）+ 紧接着的自查多步查询（按日志案例
-     *         turn-mxr5xzfx 的 6 步合计 196,481 输入 tok 估）；
-     *       - 摘要：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区）。
+     *   · `after`：压缩后下一请求的输入（固定开销 + 折叠说明/摘要 + 保留区；两档成本 = `nextTokens`）。
      *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
      * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
      * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 给区间，不给单点。
@@ -954,10 +953,11 @@ export class TurnEngine {
             // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
             nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
         } else {
-            // 找回记忆：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）
+            // 找回记忆：折叠本身不调 LLM，但压完立刻叫醒 bot 自查（多步轮）——
+            // 保留轮次（缓存失效） + 自查多步预估值（日志案例，见下方 SELFCHECK_SAMPLE_*）
             const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
             nextTokens = compressedContextTokens + instructionTokens;
-            compressTokens = 0;
+            compressTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
         }
 
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
@@ -993,16 +993,19 @@ export class TurnEngine {
             );
         };
 
-        // 压缩后成本：
-        //   · 找回记忆 = 保留轮次（前缀变了 → 缓存失效，按全价）+ 紧接着的自查多步查询
-        //     （日志案例 turn-mxr5xzfx：6 步合计输入 196,481 tok，其中 cacheRead 168,704 /
-        //      非缓存 27,777、输出 1,963）；有缓存档按案例的真实 token 构成算（不是全命中）。
-        //   · 摘要 = 下一请求输入（按缓存命中/过期两档）。
+        // 压缩成本 / 压缩后成本：
+        //   · 找回记忆：压缩成本 = 保留轮次（前缀变了 → 缓存失效，按全价）+ 自查多步预估值
+        //     （生产日志案例：turn-mxr5xzfx 6 步合计输入 196,481 tok，其中 cacheRead 168,704 /
+        //      非缓存 27,777、输出 1,963；turn-mxrilmq2 4 步 189,225 tok，cacheRead 162,048 /
+        //      输出 2,649）；有缓存档按案例的真实 token 构成算（不是全命中）。
+        //     压缩后成本 = 下一请求（= nextTokens 两档）。
+        //   · 摘要：压缩成本 = 2 次全上下文请求；压缩后成本 = 下一请求（nextTokens 两档）。
+        let compress: CompactCostForecast;
         let after: CompactCostForecast;
         if (summarize) {
+            compress = forecastOf(compressTokens);
             after = forecastOf(nextTokens);
         } else {
-            const afterTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
             const sampleHit = costOfUsage(
                 SELFCHECK_SAMPLE_INPUT_TOKENS,
                 SELFCHECK_SAMPLE_CACHE_READ_TOKENS,
@@ -1010,12 +1013,13 @@ export class TurnEngine {
             );
             const retainedMiss = costOfTokens(retainedTokens, false);
             const cached = retainedMiss === undefined || sampleHit === undefined ? undefined : retainedMiss + sampleHit;
-            const uncached = costOfUsage(afterTokens, 0, SELFCHECK_SAMPLE_OUTPUT_TOKENS);
-            after = {
-                tokens: afterTokens,
+            const uncached = costOfUsage(compressTokens, 0, SELFCHECK_SAMPLE_OUTPUT_TOKENS);
+            compress = {
+                tokens: compressTokens,
                 ...(cached === undefined ? {} : { cached }),
                 ...(uncached === undefined ? {} : { uncached }),
             };
+            after = forecastOf(nextTokens);
         }
         return {
             tokens,
@@ -1023,7 +1027,7 @@ export class TurnEngine {
             foldTokens,
             fixedTokens,
             noCompress: forecastOf(noCompressTokens),
-            compress: forecastOf(compressTokens),
+            compress,
             after,
             nextTokens,
         };
@@ -2417,8 +2421,9 @@ function dropRetriedUserDuplicates(entries: TranscriptEntry[]): TranscriptEntry[
 
 /**
  * 找回记忆「紧接着的自查多步查询」样例 token 数（输入）：生产日志 turn-mxr5xzfx
- * （找回记忆压缩后 bot 自查，6 步 · 合计 input 196,481 tok · output 1,963 tok）。
- * 用户 2026-12-17：“搜一下日志找个案例 token 数进行预估即可”。
+ * （找回记忆压缩后 bot 自查，6 步 · 合计 input 196,481 tok · cacheRead 168,704 · output 1,963 tok）。
+ * 同类案例（2026-12-17 搜生产库）：turn-mxrilmq2（手动压缩 keep2）4 步 · 189,225 输入
+ * （cacheRead 162,048 / output 2,649）。用户 2026-12-17：“搜一下日志找个案例 token 数进行预估即可”。
  */
 const SELFCHECK_SAMPLE_INPUT_TOKENS = 196_481;
 /** 同案例里命中缓存读的输入 tokens（非缓存部分 = 196,481 - 168,704 = 27,777） */
