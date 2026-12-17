@@ -179,14 +179,15 @@ describe('压缩对比预测（compactEstimate）', () => {
         expect(estimate.noCompress.tokens).toBe(estimate.fixedTokens + estimate.tokens);
         expect(estimate.noCompress.cached).toBeCloseTo((estimate.noCompress.tokens * 0.02) / 1_000_000, 12);
         expect(estimate.noCompress.uncached).toBeCloseTo((estimate.noCompress.tokens * 0.1) / 1_000_000, 12);
-        // 找回记忆（不摘要）：retained 0，但压缩后仍有固定开销 + 说明/指令
+        // 找回记忆（不摘要）：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）
         expect(estimate.retainedTokens).toBe(0);
-        expect(estimate.compress.tokens).toBe(estimate.nextTokens);
-        expect(estimate.compress.tokens).toBeGreaterThan(estimate.fixedTokens);
-        expect(estimate.compress.cached).toBeCloseTo((estimate.compress.tokens * 0.02) / 1_000_000, 12);
-        expect(estimate.compress.uncached).toBeCloseTo((estimate.compress.tokens * 0.1) / 1_000_000, 12);
-        // 压缩后成本预估 = 压缩后下一请求（nextTokens）的两档
+        expect(estimate.compress.tokens).toBe(0);
+        expect(estimate.compress.cached).toBe(0);
+        expect(estimate.compress.uncached).toBe(0);
+        // 压缩后成本 = 紧接着的请求（nextTokens）的两档，> 固定开销 + 说明/指令
         expect(estimate.after.tokens).toBe(estimate.nextTokens);
+        expect(estimate.after.tokens).toBeGreaterThan(estimate.fixedTokens);
+        expect(estimate.after.cached).toBeCloseTo((estimate.nextTokens * 0.02) / 1_000_000, 12);
         expect(estimate.after.uncached).toBeCloseTo((estimate.nextTokens * 0.1) / 1_000_000, 12);
     });
 

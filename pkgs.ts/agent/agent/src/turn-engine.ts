@@ -851,14 +851,14 @@ export class TurnEngine {
      * 压缩成本预估（面板显示用，**零副作用**）。
      *
      * 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗** ——
-     * 只给两个场景的整体预测做对比（上下文 / 下一请求 / 历史花费曲线的未来点都读它）：
-     *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文；
-     *   · `compress`：当前压缩选项整次压缩动作的输入合计：
-     *       - 找回记忆（不摘要）：压缩已在受理时完成（纯计算 $0）→ 只有自查请求 1 次
-     *         （固定开销 + 保留区 + 折叠说明 + 自查指令）；
-     *       - 摘要：先叫醒 bot 写检查点（古全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
-     *         （折叠下一个生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求。
-     * 两场景各给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
+     * 预估分两段（`compress` / `after`，另保留 `noCompress` 供对比）：
+     *   · `compress`：压缩成本 —— 压缩那一下本身的 LLM 输入合计：
+     *       - 找回记忆（不摘要）：折叠纯计算，不调 LLM → 0 tok / $0；
+     *       - 摘要：先叫醒 bot 写检查点（旧全上下文 + 指令），调 compress 落盘后同一轮还要收尾回复
+     *         （折叠下轮生效 ⇒ 这一笔仍是旧全上下文 + 摘要/工具结果）—— 共 2 次全上下文请求；
+     *   · `after`：压缩后成本 —— 压缩后紧接着的下一请求输入（固定开销 + 折叠说明/摘要 + 保留区）。
+     *   · `noCompress`：不压缩，下一请求 = 固定开销 + 当前全部上下文。
+     * 各场景都给 tokens + 两档成本（缓存全命中 cacheRead 价 / 缓存全过期 input 全价，**含峰谷倍率**）。
      * 缓存 TTL 不可预测（实测同一次压缩两笔请求可 0% / 99.3% 命中）—— 给区间，不给单点。
      * `fixedTokens` 走 `instructionsOf` 与 runAgent 同一份 system 拼法 + 工具声明估算（以前没算它，
      * 保留 0 轮时把金额算成 $0）。全是估算（仅输入，不含输出），不是 provider 账单。
@@ -893,10 +893,11 @@ export class TurnEngine {
             // 压缩后的下一请求：保留区 + 折叠说明（含摘要正文）
             nextTokens = compressedContextTokens + SUMMARY_DRAFT_TOKENS;
         } else {
-            // 找回记忆：自查请求 1 次（固定开销 + 保留区 + 说明 + 自查指令）
+            // 找回记忆：压缩成本 = 折叠那一下（纯计算，不调 LLM → 0 tok / $0）；
+            // 花钱的是压缩后紧接着的自查请求（after = nextTokens，按有缓存/无缓存估）。
             const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
             nextTokens = compressedContextTokens + instructionTokens;
-            compressTokens = nextTokens;
+            compressTokens = 0;
         }
 
         // 房间没定模型时实际用的是数据根的 defaultModel —— 价目也按「真正会用到的那个模型」查
