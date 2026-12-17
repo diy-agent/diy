@@ -8,6 +8,7 @@
 //   · tool.call / tool.result → items 里 `tool-<callId>` 条目（status running → done/error；data 带 name/input/output）
 //   · ask              → items 里 `ask-<askId>` 条目（status pending）+ asks 列表（待回答）
 //   · notice           → items 里一条 notice 条目
+//   · context.usage    → contextUsage 字段（最后一步上下文占用 / 窗口大小）
 //   · text.delta       → streaming 字段（落定的文本由 runtime 发 item(bot)）
 
 import type {
@@ -18,6 +19,12 @@ import type {
     AgentSnapshot,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
+
+/** 上下文占用（context.usage 事件归约；还没收到过就 undefined） */
+export interface ContextUsage {
+    tokens?: number;
+    windowTokens?: number;
+}
 
 export interface ConversationState {
     threadId: string;
@@ -30,6 +37,8 @@ export interface ConversationState {
     streaming?: string;
     /** 还在等回答的提问（ask 事件并入；answerAsk 后移除） */
     asks: readonly AgentAskRequest[];
+    /** 上下文占用（context.usage 事件；压缩面板用） */
+    contextUsage?: ContextUsage;
 }
 
 export function emptyConversation(threadId: string): ConversationState {
@@ -170,6 +179,18 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
                 item.id === reasoningId && item.status === 'streaming' ? { ...item, status: 'done' as const } : item,
             );
             return { ...rest, items, running: false };
+        }
+        case 'context.usage': {
+            const prev = state.contextUsage;
+            const tokens = event.tokens ?? prev?.tokens;
+            const windowTokens = event.windowTokens ?? prev?.windowTokens;
+            return {
+                ...state,
+                contextUsage: {
+                    ...(tokens === undefined ? {} : { tokens }),
+                    ...(windowTokens === undefined ? {} : { windowTokens }),
+                },
+            };
         }
         case 'state':
             return { ...state, state: event.state };

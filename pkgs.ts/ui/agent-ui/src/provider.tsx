@@ -39,6 +39,8 @@ export interface AgentContextValue {
     stop(): Promise<void>;
     /** 回答一条挂起的提问（post ask.answer；本地立即标成已回答） */
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
+    /** 压缩上下文（post compact 命令；完成后拉快照替换旧 items） */
+    compact(options?: { keepTurns?: number }): Promise<void>;
 }
 
 const AgentContext = createContext<AgentContextValue | null>(null);
@@ -127,6 +129,24 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                     (event) => setConversation((prev) => applyAgentEvent(prev, event)),
                 );
                 setConversation((prev) => applyLocalAskAnswer(prev, askId, answer));
+            },
+            async compact(options?: { keepTurns?: number }): Promise<void> {
+                const keepTurns = options?.keepTurns;
+                await client.post(
+                    {
+                        threadId,
+                        ...(agentId === undefined ? {} : { agentId }),
+                        command: { type: 'compact', ...(keepTurns === undefined ? {} : { keepTurns }) },
+                    },
+                    (event) => setConversation((prev) => applyAgentEvent(prev, event)),
+                );
+                const snapshot = await client.snapshot(threadId);
+                setConversation((prev) => {
+                    const next = fromSnapshot(snapshot);
+                    return prev.contextUsage === undefined
+                        ? next
+                        : { ...next, contextUsage: prev.contextUsage };
+                });
             },
         }),
         [client, threadId, agentId, conversation, actions],

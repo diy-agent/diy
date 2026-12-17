@@ -11,6 +11,7 @@ export {
     emptyConversation,
     fromSnapshot,
     stepsOf,
+    type ContextUsage,
     type ConversationState,
 } from './reducer';
 export type { AgentStepInfo } from '@diy-agent/agent-protocol';
