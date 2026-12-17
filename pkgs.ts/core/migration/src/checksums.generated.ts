@@ -74,6 +74,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
+    'index-and-context-usage': 'f01b4849110ab265', /* 124-index-and-context-usage.ts */
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'journal-kind': 'b7d7eb5670900756', /* 087-journal-kind.ts */
     'journal-table': 'fe91ad12f5847a71', /* 094-journal-table.ts */
