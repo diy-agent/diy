@@ -156,7 +156,11 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
                         {
                             id: 'c1',
                             name: 'step_next',
-                            input: { instruction: '复审刚写的代码，找 bug', note: '本轮没按计划建 worktree（路径依赖断了）' },
+                            input: {
+                                instruction: '复审刚写的代码，找 bug',
+                                note: '本轮没按计划建 worktree（路径依赖断了）',
+                                display: '**步骤 1/5 · 开发完成** → 下一步 复审',
+                            },
                         },
                     ]);
                 }
@@ -198,6 +202,7 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
                 text: '复审刚写的代码，找 bug',
                 botId: BOT_A.id,
                 note: '本轮没按计划建 worktree（路径依赖断了）',
+                display: '**步骤 1/5 · 开发完成** → 下一步 复审',
             },
         });
 
@@ -217,11 +222,14 @@ describe('BotRuntime × step_next：一轮接一轮', () => {
         const notifyItems = envelopes.flatMap((parsed) =>
             Array.isArray(parsed['notify']) ? (parsed['notify'] as Array<Record<string, unknown>>) : [],
         );
-        expect(notifyItems.find((item) => item['kind'] === 'step-next')).toMatchObject({
+        const notify = notifyItems.find((item) => item['kind'] === 'step-next');
+        expect(notify).toMatchObject({
             kind: 'step-next',
             text: '复审刚写的代码，找 bug',
             note: '本轮没按计划建 worktree（路径依赖断了）',
         });
+        // display 只给人看：下一轮的 notify 里不该带它（指令只看 text / note）
+        expect(notify?.['display']).toBeUndefined();
         // 受理回执带额度：第一轮 n=1、left=11（MAX 12）——工具结果进了 transcript，模型下一轮看得到
         const secondPrompt = JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {}).replaceAll('\\"', '"');
         expect(secondPrompt).toMatch(/"n":\s*1/);

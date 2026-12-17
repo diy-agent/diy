@@ -801,8 +801,9 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
                         {source ? '收起' : '源代码'}
                     </Button>
                 </div>
-                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/90">
-                    {text}
+                {/* 正文走与普通消息同一条 Markdown 管线：链接 / 代码 / 列表，以及 a2ui / a2ui-express / mermaid 围栏 */}
+                <div className="mt-1 min-w-0 overflow-x-auto text-foreground/90">
+                    <Markdown text={text} onLinkClick={openLinkInNewWindow} />
                 </div>
                 {source && (
                     <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
@@ -814,10 +815,23 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
     );
 }
 
-/** 摘要：第一行、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里 */
+/**
+ * 摘要：第一条有内容的非围栏行、去 markdown 记号、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里。
+ *
+ * 为什么要跳围栏行（2026-12-17）：notice 正文现在是 Markdown/图示（模型给的 display 常常第一行就是
+ * ```a2ui-express），拿它当摘要只会看到一串反引号。
+ */
 function summaryOf(text: string): string {
-    const line = text.trim().split('\n')[0] ?? '';
-    return line.length > 48 ? `${line.slice(0, 48)}…` : line;
+    const first =
+        text
+            .split('\n')
+            .map((line) => line.trim())
+            .find((line) => line !== '' && !/^(`{3,}|~{3,})/.test(line)) ?? '';
+    const plain = first
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[>*\-\s]+/, '')
+        .replace(/\*\*|__|`/g, '');
+    return plain.length > 48 ? `${plain.slice(0, 48)}…` : plain;
 }
 
 /**
