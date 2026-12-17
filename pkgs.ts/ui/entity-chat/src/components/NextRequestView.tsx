@@ -16,8 +16,9 @@ import { diy2 } from '../store';
 import { EditorDiff, YAML_DIFF_FORMAT } from './EditorDiff';
 
 export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Element {
-    const [data, setData] = React.useState<NextRequestPreview | undefined>(undefined);
-    const [error, setError] = React.useState<string | undefined>(undefined);
+    // 数据和房间绑在一起：切房间后、新一份回来前不拿旧房间的预览冒充（上一个房间的内容会误导）
+    const [loaded, setLoaded] = React.useState<{ chatId: string; preview: NextRequestPreview } | undefined>(undefined);
+    const [error, setError] = React.useState<{ chatId: string; message: string } | undefined>(undefined);
     const [tick, setTick] = React.useState(0);
 
     React.useEffect(() => {
@@ -26,16 +27,19 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
             .nextRequest(chatId)
             .then((preview) => {
                 if (!alive) return;
-                setData(preview);
+                setLoaded({ chatId, preview });
                 setError(undefined);
             })
             .catch((cause: unknown) => {
-                if (alive) setError(cause instanceof Error ? cause.message : String(cause));
+                if (alive) setError({ chatId, message: cause instanceof Error ? cause.message : String(cause) });
             });
         return () => {
             alive = false;
         };
     }, [chatId, tick]);
+
+    const data = loaded?.chatId === chatId ? loaded.preview : undefined;
+    const errorMessage = error?.chatId === chatId ? error.message : undefined;
 
     // 正在跑一轮时浅轮询（预览当前轮下一步）；空闲时打开/切回 tab 才拉一次
     React.useEffect(() => {
@@ -44,14 +48,18 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
         return () => clearInterval(timer);
     }, [data?.running]);
 
-    if (error !== undefined) {
-        return <div className="p-3 text-xs text-destructive">{error}</div>;
+    if (errorMessage !== undefined) {
+        return <div className="p-3 text-xs text-destructive">{errorMessage}</div>;
     }
     if (data === undefined) {
         return <div className="p-3 text-xs text-muted-foreground">读取中…</div>;
     }
     return (
         <div className="flex min-h-0 flex-1 flex-col p-2">
+            {/* 没有上一次可比的、或预估本身缺条件（如房间没有 cwd）：把原因说出来，别静默只给单栏 */}
+            {data.note === undefined ? null : (
+                <div className="pb-1 text-xs text-muted-foreground">{data.note}</div>
+            )}
             <EditorDiff
                 before={data.previous?.text}
                 after={data.next.text}
