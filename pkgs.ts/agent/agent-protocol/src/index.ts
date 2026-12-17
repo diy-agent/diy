@@ -94,7 +94,8 @@ export type AgentCommand =
     | { type: 'user.message'; text: string; attachments?: readonly AgentAttachmentRef[] }
     | { type: 'run.cancel'; runId?: string }
     | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
-    | { type: 'state.patch'; patch: Record<string, unknown> };
+    | { type: 'state.patch'; patch: Record<string, unknown> }
+    | { type: 'compact'; keepTurns?: number };
 
 /** POST `{basePath}/command` 的请求体 */
 export interface AgentCommandRequest {
@@ -105,7 +106,7 @@ export interface AgentCommandRequest {
 
 // ── 时间线条目（通用子集；域字段放 data）────────────────────────
 
-export type AgentItemType = 'chat' | 'notice' | 'tool' | 'ask' | 'error' | 'reasoning' | 'a2ui' | 'step' | (string & {});
+export type AgentItemType = 'chat' | 'notice' | 'tool' | 'ask' | 'error' | 'reasoning' | 'a2ui' | 'step' | 'compact' | (string & {});
 
 export type AgentItemStatus = 'pending' | 'streaming' | 'done' | 'failed';
 
@@ -134,6 +135,7 @@ export type AgentEvent =
     | { type: 'ask'; runId: string; ask: AgentAskRequest }
     | { type: 'state'; state: Record<string, unknown> }
     | { type: 'notice'; kind: string; text: string }
+    | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
     | { type: 'item'; item: AgentItem }
     | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
     | { type: 'run.failed'; runId: string; message: string };

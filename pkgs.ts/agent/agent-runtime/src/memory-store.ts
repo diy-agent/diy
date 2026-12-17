@@ -40,6 +40,16 @@ export function createMemoryStore(): AgentStore {
             }
             thread.state = { ...(thread.state ?? {}), ...state };
         },
+        async replace(threadId: string, items: readonly AgentItem[]): Promise<void> {
+            const thread = threads.get(threadId) ?? { items: [], seq: 0 };
+            let seq = thread.seq;
+            for (const item of items) seq = Math.max(seq, item.seq ?? 0);
+            threads.set(threadId, {
+                items: [...items],
+                seq,
+                ...(thread.state === undefined ? {} : { state: thread.state }),
+            });
+        },
         async delete(threadId: string): Promise<void> {
             threads.delete(threadId);
         },

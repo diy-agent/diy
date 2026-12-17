@@ -5,6 +5,7 @@
 // 不依赖 React / apps / diy2 域（task/unit/artifact…）；wire 类型在 @diy-agent/agent-protocol。
 
 export * from './types';
+export * from './compact';
 export * from './memory-store';
 export * from './runtime';
 export * from './handler';

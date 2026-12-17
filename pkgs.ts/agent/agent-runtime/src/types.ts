@@ -55,6 +55,8 @@ export interface AgentStore {
     load(threadId: string): Promise<AgentSnapshot>;
     append(threadId: string, items: readonly AgentItem[]): Promise<void>;
     saveState?(threadId: string, state: Record<string, unknown>): Promise<void>;
+    /** 整列替换该线程的 items（压缩折叠后写回；不实现 = 不支持压缩） */
+    replace?(threadId: string, items: readonly AgentItem[]): Promise<void>;
     delete?(threadId: string): Promise<void>;
 }
 
@@ -69,6 +71,8 @@ export interface AgentRuntimeOptions {
     hooks?: { onEvent?(threadId: string, event: AgentEvent): void };
     /** 鉴权（可选）：handler 每次请求先调它；抛错 = 拒绝（handler 转成 401/403） */
     auth?: (req: Request) => Promise<void> | void;
+    /** 压缩选项（可选）：triggerTokens = 上一步 context tokens 达到水位时，在 user.message 前自动折叠 */
+    compact?: { triggerTokens?: number; keepTurns?: number };
 }
 
 /** 提交一条命令的输入 */
