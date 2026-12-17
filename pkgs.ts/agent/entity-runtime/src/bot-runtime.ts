@@ -273,8 +273,8 @@ export const JOB_HINT_BODY =
     '都是**轮次内的工具步骤**，不是后台任务：后台化只会让 job 结束通知刷屏、状态分散到 job status，' +
     '而你反正要等它的结果才能继续）；' +
     '不要、且它会一直活着 → 才 `background: true`（起服务给人开窗口看的 `lab` / `staging` / `dev`、' +
-    '用户会离开的超长跑、跨轮次才收口的活）。' +
-    '起完就别轮询，结束时会插话叫醒你；查状态 / 取输出 / 停用 job。';
+    '用户会离开的超长跑、跨轮次才收口的活）。';
+// 「起完别轮询 / 查状态 / 取输出 / 停用 job」不再重复：bash / job 的工具描述里已经有。
 
 /**
  * A2UI（聊天直接吐 UI）的模型侧说明（2026-12-15 · #108 PoC）。
@@ -311,6 +311,36 @@ export const A2UI_HINT_BODY =
     '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
     '"action":{"event":{"name":"ping","context":{}}}},' +
     '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
+
+/**
+ * system `tools:` 段的内容（**只放工具描述里没有的东西**）。
+ *
+ * `read` / `write` / `edit` / `bash` / `journal` / `ask` / `job` / `run_code` / `read_image`
+ * 的 description 已经在 wire 的 `tools` 字段里（u31 把触发句前置到那里）——这里只留：
+ * `requirements` 提醒（A 档）、`a2ui` 输出协议、`jobs` 的取舍判据、没有视觉模型时的动态告知。
+ * 2026-12-17 用户指：tools 描述两层重复——以前这里还摆了 files / journal / ask /
+ * run_code / 有视觉模型时的 vision，全是工具描述的同义重复。
+ */
+export function chatToolsHint(input: {
+    chatType: string;
+    remindMode: RemindMode;
+    jobsEnabled: boolean;
+    visionAvailable: boolean;
+}): Record<string, string> {
+    const out: Record<string, string> = {};
+    // 任务房间才有账本树。三处提醒的开关在 `requirements-remind.ts`（实验用 `DIY2_REQUIREMENTS_REMIND`
+    // 或 `<home>/requirements-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
+    const requirementHint = input.chatType === 'task' ? promptReminder(input.remindMode).trim() : '';
+    if (requirementHint !== '') out['requirements'] = requirementHint;
+    if (input.jobsEnabled) out['jobs'] = JOB_HINT_BODY;
+    if (!input.visionAvailable) {
+        out['vision'] =
+            '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
+            '让对方用文字描述或配置 visionModel。';
+    }
+    out['a2ui'] = A2UI_HINT_BODY.trim();
+    return out;
+}
 
 /**
  * 一个**席位**的运行时（2026-12-12 从 `ChatActor` 改名）。
@@ -2023,51 +2053,17 @@ export class BotRuntime {
     /**
      * 工具用法说明：**结构化 map**（主题 → 一段）—— 2026-12-16 u20 用户裁。
      *
-     * 原来这些 hint 用 `\n` 串成一大段 block 字符串进 `tools:`：模型要读整段才找得到规则，
-     * 也没法按主题 diff / 定位。现在键 = 主题（files / journal / ask / requirements / jobs / vision /
-     * run_code / a2ui），每值一条。另外不把 cwd 的值拼进文本（它已经是 `vars.cwd.path`）。
+     * 内容只放工具描述里没有的东西 —— 见 `chatToolsHint()` 头注。
      */
     private toolsHint(botId: string): Record<string, string> {
-        const out: Record<string, string> = {
-            files:
-                '可以用 read / write / edit 读写文件、用 bash 执行命令；相对路径按 `vars.cwd.path` 解析' +
-                '（工作目录就是它）。改文件优先用 edit（不要整份重写）。',
-            journal: '留下决策 / 踩坑 / 评审结论时用 journal（一句话一条，按 kind 分类）。',
-            ask:
-                '需要用户做决定时**必须**调用 ask（选项 / 表单）：不要在正文里提问，' +
-                '也不要在正文里列选项让用户挑——那些都会被大段输出淹没。' +
-                'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。',
-        };
-        // 任务房间才有账本树。三处提醒的开关在 `requirements-remind.ts`（实验用 `DIY2_REQUIREMENTS_REMIND`
-        // 或 `<home>/requirements-remind.txt` 换档）：这里只放 A 档（常驻提示词）那一段。
-        const requirementHint = this.deps.spec.type === 'task' ? promptReminder(this.remindMode).trim() : '';
-        if (requirementHint !== '') out['requirements'] = requirementHint;
-        if (this.deps.jobs !== undefined) out['jobs'] = JOB_HINT_BODY;
-        // 图片能力必须**明写**：不给这段，模型的反应是自己用 bash+curl 拼一份 raw API 调用
-        // 去看图（2026-11-26 实测：它跑了 6 条 bash、写了两份 payload，链路完全绕开本实例）。
-        out['vision'] =
-            effectiveVisionModelKeyOf(
-                effectiveModelKeyOf(this.deps.bots().find((bot) => bot.id === botId)?.modelKey ?? ''),
-            ) === undefined
-                ? '当前没有可用视觉模型：不要声称看过图片；用户发来附件时，如实说明无法读取，' +
-                  '让对方用文字描述或配置 visionModel。'
-                : '**看图用 read_image，不要自己调模型 API**：用户消息里出现 [图片附件] 时，' +
-                  '回答前必须先调用 `read_image({path, question})`，question 写清用户要你看什么；' +
-                  '「自己截图自己看」就是 `screencapture -x /tmp/x.png` 之后 `read_image({path:"/tmp/x.png", question:"..."})`。' +
-                  '绝不可以用 bash + curl 去请求模型端点看图：那条路绕开对话上下文，既白花 token，人也不知道你看了什么。';
-        // 代码能力同样必须**明写**：不给这段，模型会一直用 bash 拼 CLI / 读源码猜形状
-        // （2026-11-27 实测 task-mwjddcy0：400 条历史里 251 次 bash、`run_code` 只 1 次，
-        //  而那 1 次成功了它也没再用）。`read_image` 有专门一段，`run_code` 当时一个字没有。
-        if (this.deps.code?.() !== undefined) {
-            out['run_code'] =
-                '**要拿结构化数据、批量查改时用 `run_code`，不要用 bash 拼 CLI**：' +
-                '代码里直接调后台接口，如 `const rs = await api.chat.list({}); return rs.length;` —— ' +
-                '返回值是对象不是文本，不用解析、不用猜格式。不确定有哪些方法就 `return apiHelp()`。' +
-                '典型场景：批量读/筛选/聚合、一次改多条、等某个事件（`await api.chat.wait({id, sinceSeq, timeoutMs})`）。' +
-                '**跑构建 / 测试 / 装依赖仍然用 bash** —— 那些是 shell 的活，别绕道代码里跑子进程。';
-        }
-        out['a2ui'] = A2UI_HINT_BODY.trim();
-        return out;
+        const bot = this.deps.bots().find((item) => item.id === botId);
+        return chatToolsHint({
+            chatType: this.deps.spec.type,
+            remindMode: this.remindMode,
+            jobsEnabled: this.deps.jobs !== undefined,
+            visionAvailable:
+                effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
+        });
     }
 
     /** 2026-12-14（#73）：成员表删了，人格覆盖也跟着没了 —— 直接用 bot 自己的 */

@@ -31,8 +31,9 @@ describe('JOB_HINT_BODY（job 使用判据）', () => {
         expect(JOB_HINT_BODY).toContain('跨轮次');
     });
 
-    it('后台起完的运维动作仍在（查状态 / 取输出 / 停、别轮询）', () => {
-        expect(JOB_HINT_BODY).toContain('别轮询');
-        expect(JOB_HINT_BODY).toContain('插话叫醒你');
+    it('不重复 bash/job 工具描述里已有的运维动作（别轮询 / 查状态 / 取输出）', () => {
+        expect(JOB_HINT_BODY).not.toContain('别轮询');
+        expect(JOB_HINT_BODY).not.toContain('插话叫醒你');
+        expect(JOB_HINT_BODY).not.toContain('查状态');
     });
 });

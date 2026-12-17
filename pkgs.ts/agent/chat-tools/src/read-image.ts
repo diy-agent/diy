@@ -166,6 +166,7 @@ export function readImageTool(options: ReadImageOptions) {
             '**何时用**：用户消息里出现 [图片附件]，或要读本地截图 / 照片 / 图表时用。' +
             '读取本地图片（截图 / 照片 / 图表）—— 由视觉模型读图，返回文字结论。' +
             '用户消息里出现 [图片附件] 时必须先调用本工具，再回答。' +
+            '**看图只走本工具**：不要用 bash + curl 直接请求模型端点（绕开对话上下文，既白花 token，人也不知道你看了什么）。' +
             'question 必填：写清要读什么（文字 / 布局 / 颜色 / 是否存在某个控件）。',
         inputSchema: z.object({
             path: z.string().min(1).describe('图片文件绝对路径（用户附件描述里会给）'),
