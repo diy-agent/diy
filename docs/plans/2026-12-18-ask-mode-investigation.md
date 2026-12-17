@@ -1,5 +1,7 @@
 # 调研：dsh / opencode / pi 的 ask 处理，以及我们「ask 后继续执行」模式是否有问题
 
+> 状态：候选
+
 - 日期：2026-12-18
 - 三方源码（`~/git-ref`，调研前已更新到最新）：
   - dsh `deepseek-harness` `9e7a095561`
