@@ -66,6 +66,8 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     UnitHost,

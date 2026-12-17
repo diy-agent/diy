@@ -1,0 +1,29 @@
+// step-next.ts —— `step_next`：一轮做一件事，做完自己排下一轮。
+//
+// 它不是普通业务工具，是一次**主动交接**：承接受理后当前轮就收在这一步（`agent.ts` 的
+// `stopWhen` 认 `STEP_NEXT_TOOL` 这个名字、只看 `ok:true`），宿主把 instruction 作为下一轮的
+// 输入再激活同一个 bot（同会话、上下文保留、新 turnId）。由此两条推论：
+//   · 受理（`{ok:true}`）⇒ 本轮结束，下一轮自己会来；
+//   · 不受理（`{ok:false}`，例如这一轮已经排过 / 连续轮数到顶）⇒ **本轮不停**，模型还看得到
+//     这句错误，自己决定收尾还是向用户汇报。
+//
+// 全程不等下一轮：宿主同步受理（只把消息排进队列），这里只拿回执。
+
+import { tool } from 'ai';
+import { z } from 'zod';
+
+import type { NextTurnHost } from '@diy-agent/entity-runtime';
+
+export function stepNextTool(host: NextTurnHost) {
+    return tool({
+        description:
+            '安排下一轮工作：当前这一轮做完了，但用户要的事还没完时调用。\n' +
+            'instruction 写清下一轮要做什么（一句话：刚做完什么、下一步做什么 / 查什么）。\n' +
+            '**受理后当前这一轮立即结束**，系统会带着这条 instruction 再激活你（同一个会话，上下文都在）。\n' +
+            '整个要求都完成了就不要调用（直接汇报结果）；需要用户决定用 ask，不要用这个。',
+        inputSchema: z.object({
+            instruction: z.string().min(1).describe('下一轮要做的具体工作'),
+        }),
+        execute: async ({ instruction }) => host.schedule({ instruction }),
+    });
+}

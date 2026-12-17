@@ -15,6 +15,8 @@
 
 import type { ToolSet } from 'ai';
 
+import { STEP_NEXT_TOOL } from '@diy-agent/agent';
+
 import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from '@diy-agent/tools';
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
@@ -27,6 +29,7 @@ import { journalTool } from './journal';
 import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
+import { stepNextTool } from './step-next';
 import { runCodeTool } from './run-code';
 import { unitTools } from './units';
 import { readImageTool } from './read-image';
@@ -42,6 +45,8 @@ import type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     UnitHost,
@@ -58,6 +63,8 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     UnitHost,
@@ -117,6 +124,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
+    // 下一轮（step_next）：没给宿主就没有这个工具（测试 / 无房间的场景不该能自己续命）
+    if (options.nextTurn !== undefined) extra[STEP_NEXT_TOOL] = stepNextTool(options.nextTurn);
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);
