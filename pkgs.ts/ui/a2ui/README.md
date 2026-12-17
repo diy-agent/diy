@@ -8,19 +8,19 @@
 entity-chat（宿主，端口）                    @diy-agent/a2ui（实现，本包）
   extensions/fences.tsx                        fences.tsx（A2uiJsonFence / A2uiExpressFence / MermaidFence）
     registerFenceRenderer(语言 → FenceRenderer)   A2uiBlock / A2uiExpressBlock / a2uiExpress 编译器
-  surfaces/registry.tsx                          A2uiRichView（富组件）+ A2uiChart（Chart·Sparkline·Heatmap）
-    registerSurfaceVariant({ wrap })               MermaidBlock / a2uiStyle / styles.css
+                                                  A2uiRichView（富组件）+ A2uiChart（Chart·Sparkline·Heatmap）
+                                                  MermaidBlock / styles.css
         ▲                                                ▲
         └────────── apps/diy2/src/a2ui-extensions.tsx ───┘
                      （组合根接线；main.tsx 第一帧前 import 一次）
 ```
 
-- **宿主不认识本包**：`entity-chat` 只定义通用端口（围栏语言 → 渲染器、表面变体 wrap），
+- **宿主不认识本包**：`entity-chat` 只定义通用端口（围栏语言 → 渲染器），
   已不依赖 `@a2ui/*` / `recharts` / `mermaid`。
 - **本包不认识宿主**：不 import `@diy-agent/*`；对外只有 `FenceProps`（`code` / `language` /
-  `fallback` / `onAction`）形状的组件与 `A2uiStyleProvider`。
+  `fallback` / `onAction`）形状的组件。
 - **接线在 app**：`apps/diy2/src/a2ui-extensions.tsx` 注册 `a2ui` / `a2ui-json` / `a2ui-express` /
-  `mermaid` 四个围栏与「富组件」表面变体。
+  `mermaid` 四个围栏。
 
 ## 协议 / 库
 

@@ -23,7 +23,6 @@ import type { AgentToRendererMessage } from '@a2ui/web_core/v1_0';
 
 import type { FenceAction } from './types';
 
-import { useA2uiRenderStyle } from './a2uiStyle';
 import { RichA2uiView } from './A2uiRichView';
 
 /** Basic Catalog（v1.0）的 18 个组件名：出现别的（Chart / Heading / DataTable …）就走富组件渲染器。 */
@@ -51,7 +50,7 @@ const BASIC_COMPONENTS = new Set([
 /**
  * 消息里有没有「Basic Catalog 之外」的东西（富组件 / 图表 / 别的 catalogId）？
  * 有的话默认表面也回退到 RichA2uiView —— 这样 bot 在普通聊天里写 `Chart` 就能出图，
- * 不用切到「富组件」tab。
+ * 不需要任何开关。
  */
 function needsRichView(messages: AgentToRendererMessage[]): boolean {
     for (const message of messages as unknown as Array<Record<string, any>>) {
@@ -114,15 +113,14 @@ export function A2uiBlock({
     /** 校验/渲染失败时一起显示的内容（通常是原代码块，别把 JSON 吞掉） */
     fallback?: React.ReactNode;
 }) {
-    const style = useA2uiRenderStyle();
-    const rich = style === 'rich' || needsRichView(messages);
+    const rich = needsRichView(messages);
     const [surfaces, setSurfaces] = React.useState<SurfaceModel<ReactCatalogComponent>[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
     const onActionRef = React.useRef(onAction);
     onActionRef.current = onAction;
 
     React.useEffect(() => {
-        // 富组件表面 / 含富组件·图表的消息用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。
+        // 含 Basic Catalog 之外组件 / 图表的消息用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。
         if (rich) return;
         const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog], (action) => {
             onActionRef.current?.(action);
