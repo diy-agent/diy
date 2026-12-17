@@ -24,6 +24,30 @@
         "vitest": "^4.1.10",
       },
     },
+    "apps/agent-demo": {
+      "name": "@diy-agent/agent-demo",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
+        "@diy-agent/agent-ui": "*",
+        "@diy-agent/agent-ui-shadcn": "*",
+        "@diy-agent/ui-shadcn": "*",
+        "ai": "^7.0.173",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@tailwindcss/vite": "^4.3.4",
+        "@types/node": "^26.1.0",
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "@vitejs/plugin-react": "^6.0.1",
+        "vite": "^8.0.0",
+      },
+    },
     "apps/diy2": {
       "name": "@diy-agent/app-diy2",
       "version": "0.0.1",
@@ -686,6 +710,8 @@
     "@diy-agent/agent": ["@diy-agent/agent@workspace:pkgs.ts/agent/agent"],
 
     "@diy-agent/agent-client": ["@diy-agent/agent-client@workspace:pkgs.ts/agent/agent-client"],
+
+    "@diy-agent/agent-demo": ["@diy-agent/agent-demo@workspace:apps/agent-demo"],
 
     "@diy-agent/agent-protocol": ["@diy-agent/agent-protocol@workspace:pkgs.ts/agent/agent-protocol"],
 
