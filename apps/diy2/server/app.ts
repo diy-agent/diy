@@ -36,6 +36,7 @@ import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
 import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
 import { inspectTurn } from './inspect';
 import { nextRequestPreview } from './next-request';
+import { openDirectoryOf } from './open-dir';
 import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
 import { monitorConfigOf, type MonitorConfig } from './monitor-config';
 import {
@@ -497,13 +498,14 @@ export async function parseSkillCommand(cwd: string, text: string): Promise<Pars
             skills: [],
         };
     }
-    // 正文给 UI 展开看（读不了就只给 path）；模型那侧另有挂载的同一份正文
-    let content: string | undefined;
+    // 原文 / 正文都给 UI（信息模式看 content、编辑器模式看 source 实际文件内容）；读不了就只给 path
+    let source: string | undefined;
     try {
-        content = readBody(await readFile(skill.path, 'utf8'));
+        source = await readFile(skill.path, 'utf8');
     } catch {
         /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
     }
+    const content = source === undefined ? undefined : readBody(source);
     return {
         text,
         skills: [
@@ -512,6 +514,7 @@ export async function parseSkillCommand(cwd: string, text: string): Promise<Pars
                 desc: skill.desc,
                 path: skill.path,
                 ...(content === undefined ? {} : { content }),
+                ...(source === undefined ? {} : { source }),
             },
         ],
     };
@@ -1172,6 +1175,35 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 而且探针本来是正常流程的一环，不是「找不到」。
         if (req.method === 'GET' && url.pathname === '/api/migrate/state') {
             json(res, 200, { mode: 'ready' });
+            return;
+        }
+
+        // POST /api/open-directory —— 技能卡「打开目录」：平台差异只在 open-dir.ts（宿主层）
+        if (req.method === 'POST' && url.pathname === '/api/open-directory') {
+            let size = 0;
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+                const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+                size += buf.length;
+                if (size > 8 * 1024) {
+                    json(res, 413, { ok: false, reason: '请求体过大' });
+                    return;
+                }
+                chunks.push(buf);
+            }
+            let body: { path?: unknown } = {};
+            try {
+                body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { path?: unknown };
+            } catch {
+                json(res, 400, { ok: false, reason: '请求体不是合法 JSON' });
+                return;
+            }
+            if (typeof body.path !== 'string') {
+                json(res, 400, { ok: false, reason: 'path 必须是字符串' });
+                return;
+            }
+            const result = await openDirectoryOf(body.path);
+            json(res, result.ok ? 200 : 400, result);
             return;
         }
 

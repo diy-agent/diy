@@ -387,8 +387,10 @@ export interface ChatSkillRef {
     readonly desc?: string;
     /** SKILL.md 的绝对路径（UI 展开组件里看来源路径） */
     readonly path?: string;
-    /** 技能正文（发送时从 SKILL.md 读到的原文；UI 展开看内容；读不了就缺席） */
+    /** 技能正文（发送时从 SKILL.md 读到的正文、去 frontmatter；UI 信息模式看；读不了就缺席） */
     readonly content?: string;
+    /** SKILL.md 的完整原文（含 frontmatter；UI 编辑器模式看实际内容；读不了就缺席） */
+    readonly source?: string;
 }
 
 export type Item =

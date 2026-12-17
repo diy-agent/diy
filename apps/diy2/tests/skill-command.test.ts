@@ -44,9 +44,12 @@ describe('parseSkillCommand', () => {
             desc: '演示技能',
             path: join(root, '.agents', 'skills', 'demo', 'SKILL.md'),
         });
-        // content 是去 frontmatter 的正文（给 UI 展开看，不是拼进用户消息）
+        // content 是去 frontmatter 的正文（给 UI 信息模式看，不是拼进用户消息）
         expect(parsed.skills[0]?.content).toContain('先看 references/x.md 再动手。');
         expect(parsed.skills[0]?.content).not.toContain('description: 演示技能');
+        // source 是 SKILL.md 原文（含 frontmatter；UI 编辑器模式看实际内容）
+        expect(parsed.skills[0]?.source).toContain('description: 演示技能');
+        expect(parsed.skills[0]?.source).toContain('先看 references/x.md 再动手。');
     });
 
     it('换行写多行命令：text 整段原文保留', async () => {
