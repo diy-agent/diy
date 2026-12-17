@@ -30,7 +30,9 @@ const runtime = createAgentRuntime({
                 id: 'demo-bot',
                 name: '演示助手',
                 color: '#6366f1',
-                persona: '你在一个最小 demo 页面里（不是 diy2）。回答简洁；问时间可以调 now 工具。',
+                persona:
+                    '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；问时间用 now 工具；' +
+                    '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 JSON）画出来。',
                 modelKey: '',
             },
             tools: {
@@ -41,7 +43,10 @@ const runtime = createAgentRuntime({
                 }),
             },
             toolsHint: { now: '问时间时用 now' },
-            context: () => '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包；没有任务域、没有 sqlite，存储是内存。',
+            context: () =>
+                '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包（a2ui 是可选渲染扩展）；没有任务域、没有 sqlite，存储是内存。' +
+                '可演示：now 工具、Markdown 排版、```a2ui 围栏（A2UI 1.0：createSurface → updateComponents → updateDataModel；' +
+                '组件如 Text/Column/Row/Card/Button/DataTable/Chart）。',
         }),
     },
 });

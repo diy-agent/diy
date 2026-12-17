@@ -9,6 +9,7 @@
         "build": "./sha.sh build"
     },
     "dependencies": {
+        "@diy-agent/a2ui": "*",
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
