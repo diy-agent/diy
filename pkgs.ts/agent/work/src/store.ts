@@ -5,7 +5,13 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
-export const UNIT_STATUSES = ['open', 'closed'] as const;
+/**
+ * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
+ *   · `open`   —— 还没做完
+ *   · `done`   —— **bot 标注完成**（人看界面上就是「打勾」；人不再逐条标）
+ *   · `closed` —— **人验收收口**（只来自 `acceptBatch`；关闭权仍在人）
+ */
+export const UNIT_STATUSES = ['open', 'done', 'closed'] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
 
 function isUnitStatus(value: string): value is UnitStatus {
@@ -145,7 +151,13 @@ export type UnitInput = Omit<
  * 批次的两态（2026-12-12）：`active` = 当前工作包（一任务最多一条）；`closed` = 收过的批。
  * 不造 planning / queued 这些排队态 —— 用户定了「只保留现在这一批」，多态只会变成会烂的目录。
  */
-const BATCH_STATUSES = ['active', 'closed'] as const;
+/**
+ * 批次三态（2026-12-16 用户裁：以批次为中心）：
+ *   · `prep`   —— 准备（未开始）：可多条，bot 可以先在上面写做法 / 记录
+ *   · `active` —— 进行中：同一任务最多一条（部分唯一索引兜底）
+ *   · `closed` —— 已收（验收结束或放弃）
+ */
+const BATCH_STATUSES = ['prep', 'active', 'closed'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];
 
 function isBatchStatus(value: string): value is BatchStatus {
@@ -202,6 +214,8 @@ export interface BatchRecord {
     /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
     invariant: string;
     git: BatchGit;
+    /** bot 的记事本（2026-12-16 用户裁：防压缩忘事，随时写一两句在这） */
+    memo: string;
     /** 人的意见（一批一份；按写的时间正序）。没收掉的会挡住收批 */
     notes: BatchNote[];
     status: BatchStatus;
@@ -226,6 +240,7 @@ export interface BatchInput {
     accept?: string;
     invariant?: string;
     git?: Partial<BatchGit>;
+    memo?: string;
     status?: BatchStatus;
     closedAt?: number | null;
     createdAt?: number;
@@ -430,8 +445,9 @@ export function createUnitStore(db: DatabaseSync) {
         accept: String(row['accept'] ?? ''),
         invariant: String(row['invariant'] ?? ''),
         git: parseBatchGit(row['git']),
+        memo: String(row['memo'] ?? ''),
         notes: readBatchNotes(row['notes']),
-        status: String(row['status'] ?? 'active') as BatchStatus,
+        status: String(row['status'] ?? 'prep') as BatchStatus,
         createdAt: Number(row['created_at']),
         closedAt: row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']),
     });
@@ -484,7 +500,7 @@ export function createUnitStore(db: DatabaseSync) {
         if (input.id !== undefined && previous === undefined) {
             throw new Error(`批次不存在：${input.id}（开新的一批不要传 id）`);
         }
-        const status = input.status ?? previous?.status ?? 'active';
+        const status = input.status ?? previous?.status ?? 'prep';
         if (!isBatchStatus(status)) throw new Error(`批次状态不合法：${status}（只有 ${BATCH_STATUSES.join(' / ')}）`);
         // 一个任务同时只有一批：先给友好报错（索引是最后一道闸）
         if (status === 'active') {
@@ -511,6 +527,7 @@ export function createUnitStore(db: DatabaseSync) {
             accept: input.accept ?? previous?.accept ?? '',
             invariant: input.invariant ?? previous?.invariant ?? '',
             git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...(input.git ?? {}) },
+            memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
             status,
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
@@ -518,10 +535,10 @@ export function createUnitStore(db: DatabaseSync) {
                 status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, notes, status, created_at, closed_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, memo, notes, status, created_at, closed_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
-                'invariant=?, git=?, notes=?, status=?, closed_at=?',
+                'invariant=?, git=?, memo=?, notes=?, status=?, closed_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -532,6 +549,7 @@ export function createUnitStore(db: DatabaseSync) {
             record.accept,
             record.invariant,
             JSON.stringify(record.git),
+            record.memo,
             JSON.stringify(record.notes),
             record.status,
             record.createdAt,
@@ -543,6 +561,7 @@ export function createUnitStore(db: DatabaseSync) {
             record.accept,
             record.invariant,
             JSON.stringify(record.git),
+            record.memo,
             JSON.stringify(record.notes),
             record.status,
             record.closedAt,
@@ -560,15 +579,15 @@ export function createUnitStore(db: DatabaseSync) {
     };
 
     /**
-     * 收批：todo 全勾的一批，一次把 requirements 里还 open 的都关掉，然后这批 `closed`。
-     *
-     * 没勾完就报错（不替 bot 勾 todo：那是「谁干的活」的证据）；关单条仍走人的 `units.accept`，
-     * 收批只是把「点 N 次」变成「点 1 次」。关掉的条目里若有当前焦点，顺手清聚焦 ——
-     * 否则会留下「聚焦到一条已关的卡」这种脏值。
+     * 验收收批（2026-12-16 用户裁：**人只对整批点验收**）：
+     *   · 这道闸看的是**需求是否都被 bot 标成 `done`**（不再看 todo —— todo 是 bot 的内部记录）；
+     *   · 没收掉的批注仍挡收批（人的意见没闭环）；
+     *   · 通过后把 `done` 的条目全部 `closed`、这批 `closed`。
      */
     const acceptBatchUnits = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
-        if (batch.status !== 'active') throw new Error(`批 ${batch.id} 已经收过了`);
+        if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
+        if (batch.status === 'prep') throw new Error(`批 ${batch.id} 还没开始（准备批）——先开始再做、做完才能验收`);
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         if (pendingNotes.length > 0) {
             throw new Error(
@@ -576,10 +595,15 @@ export function createUnitStore(db: DatabaseSync) {
                     '——先按批注改完、人复查收掉，再收批',
             );
         }
-        const pendingTodo = batch.todos.filter((todo) => !todo.done);
-        if (pendingTodo.length > 0) {
+        const pendingUnits = batch.requirements.filter((unitId) => {
+            const unit = readUnit(taskId, unitId);
+            return unit !== undefined && unit.status === 'open';
+        });
+        if (pendingUnits.length > 0) {
+            const first = readUnit(taskId, pendingUnits[0]!);
             throw new Error(
-                `批 ${batch.id} 还有 ${String(pendingTodo.length)} 项 todo 没勾完（「${pendingTodo[0]?.text ?? ''}」）——先勾完再收`,
+                `批 ${batch.id} 还有 ${String(pendingUnits.length)} 条需求没标完成（「${(first?.requirement ?? '').trim().split('\n')[0]?.slice(0, 30) ?? ''}」）` +
+                    '——bot 标完成（status: done）后，人才能验收',
             );
         }
         const closed: string[] = [];

@@ -28,7 +28,7 @@ import type { Item } from '@diy-agent/protocol';
 // 本文件是**纯函数**：只要「算 board 用到的那几个字段」。原先 import 了 store 的
 // `UnitRecord` / `BatchRecord`，等于让一个渲染模块反向依赖存储层 —— 搬到独立包时顺手
 // 窄化成下面几个接口。TS 是结构类型，store 的真记录原样传得进来，不用改调用方。
-export type UnitStatus = 'open' | 'closed';
+export type UnitStatus = 'open' | 'done' | 'closed';
 
 /** 算 board 要用到的 unit 字段（测试里可以直接造这几项，不用凑齐完整记录） */
 export interface UnitFacts {
@@ -66,15 +66,21 @@ export interface BatchNoteFacts {
 }
 
 /** 算上下文那一节要用到的批次字段 */
+export type BatchStatus = 'prep' | 'active' | 'closed';
+
 export interface BatchFacts {
     readonly id: string;
     readonly title: string;
+    /** 批状态（缺省 `active` = 老测试 / 老调用只给旧字段） */
+    readonly status?: BatchStatus;
     readonly requirements: readonly string[];
     readonly plan: string;
     readonly todos: readonly BatchTodoFacts[];
     readonly accept: string;
     readonly invariant: string;
     readonly git: BatchGitFacts;
+    /** bot 记事本（2026-12-16） */
+    readonly memo?: string;
     readonly notes: readonly BatchNoteFacts[];
 }
 
@@ -447,4 +453,127 @@ export function unitsContextText(board: UnitBoard): UnitsContextText {
         mode: value.pool === undefined ? 'summary' : 'full',
         poolLines: value.pool?.length ?? 0,
     };
+}
+
+// ── 批次为中心的上下文（2026-12-16，u21）──────────────────────────────────
+//
+// 用户裁：**当前未完成的批次进入 vars，以 map 形式更新批次信息**。
+//   · `vars.batches`：map（key = 批号）→ 只含未收的批（prep / active）；每个批是一个原子单元
+//     （`batches['1']`）—— 改哪一批只发哪一条增量，不会把整张账本重发一遍。
+//   · `vars.units`：只剩汇总（counts）与提醒 hint，不再是全量树。
+//
+// 为什么不把 `batches` 塞进 `units`：动态单元的 key 是“顶层节的 key”，嵌套一层就投两遍
+// （父与子都在 places 里）—— 已于 2026-12-16 在 context 的 map 机制里踩过。
+
+export interface BatchContextRequirement {
+    id: string;
+    number: number;
+    requirement: string;
+    status: UnitStatus;
+}
+
+/** `vars.batches[批号]` 的值：模型读这一批要读的全在里 */
+export interface BatchContextValue {
+    title: string;
+    status: 'prep' | 'active';
+    requirements: BatchContextRequirement[];
+    plan?: string;
+    todos?: Array<{ id: string; text: string; done: boolean }>;
+    memo?: string;
+    accept?: string;
+    invariant?: string;
+    git?: BatchGitFacts;
+    notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
+    notesPending?: number;
+}
+
+export interface UnitsContextSource {
+    readonly units: readonly UnitFacts[];
+    readonly batches: readonly BatchFacts[];
+}
+
+function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>): BatchContextValue {
+    const openNotes = batch.notes.filter((note) => note.state !== 'done');
+    const requirements: BatchContextRequirement[] = [];
+    for (const id of batch.requirements) {
+        const row = rowOf.get(id);
+        if (row === undefined) continue;
+        requirements.push({ id, number: row.number, requirement: unitLabel(row.requirement), status: row.status });
+    }
+    return {
+        title: batch.title,
+        status: batch.status === 'prep' ? 'prep' : 'active',
+        requirements,
+        ...(batch.plan === '' ? {} : { plan: batch.plan }),
+        ...(batch.todos.length === 0
+            ? {}
+            : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
+        ...((batch.memo ?? '') === '' ? {} : { memo: batch.memo ?? '' }),
+        ...(batch.accept === '' ? {} : { accept: batch.accept }),
+        ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
+        ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+        ...(openNotes.length === 0
+            ? {}
+            : {
+                  notes: openNotes.map((note) => ({
+                      id: note.id,
+                      text: note.text,
+                      state: note.state,
+                      ...(note.reply === '' ? {} : { reply: note.reply }),
+                  })),
+                  notesPending: openNotes.length,
+              }),
+    };
+}
+
+/** `vars.batches`：未完成批次（prep / active）按批号成 map；一条未完成批都没有 = 整节缺席 */
+export function batchesContextValue(src: UnitsContextSource): Record<string, BatchContextValue> | undefined {
+    const sorted = [...src.units].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
+    const rowOf = new Map<string, UnitBoardRow>(
+        sorted.map((unit) => [
+            unit.id,
+            {
+                id: unit.id,
+                number: unit.number ?? 0,
+                requirement: unit.requirement ?? '',
+                source: unit.source ?? '',
+                status: unit.status,
+                seq: unit.seq,
+            },
+        ]),
+    );
+    const out: Record<string, BatchContextValue> = {};
+    for (const batch of src.batches) {
+        if ((batch.status ?? 'active') === 'closed') continue;
+        out[batch.id] = batchContextValue(batch, rowOf);
+    }
+    return Object.keys(out).length === 0 ? undefined : out;
+}
+
+/** `vars.units`：只剩汇总 + 提醒 (hint)；账本空且无 hint = 整节缺席 */
+export interface UnitsSummaryValue {
+    counts?: { open: number; done: number; closed: number };
+    hint?: string;
+}
+
+export function unitsSummaryValue(src: UnitsContextSource, hint?: string): UnitsSummaryValue | undefined {
+    const counts = { open: 0, done: 0, closed: 0 };
+    for (const unit of src.units) counts[unit.status] += 1;
+    const empty = src.units.length === 0;
+    if (empty && hint === undefined) return undefined;
+    return {
+        ...(empty ? {} : { counts }),
+        ...(hint === undefined ? {} : { hint }),
+    };
+}
+
+/**
+ * 「源码」面板看到的文本：`batches` + `units` 两节的 YAML（与模型读到的同形）。
+ */
+export function batchesContextText(src: UnitsContextSource, hint?: string): UnitsContextText {
+    const batches = batchesContextValue(src);
+    const units = unitsSummaryValue(src, hint);
+    if (batches === undefined && units === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
+    const text = toYaml({ ...(batches === undefined ? {} : { batches }), ...(units === undefined ? {} : { units }) });
+    return { text, chars: text.length, mode: 'full', poolLines: 0 };
 }

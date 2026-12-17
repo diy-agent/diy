@@ -1,44 +1,50 @@
 ---
-desc: 账本（unit）用法：unit 只答「要什么」，批次（当前工作包）是做法/勾/验收的唯一落点；同任务最多一批，收批两把闸
-updated: 2026-12-13
+desc: 批次（需求批）用法：需求必属某批（prep → active → closed）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录
+updated: 2026-12-16
 ---
 
 ## 两层，一句话各自管什么
 
-- **unit = 一句能被验收的需求**：`requirement` + `status`（open / closed）+ 来源。步骤、做法、验收口径**不写在 unit 上**。
-- **批次（当前工作包）= 这批是怎么回事**：`requirements`（有序 = 做的顺序）/ `plan` / `todos` / `accept` / `invariant` / `git{worktree,branch,pr}` / `notes`。同一任务**同时最多一条 active**（库里有部分唯一索引兜底，开第二批会被拒）。
+- **需求（requirement / unit）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
+- **批次（batch）= 这批是怎么回事**：`title` / `status` / `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo`（bot 记事本）/ `accept` / `invariant` / `git{worktree,branch,pr}` / `notes`。
+- **需求必属某一批**：没有「待选池」。同任务**同时最多一条 active**，准备批（prep）可多条。
 
-## 什么时候开新任务、什么时候在同一任务里开一批
+## 批次三态
 
-判据是**改动落点**，不是「看起来像不像一个主题」：
+- `prep` —— 准备（未开始）：可多条；bot 可以先在上面写 `plan` / `todos` / `memo`。
+- `active` —— 进行中：同一任务最多一条（部分唯一索引兜底）。
+- `closed` —— 已收（验收结束，或取消；取消的批可以 `restore` 恢复）。
 
-- **同一任务里开一批**：几条改动落在同几份文件 / 同一个 worktree / 同一次验收（例：一份表格的 7 条 UI 需求里 4 条都改 `TraceLedger.tsx`），且做法是同一份。
-- **开新任务**：要各自的 worktree、各自的房间、各自的账本（并行写不同代码 / 不同人跟进 / 验收口径互不相干）。
+## 工具面（2026-12-16：`unit_*` → `requirement_*`，多值）
 
-## 焦点：不再有单条焦点
+- `requirement_upsert({ items, batch? })`：新建 / 修改，一次多条；**没给 `batch` 就自动开一批准备批**；做完一条把它的 `status` 标 `"done"`。
+- `requirement_get({ ids? | batch? })` / `requirement_list({ batch?, status? })`：查询也能一次多条 / 按批取。
+- `requirement_drop({ ids, reason })`：一次删多条（从所在批移走 + journal 记原因）。
+- `batch({ action })`：`create` / `update` / `start`（prep → active）/ `reply`（给人批注盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
+- **没有 `accept`**：验收是人点的（RPC `batches.accept` / `units.acceptBatch`）。
 
-- `tasks.focus_unit` 已删（2026-12-13）。「现在做哪条」由批次 `requirements` 的**顺序**承担，不再有第二个会漂的真值。
-- 一轮仍只认真读一条、改一处：顺序是线索，不是并行许可。要并行就开多个任务 / 工作流实例。
+## 验收（人点）
 
-## 收批：两把闸，任一条不满足都会拒
+1. 批里**需求全部标成 `done`**（bot 标注的完成）；
+2. 人的批注全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；
+3. 人点验收 → `requirements` 里还 open 的 `done` 一次全关成 `closed`、这批 `closed`。
 
-1. `todos` 全勾（不替 bot 勾 —— 那是「谁干的活」的证据）；
-2. 人的批注全收掉（批注只挂批次，永远对整批）。
+`todos` 不挡验收（它只是 bot 的内部记录）；`plan` / `todos` / `memo` 不是给验收看的。
 
-两条都满足才收批：一次把 `requirements` 里还 open 的关掉，批次变 closed；**没做完的、池子里的不动**。
+## 取消（close）与恢复（restore）
 
-## 踢出 ≠ 取消，放弃 ≠ 收批
+- `close` = 取消这批：**prep / active 都能取消**；只打 `closed` 标记，**成员留在批上不动**（不挪去别的批、不删、不关需求）。
+- `restore`（RPC `batches.restore`）= 恢复取消的批：`closed → prep`，成员原样还在；恢复后可再 `start` / 验收。
+- `requirement_drop` 才是真删（并落 journal 说明原因）。
 
-- **踢出**：只从 `requirements` 移走，那条回待选池、**不被关**（是「这批不带它」，不是「不做了」）。
-- **放弃这批**：条目全回池、一个都不关（这批白做了/做歪了，重开一批）。
+## vars（上下文）
 
-## 人的批注（三态，写手不同）
-
-人写 → `todo`（bot 的活）；bot 盖章 → `check`（人的活：复查）；人「收掉」→ `done`。没收掉的挡收批。
+- `vars.batches`：**未完成批次**（prep / active）的 **map**（key = 批号）—— 每个批是一个动态单元（`batches['1']`），改哪批发哪一条增量。
+- `vars.units`：只剩 `counts`（open / done / closed）+ `hint`；全量需求在 `batches` 里。
 
 ## 反例（写错格子）
 
-- 把一条需求的**步骤**拆成多条 unit —— 步骤进批次的 `plan`，账本只放「做完能被验收的产出」。
-- 在 unit 上写 plan / todos / accept —— 批级内容只有一份，写在批次里。
-- 给批次加先后约束、排队、预分类标签、多批并行 —— 账本不排期；「先做哪个」是人每轮自己挑。
-- 恢复 `batch_id` / `batch_units`（退役的「交付批次 / 排期」那套）—— 想回来先问人。
+- 把步骤拆成多条 requirement —— 步骤进批次的 `plan`，需求只放「做完能被验收的产出」。
+- 在需求上写 plan / todos / memo —— 这些只属于批次。
+- bot 把需求标 `closed`（关闭权在人）、或调 `accept` —— 验收只能人点。
+- 恢复 `batch_id` / `batch_units` / 待选池 / 单条焦点 / owner —— 已退役，想回来先问人。

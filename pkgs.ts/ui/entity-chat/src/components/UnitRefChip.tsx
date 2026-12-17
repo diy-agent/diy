@@ -24,7 +24,7 @@ function shortRequirement(text: string, max = 24): string {
 interface Detail {
     requirement: string;
     number: number;
-    status: 'open' | 'closed';
+    status: 'open' | 'done' | 'closed';
 }
 
 export function UnitRefChip({ unitId, label }: { unitId: string; label: React.ReactNode }): React.JSX.Element {

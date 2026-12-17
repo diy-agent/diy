@@ -1,61 +1,71 @@
-// unitsContextText —— 模型读到的 `units` 节原文。
+// units-context.test.ts —— `batches` + `units` 两节：模型读到的原文（2026-12-16 批次为中心）。
 //
-// 这一层最容易出的事不是「算错」，而是**两个消费者各拼一份**：界面「源码」开关显示一份、
-// 上下文注入另一份，人核对时看到的是假的原文。所以这里钉三条：
-//   · 原文里确实是 YAML 的 `units:` 节（而不是某种近似表达）
-//   · 超过硬线时退化摘要，`mode` 说得出来（界面要能解释「为什么模型只看到待选池」）
-//   · 空树 = 整节缺席（`mode: 'empty'`，不是一段空 YAML）
+// 钉三件：
+//   · 原文里确实是 YAML：`batches:`（map，key=批号）+ `units:`（counts 汇总）
+//   · 只列未完成批（prep / active），已收批不进上下文
+//   · 空账本 = 两节都缺席（mode: 'empty'，不是一段空 YAML）
 import { describe, expect, it } from 'vitest';
 
-import { unitsContextText, unitsContextValue, unitBoard, type UnitFacts } from '@diy-agent/work';
+import { batchesContextText, batchesContextValue, unitsSummaryValue, type BatchFacts, type UnitFacts } from '@diy-agent/work';
 
-function unit(
-    id: string,
-    status: UnitFacts['status'] = 'open',
-    seq = Number(id.replace(/\D/g, '') || 0),
-    parent: string | null = null,
-): UnitFacts {
+function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {
     return { id, requirement: `标题 ${id}`, status, seq };
 }
 
-describe('unitsContextText：给模型看的那段文本', () => {
-    it('空树 → 整节缺席（empty，text 为空串）', () => {
-        const board = unitBoard([]);
-        const out = unitsContextText(board);
+function batch(id: string, status: BatchFacts['status'], requirements: string[]): BatchFacts {
+    return {
+        id,
+        title: `批 ${id}`,
+        status,
+        requirements,
+        plan: '先改数据层',
+        todos: [{ id: 'c1', text: '表建好', done: false }],
+        accept: '',
+        invariant: '',
+        git: { worktree: '', branch: '', pr: '' },
+        memo: '记一笔',
+        notes: [],
+    };
+}
+
+describe('batches / units 上下文文本', () => {
+    it('空账本 → 两节都缺席（empty，text 为空串）', () => {
+        const out = batchesContextText({ units: [], batches: [] });
         expect(out).toEqual({ text: '', chars: 0, mode: 'empty', poolLines: 0 });
+        expect(unitsSummaryValue({ units: [], batches: [] })).toBeUndefined();
+        expect(batchesContextValue({ units: [], batches: [] })).toBeUndefined();
     });
 
-    it('正常树 → YAML 的 units 节，行数与字符数对得上', () => {
-        const board = unitBoard([unit('u1'), unit('u2')]);
-        const out = unitsContextText(board);
+    it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos / memo', () => {
+        const src = {
+            units: [unit('u1', 'open'), unit('u2', 'done')],
+            batches: [batch('1', 'active', ['u1', 'u2']), batch('2', 'closed', [])],
+        };
+        const out = batchesContextText(src);
         expect(out.mode).toBe('full');
-        expect(out.poolLines).toBe(2);
-        expect(out.chars).toBe(out.text.length);
-        // 键名就是 schema 的键：模型读到的不是另一套词
-        expect(out.text.startsWith('units:\n')).toBe(true);
-        expect(out.text).toContain('pool:');
+        expect(out.text.startsWith('batches:\n')).toBe(true);
+        expect(out.text).toContain('\n  1:\n');
+        expect(out.text).not.toContain('\n  2:\n');
+        expect(out.text).toContain('批 1');
+        expect(out.text).toContain('status: active');
+        expect(out.text).toContain('记一笔');
+        expect(out.text).toContain('先改数据层');
+        expect(out.text).toContain('表建好');
+        // 需求在批里带状态：done 是 bot 标的完成
+        const value = batchesContextValue(src);
+        expect(value?.['1']?.requirements).toEqual([
+            { id: 'u1', number: 0, requirement: '标题 u1', status: 'open' },
+            { id: 'u2', number: 0, requirement: '标题 u2', status: 'done' },
+        ]);
+        // units 只剩汇总
         expect(out.text).toContain('counts:');
-        // 值确实是同一份算法的产物（不是另写一遍）
-        const value = unitsContextValue(board);
-        expect(out.text).toContain(`- [>] 标题 u1 (u1)`);
-        // 账本里「还没做的」都在待选池：两条平行条目，没有先后判定
-        expect(value?.pool?.join('\n')).toContain('(u1)');
-        expect(value?.pool?.join('\n')).toContain('(u2)');
+        expect(unitsSummaryValue(src)).toEqual({ counts: { open: 1, done: 1, closed: 0 } });
     });
 
-    it('没有当前批 ⇒ 不出 `batch` 这个键（不造空壳：模型会把 null 当「有但空」）', () => {
-        const value = unitsContextValue(unitBoard([unit('u1')]));
-        expect(value !== undefined && 'batch' in value).toBe(false);
-    });
-
-    it('超过 40 行 → 退化成摘要，mode 说得出来', () => {
-        const rows = Array.from({ length: 45 }, (_, index) => unit(`u${index + 1}`, 'open', index + 1));
-        const board = unitBoard(rows);
-        const out = unitsContextText(board);
-        expect(out.mode).toBe('summary');
-        expect(out.poolLines).toBe(0);
-        expect(out.text).not.toContain('pool:');
-        expect(out.text).toContain('counts:');
-        expect(out.text).toContain('待选池较大');
+    it('准备批（prep）也进上下文（可多条）', () => {
+        const src = { units: [unit('u1')], batches: [batch('1', 'prep', ['u1']), batch('2', 'prep', [])] };
+        const value = batchesContextValue(src);
+        expect(Object.keys(value ?? {})).toEqual(['1', '2']);
+        expect(value?.['1']?.status).toBe('prep');
     });
 });

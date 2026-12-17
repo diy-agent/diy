@@ -141,8 +141,11 @@ export interface UnitItem {
      * 只把 ↩ 跳转留着。原话是服务端截断过的（`…` 结尾还有下文）。
      */
     sourceQuote?: SourceQuoteView;
-    /** 状态：`open` / `closed`（2026-12-09 与任务同构；「在做」不是状态，见 `UnitBoardView.focus`） */
-    status: 'open' | 'closed';
+    /**
+     * 需求三态（2026-12-16 批次为中心）：`open` 还没做完 / `done` **bot 标注完成**（界面上的勾）/
+     * `closed` **人验收收口**（只来自整批验收）。
+     */
+    status: 'open' | 'done' | 'closed';
     /** @deprecated 2026-12-13 用户裁「owner 暂时删掉，目前不用」：不再返回也不再用，旧前端读到的是空串 */
     owner?: string;
     /** 书写顺序（账本只有一级，整个任务一把序） */
@@ -251,13 +254,16 @@ export interface UnitBatchView {
     accept: string;
     /** 跨条硬约束 */
     invariant: string;
+    /** bot 的记事本（2026-12-16：防压缩忘事） */
+    memo: string;
     git: { worktree: string; branch: string; pr: string };
     /**
      * 人的意见（2026-12-13 用户裁：**批注只挂在批次上、永远对整批**）。
      * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
      */
     notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
-    status: 'active' | 'closed';
+    /** 批次三态：prep 准备（可多条）/ active 进行中（同时一条）/ closed 已收 */
+    status: 'prep' | 'active' | 'closed';
     createdAt: number;
     closedAt: number | null;
 }
@@ -703,6 +709,44 @@ export class RpcChatClient implements ChatClient {
         },
     };
 
+
+    /**
+     * 批次（2026-12-16 u22）：查询 / 操作独立成域（`batches.*`）。
+     * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
+     */
+    readonly batches = {
+        list: (id: string, status?: 'prep' | 'active' | 'closed'): Promise<{ batches: UnitBatchView[] }> =>
+            this.call('batches.list', { id, ...(status === undefined ? {} : { status }) }),
+        get: (id: string, batch: string): Promise<{ batch: UnitBatchView }> => this.call('batches.get', { id, batch }),
+        upsert: (
+            id: string,
+            input: {
+                batch?: string;
+                title?: string;
+                status?: 'prep' | 'active';
+                requirements?: string[];
+                plan?: string;
+                todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
+                memo?: string;
+                accept?: string;
+                invariant?: string;
+                git?: { worktree?: string; branch?: string; pr?: string };
+            },
+        ): Promise<{ ok: boolean; batch: UnitBatchView }> => this.call('batches.upsert', { id, ...input }),
+        start: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.start', { id, batch }),
+        accept: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView; closed: string[] }> =>
+            this.call('batches.accept', { id, batch }),
+        close: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.close', { id, batch }),
+        /** 恢复取消的批（closed → prep；成员还在） */
+        restore: (id: string, batch: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.restore', { id, batch }),
+        annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.annotate', { id, batch, text }),
+        resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: UnitBatchView }> =>
+            this.call('batches.resolveNote', { id, batch, noteId }),
+    };
 
     /**
      * 技能清单（2026-12-12）：给输入框的 `+` 菜单与 `/skill:<名>` 补全用。

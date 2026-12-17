@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
 
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
-import { unitBoard } from '@diy-agent/work';
+import type { BatchFacts, UnitFacts } from '@diy-agent/work';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -306,76 +306,122 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
         expect(ctx.system).toBe(open.system);
     });
 
-    it('units：全量注入清单 → 「现在能挑哪几条」不用先调工具', () => {
+    it('batches：未完成批次以 map 注入（key = 批号）；units 只剩 counts 汇总', () => {
         const repo = tmp();
-        // 用真的纯函数算 board：注入与视图 / 工具是同一份派生量，别在测试里手捏形状
-        const facts = [
-            { id: 'dom', requirement: '取消语义', status: 'open' as const, seq: 1 },
-            { id: 'a', requirement: '读现状', status: 'closed' as const, seq: 2 },
-            { id: 'b', requirement: '写领域函数', status: 'open' as const, seq: 3 },
-            { id: 'view', requirement: '视图', status: 'open' as const, seq: 4 },
-            { id: 'c', requirement: '注入上下文', status: 'open' as const, seq: 5 },
+        const facts: UnitFacts[] = [
+            { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
+            { id: 'u2', requirement: '第二步', status: 'done', seq: 2 },
+            { id: 'u3', requirement: '已收的', status: 'closed', seq: 3 },
+        ];
+        const batches: BatchFacts[] = [
+            {
+                id: '1',
+                title: '当前批',
+                status: 'active',
+                requirements: ['u1', 'u2'],
+                plan: '先改数据层',
+                todos: [{ id: 'c1', text: '表建好', done: false }],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                memo: '记一笔',
+                notes: [],
+            },
+            {
+                id: '2',
+                title: '准备批',
+                status: 'prep',
+                requirements: [],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [],
+            },
+            {
+                id: '3',
+                title: '已收批',
+                status: 'closed',
+                requirements: [],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [],
+            },
         ];
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts),
+            units: () => ({ units: facts, batches }),
         });
         const system = ctx.open().system;
+        expect(system).toContain('batches:');
+        expect(system).toContain('当前批');
+        expect(system).toContain('先改数据层');
+        expect(system).toContain('记一笔');
+        expect(system).toContain('准备批');
+        // 已收批不进上下文；旧的待选池字段也没有了
+        expect(system).not.toContain('已收批');
+        expect(system).not.toContain('pool:');
         expect(system).toContain('units:');
-        // pool 是行动指令（待选池一行一条）；已关闭的只进 counts
-        expect(system).toContain('pool:');
-        expect(system).toContain('b');
-        expect(system).not.toContain('blocked:');
-        expect(system).not.toContain('layers:');
-        expect(system).not.toContain('batches:');
-        // 清单是平铺文本（2026-12-09 一级账本）：一行一条，没有缩进
-        expect(system).toContain('tree:');
-        expect(system).toContain('- [>] 取消语义 (dom)');
-        // 已关闭的条目不进待选池（只进 counts.closed）
-        expect(system).not.toContain('- [x] 读现状 (a)');
-        expect(system).toContain('- [>] 写领域函数 (b)');
-        // 账本不定先后：每条 open 的都能挑（不再有「← 等 dom」）
-        expect(system).toContain('- [>] 注入上下文 (c)');
-        expect(system).not.toContain('← 等');
+        expect(system).toContain('counts:');
     });
 
-    it('units：空图整节缺席（不造空壳冒充）', () => {
+    it('空账本：batches / units 两节都缺席（不造空壳冒充）', () => {
         const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard([]),
+            units: () => ({ units: [], batches: [] }),
         });
         // 变量树顶层都在 `vars:` 下，所以缩进两格才是真断言（写 `\nunits:` 永远为真 = 白测）
-        expect(varsOf(ctx.open().system)).not.toContain('  units:');
+        const vars = varsOf(ctx.open().system);
+        expect(vars).not.toContain('  units:');
+        expect(vars).not.toContain('  batches:');
     });
 
-    it('units：推状态只走 units 增量，system 逐字不动（不破前缀缓存）', () => {
+    it('batches：改一批只走那一批的增量（map 单元），system 逐字不动', () => {
         const repo = tmp();
-        const facts = [
-            { id: 'u1', requirement: '第一步', status: 'open' as const, seq: 1 },
-            { id: 'u2', requirement: '第二步', status: 'open' as const, seq: 2 },
+        const facts: UnitFacts[] = [
+            { id: 'u1', requirement: '第一步', status: 'open', seq: 1 },
+            { id: 'u2', requirement: '第二步', status: 'open', seq: 2 },
+        ];
+        const batches: BatchFacts[] = [
+            {
+                id: '1',
+                title: '一批',
+                status: 'active',
+                requirements: ['u1', 'u2'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [],
+            },
         ];
         const ctx = createChatContext({
             spec: { id: 'task:t-1', type: 'task', data: { title: '任务一' } },
             cwd: repo,
             skillsRoot: join(tmp(), 'skills'),
-            units: () => unitBoard(facts),
+            units: () => ({ units: facts, batches }),
         });
         const open = ctx.open();
         expect(open.system).toContain('第一步');
 
         ctx.step();
         ctx.commit();
-        facts[1]!.status = 'closed';
+        // 改这批的一个字段（memo）→ 只有 `batches.1` 这一单元变；units 汇总不变
+        batches[0] = { ...batches[0]!, memo: '更新了' };
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('units');
-        // u2 收口：增量里就该看得见这个转变（待选池少一条、closed 多一条）
-        expect(step.user).toContain('counts:');
-        expect(step.user).toContain('closed: 1');
+        expect(step.delta?.paths).toContain('batches.1');
+        expect(step.user).toContain('更新了');
+        expect(step.delta?.paths).not.toContain('units');
         expect(ctx.system).toBe(open.system);
     });
 

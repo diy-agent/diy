@@ -64,7 +64,6 @@ export { TraceLedger } from './components/TraceLedger';
 // 工作流页要嵌一段「这个 chat 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
 export { ShadcnSurface } from './surfaces/shadcn/Surface';
 export { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
-export { TaskPanel } from './components/TaskPanel';
 // 左栏 bot 列表（2026-12-04）：头像与模型 chip 都复用会话面那一份，
 // readonly 是**能力参数**（只显示、不给改），不是在只读处另画一枚。
 export { BotAvatar } from './components/BotAvatar';
@@ -78,10 +77,9 @@ export { Markdown } from './components/Markdown';
 export { JobCard } from './components/JobCard';
 export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
-export { ArtifactsView } from './components/ArtifactsView';
 export { UnitBoardView } from './components/UnitBoardView';
+export { UnitSourceToggle } from './components/UnitSourceToggle';
 export { setLocator, locateUnit, locateTask } from './unitLocate';
-export { UnitNeedDetail } from './components/UnitNeedDetail';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
 export { ActiveErrorsGlyph, ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';

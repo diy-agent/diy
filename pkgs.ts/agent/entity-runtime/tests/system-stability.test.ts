@@ -19,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createChatContext, type ChatContextOptions } from '../src/system-context';
-import { unitBoard } from '@diy-agent/work';
+import type { BatchFacts } from '@diy-agent/work';
 import { clearWatchCache } from '../src/watch-cache';
 
 const dirs: string[] = [];
@@ -48,6 +48,7 @@ interface Env {
     members: Member[];
     journal: Array<{ seq: number; at: number; kind: string; text: string }>;
     facts: Array<{ id: string; requirement: string; status: 'open'; seq: number; parent: string | null }>;
+    batches: BatchFacts[];
     self: { window?: { used: number; limit: number; ratio: number }; last?: { output: number } };
     dirs: { project?: string; home?: string };
 }
@@ -77,6 +78,20 @@ function fixture(): Env {
         members: [{ id: 'b1', name: '甲', key: 'b1', main: true }],
         journal: [{ seq: 1, at: 1, kind: 'decision', text: '第一条决定' }],
         facts: [{ id: 'u1', requirement: '第一条需求', status: 'open', seq: 1, parent: null }],
+        batches: [
+            {
+                id: '1',
+                title: '一批',
+                status: 'active',
+                requirements: ['u1'],
+                plan: '',
+                todos: [],
+                accept: '',
+                invariant: '',
+                git: { worktree: '', branch: '', pr: '' },
+                notes: [],
+            },
+        ],
         self: { window: { used: 100, limit: 1000, ratio: 10 }, last: { output: 3 } },
         dirs: { project: repo, home: join(repo, 'home') },
     };
@@ -90,7 +105,7 @@ function make(env: Env): ReturnType<typeof createChatContext> {
         home: join(env.repo, '.app'),
         members: () => env.members,
         journal: () => env.journal as never,
-        units: () => unitBoard(env.facts as never),
+        units: () => ({ units: env.facts as never, batches: env.batches }),
         self: () => env.self as never,
         dirs: env.dirs,
     };
@@ -230,8 +245,14 @@ const CASES: Case[] = [
     },
     {
         name: 'units',
-        mutate: (env) => env.facts.push({ id: 'u2', requirement: '第二条需求', status: 'open', seq: 2, parent: null }),
-        revert: (env) => env.facts.pop(),
+        mutate: (env) => {
+            env.facts.push({ id: 'u2', requirement: '第二条需求', status: 'open', seq: 2, parent: null });
+            (env.batches[0]!.requirements as string[]).push('u2');
+        },
+        revert: (env) => {
+            env.facts.pop();
+            (env.batches[0]!.requirements as string[]).pop();
+        },
         expect: '第二条需求',
     },
     {
