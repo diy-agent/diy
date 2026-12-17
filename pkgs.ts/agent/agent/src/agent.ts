@@ -53,6 +53,20 @@ import type { AgentEvent, Bot } from './types';
  */
 const agentLog = logs.getLogger('entity-runtime:agent');
 
+/**
+ * 装配方注入的「额外停止条件」入参里引擎会用到的子集：`steps[].toolCalls / toolResults`。
+ *
+ * 核心引擎**不认识具体工具**：什么时候算「这一轮该在这步收尾」由工具方判定（例如 chat-tools
+ * 的 `stepNextStopWhen`：step_next 结果 `ok:true` 才算受理），由装配根通过 `RunOptions.stopWhen` 注入。
+ */
+export interface RunStopStep {
+    readonly toolCalls?: readonly { readonly toolName: string; readonly input?: unknown }[];
+    readonly toolResults?: readonly { readonly toolName: string; readonly output?: unknown }[];
+}
+export type RunStopWhen = (context: {
+    readonly steps: readonly RunStopStep[];
+}) => boolean | PromiseLike<boolean>;
+
 export interface RunOptions {
     bot: Bot;
     modelKey: string;
@@ -202,6 +216,12 @@ export interface RunOptions {
      * `local-agent.ts` 的分层缺省），这里对齐。
      */
     maxSteps?: number;
+    /**
+     * 额外停止条件（装配方注入；不传 = 只有 maxSteps 刹车）。返回 true 的那一步后模型循环停下；
+     * 引擎据「是它让循环停的」把 finishReason `tool-calls` 归一为 `stop` —— 主动收尾不是
+     * 「工具结果没回来」（否则 `end-reason.ts` 报 tool-mismatch）。条件应是纯函数（每次判停都会调）。
+     */
+    stopWhen?: RunStopWhen;
     /**
      * 模型窗口（token）。给了就在**每一步**把超量的工具输出折叠掉（见 `context-guard.ts`）——
      * 压缩只在轮首看一次水位，而 200 步的轮次能把请求从 20 万堆到 100 万（2026-11-27 实证）。
@@ -514,6 +534,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 onRequest: requestSink,
                 ...(decorateFetch === undefined ? {} : { decorateFetch }),
             }));
+    const injectedStop = options.stopWhen;
+    /** 装配方注入的停止条件是否命中 (Sdk 每次判停都评它；命中 ⇒ 本轮是有意收尾) */
+    let extraStopHit = false;
     const result = streamText({
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
@@ -523,7 +546,21 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         tools: options.tools ?? defaultTools,
         // 步数上限：到顶就停（`stopWhen` 缺省是 1 步，必须显式覆盖；**不能**写成 `() => false`
         // —— 那样唯一刹车就是用户点停止，见 `RunOptions.maxSteps`）。
-        stopWhen: stepCountIs(maxSteps),
+        //
+        // 第二条 = 装配方注入的额外停止条件（不传就只有 maxSteps）：何时算该收尾由工具方定
+        // （如 step_next 受理成功），引擎不认工具名 / 结果形状 —— 依赖倒置。
+        stopWhen: [
+            stepCountIs(maxSteps),
+            ...(injectedStop === undefined
+                ? []
+                : [
+                      async (context: { steps: readonly unknown[] }): Promise<boolean> => {
+                          const hit = await injectedStop({ steps: context.steps as readonly RunStopStep[] });
+                          if (hit) extraStopHit = true;
+                          return hit;
+                      },
+                  ]),
+        ],
         /**
          * **每一步**取一次变量增量（与谁触发这一轮无关）：有变化就作为一条独立 user 信封
          * 追加在本步请求的末尾。空串不注入（不加字节、不砸前缀缓存）。
@@ -1100,6 +1137,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             outputTokens: lastStepUsage.outputTokens ?? 0,
         });
     }
+
+    // 装配方注入的停止条件命中了（不是步数上限）⇒ 有意收尾（工具方要的轮次边界，如 step_next）：
+    // 上游按「工具调用」给的 finish=tool-calls 只是表面原因；不改写会被 end-reason 报成
+    // tool-mismatch（一条假错误 notice）。优先于下面的 max-steps。
+    if (extraStopHit && finishReason === 'tool-calls') finishReason = 'stop';
 
     // 撞到步数上限：只有「上游还想继续调工具」（finish=tool-calls）才算"是被上限掐停的"。
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。

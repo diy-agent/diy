@@ -99,6 +99,11 @@ export interface TurnSettlement {
     retries?: TurnRetries;
     /** 这一轮为什么结束（运行中为 undefined，页脚 / 结算行靠它换档） */
     reason?: TurnEndReason;
+    /**
+     * `step_next` 交接：这一轮结束时安排了下一轮（结算行改口「已交接下一轮」）。
+     * 只在 `buildTimeline` 里按 step-next notice 派生，不落库。
+     */
+    handedOff?: boolean;
 }
 
 export type TimelinePart =
@@ -461,6 +466,22 @@ export function buildTimeline(
     // 本轮最后一条人话 —— 否则人插话把 bot 切成两段后，前一段也会被顶到插话之后，就白切了。
     const currentHumanOrder = new Map<string, number>();
     const arrival = orderedByAppearance(items);
+    /*
+     * `step_next` 交接（2026-12-17）：
+     *   · notice 是在**上一轮**里造的，却被记成下一轮的 `turnId` —— 展示上要挪到上一轮所有条目之后
+     *     （同一步里它常早于 journal / batch 工具卡创建，直接按 order 排会夹在工具卡中间）；
+     *   · 上一轮的结算行据此改口「已交接下一轮」（`TurnSettlement.handedOff`，只在时间线里派生）。
+     */
+    const maxKeyByTurn = new Map<number, number>();
+    const turnIdByNumber = new Map<number, string>();
+    for (const item of items) {
+        if (typeof item.turn !== 'number') continue;
+        if (turnIdByNumber.get(item.turn) === undefined) turnIdByNumber.set(item.turn, item.turnId);
+        if (item.type === 'notice' && item.data.kind === 'step-next') continue;
+        const key = positionKeyOf(item, ladder);
+        maxKeyByTurn.set(item.turn, Math.max(maxKeyByTurn.get(item.turn) ?? Number.NEGATIVE_INFINITY, key));
+    }
+    const handedOffTurnIds = new Set<string>();
 
     /**
      * `turnId → 「被停止」的附属信息`。遍历时先攒着，等这一轮的发言条目都建好再挂上去
@@ -503,20 +524,37 @@ export function buildTimeline(
                 deferredCompact.set(item.id, item);
                 continue;
             }
+            // 正文 = `text`（instruction 原文，本身就是 Markdown / 可带围栏，由技能规划排版）+ 可选备注。
+            // 不再单独存一份「给人看」的字段（用户 2026-12-17 裁：多一个 display 反而麻烦，
+            // 想让卡片显示什么直接在 instruction 里写）。
+            const noticeText =
+                item.data.note === undefined || item.data.note === ''
+                    ? item.data.text
+                    : `${item.data.text}\n\n备注：${item.data.note}`;
             const entry: TimelineEntry = {
                 key: item.id,
                 kind: 'notice',
                 turnId: item.turnId,
-                parts: [{ kind: 'text', text: item.data.text }],
+                parts: [{ kind: 'text', text: noticeText }],
                 streaming: false,
                 deliveries: [],
                 visibility: visibilityOf(item),
+                // 原始条目 id：界面「源代码」要回头拿 `state.items` 里的 Item 原文（不是本派生视图）
+                itemIds: [item.id],
                 at: item.at,
                 ...(item.source === undefined ? {} : { source: item.source }),
                 ...(item.data.job === undefined ? {} : { job: item.data.job }),
                 ...(item.data.compact === undefined ? {} : { compact: item.data.compact }),
             };
-            anchors.set(entry, positionKeyOf(item, ladder));
+            const base = positionKeyOf(item, ladder);
+            if (item.data.kind === 'step-next' && typeof item.turn === 'number') {
+                const prevNumber = item.turn - 1;
+                const prevTurnId = turnIdByNumber.get(prevNumber);
+                if (prevTurnId !== undefined) handedOffTurnIds.add(prevTurnId);
+                anchors.set(entry, Math.max(base, (maxKeyByTurn.get(prevNumber) ?? Number.NEGATIVE_INFINITY) + 0.001));
+            } else {
+                anchors.set(entry, base);
+            }
             entries.push(entry);
             continue;
         }
@@ -808,7 +846,7 @@ export function buildTimeline(
         });
     }
 
-    attachTurns(entries, options.turns, reanchor);
+    attachTurns(entries, options.turns, handedOffTurnIds, reanchor);
     // 「被停止」挂到该轮**最后一条**发言下方（同一轮可能被插话切成多段，挂最后一段才对）
     // 后置挂载：无摘要模式的结论卡先于 bot 轮落库 —— 到这里 assistant 条目都建好了。
     // 还挂不上（老数据 / 该轮不在窗口）才退回独立条目，插在时间上它该在的位置。
@@ -889,9 +927,12 @@ export function buildTimeline(
 function attachTurns(
     entries: TimelineEntry[],
     turns?: Record<string, TurnSettlement>,
+    handedOffTurnIds?: ReadonlySet<string>,
     reanchor: (from: TimelineEntry, to: TimelineEntry) => TimelineEntry = (_from, to) => to,
 ): void {
     if (turns === undefined) return;
+    const settled = (turnId: string, facts: TurnSettlement): TurnSettlement =>
+        handedOffTurnIds?.has(turnId) === true ? { ...facts, handedOff: true } : facts;
     // 优先挂在 bot 的话上（页脚是"这条回复"的属性）；这一轮压根没有 bot 消息时
     // （空产出 / 直接失败）退到该轮最后一条 notice / error —— 否则那一轮的结局就没地方说了。
     const lastBot = new Map<string, number>();
@@ -930,7 +971,7 @@ function attachTurns(
         const facts = factsOf(turnId, botId);
         const entry = entries[index];
         if (facts === undefined || entry === undefined) continue;
-        entries[index] = reanchor(entry, { ...entry, turn: facts });
+        entries[index] = reanchor(entry, { ...entry, turn: settled(turnId, facts) });
         explained.add(turnId);
     }
     // 正主没有（这一轮没说话）：退到该轮最后一条条目上，别让结局无处可说
@@ -939,6 +980,6 @@ function attachTurns(
         const facts = factsOf(turnId);
         const entry = entries[index];
         if (facts === undefined || entry === undefined) continue;
-        entries[index] = reanchor(entry, { ...entry, turn: facts });
+        entries[index] = reanchor(entry, { ...entry, turn: settled(turnId, facts) });
     }
 }

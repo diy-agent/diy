@@ -28,6 +28,7 @@ import { skillTool } from './skills';
 import { mountTools } from './mounts';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
+import { stepNextTool, STEP_NEXT_TOOL } from './step-next';
 import { runCodeTool } from './run-code';
 import { requirementTools } from './requirements';
 import { readImageTool } from './read-image';
@@ -43,6 +44,8 @@ import type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,
@@ -59,6 +62,8 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,
@@ -66,6 +71,7 @@ export type {
     VisionReadResult,
 };
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
+export { STEP_NEXT_TOOL, stepNextStopWhen } from './step-next';
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。
@@ -118,6 +124,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
+    // 下一轮（step_next）：没给宿主就没有这个工具（测试 / 无房间的场景不该能自己续命）
+    if (options.nextTurn !== undefined) extra[STEP_NEXT_TOOL] = stepNextTool(options.nextTurn);
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);

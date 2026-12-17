@@ -471,6 +471,11 @@ export type Item =
                * （`deleteInterruptedFacts`）都按 kind 认 —— 改名要动索引和迁移，不值当。
                */
               reason?: 'stopped' | 'crashed';
+              /**
+               * `kind: 'step-next'` 的可选备注（调用方给的偏离 / 受阻 / 已知问题）。
+               * 与 `text`（instruction）分字段：模型下一轮拿到的是 `notify.note`，界面上拼在 instruction 后面。
+               */
+              note?: string;
           };
       })
     | (ItemBase & {

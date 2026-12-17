@@ -67,6 +67,8 @@ export type {
     CompressHost,
     CompressOutcome,
     MountHost,
+    NextTurnHost,
+    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,

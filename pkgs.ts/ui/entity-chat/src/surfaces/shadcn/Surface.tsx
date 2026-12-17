@@ -34,6 +34,8 @@ import * as React from 'react';
 
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
+import { WorkModeChip } from '../../components/WorkModeChip';
+import { applyWorkMode, loadWorkMode, saveWorkMode, type WorkModeState } from '../../workModes';
 
 import {
     buildTimeline,
@@ -68,6 +70,12 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -91,6 +99,7 @@ import {
     useMessageScroller,
     Marker,
     MarkerContent,
+    Textarea,
 } from '@diy-agent/ui-shadcn';
 
 import { toYamlDisplay } from '../../lib/yaml';
@@ -757,25 +766,27 @@ function RunsView({
     );
 }
 
-/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始 JSON） */
+/**
+ * 原始条目（`state.items`，chat_entries 里的 Item 原文）按 id 索引 —— 系统卡的「源代码」要显示它。
+ *
+ * 为什么不显示 `TimelineEntry`：那是展示层派生视图（`parts` 合并/拼接后的文本、去掉了 `data.display/text/note`
+ * 的区别），当「源代码」展示会骗人（用户 2026-12-17：「派生的貌似没啥用，还误导」）。
+ */
+const RawItemsContext = React.createContext<ReadonlyMap<string, Item> | undefined>(undefined);
+
+/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始条目 JSON） */
 function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): React.JSX.Element {
     const [source, setSource] = React.useState(false);
-    const raw = React.useMemo(
-        () =>
-            JSON.stringify(
-                {
-                    kind: entry.kind,
-                    at: entry.at,
-                    author: entry.author,
-                    visibility: entry.visibility,
-                    parts: entry.parts,
-                    deliveries: entry.deliveries,
-                },
-                null,
-                2,
-            ),
-        [entry],
-    );
+    const itemsById = React.useContext(RawItemsContext);
+    const raw = React.useMemo(() => {
+        // `itemIds` 是时间线条目回指原始 Item 的键（notice / 系统身份发言都带）
+        const picked = (entry.itemIds ?? [])
+            .map((id) => itemsById?.get(id))
+            .filter((item): item is Item => item !== undefined);
+        // 兜底（测试 / 拿不到原始列表）：退回条目视图，总比空着强
+        const value = picked.length === 0 ? entry : picked.length === 1 ? picked[0] : picked;
+        return JSON.stringify(value, null, 2);
+    }, [entry, itemsById]);
     return (
         <>
             {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
@@ -794,8 +805,9 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
                         {source ? '收起' : '源代码'}
                     </Button>
                 </div>
-                <div className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap text-xs leading-5 text-foreground/90">
-                    {text}
+                {/* 正文走与普通消息同一条 Markdown 管线：链接 / 代码 / 列表，以及 a2ui / a2ui-express / mermaid 围栏 */}
+                <div className="mt-1 min-w-0 overflow-x-auto text-foreground/90">
+                    <Markdown text={text} onLinkClick={openLinkInNewWindow} />
                 </div>
                 {source && (
                     <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
@@ -807,10 +819,23 @@ function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): 
     );
 }
 
-/** 摘要：第一行、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里 */
+/**
+ * 摘要：第一条有内容的非围栏行、去 markdown 记号、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里。
+ *
+ * 为什么要跳围栏行（2026-12-17）：notice 正文现在是 Markdown/图示（模型给的 display 常常第一行就是
+ * ```a2ui-express），拿它当摘要只会看到一串反引号。
+ */
 function summaryOf(text: string): string {
-    const line = text.trim().split('\n')[0] ?? '';
-    return line.length > 48 ? `${line.slice(0, 48)}…` : line;
+    const first =
+        text
+            .split('\n')
+            .map((line) => line.trim())
+            .find((line) => line !== '' && !/^(`{3,}|~{3,})/.test(line)) ?? '';
+    const plain = first
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[>*\-\s]+/, '')
+        .replace(/\*\*|__|`/g, '');
+    return plain.length > 48 ? `${plain.slice(0, 48)}…` : plain;
 }
 
 /**
@@ -1343,6 +1368,29 @@ function Composer({
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
     /**
+     * 工作方式（本地状态，按房间持久化）：引擎只给 step_next，规范来自外部 —
+     * 选 skill（发 `/skill:<名>` 由服务端展开 SKILL.md）或自定义一段文本（贴文末）。
+     */
+    const [workMode, setWorkMode] = React.useState<WorkModeState>(() => loadWorkMode(chatId));
+    React.useEffect(() => {
+        setWorkMode(loadWorkMode(chatId));
+    }, [chatId]);
+    const updateWorkMode = (next: WorkModeState): void => {
+        setWorkMode(next);
+        saveWorkMode(chatId, next);
+    };
+    const [customOpen, setCustomOpen] = React.useState(false);
+    const [customDraft, setCustomDraft] = React.useState('');
+    const openCustomEditor = (): void => {
+        setCustomDraft(workMode.kind === 'custom' ? workMode.text : '');
+        setCustomOpen(true);
+    };
+    const saveCustomEditor = (): void => {
+        const rule = customDraft.trim();
+        updateWorkMode(rule === '' ? { kind: 'normal' } : { kind: 'custom', text: rule });
+        setCustomOpen(false);
+    };
+    /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
      * 为什么不再是 `textareaRef`：`<textarea>` 只能整份换文本，而技能命令要变成**一个节点**（chip）。
@@ -1498,9 +1546,11 @@ function Composer({
         // 空正文 + 有附件是合法的（贴一张图什么都不打）
         if (text === '' && attachments.refs === undefined) return;
         setSubmitting(true);
+        // 工作方式拼正文（普通原样 / 技能置顶 `/skill:` / 自定义贴文末）；草稿比对的仍是用户原文
+        const outgoing = applyWorkMode(workMode, text);
         // 发送成功才清草稿与附件；失败两者都留着（用户能重发，不用重新贴一遍）
         void conversation
-            .send(text, attachments.refs)
+            .send(outgoing, attachments.refs)
             .then(() => {
                 draft.clearIfMatches(text);
                 attachments.clear();
@@ -1747,10 +1797,46 @@ function Composer({
                     {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
-                        {extras}
+                        <div className="flex w-full flex-wrap items-center gap-1">
+                            <WorkModeChip
+                                value={workMode}
+                                skills={skills}
+                                onChange={updateWorkMode}
+                                onEditCustom={openCustomEditor}
+                            />
+                            {extras}
+                        </div>
                     </InputGroupAddon>
                 </InputGroup>
             </div>
+            <Dialog
+                open={customOpen}
+                onOpenChange={(open) => {
+                    if (!open) setCustomOpen(false);
+                }}
+            >
+                <DialogContent className="sm:max-w-lg">
+                    <DialogHeader>
+                        <DialogTitle>自定义工作规范</DialogTitle>
+                        <DialogDescription>
+                            这段文字会接在你发的消息后面交给模型当工作规范（分步、判据、退回规则……）。留空保存 = 普通对话。
+                        </DialogDescription>
+                    </DialogHeader>
+                    <Textarea
+                        value={customDraft}
+                        onChange={(event) => setCustomDraft(event.target.value)}
+                        rows={8}
+                        placeholder="例：每轮只做一步……"
+                        className="min-h-32 text-xs"
+                    />
+                    <DialogFooter>
+                        <Button variant="ghost" onClick={() => setCustomOpen(false)}>
+                            取消
+                        </Button>
+                        <Button onClick={saveCustomEditor}>保存</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
@@ -1955,6 +2041,12 @@ export function ShadcnSurface({
         ],
     );
 
+    /** 原始条目按 id 索引（系统卡「源代码」用）：`state.items` 就是库里的 Item 原文 */
+    const rawItemById = React.useMemo(
+        () => new Map(state.items.map((item) => [item.id, item] as const)),
+        [state.items],
+    );
+
     /**
      * 每一轮「人说的那句话」（u98）：`turnId → 第一条 human 的 chat`。
      *
@@ -2074,13 +2166,15 @@ export function ShadcnSurface({
             ) : (
                 <MessageScrollerProvider autoScroll defaultScrollPosition="last-anchor">
                     <MessageScroller className="relative min-h-0 flex-1">
-                        <ThreadViewport
-                            entries={entries}
-                            chatId={targetId}
-                            onStopBot={stopBot}
-                            locate={locate}
-                            olderHint={olderHint}
-                        />
+                        <RawItemsContext.Provider value={rawItemById}>
+                            <ThreadViewport
+                                entries={entries}
+                                chatId={targetId}
+                                onStopBot={stopBot}
+                                locate={locate}
+                                olderHint={olderHint}
+                            />
+                        </RawItemsContext.Provider>
                         {/* 上翻看历史时的「回到最新」：显隐与位移动画自己管（data-active） */}
                         <MessageScrollerButton className="rounded-full" />
                     </MessageScroller>

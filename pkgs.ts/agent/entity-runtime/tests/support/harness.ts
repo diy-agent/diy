@@ -13,7 +13,7 @@ import type { Compactor } from '@diy-agent/agent';
 import type { Store } from '../../src/db';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
-import { buildChatTools } from '@diy-agent/chat-tools';
+import { buildChatTools, stepNextStopWhen } from '@diy-agent/chat-tools';
 import type { AttachmentReader } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '@diy-agent/agent';
 
@@ -284,6 +284,8 @@ export function makeChat(
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,
         buildTools: buildChatTools,
+        // 与 apps/diy2 装配一致：工具与其停止条件一起注入（核心引擎不认 step_next）
+        stopWhen: stepNextStopWhen,
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）
         // 身份：fixture 里那两个用它们的名字（与 server 一样「名字现算不存」）；
         // 其余行退成 `bot`（用户 2026-12-09：本 chat 里就叫 bot）

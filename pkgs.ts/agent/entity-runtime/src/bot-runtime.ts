@@ -22,7 +22,7 @@
 // 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
-import type { RawRequestSink } from '@diy-agent/agent';
+import type { RawRequestSink, RunStopWhen } from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -70,7 +70,7 @@ import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
-import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
+import type { AdoptImage, ChatToolsOptions, CompressHost, NextTurnOutcome, RunCodeHost } from './tool-host';
 import { createToolOutputCapper } from './tool-output';
 import { type RequirementsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
@@ -98,6 +98,14 @@ import type {
     ChatEvent,
     TurnEndReason,
 } from '@diy-agent/agent';
+
+/**
+ * `step_next` 连续自动推进的轮数上限。
+ *
+ * 为什么要宿主硬卡（不靠 prompt）：模型自己会陷入「再查一条 → 再查一条」——一条条烧钱还不收口。
+ * 到顶后 `step_next` 不受理（`ok:false`），模型还在本轮、看得到这句话，得自己汇报或 ask。
+ */
+export const MAX_STEP_NEXT_TURNS = 12;
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
@@ -244,6 +252,11 @@ export interface BotRuntimeDeps {
     postMessage?: import('@diy-agent/chat-tools').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
+    /**
+     * 额外停止条件（装配方注入；原样透传给 `runAgent`）。核心不认识哪个工具会结束本轮：
+     * 比如 step_next 的受理判据（工具名 + ok 形状）归 chat-tools，由装配根（apps/diy2）接线。
+     */
+    stopWhen?: RunStopWhen;
     /** shell 缺省超时 */
     bashTimeoutMs?: number;
 
@@ -414,6 +427,13 @@ export class BotRuntime {
      * 它们各开各的轮（各自的 `turnId`），只是消息条目 id 相同。
      */
     private readonly currentTurnOf = new Map<string, Turn>();
+    /**
+     * `step_next` 已为哪一轮排过下一轮（按 botId）：同一轮只受理一次
+     * （同一步里两个并发调用只会排一轮）。**按正在跑的轮的 turnId 判**，不是拿去替换的下一轮。
+     */
+    private readonly stepNextTurnOf = new Map<string, string>();
+    /** `step_next` 当前这条连续链已经排了几轮（按 botId）；某轮收尾时没排下一轮 ⇒ 链断了，清零 */
+    private readonly stepNextChain = new Map<string, number>();
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -1943,6 +1963,11 @@ export class BotRuntime {
                       onToolOutput: (info) => this.session?.engine.noteToolOutput(info),
                       // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
                       compress: this.compressHostFor(botId),
+                      // 下一轮（step_next）：受理判据 + notice + 投递都在宿主这边（同 bot、同会话、新 turnId）
+                      nextTurn: {
+                          schedule: (input: { instruction: string; note?: string }) =>
+                              this.scheduleNextTurn(botId, input.instruction, input.note),
+                      },
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
@@ -2284,6 +2309,7 @@ export class BotRuntime {
                 : { compactTriggerTokens: this.deps.compactTriggerTokens }),
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
+            ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
             ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
             ...(systemContext === '' ? {} : { systemContext }),
@@ -2425,6 +2451,11 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
+                // `step_next` 连续计数：这一轮排过下一轮 ⇒ 链继续；没排（人说了一句 / 正常收尾 / 失败）⇒ 清零。
+                // 同一处收尾里先记后删：判据看的是「刚才这一轮的 turnId 有没有排过」
+                const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;
+                this.stepNextTurnOf.delete(bot.id);
+                if (!scheduledFromThisTurn) this.stepNextChain.delete(bot.id);
                 // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
                 // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
                 //
@@ -2632,6 +2663,80 @@ export class BotRuntime {
                 console.warn(`[job] 结束通知投递失败 run=${event.run.id} turn=${turn.turnId}:`, e);
             });
         return true;
+    }
+
+    /**
+     * `step_next` 的宿主实现：把「下一轮做什么」排进这个成员自己的队列，当前轮结束后
+     * 自动再开一轮（同 bot、同 session、新 turnId）。
+     *
+     * 三件事按顺序做：
+     *   1. 受理判据（只在**正在跑**的轮里、同一轮一次、连续轮数上限）—— 不受理就返回 `{ok:false}`，
+     *      此时 agent 的 `stopWhen` 不成立，模型**还在本轮**、看得到错误可自己收尾；
+     *   2. 落一条 `scope:'self'` 的 notice（与压缩 / 作业收口同一形状：只有本 bot 读得到）；
+     *   3. 用 `kind:'system'` + `notify:{kind:'step-next'}` 投进会话 —— 进 `notify:` 段不进 `chat:`
+     *      （它是代理自己安排的交接，不是谁在说话），也不会走 steering（只有 human 会插当前步）。
+     *
+     * ⚠ 不能 await `session.post()`：它的 promise 要等**下一轮跑完**才 resolve，而下一轮得等当前轮
+     * 结束 —— 在那里等它就成了死锁（与 `notifyJobDone` 同一条纪律）。
+     *
+     * 已知缺口（2026-12-17 评审）：崩溃恢复不会重投这条 —— notice 条目不在 `textOf` 认可的 chat
+     * 条目里（`db.ts::textOf` 只认 `type==='chat'`），窗口只到下一轮起跑前；丢了人说一句「继续」。
+     */
+    private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
+        const bot = this.botWithId(botId);
+        const engine = this.engineOf(botId);
+        // 正在跑的那一轮：用引擎的 activeTurn（不是 currentTurnOf —— 下面 newTurn 会把它换成下一轮）
+        const running = engine?.currentTurn;
+        if (bot === undefined || engine === undefined || running === undefined) {
+            return { ok: false, error: '当前没有正在跑的轮次：step_next 只能在自己这一轮里调用' };
+        }
+        if (this.stepNextTurnOf.get(botId) === running.turnId) {
+            return { ok: false, error: '这一轮已经安排过下一轮了（每轮只受理一次）' };
+        }
+        const used = this.stepNextChain.get(botId) ?? 0;
+        if (used >= MAX_STEP_NEXT_TURNS) {
+            return {
+                ok: false,
+                error:
+                    `连续自动推进已达上限 ${String(MAX_STEP_NEXT_TURNS)} 轮，不再安排下一轮：` +
+                    '请直接向用户汇报进展 / 卡点（或改用 ask）',
+            };
+        }
+        const turn = this.newTurn(botId);
+        const n = used + 1;
+        const now = this.deps.now?.() ?? Date.now();
+        const notice: Item = {
+            id: `n-${now.toString(36)}-${this.order + 1}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            turn: turn.turn,
+            turnId: turn.turnId,
+            at: now,
+            status: 'done',
+            type: 'notice',
+            // 定向给它自己：别的成员不知道有这个交接（label 就是时间线分隔线上那句「系统: …」）
+            source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
+            scope: 'self',
+            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
+            // `note`（可选）= 调用方给的偏离 / 受阻 / 遗留备注：落 notice（界面拼在 instruction 后）也进下一轮 notify
+            data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.stepNextTurnOf.set(botId, running.turnId);
+        this.stepNextChain.set(botId, n);
+        void this.sessionOf(bot)
+            .post({
+                messageId: notice.id,
+                turn,
+                kind: 'system',
+                text: instruction,
+                notify: { kind: 'step-next', text: instruction, ...(note === undefined ? {} : { note }) },
+            })
+            .catch((e: unknown) => {
+                console.warn(`[step-next] 下一轮投递失败 turn=${turn.turnId}:`, e);
+            });
+        // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
+        return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
     }
 }
 
