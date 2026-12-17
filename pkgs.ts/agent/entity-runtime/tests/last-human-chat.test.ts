@@ -1,4 +1,4 @@
-// last-human-chat.test.ts —— 钉住「只问一个时刻」这条路径（`unitsRemindState` 的取数口）。
+// last-human-chat.test.ts —— 钉住「只问一个时刻」这条路径（`requirementsRemindState` 的取数口）。
 //
 // 为什么值得单独钉（2026-11-29）：这一层原来调 `itemsOf(chatId)` 把房间**全部**消息读出来
 // 再逐条 JSON.parse，只为算「上一轮之后有没有人发言」。真库实测启动装配 4 秒里 4.1 秒是它

@@ -20,7 +20,7 @@ import {
 import type { NavContext, NavSource } from '../nav';
 import { actions, useBrokenOf, useIsCurrentChat, useLastActivityOf, useChats, useRunningOf } from '../store';
 import { projectNamesOf } from './projects';
-import { onLocateTask } from '../unitLocate';
+import { onLocateTask } from '../requirementLocate';
 import { Button } from '@diy-agent/ui-shadcn';
 
 /** 历史任务区展开状态：默认展开（用户要的是“方便回头看”，默认收起等于又藏起来了） */

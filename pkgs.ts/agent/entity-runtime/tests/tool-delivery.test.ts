@@ -68,7 +68,7 @@ describe('capEveryTool：遍历注入', () => {
         expect(await modelOutput(capped, 'plain', text)).toEqual({ type: 'text', value: text });
     });
 
-    it('超限：结构化对象也被裁（run_code / job / unit_* 走的就是这条）', async () => {
+    it('超限：结构化对象也被裁（run_code / job / requirement_* 走的就是这条）', async () => {
         const home = await homeOf();
         const capped = capEveryTool({ plain: fakeTool(() => '') }, createToolOutputCapper({ home }));
         // 12000 行 ≈ 120KB（超出 64KB 预算）；注：JSON 里的换行会转义成 `\n`，行数只剩一行，

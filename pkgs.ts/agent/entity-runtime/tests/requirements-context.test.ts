@@ -1,14 +1,14 @@
-// units-context.test.ts —— `batches` + `units` 两节：模型读到的原文（2026-12-16 批次为中心）。
+// requirements-context.test.ts —— `batches` + `requirements` 两节：模型读到的原文（2026-12-16 批次为中心）。
 //
 // 钉三件：
-//   · 原文里确实是 YAML：`batches:`（map，key=批号）+ `units:`（counts 汇总）
+//   · 原文里确实是 YAML：`batches:`（map，key=批号）+ `requirements:`（counts 汇总）
 //   · 只列未完成批（prep / active），已收批不进上下文
 //   · 空账本 = 两节都缺席（mode: 'empty'，不是一段空 YAML）
 import { describe, expect, it } from 'vitest';
 
-import { batchesContextText, batchesContextValue, unitsSummaryValue, type BatchFacts, type UnitFacts } from '@diy-agent/work';
+import { batchesContextText, batchesContextValue, requirementsSummaryValue, type BatchFacts, type RequirementFacts } from '@diy-agent/work';
 
-function unit(id: string, status: UnitFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): UnitFacts {
+function requirement(id: string, status: RequirementFacts['status'] = 'open', seq = Number(id.replace(/\D/g, '') || 0)): RequirementFacts {
     return { id, requirement: `标题 ${id}`, status, seq };
 }
 
@@ -28,17 +28,17 @@ function batch(id: string, status: BatchFacts['status'], requirements: string[])
     };
 }
 
-describe('batches / units 上下文文本', () => {
+describe('batches / requirements 上下文文本', () => {
     it('空账本 → 两节都缺席（empty，text 为空串）', () => {
-        const out = batchesContextText({ units: [], batches: [] });
+        const out = batchesContextText({ requirements: [], batches: [] });
         expect(out).toEqual({ text: '', chars: 0, mode: 'empty', poolLines: 0 });
-        expect(unitsSummaryValue({ units: [], batches: [] })).toBeUndefined();
-        expect(batchesContextValue({ units: [], batches: [] })).toBeUndefined();
+        expect(requirementsSummaryValue({ requirements: [], batches: [] })).toBeUndefined();
+        expect(batchesContextValue({ requirements: [], batches: [] })).toBeUndefined();
     });
 
     it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos / memo', () => {
         const src = {
-            units: [unit('u1', 'open'), unit('u2', 'done')],
+            requirements: [requirement('u1', 'open'), requirement('u2', 'done')],
             batches: [batch('1', 'active', ['u1', 'u2']), batch('2', 'closed', [])],
         };
         const out = batchesContextText(src);
@@ -57,13 +57,13 @@ describe('batches / units 上下文文本', () => {
             { id: 'u1', number: 0, requirement: '标题 u1', status: 'open' },
             { id: 'u2', number: 0, requirement: '标题 u2', status: 'done' },
         ]);
-        // units 只剩汇总
+        // requirements 只剩汇总
         expect(out.text).toContain('counts:');
-        expect(unitsSummaryValue(src)).toEqual({ counts: { open: 1, done: 1, closed: 0 } });
+        expect(requirementsSummaryValue(src)).toEqual({ counts: { open: 1, done: 1, closed: 0 } });
     });
 
     it('准备批（prep）也进上下文（可多条）', () => {
-        const src = { units: [unit('u1')], batches: [batch('1', 'prep', ['u1']), batch('2', 'prep', [])] };
+        const src = { requirements: [requirement('u1')], batches: [batch('1', 'prep', ['u1']), batch('2', 'prep', [])] };
         const value = batchesContextValue(src);
         expect(Object.keys(value ?? {})).toEqual(['1', '2']);
         expect(value?.['1']?.status).toBe('prep');

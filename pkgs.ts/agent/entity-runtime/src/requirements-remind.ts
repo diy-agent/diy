@@ -1,4 +1,4 @@
-// units-remind.ts —— 「提醒模型把人的话变成需求」的三种做法 + 需求 / 步骤的判据
+// requirements-remind.ts —— 「提醒模型把人的话变成需求」的三种做法 + 需求 / 步骤的判据
 //
 // ── 要解决的事（2026-11-26 用户实测）──
 // 模型不会自己把「人的一句话」变成账本条目：非要人说「把这件事拆成几步」它才动手。
@@ -8,13 +8,13 @@
 //
 // ── 三种提醒（用户裁：每条人话都该先判一遍有没有需求）──
 //   A 常驻提示词：每轮 system 里都写「先判这句话里有没有新需求」+ 需求 / 步骤判据
-//   B 信封注记：只在**有触发条件**时才在 `units` 节挂一行 `hint`（账本空 / 上一轮有人发言）
-//   C 工具话术：把触发条件写进 `unit_add` 的描述（模型选工具时读的就是它）
+//   B 信封注记：只在**有触发条件**时才在 `requirements` 节挂一行 `hint`（账本空 / 上一轮有人发言）
+//   C 工具话术：把触发条件写进 `requirement_upsert` 的描述（模型选工具时读的就是它）
 //
 // 为什么三种并存而不是挑一个：它们的**失效方式**不同 —— A 会被长提示词稀释、
 // B 依赖状态判据准确、C 只在模型已经想「记点什么」时才生效。实验要看的正是这个差别，
-// 所以这里做成可组合的开关（`DIY2_UNITS_REMIND=a` / `bc` / `off` …），
-// 也允许用 `<home>/units-remind.txt` 覆盖 —— 这样在跑着的 lab 上换档位**不用重启**。
+// 所以这里做成可组合的开关（`DIY2_REQUIREMENTS_REMIND=a` / `bc` / `off` …），
+// 也允许用 `<home>/requirements-remind.txt` 覆盖 —— 这样在跑着的 lab 上换档位**不用重启**。
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ import path from 'node:path';
 export interface RemindMode {
     /** A：常驻提示词 */
     prompt: boolean;
-    /** B：信封注记（`units.hint`） */
+    /** B：信封注记（`requirements.hint`） */
     envelope: boolean;
     /** C：工具描述 */
     tool: boolean;
@@ -53,13 +53,13 @@ export function parseRemindMode(raw: string | undefined): RemindMode {
     return mode;
 }
 
-/** 实验期覆盖文件（放在数据根里，`<home>/units-remind.txt`）；不存在就是没覆盖 */
+/** 实验期覆盖文件（放在数据根里，`<home>/requirements-remind.txt`）；不存在就是没覆盖 */
 function remindModeFile(home: string | undefined): string | undefined {
-    return home === undefined ? undefined : path.join(home, 'units-remind.txt');
+    return home === undefined ? undefined : path.join(home, 'requirements-remind.txt');
 }
 
 /**
- * 取当前档位：`DIY2_UNITS_REMIND` 环境变量 → `<home>/units-remind.txt` → 全开。
+ * 取当前档位：`DIY2_REQUIREMENTS_REMIND` 环境变量 → `<home>/requirements-remind.txt` → 全开。
  *
  * 文件这一档是**给实验用的**：环境变量在进程启动时定死，而实验要在同一个 lab 实例上
  * 连跑几档（每档起一个新任务）。读文件即可换档，代价是一次 4KB 内的同步读
@@ -67,7 +67,7 @@ function remindModeFile(home: string | undefined): string | undefined {
  */
 export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string } = {}): RemindMode {
     const env = opts.env ?? process.env;
-    const fromEnv = env['DIY2_UNITS_REMIND'];
+    const fromEnv = env['DIY2_REQUIREMENTS_REMIND'];
     if (fromEnv !== undefined && fromEnv !== '') return parseRemindMode(fromEnv);
     const file = remindModeFile(opts.home);
     if (file !== undefined) {
@@ -83,7 +83,7 @@ export function resolveRemindMode(opts: { env?: NodeJS.ProcessEnv; home?: string
 /**
  * 拆解判据：一句话 → 树还是单条（A / B / C 共用同一份措辞）。
  *
- * 2026-11-26 实测的教训：老文案写「有就先 unit_add 落成条目（一句话一条）」时，模型就**真的只落一条**
+ * 2026-11-26 实测的教训：老文案写「有就先 requirement_upsert 落成条目（一句话一条）」时，模型就**真的只落一条**
  * —— 提醒里的数量词会被当成目标（说「一条」就一条，说「2~5 条」才会成树）。所以这里必须写清
  * 「不止一步 → 母项 + 2~5 叶子」「一步的小改才单条」，两头都点名，模型才有个判据可用。
  */
@@ -97,7 +97,7 @@ const DECOMPOSE =
  * 账本的形状：几层、每层是什么、什么不进账本（A / C 共用同一份措辞；别在两处各写一句）。
  *
  * 2026-11-27 裁定后重写：原先这里教模型用 `kind: step` 把执行步骤挂到需求下，而生产库
- * 153 条 unit 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
+ * 153 条 requirement 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
     '**账本以批次为中心**（2026-12-16 用户裁）：未完成批次在 `vars.batches`（map，key = 批号，含准备批 prep / 进行中 active），' +
@@ -115,7 +115,7 @@ export const LEDGER_SHAPE =
     '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆；' +
     '步骤 / 改哪个文件 / 跑什么命令一律进批次的 `plan`，不进 `requirement`。' +
     '**进展不进账本**：做完什么、遇到什么只进 journal 与工具记录。' +
-    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `unit` 指向那条工作。';
+    '**决策**（选了哪条路、为什么）用 journal 的 `decision` 记，带 `requirement` 指向那条工作。';
 
 /**
  * 产物的汇报格式（2026-11-28 用户：「问链接、起 lab 的发言非常多，说明是个需求」）。
@@ -163,10 +163,10 @@ export const DIR_OWNERSHIP =
     '**不要断言「另一个 bot 正在写」** —— 这句话一旦写进回复或 journal，后面每一轮都会当事实引用。';
 
 /** 对外复述需求的写法（2026-12-01 用户：「这些英文 key 没有和树展示对应，看不懂」） */
-const UNIT_NARRATION =
+const REQUIREMENT_NARRATION =
     '**对人复述需求时用「标题（#3）」**：`#3` 是给人看的号（创建时分配、永不复用），标题是中文句子；' +
     '`id`（`chaos-cases-drop` 这种 slug）只在工具参数里用，不要直接说给人听。' +
-    '正文里要指向某条需求时写 `[标题](unit:ID)`（宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';
+    '正文里要指向某条需求时写 `[标题](requirement:ID)`（宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';
 
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {
@@ -192,7 +192,7 @@ export function promptReminder(mode: RemindMode): string {
     );
 }
 
-/** C：`unit_add` 描述里的触发条件（`mode.tool` 关着返回空串） */
+/** C：`requirement_upsert` 描述里的触发条件（`mode.tool` 关着返回空串） */
 export function toolReminder(mode: RemindMode): string {
     if (!mode.tool) return '';
     return (
@@ -224,7 +224,7 @@ export interface RemindState {
 }
 
 /**
- * B：`units` 节里的那一行 `hint`（`mode.envelope` 关 / 没有触发条件 → undefined）。
+ * B：`requirements` 节里的那一行 `hint`（`mode.envelope` 关 / 没有触发条件 → undefined）。
  *
  * 为什么只在有触发条件时出现：常驻一句「别忘了建账本」会变成噪音（模型很快学会忽略），
  * 而「账本空着」和「刚有人说了新要求」是**两个具体的事实**，读到就能动手。

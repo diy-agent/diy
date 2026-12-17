@@ -1,13 +1,13 @@
 /**
- * units.ts —— 任务内「需求账本」的**派生量**（纯函数，无 IO）。
+ * requirements.ts —— 任务内「需求账本」的**派生量**（纯函数，无 IO）。
  *
  * # 它是什么（2026-11-25 收窄一次，2026-12-09 又收一次）
  *
- * unit 只做一件事：**和人对齐「这件事要做成哪些东西」的账本**。
+ * requirement 只做一件事：**和人对齐「这件事要做成哪些东西」的账本**。
  *
  *   · **只有一级**（2026-12-09 用户裁「子项需求和验收这一层级去掉，只有一级了」）：
  *     一条工作就是一个条目。父子那套（`parent` / 容器 / 由子派生状态）全部退役 ——
- *     子项文字并进父条（迁移 `064-unit-single-level`），之后不可能再产生层级。
+ *     子项文字并进父条（迁移 `064-requirement-single-level`），之后不可能再产生层级。
  *   · 只有**状态**：open / closed（2026-12-09 与任务同构；「在做」= 任务级的一条聚焦指针）。
  *   · **没有执行规划**：谁先谁后、一次做几个、怎么并行 —— 那是 bot 自己每轮决定的，
  *     不进这个账本。
@@ -26,14 +26,14 @@ import type { Item } from '@diy-agent/protocol';
 // ── 消费方自己的最小形状（2026-12-14 #73 搬包时窄化）─────────────────
 //
 // 本文件是**纯函数**：只要「算 board 用到的那几个字段」。原先 import 了 store 的
-// `UnitRecord` / `BatchRecord`，等于让一个渲染模块反向依赖存储层 —— 搬到独立包时顺手
+// `RequirementRecord` / `BatchRecord`，等于让一个渲染模块反向依赖存储层 —— 搬到独立包时顺手
 // 窄化成下面几个接口。TS 是结构类型，store 的真记录原样传得进来，不用改调用方。
-export type UnitStatus = 'open' | 'done' | 'closed';
+export type RequirementStatus = 'open' | 'done' | 'closed';
 
-/** 算 board 要用到的 unit 字段（测试里可以直接造这几项，不用凑齐完整记录） */
-export interface UnitFacts {
+/** 算 board 要用到的 requirement 字段（测试里可以直接造这几项，不用凑齐完整记录） */
+export interface RequirementFacts {
     readonly id: string;
-    readonly status: UnitStatus;
+    readonly status: RequirementStatus;
     readonly seq: number;
     readonly requirement?: string;
     readonly source?: string;
@@ -86,7 +86,7 @@ export interface BatchFacts {
 }
 
 /**
- * 一条 unit 的**来源原话**（`source` 那个消息 id 解开之后的样子）。
+ * 一条 requirement 的**来源原话**（`source` 那个消息 id 解开之后的样子）。
  *
  * 为什么要拆成「谁 + 原话」（2026-11-26 用户）：「这是我要的吗」这个问题，光有消息 id
  * 答不了 —— id 要人再点一下、还得自己找是谁说的。发言人 + 原话摆在同一行才叫可核对。
@@ -106,20 +106,20 @@ export interface SourceQuote {
  * 2026-12-09 用户裁「不要 title，按视图宽度截取需求前几个字即可」——
  * 所以任何「列表 / 行内 / 工具输出」需要短名的地方，都用这里现截，不存第二份。
  */
-export function unitLabel(requirement: string, max = 30): string {
+export function requirementLabel(requirement: string, max = 30): string {
     const firstLine = requirement.trim().split('\n')[0] ?? '';
     const text = firstLine.trim();
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
 /** 一个节点 + 它在树上的位置 */
-export interface UnitBoardRow {
+export interface RequirementBoardRow {
     id: string;
     /** 给人看的任务内编号（`#3`，创建时分配、永不复用）；0 = 老数据没回填 */
     number: number;
     /**
      * 需求全文 —— 这条工作**唯一的名字**（2026-12-09 用户裁：不要 title）。
-     * 需要短形态时现截：`unitLabel()` / 卡片按视图宽度截断，不存第二份。
+     * 需要短形态时现截：`requirementLabel()` / 卡片按视图宽度截断，不存第二份。
      */
     requirement: string;
     /** 来自哪句人话（`chat_entries.item_id`；空串 = 不知道 —— 不编造来源） */
@@ -129,19 +129,19 @@ export interface UnitBoardRow {
     /**
      * `source` 解开后的原话（谁 + 说了什么）；**没有就不带这个键**（老数据 / 消息已删 / 非人类触发）。
      *
-     * 为什么不塞进 `unitBoard`：它是纯函数、不碰 IO；解开消息是 store 的活，
+     * 为什么不塞进 `requirementBoard`：它是纯函数、不碰 IO；解开消息是 store 的活，
      * 由服务端拼好后经 `withSourceQuotes` 附上。
      */
     sourceQuote?: SourceQuote;
     /** 状态：open / closed（落库值就是有效值） */
-    status: UnitStatus;
+    status: RequirementStatus;
     /** 书写顺序（整个任务一把号：一级之后没有「同父兄弟」这层） */
     seq: number;
 }
 
-export interface UnitBoard {
+export interface RequirementBoard {
     /** 全部条目，按 `seq`（书写顺序）—— 视图照这个顺序平铺即可 */
-    rows: UnitBoardRow[];
+    rows: RequirementBoardRow[];
     /**
      * 现在能挑的：open、**也不在当前批里**（批内成员在 `batch.requirements` 里列，
      * 同一条不在两处出现 —— 2026-12-12 用户：「进了批的归拢到批次卡，池子里不再单列」）。
@@ -150,7 +150,7 @@ export interface UnitBoard {
     /**
      * **当前工作包**（`task_batches` 的 active 那一条）；没有 = 没开批。
      *
-     * 批级内容（做法 / 统一的勾 / 验收 / 不变量）只在这里一份 —— unit 行上已经没有它们。
+     * 批级内容（做法 / 统一的勾 / 验收 / 不变量）只在这里一份 —— requirement 行上已经没有它们。
      */
     batch?: BatchFacts;
     /**
@@ -167,27 +167,27 @@ export interface UnitBoard {
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
  *
  * `batch` 由调用方（store / 工具宿主）给：同一任务最多一条 active。
- * 工作范围就是它 —— 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_unit` 删列）。
+ * 工作范围就是它 —— 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_requirement` 删列）。
  */
-export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchFacts | null): UnitBoard {
+export function requirementBoard(allRequirements: readonly RequirementFacts[], batch?: BatchFacts | null): RequirementBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
-    const sorted = [...allUnits].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
+    const sorted = [...allRequirements].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
     // 行上没有 updatedAt（那是库内字段，不往界面透）：历史排序要用它，先建个 id→时间 的表
-    const unitUpdated = new Map(sorted.map((unit) => [unit.id, unit.updatedAt ?? 0]));
-    const rows: UnitBoardRow[] = sorted.map((unit) => ({
-        id: unit.id,
+    const requirementUpdated = new Map(sorted.map((requirement) => [requirement.id, requirement.updatedAt ?? 0]));
+    const rows: RequirementBoardRow[] = sorted.map((requirement) => ({
+        id: requirement.id,
         // 老数据 / 测试只给了 id 时按 0（「没有号」）：schema 里 number 是必填的整数
-        number: unit.number ?? 0,
-        requirement: unit.requirement ?? '',
-        source: unit.source ?? '',
-        ...(unit.sourceSeq === undefined ? {} : { sourceSeq: unit.sourceSeq }),
-        status: unit.status,
-        seq: unit.seq,
+        number: requirement.number ?? 0,
+        requirement: requirement.requirement ?? '',
+        source: requirement.source ?? '',
+        ...(requirement.sourceSeq === undefined ? {} : { sourceSeq: requirement.sourceSeq }),
+        status: requirement.status,
+        seq: requirement.seq,
     }));
 
     /*
-     * 批内成员只从**这一个任务、这一批**里取；`batch` 里引用了已删的 unit 时自然就过滤掉了。
+     * 批内成员只从**这一个任务、这一批**里取；`batch` 里引用了已删的 requirement 时自然就过滤掉了。
      */
     const members = new Set(batch?.requirements ?? []);
     return {
@@ -206,7 +206,7 @@ export function unitBoard(allUnits: readonly UnitFacts[], batch?: BatchFacts | n
          */
         closed: rows
             .filter((row) => row.status === 'closed')
-            .sort((a, b) => (unitUpdated.get(b.id) ?? 0) - (unitUpdated.get(a.id) ?? 0))
+            .sort((a, b) => (requirementUpdated.get(b.id) ?? 0) - (requirementUpdated.get(a.id) ?? 0))
             .map((row) => row.id),
     };
 }
@@ -263,9 +263,9 @@ export function sourceQuotesOf(items: readonly Item[]): Map<string, SourceQuote>
  * 给 board 的每一行附上「来源原话」（纯函数：`quotes` 由调用方从 store 取）。
  *
  * 没有 quote 的行原样返回 —— 不编造来源；`source` 为空的行走不到这里（本来就没来源）。
- * 输入 board 不改（返回新对象），方便在 handler 里 `unitBoard(...)` 之后接着拼。
+ * 输入 board 不改（返回新对象），方便在 handler 里 `requirementBoard(...)` 之后接着拼。
  */
-export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, SourceQuote>): UnitBoard {
+export function withSourceQuotes(board: RequirementBoard, quotes: ReadonlyMap<string, SourceQuote>): RequirementBoard {
     if (quotes.size === 0) return board;
     const rows = board.rows.map((row) => {
         const quote =
@@ -283,41 +283,41 @@ export function withSourceQuotes(board: UnitBoard, quotes: ReadonlyMap<string, S
  *
  * 只列 **open 且不在当前批里** 的条目（2026-12-13 人评「ready / tree 两份重叠、u3 去哪了」）：
  *   · 进批的 → `batch.requirements`（带状态）；
- *   · 已关闭的 → 只进 `counts.closed`（要名单用 `unit_list`）。
+ *   · 已关闭的 → 只进 `counts.closed`（要名单用 `requirement_list`）。
  *
  * 每行：`- [>] #号 需求首行 (id)`。**不接批注尾巴**（2026-12-13：意见只挂在批次上，
  * 批注在 `batch.notes` 里，池子里的条目没有可说的意见）。
  */
-export function unitPoolLines(board: UnitBoard): string[] {
+export function requirementPoolLines(board: RequirementBoard): string[] {
     const requirements = new Set(board.batch?.requirements ?? []);
     return board.rows
         .filter((row) => row.status === 'open' && !requirements.has(row.id))
         .map((row) => {
             // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
             const num = row.number > 0 ? `#${row.number} ` : '';
-            return `- [>] ${num}${unitLabel(row.requirement)} (${row.id})`;
+            return `- [>] ${num}${requirementLabel(row.requirement)} (${row.id})`;
         });
 }
 
-// ── 进 system 上下文的 `units` 节（模型读的文本由它决定）───────────────
+// ── 进 system 上下文的 `requirements` 节（模型读的文本由它决定）───────────────
 
 /**
- * 全量形态的硬线：过线就退化成摘要（只给名字 + 计数，全树按需 `unit_list`）。
+ * 全量形态的硬线：过线就退化成摘要（只给名字 + 计数，全树按需 `requirement_list`）。
  *
  * 树行一行一个节点（缩进即层级），所以线按**行数**给更直观：40 行树 ≈ 3KB，
  * 正好是「常见 10~20 条账本天天读得起」的量级；超了才退摘要。
  */
-const UNITS_FULL_MAX_BYTES = 4096;
-const UNITS_FULL_MAX_LINES = 40;
+const REQUIREMENTS_FULL_MAX_BYTES = 4096;
+const REQUIREMENTS_FULL_MAX_LINES = 40;
 
 
-/** `units` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
-export interface UnitsBatchHead {
+/** `requirements` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
+export interface RequirementsBatchHead {
     /** 批号（`1` / `2`…，人话里叫「批 2」） */
     id: string;
     title: string;
     /** 这批是哪几条（**有序 = 做的顺序**）+ 各自状态；与仓储列同名，不另造词 */
-    requirements: Array<{ id: string; number: number; requirement: string; status: UnitStatus }>;
+    requirements: Array<{ id: string; number: number; requirement: string; status: RequirementStatus }>;
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
     accept?: string;
@@ -333,13 +333,13 @@ export interface UnitsBatchHead {
     notesPending?: number;
 }
 
-/** `units` 节的**值**（= 模型在上下文树里看到的那一节） */
-export interface UnitsContextValue {
+/** `requirements` 节的**值**（= 模型在上下文树里看到的那一节） */
+export interface RequirementsContextValue {
     /**
      * **当前工作包**（2026-12-12 用户裁「批次是容器」）：进批的几条归拢在这里，
-     * 做法 / todo / 验收只在这一份 —— unit 行上再也没有它们。没开批就不出这个键。
+     * 做法 / todo / 验收只在这一份 —— requirement 行上再也没有它们。没开批就不出这个键。
      */
-    batch?: UnitsBatchHead;
+    batch?: RequirementsBatchHead;
     /**
      * **待选池**：一行一条（`- [>] #5 需求首行 (u5)  待复查 1`）。
      *
@@ -348,11 +348,11 @@ export interface UnitsContextValue {
      * 不再另给一份 JSON 形态的清单（2026-12-13 人评「数据乱的很、两份重叠」）。
      */
     pool?: string[];
-    /** 条数（全账本）：`open` 含批内与池子，`closed` 只给数不给名单（要全量用 unit_list） */
+    /** 条数（全账本）：`open` 含批内与池子，`closed` 只给数不给名单（要全量用 requirement_list） */
     counts?: { open: number; closed: number };
     note?: string;
     /**
-     * 提醒（`units-remind.ts` 的 B 档）：只在**有触发条件**时出现 ——
+     * 提醒（`requirements-remind.ts` 的 B 档）：只在**有触发条件**时出现 ——
      * 账本还空着 / 上一轮之后有人发言。空树时它是整节唯一的内容，所以空树也会因此
      * 从「整节缺席」变成「一节带 hint 的值」。
      */
@@ -365,7 +365,7 @@ export interface UnitsContextValue {
  * 空字段不出键（不造 `plan: ''` 这种空壳）：模型读到空串会当成「有，但没写」，
  * 而事实是「这批没这条内容」。`requirements` 的顺序就是做的顺序，所以不去重也不重排。
  */
-function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>): UnitsBatchHead {
+function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): RequirementsBatchHead {
     // 收掉的批注不进上下文（历史；人想看整批的批注记录在界面里翻）
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const requirements = batch.requirements.map((id) => {
@@ -373,7 +373,7 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>):
         return {
             id,
             number: row?.number ?? 0,
-            requirement: unitLabel(row?.requirement ?? ''),
+            requirement: requirementLabel(row?.requirement ?? ''),
             status: row?.status ?? 'closed',
         };
     });
@@ -403,7 +403,7 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>):
 }
 
 /**
- * `units` 节的**唯一**算法：模型读的上下文、界面「目标」视图的源码形态都调这一个函数。
+ * `requirements` 节的**唯一**算法：模型读的上下文、界面「目标」视图的源码形态都调这一个函数。
  *
  * 为什么单独抽出来：它是「同一份事实只设计一次」的落点 —— 界面若自己再拼一遍文本，
  * 两边迟早在某个开关（溢出退化、行尾注释）上分叉，而人看界面时恰恰是在核对
@@ -412,7 +412,7 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>):
  * 去冗余（2026-12-13）：每条需求只出现在一处 —— 进批的在 `batch.requirements`，
  * 其余 open 的在 `pool`，已关闭的只进 `counts.closed`。不再另给一份 JSON 形态的清单。
  */
-export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContextValue | undefined {
+export function requirementsContextValue(board: RequirementBoard, hint?: string): RequirementsContextValue | undefined {
     // 空树：没有 hint 就是整节缺席（不造空壳）；有 hint 时它就是这一节的**唯一**内容
     if (board.rows.length === 0) return hint === undefined ? undefined : { hint };
     const rowOf = new Map(board.rows.map((row) => [row.id, row] as const));
@@ -421,22 +421,22 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
      * 模型要能把「这一批怎么做」直接读出来，不必再调一次工具。
      */
     const batch = board.batch === undefined ? {} : { batch: batchHead(board.batch, rowOf) };
-    const count = (status: UnitStatus): number => board.rows.filter((row) => row.status === status).length;
+    const count = (status: RequirementStatus): number => board.rows.filter((row) => row.status === status).length;
     const counts = { open: count('open'), closed: count('closed') };
-    const pool = unitPoolLines(board);
-    const tooBig = pool.length > UNITS_FULL_MAX_LINES || pool.join('\n').length > UNITS_FULL_MAX_BYTES;
+    const pool = requirementPoolLines(board);
+    const tooBig = pool.length > REQUIREMENTS_FULL_MAX_LINES || pool.join('\n').length > REQUIREMENTS_FULL_MAX_BYTES;
     const extra = hint === undefined ? {} : { hint };
     if (!tooBig) return { ...batch, pool, counts, ...extra };
     return {
         ...batch,
         counts,
-        note: `待选池较大（${String(pool.length)} 行），这节不给清单；全量用 unit_list`,
+        note: `待选池较大（${String(pool.length)} 行），这节不给清单；全量用 requirement_list`,
         ...extra,
     };
 }
 
 /**
- * `units` 节**落成文本**（YAML）。界面「源码」开关与调试入口都调它。
+ * `requirements` 节**落成文本**（YAML）。界面「源码」开关与调试入口都调它。
  *
  * 为什么不留下调用方自己 `toYaml`：文本与值必须同一份 —— 值这边一变（比如给 `pool`
  * 加字段），文本自动跟上；否则「界面显示的和模型读的」会静默分叉。
@@ -444,7 +444,7 @@ export function unitsContextValue(board: UnitBoard, hint?: string): UnitsContext
  * `mode` 区分 `full` / `summary`（超过硬线退化）/ `empty`（还没建账本，整节缺席）：
  * 界面要能说清「为什么我看得到全量、模型只看到待选池」，不然容易被当成上下文丢了。
  */
-export interface UnitsContextText {
+export interface RequirementsContextText {
     text: string;
     chars: number;
     mode: 'full' | 'summary' | 'empty';
@@ -452,10 +452,10 @@ export interface UnitsContextText {
     poolLines: number;
 }
 
-export function unitsContextText(board: UnitBoard): UnitsContextText {
-    const value = unitsContextValue(board);
+export function requirementsContextText(board: RequirementBoard): RequirementsContextText {
+    const value = requirementsContextValue(board);
     if (value === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
-    const text = toYaml({ units: value });
+    const text = toYaml({ requirements: value });
     return {
         text,
         chars: text.length,
@@ -469,16 +469,16 @@ export function unitsContextText(board: UnitBoard): UnitsContextText {
 // 用户裁：**当前未完成的批次进入 vars，以 map 形式更新批次信息**。
 //   · `vars.batches`：map（key = 批号）→ 只含未收的批（prep / active）；每个批是一个原子单元
 //     （`batches['1']`）—— 改哪一批只发哪一条增量，不会把整张账本重发一遍。
-//   · `vars.units`：只剩汇总（counts）与提醒 hint，不再是全量树。
+//   · `vars.requirements`：只剩汇总（counts）与提醒 hint，不再是全量树。
 //
-// 为什么不把 `batches` 塞进 `units`：动态单元的 key 是“顶层节的 key”，嵌套一层就投两遍
+// 为什么不把 `batches` 塞进 `requirements`：动态单元的 key 是“顶层节的 key”，嵌套一层就投两遍
 // （父与子都在 places 里）—— 已于 2026-12-16 在 context 的 map 机制里踩过。
 
 export interface BatchContextRequirement {
     id: string;
     number: number;
     requirement: string;
-    status: UnitStatus;
+    status: RequirementStatus;
 }
 
 /** `vars.batches[批号]` 的值：模型读这一批要读的全在里 */
@@ -496,18 +496,18 @@ export interface BatchContextValue {
     notesPending?: number;
 }
 
-export interface UnitsContextSource {
-    readonly units: readonly UnitFacts[];
+export interface RequirementsContextSource {
+    readonly requirements: readonly RequirementFacts[];
     readonly batches: readonly BatchFacts[];
 }
 
-function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoardRow>): BatchContextValue {
+function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): BatchContextValue {
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const requirements: BatchContextRequirement[] = [];
     for (const id of batch.requirements) {
         const row = rowOf.get(id);
         if (row === undefined) continue;
-        requirements.push({ id, number: row.number, requirement: unitLabel(row.requirement), status: row.status });
+        requirements.push({ id, number: row.number, requirement: requirementLabel(row.requirement), status: row.status });
     }
     return {
         title: batch.title,
@@ -536,18 +536,18 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, UnitBoa
 }
 
 /** `vars.batches`：未完成批次（prep / active）按批号成 map；一条未完成批都没有 = 整节缺席 */
-export function batchesContextValue(src: UnitsContextSource): Record<string, BatchContextValue> | undefined {
-    const sorted = [...src.units].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
-    const rowOf = new Map<string, UnitBoardRow>(
-        sorted.map((unit) => [
-            unit.id,
+export function batchesContextValue(src: RequirementsContextSource): Record<string, BatchContextValue> | undefined {
+    const sorted = [...src.requirements].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
+    const rowOf = new Map<string, RequirementBoardRow>(
+        sorted.map((requirement) => [
+            requirement.id,
             {
-                id: unit.id,
-                number: unit.number ?? 0,
-                requirement: unit.requirement ?? '',
-                source: unit.source ?? '',
-                status: unit.status,
-                seq: unit.seq,
+                id: requirement.id,
+                number: requirement.number ?? 0,
+                requirement: requirement.requirement ?? '',
+                source: requirement.source ?? '',
+                status: requirement.status,
+                seq: requirement.seq,
             },
         ]),
     );
@@ -559,16 +559,16 @@ export function batchesContextValue(src: UnitsContextSource): Record<string, Bat
     return Object.keys(out).length === 0 ? undefined : out;
 }
 
-/** `vars.units`：只剩汇总 + 提醒 (hint)；账本空且无 hint = 整节缺席 */
-export interface UnitsSummaryValue {
+/** `vars.requirements`：只剩汇总 + 提醒 (hint)；账本空且无 hint = 整节缺席 */
+export interface RequirementsSummaryValue {
     counts?: { open: number; done: number; closed: number };
     hint?: string;
 }
 
-export function unitsSummaryValue(src: UnitsContextSource, hint?: string): UnitsSummaryValue | undefined {
+export function requirementsSummaryValue(src: RequirementsContextSource, hint?: string): RequirementsSummaryValue | undefined {
     const counts = { open: 0, done: 0, closed: 0 };
-    for (const unit of src.units) counts[unit.status] += 1;
-    const empty = src.units.length === 0;
+    for (const requirement of src.requirements) counts[requirement.status] += 1;
+    const empty = src.requirements.length === 0;
     if (empty && hint === undefined) return undefined;
     return {
         ...(empty ? {} : { counts }),
@@ -577,12 +577,12 @@ export function unitsSummaryValue(src: UnitsContextSource, hint?: string): Units
 }
 
 /**
- * 「源码」面板看到的文本：`batches` + `units` 两节的 YAML（与模型读到的同形）。
+ * 「源码」面板看到的文本：`batches` + `requirements` 两节的 YAML（与模型读到的同形）。
  */
-export function batchesContextText(src: UnitsContextSource, hint?: string): UnitsContextText {
+export function batchesContextText(src: RequirementsContextSource, hint?: string): RequirementsContextText {
     const batches = batchesContextValue(src);
-    const units = unitsSummaryValue(src, hint);
-    if (batches === undefined && units === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
-    const text = toYaml({ ...(batches === undefined ? {} : { batches }), ...(units === undefined ? {} : { units }) });
+    const requirements = requirementsSummaryValue(src, hint);
+    if (batches === undefined && requirements === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
+    const text = toYaml({ ...(batches === undefined ? {} : { batches }), ...(requirements === undefined ? {} : { requirements }) });
     return { text, chars: text.length, mode: 'full', poolLines: 0 };
 }

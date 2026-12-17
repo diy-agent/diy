@@ -28,7 +28,7 @@ import {
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
 import { actions, diy2, useChats, useSelectedChat } from '../store';
-import { locateTask, locateUnit } from '../unitLocate';
+import { locateTask, locateRequirement } from '../requirementLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -64,7 +64,7 @@ function chatTitleOf(chat: Chat): string {
     return chat.id;
 }
 
-/** 需求卡的数据（`units.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
+/** 需求卡的数据（`requirements.list` 的 rows；一个房间只拉一次，所有 chip 共用） */
 interface GoalDetail {
     id: string;
     requirement: string;
@@ -86,7 +86,7 @@ function goalOf(chatId: string, number: string): GoalDetail | undefined {
  */
 function ensureGoals(chatId: string, onLoaded: () => void): void {
     if (goalCache.has(chatId) || goalLoading.has(chatId)) return;
-    const loading = diy2.units
+    const loading = diy2.requirements
         .list(chatId)
         .then((body) => {
             const map = new Map<number, GoalDetail>();
@@ -130,7 +130,7 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
 
     const onOpen = (): void => {
         if (detail === undefined) return;
-        locateUnit(detail.id);
+        locateRequirement(detail.id);
     };
 
     const subtitle =

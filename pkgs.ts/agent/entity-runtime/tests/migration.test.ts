@@ -734,7 +734,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
         ['tasks', 'work_tasks'],
         ['projects', 'work_projects'],
-        ['task_units', 'work_units'],
+        ['task_units', 'work_requirements'],
         ['task_batches', 'work_batches'],
         ['artifacts', 'work_artifacts'],
         ['counters', 'work_counters'],
@@ -752,7 +752,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['schema_migrations', 'migration_history'],
     ];
     const indexes: Array<[string, string]> = [
-        ['artifacts_unit', 'work_artifacts_unit'],
+        ['artifacts_unit', 'work_artifacts_requirement'],
         ['asks_entity', 'chat_asks_chat'],
         ['bot_messages_bot', 'agent_session_messages_bot'],
         ['bot_messages_source', 'agent_session_messages_source'],
@@ -768,15 +768,31 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         ['journal_bot_id', 'work_journal_chat'],
         ['task_batches_one_active', 'work_batches_one_active'],
         ['task_batches_task', 'work_batches_task'],
-        ['task_units_number', 'work_units_number'],
-        ['task_units_task', 'work_units_task'],
+        ['task_units_number', 'work_requirements_number'],
+        ['task_units_task', 'work_requirements_task'],
         ['tasks_project', 'work_tasks_project'],
         ['turns_entity', 'agent_turns_chat'],
         ['turns_open_one', 'agent_turns_open_one'],
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage')").run();
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename')").run();
+    // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
+    if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
+        db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO unit_id');
+    }
+    if (has('work_journal') && colsOf('work_journal').has('requirement')) {
+        db.exec('ALTER TABLE work_journal RENAME COLUMN requirement TO unit');
+    }
+    if (has('task_requirements_legacy') && !has('task_units_legacy')) {
+        db.exec('ALTER TABLE task_requirements_legacy RENAME TO task_units_legacy');
+    }
+    if (has('work_counters')) {
+        db.prepare("UPDATE work_counters SET scope = 'unit:' || substr(scope, 13) WHERE scope LIKE 'requirement:%'").run();
+        db.prepare("UPDATE work_counters SET scope = 'unitnum:' || substr(scope, 16) WHERE scope LIKE 'requirementnum:%'").run();
+    }
     rollbackChatEntriesColumns(db);
     rollbackChatColumnNames(db);
     if (has('agent_session_state')) {
@@ -900,7 +916,7 @@ describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', ()
         try {
             const names = tableNames(store);
             const NEW_TABLES = [
-                'work_tasks', 'work_projects', 'work_units', 'work_batches', 'work_artifacts', 'work_counters',
+                'work_tasks', 'work_projects', 'work_requirements', 'work_batches', 'work_artifacts', 'work_counters',
                 'work_links', 'work_journal', 'chat_entries', 'chat_deliveries', 'chat_read', 'chat_drafts',
                 'chat_asks', 'agent_bots', 'agent_turns', 'agent_session_messages', 'agent_session_state',
                 'migration_history',
@@ -1010,11 +1026,11 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
         const second = openTestStore(file);
         try {
             const rows = second.db
-                .prepare('SELECT chat_id, at, kind, text, unit FROM work_journal ORDER BY seq ASC')
+                .prepare('SELECT chat_id, at, kind, text, requirement FROM work_journal ORDER BY seq ASC')
                 .all();
             expect(rows).toEqual([
-                { chat_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', unit: 'u1' },
-                { chat_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', unit: null },
+                { chat_id: 'task:x', at: 1_000, kind: 'decision', text: '老名字', requirement: 'u1' },
+                { chat_id: 'task:x', at: 2_000, kind: 'pitfall', text: '新名字', requirement: null },
             ]);
             // 搬完事件行就没了（一份真源）；别的 kind 一根手指都不碰
             const left = second.db

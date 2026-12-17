@@ -1,6 +1,6 @@
-// units-context-chat.test.ts —— 房间交给模型的 system 里真的带**未完成批次的 map**（2026-12-16 u21）
+// requirements-context-chat.test.ts —— 房间交给模型的 system 里真的带**未完成批次的 map**（2026-12-16 u21）
 //
-// 为什么单开一条端到端：`units.ts` / `system-context.ts` 的单测都只验「给一份源，
+// 为什么单开一条端到端：`requirements.ts` / `system-context.ts` 的单测都只验「给一份源，
 // 拼出来的文本对不对」。可线上真会出的问题是**房间那一层没把批次传下去** ——
 // 模型读到的上下文里没有「这批怎么做 / 需求状态」。
 //
@@ -41,12 +41,12 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
     it('开批之后 system 里出现 batches.1（标题 / 需求 / plan / memo）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
-        const unit = store.saveUnit({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
+        const requirement = store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
         store.saveBatch({
             taskId: 'chat:1',
             title: '导出重做',
             status: 'active',
-            requirements: [unit.id],
+            requirements: [requirement.id],
             plan: '先改数据层',
             todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
             memo: '记一笔',
@@ -68,17 +68,17 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         expect(system).not.toContain('pool:');
     });
 
-    it('没有批次时：batches 节缺席，units 只剩 counts 汇总', async () => {
+    it('没有批次时：batches 节缺席，requirements 只剩 counts 汇总', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
-        store.saveUnit({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
+        store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
         const h = makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
 
         await h.chat.say({ text: '继续', author: HUMAN });
         await waitFor(() => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
-        expect(system).toContain('units:');
+        expect(system).toContain('requirements:');
         expect(system).toContain('counts:');
         expect(system).not.toContain('\n  batches:');
     });

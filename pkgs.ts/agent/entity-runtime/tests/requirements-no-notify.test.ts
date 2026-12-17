@@ -1,7 +1,7 @@
-// units-no-notify.test.ts —— 账本 / 日志的变化**不再投递进会话窗口**（##236，2026-12-10 用户裁）。
+// requirements-no-notify.test.ts —— 账本 / 日志的变化**不再投递进会话窗口**（##236，2026-12-10 用户裁）。
 //
 // 用户原话：「投递到会话窗口里的账本 / 日志这些挺乱的，要停止投递」。
-// 判据：**要不要投递到会话**才决定进不进窗口 —— 账本 / 日志的真源是事件（`task.unit.*` /
+// 判据：**要不要投递到会话**才决定进不进窗口 —— 账本 / 日志的真源是事件（`task.requirement.*` /
 // `<type>.journal`），人从「日志」栏与账本页看，模型从工具返回值与下一轮 system 看。
 //
 // 这条测试走**真 `runAgent`**，只把模型换成会调工具的 mock：断言的落点是
@@ -56,7 +56,7 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
     }),
 });
 
-/** 任务房：只有任务房才有 `journal` / `unit_*` 这套工具 */
+/** 任务房：只有任务房才有 `journal` / `requirement_*` 这套工具 */
 function taskChat(): Chat {
     return {
         id: 'chat:1',
@@ -93,9 +93,9 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         await waitFor(() => !h.chat.busy(), 5000);
 
         // 真源都在：账本一条、日志一条
-        expect(store.listUnits('chat:1')).toHaveLength(1);
+        expect(store.listRequirements('chat:1')).toHaveLength(1);
         expect(store.journalOf('chat:1')).toHaveLength(1);
-        // 账本档案（unit_events）退役：账本的真源就是 entries 与工具返回，不再另记一本
+        // 账本档案（requirement_events）退役：账本的真源就是 entries 与工具返回，不再另记一本
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
         expect(store.db.prepare('SELECT COUNT(*) AS n FROM work_journal WHERE chat_id = ?').get('chat:1')).toEqual({ n: 1 });
 
@@ -107,7 +107,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
             .items()
             .map((item) => (item.data as { notify?: { kind?: string } } | undefined)?.notify?.kind)
             .filter((kind) => kind !== undefined);
-        expect(kinds).not.toContain('units');
+        expect(kinds).not.toContain('requirements');
         expect(kinds).not.toContain('journal');
     });
 });

@@ -9,15 +9,15 @@ export {
     type MigrationReporter,
     type MigrationStepEvent,
     type BatchRecord,
-    type UnitTodo,
+    type RequirementTodo,
     type JournalEntry,
     type JournalKind,
     type ProjectInput,
     type Store,
     type TaskInput,
-    UNIT_STATUSES,
-    type UnitRecord,
-    type UnitStatus,
+    REQUIREMENT_STATUSES,
+    type RequirementRecord,
+    type RequirementStatus,
 } from './db';
 export {
     LINK_KINDS,
@@ -55,7 +55,7 @@ export { BotRuntime, type BotRuntimeDeps, type NextRequestEstimate } from './bot
 
 export { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 export { AskGate } from './ask';
-export { toolReminder, type RemindMode } from './units-remind';
+export { toolReminder, type RemindMode } from './requirements-remind';
 export { skillLookupOf, type SkillLookup } from './skill-lookup';
 export type {
     AdoptImage,
@@ -68,7 +68,7 @@ export type {
     CompressOutcome,
     ReadImageOptions,
     RunCodeHost,
-    UnitHost,
+    RequirementHost,
     VisionReadInput,
     VisionReadResult,
 } from './tool-host';

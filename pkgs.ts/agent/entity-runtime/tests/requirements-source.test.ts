@@ -1,17 +1,17 @@
-// units-source.test.ts —— 「这条需求来自哪句话」的解引用（纯函数那一半）
+// requirements-source.test.ts —— 「这条需求来自哪句话」的解引用（纯函数那一半）
 //
 // 账本要能回答人的第一个问题：「这是我要的吗」。光有消息 id 答不了 —— 所以服务端把
-// `unit.source` 解开成「谁 + 原话」（`sourceQuoteOf` / `withSourceQuotes`），界面直接摆在树上。
+// `requirement.source` 解开成「谁 + 原话」（`sourceQuoteOf` / `withSourceQuotes`），界面直接摆在树上。
 //
 // 这里钉四件事：
 //   · 只认**有正文**的条目（chat / notice / error）；tool 条目与缺 author 的不编造
 //   · 原话先压成一行、再按**码点**截断（按 UTF-16 切会把 emoji 切半个）
 //   · 解不开的来源 = 不给这个键（「不知道」比「编一个」强）
-//   · `withSourceQuotes` 不改输入 board（handler 里是 `unitBoard(...)` 之后接着拼）
+//   · `withSourceQuotes` 不改输入 board（handler 里是 `requirementBoard(...)` 之后接着拼）
 import { describe, expect, it } from 'vitest';
 
 import type { Item } from '@diy-agent/agent';
-import { SOURCE_QUOTE_MAX_CHARS, sourceQuoteOf, sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
+import { SOURCE_QUOTE_MAX_CHARS, sourceQuoteOf, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
 
 function item(overrides: Partial<Item> & { id: string; type: Item['type'] }): Item {
     return {
@@ -75,7 +75,7 @@ describe('sourceQuoteOf：把一条消息解成「谁 + 原话」', () => {
 
 describe('sourceQuotesOf / withSourceQuotes：贴到树上', () => {
     const board = () =>
-        unitBoard([
+        requirementBoard([
             { id: 'has', requirement: '有来源', status: 'open', seq: 1, source: 'u-1', accept: '有单测' },
             { id: 'nope', requirement: '来源已剪', status: 'open', seq: 2, source: 'u-gone', accept: '有单测' },
             { id: 'old', requirement: '老数据没来源', status: 'open', seq: 3, accept: '有单测' },
@@ -90,7 +90,7 @@ describe('sourceQuotesOf / withSourceQuotes：贴到树上', () => {
         expect(byId.get('old')?.sourceQuote).toBeUndefined();
     });
 
-    it('不改输入 board（handler 里是 unitBoard(...) 之后接着拼）', () => {
+    it('不改输入 board（handler 里是 requirementBoard(...) 之后接着拼）', () => {
         const original = board();
         const quotes = sourceQuotesOf([item({ id: 'u-1', type: 'chat', author: human, data: { text: '要有导出' } })]);
         withSourceQuotes(original, quotes);

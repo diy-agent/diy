@@ -1,4 +1,4 @@
-// unit-batch-tool.test.ts —— `batch` 工具（批次唯一写入口）的契约（2026-12-16 批次为中心）。
+// requirement-batch-tool.test.ts —— `batch` 工具（批次唯一写入口）的契约（2026-12-16 批次为中心）。
 //
 // 用户 2026-12-16 裁：
 //   · 批三态 prep（准备，可多条）→ active（进行中，同时只能一条）→ closed（已收）；
@@ -6,7 +6,7 @@
 //   · plan / todos / memo 是 bot 的内部记录；
 //   · 取消（close）=(prep/active 都能取消) 成员留在批上不动；restore = 恢复取消的批。
 //
-// 仓储层边界在 `unit-batch.test.ts`；这里只测工具层：action 分发、回包、与 requirement_upsert 的配合。
+// 仓储层边界在 `requirement-batch.test.ts`；这里只测工具层：action 分发、回包、与 requirement_upsert 的配合。
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,7 @@ function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executa
 let dir = '';
 
 beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'diy2-unit-batch-tool-'));
+    dir = await mkdtemp(join(tmpdir(), 'diy2-requirement-batch-tool-'));
 });
 
 afterAll(async () => {
@@ -46,7 +46,7 @@ function setup(taskId = 't1') {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildChatTools({ cwd: dir, shell: false, units: { store, taskId } });
+    const tools = buildChatTools({ cwd: dir, shell: false, requirements: { store, taskId } });
     const add = async (requirements: readonly string[], batch?: string): Promise<string[]> => {
         const result = (await toolOf(tools, 'requirement_upsert').execute({
             ...(batch === undefined ? {} : { batch }),
@@ -187,7 +187,7 @@ describe('batch 工具', () => {
         };
         expect(closed.status).toBe('closed');
         expect(closed.next).toContain('取消');
-        expect(store.unitOf(taskId, u1!)?.status).toBe('open');
+        expect(store.requirementOf(taskId, u1!)?.status).toBe('open');
         // 成员留在批上（不挪去收件箱）—— 恢复后原样还在
         const batch1 = store.listBatches(taskId).find((batch) => batch.id === '1');
         expect(batch1?.status).toBe('closed');

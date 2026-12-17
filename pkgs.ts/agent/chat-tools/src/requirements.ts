@@ -1,33 +1,33 @@
-// tools/units.ts —— 任务「需求」账本的读写工具（2026-12-16 改名：unit_* → requirement_*）。
+// tools/requirements.ts —— 任务「需求」账本的读写工具（2026-12-16 改名：requirement_* → requirement_*）。
 //
 // 用户 2026-12-16 裁（批次为中心 + 多值操作）：
-//   · `unit_*` 改名为 `requirement_*`；**一次能操作多条 item**（`requirement_upsert` 取代逐条 add/update）；
+//   · `requirement_*` 改名为 `requirement_*`；**一次能操作多条 item**（`requirement_upsert` 取代逐条 add/update）；
 //   · **每条需求必属某一批**：`requirement_upsert` 带 `batch` 参数；**没给批 id 就自动开一批**；
 //   · 查询也能一次多条（`requirement_get({ ids })` / 按批取）。
 //
 // 需求只有 `requirement`（需求全文）+ `status`：`open` → `done`（**bot 标注完成**）→ `closed`（**人验收**）。
 // 做法 / 步骤 / todos / memo 是批次上的内部记录（`batch` 工具）—— 不写进需求。
 //
-// 与 journal 的分工（用户 2026-11-24 裁）：需求变更走事件（`task.unit.*`）不进 journal ——
+// 与 journal 的分工（用户 2026-11-24 裁）：需求变更走事件（`task.requirement.*`）不进 journal ——
 // journal 最近 24 条要进 system 上下文，需求变更频率高，塞进去会把真决策挤出去。
 
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { UnitHost } from '@diy-agent/entity-runtime';
-import type { UnitRecord, UnitStatus } from '@diy-agent/work/store';
-import { unitLabel } from '@diy-agent/work';
+import type { RequirementHost } from '@diy-agent/entity-runtime';
+import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store';
+import { requirementLabel } from '@diy-agent/work';
 import { toolReminder, type RemindMode } from '@diy-agent/entity-runtime';
 
-function findBatchOfUnit(host: UnitHost, unitId: string): string | undefined {
+function findBatchOfRequirement(host: RequirementHost, requirementId: string): string | undefined {
     for (const batch of host.store.listBatches(host.taskId)) {
-        if (batch.requirements.includes(unitId)) return batch.id;
+        if (batch.requirements.includes(requirementId)) return batch.id;
     }
     return undefined;
 }
 
-function batchIdOfRequirement(host: UnitHost, unitId: string): string | undefined {
-    return findBatchOfUnit(host, unitId);
+function batchIdOfRequirement(host: RequirementHost, requirementId: string): string | undefined {
+    return findBatchOfRequirement(host, requirementId);
 }
 
 /**
@@ -46,27 +46,27 @@ export const ACCOUNT_FLOW = [
     '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
 ].join('\n');
 
-function requireUnit(host: UnitHost, id: string): UnitRecord {
-    const unit = host.store.unitOf(host.taskId, id);
-    if (unit === undefined) throw new Error(`需求不存在：${id}（先 requirement_list 看现在的账本）`);
-    return unit;
+function requireRequirement(host: RequirementHost, id: string): RequirementRecord {
+    const requirement = host.store.requirementOf(host.taskId, id);
+    if (requirement === undefined) throw new Error(`需求不存在：${id}（先 requirement_list 看现在的账本）`);
+    return requirement;
 }
 
-function itemOf(host: UnitHost, unit: UnitRecord): {
+function itemOf(host: RequirementHost, requirement: RequirementRecord): {
     id: string;
     number: number;
     requirement: string;
-    status: UnitStatus;
+    status: RequirementStatus;
     batch: string | null;
     source: string;
 } {
     return {
-        id: unit.id,
-        number: unit.number,
-        requirement: unit.requirement,
-        status: unit.status,
-        batch: batchIdOfRequirement(host, unit.id) ?? null,
-        source: unit.source,
+        id: requirement.id,
+        number: requirement.number,
+        requirement: requirement.requirement,
+        status: requirement.status,
+        batch: batchIdOfRequirement(host, requirement.id) ?? null,
+        source: requirement.source,
     };
 }
 
@@ -74,10 +74,10 @@ function itemOf(host: UnitHost, unit: UnitRecord): {
  * 四类工具：upsert（多值新建/修改）/ get（多值查）/ list（全账本）/ drop（多值删）。
  * 返回给模型的都只是**确认 + 变化**，不回整棵树 —— 下一步 system 的 `vars.batches` 已经有全量。
  */
-export function unitTools(host: UnitHost): ToolSet {
+export function requirementTools(host: RequirementHost): ToolSet {
     return {
         /**
-         * 需求新建 / 修改（多值一次）。2026-12-16 用户裁：`unit_add` / `unit_update` 合并成这一条，
+         * 需求新建 / 修改（多值一次）。2026-12-16 用户裁：`requirement_upsert` / `requirement_upsert` 合并成这一条，
          * `items` 一次处理多条；`batch` 参数没给就自动开一批（准备批）。
          */
         requirement_upsert: tool({
@@ -138,7 +138,7 @@ export function unitTools(host: UnitHost): ToolSet {
                     if (target.status === 'closed') throw new Error(`批 ${targetBatchId} 已经收了，不能再往里加需求`);
                 } else if (newItems.length > 0) {
                     const first = newItems[0]!.requirement ?? '';
-                    const autoTitle = unitLabel(first, 20) || '新需求';
+                    const autoTitle = requirementLabel(first, 20) || '新需求';
                     const created = host.store.saveBatch({
                         taskId: host.taskId,
                         title: autoTitle,
@@ -148,14 +148,14 @@ export function unitTools(host: UnitHost): ToolSet {
                     createdBatch = { id: created.id, title: created.title, status: created.status };
                 }
 
-                const touched: UnitRecord[] = [];
+                const touched: RequirementRecord[] = [];
                 /** 新需求 id（要挂进目标批） */
                 const newIds: string[] = [];
                 /** 挪批的 id（从旧批移到目标批） */
                 const movedIds: string[] = [];
                 for (const item of items) {
                     if (item.id === undefined) {
-                        const saved = host.store.saveUnit({
+                        const saved = host.store.saveRequirement({
                             taskId: host.taskId,
                             requirement: item.requirement ?? '',
                             ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
@@ -165,14 +165,14 @@ export function unitTools(host: UnitHost): ToolSet {
                         touched.push(saved);
                         continue;
                     }
-                    const current = requireUnit(host, item.id);
+                    const current = requireRequirement(host, item.id);
                     const nextStatus = item.status ?? current.status;
                     if (nextStatus === 'closed') throw new Error('需求不能由你标 closed —— 关闭 / 验收归人');
-                    const saved = host.store.saveUnit({
+                    const saved = host.store.saveRequirement({
                         taskId: host.taskId,
                         id: item.id,
                         requirement: item.requirement ?? current.requirement,
-                        status: nextStatus as UnitStatus,
+                        status: nextStatus as RequirementStatus,
                     });
                     if (batch !== undefined && batchIdOfRequirement(host, item.id) !== batch) movedIds.push(item.id);
                     touched.push(saved);
@@ -202,7 +202,7 @@ export function unitTools(host: UnitHost): ToolSet {
 
                 return {
                     ok: true,
-                    items: touched.map((unit) => itemOf(host, unit)),
+                    items: touched.map((requirement) => itemOf(host, requirement)),
                     ...(createdBatch === undefined ? {} : { batch: createdBatch }),
                     ...(targetBatchId === undefined ? {} : { batchId: targetBatchId }),
                 };
@@ -219,7 +219,7 @@ export function unitTools(host: UnitHost): ToolSet {
             }),
             execute: async ({ ids, batch }) => {
                 if (ids !== undefined && ids.length > 0) {
-                    const items = ids.map((id) => itemOf(host, requireUnit(host, id)));
+                    const items = ids.map((id) => itemOf(host, requireRequirement(host, id)));
                     return {
                         items,
                         ...(batch === undefined ? {} : { batch: summarizeBatch(host, batch) }),
@@ -229,9 +229,9 @@ export function unitTools(host: UnitHost): ToolSet {
                 const b = host.store.batchOf(host.taskId, batch);
                 if (b === undefined) throw new Error(`批次不存在：${batch}`);
                 const items = b.requirements
-                    .map((id) => host.store.unitOf(host.taskId, id))
-                    .filter((unit): unit is UnitRecord => unit !== undefined)
-                    .map((unit) => itemOf(host, unit));
+                    .map((id) => host.store.requirementOf(host.taskId, id))
+                    .filter((requirement): requirement is RequirementRecord => requirement !== undefined)
+                    .map((requirement) => itemOf(host, requirement));
                 return { items, batch: summarizeBatch(host, batch) };
             },
         }),
@@ -245,17 +245,17 @@ export function unitTools(host: UnitHost): ToolSet {
                 status: z.enum(['open', 'done', 'closed']).optional().describe('按状态筛'),
             }),
             execute: async ({ batch, status }) => {
-                let units = host.store.listUnits(host.taskId);
+                let requirements = host.store.listRequirements(host.taskId);
                 if (batch !== undefined) {
                     const b = host.store.batchOf(host.taskId, batch);
                     if (b === undefined) throw new Error(`批次不存在：${batch}`);
                     const inBatch = new Set(b.requirements);
-                    units = units.filter((unit) => inBatch.has(unit.id));
+                    requirements = requirements.filter((requirement) => inBatch.has(requirement.id));
                 }
-                if (status !== undefined) units = units.filter((unit) => unit.status === status);
+                if (status !== undefined) requirements = requirements.filter((requirement) => requirement.status === status);
                 const counts = { open: 0, done: 0, closed: 0 };
-                for (const unit of host.store.listUnits(host.taskId)) counts[unit.status] += 1;
-                return { items: units.map((unit) => itemOf(host, unit)), counts };
+                for (const requirement of host.store.listRequirements(host.taskId)) counts[requirement.status] += 1;
+                return { items: requirements.map((requirement) => itemOf(host, requirement)), counts };
             },
         }),
 
@@ -270,7 +270,7 @@ export function unitTools(host: UnitHost): ToolSet {
             execute: async ({ ids, reason }) => {
                 const dropped: string[] = [];
                 for (const id of ids) {
-                    const current = requireUnit(host, id);
+                    const current = requireRequirement(host, id);
                     // 先从所在批移走（引用单向：批次持有 requirements）
                     for (const b of host.store.listBatches(host.taskId)) {
                         if (!b.requirements.includes(id)) continue;
@@ -280,10 +280,10 @@ export function unitTools(host: UnitHost): ToolSet {
                             requirements: b.requirements.filter((item) => item !== id),
                         });
                     }
-                    host.store.removeUnit(host.taskId, id);
+                    host.store.removeRequirement(host.taskId, id);
                     host.store.appendJournal(host.taskId, {
                         kind: 'decision',
-                        text: `取消需求 #${String(current.number)}（${unitLabel(current.requirement)}）：${reason}`,
+                        text: `取消需求 #${String(current.number)}（${requirementLabel(current.requirement)}）：${reason}`,
                     });
                     dropped.push(id);
                 }
@@ -294,10 +294,10 @@ export function unitTools(host: UnitHost): ToolSet {
 }
 
 /** `requirement_get` / `batch` 回包里的批摘要（不回整棵树） */
-function summarizeBatch(host: UnitHost, batchId: string) {
+function summarizeBatch(host: RequirementHost, batchId: string) {
     const b = host.store.batchOf(host.taskId, batchId);
     if (b === undefined) throw new Error(`批次不存在：${batchId}`);
-    const statusOf = (id: string): string => host.store.unitOf(host.taskId, id)?.status ?? 'missing';
+    const statusOf = (id: string): string => host.store.requirementOf(host.taskId, id)?.status ?? 'missing';
     return {
         id: b.id,
         title: b.title,

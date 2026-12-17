@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migration } from '../../../core/migration/src/123-entry-seq-refs';
 import type { MigrationRuntime } from '@diy-agent/migration';
-import { sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
+import { requirementBoard, sourceQuotesOf, withSourceQuotes } from '@diy-agent/work';
 import { openTestStore } from './test-store';
 
 const chatItem = (id: string, text: string, at = 1) => ({
@@ -35,14 +35,14 @@ describe('来源引用 entry_seq（迁移 123）', () => {
             const saved = store.appendItem('task:a', chatItem('u-1', '看看 docs/plan-a.md', 100) as never);
             expect(saved.seq).toBeGreaterThan(0);
 
-            const unit = store.saveUnit({
+            const requirement = store.saveRequirement({
                 taskId: 'task:a',
                 requirement: '要有导出',
                 status: 'open',
                 source: saved.id,
             });
-            expect(unit.sourceSeq).toBe(saved.seq);
-            expect(store.unitOf('task:a', unit.id)?.sourceSeq).toBe(saved.seq);
+            expect(requirement.sourceSeq).toBe(saved.seq);
+            expect(store.requirementOf('task:a', requirement.id)?.sourceSeq).toBe(saved.seq);
 
             const artifacts = store.listArtifacts('task:a');
             expect(artifacts).toHaveLength(1);
@@ -57,7 +57,7 @@ describe('来源引用 entry_seq（迁移 123）', () => {
             // itemsBySeqs + sourceQuotesOf（seq 键）→ withSourceQuotes 优先按 seq 贴原话
             const items = store.itemsBySeqs([saved.seq]);
             expect(items.map((item) => item.seq)).toEqual([saved.seq]);
-            const board = unitBoard(store.listUnits('task:a'));
+            const board = requirementBoard(store.listRequirements('task:a'));
             expect(board.rows[0]?.sourceSeq).toBe(saved.seq);
             const withQuote = withSourceQuotes(board, sourceQuotesOf(items));
             expect(withQuote.rows[0]?.sourceQuote?.text).toContain('docs/plan-a.md');
@@ -79,15 +79,15 @@ describe('来源引用 entry_seq（迁移 123）', () => {
             }
             const first = store.appendItem('task:x', chatItem('dup-1', '第一条', 1) as never);
             store.appendItem('task:y', chatItem('dup-1', '第二条', 2) as never);
-            const unit = store.saveUnit({
+            const requirement = store.saveRequirement({
                 taskId: 'task:x',
                 requirement: 'x 的需求',
                 status: 'open',
                 source: 'dup-1',
                 sourceSeq: first.seq,
             });
-            expect(unit.sourceSeq).toBe(first.seq);
-            const board = unitBoard([unit]);
+            expect(requirement.sourceSeq).toBe(first.seq);
+            const board = requirementBoard([requirement]);
             const withQuote = withSourceQuotes(board, sourceQuotesOf(store.itemsBySeqs([first.seq])));
             expect(withQuote.rows[0]?.sourceQuote?.text).toBe('第一条');
         } finally {

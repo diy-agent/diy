@@ -138,7 +138,7 @@ function prettyPath(path) {
 const LEGACY_TABLE_NAMES = [
     ['work_tasks', 'tasks'],
     ['work_projects', 'projects'],
-    ['work_units', 'task_units'],
+    ['work_requirements', 'task_units'],
     ['work_batches', 'task_batches'],
     ['work_artifacts', 'artifacts'],
     ['work_counters', 'counters'],

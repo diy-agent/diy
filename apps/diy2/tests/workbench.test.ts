@@ -212,7 +212,7 @@ describe('偏好载入：坏数据不许把布局带歪', () => {
                 collapsed: { assets: true },
                 active: { detail: 'detail' },
                 // 旧版本留下的运行时 tab（2026-12-12 删掉那套机制）：这条写路径要顺手抹掉它
-                opened: [{ id: 'unit-detail:task-1:u197', kind: 'unit-detail', title: '需求 u197', area: 'conversation' }],
+                opened: [{ id: 'requirement-detail:task-1:u197', kind: 'requirement-detail', title: '需求 u197', area: 'conversation' }],
             }),
         });
         setActivePreference('task', 'detail', 'task-workflows', storage);
@@ -304,10 +304,10 @@ describe('pageFor：未知类型不许掉进任务页', () => {
 
     it('任务页的左栏（detail）：只剩目标（批次账本）—— 任务详情 / Bot tab 已删（2026-12-16 u23）', () => {
         // 用户裁：「彻底删除任务详情、相关任务等字段，把任务简化成 chat 聊天的概念，并去掉 BOT viewtab」
-        expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual(['units']);
+        expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual(['requirements']);
         // 产物 view 也已删（2026-12-16 u24）：对话区只剩 chat / trace
-        expect(viewsIn(wbViews, 'task', 'conversation').map((item) => item.id)).toEqual(['chat', 'trace']);
-        // 项目没有内部拆分（unit 是 task 私有的轻实体）
+        expect(viewsIn(wbViews, 'task', 'conversation').map((item) => item.id)).toEqual(['chat', 'trace', 'next-request']);
+        // 项目没有内部拆分（requirement 是 task 私有的轻实体）
         expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
     });
 

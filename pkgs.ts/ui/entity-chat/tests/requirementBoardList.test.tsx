@@ -1,4 +1,4 @@
-// unitBoardList.test.tsx —— 账本页「批次中心」渲染（2026-12-16 u18 / u19）。
+// requirementBoardList.test.tsx —— 账本页「批次中心」渲染（2026-12-16 u18 / u19）。
 //
 // 要钉住的（都是真渲一遍才看得见的）：
 //   1. 批次来自 `batches.list`（prep / active / closed 都算），不靠旧的 `board.batch`
@@ -12,13 +12,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { UnitBatchView, UnitBoardView as Board, UnitItem } from '@diy-agent/chat-transport-rpc';
+import type { RequirementBatchView, RequirementBoardView as Board, RequirementItem } from '@diy-agent/chat-transport-rpc';
 
 const board = { value: null as Board | null };
-const batches = { value: [] as UnitBatchView[] };
+const batches = { value: [] as RequirementBatchView[] };
 
-vi.mock('../src/useUnitBoard', () => ({
-    useUnitBoard: () => ({
+vi.mock('../src/useRequirementBoard', () => ({
+    useRequirementBoard: () => ({
         board: board.value,
         error: null,
         setClosed: () => undefined,
@@ -31,15 +31,15 @@ vi.mock('../src/useUnitBoard', () => ({
         saveRequirement: async () => true,
     }),
 }));
-vi.mock('../src/useUnitText', () => ({
-    useUnitText: () => ({ view: null, error: null }),
+vi.mock('../src/useRequirementText', () => ({
+    useRequirementText: () => ({ view: null, error: null }),
 }));
-vi.mock('../src/useUnitBatches', () => ({
-    useUnitBatches: () => ({ batches: batches.value, error: null }),
+vi.mock('../src/useRequirementBatches', () => ({
+    useRequirementBatches: () => ({ batches: batches.value, error: null }),
 }));
-const { UnitBoardView } = await import('../src/components/UnitBoardView');
+const { RequirementBoardView } = await import('../src/components/RequirementBoardView');
 
-function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
+function requirement(id: string, extra: Partial<RequirementItem> = {}): RequirementItem {
     return {
         id,
         number: 0,
@@ -51,7 +51,7 @@ function unit(id: string, extra: Partial<UnitItem> = {}): UnitItem {
     };
 }
 
-function batchFull(extra: Partial<UnitBatchView> = {}): UnitBatchView {
+function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchView {
     return {
         id: '1',
         title: '',
@@ -70,7 +70,7 @@ function batchFull(extra: Partial<UnitBatchView> = {}): UnitBatchView {
     };
 }
 
-function boardOf(rows: UnitItem[]): Board {
+function boardOf(rows: RequirementItem[]): Board {
     return { rows, ready: [], toFix: [], toCheck: [], closed: [] };
 }
 
@@ -78,25 +78,25 @@ const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('批次中心（2026-12-16）', () => {
     it('顶部条去掉（任务名 / 未完成批次 N）；进度「已完成 x / y」也不画', () => {
-        board.value = boardOf([unit('a', { number: 1, status: 'done' }), unit('b', { number: 2 })]);
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' }), requirement('b', { number: 2 })]);
         batches.value = [
             batchFull({ id: '1', requirements: ['a'], status: 'active' }),
             batchFull({ id: '2', requirements: ['b'], status: 'prep' }),
             batchFull({ id: '3', status: 'closed' }),
         ];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).not.toContain('未完成批次');
         expect(html).not.toContain('已完成 1 / 1');
         expect(html).not.toContain('工作 ');
     });
 
     it('prep 与 active 批次都画出来（不再只认 active）；进行中与准备各自标明', () => {
-        board.value = boardOf([unit('a', { number: 1 }), unit('b', { number: 2 })]);
+        board.value = boardOf([requirement('a', { number: 1 }), requirement('b', { number: 2 })]);
         batches.value = [
             batchFull({ id: '1', title: '批次一', requirements: ['a'], status: 'prep' }),
             batchFull({ id: '2', title: '批次二', requirements: ['b'], status: 'active' }),
         ];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('批 1');
         expect(html).toContain('批 2');
         expect(html).toContain('准备');
@@ -109,7 +109,7 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('内部记录默认折叠：待办 / 做法 / 验收场景 / 记事本都不在折叠外面（标题行给摘要）', () => {
-        board.value = boardOf([unit('a', { number: 1 })]);
+        board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [
             batchFull({
                 id: '1',
@@ -121,7 +121,7 @@ describe('批次中心（2026-12-16）', () => {
                 todos: [{ id: 'c1', text: '待办一件', done: false, note: '' }],
             }),
         ];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('内部记录');
         expect(html).toContain('待办 0/1');
         expect(html).not.toContain('做法正文不展开');
@@ -134,24 +134,24 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('验收按钮在标题行（不另占一行）：全打勾可点；未打完禁用（不画横幅）', () => {
-        board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
-        const ready = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const ready = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(ready).toContain('验收');
         expect(ready).toContain('验收整批：需求全关闭、这批收口');
         expect(ready).not.toContain('需求全部打勾了 ——');
         expect(ready).not.toContain('data-accept-banner');
         expect(ready).not.toContain('等你验收');
 
-        board.value = boardOf([unit('a', { number: 1, status: 'open' })]);
+        board.value = boardOf([requirement('a', { number: 1, status: 'open' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
-        const pending = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const pending = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(pending).toContain('disabled');
         expect(pending).toContain('还差 1 条需求没打勾');
     });
 
     it('意见区：输入框默认不显示（只列已有意见），点「提意见」才开；不写「我的意见」；内部记录放在卡片最下面', () => {
-        board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [
             batchFull({
                 id: '1',
@@ -160,7 +160,7 @@ describe('批次中心（2026-12-16）', () => {
                 notes: [{ id: 'n1', text: '这里不对', state: 'todo', reply: '', at: 0 }],
             }),
         ];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).not.toContain('条没收');
         expect(html).toContain('这里不对');
         expect(html).toContain('提意见');
@@ -176,9 +176,9 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('放弃改叫取消；需求编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
-        board.value = boardOf([unit('a', { number: 1 })]);
+        board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('取消');
         expect(html).not.toContain('放弃');
         expect(html).toContain('aria-label="编辑需求"');
@@ -186,7 +186,7 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('已收的批折叠在视图最下面：条数 + 最近批号；历史批与非历史批同构（同一张 BatchCard）+ 有「恢复」', async () => {
-        board.value = boardOf([unit('a', { number: 4, requirement: '把表导出来', status: 'closed' })]);
+        board.value = boardOf([requirement('a', { number: 4, requirement: '把表导出来', status: 'closed' })]);
         batches.value = [
             batchFull({
                 id: '1',
@@ -197,7 +197,7 @@ describe('批次中心（2026-12-16）', () => {
                 notes: [{ id: 'n1', text: '文件名不对', state: 'done', reply: '改成 export.csv', at: 0 }],
             }),
         ];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('历史批次 1');
         expect(html).toContain('最近 批 1');
         // 默认收起，成员与意见不在外面
@@ -208,11 +208,11 @@ describe('批次中心（2026-12-16）', () => {
         const panel = renderToStaticMarkup(
             <BatchCard
                 batch={batches.value[0]!}
-                units={[unit('a', { number: 4 })]}
+                requirements={[requirement('a', { number: 4 })]}
                 expanded={new Set()}
-                onToggleUnit={noop}
-                editingUnit={null}
-                onEditUnit={noop}
+                onToggleRequirement={noop}
+                editingRequirement={null}
+                onEditRequirement={noop}
                 onEndEdit={noop}
                 onSaveRequirement={async () => true}
                 onAccept={noop}
@@ -238,9 +238,9 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('没激活的准备批也可以取消（取消按钮在 prep / active 上都有）', () => {
-        board.value = boardOf([unit('a', { number: 1 })]);
+        board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'prep' })];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('准备');
         expect(html).toContain('取消');
         expect(html).not.toContain('>恢复<');
@@ -248,9 +248,9 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('没进任何批的 open 需求折在「未入批需求 N」里（迁移兜底，不该把它们藏没）', () => {
-        board.value = boardOf([unit('a', { number: 1 }), unit('b', { number: 2 })]);
+        board.value = boardOf([requirement('a', { number: 1 }), requirement('b', { number: 2 })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('需求 a');
         expect(html).toContain('未入批需求 1');
         // 折叠着：孤儿需求不铺在外面
@@ -258,18 +258,18 @@ describe('批次中心（2026-12-16）', () => {
     });
 
     it('卡片行显示 `#N`（与任务 `#52` 同一套写法）', () => {
-        board.value = boardOf([unit('g', { number: 1, requirement: '导出能用' }), unit('n', { number: 2 })]);
+        board.value = boardOf([requirement('g', { number: 1, requirement: '导出能用' }), requirement('n', { number: 2 })]);
         batches.value = [batchFull({ id: '1', requirements: ['g', 'n'], status: 'prep' })];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('#1');
         expect(html).toContain('#2');
         expect(html).toContain('导出能用');
     });
 
     it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构）', () => {
-        board.value = boardOf([unit('md', { requirement: '## 小节\n\n- 第一条\n- 第二条' })]);
+        board.value = boardOf([requirement('md', { requirement: '## 小节\n\n- 第一条\n- 第二条' })]);
         batches.value = [batchFull({ id: '1', requirements: ['md'], status: 'prep' })];
-        const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('<h2');
         expect(html).toContain('<li');
         expect(html).toContain('第一条');

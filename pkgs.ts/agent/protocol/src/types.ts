@@ -449,7 +449,7 @@ export type Item =
                *
                * 为什么单独一个字段（2026-11-27）：`state: 'error'` 只说明「失败了」，
                * 不说明为什么 —— 模型入参是坏 JSON 时（`AI_JSONParseError`）它根本没有 result，
-               * 于是界面上只剩一行「失败 unit_update」，排查得去翻 session_state 里的原始事件。
+               * 于是界面上只剩一行「失败 requirement_upsert」，排查得去翻 session_state 里的原始事件。
                */
               error?: { message: string };
               /**

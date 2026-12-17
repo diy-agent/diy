@@ -9,21 +9,21 @@ import { z } from 'zod';
 
 import { JOURNAL_KINDS, type JournalKind } from '@diy-agent/entity-runtime';
 
-export function journalTool(onJournal: (input: { kind: JournalKind; text: string; unit?: string }) => void) {
+export function journalTool(onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void) {
     return tool({
         description:
             '**何时用**：要留下决策 / 踩坑 / 评审结论 / 进展 / 学到的东西时用。' +
             '记一条任务日志（append-only，一句话一条，不记流水账）：' +
             'decision=定了什么 / pitfall=踩了什么坑 / review=评审结论 / progress=里程碑 / learn=学到什么。' +
-            '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `unit` 挂上去 —— ' +
+            '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `requirement` 挂上去 —— ' +
             '界面上它就出现在那条需求的「决策」里，不用另开一份决策清单。',
         inputSchema: z.object({
             kind: z.enum(JOURNAL_KINDS).describe('日志种类'),
             text: z.string().min(1).describe('一句事件句（「选了什么 / 为什么 / 代价」）'),
-            unit: z.string().optional().describe('可选：这条日志属于哪条需求（账本条目的 id）'),
+            requirement: z.string().optional().describe('可选：这条日志属于哪条需求（账本条目的 id）'),
         }),
-        execute: async ({ kind, text, unit }) => {
-            onJournal({ kind, text, ...(unit === undefined || unit === '' ? {} : { unit }) });
+        execute: async ({ kind, text, requirement }) => {
+            onJournal({ kind, text, ...(requirement === undefined || requirement === '' ? {} : { requirement }) });
             return { ok: true };
         },
     });

@@ -36,7 +36,7 @@ import type { ApiHelpItem } from '@diy-agent/code-runtime';
 import type { JournalEntry } from './db';
 import { AssembleGlobalsSchema } from './globals-schema';
 import type { SelfValue } from '@diy-agent/agent';
-import { batchesContextValue, unitsSummaryValue, type UnitsContextSource } from '@diy-agent/work';
+import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
 
 /** 房间上下文需要的 spec 形状（只读；与 `Chat` 结构兼容） */
@@ -72,13 +72,13 @@ export interface ChatContextOptions {
     readonly skillsRoot?: string;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
     readonly journal?: () => readonly JournalEntry[];
-    /** 任务的需求与批次（`units` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
-    readonly units?: () => UnitsContextSource;
+    /** 任务的需求与批次（`requirements` + `batches` 两节的事实源）：宿主给取数函数；不传 = 不投这两节 */
+    readonly requirements?: () => RequirementsContextSource;
     /**
-     * 账本节里那一行提醒（`units-remind.ts` 的 B 档）：**每轮现算** ——
+     * 账本节里那一行提醒（`requirements-remind.ts` 的 B 档）：**每轮现算** ——
      * 「账本空 / 上一轮有人发言」这类状态只有宿主知道。不传 = 不出 hint。
      */
-    readonly unitsHint?: () => string | undefined;
+    readonly requirementsHint?: () => string | undefined;
     /**
      * 身份（人物名 + 行为指令）：**现取**（改 persona 要能进增量）—— 进 `vars.identity`。
      * 2026-12-16 u28：原来这节在 system 顶层 `identity` / `persona`（u33），用户裁定搬回
@@ -287,14 +287,14 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
  * 任务的需求账本树。**全量注入**（2026-11-24 用户裁：先简单走）——
  * 于是「现在能做哪几条」不需要多一次工具调用。
  *
- * 值的算法在 `unitsContextValue()`（`units.ts`）：界面「目标」视图的源码形态调同一个函数，
+ * 值的算法在 `requirementsContextValue()`（`requirements.ts`）：界面「目标」视图的源码形态调同一个函数，
  * 所以「模型读到的」和「人看到的」不可能分叉。这里只负责挂 key。
  */
 /**
  * `vars.batches`（2026-12-16 u21）：未完成批次（prep / active）以 map 形态给（key = 批号）。
- * 每个批是一个动态单元（`chatUnitsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
+ * 每个批是一个动态单元（`chatRequirementsOf` 里按 key 展开）—— 改哪一批只发哪一条增量。
  */
-function batchesProvider(get?: () => UnitsContextSource): ContextProvider {
+function batchesProvider(get?: () => RequirementsContextSource): ContextProvider {
     return {
         key: 'batches',
         provide: () => {
@@ -306,15 +306,15 @@ function batchesProvider(get?: () => UnitsContextSource): ContextProvider {
 }
 
 /**
- * `vars.units`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量需求在 `batches` 里。
+ * `vars.requirements`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量需求在 `batches` 里。
  */
-function unitsSummaryProvider(get?: () => UnitsContextSource, hint?: () => string | undefined): ContextProvider {
+function requirementsSummaryProvider(get?: () => RequirementsContextSource, hint?: () => string | undefined): ContextProvider {
     return {
-        key: 'units',
+        key: 'requirements',
         provide: () => {
             const src = get?.();
             if (src === undefined) return undefined;
-            return unitsSummaryValue(src, hint?.());
+            return requirementsSummaryValue(src, hint?.());
         },
     };
 }
@@ -580,8 +580,8 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
-        batchesProvider(opts.units),
-        unitsSummaryProvider(opts.units, opts.unitsHint),
+        batchesProvider(opts.requirements),
+        requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd),
     ];
@@ -601,7 +601,7 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  */
 const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api', 'batches'] as const;
 
-function chatUnitsOf(globals: Record<string, unknown>): ContextPath[] {
+function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);
     const out = unitPaths().filter((p) => !dynamic.has(p));
     for (const section of MAP_SECTIONS) {
@@ -617,7 +617,7 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
     return createContextSession({
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
-        units: chatUnitsOf,
+        units: chatRequirementsOf,
     });
 }
 

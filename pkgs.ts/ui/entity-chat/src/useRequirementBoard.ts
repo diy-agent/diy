@@ -1,4 +1,4 @@
-// useUnitBoard —— 账本页（批次中心）的数据源与写入。
+// useRequirementBoard —— 账本页（批次中心）的数据源与写入。
 //
 // 2026-12-16 批次为中心：写入一律走新 `batches.*` 域（u22）——
 //   · 验收是人点的动作：`batches.accept`（需求全部由 bot 标 `done` 之后才通过）；
@@ -11,7 +11,7 @@
 import * as React from 'react';
 
 import { diy2 } from './store';
-import type { UnitBoardView } from '@diy-agent/chat-transport-rpc';
+import type { RequirementBoardView } from '@diy-agent/chat-transport-rpc';
 
 const POLL_MS = 5000;
 
@@ -29,11 +29,11 @@ export interface BatchSaveInput {
     git?: { worktree?: string; branch?: string; pr?: string };
 }
 
-export function useUnitBoard(chatId: string): {
-    board: UnitBoardView | null;
+export function useRequirementBoard(chatId: string): {
+    board: RequirementBoardView | null;
     error: string | null;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
-    setClosed: (unit: string, closed: boolean) => void;
+    setClosed: (requirement: string, closed: boolean) => void;
     /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收批注会挡） */
     acceptBatch: (batchId: string) => Promise<boolean>;
     /** 取消这批（prep / active 都能取消；成员不动） */
@@ -47,13 +47,13 @@ export function useUnitBoard(chatId: string): {
     /** 改批（git 现场等） */
     saveBatch: (input: BatchSaveInput) => Promise<boolean>;
     /** 现场改需求正文（只动 requirement 一格；人在需求行内编辑） */
-    saveRequirement: (unitId: string, requirement: string) => Promise<boolean>;
+    saveRequirement: (requirementId: string, requirement: string) => Promise<boolean>;
 } {
-    const [board, setBoard] = React.useState<UnitBoardView | null>(null);
+    const [board, setBoard] = React.useState<RequirementBoardView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
 
     const load = React.useCallback(() => {
-        void diy2.units
+        void diy2.requirements
             .list(chatId)
             .then((body) => {
                 setBoard(body);
@@ -67,7 +67,7 @@ export function useUnitBoard(chatId: string): {
     React.useEffect(() => {
         let alive = true;
         const tick = (): void => {
-            void diy2.units
+            void diy2.requirements
                 .list(chatId)
                 .then((body) => {
                     if (!alive) return;
@@ -87,9 +87,9 @@ export function useUnitBoard(chatId: string): {
     }, [chatId]);
 
     const setClosed = React.useCallback(
-        (unit: string, closed: boolean): void => {
-            void diy2.units
-                .close(chatId, unit, closed)
+        (requirement: string, closed: boolean): void => {
+            void diy2.requirements
+                .close(chatId, requirement, closed)
                 .then(load)
                 .catch((cause: unknown) => {
                     setError(cause instanceof Error ? cause.message : String(cause));
@@ -183,9 +183,9 @@ export function useUnitBoard(chatId: string): {
     );
 
     const saveRequirement = React.useCallback(
-        async (unitId: string, requirement: string): Promise<boolean> => {
+        async (requirementId: string, requirement: string): Promise<boolean> => {
             try {
-                await diy2.units.setRequirement(chatId, unitId, requirement);
+                await diy2.requirements.setRequirement(chatId, requirementId, requirement);
                 load();
                 return true;
             } catch (cause: unknown) {
