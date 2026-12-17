@@ -111,6 +111,8 @@ export interface UnitRecord {
      * （模型根本看不到消息 id，让它编只会编错）。
      */
     source: string;
+    /** 来源消息的可靠行身份（`chat_entries.seq`；与 `source` 同源，空/老数据可能没有） */
+    sourceSeq?: number;
     status: UnitStatus;
     /** 创建序：只用于稳定排序（同父兄弟的先后也按它），不随状态变化重排 */
     seq: number;
@@ -262,6 +264,9 @@ export function createUnitStore(db: DatabaseSync) {
             row['source_message_id'] === null || row['source_message_id'] === undefined
                 ? ''
                 : String(row['source_message_id']),
+        ...(row['source_entry_seq'] === null || row['source_entry_seq'] === undefined
+            ? {}
+            : { sourceSeq: Number(row['source_entry_seq']) }),
         status: String(row['status']) as UnitStatus,
         number: Number(row['number'] ?? 0),
         seq: Number(row['seq']),
@@ -301,6 +306,19 @@ export function createUnitStore(db: DatabaseSync) {
         return `u${Number(row.n)}`;
     };
 
+    /** 从 chat_entries 解来源消息的行号（同 task 房内按 item.id 取最新一条；没有就 undefined） */
+    const resolveSourceSeq = (taskId: string, source: string): number | undefined => {
+        if (source === '') return undefined;
+        try {
+            const row = db
+                .prepare('SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1')
+                .get(taskId, source) as { seq?: number } | undefined;
+            return row?.seq === undefined ? undefined : Number(row.seq);
+        } catch {
+            return undefined; // work 单测可能只建了 work_* 表（没有 chat_entries）
+        }
+    };
+
     const writeUnit = (unit: UnitInput): UnitRecord => {
         // 需求全文是这条工作唯一的名字：空串等于「没有这条工作」，不该被写进去。
         const explicitRequirement = unit.requirement;
@@ -328,6 +346,12 @@ export function createUnitStore(db: DatabaseSync) {
                 n: number;
             }
         ).n;
+        const source = unit.source ?? previous?.source ?? '';
+        const sourceSeq =
+            unit.sourceSeq ??
+            (source === previous?.source && previous?.sourceSeq !== undefined
+                ? previous.sourceSeq
+                : resolveSourceSeq(unit.taskId, source));
         const record: UnitRecord = {
             taskId: unit.taskId,
             // 号只在**新建**时分配；改标题/换挂点都不动它（否则「#3」会漂成别的需求）
@@ -340,7 +364,8 @@ export function createUnitStore(db: DatabaseSync) {
             // 需求全文：显式给的优先，其次沿用库里的
             requirement: explicitRequirement ?? previous?.requirement ?? requirement,
             // 来源同理：只在显式给的时候覆盖（重跑一遍 unit_add 不会把来源抹成空）
-            source: unit.source ?? previous?.source ?? '',
+            source,
+            ...(sourceSeq === undefined ? {} : { sourceSeq }),
             status: unit.status,
             seq: previous === undefined ? Number(nextSeq) : previous.seq,
             createdAt: previous?.createdAt ?? unit.createdAt ?? now,
@@ -348,22 +373,24 @@ export function createUnitStore(db: DatabaseSync) {
         };
         record.id = record.id === '' ? `u${record.number}` : record.id;
         db.prepare(
-            'INSERT INTO work_units (task_id, id, number, requirement, source_message_id, status, seq, created_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_units (task_id, id, number, requirement, source_message_id, source_entry_seq, status, seq, created_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?) ' +
                 // number 不进 UPDATE 子句：号是身份，不是可变属性
-                'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, status=?, updated_at=?',
+                'ON CONFLICT(task_id, id) DO UPDATE SET requirement=?, source_message_id=?, source_entry_seq=?, status=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
             record.number,
             record.requirement,
             record.source,
+            record.sourceSeq ?? null,
             record.status,
             record.seq,
             record.createdAt,
             record.updatedAt,
             record.requirement,
             record.source,
+            record.sourceSeq ?? null,
             record.status,
             record.updatedAt,
         );
