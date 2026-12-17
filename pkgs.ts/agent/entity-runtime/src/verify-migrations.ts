@@ -114,6 +114,14 @@ const CHECKS: Check[] = [
         detail: 'entity_items 挂在不存在的房上（记录表无外键；历史调试行会留在这里）',
     },
     {
+        id: 'orphan-artifacts',
+        level: 'warn',
+        sql: `SELECT COUNT(*) AS n FROM work_artifacts a
+              WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = a.entity_id)
+                AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = a.entity_id)`,
+        detail: 'work_artifacts 挂在不存在的工作室（任务 / 项目）上（记录表无外键；历史调试行会留在这里）',
+    },
+    {
         /*
          * 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 归属看 `bots.domain_id`（不再是同值 id）。
          * 活 bot（task / project）必须有一个能对上的领域行；`domain_id` 空也算不匹配。

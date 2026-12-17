@@ -404,6 +404,7 @@ describe('任务日志（journal）', () => {
             .prepare('INSERT INTO chat_asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)')
             .run('ask-1', chat.id, 100, JSON.stringify({ questions: [] }), 'pending');
         store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'failed' });
+        store.attachArtifact(chat.id, { url: 'docs/plans/artifact.md' });
         store.db
             .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
             .run(chat.id, JSON.stringify({ kind: 'chat', at: 1, data: {} }), 1);
@@ -422,11 +423,13 @@ describe('任务日志（journal）', () => {
             ['agent_turns', left('agent_turns')],
             ['chat_asks', left('chat_asks')],
             ['chat_deliveries', left('chat_deliveries')],
+            ['work_artifacts', left('work_artifacts')],
         ]).toEqual([
             ['chat_entries', 0],
             ['agent_turns', 0],
             ['chat_asks', 0],
             ['chat_deliveries', 0],
+            ['work_artifacts', 0],
         ]);
         expect(store.journalOf(chat.id)).toEqual([]);
     });

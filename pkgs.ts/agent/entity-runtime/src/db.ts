@@ -2819,6 +2819,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM work_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
+            // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
+            db.prepare('DELETE FROM work_artifacts WHERE entity_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
             // unit 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
