@@ -314,26 +314,31 @@ export type CompactNotice =
 /**
  * 压缩成本预估（`chat.compactEstimate` 的回包；面板点压缩前给个数）。
  *
- * 口径与真压缩同源（`TurnEngine.compactEstimate`）：tokens / retainedTokens 用压缩判据同一份
- * 估算；两笔摘要成本 = 命中 prompt cache（cacheRead 价）/ 缓存过期（input 全价）；
- * 全是估算，不是 provider 账单，也不含峰谷倍率。
+ * **只预估整体成本**（2026-12-17 用户裁：不再区分摘要 / 不摘要）：压缩动作 = 折叠（纯计算 $0）
+ * + 叫醒 bot 的那一次自查请求。口径与真压缩同源（`TurnEngine.compactEstimate`）：
+ *   · tokens / retainedTokens / foldTokens 用压缩判据同一份估算；
+ *   · fixedTokens = 每请求固定开销（system + tools）—— 每次请求都带，不带它会把成本算成 $0；
+ *   · nextTokens = 压缩后自查请求的输入估算 = fixedTokens + 折叠说明 + 保留区 + 自查指令；
+ *   · costCached / costUncached = 整体成本两档：prompt cache 全命中（cacheRead 价）/
+ *     缓存全过期（input 全价），含峰谷倍率（DeepSeek 峰时 ×2）。缓存 TTL 不可预测，实际落
+ *     在两档之间 —— 界面必须显式提示，不给单点值。
+ * 全是估算，不是 provider 账单，也不含输出 token（按实际）。
  */
 export interface CompactEstimate {
-    /** 当前 transcript 的估算 tokens */
+    /** 当前 transcript 的估算 tokens（折叠前） */
     tokens: number;
     /** 保留 keepTurns 轮的估算 tokens */
     retainedTokens: number;
-    /** 会被折叠的 tokens（≈ 摘要调用的输入） */
+    /** 会被折叠的 tokens（tokens - retainedTokens） */
     foldTokens: number;
-    /** 摘要输出估算 tokens（摘要关 = 0） */
-    summaryTokens: number;
-    /** 摘要调用花费（USD）：命中缓存档 / 全价档；无价目 = 缺省 */
-    summaryCostCached?: number;
-    summaryCostUncached?: number;
-    /** 压缩后下一次请求的输入估算（保留区 + 摘要） */
+    /** 每请求固定开销估算 tokens（system + tools；压缩前后的请求都带） */
+    fixedTokens: number;
+    /** 压缩后自查请求的输入估算（fixedTokens + 折叠说明 + 保留区 + 自查指令） */
     nextTokens: number;
-    /** 下个请求花费（USD，按输入价；无价目 = 缺省） */
-    nextCost?: number;
+    /** 整体成本（USD）：缓存全命中档（cacheRead 价，含峰谷倍率）；无价目 = 缺省 */
+    costCached?: number;
+    /** 整体成本（USD）：缓存全过期档（input 全价，含峰谷倍率）；无价目 = 缺省 */
+    costUncached?: number;
 }
 
 /**
