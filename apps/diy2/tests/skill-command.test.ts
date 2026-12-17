@@ -1,7 +1,7 @@
 // `/skill:<名> [args]` 的解析（u16，2026-12-17 从内联展开改走挂载）。
 //
-// 判据只看一件事：**用户消息只留人写的那句话 + 结构化 skills 字段**；技能正文不再拼进用户消息
-// （由挂载层 `skill:<名>` 随 vars 增量投递，见 entity-runtime/tests/mounts.test.ts）。
+// 判据：用户消息**保留原文**（不过滤 `/skill:<名>` 命令）+ 结构化 skills 字段（name/desc/path/content，
+// UI 展开看）；技能正文不再拼进用户消息，而由挂载层 `skill:<名>` 随 vars 增量投递（纯 YAML 结构化值）。
 // 未知技能原样发；`user-invocable: false` 给一句解释（#26）。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,41 +34,54 @@ describe('parseSkillCommand', () => {
         rmSync(root, { recursive: true, force: true });
     });
 
-    it('命中：text 只剩人写的话，skills 是结构化引用（不含正文）', () => {
-        const parsed = parseSkillCommand(root, '/skill:demo 把这份报告跑一遍');
-        expect(parsed.text).toBe('把这份报告跑一遍');
-        expect(parsed.skills).toEqual([{ name: 'demo', desc: '演示技能' }]);
-        // 正文不再拼进用户消息
-        expect(parsed.text).not.toContain('<skill');
-        expect(parsed.text).not.toContain('先看 references');
+    it('命中：text 保留原文，skills 带 name/desc/path/content（UI 展开看）', async () => {
+        const raw = '/skill:demo 把这份报告跑一遍';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
+        expect(parsed.skills).toHaveLength(1);
+        expect(parsed.skills[0]).toMatchObject({
+            name: 'demo',
+            desc: '演示技能',
+            path: join(root, '.agents', 'skills', 'demo', 'SKILL.md'),
+        });
+        // content 是去 frontmatter 的正文（给 UI 展开看，不是拼进用户消息）
+        expect(parsed.skills[0]?.content).toContain('先看 references/x.md 再动手。');
+        expect(parsed.skills[0]?.content).not.toContain('description: 演示技能');
     });
 
-    it('只敲命令没写话：text 为空串，skills 仍在', () => {
-        const parsed = parseSkillCommand(root, '/skill:demo');
-        expect(parsed.text).toBe('');
-        expect(parsed.skills).toEqual([{ name: 'demo', desc: '演示技能' }]);
-    });
-
-    it('`/skills:` 这种复数写法也认（界面上写的是单数，但别让人踩坑）', () => {
-        const parsed = parseSkillCommand(root, '/skills:demo 干活');
-        expect(parsed.text).toBe('干活');
+    it('换行写多行命令：text 整段原文保留', async () => {
+        const raw = '/skill:demo\n测试 skill，请输出收到即可';
+        const parsed = await parseSkillCommand(root, raw);
+        expect(parsed.text).toBe(raw);
         expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
     });
 
-    it('user-invocable: false：给一句解释，不挂技能', () => {
-        const parsed = parseSkillCommand(root, '/skill:hidden 试试');
+    it('只敲命令没写话：text 仍是原文，skills 仍在', async () => {
+        const parsed = await parseSkillCommand(root, '/skill:demo');
+        expect(parsed.text).toBe('/skill:demo');
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
+    });
+
+    it('`/skills:` 这种复数写法也认（界面上写的是单数，但别让人踩坑）', async () => {
+        const parsed = await parseSkillCommand(root, '/skills:demo 干活');
+        expect(parsed.text).toBe('/skills:demo 干活');
+        expect(parsed.skills.map((skill) => skill.name)).toEqual(['demo']);
+    });
+
+    it('user-invocable: false：给一句解释，不挂技能', async () => {
+        const parsed = await parseSkillCommand(root, '/skill:hidden 试试');
         expect(parsed.skills).toEqual([]);
         expect(parsed.text).toContain('user-invocable: false');
         expect(parsed.text).toContain('试试');
     });
 
-    it('未知技能 / 不是命令：原样返回，不吃掉人写的话', () => {
+    it('未知技能 / 不是命令：原样返回，不吃掉人写的话', async () => {
         const unknown = '/skill:nope 你好';
-        expect(parseSkillCommand(root, unknown)).toEqual({ text: unknown, skills: [] });
+        expect(await parseSkillCommand(root, unknown)).toEqual({ text: unknown, skills: [] });
         const plain = '帮我看看 skills 这块';
-        expect(parseSkillCommand(root, plain)).toEqual({ text: plain, skills: [] });
+        expect(await parseSkillCommand(root, plain)).toEqual({ text: plain, skills: [] });
         // 前面有别的字就不算命令（避免正文里引用命令语法时被当成调用）
         const quoted = '他说 /skill:demo 很好用';
-        expect(parseSkillCommand(root, quoted)).toEqual({ text: quoted, skills: [] });
+        expect(await parseSkillCommand(root, quoted)).toEqual({ text: quoted, skills: [] });
     });
 });

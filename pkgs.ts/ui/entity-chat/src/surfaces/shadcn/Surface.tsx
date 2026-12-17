@@ -105,6 +105,7 @@ import { OriginTag } from '../../components/OriginTag';
 import { takeLocate } from '../../originLocate';
 import { AttachmentsRow } from '../../components/AttachmentsRow';
 import { MessageAttachments } from '../../components/MessageAttachments';
+import { MessageSkills } from '../../components/MessageSkills';
 import { useComposerAttachments } from '../../components/useComposerAttachments';
 import { acceptsImages, modelLabel } from '../../models';
 import { CopyButton } from '../../components/CopyButton';
@@ -926,20 +927,8 @@ function EntryView({
                             Promise.reject(new Error('当前后端不支持附件'))
                         }
                     />
-                    {/* 显式调用的技能（`/skill:<名>`，u16）：只画结构化 chip；正文不进消息，走挂载进上下文 */}
-                    {entry.skills === undefined || entry.skills.length === 0 ? null : (
-                        <div className="flex flex-wrap items-center justify-end gap-1 self-end">
-                            {entry.skills.map((skill) => (
-                                <span
-                                    key={skill.name}
-                                    title={skill.desc}
-                                    className="rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary"
-                                >
-                                    技能 {skill.name}
-                                </span>
-                            ))}
-                        </div>
-                    )}
+                    {/* 显式调用的技能（`/skill:<名>`，u16/u64）：折叠的附属引用组件，展开看 path 与正文 */}
+                    <MessageSkills skills={entry.skills} />
                     {/*
                       * 人说的话走 `default`（`bg-primary` 实心）：
                             2026-11-27 用户报「翻历史很难一眼看出哪些是我说的」。

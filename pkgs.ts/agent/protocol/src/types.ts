@@ -383,8 +383,12 @@ export interface JobRunRow {
 export interface ChatSkillRef {
     /** 技能名（挂载 id = `skill:${name}`） */
     readonly name: string;
-    /** 技能说明（来自 catalog 的 desc；给 chip 悬停看） */
+    /** 技能说明（来自 catalog 的 desc） */
     readonly desc?: string;
+    /** SKILL.md 的绝对路径（UI 展开组件里看来源路径） */
+    readonly path?: string;
+    /** 技能正文（发送时从 SKILL.md 读到的原文；UI 展开看内容；读不了就缺席） */
+    readonly content?: string;
 }
 
 export type Item =

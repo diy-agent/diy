@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from './cwd';
+import { readBody } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
@@ -464,9 +465,9 @@ function skillsOfCwd(
 
 /** `/skill:<名> [args]` 的结构化结果（u16） */
 export interface ParsedSkillCommand {
-    /** 人写的那句话（命令本身去掉了；只敲命令没写话 = 空串） */
+    /** 用户消息**原文**（含 `/skill:<名>` 命令，不过滤；不匹配技能命令时也是原文） */
     readonly text: string;
-    /** 结构化技能引用（正文不在这里：由挂载层 `skill:<名>` 随 vars 投递） */
+    /** 结构化技能引用（正文同时由挂载层 `skill:<名>` 随 vars 投递；这里带 path/content 给 UI 展开看） */
     readonly skills: readonly ChatSkillRef[];
 }
 
@@ -474,13 +475,14 @@ export interface ParsedSkillCommand {
  * `/skill:<名> [args]` 解析（2026-12-12 内联展开 → 2026-12-17 u16 改走挂载）。
  *
  * 与旧口径的差别：不再把 `<skill name location>` 正文块拼进用户消息（那是 pi 的最旧做法）
- * —— 用户消息只留人写的那句话 + 结构化 `skills` 字段（UI 画 chip）；正文由调用方挂到
- * context 的 `mounts['skill:名']`（增量投递 / 可卸载 / 跨轮持久）。
+ * —— 用户消息保留**原文**（含 `/skill:<名>` 命令，不过滤）+ 结构化 `skills` 字段
+ * （name/desc/path/content，UI 用附属折叠组件展示）；正文由调用方挂到 context 的
+ * `mounts['skill:名']`（纯 YAML 结构化值 `{ path, dir, content }`；增量投递 / 可卸载 / 跨轮持久）。
  *
  * 未知名字**原样发**：别把人写的字吃掉（认不出的命令就是普通文本，模型自己会看）。
  * `user-invocable: false` 给一句解释（#26）：静默返回原文会让人以为命令没生效。
  */
-export function parseSkillCommand(cwd: string, text: string): ParsedSkillCommand {
+export async function parseSkillCommand(cwd: string, text: string): Promise<ParsedSkillCommand> {
     // `/skill:` 与 `/skills:` 都收 —— 界面上写的是前者（照 pi / dsh），但两种写法都别报错
     const matched = /^\/(?:skills?):([A-Za-z0-9_.-]+)\s*([\s\S]*)$/.exec(text);
     if (matched === null) return { text, skills: [] };
@@ -495,7 +497,24 @@ export function parseSkillCommand(cwd: string, text: string): ParsedSkillCommand
             skills: [],
         };
     }
-    return { text: args, skills: [{ name: skill.name, desc: skill.desc }] };
+    // 正文给 UI 展开看（读不了就只给 path）；模型那侧另有挂载的同一份正文
+    let content: string | undefined;
+    try {
+        content = readBody(await readFile(skill.path, 'utf8'));
+    } catch {
+        /* 读不了：UI 只能看 path，模型那侧挂载的 read() 会给出原因 */
+    }
+    return {
+        text,
+        skills: [
+            {
+                name: skill.name,
+                desc: skill.desc,
+                path: skill.path,
+                ...(content === undefined ? {} : { content }),
+            },
+        ],
+    };
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -2251,7 +2270,7 @@ export async function createDiy2App(opts: {
                     const actor = requireBot(input.id);
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
-                    const parsed = parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
+                    const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =

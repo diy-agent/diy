@@ -2,10 +2,10 @@
 //
 // 正文不再拼进用户消息（旧 `/skill:<名>` 内联展开 = pi 口径）；现在 `/skill:<名>` 只做两件事：
 //   ① 把 `skill:<名>` 挂进 context 的 mounts 层（正文随 vars 增量投递、可卸载、跨轮持久）
-//   ② 用户消息只留人写的那句话 + 结构化 skills 字段（item.data.skills → UI chip）
+//   ② 用户消息保留原文 + 结构化 skills 字段（item.data.skills → UI 折叠附属组件）
 //
-// 命名空间条目现算（catalog 三源 + 缓存），挂载 id = `skill:${name}`；值 = `<skill name=… location=…>` 块
-// （与旧展开同一形态 —— 模型侧读到的仍是带 path / 相对目录说明的技能正文）。
+// 命名空间条目现算（catalog 三源 + 缓存），挂载 id = `skill:${name}`；值 = 纯结构化的
+// `{ path, dir, content }`（不再把 `<skill name=… location=…>` XML 块嵌进 YAML）。
 
 import { readFileSync } from 'node:fs';
 
@@ -20,16 +20,15 @@ export function skillMountId(name: string): string {
     return `${SKILL_NAMESPACE}:${name}`;
 }
 
-/** 技能正文块（与旧 `/skill:` 展开块逐字同形：name / location / 相对目录 / 正文） */
-export function skillBlockOf(item: Pick<SkillItem, 'name' | 'path' | 'baseDir'>): string {
-    const body = readBody(readFileSync(item.path, 'utf8'));
-    return [
-        `<skill name="${item.name}" location="${item.path}">`,
-        `相对路径（scripts/、references/）相对这个技能目录：${item.baseDir}`,
-        '',
-        body,
-        '</skill>',
-    ].join('\n');
+/** 技能挂载值：纯 YAML 结构化字段（path = SKILL.md 位置；dir = 相对资源基准目录；content = 正文去 frontmatter） */
+export interface SkillMountValue {
+    readonly path: string;
+    readonly dir: string;
+    readonly content: string;
+}
+
+export function skillValueOf(item: Pick<SkillItem, 'path' | 'baseDir'>): SkillMountValue {
+    return { path: item.path, dir: item.baseDir, content: readBody(readFileSync(item.path, 'utf8')) };
 }
 
 export interface SkillNamespaceOptions {
@@ -50,12 +49,16 @@ export function registerSkillNamespace(layer: MountLayer, opts: SkillNamespaceOp
                 read: () => {
                     const current = skillCatalogOf(opts.cwd, opts.skillsRoot).list().find((row) => row.name === item.name) ?? item;
                     try {
-                        return skillBlockOf(current);
+                        return skillValueOf(current);
                     } catch (cause) {
                         // 文件在但读不了（权限 / 正好被删）：说清楚，别让模型对着空块编
-                        return `（技能 ${current.name} 的文件读不了：${current.path} —— ${
-                            cause instanceof Error ? cause.message : String(cause)
-                        }）`;
+                        return {
+                            path: current.path,
+                            dir: current.baseDir,
+                            content: `（技能文件读不了：${current.path} —— ${
+                                cause instanceof Error ? cause.message : String(cause)
+                            }）`,
+                        } satisfies SkillMountValue;
                     }
                 },
             }));

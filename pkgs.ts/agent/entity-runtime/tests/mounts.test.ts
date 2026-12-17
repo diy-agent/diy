@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMountLayer } from '@diy-agent/context';
 
 import { loadMountedIds, mountsFileOf, saveMountedIds } from '../src/mount-store';
-import { registerSkillNamespace, skillBlockOf } from '../src/skill-mount';
+import { registerSkillNamespace, skillValueOf } from '../src/skill-mount';
 import { createChatContext } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -89,7 +89,7 @@ describe('R2 挂载集落盘', () => {
 });
 
 describe('R3 skill 命名空间（u16）', () => {
-    it('可挂项 = catalog；挂载后的值 = <skill name location> 正文块（同旧展开形）', () => {
+    it('可挂项 = catalog；挂载后的值 = 纯 YAML 结构化 { path, dir, content }（无 XML 块）', () => {
         const root = tmp();
         const dir = join(root, '.agents', 'skills', 'demo');
         mkdirSync(dir, { recursive: true });
@@ -104,16 +104,19 @@ describe('R3 skill 命名空间（u16）', () => {
         expect(layer.list().find((row) => row.id === 'skill:demo')?.desc).toBe('演示技能');
 
         expect(layer.mount('skill:demo')).toEqual({ ok: true });
-        const block = layer.values()?.['skill:demo'];
-        expect(typeof block).toBe('string');
-        expect(block).toContain('<skill name="demo" location=');
-        expect(block).toContain('先看 references/x.md 再动手。');
-        expect(block).toContain('相对这个技能目录');
-        expect(block).not.toContain('description: 演示技能');
+        const value = layer.values()?.['skill:demo'] as { path?: string; dir?: string; content?: string } | undefined;
+        expect(value).toEqual({
+            path: join(dir, 'SKILL.md'),
+            dir,
+            content: expect.stringContaining('先看 references/x.md 再动手。') as unknown as string,
+        });
+        expect(value?.content).not.toContain('description: 演示技能');
+        expect(value?.content).not.toContain('<skill');
 
-        expect(skillBlockOf({ name: 'demo', path: join(dir, 'SKILL.md'), baseDir: dir })).toContain(
-            '相对这个技能目录',
-        );
+        expect(skillValueOf({ path: join(dir, 'SKILL.md'), baseDir: dir })).toMatchObject({
+            path: join(dir, 'SKILL.md'),
+            dir,
+        });
         expect(layer.unmount('skill:demo')).toEqual({ ok: true });
         expect(layer.values()).toBeUndefined();
     });
