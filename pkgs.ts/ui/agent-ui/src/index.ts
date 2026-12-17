@@ -10,8 +10,10 @@ export {
     applyLocalAskAnswer,
     emptyConversation,
     fromSnapshot,
+    stepsOf,
     type ConversationState,
 } from './reducer';
+export type { AgentStepInfo } from '@diy-agent/agent-protocol';
 export {
     AgentProvider,
     useAgentContext,

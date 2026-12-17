@@ -4,8 +4,9 @@
 
 import { useEffect } from 'react';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
+import { stepsOf } from './reducer';
 import { useAgentContext, type AgentAction } from './provider';
 
 export interface UseAgentResult {
@@ -16,6 +17,8 @@ export interface UseAgentResult {
     streaming?: string;
     /** 还在等回答的提问（ask.answer 后消失） */
     asks: readonly AgentAskRequest[];
+    /** 执行步骤明细（type === 'step' 的条目，按 step 升序）—— 执行视图用 */
+    steps: readonly AgentStepInfo[];
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
@@ -29,6 +32,7 @@ export function useAgent(): UseAgentResult {
         ...(conversation.state === undefined ? {} : { state: conversation.state }),
         ...(conversation.streaming === undefined ? {} : { streaming: conversation.streaming }),
         asks: conversation.asks,
+        steps: stepsOf(conversation.items),
         send,
         stop,
         answerAsk,
