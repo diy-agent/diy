@@ -1070,7 +1070,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     batches: '批次（需求批）：查询 / 操作（prep 准备 / active 进行中 / closed 已收）',
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型',
-    compact: '自动压缩配置：读 / 改触发线',
+    compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
     info: '这个实例是谁：端口 / 数据根 / 版本',

@@ -24,6 +24,7 @@
     },
     "dependencies": {
         "@diy-agent/context": "^0.1.0",
+        "@diy-agent/rpc": "*",
         "@diy-agent/time": "*",
         "zod": "^4.4.3"
     },
