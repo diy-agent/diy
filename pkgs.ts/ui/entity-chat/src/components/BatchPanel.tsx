@@ -182,7 +182,6 @@ function BatchNotes({
     const [draftOpen, setDraftOpen] = React.useState(false);
     const [draft, setDraft] = React.useState('');
     const [busy, setBusy] = React.useState(false);
-    const pending = notes.filter((note) => note.state !== 'done');
     const submit = (): void => {
         const text = draft.trim();
         if (text === '' || busy) return;
@@ -198,10 +197,7 @@ function BatchNotes({
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">
-                    {'我的意见'}
-                    {pending.length > 0 && <span className="ml-1 text-foreground/80">{`${String(pending.length)} 条没收`}</span>}
-                </span>
+                <span className="text-muted-foreground">我的意见</span>
                 <Button
                     variant="ghost"
                     size="xs"
@@ -369,9 +365,6 @@ export function BatchCard({
                     }`}
                 >
                     {active ? '进行中' : '准备'}
-                </span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {`已完成 ${String(stats.checked)} / ${String(stats.total)}`}
                 </span>
                 {active && (
                     <span className="ml-auto flex shrink-0 items-center gap-1">

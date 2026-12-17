@@ -20,6 +20,7 @@ import {
     navigate,
     ChatStatusBoard,
     UnitBoardView,
+    UnitSourceToggle,
     useAddress,
     useSelectedChat,
     ChaosPanel,
@@ -69,8 +70,9 @@ const taskPage = definePage({
     center: conversation(),
     // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
     sides: [
-        // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）
-        area('detail', { slot: 'left', title: '目标', size: 320, min: 240 }),
+        // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）；
+        // 源码开关挂在区域标题栏右端（视图内部不再占一行）
+        area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <UnitSourceToggle /> }),
         // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
         area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),

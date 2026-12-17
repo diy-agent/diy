@@ -15,7 +15,6 @@
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`units.text`），核对上下文预算时离不开它。
-import { Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
 import { TooltipProvider } from '@diy-agent/ui-shadcn';
@@ -23,7 +22,8 @@ import { TooltipProvider } from '@diy-agent/ui-shadcn';
 import type { UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard, ClosedBatchPanel } from './BatchPanel';
 import { CodePane } from './CodePane';
-import { chatTitle, type Chat } from '../model';
+import { type Chat } from '../model';
+import { useUnitsSource } from '../unitsSource';
 import { Markdown } from './Markdown';
 import { unitStatusMeta } from './unitStatus';
 import { locateUnit, onLocateUnit } from '../unitLocate';
@@ -99,7 +99,8 @@ function OrphanRow({
 }
 
 export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
-    const [source, setSource] = React.useState(false);
+    // 源码开关在区域标题栏（`UnitSourceToggle`），两边共用这一份状态（unitsSource.ts）
+    const [source] = useUnitsSource();
     // 展开的是**哪几条需求**（可以同时展开多条）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
     // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条
@@ -170,7 +171,6 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const activeBatches = batches.filter((batch) => batch.status === 'active');
     const prepBatches = batches.filter((batch) => batch.status === 'prep');
     const closedBatches = batches.filter((batch) => batch.status === 'closed').slice().reverse();
-    const openBatchCount = activeBatches.length + prepBatches.length;
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
     const orphans = units.filter((unit) => unit.status !== 'closed' && !claimed.has(unit.id));
@@ -180,31 +180,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     return (
         <TooltipProvider>
             <div className="flex h-full min-w-0 flex-col">
-                {/* 标题栏：任务名 + 未完成批次数 + 源码开关 */}
-                <div className="flex items-center gap-2 border-b border-border bg-card px-3 py-2">
-                    <span className="min-w-0 truncate text-sm font-medium text-foreground">{chatTitle(chat)}</span>
-                    {board !== null && (
-                        <span className="flex shrink-0 items-center gap-1.5 text-xs">
-                            <span className="rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground">
-                                未完成批次 <span className="tabular-nums text-foreground">{openBatchCount}</span>
-                            </span>
-                        </span>
-                    )}
-                    <button
-                        type="button"
-                        onClick={() => setSource((prev) => !prev)}
-                        title={source ? '回到批次列表' : '看源码（模型读到的 YAML 原文）'}
-                        aria-pressed={source}
-                        className={`ml-auto flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-xs ${
-                            source
-                                ? 'border-foreground/25 bg-foreground/10 text-foreground'
-                                : 'border-border text-muted-foreground hover:bg-muted'
-                        }`}
-                    >
-                        {source ? <ListTree className="size-3" /> : <Code2 className="size-3" />}
-                    </button>
-                </div>
-
+                {/* 2026-12-16 用户：顶部「任务名 / 未完成批次 N」去掉；源码开关已移去区域标题栏 */}
                 {source ? (
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 p-2 text-xs">
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

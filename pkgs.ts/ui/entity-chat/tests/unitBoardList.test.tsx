@@ -81,7 +81,7 @@ function boardOf(rows: UnitItem[]): Board {
 const chat = { id: 'task-1', type: 'task', name: '任务' } as never;
 
 describe('批次中心（2026-12-16）', () => {
-    it('头部计数是「未完成批次 N」：prep + active 的条数（closed 不算）', () => {
+    it('顶部条去掉（任务名 / 未完成批次 N）；进度「已完成 x / y」也不画', () => {
         board.value = boardOf([unit('a', { number: 1, status: 'done' }), unit('b', { number: 2 })]);
         batches.value = [
             batchFull({ id: '1', requirements: ['a'], status: 'active' }),
@@ -89,8 +89,8 @@ describe('批次中心（2026-12-16）', () => {
             batchFull({ id: '3', status: 'closed' }),
         ];
         const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(html).toContain('未完成批次');
-        expect(html).toMatch(/未完成批次.*2/);
+        expect(html).not.toContain('未完成批次');
+        expect(html).not.toContain('已完成 1 / 1');
         expect(html).not.toContain('工作 ');
     });
 
@@ -107,7 +107,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('进行中');
         // active 排在最上面
         expect(html.indexOf('批 2')).toBeLessThan(html.indexOf('批 1'));
-        expect(html).toContain('已完成 0 / 1');
+        expect(html).not.toContain('已完成 0 / 1');
         expect(html).toContain('需求 a');
         expect(html).toContain('需求 b');
     });
@@ -165,7 +165,7 @@ describe('批次中心（2026-12-16）', () => {
             }),
         ];
         const html = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(html).toContain('1 条没收');
+        expect(html).not.toContain('条没收');
         expect(html).toContain('这里不对');
         expect(html).toContain('提意见');
         // 意见行不包框、状态不用文字（「已收」/「等 bot 改」/「意见没收」都删了）

@@ -78,6 +78,7 @@ export { JobCard } from './components/JobCard';
 export { CompactRequestCard, CompactResultCard } from './components/CompactCard';
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { UnitBoardView } from './components/UnitBoardView';
+export { UnitSourceToggle } from './components/UnitSourceToggle';
 export { setLocator, locateUnit, locateTask } from './unitLocate';
 export { UnitNeedDetail } from './components/UnitNeedDetail';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
