@@ -59,7 +59,7 @@ export const QUERIES = {
         label: '有聊天记录的房',
         // 2026-12-11（u240）：`room_entries` 退役，公共日志改成 item 的派生视图 ——
         // 口径照旧（「有日志的房」），改成数「能派生出日志条目的 item」所在房。
-        sql: `select count(distinct entity_id) as n from chat_entries
+        sql: `select count(distinct chat_id) as n from chat_entries
               where json_extract(item,'$.type')='chat'
                 and (json_extract(item,'$.id') like 'c-%'
                      or (json_extract(item,'$.id') like 'u-%'
@@ -68,7 +68,7 @@ export const QUERIES = {
     },
     'rooms-in-items': {
         label: '出现过消息的房',
-        sql: 'select count(distinct entity_id) as n from chat_entries',
+        sql: 'select count(distinct chat_id) as n from chat_entries',
         unit: '个房',
     },
     'session-state': {

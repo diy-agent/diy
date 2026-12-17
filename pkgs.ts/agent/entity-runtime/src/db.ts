@@ -10,6 +10,7 @@
 // 插件实体只在 entities 里有一行身份，payload 在插件自己的存储里 —— 我们不碰。
 
 import { defaultBotTraitsOf } from './bot-defaults.js';
+import { eventScopeOf } from '@diy-agent/protocol';
 
 /** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
 const ASK_KEEP_SETTLED = 50;
@@ -1094,10 +1095,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         stmts.domainIds ??= db.prepare(
             'SELECT id FROM work_tasks UNION SELECT id FROM work_projects',
         );
-        stmts.itemChatIds ??= db.prepare('SELECT DISTINCT entity_id FROM chat_entries');
+        stmts.itemChatIds ??= db.prepare('SELECT DISTINCT chat_id FROM chat_entries');
         const ids = new Set<string>();
         for (const row of stmts.domainIds.all() as Array<{ id: string }>) ids.add(String(row.id));
-        for (const row of stmts.itemChatIds.all() as Array<{ entity_id: string }>) ids.add(String(row.entity_id));
+        for (const row of stmts.itemChatIds.all() as Array<{ chat_id: string }>) ids.add(String(row.chat_id));
         return [...ids];
     };
     /** 一行 `{ seq, item }` → `Item`（坏行当没有：与 `itemsOf` / `lastItemPerBot` 同策） */
@@ -2562,9 +2563,25 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
         },
         appendItem(chatId: string, item: Item): Item {
+            // 2026-12-16（#16）：查询用字段写成列（与 item JSON 同刻镜像；JSON 仍是完整载荷）
             const result = db
-                .prepare('INSERT INTO chat_entries (entity_id, item, at) VALUES (?,?,?)')
-                .run(chatId, JSON.stringify(item), item.at);
+                .prepare(
+                    'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, turn_id, author_id, author_role, at, item) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                )
+                .run(
+                    chatId,
+                    item.id,
+                    item.type,
+                    eventScopeOf(item),
+                    item.status,
+                    item.turn ?? null,
+                    item.turnId ?? null,
+                    item.author?.id ?? null,
+                    item.author?.role ?? null,
+                    item.at,
+                    JSON.stringify(item),
+                );
             const saved = { ...item, seq: Number(result.lastInsertRowid) };
             // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条需求」名下。
             // **必须 best-effort** —— 识别只值一条附注，绝不能因为它把消息本身弄丢。
@@ -2767,7 +2784,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 删之前记下任务（目录要按创建日挪进 _trash），删之后就读不到了
             const task = dataRoot === undefined ? undefined : readTask(chatId);
             // 顺序不重要（没有外键），但都按 entity_id 走索引或主键
-            db.prepare('DELETE FROM chat_entries WHERE entity_id = ?').run(chatId);
+            db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turns WHERE entity_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turn_requests WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_asks WHERE entity_id = ?').run(chatId);
@@ -2802,6 +2819,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             }
             // 关系边以前也靠 entities 级联 —— 现在自己清（生产 0 行，但读端 links.list 还在）
             db.prepare('DELETE FROM work_links WHERE from_id = ? OR to_id = ?').run(chatId, chatId);
+            // 2026-12-17（#1025 review）：产物表同样靠点名删 —— 漏了会留孤儿（无 FK）
+            db.prepare('DELETE FROM work_artifacts WHERE entity_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_drafts WHERE owner_id = ?').run(chatId);
             // unit 不是实体（没有外键可跟），删房间时**得自己清**：否则整张分解图留在库里当孤儿，
             // 而它没有任何其他入口能被发现（侧栏看不见、任务没了、RPC 也不会再查它）。
@@ -3128,7 +3147,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 把一条好消息记成发送失败（正文其实还在库里）。恢复是启动期一次性动作，
             // 按 id 查慢一点无所谓；错误地判失败才是真代价。
             const row = db
-                .prepare("SELECT item FROM chat_entries WHERE entity_id = ? AND json_extract(item, '$.id') = ? LIMIT 1")
+                .prepare('SELECT item FROM chat_entries WHERE chat_id = ? AND item_id = ? LIMIT 1')
                 .all(chatId, messageId) as Array<Record<string, unknown>>;
             for (const rowItem of row) {
                 const item = JSON.parse(String(rowItem['item'])) as Item;
@@ -3236,9 +3255,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         deleteInterruptedFacts(chatId: string, turnId: string, botId: string): number {
             const result = db
                 .prepare(
-                    'DELETE FROM chat_entries WHERE entity_id = ? ' +
+                    "DELETE FROM chat_entries WHERE chat_id = ? " +
                         "AND json_extract(item, '$.data.kind') = 'interrupted' " +
-                        "AND json_extract(item, '$.turnId') = ? " +
+                        'AND turn_id = ? ' +
                         "AND json_extract(item, '$.data.botId') = ?",
                 )
                 .run(chatId, turnId, botId);
@@ -3258,7 +3277,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             const rows = db
                 .prepare(
                     `SELECT seq, item FROM chat_entries
-                     WHERE entity_id = ? AND item LIKE '%"type":"chat"%'
+                     WHERE chat_id = ? AND type = 'chat'
                      ORDER BY seq ASC`,
                 )
                 .all(chatId) as Record<string, unknown>[];
@@ -3283,15 +3302,15 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const row = db
                 .prepare(
-                    `SELECT MAX(json_extract(item, '$.order')) AS ord, MAX(json_extract(item, '$.turn')) AS turn
-                     FROM chat_entries WHERE entity_id = ?`,
+                    `SELECT MAX(json_extract(item, '$.order')) AS ord, MAX(turn) AS turn
+                     FROM chat_entries WHERE chat_id = ?`,
                 )
                 .get(chatId) as { ord: number | null; turn: number | null } | undefined;
             return { order: Number(row?.ord ?? 0) || 0, turn: Number(row?.turn ?? 0) || 0 };
         },
         itemsOf(chatId: string, afterSeq = 0): Item[] {
             const rows = db
-                .prepare('SELECT seq, item FROM chat_entries WHERE entity_id = ? AND seq > ? ORDER BY seq ASC')
+                .prepare('SELECT seq, item FROM chat_entries WHERE chat_id = ? AND seq > ? ORDER BY seq ASC')
                 .all(chatId, afterSeq) as Record<string, unknown>[];
             return rows.map((row) => ({ ...(JSON.parse(String(row['item'])) as Item), seq: Number(row['seq']) }));
         },
@@ -3303,7 +3322,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 那种「看起来更安全」的条件 —— 它会把跨房间的来源静默变成「不知道」。
             const rows = db
                 .prepare(
-                    `SELECT seq, item FROM chat_entries WHERE json_extract(item, '$.id') IN (${wanted
+                    `SELECT seq, item FROM chat_entries WHERE item_id IN (${wanted
                         .map(() => '?')
                         .join(',')})`,
                 )
@@ -3320,7 +3339,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         lastItemsOf(chatId: string, n: number): Item[] {
             const rows = db
-                .prepare('SELECT seq, item FROM chat_entries WHERE entity_id = ? ORDER BY seq DESC LIMIT ?')
+                .prepare('SELECT seq, item FROM chat_entries WHERE chat_id = ? ORDER BY seq DESC LIMIT ?')
                 .all(chatId, n) as Record<string, unknown>[];
             // 倒序取完再翻回来：调用方要的是时间线顺序
             return rows
@@ -3328,13 +3347,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 .reverse();
         },
         countItemsOf(chatId: string): number {
-            const row = db.prepare('SELECT COUNT(*) AS n FROM chat_entries WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT COUNT(*) AS n FROM chat_entries WHERE chat_id = ?').get(chatId) as
                 | { n: number }
                 | undefined;
             return row?.n ?? 0;
         },
         seqOf(chatId: string): number {
-            const row = db.prepare('SELECT MAX(seq) AS max FROM chat_entries WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT MAX(seq) AS max FROM chat_entries WHERE chat_id = ?').get(chatId) as
                 | { max: number | null }
                 | undefined;
             return row?.max ?? 0;
@@ -3377,7 +3396,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 真库 4 万条时 9ms 起步且随历史线性涨；而每个房间只要最后一条的时刻，
             // `ORDER BY at DESC LIMIT 1` 天然是 items_entity_at 的 seek（40 个房间 0.7ms）。
             stmts.lastAtOfChat ??= db.prepare(
-                'SELECT at FROM chat_entries WHERE entity_id = ? ORDER BY at DESC LIMIT 1',
+                'SELECT at FROM chat_entries WHERE chat_id = ? ORDER BY at DESC LIMIT 1',
             );
             const out: Record<string, number> = {};
             for (const chatId of chatIdsOf(chatIds)) {
@@ -3389,7 +3408,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return out;
         },
         maxSeqOf(chatId: string): number | undefined {
-            const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE entity_id = ?').get(chatId) as
+            const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE chat_id = ?').get(chatId) as
                 | Record<string, unknown>
                 | undefined;
             const seq = row === undefined ? NaN : Number(row['seq']);
@@ -3401,7 +3420,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 那样 this 就丢了 —— 直接写一段同样的查询，5 行重复换一个不会静的磊。
             let target = seq;
             if (target === undefined) {
-                const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE entity_id = ?').get(chatId) as
+                const row = db.prepare('SELECT MAX(seq) AS seq FROM chat_entries WHERE chat_id = ?').get(chatId) as
                     | Record<string, unknown>
                     | undefined;
                 const max = row === undefined ? NaN : Number(row['seq']);
@@ -3434,9 +3453,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 只扫该房间 chat 行、且只扫水位之后那一小段（40 个房间实测 6.4ms → 0.7ms）。
             stmts.unreadOfChat ??= db.prepare(
                 `SELECT COUNT(*) AS n FROM chat_entries
-                  WHERE entity_id = ? AND seq > ?
-                    AND json_extract(item, '$.type') = 'chat'
-                    AND COALESCE(json_extract(item, '$.author.role'), '') <> 'human'`,
+                  WHERE chat_id = ? AND seq > ?
+                    AND type = 'chat'
+                    AND COALESCE(author_role, '') <> 'human'`,
             );
             const reads = new Map<string, number>();
             for (const row of db.prepare('SELECT entity_id, last_read_seq FROM chat_read').all() as Array<
@@ -3503,13 +3522,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         lastItemPerBot(chatIds?: readonly string[]): Array<{ chatId: string; item: Item }> {
             // 没有 author 的条目（system 之类）不属于任何 bot，SQL 里就排掉：
             // 让它们自成一组只会给调用方多一份要过滤的垃圾。
-            const filter = "json_extract(item, '$.author.id') IS NOT NULL";
+            const filter = 'author_id IS NOT NULL';
             const sql =
-                'SELECT entity_id, MAX(seq) AS seq, item FROM chat_entries ' +
+                'SELECT chat_id, MAX(seq) AS seq, item FROM chat_entries ' +
                 (chatIds === undefined
                     ? `WHERE ${filter} `
-                    : `WHERE entity_id IN (SELECT value FROM json_each(?)) AND ${filter} `) +
-                "GROUP BY entity_id, json_extract(item, '$.author.id')";
+                    : `WHERE chat_id IN (SELECT value FROM json_each(?)) AND ${filter} `) +
+                'GROUP BY chat_id, author_id';
             const rows = (
                 chatIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(chatIds))
             ) as Array<Record<string, unknown>>;
@@ -3517,7 +3536,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             for (const row of rows) {
                 try {
                     const item = JSON.parse(String(row['item'])) as Item;
-                    out.push({ chatId: String(row['entity_id']), item: { ...item, seq: Number(row['seq']) } });
+                    out.push({ chatId: String(row['chat_id']), item: { ...item, seq: Number(row['seq']) } });
                 } catch {
                     // 坏行不该让整张表都读不出来（与 itemsOf 同策）
                 }
@@ -3525,13 +3544,13 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             return out;
         },
         lastFactPerTurn(chatIds?: readonly string[]): Array<{ chatId: string; owner: string; item: Item }> {
-            const owner = "COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId'))";
+            const owner = "COALESCE(json_extract(item, '$.data.botId'), turn_id)";
             const sql =
-                `SELECT entity_id, ${owner} AS owner, MAX(seq) AS seq, item FROM chat_entries ` +
-                "WHERE json_extract(item, '$.author.id') IS NULL " +
-                "AND json_extract(item, '$.type') IN ('notice','error') " +
-                (chatIds === undefined ? '' : 'AND entity_id IN (SELECT value FROM json_each(?)) ') +
-                `GROUP BY entity_id, ${owner}`;
+                `SELECT chat_id, ${owner} AS owner, MAX(seq) AS seq, item FROM chat_entries ` +
+                'WHERE author_id IS NULL ' +
+                "AND type IN ('notice','error') " +
+                (chatIds === undefined ? '' : 'AND chat_id IN (SELECT value FROM json_each(?)) ') +
+                `GROUP BY chat_id, ${owner}`;
             const rows = (
                 chatIds === undefined ? db.prepare(sql).all() : db.prepare(sql).all(JSON.stringify(chatIds))
             ) as Array<Record<string, unknown>>;
@@ -3540,7 +3559,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 try {
                     const item = JSON.parse(String(row['item'])) as Item;
                     out.push({
-                        chatId: String(row['entity_id']),
+                        chatId: String(row['chat_id']),
                         owner: String(row['owner']),
                         item: { ...item, seq: Number(row['seq']) },
                     });
@@ -3554,7 +3573,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 预编译一次、用一辈子：这条每几秒被问上百次，每次 `db.prepare` 都要重新编译 SQL。
             stmts.lastItemOfBot ??= db.prepare(
                 'SELECT seq, item FROM chat_entries ' +
-                    "WHERE entity_id = ? AND json_extract(item, '$.author.id') = ? " +
+                    'WHERE chat_id = ? AND author_id = ? ' +
                     'ORDER BY seq DESC LIMIT 1',
             );
             return itemOfRow(stmts.lastItemOfBot.get(chatId, botId));
@@ -3562,9 +3581,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         lastHumanChatAt(chatId: string): number {
             stmts.lastHumanChatAt ??= db.prepare(
                 'SELECT at FROM chat_entries ' +
-                    'WHERE entity_id = ? ' +
-                    "AND json_extract(item, '$.type') = 'chat' " +
-                    "AND json_extract(item, '$.author.role') = 'human' " +
+                    'WHERE chat_id = ? ' +
+                    "AND type = 'chat' " +
+                    "AND author_role = 'human' " +
                     'ORDER BY seq DESC LIMIT 1',
             );
             const row = stmts.lastHumanChatAt.get(chatId) as Record<string, unknown> | undefined;
@@ -3573,10 +3592,10 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         lastFactOfOwner(chatId: string, owner: string): Item | undefined {
             stmts.lastFactOfOwner ??= db.prepare(
                 'SELECT seq, item FROM chat_entries ' +
-                    'WHERE entity_id = ? ' +
-                    "AND COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')) = ? " +
-                    "AND json_extract(item, '$.author.id') IS NULL " +
-                    "AND json_extract(item, '$.type') IN ('notice','error') " +
+                    'WHERE chat_id = ? ' +
+                    "AND COALESCE(json_extract(item, '$.data.botId'), turn_id) = ? " +
+                    'AND author_id IS NULL ' +
+                    "AND type IN ('notice','error') " +
                     'ORDER BY seq DESC LIMIT 1',
             );
             return itemOfRow(stmts.lastFactOfOwner.get(chatId, owner));

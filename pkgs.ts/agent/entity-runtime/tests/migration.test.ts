@@ -692,6 +692,29 @@ function tableNames(store: Store): string[] {
     ).map((row) => row.name);
 }
 
+/** 118 的逆操作（测试专用）：把 chat_entries 摆回 (seq, entity_id, item, at) + 7 条表达式索引 */
+function rollbackChatEntriesColumns(db: DatabaseSync): void {
+    const cols = (db.prepare('PRAGMA table_info(chat_entries)').all() as Array<{ name: string }>).map((c) => c.name);
+    if (!cols.includes('item_id')) return;
+    for (const name of [
+        'chat_entries_chat_seq', 'chat_entries_chat_at', 'chat_entries_author_seq', 'chat_entries_chat_role',
+        'chat_entries_fact_owner_seq', 'chat_entries_interrupted', 'chat_entries_item_id',
+    ]) db.exec(`DROP INDEX IF EXISTS ${name}`);
+    for (const col of ['item_id', 'type', 'scope', 'status', 'turn', 'turn_id', 'author_id', 'author_role']) {
+        db.exec(`ALTER TABLE chat_entries DROP COLUMN ${col}`);
+    }
+    if (cols.includes('chat_id')) db.exec('ALTER TABLE chat_entries RENAME COLUMN chat_id TO entity_id');
+    db.exec(`
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_seq ON chat_entries(entity_id, seq);
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_at ON chat_entries(entity_id, at);
+        CREATE INDEX IF NOT EXISTS chat_entries_author_seq ON chat_entries(entity_id, json_extract(item, '$.author.id'), seq) WHERE json_extract(item, '$.author.id') IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS chat_entries_fact_owner_seq ON chat_entries(entity_id, COALESCE(json_extract(item, '$.data.botId'), json_extract(item, '$.turnId')), seq) WHERE json_extract(item, '$.author.id') IS NULL AND json_extract(item, '$.type') IN ('notice', 'error');
+        CREATE INDEX IF NOT EXISTS chat_entries_chat_role ON chat_entries(entity_id, json_extract(item, '$.type'), json_extract(item, '$.author.role'), seq) WHERE json_extract(item, '$.type') = 'chat';
+        CREATE INDEX IF NOT EXISTS chat_entries_interrupted ON chat_entries(entity_id, json_extract(item, '$.turnId'), json_extract(item, '$.data.botId')) WHERE json_extract(item, '$.data.kind') = 'interrupted';
+        CREATE INDEX IF NOT EXISTS chat_entries_item_id ON chat_entries(json_extract(item, '$.id')) WHERE json_extract(item, '$.id') IS NOT NULL;
+    `);
+}
+
 /** 116 表名迁移的逆操作（测试专用）：把库摆回「116 之前」（老表名 + 老索引名），并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
@@ -739,7 +762,8 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
-    db.prepare("DELETE FROM migration_history WHERE id = 'table-prefix'").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns')").run();
+    rollbackChatEntriesColumns(db);
     for (const [oldName, newName] of tables) {
         if (has(newName) && !has(oldName)) db.exec(`ALTER TABLE ${newName} RENAME TO ${oldName}`);
     }
@@ -1178,17 +1202,17 @@ describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', 
         const second = openTestStore(file);
         try {
             const ids = (
-                second.db.prepare('SELECT entity_id FROM chat_entries ORDER BY seq ASC').all() as Array<{
-                    entity_id: string;
+                second.db.prepare('SELECT chat_id FROM chat_entries ORDER BY seq ASC').all() as Array<{
+                    chat_id: string;
                 }>
-            ).map((row) => row.entity_id);
+            ).map((row) => row.chat_id);
             expect(ids).toEqual([TEST_PROJECT_ID]);
             // 判据与迁移自检同一条 SQL：跑完 entities 不再有认不出归属的行
             const orphans = second.db
                 .prepare(
                     `SELECT COUNT(*) AS n FROM chat_entries i
-                      WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.entity_id)
-                        AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.entity_id)`,
+                      WHERE NOT EXISTS (SELECT 1 FROM work_tasks t WHERE t.id = i.chat_id)
+                        AND NOT EXISTS (SELECT 1 FROM work_projects p WHERE p.id = i.chat_id)`,
                 )
                 .get() as { n: number };
             expect(orphans.n).toBe(0);
