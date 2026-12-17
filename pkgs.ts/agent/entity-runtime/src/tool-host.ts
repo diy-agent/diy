@@ -177,7 +177,7 @@ export type NextTurnOutcome =
  * 若这里 `await` 下一轮的 promise 就成了死锁（当前轮等工具返回、下一轮等当前轮结束）。
  */
 export interface NextTurnHost {
-    schedule(input: { instruction: string; note?: string; display?: string }): NextTurnOutcome;
+    schedule(input: { instruction: string; note?: string }): NextTurnOutcome;
 }
 
 // ── 装配参数（buildChatTools 的入参）──────────────────────────

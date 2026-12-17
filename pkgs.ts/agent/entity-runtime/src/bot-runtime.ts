@@ -1808,8 +1808,8 @@ export class BotRuntime {
                       compress: this.compressHostFor(botId),
                       // 下一轮（step_next）：受理判据 + notice + 投递都在宿主这边（同 bot、同会话、新 turnId）
                       nextTurn: {
-                          schedule: (input: { instruction: string; note?: string; display?: string }) =>
-                              this.scheduleNextTurn(botId, input.instruction, input.note, input.display),
+                          schedule: (input: { instruction: string; note?: string }) =>
+                              this.scheduleNextTurn(botId, input.instruction, input.note),
                       },
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
@@ -1963,11 +1963,11 @@ export class BotRuntime {
                 'ask 不会停下来等：调用后当轮直接结束，用户作答会作为一条新消息回来。',
             step_next:
                 '**一轮只做一步、做完自己排下一轮**：用户要的事分多步（规范可来自用户消息 / 技能 / 你自己在前一轮定的计划）时，' +
-                '每做完当前一步就调 `step_next({instruction, note?, display?})` —— 受理后本轮立刻结束，系统带着 instruction 再激活你（同会话，上下文都在）。' +
+                '每做完当前一步就调 `step_next({instruction, note?})` —— 受理后本轮立刻结束，系统带着 instruction 再激活你（同会话，上下文都在）。' +
                 'instruction 写成行动契约：下一轮做什么（带路径 / 命令 / 标识）+ 通过·不通过的硬判据 + 通过去哪、不通过退回哪；' +
                 '本轮有偏离 / 受阻 / 遗留问题写进 note。回执里的 left 是剩余自动推进额度。' +
-                'display（给人看，可选）写一张 Markdown 图示（可含 a2ui-express / mermaid 围栏）：第几步 · 状态 · 下一步/打回方向；' +
-                '它只展示在界面卡片里（下一轮的指令只看 instruction / note）。' +
+                'instruction 原文会渲染成界面的「已安排下一轮」卡（Markdown，可含 a2ui-express / mermaid 围栏），也是下一轮你收到的 notify ——' +
+                '给人看的步骤图示怎么排由技能 / 规范定。' +
                 '整个要求都完成就直接汇报，**不要**为凑循环调它；需要用户决定用 ask；普通问答不要用。',
         };
         // 任务房间才有账本树。三处提醒的开关在 `units-remind.ts`（实验用 `DIY2_UNITS_REMIND`
@@ -2546,12 +2546,7 @@ export class BotRuntime {
      * 已知缺口（2026-12-17 评审）：崩溃恢复不会重投这条 —— notice 条目不在 `textOf` 认可的 chat
      * 条目里（`db.ts::textOf` 只认 `type==='chat'`），窗口只到下一轮起跑前；丢了人说一句「继续」。
      */
-    private scheduleNextTurn(
-        botId: string,
-        instruction: string,
-        note?: string,
-        display?: string,
-    ): NextTurnOutcome {
+    private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
         const bot = this.botWithId(botId);
         const engine = this.engineOf(botId);
         // 正在跑的那一轮：用引擎的 activeTurn（不是 currentTurnOf —— 下面 newTurn 会把它换成下一轮）
@@ -2588,14 +2583,7 @@ export class BotRuntime {
             scope: 'self',
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
             // `note`（可选）= 调用方给的偏离 / 受阻 / 遗留备注：落 notice（界面拼在 instruction 后）也进下一轮 notify
-            // `display`（可选）= **给人看**的 Markdown/图示：只落 notice（界面优先展示它），**不进**下一轮 notify
-            data: {
-                text: instruction,
-                kind: 'step-next',
-                botId,
-                ...(note === undefined ? {} : { note }),
-                ...(display === undefined ? {} : { display }),
-            },
+            data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
         this.stepNextTurnOf.set(botId, running.turnId);

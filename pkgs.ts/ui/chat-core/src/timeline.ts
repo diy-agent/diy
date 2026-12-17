@@ -518,12 +518,13 @@ export function buildTimeline(
                 deferredCompact.set(item.id, item);
                 continue;
             }
-            // 给人看的正文：`display`（Markdown/图示）优先，缺省回落 `text`（老数据 / 一般 notice）；note 拼在后面。
-            // 注意 `display` 只在这里消费 —— 模型下一轮拿到的仍是 `notify` 里的 `text/note`（指令）
-            const face =
-                item.data.display !== undefined && item.data.display.trim() !== '' ? item.data.display : item.data.text;
+            // 正文 = `text`（instruction 原文，本身就是 Markdown / 可带围栏，由技能规划排版）+ 可选备注。
+            // 不再单独存一份「给人看」的字段（用户 2026-12-17 裁：多一个 display 反而麻烦，
+            // 想让卡片显示什么直接在 instruction 里写）。
             const noticeText =
-                item.data.note === undefined || item.data.note === '' ? face : `${face}\n\n备注：${item.data.note}`;
+                item.data.note === undefined || item.data.note === ''
+                    ? item.data.text
+                    : `${item.data.text}\n\n备注：${item.data.note}`;
             const entry: TimelineEntry = {
                 key: item.id,
                 kind: 'notice',

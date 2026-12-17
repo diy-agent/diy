@@ -434,12 +434,6 @@ export type Item =
                * 与 `text`（instruction）分字段：模型下一轮拿到的是 `notify.note`，界面上拼在 instruction 后面。
                */
               note?: string;
-              /**
-               * `kind: 'step-next'` 的**给人看**的展示内容（Markdown，可含 a2ui-express / mermaid 围栏）。
-               * 与 `text`（instruction，给下一轮 bot 看的行动契约）分开：下一轮的输入仍是 `notify` 里的
-               * `text/note`（不含 display）；display 只在界面卡片里展示，缺省时界面回落显示 `text`。
-               */
-              display?: string;
           };
       })
     | (ItemBase & {

@@ -42,7 +42,6 @@ describe('step_next 交接的时间线表达', () => {
                 kind: 'step-next',
                 botId: OWNER.id,
                 note: '本轮没按计划建 worktree',
-                display: '**步骤 2/5 · 复审 → 打回 1 开发**',
             },
         }),
         item(4, {
@@ -85,27 +84,25 @@ describe('step_next 交接的时间线表达', () => {
         expect(noticeEntry?.itemIds).toEqual(['i3']);
     });
 
-    it('正文优先用 display（给人看的图示），note 拼在后面；指令文本不混进展示', () => {
+    it('正文直接用 instruction（可含 Markdown / 围栏，排版由 LLM/skill 定）；note 拼在后面', () => {
         const text = noticeEntry?.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        expect(text).toContain('**步骤 2/5 · 复审 → 打回 1 开发**');
+        expect(text).toContain('R2 复审刚才的改动');
         expect(text).toContain('备注：本轮没按计划建 worktree');
-        expect(text).not.toContain('R2 复审刚才的改动');
+        expect(text).not.toContain('display');
     });
 
-    it('没给 display 时回落显示指令文本（老数据 / 一般 notice）', () => {
-        const fallbackItems: Item[] = [
-            item(1, { type: 'chat', turn: 1, turnId: 't1', author: HUMAN, data: { text: '开始' } }),
-            item(2, {
+    it('instruction 原样进卡片正文：Markdown / a2ui 围栏不被渲染层改写', () => {
+        const body = '**第 2/5 步 · 复审 → 打回 1 开发**\n\n```a2ui-express\nroot = Column([])\n```';
+        const mdItems: Item[] = [
+            item(1, {
                 type: 'notice',
                 turn: 2,
                 turnId: 't2',
                 source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
-                data: { text: '回到第 1 步开发', kind: 'step-next', botId: OWNER.id },
+                data: { text: body, kind: 'step-next', botId: OWNER.id },
             }),
         ];
-        const entries2 = buildTimeline(fallbackItems, [], BOTS);
-        const notice2 = entries2.find((entry) => entry.kind === 'notice' && entry.turnId === 't2');
-        const text = notice2?.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        expect(text).toBe('回到第 1 步开发');
+        const notice = buildTimeline(mdItems, [], BOTS).find((entry) => entry.kind === 'notice');
+        expect(notice?.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('')).toBe(body);
     });
 });
