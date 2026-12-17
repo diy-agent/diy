@@ -60,6 +60,27 @@ describe('displayOf —— 文本直接露出 + 相邻过程归组', () => {
         expect(blocks[2]).toEqual({ kind: 'text', text: '好了' });
     });
 
+    it('中间夹空文本（流式占位 / 纯空白）不切开过程组：多个单步合成一块', () => {
+        const blocks = displayOf(
+            runsOf([
+                reasoning('一'),
+                tool('bash'),
+                text(''),
+                reasoning('二'),
+                tool('read'),
+                text('   \n'),
+                reasoning('三'),
+                tool('grep'),
+            ]),
+        );
+        expect(blocks.map((b) => b.kind)).toEqual(['process']);
+        const process = blocks[0];
+        if (process?.kind !== 'process') return;
+        expect(process.runs.map((r) => r.kind)).toEqual(['reasoning', 'tool', 'reasoning', 'tool', 'reasoning', 'tool']);
+        // 空文本也不应该被 runsOf 当成一段正文 rip 出来
+        expect(runsOf([text(''), tool('bash'), text('  ')]).map((r) => r.kind)).toEqual(['tool']);
+    });
+
     it('以工具结尾（没有收尾正文）：文本单独露出，后面的工具成组', () => {
         const blocks = displayOf(runsOf([text('开始'), tool('bash'), tool('read')]));
         expect(blocks.map((b) => b.kind)).toEqual(['text', 'process']);

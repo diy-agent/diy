@@ -127,6 +127,10 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
                 });
             }
         } else if (part.kind === 'text') {
+            // 空文本（流式占位落成的空条目 / 纯空白）**不是一道输出**：留着会把相邻的过程组合成
+            // 好几段「执行了 1 步 · 思考 1 段」（2026-12-18 用户实测：真实数据里有 text 长度 0 的
+            // chat 条目）
+            if (part.text.trim() === '') continue;
             if (last?.kind === 'text') last.text += `\n\n${part.text}`;
             else runs.push({ kind: 'text', text: part.text });
         } else if (last?.kind === 'tool') {
@@ -185,7 +189,8 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
             continue;
         }
         if (run.kind === 'text') {
-            // 文本直接露出：不折进过程组（否则重要对话被第一层锁进藏住）
+            // 文本直接露出：不折进过程组（否则重要对话被第一层锁进藏住）；空白文本不切开过程组
+            if (run.text.trim() === '') continue;
             flush();
             blocks.push({ kind: 'text', text: run.text });
             continue;
