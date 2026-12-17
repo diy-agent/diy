@@ -78,27 +78,34 @@ describe('批次（work_batches）', () => {
         expect(again.git.worktree).toBe('/tmp/wt');
     });
 
-    it('验收：prep 批不能验收；需求还有 open 被拒；全部 done 才一次关掉', () => {
+    it('验收：prep 批不必先 start 也能验收；需求还有 open 被拒；全部 done 才一次关掉', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
         const prep = store.saveBatch({ taskId, title: '准备批', requirements: [u1!, u2!] });
-        expect(() => store.acceptBatch(taskId, prep.id)).toThrow(/准备批/);
-
-        store.saveBatch({ taskId, id: prep.id, status: 'active' });
-        expect(() => store.acceptBatch(taskId)).toThrow(/没标完成/);
+        expect(() => store.acceptBatch(taskId, prep.id)).toThrow(/没标完成/);
 
         // bot 标注完成（done）→ 才能验收
         store.saveRequirement({ taskId, id: u1!, requirement: '需求 1', status: 'done' });
-        expect(() => store.acceptBatch(taskId)).toThrow(/没标完成/);
+        expect(() => store.acceptBatch(taskId, prep.id)).toThrow(/没标完成/);
         store.saveRequirement({ taskId, id: u2!, requirement: '需求 2', status: 'done' });
 
-        const result = store.acceptBatch(taskId);
+        const result = store.acceptBatch(taskId, prep.id);
         expect(result.closed.sort()).toEqual([u1, u2].sort());
         expect(store.requirementOf(taskId, u1!)?.status).toBe('closed');
         expect(store.requirementOf(taskId, u2!)?.status).toBe('closed');
         expect(result.batch.status).toBe('closed');
         expect(result.batch.closedAt).not.toBeNull();
+    });
+
+    it('验收：active 批也走同一道闸（无 active 时可传 batch id）', () => {
+        const store = setup();
+        const taskId = 'task:1';
+        const [u1] = seedRequirements(store, taskId, 1, 'done');
+        store.saveBatch({ taskId, title: '进行中', requirements: [u1!], status: 'active' });
+        const result = store.acceptBatch(taskId);
+        expect(result.closed).toEqual([u1]);
+        expect(result.batch.status).toBe('closed');
     });
 
     it('验收被没收掉的批注挡住（人的意见没闭环）', () => {
