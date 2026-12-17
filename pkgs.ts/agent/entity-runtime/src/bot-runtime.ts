@@ -37,6 +37,7 @@ import {
 import {
     effectiveModelOf,
     mentionsOf,
+    type ChatSkillRef,
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
@@ -60,6 +61,7 @@ import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
 import { loadMountedIds, saveMountedIds } from './mount-store';
+import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, RunCodeHost } from './tool-host';
@@ -480,6 +482,13 @@ export class BotRuntime {
                 ? {}
                 : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
         });
+        // 技能命名空间（u16）：`/skill:<名>` 与 bot 工具挂的就是这里的 `skill:<名>` 条目
+        if (deps.cwd !== undefined) {
+            registerSkillNamespace(this.mounts, {
+                cwd: deps.cwd,
+                skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
+            });
+        }
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
         this.gate = new AskGate({
@@ -791,6 +800,11 @@ export class BotRuntime {
          */
         attachments?: readonly AttachmentRef[];
         /**
+         * 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
+         * 消息上只留结构化字段（UI 画 chip）。
+         */
+        skills?: readonly ChatSkillRef[];
+        /**
          * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
@@ -816,7 +830,10 @@ export class BotRuntime {
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
-        if (text === '' && attachments.length === 0) throw new Error('text or attachments required');
+        const skills = input.skills ?? [];
+        if (text === '' && attachments.length === 0 && skills.length === 0) {
+            throw new Error('text or attachments required');
+        }
 
         const own = this.bot();
         if (own === undefined) throw new Error('chat has no bot');
@@ -866,7 +883,11 @@ export class BotRuntime {
                 recipients: recipients.map((bot) => bot.id),
                 ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
             },
-            data: attachments.length === 0 ? { text } : { text, attachments },
+            data: {
+                text,
+                ...(attachments.length === 0 ? {} : { attachments }),
+                ...(skills.length === 0 ? {} : { skills }),
+            },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
             // 而 `notify` 原先只落在条目上 —— 缺了它，账本/日志这类事件会被当成「人说的话」
@@ -883,6 +904,8 @@ export class BotRuntime {
                 text,
                 // 附件跟着条目走：别的 bot 读不到发送者的 blobs，只能靠 ref
                 ...(attachments.length === 0 ? {} : { attachments }),
+                // 技能引用跟着条目走（u16）：正文在挂载层（vars.mounts），这里只留 name/desc
+                ...(skills.length === 0 ? {} : { skills }),
                 // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
                 messageId: saved.id,
                 turn: turn.turn,

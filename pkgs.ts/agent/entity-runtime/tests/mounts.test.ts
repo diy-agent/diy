@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createMountLayer } from '@diy-agent/context';
 
 import { loadMountedIds, mountsFileOf, saveMountedIds } from '../src/mount-store';
+import { registerSkillNamespace, skillBlockOf } from '../src/skill-mount';
 import { createChatContext } from '../src/system-context';
 import { clearWatchCache } from '../src/watch-cache';
 
@@ -84,5 +85,36 @@ describe('R2 挂载集落盘', () => {
 
         expect(loadMountedIds(undefined, 'chat:x')).toEqual([]);
         expect(() => saveMountedIds(undefined, 'chat:x', ['skill:a'])).not.toThrow();
+    });
+});
+
+describe('R3 skill 命名空间（u16）', () => {
+    it('可挂项 = catalog；挂载后的值 = <skill name location> 正文块（同旧展开形）', () => {
+        const root = tmp();
+        const dir = join(root, '.agents', 'skills', 'demo');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+            join(dir, 'SKILL.md'),
+            '---\nname: demo\ndescription: 演示技能\n---\n\n# demo\n\n先看 references/x.md 再动手。\n',
+            'utf-8',
+        );
+        const layer = createMountLayer();
+        registerSkillNamespace(layer, { cwd: root, skillsRoot: join(root, 'agents-global') });
+        expect(layer.list().map((row) => row.id)).toContain('skill:demo');
+        expect(layer.list().find((row) => row.id === 'skill:demo')?.desc).toBe('演示技能');
+
+        expect(layer.mount('skill:demo')).toEqual({ ok: true });
+        const block = layer.values()?.['skill:demo'];
+        expect(typeof block).toBe('string');
+        expect(block).toContain('<skill name="demo" location=');
+        expect(block).toContain('先看 references/x.md 再动手。');
+        expect(block).toContain('相对这个技能目录');
+        expect(block).not.toContain('description: 演示技能');
+
+        expect(skillBlockOf({ name: 'demo', path: join(dir, 'SKILL.md'), baseDir: dir })).toContain(
+            '相对这个技能目录',
+        );
+        expect(layer.unmount('skill:demo')).toEqual({ ok: true });
+        expect(layer.values()).toBeUndefined();
     });
 });

@@ -426,6 +426,18 @@ describe('buildTimeline：附件', () => {
         );
         expect(entries[0]).not.toHaveProperty('attachments');
     });
+
+    it('技能引用随 user 条目带出（u16）：只留 name/desc（给 chip），正文不在消息里', () => {
+        const skills = [{ name: 'demo', desc: '演示技能' }];
+        const entries = buildTimeline(
+            [item(1, { type: 'chat', turnId: 't1', author: HUMAN, data: { text: '看下', skills } })],
+            [],
+            BOTS,
+        );
+        expect(entries[0]?.kind).toBe('user');
+        expect(entries[0]?.skills).toEqual(skills);
+        expect(entries[0]?.parts).toEqual([{ kind: 'text', text: '看下' }]);
+    });
 });
 
 describe('buildTimeline：同一轮里人连发两条', () => {
