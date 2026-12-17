@@ -15,6 +15,7 @@ import { createServer } from 'node:http';
 
 import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
+import { startRetentionSweep } from './retention';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
@@ -273,6 +274,28 @@ if (migration.drift.length > 0) {
 }
 
 let app = migration.pending ? null : await createDiy2App({ config, port: portOf, tracing });
+/**
+ * 执行内容清理（#15）：启动即扫一次 + 按 retention.sweepIntervalHours 定时扫。
+ * 放在入口而不是 createDiy2App 里 —— 测试直接装配 app 时不该莫名删它们造的旧数据。
+ */
+let stopRetentionSweep: (() => void) | undefined;
+const startRetentionLoop = (): void => {
+    stopRetentionSweep?.();
+    stopRetentionSweep = startRetentionSweep({
+        sweep: () => app?.sweepRetention() ?? Promise.resolve(undefined),
+        intervalHours: config.retention.sweepIntervalHours,
+        onResult: (result) => {
+            const total =
+                result.reasoningEntries +
+                result.reasoningMessages +
+                result.toolEntries +
+                result.toolDirsRemoved +
+                result.legacyTooloutRemoved;
+            if (total > 0) boot.info('清理历史执行内容', { ...result });
+        },
+        onError: (error) => boot.warn('清理历史执行内容失败', { error: error instanceof Error ? error.message : String(error) }),
+    });
+};
 const migrator = migration.pending
     ? await createMigrateModeApp({
           config,
@@ -283,6 +306,7 @@ const migrator = migration.pending
           onDone: async () => {
               app = await createDiy2App({ config, port: portOf, tracing, monitor: monitor.get });
               const restarted = app;
+              startRetentionLoop();
               resumeIfEnabled(config, () => restarted.resume());
           },
       })
@@ -378,6 +402,7 @@ const supervisor = superviseOnBoot(config, (line) => {
 const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
+startRetentionLoop();
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
 
 let shuttingDown = false;
@@ -396,6 +421,7 @@ const shutdown = (signal: string): void => {
     // 先让各子系统收尾（`close()` 期间还可能写最后几行日志），**再** flush ——
     // 反过来（先关日志、后 close）会把收尾期的日志写进已关闭的处理器，等于又丢一遍。
     // 刻意**不删** app.port：它记的是「下次用哪个端口」，删了下次就换成内核随机端口。
+    stopRetentionSweep?.();
     app?.close();
     migrator?.close();
     void retract();
