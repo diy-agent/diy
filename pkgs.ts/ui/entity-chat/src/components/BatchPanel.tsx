@@ -379,15 +379,38 @@ export function BatchCard({
                     </span>
                 )}
                 {active && (
-                    <Button
-                        variant="ghost"
-                        size="xs"
-                        onClick={onClose}
-                        title="取消这批：还 open 的需求挪进准备批「收件箱」（不删）"
-                        className="ml-auto shrink-0 text-muted-foreground"
-                    >
-                        取消
-                    </Button>
+                    <span className="ml-auto flex shrink-0 items-center gap-1">
+                        {/* 2026-12-16 用户批注：验收按钮放上面（标题行），不再单独占一行 */}
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={onAccept}
+                            disabled={!canAccept}
+                            title={
+                                canAccept
+                                    ? '验收整批：需求全关闭、这批收口'
+                                    : !allChecked
+                                      ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
+                                      : '有意见没收掉，先收掉再验收'
+                            }
+                            className={`shrink-0 ${
+                                canAccept
+                                    ? 'border-foreground/30 bg-foreground/10 font-medium text-foreground'
+                                    : 'text-muted-foreground'
+                            }`}
+                        >
+                            验收
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={onClose}
+                            title="取消这批：还 open 的需求挪进准备批「收件箱」（不删）"
+                            className="shrink-0 text-muted-foreground"
+                        >
+                            取消
+                        </Button>
+                    </span>
                 )}
             </div>
 
@@ -481,31 +504,6 @@ export function BatchCard({
                 </ol>
             ) : (
                 <div className="px-1 text-xs text-muted-foreground">这一批还没有需求。</div>
-            )}
-
-            {/* 验收：需求全打勾才能点；层级更强（不新增颜色） */}
-            {active && (
-                <div className="flex items-center gap-2 border-t border-border pt-2 text-xs">
-                    <span className="text-muted-foreground">
-                        {canAccept
-                            ? '需求全部打勾了 —— 看一遍没问题就点验收；不满意写条意见退回'
-                            : !allChecked
-                              ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
-                              : ''}
-                    </span>
-                    <Button
-                        variant="outline"
-                        size="xs"
-                        onClick={onAccept}
-                        disabled={!canAccept}
-                        title={canAccept ? '验收整批：需求全关闭、这批收口' : '需求全部打勾后才能验收'}
-                        className={`ml-auto shrink-0 ${
-                            canAccept ? 'border-foreground/30 bg-foreground/10 font-medium text-foreground' : 'text-muted-foreground'
-                        }`}
-                    >
-                        验收
-                    </Button>
-                </div>
             )}
 
             {/* 人的意见（独立区域）：默认只列已有意见，点「提意见」才开输入框 */}

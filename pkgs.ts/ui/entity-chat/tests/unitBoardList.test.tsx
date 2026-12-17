@@ -137,13 +137,13 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('统一的勾');
     });
 
-    it('需求全打勾（done）→ 卡上写明可以验收、按钮可点；未打完 → 按钮禁用（不另画横幅）', () => {
+    it('验收按钮在标题行（不另占一行）：全打勾可点；未打完禁用（不画横幅）', () => {
         board.value = boardOf([unit('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
         const ready = renderToStaticMarkup(<UnitBoardView chat={chat} />);
-        expect(ready).toContain('需求全部打勾了');
         expect(ready).toContain('验收');
-        // 2026-12-16 用户批注：顶部那张「等你验收」横幅多余了（与批次卡两套），删掉
+        expect(ready).toContain('验收整批：需求全关闭、这批收口');
+        expect(ready).not.toContain('需求全部打勾了 ——');
         expect(ready).not.toContain('data-accept-banner');
         expect(ready).not.toContain('等你验收');
 
