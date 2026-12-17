@@ -55,6 +55,27 @@ import { bytesOf, reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { yamlOfRawBody, yamlOfValue } from '../lib/raw-yaml';
 import { CodePane, FoldHeader, SideBySideDiff } from './CodePane';
 
+/** 后端 `agent_turn_requests` 的一行（`/api/traces/requests`；117/119 起逐请求落库） */
+export interface TurnRequestView {
+    id: number;
+    chatId: string;
+    botId: string;
+    turn: number;
+    turnId: string;
+    step: number;
+    kind: 'main' | 'vision';
+    modelKey: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number | null;
+    cacheWriteTokens: number | null;
+    cost: number | null;
+    durationMs: number | null;
+    status: string | null;
+    finishReason: string | null;
+    at: number;
+}
+
 /** 内存出口的一条 span（与后端 `RecentSpanEntry` 同形） */
 export interface RecentSpan {
     name: string;
@@ -252,6 +273,53 @@ function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
     };
 }
 
+/** 一条 DB 请求（`agent_turn_requests`）→ 一行；trace span 只补体量 / 增量 / 重详情 attrs */
+function requestRowOfDb(
+    request: TurnRequestView,
+    span: RecentSpan | undefined,
+    requestIndex: number,
+): LedgerRow {
+    const attrs = span?.attrs ?? {};
+    const metrics: { key: string; text: string }[] = [];
+    metrics.push({ key: 'tok', text: `${String(request.inputTokens)}→${String(request.outputTokens)}` });
+    const cost = usd(request.cost);
+    if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
+    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
+    const system = num(attrs['diy2.request.system_bytes']);
+    const tools = num(attrs['diy2.request.tools_bytes']);
+    const messages = num(attrs['diy2.request.messages_bytes']);
+    if (system !== undefined) metrics.push({ key: 'sys', text: kb(system) });
+    if (tools !== undefined) metrics.push({ key: 'tools', text: kb(tools) });
+    if (messages !== undefined) metrics.push({ key: 'msgs', text: kb(messages) });
+    const count = num(attrs['diy2.request.messages_count']);
+    if (count !== undefined) metrics.push({ key: '条数', text: String(count) });
+    const finish = request.finishReason ?? str(attrs['diy2.llm.finish_reason']);
+    if (finish !== undefined) metrics.push({ key: '结束', text: finish });
+    const thinkChars = num(attrs['diy2.llm.reasoning_chars']);
+    if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
+
+    const rawModel = request.modelKey ?? str(attrs['gen_ai.request.model']);
+    const subtitle =
+        request.kind === 'vision'
+            ? rawModel === undefined
+                ? 'vision'
+                : `vision · ${rawModel}`
+            : rawModel;
+    const durationMs = request.durationMs ?? span?.duration_ms;
+    return {
+        kind: 'request',
+        title: '模型请求',
+        ...(subtitle === undefined ? {} : { subtitle }),
+        at: new Date(request.at).toISOString(),
+        ...(durationMs === undefined ? {} : { durationMs }),
+        failed: request.status === 'error' || span?.status === 'error',
+        metrics,
+        attrs,
+        requestIndex,
+    };
+}
+
 /**
  * span 上的工具入参。
  *
@@ -431,10 +499,11 @@ function toolRowOfItem(item: ToolItemView): LedgerRow {
     };
 }
 
-function buildLedger(
+export function buildLedger(
     spans: readonly RecentSpan[],
     prompts?: Record<string, string>,
     tools?: readonly ToolItemView[],
+    requests?: readonly TurnRequestView[],
 ): LedgerTurn[] {
     const byTurn = new Map<string, RecentSpan[]>();
     for (const span of spans) {
@@ -444,8 +513,18 @@ function buildLedger(
         if (list === undefined) byTurn.set(turnId, [span]);
         else list.push(span);
     }
+    const requestsByTurn = new Map<string, TurnRequestView[]>();
+    for (const request of requests ?? []) {
+        const list = requestsByTurn.get(request.turnId);
+        if (list === undefined) requestsByTurn.set(request.turnId, [request]);
+        else list.push(request);
+    }
+    const turnIds = new Set<string>([...byTurn.keys(), ...requestsByTurn.keys()]);
     const turns: LedgerTurn[] = [];
-    for (const [turnId, list] of byTurn) {
+    for (const turnId of turnIds) {
+        const list = byTurn.get(turnId) ?? [];
+        const dbRequests = [...(requestsByTurn.get(turnId) ?? [])].sort((a, b) => a.at - b.at || a.id - b.id);
+        const useDbRequests = dbRequests.length > 0;
         const turnSpan = list.find((span) => span.name === 'diy2.turn');
         const rows: LedgerRow[] = [];
         // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
@@ -455,6 +534,8 @@ function buildLedger(
         let previousRequest: RecentSpan | undefined;
         for (const span of ordered) {
             if (span.name === 'diy2.llm.request') {
+                // DB 请求账存在时请求行以它为主（下面统一加）；老轮次没有行才回退到 span
+                if (useDbRequests) continue;
                 const row = requestRowOf(span, ++requestIndex);
                 row.deltaBadge = deltaBadgeOf(previousRequest, span);
                 previousRequest = span;
@@ -462,6 +543,23 @@ function buildLedger(
             } else if (span.name.startsWith('diy2.tool.')) rows.push(toolRowOf(span));
             else if (span.name === 'diy2.compact') {
                 if (!isNoopCompact(span)) rows.push(compactRowOf(span));
+            }
+        }
+        if (useDbRequests) {
+            // trace span 只按发生顺序配对补「重详情 / 增量徽标」——请求行本身的
+            // tok / 花费 / 耗时 / 结束原因是 DB 真源（不依赖 trace 是否还在环里）。
+            const llmSpans = ordered.filter((span) => span.name === 'diy2.llm.request');
+            for (let index = 0; index < dbRequests.length; index += 1) {
+                const request = dbRequests[index]!;
+                const span = llmSpans[index];
+                const row = requestRowOfDb(request, span, index + 1);
+                if (span !== undefined) {
+                    const previousSpan = index > 0 ? llmSpans[index - 1] : undefined;
+                    if (index === 0 || previousSpan !== undefined) {
+                        row.deltaBadge = deltaBadgeOf(index === 0 ? undefined : previousSpan, span);
+                    }
+                }
+                rows.push(row);
             }
         }
         // 工具**条目**里还没有对应 span 的（= 正在跑、或 span 还没导出）：补成行（u100）。
@@ -482,6 +580,19 @@ function buildLedger(
         // 混进来源之后按**真实时刻**重排（span 的 `+0800` 与条目的 epoch 都要认）
         rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
         const times = list.map((span) => span.at).sort();
+        const requestTimes = dbRequests.map((request) => new Date(request.at).toISOString()).sort();
+        const at = turnSpan?.at ?? times[0] ?? requestTimes[0] ?? '';
+        const derivedDuration =
+            turnSpan?.duration_ms !== undefined
+                ? turnSpan.duration_ms
+                : dbRequests.length === 0
+                  ? undefined
+                  : (() => {
+                        const first = dbRequests[0]!;
+                        const end = Math.max(...dbRequests.map((request) => request.at + (request.durationMs ?? 0)));
+                        const duration = end - first.at;
+                        return duration > 0 ? duration : undefined;
+                    })();
         // 用户发言补在最前面（u98）：它不是 span，来自对话条目（human 的 chat）。
         // 读不到（老轮次没有 / 人没说话）就不给这一行 —— 少一行比编一句好。
         const prompt = prompts?.[turnId];
@@ -490,7 +601,7 @@ function buildLedger(
                 kind: 'user',
                 title: '用户发言',
                 subtitle: prompt.replace(/\s+/g, ' ').trim(),
-                at: turnSpan?.at ?? times[0] ?? '',
+                at,
                 failed: false,
                 metrics: [],
                 attrs: {},
@@ -498,8 +609,8 @@ function buildLedger(
         }
         turns.push({
             turnId,
-            at: turnSpan?.at ?? times[0] ?? '',
-            ...(turnSpan?.duration_ms === undefined ? {} : { durationMs: turnSpan.duration_ms }),
+            at,
+            ...(derivedDuration === undefined ? {} : { durationMs: derivedDuration }),
             failed: turnSpan?.status === 'error' || rows.some((row) => row.failed),
             rows,
         });
@@ -1970,6 +2081,8 @@ export function TraceLedger({
     tools?: readonly ToolItemView[];
 }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
+    /** DB 请求账（`agent_turn_requests`）：请求行的骨架 / 指标主源；空 = 回退 span */
+    const [requests, setRequests] = React.useState<TurnRequestView[] | undefined>(undefined);
     /** 内存环的容量（空态里说清「窗口有多大」；读不到就不说，不编数字） */
     const [capacity, setCapacity] = React.useState<number | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
@@ -2024,28 +2137,59 @@ export function TraceLedger({
                 return undefined;
             }
         };
+        const loadRequests = async (): Promise<void> => {
+            try {
+                const res = await fetch(`/api/traces/requests?chat=${encodeURIComponent(chatId)}&limit=500`, {
+                    headers: { accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const body = (await res.json()) as { requests?: TurnRequestView[] };
+                if (!alive) return;
+                setRequests(body.requests ?? []);
+            } catch {
+                /* 读不到就回退 span 拼请求行（老轮次 / 接口不可用） */
+            }
+        };
         void load();
+        void loadRequests();
 
+        let refreshTimer: ReturnType<typeof setTimeout> | undefined;
         const watch = client.watch;
         if (watch === undefined) {
             // 兜底：宿主没有推送能力时退回轮询（慢，但账本不会冻住）
-            const timer = setInterval(() => void load(), 2000);
+            const timer = setInterval(() => {
+                void load();
+                void loadRequests();
+            }, 2000);
             return () => {
                 alive = false;
                 clearInterval(timer);
+                if (refreshTimer !== undefined) clearTimeout(refreshTimer);
             };
         }
         const off = watch.call(client, chatId, (event) => {
             if (!alive || event.kind !== 'trace') return;
-            setSpans((current) => mergeSpans([event.span as RecentSpan], current));
+            const span = event.span as RecentSpan;
+            setSpans((current) => mergeSpans([span], current));
+            // 请求 span 结束 / 整轮收尾时，DB 的请求账可能刚写完：稍等一拍刷新（防与落库抢先后）
+            if (span.name === 'diy2.llm.request' || span.name === 'diy2.turn') {
+                if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+                refreshTimer = setTimeout(() => {
+                    void loadRequests();
+                }, 250);
+            }
         });
         return () => {
             alive = false;
+            if (refreshTimer !== undefined) clearTimeout(refreshTimer);
             off();
         };
     }, [chatId]);
 
-    const turns = React.useMemo(() => buildLedger(spans ?? [], prompts, tools), [spans, prompts, tools]);
+    const turns = React.useMemo(
+        () => buildLedger(spans ?? [], prompts, tools, requests),
+        [spans, prompts, tools, requests],
+    );
 
     /**
      * 排序：缺省按时刻升序（原来账本就是时间序）。

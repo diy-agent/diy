@@ -125,6 +125,9 @@ describe('失败轮的花费', () => {
                         step: 0,
                         modelKey: 'm-default',
                         usage: { inputTokens: 1200, outputTokens: 80 },
+                        durationMs: 777,
+                        status: 'ok',
+                        finishReason: 'stop',
                     });
                     // 第二步上游 429：整轮以失败收尾，收尾代码根本走不到 onUsage
                     yield { seq: 2, type: 'run.failed', turnId, message: '上游返回 429' };
@@ -140,6 +143,17 @@ describe('失败轮的花费', () => {
         expect(fact?.reason).toMatchObject({ type: 'error' });
         // 实时那一侧也推过（界面不必等轮末）
         expect(h.events.some((event) => event.kind === 'turn.usage')).toBe(true);
+        // 请求账也带上 119 的三个事实列（TurnEngine → journal.usage → agent_turn_requests）
+        const request = h.store.db
+            .prepare('SELECT input_tokens, output_tokens, duration_ms, status, finish_reason FROM agent_turn_requests ORDER BY id DESC LIMIT 1')
+            .get() as Record<string, unknown>;
+        expect(request).toEqual({
+            input_tokens: 1200,
+            output_tokens: 80,
+            duration_ms: 777,
+            status: 'ok',
+            finish_reason: 'stop',
+        });
     });
 });
 

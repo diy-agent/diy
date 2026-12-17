@@ -91,6 +91,11 @@ export {
     type ExecutionRetentionOptions,
     type ExecutionRetentionResult,
 } from './execution-retention';
+export {
+    readTurnRequests,
+    type TurnRequestRow,
+    type TurnRequestsQuery,
+} from './turn-requests';
 
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源

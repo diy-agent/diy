@@ -67,6 +67,7 @@ import {
     createCachedTurnLookup,
     newEntityId,
     openStore,
+    readTurnRequests,
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
@@ -1285,6 +1286,24 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         //
         // ⚠️ 这些数据**不出本机**（内存 → 本机 HTTP → 本机界面），所以保留完整路径；
         // 谁要往外发，必须自己过一遍 `./redact`（见 `./span-ring` 文件头的脱敏边界）。
+        // GET /api/traces/requests?chat=<chatId>&limit= —— 执行视图的「模型请求」行（DB 主源）。
+        // 与 /api/traces/recent（trace span）分工：这里是花费 / token / 耗时 / 状态/收尾原因的
+        // 真源（117 起逐请求落库），span 只补增量与正文构成等重详情。
+        if (req.method === 'GET' && url.pathname === '/api/traces/requests') {
+            const chat = url.searchParams.get('chat') ?? '';
+            if (chat === '') {
+                json(res, 400, { error: '缺少 chat 参数' });
+                return;
+            }
+            const limitRaw = url.searchParams.get('limit');
+            const parsed = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
+            const limit = parsed === undefined || Number.isNaN(parsed) ? undefined : Math.max(1, Math.min(parsed, 2000));
+            json(res, 200, {
+                requests: readTurnRequests(store.db, { chatId: chat, ...(limit === undefined ? {} : { limit }) }),
+            });
+            return;
+        }
+
         if (req.method === 'GET' && url.pathname === '/api/traces/recent') {
             const limitRaw = url.searchParams.get('limit');
             const limit = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);

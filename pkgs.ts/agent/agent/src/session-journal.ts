@@ -167,6 +167,12 @@ export interface JournalUsageRecord {
     cost?: number;
     /** 缺省 = 主请求；`vision` = read_image 这类子请求 */
     kind?: 'vision';
+    /** 一次模型调用的耗时（毫秒；来自 onLanguageModelCallEnd 的 performance.responseTimeMs） */
+    durationMs?: number;
+    /** 'ok' / 'error'（缺省不写 = 不知道） */
+    status?: 'ok' | 'error';
+    /** 模型收尾原因（`stop` / `tool-calls` / `length` …） */
+    finishReason?: string;
 }
 
 /** 一轮的累计用量（请求求和） */
