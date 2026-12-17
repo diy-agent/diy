@@ -70,10 +70,8 @@ function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
         `每请求固定开销 system+tools ≈ ${fmt(estimate.fixedTokens)} tok`,
         summarize
             ? '压缩成本 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
-            : '压缩成本 = 折叠那一下（纯计算，不调 LLM → $0）',
-        summarize
-            ? '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）'
-            : '压缩后成本 = 保留轮次（缓存失效按全价）+ 自查多步查询（样例 6 步：输入 196.5k，其中缓存 168.7k / 非缓存 27.8k / 输出 2.0k）',
+            : '压缩成本 = 保留轮次（缓存失效按全价）+ 自查多步查询样例（6 步：输入 196.5k，其中缓存 168.7k / 非缓存 27.8k / 输出 2.0k；折叠本身不调 LLM）',
+        '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）',
         `开关：开 = 有缓存（cacheRead 价，默认）/ 关 = 无缓存（input 全价）；两档区间：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
         '已含峰谷倍率、不含输出 token；缓存时长不可预测：TTL 由上游决定',
         '估算口径与真压缩同源，不是 provider 账单',
