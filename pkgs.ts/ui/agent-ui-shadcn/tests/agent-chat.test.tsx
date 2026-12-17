@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createMockClient } from '@diy-agent/agent-client';
 import type { AgentSnapshot } from '@diy-agent/agent-protocol';
-import { AgentProvider } from '@diy-agent/agent-ui';
+import { AgentProvider, clearFenceRenderers, registerFenceRenderer } from '@diy-agent/agent-ui';
 import { AgentChatShadcn } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
@@ -34,5 +34,108 @@ describe('AgentChatShadcn（shadcn 皮肤）', () => {
         expect(html).toContain('data-role="bot"');
         expect(html).toContain('发送');
         expect(html).toContain('aria-label="消息"');
+    });
+});
+
+const MULTI: AgentSnapshot = {
+    threadId: 'demo',
+    seq: 5,
+    items: [
+        { id: 'reasoning-r1', seq: 1, at: 1, type: 'reasoning', status: 'done', text: '先想想' },
+        {
+            id: 'tool-c1',
+            seq: 2,
+            at: 2,
+            type: 'tool',
+            status: 'done',
+            data: { callId: 'c1', name: 'lookup', input: { q: 1 }, output: { value: 42 } },
+        },
+        {
+            id: 'ask-a1',
+            seq: 3,
+            at: 3,
+            type: 'ask',
+            status: 'pending',
+            data: {
+                ask: {
+                    id: 'a1',
+                    questions: [{ id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] }],
+                },
+            },
+        },
+        { id: 'notice-4', seq: 4, at: 4, type: 'notice', text: '后台任务完成' },
+    ],
+};
+
+describe('AgentChatShadcn：皮肤槽位补齐', () => {
+    it('reasoning / tool / ask / notice 有 shadcn 皮肤渲染', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={MULTI}>
+                <AgentChatShadcn />
+            </AgentProvider>,
+        );
+        expect(html).toContain('思考（3 字）');
+        expect(html).toContain('先想想');
+        expect(html).toContain('lookup');
+        expect(html).toContain('完成');
+        expect(html).toContain('42');
+        expect(html).toContain('data-ask-id="a1"');
+        expect(html).toContain('选哪个？');
+        expect(html).toContain('选项X');
+        expect(html).toContain('提交');
+        expect(html).toContain('后台任务完成');
+    });
+
+    it('markdown：**粗体** / 标题渲染成 HTML', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'b-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'chat',
+                    author: { id: 'bot', name: 'bot', role: 'bot' },
+                    text: '**加粗** 与 `代码`',
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChatShadcn />
+            </AgentProvider>,
+        );
+        expect(html).toContain('<strong>加粗</strong>');
+        expect(html).toContain('>代码</code>');
+    });
+
+    it('围栏：注册渲染器后 chat 里的 ```demo 交给它', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'b-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'chat',
+                    author: { id: 'bot', name: 'bot', role: 'bot' },
+                    text: '看：\n```demo\nX\n```',
+                },
+            ],
+        };
+        registerFenceRenderer('demo', ({ code }) => <div data-custom-fence>{code}</div>);
+        try {
+            const html = renderToStaticMarkup(
+                <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                    <AgentChatShadcn />
+                </AgentProvider>,
+            );
+            expect(html).toContain('data-custom-fence');
+            expect(html).not.toContain('agent-chat-code');
+        } finally {
+            clearFenceRenderers();
+        }
     });
 });

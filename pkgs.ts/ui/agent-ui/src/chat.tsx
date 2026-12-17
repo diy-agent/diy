@@ -19,6 +19,8 @@ import { useAgent } from './hooks';
 export interface AgentChatSlots {
     /** 万能覆盖：接管一条条目的渲染（优先于按类型分发） */
     item?(props: { item: AgentItem }): ReactNode;
+    /** chat 条目的外壳（气泡等）：`children` 是正文（已处理围栏/markdown）；不传 = 裸正文 */
+    chat?(props: { item: AgentItem; children: ReactNode }): ReactNode;
     /** chat 文本里的非围栏文本（markdown）怎么渲染；缺省纯文本 */
     markdown?(props: { text: string }): ReactNode;
     /** reasoning 条目 */
@@ -94,8 +96,10 @@ function renderItem(
 ): ReactNode {
     if (slots?.item !== undefined) return slots.item({ item });
     switch (item.type) {
-        case 'chat':
-            return <ChatBody item={item} slots={slots} />;
+        case 'chat': {
+            const body = <ChatBody item={item} slots={slots} />;
+            return slots?.chat !== undefined ? slots.chat({ item, children: body }) : body;
+        }
         case 'reasoning':
             return slots?.reasoning !== undefined ? slots.reasoning({ item }) : <ReasoningDefault item={item} />;
         case 'tool':
