@@ -105,14 +105,13 @@ function durationText(ms: number | null): string {
 
 type Hover = { kind: 'request'; index: number } | { kind: 'forecast'; index: number } | null;
 
-/** 历史柱的 hover 明细（原生 SVG `<title>` 提示）：实际花费的全部可读事实 */
-function requestTitle(point: RequestCostPoint): string {
+/** 历史柱明细：时间 / 轮步 / 输入(缓存) / 输出 / 耗时 / 模型 */
+function requestFacts(point: RequestCostPoint): string {
     const parts = [
         `${timeText(point.at)}`,
         `#${point.turn}.${point.step}${point.kind === 'vision' ? '（看图）' : ''}`,
         `输入 ${tokensText(point.inputTokens)}${point.cacheReadTokens === null ? '' : `（缓存 ${tokensText(point.cacheReadTokens)}）`}`,
         `输出 ${tokensText(point.outputTokens)}`,
-        moneyText(point.cost),
     ];
     const duration = durationText(point.durationMs);
     if (duration !== '') parts.push(duration);
@@ -120,6 +119,11 @@ function requestTitle(point: RequestCostPoint): string {
     const model = point.modelKey?.split('/').pop();
     if (model !== undefined && model !== '') parts.push(model);
     return parts.join(' · ');
+}
+
+/** 历史柱的 hover 明细（原生 SVG `<title>` 提示）：价格 + 全部可读事实 */
+function requestTitle(point: RequestCostPoint): string {
+    return `${moneyText(point.cost)} · ${requestFacts(point)}`;
 }
 
 /** 预估柱的 hover 明细（含档位与另一档金额） */
@@ -130,7 +134,7 @@ function forecastTitle(
 ): string {
     const value = singleValueOf(item.forecast, useCached);
     const other = otherValueOf(item.forecast, useCached);
-    return `${item.label}（${optionLabel} · ${useCached ? '有缓存' : '无缓存'}）：输入 ${tokensText(item.forecast.tokens)} tok · ${moneyText(value)}${other === undefined ? '' : `（另一档 ${moneyText(other)}）`}`;
+    return `${moneyText(value)} · ${item.label}（${optionLabel} · ${useCached ? '有缓存' : '无缓存'}）· 输入 ${tokensText(item.forecast.tokens)} tok${other === undefined ? '' : ` · 另一档 ${moneyText(other)}`}`;
 }
 
 /**
@@ -177,8 +181,34 @@ export function CostForecastChart({
     const forecastColumnW = FORECAST_AREA / 2;
     const forecastBarW = 14;
 
+    // hover 浮层：历史柱显示实际花费价格 + 事实；预估柱显示当前档位的预估价格
+    const tooltip = (() => {
+        if (hover === null) return null;
+        if (hover.kind === 'request') {
+            const point = points[hover.index];
+            if (point === undefined) return null;
+            return { price: moneyText(point.cost), detail: requestFacts(point) };
+        }
+        const item = forecasts[hover.index];
+        if (item === undefined) return null;
+        const value = singleValueOf(item.forecast, useCached);
+        const other = otherValueOf(item.forecast, useCached);
+        return {
+            price: moneyText(value),
+            detail: `${item.label}（${optionLabel} · ${useCached ? '有缓存' : '无缓存'}）· 输入 ${tokensText(item.forecast.tokens)} tok${other === undefined ? '' : ` · 另一档 ${moneyText(other)}`}`,
+        };
+    })();
+
     return (
-        <div className="space-y-1">
+        <div className="relative space-y-1">
+            {tooltip !== null && (
+                <div className="pointer-events-none absolute inset-x-0 bottom-full z-10 mb-1 flex justify-center">
+                    <div className="max-w-full rounded-md border border-border bg-popover px-2 py-1 text-xs leading-4 text-popover-foreground shadow-sm">
+                        <span className="font-medium tabular-nums">{tooltip.price}</span>
+                        <span className="text-muted-foreground"> · {tooltip.detail}</span>
+                    </div>
+                </div>
+            )}
             <svg
                 viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
                 className="w-full"
