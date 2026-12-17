@@ -174,8 +174,8 @@ describe('有信封的条目（信封移植后的硬约束）', () => {
     it('notify 段（机器事件）带附件说明 ⇒ 仍只产 notify，不冒出 chat', async () => {
         const parts = envelopeOf({
             text: '',
-            author: { id: 'system:units', name: '账本', color: '', role: 'system' },
-            notify: { kind: 'units', text: '账本新增' },
+            author: { id: 'system:requirements', name: '账本', color: '', role: 'system' },
+            notify: { kind: 'requirements', text: '账本新增' },
         });
         const entry: TranscriptEntry = {
             message: { role: 'user', content: renderParts(parts) },

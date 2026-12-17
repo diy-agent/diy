@@ -1,4 +1,4 @@
-// UnitBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
+// RequirementBoardView —— 任务页「目标」视图：**以批次为中心**的账本页（2026-12-16，u18）。
 //
 // 用户裁（2026-12-16）：
 //   · 「把 todo 验收等信息折叠起来，人只看批次，由 bot 对需求标注完成，人去点『验收』，
@@ -14,22 +14,22 @@
 // 人只做两个动作 —— 点「验收」整批收口、写意见（批注）。意见永远挂在批次上。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
-// （`units.text`），核对上下文预算时离不开它。
+// （`requirements.text`），核对上下文预算时离不开它。
 import * as React from 'react';
 
 import { TooltipProvider } from '@diy-agent/ui-shadcn';
 
-import type { UnitItem, UnitStorageView } from '@diy-agent/chat-transport-rpc';
+import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard } from './BatchPanel';
 import { CodePane } from './CodePane';
 import { type Chat } from '../model';
-import { useUnitsSource } from '../unitsSource';
+import { useRequirementsSource } from '../requirementsSource';
 import { Markdown } from './Markdown';
-import { unitStatusMeta } from './unitStatus';
-import { locateUnit, onLocateUnit } from '../unitLocate';
-import { useUnitBoard } from '../useUnitBoard';
-import { useUnitText } from '../useUnitText';
-import { useUnitBatches } from '../useUnitBatches';
+import { requirementStatusMeta } from './requirementStatus';
+import { locateRequirement, onLocateRequirement } from '../requirementLocate';
+import { useRequirementBoard } from '../useRequirementBoard';
+import { useRequirementText } from '../useRequirementText';
+import { useRequirementBatches } from '../useRequirementBatches';
 import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
@@ -64,25 +64,25 @@ function FoldHeader({
 }
 
 /** 没进任何批的遗留需求（正常不会有：迁移 119/120 把未入批需求全归进「待处理」/「已完成未分批次」批） */
-function OrphanRow({ unit }: { unit: UnitItem }): React.JSX.Element {
-    const meta = unitStatusMeta(unit.status);
+function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX.Element {
+    const meta = requirementStatusMeta(requirement.status);
     return (
         <div
-            data-unit-id={unit.id}
+            data-requirement-id={requirement.id}
             className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
-            {unit.number > 0 && <span className="shrink-0 font-mono text-muted-foreground">{`#${String(unit.number)}`}</span>}
+            {requirement.number > 0 && <span className="shrink-0 font-mono text-muted-foreground">{`#${String(requirement.number)}`}</span>}
             <div className="min-w-0 flex-1 overflow-hidden">
-                <Markdown text={unit.requirement} />
+                <Markdown text={requirement.requirement} />
             </div>
             <span className="shrink-0 text-muted-foreground">{meta.label}</span>
         </div>
     );
 }
 
-export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
-    // 源码开关在区域标题栏（`UnitSourceToggle`），两边共用这一份状态（unitsSource.ts）
-    const [source] = useUnitsSource();
+export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Element {
+    // 源码开关在区域标题栏（`RequirementSourceToggle`），两边共用这一份状态（requirementsSource.ts）
+    const [source] = useRequirementsSource();
     // 需求全文展开态（点需求行切换；折叠态 line-clamp-2）
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
     const toggleExpanded = (id: string): void =>
@@ -93,24 +93,24 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
             return next;
         });
     // 需求编辑态（悬浮铅笔 / 双击需求行发起）：同一时刻只编一条；现场编辑，不再展开详情区
-    const [editingUnit, setEditingUnit] = React.useState<string | null>(null);
-    const editUnit = (id: string): void => setEditingUnit(id);
+    const [editingRequirement, setEditingRequirement] = React.useState<string | null>(null);
+    const editRequirement = (id: string): void => setEditingRequirement(id);
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
     const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, saveBatch, saveRequirement } =
-        useUnitBoard(chat.id);
-    const { batches } = useUnitBatches(chat.id);
+        useRequirementBoard(chat.id);
+    const { batches } = useRequirementBatches(chat.id);
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
-    const { view: textView, error: textError } = useUnitText(chat.id, source);
-    // 「源码」面板分两段：默认给库里那几行原样，切到「上下文」才看注入 system 的 units 节。
+    const { view: textView, error: textError } = useRequirementText(chat.id, source);
+    // 「源码」面板分两段：默认给库里那几行原样，切到「上下文」才看注入 system 的 requirements 节。
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'context'>('storage');
-    const [storage, setStorage] = React.useState<UnitStorageView | null>(null);
+    const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
     React.useEffect(() => {
         if (!source || sourceTab !== 'storage') return;
         let alive = true;
         const load = (): void => {
-            void diy2.units
+            void diy2.requirements
                 .storage(chat.id)
                 .then((body) => {
                     if (!alive) return;
@@ -130,8 +130,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     }, [chat.id, source, sourceTab]);
     // 正文里的 `#41` 点一下就定位到这里（不改状态，只把 UI 指到那条）
     React.useEffect(() => {
-        return onLocateUnit((unitId) => {
-            const card = document.querySelector<HTMLElement>(`[data-unit-id="${CSS.escape(unitId)}"]`);
+        return onLocateRequirement((requirementId) => {
+            const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(requirementId)}"]`);
             if (card === null) return;
             card.scrollIntoView({ block: 'center', behavior: 'smooth' });
             card.classList.add('ring-2', 'ring-amber-400');
@@ -144,7 +144,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     }
 
     const loading = board === null;
-    const units = board?.rows ?? [];
+    const requirements = board?.rows ?? [];
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
     // 批次分三组：active 在最上（当前批）、准备批 prep 其次、已收的折叠在底部历史
@@ -153,7 +153,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
     const closedBatches = batches.filter((batch) => batch.status === 'closed').slice().reverse();
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
-    const orphans = units.filter((unit) => unit.status !== 'closed' && !claimed.has(unit.id));
+    const orphans = requirements.filter((requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id));
     const [historyOpen, setHistoryOpen] = React.useState(false);
     const [orphansOpen, setOrphansOpen] = React.useState(false);
 
@@ -187,9 +187,9 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 </button>
                             </span>
                             {sourceTab === 'storage' ? (
-                                <span>库里 work_units / work_batches 原样（不补缺省、不做投影）</span>
+                                <span>库里 work_requirements / work_batches 原样（不补缺省、不做投影）</span>
                             ) : (
-                                <span>注入 system 的 vars.batches / units 原文</span>
+                                <span>注入 system 的 vars.batches / requirements 原文</span>
                             )}
                             {sourceTab === 'context' && textView !== null && (
                                 <span>
@@ -208,7 +208,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 // 与 TraceLedger 同一套 CodePane，不再裸 <pre>
                                 <CodePane
                                     text={JSON.stringify(
-                                        { task_batches: storage.batches, task_units: storage.units },
+                                        { work_batches: storage.batches, work_requirements: storage.requirements },
                                         null,
                                         2,
                                     )}
@@ -228,7 +228,7 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                     </div>
                 ) : loading ? (
                     <div className="p-3 text-xs text-muted-foreground">读取中…</div>
-                ) : batches.length === 0 && orphans.length === 0 && units.length === 0 ? (
+                ) : batches.length === 0 && orphans.length === 0 && requirements.length === 0 ? (
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
@@ -244,12 +244,12 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 <BatchCard
                                     key={batch.id}
                                     batch={batch}
-                                    units={units}
+                                    requirements={requirements}
                                     expanded={expanded}
-                                    onToggleUnit={toggleExpanded}
-                                    editingUnit={editingUnit}
-                                    onEditUnit={editUnit}
-                                    onEndEdit={() => setEditingUnit(null)}
+                                    onToggleRequirement={toggleExpanded}
+                                    editingRequirement={editingRequirement}
+                                    onEditRequirement={editRequirement}
+                                    onEndEdit={() => setEditingRequirement(null)}
                                     onSaveRequirement={saveRequirement}
                                     onAccept={() => void acceptBatch(batch.id)}
                                     onClose={() => void closeBatch(batch.id)}
@@ -270,8 +270,8 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                 />
                                 {orphansOpen && (
                                     <div className="flex flex-col gap-1.5">
-                                        {orphans.map((unit) => (
-                                            <OrphanRow key={unit.id} unit={unit} />
+                                        {orphans.map((requirement) => (
+                                            <OrphanRow key={requirement.id} requirement={requirement} />
                                         ))}
                                     </div>
                                 )}
@@ -294,12 +294,12 @@ export function UnitBoardView({ chat }: { chat: Chat }): React.JSX.Element {
                                             <BatchCard
                                                 key={item.id}
                                                 batch={item}
-                                                units={units}
+                                                requirements={requirements}
                                                 expanded={expanded}
-                                                onToggleUnit={toggleExpanded}
-                                                editingUnit={editingUnit}
-                                                onEditUnit={editUnit}
-                                                onEndEdit={() => setEditingUnit(null)}
+                                                onToggleRequirement={toggleExpanded}
+                                                editingRequirement={editingRequirement}
+                                                onEditRequirement={editRequirement}
+                                                onEndEdit={() => setEditingRequirement(null)}
                                                 onSaveRequirement={saveRequirement}
                                                 onAccept={() => void acceptBatch(item.id)}
                                                 onClose={() => void closeBatch(item.id)}

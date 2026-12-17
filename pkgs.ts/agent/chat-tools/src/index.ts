@@ -28,7 +28,7 @@ import { skillTool } from './skills';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
 import { runCodeTool } from './run-code';
-import { unitTools } from './units';
+import { requirementTools } from './requirements';
 import { readImageTool } from './read-image';
 
 // 宿主契约全在核心（`@diy-agent/entity-runtime` 的 `tool-host`）：这里只 re-export，
@@ -44,7 +44,7 @@ import type {
     CompressOutcome,
     ReadImageOptions,
     RunCodeHost,
-    UnitHost,
+    RequirementHost,
     VisionReadInput,
     VisionReadResult,
 } from '@diy-agent/entity-runtime';
@@ -60,7 +60,7 @@ export type {
     CompressOutcome,
     ReadImageOptions,
     RunCodeHost,
-    UnitHost,
+    RequirementHost,
     VisionReadInput,
     VisionReadResult,
 };
@@ -187,10 +187,10 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     const ask = askTool(options.ask, options.askOwner);
     if (ask !== undefined) extra['ask'] = ask;
     if (options.onJournal !== undefined) extra['journal'] = journalTool(options.onJournal);
-    if (options.units !== undefined) Object.assign(extra, unitTools(options.units));
-    // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——unit 上不再有 plan / todos，
-    // 所以它必须与 `unit_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
-    if (options.units !== undefined) Object.assign(extra, batchTools(options.units));
+    if (options.requirements !== undefined) Object.assign(extra, requirementTools(options.requirements));
+    // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——requirement 上不再有 plan / todos，
+    // 所以它必须与 `requirement_*` 一起装配，缺了它模型就没有地方写「这批怎么做」。
+    if (options.requirements !== undefined) Object.assign(extra, batchTools(options.requirements));
     // 产物：自动捕获只认「当时有 doing 的需求」，改不了；用户要改链接/归属时得有个出口
     if (options.artifacts !== undefined) extra['work_artifact'] = workArtifactTool(options.artifacts);
     if (options.code !== undefined) extra['run_code'] = runCodeTool(options.code);

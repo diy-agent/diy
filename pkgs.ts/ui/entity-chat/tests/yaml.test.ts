@@ -1,5 +1,5 @@
 // 展示用 YAML 的可读性契约（2026-12-10 用户：「嵌套 JSON 很难阅读，改成 yaml」）——
-// 2026-12-13 起条目详情不再有「源码」面板，`unitRowToYaml` 跟着退役，这里只剩通用渲染。
+// 2026-12-13 起条目详情不再有「源码」面板，`requirementRowToYaml` 跟着退役，这里只剩通用渲染。
 import { describe, expect, it } from 'vitest';
 
 import { toYamlText } from '../src/lib/yaml';

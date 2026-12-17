@@ -1,6 +1,6 @@
-// units-remind.test.ts —— 「提醒模型把人的话变成需求」的三档开关与措辞（2026-12-16 批次为中心）
+// requirements-remind.test.ts —— 「提醒模型把人的话变成需求」的三档开关与措辞（2026-12-16 批次为中心）
 //
-// 这一层最容易坏的不是逻辑，而是**口径分叉**：A（system）、B（units.hint）、C（工具描述）
+// 这一层最容易坏的不是逻辑，而是**口径分叉**：A（system）、B（requirements.hint）、C（工具描述）
 // 各说一套「需求 vs 步骤」，模型就会按最宽松的那句办事。所以这里钉三件事：
 //   · 档位解析：`off` / 组合 / 写错字母时不至于让提醒整体消失
 //   · 三档措辞都含同一条判据（需要人工核对的软约束，用「同一份常量」保证）
@@ -17,8 +17,8 @@ import {
     resolveRemindMode,
     toolReminder,
     type RemindMode,
-} from '../src/units-remind';
-import { batchesContextValue, unitsSummaryValue, type UnitsContextSource } from '@diy-agent/work';
+} from '../src/requirements-remind';
+import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 
 const ALL: RemindMode = { prompt: true, envelope: true, tool: true };
 
@@ -38,7 +38,7 @@ describe('档位解析', () => {
     });
 
     it('环境变量优先于文件；两处都没有 = 全开', () => {
-        expect(resolveRemindMode({ env: { DIY2_UNITS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
+        expect(resolveRemindMode({ env: { DIY2_REQUIREMENTS_REMIND: 'off' }, home: '/nonexistent' })).toEqual({
             prompt: false,
             envelope: false,
             tool: false,
@@ -53,9 +53,9 @@ describe('三档措辞', () => {
         expect(toolReminder(ALL)).toContain(LEDGER_SHAPE);
         expect(promptReminder(ALL)).toContain('requirement_upsert');
         expect(promptReminder(ALL)).toContain('vars.batches');
-        expect(promptReminder(ALL)).not.toContain('unit_add');
-        expect(LEDGER_SHAPE).not.toContain('unit_focus');
-        expect(LEDGER_SHAPE).not.toContain('unit_update');
+        expect(promptReminder(ALL)).not.toContain('requirement_add');
+        expect(LEDGER_SHAPE).not.toContain('requirement_focus');
+        expect(LEDGER_SHAPE).not.toContain('requirement_update');
         // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
         expect(LEDGER_SHAPE).toContain('人只写意见');
@@ -136,7 +136,7 @@ describe('B 档的触发条件', () => {
     it('空账本优先说「先拆」—— 不叠加别的提醒', () => {
         const hint = envelopeHint(ALL, { empty: true, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 });
         expect(hint).toContain('账本还是空的');
-        expect(hint).not.toContain('unit_focus');
+        expect(hint).not.toContain('requirement_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', () => {
@@ -147,30 +147,30 @@ describe('B 档的触发条件', () => {
 });
 
 describe('上下文两节对 hint 的处理', () => {
-    const empty: UnitsContextSource = { units: [], batches: [] };
+    const empty: RequirementsContextSource = { requirements: [], batches: [] };
 
-    it('空树 + 有 hint ⇒ units 节仍在（内容就是那条 hint）', () => {
-        expect(unitsSummaryValue(empty, '先把这句话拆成需求')).toEqual({ hint: '先把这句话拆成需求' });
+    it('空树 + 有 hint ⇒ requirements 节仍在（内容就是那条 hint）', () => {
+        expect(requirementsSummaryValue(empty, '先把这句话拆成需求')).toEqual({ hint: '先把这句话拆成需求' });
     });
 
-    it('空树 + 没 hint ⇒ units 节缺席（不造空壳）', () => {
-        expect(unitsSummaryValue(empty)).toBeUndefined();
+    it('空树 + 没 hint ⇒ requirements 节缺席（不造空壳）', () => {
+        expect(requirementsSummaryValue(empty)).toBeUndefined();
         expect(batchesContextValue(empty)).toBeUndefined();
     });
 
     it('非空树 + hint ⇒ counts 与 hint 同时给', () => {
-        const src: UnitsContextSource = {
-            units: [{ id: 'u1', requirement: '需求一', status: 'open', seq: 1 }],
+        const src: RequirementsContextSource = {
+            requirements: [{ id: 'u1', requirement: '需求一', status: 'open', seq: 1 }],
             batches: [],
         };
-        const value = unitsSummaryValue(src, '有新发言');
+        const value = requirementsSummaryValue(src, '有新发言');
         expect(value?.hint).toBe('有新发言');
         expect(value?.counts).toEqual({ open: 1, done: 0, closed: 0 });
     });
 
     it('batches 节：只列未完成批（prep / active），已收的批不进上下文', () => {
-        const src: UnitsContextSource = {
-            units: [{ id: 'u1', requirement: '需求一', status: 'done', seq: 1 }],
+        const src: RequirementsContextSource = {
+            requirements: [{ id: 'u1', requirement: '需求一', status: 'done', seq: 1 }],
             batches: [
                 {
                     id: '1',

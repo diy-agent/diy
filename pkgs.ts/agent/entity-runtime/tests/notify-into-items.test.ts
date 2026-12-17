@@ -3,7 +3,7 @@
 // 为什么：`notify` 决定这条消息进模型信封时落 `notify:` 段还是 `chat:` 段。
 // 「账本新增了一条需求」配成 chat，模型会读成「用户叫我加一条需求」并真的去开工。
 //
-// 实测生产库：item 带 notify 的 **0 条**，entry 带 notify 的 **145 条**（journal 70 / units 74）。
+// 实测生产库：item 带 notify 的 **0 条**，entry 带 notify 的 **145 条**（journal 70 / requirements 74）。
 // 读端要从 items 重建 room_entries 之前，必须先把这 145 条补上。
 //
 // 四条判据：
@@ -49,13 +49,13 @@ function seed(): void {
     // 两条 say：一条带 notify（有对应 item），一条带 notify（无对应 item），
     // 再加一条 item 已经自带 notify 的（新代码形状）
     const insertEntry = db.prepare('INSERT INTO room_entries (entity_id, seq, at, entry) VALUES (?,?,?,?)');
-    insertEntry.run('chat:a', 1, 1000, JSON.stringify({ kind: 'say', messageId: 'u-1', text: '账本新增', notify: { kind: 'units', text: '账本新增：x' } }));
+    insertEntry.run('chat:a', 1, 1000, JSON.stringify({ kind: 'say', messageId: 'u-1', text: '账本新增', notify: { kind: 'requirements', text: '账本新增：x' } }));
     insertEntry.run('chat:a', 2, 2000, JSON.stringify({ kind: 'say', messageId: 'u-orphan', text: '没有 item', notify: { kind: 'journal', text: '日志' } }));
-    insertEntry.run('chat:a', 3, 3000, JSON.stringify({ kind: 'say', messageId: 'u-3', text: '已经带了', notify: { kind: 'units', text: '新的' } }));
+    insertEntry.run('chat:a', 3, 3000, JSON.stringify({ kind: 'say', messageId: 'u-3', text: '已经带了', notify: { kind: 'requirements', text: '新的' } }));
 
     const insertItem = db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
     insertItem.run('chat:a', JSON.stringify({ id: 'u-1', type: 'chat', data: { text: '账本新增' } }), 1000);
-    insertItem.run('chat:a', JSON.stringify({ id: 'u-3', type: 'chat', data: { text: '已经带了' }, notify: { kind: 'units', text: '旧的' } }), 3000);
+    insertItem.run('chat:a', JSON.stringify({ id: 'u-3', type: 'chat', data: { text: '已经带了' }, notify: { kind: 'requirements', text: '旧的' } }), 3000);
 }
 
 beforeEach(() => {
@@ -84,7 +84,7 @@ describe('notify-into-items 迁移', () => {
         expect(migration.plan.rows(rt)).toBe(1); // 只有 u-1 需要补（u-3 已有，u-orphan 无 item）
         migration.up(rt);
 
-        expect(itemOf('u-1')?.['notify']).toEqual({ kind: 'units', text: '账本新增：x' });
+        expect(itemOf('u-1')?.['notify']).toEqual({ kind: 'requirements', text: '账本新增：x' });
         expect(migration.done(rt)).toBe(true);
     });
 
@@ -95,8 +95,8 @@ describe('notify-into-items 迁移', () => {
         expect(migration?.plan.rows(rt)).toBe(0);
         migration?.up(rt);
         // 已有的（u-3）保持原值，没被 entry 上的覆盖
-        expect(itemOf('u-3')?.['notify']).toEqual({ kind: 'units', text: '旧的' });
-        expect(itemOf('u-1')?.['notify']).toEqual({ kind: 'units', text: '账本新增：x' });
+        expect(itemOf('u-3')?.['notify']).toEqual({ kind: 'requirements', text: '旧的' });
+        expect(itemOf('u-1')?.['notify']).toEqual({ kind: 'requirements', text: '账本新增：x' });
     });
 
     it('没有对应 item 的条目跳过，不报错也不写', () => {

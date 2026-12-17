@@ -1,13 +1,13 @@
-// unitLocate —— 「把 UI 定位到某条需求」的跨组件信号（2026-12-12）
+// requirementLocate —— 「把 UI 定位到某条需求」的跨组件信号（2026-12-12）
 //
-// 用户 2026-12-12：点正文里的 `#41` **不要改状态**（不调 units.focus），只把界面定位到
+// 用户 2026-12-12：点正文里的 `#41` **不要改状态**（不调 requirements.focus），只把界面定位到
 // 账本里那一条。正文在 Markdown 里、账本在左栏的「目标」视图，两边没有父子关系，
 // 所以用一个 DOM 事件传话（与 `setPathRefOpener` 一样是模块级单例，不引 store）。
 //
-// 接收方（`UnitBoardView`）负责滚动 + 短暂高亮；没人接时什么也不发生（不报错）。
+// 接收方（`RequirementBoardView`）负责滚动 + 短暂高亮；没人接时什么也不发生（不报错）。
 
 /** 可定位的目标（与 workbench-shell 的 `LocateTarget` 同构；不 import 它避免包依赖倒挂） */
-export type LocateTarget = { kind: 'unit' | 'task'; id: string };
+export type LocateTarget = { kind: 'requirement' | 'task'; id: string };
 
 /**
  * 宿主注入的定位器（2026-12-12 用户：`window` 事件对插件太粗糙）。
@@ -22,24 +22,24 @@ export function setLocator(fn: ((target: LocateTarget) => boolean) | undefined):
     locator = fn;
 }
 
-export const LOCATE_UNIT_EVENT = 'diy2:locate-unit';
+export const LOCATE_REQUIREMENT_EVENT = 'diy2:locate-requirement';
 
 /** 请界面把某条需求滚到可见处并闪一下 */
-export function locateUnit(unitId: string): void {
-    if (locator?.({ kind: 'unit', id: unitId }) === true) return;
+export function locateRequirement(requirementId: string): void {
+    if (locator?.({ kind: 'requirement', id: requirementId }) === true) return;
     if (typeof window === 'undefined') return;
-    window.dispatchEvent(new CustomEvent(LOCATE_UNIT_EVENT, { detail: unitId }));
+    window.dispatchEvent(new CustomEvent(LOCATE_REQUIREMENT_EVENT, { detail: requirementId }));
 }
 
 /** 订阅定位请求；返回取消订阅 */
-export function onLocateUnit(handler: (unitId: string) => void): () => void {
+export function onLocateRequirement(handler: (requirementId: string) => void): () => void {
     if (typeof window === 'undefined') return () => {};
     const listener = (event: Event): void => {
         const detail = (event as CustomEvent<string>).detail;
         if (typeof detail === 'string' && detail !== '') handler(detail);
     };
-    window.addEventListener(LOCATE_UNIT_EVENT, listener);
-    return () => window.removeEventListener(LOCATE_UNIT_EVENT, listener);
+    window.addEventListener(LOCATE_REQUIREMENT_EVENT, listener);
+    return () => window.removeEventListener(LOCATE_REQUIREMENT_EVENT, listener);
 }
 
 export const LOCATE_TASK_EVENT = 'diy2:locate-task';

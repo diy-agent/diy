@@ -136,7 +136,7 @@ export type TimelinePart =
            *
            * 为什么必须带着走（2026-11-27）：失败的工具常常**没有 result**
            * （模型入参是坏 JSON 时连结果是空的），只靠 `state: 'error'` 界面上只能显示一个
-           * 「失败 unit_update」—— 到底为什么失败，人得去翻 session_state。
+           * 「失败 requirement_upsert」—— 到底为什么失败，人得去翻 session_state。
            */
           error?: { message: string };
           /**

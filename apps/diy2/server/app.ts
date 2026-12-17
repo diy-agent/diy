@@ -74,7 +74,7 @@ import {
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
-import { batchesContextText, sourceQuotesOf, unitBoard, withSourceQuotes } from '@diy-agent/work';
+import { batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
 import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
@@ -760,7 +760,7 @@ function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
     };
     // 压缩账**不落这里**：它是会话级的（每个 bot 一份 `sessions/<chat>__<bot>.jsonl`），
     // 由 `TurnEngine` 自己写 `type:'compact'` 记录（见 entity-runtime/turn-engine.ts）。
-    // 房间的 events 表只放「房间里发生的事」（unit / artifact / journal），
+    // 房间的 events 表只放「房间里发生的事」（requirement / artifact / journal），
     // 把每次压缩塞进去会让它变成运维流水，且丢掉「是哪个 bot 的会话」。
     log.info(`压缩 ${bot.name} @${chatId}`, fields);
 }
@@ -1832,13 +1832,13 @@ export async function createDiy2App(opts: {
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
 
     /**
-     * 任务的需求账本视图：`unitBoard` + 当前批次。
+     * 任务的需求账本视图：`requirementBoard` + 当前批次。
      *
-     * 为什么收成一个函数：`units.get / list / text` 三条 RPC 都要同一份推导 ——
+     * 为什么收成一个函数：`requirements.get / list / text` 三条 RPC 都要同一份推导 ——
      * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
      * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
-    const boardOf = (taskId: string) => unitBoard(store.listUnits(taskId), store.activeBatchOf(taskId));
+    const boardOf = (taskId: string) => requirementBoard(store.listRequirements(taskId), store.activeBatchOf(taskId));
 
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
@@ -2694,8 +2694,8 @@ export async function createDiy2App(opts: {
                 },
             },
             /**
-             * 任务的**需求账本树**（只读）。writer 只有 agent 的 `unit_*` 工具，
-             * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `unitBoard`（同一份纯函数）。
+             * 任务的**需求账本树**（只读）。writer 只有 agent 的 `requirement_*` 工具，
+             * 界面是旁观者的窗口 —— 想改就在聊天里说。推导在 `requirementBoard`（同一份纯函数）。
              */
             /**
              * 工作流（2026-12-01）：从目标启动一次运行 / 查实例 / 看当前位置。
@@ -2719,7 +2719,7 @@ export async function createDiy2App(opts: {
                     return skillsOfCwd(cwd);
                 },
             },
-            units: {
+            requirements: {
                 /**
                  * 一条需求的**全貌**：需求本身 + 挂在它上面的决策/其它日志。
                  *
@@ -2728,18 +2728,18 @@ export async function createDiy2App(opts: {
                  */
                 get: async ({ input }) => {
                     const board = boardOf(input.id);
-                    const row = board.rows.find((item) => item.id === input.unit);
-                    if (row === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const row = board.rows.find((item) => item.id === input.requirementId);
+                    if (row === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     const sourceItems =
                         row.sourceSeq === undefined
                             ? store.itemsByIds([row.source])
                             : store.itemsBySeqs([row.sourceSeq]);
                     const quotes = sourceQuotesOf(sourceItems);
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
-                    // 决策 / 其它日志：journal 上是 append-only 的，按 unit 过滤就是这条需求的决策清单
-                    const journal = store.journalOf(input.id, 400).filter((entry) => entry.unit === input.unit);
+                    // 决策 / 其它日志：journal 上是 append-only 的，按 requirement 过滤就是这条需求的决策清单
+                    const journal = store.journalOf(input.id, 400).filter((entry) => entry.requirement === input.requirementId);
                     // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
-                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/unitBoardList 钉着）。
+                    // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/requirementBoardList 钉着）。
                     return {
                         need: withQuote ?? row,
                         children: [] as Array<{ id: string; title: string; status: string; accept: string }>,
@@ -2752,10 +2752,10 @@ export async function createDiy2App(opts: {
                  *
                  * 由宿主在落消息时**自动识别**（`recordArtifacts`，见 entity-runtime/artifacts.ts）：
                  * 人说到的地址、agent 跑完 lab 打印的端口、写到 `docs/` 的文档路径都在里面。
-                 * 界面只读 —— 产物归属靠 `unit_id`（当轮 doing 的那条需求），人不需要手动搬。
+                 * 界面只读 —— 产物归属靠 `requirement_id`（当轮 doing 的那条需求），人不需要手动搬。
                  */
                 artifacts: async ({ input }) => {
-                    const rows = store.listArtifacts(input.id, input.unit);
+                    const rows = store.listArtifacts(input.id, input.requirementId);
                     return { rows };
                 },
                 /**
@@ -2783,24 +2783,24 @@ export async function createDiy2App(opts: {
                     return withSourceQuotes(board, sourceQuotesOf(items));
                 },
                 /**
-                 * 模型读到的 `units` 节原文。
+                 * 模型读到的 `requirements` 节原文。
                  *
-                 * 与上下文注入**同一份代码**（`unitsContextText()`）：界面若自己再拼一遍文本，
+                 * 与上下文注入**同一份代码**（`requirementsContextText()`）：界面若自己再拼一遍文本，
                  * 两边迟早在溢出退化 / 哪些条目点名上分叉，而人看这一页恰恰是在核对
                  * 「模型到底读到了什么」。
                  */
                 text: async ({ input }) =>
-                    batchesContextText({ units: store.listUnits(input.id), batches: store.listBatches(input.id) }),
+                    batchesContextText({ requirements: store.listRequirements(input.id), batches: store.listBatches(input.id) }),
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
-                 * `task_units` 与 `task_batches` 的原始行，不补缺省、不做视图投影。
+                 * `work_requirements` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
                  *
                  * 为什么和 `text` 分成两个方法：`text` 是**装配产物**（同一份事实算成
                  * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
                  * 两者混成一个面板，就会把投影当成原文。
                  */
                 storage: async ({ input }) => ({
-                    units: store.listUnits(input.id),
+                    requirements: store.listRequirements(input.id),
                     batches: store.listBatches(input.id),
                 }),
                 /**
@@ -2811,12 +2811,12 @@ export async function createDiy2App(opts: {
                  * todo 勾 / 状态 / 聚焦一概不碰。
                  */
                 setRequirement: async ({ input }) => {
-                    const unit = store.unitOf(input.id, input.unit);
-                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const current = store.requirementOf(input.id, input.requirementId);
+                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     const requirement = input.requirement.trim();
                     if (requirement === '') throw new Error('需求正文不能为空（要删就取消这条）');
-                    // 只动 requirement 一格（plan / todos / 意见都不在 unit 上了，2026-12-13 清了这些列）
-                    store.saveUnit({ taskId: input.id, id: unit.id, requirement, status: unit.status });
+                    // 只动 requirement 一格（plan / todos / 意见都不在 requirement 上了，2026-12-13 清了这些列）
+                    store.saveRequirement({ taskId: input.id, id: current.id, requirement, status: current.status });
                     return { ok: true, requirement };
                 },
                 /**
@@ -2830,13 +2830,13 @@ export async function createDiy2App(opts: {
                  * 人看一眼觉得行就点。事件照发，模型下一轮看得见。
                  */
                 accept: async ({ input }) => {
-                    const unit = store.unitOf(input.id, input.unit);
-                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const current = store.requirementOf(input.id, input.requirementId);
+                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     // 批注归批次（2026-12-13）：单条「完成」不再收批注 —— 批注只在批次卡上收
-                    store.saveUnit({
+                    store.saveRequirement({
                         taskId: input.id,
-                        id: unit.id,
-                        requirement: unit.requirement,
+                        id: current.id,
+                        requirement: current.requirement,
                         status: 'closed',
                     });
                     return { ok: true, status: 'closed' };
@@ -2844,7 +2844,7 @@ export async function createDiy2App(opts: {
                 /**
                  * **整批收**（2026-12-12 用户裁）：同一批里 bot 全勾完、人还没验的，一次收掉。
                  *
-                 * 判据复用 `unitBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
+                 * 判据复用 `requirementBoard().waiting`（与人点单条时看到的那一档完全一致），不另写一套 ——
                  * 两套判据迟早会分叉，而这一页恰恰是人在核对「我说的一批到底指哪几条」。
                  * 没做完 / 已关的原样留着，返回里点名 `skipped`：不静默只收一半。
                  * 不接空串：未分批的条目彼此不相干，一起收等于把一堆活按「没分组」关掉。
@@ -2852,7 +2852,7 @@ export async function createDiy2App(opts: {
                 acceptBatch: async ({ input }) => {
                     // 收批走仓储层那一条（2026-12-12 批次成实体后它按**批号**收）：
                     // todo 没勾完直接报错、requirements 里还 open 的一次关掉、批次变 closed。
-                    // 逐条验收仍走 `units.accept`，这里只是把「点 N 次」变成「点 1 次」。
+                    // 逐条验收仍走 `requirements.accept`，这里只是把「点 N 次」变成「点 1 次」。
                     const result = store.acceptBatch(input.id, input.batch);
                     return { ok: true, batch: result.batch, closed: result.closed };
                 },
@@ -2890,7 +2890,7 @@ export async function createDiy2App(opts: {
                     },
                     remove: async ({ input }) => ({
                         ok: true,
-                        batch: store.dropBatchRequirement(input.id, input.unit, input.batchId),
+                        batch: store.dropBatchRequirement(input.id, input.requirementId, input.batchId),
                     }),
                     close: async ({ input }) => {
                         const id = input.batchId ?? store.activeBatchOf(input.id)?.id;
@@ -2917,18 +2917,18 @@ export async function createDiy2App(opts: {
                 /**
                  * 人自己关闭 / 重开一条（2026-12-09 用户裁「关闭权在人」）。
                  *
-                 * 与 agent 的 `unit_update` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
+                 * 与 agent 的 `requirement_upsert` 分工：那边有「验收没全过不许关」的闸，这边**没有** ——
                  * 人关掉一条没完成的条目，语义就是取消（用户原话：「关闭没有完成的任务本质应该
                  * 就是取消了」），所以不另设 cancelled 状态。
                  */
                 close: async ({ input }) => {
-                    const unit = store.unitOf(input.id, input.unit);
-                    if (unit === undefined) throw new Error(`没有这条需求：${input.unit}`);
+                    const current = store.requirementOf(input.id, input.requirementId);
+                    if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     const closed = input.closed !== false;
-                    store.saveUnit({
+                    store.saveRequirement({
                         taskId: input.id,
-                        id: unit.id,
-                        requirement: unit.requirement,
+                        id: current.id,
+                        requirement: current.requirement,
                         status: closed ? 'closed' : 'open',
                     });
                     return { ok: true, status: closed ? 'closed' : 'open' };

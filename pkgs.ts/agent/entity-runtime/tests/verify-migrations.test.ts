@@ -124,10 +124,10 @@ describe('迁移后自检（verify-migrations）', () => {
         /*
          * 原来这里插一条挂在「不存在的实体」上的 `room_entries` —— 那张表 085 起就退役了，
          * 2026-12-11（u249）删身份表时把那条自检也一并撤掉。改用**还活着**的 error 级判据：
-         * 一条挂在不存在的任务上的 unit（`orphan-task-units`）。
+         * 一条挂在不存在的任务上的 requirement（`orphan-task-requirements`）。
          */
         first.db
-            .prepare('INSERT INTO work_units (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
+            .prepare('INSERT INTO work_requirements (task_id, id, seq, created_at, updated_at) VALUES (?,?,?,?,?)')
             .run('nobody', 'u1', 1, 1, 1);
         first.db.close();
 
@@ -228,7 +228,7 @@ describe('迁移后自检（verify-migrations）', () => {
                         author: { id: 'system', name: '系统', color: '#fff', role: 'system' },
                         text: '账本新增了一条需求',
                         messageId: 'u-notify-1',
-                        notify: { kind: 'units', text: '账本新增了一条需求' },
+                        notify: { kind: 'requirements', text: '账本新增了一条需求' },
                         at,
                     }),
                 );

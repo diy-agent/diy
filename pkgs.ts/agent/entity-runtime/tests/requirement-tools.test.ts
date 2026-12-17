@@ -1,11 +1,11 @@
-// unit-tools.test.ts —— 任务「需求」的 agent 工具（2026-12-16 改名 `requirement_*`，多值操作）。
+// requirement-tools.test.ts —— 任务「需求」的 agent 工具（2026-12-16 改名 `requirement_*`，多值操作）。
 //
 // 用户 2026-12-16 裁（批次为中心）：
-//   · `unit_*` → `requirement_*`（`requirement_upsert` 合并 add/update，一次多条）；
+//   · `requirement_*` → `requirement_*`（`requirement_upsert` 合并 add/update，一次多条）；
 //   · 需求必属某一批：没给 batch 就自动开一批（准备批 prep）；
 //   · 状态三态：open（没做完）/ done（**bot 标注完成**）/ closed（**人验收**，bot 不能标）。
 //
-// 只测工具层契约：id 分配、字段边界、状态推进、事件落点。board 推导在 `units.test.ts`。
+// 只测工具层契约：id 分配、字段边界、状态推进、事件落点。board 推导在 `requirements.test.ts`。
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ function toolOf(tools: ReturnType<typeof buildChatTools>, name: string): Executa
 let dir = '';
 
 beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'diy2-units-'));
+    dir = await mkdtemp(join(tmpdir(), 'diy2-requirements-'));
 });
 
 afterAll(async () => {
@@ -46,12 +46,12 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildChatTools({ cwd: dir, shell: false, units: { store, taskId, ...extra } });
+    const tools = buildChatTools({ cwd: dir, shell: false, requirements: { store, taskId, ...extra } });
     return { store, tools };
 }
 
 describe('requirement 工具面', () => {
-    it('没有 units 落点就没有需求工具（非任务房间）', () => {
+    it('没有 requirements 落点就没有需求工具（非任务房间）', () => {
         const tools = buildChatTools({ cwd: dir, shell: false });
         expect(tools['requirement_upsert']).toBeUndefined();
         expect(tools['requirement_list']).toBeUndefined();
@@ -113,7 +113,7 @@ describe('requirement 工具面', () => {
             items: [{ id: 'u1', status: 'done' }],
         })) as { items: Array<{ id: string; status: string }> };
         expect(done.items[0]?.status).toBe('done');
-        expect(store.unitOf('t1', 'u1')?.status).toBe('done');
+        expect(store.requirementOf('t1', 'u1')?.status).toBe('done');
 
         await expect(
             toolOf(tools, 'requirement_upsert').execute({ items: [{ id: 'u1', status: 'closed' }] }),
@@ -191,7 +191,7 @@ describe('requirement 工具面', () => {
             reason: '这两条不需要了',
         })) as { dropped: string[] };
         expect(dropped.dropped).toEqual(['u1', 'u3']);
-        expect(store.listUnits('t1').map((unit) => unit.id)).toEqual(['u2']);
+        expect(store.listRequirements('t1').map((requirement) => requirement.id)).toEqual(['u2']);
         expect(store.batchOf('t1', '1')?.requirements).toEqual(['u2']);
         const entry = store.journalOf('t1').find((line) => line.text.includes('取消需求'));
         expect(entry?.text).toContain('这两条不需要了');
@@ -210,12 +210,12 @@ describe('帮助文字', () => {
         }
     });
 
-    it('工具描述里不出现已退役的入口（unit_focus / 单条焦点 / unit_history / units.raw）', () => {
+    it('工具描述里不出现已退役的入口（requirement_focus / 单条焦点 / requirement_history / requirements.raw / requirement_update / requirement_add）', () => {
         const { tools } = setup();
         const all = Object.values(tools)
             .map((item) => (item as unknown as { description?: string }).description ?? '')
             .join('\n');
-        for (const gone of ['unit_focus', 'unit_history', 'units.raw', '单条焦点', 'unit_add', 'unit_update']) {
+        for (const gone of ['requirement_focus', 'requirement_history', 'requirements.raw', '单条焦点', 'requirement_update', 'requirement_add']) {
             expect(all).not.toContain(gone);
         }
     });

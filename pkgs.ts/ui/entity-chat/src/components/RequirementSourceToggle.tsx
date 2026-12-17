@@ -1,12 +1,12 @@
-// UnitSourceToggle.tsx —— 任务页「目标」视图标题栏右端的「源码」开关（2026-12-16 用户：
+// RequirementSourceToggle.tsx —— 任务页「目标」视图标题栏右端的「源码」开关（2026-12-16 用户：
 // 源码按钮放到 view 标题栏 —— 不再在视图体内占一行）。
 import { Code2, ListTree } from 'lucide-react';
 import * as React from 'react';
 
-import { useUnitsSource } from '../unitsSource';
+import { useRequirementsSource } from '../requirementsSource';
 
-export function UnitSourceToggle(): React.JSX.Element {
-    const [source, setSource] = useUnitsSource();
+export function RequirementSourceToggle(): React.JSX.Element {
+    const [source, setSource] = useRequirementsSource();
     return (
         <button
             type="button"
