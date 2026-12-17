@@ -365,7 +365,10 @@ export const AssembleGlobalsSchema = z.object({
                 .object({ open: z.number().int(), done: z.number().int(), closed: z.number().int() })
                 .optional()
                 .describe('需求条数（按状态：open / done / closed）'),
-            hint: z.string().optional().describe('账本提醒（B 档）：账本空 / 上一轮有人发言 / 这批复等验收'),
+            hint: z
+                .string()
+                .optional()
+                .describe('账本提醒（B 档）：账本空 / 进行中批还有 open 需求 / 上一轮有人发言 / 这批复等验收'),
         })
         .optional()
         .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),
