@@ -15,7 +15,7 @@
 // 两个数字口径不同（房间里的轮次 vs 实例级进程），合并成一个数之后「为什么亮」说不清，
 // 点进去也不知道该看哪儿。两颗哪怕都是 0 也常显（否则人分不清「没在跑」和「坏了」）。
 
-import { ActiveErrorsGlyph, ActiveJobsGlyph, ChatStatusChips, navigate } from '@diy-agent/entity-chat';
+import { ActiveJobsGlyph, ChatStatusChips, navigate } from '@diy-agent/entity-chat';
 import { CircleDollarSign, LayoutList, Settings } from 'lucide-react';
 
 import { SETTINGS_ADDRESS } from './settings';
@@ -26,12 +26,12 @@ import { USAGE_ADDRESS } from './usage';
 import type { WindowContribution } from '@diy-agent/workbench-shell';
 
 /** 活动区**必须**有的入口（顺序 = 显示顺序）。测试按这份清单钉住，别只改一处。 */
-/** 顺序 = 渲染顺序。`errors` 恒占位（glyph 自己决定显不显），所以也在清单里。 */
+// 2026-12-18 用户：去掉 `errors`（「图标 + 出错 N」）—— 它与 `chat-status` 里那颗
+// 「出错图标 + 数字」（CircleAlert）重复，同一件事在标题栏显示了两遍。
 export const GLOBAL_ACTIVITY_IDS = [
     'chat-status',
     'status',
     'usage',
-    'errors',
     'jobs',
     'theme',
     'settings',
@@ -112,15 +112,6 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                     onClick: () => {
                         togglePage(USAGE_ADDRESS, usage.on);
                     },
-                },
-                {
-                    id: 'errors',
-                    // 有房间上一轮出错时才出现（没有就不占位置）
-                    label: '出错的房间（上一轮失败 / 失联）：点击查看',
-                    glyph: <ActiveErrorsGlyph />,
-                    // 这颗 glyph 自带 Popover + Button：**不能再套一层壳的 button**
-                    // （2026-11-30 实测：漏了它 → console 报 `<button> cannot be a descendant of <button>`）
-                    standalone: true,
                 },
                 {
                     id: 'jobs',

@@ -139,26 +139,20 @@ export function runsOf(parts: readonly TimelinePart[]): Run[] {
 }
 
 /**
- * 一轮回复的展示块：把「过程」（中间叙述文本 + 全部工具调用）收进一个折叠组，
- * 只把**最后一段正文**（答复）露在外面。
+ * 一轮回复的展示块：**文本正文直接露出**，只有文本之间相邻的思考 / 工具 / 压缩收进过程组。
  *
- * 为什么需要（2026-11-29）：一轮回复的 parts 是 text / tool **天然交替**（agent 边想边跑，
- * 「说一句 + 跑一个工具」反复），`runsOf` 只合并「连续同类」，于是被文本隔开的每个工具
- * 各自成单工具块、且文本又独立成段 —— 一个 20 步的轮次会渲染成 40 多块，视觉上极碎。
- * 官方 shadcn v4 的 chain-of-thought（`apps/v4/examples/aria/chain-of-thought-demo.tsx`）
- * 给出的正解就是：**把工具执行整段收进一个可折叠 Trace 组，答复正文独立显示**。
+ * 2026-12-18 用户（参照 dsh）：原来把整轮「中间叙述 + 全部工具」收进一个顶层折叠组
+ * （摘要一行「执行了 N 步」），结果**第一层锁进就把 LLM 的重要文本藏在里面了**。
+ * dsh 的结构是：没有这层总折叠，文本输出直接显示；与文本相邻的多个思考 / 工具事件
+ * 折叠成一个组（展开看事件列表，再展开才到具体事件详情）。
  *
- * diy2 与官方的差异：官方的「过程」是 `reasoning` 类型、和最终 `text` 类型本就分开；
- * diy2 的中间叙述与最终答复都是 `chat`（同一类型），无法在数据层区分。
- * 所以这里用一条**位置规则**（与 Cursor / Claude 的行为一致）：
- *   · 一段连续的 text/tool 里，含工具时 → 最后一段 text 作答复露出，其余（含所有 tool）进过程组；
- *   · 不含工具的纯文本段 → 不折叠，原样作为正文（普通对话不受影响）。
- *
- * `ask` / `error` 是硬边界：它们各自独立成块（提问卡要人点、失败要停在原位），
- * 且把过程段切断 —— 绝不折进过程组里（否则用户看不到提问 / 看不见哪一步失败了）。
+ * 规则：
+ *   · `text` 永远直接成块露出（正文不再被折叠组吞掉）；
+ *   · `reasoning` / `tool` / `compact` 连续相邻时归进同一个 `process` 组；
+ *   · `ask` / `error` 是硬边界：各自独立成块（提问卡要人点、失败要停在原位），并把过程组切断。
  *
  * 压缩结论卡（`compact`）**不是**硬边界：它确实属于这个轮次的一步（2026-12-16 用户），
- * 跟 reasoning / tool 一样归进过程折叠组（组头标「压缩 N 次」，展开看卡）。
+ * 跟 reasoning / tool 一样归进过程组（组头标「压缩 N 次」，展开看卡）。
  */
 export type DisplayBlock =
     | { kind: 'process'; runs: Run[] }
@@ -166,36 +160,14 @@ export type DisplayBlock =
     | { kind: 'ask'; part: TimelinePart & { kind: 'ask' } }
     | { kind: 'error'; message: string; facts?: ErrorFacts };
 
-/** 把一个 text/tool/compact 段切成「过程组 + 末尾答复」；既无工具也无压缩时整段原样露出 */
-function blocksOfSegment(segment: readonly Run[]): DisplayBlock[] {
-    const hasTool = segment.some((run) => run.kind === 'tool');
-    // 压缩也是「过程里的一步」：没工具也要成组（轮首压缩 + 一句话答复的轮次得看得到压缩）
-    const hasCompact = segment.some((run) => run.kind === 'compact');
-    if (!hasTool && !hasCompact) {
-        // 纯文本段：不折叠（普通对话保持原样，不因为这次改动被塞进折叠组）
-        return segment.flatMap((run): DisplayBlock[] => (run.kind === 'text' ? [{ kind: 'text', text: run.text }] : []));
-    }
-    const last = segment.at(-1);
-    // 以正文结尾：最后那段 text 是答复，露出；前面所有（text + tool + compact）进过程组
-    if (last?.kind === 'text') {
-        const process = segment.slice(0, -1);
-        const blocks: DisplayBlock[] = [];
-        if (process.length > 0) blocks.push({ kind: 'process', runs: [...process] });
-        blocks.push({ kind: 'text', text: last.text });
-        return blocks;
-    }
-    // 以工具/压缩结尾（没有收尾正文）：整段进过程组
-    return [{ kind: 'process', runs: [...segment] }];
-}
-
-/** 一轮的 runs → 展示块（过程折叠组 / 答复正文 / 提问 / 失败） */
+/** 一轮的 runs → 展示块（过程组 / 正文 / 提问 / 失败） */
 export function displayOf(runs: readonly Run[]): DisplayBlock[] {
     const blocks: DisplayBlock[] = [];
-    let segment: Run[] = [];
+    let process: Run[] = [];
     const flush = (): void => {
-        if (segment.length === 0) return;
-        blocks.push(...blocksOfSegment(segment));
-        segment = [];
+        if (process.length === 0) return;
+        blocks.push({ kind: 'process', runs: [...process] });
+        process = [];
     };
     for (const run of runs) {
         if (run.kind === 'ask' || run.kind === 'error') {
@@ -212,7 +184,13 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
             );
             continue;
         }
-        segment.push(run);
+        if (run.kind === 'text') {
+            // 文本直接露出：不折进过程组（否则重要对话被第一层锁进藏住）
+            flush();
+            blocks.push({ kind: 'text', text: run.text });
+            continue;
+        }
+        process.push(run);
     }
     flush();
     return blocks;

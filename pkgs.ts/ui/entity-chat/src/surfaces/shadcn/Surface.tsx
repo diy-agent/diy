@@ -318,12 +318,10 @@ function stringify(value: unknown): string {
 }
 
 /**
- * 一轮回复的「过程」：中间叙述文本 + 全部工具调用，收进一个官方 Trace 折叠组。
+ * 文本之间相邻的「过程」：思考 + 工具调用 + 压缩卡，收进一个 Trace 折叠组。
  *
- * 这是对话碎片化的正解（2026-11-29，参照官方 shadcn v4
- * `apps/v4/examples/aria/chain-of-thought-demo.tsx`）：agent 边想边跑，「说一句 + 跑一个工具」
- * 反复，老渲染下每次工具各自成块、文本又独立成段 = 一片碎片。这里把整段过程收进一个可
- * 折叠的 Trace（摘要一行「执行了 N 步」），展开才看每步；末尾答复由外层单独露出。
+ * 2026-12-18 用户（参照 dsh）：**文本正文由外层直接露出**，不再有包住整轮的总折叠；
+ * 相邻的思考 / 工具事件才归成一组（展开看事件列表，再展开单个事件看详情）。
  * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
  */
 function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; chatId?: string }) {
@@ -334,18 +332,24 @@ function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; cha
     const tools = runs.flatMap((run) => (run.kind === 'tool' ? run.tools : []));
     const running = live ? tools.filter((tool) => TOOL_STATUS[tool.state] === 'running').length : 0;
     const failed = tools.filter((tool) => TOOL_STATUS[tool.state] === 'error').length;
-    // 摘要说清发生了多少、「几步」按工具调用数算（中间文本不算一步，它就是过程本身）。
+    // 摘要说清发生了多少、「几步」按工具调用数算。
     // 压缩结论卡也算过程里的一步（2026-12-16 用户）：不计入步骤数，在组头标「压缩 N 次」。
     const steps = tools.length;
+    const thinks = runs.filter((run) => run.kind === 'reasoning').length;
     const compacts = runs.filter((run) => run.kind === 'compact').length;
-    const base =
-        running > 0
-            ? `正在执行 ${steps} 步…`
-            : failed > 0
-              ? `执行了 ${steps} 步（${failed} 步失败）`
-              : `执行了 ${steps} 步`;
-    const summary =
-        compacts === 0 ? base : steps === 0 ? `压缩 ${compacts} 次` : `${base} · 压缩 ${compacts} 次`;
+    const parts: string[] = [];
+    if (steps > 0) {
+        parts.push(
+            running > 0
+                ? `正在执行 ${steps} 步…`
+                : failed > 0
+                  ? `执行了 ${steps} 步（${failed} 步失败）`
+                  : `执行了 ${steps} 步`,
+        );
+    }
+    if (thinks > 0) parts.push(steps === 0 && live === true ? '正在思考…' : `思考 ${thinks} 段`);
+    if (compacts > 0) parts.push(`压缩 ${compacts} 次`);
+    const summary = parts.join(' · ');
     return (
         <Trace className="my-1">
             <TraceCollapsible open={open} onOpenChange={setUserOpen}>
