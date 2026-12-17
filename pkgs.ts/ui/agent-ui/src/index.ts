@@ -22,6 +22,14 @@ export {
 export { useAgent, useAgentAction, useAgentState, type UseAgentResult } from './hooks';
 export { AgentChat, type AgentChatProps, type AgentChatSlots } from './chat';
 export {
+    AgentComposer,
+    isSubmitKey,
+    useComposer,
+    type AgentComposerProps,
+    type ComposerOptions,
+    type ComposerState,
+} from './composer';
+export {
     clearFenceRenderers,
     getFenceRenderer,
     registerFenceRenderer,
