@@ -45,7 +45,10 @@ const rows: TurnRequestView[] = [
     requestRow({ id: 4, at: 4, cost: null, turn: 2, step: 2 }),
 ];
 
-async function renderChart(points: ReturnType<typeof requestCostPoints>): Promise<HTMLElement> {
+async function renderChart(
+    points: ReturnType<typeof requestCostPoints>,
+    useCached = true,
+): Promise<HTMLElement> {
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -56,6 +59,7 @@ async function renderChart(points: ReturnType<typeof requestCostPoints>): Promis
                 compress={{ tokens: 120_000, cached: 0.0007, uncached: 0.036 }}
                 after={{ tokens: 30_000, cached: 0.0002, uncached: 0.009 }}
                 optionLabel="摘要"
+                useCached={useCached}
             />,
         );
     });
@@ -83,33 +87,39 @@ describe('CostForecastChart', () => {
         expect(text).toContain('压缩后');
         expect(text).not.toContain('不压缩');
         const titles = Array.from(container.querySelectorAll('title')).map((node) => node.textContent ?? '');
-        expect(titles.some((title) => title.startsWith('压缩成本 ≈'))).toBe(true);
-        expect(titles.some((title) => title.startsWith('压缩后 ≈'))).toBe(true);
-        // 单值柱高（不是区间）：title 里是单个金额，无「~」
-        expect(titles.find((title) => title.startsWith('压缩成本 ≈'))).not.toContain('~');
-        // 概览行
-        expect(text).toContain('最近 3 个请求');
+        expect(titles.some((title) => title.startsWith('压缩成本'))).toBe(true);
+        expect(titles.some((title) => title.startsWith('压缩后'))).toBe(true);
+        // 单值柱高（不是区间）：title 里是单个金额，无「~」；默认有缓存
+        expect(titles.find((title) => title.startsWith('压缩成本'))).toContain('有缓存');
+        expect(titles.find((title) => title.startsWith('压缩成本'))).toContain('$0.0007');
+        expect(titles.find((title) => title.startsWith('压缩成本'))).not.toContain('~');
+        // 概览行已删（用户：「这个也删了」）；明细改由挂子的 title 提供
+        expect(text).not.toContain('最近 3 个请求');
     });
 
-    it('hover 历史柱：显示实际花费明细（输入/缓存/输出/金额）', async () => {
+    it('无缓存：柱子的单值换 uncached 档', async () => {
+        const container = await renderChart(requestCostPoints(rows), false);
+        const titles = Array.from(container.querySelectorAll('title')).map((node) => node.textContent ?? '');
+        const compressTitle = titles.find((title) => title.startsWith('压缩成本'));
+        expect(compressTitle).toContain('无缓存');
+        expect(compressTitle).toContain('$0.036');
+    });
+
+    it('历史柱 hover tooltip（title）：显示实际花费明细（输入/输出/金额）', async () => {
         const container = await renderChart(requestCostPoints(rows));
-        const firstBar = container.querySelector('rect.fill-chart-1');
-        expect(firstBar).not.toBeNull();
-        await act(async () => {
-            firstBar!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-        });
-        const text = container.textContent ?? '';
-        expect(text).toContain('#1.1');
-        expect(text).toContain('输入 8.0k');
-        expect(text).toContain('输出 500');
-        expect(text).toContain('$0.100');
+        const titles = Array.from(container.querySelectorAll('title')).map((node) => node.textContent ?? '');
+        const first = titles.find((title) => title.includes('#1.1'));
+        expect(first).toBeDefined();
+        expect(first).toContain('输入 8.0k');
+        expect(first).toContain('输出 500');
+        expect(first).toContain('$0.100');
     });
 
     it('没有历史请求：仍画两根预估虚柱，不崩', async () => {
         const container = await renderChart([]);
         expect(container.querySelector('svg')).not.toBeNull();
         expect(container.querySelectorAll('rect.fill-chart-1').length).toBe(0);
-        expect(container.textContent).toContain('还没有历史请求花费');
+        expect(container.textContent).toContain('还没有请求花费');
         expect(container.querySelectorAll('title').length).toBe(2);
     });
 });

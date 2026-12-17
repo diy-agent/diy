@@ -13,8 +13,9 @@
 //   顺序固定：信息区 → 操作区（tab + 内容）→ 底部「运行」。
 //
 // 2026-12-17 用户口径（修订）：摘要的独立 tab 保留，但**核算时不单独显示摘要消耗**；
-// 预估块给两段（单值，不画区间）：**压缩成本预估**与**压缩后成本预估**，再加一张历史
-// **每请求花费柱状图**（纵轴金额坐标 / hover 明细 / 末尾两根虚柱 = 压缩成本与压缩后）。
+// 预估区只留一张历史**每请求花费柱状图**（纵轴金额坐标 / hover 明细 / 末尾两根虚柱
+// = 压缩成本与压缩后）+ 一个开关：开 = 按有缓存（cacheRead 价，默认）/ 关 = 按无缓存（input 全价）。
+// 三个 tab 下的说明段落已删（用户：「这些都删了」）。
 //
 // 2026-12-02 起的口径仍有效：默认不取摘要（= 「找回记忆」tab）；
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
@@ -38,8 +39,8 @@ import {
     PopoverTrigger,
     RadialProgress,
     Slider,
+    Switch,
     Tabs,
-    TabsContent,
     TabsList,
     TabsTrigger,
 } from '@diy-agent/ui-shadcn';
@@ -71,8 +72,8 @@ function estimateTitle(estimate: CompactEstimate, summarize: boolean): string {
             ? '压缩成本 = 写检查点（全上下文）+ 同轮收尾回复（折叠下轮生效，仍是旧全上下文）两次请求输入合计'
             : '压缩成本 = 折叠（纯计算 $0）+ 自查请求 1 次',
         '压缩后成本 = 压缩后下一请求（固定开销 + 折叠说明/摘要 + 保留区）',
-        `显示单值 = 缓存过期（input 全价）档，含峰谷倍率、不含输出 token；命中缓存时：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
-        '缓存时长不可预测：TTL 由上游决定，命中与否差异很大',
+        `开关：开 = 有缓存（cacheRead 价，默认）/ 关 = 无缓存（input 全价）；两档区间：压缩 ${costRangeText(estimate.compress)}、压缩后 ${costRangeText(estimate.after)}`,
+        '已含峰谷倍率、不含输出 token；缓存时长不可预测：TTL 由上游决定',
         '估算口径与真压缩同源，不是 provider 账单',
     ];
     return lines.join('\n');
@@ -84,12 +85,6 @@ function costRangeText(forecast: CompactCostForecast): string {
     const lo = forecast.cached ?? forecast.uncached ?? 0;
     const hi = forecast.uncached ?? forecast.cached ?? 0;
     return `${moneyText(lo)} ~ ${moneyText(hi)}`;
-}
-
-/** 单值成本文本（缓存过期全价档：预算的保守口径）；无价目 = 「—」 */
-function singleCostText(forecast: CompactCostForecast): string {
-    if (forecast.uncached === undefined && forecast.cached === undefined) return '—';
-    return moneyText(forecast.uncached ?? forecast.cached ?? 0);
 }
 
 /** 信息区一行：占用环 + 百分比 + 轮次 / tokens（**不显示名字**，2026-12-16） */
@@ -147,8 +142,10 @@ export function ContextPanel({
     /** 手工压缩保留最近几轮（0 = 压到头）；null = 没拖过 ⇒ 用系统设置的默认保留轮次 */
     const [keepTurns, setKeepTurns] = React.useState<number | null>(null);
     const [estimate, setEstimate] = React.useState<CompactEstimate | null>(null);
-    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开整体成本与两档 */
+    /** 预估默认收起（用户口径：面板里统计类文字喧宾夺主）——点「预估」才展开图表与开关 */
     const [showEstimate, setShowEstimate] = React.useState(false);
+    /** 预估开关：true = 有缓存（cacheRead 价，默认）；false = 无缓存（input 全价） */
+    const [useCached, setUseCached] = React.useState(true);
     /**
      * 压缩按钮的「冷冻期」：点下去后 5 秒内 disable 并显示倒计时。
      *
@@ -355,23 +352,6 @@ export function ContextPanel({
                                     <TabsTrigger value="summary">摘要</TabsTrigger>
                                     <TabsTrigger value="reset">清零</TabsTrigger>
                                 </TabsList>
-
-                                <TabsContent value="recall">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        折叠 + 自查：不调摘要模型，压完发自查指令，让 bot 自己用工具（journal / git / 文件）
-                                        把状态找回来。
-                                    </p>
-                                </TabsContent>
-                                <TabsContent value="summary">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        折叠 + 摘要：先让 bot 读原历史写检查点（多一次 LLM 调用），摘要写进折叠说明。
-                                    </p>
-                                </TabsContent>
-                                <TabsContent value="reset">
-                                    <p className="text-xs leading-relaxed text-muted-foreground">
-                                        彻底截断上下文：不摘要、不发自查指令、不叫醒 bot，下一轮从零开始。
-                                    </p>
-                                </TabsContent>
                             </Tabs>
 
                             {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
@@ -423,23 +403,30 @@ export function ContextPanel({
                                             </button>
                                             {showEstimate && (
                                                 <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
-                                                    {/* 两段预估（单值，不画区间）：压缩成本 + 压缩后成本 */}
-                                                    <div>
-                                                        压缩成本 ≈ {fmt(estimate.compress.tokens)} tok ≈{' '}
-                                                        {singleCostText(estimate.compress)}
-                                                    </div>
-                                                    <div>
-                                                        压缩后成本 ≈ {fmt(estimate.after.tokens)} tok ≈{' '}
-                                                        {singleCostText(estimate.after)}
-                                                    </div>
-                                                    <div className="text-amber-600/80">
-                                                        单值按缓存过期（全价）估；命中缓存会低很多，缓存时长不可预测
+                                                    {/* 预估开关：默认有缓存；关 = 无缓存（全价） */}
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <label
+                                                            className="inline-flex cursor-pointer items-center gap-1.5"
+                                                            title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
+                                                        >
+                                                            <Switch
+                                                                size="sm"
+                                                                checked={useCached}
+                                                                onCheckedChange={(next) => setUseCached(next === true)}
+                                                                aria-label="按有缓存价预估"
+                                                            />
+                                                            <span>{useCached ? '有缓存' : '无缓存'}</span>
+                                                        </label>
+                                                        <span className="text-xs opacity-60">
+                                                            {useCached ? '按命中缓存价' : '按缓存过期全价'}
+                                                        </span>
                                                     </div>
                                                     <CostForecastChart
                                                         requests={requestPoints}
                                                         compress={estimate.compress}
                                                         after={estimate.after}
                                                         optionLabel={summarize ? '摘要' : '找回记忆'}
+                                                        useCached={useCached}
                                                     />
                                                 </div>
                                             )}
