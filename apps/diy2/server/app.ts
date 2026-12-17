@@ -2958,7 +2958,11 @@ export async function createDiy2App(opts: {
                 restore: async ({ input }) => {
                     const current = store.batchOf(input.id, input.batch);
                     if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
+                    if (current.status !== 'closed') {
+                        throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`, {
+                            cause: { code: 'agent/batch-not-closed' },
+                        });
+                    }
                     const batch = store.saveBatch({ taskId: input.id, id: current.id, status: 'prep' });
                     return { ok: true, batch };
                 },
