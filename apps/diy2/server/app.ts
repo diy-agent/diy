@@ -2559,7 +2559,13 @@ export async function createDiy2App(opts: {
                         const bot = actor.bot();
                         if (bot === undefined)
                             throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
-                        const started = actor.startLoop(bot.id, loopMatch[1] ?? 'dev-review', loopMatch[2]!.trim());
+                        const started = await actor.startLoop(
+                            bot.id,
+                            loopMatch[1] ?? 'dev-review',
+                            loopMatch[2]!.trim(),
+                            // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
+                            input.text.trim(),
+                        );
                         if (!started.ok)
                             throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
                         return { ok: true };
