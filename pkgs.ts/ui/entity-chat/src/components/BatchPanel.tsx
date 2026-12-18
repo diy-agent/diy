@@ -13,6 +13,7 @@
 //   · 人的动作只有两个：**验收**（整批）与**给意见**（不满意时写一条批注）。
 import * as React from 'react';
 
+import { useEnterSubmit } from '@diy-agent/agent-ui';
 import {
     Button,
     Collapsible,
@@ -193,6 +194,8 @@ function BatchNotes({
             }
         });
     };
+    // Enter 提交、Shift+Enter 换行；IME 组合态（中文选词回车）不提交
+    const enterSubmit = useEnterSubmit({ onSubmit: submit, multiline: true });
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
@@ -260,15 +263,7 @@ function BatchNotes({
                     <Textarea
                         value={draft}
                         onChange={(event) => setDraft(event.target.value)}
-                        onKeyDown={(event) => {
-                            // IME 组合态（中文选词回车）绝不能提交：否则拼音选词那一下回车会把半截话提交出去
-                            if (event.nativeEvent.isComposing) return;
-                            // Enter 提交、Shift+Enter 换行：这是一句话的意见，不是写文档
-                            if (event.key === 'Enter' && !event.shiftKey) {
-                                event.preventDefault();
-                                submit();
-                            }
-                        }}
+                        {...enterSubmit}
                         rows={2}
                         placeholder="这一批哪里不行？一句话（bot 下一轮看得到；Enter 提交，Shift+Enter 换行）"
                         className="min-h-8 min-w-0 flex-1 resize-y text-xs"
@@ -314,22 +309,15 @@ function NeedEditor({
             if (!ok) setSaving(false);
         });
     };
+    // Esc 取消 / Cmd(Ctrl)+Enter 保存；IME 组合态不触发
+    const enterSubmit = useEnterSubmit({ onSubmit: save, onCancel, modifierOnly: true });
     return (
         <div className="flex min-w-0 flex-1 items-start gap-1">
             <textarea
                 autoFocus
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={(event) => {
-                    if (event.key === 'Escape') {
-                        event.preventDefault();
-                        onCancel();
-                    }
-                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                        event.preventDefault();
-                        save();
-                    }
-                }}
+                {...enterSubmit}
                 rows={2}
                 className="min-h-12 min-w-0 flex-1 resize-y rounded-md border border-input bg-background px-1.5 py-1 text-xs leading-relaxed text-foreground outline-none focus-visible:border-ring"
             />

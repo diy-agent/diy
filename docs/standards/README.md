@@ -43,6 +43,7 @@
 | `error-surface` | 错误的出口是结构化字段，永不靠解析正文 | `errors.md#error-surface` | 靠 review | `scripts/check-standards.mjs` |
 | `ui-tokens` | 任意色值/尺寸绕过语义变量，暗色下只剩你记得的那处是对的 | `ui-tokens.md#ui-tokens` | 棘轮存量 | `scripts/check-ui-tokens.mjs` |
 | `ui-components` | 手写控件 = 一份要单独维护的焦点管理与 aria | `ui-tokens.md#ui-components` | 靠 review | `scripts/check-standards.mjs` |
+| `ui-enter-ime` | 输入框 Enter 提交不判 IME 组合态 = 中文选词的回车把半截话提交了（用户实测 PR #1049） | `ui-tokens.md#ui-enter-ime` | 靠 review | `scripts/check-standards.mjs` |
 | `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
 | `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
@@ -87,6 +88,7 @@ node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
 | 文档 | 管什么 | 与这里的关系 |
 |---|---|---|
 | `DESIGN.md` | UI **该长什么样**（色彩角色、字号、圆角、控件高度、Do&Don't） | 本目录 `ui-tokens.md` 只写**判据与自查**，具体取值以 DESIGN.md 为准 |
+| `docs/ui-inputs.md` | 输入框的键盘提交经验与全仓盘点（Enter / Esc / IME 组合态、公共 hook 用法） | 判据在 `ui-tokens.md#ui-enter-ime`，这里只留操作手册与盘点表 |
 | `.diy/knowledge/`、`AGENTS.md` 链 | 流程与跨领域事实（开工前取哪份、会话怎么开、提交怎么签） | 本目录不重复流程，只留代码规范 |
 | `~/SPECS.md` | 跨领域规范的**索引视图**（人 review 用，住家目录） | 那份是「有哪些规范散在链上」；本目录是「仓内、可被机器查的规范性」。两者不互相复制 |
 | `docs/plans/`（2026-12-16 已全部迁出 → `~/.diy2/docs-archive/plans/`） | 一次任务的方案与结论（带状态、会过期） | 新方案写任务自己的会话目录（`dirs.home` 的 artifacts）；规范定稿才进本目录 |

@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
 import { DIR_SUGGESTIONS, chatTitle, type Chat } from '../model';
@@ -148,6 +149,8 @@ export function CreateTaskDialog({
                 setBusy(false);
             });
     };
+    // Enter 提交；IME 组合态（中文选词上屏）的回车不触发 —— 否则拼音打完按回车就把任务建出来了
+    const enterSubmit = useEnterSubmit({ onSubmit: submit });
 
     return (
         <Modal title={`在「${chatTitle(project)}」下新建任务`} onClose={onClose}>
@@ -159,12 +162,7 @@ export function CreateTaskDialog({
                         value={name}
                         onChange={(event) => setName(event.target.value)}
                         onFocus={(event) => event.currentTarget.select()}
-                        onKeyDown={(event) => {
-                            // 中文输入法组合态的回车是「选词上屏」，不是「提交」——
-                            // 不判这一条，拼音打完按回车就会直接把任务建出来（用户实测报的就是这个）。
-                            if (event.nativeEvent.isComposing) return;
-                            if (event.key === 'Enter') submit();
-                        }}
+                        {...enterSubmit}
                         placeholder="要做到什么程度算完成…"
                         className="w-full rounded-lg border bg-card px-2 py-1.5 outline-none"
                     />
