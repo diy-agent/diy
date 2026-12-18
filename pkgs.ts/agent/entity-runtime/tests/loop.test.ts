@@ -1,0 +1,253 @@
+// loop.test.ts —— 单 Agent Orchestrator 的 LoopHost（宿主驱动 while 循环）。
+//
+// 锁四件事：
+//   1. dev-review 正常路径：开发 → review fail → 修复 → review pass → 交付 → complete（每轮一个 turn，同一 session）；
+//   2. 一轮结束没给 loop_report → blocked（不盲续）；
+//   3. 同一步两个 loop_report → 只受理一份（只推进一轮）；
+//   4. 崩溃恢复：排好的下一轮 pending delivery 在重启清单里 → recover 重新起轮，notice 里的 loop 状态与 notify 还原。
+
+import { tmpdir } from 'node:os';
+import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
+import { MockLanguageModelV3 } from 'ai/test';
+import { load } from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+import { LOOP_REPORT_TOOL } from '@diy-agent/chat-tools';
+import { BOT_A, HUMAN, makeChat, waitFor, type Harness } from './support/harness';
+
+const usage: LanguageModelV3Usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 5, text: 5, reasoning: 0 },
+};
+
+function stream(parts: LanguageModelV3StreamPart[]): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            start(controller) {
+                for (const part of parts) controller.enqueue(part);
+                controller.close();
+            },
+        }),
+    };
+}
+
+function sayAndStop(text: string): LanguageModelV3StreamResult {
+    return stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: text },
+        { type: 'text-end', id: 't' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage },
+    ]);
+}
+
+function toolCalls(calls: Array<{ id: string; name: string; input: unknown }>): LanguageModelV3StreamResult {
+    const parts: LanguageModelV3StreamPart[] = [{ type: 'stream-start', warnings: [] }];
+    for (const call of calls) {
+        const input = JSON.stringify(call.input);
+        parts.push(
+            { type: 'tool-input-start', id: call.id, toolName: call.name },
+            { type: 'tool-input-delta', id: call.id, delta: input },
+            { type: 'tool-input-end', id: call.id },
+            { type: 'tool-call', toolCallId: call.id, toolName: call.name, input },
+        );
+    }
+    parts.push({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage });
+    return stream(parts);
+}
+
+function loopReport(input: Record<string, unknown>): LanguageModelV3StreamResult {
+    return toolCalls([{ id: `r-${String(input['summary']) ?? ''}`, name: LOOP_REPORT_TOOL, input }]);
+}
+
+/** 一条模型调用收到的 user 消息里解析出的 yaml 信封（照 step-next.test 的写法） */
+function envelopesOf(call: MockLanguageModelV3): Array<Record<string, unknown>> {
+    const prompt =
+        (call.doStreamCalls[0] as { prompt?: Array<{ role?: string; content?: unknown }> } | undefined)?.prompt ?? [];
+    const texts = prompt
+        .filter((message) => message.role === 'user')
+        .map((message) => {
+            const content = message.content;
+            if (typeof content === 'string') return content;
+            if (!Array.isArray(content)) return '';
+            return (content as Array<{ type?: string; text?: string }>)
+                .filter((part) => part.type === 'text' && typeof part.text === 'string')
+                .map((part) => part.text as string)
+                .join('');
+        });
+    return texts
+        .map((text) => {
+            try {
+                return load(text) as unknown;
+            } catch {
+                return undefined;
+            }
+        })
+        .filter(
+            (parsed): parsed is Record<string, unknown> =>
+                parsed !== undefined && typeof parsed === 'object' && !Array.isArray(parsed),
+        );
+}
+
+function notices(h: Harness, kind: string) {
+    return h.items().filter((item) => item.type === 'notice' && item.data.kind === kind);
+}
+
+describe('LoopHost × dev-review（宿主驱动的 while）', () => {
+    it('开发 → review fail → 修复 → review pass → 交付 → complete（5 轮、同一 session）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (call !== 0) return sayAndStop('不该多跑');
+                const n = h.modelCalls.length;
+                if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
+                if (n === 2) return loopReport({ status: 'continue', summary: '发现 1 个问题', output: { verdict: 'fail', issues: ['缺测试'] } });
+                if (n === 3) return loopReport({ status: 'continue', summary: '修复完成' });
+                if (n === 4) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 5) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        const started = h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
+        expect(started.ok).toBe(true);
+        await waitFor(
+            () =>
+                notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+
+        // 五轮、五个不同 turnId、都 completed
+        expect(h.modelCalls.length).toBe(5);
+        const starts = h.events.filter((event) => event.kind === 'turn.start');
+        expect(starts.length).toBe(5);
+        expect(new Set(starts.map((event) => (event as { turnId?: string }).turnId)).size).toBe(5);
+        const ends = h.events.filter((event) => event.kind === 'turn.end');
+        expect(ends.map((event) => (event as { reason?: { type?: string } }).reason?.type)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+        ]);
+
+        // 5 条 loop notice（round 1..5，带策略快照）+ 1 条 loop-end(complete)
+        const loopNotices = notices(h, 'loop');
+        expect(loopNotices.map((item) => (item.data.loop as { round?: number } | undefined)?.round)).toEqual([
+            1, 2, 3, 4, 5,
+        ]);
+        expect(notices(h, 'loop-end').map((item) => item.data.outcome)).toEqual(['complete']);
+
+        // 第二轮 prompt：notify 是机器事件 kind=loop，文本是复审话术（不是 chat 人话）
+        const envelopes = envelopesOf(h.modelCalls[1]!);
+        const notify = envelopes.flatMap((p) => (Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : []));
+        expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【复审】'))).toBe(true);
+
+        // 下一轮 prompt 里真的有 loop_report 工具（只给 loop 轮）
+        expect(JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {})).toContain(LOOP_REPORT_TOOL);
+    });
+
+    it('一轮结束没给 loop_report → blocked（不盲续）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => sayAndStop('我只说了一句话'),
+        });
+        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
+            15_000,
+        );
+        expect(h.modelCalls.length).toBe(1);
+        expect(notices(h, 'loop').length).toBe(1);
+        expect(String(notices(h, 'loop-end')[0]!.data.text)).toContain('loop_report');
+    });
+
+    it('同一步两个 loop_report ⇒ 只受理一份（只推进一轮）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (call !== 0) return sayAndStop('不该多跑');
+                const n = h.modelCalls.length;
+                if (n === 1) {
+                    return toolCalls([
+                        { id: 'a', name: LOOP_REPORT_TOOL, input: { status: 'continue', summary: '第一份' } },
+                        { id: 'b', name: LOOP_REPORT_TOOL, input: { status: 'continue', summary: '第二份' } },
+                    ]);
+                }
+                if (n === 2) return loopReport({ status: 'continue', summary: '通过', output: { verdict: 'pass' } });
+                if (n === 3) return loopReport({ status: 'continue', summary: '完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        expect(h.modelCalls.length).toBe(3); // dev → review → deliver（没被第二份报告多推一轮）
+    });
+
+    it('崩溃恢复：pending delivery 在清单里，recover 重起该轮并还原 loop 状态（notify: loop）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (call !== 0) return sayAndStop('不该多跑');
+                const n = h.modelCalls.length;
+                if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
+                if (n === 2) return loopReport({ status: 'continue', summary: '通过', output: { verdict: 'pass' } });
+                if (n === 3) return loopReport({ status: 'continue', summary: '完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+
+        // 造「崩在第 1 轮投递还 pending」：把第 1 轮 loop notice 的投递退回 pending
+        const first = notices(h, 'loop')[0]!;
+        const delivery = h.store.listDeliveries(h.spec.id).find((d) => d.messageId === first.id)!;
+        h.store.setDelivery({
+            chatId: h.spec.id,
+            messageId: first.id,
+            botId: delivery.botId,
+            state: 'pending',
+        });
+        expect(h.store.interruptedByChat(Date.now() + 10)[h.spec.id]).toBeGreaterThanOrEqual(1);
+
+        const restarted = makeChat({
+            store: h.store,
+            spec: h.spec,
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => loopReport({ status: 'blocked', summary: '需要人介入' }),
+        });
+        void restarted.chat.recover();
+        await waitFor(() => restarted.modelCalls.length >= 1, 15_000);
+        await waitFor(() => !restarted.chat.busy(), 15_000);
+
+        // 恢复的这轮：notify 是 kind=loop（第 1 轮开发话术），有 loop_report 工具
+        const envelopes = envelopesOf(restarted.modelCalls[0]!);
+        const notify = envelopes.flatMap((p) =>
+            Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : [],
+        );
+        expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【第 1 轮 · 开发】'))).toBe(true);
+        expect(JSON.stringify(restarted.modelCalls[0]!.doStreamCalls[0] ?? {})).toContain(LOOP_REPORT_TOOL);
+
+        // 报告的 blocked 被受理 → 落 loop-end(blocked)
+        const restartedItems = h.store.itemsOf(h.spec.id);
+        expect(
+            restartedItems.some(
+                (item) => item.type === 'notice' && item.data.kind === 'loop-end' && item.data.outcome === 'blocked',
+            ),
+        ).toBe(true);
+    });
+});

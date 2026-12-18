@@ -28,6 +28,7 @@ import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
+import { devReviewPolicy } from '@diy-agent/orchestrator';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -632,6 +633,8 @@ function botOf(spec: Chat): BotRuntime {
             buildTools: buildChatTools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
             stopWhen: chatToolsStopWhen,
+            // 单 Agent loop 的策略表（id → LoopPolicy）；/loop:<id> 按它起循环
+            loopPolicies: { 'dev-review': devReviewPolicy },
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -2364,6 +2367,18 @@ export async function createDiy2App(opts: {
                 },
                 chat: async ({ input }) => {
                     const actor = requireBot(input.id);
+                    // `/loop:<策略> <任务>`：宿主驱动的 while 循环（第一版只有 dev-review）；
+                    // 不按普通消息投：直接由 LoopHost 起第 1 轮（后续每轮由策略决定）
+                    const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
+                    if (loopMatch !== null) {
+                        const bot = actor.bot();
+                        if (bot === undefined)
+                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                        const started = actor.startLoop(bot.id, loopMatch[1] ?? 'dev-review', loopMatch[2]!.trim());
+                        if (!started.ok)
+                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                        return { ok: true };
+                    }
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
