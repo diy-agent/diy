@@ -720,7 +720,7 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
         () => yamlOfValue(Object.fromEntries(Object.entries(attrs).filter(([key]) => !key.startsWith('session.')))),
         [attrs],
     );
-    return <CodePane text={yaml} empty="（这一步没有属性）" />;
+    return <CodePane text={yaml} empty="（这一步没有属性）" yaml />;
 }
 
 /**
@@ -1144,7 +1144,7 @@ function SystemReconcile({
                 </button>
             </div>
             {!open || rawSystem === undefined || localSystem === undefined ? null : (
-                <SideBySideDiff before={localSystem} after={rawSystem} height="max-h-96" />
+                <SideBySideDiff before={localSystem} after={rawSystem} height="max-h-96" yaml />
             )}
         </div>
     );

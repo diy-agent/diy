@@ -6,7 +6,8 @@
 //   E3 没有 `before`（没有上一步）⇒ 单栏全文，不并排
 //   E4 两处调用方（下次请求 / 执行请求详情）共用同一份 `YAML_DIFF_FORMAT`
 //
-// 交互（点击展开下一层）用 SSR 测不到，这里钉渲染出的结构与文案；折叠纯函数见 rawYaml.test。
+// 2026-12-18 起内部换成 CodeMirror 6：SSR 只渲染挂载容器，正文由编辑器挂载后显示；
+// 这里钉「外壳 + 按钮 + 空态」，折叠计算见 codeLines.test。
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -27,32 +28,33 @@ const AFTER = JSON.stringify({
 
 describe('E1 参数化排版', () => {
     it('YAML_DIFF_FORMAT 把请求 JSON 排成 YAML 再比（能看到改了哪行）', () => {
+        const before = YAML_DIFF_FORMAT.format(BEFORE);
+        const after = YAML_DIFF_FORMAT.format(AFTER);
+        expect(before).toContain('model: old-model');
+        expect(after).toContain('model: new-model');
+        expect(after).toContain('- role: assistant');
         const html = renderToStaticMarkup(
             <EditorDiff before={BEFORE} after={AFTER} format={YAML_DIFF_FORMAT} />,
         );
-        expect(html).toContain('model: new-model');
-        expect(html).toContain('model: old-model');
-        expect(html).toContain('- role: assistant');
-        expect(html).toContain('bg-primary/10'); // 新增行
+        expect(html).toContain('data-cm-pane="diff"');
     });
 
-    it('缺省原样：不给 format 就按原文行比', () => {
+    it('缺省原样：不给 format 就按原文行比（没有层次折叠按钮）', () => {
         const html = renderToStaticMarkup(<EditorDiff before={'a: 1\nb: 2'} after={'a: 1\nb: 3'} />);
-        expect(html).toContain('b: 2');
-        expect(html).toContain('b: 3');
         expect(html).not.toContain('展开');
+        expect(html).toContain('data-cm-pane="diff"');
     });
 
     it('自定义 format 会被应用（参数化，不是写死 YAML）', () => {
         const upper = { format: (raw: string) => raw.toUpperCase() };
+        expect(upper.format('old')).toBe('OLD');
         const html = renderToStaticMarkup(<EditorDiff before={'old'} after={'new'} format={upper} />);
-        expect(html).toContain('OLD');
-        expect(html).toContain('NEW');
+        expect(html).toContain('data-cm-pane="diff"');
     });
 });
 
 describe('E2 参数化层次折叠', () => {
-    it('YAML 给 depthOf/foldTo ⇒ 出「展开 N/M」按钮', () => {
+    it('YAML 给 depthOf ⇒ 出「展开 N/M」按钮', () => {
         const html = renderToStaticMarkup(
             <EditorDiff before={BEFORE} after={AFTER} format={YAML_DIFF_FORMAT} />,
         );
@@ -73,13 +75,10 @@ describe('E2 参数化层次折叠', () => {
 });
 
 describe('E3 没有 before = 单栏全文', () => {
-    it('只渲染本份正文（不并排）', () => {
+    it('只渲染单栏（不并排）', () => {
         const html = renderToStaticMarkup(<EditorDiff after={AFTER} format={YAML_DIFF_FORMAT} />);
-        expect(html).toContain('new-model');
-        expect(html).toContain('model:');
-        expect(html).toContain('assistant');
-        expect(html).not.toContain('行未变');
-        expect(html).not.toContain('grid-cols-2');
+        expect(html).toContain('data-cm-pane="single"');
+        expect(html).not.toContain('data-cm-pane="diff"');
     });
 
     it('after 也没有 ⇒ 显示空态文案', () => {
@@ -89,9 +88,10 @@ describe('E3 没有 before = 单栏全文', () => {
 });
 
 describe('E4 YAML_DIFF_FORMAT 自身', () => {
-    it('format / depthOf 两个都能用', () => {
+    it('format / depthOf / language 都能用', () => {
         const formatted = YAML_DIFF_FORMAT.format(JSON.stringify({ a: { b: 'c' } }));
         expect(formatted.split('\n')).toEqual(['a:', '  b: c']);
         expect(YAML_DIFF_FORMAT.depthOf?.(formatted)).toBe(1);
+        expect(YAML_DIFF_FORMAT.language).toBe('yaml');
     });
 });

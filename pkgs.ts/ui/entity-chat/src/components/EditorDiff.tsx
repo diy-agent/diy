@@ -29,12 +29,15 @@ export interface EditorDiffFormat {
     format: (raw: string) => string;
     /** 显示文本的最大层次（0 = 不提供层次折叠） */
     depthOf?: (text: string) => number;
+    /** 编辑器语言（缺省纯文本；yaml 开启 YAML 高亮） */
+    language?: 'yaml';
 }
 
 /** 请求全文的统一排版：JSON → YAML 形状（内部 YAML 接成子节点）+ 按缩进层次折叠 */
 export const YAML_DIFF_FORMAT: EditorDiffFormat = {
     format: yamlOfRawBody,
     depthOf: yamlMaxDepth,
+    language: 'yaml',
 };
 
 const IDENTITY_FORMAT: EditorDiffFormat = { format: (raw) => raw };
@@ -82,6 +85,7 @@ export function EditorDiff({
     const activeLevel = level === undefined ? maxDepth : Math.min(level, maxDepth);
     // 层次折叠交给显示组件（只折起更深层、不删行，可逐行点折叠标展开）；这里只传层级
     const foldLevel = maxDepth > 0 ? activeLevel : undefined;
+    const yamlMode = format.language === 'yaml';
 
     if (texts.after === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
@@ -101,13 +105,20 @@ export function EditorDiff({
                 </button>
             ) : null}
             {texts.before === undefined ? (
-                <CodePane text={texts.after} empty={empty} height="min-h-0 flex-1" foldLevel={foldLevel} />
+                <CodePane
+                    text={texts.after}
+                    empty={empty}
+                    height="min-h-0 flex-1"
+                    foldLevel={foldLevel}
+                    yaml={yamlMode}
+                />
             ) : (
                 <SideBySideDiff
                     before={texts.before}
                     after={texts.after}
                     height="min-h-0 flex-1"
                     foldLevel={foldLevel}
+                    yaml={yamlMode}
                 />
             )}
         </div>
