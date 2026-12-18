@@ -461,6 +461,10 @@ export type Item =
           data: {
               text: string;
               kind: string;
+              /** `kind: 'loop'`（单 Agent Orchestrator 排的下一轮）：本轮 loop 状态快照（恢复 / 展示用） */
+              loop?: { policyId: string; round: number; state: unknown; humanWatermark: number };
+              /** `kind: 'loop-end'`：循环结局（complete / blocked / handoff；人话原因在 text） */
+              outcome?: string;
               job?: JobNotice;
               /** 压缩请求 / 压缩结论（两态靠内部 kind 区分，与 data.kind 同步） */
               compact?: CompactNotice;

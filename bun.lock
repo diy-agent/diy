@@ -76,6 +76,7 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
@@ -263,6 +264,7 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",
@@ -300,6 +302,14 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/orchestrator": {
+      "name": "@diy-agent/orchestrator",
+      "version": "0.1.0",
+      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -772,6 +782,8 @@
     "@diy-agent/model-runtime": ["@diy-agent/model-runtime@workspace:pkgs.ts/model/runtime"],
 
     "@diy-agent/models-dev-snapshot": ["@diy-agent/models-dev-snapshot@workspace:pkgs.ts/model/models-dev-snapshot"],
+
+    "@diy-agent/orchestrator": ["@diy-agent/orchestrator@workspace:pkgs.ts/agent/orchestrator"],
 
     "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/core/os"],
 

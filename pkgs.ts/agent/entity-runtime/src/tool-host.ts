@@ -180,6 +180,30 @@ export interface NextTurnHost {
     schedule(input: { instruction: string; note?: string }): NextTurnOutcome;
 }
 
+// ── 单 Agent loop（loop_report）───────────────────────────────
+
+/** `loop_report` 的入参（每轮结束前提交的结构化结果；与 `LoopResult` 同形） */
+export interface LoopReportInput {
+    status: 'continue' | 'blocked';
+    summary: string;
+    output?: Record<string, unknown>;
+}
+
+/**
+ * `loop_report` 的受理回执。
+ *
+ * `ok:false` = 「本轮不停」（同一轮已经报过 / 当前不在 loop 轮里）：模型还在这一轮、
+ * 看得到错误可自己收尾；`ok:true` 时 agent 的 stopWhen 让本轮停在报告这一步。
+ */
+export type LoopReportOutcome =
+    | { ok: true; round: number; left: number }
+    | { ok: false; error: string };
+
+/** 宿主回调：loop_report 受理（在工具 execute 里同步算 policy.next + 落下一轮投递） */
+export interface LoopReportHost {
+    report(input: LoopReportInput): LoopReportOutcome;
+}
+
 // ── 装配参数（buildChatTools 的入参）──────────────────────────
 
 export interface ChatJobs {
@@ -271,6 +295,11 @@ export interface ChatToolsOptions {
      * 由房间按成员绑好（受理判据 + notice + 投递都在宿主那一侧）。
      */
     nextTurn?: NextTurnHost;
+    /**
+     * 单 Agent loop 的结构化结果出口（`loop_report` 工具）；不传 = 没这个工具。
+     * 只在 loop 轮里由宿主传入（普通对话不该看到它）。
+     */
+    loopReport?: LoopReportHost;
     /**
      * 投递层截断（只改"发给模型的那一份"，execute 的返回值仍是全文）；可返回 Promise。
      *

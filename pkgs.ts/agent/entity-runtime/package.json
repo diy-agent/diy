@@ -41,6 +41,7 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",

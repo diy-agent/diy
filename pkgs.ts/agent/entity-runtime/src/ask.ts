@@ -370,6 +370,14 @@ export class AskGate {
         return this.pending.size;
     }
 
+    /** 这个成员还有没有挂在等回答的提问（loop 宿主：本轮发了 ask → 停 loop，把人交给人） */
+    hasPendingFor(owner: string): boolean {
+        for (const entry of this.pending.values()) {
+            if (entry.owner === owner) return true;
+        }
+        return false;
+    }
+
     list(): AskRequest[] {
         return [...this.pending.values()].map((entry) => entry.request);
     }

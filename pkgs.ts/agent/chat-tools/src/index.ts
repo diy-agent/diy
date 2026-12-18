@@ -28,7 +28,9 @@ import { skillTool } from './skills';
 import { mountTools } from './mounts';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
-import { stepNextTool, STEP_NEXT_TOOL } from './step-next';
+import { stepNextTool, stepNextStopWhen, STEP_NEXT_TOOL } from './step-next';
+import { loopReportTool, loopReportStopWhen, LOOP_REPORT_TOOL } from './loop-report';
+import type { RunStopWhen } from '@diy-agent/agent';
 import { runCodeTool } from './run-code';
 import { requirementTools } from './requirements';
 import { readImageTool } from './read-image';
@@ -44,6 +46,9 @@ import type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    LoopReportHost,
+    LoopReportInput,
+    LoopReportOutcome,
     NextTurnHost,
     NextTurnOutcome,
     ReadImageOptions,
@@ -62,6 +67,9 @@ export type {
     ChatToolsOptions,
     CompressHost,
     CompressOutcome,
+    LoopReportHost,
+    LoopReportInput,
+    LoopReportOutcome,
     NextTurnHost,
     NextTurnOutcome,
     ReadImageOptions,
@@ -72,6 +80,16 @@ export type {
 };
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 export { STEP_NEXT_TOOL, stepNextStopWhen } from './step-next';
+export { LOOP_REPORT_TOOL, loopReportStopWhen, loopReportTool } from './loop-report';
+
+/**
+ * 装配方注入的停止条件：认两种控制工具（`step_next` 受理 / `loop_report` 受理）。
+ *
+ * 两种模式同一时间只挂一种工具（普通对话挂 none、step_next 模式挂 step_next、loop 模式挂
+ * loop_report），但停止条件只有一个挂点 —— 所以合成一个，不按模式切。
+ */
+export const chatControlStopWhen: RunStopWhen = async (ctx) =>
+    (await stepNextStopWhen(ctx)) || loopReportStopWhen(ctx);
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。
@@ -126,6 +144,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     if (compress !== undefined) extra.compress = compress;
     // 下一轮（step_next）：没给宿主就没有这个工具（测试 / 无房间的场景不该能自己续命）
     if (options.nextTurn !== undefined) extra[STEP_NEXT_TOOL] = stepNextTool(options.nextTurn);
+    // 单 Agent loop 的结果出口（只在 loop 轮里传宿主）
+    if (options.loopReport !== undefined) extra[LOOP_REPORT_TOOL] = loopReportTool(options.loopReport);
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）
     if (options.skills !== undefined) extra.skill = skillTool(options.skills);
