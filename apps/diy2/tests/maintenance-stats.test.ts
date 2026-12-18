@@ -41,8 +41,14 @@ function task(id: string, chronological: MaintenanceRunRecord[]) {
     };
 }
 
-function statsOf(id: string, durationMs: number, status: MaintenanceRunRecord['status'] = 'ok', summary = '清理 N 条') {
-    return maintenanceStatsFromTasks([task(id, [run(status, 1_000, durationMs, summary)])]);
+function statsOf(
+    id: string,
+    durationMs: number,
+    status: MaintenanceRunRecord['status'] = 'ok',
+    summary = '清理 N 条',
+    workerJobIds: readonly string[] = [],
+) {
+    return maintenanceStatsFromTasks([task(id, [run(status, 1_000, durationMs, summary)])], workerJobIds);
 }
 
 describe('maintenanceStatsFromTasks（调度器记录 → 监控口径）', () => {
@@ -92,17 +98,17 @@ describe('healthOf 带 maintenance', () => {
         const warn = healthOf({
             footprint: empty,
             uptimeMs: 5_000, // 刚启动 5 秒：lag 那条会抹平，maintenance 这条不许
-            maintenance: statsOf('retention-content-sweep', 1_200),
+            maintenance: statsOf('content-store-evict', 1_200),
         });
         const warnCheck = warn.checks.find((check) => check.what === 'maintenance');
         expect(warnCheck?.level).toBe('warn');
-        expect(warnCheck?.detail).toContain('retention-content-sweep');
+        expect(warnCheck?.detail).toContain('content-store-evict');
         expect(warnCheck?.detail).toContain('1.2s');
 
         const bad = healthOf({
             footprint: empty,
             uptimeMs: 5_000,
-            maintenance: statsOf('retention-content-sweep', 14_830, 'ok', '清理 26000 条'),
+            maintenance: statsOf('content-store-evict', 14_830, 'ok', '清理 26000 条'),
         });
         const badCheck = bad.checks.find((check) => check.what === 'maintenance');
         expect(badCheck?.level).toBe('bad');
@@ -111,10 +117,25 @@ describe('healthOf 带 maintenance', () => {
         expect(bad.verdict).toBe('bad');
     });
 
+    it('M5b 子进程任务（offMainLoop）慢不报 health —— 它不占主循环；失败仍报 warn', () => {
+        const slowWorker = healthOf({
+            footprint: empty,
+            maintenance: statsOf('retention-content-sweep', 14_830, 'ok', '清完了', ['retention-content-sweep']),
+        });
+        expect(slowWorker.checks.some((check) => check.what === 'maintenance')).toBe(false);
+        expect(slowWorker.verdict).toBe('ok');
+
+        const failedWorker = healthOf({
+            footprint: empty,
+            maintenance: statsOf('retention-content-sweep', 20, 'error', 'worker 挂了', ['retention-content-sweep']),
+        });
+        expect(failedWorker.checks.find((check) => check.what === 'maintenance')?.level).toBe('warn');
+    });
+
     it('M6 最近一次失败 → warn（哪怕耗时不长）；取消不算故障', () => {
         const report = healthOf({
             footprint: empty,
-            maintenance: statsOf('retention-content-sweep', 20, 'error', 'database is locked'),
+            maintenance: statsOf('content-store-evict', 20, 'error', 'database is locked'),
         });
         const check = report.checks.find((item) => item.what === 'maintenance');
         expect(check?.level).toBe('warn');
@@ -122,7 +143,7 @@ describe('healthOf 带 maintenance', () => {
 
         const cancelled = healthOf({
             footprint: empty,
-            maintenance: statsOf('retention-content-sweep', 20_000, 'cancelled', '用户停止'),
+            maintenance: statsOf('content-store-evict', 20_000, 'cancelled', '用户停止'),
         });
         expect(cancelled.checks.some((item) => item.what === 'maintenance')).toBe(false);
         expect(cancelled.verdict).toBe('ok');
