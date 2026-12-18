@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { buildChatTools, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
+import { askStopWhen, buildChatTools, chatToolsStopWhen, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
 
 /** ToolSet 里的 execute 签名带 SDK 参数，测试只喂输入 */
 type Executable = { execute: (input: unknown) => Promise<unknown> };
@@ -112,7 +112,7 @@ describe('房间工具', () => {
         expect(out).toContain(await realpath(dir));
     });
 
-    it('ask 不阻塞：调用后立刻返回回执，提问同时推到界面', async () => {
+    it('ask 停轮等回答：调用后立刻返回回执（回执说明本轮停住），提问同时推到界面', async () => {
         const { AskGate } = await import('../src/ask');
         const seen: Array<{ questions: Array<{ question: string; options?: unknown }> }> = [];
         const gate = new AskGate({ request: (request) => seen.push(request), settle: () => undefined });
@@ -129,9 +129,9 @@ describe('房间工具', () => {
         );
 
         expect(seen.map((request) => request.questions[0]?.question)).toEqual(['先做哪个？']);
-        // 回执告诉模型"发出去了、别等、别自己猜"
+        // 回执告诉模型"发出去了、本轮停在这一步、别自己猜"
         expect(out).toContain('提问已展示给用户');
-        expect(out).toContain('不会阻塞你');
+        expect(out).toContain('本轮已停在这一步');
         // 挂起中，答案还没来
         expect(gate.pendingCount()).toBe(1);
     });
@@ -162,6 +162,37 @@ describe('房间工具', () => {
         expect(gate.answer(askId, { answers: [{ id: 'q1', values: ['test_first'] }] })).toEqual({ ok: true });
         expect(settled).toEqual([{ askId, text: 'test_first', owner: 'chat:1' }]);
         expect(gate.pendingCount()).toBe(0);
+    });
+
+    it('ask_cancel：agent 撤回未结提问（卡片失效、不通知自己），撤回后可重新提问', async () => {
+        const { AskGate } = await import('../src/ask');
+        const settled: Array<{ askId: string; result: unknown }> = [];
+        const gate = new AskGate({
+            request: () => undefined,
+            settle: (request, result) => settled.push({ askId: request.askId, result }),
+        });
+        const tools = buildChatTools({ cwd: dir, shell: false, ask: gate, askOwner: 'chat:1' });
+        await toolOf(tools, 'ask').execute({ question: '先做哪个？' });
+        expect(gate.pendingCount()).toBe(1);
+
+        const out = String(await toolOf(tools, 'ask_cancel').execute({ reason: '信息不够，先查一下' }));
+        expect(out).toContain('已撤回 1 张未结提问');
+        expect(gate.pendingCount()).toBe(0);
+        expect(settled).toEqual([
+            { askId: expect.any(String), result: { cancelled: true, reason: '信息不够，先查一下' } },
+        ]);
+        // 没有未结时再撤：如实说没有
+        expect(String(await toolOf(tools, 'ask_cancel').execute({}))).toContain('当前没有未结的提问');
+    });
+
+    it('askStopWhen：ask 发出提问 → 本轮停在这一步；ask 失败（没问成）→ 不停', () => {
+        const step = (toolName: string, output: unknown) => ({
+            steps: [{ toolResults: [{ toolName, output }] }],
+        });
+        expect(askStopWhen(step('ask', '提问已展示给用户：「选哪个？」') as never)).toBe(true);
+        expect(askStopWhen(step('ask', '没问成：一题都没给') as never)).toBe(false);
+        expect(askStopWhen(step('bash', 'ok') as never)).toBe(false);
+        expect(chatToolsStopWhen(step('ask', '提问已展示给用户：「选哪个？」') as never)).toBe(true);
     });
 
     it('describeAnswer：只填自由输入、什么都没勾，那段文字必须带上（不能变成"没有选任何选项"）', async () => {

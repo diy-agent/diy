@@ -1,10 +1,11 @@
 // ask.ts —— 向用户提问：模型需要人做决定时，把选项/表单推到界面上。
 //
-// **不阻塞**：工具调用立刻拿到「提问已发出」的回执，本轮照常跑完、流照常关闭。
-// 用户之后作答时，回答变成一条**用户消息**投给提问的成员 —— 有 run 在跑就在下一个
-// step 边界注入，没有就开新轮。所以不需要"恢复执行栈"：run 的状态全在 transcript 里。
+// **停轮等回答**（2026-12-18 用户）：`ask` 工具调用会停在 Step 边界（chat-tools 的
+// `askStopWhen` 装配到 `stopWhen`），本轮不再往下跑；工具本身立刻拿到「提问已发出」的回执，
+// 所以不需要"恢复执行栈"——run 的状态全在 transcript 里。用户之后作答时，回答变成一条
+// **用户消息**投给提问的成员 —— 有 run 在跑就在下一个 step 边界注入，没有就开新轮。
 //
-// 为什么不用阻塞式（await 到回答）：那样 run 会一直挂在一个 promise 上，用户在等待期间
+// 为什么不让工具自己 await 到回答：那样 run 会一直挂在一个 promise 上，用户在等待期间
 // 想说别的话都发不进去（steering 只在 step 边界生效，而 step 边界要等 ask 返回）。
 // 唯一的硬约束是"每个 tool call 都必须有 result"，立即返回一样满足。
 //
@@ -16,13 +17,14 @@
 // 与"审批"的区别：这里问的是**决策**（选哪个方案 / 填几个字段），不是"允许不允许"。
 // 放在正文里问容易被大段输出淹掉，所以必须是置顶的选项 / 表单。
 //
-// **一张卡能活多久**（2026-11-22）：到期点不是时间，而是**它所依赖的世界状态换代** ——
-// 提问的成员开启新的一轮（`expireFor`，由 session 的 turn.start 触发）。那时它已经读到新
-// 消息、可能已经重新提问，答案迟到只会把它拽回一个不存在的状态（答案走 say → 又开一轮）。
-// 推论：**每个成员同时最多一张未结**（同一轮里再问一次 = 取代上一张），房间层面仍可以有 N 张
-//（N 个成员各一张）—— 多 bot 会议本来就该有几个人在等你回话。
-// 过期不是"环境没了"：卡片要留痕标「已过期」，并 notifyOwner（它还在原地，没有 tool call
-// 能回填，不告诉它就永远停在「我问了、等回答」）。
+// **一张卡能活多久**（2026-12-18 用户）：**不因新 turn 过期** —— 用户发言 / job 等系统消息
+// 开新轮都不再把未结提问冲掉（以前 turn.start 会调 expireFor，导致只要用户发言就过期）。
+// 未结提问只由这些事收尾：用户作答 / 用户撤回 / **agent 自己撤回或重发**（`ask_cancel` /
+// 新的 ask 取代旧的）/ 容器关闭 / 待答上限淘汰。
+// 提问者仍可以带着这张未结的卡去开新一轮（比如用户说信息不够）——它想让旧问题作废时
+// 自己调 `ask_cancel` 或直接重新 `ask`（后者自动把上一张标成“已被新提问取代”并通知它）。
+// 推论：**每个成员同时最多一张未结**，房间层面仍可以有 N 张（N 个成员各一张）——
+// 多 bot 会议本来就该有几个人在等你回话。
 
 import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from '@diy-agent/agent';
 
@@ -69,9 +71,8 @@ export interface AskResult {
     answer?: AskAnswer;
     cancelled?: boolean;
     /**
-     * 过期（`cancelled` 的一种）：不是环境没了，而是**它依赖的状态翻篇了** ——
-     * 提问者开了新一轮（`expireFor`），或同一个人又提了一次问（`request` 里的取代）。
-     * 界面上要点明（「已过期：它已经继续工作了」），不能混成一句「已失效」。
+     * 过期（`cancelled` 的一种）：同一个人又提了一次问，上一张被新提问取代（`request` 里的取代）。
+     * 界面用「已过期」与普通撤回区分（现在不再因为开新一轮而自动过期）。
      */
     expired?: boolean;
     reason?: string;
@@ -336,21 +337,17 @@ export class AskGate {
     }
 
     /**
-     * 让某个成员的未结提问**过期**：不是"环境没了"，是"它依赖的世界状态翻篇了"。
+     * 提问者**自己撤回**（agent 调 `ask_cancel`）未结提问：只清它的，不通知它自己
+     * （它就是当事模型，工具回执已经告诉它了；再发 quiet 系统消息只会多一条噪音）。
      *
-     * 触发点只有一个：**提问者开启新的一轮**（session 的 `turn.start` → 房间调这里）。
-     * 那一刻它已经读到新消息、可能已经重新提问，这张卡的答案迟到只会把它拽回去
-     * —— 答案走 `settleAsk` 的 say，而 say 一个空闲成员就是真的跑一整轮。
-     *
-     * 与 `cancelFor` 的分工：那条是成员走了（收件人已经没了，通知没意义）；
-     * 这条成员还在原地，而且**没有 tool call 能回填**，不通知就永远停在
-     * 「我问了、等回答」—— 所以 notifyOwner + 卡片留痕。
+     * 与用户点撤回（`cancel`）的区别：用户撤要 `notifyOwner`（让模型知道不用再等）；
+     * agent 自己撤是无通知的。
      */
-    expireFor(owner: string, reason = '提问者已开启新一轮'): number {
+    withdraw(owner: string, reason = '提问已被撤回'): number {
         let count = 0;
         for (const askId of Array.from(this.pending.keys())) {
             if (this.pending.get(askId)?.owner !== owner) continue;
-            if (this.settle(askId, { cancelled: true, expired: true, reason, notifyOwner: true })) count += 1;
+            if (this.settle(askId, { cancelled: true, reason })) count += 1;
         }
         return count;
     }

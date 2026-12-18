@@ -27,7 +27,7 @@ import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
-import { buildChatTools, chatControlStopWhen } from '@diy-agent/chat-tools';
+import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
 import { devReviewPolicy } from '@diy-agent/orchestrator';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
@@ -55,6 +55,7 @@ import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
 import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
+import { maintenanceJobs, timedMaintenanceJob } from './maintenance';
 import { pruneDebugLogs, sweepExecutionRetention, type ExecutionSweepResult } from './retention';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -631,7 +632,7 @@ function botOf(spec: Chat): BotRuntime {
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
             buildTools: buildChatTools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
-            stopWhen: chatControlStopWhen,
+            stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）；/loop:<id> 按它起循环
             loopPolicies: { 'dev-review': devReviewPolicy },
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
@@ -940,10 +941,15 @@ async function resume(): Promise<void> {
     // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
     // 放在续跑之前：续跑时表已经瘦一圈。
     try {
-        const { cleared, dropped } = store.pruneDeliveries({
-            clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
-            dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
-        });
+        const { cleared, dropped } = await timedMaintenanceJob(
+            'delivery_prune',
+            () =>
+                store.pruneDeliveries({
+                    clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
+                    dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
+                }),
+            (result) => `清空 ${result.cleared} 条正文 / 丢弃 ${result.dropped} 行`,
+        );
         if (cleared > 0 || dropped > 0) log.info('清理已完结投递', { cleared, dropped });
     } catch (error) {
         log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
@@ -954,7 +960,11 @@ async function resume(): Promise<void> {
      * 只清自己认识的文件名，认不出来的一律留着。
      */
     try {
-        const pruned = await pruneDebugLogs({ home: config.home });
+        const pruned = await timedMaintenanceJob(
+            'debug_log_prune',
+            () => pruneDebugLogs({ home: config.home }),
+            (result) => `删 ${result.removed} 个文件（${Math.round(result.bytes / 1024 / 1024)}MB）`,
+        );
         if (pruned.removed > 0) {
             log.info('清理过期调试产物', {
                 removed: pruned.removed,
@@ -969,7 +979,12 @@ async function resume(): Promise<void> {
      * 与上面的「按时间保留」互补：那边管「超过 7 天的没价值」，这里管「总共别超过 5GB」。
      */
     try {
-        const swept = await sweepContent(config.home);
+        const swept = await timedMaintenanceJob(
+            'content_sweep',
+            () => sweepContent(config.home),
+            (result) =>
+                `删 ${result.removedDays.length} 天 / ${result.removedBlobs} 个 blob（${Math.round(result.bytes / 1024 / 1024)}MB）`,
+        );
         if (swept.removedDays.length > 0 || swept.removedBlobs > 0) {
             log.info('正文仓滚动淘汰', {
                 days: swept.removedDays,
@@ -1268,6 +1283,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     slowest: slowestSpansOf(500),
                     // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
                     restarts: await restartStats(config.home),
+                    // 系统维护任务耗时（见 ./maintenance）：启动被清理卡住的那一下在这里举手
+                    maintenance: maintenanceJobs(),
                 }),
             );
             return;
@@ -1512,6 +1529,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 footprint: footprintOf(config.home),
                 // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
                 restarts: await restartStats(config.home),
+                // 系统维护任务耗时（见 ./maintenance）
+                maintenance: maintenanceJobs(),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -3403,7 +3422,20 @@ export async function createDiy2App(opts: {
     return {
         handle,
         resume,
-        sweepRetention: () => sweepExecutionRetention({ home: config.home, store, policy: config.retention }),
+        sweepRetention: () =>
+            timedMaintenanceJob(
+                'retention_sweep',
+                () => sweepExecutionRetention({ home: config.home, store, policy: config.retention }),
+                (result) => {
+                    const total =
+                        result.reasoningEntries +
+                        result.reasoningMessages +
+                        result.toolEntries +
+                        result.toolDirsRemoved +
+                        result.legacyTooloutRemoved;
+                    return `清理 ${total} 条（reasoning ${result.reasoningEntries}/${result.reasoningMessages}，tool ${result.toolEntries}，目录 ${result.toolDirsRemoved}，旧 toolout ${result.legacyTooloutRemoved}）`;
+                },
+            ),
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,

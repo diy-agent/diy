@@ -19,7 +19,7 @@ import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from 
 import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
 
 import { workArtifactTool } from './artifacts';
-import { askTool } from './ask';
+import { askCancelTool, askStopWhen, askTool, ASK_CANCEL_TOOL } from './ask';
 import { batchTools } from './batch';
 import { compressTool } from './compress';
 import { capEveryTool } from './delivery';
@@ -81,15 +81,14 @@ export type {
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
 export { STEP_NEXT_TOOL, stepNextStopWhen } from './step-next';
 export { LOOP_REPORT_TOOL, loopReportStopWhen, loopReportTool } from './loop-report';
+export { ASK_CANCEL_TOOL, ASK_TOOL, askCancelTool, askStopWhen } from './ask';
 
 /**
- * 装配方注入的停止条件：认两种控制工具（`step_next` 受理 / `loop_report` 受理）。
- *
- * 两种模式同一时间只挂一种工具（普通对话挂 none、step_next 模式挂 step_next、loop 模式挂
- * loop_report），但停止条件只有一个挂点 —— 所以合成一个，不按模式切。
+ * 房间工具循环的完整停止条件：`step_next` 受理（主动交接下一轮）/ `ask` 发出提问（停下等回答）/
+ * `loop_report` 受理（单 Agent loop 一轮报完）。宿主把它装到 `RunOptions.stopWhen`。
  */
-export const chatControlStopWhen: RunStopWhen = async (ctx) =>
-    (await stepNextStopWhen(ctx)) || loopReportStopWhen(ctx);
+export const chatToolsStopWhen: RunStopWhen = async (context) =>
+    (await stepNextStopWhen(context)) || askStopWhen(context) || loopReportStopWhen(context);
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。
@@ -217,6 +216,8 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
 
     const ask = askTool(options.ask, options.askOwner);
     if (ask !== undefined) extra['ask'] = ask;
+    const askCancel = askCancelTool(options.ask, options.askOwner);
+    if (askCancel !== undefined) extra[ASK_CANCEL_TOOL] = askCancel;
     if (options.onJournal !== undefined) extra['journal'] = journalTool(options.onJournal);
     if (options.requirements !== undefined) Object.assign(extra, requirementTools(options.requirements));
     // 批次（当前工作包）：**批级内容的唯一写入口**（2026-12-12）——requirement 上不再有 plan / todos，

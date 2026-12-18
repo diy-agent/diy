@@ -19,6 +19,7 @@ import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-la
 import type { Footprint } from './health';
 import { budgetsByKind, DATA_BUDGETS } from './health';
 import type { StormStats } from './boot-history';
+import type { MaintenanceJobStats } from './maintenance';
 import { renderMetricsRegistry } from './metrics-registry';
 
 export interface MetricsInfo {
@@ -34,6 +35,8 @@ export interface MetricsInfo {
     readonly footprint?: Footprint | undefined;
     /** 启动史窗口统计（同上，调用方从 `./boot-history` 读）；没有就只少这几条指标 */
     readonly restarts?: StormStats | undefined;
+    /** 系统维护任务账本（`./maintenance`，纯内存）；没有就只少这几条指标 */
+    readonly maintenance?: readonly MaintenanceJobStats[] | undefined;
 }
 
 /** Prometheus 文本格式的标签值转义 */
@@ -243,6 +246,56 @@ function restartLines(stats: StormStats | undefined): string[] {
     return lines;
 }
 
+/**
+ * 系统维护任务（2026-12-18）：把「启动 / 定时的清理跑了多久」变成能画在图上的量。
+ *
+ * 为什么要有：retention sweep 在 660MB 库上实测 14.8s，而 lag 图里它只是一个
+ * 「刚启动 60s 内不计」的启动尖峰 —— 图上根本看不到。这几个指标按任务名（低基数）出线。
+ */
+function maintenanceLines(jobs: readonly MaintenanceJobStats[] | undefined): string[] {
+    if (jobs === undefined || jobs.length === 0) return [];
+    const lines: string[] = [];
+    for (const job of jobs) {
+        lines.push(
+            gauge(
+                'diy2_maintenance_job_duration_seconds',
+                '系统维护任务最近一次耗时（秒）',
+                job.lastDurationMs / 1000,
+                { job: job.job },
+            ),
+        );
+        lines.push(
+            gauge(
+                'diy2_maintenance_job_max_duration_seconds',
+                '系统维护任务有史以来最慢一次（秒）',
+                job.maxDurationMs / 1000,
+                { job: job.job },
+            ),
+        );
+        lines.push(
+            gauge(
+                'diy2_maintenance_job_last_run_timestamp_seconds',
+                '系统维护任务最近一次开始时刻（epoch 秒）',
+                Math.round(job.lastStartedAt / 1000),
+                { job: job.job },
+            ),
+        );
+        lines.push(
+            counter('diy2_maintenance_job_runs_total', '系统维护任务累计执行次数（按结果）', job.runs - job.failures, {
+                job: job.job,
+                result: 'ok',
+            }),
+        );
+        lines.push(
+            counter('diy2_maintenance_job_runs_total', '系统维护任务累计执行次数（按结果）', job.failures, {
+                job: job.job,
+                result: 'error',
+            }),
+        );
+    }
+    return lines;
+}
+
 /** 生成 `/metrics` 的完整文本（纯函数：monitor / info 都可注入，单测不需要起服务） */
 export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: MetricsInfo): string {
     const snapshot = monitor?.snapshot();
@@ -275,6 +328,7 @@ export function renderPrometheus(monitor: LoopLagMonitor | undefined, info: Metr
     for (const chunk of dbSizeLines(info.dbPath)) push(chunk);
     for (const chunk of dataLines(info.footprint)) push(chunk);
     for (const chunk of restartLines(info.restarts)) push(chunk);
+    for (const chunk of maintenanceLines(info.maintenance)) push(chunk);
     for (const chunk of httpLines()) push(chunk);
     // registry（op / rpc histogram）自带 HELP/TYPE，直接接上
     const registry = renderMetricsRegistry();

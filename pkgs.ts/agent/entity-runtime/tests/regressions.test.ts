@@ -334,7 +334,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(countIn(context, 'A（a）')).toBe(1);
     });
 
-    it('D3. 提问挂在界面上时，用户还能接着说别的（这就是不阻塞的意义）', async () => {
+    it('D3. 提问挂着时用户还能接着说别的，且未结提问不因开新轮而过期（2026-12-18 用户）', async () => {
         const h = makeChat({ cwd: '/tmp', run: askOnceThenReply() });
         void h.chat.say({ text: '动手吧', author: HUMAN });
         await waitFor(() => h.chat.pendingAsks() === 1);
@@ -347,25 +347,12 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         const repliesAfter = h.items().filter((item) => item.type === 'chat' && item.author?.role === 'bot').length;
         expect(repliesAfter).toBeGreaterThan(repliesBefore);
 
-        // 插话让它开了新的一轮 ⇒ 那张提问过期（寿命规则见 ask.ts 头部：到提问者开新轮为止）。
-        // 2026-11-22 裁：以前这里断言「插话不会废掉提问」，但答案迟到会把它拽回一个不存在的状态
-        //（答案走 say，等于又开一轮）。代价是不得不重新问一次，所以必须**点明**：
-        expect(h.chat.pendingAsks()).toBe(0);
-        // 卡片留痕（不是无声消失），且说明是"过期"不是"作废"
-        const settled = h.events.filter((event) => event.kind === 'ask.answered' && event.askId === askId);
-        expect(settled[0]).toMatchObject({ cancelled: true, expired: true });
-        expect(String(settled[0]?.reason)).toContain('已开启新一轮');
-        // 它本人也得知道（ask 不阻塞、没有 tool call 能回填，不通知就永远停在「我问了、等回答」）
-        expect(
-            h
-                .items()
-                .some(
-                    (item) =>
-                        item.type === 'chat' && item.author?.role === 'system' && item.data.text.includes('已经过期'),
-                ),
-        ).toBe(true);
-        // 过期的卡不能再答（否则会凭空冒出一条「回答提问」，而那一轮已经过去了）
-        expect(h.chat.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'] }] }).ok).toBe(false);
+        // 新的一轮开了，但未结提问仍挂着（用户发言不再把它冲掉；agent 可以自己 ask_cancel / 重问）
+        expect(h.chat.pendingAsks()).toBe(1);
+        expect(h.events.filter((event) => event.kind === 'ask.answered' && event.askId === askId)).toEqual([]);
+        // 这个迟到的回答仍然能答（走新一轮）
+        expect(h.chat.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'] }] }).ok).toBe(true);
+        await waitFor(() => h.chat.pendingAsks() === 0);
     });
 
     it.skip('：回答退给还在的成员，而不是静默丢掉', async () => {
@@ -455,24 +442,24 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         expect(h.chat.pendingAskRequests().map((request) => request.questions[0]?.question)).toEqual(['Q20']);
     });
 
-    it('D6b. 过期的提问落库：重启后卡片还在，且说的是「已过期」不是「已失效」', async () => {
-        // 过期不是"这张卡从没存在过"：用户回头要能看到"当时它问了我什么、为什么没答成"。
+    it('D6b. 开新轮后未结提问仍落库为 pending：重启后卡片还在、仍可回答', async () => {
         const h = makeChat({ cwd: '/tmp', run: askOnceThenReply() });
         void h.chat.say({ text: '动手吧', author: HUMAN });
         await waitFor(() => h.chat.pendingAsks() === 1);
         await waitFor(() => !h.chat.busy());
         const askId = h.chat.pendingAskRequests()[0]!.askId;
 
-        // 插一句话让它开新一轮 → 那张提问过期
+        // 用户又说了一句别的 → 开了新一轮，但那张提问**不过期**
         await h.chat.say({ text: '先别管那个', author: HUMAN });
-        await waitFor(() => h.chat.pendingAsks() === 0);
         await waitFor(() => !h.chat.busy());
+        expect(h.chat.pendingAsks()).toBe(1);
 
         const restarted = h.rebuild();
-        expect(restarted.chat.pendingAsks()).toBe(0);
-        const card = restarted.chat.answeredAskRequests().find((entry) => entry.request.askId === askId);
-        expect(card).toMatchObject({ cancelled: true, expired: true });
-        expect(String(card?.reason)).toContain('已开启新一轮');
+        expect(restarted.chat.pendingAsks()).toBe(1);
+        expect(restarted.chat.pendingAskRequests()[0]?.askId).toBe(askId);
+        expect(restarted.chat.answeredAskRequests().find((entry) => entry.request.askId === askId)).toBeUndefined();
+        // 重启后仍能作答
+        expect(restarted.chat.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'] }] }).ok).toBe(true);
     });
 
     it('D7. 撤回一问：卡片失效、计数减一，且不触发任何运行', async () => {

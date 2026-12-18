@@ -182,7 +182,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         const result = compactItems(snap.items, { keepTurns });
                         if (result.dropped > 0 && store.replace !== undefined) {
                             await store.replace(input.threadId, result.items);
-                            emit({ type: 'item', item: result.items[0]! });
+                            const charsOf = (list: readonly AgentItem[]): number =>
+                                list.reduce((sum, item) => sum + (typeof item.text === 'string' ? item.text.length : 0), 0);
+                            const summaryItem = result.items[0]!;
+                            const enriched: AgentItem = {
+                                ...summaryItem,
+                                data: {
+                                    ...summaryItem.data,
+                                    before: { entries: snap.items.length, chars: charsOf(snap.items) },
+                                    after: { entries: result.items.length, chars: charsOf(result.items) },
+                                    ...(cmd.summarize === true ? { summarize: true } : {}),
+                                },
+                            };
+                            await store.replace(input.threadId, [enriched, ...result.items.slice(1)]);
+                            emit({ type: 'item', item: enriched });
                             emit({
                                 type: 'notice',
                                 kind: 'compacted',

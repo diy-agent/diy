@@ -10,6 +10,9 @@ import {
     AgentChatShadcn,
     AgentComposerShadcn,
     AgentTracePanel,
+    BotAvatar,
+    ChatTime,
+    CompactCard,
     CompactPanel,
     EffortButtons,
     ModelConfigChip,
@@ -21,6 +24,8 @@ import {
     SkillCitation,
     SkillList,
     StepCard,
+    slashCandidatesOf,
+    slashTriggerOf,
 } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
@@ -420,5 +425,46 @@ describe('ModelConfigChip（与 entity-chat 共用的底栏两枚 chip）', () =
         );
         expect(head).toContain('当前模型');
         expect(head).toContain('缺省模型');
+    });
+});
+
+describe('u50-52 对齐当前聊天页：压缩卡 / 头像时间 / slash 补全', () => {
+    it('CompactCard：Trace 形态「压缩完成 · 折叠 N 条」，展开层有前后统计与说明', () => {
+        const html = renderToStaticMarkup(
+            <CompactCard
+                item={{
+                    id: 'compact-1',
+                    at: 1,
+                    type: 'compact',
+                    status: 'done',
+                    text: '更早的 3 条消息已折叠',
+                    data: { dropped: 3, keepTurns: 2, before: { entries: 8, chars: 1200 }, after: { entries: 5, chars: 900 } },
+                }}
+            />,
+        );
+        expect(html).toContain('压缩完成');
+        expect(html).toContain('折叠 3 条');
+    });
+
+    it('BotAvatar / ChatTime 渲染', () => {
+        const avatar = renderToStaticMarkup(<BotAvatar author={{ id: 'bot', name: '演示助手', role: 'bot', color: '#123456' }} />);
+        expect(avatar).toContain('<svg');
+        const time = renderToStaticMarkup(<ChatTime at={Date.now()} />);
+        expect(time).toMatch(/\d{2}:\d{2}/);
+    });
+
+    it('slashTriggerOf / slashCandidatesOf：/ 与 /skill: 过滤技能', () => {
+        expect(slashTriggerOf('你好')).toBeUndefined();
+        expect(slashTriggerOf('/')).toEqual({ query: '', start: 0 });
+        expect(slashTriggerOf('hi /skill:d')).toEqual({ query: 'skill:d', start: 3 });
+        const skills = [
+            { name: 'demo', desc: '演示技能' },
+            { name: 'other', desc: '其他技能' },
+        ];
+        const all = slashCandidatesOf('/', skills);
+        expect(all?.items.map((item) => item.name)).toEqual(['demo', 'other']);
+        const demo = slashCandidatesOf('/skill:d', skills);
+        expect(demo?.items).toEqual([{ name: 'demo', desc: '演示技能', command: '/skill:demo ' }]);
+        expect(slashCandidatesOf('/zzz', skills)).toBeUndefined();
     });
 });
