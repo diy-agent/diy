@@ -508,7 +508,7 @@ describe('TurnEngine', () => {
         await h.session.post({ messageId: 'm1', text: '继续' });
 
         const text = JSON.stringify(h.seen[0]!);
-        // 与手动同一份文案：压完要求按七维自查
+        // 与手动同一份文案：压完要求按八维自查
         expect(text).toContain('压缩已完成');
         expect(text).toContain('- 目标');
         expect(text).toContain('不要调用 compress 工具');

@@ -1,8 +1,11 @@
-// compaction.ts —— 压缩策略接口 + 默认的摘要压缩实现。
+// compaction.ts —— 压缩策略接口 + 两种实现（不摘要 / 摘要）。
 //
 // 设计目标：**算法可换**。session 只负责"什么时候压、压完记账"，怎么压交给策略对象。
-//   · `simpleCompactor` 只算边界（丢哪一段），判据来自 `@diy-agent/compaction` —— 与 diy1 同一份
-//   · 默认 `createSummaryCompactor` 在同一边界上摘要被丢弃的内容
+//   · `simpleCompactor` 只算边界（丢哪一段）；默认压缩就走它 —— **不摘要**
+//     （2026-12-09 用户裁：默认「折叠 + 八维自查指令」找回记忆，改掉摘要的额外 LLM 调用）；
+//   · `createSummaryCompactor` 在同一边界上摘要被丢弃的内容 —— **只有显式要摘要**时走
+//     （面板把摘要开关打开 = `noSummary: false`；或 `compress` 工具带 `providedSummary`）；
+//     ⚠️ 不要写成「默认摘要」：默认行为是不摘要 + keepTurns=0（换段时强制 0 轮，见 turn-engine 头）。
 //
 // 判据（2026-11-25 用户拍板「直接复用 @diy-agent/compaction」）：
 //   · 触发线 = 窗口 − max(10%W, 16k)（什么时候压）

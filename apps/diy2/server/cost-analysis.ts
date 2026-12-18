@@ -3,8 +3,8 @@
 // 归因口径（与花費调查的 build-analysis.mjs 同源，2026-12-18 用户确认的结论）：
 //   · 一条请求的 manifest（`content/requests/<day>.jsonl.zst` 的一帧）里，segments 按顺序列
 //     每个 [role, label, sha, bytes]；messages = role==='message'，其余算 tools。
-//   · 「本地有没有改掉缓存前缀」= 与同房间上一条请求比：messages 的 sha 序列是不是纯追加、
-//     tools 的 sha 串是否一致。纯追加 + tools 不变 ⇒ 不是我们改的（服务商侧丢缓存）。
+//   · 「本地有没有改掉缓存前缀」= 与同房间上一条请求比：messages（含 #0 的 system）的 sha 序列
+//     是不是纯追加、tools 的 sha 串是否一致。纯追加 + tools 不变 ⇒ 不是我们改的（服务商侧丢缓存）。
 //   · hitRatio >= 0.8 记「命中」；未命中的再分 我们破坏前缀（self）/ 服务商侧（provider）/ 无 manifest（unknown）。
 //
 // 性能：只为「未命中」的行（以及它们的前一条）读 manifest 帧；按天开文件句柄、按需解帧。
@@ -188,7 +188,7 @@ export function diffTextOf(cmp: ManifestCompare | null): string {
     return '';
 }
 
-/** 单条请求的归因：命中 → hit；否则 append/tools-changed → 服务商侧；其余变化 → 我们破坏；没 trace → unknown */
+/** 单条请求的归因：命中 → hit；否则纯追加（append，tools 也同）→ 服务商侧；其余变化（changed / shrunk / tools-changed）→ 我们破坏；没 trace → unknown */
 export function attributeOf(
     kind: 'hit' | 'partial' | 'miss',
     cmp: ManifestCompare | null,

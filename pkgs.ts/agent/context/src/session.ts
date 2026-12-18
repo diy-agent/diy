@@ -7,13 +7,18 @@
 //   「函数测试全绿、缓存还是失效」是结构必然。
 //
 // 门面只暴露四个动作：
-//   open()   —— 组装一次、固定 system（首轮 / 换段）；返回快照
+//   open()   —— 组装一次、固定 system（首轮 / 换段 / 重启恢复：同段逐字复用 `initialSystem`，
+//               help 段变了才重建）；返回快照
 //   step()   —— 现算全量树，和上一次「模型看过的树」比出增量（不提交）
 //   commit() —— 本步结束（**成败都调**，与 bot 的 finally 语义一致）
 //   reset()  —— 丢快照；下一次 open 重建 system
 //
-// 不变量（测试守的就是这几条）：
+// 不变量（测试守的就是这几条；⚠️ **缓存契约，严肃**：破一次 = 整段历史按 cache miss
+// 计费，实测 18× 价差 —— 改本文件前先读 `context/tests/{snapshot,session}.test.ts` 与
+// `entity-runtime/tests/context-prefix-stability.test.ts`）：
 //   · `system` 在 open 之后逐字不变；`step` 永不改它
+//   · 重启恢复同段（help 未变、有顶格 `vars:`）→ 逐字沿用上次的 system + cursor
+//     （离开期间变化走 user 增量）；只有 help 段变了 / 老格式 / 无快照才重建
 //   · `step().user` 为空串 ⇒ **不要发消息**（不加字节、不砸缓存）
 //   · `step` 只列变化的原子单元，值是变更后的新值
 

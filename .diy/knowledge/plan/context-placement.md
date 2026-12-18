@@ -3,6 +3,8 @@ desc: 提示词落点研究：缓存前缀 / 三通道 / 易变内容挪出 syst
 updated: 2026-10-22
 ---
 
+> ⚠️ **历史研究档案（2026-10-22，对 diy1 的分析）**：文中「leading system 每轮重算 / 三通道 / in-history system」是旧机制；现行（##520 后）为单一信封 `help:`+`vars:`、system 段首快照（段内逐字不变，换段才重建）+ user 增量，见 `pkgs.ts/agent/context/src/session.ts`。下面的实测数字仍作原理依据。
+
 ## cache-defect
 
 `diy` 把**每轮都可能变**的内容（`<task>` 正文、`<project_context>` 链）放在 **leading system 前缀**里 —— 任务正文一改，整个前缀失配（provider 前缀缓存按**首条消息字节**匹配）。参考实现实测：切换点 uncached 输入 14.7k → ~300 tokens（**约 50×**）。这不是「缺动态上下文」的小优化，而是**长会话的主要成本项**。

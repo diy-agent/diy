@@ -5,6 +5,12 @@
 //   但真正发出去的 system 每轮重建一次，缓存照样全失效 —— 因为**没有一条测试看实际字节**。
 //   这里把判据固定在「两次请求的原始 system + messages」上，宿主只提供捕获，不提供拼装。
 //
+// ⚠️ **严肃性（生产计费契约，不是可选断言）**：这两个不变量直接对应 provider 前缀缓存
+//   （命中 vs 未命中实测 ≈18× 价差，见 `.diy/knowledge/dev/context.md#cache-economics`）。
+//   任何会让旧请求不再是新请求前缀的改动（改 system、重写历史、换段）都必须明确走
+//   `ContextSession.reset()` 换段并在测试里显式断言「新基线」；**不许为了让测试变绿而删/弱化**
+//   这里的断言。宿主级验证见 `entity-runtime/tests/context-prefix-stability.test.ts`。
+//
 // 用法（宿主测试里）：
 //   const prev = { system: reqs[0].system, messages: reqs[0].messages };
 //   const next = { system: reqs[1].system, messages: reqs[1].messages };

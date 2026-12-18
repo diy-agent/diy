@@ -1,7 +1,7 @@
 # 上下文树（vars / help）的注入规范
 
 > 状态：**待落地** · 2026-12-13 与用户对齐的目标形状，对应账本 `#18`（section 化）与 `#15`（mounts）。
-> 现在代码里还是「core 常量 `PLACE_CANDIDATES` + 集中 schema（`context/src/schema/prompt-schema.ts`）」，
+> 现在代码里还是「core 常量 `PLACE_CANDIDATES` + 宿主 schema（`pkgs.ts/agent/entity-runtime/src/globals-schema.ts`）+ `ContextProvider` 名单（`createContextSession({ providers })`）」，
 > 本文记的是**要改成什么**，因此**在 `#18` 合入前，它不构成对现有代码的判定**。
 > 合入时：本节改成「定稿」、补上机器判据，并在 `README.md` 的判定列里从 `靠 review` 改过来。
 

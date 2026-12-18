@@ -4,6 +4,10 @@
 //   · 保存到会话历史的消息是下次发送的基础；变量变化（含 help 等 system 内容之外的）只能走 user 增量；
 //   · 重启后同段逐字沿用上次的 system + 变量树 cursor，离开期间的变化以 user `vars:` 增量补；
 //   · tools 定义是 AI SDK 自己拼进请求前缀的不可控内容：变了必须识别并自动压缩换段（重建 system）。
+//
+// ⚠️ **严肃性**：这里守的是**缓存前缀持久化契约**（落盘 system 快照 + cursor + tools 指纹；
+// 重启逐字复用；不可控换段强制 0 轮 + 八维自查）。改判据 = 改计费（命中/未命中 ≈18× 价差），
+// 改前先读 `pkgs.ts/agent/context/src/session.ts` 头与 `context-prefix-stability.test.ts`。
 
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

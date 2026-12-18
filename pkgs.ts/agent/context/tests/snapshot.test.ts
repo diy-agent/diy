@@ -5,7 +5,11 @@
 //   ① 首轮：变量树全量放 system（help + vars）；
 //   ② 同段快照：system 逐字复用，live 变了也不用；
 //   ③ 变量变了：只把变化的原子单元塞进 user 增量，不改历史、不改 system；
-//   ④ 只有压缩换段（或老格式）才重建 system。
+//   ④ 只有换段（压缩 / help 段变了）+ 老格式 + 首次才重建 system；重启同段逐字复用。
+//
+// ⚠️ **严肃性**：这是缓存前缀的**纯函数契约测试**，不是普通单测 —— 改断言前先证明
+// 不会破坏「段内 system 不变 / 只追加 user 增量」；宿主级等价断言在
+// `entity-runtime/tests/context-prefix-stability.test.ts`。
 
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
