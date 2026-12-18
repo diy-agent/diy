@@ -41,3 +41,23 @@
 - 摘要调用真实 usage 落进 `CompactionResult.summaryUsage` → `CompactEvent.summaryUsage`（span / log 一并带）。
 - 新增 `chat.sessionHistory`（run_code 可调）：按关键词 `q` / 轮范围 / seq 范围查 `agent_session_messages`（含 retire 行），回 seq / turn / role / 片段。
 - 折叠说明 note 带上被折叠的轮范围与检索入口；自查 / 摘要指令同步提示检索入口。
+
+## 实测（lab 上跑 prod 数据副本，2026-12-18）
+
+- **实验环境**：prod `~/.diy2/diy2.db` 用 `VACUUM INTO` 拷到 `run/diy2/lab/diy2.db`（657 MB），
+  lab 实例（本 PR 源码，`./sha.sh lab --app diy2 -p 0`，端口 54015）。
+- **对象**：今天创建的任务 #134「会话上下文增强」（`01a28790-9416-72f5-b170-02456797cd49`），
+  压缩前 400 条 / 597,377 字符 / 178,682 tokens（估算）、6 轮，模型 `gh@commandcode/deepseek/deepseek-v4.1-flash`（峰价 2×）。
+- **压缩**：`chat.compact { keepTurns: 0, summarize: false }`（无摘要）→
+  `simple-drop` 187 ms、**零 LLM 调用（$0）**；400 条 → 1 条 note（168 字符 / 52 tokens 估算）；
+  note 正文：`[更早的 400 条消息已折叠] / 旧原文没丢（轮 1–6）：run_code 调 api.chat.sessionHistory({ id, q }) 按关键词检索`。
+- **找回轮（turn 7 自查）**：6 步 / 9 次工具调用 / 67.4 s；
+  input 173,950（cacheRead 141,824，非缓存 32,126）、output 1,974、cost **$0.01286**；
+  首步 input **25,247 tokens**（压缩前同口径 178,682 → 14%）；
+  对照上一轮（turn 6，未压缩）：7 步 / input 1,510,078 / cost $0.07606。
+  9 次工具调用：requirement_list 1、journal 2、bash 4、run_code 2；其中 2 次是浪费（`batches.get({batch:"1"})` 参数错一次、worktree status 查重一次）。
+- **找回效果**：bot 靠账本 / journal / git / worktree 把状态找齐（目标、批 1 三条需求 done、worktree `134-session-repo`、
+  提交 e6255fc38 + 70c02a533、PR #1086 等）；同时在 lab 调 `chat.sessionHistory { id, q:"134-session-repo", turnTo:6, limit:5 }`
+  返回 5 条 `retired:true` 的旧行片段（seq 83470–83475 等）——旧原文可检索。
+- **判定**：压缩本身几无损耗（187 ms/$0），找回轮 6 步、~$0.013（前一未压缩轮 $0.076），
+  上下文从 178,682 → 52 tokens（估）；但搜索按 seq 降序、默认 20 条，关键词很常见时旧行会被新行挤到后面（需 `turnTo` 或加大 limit）。
