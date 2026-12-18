@@ -6,6 +6,7 @@
 // 纯 props，不依赖 Provider：数据来自宿主（agent-ui 的 contextUsage / diy2 的 sessions）。
 // 实体（entity-chat）与 demo（agent-demo）共用这一份 UI，不再各写一套。
 
+import { Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import { Button, Popover, PopoverContent, PopoverTrigger, RadialProgress, Tabs, TabsList, TabsTrigger, cn } from '@diy-agent/ui-shadcn';
@@ -197,7 +198,7 @@ function PopoverCompactPanel(props: CompactPanelProps): ReactNode {
                 />
                 {pct === undefined ? '—' : `${String(pct)}%`}
             </PopoverTrigger>
-            <PopoverContent side={props.side === 'down' ? 'bottom' : 'top'} align="start" className="w-80 p-0">
+            <PopoverContent side={props.side === 'down' ? 'bottom' : 'top'} align="start" className="w-85 p-0">
                 {rows.length === 0 ? (
                     <p className="px-3 py-3 text-xs text-muted-foreground">
                         {props.emptyText ?? '还没有会话（发一条消息再回来看）'}
@@ -213,7 +214,7 @@ function PopoverCompactPanel(props: CompactPanelProps): ReactNode {
                             {props.onOpenSettings === undefined ? null : (
                                 <Button
                                     variant="ghost"
-                                    size="xs"
+                                    size="icon-xs"
                                     aria-label="压缩配置"
                                     title="压缩配置：到「设置 → 压缩」改默认保留轮次 / 触发线"
                                     onClick={() => {
@@ -222,7 +223,7 @@ function PopoverCompactPanel(props: CompactPanelProps): ReactNode {
                                     }}
                                     className="shrink-0 text-muted-foreground"
                                 >
-                                    配置
+                                    <Settings />
                                 </Button>
                             )}
                         </div>
