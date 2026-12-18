@@ -40,6 +40,11 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
     }
     const providers: string[] = [];
     for (const option of models) if (!providers.includes(option.provider)) providers.push(option.provider);
+    const providerLabel = (id: string): string => models.find((option) => option.provider === id)?.providerName ?? id;
+    const accountLabel = (providerId: string, name: string): string => {
+        const option = models.find((item) => item.provider === providerId && item.account === name);
+        return option?.accountConfigured === false ? `${name}（未填 key）` : name;
+    };
     const parsed = value === undefined || value.trim() === '' ? undefined : parseKey(value);
     const provider = providers.includes(parsed?.provider ?? '') ? parsed!.provider : providers[0]!;
     const providerModels = models.filter((option) => option.provider === provider);
@@ -87,7 +92,7 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
                     <SelectContent>
                         {providers.map((id) => (
                             <SelectItem key={id} value={id}>
-                                {id}
+                                {providerLabel(id)}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -106,7 +111,7 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
                     <SelectContent>
                         {accounts.map((name) => (
                             <SelectItem key={name} value={name}>
-                                {name}
+                                {accountLabel(provider, name)}
                             </SelectItem>
                         ))}
                     </SelectContent>

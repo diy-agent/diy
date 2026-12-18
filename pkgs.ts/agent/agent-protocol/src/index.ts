@@ -95,7 +95,11 @@ export interface AgentModelOption {
     /** 完整模型键 `account@provider/model` */
     modelKey: string;
     provider: string;
+    /** provider 展示名（缺省用 provider id） */
+    providerName?: string;
     account?: string;
+    /** 账号是否已配 key（false 时界面标「未填 key」） */
+    accountConfigured?: boolean;
     model: string;
     /** 展示名（缺省用 model） */
     label?: string;
