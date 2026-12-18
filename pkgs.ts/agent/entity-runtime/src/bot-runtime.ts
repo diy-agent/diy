@@ -850,6 +850,8 @@ export class BotRuntime {
         /** 谁发的：缺省 `human`（人的话，能并进当前轮就并）；系统消息传 `system` */
         kind?: MessageKind;
         quiet?: boolean;
+        /** `quiet` 时条目上那行回执（缺省 `quiet：只留痕，不叫醒`）—— `/loop:` 命令用「已起循环」 */
+        quietReason?: string;
         /**
          * 随消息带的附件（已落 blobs 的 ref）。
          *
@@ -947,7 +949,7 @@ export class BotRuntime {
                 how: 'mention',
                 text,
                 recipients: recipients.map((bot) => bot.id),
-                ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
+                ...(input.quiet === true ? { reason: input.quietReason ?? 'quiet：只留痕，不叫醒' } : {}),
             },
             data: {
                 text,
@@ -2854,7 +2856,13 @@ export class BotRuntime {
         let turn: Turn | undefined;
         if (bot !== undefined && commandText !== undefined && commandText.trim() !== '') {
             turn = this.newTurn(bot.id);
-            await this.say({ text: commandText, author: this.human, quiet: true, turn });
+            await this.say({
+                text: commandText,
+                author: this.human,
+                quiet: true,
+                quietReason: '已起循环（由 /loop 接管，不叫醒普通轮）',
+                turn,
+            });
         }
         if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
         if (bot === undefined) return { ok: false, error: '成员不存在' };

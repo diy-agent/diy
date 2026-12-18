@@ -274,7 +274,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         // 与第 1 轮 notice 同一个 turn（界面把命令和第 1 轮并成一轮）
         const firstNotice = notices(h, 'loop')[0]!;
         expect(humanItems[0]!.turnId).toBe(firstNotice.turnId);
-        // 命令这条是 quiet（不按 @ 路由叫醒人），target 上留了原因
+        // 命令这条是 quiet（不按 @ 路由叫醒人），target 上留了给人看的回执
         expect(humanItems[0]!.target.recipients).toEqual([]);
+        expect(humanItems[0]!.target.reason).toContain('已起循环');
     });
 });
