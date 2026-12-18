@@ -18,6 +18,8 @@ const SIZE_10 = 'text-[10px]';
 const SIZE_11 = 'text-[11px]';
 // ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
 const MAX_H_54VH = 'max-h-[54vh]';
+// ui-token-ok: 弹窗限高 = 视口减两侧 1rem 边距（Tailwind 刻度无等价）
+const DIALOG_MAX_H = 'max-h-[calc(100vh-2rem)]';
 // ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
 const MAX_W_280 = 'max-w-[280px]';
 
@@ -426,7 +428,9 @@ export function ModelSelectPanel({
                 if (!next) onClose();
             }}
         >
-            <DialogContent className="sm:max-w-3xl">
+            {/* `max-h`/`overflow-y-auto`：内容（头部 + 搜索/筛选表单 + 54vh 表格）在矮视口下
+                会超过 100vh，弹窗居中后顶部表单落到屏幕外看不见 —— 限高后整体可滚，表单始终在顶。 */}
+            <DialogContent className={`${DIALOG_MAX_H} overflow-y-auto sm:max-w-3xl`}>
                 <DialogHeader>
                     <DialogTitle>{title}</DialogTitle>
                 </DialogHeader>
