@@ -529,7 +529,10 @@ export class BotRuntime {
         }
         // 会话仓（#134 实验）：`<任务目录>/repo/{main,batch-<号>}` 的目录全树挂进 vars.mounts
         // （只列文件名、`.gitignore` 过滤；不改 system）。没 taskDir 回落数据根下的房间目录。
-        const taskDir = typeof deps.spec.data['taskDir'] === 'string' ? deps.spec.data['taskDir'].trim() : '';
+        // 任务目录：spec.data.taskDir（chat.list 会抄这份只读字段）—— 没有就向库里要
+        // （tasks.create 回来的 spec 没有它；真源是任务目录派生，不靠调用方传）
+        const fromSpec = typeof deps.spec.data['taskDir'] === 'string' ? deps.spec.data['taskDir'].trim() : '';
+        const taskDir = fromSpec !== '' ? fromSpec : (deps.store.taskDirOf(this.id) ?? '');
         this.repoBase =
             taskDir !== ''
                 ? join(taskDir, 'repo')
