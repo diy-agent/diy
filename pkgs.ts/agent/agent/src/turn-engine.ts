@@ -1579,11 +1579,19 @@ export class TurnEngine {
             });
         }
         try {
+            /*
+             * 不可控前缀变了 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
+             * 原段前缀已不可命中，留最近 N 轮也救不回缓存，只会让旧历史与新 system 混着发；
+             * 自查指令也按同一口径（0 轮）给模型。
+             */
+            const forcedKeepTurns = uncontrolled === null ? undefined : 0;
             const compacted = await this.compact({
                 turn: turn.turn,
                 turnId: turn.turnId,
                 origin: 'auto',
-                ...(uncontrolled === null ? {} : { force: true }),
+                ...(forcedKeepTurns === undefined
+                    ? {}
+                    : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
             });
             if (uncontrolled !== null) this.deps.onSegmentReset?.(uncontrolled);
             /*
@@ -1595,7 +1603,11 @@ export class TurnEngine {
              * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                postCompactInstruction = selfcheckInstruction(this.budgetWith({}).keepTurns, compacted.dropped, 'auto');
+                postCompactInstruction = selfcheckInstruction(
+                    forcedKeepTurns ?? this.budgetWith({}).keepTurns,
+                    compacted.dropped,
+                    'auto',
+                );
             }
         } finally {
             watch.settle('compact');

@@ -136,6 +136,14 @@ describe('超窗自愈', () => {
         expect(h.runs).toHaveLength(2);
         // 重发的那次历史更短（压缩生效了）
         expect(h.runs[1]!.length).toBeLessThan(h.runs[0]!.length);
+        // 超窗压缩同样走「保留 0 轮 + 找回记忆自查」：旧历史折叠掉、请求带自查指令
+        expect(JSON.stringify(h.runs[0])).toContain('早期需求');
+        const retried = JSON.stringify(h.runs[1]);
+        expect(retried).toContain('已折叠');
+        expect(retried).toContain('压缩已完成');
+        expect(retried).toContain('系统自动压了一次');
+        expect(retried).not.toContain('早期需求');
+        expect(retried).not.toContain('结论：已修复');
         // 超窗那条错误**不进时间线**：整轮是成功的；压段重跑是过程，也不落房间条目
         expect(h.items.some((item) => item.type === 'error')).toBe(false);
         expect(h.items.some((item) => item.type === 'notice')).toBe(false);

@@ -516,6 +516,10 @@ describe('TurnEngine', () => {
         expect(text).toContain('系统自动压了一次');
         // 且默认不摘要：压缩事件如实标 summarized=false
         expect(h.session.compactions()[0]?.summarized).toBe(false);
+        // 且默认保留 0 轮：旧轮次全部折叠，不再随请求发
+        expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
+        expect(text).not.toContain('麻烦修改 bug 并提交');
+        expect(text).not.toContain('最新一句');
         // 指令不进 transcript：下一轮上下文里不再有它
         expect(JSON.stringify(h.session.context())).not.toContain('系统自动压了一次');
     });

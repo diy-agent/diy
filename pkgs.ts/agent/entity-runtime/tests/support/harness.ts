@@ -118,6 +118,8 @@ export function makeChat(
         cwd?: string;
         /** 压缩策略（测手动压缩的并发 / 取消用，缺省走真摘要策略） */
         compactor?: Compactor;
+        /** 压缩配置（测「改了 keepTurns 配置后换段仍强制 0 轮」用） */
+        budget?: { keepTurns?: number };
         /** 自动压缩的触发线覆盖（测「轮首水位压」用：默认 1M 窗口下永远摸不到） */
         compactTriggerTokens?: () => number | undefined;
         /** 模型窗口（测轮内水位：得有个小窗口，否则触发线在 1M 附近摸不到） */
@@ -314,6 +316,7 @@ export function makeChat(
         run,
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.compactor === undefined ? {} : { compactor: options.compactor }),
+        ...(options.budget === undefined ? {} : { budget: options.budget }),
         ...(options.compactTriggerTokens === undefined
             ? {}
             : { compactTriggerTokens: options.compactTriggerTokens }),
