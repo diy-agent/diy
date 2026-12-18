@@ -1471,7 +1471,7 @@ export class TurnEngine {
         // 写完新一条 turn.start 后，重放看到的就是新的一段了（旧的那段只能靠 turnId 相同拼回来，
         // 但拿它的时机越早越不容易被别的写入干扰）。
         this.resumedUsage = this.deps.resumeUsage?.(turn.turnId);
-        // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
+        // 先广播"这一轮开始了"（未结提问**不因新轮过期** —— 2026-12-18 用户）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
         this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });

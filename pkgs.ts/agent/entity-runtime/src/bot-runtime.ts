@@ -2403,10 +2403,8 @@ export class BotRuntime {
                     turnId: event.turn.turnId,
                     startedAt: event.startedAt,
                 });
-                // 这个成员开启了新的一轮：它已经读到新消息、可能已经重新提问 —— 上一张还没答的
-                // 提问依赖的世界状态没了（寿命规则见 ask.ts 头部）。过期要点明、要通知它本人，
-                // 否则它永远停在「我问了、等回答」（ask 不阻塞，没有 tool call 能回填）。
-                this.gate.expireFor(bot.id, `${bot.name} 已开启新一轮`);
+                // 新的一轮 **不** 再把未结提问判过期（2026-12-18 用户：用户发言 / job 等系统消息都不该冲掉未结
+                // 提问）；失效只靠用户作答/撤回、agent 自己 ask_cancel / 重问取代、容器关闭。
                 // 落一行「这一轮开了、还没收尾」：进程若在这里被杀，磁盘上就留得住这个事实
                 // （`completed` / `interrupted` 不产条目，靠 items 是看不出「开始过」的）。
                 this.deps.store.openTurn(this.id, {
