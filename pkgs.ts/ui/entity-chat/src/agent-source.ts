@@ -11,8 +11,15 @@
 //      数据源是 diy2 的 ConversationStore（依赖经 `Diy2AgentDeps` 注入，单测可换假实现）。
 
 import type { AgentClient, AgentPostInput } from '@diy-agent/agent-client';
-import type { AgentEvent, AgentItem, AgentSnapshot } from '@diy-agent/agent-protocol';
-import type { AskAnswer, ConversationState, Item } from '@diy-agent/chat-core';
+import type {
+    AgentAskAnswer,
+    AgentAskQuestion,
+    AgentAskRequest,
+    AgentEvent,
+    AgentItem,
+    AgentSnapshot,
+} from '@diy-agent/agent-protocol';
+import type { AnsweredAsk, AskAnswer, AskRequest, ConversationState, Item } from '@diy-agent/chat-core';
 
 /** 域字段（会话状态里不属于通用协议的那一半）：原样塞进 `AgentSnapshot.state` */
 export function domainStateOf(state: ConversationState): Record<string, unknown> {
@@ -106,12 +113,111 @@ export function toAgentItem(item: Item): AgentItem {
     }
 }
 
-/** `ConversationState` → 通用 `AgentSnapshot`（items 映射，域状态塞 `state`） */
+/** diy2 的 `AskRequest` → 通用 `AgentAskRequest`（只留协议字段；allowFreeform/note 仍在 data 原始 ask 里） */
+export function toAgentAskRequest(request: AskRequest): AgentAskRequest {
+    const questions: AgentAskQuestion[] = request.questions.map((question) => ({
+        id: question.id,
+        question: question.question,
+        kind: question.kind,
+        ...(question.options === undefined
+            ? {}
+            : {
+                  options: question.options.map((option) => ({
+                      value: option.value,
+                      label: option.label,
+                      ...(option.description === undefined ? {} : { description: option.description }),
+                  })),
+              }),
+        ...(question.fields === undefined
+            ? {}
+            : {
+                  fields: question.fields.map((field) => ({
+                      name: field.name,
+                      label: field.label,
+                      type: field.type,
+                      ...(field.placeholder === undefined ? {} : { placeholder: field.placeholder }),
+                      ...(field.required === undefined ? {} : { required: field.required }),
+                  })),
+              }),
+        ...(question.multiple === undefined ? {} : { multiple: question.multiple }),
+        ...(question.required === undefined ? {} : { required: question.required }),
+    }));
+    return { id: request.askId, questions };
+}
+
+/** diy2 的 `AskAnswer`（answers 数组）→ 通用的扁平回答 map（values / fields / text） */
+export function toAgentAskAnswer(answer: AskAnswer | undefined): AgentAskAnswer | undefined {
+    if (answer === undefined) return undefined;
+    const out: AgentAskAnswer = {};
+    for (const entry of answer.answers) {
+        if (entry.values !== undefined) out[entry.id] = entry.values;
+        else if (entry.fields !== undefined) out[entry.id] = entry.fields;
+        else if (entry.text !== undefined) out[entry.id] = entry.text;
+    }
+    return out;
+}
+
+function askItemOf(request: AskRequest, resolved: AnsweredAsk | undefined): AgentItem {
+    const data: Record<string, unknown> = {
+        ask: toAgentAskRequest(request),
+        askId: request.askId,
+        ...(request.owner === undefined ? {} : { owner: request.owner }),
+        ...(request.toolCallId === undefined ? {} : { toolCallId: request.toolCallId }),
+        ...(request.turnId === undefined ? {} : { turnId: request.turnId }),
+    };
+    if (resolved !== undefined) {
+        const answer = toAgentAskAnswer(resolved.answer);
+        if (answer !== undefined) data['answer'] = answer;
+        if (resolved.cancelled === true) data['cancelled'] = true;
+        if (resolved.expired === true) data['expired'] = true;
+        if (resolved.reason !== undefined) data['reason'] = resolved.reason;
+    }
+    return {
+        id: `ask-${request.askId}`,
+        at: resolved?.at ?? request.at,
+        type: 'ask',
+        status: resolved === undefined ? 'pending' : 'done',
+        data,
+    };
+}
+
+/** 待答 + 已答的提问 → `type:'ask'` 的 AgentItem（id `ask-<askId>`） */
+export function toAgentAskItems(state: ConversationState): AgentItem[] {
+    const items: AgentItem[] = [];
+    for (const request of state.asks) items.push(askItemOf(request, undefined));
+    for (const answered of state.answered) items.push(askItemOf(answered.request, answered));
+    return items;
+}
+
+/**
+ * 把 ask 条目并进时间线：带 `data.turnId` 的插到那一轮最后一条之后（同一轮多条 ask 保持原顺序）；
+ * 没有 turnId（或时间线里找不到那一轮）的追加在末尾。
+ */
+function withAskItems(items: readonly AgentItem[], state: ConversationState): AgentItem[] {
+    const out = [...items];
+    for (const ask of toAgentAskItems(state)) {
+        const turnId = typeof ask.data?.['turnId'] === 'string' ? ask.data['turnId'] : undefined;
+        let index = -1;
+        if (turnId !== undefined && turnId !== '') {
+            for (let i = out.length - 1; i >= 0; i -= 1) {
+                if (out[i]?.data?.['turnId'] === turnId) {
+                    index = i;
+                    break;
+                }
+            }
+        }
+        if (index >= 0) out.splice(index + 1, 0, ask);
+        else out.push(ask);
+    }
+    return out;
+}
+
+/** `ConversationState` → 通用 `AgentSnapshot`（items 映射含 ask 条目，域状态塞 `state`） */
 export function toAgentSnapshot(state: ConversationState, threadId: string): AgentSnapshot {
     return {
         threadId,
         seq: state.seq,
-        items: state.items.map(toAgentItem),
+        items: withAskItems(state.items.map(toAgentItem), state),
         running: state.running,
         state: domainStateOf(state),
         ...(state.truncated === undefined ? {} : { truncated: state.truncated }),

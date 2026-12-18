@@ -68,3 +68,36 @@ describe('AgentChatWorkspace（可配置整页聊天）', () => {
         expect(html).not.toContain('data-workspace-side');
     });
 });
+
+const VIEWS = [
+    { id: 'chat', label: '对话' },
+    { id: 'trace', label: '执行', content: <span data-trace-ledger>执行账本</span> },
+];
+
+describe('AgentChatWorkspace views（视图维度，阶段 1e）', () => {
+    it('不传 views：没有 tab 行，消息区正常（现状不变）', () => {
+        const html = render(<AgentChatWorkspace />);
+        expect(html).not.toContain('data-workspace-views');
+        expect(html).toContain('在吗');
+    });
+
+    it('views：tab 文案都在；缺省激活第一个（无 content = 消息区）', () => {
+        const html = render(<AgentChatWorkspace views={VIEWS} />);
+        expect(html).toContain('data-workspace-views');
+        expect(html).toContain('data-view-id="chat"');
+        expect(html).toContain('data-view-id="trace"');
+        expect(html).toContain('对话');
+        expect(html).toContain('执行');
+        expect(html).toMatch(/data-view-id="chat"[^>]*data-active="true"/);
+        expect(html).toContain('在吗');
+        expect(html).not.toContain('执行账本');
+    });
+
+    it('受控 activeView=trace：渲染 trace 的 content，tab 激活态跟着变', () => {
+        const html = render(<AgentChatWorkspace views={VIEWS} activeView="trace" />);
+        expect(html).toContain('执行账本');
+        expect(html).toContain('data-workspace-view="trace"');
+        expect(html).toMatch(/data-view-id="trace"[^>]*data-active="true"/);
+        expect(html).not.toContain('在吗');
+    });
+});

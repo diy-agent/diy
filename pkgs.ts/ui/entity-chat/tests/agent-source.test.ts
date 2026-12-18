@@ -164,7 +164,8 @@ describe('toAgentSnapshot：ConversationState → AgentSnapshot', () => {
         expect(snap.running).toBe(true);
         expect(snap.truncated).toBe(true);
         expect(snap.totalItems).toBe(100);
-        expect(snap.items.map((item) => item.id)).toEqual(['i-1']);
+        // ask 也映射成条目（无 turnId → 追加末尾）
+        expect(snap.items.map((item) => item.id)).toEqual(['i-1', 'ask-a1']);
         expect((snap.state?.['deliveries'] as unknown[]).length).toBe(1);
         expect((snap.state?.['asks'] as unknown[]).length).toBe(1);
     });
@@ -334,5 +335,87 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
         expect(itemEvents.map((event) => event.item).filter(Boolean).length).toBeGreaterThanOrEqual(0);
         expect(events.filter((event) => event.type === 'item').length).toBe(2);
         dispose?.();
+    });
+});
+
+describe('ask 映射：ConversationState.asks / answered → type=ask 的 AgentItem（阶段 1e）', () => {
+    const chatItem = (text: string): Item => ({
+        id: 'i-1',
+        seq: 1,
+        at: 1,
+        turnId: 't1',
+        status: 'done',
+        type: 'chat',
+        data: { text },
+    });
+    const request = {
+        askId: 'a1',
+        owner: 'bot',
+        toolCallId: 'call-1',
+        turnId: 't1',
+        at: 1234,
+        questions: [
+            {
+                id: 'q1',
+                question: '选哪个？',
+                kind: 'choice' as const,
+                options: [{ value: 'x', label: 'X' }],
+                allowFreeform: true,
+                note: '背景说明',
+            },
+        ],
+        note: '整批背景',
+    };
+
+    it('待答提问 → pending 的 ask 条目，插在同一 turnId 的那一轮之后（data 保留域字段）', () => {
+        const snap = toAgentSnapshot(
+            state({
+                seq: 2,
+                items: [chatItem('先看看')],
+                asks: [request],
+            }),
+            'c1',
+        );
+        const asks = snap.items.filter((item) => item.type === 'ask');
+        expect(asks.length).toBe(1);
+        const ask = asks[0]!;
+        expect(ask.id).toBe('ask-a1');
+        expect(ask.status).toBe('pending');
+        expect(ask.data?.['askId']).toBe('a1');
+        expect(ask.data?.['owner']).toBe('bot');
+        expect(ask.data?.['toolCallId']).toBe('call-1');
+        expect(ask.data?.['turnId']).toBe('t1');
+        const agentAsk = ask.data?.['ask'] as { id: string; questions: { id: string; question: string; kind: string; options?: unknown[] }[] };
+        expect(agentAsk.id).toBe('a1');
+        expect(agentAsk.questions[0]).toMatchObject({ id: 'q1', question: '选哪个？', kind: 'choice' });
+        expect(agentAsk.questions[0]?.options?.length).toBe(1);
+        // 排在那一轮条目之后（同一 turnId 的最后一条 chat 之后）
+        expect(snap.items.map((item) => item.id)).toEqual(['i-1', 'ask-a1']);
+    });
+
+    it('已答提问 → status done，data.answer 为扁平回答 map', () => {
+        const snap = toAgentSnapshot(
+            state({
+                items: [],
+                answered: [
+                    {
+                        request,
+                        answer: { answers: [{ id: 'q1', values: ['x'] }] },
+                        at: 2000,
+                    },
+                ],
+            }),
+            'c1',
+        );
+        const ask = snap.items.find((item) => item.id === 'ask-a1')!;
+        expect(ask.status).toBe('done');
+        expect(ask.at).toBe(2000);
+        expect(ask.data?.['answer']).toEqual({ q1: ['x'] });
+    });
+
+    it('无 turnId（时间线里找不到那一轮）的 ask 追加在末尾', () => {
+        const loose = { ...request, askId: 'a2', turnId: undefined };
+        const snap = toAgentSnapshot(state({ items: [chatItem('hi')], asks: [loose] }), 'c1');
+        expect(snap.items.map((item) => item.id)).toEqual(['i-1', 'ask-a2']);
     });
 });
