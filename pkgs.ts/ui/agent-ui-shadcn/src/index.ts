@@ -3,5 +3,6 @@ export * from './agent-chat';
 export * from './compact';
 export * from './composer';
 export * from './model';
+export * from './model-select';
 export * from './skills';
 export * from './trace';
