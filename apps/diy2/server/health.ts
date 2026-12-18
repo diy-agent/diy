@@ -18,7 +18,12 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, type StormStats } from './boot-history';
+import type { MaintenanceJobStats } from './maintenance';
 import { traceRotateOf } from './trace';
+
+/** 系统维护任务（启动 / 定时的清理）最近一次超过这个耗时就是 warn；再高一档是 bad */
+export const MAINTENANCE_WARN_MS = 1_000;
+export const MAINTENANCE_BAD_MS = 5_000;
 
 /** 目录体积快照（缺键 = 该目录不存在） */
 export interface FootprintEntry {
@@ -224,6 +229,13 @@ export interface HealthInput {
      * 界面上一切正常 —— 唯一能看见这件事的地方就是「最近 10 分钟启动了几次」。
      */
     readonly restarts?: StormStats | undefined;
+    /**
+     * 系统维护任务（`./maintenance` 的 memory 账本）。
+     *
+     * 为什么单独进健康报告：启动后同一 tick 里同步跑的清理（retention sweep 实测 14.8s）
+     * 在 lag 上是**启动尖峰**，会被 `uptimeMs < 60s` 那条抹成 ok —— 最该看见的事反而被忽略。
+     */
+    readonly maintenance?: readonly MaintenanceJobStats[] | undefined;
 }
 
 function mb(bytes: number): string {
@@ -278,6 +290,27 @@ export function healthOf(input: HealthInput): HealthReport {
                               ? '延迟与 CPU 同高 → 是本进程自己在算重活（先看下面的最慢项）'
                               : 'CPU 不高却在等 → 多半是同步 IO / 系统层面的停顿（看最慢项与磁盘）',
                   }),
+        });
+    }
+
+    // 系统维护任务（2026-12-18）：启动 / 定时的清理（retention sweep 等）如果耗时很长，
+    // 它在事件循环上就是一记按停（实测 14.8s）。这里**不看 uptime**：它说的正是启动时那一下。
+    for (const job of input.maintenance ?? []) {
+        if (!job.lastOk) {
+            checks.push({
+                level: 'warn',
+                what: 'maintenance',
+                detail: `系统维护任务 ${job.job} 最近一次失败${job.lastSummary === undefined ? '' : `：${job.lastSummary}`}`,
+                hint: '看日志里的「清理…失败」那行；失败不挡启动，但没清掉的东西会越积越多',
+            });
+            continue;
+        }
+        if (job.lastDurationMs < MAINTENANCE_WARN_MS) continue;
+        checks.push({
+            level: job.lastDurationMs >= MAINTENANCE_BAD_MS ? 'bad' : 'warn',
+            what: 'maintenance',
+            detail: `系统维护任务 ${job.job} 最近一次耗时 ${(job.lastDurationMs / 1000).toFixed(1)}s${job.lastSummary === undefined ? '' : `（${job.lastSummary}）`} —— 期间事件循环被它占了`,
+            hint: '这类清理应放到系统不忙时分批做；耗时可看 /metrics 的 diy2_maintenance_job_duration_seconds 或 dev 观测页的「维护任务耗时」图',
         });
     }
 
