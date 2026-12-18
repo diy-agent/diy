@@ -15,6 +15,7 @@ import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, T
 import { BotAvatar, ChatTime } from './bot-avatar';
 import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
+import { CopyButton } from './copy-button';
 import { SkillCitation } from './skills';
 import { StepCard } from './trace';
 
@@ -56,7 +57,11 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
     };
     return (
         <div className={cn('agent-chat-shadcn flex min-h-0 flex-col gap-3', props.className)}>
-            <AgentChat slots={slots} {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })} />
+            <AgentChat
+                slots={slots}
+                showAuthorPrefix={props.showAuthorPrefix ?? false}
+                {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+            />
         </div>
     );
 }
@@ -73,6 +78,9 @@ function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }
                         </Bubble>
                         <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
                             <ChatTime at={item.at} />
+                            {(item.text ?? '') !== '' ? (
+                                <CopyButton text={item.text ?? ''} title="复制这条消息" />
+                            ) : null}
                         </div>
                     </MessageContent>
                 </Message>
@@ -93,6 +101,7 @@ function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }
                 <span className="text-xs text-muted-foreground">
                     <ChatTime at={item.at} />
                 </span>
+                {(item.text ?? '') !== '' ? <CopyButton text={item.text ?? ''} /> : null}
             </div>
             <div className="min-w-0 text-sm">{children}</div>
         </div>

@@ -52,6 +52,8 @@ export interface AgentChatProps {
     slots?: AgentChatSlots;
     /** 输入框占位符（缺省「说点什么…」） */
     placeholder?: string;
+    /** chat 正文前是否带「作者：」前缀（缺省 true；有独立作者栏的皮肤可关掉） */
+    showAuthorPrefix?: boolean;
 }
 
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
@@ -63,7 +65,7 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
             <div className="agent-chat-items">
                 {items.map((item) => (
                     <div key={item.id} className="agent-chat-item" data-role={item.author?.role ?? 'unknown'} data-type={item.type}>
-                        {renderItem(item, slots, answerAsk)}
+                        {renderItem(item, slots, answerAsk, props.showAuthorPrefix !== false)}
                     </div>
                 ))}
                 {streaming !== undefined && streaming !== '' ? (
@@ -88,11 +90,12 @@ function renderItem(
     item: AgentItem,
     slots: AgentChatSlots | undefined,
     answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+    showAuthorPrefix: boolean,
 ): ReactNode {
     if (slots?.item !== undefined) return slots.item({ item });
     switch (item.type) {
         case 'chat': {
-            const body = <ChatBody item={item} slots={slots} />;
+            const body = <ChatBody item={item} slots={slots} showAuthorPrefix={showAuthorPrefix} />;
             return slots?.chat !== undefined ? slots.chat({ item, children: body }) : body;
         }
         case 'reasoning':
@@ -127,22 +130,32 @@ function answerAskFor(
 }
 
 /** chat 条目：作者 + 文本（``` 围栏交给注册的渲染器 / 缺省 pre code；非围栏文本交给 slots.markdown） */
-function ChatBody({ item, slots }: { item: AgentItem; slots: AgentChatSlots | undefined }): ReactNode {
+function ChatBody({
+    item,
+    slots,
+    showAuthorPrefix,
+}: {
+    item: AgentItem;
+    slots: AgentChatSlots | undefined;
+    showAuthorPrefix: boolean;
+}): ReactNode {
     const text = item.text ?? '';
     const author = item.author?.name ?? '';
+    const prefix = showAuthorPrefix ? `${author}：` : null;
     const blocks = splitFences(text);
     const single = blocks.length === 0 ? text : blocks.length === 1 && blocks[0]!.kind === 'text' ? blocks[0]!.text : undefined;
     const skills = (item.data?.['skills'] as readonly AgentSkillRef[] | undefined) ?? [];
     if (single !== undefined) {
         return (
             <span>
-                {author}：<ChatText text={single} skills={skills} slots={slots} />
+                {prefix}
+                <ChatText text={single} skills={skills} slots={slots} />
             </span>
         );
     }
     return (
         <>
-            <span>{author}：</span>
+            {prefix === null ? null : <span>{prefix}</span>}
             {blocks.map((block, index) =>
                 block.kind === 'text' ? (
                     <span key={index}>

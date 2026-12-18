@@ -2,6 +2,7 @@
 export * from './agent-chat';
 export * from './bot-avatar';
 export * from './compact-card';
+export * from './copy-button';
 export * from './compact';
 export * from './composer';
 export * from './composer-editor';
