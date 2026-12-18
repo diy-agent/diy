@@ -418,3 +418,35 @@ describe('上一步模型请求（差异页签基线）', () => {
         expect(previousRequestOf(turns, 't1', requestRow(1))).toBeUndefined();
     });
 });
+
+describe('V 看图请求（vision）单独一类', () => {
+    const rowOf = (kind: 'request' | 'vision', title: string) => ({
+        kind,
+        title,
+        at: '2026-12-18T10:00:00.000+0800',
+        failed: false,
+        metrics: [],
+        attrs: {},
+    });
+    const rows = [
+        rowOf('request', '模型请求'),
+        rowOf('vision', '看图请求'),
+        rowOf('request', '模型请求'),
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0][number]['rows'];
+    const entries = ledgerEntriesOf([
+        { turnId: 'turn-v', at: '2026-12-18T10:00:00.000+0800', durationMs: 3000, failed: false, rows },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0]);
+
+    it('V1 步号只给主请求（vision 不占步号，显示 —）', () => {
+        expect(entries.map((entry) => entry.stepNumber ?? null)).toEqual([1, null, 2]);
+    });
+
+    it('V2 筛选项里有「看图请求」；选它只留 vision 行', () => {
+        expect(kindsOf(entries)).toEqual(['request', 'vision']);
+        expect(filterEntriesByKind(entries, ['vision']).map((entry) => entry.row.title)).toEqual(['看图请求']);
+        const html = renderToStaticMarkup(
+            <KindFilter available={kindsOf(entries)} active={[]} onChange={() => undefined} />,
+        );
+        expect(html).toContain('看图请求');
+    });
+});

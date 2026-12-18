@@ -133,7 +133,7 @@ const num = (value: unknown): number | undefined => (typeof value === 'number' ?
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 /** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
-type RowKind = 'turn' | 'user' | 'request' | 'tool' | 'compact';
+type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact';
 
 /**
  * 一条账本记录。
@@ -280,7 +280,18 @@ function requestRowOfDb(
     span: RecentSpan | undefined,
     requestIndex: number | undefined,
 ): LedgerRow {
-    const attrs = span?.attrs ?? {};
+    // 看图请求（vision）没有 `diy2.llm.request` span（它是 read_image 工具里的一次无历史子调用）：
+    // span 缺的 token 两列从 DB 行补上 —— 不然表格的 tok 入/出 / 概览就只剩 `—`。
+    const spanAttrs = span?.attrs ?? {};
+    const attrs: Record<string, unknown> = {
+        ...spanAttrs,
+        ...(spanAttrs['gen_ai.usage.input_tokens'] === undefined
+            ? { 'gen_ai.usage.input_tokens': request.inputTokens }
+            : {}),
+        ...(spanAttrs['gen_ai.usage.output_tokens'] === undefined
+            ? { 'gen_ai.usage.output_tokens': request.outputTokens }
+            : {}),
+    };
     const metrics: { key: string; text: string }[] = [];
     metrics.push({ key: 'tok', text: `${String(request.inputTokens)}→${String(request.outputTokens)}` });
     const cost = usd(request.cost);
@@ -301,17 +312,14 @@ function requestRowOfDb(
     if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
 
     const rawModel = request.modelKey ?? str(attrs['gen_ai.request.model']);
-    const subtitle =
-        request.kind === 'vision'
-            ? rawModel === undefined
-                ? 'vision'
-                : `vision · ${rawModel}`
-            : rawModel;
+    // 看图请求（vision）= read_image 工具里的一次子调用，不进主请求序列：
+    // 单独一类 `vision`（表格里有自己的标签色与筛选项、步号列 `—`），不冒充模型请求。
+    const vision = request.kind === 'vision';
     const durationMs = request.durationMs ?? span?.duration_ms;
     return {
-        kind: 'request',
-        title: '模型请求',
-        ...(subtitle === undefined ? {} : { subtitle }),
+        kind: vision ? 'vision' : 'request',
+        title: vision ? '看图请求' : '模型请求',
+        ...(rawModel === undefined ? {} : { subtitle: rawModel }),
         at: new Date(request.at).toISOString(),
         ...(durationMs === undefined ? {} : { durationMs }),
         failed: request.status === 'error' || span?.status === 'error',
@@ -629,6 +637,8 @@ export function buildLedger(
 function tagClassOf(kind: RowKind): string {
     if (kind === 'user') return 'bg-accent text-foreground';
     if (kind === 'request') return 'bg-primary/10 text-primary';
+    // 看图请求是辅助调用，不上调色板色（DESIGN 只给四档状态色）：用淡墨 + 自己的文字
+    if (kind === 'vision') return 'bg-muted text-muted-foreground';
     if (kind === 'tool') return 'bg-amber/10 text-amber';
     if (kind === 'compact') return 'bg-muted text-muted-foreground';
     return 'bg-muted text-foreground';
@@ -1441,11 +1451,12 @@ export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
         // 轮首那条压缩还没进任何一步 → 不给序号（界面显示 `—`），比硬凑一个 0 诚实。
         let step = 0;
         turn.rows.forEach((row, rowIndex) => {
+            // 步 = 第几次主模型请求；看图请求（vision）是工具里的辅助调用，不占步号
             if (row.kind === 'request') step += 1;
             entries.push({
                 turnId: turn.turnId,
                 turnNumber,
-                ...(step === 0 ? {} : { stepNumber: step }),
+                ...(step === 0 || row.kind === 'vision' ? {} : { stepNumber: step }),
                 ...(turn.durationMs === undefined ? {} : { turnDurationMs: turn.durationMs }),
                 rowIndex,
                 row,
@@ -1529,12 +1540,13 @@ export const ROW_KIND_LABEL: Record<RowKind, string> = {
     // 用户发言不是 span（e98）：从正文仓读第 1 步的第一条 user 消息，读不到就不给这一行
     user: '用户发言',
     request: '模型请求',
+    vision: '看图请求',
     tool: '工具',
     compact: '压缩',
 };
 
 /** chip 的顺序 = 发生频率从高到低（人最常想只看模型请求） */
-const KIND_ORDER: readonly RowKind[] = ['request', 'tool', 'user', 'compact', 'turn'];
+const KIND_ORDER: readonly RowKind[] = ['request', 'vision', 'tool', 'user', 'compact', 'turn'];
 
 /**
  * 按行类型过滤（u92，用户 2026-12-12：「可以勾选多种事件类型，比如压缩和模型请求，

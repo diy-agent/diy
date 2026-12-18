@@ -97,11 +97,20 @@ describe('buildLedger：请求行以 DB 请求账为主、trace span 补详情',
             ],
         );
         expect(turns).toHaveLength(1);
-        const [main, vision] = turns[0]!.rows.filter((item) => item.kind === 'request');
+        const [main, vision] = turns[0]!.rows.filter(
+            (item) => item.kind === 'request' || item.kind === 'vision',
+        );
         expect(main?.metrics).toContainEqual({ key: 'tok', text: '1000→50' });
-        expect(vision?.subtitle).toBe('vision');
+        // 看图请求单独一类（不冒充「模型请求」），没有模型名就不给副标题
+        expect(vision?.kind).toBe('vision');
+        expect(vision?.title).toBe('看图请求');
+        expect(vision?.subtitle).toBeUndefined();
+        expect(vision?.requestIndex).toBeUndefined();
         expect(vision?.failed).toBe(true);
         expect(vision?.metrics).toContainEqual({ key: '结束', text: 'error' });
+        // 没有 span 时 tok 两列从 DB 行补进 attrs（表格列直读 attrs）
+        expect(vision?.attrs['gen_ai.usage.input_tokens']).toBe(7);
+        expect(vision?.attrs['gen_ai.usage.output_tokens']).toBe(1);
         expect(turns[0]?.durationMs).toBe(2200); // 第一条到第二条结束
         expect(turns[0]?.failed).toBe(true);
     });
@@ -123,8 +132,9 @@ describe('buildLedger：请求行以 DB 请求账为主、trace span 补详情',
             request({ id: 1, step: 0, at: Date.parse('2026-12-17T10:00:00.000+08:00') }),
             request({ id: 2, step: 1, kind: 'vision', at: Date.parse('2026-12-17T10:00:02.000+08:00') }),
             request({ id: 3, step: 1, at: Date.parse('2026-12-17T10:00:03.000+08:00') }),
-        ])[0]!.rows.filter((item) => item.kind === 'request');
+        ])[0]!.rows.filter((item) => item.kind === 'request' || item.kind === 'vision');
         expect(rows.map((row) => row.requestIndex)).toEqual([1, undefined, 2]);
+        expect(rows.map((row) => row.kind)).toEqual(['request', 'vision', 'request']);
         // span 只配给主请求（第三条主请求拿到第二个 span 的 system_bytes，不是 vision 行那一条）
         expect(rows[2]!.attrs['diy2.request.system_bytes']).toBe(200);
         expect(rows[2]!.deltaBadge).toContain('system');
