@@ -58,6 +58,7 @@ import {
     DEFAULT_BUDGET,
     instructionsOf,
     selfcheckInstruction,
+    toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
@@ -485,6 +486,8 @@ export class BotRuntime {
      * 一个成员没被 @ 时只 ingest、不 step；等它下一次跑，增量会一次补齐。
      */
     private readonly contexts = new Map<string, ContextSession>();
+    /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
+    private readonly knownToolsHash = new Map<string, string>();
     /** 系统自己的身份：「你的提问被挤掉了」这类通知的作者（不能冒充用户） */
     private static readonly SYSTEM: Author = { id: 'system:ask', name: '系统', color: '#9ca3af', role: 'system' };
     private lastRunningKey = '';
@@ -1579,6 +1582,7 @@ export class BotRuntime {
          */
         if (options.reset === true) {
             const dropped = this.sessionOf(bot).resetContext();
+            this.resetContextSegment(botId);
             const now = this.deps.now?.() ?? Date.now();
             const turn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
             const item: Item = {
@@ -2286,9 +2290,15 @@ export class BotRuntime {
         if (existing !== undefined) return existing;
         const cwd = this.deps.cwd;
         if (cwd === undefined) throw new Error('contextOf: 房间没有 cwd');
+        const journal = this.deps.store.sessionJournal(bot.id);
+        const persisted = journal.loadContextState?.();
+        if (persisted?.toolsHash !== undefined) this.knownToolsHash.set(bot.id, persisted.toolsHash);
         const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
+            ...(persisted === undefined
+                ? {}
+                : { initialSnapshot: persisted.snapshot, initialSystem: persisted.system }),
             // 身份（人物名 + 行为指令）→ vars.identity（u28：从 system 顶层搬回模版节，现取）
             identity: () => {
                 const current = this.deps.bots().find((item) => item.id === bot.id);
@@ -2328,7 +2338,50 @@ export class BotRuntime {
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
+        if (!this.knownToolsHash.has(bot.id)) this.knownToolsHash.set(bot.id, toolsFingerprintOf(this.toolsFor(bot.id)));
+        this.persistContextState(bot.id, ctx);
         return ctx;
+    }
+
+    /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹）；`updateToolsHash` = 刚真发过一轮 */
+    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash = false): void {
+        const snapshot = ctx.snapshot;
+        if (snapshot === null || ctx.system === '') return;
+        if (updateToolsHash) {
+            this.knownToolsHash.set(
+                botId,
+                this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(this.toolsFor(botId)),
+            );
+        }
+        const toolsHash = this.knownToolsHash.get(botId);
+        this.deps.store.sessionJournal(botId).saveContextState?.({
+            system: ctx.system,
+            snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
+            ...(toolsHash === undefined ? {} : { toolsHash }),
+        });
+    }
+
+    /** 换段：压缩 / 不可控变更后重开上下文（新 system 快照 + 新 cursor） */
+    private resetContextSegment(botId: string): void {
+        const ctx = this.contexts.get(botId);
+        if (ctx === undefined) return;
+        ctx.reset();
+        ctx.open();
+        this.persistContextState(botId, ctx, true);
+    }
+
+    /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
+    private syncTools(botId: string, session: TurnEngine, tools: ToolSet | undefined): void {
+        session.setTools(tools);
+        const current = toolsFingerprintOf(tools);
+        const known = this.knownToolsHash.get(botId);
+        if (known === undefined) {
+            this.knownToolsHash.set(botId, current);
+            return;
+        }
+        if (known !== current) {
+            session.noteUncontrolledChange('工具定义变了（AI SDK 拼进请求前缀，写不进 user 增量）');
+        }
     }
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
@@ -2337,7 +2390,7 @@ export class BotRuntime {
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
             // 每次取 session 都对齐一次，别让先算出的那份定格
-            session.setTools(this.toolsFor(bot.id));
+            this.syncTools(bot.id, session, this.toolsFor(bot.id));
             return session;
         }
 
@@ -2346,7 +2399,7 @@ export class BotRuntime {
         const saved = journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
-        const systemContext = context?.system ?? '';
+        const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
@@ -2375,15 +2428,25 @@ export class BotRuntime {
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
-            ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
+            ...(tools === undefined ? {} : { tools }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
-            ...(systemContext === '' ? {} : { systemContext }),
-            ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
+            ...(context === null
+                ? {}
+                : {
+                      systemContext: () => context.system,
+                      takeDelta: () => context.step().user,
+                      commitDelta: () => {
+                          context.commit();
+                          this.persistContextState(bot.id, context, true);
+                      },
+                      onSegmentReset: () => this.resetContextSegment(bot.id),
+                  }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
             ...(this.output === undefined ? {} : { chatId: this.id, output: this.output }),
             hasVision: this.hasVision,
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
+        this.syncTools(bot.id, session, tools);
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
 
@@ -2575,6 +2638,8 @@ export class BotRuntime {
                 return;
             }
             case 'compact':
+                // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
+                this.resetContextSegment(bot.id);
                 this.deps.onCompact?.(bot, event.event);
                 /*
                  * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
