@@ -21,12 +21,12 @@
 @import '@diy-agent/ui-shadcn/themes.css';
 
 @source '../../../pkgs.ts/ui/entity-chat/src';
-@source '../../../pkgs.ts/ui/entity-chat/src';
 /* agent-ui-shadcn 是 #1084 抽离出来的共用皮肤（模型 chip / 模型选择弹窗 / 压缩面板）：
    它只在 diy2 可达（diy2 自己 @source 才能扫到）。漏了这一行，该包所有工具类（含
    `max-h-[54vh]`）不生成 → 模型选择弹窗的表格不限高、把搜索 / 筛选等表单顶出屏幕。
    2026-12-18 用户报「看不到表单，被表格撑满屏幕」就是这一行。 */
 @source '../../../pkgs.ts/ui/agent-ui-shadcn/src';
+@source '../../../pkgs.ts/ui/cost-monitor/src';
 @source '../../../pkgs.ts/ui/a2ui/src';
 @source '../../../pkgs.ts/ui/shadcn/src';
 @source './';

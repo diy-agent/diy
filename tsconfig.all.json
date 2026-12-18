@@ -86,6 +86,9 @@
       "path": "pkgs.ts/ui/entity-chat"
     },
     {
+      "path": "pkgs.ts/ui/cost-monitor"
+    },
+    {
       "path": "apps/diy2"
     },
     {
