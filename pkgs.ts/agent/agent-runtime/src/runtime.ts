@@ -167,6 +167,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         return;
                     }
                     if (cmd.type === 'compact') {
+                        if (cmd.reset === true) {
+                            if (store.replace !== undefined) {
+                                await store.replace(input.threadId, []);
+                            } else {
+                                await store.delete?.(input.threadId);
+                            }
+                            emit({ type: 'notice', kind: 'reset', text: '上下文已清零' });
+                            finish();
+                            return;
+                        }
                         const keepTurns = cmd.keepTurns ?? options.compact?.keepTurns ?? 2;
                         const snap = await store.load(input.threadId);
                         const result = compactItems(snap.items, { keepTurns });
@@ -176,7 +186,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                             emit({
                                 type: 'notice',
                                 kind: 'compacted',
-                                text: `已折叠 ${String(result.dropped)} 条更早的消息`,
+                                text:
+                                    cmd.summarize === true
+                                        ? `已折叠 ${String(result.dropped)} 条更早的消息（demo 未接摘要，按折叠处理）`
+                                        : `已折叠 ${String(result.dropped)} 条更早的消息`,
                             });
                         } else {
                             emit({ type: 'notice', kind: 'compacted', text: '没有可折叠的历史' });

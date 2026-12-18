@@ -12,8 +12,10 @@ import {
     AgentTracePanel,
     CompactPanel,
     EffortButtons,
+    ModelConfigChip,
     ModelConfigPanel,
     ModelPicker,
+    SessionModelHead,
     ModelSelectButton,
     ModelSelectPanel,
     SkillCitation,
@@ -389,5 +391,34 @@ describe('AgentChatShadcn composerExtras', () => {
         );
         expect(html).toContain('data-composer-extras');
         expect(html).toContain('agent-composer-extras');
+    });
+});
+
+describe('ModelConfigChip（与 entity-chat 共用的底栏两枚 chip）', () => {
+    it('渲染模型 chip（中间截断）+ effort chip + 错误提示；SessionModelHead 对照卡', () => {
+        const options = [
+            { key: 'acc@p/m1', providerId: 'p', providerName: 'P', account: 'acc', modelId: 'm1', modelName: '模型一', enabled: true },
+        ];
+        const html = renderToStaticMarkup(
+            <ModelConfigChip
+                modelValue="acc@p/m1"
+                modelLabel="gh@commandcode/deepseek/deepseek-v4.1-flash"
+                effort=""
+                efforts={['low', 'high']}
+                options={options}
+                onPickModel={() => {}}
+                onChangeEffort={() => {}}
+                error="boom"
+            />,
+        );
+        expect(html).toContain('缺省');
+        expect(html).toContain('保存失败');
+        expect(html).toContain('…');
+
+        const head = renderToStaticMarkup(
+            <SessionModelHead current="acc@p/m1" defaultKey="acc@p/m2" onSetDefault={() => {}} onResetDefault={() => {}} />,
+        );
+        expect(head).toContain('当前模型');
+        expect(head).toContain('缺省模型');
     });
 });
