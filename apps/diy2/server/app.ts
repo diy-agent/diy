@@ -1414,6 +1414,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // GET /api/cost/analysis?scope=chat|all&chat=<chatId> —— 花费分析页的数据源。
         // 逐请求行（agent_turn_requests）+ content 仓 manifest 前缀比对的缓存归因。
         // scope=all 跨房间（「全部花费」档）；scope=chat 只取这个房间。
+        // summary=1：只回告警计数（输入框花费按钮的红点 / 黄点用）—— 不传整份逐请求行。
         if (req.method === 'GET' && url.pathname === '/api/cost/analysis') {
             const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
             const chat = url.searchParams.get('chat') ?? '';
@@ -1422,17 +1423,28 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             try {
-                json(
-                    res,
-                    200,
-                    await readCostAnalysis({
-                        db: store.db,
-                        home: config.home,
-                        scope,
-                        ...(scope === 'chat' ? { chatId: chat } : {}),
-                        modelConfigPath: config.modelConfigPath,
-                    }),
-                );
+                const data = await readCostAnalysis({
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                });
+                if (url.searchParams.get('summary') === '1') {
+                    const agg = (attr: string): { n: number; wasted: number } => {
+                        let n = 0;
+                        let wasted = 0;
+                        for (const r of data.requests) {
+                            if (r.attr !== attr) continue;
+                            n += 1;
+                            wasted += r.wasted ?? 0;
+                        }
+                        return { n, wasted };
+                    };
+                    json(res, 200, { total: data.requests.length, bug: agg('self'), warn: agg('provider') });
+                    return;
+                }
+                json(res, 200, data);
             } catch (error) {
                 json(res, 500, { error: error instanceof Error ? error.message : String(error) });
             }

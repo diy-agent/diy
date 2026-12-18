@@ -24,12 +24,17 @@ export const ATTR_LABEL: Record<CostAttr, string> = {
     unknown: '无 trace',
 };
 
-/** 每类归因对应的 CSS 变量（真源在 shadcn 的 --chart-* / --muted-foreground） */
+/**
+ * 每类归因对应的 CSS 变量 —— 按**告警级别**取语义色（2026-12-18 用户）：
+ *   hit = 正常（--chart-2 青）· self = 我们自己的 bug（--destructive 红）
+ *   provider = 服务商侧（--warning 黄，warn 级）· known-reset = 已知换段（--chart-3 灰蓝）
+ *   unknown = 无 trace（灰）
+ */
 export const ATTR_VAR: Record<CostAttr, string> = {
     hit: '--chart-2',
     'known-reset': '--chart-3',
-    self: '--chart-1',
-    provider: '--chart-4',
+    self: '--destructive',
+    provider: '--warning',
     unknown: '--muted-foreground',
 };
 
@@ -41,8 +46,8 @@ export const KIND_LABEL: Record<HitKind, string> = {
 
 export const KIND_VAR: Record<HitKind, string> = {
     hit: '--chart-2',
-    partial: '--chart-4',
-    miss: '--chart-1',
+    partial: '--warning',
+    miss: '--destructive',
 };
 
 export function hitKindOf(hitRatio: number): HitKind {
