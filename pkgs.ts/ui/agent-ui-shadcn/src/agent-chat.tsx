@@ -8,10 +8,12 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentSkillInfo, AgentStepInfo } from '@diy-agent/agent-protocol';
 import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
 import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
 
+import { BotAvatar, ChatTime } from './bot-avatar';
+import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
 import { SkillCitation } from './skills';
 import { StepCard } from './trace';
@@ -21,6 +23,8 @@ export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     className?: string;
     /** 输入框底栏 extras（上下文 chip / 模型 / 作业…） */
     composerExtras?: ReactNode;
+    /** 可用技能（输入 `/` 弹出 slash 补全） */
+    skills?: readonly AgentSkillInfo[];
 }
 
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
@@ -36,6 +40,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
             const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
             return info === undefined ? null : <StepCard info={info} />;
         },
+        compact: ({ item }) => <CompactCard item={item} />,
         composer: ({ send, stop, running }) => (
             <AgentComposerShadcn
                 onSend={send}
@@ -43,6 +48,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
                 running={running}
                 {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
                 {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
+                {...(props.skills === undefined ? {} : { skills: props.skills })}
             />
         ),
         skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
@@ -57,18 +63,36 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
 
 function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }): ReactNode {
     const isHuman = item.author?.role === 'human';
-    return (
-        <div className={cn('flex w-full', isHuman ? 'justify-end' : 'justify-start')}>
-            <div
-                data-role={item.author?.role ?? 'unknown'}
-                className={cn(
-                    'max-w-prose rounded-lg px-3 py-2 text-sm',
-                    isHuman ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
-                )}
-            >
-                <div className="text-xs opacity-70">{item.author?.name ?? ''}</div>
-                <div>{children}</div>
+    if (isHuman) {
+        return (
+            <div className="group" data-role="human">
+                <div className="flex flex-col items-end gap-1">
+                    <div className="max-w-prose rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap break-words text-foreground">
+                        {children}
+                    </div>
+                    <div className="flex items-center gap-2 pr-1 text-xs text-muted-foreground">
+                        <ChatTime at={item.at} />
+                    </div>
+                </div>
             </div>
+        );
+    }
+    const author = item.author;
+    return (
+        <div className="group" data-role={author?.role ?? 'bot'}>
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={author} size={20} />
+                <span
+                    className="font-medium"
+                    style={author?.color === undefined ? undefined : { color: author.color }}
+                >
+                    {author?.name ?? 'bot'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                    <ChatTime at={item.at} />
+                </span>
+            </div>
+            <div className="min-w-0 text-sm">{children}</div>
         </div>
     );
 }
@@ -161,7 +185,20 @@ function ToolCard({ item }: { item: AgentItem }): ReactNode {
 }
 
 function NoticeLine({ item }: { item: AgentItem }): ReactNode {
-    return <div className="px-1 text-xs text-muted-foreground">{item.text ?? ''}</div>;
+    const kind = typeof item.data?.['kind'] === 'string' ? item.data['kind'] : undefined;
+    // 压缩结论由 compact 条目卡（CompactCard）画；这里跳过避免重复
+    if (kind === 'compacted') return null;
+    return (
+        <div
+            className="my-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs text-muted-foreground"
+            data-notice-kind={kind ?? ''}
+        >
+            <div className="flex items-center gap-1.5">
+                <ChatTime at={item.at} />
+            </div>
+            <div className="mt-1 text-foreground/90">{item.text ?? ''}</div>
+        </div>
+    );
 }
 
 /** shadcn 版提问卡：选项用 Button（选中高亮）/ 文本用 Input·Textarea / 提交走 answer */
