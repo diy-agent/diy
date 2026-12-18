@@ -7,6 +7,8 @@
 // 一行一条任务，信息层次：
 //   · 标题 / 状态徽章 / id / 说明；
 //   · 状态行：上次运行（结果 · 耗时）、下次自动运行、正在跑的进度；
+//   · 淘汰参数（每任务自己的，如归档空闲天数 / 保留天数 / 体积预算 / blob 保留天数）：
+//     定义由服务端行里的 `params` 给（label / unit / min / max / 当前值），改完失焦即存；
 //   · 动作区：「按周期自动运行」开关、周期（小时）、「运行」「停止」；
 //   · 最近运行记录（新的在前，最多 5 条）。
 //
@@ -17,6 +19,7 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, Input, Switch } fro
 import * as React from 'react';
 
 type RunRecord = MaintenanceTaskRow['recentRuns'][number];
+type ParamRow = MaintenanceTaskRow['params'][number];
 
 const STATUS_TEXT: Record<RunRecord['status'], string> = {
     ok: '成功',
@@ -57,6 +60,8 @@ export function MaintenanceView() {
     const [errors, setErrors] = React.useState<Record<string, string>>({});
     /** 按行：周期输入框的草稿（失焦 / 回车才提交） */
     const [intervalDraft, setIntervalDraft] = React.useState<Record<string, string>>({});
+    /** 按「任务:参数键」：参数输入框的草稿（失焦 / 回车才提交） */
+    const [paramDraft, setParamDraft] = React.useState<Record<string, string>>({});
 
     const load = React.useCallback(async (): Promise<void> => {
         try {
@@ -108,7 +113,10 @@ export function MaintenanceView() {
         }
     };
 
-    const patch = async (task: MaintenanceTaskRow, input: { enabled?: boolean; intervalHours?: number }): Promise<void> => {
+    const patch = async (
+        task: MaintenanceTaskRow,
+        input: { enabled?: boolean; intervalHours?: number; params?: Record<string, number> },
+    ): Promise<void> => {
         setBusy(`${task.id}:config`);
         try {
             await diy2.maintenance.config({ id: task.id, ...input });
@@ -137,6 +145,33 @@ export function MaintenanceView() {
         if (hours !== task.intervalHours) void patch(task, { intervalHours: hours });
     };
 
+    const draftKey = (task: MaintenanceTaskRow, param: ParamRow): string => `${task.id}:${param.key}`;
+
+    const commitParam = (task: MaintenanceTaskRow, param: ParamRow): void => {
+        const key = draftKey(task, param);
+        const draft = paramDraft[key];
+        if (draft === undefined) return;
+        setParamDraft((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+        });
+        const value = Number(draft);
+        if (!Number.isFinite(value)) {
+            failWith(task.id, `${param.label}必须是数字：${draft}`);
+            return;
+        }
+        if (param.min !== undefined && value < param.min) {
+            failWith(task.id, `${param.label}不能小于 ${String(param.min)}：${draft}`);
+            return;
+        }
+        if (param.max !== undefined && value > param.max) {
+            failWith(task.id, `${param.label}不能大于 ${String(param.max)}：${draft}`);
+            return;
+        }
+        if (value !== param.value) void patch(task, { params: { [param.key]: value } });
+    };
+
     return (
         <div className="flex h-full min-h-0 flex-col overflow-y-auto p-4 text-sm">
             <div className="mb-1 flex items-center justify-between gap-2">
@@ -144,8 +179,8 @@ export function MaintenanceView() {
                     <div className="font-medium">维护任务</div>
                     <div className="text-muted-foreground text-xs">
                         实例的周期性维护活（执行内容清理 / 调试产物清理 / 正文仓滚动淘汰）。按周期自动运行，也能手动起停；
-                        系统忙时让路、分片慢慢做（重活在独立子进程里跑）。开关与周期记在{' '}
-                        <code>~/.diy2/maintenance.json</code>
+                        系统忙时让路、分片慢慢做（重活在独立子进程里跑）。开关、周期与淘汰参数记在{' '}
+                        <code>~/.diy2/maintenance.json</code>，改完下一次运行即生效
                     </div>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => void load()}>
@@ -213,7 +248,44 @@ export function MaintenanceView() {
                                     ) : null}
                                 </div>
 
-                                {/* ② 动作区：开关 / 周期 / 运行 / 停止 */}
+                                {/* ② 淘汰参数：每任务自己的（如归档空闲天数 / 保留天数 / 体积预算 / blob 保留天数） */}
+                                {task.params.length > 0 ? (
+                                    <div className="border-border flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3 py-2">
+                                        <span className="text-muted-foreground text-xs">淘汰参数</span>
+                                        {task.params.map((param) => {
+                                            const key = draftKey(task, param);
+                                            const range =
+                                                param.min !== undefined || param.max !== undefined
+                                                    ? `范围 ${param.min === undefined ? '不限' : String(param.min)} ~ ${param.max === undefined ? '不限' : String(param.max)}；缺省 ${String(param.default)}`
+                                                    : `缺省 ${String(param.default)}`;
+                                            return (
+                                                <label
+                                                    key={param.key}
+                                                    className="text-muted-foreground flex items-center gap-1.5 text-xs"
+                                                    title={range}
+                                                >
+                                                    {param.label}
+                                                    <Input
+                                                        className="w-20"
+                                                        value={paramDraft[key] ?? String(param.value)}
+                                                        disabled={busy !== null}
+                                                        onChange={(event) =>
+                                                            setParamDraft((prev) => ({ ...prev, [key]: event.target.value }))
+                                                        }
+                                                        onBlur={() => commitParam(task, param)}
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === 'Enter')
+                                                                (event.target as HTMLInputElement).blur();
+                                                        }}
+                                                    />
+                                                    {param.unit}
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                ) : null}
+
+                                {/* ③ 动作区：开关 / 周期 / 运行 / 停止 */}
                                 <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-2">
                                     <label className="text-muted-foreground flex items-center gap-1.5 text-xs">
                                         按周期自动运行
@@ -257,7 +329,7 @@ export function MaintenanceView() {
                                     </Button>
                                 </div>
 
-                                {/* ③ 失败：行内错误框 */}
+                                {/* ④ 失败：行内错误框 */}
                                 {err !== undefined ? (
                                     <Alert variant="destructive" className="mx-3 mb-2">
                                         <AlertTitle>这一步没成</AlertTitle>
@@ -267,7 +339,7 @@ export function MaintenanceView() {
                                     </Alert>
                                 ) : null}
 
-                                {/* ④ 最近运行记录（新的在前） */}
+                                {/* ⑤ 最近运行记录（新的在前） */}
                                 {task.recentRuns.length > 0 ? (
                                     <div className="border-border border-t px-3 py-2">
                                         <div className="text-muted-foreground text-xs">最近运行</div>

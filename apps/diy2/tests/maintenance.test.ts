@@ -190,4 +190,85 @@ describe('#136 系统维护任务调度器', () => {
         expect(waited).toBeLessThan(80);
         scheduler.stop();
     });
+
+    it('每任务参数：行里给出定义 + 当前值；改后下一次运行 ctx.params 用新值', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        let seen: Readonly<Record<string, number>> | undefined;
+        const task: MaintenanceTaskDef = {
+            id: 'p1',
+            title: '参数任务',
+            desc: '',
+            defaultIntervalHours: 1,
+            defaultEnabled: false,
+            params: [
+                { key: 'keepDays', label: '保留天数', unit: '天', default: 7, min: 1 },
+                { key: 'budgetGB', label: '体积预算', unit: 'GB', default: 5, min: 0.1 },
+            ],
+            run: async (ctx) => {
+                seen = ctx.params;
+                return { summary: 'ok' };
+            },
+        };
+        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        await scheduler.start();
+        const before = scheduler.list()[0];
+        expect(before?.params.map((p) => [p.key, p.label, p.unit, p.value, p.default])).toEqual([
+            ['keepDays', '保留天数', '天', 7, 7],
+            ['budgetGB', '体积预算', 'GB', 5, 5],
+        ]);
+        const updated = await scheduler.setConfig('p1', { params: { keepDays: 3 } });
+        expect(updated.params.find((p) => p.key === 'keepDays')?.value).toBe(3);
+        scheduler.run('p1');
+        await sleep(20);
+        expect(seen).toEqual({ keepDays: 3, budgetGB: 5 });
+        scheduler.stop();
+    });
+
+    it('参数校验：未声明的键 / 越界 / 非数字都报错，且开关与已有值不被改一半', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        const task: MaintenanceTaskDef = {
+            id: 'p2',
+            title: '参数任务',
+            desc: '',
+            defaultIntervalHours: 1,
+            defaultEnabled: false,
+            params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: 7, min: 1 }],
+            run: async () => ({ summary: 'ok' }),
+        };
+        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        await scheduler.start();
+        await expect(scheduler.setConfig('p2', { enabled: true, params: { nope: 1 } })).rejects.toThrow(/没有参数/);
+        await expect(scheduler.setConfig('p2', { enabled: true, params: { keepDays: 0 } })).rejects.toThrow(/不能小于 1/);
+        await expect(scheduler.setConfig('p2', { params: { keepDays: Number.NaN } })).rejects.toThrow(/必须是数字/);
+        const row = scheduler.list()[0];
+        expect(row?.enabled).toBe(false); // 校验失败不把开关改一半
+        expect(row?.params[0]?.value).toBe(7);
+        scheduler.stop();
+    });
+
+    it('参数落盘：maintenance.json 写 params；新调度器读回', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        const make = (): MaintenanceTaskDef => ({
+            id: 't',
+            title: 'T',
+            desc: '',
+            defaultIntervalHours: 24,
+            defaultEnabled: false,
+            params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: 7, min: 1 }],
+            run: async () => ({ summary: 'ok' }),
+        });
+        const first = createMaintenanceScheduler({ home, tasks: [make()], log: silent });
+        await first.start();
+        await first.setConfig('t', { params: { keepDays: 14 } });
+        await sleep(40);
+        const raw = JSON.parse(readFileSync(join(home, 'maintenance.json'), 'utf8')) as {
+            tasks: Record<string, { params?: Record<string, number> }>;
+        };
+        expect(raw.tasks['t']?.params).toEqual({ keepDays: 14 });
+        const second = createMaintenanceScheduler({ home, tasks: [make()], log: silent });
+        await second.start();
+        expect(second.list()[0]?.params[0]?.value).toBe(14);
+        second.stop();
+        first.stop();
+    });
 });

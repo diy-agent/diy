@@ -54,7 +54,7 @@ import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } fro
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
-import { recordRequest as recordContentRequest, sweepContent } from './content-store';
+import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
 import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
@@ -2000,6 +2000,9 @@ export async function createDiy2App(opts: {
      * 而 start 也只排期（首次运行延后 initialDelayMs），启动那几秒不再被清理按停。
      * 重的那一条（执行内容清理）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
      */
+    // 正文仓配置（content.json）当参数缺省：已有配置文件的人升级后不改变当前行为
+    const contentCfg = await loadContentConfig(config.home);
+    const DAY_MS = 24 * 60 * 60 * 1000;
     const maintenance = createMaintenanceScheduler({
         home: config.home,
         isBusy: systemBusy,
@@ -2014,11 +2017,31 @@ export async function createDiy2App(opts: {
                 desc: '按保留策略清业务库里过期会话的 reasoning / tool 行与盘上 tool 输出（重活；在独立子进程里跑）',
                 defaultIntervalHours: config.retention.sweepIntervalHours,
                 initialDelayMs: 2 * 60 * 1000,
+                params: [
+                    {
+                        key: 'archiveIdleDays',
+                        label: '归档空闲天数',
+                        unit: '天',
+                        default: config.retention.archiveIdleDays,
+                        min: 1,
+                    },
+                    {
+                        key: 'toolKeepDays',
+                        label: 'tool 保留天数',
+                        unit: '天',
+                        default: config.retention.toolKeepDays,
+                        min: 0,
+                    },
+                ],
                 run: (ctx) =>
                     runRetentionSweepInWorker({
                         home: config.home,
                         dbPath: config.dbPath,
-                        policy: config.retention,
+                        policy: {
+                            archiveIdleDays: ctx.params['archiveIdleDays'] ?? config.retention.archiveIdleDays,
+                            toolKeepDays: ctx.params['toolKeepDays'] ?? config.retention.toolKeepDays,
+                            sweepIntervalHours: config.retention.sweepIntervalHours,
+                        },
                         signal: ctx.signal,
                         onProgress: (text) => ctx.progress(text),
                     }),
@@ -2026,10 +2049,14 @@ export async function createDiy2App(opts: {
             {
                 id: 'debug-log-prune',
                 title: '调试产物清理',
-                desc: `按时间清 log/profile 与 log/request 里超过 ${String(DEBUG_LOG_KEEP_DAYS)} 天的文件`,
+                desc: '按时间清 log/profile 与 log/request 里超过保留期的文件',
                 defaultIntervalHours: 24,
-                run: async () => {
-                    const pruned = await pruneDebugLogs({ home: config.home });
+                params: [
+                    { key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 },
+                ],
+                run: async (ctx) => {
+                    const keepDays = ctx.params['keepDays'] ?? DEBUG_LOG_KEEP_DAYS;
+                    const pruned = await pruneDebugLogs({ home: config.home, keepMs: keepDays * DAY_MS });
                     const mb = Math.round(pruned.bytes / 1024 / 1024);
                     return {
                         summary:
@@ -2045,8 +2072,32 @@ export async function createDiy2App(opts: {
                 title: '正文仓滚动淘汰',
                 desc: '按体积预算滚动淘汰旧日期的请求正文、清久未引用的 blob（今天永远不删）',
                 defaultIntervalHours: 6,
-                run: async () => {
-                    const swept = await sweepContent(config.home);
+                params: [
+                    {
+                        key: 'maxGB',
+                        label: '体积预算',
+                        unit: 'GB',
+                        default: Math.round((contentCfg.maxBytes / 1024 ** 3) * 100) / 100,
+                        min: 0.1,
+                    },
+                    {
+                        key: 'blobKeepDays',
+                        label: 'blob 保留天数',
+                        unit: '天',
+                        default: contentCfg.blobKeepDays,
+                        min: 1,
+                    },
+                ],
+                run: async (ctx) => {
+                    const maxGB = ctx.params['maxGB'] ?? contentCfg.maxBytes / 1024 ** 3;
+                    const blobKeepDays = ctx.params['blobKeepDays'] ?? contentCfg.blobKeepDays;
+                    const swept = await sweepContent(config.home, {
+                        config: {
+                            maxBytes: Math.max(1, Math.round(maxGB * 1024 ** 3)),
+                            minDays: contentCfg.minDays,
+                            blobKeepDays,
+                        },
+                    });
                     const mb = Math.round(swept.bytes / 1024 / 1024);
                     const stats = {
                         removedDays: swept.removedDays.length,
@@ -3339,6 +3390,7 @@ export async function createDiy2App(opts: {
                     task: await maintenance.setConfig(input.id, {
                         ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
                         ...(input.intervalHours === undefined ? {} : { intervalHours: input.intervalHours }),
+                        ...(input.params === undefined ? {} : { params: input.params }),
                     }),
                 }),
             },

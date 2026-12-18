@@ -552,6 +552,7 @@ export class RpcChatClient implements ChatClient {
             id: string;
             enabled?: boolean;
             intervalHours?: number;
+            params?: Record<string, number>;
         }): Promise<{ task: MaintenanceTaskRow }> => this.call('maintenance.config', input),
     };
 
