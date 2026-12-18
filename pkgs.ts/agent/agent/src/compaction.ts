@@ -169,6 +169,12 @@ export interface CompactionResult {
     /** 本次摘要为什么没成（LLM 报错 / 解析失败 / 空输出）；undefined = 没试或成功 */
     summaryError?: string;
     /**
+     * 摘要调用**自己**花掉的 token（含重试累计；只有真调了模型且上游报了用量才有）。
+     *
+     * 与 `CompactEvent.usage` 分开：那个记的是上一轮主请求的用量，看不出压缩自身花多少。
+     */
+    summaryUsage?: TokenUsage;
+    /**
      * 失败发生在哪一段（只与 `summaryError` 同时在）：
      *   · `call`     —— 调用段：请求失败 / 模型没按 `submit_summary` 返回（可重试，属「消息错误」）
      *   · `validate` —— 校验段：摘要为空 / 没缩小源（属「压缩操作错误」，重试也没用）
@@ -258,6 +264,8 @@ export interface CompactEvent {
     /** 摘要失败原因；undefined = 成功或没试。压缩本身仍算成功 */
     summaryError?: string;
     usage?: TokenUsage;
+    /** 摘要调用自己的用量（压缩本身的损耗；见 `CompactionResult.summaryUsage`） */
+    summaryUsage?: TokenUsage;
 }
 
 /*
@@ -414,7 +422,10 @@ export function createSummaryCompactor(options: {
             const priorNote = input.entries.find((entry) => entry.origin === 'note');
             const priorWasRemoved = priorNote !== undefined && result.removedEntries.includes(priorNote);
             const priorText = priorNote === undefined ? '' : messageText(priorNote.message);
-            const droppedText = result.removedEntries.map((entry) => messageText(entry.message)).join('\n');
+            // 摘要输入按条目类型裁剪（tool 结果只留一行、跳过 reasoning），不是把整条 message
+            // JSON 拼成一串 —— 实测会话语料 63% 是工具输出（5.14MB / 8.12MB），那样 60k 预算
+            // 全被工具日志占满、人说过的话最先被截掉（见 condenseEntriesForSummary）。
+            const droppedText = condenseEntriesForSummary(result.removedEntries);
             const source = [priorWasRemoved ? '' : priorText, droppedText].filter(Boolean).join('\n\n');
             const turns = turnCountOf(result.removedEntries);
             const clipped =
@@ -424,10 +435,26 @@ export function createSummaryCompactor(options: {
 
             // 失败一律「压缩照常生效 + 如实记错误」：压不下去会直接超窗，那是功能故障；
             // 摘要没生成只是质量问题，不能反悔压缩。但**失败在哪一段**要分开记（见 errorStage）。
+            let summaryUsage: TokenUsage | undefined;
+            const quotaOf = (usage: TokenUsage | undefined): void => {
+                if (usage === undefined) return;
+                summaryUsage = {
+                    inputTokens: (summaryUsage?.inputTokens ?? 0) + usage.inputTokens,
+                    outputTokens: (summaryUsage?.outputTokens ?? 0) + usage.outputTokens,
+                    ...(summaryUsage?.cacheReadTokens === undefined && usage.cacheReadTokens === undefined
+                        ? {}
+                        : { cacheReadTokens: (summaryUsage?.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0) }),
+                    ...(summaryUsage?.cacheWriteTokens === undefined && usage.cacheWriteTokens === undefined
+                        ? {}
+                        : { cacheWriteTokens: (summaryUsage?.cacheWriteTokens ?? 0) + (usage.cacheWriteTokens ?? 0) }),
+                };
+            };
+            const usageField = (): { summaryUsage?: TokenUsage } =>
+                summaryUsage === undefined ? {} : { summaryUsage };
             const degraded = (reason: string, stage: 'call' | 'validate'): CompactionResult =>
                 priorText === ''
-                    ? { ...result, summaryError: reason, errorStage: stage }
-                    : { ...result, summary: priorText, summaryError: reason, errorStage: stage };
+                    ? { ...result, summaryError: reason, errorStage: stage, ...usageField() }
+                    : { ...result, summary: priorText, summaryError: reason, errorStage: stage, ...usageField() };
 
             // 调用方自带摘要（compress 工具的 summary 参数）：边界已经算好，直接用它当
             // 折叠说明，下面整段 LLM 摘要（含有界重试）一次都不走。空串 = 摘要没成，
@@ -450,8 +477,14 @@ export function createSummaryCompactor(options: {
             for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
                 let data: SummaryData | null = null;
                 try {
-                    data = await summarizeOnce(prompt, input.signal);
+                    const attemptResult = await summarizeOnce(prompt, input.signal);
+                    quotaOf(attemptResult.usage);
+                    data = attemptResult.data;
                 } catch (error) {
+                    // 没按工具返回的抛错也带着这次调用的用量（真花掉了，记进账）
+                    if (error !== null && typeof error === 'object' && 'usage' in error) {
+                        quotaOf((error as { usage?: TokenUsage }).usage);
+                    }
                     // 用户取消：**不是**「摘要失败」—— 整次压缩要作废（否则变成"悄悄按新边界压了、
                     // 只是没有摘要"，与用户按下取消时的预期相反）。抛出去，由 session 回滚。
                     if (input.signal?.aborted === true) throw error;
@@ -470,16 +503,24 @@ export function createSummaryCompactor(options: {
                     reason = invalid;
                     continue;
                 }
-                return { ...result, summary: renderSummaryFallback({ ...data, turns }), summarized: true };
+                return {
+                    ...result,
+                    summary: renderSummaryFallback({ ...data, turns }),
+                    summarized: true,
+                    ...usageField(),
+                };
             }
             return degraded(reason, stage);
         },
     };
 
     /** 一次摘要调用：生产走「强制 tool call」，注入走「JSON 文本」 */
-    async function summarizeOnce(prompt: string, signal: AbortSignal | undefined): Promise<SummaryData | null> {
+    async function summarizeOnce(
+        prompt: string,
+        signal: AbortSignal | undefined,
+    ): Promise<{ data: SummaryData | null; usage?: TokenUsage }> {
         if (options.generateSummary !== undefined) {
-            return parseSummary(await options.generateSummary(prompt, signal));
+            return { data: parseSummary(await options.generateSummary(prompt, signal)) };
         }
         const { modelOf } = await import('@diy-agent/model-runtime');
         const res = await generateText({
@@ -500,11 +541,15 @@ export function createSummaryCompactor(options: {
             maxRetries: 0,
             ...(signal === undefined ? {} : { abortSignal: signal }),
         });
+        // 用量先取出来：哪怕这次没按工具返回（抛错重试），这次调用也是真花掉的。
+        const usage = usageOfLanguageModel(res.usage);
         const call = res.toolCalls.find((candidate) => candidate.toolName === SUMMARY_TOOL_NAME);
         if (call === undefined) {
-            throw new Error(`模型没调用 ${SUMMARY_TOOL_NAME}（finishReason=${res.finishReason}）`);
+            const error = new Error(`模型没调用 ${SUMMARY_TOOL_NAME}（finishReason=${res.finishReason}）`);
+            if (usage !== undefined) (error as Error & { usage?: TokenUsage }).usage = usage;
+            throw error;
         }
-        return coerceSummary(call.input);
+        return { data: coerceSummary(call.input), ...(usage === undefined ? {} : { usage }) };
     }
 }
 
@@ -645,6 +690,115 @@ function messageText(message: ModelMessage): string {
 }
 
 /**
+ * 一次摘要调用的用量 → 本包 `TokenUsage`（只带上游真报了的桶；口径同 agent.ts::tokenUsageOf）。
+ * 上游不报 = undefined（不是补 0：0 会被当「零命中」按全价算）。
+ */
+function usageOfLanguageModel(usage: unknown): TokenUsage | undefined {
+    if (usage === null || typeof usage !== 'object') return undefined;
+    const raw = usage as { inputTokens?: unknown; outputTokens?: unknown; inputTokenDetails?: unknown };
+    const inputTokens = typeof raw.inputTokens === 'number' ? raw.inputTokens : undefined;
+    const outputTokens = typeof raw.outputTokens === 'number' ? raw.outputTokens : undefined;
+    if (inputTokens === undefined && outputTokens === undefined) return undefined;
+    const details =
+        raw.inputTokenDetails !== null && typeof raw.inputTokenDetails === 'object'
+            ? (raw.inputTokenDetails as { cacheReadTokens?: unknown; cacheWriteTokens?: unknown })
+            : undefined;
+    const read = typeof details?.cacheReadTokens === 'number' ? details.cacheReadTokens : undefined;
+    const write = typeof details?.cacheWriteTokens === 'number' ? details.cacheWriteTokens : undefined;
+    return {
+        inputTokens: inputTokens ?? 0,
+        outputTokens: outputTokens ?? 0,
+        ...(read === undefined ? {} : { cacheReadTokens: read }),
+        ...(write === undefined ? {} : { cacheWriteTokens: write }),
+    };
+}
+
+/** 摘要输入每条裁剪预算（字符）：user 保原文，assistant 只留文本，工具结果只留一行 */
+const SUMMARY_INPUT_BUDGET = { user: 4_000, assistant: 2_000, tool: 320 } as const;
+
+/**
+ * 把被丢段渲染成**摘要模型真正需要的文本**（按条目类型裁剪）。
+ *
+ * 为什么不直接 `JSON.stringify(entry.message.content)`：实测会话语料里 63% 是工具输出
+ * （bot `01a27ce3…`：5.14MB tool-result / 8.12MB 总，而真正的对话文本只有 54KB）——
+ * 把原文拼成 60k 再截断时，**人说过的话、定过的决策最先被截掉**，摘要模型读到的全是
+ * 工具日志与 JSON 语法。这里：
+ *   · user（含信封 / notify）：保留原文（每条截前 4000 字）；
+ *   · assistant：只取 text part（跳过 reasoning 与 tool-call 参数那种大块）；
+ *   · tool：工具结果只留一行（工具名 + 首行 + 总长度）；
+ *   · note（旧摘要）：跳过 —— 由调用方单独作为 priorText 合并。
+ */
+export function condenseEntriesForSummary(entries: readonly TranscriptEntry[]): string {
+    const lines: string[] = [];
+    for (const entry of entries) {
+        if (entry.origin === 'note') continue;
+        const condensed = condenseEntry(entry);
+        if (condensed !== null) lines.push(condensed);
+    }
+    return lines.join('\n');
+}
+
+function condenseEntry(entry: TranscriptEntry): string | null {
+    const role = entry.message.role;
+    const text = contentPartsText(entry.message.content).trim();
+    if (text === '') return null;
+    const limit = role === 'user' ? SUMMARY_INPUT_BUDGET.user : role === 'tool' ? SUMMARY_INPUT_BUDGET.tool : SUMMARY_INPUT_BUDGET.assistant;
+    const clipped = text.length > limit ? `${text.slice(0, limit)}…（共 ${text.length} 字符）` : text;
+    const label = role === 'user' ? '用户' : role === 'assistant' ? '助手' : role === 'tool' ? '工具' : '系统';
+    const turn = entry.turn === undefined ? '' : `轮${entry.turn} `;
+    return `[${turn}${label}] ${clipped}`;
+}
+
+/** message.content → 可读文本（跳过 reasoning；tool-result 只取一行摘要） */
+function contentPartsText(content: ModelMessage['content']): string {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    const out: string[] = [];
+    for (const raw of content) {
+        if (raw === null || typeof raw !== 'object') continue;
+        const part = raw as {
+            type?: unknown;
+            text?: unknown;
+            toolName?: unknown;
+            output?: unknown;
+        };
+        if (part.type === 'text' && typeof part.text === 'string') {
+            out.push(part.text);
+        } else if (part.type === 'tool-call' && typeof part.toolName === 'string') {
+            // 参数（write 的 content 之类）往往是最大的块，只留「调了哪个工具」
+            out.push(`→ 调用工具 ${part.toolName}`);
+        } else if (part.type === 'tool-result') {
+            out.push(toolResultLine(part.toolName, part.output));
+        }
+        // reasoning 跳过：思考不是要往下传的事实，而且常常很大
+    }
+    return out.join('\n');
+}
+
+/** 一条 tool-result → 一行摘要（工具名 + 首行 120 字 + 总长度） */
+function toolResultLine(toolName: unknown, output: unknown): string {
+    const name = typeof toolName === 'string' ? toolName : 'tool';
+    let value = '';
+    if (output !== null && typeof output === 'object') {
+        const shaped = output as { type?: unknown; value?: unknown };
+        if (shaped.type === 'text' && typeof shaped.value === 'string') value = shaped.value;
+        else if (shaped.type === 'content' && Array.isArray(shaped.value)) {
+            value = shaped.value
+                .map((block) =>
+                    block !== null && typeof block === 'object' && typeof (block as { text?: unknown }).text === 'string'
+                        ? (block as { text: string }).text
+                        : '',
+                )
+                .join('\n');
+        }
+    }
+    if (value === '') return `[工具结果 ${name}]（空）`;
+    const firstLine = value.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
+    const head = firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine;
+    return `[工具结果 ${name}] ${head}（共 ${value.length} 字符）`;
+}
+
+/**
  * 「摘要」模式下叫醒 bot 写检查点的那条系统指令（摘要模式 = 先叫醒 bot、它读原历史写完检查点再调 compress 落盘）。
  *
  * 2026-12-17 从 `entity-runtime/bot-runtime.ts` 移进这里：`TurnEngine.compactEstimate` 算
@@ -708,6 +862,7 @@ export function selfcheckInstruction(
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
         '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
+        '被折叠的旧对话**原文还在会话日志里**：run_code 调 `api.chat.sessionHistory({ id, q })` 可按关键词 / 轮号 / seq 搜回片段（id = 本房间 id），别只凭印象猜。',
         '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',
         '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',

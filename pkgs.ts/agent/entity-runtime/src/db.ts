@@ -233,6 +233,35 @@ export interface BotMessageRow {
     message: unknown;
 }
 
+/** 会话历史检索的一条命中（`chat.sessionHistory` 的返回项；含已折叠的退休行） */
+export interface SessionMessageHit {
+    seq: number;
+    at: number;
+    turn: number | null;
+    kind: BotMessageKind;
+    /** 已被压缩折叠（`retired_at IS NOT NULL`） */
+    retired: boolean;
+    /** 模型消息角色（user / assistant / tool） */
+    role: string;
+    /** 可读片段（按关键词取窗口；无关键词取开头） */
+    snippet: string;
+    /** 该条消息可读正文的总长度（字符） */
+    chars: number;
+}
+
+/** 会话历史检索的条件（全部可选；全缺省 = 最近 20 条，含退休行） */
+export interface SessionMessageQuery {
+    /** 关键词（对 message 做 LIKE，大小写不敏感） */
+    q?: string;
+    turnFrom?: number;
+    turnTo?: number;
+    seqFrom?: number;
+    seqTo?: number;
+    limit?: number;
+    /** 是否包含已折叠的退休行；缺省 true —— 压缩后的找回靠它 */
+    includeRetired?: boolean;
+}
+
 /** 一条任务日志（append-only；房间级） */
 export interface JournalEntry {
     seq: number;
@@ -596,6 +625,11 @@ export interface Store {
     appendBotMessages(botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void;
     /** 某 bot 的上下文条目（新→旧；`limit` 缺省 = 全部） */
     botMessagesOf(botId: string, limit?: number): BotMessageRow[];
+    /**
+     * 会话历史检索：按关键词 / 轮号 / seq 查这个 bot 的会话消息（**含已折叠的退休行**，
+     * 按 seq 升序返回）。压缩只是把它们标 `retired_at`，原文一直在表里 —— 这是找回旧历史的入口。
+     */
+    searchBotMessages(botId: string, query?: SessionMessageQuery): SessionMessageHit[];
     /**
      * chatId → 成员。**派生**的：一个领域一个 bot（`bots.domain_id`），单 bot 私聊口径。
      *
@@ -1028,6 +1062,59 @@ function safeJson(value: unknown): string {
     } catch {
         return '';
     }
+}
+
+/** 一条会话消息 JSON → 可读正文（text / reasoning / tool-call 名 / tool-result 文本） */
+function sessionMessageText(message: unknown): string {
+    if (message === null || typeof message !== 'object') return typeof message === 'string' ? message : '';
+    const content = (message as { content?: unknown }).content;
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    const out: string[] = [];
+    for (const raw of content) {
+        if (raw === null || typeof raw !== 'object') continue;
+        const part = raw as { type?: unknown; text?: unknown; toolName?: unknown; output?: unknown };
+        if ((part.type === 'text' || part.type === 'reasoning') && typeof part.text === 'string') {
+            out.push(part.text);
+        } else if (part.type === 'tool-call') {
+            out.push(`→ ${typeof part.toolName === 'string' ? part.toolName : 'tool'}`);
+        } else if (part.type === 'tool-result') {
+            const output = part.output;
+            let value = '';
+            if (output !== null && typeof output === 'object') {
+                const shaped = output as { type?: unknown; value?: unknown };
+                if (shaped.type === 'text' && typeof shaped.value === 'string') value = shaped.value;
+                else if (shaped.type === 'content' && Array.isArray(shaped.value)) {
+                    value = shaped.value
+                        .map((block) =>
+                            block !== null && typeof block === 'object' &&
+                            typeof (block as { text?: unknown }).text === 'string'
+                                ? (block as { text: string }).text
+                                : '',
+                        )
+                        .join('\n');
+                }
+            }
+            out.push(`[${typeof part.toolName === 'string' ? part.toolName : 'tool'}] ${value}`);
+        }
+    }
+    return out.join('\n');
+}
+
+/** 检索命中片段：有 q 就以命中处为中心取窗口，否则取开头（压成单行，~240 字） */
+function sessionSnippetOf(text: string, q: string): string {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    const LIMIT = 240;
+    if (flat.length <= LIMIT) return flat;
+    if (q !== '') {
+        const idx = flat.toLowerCase().indexOf(q.toLowerCase());
+        if (idx >= 0) {
+            const start = Math.max(0, idx - 80);
+            const end = Math.min(flat.length, start + LIMIT);
+            return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`;
+        }
+    }
+    return `${flat.slice(0, LIMIT)}…`;
 }
 
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
@@ -2727,6 +2814,66 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     kind: String(row['kind']) as BotMessageKind,
                     source: row['source'] === null ? null : String(row['source']),
                     message,
+                };
+            });
+        },
+        searchBotMessages(botId: string, query: SessionMessageQuery = {}): SessionMessageHit[] {
+            const table = botMessageTable();
+            const where = ['bot_id = ?'];
+            const args: Array<string | number> = [botId];
+            if (query.includeRetired === false) where.push('retired_at IS NULL');
+            if (query.turnFrom !== undefined) {
+                where.push('turn >= ?');
+                args.push(query.turnFrom);
+            }
+            if (query.turnTo !== undefined) {
+                where.push('turn <= ?');
+                args.push(query.turnTo);
+            }
+            if (query.seqFrom !== undefined) {
+                where.push('seq >= ?');
+                args.push(query.seqFrom);
+            }
+            if (query.seqTo !== undefined) {
+                where.push('seq <= ?');
+                args.push(query.seqTo);
+            }
+            const q = query.q?.trim() ?? '';
+            if (q !== '') {
+                // 转义 LIKE 通配符 —— 用户搜的是字面量（比如 100% 或 a_b）
+                where.push("message LIKE ? ESCAPE '\\'");
+                args.push(`%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`);
+            }
+            const limit = Math.min(100, Math.max(1, Math.floor(query.limit ?? 20)));
+            args.push(limit);
+            const rows = db
+                .prepare(
+                    `SELECT seq, at, turn, kind, retired_at, message FROM ${table} WHERE ${where.join(' AND ')} ` +
+                        'ORDER BY seq DESC LIMIT ?',
+                )
+                .all(...args) as Array<Record<string, unknown>>;
+            // 查的是最近 N 条（DESC 才截得对），回去按时间正序给
+            return rows.reverse().map((row) => {
+                let message: unknown = null;
+                try {
+                    message = JSON.parse(String(row['message']));
+                } catch {
+                    /* 坏行跳过正文，不影响其他命中 */
+                }
+                const text = sessionMessageText(message);
+                const role =
+                    message !== null && typeof message === 'object' && typeof (message as { role?: unknown }).role === 'string'
+                        ? (message as { role: string }).role
+                        : '';
+                return {
+                    seq: Number(row['seq']),
+                    at: Number(row['at']),
+                    turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+                    kind: String(row['kind']) as BotMessageKind,
+                    retired: row['retired_at'] !== null && row['retired_at'] !== undefined,
+                    role,
+                    snippet: sessionSnippetOf(text, q),
+                    chars: text.length,
                 };
             });
         },

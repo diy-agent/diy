@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { compactBudgetOf } from '@diy-agent/compaction';
 
 import {
+    condenseEntriesForSummary,
     createSummaryCompactor,
     deriveCompactPosition,
     retainTokensForTurns,
@@ -407,6 +408,64 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
         expect(
             simpleCompactor.compact({ entries, budget: { keepTurns: 2 }, turn: 5, turnId: 't5', force: true }),
         ).toBeNull();
+    });
+});
+
+describe('condenseEntriesForSummary：摘要输入按类型裁剪', () => {
+    it('工具结果只留一行、跳过 reasoning 与 tool-call 参数，用户的话原文保留', () => {
+        const entries: TranscriptEntry[] = [
+            { message: { role: 'user', content: '需求：把压缩损耗降下来' }, origin: 'public', turn: 3 },
+            {
+                message: {
+                    role: 'assistant',
+                    content: [
+                        { type: 'reasoning', text: '想一想'.repeat(200) },
+                        { type: 'text', text: '我决定用方案 A（先裁剪摘要输入）' },
+                    ],
+                },
+                origin: 'self',
+                turn: 3,
+            },
+            {
+                message: {
+                    role: 'assistant',
+                    content: [
+                        { type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'x'.repeat(2000) } },
+                    ],
+                },
+                origin: 'self',
+                turn: 3,
+            },
+            {
+                message: {
+                    role: 'tool',
+                    content: [
+                        {
+                            type: 'tool-result',
+                            toolCallId: 'c1',
+                            toolName: 'bash',
+                            output: { type: 'text', value: '第一行输出\n' + 'x'.repeat(50_000) },
+                        },
+                    ],
+                },
+                origin: 'self',
+                turn: 3,
+            },
+            { message: { role: 'user', content: '旧摘要（note）' }, origin: 'note' },
+        ];
+
+        const text = condenseEntriesForSummary(entries);
+
+        expect(text).toContain('需求：把压缩损耗降下来');
+        expect(text).toContain('我决定用方案 A（先裁剪摘要输入）');
+        expect(text).toContain('[轮3 工具] [工具结果 bash] 第一行输出');
+        expect(text).toContain('共 50006 字符');
+        // reasoning / tool-call 参数（50k+ 工具输出）都不得进摘要输入
+        expect(text).not.toContain('想一想');
+        expect(text).not.toContain('x'.repeat(1000));
+        expect(text.length).toBeLessThan(5_000);
+        // 旧摘要由调用方单独作为 priorText 合并，这里不重复
+        expect(text).not.toContain('旧摘要（note）');
     });
 });
 

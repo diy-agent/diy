@@ -616,6 +616,17 @@ describe('TurnEngine', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
     });
 
+    it('压缩说明带找回指引：被折轮号 + api.chat.sessionHistory 入口', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+
+        expect(event).not.toBeNull();
+        const ctx = JSON.stringify(h.session.context());
+        expect(ctx).toContain('api.chat.sessionHistory');
+        // 被折的是轮 1 与轮 2，且轮范围写进了说明
+        expect(ctx).toContain('轮 1–2');
+    });
+
     it('手动 forceCompact：保留 1 轮 = 只留最后一轮', async () => {
         const h = makeSession({ seed: compressibleSeed });
         const before = h.session.stats().entries;

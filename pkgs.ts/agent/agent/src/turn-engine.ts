@@ -55,6 +55,7 @@ import {
     selfcheckInstruction,
     simpleCompactor,
     type CompactEvent,
+    type CompactPosition,
     type CompactionBudget,
     type CompactionResult,
     type Compactor,
@@ -937,7 +938,7 @@ export class TurnEngine {
         });
         const fixedTokens =
             estimateMessagesTokens([{ role: 'system', content: systemText }]) + estimateToolsTokens(this.deps.tools);
-        const noteTokens = estimateTokensOf(collapsedLabel(this.collapsed));
+        const noteTokens = estimateTokensOf(collapsedNoteHead(this.collapsed));
         const compressedContextTokens = fixedTokens + retainedTokens + noteTokens;
 
         // 不压缩：下一请求带当前全部上下文
@@ -2240,7 +2241,11 @@ export class TurnEngine {
 
         this.transcript = result.entries;
         this.collapsed += result.dropped;
-        this.applyCollapsedNote(result.summary);
+        // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
+        // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
+        // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
+        const position = deriveCompactPosition(result);
+        this.applyCollapsedNote(result.summary, position);
 
         const event: CompactEvent = {
             at: Date.now(),
@@ -2260,6 +2265,7 @@ export class TurnEngine {
             summarized: result.summarized,
             ...(result.summary === undefined ? {} : { summary: result.summary }),
             ...(result.summaryError === undefined ? {} : { summaryError: result.summaryError }),
+            ...(result.summaryUsage === undefined ? {} : { summaryUsage: result.summaryUsage }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
         };
         this.events.push(event);
@@ -2279,11 +2285,12 @@ export class TurnEngine {
             summarized: event.summarized === true,
             ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
             ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+            ...(event.summaryUsage === undefined ? {} : { summaryUsage: event.summaryUsage }),
             budget: event.budget,
             // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
             // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
             // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
-            ...deriveCompactPosition(result),
+            ...position,
         });
         this.emit({ type: 'compact', event });
         // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
@@ -2291,6 +2298,10 @@ export class TurnEngine {
         span.setAttribute('diy2.compact.after.entries', event.after.entries);
         span.setAttribute('diy2.compact.summarized', event.summarized === true);
         if (event.summaryError !== undefined) span.setAttribute('diy2.compact.summary_error', event.summaryError);
+        if (event.summaryUsage !== undefined) {
+            span.setAttribute('diy2.compact.summary_input_tokens', event.summaryUsage.inputTokens);
+            span.setAttribute('diy2.compact.summary_output_tokens', event.summaryUsage.outputTokens);
+        }
         endChildSpan(span);
         return event;
     }
@@ -2326,7 +2337,7 @@ export class TurnEngine {
      * 它是一起机器事件（`notify.kind = 'compact'`），所以走 `notify:` 而不是 `chat:` ——
      * 这些自动生成的元数据不能伪装成“用户说的话”（##310 那条硬规则）。
      */
-    private applyCollapsedNote(summary?: string): void {
+    private applyCollapsedNote(summary?: string, position?: CompactPosition): void {
         if (this.collapsed === 0 && summary === undefined) return;
         let previousSummary = '';
         if (this.transcript[0]?.origin === 'note') {
@@ -2334,7 +2345,7 @@ export class TurnEngine {
             this.transcript.shift();
         }
         const body = summary ?? previousSummary;
-        const text = [this.collapsed > 0 ? collapsedLabel(this.collapsed) : '', body]
+        const text = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
         this.transcript.unshift({
@@ -2472,6 +2483,31 @@ function estimateToolsTokens(tools: ToolSet | undefined): number {
 
 function collapsedLabel(count: number): string {
     return `[更早的 ${String(count)} 条消息已折叠]`;
+}
+
+/**
+ * 折叠说明的「找回指引」：被折的是哪几轮 + 原文在哪能搜回来。
+ *
+ * 原文并没有丢 —— `agent_session_messages` 的退休行（`retired_at IS NOT NULL`）里原样留着；
+ * 但以前 note 只写「[更早的 N 条消息已折叠]」，接手者根本不知道有这回事，只能去翻 git / journal 猜状态。
+ * 这里常驻一行指引（很小），并带上 `deriveCompactPosition` 算出的轮范围。
+ */
+function collapsedHint(position?: CompactPosition): string {
+    const from = position?.turnFrom;
+    const to = position?.turnTo;
+    const range =
+        from === undefined || to === undefined
+            ? ''
+            : from === to
+              ? `（轮 ${String(from)}）`
+              : `（轮 ${String(from)}–${String(to)}）`;
+    return `旧原文没丢${range}：run_code 调 api.chat.sessionHistory({ id, q }) 按关键词检索`;
+}
+
+/** 折叠说明的头部（label + 找回指引）；`applyCollapsedNote` 写、`compactEstimate` 估 token 共用同一份 */
+function collapsedNoteHead(count: number, position?: CompactPosition): string {
+    if (!(count > 0)) return '';
+    return `${collapsedLabel(count)}\n${collapsedHint(position)}`;
 }
 
 /**

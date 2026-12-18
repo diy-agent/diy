@@ -2388,6 +2388,26 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
+                /**
+                 * 找回被压缩掉的旧对话（只读）：按关键词 / 轮号 / seq 查 `agent_session_messages`，
+                 * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。
+                 */
+                sessionHistory: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const botId = input.botId ?? actor.bot()?.id ?? actor.sessionsInfo()[0]?.botId;
+                    if (botId === undefined) return { items: [] };
+                    return {
+                        items: store.searchBotMessages(botId, {
+                            ...(input.q === undefined ? {} : { q: input.q }),
+                            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                            ...(input.limit === undefined ? {} : { limit: input.limit }),
+                            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+                        }),
+                    };
+                },
                 nextRequest: async ({ input }) => {
                     const actor = requireBot(input.id);
                     const estimate = await actor.nextRequestEstimate();
