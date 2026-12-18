@@ -18,7 +18,6 @@ import * as React from 'react';
 import {
     codeLinesOf,
     defaultCollapsedOfLines,
-    hiddenCountOf,
     lineFoldViewOf,
     visibleLines,
     type CodeLine,
@@ -112,7 +111,7 @@ export function CodePane({
                                     className="text-muted-foreground hover:text-foreground"
                                 >
                                     {collapsed.has(line.no) ? (
-                                        <span className="tabular-nums">{`+${String(hiddenCountOf(lines, line))}`}</span>
+                                        <ChevronRight className="inline size-3" />
                                     ) : (
                                         <ChevronDown className="inline size-3" />
                                     )}
@@ -132,7 +131,6 @@ export function CodePane({
 /** diff 两侧的一个单元格（折叠标 + 行号 + 内容 + ± 底色） */
 interface CellFold {
     collapsed: boolean;
-    hidden: number;
     onToggle: () => void;
 }
 
@@ -161,7 +159,7 @@ function DiffCell({
                         className="text-muted-foreground hover:text-foreground"
                     >
                         {fold.collapsed ? (
-                            <span className="tabular-nums">{`+${String(fold.hidden)}`}</span>
+                            <ChevronRight className="inline size-3" />
                         ) : (
                             <ChevronDown className="inline size-3" />
                         )}
@@ -242,7 +240,6 @@ export function SideBySideDiff({
         if (view === undefined || view.foldable[index] !== true) return undefined;
         return {
             collapsed: collapsed.has(index),
-            hidden: view.hiddenCount[index] ?? 0,
             onToggle: () => toggleFold(index),
         };
     };
