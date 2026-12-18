@@ -58,6 +58,7 @@ import { pruneDebugLogs, sweepExecutionRetention, type ExecutionSweepResult } fr
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
+import { createDbReader } from './db-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
@@ -1982,6 +1983,12 @@ export async function createDiy2App(opts: {
         return blobStore;
     };
 
+    /**
+     * 只读查库口（`api.db.query`，2026-12-18）：连接懒开到第一次调用（见 `./db-read`）。
+     * 不传 `store.db` 复用主连接 —— 写库的主连接一旦设 query_only 会连带影响业务写。
+     */
+    const dbRead = createDbReader(config.dbPath);
+
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         /*
          * ── 域自己的建 / 改 / 删（2026-12-11，u248「消除 chat」）──
@@ -2074,6 +2081,10 @@ export async function createDiy2App(opts: {
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
+            },
+            // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read）
+            db: {
+                query: async ({ input }) => dbRead.query(input),
             },
             /**
              * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。

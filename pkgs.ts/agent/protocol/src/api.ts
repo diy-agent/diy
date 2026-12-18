@@ -972,6 +972,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.turns': '这个房间最近几轮：轮次 id / 时间 / 步数 / system 字节（先选轮次再点开）',
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
+    // —— 只读查库 ——
+    'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
     'chat.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
@@ -1076,6 +1078,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
+    db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
     info: '这个实例是谁：端口 / 数据根 / 版本',
@@ -1315,6 +1318,37 @@ export const skillsApi = RpcSchema.group({
     },
 });
 
+/**
+ * 只读查库（2026-12-18 用户：「sqlite3 命令在用户机器上不一定有，需要提供一个 code api
+ * 专门 read db，方便没现成 API 时自己 SQL 检索，甚至修复问题」）。
+ *
+ * 为什么进 RPC 而不是让模型拼 sqlite3：`run_code` 里没有 `process`、也不保证机器上有命令。
+ * 护栏在 `apps/diy2/server/db-read.ts`：独立只读连接（`readOnly: true`）+ 单条语句 +
+ * 行数/体积上限；库内写操作会被 sqlite 自己拒。
+ */
+export const dbApi = RpcSchema.group({
+    desc: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
+    children: {
+        query: RpcSchema.unary({
+            input: {
+                sql: z.string().describe('单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA 开头；禁多条与写语句）'),
+                params: z
+                    .array(z.union([z.string(), z.number(), z.null()]))
+                    .optional()
+                    .describe('位置参数（? 占位，按顺序）'),
+                limit: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(1000)
+                    .optional()
+                    .describe('最多返回多少行（缺省 200，上限 1000）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1338,5 +1372,6 @@ export const diy2Api = RpcSchema.group({
         dev: devApi,
         services: servicesApi,
         traces: tracesApi,
+        db: dbApi,
     },
 });
