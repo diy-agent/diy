@@ -14,7 +14,7 @@ export {
     type ContextUsage,
     type ConversationState,
 } from './reducer';
-export type { AgentModelOption, AgentModelState, AgentStepInfo } from '@diy-agent/agent-protocol';
+export type { AgentModelOption, AgentModelState, AgentSkillInfo, AgentSkillRef, AgentStepInfo } from '@diy-agent/agent-protocol';
 export {
     AgentProvider,
     useAgentContext,

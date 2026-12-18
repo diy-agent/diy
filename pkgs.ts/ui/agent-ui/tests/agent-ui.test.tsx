@@ -435,3 +435,52 @@ describe('模型配置（model / model.changed / useAgent）', () => {
         expect(html).toContain('acc@p/m1|high|1|function');
     });
 });
+
+describe('技能（skills / /skill 引用）', () => {
+    const SKILLS = [{ name: 'demo', desc: '演示技能', source: 'custom', userInvocable: true }];
+
+    it('fromSnapshot 带出 skills；useAgent 暴露 skills', () => {
+        expect(fromSnapshot({ ...SNAPSHOT, skills: SKILLS }).skills).toEqual(SKILLS);
+        function Probe(): React.JSX.Element {
+            const { skills } = useAgent();
+            return <div>{skills.map((skill) => skill.name).join(',')}</div>;
+        }
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}>
+                <Probe />
+            </AgentProvider>,
+        );
+        expect(html).toContain('demo');
+    });
+
+    it('chat 里的 /skill:<名> 渲染成引用块；slots.skillCitation 可接管', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'u-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'chat',
+                    author: { id: 'human:me', name: '我', role: 'human' },
+                    text: '/skill:demo 你好',
+                    data: { skills: [{ ...SKILLS[0], content: '正文' }] },
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat />
+            </AgentProvider>,
+        );
+        expect(html).toContain('agent-skill-citation');
+        expect(html).toContain('data-skill="demo"');
+        const custom = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat slots={{ skillCitation: ({ skill }) => <b>CITE:{skill.name}</b> }} />
+            </AgentProvider>,
+        );
+        expect(custom).toContain('CITE:demo');
+    });
+});

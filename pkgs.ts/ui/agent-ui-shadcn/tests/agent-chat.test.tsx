@@ -14,6 +14,8 @@ import {
     EffortButtons,
     ModelConfigPanel,
     ModelPicker,
+    SkillCitation,
+    SkillList,
     StepCard,
 } from '@diy-agent/agent-ui-shadcn';
 
@@ -269,5 +271,31 @@ describe('模型 / 推理强度组件（shadcn 皮肤）', () => {
         expect(panel).toContain('data-model-config-panel');
         expect(panel).toContain('data-model-picker');
         expect(panel).toContain('data-effort-buttons');
+    });
+});
+
+describe('技能组件（shadcn 皮肤）', () => {
+    it('SkillCitation 显示技能名/说明/正文；SkillList 列出技能、onPick 渲染按钮', () => {
+        const cite = renderToStaticMarkup(
+            <SkillCitation
+                skill={{ name: 'demo', desc: '演示技能', content: '正文内容', source: 'custom' }}
+                label="/skill:demo"
+            />,
+        );
+        expect(cite).toContain('/skill:demo');
+        expect(cite).toContain('title="技能 demo"');
+
+        const list = renderToStaticMarkup(
+            <SkillList skills={[{ name: 'demo', desc: '演示技能', source: 'custom' }]} />,
+        );
+        expect(list).toContain('data-skill-list');
+        expect(list).toContain('/skill:demo');
+        expect(list).toContain('演示技能');
+        expect(renderToStaticMarkup(<SkillList skills={[]} />)).toContain('还没有可用技能');
+
+        const pick = renderToStaticMarkup(
+            <SkillList skills={[{ name: 'demo', desc: '演示技能' }]} onPick={() => {}} />,
+        );
+        expect(pick).toContain('<button');
     });
 });

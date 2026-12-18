@@ -17,6 +17,7 @@ import type {
     AgentEvent,
     AgentItem,
     AgentModelState,
+    AgentSkillInfo,
     AgentSnapshot,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
@@ -42,6 +43,8 @@ export interface ConversationState {
     contextUsage?: ContextUsage;
     /** 当前模型配置（快照 / model.changed 事件；模型选择器用） */
     model?: AgentModelState;
+    /** 可用技能清单（快照；技能列表 / 引用用） */
+    skills?: readonly AgentSkillInfo[];
 }
 
 export function emptyConversation(threadId: string): ConversationState {
@@ -57,6 +60,7 @@ export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
         ...(snapshot.state === undefined ? {} : { state: snapshot.state }),
         asks: [...(snapshot.asks ?? [])],
         ...(snapshot.model === undefined ? {} : { model: snapshot.model }),
+        ...(snapshot.skills === undefined ? {} : { skills: snapshot.skills }),
     };
 }
 

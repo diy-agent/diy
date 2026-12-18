@@ -10,6 +10,7 @@ import type {
     AgentItem,
     AgentModelOption,
     AgentModelState,
+    AgentSkillInfo,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
 
@@ -32,6 +33,8 @@ export interface UseAgentResult {
     model?: AgentModelState;
     /** 可选模型目录（model.options 的简写；没有 = 空数组） */
     models: readonly AgentModelOption[];
+    /** 可用技能清单（快照 skills；没有 = 空数组） */
+    skills: readonly AgentSkillInfo[];
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
@@ -53,6 +56,7 @@ export function useAgent(): UseAgentResult {
         ...(conversation.contextUsage === undefined ? {} : { contextUsage: conversation.contextUsage }),
         ...(conversation.model === undefined ? {} : { model: conversation.model }),
         models: conversation.model?.options ?? [],
+        skills: conversation.skills ?? [],
         send,
         stop,
         answerAsk,

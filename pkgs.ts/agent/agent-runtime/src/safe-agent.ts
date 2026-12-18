@@ -8,6 +8,8 @@
 // tool.completed → tool.result；`run.failed` 变成 Observable 的 error（runtime 再转成 run.failed 事件）。
 
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
+import { tool } from 'ai';
+import { z } from 'zod';
 
 import {
     identityContextOf,
@@ -22,7 +24,7 @@ import { contextWindowOf } from '@diy-agent/model-runtime';
 
 import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
-import type { AgentAdapter, AgentRunInput, Observable } from './types';
+import type { AgentAdapter, AgentRunInput, AgentSkillProvider, Observable } from './types';
 
 export interface SafeAgentOptions {
     /** bot 的身份（必填）：id / name / color / persona / modelKey */
@@ -45,6 +47,8 @@ export interface SafeAgentOptions {
     maxSteps?: number;
     /** 测试用：把停摆判定压短 */
     stallTimeouts?: { firstMs: number; idleMs: number; toolMs: number };
+    /** 可选技能源：提供 `skill` 工具，并把技能索引 / 本轮引用的正文注入上下文 */
+    skills?: AgentSkillProvider;
 }
 
 const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
@@ -118,9 +122,57 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const messages = historyMessages(input.history);
                             messages.push({ role: 'user', content: promptOf({ text: cmd.text, author: human }) });
                             const systemContext = identityContextOf(bot);
+                            /** 技能索引 + 本轮 `/skill:<名>` 引用的正文 → 注入 systemNote */
+                            const skillIndex =
+                                options.skills === undefined
+                                    ? ''
+                                    : options.skills
+                                          .list()
+                                          .map((item) => `- ${item.name}：${item.desc}`)
+                                          .join('\n');
+                            const skillBodies = (input.skills ?? [])
+                                .filter((item) => item.content !== undefined && item.content !== '')
+                                .map((item) => `## 技能 ${item.name}\n${item.content}`)
+                                .join('\n\n');
+                            const systemNote = [
+                                options.context?.(),
+                                skillIndex === '' ? undefined : `可用技能（用 skill 工具取全文，或用 /skill:<名> 引用）：\n${skillIndex}`,
+                                skillBodies === '' ? undefined : `本轮引用的技能正文：\n${skillBodies}`,
+                            ]
+                                .filter((part): part is string => part !== undefined && part !== '')
+                                .join('\n\n');
                             /** 每步明细（runAgent 的 onStepUsage）→ 结束时发成 step 条目（执行视图） */
                             const steps: AgentStepInfo[] = [];
-                            const tools = options.tools ?? input.tools;
+                            const baseTools = options.tools ?? input.tools;
+                            const skillTool =
+                                options.skills === undefined
+                                    ? undefined
+                                    : tool({
+                                          description:
+                                              '**何时用**：要用某个技能（名字在上下文技能索引里）时**先调它**拿 SKILL.md 正文。' +
+                                              '按名字读一个技能的全文（SKILL.md）；名字不存在时返回候选清单。',
+                                          inputSchema: z.object({ name: z.string().min(1).describe('技能名') }),
+                                          execute: async ({ name }) => {
+                                              const hit = options.skills!.load(name);
+                                              if (hit === undefined) {
+                                                  return {
+                                                      ok: false as const,
+                                                      error: `没有这个技能：${name}`,
+                                                      candidates: options.skills!.list()
+                                                          .map((item) => item.name)
+                                                          .slice(0, 40),
+                                                  };
+                                              }
+                                              return { ok: true as const, ...hit };
+                                          },
+                                      });
+                            const tools =
+                                baseTools === undefined && skillTool === undefined
+                                    ? undefined
+                                    : {
+                                          ...(baseTools ?? {}),
+                                          ...(skillTool === undefined ? {} : { skill: skillTool }),
+                                      };
                             const modelKey = input.model?.modelKey ?? options.modelKey ?? bot.modelKey;
                             const reasoningEffort = input.model?.reasoningEffort;
                             const windowTokens = contextWindowOf(modelKey);
@@ -131,7 +183,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 signal: controller.signal,
                                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                                 ...(systemContext === undefined ? {} : { systemContext }),
-                                ...(options.context === undefined ? {} : { systemNote: options.context() }),
+                                ...(systemNote === '' ? {} : { systemNote }),
                                 ...(tools === undefined ? {} : { tools }),
                                 ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
                                 ...(options.model === undefined ? {} : { model: options.model }),

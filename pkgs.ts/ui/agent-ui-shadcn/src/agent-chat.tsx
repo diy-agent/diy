@@ -13,6 +13,7 @@ import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/
 import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 import { AgentComposerShadcn } from './composer';
+import { SkillCitation } from './skills';
 import { StepCard } from './trace';
 
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
@@ -36,6 +37,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         composer: ({ send, stop, running }) => (
             <AgentComposerShadcn onSend={send} onStop={stop} running={running} placeholder={props.placeholder} />
         ),
+        skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
         ...props.slots,
     };
     return (
