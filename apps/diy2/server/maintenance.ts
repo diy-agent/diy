@@ -73,10 +73,27 @@ export interface MaintenanceParamRow extends MaintenanceParamDef {
     readonly value: number;
 }
 
+/**
+ * 任务的「这是啥」折叠说明（配置页上展开看）：清什么、动哪些表 / 字段 / 路径、范例。
+ *
+ * 为什么放任务契约里：每条任务自己最清楚自己动谁——宿主 / 界面不替它猜；
+ * 界面只按这三段渲染（可折叠，默认收起）。
+ */
+export interface MaintenanceTaskDoc {
+    /** 一段话：这条任务是干嘛的 / 边界（什么不摧） */
+    readonly summary: string;
+    /** 操作对象（每条一行：表.字段 / 文件路径模式 / 判据） */
+    readonly targets: string[];
+    /** 具体范例（什么会被清 / 什么不动） */
+    readonly example: string;
+}
+
 export interface MaintenanceTaskDef {
     readonly id: string;
     readonly title: string;
     readonly desc: string;
+    /** 可折叠的详细说明（「这是啥」）；缺省 = 不提供 */
+    readonly doc?: MaintenanceTaskDoc;
     /** 缺省周期（小时）；可被 maintenance.json 覆盖 */
     readonly defaultIntervalHours: number;
     /** 缺省开不开（缺省 true） */
@@ -113,6 +130,8 @@ export interface MaintenanceTaskRow {
     readonly nextRunAt: number | null;
     /** 可配参数（定义 + 当前值；界面按它渲染输入框） */
     readonly params: MaintenanceParamRow[];
+    /** 「这是啥」折叠说明（summary / 动哪些表与路径 / 范例）；没写 = null */
+    readonly doc: MaintenanceTaskDoc | null;
     readonly lastRun: MaintenanceRunRecord | null;
     /** 最近 N 次（新的在前） */
     readonly recentRuns: MaintenanceRunRecord[];
@@ -307,6 +326,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
             progress: state.live?.progress ?? null,
             nextRunAt: state.enabled ? state.nextRunAt : null,
             params: paramRowsOf(state),
+            doc: state.def.doc ?? null,
             lastRun: runs.length > 0 ? (runs[runs.length - 1] ?? null) : null,
             recentRuns: [...runs].reverse(),
         };

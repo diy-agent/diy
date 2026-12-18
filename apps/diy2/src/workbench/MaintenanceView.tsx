@@ -9,6 +9,8 @@
 //   · 状态行：上次运行（结果 · 耗时）、下次自动运行、正在跑的进度；
 //   · 淘汰参数（每任务自己的，如归档空闲天数 / 保留天数 / 体积预算 / blob 保留天数）：
 //     定义由服务端行里的 `params` 给（label / unit / min / max / 当前值），改完失焦即存；
+//   · 「这是啥」折叠说明（默认收起）：服务端行里的 `doc`（summary / 操作对象 targets / 范例 example）——
+//     写清动哪些表 / 字段 / 文件路径与判据，带具体范例；
 //   · 动作区：「按周期自动运行」开关、周期（小时）、「运行」「停止」；
 //   · 最近运行记录（新的在前，最多 5 条）。
 //
@@ -62,6 +64,8 @@ export function MaintenanceView() {
     const [intervalDraft, setIntervalDraft] = React.useState<Record<string, string>>({});
     /** 按「任务:参数键」：参数输入框的草稿（失焦 / 回车才提交） */
     const [paramDraft, setParamDraft] = React.useState<Record<string, string>>({});
+    /** 按行：展开了「这是啥」折叠说明的 */
+    const [docOpen, setDocOpen] = React.useState<Record<string, boolean>>({});
 
     const load = React.useCallback(async (): Promise<void> => {
         try {
@@ -180,7 +184,7 @@ export function MaintenanceView() {
                     <div className="text-muted-foreground text-xs">
                         实例的周期性维护活（执行内容清理 / 调试产物清理 / 正文仓滚动淘汰）。按周期自动运行，也能手动起停；
                         系统忙时让路、分片慢慢做（重活在独立子进程里跑）。开关、周期与淘汰参数记在{' '}
-                        <code>~/.diy2/maintenance.json</code>，改完下一次运行即生效
+                        <code>~/.diy2/maintenance.json</code>，改完下一次运行即生效；每条任务点「这是啥」看它动哪些表 / 文件与范例
                     </div>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => void load()}>
@@ -215,8 +219,39 @@ export function MaintenanceView() {
                                             {stateText(task)}
                                         </Badge>
                                         <span className="text-muted-foreground text-xs">{task.id}</span>
+                                        {task.doc !== null ? (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                className="text-muted-foreground h-6 px-1.5 text-xs"
+                                                aria-expanded={docOpen[task.id] === true}
+                                                onClick={() =>
+                                                    setDocOpen((prev) => ({
+                                                        ...prev,
+                                                        [task.id]: prev[task.id] !== true,
+                                                    }))
+                                                }
+                                            >
+                                                {docOpen[task.id] === true ? '收起说明' : '这是啥'}
+                                            </Button>
+                                        ) : null}
                                     </div>
                                     <div className="text-muted-foreground mt-0.5 text-xs">{task.desc}</div>
+                                    {task.doc !== null && docOpen[task.id] === true ? (
+                                        <div className="border-border text-muted-foreground mx-0 mt-2 rounded border px-2.5 py-2 text-xs leading-relaxed">
+                                            <div>{task.doc.summary}</div>
+                                            <div className="mt-1.5 font-medium">操作对象（表 / 字段 / 路径 / 判据）</div>
+                                            <ul className="mt-0.5 flex list-disc flex-col gap-0.5 pl-4">
+                                                {task.doc.targets.map((target) => (
+                                                    <li key={target} className="break-words whitespace-pre-line">
+                                                        {target}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                            <div className="mt-1.5 font-medium">范例</div>
+                                            <div className="mt-0.5 whitespace-pre-line">{task.doc.example}</div>
+                                        </div>
+                                    ) : null}
                                     <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
                                         <span>
                                             上次运行：
