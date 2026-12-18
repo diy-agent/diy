@@ -1,98 +1,475 @@
-// maintenance.ts —— 系统维护任务（启动 / 定时的后台清理、留存）耗时的**记账**。
+// maintenance.ts —— 系统维护任务：受控、可见的后台任务调度器（#136）。
 //
-// 为什么要记这一笔（2026-12-18）：启动卡顿复现出来不是装配慢，而是 listen 之后同一 tick
-// 同步跑的 `startRetentionLoop()` → `sweepRetention()`（660MB 库上 14.8s）。这种「维护任务
-// 吃事件循环」从 lag 上看是一个启动尖峰，而 `healthOf` 会按 `uptimeMs < 60s` 把它当
-// 启动尖峰忽略掉 —— 于是最该被看见的事反而被抹平了。这里给每个维护任务记「最近一次
-// 跑了多久、成没成、跑了几次」，/api/health 与 /metrics 都从这里读。
+// 为什么要有它
+//   2026-12-18 启动卡顿的根因是 listen 之后同一 tick 同步跑 startRetentionLoop() →
+//   sweepExecutionRetention()（660MB 库实测 14.8s），把事件循环按停。用户给的方子：
+//   系统维护类任务做成「后台任务列表」—— 配置页里看得见、能启动、能停止、有固定周期，
+//   系统不忙时少批量慢慢做，必要时开 worker 做。
 //
-// 只存**进程内**（不落盘）：重启后旧账没有意义（新进程里跑的是新一轮），而它要回答的
-// 问题就是「刚才那轮启动的维护任务花了多久」—— 那一刻它就在内存里。
+// 契约
+//   · 每条维护任务实现 MaintenanceTaskDef（id / title / desc / 周期 / run(ctx)）；
+//     新任务只要在 tasks 里注册一条，界面与 RPC 自动看见（同一份任务表）。
+//   · 调度器负责：定时、手动运行、停止（AbortSignal）、忙时让路、运行记录。
+//   · 启动时**不立刻跑**：每次自动运行都排在 initialDelayMs 之后（缺省 60s），
+//     不挡 listen 后那几秒（启动卡顿的直接修复）。
+//   · 系统忙（isBusy 为真）：定时触发最多让路 deferLimit 次（每次 deferMs），之后仍跑，
+//     但任务自己在分片之间 pause() 让出事件循环并限速（不抢主进程）。
+//
+// 持久化（都在 <home>/ 下；读失败一律当缺省，不挡启动）
+//   · maintenance.json      —— 每任务的开关 / 周期覆盖（配置页写它）
+//   · maintenance-runs.json —— 每任务最近 keepRuns 次运行记录（重启后仍看得到「上次运行」）
 
-export interface MaintenanceJobRun {
-    /** 任务名（机器可读、低基数）：`retention_sweep` / `debug_log_prune` / `content_sweep` / `delivery_prune` */
-    readonly job: string;
-    /** 开始时时刻（毫秒） */
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export type MaintenanceTrigger = 'schedule' | 'manual';
+export type MaintenanceRunStatus = 'ok' | 'error' | 'cancelled';
+
+export interface MaintenanceRunSummary {
+    /** 人读的一句话（成功摘要 / 什么都没做） */
+    readonly summary: string;
+    /** 结构化数字（条数 / 字节数…），界面按需展示 */
+    readonly stats?: Readonly<Record<string, number>>;
+}
+
+export interface MaintenanceRunContext {
+    /** 取消信号：「停止」或关服时触发；任务应在分片边界检查它 */
+    readonly signal: AbortSignal;
+    /** 系统此刻忙不忙（宿主注入：事件循环 lag / load） */
+    isBusy(): boolean;
+    /**
+     * 分片之间调一次：**总是**让出事件循环；系统忙时在单次运行的预算内等它缓过来
+     * （预算用完就只让出、不再等 —— 不会把任务永远卡住）。
+     */
+    pause(): Promise<void>;
+    /** 更新当前进度（页面看得见） */
+    progress(text: string): void;
+}
+
+export interface MaintenanceTaskDef {
+    readonly id: string;
+    readonly title: string;
+    readonly desc: string;
+    /** 缺省周期（小时）；可被 maintenance.json 覆盖 */
+    readonly defaultIntervalHours: number;
+    /** 缺省开不开（缺省 true） */
+    readonly defaultEnabled?: boolean;
+    /** 启动后首次自动运行的延迟（毫秒，缺省 60_000） */
+    readonly initialDelayMs?: number;
+    run(ctx: MaintenanceRunContext): Promise<MaintenanceRunSummary>;
+}
+
+export interface MaintenanceRunRecord {
+    readonly id: string;
+    readonly trigger: MaintenanceTrigger;
     readonly startedAt: number;
-    /** 耗时（毫秒） */
+    readonly endedAt: number;
     readonly durationMs: number;
-    readonly ok: boolean;
-    /** 一行摘要（清了什么 / 错误信息）—— 只给人看，不进指标标签 */
-    readonly summary?: string;
+    readonly status: MaintenanceRunStatus;
+    readonly summary: string;
+    readonly stats?: Readonly<Record<string, number>>;
 }
 
-export interface MaintenanceJobStats {
-    readonly job: string;
-    /** 累计执行次数 */
-    readonly runs: number;
-    /** 累计失败次数 */
-    readonly failures: number;
-    /** 最近一次开始时刻（毫秒） */
-    readonly lastStartedAt: number;
-    /** 最近一次耗时（毫秒） */
-    readonly lastDurationMs: number;
-    /** 有史以来最慢一次（毫秒） */
-    readonly maxDurationMs: number;
-    readonly lastOk: boolean;
-    readonly lastSummary?: string;
+export interface MaintenanceTaskRow {
+    readonly id: string;
+    readonly title: string;
+    readonly desc: string;
+    readonly enabled: boolean;
+    readonly intervalHours: number;
+    readonly defaultIntervalHours: number;
+    readonly running: boolean;
+    readonly startedAt: number | null;
+    readonly trigger: MaintenanceTrigger | null;
+    readonly progress: string | null;
+    readonly nextRunAt: number | null;
+    readonly lastRun: MaintenanceRunRecord | null;
+    /** 最近 N 次（新的在前） */
+    readonly recentRuns: MaintenanceRunRecord[];
 }
 
-const stats = new Map<string, MaintenanceJobStats>();
+export interface MaintenanceTaskConfig {
+    readonly enabled?: boolean;
+    readonly intervalHours?: number;
+}
 
-/** 记一次执行（由调用方在任务结束后调；失败也要记 —— 失败同样该被看见） */
-export function recordMaintenanceJob(run: MaintenanceJobRun): void {
-    const prev = stats.get(run.job);
-    stats.set(run.job, {
-        job: run.job,
-        runs: (prev?.runs ?? 0) + 1,
-        failures: (prev?.failures ?? 0) + (run.ok ? 0 : 1),
-        lastStartedAt: run.startedAt,
-        lastDurationMs: Math.max(0, Math.round(run.durationMs)),
-        maxDurationMs: Math.max(prev?.maxDurationMs ?? 0, Math.max(0, Math.round(run.durationMs))),
-        lastOk: run.ok,
-        ...(run.summary === undefined ? {} : { lastSummary: run.summary }),
+export interface MaintenanceLog {
+    info(message: string, meta?: Record<string, unknown>): void;
+    warn(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface MaintenanceSchedulerOptions {
+    readonly home: string;
+    readonly tasks: readonly MaintenanceTaskDef[];
+    /** 宿主注入的「系统忙」判据（缺省从不忙） */
+    readonly isBusy?: () => boolean;
+    readonly now?: () => number;
+    readonly log?: MaintenanceLog;
+    /** 定时触发撞上「忙」时每次延后多久（毫秒，缺省 15s） */
+    readonly deferMs?: number;
+    /** 最多让路几次（之后仍分批跑；缺省 3） */
+    readonly deferLimit?: number;
+    /** 单次运行里 pause() 因「忙」等待的总预算（毫秒，缺省 20s） */
+    readonly busyBudgetMs?: number;
+    /** 每任务保留多少条运行记录（缺省 20） */
+    readonly keepRuns?: number;
+}
+
+export interface MaintenanceScheduler {
+    /** 读配置 / 记录并排上第一次运行（幂等；不阻塞调用方：里面读文件是异步的） */
+    start(): Promise<void>;
+    /** 关服：清定时器 + 取消正在跑的任务 */
+    stop(): void;
+    list(): MaintenanceTaskRow[];
+    /** 手动触发（异步执行，立即返回启动后的快照）；正在跑时抛错 */
+    run(id: string, trigger?: MaintenanceTrigger): MaintenanceTaskRow;
+    /** 停止正在跑的任务（发取消信号；快照的 running 要等任务在分片边界收手后才变 false） */
+    stopTask(id: string): MaintenanceTaskRow;
+    /** 改开关 / 周期（写盘）；正在跑的那一次不受影响 */
+    setConfig(id: string, patch: MaintenanceTaskConfig): Promise<MaintenanceTaskRow>;
+}
+
+const DEFAULT_INITIAL_DELAY_MS = 60_000;
+const DEFAULT_DEFER_MS = 15_000;
+const DEFAULT_DEFER_LIMIT = 3;
+const DEFAULT_BUSY_BUDGET_MS = 20_000;
+const DEFAULT_KEEP_RUNS = 20;
+
+interface LiveRun {
+    readonly id: string;
+    readonly startedAt: number;
+    readonly trigger: MaintenanceTrigger;
+    progress: string | null;
+    readonly abort: AbortController;
+}
+
+interface TaskState {
+    readonly def: MaintenanceTaskDef;
+    enabled: boolean;
+    intervalHours: number;
+    nextRunAt: number | null;
+    /** 连续因忙让路了几次（跑到一次就清零） */
+    deferredCount: number;
+    live: LiveRun | null;
+    runs: MaintenanceRunRecord[];
+}
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** 可取消的 sleep（abort 时立刻 resolve） */
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+    if (ms <= 0 || signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+        let timer: NodeJS.Timeout | undefined;
+        const done = (): void => {
+            if (timer !== undefined) clearTimeout(timer);
+            signal.removeEventListener('abort', done);
+            resolve();
+        };
+        timer = setTimeout(done, ms);
+        timer.unref();
+        signal.addEventListener('abort', done, { once: true });
     });
 }
 
-/** 当前各任务的最新状态（最近执行的排前面） */
-export function maintenanceJobs(): MaintenanceJobStats[] {
-    return [...stats.values()].sort((a, b) => b.lastStartedAt - a.lastStartedAt);
-}
+const yieldLoop = (): Promise<void> => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** 单测用：清掉内存账本 */
-export function resetMaintenanceJobs(): void {
-    stats.clear();
-}
+const intervalMsOf = (hours: number): number => Math.max(1000, Math.round(hours * 60 * 60 * 1000));
 
-/**
- * 包一段可能会抛的维护任务：量耗时、记一笔，再把结果/异常原样放行。
- * `summary` 由调用方给（成功时用它说明清了什么；失败时用错误信息）。
- */
-export async function timedMaintenanceJob<T>(
-    job: string,
-    run: () => Promise<T> | T,
-    summary: (result: T) => string | undefined,
-): Promise<T> {
-    const startedAt = Date.now();
-    try {
-        const result = await run();
-        const text = summary(result);
-        recordMaintenanceJob({
-            job,
-            startedAt,
-            durationMs: Date.now() - startedAt,
-            ok: true,
-            ...(text === undefined ? {} : { summary: text }),
+export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions): MaintenanceScheduler {
+    const now = options.now ?? (() => Date.now());
+    const isBusy = options.isBusy ?? (() => false);
+    const deferMs = Math.max(1, options.deferMs ?? DEFAULT_DEFER_MS);
+    const deferLimit = Math.max(0, options.deferLimit ?? DEFAULT_DEFER_LIMIT);
+    const busyBudgetMs = Math.max(0, options.busyBudgetMs ?? DEFAULT_BUSY_BUDGET_MS);
+    const keepRuns = Math.max(1, options.keepRuns ?? DEFAULT_KEEP_RUNS);
+    const log: MaintenanceLog = options.log ?? { info: () => undefined, warn: () => undefined };
+
+    const configFile = join(options.home, 'maintenance.json');
+    const runsFile = join(options.home, 'maintenance-runs.json');
+
+    const states = new Map<string, TaskState>();
+    for (const def of options.tasks) {
+        states.set(def.id, {
+            def,
+            enabled: def.defaultEnabled !== false,
+            intervalHours: def.defaultIntervalHours,
+            nextRunAt: null,
+            deferredCount: 0,
+            live: null,
+            runs: [],
         });
-        return result;
-    } catch (error) {
-        recordMaintenanceJob({
-            job,
-            startedAt,
-            durationMs: Date.now() - startedAt,
-            ok: false,
-            summary: error instanceof Error ? error.message : String(error),
-        });
-        throw error;
     }
+
+    let started = false;
+    let disposed = false;
+    let timer: NodeJS.Timeout | undefined;
+    let runSeq = 0;
+    /** 写盘串行（不 await 的调用方也不会互相覆盖） */
+    let writeChain: Promise<void> = Promise.resolve();
+
+    const enqueueWrite = (file: string, payload: string): void => {
+        writeChain = writeChain
+            .then(() => writeFile(file, payload, 'utf8'))
+            .catch((error: unknown) => {
+                log.warn('维护任务状态写盘失败', { file, error: errorText(error) });
+            });
+    };
+
+    const persistConfig = (): void => {
+        const tasks: Record<string, MaintenanceTaskConfig> = {};
+        for (const state of states.values()) {
+            tasks[state.def.id] = { enabled: state.enabled, intervalHours: state.intervalHours };
+        }
+        enqueueWrite(configFile, `${JSON.stringify({ tasks }, null, 2)}\n`);
+    };
+
+    const persistRuns = (): void => {
+        const out: Record<string, MaintenanceRunRecord[]> = {};
+        for (const state of states.values()) out[state.def.id] = state.runs;
+        enqueueWrite(runsFile, `${JSON.stringify(out)}\n`);
+    };
+
+    const armTimer = (): void => {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+        }
+        if (disposed) return;
+        let soonest: number | null = null;
+        for (const state of states.values()) {
+            if (!state.enabled || state.nextRunAt === null) continue;
+            if (soonest === null || state.nextRunAt < soonest) soonest = state.nextRunAt;
+        }
+        if (soonest === null) return;
+        const delay = Math.max(0, soonest - now());
+        timer = setTimeout(() => {
+            timer = undefined;
+            tick();
+        }, delay);
+        timer.unref();
+    };
+
+    const rowOf = (state: TaskState): MaintenanceTaskRow => {
+        const runs = state.runs;
+        return {
+            id: state.def.id,
+            title: state.def.title,
+            desc: state.def.desc,
+            enabled: state.enabled,
+            intervalHours: state.intervalHours,
+            defaultIntervalHours: state.def.defaultIntervalHours,
+            running: state.live !== null,
+            startedAt: state.live?.startedAt ?? null,
+            trigger: state.live?.trigger ?? null,
+            progress: state.live?.progress ?? null,
+            nextRunAt: state.enabled ? state.nextRunAt : null,
+            lastRun: runs.length > 0 ? (runs[runs.length - 1] ?? null) : null,
+            recentRuns: [...runs].reverse(),
+        };
+    };
+
+    const stateOf = (id: string): TaskState => {
+        const state = states.get(id);
+        if (state === undefined) throw new Error(`没有这个维护任务：${id}`, { cause: { code: 'maintenance/unknown-task' } });
+        return state;
+    };
+
+    const startRun = (state: TaskState, trigger: MaintenanceTrigger): void => {
+        if (state.live !== null) {
+            throw new Error(`维护任务正在运行：${state.def.title}（${state.def.id}）`, {
+                cause: { code: 'maintenance/already-running' },
+            });
+        }
+        const at = now();
+        const id = `${state.def.id}-${String(at)}-${String(++runSeq)}`;
+        const abort = new AbortController();
+        state.live = { id, startedAt: at, trigger, progress: null, abort };
+        if (trigger === 'schedule') {
+            state.nextRunAt = at + intervalMsOf(state.intervalHours);
+            armTimer();
+        }
+
+        let busySpent = 0;
+        const ctx: MaintenanceRunContext = {
+            signal: abort.signal,
+            isBusy,
+            progress: (text: string) => {
+                if (state.live?.id === id) state.live.progress = text;
+            },
+            pause: async () => {
+                if (abort.signal.aborted) return;
+                await yieldLoop();
+                while (!abort.signal.aborted && isBusy() && busySpent < busyBudgetMs) {
+                    const wait = Math.min(deferMs, busyBudgetMs - busySpent);
+                    await sleepAbortable(wait, abort.signal);
+                    busySpent += wait;
+                }
+            },
+        };
+
+        void (async () => {
+            let status: MaintenanceRunStatus = 'ok';
+            let summary = '';
+            let stats: Readonly<Record<string, number>> | undefined;
+            try {
+                const out = await state.def.run(ctx);
+                summary = out.summary;
+                stats = out.stats;
+                if (abort.signal.aborted) status = 'cancelled';
+            } catch (error) {
+                if (abort.signal.aborted) {
+                    status = 'cancelled';
+                    summary = `已停止（${errorText(error)}）`;
+                } else {
+                    status = 'error';
+                    summary = errorText(error);
+                }
+            } finally {
+                const endedAt = now();
+                if (state.live?.id === id) state.live = null;
+                const record: MaintenanceRunRecord = {
+                    id,
+                    trigger,
+                    startedAt: at,
+                    endedAt,
+                    durationMs: Math.max(0, endedAt - at),
+                    status,
+                    summary,
+                    ...(stats === undefined ? {} : { stats }),
+                };
+                state.runs = [...state.runs, record].slice(-keepRuns);
+                persistRuns();
+                if (status === 'ok') {
+                    log.info(`维护任务完成：${state.def.title}`, {
+                        id: state.def.id,
+                        trigger,
+                        durationMs: record.durationMs,
+                        summary,
+                        ...(stats === undefined ? {} : stats),
+                    });
+                } else if (status === 'cancelled') {
+                    log.info(`维护任务已停止：${state.def.title}`, { id: state.def.id, durationMs: record.durationMs, summary });
+                } else {
+                    log.warn(`维护任务失败：${state.def.title}`, { id: state.def.id, durationMs: record.durationMs, error: summary });
+                }
+            }
+        })();
+    };
+
+    const tick = (): void => {
+        const at = now();
+        for (const state of states.values()) {
+            if (!state.enabled || state.nextRunAt === null || state.nextRunAt > at) continue;
+            if (state.live !== null) {
+                // 上一次还没跑完（理论上不该发生：开始时就排好下一次）：跳过这一次
+                state.nextRunAt = at + intervalMsOf(state.intervalHours);
+                continue;
+            }
+            if (isBusy() && state.deferredCount < deferLimit) {
+                state.deferredCount += 1;
+                state.nextRunAt = at + deferMs;
+                log.info(`系统忙，维护任务延后：${state.def.title}（第 ${String(state.deferredCount)} 次）`, {
+                    id: state.def.id,
+                    deferMs,
+                });
+                continue;
+            }
+            state.deferredCount = 0;
+            try {
+                startRun(state, 'schedule');
+            } catch (error) {
+                log.warn(`维护任务启动失败：${state.def.title}`, { error: errorText(error) });
+                state.nextRunAt = at + intervalMsOf(state.intervalHours);
+            }
+        }
+        armTimer();
+    };
+
+    return {
+        async start(): Promise<void> {
+            if (started) return;
+            started = true;
+            try {
+                const raw = JSON.parse(await readFile(configFile, 'utf8')) as {
+                    tasks?: Record<string, MaintenanceTaskConfig>;
+                };
+                for (const [id, cfg] of Object.entries(raw.tasks ?? {})) {
+                    const state = states.get(id);
+                    if (state === undefined || cfg === null || typeof cfg !== 'object') continue;
+                    if (typeof cfg.enabled === 'boolean') state.enabled = cfg.enabled;
+                    if (typeof cfg.intervalHours === 'number' && Number.isFinite(cfg.intervalHours) && cfg.intervalHours > 0) {
+                        state.intervalHours = Math.round(cfg.intervalHours * 100) / 100;
+                    }
+                }
+            } catch {
+                /* 没有配置文件 / 坏了：用缺省 */
+            }
+            try {
+                const raw = JSON.parse(await readFile(runsFile, 'utf8')) as Record<string, MaintenanceRunRecord[]>;
+                for (const [id, list] of Object.entries(raw)) {
+                    const state = states.get(id);
+                    if (state === undefined || !Array.isArray(list)) continue;
+                    state.runs = list.slice(-keepRuns);
+                }
+            } catch {
+                /* 没有记录就是没有 */
+            }
+            if (disposed) return;
+            const base = now();
+            for (const state of states.values()) {
+                state.nextRunAt = state.enabled ? base + (state.def.initialDelayMs ?? DEFAULT_INITIAL_DELAY_MS) : null;
+            }
+            armTimer();
+        },
+        stop(): void {
+            disposed = true;
+            if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
+            for (const state of states.values()) state.live?.abort.abort();
+        },
+        list(): MaintenanceTaskRow[] {
+            return [...states.values()].map(rowOf);
+        },
+        run(id: string, trigger: MaintenanceTrigger = 'manual'): MaintenanceTaskRow {
+            const state = stateOf(id);
+            startRun(state, trigger);
+            return rowOf(state);
+        },
+        stopTask(id: string): MaintenanceTaskRow {
+            const state = stateOf(id);
+            state.live?.abort.abort();
+            return rowOf(state);
+        },
+        async setConfig(id: string, patch: MaintenanceTaskConfig): Promise<MaintenanceTaskRow> {
+            const state = stateOf(id);
+            const at = now();
+            // 先校验再改状态：非法周期不把 enabled 改到一半
+            if (patch.intervalHours !== undefined) {
+                if (!Number.isFinite(patch.intervalHours) || patch.intervalHours <= 0) {
+                    throw new Error(`周期必须是正数（小时）：${String(patch.intervalHours)}`, {
+                        cause: { code: 'maintenance/invalid-interval' },
+                    });
+                }
+            }
+            if (patch.enabled !== undefined) {
+                const wasEnabled = state.enabled;
+                state.enabled = patch.enabled;
+                if (patch.enabled && !wasEnabled) {
+                    state.nextRunAt = at + intervalMsOf(state.intervalHours);
+                    state.deferredCount = 0;
+                } else if (!patch.enabled) {
+                    state.nextRunAt = null;
+                }
+            }
+            if (patch.intervalHours !== undefined) {
+                state.intervalHours = Math.round(patch.intervalHours * 100) / 100;
+                if (state.enabled) state.nextRunAt = at + intervalMsOf(state.intervalHours);
+            }
+            persistConfig();
+            armTimer();
+            return rowOf(state);
+        },
+    };
 }

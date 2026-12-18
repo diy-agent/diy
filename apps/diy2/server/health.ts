@@ -18,7 +18,7 @@ import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { STORM_BAD_COUNT, STORM_WARN_COUNT, type StormStats } from './boot-history';
-import type { MaintenanceJobStats } from './maintenance';
+import type { MaintenanceJobStats } from './maintenance-stats';
 import { traceRotateOf } from './trace';
 
 /** 系统维护任务（启动 / 定时的清理）最近一次超过这个耗时就是 warn；再高一档是 bad */

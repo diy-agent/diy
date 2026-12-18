@@ -1,175 +1,193 @@
-// maintenance.test.ts —— 系统维护任务耗时的记账 + 健康报告 + /metrics（2026-12-18）。
-//
-// 为什么要有这层：启动卡顿复现出来不是装配慢，而是 listen 后同一 tick 同步跑的
-// retention sweep（660MB 库上 14.8s）；而 lag 的「刚启动 60s 不算」会把这一下抹平。
-// 所以验收盯住：记账算得准、health 报得出来（不看 uptime）、/metrics 有可画的线。
+// maintenance.test.ts —— 系统维护任务调度器（#136）：周期 / 手动 / 停止 / 忙时让路 / 配置与记录落盘。
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { healthOf, type Footprint } from '../server/health';
-import {
-    maintenanceJobs,
-    recordMaintenanceJob,
-    resetMaintenanceJobs,
-    timedMaintenanceJob,
-} from '../server/maintenance';
-import { renderPrometheus } from '../server/prom-metrics';
+import { createMaintenanceScheduler, type MaintenanceTaskDef } from '../server/maintenance';
 
-const empty: Footprint = { at: Date.now(), entries: [], totalBytes: 0 };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const silent = { info: () => undefined, warn: () => undefined };
 
-afterEach(() => {
-    resetMaintenanceJobs();
-});
+describe('#136 系统维护任务调度器', () => {
+    it('启动不立刻跑：首次自动运行延后 initialDelayMs；跑完记一条 schedule 记录并按周期排下一次', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        let calls = 0;
+        const task: MaintenanceTaskDef = {
+            id: 't1',
+            title: '任务一',
+            desc: '',
+            defaultIntervalHours: 24,
+            initialDelayMs: 30,
+            run: async () => {
+                calls += 1;
+                return { summary: 'ok', stats: { n: 1 } };
+            },
+        };
+        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        await scheduler.start();
+        // start 只排期：这一刻一次都没跑（listen 之后不会被清理按停）
+        expect(calls).toBe(0);
+        const before = scheduler.list()[0];
+        expect(before?.running).toBe(false);
+        expect(before?.lastRun).toBeNull();
+        expect(before?.nextRunAt).not.toBeNull();
+        expect((before?.nextRunAt ?? 0) - Date.now()).toBeGreaterThan(0);
 
-describe('maintenance 记账', () => {
-    it('M1 同一任务多次执行：累计次数 / 失败数 / 最慢一次 / 最近一次', () => {
-        recordMaintenanceJob({ job: 'retention_sweep', startedAt: 1_000, durationMs: 500, ok: true, summary: '清理 3 条' });
-        recordMaintenanceJob({ job: 'retention_sweep', startedAt: 5_000, durationMs: 14_830, ok: true, summary: '清理 9 条' });
-        recordMaintenanceJob({ job: 'retention_sweep', startedAt: 9_000, durationMs: 300, ok: false, summary: 'database is locked' });
-
-        const [job] = maintenanceJobs();
-        expect(job?.job).toBe('retention_sweep');
-        expect(job?.runs).toBe(3);
-        expect(job?.failures).toBe(1);
-        expect(job?.maxDurationMs).toBe(14_830);
-        expect(job?.lastStartedAt).toBe(9_000);
-        expect(job?.lastDurationMs).toBe(300);
-        expect(job?.lastOk).toBe(false);
-        expect(job?.lastSummary).toBe('database is locked');
+        await sleep(90);
+        expect(calls).toBe(1);
+        const after = scheduler.list()[0];
+        expect(after?.lastRun?.status).toBe('ok');
+        expect(after?.lastRun?.trigger).toBe('schedule');
+        expect(after?.lastRun?.stats).toEqual({ n: 1 });
+        // 下一次排在一个周期之后（不是马上再来一次）
+        expect((after?.nextRunAt ?? 0) - Date.now()).toBeGreaterThan(60_000);
+        scheduler.stop();
     });
 
-    it('M2 多个任务按最近执行排序；reset 清空', () => {
-        recordMaintenanceJob({ job: 'debug_log_prune', startedAt: 100, durationMs: 50, ok: true });
-        recordMaintenanceJob({ job: 'retention_sweep', startedAt: 200, durationMs: 80, ok: true });
-        expect(maintenanceJobs().map((job) => job.job)).toEqual(['retention_sweep', 'debug_log_prune']);
-        resetMaintenanceJobs();
-        expect(maintenanceJobs()).toEqual([]);
+    it('手动运行：立即返回 running 快照；停止发取消信号、记录为 cancelled；正在跑时不能重复触发', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        let aborted = false;
+        const task: MaintenanceTaskDef = {
+            id: 'slow',
+            title: '慢任务',
+            desc: '',
+            defaultIntervalHours: 1,
+            defaultEnabled: false,
+            run: async (ctx) => {
+                ctx.progress('处理中…');
+                await new Promise<void>((resolve) => {
+                    ctx.signal.addEventListener(
+                        'abort',
+                        () => {
+                            aborted = true;
+                            resolve();
+                        },
+                        { once: true },
+                    );
+                });
+                return { summary: '已停止（部分完成）' };
+            },
+        };
+        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        await scheduler.start();
+        const started = scheduler.run('slow');
+        expect(started.running).toBe(true);
+        expect(started.trigger).toBe('manual');
+        expect(() => scheduler.run('slow')).toThrow(/正在运行/);
+        expect(scheduler.list()[0]?.progress).toBe('处理中…');
+
+        scheduler.stopTask('slow');
+        await sleep(20);
+        expect(aborted).toBe(true);
+        const done = scheduler.list()[0];
+        expect(done?.running).toBe(false);
+        expect(done?.lastRun?.status).toBe('cancelled');
+        expect(done?.recentRuns).toHaveLength(1);
+        scheduler.stop();
     });
 
-    it('M3 timedMaintenanceJob 成功 / 失败都记账并原样放行', async () => {
-        const ok = await timedMaintenanceJob('debug_log_prune', () => 3, (n) => `删 ${n} 个`);
-        expect(ok).toBe(3);
-        const first = maintenanceJobs()[0];
-        expect(first?.job).toBe('debug_log_prune');
-        expect(first?.lastOk).toBe(true);
-        expect(first?.lastSummary).toBe('删 3 个');
-
-        await expect(
-            timedMaintenanceJob(
-                'debug_log_prune',
-                () => Promise.reject(new Error('boom')),
-                () => 'never',
-            ),
-        ).rejects.toThrow('boom');
-        const second = maintenanceJobs()[0];
-        expect(second?.runs).toBe(2);
-        expect(second?.failures).toBe(1);
-        expect(second?.lastOk).toBe(false);
-        expect(second?.lastSummary).toBe('boom');
-    });
-});
-
-describe('healthOf 带 maintenance', () => {
-    it('M4 快速（<1s）→ 安静，不出 finding', () => {
-        const report = healthOf({
-            footprint: empty,
-            maintenance: [{ job: 'retention_sweep', runs: 1, failures: 0, lastStartedAt: 1, lastDurationMs: 20, maxDurationMs: 20, lastOk: true }],
+    it('配置与运行记录落盘：新调度器按 maintenance.json 生效、看得到上次运行', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        const makeTask = (): MaintenanceTaskDef => ({
+            id: 't',
+            title: 'T',
+            desc: '',
+            defaultIntervalHours: 24,
+            run: async () => ({ summary: 'done' }),
         });
-        expect(report.checks.some((check) => check.what === 'maintenance')).toBe(false);
-        expect(report.verdict).toBe('ok');
+        const first = createMaintenanceScheduler({ home, tasks: [makeTask()], log: silent, keepRuns: 2 });
+        await first.start();
+        const updated = await first.setConfig('t', { enabled: false, intervalHours: 6 });
+        expect(updated.enabled).toBe(false);
+        expect(updated.nextRunAt).toBeNull();
+        expect(updated.intervalHours).toBe(6);
+
+        first.run('t');
+        await sleep(20);
+        first.run('t');
+        await sleep(20);
+        expect(first.list()[0]?.recentRuns).toHaveLength(2);
+        await sleep(40); // 等写盘链跑完
+
+        const raw = JSON.parse(readFileSync(join(home, 'maintenance.json'), 'utf8')) as {
+            tasks: Record<string, { enabled: boolean; intervalHours: number }>;
+        };
+        expect(raw.tasks['t']).toEqual({ enabled: false, intervalHours: 6 });
+
+        const second = createMaintenanceScheduler({ home, tasks: [makeTask()], log: silent, keepRuns: 2 });
+        await second.start();
+        const row = second.list()[0];
+        expect(row?.enabled).toBe(false);
+        expect(row?.intervalHours).toBe(6);
+        expect(row?.recentRuns).toHaveLength(2);
+        expect(row?.recentRuns[0]?.summary).toBe('done');
+        second.stop();
+        first.stop();
     });
 
-    it('M5 慢（≥1s warn；≥5s bad）—— 且不看 uptime（启动尖峰也要报）', () => {
-        const warn = healthOf({
-            footprint: empty,
-            uptimeMs: 5_000, // 刚启动 5 秒：lag 那条会抹平，maintenance 这条不许
-            maintenance: [
-                {
-                    job: 'retention_sweep',
-                    runs: 1,
-                    failures: 0,
-                    lastStartedAt: 1,
-                    lastDurationMs: 1_200,
-                    maxDurationMs: 1_200,
-                    lastOk: true,
-                },
-            ],
+    it('系统忙时定时触发让路：最多 deferLimit 次，之后仍跑（不会永远不跑）', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        let calls = 0;
+        const task: MaintenanceTaskDef = {
+            id: 'b',
+            title: 'B',
+            desc: '',
+            defaultIntervalHours: 24,
+            initialDelayMs: 5,
+            run: async () => {
+                calls += 1;
+                return { summary: 'ok' };
+            },
+        };
+        const scheduler = createMaintenanceScheduler({
+            home,
+            tasks: [task],
+            log: silent,
+            isBusy: () => true,
+            deferMs: 10,
+            deferLimit: 2,
         });
-        const warnCheck = warn.checks.find((check) => check.what === 'maintenance');
-        expect(warnCheck?.level).toBe('warn');
-        expect(warnCheck?.detail).toContain('retention_sweep');
-        expect(warnCheck?.detail).toContain('1.2s');
-
-        const bad = healthOf({
-            footprint: empty,
-            uptimeMs: 5_000,
-            maintenance: [
-                {
-                    job: 'retention_sweep',
-                    runs: 1,
-                    failures: 0,
-                    lastStartedAt: 1,
-                    lastDurationMs: 14_830,
-                    maxDurationMs: 14_830,
-                    lastOk: true,
-                    lastSummary: '清理 26000 条',
-                },
-            ],
-        });
-        const badCheck = bad.checks.find((check) => check.what === 'maintenance');
-        expect(badCheck?.level).toBe('bad');
-        expect(badCheck?.detail).toContain('14.8s');
-        expect(badCheck?.detail).toContain('清理 26000 条');
-        expect(bad.verdict).toBe('bad');
+        await scheduler.start();
+        await sleep(12);
+        expect(calls).toBe(0); // 第一次到点撞上忙 → 延后
+        await sleep(90);
+        expect(calls).toBe(1); // 让路 2 次之后还是跑了
+        scheduler.stop();
     });
 
-    it('M6 最近一次失败 → warn（哪怕耗时不长）', () => {
-        const report = healthOf({
-            footprint: empty,
-            maintenance: [
-                {
-                    job: 'retention_sweep',
-                    runs: 1,
-                    failures: 1,
-                    lastStartedAt: 1,
-                    lastDurationMs: 20,
-                    maxDurationMs: 20,
-                    lastOk: false,
-                    lastSummary: 'database is locked',
-                },
-            ],
+    it('ctx.pause：忙时等待有预算上限（不会把任务永远卡住）', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        let waited = 0;
+        const task: MaintenanceTaskDef = {
+            id: 'p',
+            title: 'P',
+            desc: '',
+            defaultIntervalHours: 1,
+            defaultEnabled: false,
+            run: async (ctx) => {
+                const startedAt = Date.now();
+                await ctx.pause();
+                waited = Date.now() - startedAt;
+                return { summary: 'ok' };
+            },
+        };
+        const scheduler = createMaintenanceScheduler({
+            home,
+            tasks: [task],
+            log: silent,
+            isBusy: () => true,
+            deferMs: 10,
+            busyBudgetMs: 25,
         });
-        const check = report.checks.find((item) => item.what === 'maintenance');
-        expect(check?.level).toBe('warn');
-        expect(check?.detail).toContain('database is locked');
-    });
-});
-
-describe('renderPrometheus 带 maintenance', () => {
-    it('M7 每个任务出耗时（秒）/ 最慢 / 时间戳 / 累计次数（按结果）', () => {
-        const text = renderPrometheus(undefined, {
-            home: '/h',
-            launch: 'prod',
-            env: 'production',
-            maintenance: [
-                {
-                    job: 'retention_sweep',
-                    runs: 3,
-                    failures: 1,
-                    lastStartedAt: 1_800_000_000_000,
-                    lastDurationMs: 14_830,
-                    maxDurationMs: 14_830,
-                    lastOk: true,
-                },
-            ],
-        });
-        expect(text).toContain('diy2_maintenance_job_duration_seconds{job="retention_sweep"} 14.83');
-        expect(text).toContain('diy2_maintenance_job_max_duration_seconds{job="retention_sweep"} 14.83');
-        expect(text).toContain('diy2_maintenance_job_last_run_timestamp_seconds{job="retention_sweep"} 1800000000');
-        expect(text).toContain('diy2_maintenance_job_runs_total{job="retention_sweep",result="ok"} 2');
-        expect(text).toContain('diy2_maintenance_job_runs_total{job="retention_sweep",result="error"} 1');
-        // 没给 maintenance 时不出这些线
-        const plain = renderPrometheus(undefined, { home: '/h', launch: 'prod', env: 'production' });
-        expect(plain).not.toContain('diy2_maintenance_job_duration_seconds');
+        await scheduler.start();
+        scheduler.run('p');
+        await sleep(120);
+        const row = scheduler.list()[0];
+        expect(row?.lastRun?.status).toBe('ok');
+        expect(waited).toBeGreaterThanOrEqual(20);
+        expect(waited).toBeLessThan(80);
+        scheduler.stop();
     });
 });

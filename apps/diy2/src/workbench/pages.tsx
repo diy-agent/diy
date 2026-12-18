@@ -31,6 +31,7 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { ServicesView } from './ServicesView';
+import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
@@ -283,6 +284,8 @@ function SettingsBody() {
             <div className="min-h-0 flex-1">
                 {section === 'services' ? (
                     <ServicesView />
+                ) : section === 'maintenance' ? (
+                    <MaintenanceView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />
                 ) : section === 'dev' ? (

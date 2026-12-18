@@ -16,7 +16,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
-import { homedir } from 'node:os';
+import { cpus, homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
@@ -54,9 +54,12 @@ import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } fro
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
-import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
-import { maintenanceJobs, timedMaintenanceJob } from './maintenance';
-import { pruneDebugLogs, sweepExecutionRetention, type ExecutionSweepResult } from './retention';
+import { recordRequest as recordContentRequest, sweepContent } from './content-store';
+import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
+import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
+// #1091 的内存记账层（health / metrics 读它；后续改从调度器 lastRun/recentRuns 派生）
+import { maintenanceJobs } from './maintenance-stats';
+import { runRetentionSweepInWorker } from './maintenance-worker';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
@@ -941,62 +944,19 @@ async function resume(): Promise<void> {
     // 永久留一份。只动终态（delivered / failed / cancelled），pending / working 一条不动。
     // 放在续跑之前：续跑时表已经瘦一圈。
     try {
-        const { cleared, dropped } = await timedMaintenanceJob(
-            'delivery_prune',
-            () =>
-                store.pruneDeliveries({
-                    clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
-                    dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
-                }),
-            (result) => `清空 ${result.cleared} 条正文 / 丢弃 ${result.dropped} 行`,
-        );
+        const { cleared, dropped } = store.pruneDeliveries({
+            clearTextBefore: Date.now() - DELIVERY_TEXT_KEEP_MS,
+            dropBefore: Date.now() - DELIVERY_ROW_KEEP_MS,
+        });
         if (cleared > 0 || dropped > 0) log.info('清理已完结投递', { cleared, dropped });
     } catch (error) {
         log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
     }
     /*
-     * 调试产物的保留期（2026-12-11，u243）：`log/profile` 与 `log/request` 以前没有上限，
-     * 生产实测 535MB + 176MB。按**时间**清（缺省 7 天），不按体积 —— 理由见 retention.ts。
-     * 只清自己认识的文件名，认不出来的一律留着。
+     * 调试产物保留期（u243）与正文仓滚动淘汰（##75）已经搬进「维护任务」（#136）：
+     * 不再在续跑路径里顺手做，而是由调度器按周期在后台做（配置页看得见 / 能停 / 有记录）。
      */
-    try {
-        const pruned = await timedMaintenanceJob(
-            'debug_log_prune',
-            () => pruneDebugLogs({ home: config.home }),
-            (result) => `删 ${result.removed} 个文件（${Math.round(result.bytes / 1024 / 1024)}MB）`,
-        );
-        if (pruned.removed > 0) {
-            log.info('清理过期调试产物', {
-                removed: pruned.removed,
-                mb: Math.round(pruned.bytes / 1024 / 1024),
-            });
-        }
-    } catch (error) {
-        log.warn('清理调试产物失败（不影响启动）', { error: (error as Error).message });
-    }
-    /*
-     * 正文仓的体积纪律（##75，用户 2026-12-12：5GB 上限、滚动淘汰、至少保留今天）。
-     * 与上面的「按时间保留」互补：那边管「超过 7 天的没价值」，这里管「总共别超过 5GB」。
-     */
-    try {
-        const swept = await timedMaintenanceJob(
-            'content_sweep',
-            () => sweepContent(config.home),
-            (result) =>
-                `删 ${result.removedDays.length} 天 / ${result.removedBlobs} 个 blob（${Math.round(result.bytes / 1024 / 1024)}MB）`,
-        );
-        if (swept.removedDays.length > 0 || swept.removedBlobs > 0) {
-            log.info('正文仓滚动淘汰', {
-                days: swept.removedDays,
-                blobs: swept.removedBlobs,
-                mb: Math.round(swept.bytes / 1024 / 1024),
-            });
-        }
-        if (swept.overBudget)
-            log.warn('正文仓仍超预算（今天自己就超了，按规矩今天不删）', { dir: contentDirOf(config.home) });
-    } catch (error) {
-        log.warn('正文仓淘汰失败（不影响启动）', { error: (error as Error).message });
-    }
+
     /*
      * 各房间**并发**续跑，而不是串行等。
      *
@@ -1591,8 +1551,13 @@ export interface Diy2App {
      */
     /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
     resume: () => Promise<void>;
-    /** 跑一遍业务存储执行内容的清理（#15；entry 启动 + 定时调） */
-    sweepRetention: () => Promise<ExecutionSweepResult>;
+    /**
+     * 系统维护任务调度器（#136）：配置页「维护任务」与定时调度的同一份真源。
+     *
+     * 入口在 **listen 之后**调 `maintenance.start()`（只排期，首次运行还延后几十秒）——
+     * 启动那几秒不再被清理按停。测试直接装配 app 时调度器不 start，不会莫名删数据。
+     */
+    maintenance: MaintenanceScheduler;
     /**
      * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
      * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
@@ -1711,6 +1676,20 @@ function sizeOf(file: string): number {
     } catch {
         return 0;
     }
+}
+
+/**
+ * 「系统现在忙不忙」判据（维护任务调度器用，见 ./maintenance 文件头）。
+ *
+ * 两条任中一条就算忙：事件循环刚被卡过（>1s），或机器 load 高（load1 > 核数 × 1.5）。
+ * 命中时调度器延后再试（最多几次，不会永远不跑）；真跑起来也是分片 + pause。
+ */
+function systemBusy(): boolean {
+    const snap = lagMonitor?.snapshot();
+    if (snap !== undefined && snap.max > 1000) return true;
+    const [load1 = 0] = loadavg();
+    const cores = cpus().length === 0 ? 1 : cpus().length;
+    return load1 > cores * 1.5;
 }
 
 export async function createDiy2App(opts: {
@@ -2010,6 +1989,85 @@ export async function createDiy2App(opts: {
      * 不传 `store.db` 复用主连接 —— 写库的主连接一旦设 query_only 会连带影响业务写。
      */
     const dbRead = createDbReader(config.dbPath);
+
+    /*
+     * 系统维护任务（#136）：把「清理 / 淘汰」这类维护活从启动路径里搬出来，做成配置页里
+     * 看得见、能启停、有固定周期的后台任务（契约见 ./maintenance 文件头）。
+     *
+     * 这里只注册与装配，**不 start** —— 入口在 listen 之后调 `app.maintenance.start()`，
+     * 而 start 也只排期（首次运行延后 initialDelayMs），启动那几秒不再被清理按停。
+     * 重的那一条（执行内容清理）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
+     */
+    const maintenance = createMaintenanceScheduler({
+        home: config.home,
+        isBusy: systemBusy,
+        log: {
+            info: (message, meta) => log.info(message, meta),
+            warn: (message, meta) => log.warn(message, meta),
+        },
+        tasks: [
+            {
+                id: 'retention-content-sweep',
+                title: '执行内容清理',
+                desc: '按保留策略清业务库里过期会话的 reasoning / tool 行与盘上 tool 输出（重活；在独立子进程里跑）',
+                defaultIntervalHours: config.retention.sweepIntervalHours,
+                initialDelayMs: 2 * 60 * 1000,
+                run: (ctx) =>
+                    runRetentionSweepInWorker({
+                        home: config.home,
+                        dbPath: config.dbPath,
+                        policy: config.retention,
+                        signal: ctx.signal,
+                        onProgress: (text) => ctx.progress(text),
+                    }),
+            },
+            {
+                id: 'debug-log-prune',
+                title: '调试产物清理',
+                desc: `按时间清 log/profile 与 log/request 里超过 ${String(DEBUG_LOG_KEEP_DAYS)} 天的文件`,
+                defaultIntervalHours: 24,
+                run: async () => {
+                    const pruned = await pruneDebugLogs({ home: config.home });
+                    const mb = Math.round(pruned.bytes / 1024 / 1024);
+                    return {
+                        summary:
+                            pruned.removed === 0
+                                ? '无需清理（没有超过保留期的调试产物）'
+                                : `删掉 ${String(pruned.removed)} 个文件（${String(mb)} MB）`,
+                        stats: { removed: pruned.removed, bytes: pruned.bytes },
+                    };
+                },
+            },
+            {
+                id: 'content-store-evict',
+                title: '正文仓滚动淘汰',
+                desc: '按体积预算滚动淘汰旧日期的请求正文、清久未引用的 blob（今天永远不删）',
+                defaultIntervalHours: 6,
+                run: async () => {
+                    const swept = await sweepContent(config.home);
+                    const mb = Math.round(swept.bytes / 1024 / 1024);
+                    const stats = {
+                        removedDays: swept.removedDays.length,
+                        removedBlobs: swept.removedBlobs,
+                        bytes: swept.bytes,
+                    };
+                    if (swept.overBudget) {
+                        return {
+                            summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）；仍超预算（今天自己就超了，按规矩今天不删）`,
+                            stats,
+                        };
+                    }
+                    if (swept.removedDays.length === 0 && swept.removedBlobs === 0) {
+                        return { summary: '无需淘汰（预算内、没有孤儿 blob）', stats };
+                    }
+                    return {
+                        summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）`,
+                        stats,
+                    };
+                },
+            },
+        ],
+    });
 
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         /*
@@ -3246,6 +3304,21 @@ export async function createDiy2App(opts: {
                     }),
                 }),
             },
+            /*
+             * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。
+             * `run` / `stop` 是异步的：立即返回启动 / 停止后的快照，进度靠刷新 `list` 看。
+             */
+            maintenance: {
+                list: async () => ({ tasks: maintenance.list() }),
+                run: async ({ input }) => ({ task: maintenance.run(input.id) }),
+                stop: async ({ input }) => ({ task: maintenance.stopTask(input.id) }),
+                config: async ({ input }) => ({
+                    task: await maintenance.setConfig(input.id, {
+                        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                        ...(input.intervalHours === undefined ? {} : { intervalHours: input.intervalHours }),
+                    }),
+                }),
+            },
             jobs: {
                 list: async () => ({ rows: jobs.list().map(jobRowOf) }),
                 kill: async ({ input }) => ({ ok: jobs.kill(input.id) }),
@@ -3399,6 +3472,7 @@ export async function createDiy2App(opts: {
     });
 
     const close = (): void => {
+        maintenance.stop();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
         lagMonitor?.stop();
@@ -3422,20 +3496,7 @@ export async function createDiy2App(opts: {
     return {
         handle,
         resume,
-        sweepRetention: () =>
-            timedMaintenanceJob(
-                'retention_sweep',
-                () => sweepExecutionRetention({ home: config.home, store, policy: config.retention }),
-                (result) => {
-                    const total =
-                        result.reasoningEntries +
-                        result.reasoningMessages +
-                        result.toolEntries +
-                        result.toolDirsRemoved +
-                        result.legacyTooloutRemoved;
-                    return `清理 ${total} 条（reasoning ${result.reasoningEntries}/${result.reasoningMessages}，tool ${result.toolEntries}，目录 ${result.toolDirsRemoved}，旧 toolout ${result.legacyTooloutRemoved}）`;
-                },
-            ),
+        maintenance,
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,

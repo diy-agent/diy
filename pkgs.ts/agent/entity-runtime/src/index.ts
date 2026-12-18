@@ -93,7 +93,10 @@ export {
 } from './usage';
 export {
     pruneExecutionContent,
+    pruneExecutionContentChunked,
     stripReasoningFromMessage,
+    type ExecutionRetentionChunkOptions,
+    type ExecutionRetentionChunkedResult,
     type ExecutionRetentionOptions,
     type ExecutionRetentionResult,
 } from './execution-retention';
