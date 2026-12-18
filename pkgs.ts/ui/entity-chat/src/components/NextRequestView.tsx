@@ -12,10 +12,24 @@ import * as React from 'react';
 
 import type { NextRequestPreview } from '@diy-agent/protocol';
 
+import { useDraft } from '../drafts';
 import { diy2 } from '../store';
 import { EditorDiff, YAML_DIFF_FORMAT } from './EditorDiff';
 
 export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Element {
+    // 输入框里未发送的草稿会拼进下一次请求（作为一条新 user 消息）——输入几个字，diff 就多出这几个字
+    const draft = useDraft(chatId, 'composer');
+    const draftText = draft.text.trim();
+    const [previewDraft, setPreviewDraft] = React.useState<{ chatId: string; text: string }>({
+        chatId,
+        text: draftText,
+    });
+    React.useEffect(() => {
+        // 打字防抖：不是每一个字符都打一次预估 RPC
+        const timer = setTimeout(() => setPreviewDraft({ chatId, text: draftText }), 250);
+        return () => clearTimeout(timer);
+    }, [chatId, draftText]);
+    const draftForChat = previewDraft.chatId === chatId ? previewDraft.text : '';
     // 数据和房间绑在一起：切房间后、新一份回来前不拿旧房间的预览冒充（上一个房间的内容会误导）
     const [loaded, setLoaded] = React.useState<{ chatId: string; preview: NextRequestPreview } | undefined>(undefined);
     const [error, setError] = React.useState<{ chatId: string; message: string } | undefined>(undefined);
@@ -24,7 +38,7 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
     React.useEffect(() => {
         let alive = true;
         void diy2.chat
-            .nextRequest(chatId)
+            .nextRequest(chatId, draftForChat === '' ? undefined : draftForChat)
             .then((preview) => {
                 if (!alive) return;
                 setLoaded({ chatId, preview });
@@ -36,7 +50,7 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
         return () => {
             alive = false;
         };
-    }, [chatId, tick]);
+    }, [chatId, tick, draftForChat]);
 
     const data = loaded?.chatId === chatId ? loaded.preview : undefined;
     const errorMessage = error?.chatId === chatId ? error.message : undefined;

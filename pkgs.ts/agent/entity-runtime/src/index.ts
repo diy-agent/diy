@@ -51,7 +51,12 @@ export {
     type BotActivity,
     type StallVerdict,
 } from './activity';
-export { BotRuntime, type BotRuntimeDeps, type NextRequestEstimate } from './bot-runtime';
+export {
+    BotRuntime,
+    type BotRuntimeDeps,
+    type NextRequestEstimate,
+    type NextRequestEstimateOptions,
+} from './bot-runtime';
 
 export { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 export { AskGate } from './ask';

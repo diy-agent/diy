@@ -238,6 +238,15 @@ describe('TurnEngine', () => {
         // 空闲（还没有 transcript）：队列里的下一条 + delta 接在末尾
         const withDelta = await h.session.previewNextMessages({ deltaText: 'vars:\n  task.state: open' });
         expect(withDelta).toEqual([{ role: 'user', content: 'vars:\n  task.state: open' }]);
+        // 草稿拼在变量增量之前（跟真发时「队列里的 user 消息 + 下一步增量」顺序一致）
+        const withDraft = await h.session.previewNextMessages({
+            draftText: '输入框里的字',
+            deltaText: 'vars:\n  task.state: open',
+        });
+        expect(withDraft).toEqual([
+            { role: 'user', content: '输入框里的字' },
+            { role: 'user', content: 'vars:\n  task.state: open' },
+        ]);
 
         const posting = h.session.post({ messageId: 'm1', text: '问一句' });
         await sleep(1); // 本轮已开跑、模型还在等首包（run 里 sleep(5)）

@@ -661,7 +661,7 @@ export class TurnEngine {
      * 与真发出去的那份共用同一批组装函数（去重 / 悬空 tool-call 修复 / 附件说明），
      * 所以「预估」与「实际」不会各拼一套。
      */
-    async previewNextMessages(options: { deltaText?: string } = {}): Promise<ModelMessage[]> {
+    async previewNextMessages(options: { deltaText?: string; draftText?: string } = {}): Promise<ModelMessage[]> {
         const base =
             this.liveTurn !== null
                 ? dropRetriedUserDuplicates([
@@ -681,9 +681,14 @@ export class TurnEngine {
                 }),
             ),
         );
+        // 顺序与真发一致：输入框草稿（若发送 = 队列里的 user 消息）在下一步变量增量之前
+        const draftText = options.draftText ?? '';
+        const draftMessage: ModelMessage = { role: 'user', content: draftText };
+        const withDraft = draftText === '' ? messages : [...messages, draftMessage];
         const deltaText = options.deltaText ?? '';
-        if (deltaText === '') return messages;
-        return [...messages, { role: 'user', content: deltaText }];
+        if (deltaText === '') return withDraft;
+        const deltaMessage: ModelMessage = { role: 'user', content: deltaText };
+        return [...withDraft, deltaMessage];
     }
 
     /** 队列项 → 本轮用户条目（真发与预估共用一份；堆物消息先在入队时定稿信封） */

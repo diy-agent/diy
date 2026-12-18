@@ -455,7 +455,8 @@ export class RpcChatClient implements ChatClient {
             skipped: Array<{ botId: string; reason: string }>;
         }> => this.call('chat.retry', { targets: [...targets] }),
         /** 预估下一次请求（system / tools / messages + 变量增量）与相对上一次实际请求的 diff */
-        nextRequest: (id: string): Promise<NextRequestPreview> => this.call('chat.nextRequest', { id }),
+        nextRequest: (id: string, draft?: string): Promise<NextRequestPreview> =>
+            this.call('chat.nextRequest', { id, ...(draft === undefined || draft === '' ? {} : { draft }) }),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `chats.*` 分出来） */

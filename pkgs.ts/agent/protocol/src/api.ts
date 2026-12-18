@@ -261,10 +261,16 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
-         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
-         * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
+         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量 + 输入框草稿，
+         * 以及相对当前上下文（上一轮结束时）的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
          */
-        nextRequest: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
+        nextRequest: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                draft: z.string().optional().describe('输入框里尚未发送的草稿文本（拼进下一次请求预估）'),
+            },
+            output: Any,
+        }),
         /**
          * 发起一次压缩：**只发消息、不跑压缩**（受理即返）。
          *
