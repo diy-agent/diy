@@ -54,7 +54,23 @@ export function emptyConversation(threadId: string): ConversationState {
     return { threadId, seq: 0, items: [], running: false, asks: [] };
 }
 
+/** 从最后一条 step 明细还原上下文占用（刷新后 context.usage 事件不重放，靠它恢复） */
+function contextUsageFromSnapshot(snapshot: AgentSnapshot): ContextUsage | undefined {
+    for (let i = snapshot.items.length - 1; i >= 0; i -= 1) {
+        const item = snapshot.items[i]!;
+        if (item.type !== 'step') continue;
+        const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+        const tokens = info?.usage?.inputTokens;
+        if (typeof tokens !== 'number') continue;
+        const modelKey = info?.modelKey ?? snapshot.model?.modelKey;
+        const windowTokens = snapshot.model?.options?.find((option) => option.modelKey === modelKey)?.contextWindow;
+        return { tokens, ...(windowTokens === undefined ? {} : { windowTokens }) };
+    }
+    return undefined;
+}
+
 export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
+    const contextUsage = contextUsageFromSnapshot(snapshot);
     return {
         threadId: snapshot.threadId,
         seq: snapshot.seq,
@@ -65,6 +81,7 @@ export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
         ...(snapshot.model === undefined ? {} : { model: snapshot.model }),
         ...(snapshot.skills === undefined ? {} : { skills: snapshot.skills }),
         ...(snapshot.context === undefined ? {} : { context: snapshot.context }),
+        ...(contextUsage === undefined ? {} : { contextUsage }),
     };
 }
 

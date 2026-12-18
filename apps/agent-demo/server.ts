@@ -46,6 +46,8 @@ const A2UI_HINT =
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"path":"/x"}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
     'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '注意：Text 只支持 `text` 与 `variant`（`caption` / `body`），不要写 `usageHint` 等未定义字段；' +
+    'Card 用 `child` 指向唯一子组件，Column/Row 用 `children` 数组；组件属性必须是 Basic Catalog 里的字段。' +
     '也可以写 `a2ui-express` 围栏（更省 token 的 DSL：`root = Column([t1])` / `t1 = Text("你好")`）；' +
     '流程图 / 时序图用 `mermaid` 围栏。最小例子：\n```a2ui\n' +
     '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +

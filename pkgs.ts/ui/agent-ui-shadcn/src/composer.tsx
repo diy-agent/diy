@@ -1,54 +1,46 @@
-// composer.tsx —— shadcn 皮肤的输入区：复用 agent-ui 的 `useComposer` 行为（回车 / IME /
-// 多行 / 发送停止 / 禁用 / extras），并支持 slash 命令补全（`/skill:<名>`）。
+// composer.tsx —— shadcn 皮肤的输入区：用 entity-chat 原 ComposerEditor（Lexical 富文本 + skill chip）
+// + slash 补全（原 slashTriggerOf 规则），只换外层外观（发送/停止/禁用/extras）。
 //
-// 迁移页与 demo 的 AgentChatShadcn 都用这一份（不再各写一个 Composer）。
+// 迁移页与 demo 的 AgentChatShadcn 都用这一份；entity-chat 的 composer 也复用同一份 ComposerEditor。
 
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import type { AgentSkillInfo } from '@diy-agent/agent-protocol';
-import { useComposer } from '@diy-agent/agent-ui';
-import { Button, Textarea, cn } from '@diy-agent/ui-shadcn';
+import { isSubmitKey, useComposer } from '@diy-agent/agent-ui';
+import { Button, cn } from '@diy-agent/ui-shadcn';
+
+import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
+import { slashTriggerOf } from './slash-trigger';
+
+export { slashTriggerOf };
 
 export interface SlashCandidate {
     name: string;
     desc: string;
-    /** 选中后插入输入框的文本（`/skill:<名> `） */
+    /** 选中后插入输入框的命令（由 ComposerEditor 插成 chip） */
     command: string;
 }
 
 export interface SlashMenuState {
-    /** `/` 的位置（替换起点） */
-    start: number;
+    /** 正在敲的 `/…` 整段长度（选中后先删它） */
+    tokenLength: number;
     query: string;
     items: readonly SlashCandidate[];
-}
-
-/** 当前输入末尾是否在打 slash 命令（`/` 在行首或空白后） */
-export function slashTriggerOf(text: string): { query: string; start: number } | undefined {
-    const match = /(?:^|\s)\/([^\s]*)$/.exec(text);
-    if (match === null) return undefined;
-    const query = match[1] ?? '';
-    return { query, start: text.length - query.length - 1 };
 }
 
 /** 由输入草稿 + 技能清单算出 slash 候选（纯函数，便于单测） */
 export function slashCandidatesOf(draft: string, skills: readonly AgentSkillInfo[]): SlashMenuState | undefined {
     const trigger = slashTriggerOf(draft);
-    if (trigger === undefined) return undefined;
-    const query = trigger.query.toLowerCase();
+    if (trigger === null) return undefined;
+    const tokens = trigger.query.toLowerCase().split(/\s+/).filter((part) => part !== '');
     const items: SlashCandidate[] = [];
     for (const skill of skills) {
-        const label = `skill:${skill.name}`.toLowerCase();
-        if (
-            query === '' ||
-            label.includes(query) ||
-            skill.name.toLowerCase().includes(query) ||
-            skill.desc.toLowerCase().includes(query)
-        ) {
+        const haystack = `skill ${skill.name} ${skill.desc}`.toLowerCase();
+        if (tokens.every((token) => haystack.includes(token))) {
             items.push({ name: skill.name, desc: skill.desc, command: `/skill:${skill.name} ` });
         }
     }
-    return items.length === 0 ? undefined : { ...trigger, items };
+    return items.length === 0 ? undefined : { tokenLength: trigger.tokenLength, query: trigger.query, items };
 }
 
 export interface AgentComposerShadcnProps {
@@ -64,10 +56,10 @@ export interface AgentComposerShadcnProps {
     className?: string;
 }
 
-/** shadcn 皮肤版输入区：多行 Textarea + slash 补全菜单 + 发送/停止 Button + extras 插槽 */
+/** shadcn 皮肤版输入区：原 ComposerEditor（Lexical）+ slash 补全菜单 + 发送/停止 + extras */
 export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode {
     const composer = useComposer({ onSend: props.onSend, running: props.running, disabled: props.disabled });
-    const textareaRef = useRef<HTMLTextAreaElement>(null);
+    const handleRef = useRef<ComposerEditorHandle | null>(null);
     const [active, setActive] = useState(0);
     const [dismissed, setDismissed] = useState(false);
     const menu = dismissed ? undefined : slashCandidatesOf(composer.draft, props.skills ?? []);
@@ -76,14 +68,12 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
 
     const pick = (candidate: SlashCandidate): void => {
         if (menu === undefined) return;
-        const next = `${composer.draft.slice(0, menu.start)}${candidate.command}`;
-        composer.setDraft(next);
+        handleRef.current?.insertSkill(candidate.name, menu.tokenLength);
         setDismissed(false);
         setActive(0);
-        requestAnimationFrame(() => textareaRef.current?.focus());
     };
 
-    const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    const onKey = (event: KeyboardEvent): void => {
         if (items.length > 0 && menu !== undefined) {
             if (event.key === 'ArrowDown') {
                 event.preventDefault();
@@ -100,13 +90,18 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                 setDismissed(true);
                 return;
             }
-            if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
+            if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
                 event.preventDefault();
                 pick(items[activeIndex] ?? items[0]!);
                 return;
             }
         }
-        composer.onKeyDown(event);
+        if (props.disabled !== true && props.running !== true) {
+            if (isSubmitKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) {
+                event.preventDefault();
+                composer.submit();
+            }
+        }
     };
 
     return (
@@ -146,22 +141,17 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                             ))}
                         </div>
                     ) : null}
-                    <Textarea
-                        ref={textareaRef}
+                    <ComposerEditor
                         value={composer.draft}
-                        rows={2}
-                        onChange={(event) => {
+                        onChange={(text) => {
                             setDismissed(false);
                             setActive(0);
-                            composer.setDraft(event.target.value);
+                            composer.setDraft(text);
                         }}
-                        onKeyDown={onKeyDown}
-                        onCompositionStart={composer.onCompositionStart}
-                        onCompositionEnd={composer.onCompositionEnd}
+                        onKey={onKey}
                         placeholder={props.placeholder ?? '说点什么…'}
-                        aria-label="消息"
-                        disabled={props.disabled}
-                        className="min-h-16 w-full"
+                        handleRef={handleRef}
+                        className="rounded-lg border border-border"
                     />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

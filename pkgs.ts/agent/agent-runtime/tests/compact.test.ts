@@ -77,6 +77,14 @@ describe('compactItems', () => {
         expect(result.items.some((i) => i.id === 'step-1')).toBe(true);
         expect(compactItems(items, { keepTurns: 5 }).dropped).toBe(0);
     });
+
+    it('keepTurns = 0 折叠全部 chat，只留摘要（含只有一轮对话时）', () => {
+        const items: AgentItem[] = [chat('h1', 'human', 1), chat('b1', 'bot', 2)];
+        const result = compactItems(items, { keepTurns: 0 });
+        expect(result.dropped).toBe(2);
+        expect(result.items).toHaveLength(1);
+        expect(result.items[0]!.type).toBe('compact');
+    });
 });
 
 describe('runtime：compact 命令 + context.usage + 自动水位', () => {

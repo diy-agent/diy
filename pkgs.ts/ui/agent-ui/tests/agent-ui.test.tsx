@@ -382,6 +382,27 @@ describe('stepsOf + step 条目默认渲染', () => {
 });
 
 describe('context.usage 归约', () => {
+    it('fromSnapshot 从最后一条 step 还原 contextUsage（刷新后保留占用）', () => {
+        const state = fromSnapshot({
+            ...SNAPSHOT,
+            model: {
+                modelKey: 'acc@p/m1',
+                options: [{ modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', contextWindow: 8000 }],
+            },
+            items: [
+                ...SNAPSHOT.items,
+                {
+                    id: 'step-r1-0',
+                    seq: 3,
+                    at: 1,
+                    type: 'step',
+                    data: { stepInfo: { step: 0, modelKey: 'acc@p/m1', usage: { inputTokens: 1000 } } },
+                },
+            ],
+        });
+        expect(state.contextUsage).toEqual({ tokens: 1000, windowTokens: 8000 });
+    });
+
     it('context.usage 事件更新 contextUsage（tokens / windowTokens），缺省保留已有值', () => {
         let state = emptyConversation('demo');
         expect(state.contextUsage).toBeUndefined();
