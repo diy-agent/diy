@@ -15,6 +15,7 @@
         "@diy-agent/agent-runtime": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/agent-ui-shadcn": "*",
+        "@diy-agent/tools": "*",
         "@diy-agent/ui-shadcn": "*",
         "ai": "^7.0.173",
         "react": "^19.3.1",

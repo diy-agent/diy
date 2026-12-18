@@ -5,14 +5,16 @@
 // 没显式给 DIY_HOME / DIY_MODEL_CONFIG 时，借本仓 lab 数据根（run/diy2/lab）的 model.yaml
 // —— 只读配置，不碰库（demo 没有库）。
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 
+import type { ToolSet } from 'ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 
 import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] === undefined) {
@@ -22,6 +24,34 @@ if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] ===
 
 const PORT = Number(process.env['DEMO_PORT'] ?? '5300');
 const DIST = join(import.meta.dirname, 'dist');
+/** 工具的工作目录（read / write / edit / bash 的相对路径基准；DEMO_WORKDIR 可换） */
+const WORKDIR = process.env['DEMO_WORKDIR'] ?? join(repoRoot, 'run', 'agent-demo', 'workspace');
+mkdirSync(WORKDIR, { recursive: true });
+
+/** 聊天里吐 A2UI 的模型侧说明（与 diy2 同一口径：v1.0 消息数组 + 最小例子） */
+const A2UI_HINT =
+    '要直接给用户看界面（而不只是文字）时，在回复正文里写一个 `a2ui` 围栏代码块：' +
+    '内容是 **A2UI 1.0** 消息数组（JSON 数组，每条带 `"version":"1.0"`：`createSurface` → `updateComponents` → `updateDataModel`），' +
+    '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"path":"/x"}` 数据绑定）。' +
+    'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
+    'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '也可以写 `a2ui-express` 围栏（更省 token 的 DSL：`root = Column([t1])` / `t1 = Text("你好")`）；' +
+    '流程图 / 时序图用 `mermaid` 围栏。最小例子：\n```a2ui\n' +
+    '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
+    '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
+    '{"id":"root","component":"Column","children":["t1","b1"]},' +
+    '{"id":"t1","component":"Text","text":"你好"},' +
+    '{"id":"b1","component":"Button","variant":"primary","child":"b1t",' +
+    '"action":{"event":{"name":"ping","context":{}}}},' +
+    '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
+
+const shellSpec = detectPreferredShell();
+const shellTools: ToolSet = {
+    [shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash']: makeShellTool(shellSpec, {
+        cwd: WORKDIR,
+        limits: { bashTimeoutMs: 120_000 },
+    }),
+};
 
 const runtime = createAgentRuntime({
     agents: {
@@ -31,27 +61,39 @@ const runtime = createAgentRuntime({
                 name: '演示助手',
                 color: '#6366f1',
                 persona:
-                    '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；问时间用 now 工具，' +
-                    '要求回显文本用 echo 工具；用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 JSON）画出来。',
+                    '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
+                    '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
+                    '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
                 modelKey: '',
             },
-            tools: {
-                now: tool({
-                    description: '返回当前本地时间（ISO）',
-                    inputSchema: z.object({}),
-                    execute: async () => ({ now: new Date().toISOString() }),
-                }),
-                echo: tool({
-                    description: '把输入的文本原样回显（演示工具调用 / 执行步骤明细）',
-                    inputSchema: z.object({ text: z.string() }),
-                    execute: async ({ text }) => ({ echo: text }),
-                }),
+            tools: buildTools({
+                cwd: WORKDIR,
+                extraTools: {
+                    ...shellTools,
+                    now: tool({
+                        description: '返回当前本地时间（ISO）',
+                        inputSchema: z.object({}),
+                        execute: async () => ({ now: new Date().toISOString() }),
+                    }),
+                    echo: tool({
+                        description: '把输入的文本原样回显（演示工具调用 / 执行步骤明细）',
+                        inputSchema: z.object({ text: z.string() }),
+                        execute: async ({ text }) => ({ echo: text }),
+                    }),
+                },
+            }),
+            toolsHint: {
+                now: '问时间时用 now',
+                echo: '要回显文本时用 echo',
+                files: `读写文件用 read / write / edit，工作目录 ${WORKDIR}`,
+                shell: `跑命令用 ${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'}`,
             },
-            toolsHint: { now: '问时间时用 now', echo: '要回显文本时用 echo' },
             context: () =>
                 '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包（a2ui 是可选渲染扩展）；没有任务域、没有 sqlite，存储是内存。' +
-                '可演示：now / echo 工具、Markdown 排版、```a2ui 围栏（A2UI 1.0：createSurface → updateComponents → updateDataModel；' +
-                '组件如 Text/Column/Row/Card/Button/DataTable/Chart）、执行步骤明细、上下文占用与手动压缩。',
+                `工具工作目录是 ${WORKDIR}（可用 DEMO_WORKDIR 环境变量配置）。` +
+                '可演示：read / write / edit / ' +
+                `${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'} / now / echo 工具、Markdown 排版、执行步骤明细、上下文占用与手动压缩。` +
+                A2UI_HINT,
         }),
     },
 });
@@ -130,5 +172,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-    console.log(`[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；安全模式内存 store）`);
+    console.log(
+        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；安全模式内存 store；工作目录 ${WORKDIR}）`,
+    );
 });
