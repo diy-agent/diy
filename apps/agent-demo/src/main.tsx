@@ -21,6 +21,7 @@ import {
     SkillList,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
+import { Slider } from '@diy-agent/ui-shadcn';
 
 registerFenceRenderer(['a2ui', 'a2ui-json'], A2uiJsonFence);
 registerFenceRenderer('a2ui-express', A2uiExpressFence);
@@ -29,6 +30,7 @@ registerFenceRenderer('mermaid', MermaidFence);
 function ChatWorkspace(): React.JSX.Element {
     const { items, contextUsage, compact, model, models, setModel, skills } = useAgent();
     const [compacting, setCompacting] = useState(false);
+    const [keepTurns, setKeepTurns] = useState(2);
     const selectOptions = useMemo<ModelSelectOption[]>(
         () =>
             models.map((option) => ({
@@ -46,10 +48,10 @@ function ChatWorkspace(): React.JSX.Element {
     const currentModelKey = model?.modelKey ?? '';
     const selectedModel = models.find((option) => option.modelKey === currentModelKey) ?? models[0];
     const efforts = selectedModel?.efforts ?? [];
-    const onCompact = async (keepTurns?: number): Promise<void> => {
+    const onCompact = async (turns?: number): Promise<void> => {
         setCompacting(true);
         try {
-            await compact(keepTurns === undefined ? undefined : { keepTurns });
+            await compact({ keepTurns: turns ?? keepTurns });
         } finally {
             setCompacting(false);
         }
@@ -57,32 +59,73 @@ function ChatWorkspace(): React.JSX.Element {
     return (
         <div className="grid gap-4 md:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-3 md:col-span-2">
-                <AgentChatShadcn placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）" />
+                <AgentChatShadcn
+                    placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
+                    composerExtras={
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <CompactPanel
+                                variant="popover"
+                                side="up"
+                                rows={
+                                    contextUsage?.tokens === undefined
+                                        ? []
+                                        : [
+                                              {
+                                                  key: 'default',
+                                                  tokens: contextUsage.tokens,
+                                                  ...(contextUsage.windowTokens === undefined
+                                                      ? {}
+                                                      : { windowTokens: contextUsage.windowTokens }),
+                                              },
+                                          ]
+                                }
+                                onRun={() => {
+                                    void onCompact(keepTurns);
+                                }}
+                                runLabel="压缩上下文"
+                                runDisabled={compacting}
+                                runTitle={`折叠更早消息，保留最近 ${String(keepTurns)} 轮`}
+                                busy={compacting}
+                            >
+                                <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+                                    <div className="flex items-baseline justify-between">
+                                        <span>
+                                            保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
+                                        </span>
+                                        <span className="opacity-60">按轮次折叠更早消息</span>
+                                    </div>
+                                    <Slider
+                                        min={0}
+                                        max={10}
+                                        step={1}
+                                        value={keepTurns}
+                                        onValueChange={(value) => {
+                                            if (typeof value === 'number') setKeepTurns(value);
+                                        }}
+                                        aria-label="压缩时保留最近几轮"
+                                    />
+                                </div>
+                            </CompactPanel>
+                            <ModelSelectButton
+                                value={currentModelKey}
+                                options={selectOptions}
+                                emptyText="跟随默认模型"
+                                onPick={(key) => {
+                                    void setModel({ modelKey: key });
+                                }}
+                            />
+                            <EffortButtons
+                                efforts={efforts}
+                                {...(model?.reasoningEffort === undefined ? {} : { value: model.reasoningEffort })}
+                                onChange={(effort) => {
+                                    void setModel({ reasoningEffort: effort });
+                                }}
+                            />
+                        </div>
+                    }
+                />
             </div>
             <aside className="flex flex-col gap-3 self-start rounded-lg border border-border p-3">
-                <h2 className="text-xs font-medium text-muted-foreground">上下文</h2>
-                <CompactPanel
-                    {...(contextUsage?.tokens === undefined ? {} : { tokens: contextUsage.tokens })}
-                    {...(contextUsage?.windowTokens === undefined ? {} : { windowTokens: contextUsage.windowTokens })}
-                    onCompact={onCompact}
-                    busy={compacting}
-                />
-                <h2 className="text-xs font-medium text-muted-foreground">模型 / 推理强度</h2>
-                <ModelSelectButton
-                    value={currentModelKey}
-                    options={selectOptions}
-                    emptyText="跟随默认模型"
-                    onPick={(key) => {
-                        void setModel({ modelKey: key });
-                    }}
-                />
-                <EffortButtons
-                    efforts={efforts}
-                    {...(model?.reasoningEffort === undefined ? {} : { value: model.reasoningEffort })}
-                    onChange={(effort) => {
-                        void setModel({ reasoningEffort: effort });
-                    }}
-                />
                 <h2 className="text-xs font-medium text-muted-foreground">技能</h2>
                 <SkillList skills={skills} />
                 <h2 className="text-xs font-medium text-muted-foreground">执行步骤明细</h2>
