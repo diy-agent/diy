@@ -88,6 +88,33 @@ export type AgentAskAnswer = Record<
     string | number | readonly string[] | Record<string, string | number> | undefined
 >;
 
+// ── 模型 / 推理强度（可选：宿主注入目录，运行时按线程保存当前值）────
+
+/** 一个可选模型（扁平形状：ModelPicker 按 provider/account 分组展示） */
+export interface AgentModelOption {
+    /** 完整模型键 `account@provider/model` */
+    modelKey: string;
+    provider: string;
+    account?: string;
+    model: string;
+    /** 展示名（缺省用 model） */
+    label?: string;
+    contextWindow?: number;
+    /** 推理强度候选（models.dev reasoning_options；没有 = []） */
+    efforts?: readonly string[];
+    defaultEffort?: string;
+}
+
+/** 当前线程的模型配置 + 可选目录 */
+export interface AgentModelState {
+    /** 当前模型键（空串 = 跟随宿主/数据根默认模型） */
+    modelKey?: string;
+    /** 推理强度（缺省/空 = 不传 reasoningEffort，交给模型/服务商） */
+    reasoningEffort?: string;
+    /** 宿主提供的可选模型目录（没有 = 不可切换） */
+    options?: readonly AgentModelOption[];
+}
+
 // ── 命令（客户端 → 服务端）──────────────────────────────────────
 
 export type AgentCommand =
@@ -95,7 +122,8 @@ export type AgentCommand =
     | { type: 'run.cancel'; runId?: string }
     | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
     | { type: 'state.patch'; patch: Record<string, unknown> }
-    | { type: 'compact'; keepTurns?: number };
+    | { type: 'compact'; keepTurns?: number }
+    | { type: 'model.set'; modelKey?: string; reasoningEffort?: string };
 
 /** POST `{basePath}/command` 的请求体 */
 export interface AgentCommandRequest {
@@ -136,6 +164,7 @@ export type AgentEvent =
     | { type: 'state'; state: Record<string, unknown> }
     | { type: 'notice'; kind: string; text: string }
     | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
+    | { type: 'model.changed'; model: AgentModelState }
     | { type: 'item'; item: AgentItem }
     | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
     | { type: 'run.failed'; runId: string; message: string };
@@ -150,6 +179,8 @@ export interface AgentSnapshot {
     truncated?: boolean;
     /** 还在等回答的提问（刷新 / 重连后卡片能恢复） */
     asks?: readonly AgentAskRequest[];
+    /** 当前模型配置（模型键 / 推理强度 / 可选目录） */
+    model?: AgentModelState;
 }
 
 // ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──

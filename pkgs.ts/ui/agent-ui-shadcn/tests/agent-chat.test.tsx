@@ -6,7 +6,16 @@ import { describe, expect, it } from 'vitest';
 import { createMockClient } from '@diy-agent/agent-client';
 import type { AgentSnapshot } from '@diy-agent/agent-protocol';
 import { AgentProvider, clearFenceRenderers, registerFenceRenderer } from '@diy-agent/agent-ui';
-import { AgentChatShadcn, AgentComposerShadcn, AgentTracePanel, CompactPanel, StepCard } from '@diy-agent/agent-ui-shadcn';
+import {
+    AgentChatShadcn,
+    AgentComposerShadcn,
+    AgentTracePanel,
+    CompactPanel,
+    EffortButtons,
+    ModelConfigPanel,
+    ModelPicker,
+    StepCard,
+} from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
     threadId: 'demo',
@@ -225,5 +234,40 @@ describe('CompactPanel（压缩面板）', () => {
 
         const busy = renderToStaticMarkup(<CompactPanel tokens={10} windowTokens={100} onCompact={() => {}} busy />);
         expect(busy).toContain('disabled');
+    });
+});
+
+describe('模型 / 推理强度组件（shadcn 皮肤）', () => {
+    const MODELS = [
+        { modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', label: '模型一', efforts: ['low', 'high'] },
+        { modelKey: 'acc@p/m2', provider: 'p', account: 'acc', model: 'm2', label: '模型二' },
+        { modelKey: 'other@q/m3', provider: 'q', account: 'other', model: 'm3' },
+    ];
+
+    it('ModelPicker 三段选择器渲染；空目录给一句提示', () => {
+        const html = renderToStaticMarkup(<ModelPicker models={MODELS} value="acc@p/m1" onChange={() => {}} />);
+        expect(html).toContain('data-model-picker');
+        expect(html).toContain('provider');
+        expect(html).toContain('account');
+        expect(html).toContain('model');
+        expect(renderToStaticMarkup(<ModelPicker models={[]} onChange={() => {}} />)).toContain('模型目录还没配置');
+    });
+
+    it('EffortButtons：缺省占位 + 模型 efforts；ModelConfigPanel 组合两者', () => {
+        const buttons = renderToStaticMarkup(
+            <EffortButtons efforts={['low', 'high']} value="high" onChange={() => {}} />,
+        );
+        expect(buttons).toContain('data-effort-buttons');
+        expect(buttons).toContain('缺省');
+        expect(buttons).toContain('low');
+        expect(buttons).toContain('high');
+        expect(buttons).toContain('aria-pressed="true"');
+
+        const panel = renderToStaticMarkup(
+            <ModelConfigPanel models={MODELS} modelKey="acc@p/m1" reasoningEffort="low" onChange={() => {}} />,
+        );
+        expect(panel).toContain('data-model-config-panel');
+        expect(panel).toContain('data-model-picker');
+        expect(panel).toContain('data-effort-buttons');
     });
 });

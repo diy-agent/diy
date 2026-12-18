@@ -39,6 +39,7 @@ import {
     modelHome,
     modelOf,
     modelRatesOf,
+    parseModelKey,
     type RequestDigestSink,
 } from '@diy-agent/model-runtime';
 import type { ErrorFacts } from '@diy-agent/protocol';
@@ -77,6 +78,8 @@ export interface RunOptions {
     getModelKey?: () => string;
     /** 这一轮开始时的完整上下文（session 自己拼：公共条目 + 自己的私有过程） */
     messages: ModelMessage[];
+    /** 推理强度（如 low / medium / high；缺省/空 = 不传，交给模型/服务商） */
+    reasoningEffort?: string;
     signal: AbortSignal;
     /** 由调用方分配（同 turn 的多个 bot 共享 turnId） */
     turnId?: string;
@@ -375,6 +378,21 @@ function toolBriefOf(input: unknown): string | undefined {
     return undefined;
 }
 
+/** 推理强度 → ai-sdk 的 providerOptions（键 = 模型键里的 provider；空/缺省不传） */
+function providerOptionsOf(
+    modelKey: string,
+    reasoningEffort: string | undefined,
+): Record<string, { reasoningEffort: string }> | undefined {
+    const effort = reasoningEffort?.trim();
+    if (effort === undefined || effort === '') return undefined;
+    try {
+        const provider = parseModelKey(effectiveModelKeyOf(modelKey)).provider;
+        return { [provider]: { reasoningEffort: effort } };
+    } catch {
+        return undefined;
+    }
+}
+
 export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> {
     /**
      * 事件序号：**只有结构性事件才 +1**（开跑 / 工具调用 / 收尾），增量不带新号。
@@ -548,6 +566,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             /* 观测是旁路：永不抛 */
         }
     };
+    const providerOptions = providerOptionsOf(currentModelKey, options.reasoningEffort);
     const resolveModel =
         options.resolveModel ??
         ((key: string) =>
@@ -564,6 +583,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         model: options.model ?? resolveModel(currentModelKey),
         abortSignal: stall.signal,
         maxOutputTokens,
+        ...(providerOptions === undefined ? {} : { providerOptions }),
         instructions,
         messages: options.messages,
         tools: options.tools ?? defaultTools,

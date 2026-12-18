@@ -19,6 +19,7 @@
         "@diy-agent/agent": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/context": "*",
+        "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
         "ai": "^7.0.173"
     },

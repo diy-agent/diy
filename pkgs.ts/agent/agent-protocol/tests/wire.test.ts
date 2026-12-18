@@ -24,6 +24,7 @@ describe('agent-protocol', () => {
             { type: 'tool.call', runId: 'r1', callId: 'c1', name: 'lookup', input: { q: 'x' } },
             { type: 'tool.result', runId: 'r1', callId: 'c1', output: { value: 42 } },
             { type: 'run.finished', runId: 'r1', reason: 'done', usage: { inputTokens: 10, outputTokens: 5 } },
+            { type: 'model.changed', model: { modelKey: 'acc@p/m', reasoningEffort: 'high' } },
         ];
         const text = events.map(encodeNdjson).join('');
         expect(text.split('\n').filter((line) => line !== '')).toHaveLength(events.length);
@@ -45,12 +46,20 @@ describe('agent-protocol', () => {
         const command: AgentCommand = { type: 'user.message', text: '在吗', attachments: [{ id: 'a1', mime: 'image/png' }] };
         expect(JSON.parse(JSON.stringify(command))).toEqual(command);
 
+        const commandModel: AgentCommand = { type: 'model.set', modelKey: 'acc@p/m', reasoningEffort: 'high' };
+        expect(JSON.parse(JSON.stringify(commandModel))).toEqual(commandModel);
+
         const snapshot: AgentSnapshot = {
             threadId: 'demo',
             seq: 3,
             items: [{ id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human:me', name: '我', role: 'human' }, text: '在吗' }],
             running: false,
             state: { city: 'NYC' },
+            model: {
+                modelKey: 'acc@p/m',
+                reasoningEffort: 'high',
+                options: [{ modelKey: 'acc@p/m', provider: 'p', account: 'acc', model: 'm', efforts: ['low', 'high'] }],
+            },
         };
         expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot);
     });

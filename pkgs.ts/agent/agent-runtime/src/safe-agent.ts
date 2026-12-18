@@ -121,13 +121,15 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             /** 每步明细（runAgent 的 onStepUsage）→ 结束时发成 step 条目（执行视图） */
                             const steps: AgentStepInfo[] = [];
                             const tools = options.tools ?? input.tools;
-                            const modelKey = options.modelKey ?? bot.modelKey;
+                            const modelKey = input.model?.modelKey ?? options.modelKey ?? bot.modelKey;
+                            const reasoningEffort = input.model?.reasoningEffort;
                             const windowTokens = contextWindowOf(modelKey);
                             const events = runAgent({
                                 bot,
                                 modelKey,
                                 messages,
                                 signal: controller.signal,
+                                ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                                 ...(systemContext === undefined ? {} : { systemContext }),
                                 ...(options.context === undefined ? {} : { systemNote: options.context() }),
                                 ...(tools === undefined ? {} : { tools }),

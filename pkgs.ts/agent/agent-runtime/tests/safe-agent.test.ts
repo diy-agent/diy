@@ -198,3 +198,30 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         expect(info?.usage?.outputTokens).toBe(5);
     });
 });
+
+describe('safe-agent：model.set 的 reasoningEffort 透传到模型请求', () => {
+    it('model.set reasoningEffort=high → providerOptions 里带上（键 = provider）', async () => {
+        const seen: Array<Record<string, unknown> | undefined> = [];
+        const model = new MockLanguageModelV3({
+            provider: 'p',
+            modelId: 'm',
+            doStream: (options) => {
+                seen.push(options.providerOptions as Record<string, unknown> | undefined);
+                return Promise.resolve(textReply('ok'));
+            },
+        });
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({ bot: BOT, modelKey: 'acc@p/m', model }),
+            },
+            models: [{ modelKey: 'acc@p/m', provider: 'p', account: 'acc', model: 'm', efforts: ['low', 'high'] }],
+        });
+        await new Promise<void>((resolve, reject) => {
+            runtime
+                .command({ threadId: 'demo', command: { type: 'model.set', modelKey: 'acc@p/m', reasoningEffort: 'high' } })
+                .subscribe({ complete: () => resolve(), error: reject });
+        });
+        await collect(runtime, 'demo', '在吗');
+        expect(seen[0]).toEqual({ p: { reasoningEffort: 'high' } });
+    });
+});

@@ -7,6 +7,7 @@
 export * from './types';
 export * from './compact';
 export * from './memory-store';
+export * from './models';
 export * from './runtime';
 export * from './handler';
 export * from './safe-agent';

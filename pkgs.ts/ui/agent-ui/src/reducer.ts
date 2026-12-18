@@ -16,6 +16,7 @@ import type {
     AgentAskRequest,
     AgentEvent,
     AgentItem,
+    AgentModelState,
     AgentSnapshot,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
@@ -39,6 +40,8 @@ export interface ConversationState {
     asks: readonly AgentAskRequest[];
     /** 上下文占用（context.usage 事件；压缩面板用） */
     contextUsage?: ContextUsage;
+    /** 当前模型配置（快照 / model.changed 事件；模型选择器用） */
+    model?: AgentModelState;
 }
 
 export function emptyConversation(threadId: string): ConversationState {
@@ -53,6 +56,7 @@ export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
         running: snapshot.running === true,
         ...(snapshot.state === undefined ? {} : { state: snapshot.state }),
         asks: [...(snapshot.asks ?? [])],
+        ...(snapshot.model === undefined ? {} : { model: snapshot.model }),
     };
 }
 
@@ -192,6 +196,8 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
                 },
             };
         }
+        case 'model.changed':
+            return { ...state, model: event.model };
         case 'state':
             return { ...state, state: event.state };
         default:

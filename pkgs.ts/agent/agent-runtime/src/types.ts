@@ -6,7 +6,15 @@
 
 import type { ToolSet } from 'ai';
 
-import type { AgentAuthor, AgentCommand, AgentEvent, AgentItem, AgentSnapshot } from '@diy-agent/agent-protocol';
+import type {
+    AgentAuthor,
+    AgentCommand,
+    AgentEvent,
+    AgentItem,
+    AgentModelOption,
+    AgentModelState,
+    AgentSnapshot,
+} from '@diy-agent/agent-protocol';
 
 /** 极简 Observable（AG-UI / CopilotKit 同形状；不引 RxJS，兼容 RxJS 的 subscribe 对象） */
 export interface Observable<T> {
@@ -32,6 +40,8 @@ export interface AgentRunInput {
     signal: AbortSignal;
     /** runtime 注入的宿主工具（adapter 可覆盖） */
     tools?: ToolSet;
+    /** 当前线程的模型配置（model.set 设过才有；adapter 据此选模型 / reasoningEffort） */
+    model?: AgentModelState;
 }
 
 /**
@@ -73,6 +83,8 @@ export interface AgentRuntimeOptions {
     auth?: (req: Request) => Promise<void> | void;
     /** 压缩选项（可选）：triggerTokens = 上一步 context tokens 达到水位时，在 user.message 前自动折叠 */
     compact?: { triggerTokens?: number; keepTurns?: number };
+    /** 可选模型目录（宿主注入；数组或函数）。快照里的 model.options 来自它 */
+    models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]);
 }
 
 /** 提交一条命令的输入 */
