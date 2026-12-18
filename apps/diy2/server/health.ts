@@ -294,8 +294,9 @@ export function healthOf(input: HealthInput): HealthReport {
     }
 
     // 系统维护任务（2026-12-18）：定时 / 手动触发后台任务调度器（./maintenance）跑的清理如果
-    // 耗时很长，它在事件循环上就是一记按停（实测 14.8s）。这里**不看 uptime**：它说的正是
+    // 耗时很长，**进程内**的那些会占着事件循环（实测 14.8s）。这里**不看 uptime**：它说的正是
     // 刚启动那一下（startup 晚期才跑的第一次自动运行）。
+    // 子进程里跑的任务（offMainLoop）不占主循环：只看失败，耗时只进 /metrics 与观测页。
     for (const job of input.maintenance ?? []) {
         // 手动「停止」记成 cancelled：不算故障（是用户主动停的），也不按「慢」报
         if (job.lastStatus === 'cancelled') continue;
@@ -308,12 +309,13 @@ export function healthOf(input: HealthInput): HealthReport {
             });
             continue;
         }
+        if (job.offMainLoop === true) continue;
         if (job.lastDurationMs < MAINTENANCE_WARN_MS) continue;
         checks.push({
             level: job.lastDurationMs >= MAINTENANCE_BAD_MS ? 'bad' : 'warn',
             what: 'maintenance',
-            detail: `系统维护任务 ${job.job} 最近一次耗时 ${(job.lastDurationMs / 1000).toFixed(1)}s${job.lastSummary === undefined ? '' : `（${job.lastSummary}）`} —— 期间事件循环被它占了`,
-            hint: '这类清理应放到系统不忙时分批做；耗时可看 /metrics 的 diy2_maintenance_job_duration_seconds 或 dev 观测页的「维护任务耗时」图',
+            detail: `系统维护任务 ${job.job} 最近一次耗时 ${(job.lastDurationMs / 1000).toFixed(1)}s${job.lastSummary === undefined ? '' : `（${job.lastSummary}）`} —— 进程内任务，耗时会占事件循环 / 磁盘`,
+            hint: '看它对不对得上同时间的 lag 尖峰；耗时可看 /metrics 的 diy2_maintenance_job_duration_seconds 或 dev 观测页的「维护任务耗时」图',
         });
     }
 

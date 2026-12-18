@@ -28,6 +28,8 @@ export interface MaintenanceJobStats {
     readonly lastOk: boolean;
     readonly lastStatus?: MaintenanceJobStatus;
     readonly lastSummary?: string;
+    /** 跑在独立子进程里（不占主进程事件循环）—— health 只看它的失败，耗时不报 lag warn */
+    readonly offMainLoop?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export interface MaintenanceJobStats {
  */
 export function maintenanceStatsFromTasks(
     tasks: readonly Pick<MaintenanceTaskRow, 'id' | 'lastRun' | 'recentRuns'>[],
+    workerJobIds: readonly string[] = [],
 ): MaintenanceJobStats[] {
     const out: MaintenanceJobStats[] = [];
     for (const task of tasks) {
@@ -63,6 +66,7 @@ export function maintenanceStatsFromTasks(
             lastOk: last.status === 'ok',
             lastStatus: last.status,
             lastSummary: last.summary,
+            ...(workerJobIds.includes(task.id) ? { offMainLoop: true } : {}),
         });
     }
     return out.sort((a, b) => b.lastStartedAt - a.lastStartedAt);

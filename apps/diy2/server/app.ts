@@ -304,6 +304,8 @@ let lagMonitor: LoopLagMonitor | undefined;
 let cpuProfileWatch: CpuProfileWatch | undefined;
 /** 系统维护任务调度器（./maintenance，#136）：/api/health 与 /metrics 读它的 lastRun/recentRuns */
 let maintenanceScheduler: MaintenanceScheduler | undefined;
+/** 跑在独立子进程里的维护任务（与 createDiy2App 的任务注册同步：retention-content-sweep 用 runRetentionSweepInWorker） */
+const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
 
@@ -1246,7 +1248,10 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
                     restarts: await restartStats(config.home),
                     // 系统维护任务耗时（见 ./maintenance-stats，从调度器 lastRun/recentRuns 派生）
-                    maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? []),
+                    maintenance: maintenanceStatsFromTasks(
+                        maintenanceScheduler?.list() ?? [],
+                        WORKER_MAINTENANCE_JOB_IDS,
+                    ),
                 }),
             );
             return;
@@ -1492,7 +1497,10 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
                 restarts: await restartStats(config.home),
                 // 系统维护任务耗时（见 ./maintenance-stats）
-                maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? []),
+                maintenance: maintenanceStatsFromTasks(
+                    maintenanceScheduler?.list() ?? [],
+                    WORKER_MAINTENANCE_JOB_IDS,
+                ),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
