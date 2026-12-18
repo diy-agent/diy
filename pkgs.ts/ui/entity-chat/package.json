@@ -18,6 +18,7 @@
         "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/chat-core": "*",
         "@diy-agent/chat-transport-rpc": "*",
+        "@diy-agent/cost-monitor": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",

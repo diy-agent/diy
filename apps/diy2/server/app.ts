@@ -55,6 +55,7 @@ import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
 import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
+import { readCostAnalysis } from './cost-analysis';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
 import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
@@ -1351,6 +1352,34 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             json(res, 200, {
                 requests: readTurnRequests(store.db, { chatId: chat, ...(limit === undefined ? {} : { limit }) }),
             });
+            return;
+        }
+
+        // GET /api/cost/analysis?scope=chat|all&chat=<chatId> —— 花费分析页的数据源。
+        // 逐请求行（agent_turn_requests）+ content 仓 manifest 前缀比对的缓存归因。
+        // scope=all 跨房间（「全部花费」档）；scope=chat 只取这个房间。
+        if (req.method === 'GET' && url.pathname === '/api/cost/analysis') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                json(
+                    res,
+                    200,
+                    await readCostAnalysis({
+                        db: store.db,
+                        home: config.home,
+                        scope,
+                        ...(scope === 'chat' ? { chatId: chat } : {}),
+                        modelConfigPath: config.modelConfigPath,
+                    }),
+                );
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
             return;
         }
 

@@ -59,6 +59,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/agent-ui-shadcn': { dir: 'pkgs.ts/ui/agent-ui-shadcn', entry: 'src/index.ts' },
     '@diy-agent/chat-transport-rpc': { dir: 'pkgs.ts/ui/chat-transport-rpc', entry: 'src/index.ts' },
     '@diy-agent/entity-chat': { dir: 'pkgs.ts/ui/entity-chat', entry: 'src/index.ts' },
+    '@diy-agent/cost-monitor': { dir: 'pkgs.ts/ui/cost-monitor', entry: 'src/index.ts' },
     '@diy-agent/a2ui': { dir: 'pkgs.ts/ui/a2ui', entry: 'src/index.ts' },
 };
 
