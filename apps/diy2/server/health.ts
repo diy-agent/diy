@@ -293,15 +293,18 @@ export function healthOf(input: HealthInput): HealthReport {
         });
     }
 
-    // 系统维护任务（2026-12-18）：启动 / 定时的清理（retention sweep 等）如果耗时很长，
-    // 它在事件循环上就是一记按停（实测 14.8s）。这里**不看 uptime**：它说的正是启动时那一下。
+    // 系统维护任务（2026-12-18）：定时 / 手动触发后台任务调度器（./maintenance）跑的清理如果
+    // 耗时很长，它在事件循环上就是一记按停（实测 14.8s）。这里**不看 uptime**：它说的正是
+    // 刚启动那一下（startup 晚期才跑的第一次自动运行）。
     for (const job of input.maintenance ?? []) {
+        // 手动「停止」记成 cancelled：不算故障（是用户主动停的），也不按「慢」报
+        if (job.lastStatus === 'cancelled') continue;
         if (!job.lastOk) {
             checks.push({
                 level: 'warn',
                 what: 'maintenance',
                 detail: `系统维护任务 ${job.job} 最近一次失败${job.lastSummary === undefined ? '' : `：${job.lastSummary}`}`,
-                hint: '看日志里的「清理…失败」那行；失败不挡启动，但没清掉的东西会越积越多',
+                hint: '看日志里的「维护任务失败：<标题>」那行 / 设置→维护任务页的运行记录；失败不挡启动，但没清掉的东西会越积越多',
             });
             continue;
         }
