@@ -115,6 +115,25 @@ export interface AgentModelState {
     options?: readonly AgentModelOption[];
 }
 
+// ── 技能（可选：宿主注入技能目录；skill 工具 / `/skill:<名>` 用）────
+
+export interface AgentSkillInfo {
+    name: string;
+    desc: string;
+    source?: string;
+    path?: string;
+    userInvocable?: boolean;
+}
+
+/** 用户消息里的技能引用（`/skill:<名>`；带正文供聊天里展开） */
+export interface AgentSkillRef extends AgentSkillInfo {
+    content?: string;
+}
+
+export interface AgentSkillContent extends AgentSkillInfo {
+    content: string;
+}
+
 // ── 命令（客户端 → 服务端）──────────────────────────────────────
 
 export type AgentCommand =
@@ -123,7 +142,8 @@ export type AgentCommand =
     | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
     | { type: 'state.patch'; patch: Record<string, unknown> }
     | { type: 'compact'; keepTurns?: number }
-    | { type: 'model.set'; modelKey?: string; reasoningEffort?: string };
+    | { type: 'model.set'; modelKey?: string; reasoningEffort?: string }
+    | { type: 'skill.load'; name: string };
 
 /** POST `{basePath}/command` 的请求体 */
 export interface AgentCommandRequest {
@@ -165,6 +185,7 @@ export type AgentEvent =
     | { type: 'notice'; kind: string; text: string }
     | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
     | { type: 'model.changed'; model: AgentModelState }
+    | { type: 'skill.loaded'; name: string; skill?: AgentSkillContent; error?: string }
     | { type: 'item'; item: AgentItem }
     | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
     | { type: 'run.failed'; runId: string; message: string };
@@ -181,6 +202,8 @@ export interface AgentSnapshot {
     asks?: readonly AgentAskRequest[];
     /** 当前模型配置（模型键 / 推理强度 / 可选目录） */
     model?: AgentModelState;
+    /** 宿主提供的可用技能清单（没有 = 不可用） */
+    skills?: readonly AgentSkillInfo[];
 }
 
 // ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──

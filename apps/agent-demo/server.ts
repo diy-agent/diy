@@ -13,7 +13,13 @@ import type { ToolSet } from 'ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent, modelOptionsOf } from '@diy-agent/agent-runtime';
+import {
+    createAgentRuntime,
+    createAgentRuntimeHandler,
+    createSafeAgent,
+    modelOptionsOf,
+    skillProviderOf,
+} from '@diy-agent/agent-runtime';
 import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -45,6 +51,15 @@ const A2UI_HINT =
     '"action":{"event":{"name":"ping","context":{}}}},' +
     '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
 
+/** 技能目录（DEMO_SKILLS_DIR 可换；缺省 apps/agent-demo/skills；不扫宿主的 ~/.agents/skills） */
+const SKILLS_DIR = process.env['DEMO_SKILLS_DIR'] ?? join(import.meta.dirname, 'skills');
+const skills = skillProviderOf({
+    cwd: WORKDIR,
+    customDirs: [SKILLS_DIR],
+    bundledRoots: [],
+    globalRoot: join(repoRoot, 'run', 'agent-demo', 'no-global'),
+});
+
 const shellSpec = detectPreferredShell();
 const shellTools: ToolSet = {
     [shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash']: makeShellTool(shellSpec, {
@@ -55,8 +70,10 @@ const shellTools: ToolSet = {
 
 const runtime = createAgentRuntime({
     models: modelOptionsOf(),
+    skills,
     agents: {
         default: createSafeAgent({
+            skills,
             bot: {
                 id: 'demo-bot',
                 name: '演示助手',
@@ -93,7 +110,8 @@ const runtime = createAgentRuntime({
                 '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包（a2ui 是可选渲染扩展）；没有任务域、没有 sqlite，存储是内存。' +
                 `工具工作目录是 ${WORKDIR}（可用 DEMO_WORKDIR 环境变量配置）。` +
                 '可演示：read / write / edit / ' +
-                `${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'} / now / echo 工具、Markdown 排版、执行步骤明细、上下文占用与手动压缩。` +
+                `${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'} / now / echo / skill 工具、Markdown 排版、执行步骤明细、上下文占用与手动压缩、` +
+                '`/skill:<名>` 引用（如 `/skill:demo 介绍一下自己`）。' +
                 A2UI_HINT,
         }),
     },

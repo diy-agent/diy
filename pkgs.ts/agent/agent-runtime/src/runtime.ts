@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import type { AgentEvent, AgentItem, AgentModelState } from '@diy-agent/agent-protocol';
+import type { AgentEvent, AgentItem, AgentModelState, AgentSkillRef } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
 import { createMemoryStore } from './memory-store';
@@ -61,7 +61,23 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const snapshot = async (threadId: string) => {
         const snap = await store.load(threadId);
         const model = modelStateOf(threadId);
-        return { ...snap, running: active.has(threadId), ...(model === undefined ? {} : { model }) };
+        const skills = options.skills?.list() ?? [];
+        return {
+            ...snap,
+            running: active.has(threadId),
+            ...(model === undefined ? {} : { model }),
+            ...(skills.length === 0 ? {} : { skills }),
+        };
+    };
+
+    /** 用户消息里的 `/skill:<名>`（去重、保序） */
+    const skillNamesIn = (text: string): string[] => {
+        const names: string[] = [];
+        for (const match of text.matchAll(/\/skill:([A-Za-z0-9_.-]+)/g)) {
+            const name = match[1]!;
+            if (!names.includes(name)) names.push(name);
+        }
+        return names;
     };
 
     const command = (input: AgentCommandInput): Observable<AgentEvent> => ({
@@ -97,6 +113,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.saveState?.(input.threadId, cmd.patch);
                         const snap = await store.load(input.threadId);
                         emit({ type: 'state', state: snap.state ?? cmd.patch });
+                        finish();
+                        return;
+                    }
+                    if (cmd.type === 'skill.load') {
+                        const skill = options.skills?.load(cmd.name);
+                        if (skill === undefined) {
+                            emit({
+                                type: 'skill.loaded',
+                                name: cmd.name,
+                                error: `没有这个技能：${cmd.name}`,
+                            });
+                        } else {
+                            emit({ type: 'skill.loaded', name: cmd.name, skill });
+                        }
                         finish();
                         return;
                     }
@@ -158,6 +188,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     const adapter = adapterOf(input.agentId);
                     const runId = randomUUID();
                     const snap = await store.load(input.threadId);
+                    const skillRefs: AgentSkillRef[] = [];
+                    for (const name of skillNamesIn(cmd.text)) {
+                        const skill = options.skills?.load(name);
+                        if (skill !== undefined) skillRefs.push(skill);
+                    }
                     const userItem: AgentItem = {
                         id: `u-${runId}`,
                         at: Date.now(),
@@ -165,6 +200,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         author: HUMAN_AUTHOR,
                         status: 'done',
                         text: cmd.text,
+                        ...(skillRefs.length === 0 ? {} : { data: { skills: skillRefs } }),
                     };
                     await store.append(input.threadId, [userItem]);
                     emit({ type: 'item', item: userItem });
@@ -196,6 +232,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         signal: abort.signal,
                         ...(options.tools === undefined ? {} : { tools: options.tools }),
                         ...(runModel === undefined ? {} : { model: runModel }),
+                        ...(skillRefs.length === 0 ? {} : { skills: skillRefs }),
                     };
 
                     await new Promise<void>((resolve) => {

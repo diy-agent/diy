@@ -11,7 +11,13 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentItem,
+    AgentSkillRef,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
 
 import { AgentComposer } from './composer';
 import { getFenceRenderer, splitFences } from './fences';
@@ -36,6 +42,8 @@ export interface AgentChatSlots {
     step?(props: { item: AgentItem }): ReactNode;
     /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
     composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
+    /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
+    skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
 }
 
 export interface AgentChatProps {
@@ -120,10 +128,11 @@ function ChatBody({ item, slots }: { item: AgentItem; slots: AgentChatSlots | un
     const author = item.author?.name ?? '';
     const blocks = splitFences(text);
     const single = blocks.length === 0 ? text : blocks.length === 1 && blocks[0]!.kind === 'text' ? blocks[0]!.text : undefined;
+    const skills = (item.data?.['skills'] as readonly AgentSkillRef[] | undefined) ?? [];
     if (single !== undefined) {
         return (
             <span>
-                {author}：{slots?.markdown !== undefined ? slots.markdown({ text: single }) : single}
+                {author}：<ChatText text={single} skills={skills} slots={slots} />
             </span>
         );
     }
@@ -132,13 +141,49 @@ function ChatBody({ item, slots }: { item: AgentItem; slots: AgentChatSlots | un
             <span>{author}：</span>
             {blocks.map((block, index) =>
                 block.kind === 'text' ? (
-                    <span key={index}>{slots?.markdown !== undefined ? slots.markdown({ text: block.text }) : block.text}</span>
+                    <span key={index}>
+                        <ChatText text={block.text} skills={skills} slots={slots} />
+                    </span>
                 ) : (
                     <FenceBlock key={index} language={block.language} code={block.code} />
                 ),
             )}
         </>
     );
+}
+
+/** chat 文本：把 `/skill:<名>`（匹配到 skills）换成引用块，其余交给 slots.markdown */
+function ChatText({
+    text,
+    skills,
+    slots,
+}: {
+    text: string;
+    skills: readonly AgentSkillRef[];
+    slots: AgentChatSlots | undefined;
+}): ReactNode {
+    const markdown = (chunk: string): ReactNode =>
+        slots?.markdown !== undefined ? slots.markdown({ text: chunk }) : chunk;
+    if (skills.length === 0) return markdown(text);
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+    const parts: ReactNode[] = [];
+    let last = 0;
+    let index = 0;
+    for (const match of text.matchAll(/\/skill:([A-Za-z0-9_.-]+)/g)) {
+        const skill = byName.get(match[1]!);
+        if (skill === undefined) continue;
+        if (match.index > last) parts.push(<span key={`t${String(index)}`}>{markdown(text.slice(last, match.index))}</span>);
+        const label = match[0];
+        parts.push(
+            <span key={`s${String(index)}`} className="agent-skill-citation" data-skill={skill.name} title={skill.desc}>
+                {slots?.skillCitation !== undefined ? slots.skillCitation({ skill, label }) : label}
+            </span>,
+        );
+        last = match.index + label.length;
+        index += 1;
+    }
+    if (last < text.length) parts.push(<span key={`t${String(index)}`}>{markdown(text.slice(last))}</span>);
+    return <>{parts}</>;
 }
 
 function FenceBlock({ language, code }: { language: string; code: string }): ReactNode {

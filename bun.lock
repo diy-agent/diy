@@ -157,7 +157,9 @@
         "@diy-agent/context": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/skills": "*",
         "ai": "^7.0.173",
+        "zod": "^4.4.3",
       },
       "devDependencies": {
         "@ai-sdk/provider": "^4.0.38",
