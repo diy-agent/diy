@@ -4,9 +4,12 @@
 `agent-ui-shadcn`），外加可选渲染扩展 `@diy-agent/a2ui`（注册 a2ui / mermaid 围栏渲染器）；不依赖 diy2 的任何域包
 （task / unit / 账本）与 sqlite：
 
-- `server.ts`：`createAgentRuntime` + `createSafeAgent`（安全模式：内存 store、无 sqlite、宿主注入 `now` 工具）
+- `server.ts`：`createAgentRuntime` + `createSafeAgent`（安全模式：内存 store、无 sqlite、宿主注入工具）
   + `createAgentRuntimeHandler`（`GET /api/agent/snapshot?threadId=`、`POST /api/agent/command` → NDJSON 流）
-- `src/main.tsx`：`createHttpClient` + `<AgentProvider><AgentChatShadcn /></AgentProvider>`
+  - 工具：`read` / `write` / `edit`（`@diy-agent/tools` 的 `buildTools`）+ `bash`/`pwsh`（`makeShellTool`）+ `now` / `echo`
+  - 工作目录：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）
+  - 系统提示带 A2UI 1.0 围栏说明（`a2ui` / `a2ui-express` / `mermaid`）
+- `src/main.tsx`：`createHttpClient` + `<AgentProvider>`（`AgentChatShadcn` + 侧栏 `CompactPanel` / `AgentTracePanel`）
 
 ## 跑
 
