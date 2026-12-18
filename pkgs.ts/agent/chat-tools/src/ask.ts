@@ -4,14 +4,39 @@
 //   正文里的问题会被大段输出淹掉，用户往往没意识到"现在卡在等我决定"。
 //   工具调用能触发置顶卡片（选项 / 表单），回答结构化地回到模型。
 //
-// **不阻塞**：调用后立刻返回回执，本轮照常结束。用户作答时，回答以一条新的用户消息
-// 到来（`回答提问「…」：…`），模型在自己的记录里看到提问 + 答案，接着干。
-// 所以工具结果只负责三件事：确认提问已发出、说清回答会怎么回来、划清"别自己猜"的红线。
+// **停轮等回答**（2026-12-18 用户）：工具调用立刻返回回执，但本轮会停在这一步
+// （装配根把 `askStopWhen` 装到 `RunOptions.stopWhen`，与 `step_next` 同一个机制），
+// 不再往下跑工具 / 模型步骤；等用户作答。回答以一条新的用户消息到来（`回答提问「…」：…`），
+// 模型在自己的记录里看到提问 + 答案，接着干。
+//
+// **信息不足时可以撤销重发**：`ask_cancel` 给模型一个显式撤回未结提问的口子；重新调用
+// `ask` 也会自动把同一成员的上一张标成“已被新提问取代”。用户发言 / job 等系统消息开新轮
+// **不会**再把未结提问过期（见 entity-runtime/src/ask.ts 的寿命规则）。
 
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
+import type { RunStopWhen } from '@diy-agent/agent';
 import type { AskGate } from '@diy-agent/entity-runtime';
+
+/** 提问工具名（与 buildChatTools 注册的键一致） */
+export const ASK_TOOL = 'ask';
+/** 撤回未结提问的控制工具名 */
+export const ASK_CANCEL_TOOL = 'ask_cancel';
+
+/** 工具结果是不是「提问已发出」（失败如「没问成」不停轮） */
+function askIssued(output: unknown): boolean {
+    return typeof output === 'string' && output.startsWith('提问已展示给用户');
+}
+
+/**
+ * 配套的停止条件：最近一步里 `ask` 已发出提问 ⇒ 本轮停在调用的那一步，
+ * 等用户回答（或用户发消息说信息不够 → 下一轮再决定重发 / 撤回）。
+ */
+export const askStopWhen: RunStopWhen = ({ steps }) => {
+    const last = steps[steps.length - 1];
+    return last?.toolResults?.some((result) => result.toolName === ASK_TOOL && askIssued(result.output)) ?? false;
+};
 
 const OPTION_SCHEMA = z.object({
     // `value` **不填也能过**（2026-12-12 实测：库里 325 个选项里有 318 个只给了 label + description，
@@ -71,8 +96,10 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
             '**有好几件相关的事要定就一次问完**：传 questions 数组，界面一张卡列出全部、用户一次提交；' +
             '分开问会变成多张卡、用户要逐张点提交、你也会收到多条问候。' +
             '只问一件事时可以简写：直接给 question + options / fields。' +
-            '这个工具**不会停下来等回答**：调用后立刻返回，本轮可以照常结束；' +
-            '用户作答时会以一条新的用户消息到来（形如「回答提问（3 题）：- 题目 → 答案」）。',
+            '**调用后本轮会停在这一步**（不再往下跑），等你把问题展示给用户后得到回答；' +
+            '用户作答时会以一条新的用户消息到来（形如「回答提问（3 题）：- 题目 → 答案」）。' +
+            '如果用户说信息不足 / 要换个问法，可先调用 `ask_cancel` 撤回，再按新理解重新调 `ask`' +
+            '（直接重新 `ask` 也会把上一张未结提问取代掉）。',
         inputSchema: z.object({
             // `nullish`：模型会把「这次只问一件事」写成 `questions: null`（库里 21 条），
             // 以前一样被 schema 拒 —— 容忍它，当没给处理。
@@ -148,12 +175,38 @@ export function askTool(gate: AskGate | undefined, owner?: string): ToolSet[stri
                 ...(dropped > 0
                     ? [`**还有 ${String(dropped)} 题没问**：一张卡最多 ${String(MAX_BATCH)} 题，剩下的另发一次。`]
                     : []),
-                '不会阻塞你：本轮可以照常结束。',
+                '本轮已停在这一步，等待用户回答。',
                 '用户作答后会以一条新的用户消息到来（单题是「回答提问「…」：…」，多题是「回答提问（N 题）」' +
                     '逐行「- 题目 → 答案」），那时再按答案继续。',
-                '现在可以继续做不依赖这个决定的部分；没有别的事就直接结束本轮，并说清你在等这个回答。',
-                '不要重复问同一个问题，也不要替他猜答案 —— 需要他定的（尤其不可逆的动作）就等他回。',
+                '如果用户发消息说信息不够 / 要换个问法：先对齐，再重新提问 —— 直接再调用 `ask` 会取代这张未结提问；' +
+                    '不需要问了就用 `ask_cancel` 撤回。',
+                '不要自己猜答案 —— 需要用户定的（尤其不可逆的动作）就等他回。',
             ].join('\n');
+        },
+    }) as ToolSet[string];
+}
+
+/**
+ * `ask_cancel`：让模型能**自己撤回**未结提问（信息不足 / 用户要换问法 / 不需要答案了）。
+ *
+ * 不带 owner 时（测试 / 无闸门）直接回「没有未结提问」。撤回后卡片标成已失效（reason 可见），
+ * 模型可以接着重新 `ask`；不额外给模型发系统消息（它自己就是当事方）。
+ */
+export function askCancelTool(gate: AskGate | undefined, owner?: string): ToolSet[string] | undefined {
+    if (gate === undefined) return undefined;
+    return tool({
+        description:
+            '撤回你（同一个 bot）还没被回答的提问：当用户说信息不足 / 问题不合适 / 要换个问法，' +
+            '或你已经不需要这个答案时用。撤回后可以重新调用 `ask` 提问（新提问也会自动取代旧的未结提问）。',
+        inputSchema: z.object({
+            reason: z.string().optional().describe('撤回原因（记在卡片上给用户看）'),
+        }),
+        execute: async ({ reason }) => {
+            if (owner === undefined) return '当前没有未结的提问。';
+            const count = gate.withdraw(owner, reason ?? '提问已被撤回');
+            return count === 0
+                ? '当前没有未结的提问。'
+                : `已撤回 ${String(count)} 张未结提问。需要的话可以重新调用 ask 提问。`;
         },
     }) as ToolSet[string];
 }
