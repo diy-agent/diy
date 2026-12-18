@@ -2,7 +2,7 @@
 //
 // 判据：
 //   E1 参数化 YAML 化：`format` 把原文排成显示文本再 diff（缺省原样）
-//   E2 参数化层次折叠：`depthOf` / `foldTo` 决定右上角「展开 N/M」出现与层数（不给 = 没有按钮）
+//   E2 参数化层次折叠：`depthOf` 决定右上角「展开 N/M」出现与层数（不给 = 没有按钮）
 //   E3 没有 `before`（没有上一步）⇒ 单栏全文，不并排
 //   E4 两处调用方（下次请求 / 执行请求详情）共用同一份 `YAML_DIFF_FORMAT`
 //
@@ -59,16 +59,11 @@ describe('E2 参数化层次折叠', () => {
         expect(html).toMatch(/展开 \d+\/\d+/);
     });
 
-    it('自定义 depthOf/foldTo 决定层数（4 空格一层 = 4 层）', () => {
+    it('自定义 depthOf 决定层数（深度值 = 6 ⇒ 展开 6/6）', () => {
         const indent = (line: string): number => /^ */.exec(line)?.[0].length ?? 0;
         const custom = {
             format: (raw: string) => raw,
             depthOf: (text: string) => Math.max(...text.split('\n').map(indent)),
-            foldTo: (text: string, level: number) =>
-                text
-                    .split('\n')
-                    .filter((line) => indent(line) <= level)
-                    .join('\n'),
         };
         const html = renderToStaticMarkup(
             <EditorDiff after={'a\n  b\n    c\n      d'} format={custom} />,
@@ -94,10 +89,9 @@ describe('E3 没有 before = 单栏全文', () => {
 });
 
 describe('E4 YAML_DIFF_FORMAT 自身', () => {
-    it('format / depthOf / foldTo 三个都能用', () => {
+    it('format / depthOf 两个都能用', () => {
         const formatted = YAML_DIFF_FORMAT.format(JSON.stringify({ a: { b: 'c' } }));
         expect(formatted.split('\n')).toEqual(['a:', '  b: c']);
         expect(YAML_DIFF_FORMAT.depthOf?.(formatted)).toBe(1);
-        expect(YAML_DIFF_FORMAT.foldTo?.(formatted, 0)).toBe('a:');
     });
 });

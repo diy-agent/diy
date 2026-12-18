@@ -15,7 +15,14 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
-import { codeLinesOf, hiddenCountOf, visibleLines, type CodeLine } from '../lib/code-lines';
+import {
+    codeLinesOf,
+    defaultCollapsedOfLines,
+    hiddenCountOf,
+    lineFoldViewOf,
+    visibleLines,
+    type CodeLine,
+} from '../lib/code-lines';
 import { foldDiff, lineDiff, numberDiff } from '../lib/code-diff';
 
 /** 一行文本按「键: 值」拆开上色；拆不出来就整行按值色 */
@@ -44,13 +51,33 @@ export function CodePane({
     text,
     empty,
     height = 'max-h-112',
+    foldLevel,
 }: {
     text?: string | undefined;
     empty: string;
     height?: string;
+    /** 展开到第几层（0 = 只露顶层）；只折起更深层，仍可逐行点折叠标展开；缺省 = 不预折叠 */
+    foldLevel?: number | undefined;
 }): React.JSX.Element {
     const lines = React.useMemo(() => codeLinesOf(text ?? ''), [text]);
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<number>>(() => new Set());
+    // 层级 / 文本变了：重设默认折叠集（不删行，可逐行再点开）
+    React.useEffect(() => {
+        if (foldLevel === undefined) {
+            setCollapsed(new Set());
+            return;
+        }
+        const maxDepth = lines.reduce((max, line) => Math.max(max, line.depth), 0);
+        if (foldLevel >= maxDepth) {
+            setCollapsed(new Set());
+            return;
+        }
+        const next = new Set<number>();
+        for (const line of lines) {
+            if (line.foldable && line.depth >= foldLevel) next.add(line.no);
+        }
+        setCollapsed(next);
+    }, [lines, foldLevel]);
     const visible = React.useMemo(() => visibleLines(lines, collapsed), [lines, collapsed]);
 
     if (text === undefined || text === '') {
@@ -102,21 +129,45 @@ export function CodePane({
     );
 }
 
-/** diff 两侧的一个单元格（行号 + 内容 + ± 底色） */
+/** diff 两侧的一个单元格（折叠标 + 行号 + 内容 + ± 底色） */
+interface CellFold {
+    collapsed: boolean;
+    hidden: number;
+    onToggle: () => void;
+}
+
 function DiffCell({
     no,
     text,
     tone,
+    fold,
 }: {
     no: number | null;
     text: string | null;
     tone: 'same' | 'add' | 'del' | 'empty';
+    fold?: CellFold | undefined;
 }): React.JSX.Element {
     const bg =
         tone === 'add' ? 'bg-primary/10' : tone === 'del' ? 'bg-destructive/10' : tone === 'empty' ? 'bg-muted/40' : '';
     const fg = tone === 'add' ? 'text-foreground' : tone === 'del' ? 'text-destructive' : 'text-foreground';
     return (
         <div className={`flex w-full min-w-0 items-baseline ${bg}`}>
+            <span className="w-5 shrink-0 select-none text-center">
+                {fold === undefined ? null : (
+                    <button
+                        type="button"
+                        onClick={fold.onToggle}
+                        title={fold.collapsed ? '展开' : '折叠'}
+                        className="text-muted-foreground hover:text-foreground"
+                    >
+                        {fold.collapsed ? (
+                            <span className="tabular-nums">{`+${String(fold.hidden)}`}</span>
+                        ) : (
+                            <ChevronDown className="inline size-3" />
+                        )}
+                    </button>
+                )}
+            </span>
             <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/60">
                 {no ?? ''}
             </span>
@@ -137,18 +188,34 @@ export function SideBySideDiff({
     before,
     after,
     height = 'max-h-112',
+    foldLevel,
 }: {
     before: string;
     after: string;
     height?: string;
+    /** 展开到第几层（0 = 只露顶层）；只折起更深层，仍可逐行点折叠标展开；缺省 = 不做层次折叠 */
+    foldLevel?: number | undefined;
 }): React.JSX.Element {
     const diff = React.useMemo(() => lineDiff(before, after), [before, after]);
     const numbered = React.useMemo(() => numberDiff(diff), [diff]);
     const folded = React.useMemo(() => foldDiff(diff), [diff]);
     /** 已展开的 gap id（点开 = 加进来；再点一次 = 折叠回去） */
     const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(() => new Set());
+    /** 被折叠的 diff 行下标（折叠不删行：行还在数量里，只是子孙不显示，可逐行点开） */
+    const [collapsed, setCollapsed] = React.useState<ReadonlySet<number>>(() => new Set());
+    const lineTexts = React.useMemo(() => numbered.map((line) => line.s), [numbered]);
     // 换了一对文本就重置（否则会拿着上一对的展开状态）
     React.useEffect(() => setExpanded(new Set()), [before, after]);
+    // 换了一对文本或改了层次：按新层次重设默认折叠集（层次 N = 折起深度 ≥ N 的可折叠行）
+    React.useEffect(() => {
+        setCollapsed(foldLevel === undefined ? new Set() : defaultCollapsedOfLines(lineTexts, foldLevel));
+    }, [lineTexts, foldLevel]);
+
+    const view = React.useMemo(
+        () => (foldLevel === undefined ? undefined : lineFoldViewOf(lineTexts, collapsed)),
+        [lineTexts, collapsed, foldLevel],
+    );
+    const hide = (index: number): boolean => view?.hidden[index] === true;
 
     const changed = diff.filter((line) => line.t !== ' ').length;
     if (changed === 0) {
@@ -163,10 +230,31 @@ export function SideBySideDiff({
             return next;
         });
     };
+    const toggleFold = (index: number): void => {
+        setCollapsed((current) => {
+            const next = new Set(current);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
+        });
+    };
+    const foldOf = (index: number): CellFold | undefined => {
+        if (view === undefined || view.foldable[index] !== true) return undefined;
+        return {
+            collapsed: collapsed.has(index),
+            hidden: view.hiddenCount[index] ?? 0,
+            onToggle: () => toggleFold(index),
+        };
+    };
 
     const rows: React.ReactNode[] = [];
     folded.forEach((row) => {
         if (row.kind === 'gap') {
+            let visibleCount = 0;
+            for (let index = row.fromIdx; index <= row.toIdx; index += 1) {
+                if (!hide(index)) visibleCount += 1;
+            }
+            if (visibleCount === 0) return;
             const open = expanded.has(row.id);
             rows.push(
                 <button
@@ -175,7 +263,7 @@ export function SideBySideDiff({
                     onClick={() => toggle(row.id)}
                     className="col-span-2 w-full bg-muted/50 px-2 py-0.5 text-left text-muted-foreground hover:bg-accent"
                 >
-                    {open ? '▾' : '⋯'} {String(row.count)} 行未变
+                    {open ? '▾' : '⋯'} {String(visibleCount)} 行未变
                     {row.truncated === true
                         ? '（后面的太长，没全列）'
                         : open
@@ -188,19 +276,23 @@ export function SideBySideDiff({
             // 不然像「657 行未变（点开）」这种会把下面的变更行推出屏幕 —— 用户以为 diff 没了。
             const body: React.ReactNode[] = [];
             for (let index = row.fromIdx; index <= row.toIdx; index += 1) {
+                if (hide(index)) continue;
                 const line = numbered[index];
                 if (line === undefined) continue;
+                const fold = foldOf(index);
                 body.push(
                     <React.Fragment key={`expanded-${row.id}-${String(index)}`}>
                         <DiffCell
                             no={line.oldNo}
                             text={line.t === '+' ? null : line.s}
                             tone={line.t === '-' ? 'del' : line.t === '+' ? 'empty' : 'same'}
+                            fold={line.t === '+' ? undefined : fold}
                         />
                         <DiffCell
                             no={line.newNo}
                             text={line.t === '-' ? null : line.s}
                             tone={line.t === '+' ? 'add' : line.t === '-' ? 'empty' : 'same'}
+                            fold={line.t === '-' ? undefined : fold}
                         />
                     </React.Fragment>,
                 );
@@ -215,21 +307,34 @@ export function SideBySideDiff({
             );
             return;
         }
+        const index = row.line.idx;
+        if (hide(index)) return;
+        const fold = foldOf(index);
         rows.push(
             <React.Fragment key={`row-${String(row.line.oldNo ?? '')}-${String(row.line.newNo ?? '')}-${row.line.t}`}>
                 <DiffCell
                     no={row.line.oldNo}
                     text={row.line.t === '+' ? null : row.line.s}
                     tone={row.line.t === '-' ? 'del' : row.line.t === '+' ? 'empty' : 'same'}
+                    fold={row.line.t === '+' ? undefined : fold}
                 />
                 <DiffCell
                     no={row.line.newNo}
                     text={row.line.t === '-' ? null : row.line.s}
                     tone={row.line.t === '+' ? 'add' : row.line.t === '-' ? 'empty' : 'same'}
+                    fold={row.line.t === '-' ? undefined : fold}
                 />
             </React.Fragment>,
         );
     });
+
+    if (rows.length === 0) {
+        return (
+            <div className="py-1 text-xs text-muted-foreground">
+                当前展开层级把改动都折叠了（调高右上角「展开」层级即可看见）。
+            </div>
+        );
+    }
 
     return (
         <div

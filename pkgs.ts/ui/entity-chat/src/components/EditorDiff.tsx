@@ -15,28 +15,26 @@
 
 import * as React from 'react';
 
-import { foldYamlToDepth, yamlMaxDepth, yamlOfRawBody } from '../lib/raw-yaml';
+import { yamlMaxDepth, yamlOfRawBody } from '../lib/raw-yaml';
 import { CodePane, SideBySideDiff } from './CodePane';
 
 /**
  * 内容怎么排成编辑器文本 / 怎么按层次折叠。
  *
- * `depthOf` / `foldTo` 成对给：不给 = 没有「展开 N/M」按钮，只做普通行 diff。
+ * 给了 `depthOf` 才出「展开 N/M」按钮（层次折叠按 YAML 缩进：2 空格一层）；
+ * 不给 = 只做普通行 diff。
  */
 export interface EditorDiffFormat {
     /** 原文 → 编辑器文本（如请求体 JSON 排成 YAML 形状） */
     format: (raw: string) => string;
     /** 显示文本的最大层次（0 = 不提供层次折叠） */
     depthOf?: (text: string) => number;
-    /** 只保留缩进层次 ≤ `level` 的行 */
-    foldTo?: (text: string, level: number) => string;
 }
 
 /** 请求全文的统一排版：JSON → YAML 形状（内部 YAML 接成子节点）+ 按缩进层次折叠 */
 export const YAML_DIFF_FORMAT: EditorDiffFormat = {
     format: yamlOfRawBody,
     depthOf: yamlMaxDepth,
-    foldTo: foldYamlToDepth,
 };
 
 const IDENTITY_FORMAT: EditorDiffFormat = { format: (raw) => raw };
@@ -69,7 +67,7 @@ export function EditorDiff({
         [before, after, format],
     );
     const maxDepth = React.useMemo(() => {
-        if (format.depthOf === undefined || format.foldTo === undefined) return 0;
+        if (format.depthOf === undefined) return 0;
         return Math.max(
             texts.before === undefined ? 0 : format.depthOf(texts.before),
             texts.after === undefined ? 0 : format.depthOf(texts.after),
@@ -82,16 +80,10 @@ export function EditorDiff({
         setLevel(undefined);
     }, [texts]);
     const activeLevel = level === undefined ? maxDepth : Math.min(level, maxDepth);
-    const folded = React.useMemo(() => {
-        const fold = (text: string): string =>
-            format.foldTo === undefined || activeLevel >= maxDepth ? text : format.foldTo(text, activeLevel);
-        return {
-            before: texts.before === undefined ? undefined : fold(texts.before),
-            after: texts.after === undefined ? undefined : fold(texts.after),
-        };
-    }, [texts, activeLevel, maxDepth, format]);
+    // 层次折叠交给显示组件（只折起更深层、不删行，可逐行点折叠标展开）；这里只传层级
+    const foldLevel = maxDepth > 0 ? activeLevel : undefined;
 
-    if (folded.after === undefined) {
+    if (texts.after === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
     }
     return (
@@ -108,10 +100,15 @@ export function EditorDiff({
                     展开 {String(activeLevel)}/{String(maxDepth)}
                 </button>
             ) : null}
-            {folded.before === undefined ? (
-                <CodePane text={folded.after} empty={empty} height="min-h-0 flex-1" />
+            {texts.before === undefined ? (
+                <CodePane text={texts.after} empty={empty} height="min-h-0 flex-1" foldLevel={foldLevel} />
             ) : (
-                <SideBySideDiff before={folded.before} after={folded.after} height="min-h-0 flex-1" />
+                <SideBySideDiff
+                    before={texts.before}
+                    after={texts.after}
+                    height="min-h-0 flex-1"
+                    foldLevel={foldLevel}
+                />
             )}
         </div>
     );

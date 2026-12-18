@@ -89,6 +89,8 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 
 /** 一行 diff 配上旧/新两侧行号（`null` = 这一侧没有这一行） */
 export interface NumberedDiffLine {
+    /** 在平铺 diff 里的下标（折叠按行键）；`foldDiff` 产出的行带着它 */
+    readonly idx: number;
     readonly t: ' ' | '-' | '+';
     readonly s: string;
     readonly oldNo: number | null;
@@ -114,10 +116,10 @@ export type DiffRow =
 export function numberDiff(diff: readonly DiffLine[]): NumberedDiffLine[] {
     let oldNo = 0;
     let newNo = 0;
-    return diff.map((line) => {
+    return diff.map((line, idx) => {
         const oldN = line.t === '+' ? null : (oldNo += 1);
         const newN = line.t === '-' ? null : (newNo += 1);
-        return { t: line.t, s: line.s, oldNo: oldN, newNo: newN };
+        return { idx, t: line.t, s: line.s, oldNo: oldN, newNo: newN };
     });
 }
 

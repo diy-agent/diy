@@ -36,7 +36,8 @@ export interface CodeLine {
 /** `key:` / `- key:` / `"quoted key":` —— YAML 里最像「键」的几种行首 */
 const KEY_RE = /^\s*(-\s+)?("[^"]*"|'[^']*'|[\w.$/-]+)\s*:(\s|$)/;
 
-function depthOf(line: string): number {
+/** 缩进层次（2 空格 = 1 级；制表符算 1 级）；与 codeLinesOf 同一口径 */
+export function depthOf(line: string): number {
     const match = /^[ \t]*/.exec(line);
     const head = match?.[0] ?? '';
     let depth = 0;
@@ -111,4 +112,79 @@ export function hiddenCountOf(lines: readonly CodeLine[], line: CodeLine): numbe
         count += 1;
     }
     return count;
+}
+
+// ── 原始文本行数组上的层次折叠（并排 diff 用：diff 行没有 CodeLine 包装）──
+//
+// 与 CodePane 同一套语义：选「展开到第 level 层」只把更深层**折叠**（可单独点开某行），
+// 不从文本里删行 —— 折叠行自己带 `+N` 折叠标，点它就展开这一棵子树。
+
+export interface LineFoldView {
+    /** 每行缩进层次（空行为 -1） */
+    readonly depths: number[];
+    /** 每行能否折叠（后面紧跟的非空行更深） */
+    readonly foldable: boolean[];
+    /** 被祖先折叠隐藏的行 */
+    readonly hidden: boolean[];
+    /** 这一行折叠后藏起来的非空子行数 */
+    readonly hiddenCount: number[];
+}
+
+function lineDepths(lines: readonly string[]): number[] {
+    return lines.map((line) => (line.trim() === '' ? -1 : depthOf(line)));
+}
+
+function foldableOf(depths: readonly number[]): boolean[] {
+    return depths.map((depth, index) => {
+        if (depth < 0) return false;
+        for (let next = index + 1; next < depths.length; next += 1) {
+            const nextDepth = depths[next]!;
+            if (nextDepth < 0) continue;
+            return nextDepth > depth;
+        }
+        return false;
+    });
+}
+
+/** 展开到 `level` 层时的默认折叠集：层次 ≥ level 的可折叠行折起（level ≥ 最大层次 = 全展开） */
+export function defaultCollapsedOfLines(lines: readonly string[], level: number): ReadonlySet<number> {
+    const depths = lineDepths(lines);
+    const maxDepth = depths.reduce((max, depth) => Math.max(max, depth), 0);
+    if (level >= maxDepth) return new Set();
+    const foldable = foldableOf(depths);
+    const collapsed = new Set<number>();
+    foldable.forEach((canFold, index) => {
+        if (canFold && depths[index]! >= level) collapsed.add(index);
+    });
+    return collapsed;
+}
+
+/** 给定折叠集，算每行的可见性 / 可折叠性 / 折叠后藏了多少行 */
+export function lineFoldViewOf(lines: readonly string[], collapsed: ReadonlySet<number>): LineFoldView {
+    const depths = lineDepths(lines);
+    const foldable = foldableOf(depths);
+    const hidden = Array.from({ length: lines.length }, () => false);
+    const hiddenCount = Array.from({ length: lines.length }, () => 0);
+    let hiddenDepth: number | undefined;
+    for (let index = 0; index < lines.length; index += 1) {
+        const depth = depths[index]!;
+        if (hiddenDepth !== undefined) {
+            if (depth < 0 || depth > hiddenDepth) {
+                hidden[index] = true;
+                continue;
+            }
+            hiddenDepth = undefined;
+        }
+        if (!collapsed.has(index) || !foldable[index]) continue;
+        hiddenDepth = depth;
+        let count = 0;
+        for (let next = index + 1; next < lines.length; next += 1) {
+            const nextDepth = depths[next]!;
+            if (nextDepth < 0) continue;
+            if (nextDepth <= depth) break;
+            count += 1;
+        }
+        hiddenCount[index] = count;
+    }
+    return { depths, foldable, hidden, hiddenCount };
 }
