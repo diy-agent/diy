@@ -1085,6 +1085,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',
     'dev.off': '关掉注入，继续纯转发',
     'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
+    'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
+    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
+    'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
+    'maintenance.config': '改维护任务的开关 / 周期（写盘）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
 
@@ -1107,6 +1111,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
     journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
     links: '引用关系：加 / 列 / 删',
+    maintenance: '系统维护任务：列 / 运行 / 停止 / 开关与周期',
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
     recovery: '启动时可恢复的房间：清单 / 恢复',
@@ -1371,6 +1376,68 @@ export const dbApi = RpcSchema.group({
     },
 });
 
+/**
+ * 系统维护任务（#136）：配置页「维护任务」这一页的读写口。
+ *
+ * 任务表由服务端注册（同一份列表 → 界面 / RPC / 定时调度共用）；这里只给形状。
+ * 状态是现算的（`list` 读调度器内存 + 落盘的运行记录），界面刷新 = 拿到真相。
+ */
+export const MaintenanceRunStatusSchema = z.enum(['ok', 'error', 'cancelled']);
+export const MaintenanceTriggerSchema = z.enum(['schedule', 'manual']);
+
+export const MaintenanceRunRecordSchema = z.object({
+    id: z.string(),
+    trigger: MaintenanceTriggerSchema,
+    startedAt: z.number().describe('开始时刻（epoch ms）'),
+    endedAt: z.number().describe('结束时刻（epoch ms）'),
+    durationMs: z.number(),
+    status: MaintenanceRunStatusSchema,
+    summary: z.string().describe('人读的一句话（成功摘要 / 错误信息）'),
+    stats: z.record(z.string(), z.number()).optional().describe('结构化数字（处理条数等）'),
+});
+
+export const MaintenanceTaskRowSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    desc: z.string(),
+    enabled: z.boolean().describe('是否按周期自动运行'),
+    intervalHours: z.number().describe('当前周期（小时）'),
+    defaultIntervalHours: z.number(),
+    running: z.boolean(),
+    startedAt: z.number().nullable(),
+    trigger: MaintenanceTriggerSchema.nullable(),
+    progress: z.string().nullable().describe('运行中的进度一句话'),
+    nextRunAt: z.number().nullable().describe('下次自动运行时刻（epoch ms）；未启用 = null'),
+    lastRun: MaintenanceRunRecordSchema.nullable(),
+    recentRuns: z.array(MaintenanceRunRecordSchema).describe('最近 N 次运行记录（新的在前）'),
+});
+
+export const maintenanceApi = RpcSchema.group({
+    desc: '系统维护任务：列 / 手动运行 / 停止 / 开关与周期（调度器在 server/maintenance.ts）',
+    children: {
+        list: RpcSchema.unary({
+            input: {},
+            output: z.object({ tasks: z.array(MaintenanceTaskRowSchema) }),
+        }),
+        run: RpcSchema.unary({
+            input: { id: Id.describe('维护任务 id（如 retention-content-sweep）') },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+        stop: RpcSchema.unary({
+            input: { id: Id.describe('维护任务 id') },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+        config: RpcSchema.unary({
+            input: {
+                id: Id.describe('维护任务 id'),
+                enabled: z.boolean().optional().describe('是否按周期自动运行'),
+                intervalHours: z.number().positive().optional().describe('周期（小时）'),
+            },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1393,6 +1460,7 @@ export const diy2Api = RpcSchema.group({
         attachment: attachmentApi,
         dev: devApi,
         services: servicesApi,
+        maintenance: maintenanceApi,
         traces: tracesApi,
         db: dbApi,
     },

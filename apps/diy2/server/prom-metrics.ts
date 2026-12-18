@@ -19,7 +19,7 @@ import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-la
 import type { Footprint } from './health';
 import { budgetsByKind, DATA_BUDGETS } from './health';
 import type { StormStats } from './boot-history';
-import type { MaintenanceJobStats } from './maintenance';
+import type { MaintenanceJobStats } from './maintenance-stats';
 import { renderMetricsRegistry } from './metrics-registry';
 
 export interface MetricsInfo {

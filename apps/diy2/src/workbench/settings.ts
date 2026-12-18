@@ -43,6 +43,13 @@ export const SETTINGS_SECTIONS = {
      * 而人去的地方就是设置页 —— 多一个侧栏入口反而要想「这事该去哪个页面看」。
      */
     services: { id: 'services', label: '外部服务', address: addressOf(SETTINGS_PAGE, 'services') },
+    /**
+     * 维护任务（#136）：执行内容清理 / 调试产物清理 / 正文仓滚动淘汰这类后台维护活。
+     *
+     * 放设置页：它们是实例自己的周期行为（开关 / 周期 / 手动起停 / 运行记录），
+     * 不进对话也不属于哪个房间。
+     */
+    maintenance: { id: 'maintenance', label: '维护任务', address: addressOf(SETTINGS_PAGE, 'maintenance') },
 } as const;
 
 export type SettingsSection = keyof typeof SETTINGS_SECTIONS;

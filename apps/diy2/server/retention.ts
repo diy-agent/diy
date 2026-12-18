@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { safeName } from '@diy-agent/agent';
-import { pruneExecutionContent, type ExecutionRetentionResult } from '@diy-agent/entity-runtime';
+import { pruneExecutionContentChunked, type ExecutionRetentionResult } from '@diy-agent/entity-runtime';
 
 /** 缺省保留 7 天（与投递正文同一个量级：排查窗口通常就是「这几天」） */
 export const DEBUG_LOG_KEEP_DAYS = 7;
@@ -157,13 +157,15 @@ export interface ExecutionSweepResult extends ExecutionRetentionResult {
     readonly toolDirsRemoved: number;
     /** 删掉的历史 <home>/toolout 文件数 */
     readonly legacyTooloutRemoved: number;
+    /** 被取消信号打断（只做了前几批；幂等，下次再跑不会多删） */
+    readonly cancelled: boolean;
 }
 
 /**
  * 盘上 tool 输出：按「已过 tool 保留期的 chat」删 `runs/tool/<每个日期>/<chatId>/`。
  * 逐日遍历的理由与 `removeChatOutputs` 相同（目录按日分区，房间在第二层）。
  */
-async function removeChatToolDirs(home: string, chatId: string): Promise<number> {
+async function removeChatToolDirs(home: string, chatId: string, signal?: AbortSignal): Promise<number> {
     const base = join(home, 'runs', 'tool');
     let days: string[];
     try {
@@ -174,6 +176,7 @@ async function removeChatToolDirs(home: string, chatId: string): Promise<number>
     let removed = 0;
     const dirName = safeName(chatId);
     for (const day of days) {
+        if (signal?.aborted === true) break;
         const dir = join(base, day, dirName);
         try {
             const info = await stat(dir);
@@ -188,7 +191,7 @@ async function removeChatToolDirs(home: string, chatId: string): Promise<number>
 }
 
 /** 历史 `<home>/toolout/*.txt`（旧路径，没有房间归属）：按 mtime 超过保留期删 */
-async function pruneLegacyToolout(home: string, before: number): Promise<number> {
+async function pruneLegacyToolout(home: string, before: number, signal?: AbortSignal): Promise<number> {
     const dir = join(home, 'toolout');
     let names: string[];
     try {
@@ -198,6 +201,7 @@ async function pruneLegacyToolout(home: string, before: number): Promise<number>
     }
     let removed = 0;
     for (const name of names) {
+        if (signal?.aborted === true) break;
         if (!name.endsWith('.txt')) continue;
         const file = join(dir, name);
         try {
@@ -221,27 +225,79 @@ export async function sweepExecutionRetention(options: {
     readonly store: { readonly db: DatabaseSync };
     readonly policy: ContentRetentionPolicy;
     readonly now?: () => number;
+    /** 取消信号：分片边界检查；取消后返回已完成的部分 */
+    readonly signal?: AbortSignal;
+    /** 每批多少条（缺省 20；分片边界让出事件循环） */
+    readonly chunkSize?: number;
+    /** 让出事件循环（缺省 setImmediate；维护任务传「忙时退避」的版本） */
+    readonly yieldToLoop?: () => Promise<void>;
+    /** 进度回调（分片边界） */
+    readonly onProgress?: (progress: {
+        readonly phase: 'chat' | 'messages';
+        readonly done: number;
+        readonly total: number | null;
+    }) => void;
 }): Promise<ExecutionSweepResult> {
     const now = (options.now ?? Date.now)();
-    const result = pruneExecutionContent(options.store.db, {
+    const result = await pruneExecutionContentChunked(options.store.db, {
         now,
         archiveIdleMs: options.policy.archiveIdleDays * 24 * 60 * 60 * 1000,
         toolKeepMs: options.policy.toolKeepDays * 24 * 60 * 60 * 1000,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        ...(options.chunkSize === undefined ? {} : { chunkSize: options.chunkSize }),
+        ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+        ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
     });
     let toolDirsRemoved = 0;
     for (const chatId of result.toolPurgedChatIds) {
-        toolDirsRemoved += await removeChatToolDirs(options.home, chatId);
+        if (options.signal?.aborted === true) break;
+        toolDirsRemoved += await removeChatToolDirs(options.home, chatId, options.signal);
     }
     const legacyTooloutRemoved = await pruneLegacyToolout(
         options.home,
         now - options.policy.toolKeepDays * 24 * 60 * 60 * 1000,
+        options.signal,
     );
     return { ...result, toolDirsRemoved, legacyTooloutRemoved };
 }
 
+export interface ExecutionSweepSummary {
+    readonly summary: string;
+    readonly stats: Record<string, number>;
+}
+
+/** 把一次清理结果变成人读的一句话 + 结构化数字（维护任务 / worker / 日志共用） */
+export function summarizeExecutionSweep(result: ExecutionSweepResult): ExecutionSweepSummary {
+    const stats: Record<string, number> = {
+        archivedChats: result.archivedChats,
+        reasoningEntries: result.reasoningEntries,
+        reasoningMessages: result.reasoningMessages,
+        reasoningParts: result.reasoningParts,
+        toolEntries: result.toolEntries,
+        toolDirsRemoved: result.toolDirsRemoved,
+        legacyTooloutRemoved: result.legacyTooloutRemoved,
+    };
+    const total =
+        result.reasoningEntries +
+        result.reasoningMessages +
+        result.toolEntries +
+        result.toolDirsRemoved +
+        result.legacyTooloutRemoved;
+    const brief =
+        `归档会话 ${String(result.archivedChats)}，reasoning 行 ${String(result.reasoningEntries)}，` +
+        `历史消息 ${String(result.reasoningMessages)}（parts ${String(result.reasoningParts)}），` +
+        `tool 行 ${String(result.toolEntries)}，tool 目录 ${String(result.toolDirsRemoved)}，` +
+        `旧 toolout ${String(result.legacyTooloutRemoved)}`;
+    if (result.cancelled) return { summary: `已停止（部分完成）：${brief}`, stats };
+    if (total === 0) return { summary: '无需清理（没有超过保留期的执行内容）', stats };
+    return { summary: `清理完成：${brief}`, stats };
+}
+
 /**
  * 启动即跑一次 + 定时扫（intervalHours；timer unref 不挡退出）。
- * 入口（prod / dev）在 listen 之后调用；关服时调返回的 stop。
+ *
+ * 保留给测试 / 旧调用方；生产与 dev 入口已改用维护任务调度器（./maintenance）——
+ * 启动不再同步扫，由调度器延后、可停止、有记录。
  */
 export function startRetentionSweep(options: {
     readonly sweep: () => Promise<ExecutionSweepResult | undefined>;
