@@ -21,7 +21,6 @@
 // 保留轮次滑条上限 = 当前实际轮数；窗口按会话实际生效的模型算；
 // 对比预估口径与后端 compactEstimate 同源。
 
-import { Settings } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -32,18 +31,8 @@ import {
 } from '@diy-agent/chat-core';
 import type { Chat } from '../model';
 
-import {
-    Button,
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
-    RadialProgress,
-    Slider,
-    Switch,
-    Tabs,
-    TabsList,
-    TabsTrigger,
-} from '@diy-agent/ui-shadcn';
+import { CompactPanel } from '@diy-agent/agent-ui-shadcn';
+import { Slider, Switch } from '@diy-agent/ui-shadcn';
 
 import { contextWindowOf } from '../models';
 import { actions, useProviders, useStore } from '../store';
@@ -54,13 +43,6 @@ function fmt(value: number): string {
     // 窗口动辄 1M：一行里「1048.6k」太长，到 M 就换单位
     if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
     return value >= 1000 ? `${(value / 1000).toFixed(1)}k` : String(value);
-}
-
-/** 占用比例 → 三档色（DESIGN §1 的状态色：常规 / 接近阈值 / 超限） */
-function toneOf(ratio: number): 'primary' | 'amber' | 'destructive' {
-    if (ratio >= 0.95) return 'destructive';
-    if (ratio >= 0.8) return 'amber';
-    return 'primary';
 }
 
 /** 预估 tooltip：把算式摊开，数字对得上才信 */
@@ -85,32 +67,6 @@ function costRangeText(forecast: CompactCostForecast): string {
     const lo = forecast.cached ?? forecast.uncached ?? 0;
     const hi = forecast.uncached ?? forecast.cached ?? 0;
     return `${moneyText(lo)} ~ ${moneyText(hi)}`;
-}
-
-/** 信息区一行：占用环 + 百分比 + 轮次 / tokens（**不显示名字**，2026-12-16） */
-function InfoRow({ session, windowTokens }: { session: SessionInfo; windowTokens: number | undefined }) {
-    const used = session.stats.tokens;
-    const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
-    const pct = ratio === undefined ? undefined : Math.round(ratio * 100);
-    return (
-        <div className="flex items-center gap-2 text-xs">
-            <RadialProgress
-                value={pct === undefined ? null : Math.min(100, pct)}
-                {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
-                label={`上下文占用 ${pct === undefined ? '未知' : `${pct}%`}`}
-            />
-            <span className="w-9 shrink-0 text-right tabular-nums text-muted-foreground">
-                {pct === undefined ? '—' : `${pct}%`}
-            </span>
-            <span
-                className="min-w-0 flex-1 truncate tabular-nums text-muted-foreground"
-                title={windowTokens === undefined ? `${used} tok（窗口未知）` : `${used} / ${windowTokens} tok`}
-            >
-                {session.stats.turns} 轮 · {fmt(used)}
-                {windowTokens === undefined ? '' : ` / ${fmt(windowTokens)}`}
-            </span>
-        </div>
-    );
 }
 
 /** 操作区三条互斥的 route：找回记忆（折叠 + 自查）/ 摘要 / 清零 */
@@ -166,7 +122,6 @@ export function ContextPanel({
     // 窗口按**会话实际生效的模型**算：房间没定模型时 session.modelKey 已是 defaultModel，
     // 所以这里不再出现「窗口未知」。每个 bot 各算各的（它们可能各用不同模型）。
     const windowOf = (session: SessionInfo): number | undefined => contextWindowOf(providers, session.modelKey);
-    const windowTokens = sessions[0] === undefined ? undefined : windowOf(sessions[0]);
 
     // 滑条上限 = **bot 当前上下文里的轮数**（取各 bot 最大值）—— 压缩只动这些轮次。
     // 缺省值 = 系统设置里的「默认保留轮次」（`stats.budget.keepTurns`，0 = 压到头）；
@@ -176,8 +131,6 @@ export function ContextPanel({
     const serverBudget = sessions[0]?.stats.budget?.keepTurns;
     const keep = Math.min(maxKeep, keepTurns ?? serverBudget ?? 0);
 
-    const used = sessions.reduce((sum, session) => sum + session.stats.tokens, 0);
-    const ratio = windowTokens === undefined || windowTokens === 0 ? undefined : used / windowTokens;
     const estimateBot = sessions[0]?.botId;
 
     // 打开面板时拉一次，**只在展开时**定时刷（关着不轮询）：以前 4s 一次在面板关着也照跑，
@@ -279,184 +232,111 @@ export function ContextPanel({
     const runDisabled = busy !== null || (tab !== 'reset' && anyCooling);
 
     return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger
-                render={
-                    <Button
-                        variant="outline"
-                        size="xs"
-                        title={
-                            windowTokens === undefined
-                                ? `上下文 ${fmt(used)} tok（窗口未知）`
-                                : `上下文 ${fmt(used)} / ${fmt(windowTokens)} tok（${Math.round((ratio ?? 0) * 100)}%）`
-                        }
-                        className="gap-1 text-muted-foreground"
-                    />
-                }
-            >
-                {/* 只留圆环 + 百分比（2026-12-03 用户口径：省空间，详情进 hover） */}
-                <RadialProgress
-                    value={ratio === undefined ? null : Math.min(100, Math.round(ratio * 100))}
-                    {...(ratio === undefined ? {} : { tone: toneOf(ratio) })}
-                    label={`上下文占用 ${ratio === undefined ? '未知' : `${Math.round(ratio * 100)}%`}`}
-                />
-                {ratio === undefined ? '—' : `${Math.round(ratio * 100)}%`}
-            </PopoverTrigger>
-
-            {/* 底栏在屏幕底部：默认向上弹（side=up），侧栏里那种向下 */}
-            <PopoverContent side={side === 'up' ? 'top' : 'bottom'} align="start" className="w-[340px] p-0">
-                {sessions.length === 0 ? (
-                    <p className="px-3 py-3 text-xs text-muted-foreground">还没有会话（发一条消息再回来看）</p>
-                ) : (
-                    <>
-                        {/* titlebar 区（信息区，卡片上方）：占用信息（百分比 / 轮次 / tokens，不带名字）；
-                            右上角是「压缩配置」齿轮按钮（2026-12-16 用户：属于 titlebar，放右上角） */}
-                        <div className="flex items-start gap-2 px-3 py-2">
-                            <div className="min-w-0 flex-1 space-y-1.5">
-                                {sessions.map((session) => (
-                                    <InfoRow
-                                        key={session.botId}
-                                        session={session}
-                                        windowTokens={windowOf(session)}
-                                    />
-                                ))}
-                            </div>
-                            {onOpenCompactSettings === undefined ? null : (
-                                <Button
-                                    variant="ghost"
-                                    size="icon-xs"
-                                    aria-label="压缩配置"
-                                    title="压缩配置：到「设置 → 压缩」改默认保留轮次 / 触发线"
-                                    onClick={() => {
-                                        setOpen(false);
-                                        onOpenCompactSettings();
-                                    }}
-                                    className="shrink-0 text-muted-foreground"
-                                >
-                                    <Settings />
-                                </Button>
-                            )}
+        <CompactPanel
+            variant="popover"
+            side={side}
+            open={open}
+            onOpenChange={setOpen}
+            rows={sessions.map((session) => {
+                const windowTokens = windowOf(session);
+                return {
+                    key: session.botId,
+                    tokens: session.stats.tokens,
+                    turns: session.stats.turns,
+                    ...(windowTokens === undefined ? {} : { windowTokens }),
+                };
+            })}
+            tabs={[
+                { id: 'recall', label: '找回记忆' },
+                { id: 'summary', label: '摘要' },
+                { id: 'reset', label: '清零' },
+            ]}
+            tab={tab}
+            onTabChange={(value) => setTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')}
+            onRun={run}
+            runLabel="运行"
+            runDisabled={runDisabled}
+            runTitle={
+                tab !== 'reset'
+                    ? '按上面的设置压缩上下文'
+                    : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
+            }
+            note={note}
+            {...(onOpenCompactSettings === undefined ? {} : { onOpenSettings: onOpenCompactSettings })}
+        >
+            {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
+            {tab !== 'reset' && (
+                <div className="mt-2 space-y-2">
+                    <div>
+                        <div className="flex items-baseline justify-between text-xs text-muted-foreground">
+                            <span>
+                                保留 <span className="font-medium text-foreground tabular-nums">{keep}</span> 轮
+                                <span className="opacity-60"> / 共 {maxKeep}</span>
+                            </span>
+                            <span className="text-xs opacity-60">默认 {serverBudget ?? 0}</span>
                         </div>
+                        <Slider
+                            className="mt-1.5"
+                            min={0}
+                            max={maxKeep}
+                            step={1}
+                            value={keep}
+                            onValueChange={(value) => {
+                                if (typeof value === 'number') setKeepTurns(value);
+                            }}
+                            aria-label="压缩时保留最近几轮"
+                        />
+                    </div>
 
-                        {/* 操作区（与信息区隔开）：三个 tab —— 找回记忆 / 摘要 / 清零（三条互斥的路）。
-                            min-h-48 定住最小高度：清零 tab 内容少，不设的话卡片会缩 —— 「飘」（2026-12-16） */}
-                        <div className="min-h-48 border-t border-border px-3 py-2">
-                            <Tabs
-                                value={tab}
-                                onValueChange={(value) =>
-                                    setTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
-                                }
+                    {estimate !== null && (
+                        <div className="text-xs">
+                            <button
+                                type="button"
+                                onClick={() => setShowEstimate((value) => !value)}
+                                aria-expanded={showEstimate}
+                                title={estimateTitle(estimate, summarize)}
+                                className="flex w-full items-center gap-1 text-left text-muted-foreground/60 hover:text-muted-foreground"
                             >
-                                <TabsList className="w-full">
-                                    <TabsTrigger value="recall">找回记忆</TabsTrigger>
-                                    <TabsTrigger value="summary">摘要</TabsTrigger>
-                                    <TabsTrigger value="reset">清零</TabsTrigger>
-                                </TabsList>
-                            </Tabs>
-
-                            {/* 轮次滑条 + 预估：只在两个压缩 tab 有（清零 tab 没有） */}
-                            {tab !== 'reset' && (
-                                <div className="mt-2 space-y-2">
-                                    {/* 保留轮次滑条：手工压缩时按滑条传 keepTurns；
-                                        没拖过 = 用系统设置的默认保留轮次（0 = 压到头） */}
-                                    <div>
-                                        <div className="flex items-baseline justify-between text-xs text-muted-foreground">
-                                            <span>
-                                                保留{' '}
-                                                <span className="font-medium text-foreground tabular-nums">
-                                                    {keep}
-                                                </span>{' '}
-                                                轮<span className="opacity-60"> / 共 {maxKeep}</span>
-                                            </span>
-                                            <span className="text-xs opacity-60">默认 {serverBudget ?? 0}</span>
-                                        </div>
-                                        <Slider
-                                            className="mt-1.5"
-                                            min={0}
-                                            max={maxKeep}
-                                            step={1}
-                                            value={keep}
-                                            onValueChange={(value) => {
-                                                // Base UI：单值滑杆时 value 是 number（多 thumb 才是数组）
-                                                if (typeof value === 'number') setKeepTurns(value);
-                                            }}
-                                            aria-label="压缩时保留最近几轮"
-                                        />
+                                <span
+                                    className={`size-3 shrink-0 transition-transform ${showEstimate ? 'rotate-90' : ''}`}
+                                    aria-hidden="true"
+                                >
+                                    ▸
+                                </span>
+                                预估
+                            </button>
+                            {showEstimate && (
+                                <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label
+                                            className="inline-flex cursor-pointer items-center gap-1.5"
+                                            title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
+                                        >
+                                            <Switch
+                                                size="sm"
+                                                checked={useCached}
+                                                onCheckedChange={(next) => setUseCached(next === true)}
+                                                aria-label="按有缓存价预估"
+                                            />
+                                            <span>{useCached ? '有缓存' : '无缓存'}</span>
+                                        </label>
+                                        <span className="text-xs opacity-60">
+                                            {useCached ? '按命中缓存价' : '按缓存过期全价'}
+                                        </span>
                                     </div>
-
-                                    {estimate !== null && (
-                                        <div className="text-xs">
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowEstimate((value) => !value)}
-                                                aria-expanded={showEstimate}
-                                                title={estimateTitle(estimate, summarize)}
-                                                className="flex w-full items-center gap-1 text-left text-muted-foreground/60 hover:text-muted-foreground"
-                                            >
-                                                <span
-                                                    className={`size-3 shrink-0 transition-transform ${showEstimate ? 'rotate-90' : ''}`}
-                                                    aria-hidden="true"
-                                                >
-                                                    ▸
-                                                </span>
-                                                预估
-                                            </button>
-                                            {showEstimate && (
-                                                <div className="mt-1 space-y-1 pl-4 tabular-nums text-muted-foreground/70">
-                                                    {/* 预估开关：默认有缓存；关 = 无缓存（全价） */}
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <label
-                                                            className="inline-flex cursor-pointer items-center gap-1.5"
-                                                            title="开 = 按缓存命中价（cacheRead，默认）估；关 = 按缓存过期全价（input）估"
-                                                        >
-                                                            <Switch
-                                                                size="sm"
-                                                                checked={useCached}
-                                                                onCheckedChange={(next) => setUseCached(next === true)}
-                                                                aria-label="按有缓存价预估"
-                                                            />
-                                                            <span>{useCached ? '有缓存' : '无缓存'}</span>
-                                                        </label>
-                                                        <span className="text-xs opacity-60">
-                                                            {useCached ? '按命中缓存价' : '按缓存过期全价'}
-                                                        </span>
-                                                    </div>
-                                                    <CostForecastChart
-                                                        requests={requestPoints}
-                                                        compress={estimate.compress}
-                                                        after={estimate.after}
-                                                        optionLabel={summarize ? '摘要' : '找回记忆'}
-                                                        useCached={useCached}
-                                                    />
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                                    <CostForecastChart
+                                        requests={requestPoints}
+                                        compress={estimate.compress}
+                                        after={estimate.after}
+                                        optionLabel={summarize ? '摘要' : '找回记忆'}
+                                        useCached={useCached}
+                                    />
                                 </div>
                             )}
-                            {note !== null && (
-                                <p className="mt-2 text-xs text-muted-foreground">{note}</p>
-                            )}
                         </div>
-
-                        {/* 底部：两个 tab 共用的一级长按钮「运行」 */}
-                        <div className="border-t border-border px-3 py-2">
-                            <Button
-                                className="w-full"
-                                onClick={run}
-                                disabled={runDisabled}
-                                title={
-                                    tab !== 'reset'
-                                        ? '按上面的设置压缩上下文'
-                                        : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
-                                }
-                            >
-                                运行
-                            </Button>
-                        </div>
-                    </>
-                )}
-            </PopoverContent>
-        </Popover>
+                    )}
+                </div>
+            )}
+        </CompactPanel>
     );
 }

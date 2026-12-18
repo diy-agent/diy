@@ -299,3 +299,33 @@ describe('技能组件（shadcn 皮肤）', () => {
         expect(pick).toContain('<button');
     });
 });
+
+describe('CompactPanel popover 形态（与 entity-chat 共用）', () => {
+    it('popover：圆环 + 百分比触发 chip，rows 取首个会话算比例', () => {
+        const html = renderToStaticMarkup(
+            <CompactPanel
+                variant="popover"
+                side="up"
+                rows={[
+                    { key: 'b1', tokens: 2000, windowTokens: 8000, turns: 3 },
+                    { key: 'b2', tokens: 1000, windowTokens: 8000, turns: 1 },
+                ]}
+                tabs={[
+                    { id: 'recall', label: '找回记忆' },
+                    { id: 'summary', label: '摘要' },
+                    { id: 'reset', label: '清零' },
+                ]}
+                onRun={() => {}}
+                runLabel="运行"
+            />,
+        );
+        expect(html).toContain('25%');
+        expect(html).toContain('title="上下文 2.0k / 8.0k tok（25%）"');
+    });
+
+    it('popover：无会话时触发 chip 标题说还没有会话', () => {
+        const html = renderToStaticMarkup(<CompactPanel variant="popover" rows={[]} />);
+        expect(html).toContain('上下文（还没有会话）');
+        expect(html).toContain('—');
+    });
+});
