@@ -278,7 +278,7 @@ function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
 function requestRowOfDb(
     request: TurnRequestView,
     span: RecentSpan | undefined,
-    requestIndex: number,
+    requestIndex: number | undefined,
 ): LedgerRow {
     const attrs = span?.attrs ?? {};
     const metrics: { key: string; text: string }[] = [];
@@ -550,15 +550,19 @@ export function buildLedger(
             // trace span 只按发生顺序配对补「重详情 / 增量徽标」——请求行本身的
             // tok / 花费 / 耗时 / 结束原因是 DB 真源（不依赖 trace 是否还在环里）。
             const llmSpans = ordered.filter((span) => span.name === 'diy2.llm.request');
-            for (let index = 0; index < dbRequests.length; index += 1) {
-                const request = dbRequests[index]!;
-                const span = llmSpans[index];
-                const row = requestRowOfDb(request, span, index + 1);
-                if (span !== undefined) {
-                    const previousSpan = index > 0 ? llmSpans[index - 1] : undefined;
-                    if (index === 0 || previousSpan !== undefined) {
-                        row.deltaBadge = deltaBadgeOf(index === 0 ? undefined : previousSpan, span);
-                    }
+            // 序号只给**主请求**（kind=main）：`vision`（看图）是辅助请求，不进模型请求序列 ——
+            // 既没有 `diy2.llm.request` span，也没有内容仓正文（seq 是主请求的 1..N）。
+            // 以前拿 DB 行索引当序号，中间多一条 vision 就把后面全错位一位：
+            // 最后一主请求变成「第 23 次」，inspect/内容仓只有 22 次 → 「trace 里没有…」。
+            let mainIndex = 0;
+            for (const request of dbRequests) {
+                const isMain = request.kind !== 'vision';
+                const span = isMain ? llmSpans[mainIndex] : undefined;
+                if (isMain) mainIndex += 1;
+                const row = requestRowOfDb(request, span, isMain ? mainIndex : undefined);
+                if (isMain && span !== undefined) {
+                    const previousSpan = mainIndex > 1 ? llmSpans[mainIndex - 2] : undefined;
+                    row.deltaBadge = deltaBadgeOf(previousSpan, span);
                 }
                 rows.push(row);
             }
@@ -744,11 +748,17 @@ const PANE_LABEL: Record<PaneId, string> = {
     callOutput: '结果',
 };
 
-function panesOf(kind: RowKind): PaneId[] {
+function panesOf(row: { kind: RowKind; requestIndex?: number | undefined }): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
     // 原来是「输入」页签里再一排二级切换，多占一行高度；现在平级页签。
-    if (kind === 'request') return ['overview', 'sections', 'diff', 'full', 'bytes', 'output'];
-    if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
+    //
+    // `requestIndex` 缺省 = 辅助请求（看图 vision）：它不进主请求序列，没有内容仓正文，
+    // 也没有 inspect 详情 —— 只给概览，不挂全文 / 差异页签（否则会指错一步）。
+    if (row.kind === 'request') {
+        if (row.requestIndex === undefined) return ['overview'];
+        return ['overview', 'sections', 'diff', 'full', 'bytes', 'output'];
+    }
+    if (row.kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
 }
 
@@ -1229,9 +1239,9 @@ function RowDetail({
     /** 上一步模型请求（差异页签的基线）：同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次 */
     previousRequest: { turnId: string; seq: number } | undefined;
 }): React.JSX.Element {
-    const panes = panesOf(row.kind);
+    const panes = panesOf(row);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
-    const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
+    const [pane, setPane] = React.useState<PaneId>(panes.includes('diff') ? 'diff' : 'overview');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
     // `diff` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
     const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
@@ -1269,15 +1279,8 @@ function RowDetail({
                 />
             );
         }
-        if (error !== undefined) return <div className="py-1 text-xs text-destructive">{error}</div>;
-        if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
-        if (detail === undefined) {
-            return (
-                <div className="py-1 text-xs text-muted-foreground">
-                    trace 里没有这一轮的第 {String(row.requestIndex)} 次请求（落盘可能已轮转掉）。
-                </div>
-            );
-        }
+        // 「差异」页签的正文走内容仓（`raw` / `previousRaw`，按 turnId+seq），**不依赖 inspect** ——
+        // inspect 只是拿去对账 system；它读不到（trace 轮转 / 落盘丢）时照样把 diff 画出来。
         // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」；
         // 2026-12-17：「差异」+「原始」合并成一个 tab（u60）
         if (pane === 'diff') {
@@ -1288,6 +1291,15 @@ function RowDetail({
                     hasPrevious={previousRequest !== undefined}
                     detail={detail}
                 />
+            );
+        }
+        if (error !== undefined) return <div className="py-1 text-xs text-destructive">{error}</div>;
+        if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+        if (detail === undefined) {
+            return (
+                <div className="py-1 text-xs text-muted-foreground">
+                    trace 里没有这一轮的第 {String(row.requestIndex)} 次请求（落盘可能已轮转掉）。
+                </div>
             );
         }
         if (pane === 'bytes') return <BytesBody detail={detail} />;

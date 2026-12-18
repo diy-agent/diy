@@ -135,4 +135,22 @@ describe('recentSpansFromDisk', () => {
         expect(result.stats.bytes).toBeGreaterThan(0);
         expect(result.stats.scanned).toBeGreaterThanOrEqual(2);
     });
+
+    it('D6 轮转出来的 `.jsonl.1` 也要读，而且当天的 `.jsonl` 排在 .1 前面（新的优先）', () => {
+        writeFileSync(
+            join(home, 'log', 'trace', '2026-12-11.jsonl'),
+            JSON.stringify(span('2026-12-11T11:00:00.000+0800', 'newest', CHAT)),
+        );
+        writeFileSync(
+            join(home, 'log', 'trace', '2026-12-11.jsonl.1'),
+            JSON.stringify(span('2026-12-11T09:00:00.000+0800', 'rotated', CHAT)),
+        );
+        // files=1 只取一份时，该拿当前那份（.jsonl），不是字典序更大的 .jsonl.1
+        const one = recentSpansFromDisk({ home, chatId: CHAT, files: 1 });
+        expect(one.spans.map((s) => s.name)).toEqual(['newest']);
+        // files=2 两份都读（以前只看 *.jsonl，轮转走的那份一条都看不到）
+        const both = recentSpansFromDisk({ home, chatId: CHAT, files: 2 });
+        expect(both.spans.map((s) => s.name)).toEqual(['rotated', 'newest']);
+        expect(both.stats.files).toBe(2);
+    });
 });

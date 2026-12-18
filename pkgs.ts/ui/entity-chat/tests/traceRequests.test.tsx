@@ -106,6 +106,30 @@ describe('buildLedger：请求行以 DB 请求账为主、trace span 补详情',
         expect(turns[0]?.failed).toBe(true);
     });
 
+    it('vision 辅助请求不占序号：主请求序号 1..N（与 inspect / 内容仓 seq 对齐）', () => {
+        const spans = [
+            span({
+                name: 'diy2.llm.request',
+                at: '2026-12-17T10:00:00.000+08:00',
+                attrs: { 'diy2.request.system_bytes': 100 },
+            }),
+            span({
+                name: 'diy2.llm.request',
+                at: '2026-12-17T10:00:03.000+08:00',
+                attrs: { 'diy2.request.system_bytes': 200 },
+            }),
+        ];
+        const rows = buildLedger(spans, undefined, undefined, [
+            request({ id: 1, step: 0, at: Date.parse('2026-12-17T10:00:00.000+08:00') }),
+            request({ id: 2, step: 1, kind: 'vision', at: Date.parse('2026-12-17T10:00:02.000+08:00') }),
+            request({ id: 3, step: 1, at: Date.parse('2026-12-17T10:00:03.000+08:00') }),
+        ])[0]!.rows.filter((item) => item.kind === 'request');
+        expect(rows.map((row) => row.requestIndex)).toEqual([1, undefined, 2]);
+        // span 只配给主请求（第三条主请求拿到第二个 span 的 system_bytes，不是 vision 行那一条）
+        expect(rows[2]!.attrs['diy2.request.system_bytes']).toBe(200);
+        expect(rows[2]!.deltaBadge).toContain('system');
+    });
+
     it('DB 没有该轮的请求行时回退 span 请求行（老轮次兼容）', () => {
         const spans = [
             span({

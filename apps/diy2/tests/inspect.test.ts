@@ -357,3 +357,18 @@ describe('I5 正文仓优先：span 只剩骨架时，逐条原文从正文仓�
         expect(report.requests[0]!.messages.map((message) => message.content)).toEqual(['你好']);
     });
 });
+
+describe('I5 trace 轮转文件（200MB 就转，当天早些的轮次常在 .jsonl.1）', () => {
+    it('`.jsonl.1` 里的 span 也要读得到（否则整轮报「两处都没有记录」）', async () => {
+        writeFileSync(
+            join(home, 'log', 'trace', '2026-12-08.jsonl.1'),
+            turnSpans()
+                .map((span) => JSON.stringify(span))
+                .join('\n'),
+        );
+        const report = await inspectTurn({ home, turnId: TURN });
+        expect(report.contentSource).toBe('trace');
+        expect(report.requests).toHaveLength(1);
+        expect(report.requests[0]!.bytes.total).toBe(1700);
+    });
+});
