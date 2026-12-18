@@ -11,7 +11,13 @@
 
 import { randomUUID } from 'node:crypto';
 
-import type { AgentEvent, AgentItem, AgentModelState, AgentSkillRef } from '@diy-agent/agent-protocol';
+import type {
+    AgentContextState,
+    AgentEvent,
+    AgentItem,
+    AgentModelState,
+    AgentSkillRef,
+} from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
 import { createAgentModelStore } from './model-store';
@@ -61,15 +67,22 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         return adapter;
     };
 
+    const contextState = (): AgentContextState | undefined => {
+        const value = options.context?.();
+        return value === undefined || Object.keys(value).length === 0 ? undefined : value;
+    };
+
     const snapshot = async (threadId: string) => {
         const snap = await store.load(threadId);
         const model = modelStateOf(threadId);
         const skills = options.skills?.list() ?? [];
+        const context = contextState();
         return {
             ...snap,
             running: active.has(threadId),
             ...(model === undefined ? {} : { model }),
             ...(skills.length === 0 ? {} : { skills }),
+            ...(context === undefined ? {} : { context }),
         };
     };
 
@@ -278,6 +291,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.append(input.threadId, [botItem]);
                         emit({ type: 'item', item: botItem });
                     }
+                    const context = contextState();
+                    if (context !== undefined) emit({ type: 'context.changed', context });
                     emit({
                         type: 'run.finished',
                         runId,

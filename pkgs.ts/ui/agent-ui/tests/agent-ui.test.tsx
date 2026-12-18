@@ -484,3 +484,24 @@ describe('技能（skills / /skill 引用）', () => {
         expect(custom).toContain('CITE:demo');
     });
 });
+
+describe('结构化上下文（context / context.changed）', () => {
+    it('fromSnapshot 带出 context；context.changed 更新；useAgent 暴露 context', () => {
+        const ctx = { vars: { cwd: { path: '/tmp' } }, mounts: { 'skill:demo': { desc: '演示' } } };
+        const state = fromSnapshot({ ...SNAPSHOT, context: ctx });
+        expect(state.context).toEqual(ctx);
+        const next = applyAgentEvent(state, { type: 'context.changed', context: { vars: { cwd: { path: '/x' } } } });
+        expect(next.context).toEqual({ vars: { cwd: { path: '/x' } } });
+
+        function Probe(): React.JSX.Element {
+            const { context } = useAgent();
+            return <div>{JSON.stringify(context?.vars ?? {})}</div>;
+        }
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, context: ctx }}>
+                <Probe />
+            </AgentProvider>,
+        );
+        expect(html).toContain('/tmp');
+    });
+});

@@ -24,6 +24,7 @@ import { contextWindowOf } from '@diy-agent/model-runtime';
 
 import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
+import type { AgentContextSession } from './context';
 import type { AgentAdapter, AgentRunInput, AgentSkillProvider, Observable } from './types';
 
 export interface SafeAgentOptions {
@@ -49,6 +50,8 @@ export interface SafeAgentOptions {
     stallTimeouts?: { firstMs: number; idleMs: number; toolMs: number };
     /** 可选技能源：提供 `skill` 工具，并把技能索引 / 本轮引用的正文注入上下文 */
     skills?: AgentSkillProvider;
+    /** 可选结构化上下文会话（YAML 信封 + 每步 vars 增量） */
+    contextSession?: AgentContextSession;
 }
 
 const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
@@ -121,7 +124,10 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             }
                             const messages = historyMessages(input.history);
                             messages.push({ role: 'user', content: promptOf({ text: cmd.text, author: human }) });
-                            const systemContext = identityContextOf(bot);
+                            const systemContext =
+                                options.contextSession !== undefined
+                                    ? options.contextSession.system()
+                                    : identityContextOf(bot);
                             /** 技能索引 + 本轮 `/skill:<名>` 引用的正文 → 注入 systemNote */
                             const skillIndex =
                                 options.skills === undefined
@@ -184,6 +190,12 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                                 ...(systemContext === undefined ? {} : { systemContext }),
                                 ...(systemNote === '' ? {} : { systemNote }),
+                                ...(options.contextSession === undefined
+                                    ? {}
+                                    : {
+                                          takeDelta: () => options.contextSession!.step(),
+                                          commitDelta: () => options.contextSession!.commit(),
+                                      }),
                                 ...(tools === undefined ? {} : { tools }),
                                 ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
                                 ...(options.model === undefined ? {} : { model: options.model }),

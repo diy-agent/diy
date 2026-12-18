@@ -13,6 +13,7 @@ import type {
     AgentItem,
     AgentModelOption,
     AgentModelState,
+    AgentContextState,
     AgentSkillContent,
     AgentSkillInfo,
     AgentSkillRef,
@@ -104,6 +105,8 @@ export interface AgentRuntimeOptions {
     storeConfig?: import('./store-strategy').AgentStoreConfig;
     /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */
     skills?: AgentSkillProvider;
+    /** 可选结构化上下文快照（vars / mounts）：进快照并在每轮结束后发 context.changed */
+    context?: () => AgentContextState;
 }
 
 /** 提交一条命令的输入 */

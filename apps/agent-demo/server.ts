@@ -14,6 +14,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import {
+    createAgentContext,
     createAgentRuntime,
     createAgentRuntimeHandler,
     createSafeAgent,
@@ -64,6 +65,51 @@ const skills = skillProviderOf({
     globalRoot: join(repoRoot, 'run', 'agent-demo', 'no-global'),
 });
 
+/** 结构化上下文（YAML 信封：vars / mounts；每步增量由 contextSession 计算） */
+const DEMO_BOT = {
+    id: 'demo-bot',
+    name: '演示助手',
+    color: '#6366f1',
+    persona:
+        '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
+        '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
+        '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
+    modelKey: '',
+};
+const contextSession = createAgentContext({
+    sections: [
+        {
+            key: 'identity',
+            help: { type: 'string', desc: '身份与行为指令' },
+            value: () => `你是「${DEMO_BOT.name}」，这个实体的专属 bot。\n${DEMO_BOT.persona}`,
+        },
+        {
+            key: 'cwd',
+            help: { type: 'object', desc: '工具工作目录', properties: { path: { type: 'string' } } },
+            value: () => ({ path: WORKDIR }),
+        },
+        {
+            key: 'skills',
+            help: { type: 'object', desc: '技能索引（名字 → 说明）' },
+            value: () => Object.fromEntries(skills.list().map((item) => [item.name, item.desc])),
+        },
+        {
+            key: 'mounts',
+            help: { type: 'object', desc: '可挂载资源（技能正文等）' },
+            value: () =>
+                Object.fromEntries(
+                    skills.list().map((item) => [
+                        `skill:${item.name}`,
+                        { desc: item.desc, path: item.path ?? '', source: item.source ?? 'custom' },
+                    ]),
+                ),
+        },
+    ],
+});
+
+// 启动时 open 一次：首屏快照就有 vars/mounts（之后 system 逐字稳定）
+contextSession.system();
+
 const shellSpec = detectPreferredShell();
 const shellTools: ToolSet = {
     [shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash']: makeShellTool(shellSpec, {
@@ -76,19 +122,19 @@ const runtime = createAgentRuntime({
     storeConfig: STORE_KIND === 'file' ? { kind: 'file', options: { dir: STORE_DIR } } : { kind: STORE_KIND },
     modelStoreConfig: { kind: MODEL_STORE_KIND },
     skills,
+    context: () => {
+        const values = contextSession.snapshot() ?? {};
+        const { mounts, ...vars } = values;
+        return {
+            vars,
+            ...(mounts !== null && typeof mounts === 'object' ? { mounts: mounts as Record<string, unknown> } : {}),
+        };
+    },
     agents: {
         default: createSafeAgent({
             skills,
-            bot: {
-                id: 'demo-bot',
-                name: '演示助手',
-                color: '#6366f1',
-                persona:
-                    '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
-                    '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
-                    '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
-                modelKey: '',
-            },
+            contextSession,
+            bot: DEMO_BOT,
             tools: buildTools({
                 cwd: WORKDIR,
                 extraTools: {

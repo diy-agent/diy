@@ -16,6 +16,7 @@ import type {
     AgentAskRequest,
     AgentEvent,
     AgentItem,
+    AgentContextState,
     AgentModelState,
     AgentSkillInfo,
     AgentSnapshot,
@@ -45,6 +46,8 @@ export interface ConversationState {
     model?: AgentModelState;
     /** 可用技能清单（快照；技能列表 / 引用用） */
     skills?: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；快照 / context.changed 事件） */
+    context?: AgentContextState;
 }
 
 export function emptyConversation(threadId: string): ConversationState {
@@ -61,6 +64,7 @@ export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
         asks: [...(snapshot.asks ?? [])],
         ...(snapshot.model === undefined ? {} : { model: snapshot.model }),
         ...(snapshot.skills === undefined ? {} : { skills: snapshot.skills }),
+        ...(snapshot.context === undefined ? {} : { context: snapshot.context }),
     };
 }
 
@@ -202,6 +206,8 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
         }
         case 'model.changed':
             return { ...state, model: event.model };
+        case 'context.changed':
+            return { ...state, context: event.context };
         case 'state':
             return { ...state, state: event.state };
         default:

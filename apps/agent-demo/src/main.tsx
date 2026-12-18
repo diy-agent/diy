@@ -28,7 +28,7 @@ registerFenceRenderer('a2ui-express', A2uiExpressFence);
 registerFenceRenderer('mermaid', MermaidFence);
 
 function ChatWorkspace(): React.JSX.Element {
-    const { items, contextUsage, compact, model, models, setModel, skills } = useAgent();
+    const { items, contextUsage, compact, model, models, setModel, skills, context, state } = useAgent();
     const [compacting, setCompacting] = useState(false);
     const [keepTurns, setKeepTurns] = useState(2);
     const selectOptions = useMemo<ModelSelectOption[]>(
@@ -128,6 +128,18 @@ function ChatWorkspace(): React.JSX.Element {
             <aside className="flex flex-col gap-3 self-start rounded-lg border border-border p-3">
                 <h2 className="text-xs font-medium text-muted-foreground">技能</h2>
                 <SkillList skills={skills} />
+                <h2 className="text-xs font-medium text-muted-foreground">结构化上下文</h2>
+                <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-muted/40 p-2 text-xs">
+                    {JSON.stringify(
+                        {
+                            vars: context?.vars ?? {},
+                            mounts: context?.mounts ?? {},
+                            state: state ?? {},
+                        },
+                        null,
+                        2,
+                    )}
+                </pre>
                 <h2 className="text-xs font-medium text-muted-foreground">执行步骤明细</h2>
                 <AgentTracePanel items={items} />
             </aside>
