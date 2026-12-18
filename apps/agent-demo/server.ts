@@ -17,7 +17,6 @@ import {
     createAgentRuntime,
     createAgentRuntimeHandler,
     createSafeAgent,
-    modelOptionsOf,
     skillProviderOf,
 } from '@diy-agent/agent-runtime';
 import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
@@ -30,6 +29,11 @@ if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] ===
 
 const PORT = Number(process.env['DEMO_PORT'] ?? '5300');
 const DIST = join(import.meta.dirname, 'dist');
+/** 线程 store 策略：memory（缺省）/ file（DEMO_STORE_DIR） */
+const STORE_KIND = process.env['DEMO_STORE'] ?? 'memory';
+const STORE_DIR = process.env['DEMO_STORE_DIR'] ?? join(repoRoot, 'run', 'agent-demo', 'store');
+/** 模型 store 策略：file（缺省 = 读 model.yaml）/ static（宿主注入） */
+const MODEL_STORE_KIND = process.env['DEMO_MODEL_STORE'] ?? 'file';
 /** 工具的工作目录（read / write / edit / bash 的相对路径基准；DEMO_WORKDIR 可换） */
 const WORKDIR = process.env['DEMO_WORKDIR'] ?? join(repoRoot, 'run', 'agent-demo', 'workspace');
 mkdirSync(WORKDIR, { recursive: true });
@@ -69,7 +73,8 @@ const shellTools: ToolSet = {
 };
 
 const runtime = createAgentRuntime({
-    models: modelOptionsOf(),
+    storeConfig: STORE_KIND === 'file' ? { kind: 'file', options: { dir: STORE_DIR } } : { kind: STORE_KIND },
+    modelStoreConfig: { kind: MODEL_STORE_KIND },
     skills,
     agents: {
         default: createSafeAgent({
@@ -192,6 +197,6 @@ const server = createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
     console.log(
-        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；安全模式内存 store；工作目录 ${WORKDIR}）`,
+        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；store=${STORE_KIND}${STORE_KIND === 'file' ? `@${STORE_DIR}` : ''}；modelStore=${MODEL_STORE_KIND}；工作目录 ${WORKDIR}）`,
     );
 });

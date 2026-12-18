@@ -96,6 +96,12 @@ export interface AgentRuntimeOptions {
     compact?: { triggerTokens?: number; keepTurns?: number };
     /** 可选模型目录（宿主注入；数组或函数）。快照里的 model.options 来自它 */
     models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]);
+    /** 可选模型存储（策略实例）；优先于 models / modelStoreConfig */
+    modelStore?: import('./model-store').AgentModelStore;
+    /** 可选模型存储配置（策略名 + 选项；内置 file / static） */
+    modelStoreConfig?: import('./model-store').AgentModelStoreConfig;
+    /** 可选线程存储配置（策略名 + 选项；内置 memory / file）。store 传了实例时忽略 */
+    storeConfig?: import('./store-strategy').AgentStoreConfig;
     /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */
     skills?: AgentSkillProvider;
 }
