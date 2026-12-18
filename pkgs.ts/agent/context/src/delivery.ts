@@ -8,7 +8,8 @@
 // 一封信封（##520：system / runtime 两容器已删）：
 //   `system.text` = `help:`（结构说明）+ `vars:`（变量树**全量**），放 streamText 的 system 参数；
 //   之后任何变化都只追加一条 user 增量（`controlDeltaDelivery`），不重写已发出的 system。
-//   system 是**段首快照**（压缩才重建），前缀缓存命中靠它。
+//   system 是**段首快照**（只有换段才重建：压缩 / help 段变了 / tools 不可控前缀变了），
+//   段内逐字不变 —— 前缀缓存命中靠它。
 
 import { project as projectTree } from './projection.js';
 import { applyFacts, createTree, setPlaces } from './reducer.js';

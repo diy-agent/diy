@@ -89,7 +89,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         expect(ctx.system).toBe(open.system);
     });
 
-    it('reset 后 open 重建 system（压缩换段的唯一入口）', () => {
+    it('reset 后 open 重建 system（换段的入口：压缩 / help 变 / 不可控变更都走它）', () => {
         const { ctx, state } = make();
         const first = ctx.open();
         state.task.body = '新正文';

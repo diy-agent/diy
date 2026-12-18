@@ -17,6 +17,17 @@
 // `subscribe()` 交给房间。房间负责编号、持久化、广播、结论发布。
 //
 // 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
+//
+// ⚠️ **缓存前缀契约（严肃，别随手改）**：
+//   · 段内（同一段快照）`system` **逐字不变**、历史消息**只允许尾部追加**（不重写、不改旧消息）；
+//   · 变的东西（变量 / 账本 / journal…）只能走 user 的 `vars:` 增量（空增量不注入）；
+//   · 换段的全部理由只有三个：① 压缩（自动水位 / 超窗 / 手动手册）② help 段变了（重启重建）
+//     ③ 不可控前缀变了（tools 定义指纹变）；换段一律为「保留 0 轮 + 八维自查指令」
+//     （不可控前缀那条不受 keepTurns 配置影响 —— 旧段缓存已不可命中，留轮次只会旧历史混发）；
+//   · 为什么严肃：被折/断一次前缀 = 整段历史按 cache miss 计费（实测 18× 价差，见
+//     `.diy/knowledge/dev/context.md#cache-economics`）；
+//   · 改动前必读并跑：`pkgs.ts/agent/entity-runtime/tests/context-prefix-stability.test.ts`、
+//     `context-snapshot.test.ts`、`pkgs.ts/agent/context/tests/{snapshot,session}.test.ts`。
 
 import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -299,7 +310,11 @@ export interface SessionDeps {
     journal?: SessionLog;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
-    /** 压缩策略；默认 simpleCompactor */
+    /**
+     * 压缩策略（**摘要路径**用）；缺省 `createSummaryCompactor`。
+     * 注意：默认压缩**不摘要**（`compact()` 默认走 `simpleCompactor`），只有显式要摘要
+     * （`noSummary: false` / 给了 `providedSummary`）才用这份。
+     */
     compactor?: Compactor;
     /**
      * 包在最底层 fetch 外面的装饰器（缺省不装）。
@@ -1600,7 +1615,7 @@ export class TurnEngine {
              *
              * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
              * 所以把同一份指令挂到**本次请求**上（`postCompactEntries`，只进请求、不进 transcript、
-             * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
+             * 也不落 journal）—— 模型先按八维把状态找回来，再答这一轮的话。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
                 postCompactInstruction = selfcheckInstruction(

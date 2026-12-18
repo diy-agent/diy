@@ -1615,7 +1615,7 @@ export class BotRuntime {
          *
          * 摘要是一次额外的 LLM 调用，而且它把“找状态”换成了“读一份别人写的笔记”。
          * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：拿 journal / git /
-         * 文件把七个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
+         * 文件把八个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
          * 只有人把面板上的「摘要」显式打开（`summarize === true`）才走旧的摘要路径。
          */
         const summarize = options.summarize === true;
@@ -2284,7 +2284,15 @@ export class BotRuntime {
         return { requirements: this.deps.store.listRequirements(this.id), batches: this.deps.store.listBatches(this.id) };
     }
 
-    /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
+    /**
+     * ⚠️ **缓存前缀契约（严肃）**：本方法 = 会话级 system 快照的恢复/落盘入口（`context_state`：
+     * system 信封 + 变量树 cursor + tools 指纹）。同段必须逐字复用旧 system（重启也不重渲染）；
+     * help 段变了才重建；tools 指纹变了 → `syncTools` → 不可控换段（强制 0 轮 + 八维自查）。
+     * 改这里 = 改计费（命中/未命中实测 ≈18× 价差）——改前先跑 context-snapshot /
+     * context-prefix-stability 及 `context/tests/{snapshot,session}.test.ts`。
+     *
+     * 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据）
+     */
     private contextSessionOf(bot: Bot): ContextSession {
         const existing = this.contexts.get(bot.id);
         if (existing !== undefined) return existing;

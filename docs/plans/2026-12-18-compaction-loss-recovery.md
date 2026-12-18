@@ -1,12 +1,13 @@
 # 会话压缩的损耗与历史找回（2026-12-18，任务 #131）
 
-> 状态：草稿
+> 状态：定稿 · 2026-12-18 已实现并合入；下面「损耗点」是**当时的现状记录**，均已按「改动」修掉，留档备查。
+> 同日后续 PR #1103 又补了：system 快照持久化（重启用旧 system）+ 不可控前缀换段强制 `keepTurns=0` + 八维自查（见 `context-snapshot.test.ts` / `context-prefix-stability.test.ts`）。
 
 ## 现状机制（代码路径）
 
 | 环节 | 位置 | 事实 |
 |---|---|---|
-| 触发 / 边界 | `pkgs.ts/agent/compaction/src/select-kept-boundary.ts` | 触发线 `W − max(10%W,16k)`；保留量按 `keepTurns`（默认 0 = 一条不留，`dropAll`）；切点吸附 user + 轮首 |
+| 触发 / 边界 | `pkgs.ts/agent/compaction/src/select-kept-boundary.ts` | 触发线 `W − max(10%W,16k)`；保留量按 `keepTurns`（默认 0 = 一条不留，`dropAll`；**不可控前缀换段除外：恒强制 0 轮**）；切点吸附 user + 轮首 |
 | 策略 | `pkgs.ts/agent/agent/src/compaction.ts` | `simple-drop`（只算边界）与 `summary-fold-drop`（`createSummaryCompactor` 在同一边界上摘要被丢段） |
 | 落盘 | `pkgs.ts/agent/agent/src/turn-engine.ts::compact / applyCollapsedNote` | 压完把 transcript 换成一条 `origin:'note'` 的说明（`[更早的 N 条消息已折叠]`），其余条目弃用；`journal.recordCompact` |
 | 会话日志 | `pkgs.ts/agent/entity-runtime/src/session-journal-table.ts` | `agent_session_messages` 以 `retired_at` 标退休（**不删行**）；`load()` 只读 `retired_at IS NULL` |
@@ -21,7 +22,7 @@
 - 内容结构（按 message JSON 统计）：`tool-result` 输出 **5.14 MB ≈ 63%**；assistant/reasoning 文本 133 KB；真正的对话文本 54 KB；user 信封 6.6 KB。
 - 历史压缩事件（turn 66，manual）：before 290 条 / 495,631 字符 / 152,944 tokens → after 1 条 / 90 字符 / 23 tokens；`summarized=false`（默认不摘要）。
 
-## 损耗点
+## 损耗点（当时现状；均已按「改动」修掉）
 
 1. **摘要输入是「工具输出海」**（`compaction.ts` 摘要策略那一层）
    - 被丢段先 `JSON.stringify(content)` 拼成一整串，再 60k 字符截断（前 20k + 后 40k）。

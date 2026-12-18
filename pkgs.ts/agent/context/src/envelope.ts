@@ -7,7 +7,7 @@
 //
 // 于是两个投递位置各是一个信封：
 //
-//   system 参数（进 `streamText({system})`；段首全量，压缩点前不重建）
+//   system 参数（进 `streamText({system})`；段首全量，段内不重建 —— 换段条件见 `session.ts`）
 //     help:  ← **唯一的结构说明源**：zod 递归派生（`describeSchema`），禁手写
 //     vars:  ← 上下文变量树（**只有这一份**，全量；##520 删掉了 system/runtime 两容器）
 //
@@ -403,8 +403,8 @@ function strip(lines: Record<ContextPath, { from: number; to: number }>, top: st
  * **system 信封**：`help:`（zod 递归派生的结构说明）+ `vars:`（变量树全量）。
  *
  * 变量树只留**一份全量**（##520：system / runtime 两容器已删）；之后任何变化都只追加
- * user 增量（`controlDeltaEnvelope`）。于是 system 是**段首快照**，压缩点之前不重建 ——
- * 前缀缓存命中靠它。
+ * user 增量（`controlDeltaEnvelope`）。于是 system 是**段首快照**，段内不重建（换段只有：
+ * 压缩 / help 段变了 / tools 不可控前缀变）—— 前缀缓存命中靠它。
  */
 export function varsEnvelope(
     tree: ContextTreeState,

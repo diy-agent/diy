@@ -419,7 +419,8 @@ export const AssembleGlobalsSchema = z.object({
      * `last` 随上一步、`turn` 随本轮累计），进了 system 段首快照 ⇒ 每步都要重建它，
      * 前缀缓存每步作废（实测 cacheRead 占 92~99%，一改就是几十倍输入成本）。
      * ##520 之后没有 system/runtime 两容器了，这条约束改由**开段时它缺席**实现
-     * （`chat.ts::contextSessionOf` 拿不到 session 就没有 self）—— 它只会以 `vars:` 增量出现。
+     * （`bot-runtime.ts::contextSessionOf` 的 `self: () => engineOf(bot.id)?.selfValue()` ——
+     * 建段那一刻 engine 还不存在）—— 它只会以 `vars:` 增量出现。
      *
      * 为什么只这三个：别的（tok/s、per-tool 耗时、chunk 间隔）看得到但无法据此改变决定 ——
      * 纯占字节且稀释注意力（判据在 `shared/context/self.ts` 头注）。
