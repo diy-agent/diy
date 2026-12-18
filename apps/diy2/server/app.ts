@@ -2023,6 +2023,19 @@ export async function createDiy2App(opts: {
                 id: 'retention-content-sweep',
                 title: '执行内容清理',
                 desc: '按保留策略清业务库里过期会话的 reasoning / tool 行与盘上 tool 输出（重活；在独立子进程里跑）',
+                doc: {
+                    summary:
+                        '清「已不活跃会话」的历史执行内容（reasoning / tool 行与盘上 tool 输出）。当前会话（agent_session_messages.retired_at IS NULL）永不碰——即使任务关闭了，也可能被转回来继续聊；只动过期的旧东西，幂等可重复跑。',
+                    targets: [
+                        "表 chat_entries（按 chat_id）：删 type='reasoning' 的行（该会话归档即清）；删 type='tool' 的行（归档 / 关闭后再过「tool 保留天数」才清）。",
+                        "表 agent_session_messages：只改 retired_at IS NOT NULL 的历史行——从 message JSON 的 content[] 里剥掉 type='reasoning' 的 part、删顶层 reasoning_content 键（当前会话行原样不动）。",
+                        "归档判据：work_tasks.status = 'closed'，或最后活动（chat_entries.at / agent_session_messages.at / work_tasks.updated_at）距今超过「归档空闲天数」。",
+                        '磁盘：<home>/runs/tool/<日期>/<chatId>/ 整个目录（该 chat 的 tool 行到期时一起删）；<home>/toolout/*.txt（旧路径，mtime 超过「tool 保留天数」天）。',
+                        '不动：当前会话（retired_at IS NULL）、活跃会话、未到期的行 / 文件。',
+                    ],
+                    example:
+                        "例：task-abc 已 closed、closed_at 在 40 天前；tool 保留天数=30 → 它的 chat_entries 里 type='reasoning' 行立即删，type='tool' 行在关闭满 30 天后删，runs/tool/2026-10-01/task-abc/ 目录一起删。\n例：task-xyz 开着但 45 天没任何活动（归档空闲天数=30）→ 按归档处理：清它时间线上的 reasoning / tool 行；但它 agent_session_messages 里的当前会话一行不改，只有 retired_at 非空的历史行剥掉 reasoning part。\n例：昨天还在聊的会话 → 不动。",
+                },
                 defaultIntervalHours: config.retention.sweepIntervalHours,
                 initialDelayMs: 2 * 60 * 1000,
                 params: [
@@ -2058,6 +2071,17 @@ export async function createDiy2App(opts: {
                 id: 'debug-log-prune',
                 title: '调试产物清理',
                 desc: '按时间清 log/profile 与 log/request 里超过保留期的文件',
+                doc: {
+                    summary:
+                        '按时间清两类事后排查用的调试文件（只删文件，不动数据库）。超过保留天数的删；文件名认不出日期的一律留着。',
+                    targets: [
+                        '目录 <home>/log/profile/：文件名形如 cpu-<YYYY>-<MM>-<DD>T<hh>-<mm>-<ss>…cpuprofile，按文件名里的本地时间判，早于「保留天数」的删。',
+                        '目录 <home>/log/request/：按天分片的 <YYYY-MM-DD>.jsonl.zst 与 <YYYY-MM-DD>.idx.jsonl，该天 00:00 早于「保留天数」的整天删。',
+                        '不动：其它目录、认不出日期的文件名、数据库表。',
+                    ],
+                    example:
+                        '例：保留天数=7、今天 2026-12-18 → 删掉 cpu-2026-12-10T… 及更早的 profile、2026-12-10.jsonl.zst / .idx.jsonl 及更早的日期文件；2026-12-11 起留着。\n例：README.md / notes.txt 这种认不出日期的文件不动。',
+                },
                 defaultIntervalHours: 24,
                 params: [
                     { key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 },
@@ -2079,6 +2103,18 @@ export async function createDiy2App(opts: {
                 id: 'content-store-evict',
                 title: '正文仓滚动淘汰',
                 desc: '按体积预算滚动淘汰旧日期的请求正文、清久未引用的 blob（今天永远不删）',
+                doc: {
+                    summary:
+                        '给「请求正文仓」做体积预算：超预算就按整天从旧到新整份淘汰，并清掉很久没被读写的 blob。今天永远不删；不动数据库。',
+                    targets: [
+                        '计入体积：<home>/content/requests/<YYYY-MM-DD>.jsonl.zst（每请求一条 manifest 的 zstd 帧）与同目录 <day>.idx.jsonl（明文索引）；旧路径 <home>/log/request/<day>.jsonl.zst 与 <day>.idx.jsonl 一并计入。',
+                        '淘汰规则：上述文件总字节 >「体积预算」时，取非今天的最旧日期，整天删掉那两个文件，删到 ≤ 预算为止。',
+                        'blob：<home>/content/blobs/<sha前2位>/<sha>.zst（正文 / 附件的内容寻址块）——文件 mtime 超过「blob 保留天数」天没被读写就删。',
+                        '不动：当天的请求文件（哪怕今天自己超预算也只 warn）；预算内的日期一天都不删；数据库表。',
+                    ],
+                    example:
+                        '例：体积预算=5 GB，content/requests + log/request 合计 6.2 GB → 从最旧一天起整份删（如 content/requests/2026-11-03.jsonl.zst + 2026-11-03.idx.jsonl），删到 ≤5 GB 停；今天的文件不删。\n例：blob 保留天数=7 → content/blobs/ab/abcd….zst 超过 7 天没被读写就删；最近写过的留着。\n例：合计 3.8 GB（预算内）→ 无需淘汰（什么都没删）。',
+                },
                 defaultIntervalHours: 6,
                 params: [
                     {

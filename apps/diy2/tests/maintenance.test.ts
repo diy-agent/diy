@@ -271,4 +271,37 @@ describe('#136 系统维护任务调度器', () => {
         second.stop();
         first.stop();
     });
+
+    it('「这是啥」折叠说明（doc）：有写就原样带到行里，没写 = null', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'maintenance-'));
+        const doc = {
+            summary: '清什么',
+            targets: ['表 chat_entries：删 type=reasoning 行', '文件 <home>/runs/tool/<日期>/<chatId>/'],
+            example: '例：task-abc 关闭 40 天 → 删',
+        };
+        const tasks: MaintenanceTaskDef[] = [
+            {
+                id: 'with-doc',
+                title: '有说明',
+                desc: '',
+                defaultIntervalHours: 24,
+                defaultEnabled: false,
+                doc,
+                run: async () => ({ summary: 'ok' }),
+            },
+            {
+                id: 'no-doc',
+                title: '无说明',
+                desc: '',
+                defaultIntervalHours: 24,
+                defaultEnabled: false,
+                run: async () => ({ summary: 'ok' }),
+            },
+        ];
+        const scheduler = createMaintenanceScheduler({ home, tasks, log: silent });
+        await scheduler.start();
+        expect(scheduler.list()[0]?.doc).toEqual(doc);
+        expect(scheduler.list()[1]?.doc).toBeNull();
+        scheduler.stop();
+    });
 });

@@ -1407,6 +1407,13 @@ export const MaintenanceParamRowSchema = z.object({
     value: z.number().describe('当前生效值'),
 });
 
+/** 任务的「这是啥」折叠说明（summary / 操作对象 / 范例） */
+export const MaintenanceTaskDocSchema = z.object({
+    summary: z.string().describe('一段话：这条任务是干嘛的 / 边界（什么不摧）'),
+    targets: z.array(z.string()).describe('操作对象：表.字段 / 文件路径模式 / 判据（每条一行）'),
+    example: z.string().describe('具体范例（什么会被清 / 什么不动）'),
+});
+
 export const MaintenanceTaskRowSchema = z.object({
     id: z.string(),
     title: z.string(),
@@ -1420,6 +1427,7 @@ export const MaintenanceTaskRowSchema = z.object({
     progress: z.string().nullable().describe('运行中的进度一句话'),
     nextRunAt: z.number().nullable().describe('下次自动运行时刻（epoch ms）；未启用 = null'),
     params: z.array(MaintenanceParamRowSchema).describe('可配的淘汰参数（定义 + 当前值；没参数 = 空）'),
+    doc: MaintenanceTaskDocSchema.nullable().describe('「这是啥」折叠说明（动哪些表 / 路径 + 范例）；没写 = null'),
     lastRun: MaintenanceRunRecordSchema.nullable(),
     recentRuns: z.array(MaintenanceRunRecordSchema).describe('最近 N 次运行记录（新的在前）'),
 });
