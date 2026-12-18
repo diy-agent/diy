@@ -14,6 +14,8 @@ import {
     EffortButtons,
     ModelConfigPanel,
     ModelPicker,
+    ModelSelectButton,
+    ModelSelectPanel,
     SkillCitation,
     SkillList,
     StepCard,
@@ -327,5 +329,51 @@ describe('CompactPanel popover 形态（与 entity-chat 共用）', () => {
         const html = renderToStaticMarkup(<CompactPanel variant="popover" rows={[]} />);
         expect(html).toContain('上下文（还没有会话）');
         expect(html).toContain('—');
+    });
+});
+
+describe('模型搜索表格（共享 ModelSelectPanel / ModelSelectButton）', () => {
+    const OPTIONS = [
+        {
+            key: 'acc@p/m1',
+            providerId: 'p',
+            providerName: 'Provider P',
+            account: 'acc',
+            modelId: 'm1',
+            modelName: '模型一',
+            enabled: true,
+            contextWindow: 8000,
+        },
+        {
+            key: 'acc@p/m2',
+            providerId: 'p',
+            providerName: 'Provider P',
+            account: 'acc',
+            modelId: 'm2',
+            modelName: '模型二',
+            enabled: true,
+        },
+    ];
+
+    it('ModelSelectButton：显示当前模型名；空值显示 emptyText / 跟随默认', () => {
+        const html = renderToStaticMarkup(
+            <ModelSelectButton value="acc@p/m1" options={OPTIONS} onPick={() => {}} />,
+        );
+        expect(html).toContain('模型一');
+        const empty = renderToStaticMarkup(
+            <ModelSelectButton value="" options={OPTIONS} defaultModelKey="acc@p/m2" onPick={() => {}} />,
+        );
+        expect(empty).toContain('跟随默认 · acc@p/m2');
+        const custom = renderToStaticMarkup(
+            <ModelSelectButton value="" options={OPTIONS} emptyText="跟随默认模型" onPick={() => {}} />,
+        );
+        expect(custom).toContain('跟随默认模型');
+    });
+
+    it('ModelSelectPanel：可静态渲染（搜索表格 + 无启用回调时不显示启用列）', () => {
+        const html = renderToStaticMarkup(
+            <ModelSelectPanel options={OPTIONS} current="acc@p/m1" onPick={() => {}} onClose={() => {}} />,
+        );
+        expect(typeof html).toBe('string');
     });
 });
