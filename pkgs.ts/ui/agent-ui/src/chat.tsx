@@ -38,6 +38,8 @@ export interface AgentChatSlots {
     ask?(props: { item: AgentItem; answer(answer: AgentAskAnswer): Promise<void> }): ReactNode;
     /** notice 条目 */
     notice?(props: { item: AgentItem }): ReactNode;
+    /** error 条目（轮级 / 运行失败） */
+    error?(props: { item: AgentItem }): ReactNode;
     /** step 明细条目（执行视图） */
     step?(props: { item: AgentItem }): ReactNode;
     /** 压缩条目（type === 'compact'） */
@@ -110,6 +112,8 @@ function renderItem(
             );
         case 'notice':
             return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
+        case 'error':
+            return slots?.error !== undefined ? slots.error({ item }) : null;
         case 'step':
             return slots?.step !== undefined ? slots.step({ item }) : <StepDefault item={item} />;
         case 'compact':

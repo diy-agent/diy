@@ -45,3 +45,26 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - api 包（agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn）不 import diy2 域包（task/unit/entity-runtime/entity-chat）。
 - 域扩展（任务/需求账本/产物/作业/成本/工作方式/附件/回执）只能经 `Item.data` 扩展字段 + plugins/config 进共享组件。
 - 不做大爆炸重写：每阶段 diy2 行为不变、测试绿、CI pass 后再进下一阶段。
+
+## 阶段 1c 差距表（diy2 域能力 ↔ 共享组件）
+
+已接（`diy2ChatSlots` → `AgentChatShadcn` 槽位，数据从 `AgentItem.data` 取）：
+
+- chat：共享默认气泡（BotAvatar / 作者 / 时间 / 复制 / Markdown）
+- reasoning：`Diy2ReasoningCard`（data.chars 字数）
+- tool：`Diy2ToolCard`（args / result / output 预览 / state / durationMs / exitCode / error）
+- notice：job-done → `JobCard`；compact request/result → `CompactRequestCard` / `CompactResultCard`；其余 → 通知卡
+- error：`ErrorCard`（message / facts / modelKey；agent-ui 的 AgentChat 新增 `error` 槽位）
+
+尚未进共享组件（阶段 1d 前要补或留作槽位）：
+
+1. **时间线分组**：diy2 的 buildTimeline「一轮 = 一条 assistant，过程（思考/工具/压缩）收进 ProcessGroup」——共享 AgentChat 目前逐 item 平铺，没有按轮分组 / 过程折叠组。需共享组件加分组渲染（或 timeline slot）。
+2. **视图**：TraceLedger（执行视图）/ NextRequestView /「对话·执行」切换 —— AgentChatWorkspace 还没有 `views` 配置。
+3. **ask 卡**：diy2 的 AskRequest 在 ConversationState.asks/answered（不在 items）；agent-source 还没映射成 `type:'ask'` item；diy2 AskCard 依赖 drafts store（chatId/draftField）。
+4. **状态条 / 运行状态行**：ChatStatusBar / LiveStatusLine / queued 提示 —— workspace 有 status/composerAbove 位置，数据要从 snapshot 域状态（deliveries/asks/turns）取。
+5. **统计行 / 成本 / 作业 chip**：TurnFooter、CostChip、CostForecastChart、JobsChip。
+6. **Composer 域能力**：工作方式 chip（workModes）、@mention 候选、附件、PlusMenu —— 共享 AgentComposerShadcn 只有 skills slash 补全 + extras。
+7. **域标签**：OriginTag（跨房间来源）、ScopeBadge（可见性）、RequirementRefChip、CiteChip、链接跳转。
+8. **定位 / 跳转动作**：askJump、takeLocate（滚到某条并高亮）。
+9. **失败动作**：RetryButton（canManualRetry）、ErrorBar reload、loadMore（truncated 提示）。
+10. **底栏整体**：ComposerBar（ModelConfigChip + ContextPanel + 成本预估）+ Sidebar/ConversationBar（外壳）。

@@ -45,6 +45,9 @@ export {
     toDiy2AskAnswer,
 } from './agent-source';
 export type { Diy2AgentDeps } from './agent-source';
+export { Diy2AgentSurface, diy2AgentDeps } from './agent-surface';
+export type { Diy2AgentSurfaceProps } from './agent-surface';
+export { diy2ChatSlots } from './diy2-chat-kit';
 
 // ── 侧栏插槽 ──────────────────────────────────────────────────
 export { registerNavSource, unregisterNavSource, useNavSources } from './nav';
