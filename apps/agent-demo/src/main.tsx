@@ -110,6 +110,7 @@ function ChatWorkspace(): React.JSX.Element {
                                 value={currentModelKey}
                                 options={selectOptions}
                                 emptyText="跟随默认模型"
+                                displayName
                                 onPick={(key) => {
                                     void setModel({ modelKey: key });
                                 }}

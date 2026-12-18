@@ -580,6 +580,7 @@
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/ui-shadcn": "*",
+        "lucide-react": "^0.545.0",
         "react": "^19.3.1",
         "react-markdown": "^10.1.0",
         "remark-gfm": "^4.0.1",

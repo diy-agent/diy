@@ -356,8 +356,10 @@ describe('模型搜索表格（共享 ModelSelectPanel / ModelSelectButton）', 
     ];
 
     it('ModelSelectButton：显示当前模型名；空值显示 emptyText / 跟随默认', () => {
+        const raw = renderToStaticMarkup(<ModelSelectButton value="acc@p/m1" options={OPTIONS} onPick={() => {}} />);
+        expect(raw).toContain('acc@p/m1');
         const html = renderToStaticMarkup(
-            <ModelSelectButton value="acc@p/m1" options={OPTIONS} onPick={() => {}} />,
+            <ModelSelectButton value="acc@p/m1" options={OPTIONS} displayName onPick={() => {}} />,
         );
         expect(html).toContain('模型一');
         const empty = renderToStaticMarkup(

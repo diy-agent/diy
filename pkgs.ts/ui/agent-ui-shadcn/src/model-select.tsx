@@ -10,6 +10,17 @@
 import { ChevronDown, Columns3 } from 'lucide-react';
 import * as React from 'react';
 
+// ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致（抽离不改外观）
+const SIZE_10_5 = 'text-[10.5px]';
+// ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
+const SIZE_10 = 'text-[10px]';
+// ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
+const SIZE_11 = 'text-[11px]';
+// ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
+const MAX_H_54VH = 'max-h-[54vh]';
+// ui-token-ok: 与 entity-chat 原 ModelSelectPanel 字号 / 尺寸一致
+const MAX_W_280 = 'max-w-[280px]';
+
 import {
     Button,
     Dialog,
@@ -373,7 +384,7 @@ export function ModelSelectPanel({
                 return (
                     <>
                         <div className="truncate font-medium">{option.modelName}</div>
-                        <code className="text-xs text-muted-foreground">{option.modelId}</code>
+                        <code className={`${SIZE_10_5} text-muted-foreground`}>{option.modelId}</code>
                     </>
                 );
             case 'capability':
@@ -382,7 +393,7 @@ export function ModelSelectPanel({
                 return (
                     <div className="space-y-0.5">
                         <div>入 {modalText(option.capabilities?.inputs)}</div>
-                        <div className="text-xs text-muted-foreground">出 {modalText(option.capabilities?.outputs)}</div>
+                        <div className={`${SIZE_10} text-muted-foreground`}>出 {modalText(option.capabilities?.outputs)}</div>
                     </div>
                 );
             case 'account':
@@ -466,12 +477,12 @@ export function ModelSelectPanel({
                     </DropdownMenu>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">账号</span>
+                    <span className={`${SIZE_11} text-muted-foreground`}>账号</span>
                     <button
                         type="button"
                         aria-pressed={account === ''}
                         onClick={() => setAccount('')}
-                        className={`rounded-full border px-2 py-0.5 text-xs ${
+                        className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
                             account === ''
                                 ? 'border-ring bg-muted font-medium'
                                 : 'border-border text-muted-foreground hover:bg-muted/60'
@@ -485,7 +496,7 @@ export function ModelSelectPanel({
                             type="button"
                             aria-pressed={account === key}
                             onClick={() => setAccount(key)}
-                            className={`rounded-full border px-2 py-0.5 font-mono text-xs ${
+                            className={`rounded-full border px-2 py-0.5 font-mono ${SIZE_11} ${
                                 account === key
                                     ? 'border-ring bg-muted font-medium'
                                     : 'border-border text-muted-foreground hover:bg-muted/60'
@@ -497,14 +508,14 @@ export function ModelSelectPanel({
                 </div>
                 {modalOptions.length === 0 ? null : (
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-muted-foreground">输入模态</span>
+                        <span className={`${SIZE_11} text-muted-foreground`}>输入模态</span>
                         {modalOptions.map((modal) => (
                             <button
                                 key={modal}
                                 type="button"
                                 aria-pressed={modals.has(modal)}
                                 onClick={() => toggleModal(modal)}
-                                className={`rounded-full border px-2 py-0.5 text-xs ${
+                                className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
                                     modals.has(modal)
                                         ? 'border-ring bg-muted font-medium'
                                         : 'border-border text-muted-foreground hover:bg-muted/60'
@@ -517,7 +528,7 @@ export function ModelSelectPanel({
                             <button
                                 type="button"
                                 onClick={() => setModals(new Set())}
-                                className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/60"
+                                className={`rounded-full border border-border px-2 py-0.5 ${SIZE_11} text-muted-foreground hover:bg-muted/60`}
                             >
                                 清除
                             </button>
@@ -525,14 +536,14 @@ export function ModelSelectPanel({
                     </div>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">能力</span>
+                    <span className={`${SIZE_11} text-muted-foreground`}>能力</span>
                     {CAP_OPTIONS.map((cap) => (
                         <button
                             key={cap.key}
                             type="button"
                             aria-pressed={caps.has(cap.key)}
                             onClick={() => toggleCap(cap.key)}
-                            className={`rounded-full border px-2 py-0.5 text-xs ${
+                            className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
                                 caps.has(cap.key)
                                     ? 'border-ring bg-muted font-medium'
                                     : 'border-border text-muted-foreground hover:bg-muted/60'
@@ -545,13 +556,13 @@ export function ModelSelectPanel({
                         <button
                             type="button"
                             onClick={() => setCaps(new Set())}
-                            className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted/60"
+                            className={`rounded-full border border-border px-2 py-0.5 ${SIZE_11} text-muted-foreground hover:bg-muted/60`}
                         >
                             清除
                         </button>
                     )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className={`flex flex-wrap items-center gap-2 ${SIZE_11}`}>
                     <span className="text-muted-foreground">
                         共 {rows.length} 行 · 启用 {rows.filter((row) => row.enabled).length}
                     </span>
@@ -577,7 +588,7 @@ export function ModelSelectPanel({
                     ) : null}
                     {saving ? <span className="text-muted-foreground">写入中…</span> : null}
                     {error === undefined ? null : (
-                        <span className="max-w-64 truncate text-destructive" title={error}>
+                        <span className={`${MAX_W_280} truncate text-destructive`} title={error}>
                             {error}
                         </span>
                     )}
@@ -586,9 +597,9 @@ export function ModelSelectPanel({
                 {rows.length === 0 ? (
                     <p className="py-2 text-xs text-muted-foreground">没有匹配的模型 —— 放宽筛选，或先去配置页勾选模型。</p>
                 ) : (
-                    <div className="max-h-96 min-w-0 overflow-auto rounded-lg border border-border">
+                    <div className={`${MAX_H_54VH} min-w-0 overflow-auto rounded-lg border border-border`}>
                         <table className="w-max min-w-full text-left text-xs">
-                            <thead className="sticky top-0 bg-muted/80 text-xs text-muted-foreground backdrop-blur">
+                            <thead className={`sticky top-0 bg-muted/80 ${SIZE_11} text-muted-foreground backdrop-blur`}>
                                 <tr>
                                     {visible.map((column) => (
                                         <th
@@ -635,7 +646,7 @@ export function ModelSelectPanel({
                                                 } ${
                                                     column.key === 'model'
                                                         ? ''
-                                                        : 'text-xs text-muted-foreground'
+                                                        : `${SIZE_10_5} text-muted-foreground`
                                                 }`}
                                             >
                                                 {cell(option, column.key)}
@@ -663,6 +674,7 @@ export function ModelSelectButton({
     defaultModelKey = '',
     onPick,
     emptyText,
+    displayName = false,
 }: {
     value: string;
     options: readonly ModelSelectOption[];
@@ -670,6 +682,8 @@ export function ModelSelectButton({
     onPick: (key: string) => void;
     /** 空值时的文案。不传 = 「跟随默认 · 当前值」；传了就用它（默认模型配置页用「未设置」）*/
     emptyText?: string;
+    /** 非空时显示 modelName 而不是原 key（缺省保持 entity-chat 原样显示 key） */
+    displayName?: boolean;
 }) {
     const [open, setOpen] = React.useState(false);
     const defaultKey = defaultModelKey;
@@ -681,14 +695,16 @@ export function ModelSelectButton({
                 : defaultKey === ''
                   ? '跟随全局默认（还没配）'
                   : `跟随默认 · ${defaultKey}`
-            : (options.find((option) => option.key === value)?.modelName ?? value);
+            : displayName
+              ? (options.find((option) => option.key === value)?.modelName ?? value)
+              : value;
     return (
         <>
             <button
                 type="button"
                 onClick={() => setOpen(true)}
                 title={value === '' ? `跟随全局默认：${defaultKey === '' ? '还没配' : defaultKey}` : value}
-                className="max-w-full truncate rounded border border-border px-2 py-0.5 text-left font-mono text-xs hover:border-ring hover:bg-muted"
+                className={`max-w-full truncate rounded border border-border px-2 py-0.5 text-left font-mono ${SIZE_11} hover:border-ring hover:bg-muted`}
             >
                 {shown}
             </button>
