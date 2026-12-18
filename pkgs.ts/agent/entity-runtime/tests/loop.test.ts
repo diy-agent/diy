@@ -110,7 +110,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        const started = h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
+        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
         expect(started.ok).toBe(true);
         await waitFor(
             () =>
@@ -155,7 +155,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
             cwd: tmpdir(),
             mockStream: () => sayAndStop('我只说了一句话'),
         });
-        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
             15_000,
@@ -184,7 +184,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
@@ -206,7 +206,8 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect(h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X').ok).toBe(true);
+        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
+        expect(started.ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
@@ -249,5 +250,32 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 (item) => item.type === 'notice' && item.data.kind === 'loop-end' && item.data.outcome === 'blocked',
             ),
         ).toBe(true);
+    });
+
+    it('人发的 /loop 命令原文落时间线（quiet 不叫醒；与第 1 轮 notice 同 turn）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => loopReport({ status: 'blocked', summary: '停下' }),
+        });
+        const cmd = '/loop:dev-review 测试loop，运转2次输出日期停下';
+        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '测试loop，运转2次输出日期停下', cmd);
+        expect(started.ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
+            15_000,
+        );
+        const humanItems = h.items().filter((item) => item.type === 'chat' && item.author?.role === 'human');
+        // 命令原文保留（不加工），只在时间线里留痕：不额外叫醒一轮（模型只跑 1 次）
+        expect(humanItems).toHaveLength(1);
+        expect(humanItems[0]!.data.text).toBe(cmd);
+        expect(h.modelCalls.length).toBe(1);
+        // 与第 1 轮 notice 同一个 turn（界面把命令和第 1 轮并成一轮）
+        const firstNotice = notices(h, 'loop')[0]!;
+        expect(humanItems[0]!.turnId).toBe(firstNotice.turnId);
+        // 命令这条是 quiet（不按 @ 路由叫醒人），target 上留了给人看的回执
+        expect(humanItems[0]!.target.recipients).toEqual([]);
+        expect(humanItems[0]!.target.reason).toContain('已起循环');
     });
 });

@@ -33,6 +33,7 @@ import {
 import * as React from 'react';
 
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
+import { loopSlashItems } from '../../loopCommands';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
 import { WorkModeChip } from '../../components/WorkModeChip';
 import { applyWorkMode, loadWorkMode, saveWorkMode, type WorkModeState } from '../../workModes';
@@ -1469,7 +1470,9 @@ function Composer({
             // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
             skill,
         }));
-        return skillItems.filter((item) => fuzzyMatch(slashQuery, item.match));
+        // `/loop:<策略>`：宿主驱动的 while 循环（敲 `/loo` 就命中）；命令是纯文本，不是技能 chip
+        const loopItems = loopSlashItems(slashQuery, fuzzyMatch);
+        return [...skillItems.filter((item) => fuzzyMatch(slashQuery, item.match)), ...loopItems];
     }, [slashQuery, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     const slashListRef = React.useRef<HTMLUListElement | null>(null);
@@ -1508,6 +1511,14 @@ function Composer({
         if (skill !== null) {
             if (editor !== null) {
                 editor.insertSkill(skill[1]!, options.replace === true ? slashTokenLength : 0);
+            } else draft.setText(text);
+            return;
+        }
+        // `/loop:<策略> ` 是普通文本命令（不是技能 chip）：删掉末尾查询后插文本，用户接着写任务
+        const loop = /^\/loop:([a-z0-9-]+)\s*$/.exec(text);
+        if (loop !== null) {
+            if (editor !== null) {
+                editor.insertText(text, options.replace === true ? slashTokenLength : 0);
             } else draft.setText(text);
             return;
         }

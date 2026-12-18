@@ -95,13 +95,39 @@ export function $createSkillChipNode(text: string): SkillChipNode {
 export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
     insertSkill: (name: string, replaceTail?: number) => void;
-    /** 插纯文本（不是 chip 的命令） */
-    insertText: (text: string) => void;
+    /** 插纯文本（不是 chip 的命令；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度） */
+    insertText: (text: string, replaceTail?: number) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
     clear: () => void;
     focus: () => void;
     /** 现在文档里的文字（序列化口径 = 服务端收到的那串） */
     text: () => string;
+}
+
+/**
+ * 抹掉文档末尾正在敲的 `/…` 查询（replaceTail = 字符数）。
+ *
+ * 只啃末尾的普通文本节点，碰到 chip 就停 —— 前面写好的正文 / 已插入的标签不动。
+ * `/skill:`（chip）与 `/loop:`（纯文本命令）补全都靠它。
+ */
+function $stripTail(replaceTail: number): void {
+    if (replaceTail <= 0) return;
+    const root = $getRoot();
+    let remaining = replaceTail;
+    const nodes = root.getAllTextNodes();
+    for (let index = nodes.length - 1; index >= 0 && remaining > 0; index -= 1) {
+        const node = nodes[index];
+        if (node === undefined) continue;
+        // 查询不会跨过已有 chip 往前吃字；碰到 chip 就停，避免把前文啃掉
+        if (node instanceof SkillChipNode) break;
+        const text = node.getTextContent();
+        const take = Math.min(remaining, text.length);
+        if (take <= 0) continue;
+        const next = text.slice(0, text.length - take);
+        if (next === '') node.remove();
+        else node.setTextContent(next);
+        remaining -= take;
+    }
 }
 
 /** 把 handle 填进 ref（Lexical 的 editor 只能在组件内部拿到） */
@@ -121,23 +147,7 @@ function HandlePlugin({
                 editor.update(() => {
                     const root = $getRoot();
                     // 只抹掉末尾正在敲的命令查询，前面已经写好的正文 / 已插入的 chip 都保留
-                    if (replaceTail > 0) {
-                        let remaining = replaceTail;
-                        const nodes = root.getAllTextNodes();
-                        for (let index = nodes.length - 1; index >= 0 && remaining > 0; index -= 1) {
-                            const node = nodes[index];
-                            if (node === undefined) continue;
-                            // 查询不会跨过已有 chip 往前吃字；碰到 chip 就停，避免把前文啃掉
-                            if (node instanceof SkillChipNode) break;
-                            const text = node.getTextContent();
-                            const take = Math.min(remaining, text.length);
-                            if (take <= 0) continue;
-                            const next = text.slice(0, text.length - take);
-                            if (next === '') node.remove();
-                            else node.setTextContent(next);
-                            remaining -= take;
-                        }
-                    }
+                    $stripTail(replaceTail);
                     // 补全总是**追加在末尾**（输入框语义：人接着往下写）
                     root.selectEnd();
                     $insertNodes([$createSkillChipNode(`/skill:${name}`), $createTextNode(' ')]);
@@ -145,9 +155,10 @@ function HandlePlugin({
                 });
                 editor.focus();
             },
-            insertText: (text: string) => {
+            insertText: (text: string, replaceTail = 0) => {
                 editor.update(() => {
                     const root = $getRoot();
+                    $stripTail(replaceTail);
                     root.selectEnd();
                     $insertNodes([$createTextNode(text)]);
                     root.selectEnd();

@@ -853,6 +853,8 @@ export class BotRuntime {
         /** 谁发的：缺省 `human`（人的话，能并进当前轮就并）；系统消息传 `system` */
         kind?: MessageKind;
         quiet?: boolean;
+        /** `quiet` 时条目上那行回执（缺省 `quiet：只留痕，不叫醒`）—— `/loop:` 命令用「已起循环」 */
+        quietReason?: string;
         /**
          * 随消息带的附件（已落 blobs 的 ref）。
          *
@@ -888,6 +890,11 @@ export class BotRuntime {
          * 进了模型的上下文也不会混进 `chat`，而是落在 `notify:` 段（见 user-envelope.ts）。
          */
         notify?: NotifyItem;
+        /**
+         * 挂到已开好的回合（缺省按收件人算 / 新开一个）。
+         * 用于 `/loop:<策略> <任务>`：人发的命令原文要与第 1 轮 notice 同属一个 turn。
+         */
+        turn?: Turn;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -922,8 +929,11 @@ export class BotRuntime {
          */
         const turnOfRecipient = new Map<string, Turn>();
         for (const bot of recipients) turnOfRecipient.set(bot.id, this.turnFor(bot.id));
-        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）
-        const turn = turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
+        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）；调用方给了 turn 就用它
+        const turn =
+            input.turn ??
+            turnOfRecipient.get(recipients[0]?.id ?? '') ??
+            this.newTurn(participants[0]!.id);
         const now = this.deps.now?.() ?? Date.now();
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
@@ -942,7 +952,7 @@ export class BotRuntime {
                 how: 'mention',
                 text,
                 recipients: recipients.map((bot) => bot.id),
-                ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
+                ...(input.quiet === true ? { reason: input.quietReason ?? 'quiet：只留痕，不叫醒' } : {}),
             },
             data: {
                 text,
@@ -2901,14 +2911,33 @@ export class BotRuntime {
      * 第一轮与后续各轮走同一条投递（notice + pending delivery + session.post notify），
      * 与 `step_next` 同一条不变式：下一轮投递先落库、当前轮才结束（崩溃由 recover 接住）。
      */
-    startLoop(
+    async startLoop(
         botId: string,
         policyId: string,
         instruction: string,
-    ): { ok: true; round: number } | { ok: false; error: string } {
+        /** 人发的命令原文（`/loop:<策略> <任务>`）：落时间线给人看，不叫醒任何人 */
+        commandText?: string,
+    ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
-        if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
         const bot = this.botWithId(botId);
+        /*
+         * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
+         * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 human chat：
+         * `quiet` 只留痕不叫醒；挂进第 1 轮同一个 turn，界面把命令和第 1 轮并成一轮。
+         * 先落这条再判策略 / 房间状态：起不来时原话也照样看得见。
+         */
+        let turn: Turn | undefined;
+        if (bot !== undefined && commandText !== undefined && commandText.trim() !== '') {
+            turn = this.newTurn(bot.id);
+            await this.say({
+                text: commandText,
+                author: this.human,
+                quiet: true,
+                quietReason: '已起循环（由 /loop 接管，不叫醒普通轮）',
+                turn,
+            });
+        }
+        if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
         if (bot === undefined) return { ok: false, error: '成员不存在' };
         if (this.deps.store.chatStatusOf(this.id) !== 'active')
             return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
@@ -2923,14 +2952,21 @@ export class BotRuntime {
                 humanWatermark: this.deps.store.lastHumanChatAt(this.id),
             },
             step.instruction,
+            turn,
         );
         return { ok: true, round: 1 };
     }
 
     /** 把 loop 的一轮排进这个 bot 的队列（公告 notice + pending delivery + session.post notify） */
-    private enqueueLoopTurn(bot: Bot, loop: LoopTurnSnapshot, instruction: string): { turn: Turn; notice: Item } {
+    private enqueueLoopTurn(
+        bot: Bot,
+        loop: LoopTurnSnapshot,
+        instruction: string,
+        /** 第 1 轮可与「人发的命令」共用已开好的回合（不传则新开） */
+        presetTurn?: Turn,
+    ): { turn: Turn; notice: Item } {
         const botId = bot.id;
-        const turn = this.newTurn(botId);
+        const turn = presetTurn ?? this.newTurn(botId);
         const now = this.deps.now?.() ?? Date.now();
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
