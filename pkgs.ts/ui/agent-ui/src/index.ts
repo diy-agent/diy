@@ -32,6 +32,15 @@ export {
 export { useAgent, useAgentAction, useAgentState, type UseAgentResult } from './hooks';
 export { AgentChat, type AgentChatProps, type AgentChatSlots } from './chat';
 export {
+    buildAgentTimeline,
+    processSummaryOf,
+    textOfEntry,
+    type AgentProcessRun,
+    type AgentTimelineBlock,
+    type AgentTimelineEntry,
+    type AgentTimelineRole,
+} from './timeline';
+export {
     AgentComposer,
     isSubmitKey,
     useComposer,

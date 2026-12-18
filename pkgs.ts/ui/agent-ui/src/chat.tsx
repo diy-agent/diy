@@ -22,6 +22,11 @@ import type {
 import { AgentComposer } from './composer';
 import { getFenceRenderer, splitFences } from './fences';
 import { useAgent } from './hooks';
+import {
+    buildAgentTimeline,
+    processSummaryOf,
+    type AgentTimelineEntry,
+} from './timeline';
 
 export interface AgentChatSlots {
     /** 万能覆盖：接管一条条目的渲染（优先于按类型分发） */
@@ -48,6 +53,8 @@ export interface AgentChatSlots {
     composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
     /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
     skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
+    /** 「按轮分组」模式下每条轮次的外壳（`grouping: 'turns'` 时用；缺省包一层 div + 作者名） */
+    turn?(props: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode;
 }
 
 export interface AgentChatProps {
@@ -56,6 +63,13 @@ export interface AgentChatProps {
     placeholder?: string;
     /** chat 正文前是否带「作者：」前缀（缺省 true；有独立作者栏的皮肤可关掉） */
     showAuthorPrefix?: boolean;
+    /**
+     * 条目的排布：
+     *   · `flat`（缺省）= 逐 item 平铺；
+     *   · `turns` = 按轮（`data.turnId` + 作者）分组：同一轮的条目归一条消息，相邻的
+     *     思考 / 工具 / 压缩收进过程折叠组，文本正文直接露出。
+     */
+    grouping?: 'flat' | 'turns';
 }
 
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
@@ -64,12 +78,19 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
 
     return (
         <div className="agent-chat" data-running={running ? 'true' : 'false'}>
-            <div className="agent-chat-items">
-                {items.map((item) => (
-                    <div key={item.id} className="agent-chat-item" data-role={item.author?.role ?? 'unknown'} data-type={item.type}>
-                        {renderItem(item, slots, answerAsk, props.showAuthorPrefix !== false)}
-                    </div>
-                ))}
+            <div className="agent-chat-items" data-grouping={props.grouping ?? 'flat'}>
+                {props.grouping === 'turns'
+                    ? renderTurns(items, slots, answerAsk, props.showAuthorPrefix !== false)
+                    : items.map((item) => (
+                          <div
+                              key={item.id}
+                              className="agent-chat-item"
+                              data-role={item.author?.role ?? 'unknown'}
+                              data-type={item.type}
+                          >
+                              {renderItem(item, slots, answerAsk, props.showAuthorPrefix !== false)}
+                          </div>
+                      ))}
                 {streaming !== undefined && streaming !== '' ? (
                     <div className="agent-chat-streaming">{streaming}</div>
                 ) : null}
@@ -121,6 +142,64 @@ function renderItem(
         default:
             return null;
     }
+}
+
+/** 按轮分组渲染（`grouping: 'turns'`）：同一轮一条消息，过程收进过程折叠组，文本直接露出 */
+function renderTurns(
+    items: readonly AgentItem[],
+    slots: AgentChatSlots | undefined,
+    answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+    showAuthorPrefix: boolean,
+): ReactNode {
+    const entries = buildAgentTimeline(items);
+    return entries.map((entry) => {
+        const children = entry.blocks.map((block, index) => {
+            const key = `${entry.key}:${String(index)}`;
+            if (block.kind === 'process') {
+                return (
+                    <details key={key} className="agent-process-group" data-process-runs={block.runs.length}>
+                        <summary>{processSummaryOf(block.runs)}</summary>
+                        {block.runs.map((run) => (
+                            <div key={run.item.id} className="agent-process-item" data-run-kind={run.kind}>
+                                {renderItem(run.item, slots, answerAsk, false)}
+                            </div>
+                        ))}
+                    </details>
+                );
+            }
+            if (block.kind === 'text' && entry.role === 'assistant') {
+                return (
+                    <div key={key} className="agent-turn-text">
+                        <ChatBody item={block.item} slots={slots} showAuthorPrefix={false} />
+                    </div>
+                );
+            }
+            return (
+                <div key={key} className="agent-turn-block" data-block-kind={block.kind}>
+                    {renderItem(block.item, slots, answerAsk, showAuthorPrefix)}
+                </div>
+            );
+        });
+        return (
+            <div
+                key={entry.key}
+                className="agent-chat-item agent-chat-turn"
+                data-role={entry.role}
+                data-turn-id={entry.turnId}
+            >
+                {slots?.turn !== undefined ? (
+                    slots.turn({ entry, children })
+                ) : (
+                    <>
+                        {entry.role === 'assistant' && entry.author !== undefined ? (
+                            <div className="agent-turn-author">{entry.author.name}</div>
+                        ) : null}
+                        {children}
+                    </>
+                )}
+            </div>
+        );
+    });
 }
 
 function answerAskFor(

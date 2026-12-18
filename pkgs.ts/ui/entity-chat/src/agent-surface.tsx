@@ -68,7 +68,7 @@ export function Diy2AgentSurface(
     );
     return (
         <AgentProvider client={client} threadId={chatId}>
-            <AgentChatWorkspace slots={mergedSlots} {...rest} />
+            <AgentChatWorkspace grouping="turns" slots={mergedSlots} {...rest} />
         </AgentProvider>
     );
 }

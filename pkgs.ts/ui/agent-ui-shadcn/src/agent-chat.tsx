@@ -9,7 +9,13 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentSkillInfo, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
+import {
+    AgentChat,
+    textOfEntry,
+    type AgentChatProps,
+    type AgentChatSlots,
+    type AgentTimelineEntry,
+} from '@diy-agent/agent-ui';
 import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 import { BotAvatar, ChatTime } from './bot-avatar';
@@ -56,6 +62,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
             />
         ),
         skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
+        turn: ({ entry, children }) => <ChatTurn entry={entry}>{children}</ChatTurn>,
         ...props.slots,
     };
     return (
@@ -63,8 +70,40 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
             <AgentChat
                 slots={slots}
                 showAuthorPrefix={props.showAuthorPrefix ?? false}
+                {...(props.grouping === undefined ? {} : { grouping: props.grouping })}
                 {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
             />
+        </div>
+    );
+}
+
+/** 「按轮分组」模式的整条轮次外壳：助手消息 = 头像 + 名字 + 时间 + 复制 + 内容；其他只是包一层 */
+function ChatTurn({ entry, children }: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode {
+    const author = entry.author;
+    if (entry.role !== 'assistant') {
+        return (
+            <div className="group" data-role={entry.role}>
+                {children}
+            </div>
+        );
+    }
+    const text = textOfEntry(entry);
+    return (
+        <div className="group" data-role={author?.role ?? 'bot'} data-turn-id={entry.turnId}>
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={author} size={20} />
+                <span
+                    className="font-medium"
+                    style={author?.color === undefined ? undefined : { color: author.color }}
+                >
+                    {author?.name ?? 'bot'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                    <ChatTime at={entry.at} />
+                </span>
+                {text !== '' ? <CopyButton text={text} /> : null}
+            </div>
+            <div className="min-w-0 text-sm">{children}</div>
         </div>
     );
 }
