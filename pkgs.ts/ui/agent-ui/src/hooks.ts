@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import type {
     AgentAskAnswer,
     AgentAskRequest,
+    AgentContextState,
     AgentItem,
     AgentModelOption,
     AgentModelState,
@@ -35,6 +36,8 @@ export interface UseAgentResult {
     models: readonly AgentModelOption[];
     /** 可用技能清单（快照 skills；没有 = 空数组） */
     skills: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；宿主配置 provider 才有） */
+    context?: AgentContextState;
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
@@ -57,6 +60,7 @@ export function useAgent(): UseAgentResult {
         ...(conversation.model === undefined ? {} : { model: conversation.model }),
         models: conversation.model?.options ?? [],
         skills: conversation.skills ?? [],
+        ...(conversation.context === undefined ? {} : { context: conversation.context }),
         send,
         stop,
         answerAsk,

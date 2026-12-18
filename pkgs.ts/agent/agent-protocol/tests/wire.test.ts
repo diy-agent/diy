@@ -26,6 +26,7 @@ describe('agent-protocol', () => {
             { type: 'run.finished', runId: 'r1', reason: 'done', usage: { inputTokens: 10, outputTokens: 5 } },
             { type: 'model.changed', model: { modelKey: 'acc@p/m', reasoningEffort: 'high' } },
             { type: 'skill.loaded', name: 'demo', skill: { name: 'demo', desc: '演示技能', content: '正文' } },
+            { type: 'context.changed', context: { vars: { cwd: { path: '/tmp' } }, mounts: { 'skill:demo': {} } } },
         ];
         const text = events.map(encodeNdjson).join('');
         expect(text.split('\n').filter((line) => line !== '')).toHaveLength(events.length);
@@ -64,6 +65,7 @@ describe('agent-protocol', () => {
                 options: [{ modelKey: 'acc@p/m', provider: 'p', account: 'acc', model: 'm', efforts: ['low', 'high'] }],
             },
             skills: [{ name: 'demo', desc: '演示技能', source: 'custom' }],
+            context: { vars: { cwd: { path: '/tmp' } } },
         };
         expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot);
     });

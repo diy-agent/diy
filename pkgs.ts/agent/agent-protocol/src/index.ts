@@ -138,6 +138,15 @@ export interface AgentSkillContent extends AgentSkillInfo {
     content: string;
 }
 
+// ── 结构化上下文（vars / mounts；YAML 信封的 UI 视图）────────────
+
+export interface AgentContextState {
+    /** 变量树（vars 节；宿主按 provider 现算） */
+    vars?: Record<string, unknown>;
+    /** 挂载层（mounts 节；可挂载资源） */
+    mounts?: Record<string, unknown>;
+}
+
 // ── 命令（客户端 → 服务端）──────────────────────────────────────
 
 export type AgentCommand =
@@ -190,6 +199,7 @@ export type AgentEvent =
     | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
     | { type: 'model.changed'; model: AgentModelState }
     | { type: 'skill.loaded'; name: string; skill?: AgentSkillContent; error?: string }
+    | { type: 'context.changed'; context: AgentContextState }
     | { type: 'item'; item: AgentItem }
     | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
     | { type: 'run.failed'; runId: string; message: string };
@@ -208,6 +218,8 @@ export interface AgentSnapshot {
     model?: AgentModelState;
     /** 宿主提供的可用技能清单（没有 = 不可用） */
     skills?: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；宿主配置 provider 才有） */
+    context?: AgentContextState;
 }
 
 // ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──
