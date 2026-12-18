@@ -10,6 +10,10 @@
   - 工作目录：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）
   - 系统提示带 A2UI 1.0 围栏说明（`a2ui` / `a2ui-express` / `mermaid`）
 - `src/main.tsx`：`createHttpClient` + `<AgentProvider>`（`AgentChatShadcn` + 侧栏 `CompactPanel` / `AgentTracePanel`）
+- 存储策略（`storeConfig` / `modelStoreConfig`，可插拔）：
+  - 线程 store：`DEMO_STORE=memory`（缺省）/ `file`（`DEMO_STORE_DIR`，缺省 `run/agent-demo/store`）
+  - 模型 store：`DEMO_MODEL_STORE=file`（缺省 = 读 model.yaml）/ `static`（宿主注入）
+  - 自定义策略：`registerAgentStoreStrategy` / `registerAgentModelStoreStrategy` 后把对应 `kind` 写进配置
 
 ## 跑
 
