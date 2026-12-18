@@ -23,6 +23,7 @@
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
 import type { RawRequestSink, RunStopWhen } from '@diy-agent/agent';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -68,6 +69,15 @@ import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
 import type { TurnUsageTotal } from '@diy-agent/agent';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
+import {
+    commitSessionRepo,
+    ensureSessionRepo,
+    registerRepoNamespace,
+    repoBatchKey,
+    repoMountId,
+    REPO_MAIN_KEY,
+    REPO_NAMESPACE,
+} from './session-repo';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
 import type { AdoptImage, ChatToolsOptions, CompressHost, NextTurnOutcome, RunCodeHost } from './tool-host';
@@ -480,6 +490,8 @@ export class BotRuntime {
     private readonly output: ReturnType<typeof createOutputStore> | undefined;
     /** 可挂载上下文资源（u15）：namespace:key 注册表 + 当前挂载集；持久化在 `<home>/mounts/<房间>.json` */
     readonly mounts: MountLayer;
+    /** 会话自己的 git 仓根（`<任务目录>/repo`；没有任务目录回落 `<home>/session-repos/<房间>`）。#134 实验 */
+    private readonly repoBase: string | undefined;
 
     constructor(private readonly deps: BotRuntimeDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
@@ -514,6 +526,22 @@ export class BotRuntime {
                 cwd: deps.cwd,
                 skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
             });
+        }
+        // 会话仓（#134 实验）：`<任务目录>/repo/{main,batch-<号>}` 的目录全树挂进 vars.mounts
+        // （只列文件名、`.gitignore` 过滤；不改 system）。没 taskDir 回落数据根下的房间目录。
+        // 任务目录：spec.data.taskDir（chat.list 会抄这份只读字段）—— 没有就向库里要
+        // （tasks.create 回来的 spec 没有它；真源是任务目录派生，不靠调用方传）
+        const fromSpec = typeof deps.spec.data['taskDir'] === 'string' ? deps.spec.data['taskDir'].trim() : '';
+        const taskDir = fromSpec !== '' ? fromSpec : (deps.store.taskDirOf(this.id) ?? '');
+        this.repoBase =
+            taskDir !== ''
+                ? join(taskDir, 'repo')
+                : deps.home === undefined
+                  ? undefined
+                  : join(deps.home, 'session-repos', this.id.replace(/[^A-Za-z0-9._-]/g, '-'));
+        if (this.repoBase !== undefined) {
+            registerRepoNamespace(this.mounts, { base: this.repoBase, keys: () => this.repoKeys() });
+            this.syncSessionRepos();
         }
         // 公共日志从库里恢复（append-only，seq 接着走）
         this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
@@ -2197,6 +2225,46 @@ export class BotRuntime {
         return this.order;
     }
 
+    /** 此刻该有哪几个会话仓：主仓常驻 + 当前 active 批的批仓（没有 active 批就只有主仓） */
+    private repoKeys(): string[] {
+        const keys = [REPO_MAIN_KEY];
+        const active = this.deps.store.activeBatchOf(this.id);
+        if (active !== undefined) keys.push(repoBatchKey(active.id));
+        return keys;
+    }
+
+    /**
+     * 建出需要的会话仓并挂上（main 常挂；批仓跟着 active 批走）。
+     * 卸掉不再存在的批仓挂载（批已收 / 换批）—— 目录留在磁盘上，只是不再进上下文。
+     */
+    private syncSessionRepos(): void {
+        if (this.repoBase === undefined) return;
+        const keys = this.repoKeys();
+        for (const key of keys) {
+            const dir = join(this.repoBase, key);
+            if (!existsSync(dir)) ensureSessionRepo(dir);
+            const id = repoMountId(key);
+            if (!this.mounts.isMounted(id)) this.mounts.mount(id);
+        }
+        const wanted = new Set(keys.map(repoMountId));
+        for (const id of this.mounts.mounted()) {
+            if (id.startsWith(`${REPO_NAMESPACE}:`) && !wanted.has(id)) this.mounts.unmount(id);
+        }
+    }
+
+    /**
+     * 轮边界自动存档：把会话仓里这一轮写的东西 commit 掉（系统做，不靠模型记得）。
+     * `--no-gpg-sign` 是**会话仓的显式例外**（见 session-repo.ts 头注）：自动提交不能弹 pinentry。
+     */
+    private commitSessionRepos(turnId: string): void {
+        if (this.repoBase === undefined) return;
+        for (const key of this.repoKeys()) {
+            const dir = join(this.repoBase, key);
+            const result = commitSessionRepo(dir, `chore: auto-save ${turnId}`);
+            if (!result.ok) console.warn(`[session-repo] 自动存档失败 ${dir}: ${result.reason ?? ''}`);
+        }
+    }
+
     private ensureInit(): void {
         if (this.initialized) return;
         this.initialized = true;
@@ -2397,6 +2465,8 @@ export class BotRuntime {
                 return;
             }
             case 'turn.start':
+                // 新的一轮：批可能换了（新批 active）⇒ 把会话仓挂载对齐一次
+                this.syncSessionRepos();
                 this.deps.emit({
                     kind: 'turn.start',
                     botId: bot.id,
@@ -2455,6 +2525,8 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
+                // 轮边界自动存档：这一轮在会话仓里写的东西 commit 掉（失败只记日志，不影响收尾）
+                this.commitSessionRepos(event.result.turnId);
                 // `step_next` 连续计数：这一轮排过下一轮 ⇒ 链继续；没排（人说了一句 / 正常收尾 / 失败）⇒ 清零。
                 // 同一处收尾里先记后删：判据看的是「刚才这一轮的 turnId 有没有排过」
                 const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;

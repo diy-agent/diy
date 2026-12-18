@@ -384,6 +384,7 @@ export type CoreStore = Pick<
     | 'sessionJournal'
     | 'setDelivery'
     | 'setChatStatus'
+    | 'taskDirOf'
     | 'textOf'
     | 'turnSettlements'
 >;
