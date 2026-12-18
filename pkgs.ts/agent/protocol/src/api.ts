@@ -261,6 +261,27 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
+         * 找回被压缩掉的旧对话：按关键词 / 轮号 / seq 检索这个 bot 的会话消息（**含已折叠的退休行**）。
+         *
+         * 压缩只是把旧条目打上 `retired_at`（不删行，原文一直在 `agent_session_messages`）——
+         * 以前没有任何入口能读它们，压缩后只能翻 git / journal 猜状态。回片段（snippet），
+         * 按 seq 升序；缺省最近 20 条，最多 100。
+         */
+        sessionHistory: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: z.string().optional().describe('查哪个 bot 的会话（缺省 = 这个房间的 bot）'),
+                q: z.string().optional().describe('关键词（对 message 做 LIKE，大小写不敏感）'),
+                turnFrom: z.number().int().optional().describe('轮号下限（含）'),
+                turnTo: z.number().int().optional().describe('轮号上限（含）'),
+                seqFrom: z.number().int().optional().describe('会话行 seq 下限（含）'),
+                seqTo: z.number().int().optional().describe('会话行 seq 上限（含）'),
+                limit: z.number().int().min(1).max(100).optional().describe('最多几条（缺省 20，封顶 100）'),
+                includeRetired: z.boolean().optional().describe('含已折叠的退休行（缺省 true；false = 只看当前上下文）'),
+            },
+            output: Any,
+        }),
+        /**
          * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
          * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
          */
@@ -994,6 +1015,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 chat 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
+    'chat.sessionHistory': '压缩后找回旧历史：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',

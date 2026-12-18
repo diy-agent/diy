@@ -125,6 +125,8 @@ export interface CompactJournalDetail {
     summaryChars?: number;
     /** 摘要没成的原因（压缩本身仍生效） */
     summaryError?: string;
+    /** 摘要调用自己的用量（压缩本身的损耗） */
+    summaryUsage?: TokenUsage;
     budget?: { keepTurns: number };
     /**
      * 位置（见 `compaction.ts::CompactPosition`）。三个都可缺省 —— 条目可能没有 `seq` / `turn`。

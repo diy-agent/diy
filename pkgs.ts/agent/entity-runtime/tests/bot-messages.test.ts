@@ -88,6 +88,64 @@ describe('bot_messages（u256）', () => {
     });
 });
 
+describe('searchBotMessages：会话历史检索（含已折叠的退休行）', () => {
+    it('能按关键词搜回已折叠的旧行，按轮号过滤，includeRetired=false 只看当前上下文', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'bm-search-'));
+        const store = openStore(join(dir, 'diy2.db'));
+        try {
+            const botId = 'bot-s';
+            const journal = store.sessionJournal(botId);
+            const old = out('旧结论：压缩损耗出在摘要输入', 1);
+            const oldTool: TranscriptEntry = {
+                message: {
+                    role: 'tool',
+                    content: [
+                        {
+                            type: 'tool-result',
+                            toolCallId: 'c1',
+                            toolName: 'read',
+                            output: { type: 'text', value: '文件内容 compaction.ts' },
+                        },
+                    ],
+                },
+                origin: 'self',
+                turn: 1,
+            };
+            const tail = out('最新结论', 2);
+            journal.append([old, oldTool, tail]);
+            // 压缩：旧行标 retired（不删），活行只剩 note + 尾巴
+            journal.recordNote?.(note);
+            journal.commit({ turn: 2, collapsed: 2, entries: [note, tail], logSeqs: {} });
+
+            // 缺省包含退休行：旧行还在、带 retired 标记
+            const hit = store.searchBotMessages(botId, { q: '压缩损耗' });
+            expect(hit).toHaveLength(1);
+            expect(hit[0]?.retired).toBe(true);
+            expect(hit[0]?.turn).toBe(1);
+            expect(hit[0]?.role).toBe('assistant');
+            expect(hit[0]?.snippet).toContain('压缩损耗出在摘要输入');
+
+            // 工具结果的正文也能搜到
+            const toolHit = store.searchBotMessages(botId, { q: 'compaction.ts' });
+            expect(toolHit[0]?.snippet).toContain('compaction.ts');
+            expect(toolHit[0]?.role).toBe('tool');
+
+            // 轮号过滤（退休行也算：上面那条 turn 2 的重写尾巴 + 旧尾巴）
+            const byTurn = store.searchBotMessages(botId, { turnFrom: 2 });
+            expect(byTurn.length).toBeGreaterThan(0);
+            expect(byTurn.every((h) => h.turn === 2)).toBe(true);
+            expect(store.searchBotMessages(botId, { turnFrom: 3 })).toEqual([]);
+
+            // 只看当前上下文：旧行不在
+            const live = store.searchBotMessages(botId, { includeRetired: false });
+            expect(live.every((h) => !h.retired)).toBe(true);
+            expect(live.some((h) => h.snippet.includes('压缩损耗'))).toBe(false);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
     it('只导「最新 checkpoint + 之后的 append」，public→in / self→out / note→note', () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm-'));
