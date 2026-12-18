@@ -35,6 +35,8 @@ export interface MaintenanceRunSummary {
 export interface MaintenanceRunContext {
     /** 取消信号：「停止」或关服时触发；任务应在分片边界检查它 */
     readonly signal: AbortSignal;
+    /** 本次运行生效的任务参数（开跑那一刻的快照；见 `MaintenanceTaskDef.params`） */
+    readonly params: Readonly<Record<string, number>>;
     /** 系统此刻忙不忙（宿主注入：事件循环 lag / load） */
     isBusy(): boolean;
     /**
@@ -44,6 +46,31 @@ export interface MaintenanceRunContext {
     pause(): Promise<void>;
     /** 更新当前进度（页面看得见） */
     progress(text: string): void;
+}
+
+/**
+ * 任务可配的淘汰参数的声明（界面按它渲染输入框；值落在 maintenance.json 的 `params`）。
+ *
+ * 每条任务自己声明「淘汰几天 / 多少 GB 等」——调度器只管存与校验，不猜它们的含义。
+ */
+export interface MaintenanceParamDef {
+    /** 参数键（存盘 / RPC 用） */
+    readonly key: string;
+    /** 人看的名字（如「保留天数」） */
+    readonly label: string;
+    /** 单位（如「天」「GB」） */
+    readonly unit: string;
+    /** 缺省值（沿用原策略的缺省） */
+    readonly default: number;
+    /** 下限（含；缺省 0） */
+    readonly min?: number;
+    /** 上限（含；缺省不限） */
+    readonly max?: number;
+}
+
+export interface MaintenanceParamRow extends MaintenanceParamDef {
+    /** 当前生效值（maintenance.json 覆盖过就是覆盖值） */
+    readonly value: number;
 }
 
 export interface MaintenanceTaskDef {
@@ -56,6 +83,8 @@ export interface MaintenanceTaskDef {
     readonly defaultEnabled?: boolean;
     /** 启动后首次自动运行的延迟（毫秒，缺省 60_000） */
     readonly initialDelayMs?: number;
+    /** 可配的淘汰参数（如保留天数）；缺省 = 没有参数 */
+    readonly params?: readonly MaintenanceParamDef[];
     run(ctx: MaintenanceRunContext): Promise<MaintenanceRunSummary>;
 }
 
@@ -82,6 +111,8 @@ export interface MaintenanceTaskRow {
     readonly trigger: MaintenanceTrigger | null;
     readonly progress: string | null;
     readonly nextRunAt: number | null;
+    /** 可配参数（定义 + 当前值；界面按它渲染输入框） */
+    readonly params: MaintenanceParamRow[];
     readonly lastRun: MaintenanceRunRecord | null;
     /** 最近 N 次（新的在前） */
     readonly recentRuns: MaintenanceRunRecord[];
@@ -90,6 +121,8 @@ export interface MaintenanceTaskRow {
 export interface MaintenanceTaskConfig {
     readonly enabled?: boolean;
     readonly intervalHours?: number;
+    /** 参数覆盖（键见行里的 `params[].key`）；只给要改的那几个 */
+    readonly params?: Readonly<Record<string, number>>;
 }
 
 export interface MaintenanceLog {
@@ -146,6 +179,8 @@ interface TaskState {
     readonly def: MaintenanceTaskDef;
     enabled: boolean;
     intervalHours: number;
+    /** 当前生效的参数值（缺省来自 def.params；maintenance.json 覆盖） */
+    params: Record<string, number>;
     nextRunAt: number | null;
     /** 连续因忙让路了几次（跑到一次就清零） */
     deferredCount: number;
@@ -193,6 +228,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
             def,
             enabled: def.defaultEnabled !== false,
             intervalHours: def.defaultIntervalHours,
+            params: Object.fromEntries((def.params ?? []).map((p) => [p.key, p.default] as const)),
             nextRunAt: null,
             deferredCount: 0,
             live: null,
@@ -218,7 +254,11 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
     const persistConfig = (): void => {
         const tasks: Record<string, MaintenanceTaskConfig> = {};
         for (const state of states.values()) {
-            tasks[state.def.id] = { enabled: state.enabled, intervalHours: state.intervalHours };
+            tasks[state.def.id] = {
+                enabled: state.enabled,
+                intervalHours: state.intervalHours,
+                ...(state.def.params !== undefined && state.def.params.length > 0 ? { params: { ...state.params } } : {}),
+            };
         }
         enqueueWrite(configFile, `${JSON.stringify({ tasks }, null, 2)}\n`);
     };
@@ -249,6 +289,9 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
         timer.unref();
     };
 
+    const paramRowsOf = (state: TaskState): MaintenanceParamRow[] =>
+        (state.def.params ?? []).map((p) => ({ ...p, value: state.params[p.key] ?? p.default }));
+
     const rowOf = (state: TaskState): MaintenanceTaskRow => {
         const runs = state.runs;
         return {
@@ -263,6 +306,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
             trigger: state.live?.trigger ?? null,
             progress: state.live?.progress ?? null,
             nextRunAt: state.enabled ? state.nextRunAt : null,
+            params: paramRowsOf(state),
             lastRun: runs.length > 0 ? (runs[runs.length - 1] ?? null) : null,
             recentRuns: [...runs].reverse(),
         };
@@ -292,6 +336,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
         let busySpent = 0;
         const ctx: MaintenanceRunContext = {
             signal: abort.signal,
+            params: { ...state.params },
             isBusy,
             progress: (text: string) => {
                 if (state.live?.id === id) state.live.progress = text;
@@ -400,6 +445,16 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
                     if (typeof cfg.intervalHours === 'number' && Number.isFinite(cfg.intervalHours) && cfg.intervalHours > 0) {
                         state.intervalHours = Math.round(cfg.intervalHours * 100) / 100;
                     }
+                    // 参数值：只认声明过的键，越界 / 非数字忽略（坏配置回到缺省）
+                    if (cfg.params !== undefined && typeof cfg.params === 'object') {
+                        for (const [key, value] of Object.entries(cfg.params)) {
+                            const def = (state.def.params ?? []).find((p) => p.key === key);
+                            if (def === undefined || typeof value !== 'number' || !Number.isFinite(value)) continue;
+                            if (value < (def.min ?? 0)) continue;
+                            if (def.max !== undefined && value > def.max) continue;
+                            state.params[key] = value;
+                        }
+                    }
                 }
             } catch {
                 /* 没有配置文件 / 坏了：用缺省 */
@@ -445,12 +500,40 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
         async setConfig(id: string, patch: MaintenanceTaskConfig): Promise<MaintenanceTaskRow> {
             const state = stateOf(id);
             const at = now();
-            // 先校验再改状态：非法周期不把 enabled 改到一半
+            // 先校验再改状态：非法的任何一项都不往参数 / 开关 / 周期上落一半
             if (patch.intervalHours !== undefined) {
                 if (!Number.isFinite(patch.intervalHours) || patch.intervalHours <= 0) {
                     throw new Error(`周期必须是正数（小时）：${String(patch.intervalHours)}`, {
                         cause: { code: 'maintenance/invalid-interval' },
                     });
+                }
+            }
+            const paramPatch: Array<[string, number]> = [];
+            if (patch.params !== undefined) {
+                for (const [key, value] of Object.entries(patch.params)) {
+                    const def = (state.def.params ?? []).find((p) => p.key === key);
+                    if (def === undefined) {
+                        throw new Error(`维护任务 ${id} 没有参数：${key}`, {
+                            cause: { code: 'maintenance/unknown-param' },
+                        });
+                    }
+                    if (typeof value !== 'number' || !Number.isFinite(value)) {
+                        throw new Error(`${def.label}必须是数字：${String(value)}`, {
+                            cause: { code: 'maintenance/invalid-param' },
+                        });
+                    }
+                    const min = def.min ?? 0;
+                    if (value < min) {
+                        throw new Error(`${def.label}不能小于 ${String(min)}：${String(value)}`, {
+                            cause: { code: 'maintenance/invalid-param' },
+                        });
+                    }
+                    if (def.max !== undefined && value > def.max) {
+                        throw new Error(`${def.label}不能大于 ${String(def.max)}：${String(value)}`, {
+                            cause: { code: 'maintenance/invalid-param' },
+                        });
+                    }
+                    paramPatch.push([key, value]);
                 }
             }
             if (patch.enabled !== undefined) {
@@ -467,6 +550,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
                 state.intervalHours = Math.round(patch.intervalHours * 100) / 100;
                 if (state.enabled) state.nextRunAt = at + intervalMsOf(state.intervalHours);
             }
+            for (const [key, value] of paramPatch) state.params[key] = value;
             persistConfig();
             armTimer();
             return rowOf(state);

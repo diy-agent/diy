@@ -1088,7 +1088,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
     'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
-    'maintenance.config': '改维护任务的开关 / 周期（写盘）',
+    'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
 
@@ -1396,6 +1396,17 @@ export const MaintenanceRunRecordSchema = z.object({
     stats: z.record(z.string(), z.number()).optional().describe('结构化数字（处理条数等）'),
 });
 
+/** 任务可配的淘汰参数（定义 + 当前值；界面按 label/unit 渲染输入框） */
+export const MaintenanceParamRowSchema = z.object({
+    key: z.string().describe('参数键（config 时放回 params 的键）'),
+    label: z.string().describe('人看的名字（如「保留天数」）'),
+    unit: z.string().describe('单位（如「天」「GB」）'),
+    default: z.number().describe('缺省值'),
+    min: z.number().optional().describe('下限（含）'),
+    max: z.number().optional().describe('上限（含）'),
+    value: z.number().describe('当前生效值'),
+});
+
 export const MaintenanceTaskRowSchema = z.object({
     id: z.string(),
     title: z.string(),
@@ -1408,6 +1419,7 @@ export const MaintenanceTaskRowSchema = z.object({
     trigger: MaintenanceTriggerSchema.nullable(),
     progress: z.string().nullable().describe('运行中的进度一句话'),
     nextRunAt: z.number().nullable().describe('下次自动运行时刻（epoch ms）；未启用 = null'),
+    params: z.array(MaintenanceParamRowSchema).describe('可配的淘汰参数（定义 + 当前值；没参数 = 空）'),
     lastRun: MaintenanceRunRecordSchema.nullable(),
     recentRuns: z.array(MaintenanceRunRecordSchema).describe('最近 N 次运行记录（新的在前）'),
 });
@@ -1432,6 +1444,10 @@ export const maintenanceApi = RpcSchema.group({
                 id: Id.describe('维护任务 id'),
                 enabled: z.boolean().optional().describe('是否按周期自动运行'),
                 intervalHours: z.number().positive().optional().describe('周期（小时）'),
+                params: z
+                    .record(z.string(), z.number())
+                    .optional()
+                    .describe('淘汰参数覆盖（键见 list 行的 params；只给要改的那几个）'),
             },
             output: z.object({ task: MaintenanceTaskRowSchema }),
         }),
