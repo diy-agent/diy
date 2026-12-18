@@ -141,7 +141,7 @@ type RowKind = 'turn' | 'user' | 'request' | 'tool' | 'compact';
  * `kind` 不直接等于 span 名：**一次 `diy2.llm.request` 就是人眼里的一行「模型请求」**，
  * 而不是「llm span + 它的 8 个属性」。把 span 翻译成人话是这一层的职责。
  */
-interface LedgerRow {
+export interface LedgerRow {
     kind: RowKind;
     /** 主标题（人话） */
     title: string;
@@ -441,7 +441,7 @@ function compactRowOf(span: RecentSpan): LedgerRow {
 }
 
 /** 一轮的账本 */
-interface LedgerTurn {
+export interface LedgerTurn {
     turnId: string;
     /** 这一轮的起点（`diy2.turn` 的开始时间）；缺 turn span 时退回最早一条 */
     at: string;
@@ -1161,24 +1161,25 @@ function SystemReconcile({
 function RequestDiffBody({
     raw,
     previousRaw,
+    hasPrevious,
     detail,
-    previousSeq,
 }: {
     raw: { data?: RawRequestView; reason?: string };
     previousRaw: { data?: RawRequestView; reason?: string };
+    /** 有没有上一步请求可以比较（同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次） */
+    hasPrevious: boolean;
     detail: InspectRequestView | undefined;
-    previousSeq: number | undefined;
 }): React.JSX.Element {
     if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
     if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
     // 有上一步时，上一步的正文也拉一次：两者都到齐再 diff（否则会先闪一帧单栏）
-    const expectPrevious = previousSeq !== undefined && previousSeq >= 2;
+    const expectPrevious = hasPrevious;
     if (expectPrevious && previousRaw.data === undefined && previousRaw.reason === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
     }
     const shape = shapeOfRawBody(raw.data.body);
     return (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex h-full min-h-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                 <span>
                     {raw.data.method} {raw.data.url}
@@ -1202,18 +1203,32 @@ function RequestDiffBody({
                     上一步正文拿不到（{previousRaw.reason}），下面只显示本步全文。
                 </div>
             ) : null}
+            {hasPrevious ? null : (
+                <div className="text-xs text-muted-foreground">
+                    这是这个会话的第一次模型请求，没有上一步可比较，下面显示本步全文。
+                </div>
+            )}
             <EditorDiff
                 before={previousRaw.data?.body}
                 after={raw.data.body}
                 format={YAML_DIFF_FORMAT}
-                height="max-h-112"
+                height="min-h-0 flex-1"
                 empty="（请求体是空的）"
             />
         </div>
     );
 }
 
-function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
+function RowDetail({
+    row,
+    turnId,
+    previousRequest,
+}: {
+    row: LedgerRow;
+    turnId: string;
+    /** 上一步模型请求（差异页签的基线）：同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次 */
+    previousRequest: { turnId: string; seq: number } | undefined;
+}): React.JSX.Element {
     const panes = panesOf(row.kind);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
     const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
@@ -1223,9 +1238,12 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const raw = useRawRequest(turnId, row.requestIndex, pane === 'diff' && row.kind === 'request');
-    // 上一步的请求正文做并排 diff（同轮前一次请求；seq 1 没有上一步）
-    const previousSeq = row.requestIndex === undefined || row.requestIndex < 2 ? undefined : row.requestIndex - 1;
-    const previousRaw = useRawRequest(turnId, previousSeq, pane === 'diff' && row.kind === 'request');
+    // 上一步请求的正文做并排 diff（同轮前一次；本步是这一轮第 1 次时是上一轮最后一次）
+    const previousRaw = useRawRequest(
+        previousRequest?.turnId ?? turnId,
+        previousRequest?.seq,
+        pane === 'diff' && row.kind === 'request',
+    );
 
     const bodyOf = (): React.JSX.Element => {
         if (pane === 'overview') return <AttrList attrs={row.attrs} />;
@@ -1267,8 +1285,8 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                 <RequestDiffBody
                     raw={raw}
                     previousRaw={previousRaw}
+                    hasPrevious={previousRequest !== undefined}
                     detail={detail}
-                    previousSeq={row.requestIndex}
                 />
             );
         }
@@ -1323,7 +1341,17 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                     ))}
                 </div>
             ) : null}
-            <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{bodyOf()}</div>
+            {/* 「差异」页签的编辑器要自己撑满并内部滚（外面不能再 overflow-auto，否则高度是内容高度、
+                编辑器不会滚）；其余页签仍是整页滚动 */}
+            <div
+                className={
+                    pane === 'diff'
+                        ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-2'
+                        : 'min-h-0 flex-1 overflow-auto px-3 py-2'
+                }
+            >
+                {bodyOf()}
+            </div>
         </div>
     );
 }
@@ -1361,6 +1389,33 @@ export interface LedgerEntry {
 /** 行的稳定键：轮 + 行下标（跨排序不变，抽屉与焦点还原都靠它） */
 export function keyOfEntry(entry: LedgerEntry): string {
     return `${entry.turnId}#${String(entry.rowIndex)}`;
+}
+
+/**
+ * 「差异」页签的**上一步请求**（基线）：同轮前一次请求；
+ * 本步是这一轮的第 1 次时，退到上一轮（更老的那一轮）最后一次请求 ——
+ * 否则一轮只发一次请求的对话里，差异页永远只有单栏、没有比较。
+ * `turns` 是**新→旧**（与 `ledgerEntriesOf` 同一份输入）。
+ */
+export function previousRequestOf(
+    turns: readonly LedgerTurn[],
+    turnId: string,
+    row: LedgerRow,
+): { turnId: string; seq: number } | undefined {
+    if (row.kind !== 'request' || row.requestIndex === undefined) return undefined;
+    const at = turns.findIndex((turn) => turn.turnId === turnId);
+    if (at < 0) return undefined;
+    if (row.requestIndex >= 2) return { turnId, seq: row.requestIndex - 1 };
+    for (let index = at + 1; index < turns.length; index += 1) {
+        const older = turns[index]!;
+        let last: number | undefined;
+        for (const candidate of older.rows) {
+            if (candidate.kind !== 'request' || candidate.requestIndex === undefined) continue;
+            if (last === undefined || candidate.requestIndex > last) last = candidate.requestIndex;
+        }
+        if (last !== undefined) return { turnId: older.turnId, seq: last };
+    }
+    return undefined;
 }
 
 /** 轮（新→旧）→ 表格行（老→新，轮内按发生顺序） */
@@ -1944,6 +1999,13 @@ export function TraceLedger({
         () => entries.find((entry) => keyOfEntry(entry) === selectedKey),
         [entries, selectedKey],
     );
+    const previousRequest = React.useMemo(
+        () =>
+            activeEntry === undefined
+                ? undefined
+                : previousRequestOf(turns, activeEntry.turnId, activeEntry.row),
+        [turns, activeEntry],
+    );
 
     /**
      * 刚因为「点到面板外」被关掉的那一行 + 时刻。
@@ -2097,6 +2159,7 @@ export function TraceLedger({
                             key={selectedKey ?? ''}
                             row={activeEntry.row}
                             turnId={activeEntry.turnId}
+                            previousRequest={previousRequest}
                         />
                     )}
                 </SheetContent>

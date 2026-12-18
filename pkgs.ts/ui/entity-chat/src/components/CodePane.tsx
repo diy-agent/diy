@@ -12,8 +12,8 @@
 
 import { yaml } from '@codemirror/lang-yaml';
 import { defaultHighlightStyle, foldEffect, foldGutter, foldService, foldedRanges, syntaxHighlighting, unfoldEffect } from '@codemirror/language';
-import { MergeView } from '@codemirror/merge';
-import { EditorState, type Extension, type StateEffect } from '@codemirror/state';
+import { Chunk, MergeView, unifiedMergeView } from '@codemirror/merge';
+import { EditorState, Text, type Extension, type StateEffect } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
 import * as React from 'react';
 
@@ -83,6 +83,89 @@ const cmTheme = EditorView.theme({
         padding: '0 4px',
     },
 });
+
+/**
+ * 变更概览（VS Code 滚动条上的彩色标记）：整份新文档里哪几行变了，
+ * 不用滚到那儿也能看出分布。`top` / `height` 是 0~1 的纵向比例。
+ */
+export interface ChangeMark {
+    top: number;
+    height: number;
+    kind: 'added' | 'deleted' | 'modified';
+    /** 新文档里的行号（1 起）：点色块就滚到这一行 */
+    line: number;
+}
+
+const EMPTY_MARKS: readonly ChangeMark[] = [];
+
+/** 用与新文本同一套 diff 配置（timeout 300 / scanLimit 500）算变更概览 */
+export function changeMarksOf(before: string, after: string): readonly ChangeMark[] {
+    const a = Text.of(before.split('\n'));
+    const b = Text.of(after.split('\n'));
+    let chunks: readonly Chunk[];
+    try {
+        chunks = Chunk.build(a, b, { timeout: 300, scanLimit: 500 });
+    } catch {
+        return EMPTY_MARKS;
+    }
+    const total = Math.max(1, b.lines);
+    const lineOf = (pos: number): number => b.lineAt(Math.max(0, Math.min(pos, b.length))).number;
+    const marks: ChangeMark[] = [];
+    for (const chunk of chunks) {
+        const fromLine = lineOf(chunk.fromB);
+        const toLine = chunk.toB > chunk.fromB ? lineOf(chunk.endB) : fromLine;
+        const added = chunk.fromA === chunk.toA;
+        const deleted = chunk.fromB === chunk.toB;
+        marks.push({
+            top: ((fromLine - 1) / total) * 100,
+            height: Math.max(0.6, ((toLine - fromLine + 1) / total) * 100),
+            kind: added ? 'added' : deleted ? 'deleted' : 'modified',
+            line: fromLine,
+        });
+    }
+    return marks;
+}
+
+const MARK_CLASS: Record<ChangeMark['kind'], string> = {
+    added: 'bg-emerald-500/80',
+    deleted: 'bg-red-500/80',
+    modified: 'bg-amber-500/80',
+};
+
+const MARK_LABEL: Record<ChangeMark['kind'], string> = {
+    added: '新增',
+    deleted: '删除',
+    modified: '修改',
+};
+
+/** 右侧窄条：把变更位置按文档比例画成色块，点一下滚到那儿 */
+function ChangeOverview({
+    marks,
+    onJump,
+}: {
+    marks: readonly ChangeMark[];
+    onJump: (line: number) => void;
+}): React.JSX.Element | null {
+    if (marks.length === 0) return null;
+    return (
+        <div
+            data-cm-overview
+            className="pointer-events-none absolute inset-y-0 right-0 z-20 w-2"
+            aria-label="变更概览"
+        >
+            {marks.map((mark, index) => (
+                <button
+                    key={`${String(mark.line)}-${String(index)}`}
+                    type="button"
+                    title={`${MARK_LABEL[mark.kind]}（第 ${String(mark.line)} 行）· 点击滚到此处`}
+                    onClick={() => onJump(mark.line)}
+                    className={`pointer-events-auto absolute right-0 w-2 rounded-sm ${MARK_CLASS[mark.kind]}`}
+                    style={{ top: `${String(mark.top)}%`, height: `${String(mark.height)}%` }}
+                />
+            ))}
+        </div>
+    );
+}
 
 function baseExtensions(yamlMode: boolean): Extension[] {
     return [
@@ -208,12 +291,42 @@ export function SideBySideDiff({
 }): React.JSX.Element {
     const host = React.useRef<HTMLDivElement | null>(null);
     const mergeRef = React.useRef<MergeView | null>(null);
+    /** 右栏视图（只看右侧时 = 唯一那栏）：点击概览色块时滚它 */
+    const viewRef = React.useRef<EditorView | null>(null);
     const same = before === after;
+    const marks = React.useMemo(() => (same ? EMPTY_MARKS : changeMarksOf(before, after)), [before, after, same]);
 
     React.useEffect(() => {
         if (same) return;
         const parent = host.current;
         if (parent === null) return;
+        if (rightOnly) {
+            // 只看右侧 = 单编辑器 + unifiedMergeView（只排新文本，插入/修改高亮、删除段照旧标出）。
+            // 不能靠隐藏 MergeView 的左栏：两栏的滚动同步还开着，隐藏侧 scrollTop 恒为 0，
+            // 滚右栏会被同步回顶部（「无法滚动、自动回滚」）。
+            const view = new EditorView({
+                state: EditorState.create({
+                    doc: after,
+                    extensions: [
+                        ...baseExtensions(yamlMode),
+                        unifiedMergeView({
+                            original: before,
+                            highlightChanges: true,
+                            gutter: true,
+                            mergeControls: false,
+                            collapseUnchanged: { margin: 3, minSize: 4 },
+                            diffConfig: { timeout: 300, scanLimit: 500 },
+                        }),
+                    ],
+                }),
+                parent,
+            });
+            viewRef.current = view;
+            return () => {
+                viewRef.current = null;
+                view.destroy();
+            };
+        }
         const merge = new MergeView({
             a: { doc: before, extensions: baseExtensions(yamlMode) },
             b: { doc: after, extensions: baseExtensions(yamlMode) },
@@ -226,27 +339,29 @@ export function SideBySideDiff({
         merge.dom.style.height = '100%';
         merge.dom.style.width = '100%';
         mergeRef.current = merge;
+        viewRef.current = merge.b;
         return () => {
             mergeRef.current = null;
+            viewRef.current = null;
             merge.destroy();
         };
-    }, [before, after, yamlMode, same]);
-
-    // 「只看右侧」：把 MergeView 的左栏隐藏、右栏 flex 自然铺满全宽 ——
-    // 不重建编辑器，diff 高亮 / 未变行折叠 / 滚动同步全部保留。
-    React.useEffect(() => {
-        const merge = mergeRef.current;
-        if (merge === null) return;
-        const wrapA = merge.a.dom.parentElement;
-        if (wrapA !== null) wrapA.style.display = rightOnly ? 'none' : '';
-    }, [rightOnly, before, after, yamlMode, same]);
+    }, [before, after, yamlMode, same, rightOnly]);
 
     React.useEffect(() => {
+        const view = viewRef.current;
+        if (view !== null) applyFoldLevel(view, foldLevel);
         const merge = mergeRef.current;
         if (merge === null) return;
         applyFoldLevel(merge.a, foldLevel);
         applyFoldLevel(merge.b, foldLevel);
-    }, [foldLevel, before, after, yamlMode, same]);
+    }, [foldLevel, before, after, yamlMode, same, rightOnly]);
+
+    const jumpToLine = React.useCallback((lineNo: number) => {
+        const view = viewRef.current;
+        if (view === null) return;
+        const line = view.state.doc.line(Math.max(1, Math.min(lineNo, view.state.doc.lines)));
+        view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+    }, []);
 
     if (same) {
         return <div className="py-1 text-xs text-muted-foreground">两侧文本逐行相同（没有实质变化）。</div>;
@@ -254,9 +369,10 @@ export function SideBySideDiff({
     return (
         <div
             data-cm-pane={rightOnly ? 'right-only' : 'diff'}
-            className={`flex min-h-0 flex-col overflow-hidden rounded-md border border-border/60 bg-background ${height}`}
+            className={`relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border/60 bg-background ${height}`}
         >
-            <div ref={host} className={`h-full w-full min-h-0 flex-1 ${height}`} />
+            <div ref={host} className="h-full w-full min-h-0 flex-1" />
+            <ChangeOverview marks={marks} onJump={jumpToLine} />
         </div>
     );
 }

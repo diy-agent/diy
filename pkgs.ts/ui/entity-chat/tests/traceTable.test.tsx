@@ -20,9 +20,12 @@ import {
     ledgerEntriesOf,
     LedgerTable,
     nextSelection,
+    previousRequestOf,
     sortLedgerEntries,
     toolRowOf,
     type LedgerEntry,
+    type LedgerRow,
+    type LedgerTurn,
 } from '../src/components/TraceLedger';
 
 function entryOf(overrides: {
@@ -379,5 +382,39 @@ describe('C 工具行：与对话页同一句（intent 优先，其次命令/路
             }),
         );
         expect(row.subtitle ?? '').not.toContain('{"command"');
+    });
+});
+
+describe('上一步模型请求（差异页签基线）', () => {
+    const requestRow = (requestIndex: number): LedgerRow =>
+        ({
+            kind: 'request',
+            title: '模型请求',
+            at: '2026-12-18T10:00:00',
+            failed: false,
+            metrics: [],
+            attrs: {},
+            requestIndex,
+        }) as LedgerRow;
+    const turnOf = (turnId: string, requests: number[]): LedgerTurn => ({
+        turnId,
+        at: '2026-12-18T10:00:00',
+        failed: false,
+        rows: requests.map(requestRow),
+    });
+
+    it('同轮第 2 次请求 → 同轮第 1 次', () => {
+        const turns = [turnOf('t2', [1, 2]), turnOf('t1', [1])];
+        expect(previousRequestOf(turns, 't2', requestRow(2))).toEqual({ turnId: 't2', seq: 1 });
+    });
+
+    it('本轮第 1 次请求 → 上一轮最后一次请求（一轮只发一次也能比较）', () => {
+        const turns = [turnOf('t2', [1]), turnOf('t1', [1, 2])];
+        expect(previousRequestOf(turns, 't2', requestRow(1))).toEqual({ turnId: 't1', seq: 2 });
+    });
+
+    it('会话的第一次请求 → 没有上一步', () => {
+        const turns = [turnOf('t1', [1])];
+        expect(previousRequestOf(turns, 't1', requestRow(1))).toBeUndefined();
     });
 });

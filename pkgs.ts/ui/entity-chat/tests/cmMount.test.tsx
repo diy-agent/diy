@@ -56,7 +56,7 @@ describe('CodeMirror 6 挂载', () => {
         cleanup();
     });
 
-    it('EditorDiff 可切「只看右侧」（隐藏左栏、保留同一 MergeView）并切回并排', () => {
+    it('EditorDiff 可切「只看右侧」（换成单编辑器 unifiedMergeView）并切回并排', () => {
         const before = JSON.stringify({ model: 'a', messages: [{ role: 'user', content: 'hi' }] });
         const after = JSON.stringify({
             model: 'a',
@@ -74,15 +74,31 @@ describe('CodeMirror 6 挂载', () => {
         const toggle = findButton('只看右侧');
         expect(toggle).toBeDefined();
         act(() => toggle!.click());
-        expect(container.querySelector('.cm-mergeView')).not.toBeNull();
-        const wraps = container.querySelectorAll('.cm-mergeViewEditor');
-        expect(wraps.length).toBe(2);
-        expect((wraps[0] as HTMLElement).style.display).toBe('none');
-        expect((wraps[1] as HTMLElement).style.display).not.toBe('none');
+        // 只看右侧 = 单编辑器（unifiedMergeView），不是隐藏 MergeView 左栏
+        // （隐藏左栏时两栏滚动同步还在，滚右栏会被拉回顶部）
+        expect(container.querySelector('.cm-mergeView')).toBeNull();
+        expect(container.querySelector('[data-cm-pane="right-only"] .cm-editor')).not.toBeNull();
+        expect(container.textContent).toContain('assistant');
         const back = findButton('并排对比');
         expect(back).toBeDefined();
         act(() => back!.click());
-        expect((wraps[0] as HTMLElement).style.display).toBe('');
+        expect(container.querySelector('.cm-mergeView')).not.toBeNull();
+        expect(container.querySelector('[data-cm-pane="diff"]')).not.toBeNull();
         cleanup();
+    });
+
+    it('变更概览：有变更就出右侧色块；逐行相同不出', () => {
+        const before = ['a: 1', 'b: 2', 'c: 3', 'd: 4', 'e: 5', 'f: 6'].join('\n');
+        const after = ['a: 1', 'b: 20', 'c: 3', 'd: 4', 'e: 5', 'f: 6', 'g: 7'].join('\n');
+        const diff = mount(<SideBySideDiff before={before} after={after} yaml />);
+        const blocks = diff.container.querySelectorAll('[data-cm-overview] button');
+        expect(blocks.length).toBe(2);
+        expect(blocks[0]!.getAttribute('title')).toContain('第 2 行');
+        expect(blocks[1]!.getAttribute('title')).toContain('第 6 行');
+        // 逐行相同：不出 diff 也不出色块
+        const same = mount(<SideBySideDiff before={before} after={before} yaml />);
+        expect(same.container.querySelector('[data-cm-overview]')).toBeNull();
+        same.cleanup();
+        diff.cleanup();
     });
 });
