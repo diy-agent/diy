@@ -12,3 +12,4 @@ export * from './model-chip';
 export * from './model-select';
 export * from './skills';
 export * from './trace';
+export * from './workspace';

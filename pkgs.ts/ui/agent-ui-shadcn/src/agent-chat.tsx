@@ -24,6 +24,8 @@ export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     className?: string;
     /** 输入框底栏 extras（上下文 chip / 模型 / 作业…） */
     composerExtras?: ReactNode;
+    /** 输入框上方的块（运行状态行 / 工作流参数卡…） */
+    composerAbove?: ReactNode;
     /** 可用技能（输入 `/` 弹出 slash 补全） */
     skills?: readonly AgentSkillInfo[];
 }
@@ -49,6 +51,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
                 running={running}
                 {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
                 {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
+                {...(props.composerAbove === undefined ? {} : { above: props.composerAbove })}
                 {...(props.skills === undefined ? {} : { skills: props.skills })}
             />
         ),
