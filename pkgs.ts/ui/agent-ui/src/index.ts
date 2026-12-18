@@ -33,6 +33,13 @@ export {
     type ComposerState,
 } from './composer';
 export {
+    isImeComposing,
+    useEnterSubmit,
+    type EnterSubmitHandlers,
+    type EnterSubmitOptions,
+    type EnterSubmitTarget,
+} from './enter';
+export {
     clearFenceRenderers,
     getFenceRenderer,
     registerFenceRenderer,

@@ -8,6 +8,7 @@
 import { CircleCheck, CircleDot, Folder } from 'lucide-react';
 import * as React from 'react';
 
+import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
@@ -98,6 +99,9 @@ export function EditableName({
         setEditing(false);
     };
 
+    // Enter 提交 / Esc 取消 / IME 组合态回车不提交（公共判定，见 agent-ui useEnterSubmit）
+    const enterSubmit = useEnterSubmit({ onSubmit: commit, onCancel: cancel });
+
     if (editing) {
         return (
             <Input
@@ -106,18 +110,7 @@ export function EditableName({
                 onChange={(event) => setDraft(event.target.value)}
                 onFocus={(event) => event.currentTarget.select()}
                 onBlur={commit}
-                onKeyDown={(event) => {
-                    // 中文输入法还在组合态时，回车是「选词」不是「提交」
-                    if (event.nativeEvent.isComposing) return;
-                    if (event.key === 'Enter') {
-                        event.preventDefault();
-                        commit();
-                    }
-                    if (event.key === 'Escape') {
-                        event.preventDefault();
-                        cancel();
-                    }
-                }}
+                {...enterSubmit}
                 onClick={(event) => event.stopPropagation()}
                 className={inputClassName ?? 'min-w-0 flex-1 rounded border bg-background px-1 text-sm outline-none'}
             />

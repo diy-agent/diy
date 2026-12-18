@@ -80,3 +80,34 @@ rg -n '<(div|span)[^>]*onClick' apps/ pkgs.ts/ui --glob '!**/dist/**'
 ```
 
 拿到命中后逐条问：这个元素有焦点环、键盘可达、aria 吗？没有就换成组件层的东西。
+
+## ui-enter-ime：输入框 Enter 提交必须排除 IME 组合态
+
+**判据**（靠 review）：输入框的 `onKeyDown` 用 `Enter` 提交（含 `Esc` 取消、`Cmd/Ctrl+Enter` 保存）时，必须先排除输入法组合态 —— 用公共 hook `useEnterSubmit`（`@diy-agent/agent-ui`）。
+手写的 `if (event.key === 'Enter') submit()` 而不判 `isComposing` 即违反：中文拼音选词时的回车是「上屏」，会被当成提交，半截话被自动发出 / 输入框收起（2026-12-17 用户实测，PR #1049）。
+
+行为约定：对话输入区用 `useComposer`（Enter 发送 / Shift+Enter 换行）；单行输入 / 行内改名 Enter 提交 / Esc 取消 / 失焦提交；多行意见 Enter 提交 / Shift+Enter 换行（`multiline: true`）；只认修饰键的用 `modifierOnly: true`（`Cmd/Ctrl+Enter`）。全仓盘点与抽象结论见 [`docs/ui-inputs.md`](../ui-inputs.md)。
+
+**正例**：
+
+```tsx
+const enter = useEnterSubmit({ onSubmit: commit, onCancel: cancel });
+<Input {...enter} />;
+```
+
+**反例**：
+
+```tsx
+<Input onKeyDown={(event) => { if (event.key === 'Enter') submit(); }} />
+```
+
+**怎么查**（review 动作）：
+
+```bash
+# 所有 Enter 处理点，逐个看有没有 IME 守护（useEnterSubmit / isSubmitKey / isComposing）
+rg -n "'Enter'" pkgs.ts apps -g '*.tsx' -g '*.ts' -g '!**/*.test.*'
+# 已用公共判定的地方
+rg -n "useEnterSubmit|isComposing|isSubmitKey" pkgs.ts apps -g '*.tsx' -g '*.ts'
+```
+
+验收测试的写法与现成样例（`composer.test.tsx` / `enter.test.tsx` / `dialogEnterIme.test.tsx` / `batchNotesIme.test.tsx`）都在 `docs/ui-inputs.md`。

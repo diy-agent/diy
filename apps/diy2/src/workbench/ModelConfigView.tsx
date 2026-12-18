@@ -17,6 +17,7 @@
 //     为什么用库而不是手搓 `useState<string | undefined>`×5：四个表单加起来十几根输入，
 //     手搓就得自己管 touched / 提交时全量校验 / 失败后不清空输入，这些正是库白送的那部分。
 
+import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { diy2, Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
@@ -730,6 +731,14 @@ function RenameInput({
         done.current = true;
         onCommit(next);
     };
+    // Enter 提交 / Esc 取消 / IME 组合态回车不提交（与 EditableName 同一口径）
+    const enterSubmit = useEnterSubmit({
+        onSubmit: () => commit(draft.trim()),
+        onCancel: () => {
+            done.current = true;
+            onCancel();
+        },
+    });
 
     return (
         <div>
@@ -742,14 +751,7 @@ function RenameInput({
                     setDraft(event.target.value);
                     setError(undefined);
                 }}
-                onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                        commit(draft.trim());
-                    } else if (event.key === 'Escape') {
-                        done.current = true;
-                        onCancel();
-                    }
-                }}
+                {...enterSubmit}
                 onBlur={() => {
                     if (done.current) return;
                     commit(draft.trim());
