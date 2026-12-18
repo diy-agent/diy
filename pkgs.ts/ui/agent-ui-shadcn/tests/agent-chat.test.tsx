@@ -54,15 +54,22 @@ describe('AgentChatShadcn（shadcn 皮肤）', () => {
         expect(html).toContain('data-role="bot"');
         expect(html).toContain('发送');
         expect(html).toContain('说点什么…');
+        expect(html).not.toContain('我：');
+        expect(html).not.toContain('演示助手：');
+        expect(html).toContain('复制这条消息');
+        expect(html).toContain('复制这段回复');
     });
 
     it('AgentComposerShadcn：ComposerEditor + 发送/停止 + extras', () => {
-        const html = renderToStaticMarkup(
+        const runningHtml = renderToStaticMarkup(
             <AgentComposerShadcn onSend={() => {}} onStop={() => {}} running extras={<span data-extras>模型</span>} />,
         );
-        expect(html).toContain('发送');
-        expect(html).toContain('停止');
-        expect(html).toContain('data-extras');
+        expect(runningHtml).toContain('停止生成');
+        expect(runningHtml).not.toContain('发送');
+        expect(runningHtml).toContain('data-extras');
+        const idleHtml = renderToStaticMarkup(<AgentComposerShadcn onSend={() => {}} onStop={() => {}} />);
+        expect(idleHtml).toContain('发送');
+        expect(idleHtml).not.toContain('停止生成');
     });
 });
 

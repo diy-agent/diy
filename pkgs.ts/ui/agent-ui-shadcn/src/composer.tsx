@@ -3,11 +3,12 @@
 //
 // 迁移页与 demo 的 AgentChatShadcn 都用这一份；entity-chat 的 composer 也复用同一份 ComposerEditor。
 
+import { Plus, Send, Square } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 
 import type { AgentSkillInfo } from '@diy-agent/agent-protocol';
 import { isSubmitKey, useComposer } from '@diy-agent/agent-ui';
-import { Button, cn } from '@diy-agent/ui-shadcn';
+import { InputGroup, InputGroupAddon, InputGroupButton, cn } from '@diy-agent/ui-shadcn';
 
 import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
 import { slashTriggerOf } from './slash-trigger';
@@ -62,6 +63,8 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
     const handleRef = useRef<ComposerEditorHandle | null>(null);
     const [active, setActive] = useState(0);
     const [dismissed, setDismissed] = useState(false);
+    const [plusOpen, setPlusOpen] = useState(false);
+    const skillList = props.skills ?? [];
     const menu = dismissed ? undefined : slashCandidatesOf(composer.draft, props.skills ?? []);
     const items = menu?.items ?? [];
     const activeIndex = items.length === 0 ? 0 : Math.min(active, items.length - 1);
@@ -112,65 +115,106 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                 composer.submit();
             }}
         >
-            <div className="flex items-end gap-2">
-                <div className="relative min-w-0 flex-1">
-                    {items.length > 0 && menu !== undefined ? (
-                        <div
-                            role="listbox"
-                            aria-label="slash 命令"
-                            className="absolute bottom-full left-0 z-10 mb-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-popover p-1 text-xs shadow-md"
-                        >
-                            {items.map((item, index) => (
-                                <button
-                                    key={item.name}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={index === activeIndex}
-                                    onMouseDown={(event) => {
-                                        event.preventDefault();
-                                        pick(item);
-                                    }}
-                                    className={cn(
-                                        'flex w-full flex-col items-start gap-0.5 rounded px-2 py-1 text-left',
-                                        index === activeIndex ? 'bg-muted' : 'hover:bg-muted/60',
-                                    )}
-                                >
-                                    <span className="font-mono">/skill:{item.name}</span>
-                                    <span className="text-muted-foreground">{item.desc}</span>
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
-                    <ComposerEditor
-                        value={composer.draft}
-                        onChange={(text) => {
-                            setDismissed(false);
-                            setActive(0);
-                            composer.setDraft(text);
-                        }}
-                        onKey={onKey}
-                        placeholder={props.placeholder ?? '说点什么…'}
-                        handleRef={handleRef}
-                        className="rounded-lg border border-border"
-                    />
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                        type="submit"
-                        disabled={props.disabled === true || props.running === true || composer.draft.trim() === ''}
+            <div className="relative min-w-0 flex-1">
+                {items.length > 0 && menu !== undefined ? (
+                    <div
+                        role="listbox"
+                        aria-label="slash 命令"
+                        className="absolute bottom-full left-0 z-10 mb-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-popover p-1 text-xs shadow-md"
                     >
-                        发送
-                    </Button>
-                    {props.running === true && props.onStop !== undefined ? (
-                        <Button type="button" variant="outline" onClick={() => void props.onStop?.()}>
-                            停止
-                        </Button>
+                        {items.map((item, index) => (
+                            <button
+                                key={item.name}
+                                type="button"
+                                role="option"
+                                aria-selected={index === activeIndex}
+                                onMouseDown={(event) => {
+                                    event.preventDefault();
+                                    pick(item);
+                                }}
+                                className={cn(
+                                    'flex w-full flex-col items-start gap-0.5 rounded px-2 py-1 text-left',
+                                    index === activeIndex ? 'bg-muted' : 'hover:bg-muted/60',
+                                )}
+                            >
+                                <span className="font-mono">/skill:{item.name}</span>
+                                <span className="text-muted-foreground">{item.desc}</span>
+                            </button>
+                        ))}
+                    </div>
+                ) : null}
+                {plusOpen && skillList.length > 0 ? (
+                    <div className="absolute bottom-full left-0 z-20 mb-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-popover p-1 text-xs shadow-md">
+                        {skillList.map((skill) => (
+                            <button
+                                key={skill.name}
+                                type="button"
+                                onMouseDown={(event) => {
+                                    event.preventDefault();
+                                    handleRef.current?.insertSkill(skill.name);
+                                    setPlusOpen(false);
+                                    handleRef.current?.focus();
+                                }}
+                                className="flex w-full flex-col items-start gap-0.5 rounded px-2 py-1 text-left hover:bg-muted/60"
+                            >
+                                <span className="font-mono">/skill:{skill.name}</span>
+                                <span className="text-muted-foreground">{skill.desc}</span>
+                            </button>
+                        ))}
+                    </div>
+                ) : null}
+                <InputGroup className="h-auto flex-col">
+                    <div className="flex w-full items-center">
+                        {skillList.length > 0 ? (
+                            <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
+                                <InputGroupButton
+                                    size="icon-sm"
+                                    title="添加（技能）"
+                                    aria-expanded={plusOpen}
+                                    onClick={() => setPlusOpen((value) => !value)}
+                                >
+                                    <Plus className="size-4" />
+                                </InputGroupButton>
+                            </InputGroupAddon>
+                        ) : null}
+                        <ComposerEditor
+                            value={composer.draft}
+                            onChange={(text) => {
+                                setDismissed(false);
+                                setActive(0);
+                                setPlusOpen(false);
+                                composer.setDraft(text);
+                            }}
+                            onKey={onKey}
+                            placeholder={props.placeholder ?? '说点什么…'}
+                            handleRef={handleRef}
+                        />
+                        <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
+                            {props.running === true ? (
+                                <InputGroupButton size="icon-sm" title="停止生成" onClick={() => void props.onStop?.()}>
+                                    <Square className="size-4" />
+                                </InputGroupButton>
+                            ) : (
+                                <InputGroupButton
+                                    size="icon-sm"
+                                    title="发送"
+                                    disabled={props.disabled === true || composer.draft.trim() === ''}
+                                    onClick={() => composer.submit()}
+                                >
+                                    <Send className="size-4" />
+                                </InputGroupButton>
+                            )}
+                        </InputGroupAddon>
+                    </div>
+                    {props.extras !== undefined ? (
+                        <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
+                            <div className="agent-composer-extras flex w-full flex-wrap items-center gap-1">
+                                {props.extras}
+                            </div>
+                        </InputGroupAddon>
                     ) : null}
-                </div>
+                </InputGroup>
             </div>
-            {props.extras !== undefined ? (
-                <div className="agent-composer-extras flex items-center gap-2">{props.extras}</div>
-            ) : null}
         </form>
     );
 }
