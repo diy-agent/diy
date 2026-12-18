@@ -19,6 +19,8 @@ import { StepCard } from './trace';
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     slots?: AgentChatSlots;
     className?: string;
+    /** 输入框底栏 extras（上下文 chip / 模型 / 作业…） */
+    composerExtras?: ReactNode;
 }
 
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
@@ -35,7 +37,13 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
             return info === undefined ? null : <StepCard info={info} />;
         },
         composer: ({ send, stop, running }) => (
-            <AgentComposerShadcn onSend={send} onStop={stop} running={running} placeholder={props.placeholder} />
+            <AgentComposerShadcn
+                onSend={send}
+                onStop={stop}
+                running={running}
+                {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+                {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
+            />
         ),
         skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
         ...props.slots,

@@ -377,3 +377,15 @@ describe('模型搜索表格（共享 ModelSelectPanel / ModelSelectButton）', 
         expect(typeof html).toBe('string');
     });
 });
+
+describe('AgentChatShadcn composerExtras', () => {
+    it('extras 渲染进输入框底栏', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={SNAPSHOT}>
+                <AgentChatShadcn composerExtras={<span data-composer-extras>上下文</span>} />
+            </AgentProvider>,
+        );
+        expect(html).toContain('data-composer-extras');
+        expect(html).toContain('agent-composer-extras');
+    });
+});
