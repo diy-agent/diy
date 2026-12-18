@@ -102,8 +102,10 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         const p2 = promptOf(h.modelCalls[1]!);
         expectAppendOnly(p1, p2);
         expect(systemOf(p2)).toBe(sys1);
+        // 追加的只有：上轮 assistant + 新用户话 + 一条 vars 增量（不重发历史、不动 system）
+        expect(p2.slice(p1.length)).toHaveLength(3);
+        expect(deltaTextsOf(p2).length - deltaTextsOf(p1).length).toBe(1);
         // 尾部只有一条新的 vars 增量，且只含变化值（不是全量重发）
-        expect(deltaTextsOf(p2).length).toBeGreaterThan(deltaTextsOf(p1).length);
         const delta2 = deltaTextsOf(p2).at(-1)!;
         const parsed2 = load(delta2) as { vars?: Record<string, unknown> };
         expect(delta2).toContain('正文二');
@@ -125,6 +127,8 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         const p3 = promptOf(restarted.modelCalls[0]!);
         expectAppendOnly(p2, p3);
         expect(systemOf(p3)).toBe(sys1);
+        expect(p3.slice(p2.length)).toHaveLength(3);
+        expect(deltaTextsOf(p3).length - deltaTextsOf(p2).length).toBe(1);
         const delta3 = deltaTextsOf(p3).at(-1)!;
         expect(delta3).toContain('正文三');
         expect(delta3).toContain('决定乙');
@@ -155,6 +159,8 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         const p5 = promptOf(restarted.modelCalls[2]!);
         expectAppendOnly(p4, p5);
         expect(systemOf(p5)).toBe(sys4);
+        expect(p5.slice(p4.length)).toHaveLength(3);
+        expect(deltaTextsOf(p5).length - deltaTextsOf(p4).length).toBe(1);
         const delta5 = deltaTextsOf(p5).at(-1)!;
         expect(delta5).toContain('正文四');
         expect(delta5).toContain('决定丙');
