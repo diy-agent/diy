@@ -391,3 +391,47 @@ describe('context.usage 归约', () => {
         expect(state.contextUsage).toEqual({ tokens: 2000, windowTokens: 8000 });
     });
 });
+
+describe('模型配置（model / model.changed / useAgent）', () => {
+    const OPTIONS = [
+        { modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', efforts: ['low', 'high'] },
+    ];
+
+    it('fromSnapshot 带出 model；model.changed 事件更新 model', () => {
+        const state = fromSnapshot({
+            ...SNAPSHOT,
+            model: { modelKey: 'acc@p/m1', reasoningEffort: 'high', options: OPTIONS },
+        });
+        expect(state.model).toEqual({ modelKey: 'acc@p/m1', reasoningEffort: 'high', options: OPTIONS });
+        const next = applyAgentEvent(state, {
+            type: 'model.changed',
+            model: { modelKey: 'acc@p/m1', reasoningEffort: 'low', options: OPTIONS },
+        });
+        expect(next.model?.reasoningEffort).toBe('low');
+    });
+
+    it('useAgent 暴露 model / models / setModel', () => {
+        function Probe(): React.JSX.Element {
+            const { model, models, setModel } = useAgent();
+            return (
+                <div>
+                    {model?.modelKey ?? 'none'}|{model?.reasoningEffort ?? 'default'}|{models.length}|
+                    {typeof setModel}
+                </div>
+            );
+        }
+        const html = renderToStaticMarkup(
+            <AgentProvider
+                client={createMockClient()}
+                threadId="demo"
+                initialSnapshot={{
+                    ...SNAPSHOT,
+                    model: { modelKey: 'acc@p/m1', reasoningEffort: 'high', options: OPTIONS },
+                }}
+            >
+                <Probe />
+            </AgentProvider>,
+        );
+        expect(html).toContain('acc@p/m1|high|1|function');
+    });
+});

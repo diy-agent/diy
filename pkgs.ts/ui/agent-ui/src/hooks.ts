@@ -4,7 +4,14 @@
 
 import { useEffect } from 'react';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentItem,
+    AgentModelOption,
+    AgentModelState,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
 
 import { stepsOf, type ContextUsage } from './reducer';
 import { useAgentContext, type AgentAction } from './provider';
@@ -21,15 +28,21 @@ export interface UseAgentResult {
     steps: readonly AgentStepInfo[];
     /** 上下文占用（context.usage 事件；压缩面板用） */
     contextUsage?: ContextUsage;
+    /** 当前模型配置（modelKey / reasoningEffort / options） */
+    model?: AgentModelState;
+    /** 可选模型目录（model.options 的简写；没有 = 空数组） */
+    models: readonly AgentModelOption[];
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
     /** 压缩上下文（可传保留轮数） */
     compact(options?: { keepTurns?: number }): Promise<void>;
+    /** 切换模型 / 推理强度 */
+    setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
 
 export function useAgent(): UseAgentResult {
-    const { conversation, send, stop, answerAsk, compact } = useAgentContext();
+    const { conversation, send, stop, answerAsk, compact, setModel } = useAgentContext();
     return {
         items: conversation.items,
         running: conversation.running,
@@ -38,10 +51,13 @@ export function useAgent(): UseAgentResult {
         asks: conversation.asks,
         steps: stepsOf(conversation.items),
         ...(conversation.contextUsage === undefined ? {} : { contextUsage: conversation.contextUsage }),
+        ...(conversation.model === undefined ? {} : { model: conversation.model }),
+        models: conversation.model?.options ?? [],
         send,
         stop,
         answerAsk,
         compact,
+        setModel,
     };
 }
 

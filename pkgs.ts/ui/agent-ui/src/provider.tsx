@@ -41,6 +41,8 @@ export interface AgentContextValue {
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
     /** 压缩上下文（post compact 命令；完成后拉快照替换旧 items） */
     compact(options?: { keepTurns?: number }): Promise<void>;
+    /** 切换模型 / 推理强度（post model.set 命令；事件走 applyAgentEvent） */
+    setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
 
 const AgentContext = createContext<AgentContextValue | null>(null);
@@ -147,6 +149,20 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                         ? next
                         : { ...next, contextUsage: prev.contextUsage };
                 });
+            },
+            async setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void> {
+                await client.post(
+                    {
+                        threadId,
+                        ...(agentId === undefined ? {} : { agentId }),
+                        command: {
+                            type: 'model.set',
+                            ...(patch.modelKey === undefined ? {} : { modelKey: patch.modelKey }),
+                            ...(patch.reasoningEffort === undefined ? {} : { reasoningEffort: patch.reasoningEffort }),
+                        },
+                    },
+                    (event) => setConversation((prev) => applyAgentEvent(prev, event)),
+                );
             },
         }),
         [client, threadId, agentId, conversation, actions],

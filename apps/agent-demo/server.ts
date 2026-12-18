@@ -13,7 +13,7 @@ import type { ToolSet } from 'ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent, modelOptionsOf } from '@diy-agent/agent-runtime';
 import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -54,6 +54,7 @@ const shellTools: ToolSet = {
 };
 
 const runtime = createAgentRuntime({
+    models: modelOptionsOf(),
     agents: {
         default: createSafeAgent({
             bot: {

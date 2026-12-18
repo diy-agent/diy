@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import type { AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
+import type { AgentEvent, AgentItem, AgentModelState } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
 import { createMemoryStore } from './memory-store';
@@ -32,6 +32,24 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     const active = new Map<string, { abort: AbortController }>();
     /** 每条线程上一步的 context tokens（context.usage 事件）—— 自动压缩水位用 */
     const lastContextTokens = new Map<string, number>();
+    /** 每条线程的模型覆盖（model.set 设置；没设过 = 用 adapter/宿主默认） */
+    const modelOverrides = new Map<string, { modelKey?: string; reasoningEffort?: string }>();
+
+    const modelOptionsOf = () => {
+        const value = typeof options.models === 'function' ? options.models() : options.models;
+        return value === undefined ? [] : value;
+    };
+    /** 当前线程的模型状态（含可选目录）；没设过也没目录 = undefined */
+    const modelStateOf = (threadId: string): AgentModelState | undefined => {
+        const override = modelOverrides.get(threadId) ?? {};
+        const catalog = modelOptionsOf();
+        const state: AgentModelState = {
+            ...(override.modelKey === undefined ? {} : { modelKey: override.modelKey }),
+            ...(override.reasoningEffort === undefined ? {} : { reasoningEffort: override.reasoningEffort }),
+            ...(catalog.length === 0 ? {} : { options: catalog }),
+        };
+        return Object.keys(state).length === 0 ? undefined : state;
+    };
 
     const adapterOf = (agentId: string | undefined): AgentAdapter => {
         const key = agentId ?? 'default';
@@ -42,7 +60,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
     const snapshot = async (threadId: string) => {
         const snap = await store.load(threadId);
-        return { ...snap, running: active.has(threadId) };
+        const model = modelStateOf(threadId);
+        return { ...snap, running: active.has(threadId), ...(model === undefined ? {} : { model }) };
     };
 
     const command = (input: AgentCommandInput): Observable<AgentEvent> => ({
@@ -78,6 +97,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.saveState?.(input.threadId, cmd.patch);
                         const snap = await store.load(input.threadId);
                         emit({ type: 'state', state: snap.state ?? cmd.patch });
+                        finish();
+                        return;
+                    }
+                    if (cmd.type === 'model.set') {
+                        const prev = modelOverrides.get(input.threadId) ?? {};
+                        const next: { modelKey?: string; reasoningEffort?: string } = { ...prev };
+                        if (cmd.modelKey !== undefined) next.modelKey = cmd.modelKey;
+                        if (cmd.reasoningEffort !== undefined) {
+                            const effort = cmd.reasoningEffort.trim();
+                            if (effort === '') delete next.reasoningEffort;
+                            else next.reasoningEffort = effort;
+                        }
+                        modelOverrides.set(input.threadId, next);
+                        emit({ type: 'model.changed', model: modelStateOf(input.threadId) ?? {} });
                         finish();
                         return;
                     }
@@ -144,6 +177,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     /** adapter 发的 `item` 事件（step / tool 等）→ 收尾时一并落 store */
                     const extraItems: AgentItem[] = [];
 
+                    const modelOverride = modelOverrides.get(input.threadId);
+                    const runModel: AgentModelState | undefined =
+                        modelOverride === undefined
+                            ? undefined
+                            : {
+                                  ...(modelOverride.modelKey === undefined ? {} : { modelKey: modelOverride.modelKey }),
+                                  ...(modelOverride.reasoningEffort === undefined
+                                      ? {}
+                                      : { reasoningEffort: modelOverride.reasoningEffort }),
+                              };
                     const runInput: AgentRunInput = {
                         runId,
                         threadId: input.threadId,
@@ -152,6 +195,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         ...(snap.state === undefined ? {} : { state: snap.state }),
                         signal: abort.signal,
                         ...(options.tools === undefined ? {} : { tools: options.tools }),
+                        ...(runModel === undefined ? {} : { model: runModel }),
                     };
 
                     await new Promise<void>((resolve) => {

@@ -12,14 +12,14 @@ import { createRoot } from 'react-dom/client';
 import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '@diy-agent/a2ui';
 import { createHttpClient } from '@diy-agent/agent-client';
 import { AgentProvider, registerFenceRenderer, useAgent } from '@diy-agent/agent-ui';
-import { AgentChatShadcn, AgentTracePanel, CompactPanel } from '@diy-agent/agent-ui-shadcn';
+import { AgentChatShadcn, AgentTracePanel, CompactPanel, ModelConfigPanel } from '@diy-agent/agent-ui-shadcn';
 
 registerFenceRenderer(['a2ui', 'a2ui-json'], A2uiJsonFence);
 registerFenceRenderer('a2ui-express', A2uiExpressFence);
 registerFenceRenderer('mermaid', MermaidFence);
 
 function ChatWorkspace(): React.JSX.Element {
-    const { items, contextUsage, compact } = useAgent();
+    const { items, contextUsage, compact, model, models, setModel } = useAgent();
     const [compacting, setCompacting] = useState(false);
     const onCompact = async (keepTurns?: number): Promise<void> => {
         setCompacting(true);
@@ -41,6 +41,15 @@ function ChatWorkspace(): React.JSX.Element {
                     {...(contextUsage?.windowTokens === undefined ? {} : { windowTokens: contextUsage.windowTokens })}
                     onCompact={onCompact}
                     busy={compacting}
+                />
+                <h2 className="text-xs font-medium text-muted-foreground">模型 / 推理强度</h2>
+                <ModelConfigPanel
+                    models={models}
+                    {...(model?.modelKey === undefined ? {} : { modelKey: model.modelKey })}
+                    {...(model?.reasoningEffort === undefined ? {} : { reasoningEffort: model.reasoningEffort })}
+                    onChange={async (patch) => {
+                        await setModel(patch);
+                    }}
                 />
                 <h2 className="text-xs font-medium text-muted-foreground">执行步骤明细</h2>
                 <AgentTracePanel items={items} />
