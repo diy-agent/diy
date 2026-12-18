@@ -195,6 +195,7 @@ export function SideBySideDiff({
     height = 'max-h-112',
     foldLevel,
     yaml: yamlMode = false,
+    rightOnly = false,
 }: {
     before: string;
     after: string;
@@ -202,6 +203,8 @@ export function SideBySideDiff({
     /** 展开到第几层（0 = 只露顶层）；只折起更深层，仍可逐行点折叠标展开；缺省 = 不做层次折叠 */
     foldLevel?: number | undefined;
     yaml?: boolean;
+    /** 只看右侧新内容（全宽，保留 diff 高亮），不显示左栏 */
+    rightOnly?: boolean;
 }): React.JSX.Element {
     const host = React.useRef<HTMLDivElement | null>(null);
     const mergeRef = React.useRef<MergeView | null>(null);
@@ -229,6 +232,15 @@ export function SideBySideDiff({
         };
     }, [before, after, yamlMode, same]);
 
+    // 「只看右侧」：把 MergeView 的左栏隐藏、右栏 flex 自然铺满全宽 ——
+    // 不重建编辑器，diff 高亮 / 未变行折叠 / 滚动同步全部保留。
+    React.useEffect(() => {
+        const merge = mergeRef.current;
+        if (merge === null) return;
+        const wrapA = merge.a.dom.parentElement;
+        if (wrapA !== null) wrapA.style.display = rightOnly ? 'none' : '';
+    }, [rightOnly, before, after, yamlMode, same]);
+
     React.useEffect(() => {
         const merge = mergeRef.current;
         if (merge === null) return;
@@ -241,7 +253,7 @@ export function SideBySideDiff({
     }
     return (
         <div
-            data-cm-pane="diff"
+            data-cm-pane={rightOnly ? 'right-only' : 'diff'}
             className={`flex min-h-0 flex-col overflow-hidden rounded-md border border-border/60 bg-background ${height}`}
         >
             <div ref={host} className={`h-full w-full min-h-0 flex-1 ${height}`} />

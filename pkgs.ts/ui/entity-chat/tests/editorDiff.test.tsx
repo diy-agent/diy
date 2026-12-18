@@ -61,6 +61,14 @@ describe('E2 参数化层次折叠', () => {
         expect(html).toMatch(/展开 \d+\/\d+/);
     });
 
+    it('两侧都有时出「只看右侧」切换按钮（默认并排）', () => {
+        const html = renderToStaticMarkup(
+            <EditorDiff before={BEFORE} after={AFTER} format={YAML_DIFF_FORMAT} />,
+        );
+        expect(html).toContain('只看右侧');
+        expect(html).not.toContain('并排对比');
+    });
+
     it('自定义 depthOf 决定层数（深度值 = 6 ⇒ 展开 6/6）', () => {
         const indent = (line: string): number => /^ */.exec(line)?.[0].length ?? 0;
         const custom = {
@@ -75,10 +83,11 @@ describe('E2 参数化层次折叠', () => {
 });
 
 describe('E3 没有 before = 单栏全文', () => {
-    it('只渲染单栏（不并排）', () => {
+    it('只渲染单栏（不并排）；不出「只看右侧」切换按钮', () => {
         const html = renderToStaticMarkup(<EditorDiff after={AFTER} format={YAML_DIFF_FORMAT} />);
         expect(html).toContain('data-cm-pane="single"');
         expect(html).not.toContain('data-cm-pane="diff"');
+        expect(html).not.toContain('只看右侧');
     });
 
     it('after 也没有 ⇒ 显示空态文案', () => {

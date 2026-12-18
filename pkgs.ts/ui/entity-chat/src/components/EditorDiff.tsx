@@ -1,7 +1,7 @@
 // EditorDiff —— 公共「编辑器文本对比」组件（u59）。
 //
-// 一份 VS Code 式的并排文本 diff（`SideBySideDiff`）+ 可选的按层次折叠（右上角「展开 N/M」）。
-// 两个调用方共用这一份：
+// 一份 VS Code 式的并排文本 diff（`SideBySideDiff`）+ 可选的按层次折叠（右上角「展开 N/M」）
+// + 右侧放大切换（「只看右侧」/「并排对比」）。两个调用方共用这一份：
 //   · 聊天页「下次请求」tab（预估请求全文 ↔ 上一次实际请求全文）；
 //   · 执行页「模型请求」详情（本步请求全文 ↔ 上一步请求全文）。
 //
@@ -78,6 +78,8 @@ export function EditorDiff({
     }, [texts, format]);
     /** 展开到第几层（`undefined` = 全展开）；按钮循环 0 → 1 → … → max → 0 */
     const [level, setLevel] = React.useState<number | undefined>(undefined);
+    /** 只看右侧新内容（全宽、保留 diff 高亮），可切回左右并排 */
+    const [rightOnly, setRightOnly] = React.useState(false);
     // 换了一对文本就回到全展开（否则会拿着上一对的折叠层数）
     React.useEffect(() => {
         setLevel(undefined);
@@ -90,20 +92,38 @@ export function EditorDiff({
     if (texts.after === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
     }
+    const toolbarButton =
+        'rounded border border-border bg-background/90 px-1.5 py-0.5 text-xs text-muted-foreground shadow-sm hover:text-foreground';
     return (
         <div className={`relative flex min-h-0 flex-col ${height}`}>
-            {maxDepth > 0 ? (
-                <button
-                    type="button"
-                    onClick={() => {
-                        setLevel(activeLevel >= maxDepth ? 0 : activeLevel + 1);
-                    }}
-                    title="折叠 / 展开层次：点击展开下一层，到头后归零重新展开"
-                    className="absolute right-4 top-4 z-10 rounded border border-border bg-background/90 px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground shadow-sm hover:text-foreground"
-                >
-                    展开 {String(activeLevel)}/{String(maxDepth)}
-                </button>
-            ) : null}
+            <div className="absolute right-4 top-4 z-10 flex items-center gap-1">
+                {maxDepth > 0 ? (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setLevel(activeLevel >= maxDepth ? 0 : activeLevel + 1);
+                        }}
+                        title="折叠 / 展开层次：点击展开下一层，到头后归零重新展开"
+                        className={`${toolbarButton} tabular-nums`}
+                    >
+                        展开 {String(activeLevel)}/{String(maxDepth)}
+                    </button>
+                ) : null}
+                {texts.before === undefined ? null : (
+                    <button
+                        type="button"
+                        onClick={() => setRightOnly((value) => !value)}
+                        title={
+                            rightOnly
+                                ? '回到左右并排比较（旧内容 ↔ 新内容）'
+                                : '只看右侧新内容（放大为全宽，保留 diff 高亮）'
+                        }
+                        className={toolbarButton}
+                    >
+                        {rightOnly ? '并排对比' : '只看右侧'}
+                    </button>
+                )}
+            </div>
             {texts.before === undefined ? (
                 <CodePane
                     text={texts.after}
@@ -119,6 +139,7 @@ export function EditorDiff({
                     height="min-h-0 flex-1"
                     foldLevel={foldLevel}
                     yaml={yamlMode}
+                    rightOnly={rightOnly}
                 />
             )}
         </div>

@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 
 import { CodePane, SideBySideDiff } from '../src/components/CodePane';
+import { EditorDiff, YAML_DIFF_FORMAT } from '../src/components/EditorDiff';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -52,6 +53,36 @@ describe('CodeMirror 6 挂载', () => {
         const { container, cleanup } = mount(<CodePane text={YAML} empty="" foldLevel={0} yaml />);
         expect(container.querySelector('.cm-foldGutter')).not.toBeNull();
         expect(container.querySelectorAll('.cm-foldPlaceholder').length).toBeGreaterThan(0);
+        cleanup();
+    });
+
+    it('EditorDiff 可切「只看右侧」（隐藏左栏、保留同一 MergeView）并切回并排', () => {
+        const before = JSON.stringify({ model: 'a', messages: [{ role: 'user', content: 'hi' }] });
+        const after = JSON.stringify({
+            model: 'a',
+            messages: [
+                { role: 'user', content: 'hi' },
+                { role: 'assistant', content: '在' },
+            ],
+        });
+        const { container, cleanup } = mount(
+            <EditorDiff before={before} after={after} format={YAML_DIFF_FORMAT} />,
+        );
+        expect(container.querySelector('.cm-mergeView')).not.toBeNull();
+        const findButton = (label: string): HTMLButtonElement | undefined =>
+            [...container.querySelectorAll('button')].find((button) => button.textContent === label);
+        const toggle = findButton('只看右侧');
+        expect(toggle).toBeDefined();
+        act(() => toggle!.click());
+        expect(container.querySelector('.cm-mergeView')).not.toBeNull();
+        const wraps = container.querySelectorAll('.cm-mergeViewEditor');
+        expect(wraps.length).toBe(2);
+        expect((wraps[0] as HTMLElement).style.display).toBe('none');
+        expect((wraps[1] as HTMLElement).style.display).not.toBe('none');
+        const back = findButton('并排对比');
+        expect(back).toBeDefined();
+        act(() => back!.click());
+        expect((wraps[0] as HTMLElement).style.display).toBe('');
         cleanup();
     });
 });
