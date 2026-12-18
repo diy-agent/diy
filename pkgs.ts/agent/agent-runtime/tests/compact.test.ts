@@ -133,3 +133,28 @@ describe('runtime：compact 命令 + context.usage + 自动水位', () => {
         expect(snapshot.items.some((item) => item.type === 'compact')).toBe(true);
     });
 });
+
+describe('compact reset', () => {
+    it('compact reset: true → 清空上下文并提示已清零', async () => {
+        const adapter: AgentAdapter = {
+            id: 'a',
+            run(input) {
+                return {
+                    subscribe(observer) {
+                        queueMicrotask(() => {
+                            observer.next?.({ type: 'text.delta', runId: input.runId, delta: 'ok' });
+                            observer.complete?.();
+                        });
+                        return { unsubscribe() {} };
+                    },
+                };
+            },
+        };
+        const runtime = createAgentRuntime({ agents: { default: adapter } });
+        await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: 'hi' } }));
+        expect((await runtime.snapshot('t1')).items.length).toBeGreaterThan(0);
+        const events = await collect(runtime.command({ threadId: 't1', command: { type: 'compact', reset: true } }));
+        expect(events.some((event) => event.type === 'notice' && event.kind === 'reset')).toBe(true);
+        expect((await runtime.snapshot('t1')).items).toEqual([]);
+    });
+});

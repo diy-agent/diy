@@ -20,7 +20,7 @@ import { useDefaultModelKey, useProviders } from '../store';
 export { loadCols, saveCols };
 export type { ModelSelectOption };
 
-function optionsOf(providers: ReturnType<typeof useProviders>): ModelSelectOption[] {
+export function modelSelectOptionsOf(providers: ReturnType<typeof useProviders>): ModelSelectOption[] {
     const out: ModelSelectOption[] = [];
     for (const provider of providers) {
         for (const account of provider.accounts) {
@@ -62,7 +62,7 @@ export function ModelSelectPanel({
     header?: React.ReactNode;
 }) {
     const providers = useProviders();
-    const options = React.useMemo(() => optionsOf(providers), [providers]);
+    const options = React.useMemo(() => modelSelectOptionsOf(providers), [providers]);
     const onToggleEnabled = React.useCallback(
         async (targets: readonly ModelSelectOption[], on: boolean): Promise<void> => {
             const byProvider = new Map<string, string[]>();
@@ -116,7 +116,7 @@ export function ModelSelectButton({
 }) {
     const providers = useProviders();
     const defaultKey = useDefaultModelKey();
-    const options = React.useMemo(() => optionsOf(providers), [providers]);
+    const options = React.useMemo(() => modelSelectOptionsOf(providers), [providers]);
     return (
         <SharedModelSelectButton
             value={value}

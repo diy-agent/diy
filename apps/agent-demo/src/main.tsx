@@ -16,8 +16,7 @@ import {
     AgentChatShadcn,
     AgentTracePanel,
     CompactPanel,
-    EffortButtons,
-    ModelSelectButton,
+    ModelConfigChip,
     SkillList,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
@@ -31,6 +30,7 @@ function ChatWorkspace(): React.JSX.Element {
     const { items, contextUsage, compact, model, models, setModel, skills, context, state } = useAgent();
     const [compacting, setCompacting] = useState(false);
     const [keepTurns, setKeepTurns] = useState(2);
+    const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
     const selectOptions = useMemo<ModelSelectOption[]>(
         () =>
             models.map((option) => ({
@@ -48,10 +48,14 @@ function ChatWorkspace(): React.JSX.Element {
     const currentModelKey = model?.modelKey ?? '';
     const selectedModel = models.find((option) => option.modelKey === currentModelKey) ?? models[0];
     const efforts = selectedModel?.efforts ?? [];
-    const onCompact = async (turns?: number): Promise<void> => {
+    const onRunCompact = async (): Promise<void> => {
         setCompacting(true);
         try {
-            await compact({ keepTurns: turns ?? keepTurns });
+            if (ctxTab === 'reset') {
+                await compact({ reset: true });
+            } else {
+                await compact({ keepTurns, ...(ctxTab === 'summary' ? { summarize: true } : {}) });
+            }
         } finally {
             setCompacting(false);
         }
@@ -79,48 +83,62 @@ function ChatWorkspace(): React.JSX.Element {
                                               },
                                           ]
                                 }
+                                tabs={[
+                                    { id: 'recall', label: '找回记忆' },
+                                    { id: 'summary', label: '摘要' },
+                                    { id: 'reset', label: '清零' },
+                                ]}
+                                tab={ctxTab}
+                                onTabChange={(value) =>
+                                    setCtxTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
+                                }
                                 onRun={() => {
-                                    void onCompact(keepTurns);
+                                    void onRunCompact();
                                 }}
-                                runLabel="压缩上下文"
+                                runLabel="运行"
                                 runDisabled={compacting}
-                                runTitle={`折叠更早消息，保留最近 ${String(keepTurns)} 轮`}
+                                runTitle={
+                                    ctxTab !== 'reset'
+                                        ? '按上面的设置压缩上下文'
+                                        : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
+                                }
                                 busy={compacting}
                             >
-                                <div className="mt-2 space-y-2 text-xs text-muted-foreground">
-                                    <div className="flex items-baseline justify-between">
-                                        <span>
-                                            保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
-                                        </span>
-                                        <span className="opacity-60">按轮次折叠更早消息</span>
+                                {ctxTab !== 'reset' ? (
+                                    <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+                                        <div className="flex items-baseline justify-between">
+                                            <span>
+                                                保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
+                                            </span>
+                                            <span className="opacity-60">按轮次折叠更早消息</span>
+                                        </div>
+                                        <Slider
+                                            min={0}
+                                            max={10}
+                                            step={1}
+                                            value={keepTurns}
+                                            onValueChange={(value) => {
+                                                if (typeof value === 'number') setKeepTurns(value);
+                                            }}
+                                            aria-label="压缩时保留最近几轮"
+                                        />
                                     </div>
-                                    <Slider
-                                        min={0}
-                                        max={10}
-                                        step={1}
-                                        value={keepTurns}
-                                        onValueChange={(value) => {
-                                            if (typeof value === 'number') setKeepTurns(value);
-                                        }}
-                                        aria-label="压缩时保留最近几轮"
-                                    />
-                                </div>
+                                ) : null}
                             </CompactPanel>
-                            <ModelSelectButton
-                                value={currentModelKey}
+                            <ModelConfigChip
+                                modelValue={currentModelKey}
+                                modelLabel={selectedModel?.label ?? (currentModelKey || '未配置模型')}
+                                effort={model?.reasoningEffort ?? ''}
+                                efforts={efforts}
                                 options={selectOptions}
-                                emptyText="跟随默认模型"
-                                displayName
-                                onPick={(key) => {
+                                onPickModel={(key) => {
                                     void setModel({ modelKey: key });
                                 }}
-                            />
-                            <EffortButtons
-                                efforts={efforts}
-                                {...(model?.reasoningEffort === undefined ? {} : { value: model.reasoningEffort })}
-                                onChange={(effort) => {
+                                onChangeEffort={(effort) => {
                                     void setModel({ reasoningEffort: effort });
                                 }}
+                                effortTitle="demo 机器人"
+                                effortHint="demo 会话：模型与推理强度按线程保存；「缺省」= 不指定，交给模型/服务商。"
                             />
                         </div>
                     }

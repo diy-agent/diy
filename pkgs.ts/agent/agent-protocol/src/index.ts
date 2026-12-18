@@ -154,7 +154,7 @@ export type AgentCommand =
     | { type: 'run.cancel'; runId?: string }
     | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
     | { type: 'state.patch'; patch: Record<string, unknown> }
-    | { type: 'compact'; keepTurns?: number }
+    | { type: 'compact'; keepTurns?: number; summarize?: boolean; reset?: boolean }
     | { type: 'model.set'; modelKey?: string; reasoningEffort?: string }
     | { type: 'skill.load'; name: string };
 
