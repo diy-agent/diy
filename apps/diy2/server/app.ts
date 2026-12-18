@@ -57,8 +57,8 @@ import { readRawRequest } from './raw-request-log';
 import { recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
 import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
-// #1091 的内存记账层（health / metrics 读它；后续改从调度器 lastRun/recentRuns 派生）
-import { maintenanceJobs } from './maintenance-stats';
+// 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
+import { maintenanceStatsFromTasks } from './maintenance-stats';
 import { runRetentionSweepInWorker } from './maintenance-worker';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
@@ -302,6 +302,8 @@ let info: () => Diy2AppInfo;
 let lagMonitor: LoopLagMonitor | undefined;
 /** 卡顿期间的 CPU profile（./profile-watch）：只在有 lag 时落盘，close 时停 */
 let cpuProfileWatch: CpuProfileWatch | undefined;
+/** 系统维护任务调度器（./maintenance，#136）：/api/health 与 /metrics 读它的 lastRun/recentRuns */
+let maintenanceScheduler: MaintenanceScheduler | undefined;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
 
@@ -1243,8 +1245,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     slowest: slowestSpansOf(500),
                     // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
                     restarts: await restartStats(config.home),
-                    // 系统维护任务耗时（见 ./maintenance）：启动被清理卡住的那一下在这里举手
-                    maintenance: maintenanceJobs(),
+                    // 系统维护任务耗时（见 ./maintenance-stats，从调度器 lastRun/recentRuns 派生）
+                    maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? []),
                 }),
             );
             return;
@@ -1489,8 +1491,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 footprint: footprintOf(config.home),
                 // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
                 restarts: await restartStats(config.home),
-                // 系统维护任务耗时（见 ./maintenance）
-                maintenance: maintenanceJobs(),
+                // 系统维护任务耗时（见 ./maintenance-stats）
+                maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? []),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -2068,6 +2070,7 @@ export async function createDiy2App(opts: {
             },
         ],
     });
+    maintenanceScheduler = maintenance;
 
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         /*
@@ -3499,6 +3502,7 @@ export async function createDiy2App(opts: {
         lagMonitor = undefined;
         void cpuProfileWatch?.stop();
         cpuProfileWatch = undefined;
+        maintenanceScheduler = undefined;
         rpc.close();
         subscribers.clear();
         activitySinks.clear();

@@ -35,7 +35,7 @@ export interface MetricsInfo {
     readonly footprint?: Footprint | undefined;
     /** 启动史窗口统计（同上，调用方从 `./boot-history` 读）；没有就只少这几条指标 */
     readonly restarts?: StormStats | undefined;
-    /** 系统维护任务账本（`./maintenance`，纯内存）；没有就只少这几条指标 */
+    /** 系统维护任务（从 `./maintenance` 调度器的 lastRun/recentRuns 派生）；没有就只少这几条指标 */
     readonly maintenance?: readonly MaintenanceJobStats[] | undefined;
 }
 
@@ -247,10 +247,11 @@ function restartLines(stats: StormStats | undefined): string[] {
 }
 
 /**
- * 系统维护任务（2026-12-18）：把「启动 / 定时的清理跑了多久」变成能画在图上的量。
+ * 系统维护任务（2026-12-18）：把调度器（`./maintenance`）的重任务耗时变成能画在图上的量。
  *
- * 为什么要有：retention sweep 在 660MB 库上实测 14.8s，而 lag 图里它只是一个
- * 「刚启动 60s 内不计」的启动尖峰 —— 图上根本看不到。这几个指标按任务名（低基数）出线。
+ * 为什么要有：retention-content-sweep 在 660MB 库上实测 14.8s，而 lag 图里它只是一个
+ * 「刚启动 60s 内不计」的启动尖峰 —— 图上根本看不到。这几个指标按任务 id（低基数）出线。
+ * 次数用「最近窗口」（调度器 keepRuns 截断，缺省 20）而不是累计 counter：调度器不存全量计数。
  */
 function maintenanceLines(jobs: readonly MaintenanceJobStats[] | undefined): string[] {
     if (jobs === undefined || jobs.length === 0) return [];
@@ -281,17 +282,21 @@ function maintenanceLines(jobs: readonly MaintenanceJobStats[] | undefined): str
             ),
         );
         lines.push(
-            counter('diy2_maintenance_job_runs_total', '系统维护任务累计执行次数（按结果）', job.runs - job.failures, {
-                job: job.job,
-                result: 'ok',
-            }),
+            gauge(
+                'diy2_maintenance_job_last_ok',
+                '系统维护任务最近一次是否成功（1 = ok；0 = 失败）',
+                job.lastOk ? 1 : 0,
+                { job: job.job },
+            ),
         );
-        lines.push(
-            counter('diy2_maintenance_job_runs_total', '系统维护任务累计执行次数（按结果）', job.failures, {
-                job: job.job,
-                result: 'error',
-            }),
-        );
+        const recentHelp = '系统维护任务最近窗口内执行次数（按结果；窗口 = 调度器 keepRuns）';
+        for (const [result, count] of [
+            ['ok', job.runs - job.failures - job.cancelled],
+            ['error', job.failures],
+            ['cancelled', job.cancelled],
+        ] as const) {
+            lines.push(gauge('diy2_maintenance_job_runs_recent', recentHelp, count, { job: job.job, result }));
+        }
     }
     return lines;
 }
