@@ -27,7 +27,12 @@ export function compactItems(items: readonly AgentItem[], options: CompactOption
     chatItems.forEach((item, index) => {
         if (item.author?.role === 'human') humanIndices.push(index);
     });
-    const keepFrom = humanIndices.length > keepTurns ? humanIndices[humanIndices.length - keepTurns]! : 0;
+    const keepFrom =
+        keepTurns === 0
+            ? chatItems.length
+            : humanIndices.length > keepTurns
+              ? humanIndices[humanIndices.length - keepTurns]!
+              : 0;
     const keptChat = new Set(chatItems.slice(keepFrom));
     const dropped = chatItems.length - keptChat.size;
     if (dropped === 0) return { items: [...items], dropped: 0 };

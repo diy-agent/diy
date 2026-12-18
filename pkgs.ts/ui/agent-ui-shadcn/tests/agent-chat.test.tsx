@@ -53,16 +53,13 @@ describe('AgentChatShadcn（shadcn 皮肤）', () => {
         expect(html).toContain('data-role="human"');
         expect(html).toContain('data-role="bot"');
         expect(html).toContain('发送');
-        expect(html).toContain('aria-label="消息"');
-        expect(html).toContain('<textarea');
+        expect(html).toContain('说点什么…');
     });
 
-    it('AgentComposerShadcn：Textarea + 发送/停止 + extras', () => {
+    it('AgentComposerShadcn：ComposerEditor + 发送/停止 + extras', () => {
         const html = renderToStaticMarkup(
             <AgentComposerShadcn onSend={() => {}} onStop={() => {}} running extras={<span data-extras>模型</span>} />,
         );
-        expect(html).toContain('<textarea');
-        expect(html).toContain('aria-label="消息"');
         expect(html).toContain('发送');
         expect(html).toContain('停止');
         expect(html).toContain('data-extras');
@@ -454,9 +451,9 @@ describe('u50-52 对齐当前聊天页：压缩卡 / 头像时间 / slash 补全
     });
 
     it('slashTriggerOf / slashCandidatesOf：/ 与 /skill: 过滤技能', () => {
-        expect(slashTriggerOf('你好')).toBeUndefined();
-        expect(slashTriggerOf('/')).toEqual({ query: '', start: 0 });
-        expect(slashTriggerOf('hi /skill:d')).toEqual({ query: 'skill:d', start: 3 });
+        expect(slashTriggerOf('你好')).toBeNull();
+        expect(slashTriggerOf('/')).toEqual({ query: '', tokenLength: 1 });
+        expect(slashTriggerOf('hi /skill:d')).toEqual({ query: 'skill d', tokenLength: 8 });
         const skills = [
             { name: 'demo', desc: '演示技能' },
             { name: 'other', desc: '其他技能' },
@@ -465,6 +462,7 @@ describe('u50-52 对齐当前聊天页：压缩卡 / 头像时间 / slash 补全
         expect(all?.items.map((item) => item.name)).toEqual(['demo', 'other']);
         const demo = slashCandidatesOf('/skill:d', skills);
         expect(demo?.items).toEqual([{ name: 'demo', desc: '演示技能', command: '/skill:demo ' }]);
+        expect(demo?.tokenLength).toBe(8);
         expect(slashCandidatesOf('/zzz', skills)).toBeUndefined();
     });
 });

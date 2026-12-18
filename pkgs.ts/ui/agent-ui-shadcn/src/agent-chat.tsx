@@ -10,7 +10,7 @@ import remarkGfm from 'remark-gfm';
 
 import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentSkillInfo, AgentStepInfo } from '@diy-agent/agent-protocol';
 import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
-import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
+import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 import { BotAvatar, ChatTime } from './bot-avatar';
 import { CompactCard } from './compact-card';
@@ -66,14 +66,16 @@ function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }
     if (isHuman) {
         return (
             <div className="group" data-role="human">
-                <div className="flex flex-col items-end gap-1">
-                    <div className="max-w-prose rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap break-words text-foreground">
-                        {children}
-                    </div>
-                    <div className="flex items-center gap-2 pr-1 text-xs text-muted-foreground">
-                        <ChatTime at={item.at} />
-                    </div>
-                </div>
+                <Message align="end">
+                    <MessageContent>
+                        <Bubble align="end" variant="muted">
+                            <BubbleContent className="whitespace-pre-wrap break-words">{children}</BubbleContent>
+                        </Bubble>
+                        <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
+                            <ChatTime at={item.at} />
+                        </div>
+                    </MessageContent>
+                </Message>
             </div>
         );
     }

@@ -4,6 +4,8 @@ export * from './bot-avatar';
 export * from './compact-card';
 export * from './compact';
 export * from './composer';
+export * from './composer-editor';
+export * from './slash-trigger';
 export * from './model';
 export * from './model-chip';
 export * from './model-select';
