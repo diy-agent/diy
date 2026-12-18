@@ -25,6 +25,7 @@ import {
     type ContextPath,
     type ContextProvider,
     type ContextSession,
+    type DeltaSnapshot,
     type MountLayer,
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
@@ -71,6 +72,10 @@ export interface ChatContextOptions {
     readonly deviceHome?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
     readonly skillsRoot?: string;
+    /** 重启恢复：上次落盘的变量树快照（user 增量比较的 cursor） */
+    readonly initialSnapshot?: DeltaSnapshot | null;
+    /** 重启恢复：上次真发的 system 信封（help + vars）—— 同段直接逐字复用 */
+    readonly initialSystem?: string;
     /** 可挂载上下文资源（u15）：挂载层（不传 = 这个房间没有 mounts 节） */
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
@@ -622,6 +627,8 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatRequirementsOf,
+        ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
+        ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
     });
 }
 

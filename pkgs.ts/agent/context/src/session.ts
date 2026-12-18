@@ -22,8 +22,15 @@ import type { z } from 'zod';
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
+import { hasTopLevelVars } from './snapshot.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
+
+/** 信封里 `vars:` 之前的部分（help 段）：它进 system，逐字冻结的判据之一 */
+function helpPartOf(text: string): string | undefined {
+    const at = text.search(/(^|\n)vars:\n/);
+    return at < 0 ? undefined : text.slice(0, at);
+}
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -68,6 +75,12 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
     readonly instructions?: string;
     /** 调用方持久化恢复的上一份快照；null / 缺省 = 首轮（第一个 step 不发增量） */
     readonly initialSnapshot?: DeltaSnapshot | null;
+    /**
+     * 调用方持久化恢复的上一份 system 信封（`help:` + `vars:`）。
+     *
+     * 重启后同段（help 未变、有顶格 `vars:`）直接逐字复用；只有 help 段变了才重建。
+     */
+    readonly initialSystem?: string;
     /**
      * **本轮有哪些单元**（增量粒度）——缺省 = 内置的静态名单。
      *
@@ -115,6 +128,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
 ): ContextSession {
     let system = '';
     let cursor: DeltaSnapshot | null = opts.initialSnapshot ?? null;
+    let resumeSystem = opts.initialSystem ?? '';
     let pending: DeltaSnapshot | null = null;
     /**
      * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
@@ -143,10 +157,24 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         open() {
             const { delivery, snapshot } = assemble();
             const prelude = (opts.instructions ?? '').trim();
-            system = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
-            // 有 initialSnapshot = 模型已经看过那棵树：**保留它**作为增量基准（重启后接着算）。
-            // 没有（首轮 / reset 后的新段）：system 里就是当前全量，基准设成这份。
-            if (cursor === null) cursor = snapshot;
+            const liveSystem = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
+            /*
+             * 重启恢复：同段（顶格 `vars:` 且 help 段未变）→ 逐字沿用上次的 system，
+             * cursor 保持上次的变量树快照（离开期间的变化走 user 增量）；
+             * help 变了 / 老格式 / 没有快照 → 新建段，system 与 cursor 都取当前全量。
+             */
+            const reused =
+                resumeSystem !== '' &&
+                hasTopLevelVars(resumeSystem) &&
+                helpPartOf(resumeSystem) === helpPartOf(liveSystem);
+            if (reused) {
+                system = resumeSystem;
+                if (cursor === null) cursor = snapshot;
+            } else {
+                system = liveSystem;
+                if (resumeSystem !== '' || cursor === null) cursor = snapshot;
+            }
+            resumeSystem = '';
             pending = null;
             return { system, snapshot, delivery };
         },
@@ -170,6 +198,7 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         },
         reset() {
             system = '';
+            resumeSystem = '';
             cursor = null;
             pending = null;
         },

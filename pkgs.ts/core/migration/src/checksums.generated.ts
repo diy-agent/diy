@@ -33,6 +33,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'chat-entries-columns': '3d27eee144ffd21d', /* 118-chat-entries-columns.ts */
     'clear-placeholder-model': '598dbd66f5b15020', /* 009-clear-placeholder-model.ts */
     'conclusion-items': '16181f24dbd024dc', /* 062-conclusion-items.ts */
+    'context-state': 'd8cd0f1eb302ee8c', /* 126-context-state.ts */
     'create-tables': '3c5321fb86a9185e', /* 003-create-tables.ts */
     'deliveries-columns': '20fc1ee68ead9a32', /* 005-deliveries-columns.ts */
     'deliveries-into-events': 'ef3604028e57c45b', /* 072-deliveries-into-events.ts */

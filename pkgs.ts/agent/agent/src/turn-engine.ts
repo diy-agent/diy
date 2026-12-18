@@ -30,7 +30,7 @@ import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
-import { capturePlanOf } from './llm-content';
+import { capturePlanOf, fingerprint } from './llm-content';
 import type { RawRequestSink } from './raw-capture';
 import { friendlyError } from './errors';
 import {
@@ -328,7 +328,7 @@ export interface SessionDeps {
     /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
     stopWhen?: RunOptions['stopWhen'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
-    systemContext?: string;
+    systemContext?: string | (() => string);
     /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */
     systemNote?: string;
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
@@ -337,6 +337,8 @@ export interface SessionDeps {
     takeDelta?: () => string;
     /** 该步成功收尾后推进快照 */
     commitDelta?: () => void;
+    /** 压缩 / 不可控变更后换段：宿主重建 system 快照与新 cursor（下一条请求生效） */
+    onSegmentReset?: (reason: string) => void;
     /** 本轮输出上限（缺省按 modelKey 推，见 providers.ts `maxOutputTokensOf`） */
     maxOutputTokens?: number;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾，不算失败） */
@@ -481,6 +483,8 @@ export class TurnEngine {
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
     private modelKey: string;
+    /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
+    private uncontrolledReason: string | null = null;
 
     /**
      * 自己读到哪一条公共日志了（重启回放从它往后补）。
@@ -597,6 +601,27 @@ export class TurnEngine {
      */
     setTools(tools: ToolSet | undefined): void {
         this.deps.tools = tools;
+    }
+
+    /**
+     * 不可控前缀变化（如 tools 定义变了）：AI SDK 自己拼 tools 定义，我们无法把它写进 user 增量。
+     * 记下原因，下一轮开跑前自动压缩换段（重建 system 快照 + 清旧 cursor）。
+     */
+    noteUncontrolledChange(reason: string): void {
+        if (this.uncontrolledReason === null) this.uncontrolledReason = reason;
+    }
+
+    /** 当前这份（上次 setTools 进来的）工具定义的指纹 —— 宿主据此保存「真发过的 tools」 */
+    toolsFingerprint(): string {
+        return toolsFingerprintOf(this.deps.tools);
+    }
+
+    /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变） */
+    private systemContextOf(): string | undefined {
+        const ctx = this.deps.systemContext;
+        if (ctx === undefined) return undefined;
+        const text = typeof ctx === 'function' ? ctx() : ctx;
+        return text === '' ? undefined : text;
     }
 
     setModelKey(modelKey: string): void {
@@ -931,8 +956,9 @@ export class TurnEngine {
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
         // 固定开销：system 与 runAgent 同一份拼法 + 工具声明（每请求都带）
+        const systemContext = this.systemContextOf();
         const systemText = instructionsOf({
-            ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+            ...(systemContext === undefined ? {} : { systemContext }),
             ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
             ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
         });
@@ -1537,8 +1563,37 @@ export class TurnEngine {
         // 开跑前先把已到的公共条目并进来，再按自己的预算压一次（压不压只看自己）
         this.drainPending();
         watch.enter('compact');
+        /**
+         * 不可控前缀变了（tools 定义被 AI SDK 自己拼进请求体，写不进 user 增量）：
+         * 先记一笔，再**强制自动压缩换段**——旧段前缀不可能再命中，旧历史也只能靠压完的
+         * 折叠说明 + 新 system 快照找回；换段后宿主会重建 system 与新 cursor。
+         */
+        const uncontrolled = this.uncontrolledReason;
+        if (uncontrolled !== null) {
+            this.uncontrolledReason = null;
+            this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'uncontrolled-change',
+                text: uncontrolled,
+            });
+        }
         try {
-            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId, origin: 'auto' });
+            /*
+             * 不可控前缀变了 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
+             * 原段前缀已不可命中，留最近 N 轮也救不回缓存，只会让旧历史与新 system 混着发；
+             * 自查指令也按同一口径（0 轮）给模型。
+             */
+            const forcedKeepTurns = uncontrolled === null ? undefined : 0;
+            const compacted = await this.compact({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                origin: 'auto',
+                ...(forcedKeepTurns === undefined
+                    ? {}
+                    : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
+            });
+            if (uncontrolled !== null) this.deps.onSegmentReset?.(uncontrolled);
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
@@ -1548,7 +1603,11 @@ export class TurnEngine {
              * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                postCompactInstruction = selfcheckInstruction(this.budgetWith({}).keepTurns, compacted.dropped, 'auto');
+                postCompactInstruction = selfcheckInstruction(
+                    forcedKeepTurns ?? this.budgetWith({}).keepTurns,
+                    compacted.dropped,
+                    'auto',
+                );
             }
         } finally {
             watch.settle('compact');
@@ -1726,6 +1785,7 @@ export class TurnEngine {
                 finished = false;
                 finishReason = undefined;
                 let retry = false;
+                const systemContextNow = this.systemContextOf();
                 for await (const event of run({
                     bot: this.deps.bot,
                     modelKey: this.modelKey,
@@ -1743,7 +1803,7 @@ export class TurnEngine {
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
                     ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
-                    ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+                    ...(systemContextNow === undefined ? {} : { systemContext: systemContextNow }),
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
@@ -2453,10 +2513,12 @@ const COMPACT_WRAP_UP_TOKENS = 200;
  * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
  * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
  */
-function estimateToolsTokens(tools: ToolSet | undefined): number {
-    if (tools === undefined) return 0;
+/** 工具声明投影（名字 / 描述 / JSON schema）：估算与指纹共用同一份，避免两套口径 */
+function toolDefsOf(tools: ToolSet | undefined): unknown[] {
+    if (tools === undefined) return [];
     const defs: unknown[] = [];
-    for (const [name, item] of Object.entries(tools)) {
+    for (const name of Object.keys(tools).sort()) {
+        const item = tools[name];
         const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
         let parameters: unknown;
         try {
@@ -2474,10 +2536,30 @@ function estimateToolsTokens(tools: ToolSet | undefined): number {
             },
         });
     }
+    return defs;
+}
+
+function estimateToolsTokens(tools: ToolSet | undefined): number {
+    if (tools === undefined) return 0;
     try {
-        return estimateTokensOf(JSON.stringify(defs));
+        return estimateTokensOf(JSON.stringify(toolDefsOf(tools)));
     } catch {
         return 0;
+    }
+}
+
+/**
+ * tools 定义指纹（不可控前缀）：名字 / 描述 / JSON schema 变了 ⇒ 请求前缀变了。
+ *
+ * AI SDK 自己把 tools 定义拼进请求体，我们只能观察不能续写进 user 增量 ——
+ * 所以拿它判断「上一轮真发的 tools 与现在这份是否仍逐字节一致」。
+ */
+export function toolsFingerprintOf(tools: ToolSet | undefined): string {
+    if (tools === undefined) return 'none';
+    try {
+        return fingerprint(JSON.stringify(toolDefsOf(tools)));
+    } catch {
+        return 'unserializable';
     }
 }
 

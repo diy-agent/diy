@@ -41,8 +41,23 @@ import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { localISOString } from '@diy-agent/time';
+import type { DeltaSnapshot } from '@diy-agent/context';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
+
+/**
+ * 会话级上下文快照（落 `agent_session_state.context_state`，重启后原样恢复）。
+ *
+ * · `system`：上次真发的 system 信封（`help:` + `vars:`）—— 段内逐字复用，重启不重渲染；
+ * · `snapshot`：模型上次看过的变量树（user 增量比较的 cursor；离开期间的变化靠它补成增量）；
+ * · `toolsHash`：上次真发的 tools 定义指纹 —— tools 是 AI SDK 拼进请求前缀的**不可控内容**，
+ *   变了必须识别并触发自动压缩换段。
+ */
+export interface PersistedContextState {
+    readonly system: string;
+    readonly snapshot: DeltaSnapshot;
+    readonly toolsHash?: string;
+}
 
 /** 日志里的一行。判别键 = `type`。 */
 export type JournalRecord =
@@ -245,6 +260,14 @@ export interface SessionLog {
      * 追加一行最便宜；而且它必须**在** commit 之前落，崩在中间也查得到「压过」。
      */
     recordCompact(detail: CompactJournalDetail): void;
+    /**
+     * 读回上次落盘的上下文快照（system 信封 + 变量树 cursor + tools 指纹）。
+     *
+     * 文件版日志（只读迁移用）不实现；表 / 内存版必须实现（否则重启永远重渲染 system）。
+     */
+    loadContextState?(): PersistedContextState | undefined;
+    /** 落一份上下文快照（语义见 `PersistedContextState`） */
+    saveContextState?(state: PersistedContextState): void;
 }
 
 /**
@@ -1006,6 +1029,7 @@ function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
  */
 export function createMemorySessionJournal(): SessionLog {
     let records: JournalRecord[] = [];
+    let contextState: PersistedContextState | undefined;
     return {
         load() {
             if (records.length === 0) return undefined;
@@ -1052,6 +1076,12 @@ export function createMemorySessionJournal(): SessionLog {
         },
         recordCompact(detail) {
             records.push({ type: 'compact', ...detail });
+        },
+        loadContextState() {
+            return contextState;
+        },
+        saveContextState(state) {
+            contextState = state;
         },
         commit(snapshot) {
             // 与文件版同口径：usage 只留最后一条 checkpoint 之后的（已结算轮的账在 turn_settlements）

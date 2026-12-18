@@ -16,6 +16,7 @@ import type {
     JournalStep,
     JournalTurn,
     JournalUsageRecord,
+    PersistedContextState,
     SessionLog,
     TurnUsageTotal,
 } from '@diy-agent/agent';
@@ -429,5 +430,26 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
             });
         },
         recordCompact(_detail: CompactJournalDetail): void {},
+        loadContextState(): PersistedContextState | undefined {
+            try {
+                const row = db
+                    .prepare('SELECT context_state FROM agent_session_state WHERE bot_id = ?')
+                    .get(botId) as { context_state?: string | null } | undefined;
+                if (typeof row?.context_state !== 'string' || row.context_state === '') return undefined;
+                return JSON.parse(row.context_state) as PersistedContextState;
+            } catch {
+                return undefined;
+            }
+        },
+        saveContextState(state: PersistedContextState): void {
+            try {
+                db.prepare(
+                    'INSERT INTO agent_session_state (bot_id, context_state, updated_at) VALUES (?,?,?) ' +
+                        'ON CONFLICT(bot_id) DO UPDATE SET context_state = excluded.context_state, updated_at = excluded.updated_at',
+                ).run(botId, JSON.stringify(state), Date.now());
+            } catch {
+                /* 快照写失败不挡对话：下一次换段 / open 会重建 */
+            }
+        },
     };
 }

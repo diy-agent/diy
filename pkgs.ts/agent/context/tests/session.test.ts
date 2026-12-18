@@ -118,6 +118,50 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         const step = resumed.step();
         expect(step.delta?.paths).toEqual(['task.state']);
     });
+
+    it('★ initialSystem：重启同段逐字沿用旧 system，离开期间变化走 user 增量', () => {
+        const { ctx, state } = make();
+        const opened = ctx.open();
+        const snap = ctx.step().snapshot;
+        ctx.commit();
+
+        state.task.body = '重启期间改的正文';
+        const resumed = createContextSession({
+            providers: [
+                { key: 'task', provide: () => ({ ...state.task }) },
+                { key: 'self', provide: () => ({ tokens: 1 }) },
+            ],
+            schema,
+            initialSnapshot: snap,
+            initialSystem: opened.system,
+        });
+        expect(resumed.open().system).toBe(opened.system);
+        const step = resumed.step();
+        expect(step.user).toContain('重启期间改的正文');
+        expect(resumed.system).toBe(opened.system);
+    });
+
+    it('help 段变了：不复用旧 system（新段重建）', () => {
+        const { ctx, state } = make();
+        const opened = ctx.open();
+        const snap = ctx.step().snapshot;
+        const changedSchema = z.object({
+            task: z.object({ state: z.string().describe('状态（改过说明）'), body: z.string() }),
+            self: z.object({ tokens: z.number() }),
+        });
+        const resumed = createContextSession({
+            providers: [
+                { key: 'task', provide: () => ({ ...state.task }) },
+                { key: 'self', provide: () => ({ tokens: 1 }) },
+            ],
+            schema: changedSchema,
+            initialSnapshot: snap,
+            initialSystem: opened.system,
+        });
+        const reopened = resumed.open();
+        expect(reopened.system).not.toBe(opened.system);
+        expect(reopened.system).toContain('状态（改过说明）');
+    });
 });
 
 describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {

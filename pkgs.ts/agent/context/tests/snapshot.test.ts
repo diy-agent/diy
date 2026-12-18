@@ -1,0 +1,118 @@
+// snapshot.test.ts —— 核心上下文保证的**纯函数契约**（旧 diy1 `context-cache-delta.test.ts` 的
+// 当前包版本；随 diy-app 删除时丢过，2026-12-18 补回）。
+//
+// 四条铁律（2026-10-31 用户口径 / ##520）：
+//   ① 首轮：变量树全量放 system（help + vars）；
+//   ② 同段快照：system 逐字复用，live 变了也不用；
+//   ③ 变量变了：只把变化的原子单元塞进 user 增量，不改历史、不改 system；
+//   ④ 只有压缩换段（或老格式）才重建 system。
+
+import { load } from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+
+import { buildDelivery } from '../src/delivery.js';
+import { userEnvelope } from '../src/envelope.js';
+import { hasTopLevelVars, segmentSystemSnapshotOf, segmentSystemTextOf } from '../src/snapshot.js';
+import { stepDeltaOf } from '../src/step-delta.js';
+
+const UNITS = ['task.state', 'task.body', 'self'];
+const globalsOf = (task: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+    task: { state: 'open', body: '正文一', ...task },
+    self: { tokens: 1 },
+    ...extra,
+});
+const deliveryOf = (task: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) =>
+    buildDelivery(globalsOf(task, extra), undefined, UNITS);
+
+describe('段首快照判据：什么时候复用、什么时候重建', () => {
+    const snap = 'help:\n  x: y\nvars:\n  a: 1\n';
+    const live = 'help:\n  x: y\nvars:\n  a: 999\n';
+
+    it('首轮没有快照 → 用现算那份（first）', () => {
+        expect(segmentSystemTextOf({ liveText: live })).toBe(live);
+        expect(segmentSystemTextOf({ liveText: live, lastText: null })).toBe(live);
+        expect(segmentSystemSnapshotOf({ liveText: live }).reason).toBe('first');
+    });
+
+    it('★ 同段有快照 → 逐字复用（live 变了也不用），reason = reuse', () => {
+        const r = segmentSystemSnapshotOf({ liveText: live, lastText: snap, lastCompactAt: 'T', boundaryAt: 'T' });
+        expect(r.text).toBe(snap);
+        expect(r.reason).toBe('reuse');
+        expect(segmentSystemTextOf({ liveText: live, lastText: snap })).toBe(snap);
+    });
+
+    it('★ 压缩换了段 → 必须重建（segment-changed）', () => {
+        expect(segmentSystemSnapshotOf({ liveText: live, lastText: snap, lastCompactAt: 'T1', boundaryAt: 'T2' }).reason).toBe(
+            'segment-changed',
+        );
+        expect(
+            segmentSystemTextOf({ liveText: live, lastText: snap, lastCompactAt: 'T1', boundaryAt: 'T2' }),
+        ).toBe(live);
+    });
+
+    it('老格式（没有顶格 vars:）→ 重建（legacy-format）；缩进的 help 说明不算', () => {
+        const old = 'help:\n  vars:\n    desc: 缩进的说明\nsystem:\n  a: 1\n';
+        expect(hasTopLevelVars(old)).toBe(false);
+        expect(segmentSystemSnapshotOf({ liveText: live, lastText: old }).reason).toBe('legacy-format');
+        expect(segmentSystemTextOf({ liveText: live, lastText: old })).toBe(live);
+    });
+
+    it('变量树为空 ⇒ `vars: {}` 仍是新格式，必须复用', () => {
+        const empty = buildDelivery({}, undefined, []);
+        expect(hasTopLevelVars(empty.text.text)).toBe(true);
+        expect(empty.text.text).toContain('\nvars: {}');
+        expect(segmentSystemTextOf({ liveText: live, lastText: empty.text.text })).toBe(empty.text.text);
+    });
+});
+
+describe('变量增量：只发变化的原子单元，不改 system / 历史', () => {
+    it('★ 改一个单元 → 增量只含该单元，键序稳定', () => {
+        const prev = deliveryOf();
+        const next = deliveryOf({ body: '正文二' });
+        const delta = stepDeltaOf(prev, next, UNITS);
+        expect(delta.paths).toEqual(['task.body']);
+        expect(delta.text).toBe('vars:\n  task:\n    body: "正文二"');
+        expect(delta.text).not.toContain('正文一');
+        expect(delta.text).not.toContain('state:');
+        expect(next.text.text).not.toBe(prev.text.text); // 全量渲染会变，但段首由快照冻结
+    });
+
+    it('同时改两个单元 → 都发、顺序稳定', () => {
+        const prev = deliveryOf();
+        const next = deliveryOf({ state: 'closed', body: '正文二' });
+        const delta = stepDeltaOf(prev, next, UNITS);
+        expect(delta.paths).toEqual(['task.body', 'task.state']);
+        expect(delta.text.startsWith('vars:\n')).toBe(true);
+        expect(delta.text).not.toContain('\n\n');
+    });
+
+    it('什么都没变 → 空串（不注入、不加字节、前缀不动）', () => {
+        const delta = stepDeltaOf(deliveryOf(), deliveryOf(), UNITS);
+        expect(delta.text).toBe('');
+        expect(delta.paths).toEqual([]);
+        expect(delta.part.bytes).toBe(0);
+    });
+
+    it('单元整体消失 → `path: null`（不发等于模型继续用旧值）', () => {
+        const prev = deliveryOf();
+        const next = buildDelivery({ task: { state: 'open', body: '正文一' } }, undefined, UNITS);
+        const delta = stepDeltaOf(prev, next, UNITS);
+        expect(delta.paths).toContain('self');
+        expect(delta.text).toContain('self: null');
+    });
+
+    it('增量 + 当轮发言拼一份合法 YAML；历史消息一条不变、只追加尾部', () => {
+        const prev = deliveryOf();
+        const delta = stepDeltaOf(prev, deliveryOf({ body: '正文二' }), UNITS);
+        const inbound = userEnvelope({ chat: [{ from: 'human:我', text: '下一句' }] });
+        const history = [{ role: 'user', content: '第一句' }, { role: 'assistant', content: '好' }];
+        const nextMessages = [...history, { role: 'user', content: `${delta.text}\n${inbound}` }];
+        expect(nextMessages.slice(0, history.length)).toEqual(history);
+        const parsed = load(nextMessages.at(-1)!.content) as {
+            vars?: { task?: { body?: string } };
+            chat?: Array<{ text: string }>;
+        };
+        expect(parsed.vars?.task?.body).toBe('正文二');
+        expect(parsed.chat?.[0]?.text).toBe('下一句');
+    });
+});
