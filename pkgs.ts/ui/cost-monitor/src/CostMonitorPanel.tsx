@@ -49,6 +49,8 @@ export interface CostMonitorPanelProps {
     /** 覆盖 fetch（测试用） */
     fetchImpl?: typeof fetch;
     className?: string;
+    /** 提供时在头部显示关闭按钮（最大化弹层里用） */
+    onClose?: () => void;
 }
 
 type Scope = 'chat' | 'all';
@@ -79,6 +81,7 @@ export function CostMonitorPanel({
     initialScope = 'chat',
     fetchImpl,
     className,
+    onClose,
 }: CostMonitorPanelProps): React.ReactNode {
     const [scope, setScope] = React.useState<Scope>(initialScope);
     const [data, setData] = React.useState<CostAnalysisData | null>(null);
@@ -192,6 +195,11 @@ export function CostMonitorPanel({
                 <Button variant="ghost" size="icon-xs" onClick={reload} title="重新拉取数据" aria-label="刷新">
                     <RefreshCw className={loading ? 'animate-spin' : ''} />
                 </Button>
+                {onClose === undefined ? null : (
+                    <Button variant="ghost" size="icon-xs" onClick={onClose} title="关闭花费分析" aria-label="关闭花费分析">
+                        <X className="size-3" />
+                    </Button>
+                )}
             </header>
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">

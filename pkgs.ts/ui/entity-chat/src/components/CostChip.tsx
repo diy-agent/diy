@@ -6,16 +6,17 @@
 //
 // 口径与上下文面板同一份实现（`chat-core` 的 `sessionCostOf`）：只累加有金额的轮。
 //
-// 2026-12-18 用户：花费指示器要能**激活半窗分析页**（覆盖指示器那一行上方的页面，
-// 默认本会话、页内可切「全部花费」）。分析页本体在新包 `@diy-agent/cost-monitor`，
-// 这里只负责把触发点改成可点按钮 + 弹层尺寸。
+// 2026-12-18 用户：花费指示器要能**激活分析页**（默认本会话、页内可切「全部花费」）。
+// 分析页本体在新包 `@diy-agent/cost-monitor`，这里只负责把触发点改成可点按钮 + 弹层尺寸。
+// 同日用户：页面先放到按钮上最大化 —— 点按钮开的是铺满窗口的弹层（四边留 8px 窄边），
+// 不再是 1100×640 半窗。
 
 import { CircleDollarSign } from 'lucide-react';
 import * as React from 'react';
 
 import { moneyText, sessionCostOf } from '@diy-agent/chat-core';
 import { CostMonitorPanel } from '@diy-agent/cost-monitor';
-import { Button, Popover, PopoverContent, PopoverTrigger } from '@diy-agent/ui-shadcn';
+import { Button, Dialog, DialogContent, DialogTrigger } from '@diy-agent/ui-shadcn';
 import type { Chat } from '../model';
 
 import { conversationOf } from '../store';
@@ -30,8 +31,8 @@ export function CostChip({ chat }: { chat: Chat }): React.ReactNode {
     // 模型没配价目（或 0 轮有价）时显示 $0（2026-12-03 用户口径：不要「未定价」这个文字值）
     const label = cost.pricedTurns === 0 ? moneyText(0) : moneyText(cost.total);
     return (
-        <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger
+        <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger
                 render={
                     <Button
                         variant="outline"
@@ -44,19 +45,13 @@ export function CostChip({ chat }: { chat: Chat }): React.ReactNode {
             >
                 <CircleDollarSign className="size-3" />
                 {label}
-            </PopoverTrigger>
-            <PopoverContent
-                side="top"
-                align="start"
-                sideOffset={8}
-                className="overflow-hidden p-0"
-                style={{
-                    width: 'min(1100px, calc(100vw - 32px))',
-                    height: 'min(640px, 62vh)',
-                }}
+            </DialogTrigger>
+            <DialogContent
+                showCloseButton={false}
+                className="top-2 right-2 bottom-2 left-2 flex h-auto w-auto max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden rounded-lg p-0 sm:max-w-none"
             >
-                {open ? <CostMonitorPanel chatId={chat.id} /> : null}
-            </PopoverContent>
-        </Popover>
+                {open ? <CostMonitorPanel chatId={chat.id} onClose={() => setOpen(false)} /> : null}
+            </DialogContent>
+        </Dialog>
     );
 }
