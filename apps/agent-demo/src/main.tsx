@@ -65,6 +65,7 @@ function ChatWorkspace(): React.JSX.Element {
             <div className="flex min-w-0 flex-col gap-3 md:col-span-2">
                 <AgentChatShadcn
                     placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
+                    skills={skills}
                     composerExtras={
                         <div className="flex flex-wrap items-center gap-1.5">
                             <CompactPanel

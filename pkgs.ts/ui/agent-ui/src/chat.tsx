@@ -40,6 +40,8 @@ export interface AgentChatSlots {
     notice?(props: { item: AgentItem }): ReactNode;
     /** step 明细条目（执行视图） */
     step?(props: { item: AgentItem }): ReactNode;
+    /** 压缩条目（type === 'compact'） */
+    compact?(props: { item: AgentItem }): ReactNode;
     /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
     composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
     /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
@@ -107,6 +109,8 @@ function renderItem(
             return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
         case 'step':
             return slots?.step !== undefined ? slots.step({ item }) : <StepDefault item={item} />;
+        case 'compact':
+            return slots?.compact !== undefined ? slots.compact({ item }) : <CompactDefault item={item} />;
         default:
             return null;
     }
@@ -254,6 +258,20 @@ function StepDefault({ item }: { item: AgentItem }): ReactNode {
         <details className="agent-step" data-status={info?.status ?? 'ok'}>
             <summary>{parts.join(' · ')}</summary>
             <pre className="agent-step-detail">{JSON.stringify(info ?? {}, null, 2)}</pre>
+        </details>
+    );
+}
+
+function CompactDefault({ item }: { item: AgentItem }): ReactNode {
+    const data = item.data ?? {};
+    const dropped = typeof data['dropped'] === 'number' ? data['dropped'] : undefined;
+    return (
+        <details className="agent-compact">
+            <summary>
+                压缩完成{dropped === undefined ? '' : ` · 折叠 ${String(dropped)} 条`}
+            </summary>
+            <pre>{safeJson(data)}</pre>
+            {item.text !== undefined ? <p>{item.text}</p> : null}
         </details>
     );
 }

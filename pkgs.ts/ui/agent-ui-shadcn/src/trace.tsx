@@ -4,8 +4,20 @@
 
 import type { ReactNode } from 'react';
 
+import { ListTree as ListTreeIcon } from 'lucide-react';
+
 import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { Badge, cn } from '@diy-agent/ui-shadcn';
+import {
+    Badge,
+    Trace,
+    TraceCollapsible,
+    TraceCollapsibleContent,
+    TraceCollapsibleTrigger,
+    TraceIcon,
+    TraceLine,
+    TraceTitle,
+    cn,
+} from '@diy-agent/ui-shadcn';
 
 export interface StepCardProps {
     info: AgentStepInfo;
@@ -17,21 +29,38 @@ export function StepCard({ info, className }: StepCardProps): ReactNode {
     const usage = info.usage;
     const failed = info.status === 'error';
     return (
-        <div
-            className={cn('flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs', className)}
-            data-step={info.step}
-        >
-            <span className="font-medium">步骤 {info.step}</span>
-            {info.modelKey !== undefined ? <span className="text-muted-foreground">{info.modelKey}</span> : null}
-            {usage !== undefined ? (
-                <span className="text-muted-foreground">
-                    in {usage.inputTokens ?? '?'} / out {usage.outputTokens ?? '?'} tokens
-                </span>
-            ) : null}
-            {info.durationMs !== undefined ? <span className="text-muted-foreground">{info.durationMs}ms</span> : null}
-            {info.finishReason !== undefined ? <span className="text-muted-foreground">{info.finishReason}</span> : null}
-            <Badge variant={failed ? 'destructive' : 'secondary'}>{failed ? '错误' : 'ok'}</Badge>
-        </div>
+        <Trace className={cn('my-1', className)} data-step={info.step}>
+            <TraceCollapsible>
+                <TraceCollapsibleTrigger>
+                    <TraceLine status={failed ? 'error' : undefined} title={`步骤 ${String(info.step)}`}>
+                        <TraceIcon>
+                            <ListTreeIcon />
+                        </TraceIcon>
+                        <TraceTitle>步骤 {info.step}</TraceTitle>
+                        {info.modelKey !== undefined ? (
+                            <span className="shrink-0 text-muted-foreground">{info.modelKey}</span>
+                        ) : null}
+                        {usage !== undefined ? (
+                            <span className="shrink-0 text-muted-foreground">
+                                in {usage.inputTokens ?? '?'} / out {usage.outputTokens ?? '?'} tokens
+                            </span>
+                        ) : null}
+                        {info.durationMs !== undefined ? (
+                            <span className="shrink-0 text-muted-foreground">{info.durationMs}ms</span>
+                        ) : null}
+                        {info.finishReason !== undefined ? (
+                            <span className="shrink-0 text-muted-foreground">{info.finishReason}</span>
+                        ) : null}
+                        <Badge variant={failed ? 'destructive' : 'secondary'}>{failed ? '错误' : 'ok'}</Badge>
+                    </TraceLine>
+                </TraceCollapsibleTrigger>
+                <TraceCollapsibleContent>
+                    <pre className="mt-1 overflow-auto rounded bg-muted p-2 font-mono text-xs">
+                        {JSON.stringify(info, null, 2)}
+                    </pre>
+                </TraceCollapsibleContent>
+            </TraceCollapsible>
+        </Trace>
     );
 }
 
