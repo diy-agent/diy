@@ -859,6 +859,11 @@ export class RpcChatClient implements ChatClient {
         return this.hub.subscribeActivity(onFrame);
     }
 
+    /** WS 连接状态（首次连上 / 重连 / 断开）：恢复提示等旁路 UI 靠它重拉 */
+    subscribeConnection(listener: (connected: boolean) => void): () => void {
+        return this.hub.onConnectionChange(listener);
+    }
+
     /** 切换房间对话模式（普通 / Loop）；服务端改了会广播 `loop.mode` 事件 */
     async setLoopMode(entityId: string, mode: 'normal' | 'loop'): Promise<void> {
         await this.call('chat.setLoopMode', { id: entityId, mode });

@@ -99,6 +99,31 @@ function writeDismissed(value: string | null): void {
     }
 }
 
+/**
+ * 同一条清单请求的并发去重。
+ *
+ * 为什么需要：`recovery.list` 在服务端是**每实例只给一次**（`recoveryServed`）——
+ * React StrictMode 会把 effect 跑两遍（第一遍的 cleanup 后紧接第二遍），两个请求同时发出，
+ * 第一个拿到清单、第二个拿空；如果恰好拿到的那个被 cleanup 丢弃了，提示就永远不出现。
+ * 共用同一个 Promise，只有一个请求，两边都拿到同一份结果。
+ */
+let listing: Promise<RecoveryList> | null = null;
+
+function fetchRecoveryList(): Promise<RecoveryList> {
+    if (listing !== null) return listing;
+    const run = diy2.recovery.list();
+    listing = run;
+    void run.then(
+        () => {
+            if (listing === run) listing = null;
+        },
+        () => {
+            if (listing === run) listing = null;
+        },
+    );
+    return run;
+}
+
 const view: {
     /** 展开态：跨导航保留（否则「看完回来接着勾」不成立） */
     expanded: boolean;
@@ -122,39 +147,69 @@ export function RecoveryNotice() {
         bump((value) => value + 1);
     }, []);
 
+    const applyList = useCallback((list: RecoveryList) => {
+        // 空清单 = 本进程已经给过（`recoveryServed`）或真没有：保留已有缓存，不清空界面
+        if (list.chats.length === 0) return;
+        // 真拿到清单了就写模块缓存——即使当前 effect 已被 cleanup 掉（StrictMode 双跑）
+        // 也不能丢：服务端这一次给完就再也不给了
+        const previous = view.checkedChats;
+        view.cached = list;
+        // 保留用户已勾选 / 已取消勾选的项；新增的房间缺省勾上
+        view.checkedChats = new Set(
+            list.chats.map((chat) => chat.id).filter((id) => previous === null || previous.has(id)),
+        );
+        /*
+         * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
+         * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
+         * 否则「跳过」会把新问题一起吞掉（见 `DISMISS_KEY` 的注释）。
+         */
+        view.dismissed = readDismissed() === fingerprintOf(list);
+        setData(list);
+    }, []);
+
     useEffect(() => {
-        // 快照已在：直接复用（重新挂载不该重拉，内容本来也不会变）
-        if (view.cached !== null) return;
         let cancelled = false;
-        void (async () => {
+        const pull = async (initial: boolean): Promise<void> => {
+            // 快照已在：挂载时直接复用（重新挂载不该重拉）；重连时即便已有缓存也要重拉 ——
+            // 后端可能已经重启（新进程 `recoveryServed` 归零），横条要能自己冒出来
+            if (initial && view.cached !== null) {
+                setData(view.cached);
+                setPhase('idle');
+                return;
+            }
             try {
-                const list = await diy2.recovery.list();
-                if (cancelled) return;
                 /*
                  * 服务端**每个实例只给一次**（`recoveryServed`，见 apps/diy2/server/app.ts）。
-                 * 所以重复请求（StrictMode 双跑 / 重新挂载）拿回来的可能是空清单 ——
-                 * 那不能覆盖已经拿到的那份，否则提示会“闪一下就没了”。
+                 * 并发请求走 `fetchRecoveryList` 去重（StrictMode 双跑只发一次）；
+                 * 同进程内后续请求拿回空清单 —— `applyList` 不拿空清单覆盖已有缓存。
                  */
-                view.cached ??= list;
-                // 缺省全选
-                view.checkedChats ??= new Set(view.cached.chats.map((chat) => chat.id));
-                /*
-                 * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
-                 * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
-                 * 否则「跳过」会把新问题一起吞掉（见 `DISMISS_KEY` 的注释）。
-                 */
-                if (readDismissed() === fingerprintOf(list)) view.dismissed = true;
-                setData(view.cached);
+                const list = await fetchRecoveryList();
+                applyList(list);
             } catch {
-                // 拉不到就当没有可恢复的（这条不该为它挡住工作台）
+                // 拉不到就当没有可恢复的（这条不该为它挡住工作台）；连上后的回调会再试
             } finally {
                 if (!cancelled) setPhase('idle');
             }
-        })();
+        };
+        void pull(true);
+        /*
+         * 页面没刷新、后端重启了：StreamHub 自己会退避重连（房间流靠首帧 `ready` 补拉），
+         * 但这条提示卡原先只在挂载时拉一次，重连后没人叫它再问 → 只能刷新页面才出现。
+         * 连接状态一变（首次连上 / 重连）就再拉一次恢复清单。
+         */
+        const subscribe = (diy2 as { subscribeConnection?: (listener: (connected: boolean) => void) => () => void })
+            .subscribeConnection;
+        const unsubscribe =
+            typeof subscribe === 'function'
+                ? subscribe.call(diy2, (connected) => {
+                      if (connected) void pull(false);
+                  })
+                : undefined;
         return () => {
             cancelled = true;
+            unsubscribe?.();
         };
-    }, []);
+    }, [applyList]);
 
     /*
      * ⚠️ 所有 hook 必须在早退**之前**。
