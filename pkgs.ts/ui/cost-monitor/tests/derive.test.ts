@@ -6,6 +6,7 @@ import {
     aggregateByClass,
     aggregateByVersion,
     aggregateFlow,
+    durationWords,
     enrichRows,
     filterRows,
     hitKindOf,
@@ -17,6 +18,7 @@ import {
     selectRows,
     sqlFor,
     timeStr,
+    usdTick,
     versionKeyOf,
     type CostRow,
 } from '../src/derive';
@@ -256,9 +258,28 @@ describe('derive 纯口径', () => {
         expect(filterRows(rows, { provider: '', model: '', range: null })).toHaveLength(4);
     });
 
+    it('durations / 金额刻度：通用中文词，不出现 m/h/s 简写', () => {
+        expect(durationWords(0.75)).toBe('45 秒');
+        expect(durationWords(0.25)).toBe('15 秒');
+        expect(durationWords(20)).toBe('20 分钟');
+        expect(durationWords(1.5)).toBe('1.5 分钟');
+        expect(durationWords(90)).toBe('1.5 小时');
+        expect(durationWords(120)).toBe('2 小时');
+        expect(durationWords(2880)).toBe('2 天');
+        expect(durationWords(Number.NaN)).toBe('—');
+        expect(usdTick(0.02)).toBe('$0.02');
+        expect(usdTick(0.2)).toBe('$0.2');
+        expect(usdTick(2)).toBe('$2');
+        expect(usdTick(12.5)).toBe('$12.5');
+        for (const v of [0.001, 0.005, 0.02, 0.2, 2, 40]) {
+            expect(usdTick(v)).not.toMatch(/[mμu]$/);
+        }
+    });
+
     it('rangeLabel / sqlFor：空段与明细查询串', () => {
         expect(rangeLabel(null)).toBe('全段（默认）');
-        expect(rangeLabel([0, 3_600_000])).toContain('1.0h');
+        expect(rangeLabel([0, 3_600_000])).toContain('1 小时');
+        expect(rangeLabel([0, 3_600_000])).not.toContain('1.0h');
         const sql = sqlFor(enrichRows(dataOf([row({ id: 7, chatId: 'c1', turnId: 't9' })]))[0] as CostRow);
         expect(sql).toContain('where id = 7;');
         expect(sql).toContain("chat_id = 'c1' and turn_id = 't9'");

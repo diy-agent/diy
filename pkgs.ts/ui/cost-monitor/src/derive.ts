@@ -516,8 +516,37 @@ export function sqlFor(r: CostRow): string {
     ].join('\n');
 }
 
+/** 一位小数、去掉 `.0`（1.0 → 1，1.5 → 1.5） */
+const trim1 = (x: number): string => {
+    const s = x.toFixed(1);
+    return s.endsWith('.0') ? s.slice(0, -2) : s;
+};
+
+/**
+ * 分钟数 → 通用中文词（45 秒 / 20 分钟 / 1.5 小时 / 2 天）。
+ * 不用 `20m` / `1.5h` / `1.2s` 这类 SI 简写（2026-12-19 用户：改成通用标准词汇）。
+ */
+export function durationWords(minutes: number): string {
+    if (!Number.isFinite(minutes)) return '—';
+    const abs = Math.abs(minutes);
+    if (abs < 1) return `${trim1(abs * 60)} 秒`;
+    if (abs < 60) return `${trim1(abs)} 分钟`;
+    if (abs < 1440) return `${trim1(abs / 60)} 小时`;
+    return `${trim1(abs / 1440)} 天`;
+}
+
+/**
+ * 金额刻度（图轴）：通用美元写法（$0.02 / $0.2 / $2），
+ * 不走 Plot 默认 SI 刻度（会把 0.02 写成 `20m`，看着像 20 分钟）。
+ */
+export function usdTick(d: number): string {
+    if (!Number.isFinite(d)) return '';
+    if (d === 0) return '$0';
+    const abs = Math.abs(d);
+    return `$${String(abs >= 1 ? Number(d.toPrecision(3)) : Number(d.toPrecision(2)))}`;
+}
+
 export function rangeLabel(range: readonly [number, number] | null): string {
     if (range === null) return '全段（默认）';
-    const h = ((range[1] - range[0]) / 3_600_000).toFixed(1);
-    return `${timeStr(range[0])} → ${timeStr(range[1])}（${h}h）`;
+    return `${timeStr(range[0])} → ${timeStr(range[1])}（${durationWords((range[1] - range[0]) / 60_000)}）`;
 }

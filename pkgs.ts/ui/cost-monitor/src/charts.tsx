@@ -23,6 +23,7 @@ import {
     num,
     pct,
     timeStr,
+    usdTick,
     type CostClass,
     type CostRow,
     type HitKind,
@@ -220,7 +221,7 @@ export function TimeChart({ rows, range, onRangeChange, selectedId, onSelect }: 
             marginTop: MT,
             marginBottom: MB,
             x: { label: null, ticks: 6, tickFormat: '%m-%d %H:%M' },
-            y: { type: 'log', label: '花费（USD，对数）', grid: true, labelArrow: null },
+            y: { type: 'log', label: '花费（USD，对数）', grid: true, labelArrow: null, tickFormat: usdTick },
             // 颜色 = **归因细分**（新能力分类：已知换段按语义拆开；2026-12-19 用户）
             color: {
                 domain: [...CLASS_ORDER],
@@ -479,7 +480,7 @@ export function ScatterChart({ rows, region, onRegionChange, selectedId, onSelec
                 ticks: [0, 0.25, 0.5, 0.75, 1],
                 tickFormat: (d: number) => `${Math.round(d * 100)}%`,
             },
-            y: { type: 'log', label: '单请求花费（USD）', grid: true },
+            y: { type: 'log', label: '单请求花费（USD）', grid: true, tickFormat: usdTick },
             color: { domain: ['hit', 'partial', 'miss'], range: [pal.hit, pal.partial, pal.miss] },
             r: { range: [1.5, 6] },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
@@ -845,7 +846,7 @@ export function CompositionChart({ rows, cat, onCatChange }: CompositionChartPro
             marginTop: 8,
             marginBottom: 70,
             x: { label: '归因细分', domain: [...domain], tickFormat: (d: string) => CLASS_LABEL[d as CostClass] },
-            y: { label: '花费 USD', grid: true },
+            y: { label: '花费 USD', grid: true, tickFormat: usdTick },
             color: { domain: [...domain], range: domain.map((c) => classColorOf(c)) },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
             marks: [

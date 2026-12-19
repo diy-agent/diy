@@ -32,6 +32,7 @@ import {
     RESET_KIND_LABEL,
     RESET_KIND_ORDER,
     aggregateByVersion,
+    durationWords,
     enrichRows,
     filterRows,
     fullTime,
@@ -830,7 +831,7 @@ function RequestDetail({
               : row.attr === 'self'
               ? `我们破坏了缓存前缀（bug）→ 整段按全价重算。第一处变化：${row.diffText || row.cmpState}（${row.cmpState}）。输入 ${num(row.inputTokens)} tokens；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
               : row.attr === 'provider'
-                ? `服务商侧：本地前缀没变（messages 纯追加、tools 一致）却没给缓存。${row.sameTurn ? '同一轮内的下一步' : '跨轮（上一轮尾 → 这轮第一步）'}${row.gapMin === null ? '' : `，距上条请求 ${String(row.gapMin)} 分钟`}。${money3(row.cost)}；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
+                ? `服务商侧：本地前缀没变（messages 纯追加、tools 一致）却没给缓存。${row.sameTurn ? '同一轮内的下一步' : '跨轮（上一轮尾 → 这轮第一步）'}${row.gapMin === null ? '' : `，距上条请求 ${durationWords(row.gapMin)}`}。${money3(row.cost)}；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
                 : '归因未知：content 仓里对齐不到上一条 manifest。';
 
     return (
@@ -861,7 +862,7 @@ function RequestDetail({
                 />
                 <DetailKv
                     k="时间 / 耗时"
-                    v={`${fullTime(row.at)} · ${(row.durationMs / 1000).toFixed(1)}s · ${row.status}`}
+                    v={`${fullTime(row.at)} · ${durationWords(row.durationMs / 60_000)} · ${row.status}`}
                 />
                 <DetailKv k="供应商 / 账号" v={`${row.provider} · ${row.account}`} />
                 <DetailKv k="模型" v={row.modelKey ?? '—'} mono />
@@ -876,7 +877,7 @@ function RequestDetail({
                 <DetailKv
                     k="归因"
                     v={`${ATTR_LABEL[row.attr]}${row.diffText === '' ? '' : ` · ${row.diffText}`}${
-                        row.gapMin === null ? '' : ` · 距上条 ${String(row.gapMin)}m`
+                        row.gapMin === null ? '' : ` · 距上条 ${durationWords(row.gapMin)}`
                     }${row.sameTurn ? ' · 同轮' : ' · 轮首'}`}
                 />
             </dl>
