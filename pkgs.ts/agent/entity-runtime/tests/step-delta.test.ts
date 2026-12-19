@@ -192,7 +192,7 @@ describe('runAgent：每步取一次变量增量', () => {
         expect(call.prompt).toHaveLength(2);
     });
 
-    it('重试：失败那次不落 transcript，重试成功后增量只落一份（commit 才推进）', async () => {
+    it('失败步的 vars 增量也落 transcript 并 commit（换轮重建前缀不断）', async () => {
         const delta = 'vars:\n  task.body: 第一版';
         let committed = 0;
         const transcript: ModelMessage[] = [];
@@ -220,10 +220,66 @@ describe('runAgent：每步取一次变量增量', () => {
         })) {
             /* 吃完 */
         }
-        expect(committed).toBe(0);
-        expect(transcript).toHaveLength(0);
+        // 2026-12-19：失败步发出去的那份增量必须落 transcript 并推进 cursor
+        // （否则下一轮重建 messages 少了它，前缀从它那一条起全变、全价重算）
+        expect(committed).toBe(1);
+        expect(transcript).toHaveLength(1);
+        // 宿主靠 info.contextDelta 认出那条增量消息（标 verbatim 用的）
+        const deltaInfo = infos.find((info) => info?.contextDelta !== undefined);
+        expect(deltaInfo?.contextDelta).toBe(transcript[0]);
 
-        // 重试：同一步的增量与上次**同一份**（cursor 未前进），落 transcript 只有一份
+        // 下一轮重建 messages：上一轮失败步的增量在历史里 → 与失败那次同一前缀，只是后面追加
+        const nextModel = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => Promise.resolve(textReply('done')),
+        });
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/model',
+            model: nextModel,
+            messages: [{ role: 'user', content: '开始' }, ...transcript, { role: 'user', content: '下一轮' }],
+            signal: new AbortController().signal,
+            takeDelta: () => '',
+            commitDelta: () => {},
+        })) {
+            /* 吃完 */
+        }
+        const failedPrompt = failing.doStreamCalls[0]!.prompt;
+        const nextPrompt = nextModel.doStreamCalls[0]!.prompt;
+        expect(nextPrompt.slice(0, failedPrompt.length)).toEqual(failedPrompt);
+        expect(nextPrompt.length).toBe(failedPrompt.length + 1);
+    });
+
+    it('同一步重试：失败步已 commit，重试不重复注入同一份增量', async () => {
+        const delta = 'vars:\n  task.body: 第一版';
+        let committed = 0;
+        const transcript: ModelMessage[] = [];
+        const failing = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'model',
+            doStream: () => Promise.reject(Object.assign(new Error('EPIPE'), { name: 'AI_APICallError' })),
+        });
+        for await (const _event of runAgent({
+            bot,
+            modelKey: 'stub/model',
+            model: failing,
+            messages: [{ role: 'user', content: '开始' }],
+            signal: new AbortController().signal,
+            takeDelta: () => (committed === 0 ? delta : ''),
+            commitDelta: () => {
+                committed += 1;
+            },
+            onStepTranscript: (added) => {
+                transcript.push(...added);
+            },
+        })) {
+            /* 吃完 */
+        }
+        expect(committed).toBe(1);
+        expect(transcript).toHaveLength(1);
+
+        // 重试：cursor 已推进（失败步 commit 过）⇒ takeDelta 返回空，不再注入一份重复的增量
         const okModel = new MockLanguageModelV3({
             provider: 'stub',
             modelId: 'model',
@@ -233,28 +289,22 @@ describe('runAgent：每步取一次变量增量', () => {
             bot,
             modelKey: 'stub/model',
             model: okModel,
-            messages: [{ role: 'user', content: '开始' }],
+            messages: [{ role: 'user', content: '开始' }, ...transcript],
             signal: new AbortController().signal,
             takeDelta: () => (committed === 0 ? delta : ''),
             commitDelta: () => {
                 committed += 1;
             },
-            onStepTranscript: (added, info) => {
+            onStepTranscript: (added) => {
                 transcript.push(...added);
-                infos.push(info);
             },
         })) {
             /* 吃完 */
         }
-        expect(committed).toBe(1);
-        const userTexts = transcript
-            .filter((message) => message.role === 'user')
-            .map((message) => (typeof message.content === 'string' ? message.content : ''));
-        expect(userTexts.filter((text) => text === delta)).toHaveLength(1);
-        // 宿主靠 info.contextDelta 认出那条增量消息（标 verbatim 用的）
-        const deltaInfo = infos.find((info) => info?.contextDelta !== undefined);
-        expect(deltaInfo?.contextDelta).toBe(
-            transcript.find((message) => message.role === 'user' && message.content === delta),
-        );
+        expect(committed).toBe(2);
+        const deltaCount = transcript.filter((message) => message.role === 'user' && message.content === delta).length;
+        expect(deltaCount).toBe(1);
+        // 重试请求与失败那次是同一前缀（纯追加、零变化）
+        expect(okModel.doStreamCalls[0]!.prompt).toEqual(failing.doStreamCalls[0]!.prompt);
     });
 });

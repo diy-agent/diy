@@ -31,6 +31,12 @@ export interface DevReviewState {
 
 export const DEV_REVIEW_MAX_ROUNDS = 12;
 
+/**
+ * 连续复审不通过的上限（「不绕一圈」硬约束，2026-12-19）：
+ * 修了又打回、打回又修，连续 3 轮复审 verdict=fail 就停 loop 交还人（不再烧下去）。
+ */
+export const MAX_CONSECUTIVE_REVIEW_FAILS = 3;
+
 /** 随指令回灌的进度最多保留几条（等于轮次上限：不截掉任何一轮） */
 const MAX_PROGRESS = DEV_REVIEW_MAX_ROUNDS;
 
@@ -115,6 +121,18 @@ function withProgress(
     return { ...state, progress: [...state.progress, entry].slice(-MAX_PROGRESS) };
 }
 
+/** 进度表里自上次复审通过以来连续「复审 fail」的条数（含刚结束的这一轮；中间夹的 dev 修复轮跳过） */
+function trailingReviewFails(progress: readonly DevReviewProgressEntry[]): number {
+    let n = 0;
+    for (let i = progress.length - 1; i >= 0; i -= 1) {
+        const entry = progress[i]!;
+        if (entry.stage !== 'review') continue;
+        if (entry.verdict === 'fail') n += 1;
+        else break;
+    }
+    return n;
+}
+
 /** 造一轮：指令 = 原始任务 + 已完成轮次 + 本阶段话术；状态换到下一阶段 */
 function stepTo(state: DevReviewState, stage: DevReviewStage, body: string): LoopStep<DevReviewState> {
     const next: DevReviewState = { ...state, stage };
@@ -146,6 +164,14 @@ export function createDevReviewPolicy(maxRounds = DEV_REVIEW_MAX_ROUNDS): LoopPo
                         return { action: 'continue', step: stepTo(base, 'deliver', DEV_REVIEW_PROMPTS.deliver) };
                     }
                     if (out['verdict'] === 'fail') {
+                        const fails = trailingReviewFails(base.progress);
+                        if (fails >= MAX_CONSECUTIVE_REVIEW_FAILS) {
+                            // 不绕一圈：连续打回已达上限 → 停下交还人，而不是无限修 → 审 → 修
+                            return {
+                                action: 'blocked',
+                                reason: `连续 ${String(fails)} 轮复审未通过（原地打转）：停 loop 交还人决定下一步`,
+                            };
+                        }
                         return {
                             action: 'continue',
                             step: stepTo(base, 'dev', DEV_REVIEW_PROMPTS.fix(out['issues'])),

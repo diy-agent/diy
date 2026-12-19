@@ -70,8 +70,6 @@ export type {
     LoopReportInput,
     LoopReportOutcome,
     MountHost,
-    NextTurnHost,
-    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,

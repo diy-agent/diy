@@ -31,6 +31,25 @@ export type { AttachmentRef };
  */
 export type ChatStatus = 'active' | 'paused' | 'stopped';
 
+/**
+ * 房间的对话模式（2026-12-19 用户提议的实验）：普通对话 / Loop（宿主按步骤策略驱动的多轮循环）。
+ *
+ * 与「/loop 命令」的区别：它是**房间状态**，可切换、可手工退出，循环完成 / 受阻 / 被停止时
+ * 服务端自动退回 `normal`（bot 自动退出）。
+ */
+export type LoopMode = 'normal' | 'loop';
+
+/** 房间此刻的 loop 状态（快照与 `loop.mode` 事件同一形状） */
+export interface LoopState {
+    mode: LoopMode;
+    /** 是否有循环轮正在跑 / 排队（false = 只是切到了 loop 模式，尚未发任务） */
+    active: boolean;
+    /** 当前循环策略 id（active 时给） */
+    policyId?: string;
+    /** 当前第几轮（active 时给） */
+    round?: number;
+}
+
 export interface Chat {
     id: string;
     /** 开放字符串，不做枚举 */
@@ -888,6 +907,8 @@ export type StreamEvent =
       }
     /** 当前正在说话的成员（空数组 = 都停了）。谁是"说话中"由房间说了算，不由 UI 猜 */
     | { kind: 'running'; botIds: string[] }
+    /** 房间对话模式 / 循环轮次变了（切到 Loop、进入第 N 轮、完成自动退回普通、手工退出） */
+    | { kind: 'loop.mode'; state: LoopState }
     /**
      * 一条 span 刚刚结束（执行视图的数据源）。
      *
@@ -1101,6 +1122,8 @@ export interface Snapshot {
      * 缺省 `undefined` = 老服务端：客户端退回旧的倒推。空数组是**有意义**的（确实没人跑）。
      */
     speaking?: string[];
+    /** 房间的 loop 模式状态（切换 / 刷新后 chip 靠它恢复）；缺省 = 普通对话 */
+    loop?: LoopState;
     /**
      * 还在跑的那几轮的**开始时刻**（botId → epoch ms）：给消息头与「已用 Ns」走字。
      *

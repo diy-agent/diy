@@ -259,6 +259,14 @@ export const chatApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /** 切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环 */
+        setLoopMode: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                mode: z.enum(['normal', 'loop']).describe('目标模式：normal = 普通对话；loop = 步骤算法循环'),
+            },
+            output: Any,
+        }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
          * 找回被压缩掉的旧对话：按关键词 / 轮号 / seq 检索这个 bot 的会话消息（**含已折叠的退休行**）。
@@ -1019,6 +1027,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
     'chat.chat': '发一条消息（受理即返，事件从 chat 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
+    'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.compact':

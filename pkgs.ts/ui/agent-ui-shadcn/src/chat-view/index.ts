@@ -14,6 +14,4 @@ export * from './process';
 export * from './shared';
 export * from './surface';
 export * from './turn-footer';
-export * from './work-mode-chip';
-export * from './work-modes';
 export * from './yaml';
