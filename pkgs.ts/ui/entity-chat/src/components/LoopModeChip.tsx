@@ -1,13 +1,15 @@
-// LoopModeChip —— 输入框底栏的「对话模式」：普通对话 / Loop（自主循环能力）。
+// LoopModeChip —— 输入框底栏的「对话模式」：普通对话 / Loop（按所选工作模式跑自主循环）。
 //
 // 2026-12-19 用户提议的实验：loop 不再是一道 `/loop:` 指令，而是房间的**状态** ——
 // 可以在状态上切换 / 退出；循环完成 / 受阻 / 被停止时服务端自动退回普通（bot 自动退出）。
 // 状态真源在服务端（`chat.history.loop` 快照 + `loop.mode` 事件），这里只画状态、发切换意图。
-// skill / 自定义规范 等工作方式选项已按用户的实验要求清掉，只留普通与 Loop。
+//
+// 2026-12-19 u34：Loop 模式不再是单一选项 —— 可配多个「工作模式」（内置 open / dev-review +
+// 设置页里自定义的文本模式），菜单列出全部；选中哪个就把它的 policyId 一起发给服务端。
 
 import { Check, ChevronDown, Repeat } from 'lucide-react';
 
-import type { LoopMode, LoopState } from '@diy-agent/chat-core';
+import type { LoopMode, LoopState, LoopModeView } from '@diy-agent/chat-core';
 import {
     Button,
     DropdownMenu,
@@ -16,22 +18,54 @@ import {
     DropdownMenuTrigger,
 } from '@diy-agent/ui-shadcn';
 
-/** chip 上的名字：普通对话 / Loop 模式 / Loop·第 N 轮 */
-export function loopModeLabel(loop: LoopState): string {
+/** 没有清单时的缺省模式（老服务端 / 测试）：只有内置的 Loop 模式（open） */
+const FALLBACK_MODES: readonly LoopModeView[] = [{ id: 'open', name: 'Loop 模式', text: '', builtin: true }];
+
+/** 名字兜底：清单里没有（比如老快照的 policyId）时按 id 认 */
+function fallbackNameOf(policyId: string | undefined): string {
+    if (policyId === 'dev-review') return '开发复审（dev-review）';
+    return 'Loop 模式';
+}
+
+function modeNameOf(loop: LoopState, modes: readonly LoopModeView[] | undefined): string {
+    const found = modes?.find((mode) => mode.id === loop.policyId);
+    if (found !== undefined) return found.name;
+    return fallbackNameOf(loop.policyId);
+}
+
+/** chip 上的名字：普通对话 / 模式名 / 模式名 · 第 N 轮 */
+export function loopModeLabel(loop: LoopState, modes?: readonly LoopModeView[]): string {
     if (loop.mode !== 'loop') return '普通对话';
-    return loop.active ? `Loop · 第 ${loop.round ?? 1} 轮` : 'Loop 模式';
+    const name = modeNameOf(loop, modes);
+    return loop.active ? `${name} · 第 ${loop.round ?? 1} 轮` : name;
 }
 
 export function LoopModeChip({
     value,
+    modes,
     onChange,
+    onOpen,
 }: {
     value: LoopState;
-    onChange: (mode: LoopMode) => void;
+    /** Loop 工作模式清单（来自服务端 loopModes.list）；不给 = 只有缺省的 Loop 模式 */
+    modes?: readonly LoopModeView[];
+    onChange: (mode: LoopMode, policyId?: string) => void;
+    /** 菜单打开时回调（宿主可顺手重拉模式清单 —— 设置页刚改完要能立刻看见） */
+    onOpen?: () => void;
 }) {
-    const label = loopModeLabel(value);
+    const options = modes === undefined || modes.length === 0 ? FALLBACK_MODES : modes;
+    const label = loopModeLabel(value, modes);
+    const selected = value.policyId ?? 'open';
     return (
-        <DropdownMenu>
+        <DropdownMenu
+            {...(onOpen === undefined
+                ? {}
+                : {
+                      onOpenChange: (open: boolean) => {
+                          if (open) onOpen();
+                      },
+                  })}
+        >
             <DropdownMenuTrigger
                 render={
                     <Button
@@ -46,7 +80,7 @@ export function LoopModeChip({
                 <span className="max-w-40 truncate">{label}</span>
                 <ChevronDown className="size-3 shrink-0" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-72">
+            <DropdownMenuContent side="top" align="start" className="w-80">
                 <DropdownMenuItem onClick={() => onChange('normal')}>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="text-xs text-foreground">普通对话</span>
@@ -56,15 +90,23 @@ export function LoopModeChip({
                     </span>
                     {value.mode === 'normal' && <Check className="size-3 shrink-0 text-foreground" />}
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onChange('loop')}>
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="text-xs text-foreground">Loop 模式</span>
-                        <span className="text-xs text-muted-foreground">
-                            自主循环：由 bot 自己决定做什么（聊天 / 写代码 / 作曲…），结束自动退回普通
-                        </span>
-                    </span>
-                    {value.mode === 'loop' && <Check className="size-3 shrink-0 text-foreground" />}
-                </DropdownMenuItem>
+                {options.map((mode) => {
+                    const active = value.mode === 'loop' && selected === mode.id;
+                    const desc =
+                        mode.desc ??
+                        (mode.id === 'open'
+                            ? '自主循环：由 bot 自己决定做什么（聊天 / 写代码 / 作曲…），结束自动退回普通'
+                            : (mode.text.trim().split('\n')[0] ?? '').slice(0, 80) || '自定义 Loop 工作模式');
+                    return (
+                        <DropdownMenuItem key={mode.id} onClick={() => onChange('loop', mode.id)}>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span className="truncate text-xs text-foreground">{mode.name}</span>
+                                <span className="line-clamp-2 text-xs text-muted-foreground">{desc}</span>
+                            </span>
+                            {active && <Check className="size-3 shrink-0 text-foreground" />}
+                        </DropdownMenuItem>
+                    );
+                })}
             </DropdownMenuContent>
         </DropdownMenu>
     );

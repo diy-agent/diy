@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
     createDevReviewPolicy,
     createOpenLoopPolicy,
+    createTextLoopPolicy,
     OPEN_LOOP_HINT,
     WhileOrchestrator,
 } from '../src';
@@ -51,6 +52,53 @@ describe('open-loop 策略（Loop 模式默认：能力而非固定流程）', (
         expect(
             orch.onReport({ state: start.state, result: { status: 'blocked', summary: '需要人决定' }, round: 1 }),
         ).toEqual({ action: 'blocked', reason: '需要人决定' });
+    });
+
+    it('loop_report.next：下一轮指令逐字带【下一步指令】块（同时保留原消息与进度回灌）', () => {
+        const start = orch.start({ instruction: '做个任务' });
+        const decision = orch.onReport({
+            state: start.state,
+            result: {
+                status: 'continue',
+                summary: '第一步完成',
+                next: '进入复审阶段：检查刚才的改动',
+            },
+            round: 1,
+        });
+        expect(decision.action).toBe('continue');
+        if (decision.action !== 'continue') return;
+        expect(decision.step.instruction).toContain('【原始消息】做个任务');
+        expect(decision.step.instruction).toContain('- 第 1 轮：第一步完成');
+        expect(decision.step.instruction).toContain(OPEN_LOOP_HINT);
+        expect(decision.step.instruction).toContain('【下一步指令】\n进入复审阶段：检查刚才的改动');
+        expect(decision.step.instruction).not.toContain('【第 2 轮】继续推进');
+    });
+
+    it('自定义文本策略（工作模式）：首轮/后续轮都附模式文本，next 作为下轮指令', () => {
+        const mode = createTextLoopPolicy({ id: 'm-research', text: '【研究模式】每轮做一小步，结束时用 next 给下一轮指令。' });
+        const o = new WhileOrchestrator(mode);
+        const start = o.start({ instruction: '调研 X' });
+        expect(start.instruction).toContain('【原始消息】调研 X');
+        expect(start.instruction).toContain('【研究模式】');
+        expect(start.instruction).not.toContain('【Loop 模式】');
+        const decision = o.onReport({
+            state: start.state,
+            result: { status: 'continue', summary: '第一轮调研完成', next: '第二轮：查对比方案' },
+            round: 1,
+        });
+        expect(decision.action).toBe('continue');
+        if (decision.action !== 'continue') return;
+        expect(decision.step.instruction).toContain('【研究模式】');
+        expect(decision.step.instruction).toContain('【下一步指令】\n第二轮：查对比方案');
+        // 没有 next 时回落「继续推进」
+        const noNext = o.onReport({
+            state: decision.step.state,
+            result: { status: 'continue', summary: '第二轮完成' },
+            round: 2,
+        });
+        expect(noNext.action).toBe('continue');
+        if (noNext.action !== 'continue') return;
+        expect(noNext.step.instruction).toContain('【第 3 轮】继续推进');
     });
 
     it('策略带 allowModelComplete / silentEnd=exited（机器人可自己结束，不报也自动退出）', () => {

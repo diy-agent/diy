@@ -44,7 +44,7 @@ export interface LoopState {
     mode: LoopMode;
     /** 是否有循环轮正在跑 / 排队（false = 只是切到了 loop 模式，尚未发任务） */
     active: boolean;
-    /** 当前循环策略 id（active 时给） */
+    /** Loop 模式选中的循环模式 id（open / dev-review / 自定义模式）：loop 模式下始终给（active 时 = 正在跑的那个模式） */
     policyId?: string;
     /** 当前第几轮（active 时给） */
     round?: number;

@@ -264,6 +264,10 @@ export const chatApi = RpcSchema.group({
             input: {
                 id: Id.describe('房间 id'),
                 mode: z.enum(['normal', 'loop']).describe('目标模式：normal = 普通对话；loop = 步骤算法循环'),
+                policyId: z
+                    .string()
+                    .optional()
+                    .describe('Loop 模式下选择哪个循环模式（open / dev-review / 自定义模式 id；缺省 = 保持当前）'),
             },
             output: Any,
         }),
@@ -775,6 +779,24 @@ export const compactApi = RpcSchema.group({
     },
 });
 
+export const loopModesApi = RpcSchema.group({
+    children: {
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        save: RpcSchema.unary({
+            input: {
+                id: Id.optional().describe('已有模式 id（不传 = 新建）；内置模式只读不可改'),
+                name: z.string().min(1).describe('模式名称（给人看 / 模式选择器上显示）'),
+                text: z.string().min(1).describe('工作模式文本：指挥 agent 怎么推进、怎么用 loop_report.next'),
+            },
+            output: Any,
+        }),
+        remove: RpcSchema.unary({
+            input: { id: Id.describe('要删的 loop 模式 id（内置模式不可删）') },
+            output: Any,
+        }),
+    },
+});
+
 export const recoveryApi = RpcSchema.group({
     children: {
         /**
@@ -1078,6 +1100,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
+    'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
+    'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
+    'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
     'models.config': '配置页整页快照（含目录里还没接的 provider）',
     'models.saveProvider': '写 provider 段（端点 / 模型覆盖 / 白名单），回整页快照',
@@ -1113,6 +1138,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
+    loopModes: 'Loop 工作模式：列 / 存 / 删（名称 + 模式文本；内置模式只读）',
     db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
@@ -1483,6 +1509,7 @@ export const diy2Api = RpcSchema.group({
         journal: journalApi,
         models: modelsApi,
         compact: compactApi,
+        loopModes: loopModesApi,
         usage: usageApi,
         requirements: requirementsApi,
         batches: batchesApi,

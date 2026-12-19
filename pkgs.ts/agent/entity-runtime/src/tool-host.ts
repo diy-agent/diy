@@ -158,6 +158,8 @@ export interface LoopReportInput {
     status: 'continue' | 'complete' | 'blocked';
     summary: string;
     output?: Record<string, unknown>;
+    /** 下一步指令（可选）：逐字作为下一轮的开场指令（由策略决定怎么用） */
+    next?: string;
 }
 
 /**

@@ -71,6 +71,15 @@ export interface CompactOutcome {
     stats?: SessionStats;
 }
 
+/** 一个 loop 工作模式（内置带 builtin: true / desc） */
+export interface LoopModeView {
+    readonly id: string;
+    readonly name: string;
+    readonly text: string;
+    readonly builtin?: boolean;
+    readonly desc?: string;
+}
+
 export interface ChatClient {
     /** 拉历史快照（首屏 / 重载 / 重放） */
     /**
@@ -145,7 +154,21 @@ export interface ChatClient {
      * 可选：切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 手工退出当前循环。
      * 老后端没有这个方法 ⇒ undefined，界面据此禁用模式切换。
      */
-    setLoopMode?(entityId: string, mode: LoopMode): Promise<void>;
+    setLoopMode?(entityId: string, mode: LoopMode, policyId?: string): Promise<void>;
+
+    /**
+     * Loop 工作模式配置（设置 → Loop 模式 页 + 模式选择器）：内置（open / dev-review）+ 自定义模式。
+     * 老服务端没有这一组 ⇒ undefined。
+     */
+    loopModes?: {
+        list(): Promise<{ modes: LoopModeView[] }>;
+        save(input: {
+            id?: string;
+            name: string;
+            text: string;
+        }): Promise<{ mode: LoopModeView; modes: LoopModeView[] }>;
+        remove(id: string): Promise<{ modes: LoopModeView[] }>;
+    };
 
     /**
      * 可选：常驻订阅这个房间的事件（后台 bot 的回复、提问、投递状态都能实时看到）。

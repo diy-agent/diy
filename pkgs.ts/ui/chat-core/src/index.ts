@@ -3,6 +3,7 @@
 export type {
     ChatClient,
     CompactEventInfo,
+    LoopModeView,
     CompactOutcome,
     SessionInfo,
     SessionStats,

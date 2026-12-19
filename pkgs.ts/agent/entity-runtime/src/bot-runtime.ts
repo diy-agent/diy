@@ -491,6 +491,8 @@ export class BotRuntime {
     private readonly loopReportedTurn = new Map<string, string>();
     /** 房间对话模式（普通 / Loop）：内存态，进程重启回普通（实验版） */
     private loopMode: LoopMode = 'normal';
+    /** Loop 模式下选中的循环模式（policyId：open / dev-review / 自定义文本模式）；重启回缺省 */
+    private loopPolicyId = 'open';
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -2987,6 +2989,9 @@ export class BotRuntime {
         if (active !== undefined) {
             return { mode: this.loopMode, active: true, policyId: active.policyId, round: active.round };
         }
+        if (this.loopMode === 'loop') {
+            return { mode: this.loopMode, active: false, policyId: this.loopPolicyId };
+        }
         return { mode: this.loopMode, active: false };
     }
 
@@ -3004,9 +3009,15 @@ export class BotRuntime {
      *   · normal → loop：只切状态（armed）；下一条人消息按策略起循环
      *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
      */
-    setLoopMode(mode: LoopMode): { ok: true } | { ok: false; error: string } {
+    setLoopMode(mode: LoopMode, policyId?: string): { ok: true } | { ok: false; error: string } {
         if (mode === 'loop') {
-            if (this.loopMode !== 'loop') {
+            if (policyId !== undefined) {
+                if (this.deps.loopPolicies?.[policyId] === undefined) {
+                    return { ok: false, error: `未知循环模式：${policyId}` };
+                }
+                this.loopPolicyId = policyId;
+            }
+            if (this.loopMode !== 'loop' || policyId !== undefined) {
                 this.loopMode = 'loop';
                 this.publishLoopState();
             }
@@ -3201,6 +3212,7 @@ export class BotRuntime {
         const result: LoopResult = {
             status: input.status,
             summary: input.summary,
+            ...(input.next === undefined ? {} : { next: input.next }),
             ...(input.output === undefined ? {} : { output: input.output }),
         };
         const decision = new WhileOrchestrator(policy).onReport({

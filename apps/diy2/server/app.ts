@@ -28,7 +28,9 @@ import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
-import { devReviewPolicy, openLoopPolicy } from '@diy-agent/orchestrator';
+import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
+import type { LoopPolicy } from '@diy-agent/orchestrator';
+import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from './loop-modes';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -298,6 +300,24 @@ let rawRequestDir: string | undefined;
 let devChaos: DevChaos | undefined;
 /** 上下文/缓存链路的混沌故障注入（dev 入口才建；生产 undefined） */
 let contextChaos: ContextChaos | undefined;
+
+/**
+ * 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式缺省文本策略；dev-review = 内置固定流程；
+ * 自定义 loop 模式（`<home>/loop-modes.json`）由 `applyLoopModes` 同步进来。
+ *
+ * **模块级同一个对象引用**：房间的 `BotRuntimeDeps.loopPolicies` 拿的就是它 ——
+ * 设置页增删改模式时新增 / 替换 / 删除属性，已经起来的房间也立即生效。
+ */
+const loopPolicies: Record<string, LoopPolicy<any>> = { 'dev-review': devReviewPolicy, open: openLoopPolicy };
+
+/** 把自定义 loop 模式同步进进程内策略表（内置 open / dev-review 不动） */
+function applyLoopModes(modes: readonly LoopModeDef[]): void {
+    for (const key of Object.keys(loopPolicies)) {
+        if (key === 'open' || key === 'dev-review') continue;
+        delete loopPolicies[key];
+    }
+    for (const mode of modes) loopPolicies[mode.id] = createTextLoopPolicy({ id: mode.id, text: mode.text });
+}
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
@@ -697,8 +717,8 @@ function botOf(spec: Chat): BotRuntime {
             buildTools: buildChatTools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
-            // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认的通用自主循环；dev-review 保留给 /loop:dev-review
-            loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },
+            // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步
+            loopPolicies,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -1863,6 +1883,8 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
+    // loop 模式定义读盘（自定义模式 → 进程内策略表；重启后下次启动读回来）
+    applyLoopModes(await readLoopModes(config.home));
     // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-19 用户：不兜底）
     currentAppVersion = await appVersionOf(config.appRoot);
     currentBuildCommit = await buildCommitOf(config.appRoot);
@@ -2673,10 +2695,12 @@ export async function createDiy2App(opts: {
                         if (bot === undefined)
                             throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
                         const task = input.text.trim();
+                        // 先取选中的模式：exitLoop 会把 room 切回 normal，之后再读就拿不到 policyId 了
+                        const policyId = actor.loopState().policyId ?? 'open';
                         if (actor.loopState().active) actor.exitLoop('被新任务接管');
                         const started = await actor.startLoop(
                             bot.id,
-                            'open',
+                            policyId,
                             task,
                             task,
                             '已进入 Loop 模式（按任务起循环）',
@@ -2730,7 +2754,7 @@ export async function createDiy2App(opts: {
                 /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
                 setLoopMode: async ({ input }) => {
                     const actor = requireBot(input.id);
-                    const result = actor.setLoopMode(input.mode);
+                    const result = actor.setLoopMode(input.mode, input.policyId);
                     if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
                     return { ok: true, loop: actor.loopState() };
                 },
@@ -3058,6 +3082,27 @@ export async function createDiy2App(opts: {
                     config.compact.keepTurns = keepTurns;
                     config.compact.triggerTokens = triggerTokens;
                     return { triggerTokens: config.compact.triggerTokens ?? null, keepTurns: config.compact.keepTurns };
+                },
+            },
+            /**
+             * Loop 工作模式（设置 → Loop 模式 页）：两个内置（open / dev-review，只读）+ 自定义模式（`<home>/loop-modes.json`）。
+             * 写盘之后同步进程内策略表（只动命中的那条，房间无需重建）。
+             */
+            loopModes: {
+                list: async () => ({ modes: loopModeViewsOf(OPEN_LOOP_HINT, await readLoopModes(config.home)) }),
+                save: async ({ input }) => {
+                    const { mode, modes } = await saveLoopMode(config.home, {
+                        ...(input.id === undefined ? {} : { id: input.id }),
+                        name: input.name,
+                        text: input.text,
+                    });
+                    loopPolicies[mode.id] = createTextLoopPolicy({ id: mode.id, text: mode.text });
+                    return { mode: { ...mode, builtin: false }, modes: loopModeViewsOf(OPEN_LOOP_HINT, modes) };
+                },
+                remove: async ({ input }) => {
+                    const modes = await removeLoopMode(config.home, input.id);
+                    delete loopPolicies[input.id];
+                    return { modes: loopModeViewsOf(OPEN_LOOP_HINT, modes) };
                 },
             },
             models: {
