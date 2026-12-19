@@ -168,6 +168,23 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
         expect(d2.step.instruction).toContain('缺测试');
     });
 
+    it('旧快照状态（只有 stage，缺 task/progress）兼容：onReport 不崩、继续推进', () => {
+        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const legacy = { stage: 'dev' } as unknown as DevReviewState;
+        const d = orch.onReport({
+            state: legacy,
+            result: { status: 'continue', summary: '开发完成' },
+            round: 1,
+        });
+        expect(d.action).toBe('continue');
+        if (d.action !== 'continue') return;
+        expect(d.step.state.progress).toHaveLength(1);
+        expect(d.step.state.task).toBe('');
+        expect(d.step.instruction).toContain('【复审】');
+        // 旧 state 直接渲染 brief 也不崩
+        expect(devReviewBriefOf(legacy)).toContain('这是第一轮');
+    });
+
     it('devReviewBriefOf：空进度写明第一轮；超长 summary 截断', () => {
         expect(devReviewBriefOf({ stage: 'dev', task: ' 任务 ', progress: [] })).toContain('这是第一轮');
         const brief = devReviewBriefOf({

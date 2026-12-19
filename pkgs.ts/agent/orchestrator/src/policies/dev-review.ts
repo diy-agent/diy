@@ -67,8 +67,23 @@ function clipSummary(summary: string): string {
     return summary.length > MAX_SUMMARY_CHARS ? `${summary.slice(0, MAX_SUMMARY_CHARS)}…` : summary;
 }
 
+/**
+ * 旧快照兼容（2026-12-19）：升级前落盘的 `notice.data.loop.state` 只有 `{ stage }`
+ * （没有 task / progress）——恢复后进来必须归一化，不能直接 spread / trim / length 就炸。
+ */
+function normalizeState(state: Partial<DevReviewState> | undefined): DevReviewState {
+    const stage: DevReviewStage =
+        state?.stage === 'review' || state?.stage === 'deliver' || state?.stage === 'dev' ? state.stage : 'dev';
+    return {
+        stage,
+        task: typeof state?.task === 'string' ? state.task : '',
+        progress: Array.isArray(state?.progress) ? state.progress : [],
+    };
+}
+
 /** 每轮指令的开头：原始任务 + 已完成轮次（压缩把旧轮次折叠掉也不丢） */
-export function devReviewBriefOf(state: DevReviewState): string {
+export function devReviewBriefOf(input: DevReviewState): string {
+    const state = normalizeState(input);
     const lines = [`【原始任务】${state.task.trim()}`];
     if (state.progress.length === 0) {
         lines.push('【已完成轮次】无（这是第一轮）');
@@ -120,8 +135,9 @@ export function createDevReviewPolicy(maxRounds = DEV_REVIEW_MAX_ROUNDS): LoopPo
         },
         next({ state, result, round }): LoopDecision<DevReviewState> {
             const out = result.output ?? {};
-            const base = withProgress(state, round, result, out);
-            switch (state.stage) {
+            const current = normalizeState(state);
+            const base = withProgress(current, round, result, out);
+            switch (current.stage) {
                 case 'dev':
                     // 完成权在 Policy：dev 轮报什么事实都只能被推进 review（不能跳过复审）
                     return { action: 'continue', step: stepTo(base, 'review', DEV_REVIEW_PROMPTS.review) };
