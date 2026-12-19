@@ -526,3 +526,39 @@ describe('结构化上下文（context / context.changed）', () => {
         expect(html).toContain('/tmp');
     });
 });
+
+describe('轮内进展 / 实时用量（progress / turn.usage）', () => {
+    it('progress 存成 BotProgress 同形；turn.usage 取累计值；run.finished 清掉两份 ephemeral', () => {
+        let state = emptyConversation('demo');
+        state = applyAgentEvent(state, { type: 'run.started', runId: 'r1', at: 1000 });
+        expect(state.liveTurn?.startedAt).toBe(1000);
+        state = applyAgentEvent(state, {
+            type: 'progress',
+            runId: 'r1',
+            botId: 'demo',
+            awaiting: 'model-first',
+            step: 1,
+            idleMs: 250,
+            alive: false,
+            stage: 'quiet',
+        });
+        expect(state.progress).toMatchObject({ awaiting: 'model-first', step: 1, idleMs: 250, alive: false, stage: 'quiet' });
+        expect(typeof state.progress?.at).toBe('number');
+        state = applyAgentEvent(state, {
+            type: 'turn.usage',
+            runId: 'r1',
+            step: 2,
+            modelKey: 'demo@x/y',
+            usage: { inputTokens: 10, outputTokens: 2 },
+            cost: 0.001,
+            running: { usage: { inputTokens: 100, outputTokens: 20 }, cost: 0.011, requests: 2 },
+        });
+        expect(state.liveTurn?.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+        expect(state.liveTurn?.cost).toBe(0.011);
+        expect(state.liveTurn?.modelKey).toBe('demo@x/y');
+        state = applyAgentEvent(state, { type: 'run.finished', runId: 'r1', reason: 'done' });
+        expect(state.progress).toBeUndefined();
+        expect(state.liveTurn).toBeUndefined();
+        expect(state.running).toBe(false);
+    });
+});

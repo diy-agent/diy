@@ -21,6 +21,7 @@ import {
     ChatViewProvider,
     ChatViewSurface,
     CompactPanel,
+    LiveStatusLine as SharedLiveStatusLine,
     MessageAttachments as ShadcnMessageAttachments,
     ModelConfigChip,
     SkillList,
@@ -38,8 +39,8 @@ registerFenceRenderer('mermaid', MermaidFence);
 
 /** demo 注册的两个 agent（服务端 DEMO_AGENTS 同名：每个 agent 有自己的会话、上下文与工作目录） */
 const DEMO_AGENTS = [
-    { id: 'default', name: '演示助手' },
-    { id: 'reviewer', name: '审阅助手' },
+    { id: 'default', name: '演示助手', botId: 'demo-bot', color: '#6366f1' },
+    { id: 'reviewer', name: '审阅助手', botId: 'demo-reviewer', color: '#0ea5e9' },
 ] as const;
 /** 两条演示线程（同一 agent 下各是一份独立历史 / contextSession） */
 const DEMO_THREADS = [
@@ -53,8 +54,26 @@ const DEMO_MENTIONS = [
     { id: 'demo-reviewer', name: '审阅助手', color: '#0ea5e9', isOwner: false },
 ] as const;
 
-/** demo 的最小端口：通用 Markdown（含注册的围栏渲染器）+ 附件 + 头像 */
+/** 运行中状态行：共享组件 + demo 会话状态的 progress 事实（retry 事件 runtime 暂不发） */
+function DemoLiveStatusLine(props: {
+    entry: Parameters<NonNullable<ChatViewPorts['LiveStatusLine']>>[0]['entry'];
+    chatId: string;
+    name?: string;
+    onStopBot?: (botId: string) => void;
+}): React.JSX.Element {
+    const { conversation } = useAgentContext();
+    const progress = conversation.progress;
+    return (
+        <SharedLiveStatusLine
+            {...props}
+            {...(progress === undefined ? {} : { progress: progress as never })}
+        />
+    );
+}
+
+/** demo 的最小端口：通用 Markdown（含注册的围栏渲染器）+ 附件 + 头像 + 运行状态行 */
 const DEMO_PORTS: ChatViewPorts = {
+    LiveStatusLine: DemoLiveStatusLine,
     Markdown: ({ text, onFenceAction }) => (
         <ChatViewMarkdown text={text} {...(onFenceAction === undefined ? {} : { onFenceAction })} />
     ),
@@ -76,7 +95,7 @@ const DEMO_PORTS: ChatViewPorts = {
 };
 
 function ChatWorkspace(): React.JSX.Element {
-    const { items, running, contextUsage, compact, model, models, skills, context, state } = useAgent();
+    const { items, running, liveTurn, contextUsage, compact, model, models, skills, context, state } = useAgent();
     const agentContext = useAgentContext();
     const [compacting, setCompacting] = useState(false);
     const [keepTurns, setKeepTurns] = useState(2);
@@ -113,7 +132,18 @@ function ChatWorkspace(): React.JSX.Element {
         }
     };
 
-    const entries = useMemo(() => agentSnapshotToTimeline({ items, running }), [items, running]);
+    const currentAgent = DEMO_AGENTS.find((agent) => agent.id === agentContext.agentId) ?? DEMO_AGENTS[0];
+    const entries = useMemo(
+        () =>
+            agentSnapshotToTimeline(
+                { items, running },
+                {
+                    ...liveTurn,
+                    author: { id: currentAgent.botId, name: currentAgent.name, color: currentAgent.color, role: 'bot' },
+                },
+            ),
+        [items, running, liveTurn, currentAgent],
+    );
     const upload = useMemo(() => {
         const put = agentContext.client.putAttachment;
         return put === undefined ? undefined : (input: Parameters<typeof put>[0]) => put(input);

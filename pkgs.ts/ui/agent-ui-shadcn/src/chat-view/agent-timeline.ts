@@ -152,9 +152,19 @@ function partOf(item: AgentItem, turnId: string): TimelinePart | undefined {
     }
 }
 
+/** 轮内实时事实：AgentProvider 的 liveTurn（turn.usage 归约）+ 宿主知道的 bot 作者（尚未有 bot 条目时状态行显示它） */
+export interface AgentLiveTurn {
+    startedAt?: number;
+    usage?: { inputTokens?: number; outputTokens?: number };
+    cost?: number;
+    modelKey?: string;
+    author?: Author;
+}
+
 /** 一条快照 → 时间线条目（同一份渲染喂给 ChatViewSurface） */
 export function agentSnapshotToTimeline(
     snapshot: Pick<AgentSnapshot, 'items'> & Partial<Pick<AgentSnapshot, 'running' | 'state'>>,
+    live?: AgentLiveTurn,
 ): TimelineEntry[] {
     const items = snapshot.items;
     // 没有显式 turnId 的数据源（demo）：按人消息切轮 —— 每条人消息开一轮，其后的条目归它
@@ -365,6 +375,34 @@ export function agentSnapshotToTimeline(
 
     if (snapshot.running === true && lastAssistant !== undefined) {
         lastAssistant.waiting = true;
+    }
+    // 运行中补一条末尾 typing 条目（与 chat-core buildTimeline 同口径）：它是 LiveStatusLine 的宿主
+    // —— 从开跑到收轮位置固定在列表末尾，不会因为新内容换了宿主在上下跳（2026-12-09 的教训）。
+    if (snapshot.running === true) {
+        const lastTurnId = turnIds.at(-1) ?? 'turn-0';
+        const author =
+            botAuthorByTurn.get(lastTurnId) ?? [...botAuthorByTurn.values()].at(-1) ?? live?.author ?? BOT_FALLBACK;
+        const humanAt = [...items].reverse().find((item) => item.author?.role === 'human')?.at;
+        const startedAt = live?.startedAt ?? humanAt ?? items.at(-1)?.at ?? Date.now();
+        const inputTokens = live?.usage?.inputTokens ?? 0;
+        const outputTokens = live?.usage?.outputTokens ?? 0;
+        entries.push({
+            key: `typing:${author.id}:${lastTurnId}`,
+            kind: 'typing',
+            turnId: lastTurnId,
+            author,
+            parts: [],
+            streaming: true,
+            deliveries: [],
+            visibility: DEFAULT_VISIBILITY,
+            at: startedAt,
+            turn: {
+                startedAt,
+                ...(live?.modelKey === undefined ? {} : { modelKey: live.modelKey }),
+                ...(inputTokens + outputTokens > 0 ? { usage: { inputTokens, outputTokens } } : {}),
+                ...(live?.cost === undefined ? {} : { cost: live.cost }),
+            },
+        });
     }
     return entries;
 }

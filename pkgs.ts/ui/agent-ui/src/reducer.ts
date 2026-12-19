@@ -18,15 +18,36 @@ import type {
     AgentItem,
     AgentContextState,
     AgentModelState,
+    AgentProgressStage,
     AgentSkillInfo,
     AgentSnapshot,
     AgentStepInfo,
+    AgentUsage,
 } from '@diy-agent/agent-protocol';
 
 /** 上下文占用（context.usage 事件归约；还没收到过就 undefined） */
 export interface ContextUsage {
     tokens?: number;
     windowTokens?: number;
+}
+
+/** 轮内进展事实（progress 事件归约；结构与 chat-core 的 BotProgress 兼容，at = 客户端收到时刻） */
+export interface LiveProgress {
+    awaiting: string;
+    step?: number;
+    toolStartedAt?: number;
+    idleMs: number;
+    alive: boolean;
+    stage: AgentProgressStage;
+    at: number;
+}
+
+/** 轮内实时用量（turn.usage 事件归约；run 结束清掉） */
+export interface LiveTurn {
+    startedAt?: number;
+    usage?: AgentUsage;
+    cost?: number;
+    modelKey?: string;
 }
 
 export interface ConversationState {
@@ -48,6 +69,10 @@ export interface ConversationState {
     skills?: readonly AgentSkillInfo[];
     /** 结构化上下文（vars / mounts；快照 / context.changed 事件） */
     context?: AgentContextState;
+    /** 轮内进展（progress 事件；ephemeral，run 结束清掉） */
+    progress?: LiveProgress;
+    /** 轮内实时用量（turn.usage 事件；ephemeral，run 结束清掉） */
+    liveTurn?: LiveTurn;
 }
 
 export function emptyConversation(threadId: string): ConversationState {
@@ -98,7 +123,12 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
             return { ...state, items: upsertItem(state.items, event.item), seq };
         }
         case 'run.started':
-            return { ...state, running: true, streaming: '' };
+            return {
+                ...state,
+                running: true,
+                streaming: '',
+                liveTurn: { startedAt: event.at ?? Date.now() },
+            };
         case 'text.delta':
             return { ...state, streaming: `${state.streaming ?? ''}${event.delta}` };
         case 'reasoning.delta': {
@@ -202,12 +232,48 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
         }
         case 'run.finished':
         case 'run.failed': {
-            const { streaming: _streaming, ...rest } = state;
+            const { streaming: _streaming, progress: _progress, liveTurn: _liveTurn, ...rest } = state;
             const reasoningId = `reasoning-${event.runId}`;
             const items = state.items.map((item) =>
                 item.id === reasoningId && item.status === 'streaming' ? { ...item, status: 'done' as const } : item,
             );
             return { ...rest, items, running: false };
+        }
+        case 'progress': {
+            const step = event.step;
+            return {
+                ...state,
+                progress: {
+                    awaiting: event.awaiting,
+                    ...(step === undefined ? {} : { step }),
+                    ...(event.toolStartedAt === undefined ? {} : { toolStartedAt: event.toolStartedAt }),
+                    idleMs: event.idleMs,
+                    alive: event.alive,
+                    stage: event.stage ?? 'quiet',
+                    at: Date.now(),
+                },
+            };
+        }
+        case 'turn.usage': {
+            const prev = state.liveTurn;
+            const usage = event.running?.usage ?? event.usage;
+            const cost = event.running?.cost ?? event.cost ?? prev?.cost;
+            return {
+                ...state,
+                liveTurn: {
+                    ...(prev?.startedAt === undefined ? {} : { startedAt: prev.startedAt }),
+                    ...(prev?.modelKey === undefined && event.modelKey === undefined
+                        ? {}
+                        : { modelKey: event.modelKey ?? prev?.modelKey }),
+                    usage: {
+                        ...(usage.inputTokens === undefined ? {} : { inputTokens: usage.inputTokens }),
+                        ...(usage.outputTokens === undefined ? {} : { outputTokens: usage.outputTokens }),
+                        ...(usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: usage.cacheReadTokens }),
+                        ...(usage.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: usage.cacheWriteTokens }),
+                    },
+                    ...(cost === undefined ? {} : { cost }),
+                },
+            };
         }
         case 'context.usage': {
             const prev = state.contextUsage;

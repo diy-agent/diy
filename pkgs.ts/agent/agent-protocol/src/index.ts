@@ -194,6 +194,22 @@ export interface AgentItem {
 
 export type AgentRunEndReason = 'done' | 'cancelled' | 'max-steps' | 'failed' | 'stalled' | (string & {});
 
+/** 进展档位（与 diy2 的 ProgressStage 同词表：UI 靠它定样式，阈值只由服务端算） */
+export type AgentProgressStage = 'quiet' | 'slow' | 'stalled';
+
+/** 一次轮内实时的用量（`turn.usage` 事件：轮次没跑完就能看见花费在涨） */
+export interface AgentTurnUsage {
+    /** 这一步的用量（单步） */
+    usage: AgentUsage;
+    /** 这一步的花费（USD）；缺失 = 模型无价目 / 没报用量（不写 0） */
+    cost?: number;
+    /** 到此刻为止本轮累计的用量 / 花费 */
+    running?: { usage: AgentUsage; cost?: number; requests?: number };
+    /** 步序号（从 1 开始） */
+    step?: number;
+    modelKey?: string;
+}
+
 export type AgentEvent =
     | { type: 'run.started'; runId: string; at: number }
     | { type: 'text.delta'; runId: string; delta: string }
@@ -204,11 +220,28 @@ export type AgentEvent =
     | { type: 'state'; state: Record<string, unknown> }
     | { type: 'notice'; kind: string; text: string }
     | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
+    /** 轮内进展事实（节流只在事实变了时发；UI 自走 idleMs，见 chat-core progress.ts） */
+    | {
+          type: 'progress';
+          runId?: string;
+          /** 哪个 bot 在跑（多成员房间用；单 bot 可省） */
+          botId?: string;
+          /** 在等谁：model-first / model-stream / after-tool / tool:<name> / ask / compact */
+          awaiting: string;
+          /** 第几步（从 1 开始） */
+          step?: number;
+          toolStartedAt?: number;
+          idleMs: number;
+          alive: boolean;
+          stage?: AgentProgressStage;
+      }
+    /** 轮内实时用量（每步完成后推一条，含累计） */
+    | { type: 'turn.usage'; runId: string; botId?: string; step?: number; modelKey?: string; usage: AgentUsage; cost?: number; running?: { usage: AgentUsage; cost?: number; requests?: number } }
     | { type: 'model.changed'; model: AgentModelState }
     | { type: 'skill.loaded'; name: string; skill?: AgentSkillContent; error?: string }
     | { type: 'context.changed'; context: AgentContextState }
     | { type: 'item'; item: AgentItem }
-    | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
+    | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage; cost?: number }
     | { type: 'run.failed'; runId: string; message: string };
 
 export interface AgentSnapshot {

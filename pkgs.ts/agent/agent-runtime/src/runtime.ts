@@ -17,6 +17,7 @@ import type {
     AgentItem,
     AgentModelState,
     AgentSkillRef,
+    AgentUsage,
 } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
@@ -281,6 +282,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                      */
                     const pendingItems: AgentItem[] = [];
                     const pendingById = new Map<string, AgentItem>();
+                    /** 轮内实时用量 / 金额（turn.usage 的累计值）→ 写进 run.finished */
+                    let runUsage: AgentUsage | undefined;
+                    let runCost: number | undefined;
                     const upsertPending = (item: AgentItem): void => {
                         const existing = pendingById.get(item.id);
                         if (existing !== undefined) {
@@ -365,6 +369,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                                 if (event.type === 'context.usage' && event.tokens !== undefined) {
                                     lastContextTokens.set(input.threadId, event.tokens);
                                 }
+                                if (event.type === 'turn.usage') {
+                                    runUsage = event.running?.usage ?? event.usage;
+                                    runCost = event.running?.cost ?? event.cost ?? runCost;
+                                }
                                 emit(event);
                             },
                             error: (error) => {
@@ -408,6 +416,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         type: 'run.finished',
                         runId,
                         reason: abort.signal.aborted ? 'cancelled' : 'done',
+                        ...(runUsage === undefined ? {} : { usage: runUsage }),
+                        ...(runCost === undefined ? {} : { cost: runCost }),
                     });
                     release();
                     finish();

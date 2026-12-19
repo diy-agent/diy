@@ -68,10 +68,19 @@ describe('createHttpClient（HTTP + NDJSON 缺省）', () => {
 
         const client = createHttpClient({ baseUrl: 'http://localhost:1234/api/agent/', fetch: fakeFetch });
         const received: AgentEvent[] = [];
+        let finished: () => void = () => {};
+        const done = new Promise<void>((resolve) => {
+            finished = resolve;
+        });
         await client.post(
             { threadId: 't1', agentId: 'demo', command: { type: 'user.message', text: '在吗' } },
-            (event) => received.push(event),
+            (event) => {
+                received.push(event);
+                if (event.type === 'run.finished') finished();
+            },
         );
+        // user.message 受理即返：事件由后台流继续喂，等 run.finished 再对账
+        await done;
 
         expect(received).toEqual(events);
         expect(calls[0]!.url).toBe('http://localhost:1234/api/agent/command');
@@ -98,6 +107,59 @@ describe('createHttpClient（HTTP + NDJSON 缺省）', () => {
             failing.post({ threadId: 't1', command: { type: 'user.message', text: 'x' } }, () => {}),
         ).rejects.toThrow(/HTTP 500/);
     });
+
+    it('post 契约：user.message 受理即返（流还没关就 resolve，事件后台到齐）；短命令等流收完才 resolve', async () => {
+        let closeStream: () => void = () => {};
+        const encoder = new TextEncoder();
+        const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+            const body = JSON.parse(String(init?.body)) as { command: { type: string } };
+            if (body.command.type === 'compact') {
+                // 短命令：一条事件后立即关流
+                const stream = new ReadableStream<Uint8Array>({
+                    start(controller) {
+                        controller.enqueue(encoder.encode(encodeNdjson({ type: 'notice', kind: 'reset', text: '已压缩' })));
+                        controller.close();
+                    },
+                });
+                return new Response(stream, { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+            }
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(encoder.encode(encodeNdjson({ type: 'run.started', runId: 'r1', at: 1 })));
+                    // 流故意不关：挂到调用方显式关（模拟一整轮 run 正在进行）
+                    closeStream = () => {
+                        controller.enqueue(encoder.encode(encodeNdjson({ type: 'run.finished', runId: 'r1', reason: 'done' })));
+                        controller.close();
+                    };
+                },
+            });
+            return new Response(stream, { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+        }) as typeof globalThis.fetch;
+
+        const client = createHttpClient({ baseUrl: 'http://localhost/api/agent', fetch: fakeFetch });
+        const received: AgentEvent[] = [];
+        let finished: () => void = () => {};
+        const done = new Promise<void>((resolve) => {
+            finished = resolve;
+        });
+        // 不等 run.finished：post 应马上 resolve
+        await client.post({ threadId: 't1', command: { type: 'user.message', text: '嗨' } }, (event) => {
+            received.push(event);
+            if (event.type === 'run.finished') finished();
+        });
+        closeStream();
+        await done;
+        expect(received.map((event) => event.type)).toEqual(['run.started', 'run.finished']);
+
+        // 短命令（compact）：等流收完才 resolve
+        const compactEvents: AgentEvent[] = [];
+        await createHttpClient({ baseUrl: 'http://localhost/api/agent', fetch: fakeFetch }).post(
+            { threadId: 't1', command: { type: 'compact', keepTurns: 1 } },
+            (event) => compactEvents.push(event),
+        );
+        expect(compactEvents.length).toBe(1);
+    });
+
 
     it('cancel 发 run.cancel 命令', async () => {
         const bodies: unknown[] = [];

@@ -19,6 +19,7 @@
         "@diy-agent/agent": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/context": "*",
+        "@diy-agent/llm-provider": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",

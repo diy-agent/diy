@@ -89,18 +89,32 @@ export function createHttpClient(options: HttpClientOptions): AgentClient {
                 index = buffer.indexOf('\n');
             }
         };
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
+        const pump = async (): Promise<void> => {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                flush();
+            }
+            buffer += decoder.decode();
             flush();
+            if (buffer.trim() !== '') {
+                const event = decodeNdjson(buffer);
+                if (event !== undefined) onEvent(event);
+            }
+        };
+        // `user.message` 起的是**一整轮 run**（HTTP 响应的 NDJSON 流要等轮结束才 close）：
+        // 契约是「受理即返」（见 AgentClient.post）—— 头到了就算受理，流在后台继续喂 onEvent；
+        // 否则调用方（输入框发送→清草稿）要等模型跑完才 resolve。
+        if (input.command.type === 'user.message') {
+            void pump().catch((error: unknown) => {
+                console.error('[agent-client] command stream failed:', error);
+            });
+            return;
         }
-        buffer += decoder.decode();
-        flush();
-        if (buffer.trim() !== '') {
-            const event = decodeNdjson(buffer);
-            if (event !== undefined) onEvent(event);
-        }
+        // 其余命令（compact / model.set / ask.answer…）本身就是短请求：等流收完才 resolve
+        // （调用方随后会拉 snapshot，等完成再拉才不会拿到压缩前的旧快照）。
+        await pump();
     };
 
     return {

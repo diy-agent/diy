@@ -15,7 +15,7 @@ import type {
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
 
-import { stepsOf, type ContextUsage } from './reducer';
+import { stepsOf, type ContextUsage, type LiveProgress, type LiveTurn } from './reducer';
 import { useAgentContext, type AgentAction } from './provider';
 
 export interface UseAgentResult {
@@ -38,6 +38,10 @@ export interface UseAgentResult {
     skills: readonly AgentSkillInfo[];
     /** 结构化上下文（vars / mounts；宿主配置 provider 才有） */
     context?: AgentContextState;
+    /** 轮内进展（progress 事件；运行中才在） */
+    progress?: LiveProgress;
+    /** 轮内实时用量（turn.usage 事件；运行中才在） */
+    liveTurn?: LiveTurn;
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
@@ -61,6 +65,8 @@ export function useAgent(): UseAgentResult {
         models: conversation.model?.options ?? [],
         skills: conversation.skills ?? [],
         ...(conversation.context === undefined ? {} : { context: conversation.context }),
+        ...(conversation.progress === undefined ? {} : { progress: conversation.progress }),
+        ...(conversation.liveTurn === undefined ? {} : { liveTurn: conversation.liveTurn }),
         send,
         stop,
         answerAsk,

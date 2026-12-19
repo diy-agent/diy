@@ -12,6 +12,7 @@ import {
     AgentChatWorkspace,
     ChatViewProvider,
     ChatViewSurface,
+    LiveStatusLine as SharedLiveStatusLine,
     agentSnapshotToTimeline,
     type ChatComposerAttachments,
     type ChatViewPorts,
@@ -113,6 +114,30 @@ describe('agentSnapshotToTimeline（AgentSnapshot → TimelineEntry[]）', () =>
         expect(assistant.turn?.toolCalls).toBe(1);
     });
 
+    it('运行中补末尾 typing 条目（LiveStatusLine 宿主），带实时用量 / 金额', () => {
+        const entries = agentSnapshotToTimeline(
+            {
+                running: true,
+                items: [
+                    { id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human', name: '我', role: 'human' }, text: '几点了' },
+                    { id: 'b-1', seq: 2, at: 1500, type: 'chat', author: { id: 'demo-bot', name: '演示助手', role: 'bot' }, text: '正在看' },
+                ],
+            },
+            { startedAt: 1000, usage: { inputTokens: 900, outputTokens: 300 }, cost: 0.011, modelKey: 'demo@x/y' },
+        );
+        const last = entries.at(-1)!;
+        expect(last.kind).toBe('typing');
+        expect(last.author?.id).toBe('demo-bot');
+        expect(last.at).toBe(1000);
+        expect(last.turn?.startedAt).toBe(1000);
+        expect(last.turn?.usage).toEqual({ inputTokens: 900, outputTokens: 300 });
+        expect(last.turn?.cost).toBe(0.011);
+        expect(last.turn?.modelKey).toBe('demo@x/y');
+        // 不运行时没有 typing 条目
+        const done = agentSnapshotToTimeline({ running: false, items: entries.at(-1) === undefined ? [] : [{ id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human', name: '我', role: 'human' }, text: 'x' }] });
+        expect(done.some((entry) => entry.kind === 'typing')).toBe(false);
+    });
+
     it('ask 条目转成 chat-core AskRequest（askId + at）', () => {
         const entries = agentSnapshotToTimeline({
             items: [
@@ -157,6 +182,48 @@ describe('ChatViewSurface（同一棵渲染树）', () => {
         expect(html).toContain('现在是 2026-12-19');
         expect(html).toContain('已完成');
         expect(html).toContain('问点什么…');
+    });
+
+    it('运行中状态行（LiveStatusLine）：第 N 步 · 模型响应 运行中 + 已用 · tokens · $', () => {
+        const entries = agentSnapshotToTimeline(
+            {
+                running: true,
+                items: [
+                    { id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human', name: '我', role: 'human' }, text: '你好' },
+                    { id: 'b-1', seq: 2, at: 1500, type: 'chat', author: { id: 'demo-bot', name: '演示助手', role: 'bot' }, text: '在' },
+                ],
+            },
+            { startedAt: 1000, usage: { inputTokens: 900, outputTokens: 300 }, cost: 0.011 },
+        );
+        const html = render(
+            <ChatViewSurface
+                chatId="demo"
+                entries={entries}
+                composer={{
+                    draft: { text: '', setText: () => {}, clearIfMatches: () => {} },
+                    skills: [],
+                    mentionCandidates: [],
+                    attachments: ATTACHMENTS,
+                    placeholder: '问点什么…',
+                    send: async () => {},
+                    cancel: () => {},
+                }}
+            />,
+            {
+                LiveStatusLine: ({ entry, name }) => (
+                    <SharedLiveStatusLine
+                        entry={entry}
+                        {...(name === undefined ? {} : { name })}
+                        progress={{ awaiting: 'model-stream', step: 3, idleMs: 0, alive: true, stage: 'quiet', at: Date.now() }}
+                    />
+                ),
+            },
+        );
+        expect(html).toContain('data-live-status');
+        expect(html).toContain('第 3 步 · 模型响应 运行中 · 有进展');
+        expect(html).toContain('已用');
+        expect(html).toContain('1.2k tokens');
+        expect(html).toContain('$0.011');
     });
 
     it('执行视图（content 替换消息区）仍保留 composer', () => {
