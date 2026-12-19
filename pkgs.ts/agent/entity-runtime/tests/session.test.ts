@@ -487,7 +487,7 @@ describe('TurnEngine', () => {
     it('自动压缩（轮首水位）压完：本轮请求里带自查指令，且不生成摘要（2026-12-09）', async () => {
         // 用户：「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」——
         // 手动那条会发一条自查指令让 bot 拿工具找回状态；自动压缩这一轮本来就要跑，
-        // 所以指令挂在**本次请求**上（不落 transcript）。
+        // 所以指令钉进 transcript（2026-12-19 起随历史保留，不再只进当轮请求）。
         const long = '工具输出'.repeat(200);
         const seed = () => ({
             entries: [
@@ -520,8 +520,8 @@ describe('TurnEngine', () => {
         expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
         expect(text).not.toContain('麻烦修改 bug 并提交');
         expect(text).not.toContain('最新一句');
-        // 指令不进 transcript：下一轮上下文里不再有它
-        expect(JSON.stringify(h.session.context())).not.toContain('系统自动压了一次');
+        // 指令钉进 transcript：下一轮上下文里还在（以前只进当轮请求 → 下一轮少一条 → 前缀断、归 self）
+        expect(JSON.stringify(h.session.context())).toContain('系统自动压了一次');
     });
 
     it('只靠事件观察输出：条目 / 投递 / 回合结束，且不自己分配展示顺序', async () => {

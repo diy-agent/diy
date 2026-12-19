@@ -41,6 +41,10 @@ export interface CompactResultNotice {
     summary?: string;
     summaryError?: string;
     auto?: boolean;
+    /** 自动压缩为什么压（人话；手动缺省） */
+    reason?: string;
+    /** 触发这次自动压缩的模块名（如 `turn-engine` / `context-guard` / `bot-runtime`） */
+    source?: string;
 }
 
 function fmt(value: number): string {
@@ -91,7 +95,12 @@ export function CompactResultCard({ notice, text }: { notice: CompactResultNotic
                         </TraceIcon>
                         <TraceTitle>压缩完成</TraceTitle>
                         {/* 自动压缩（轮首水位 / 超窗自救）与手动同一张卡，只多一个「自动」标（2026-12-12） */}
-                        {notice.auto === true && <span className="shrink-0 text-muted-foreground">自动</span>}
+                        {/* 2026-12-19：自动后面跟来源模块名（`turn-engine` / `context-guard` / `bot-runtime`） */}
+                        {notice.auto === true && (
+                            <span className="shrink-0 text-muted-foreground">
+                                自动{notice.source === undefined ? '' : ` · ${notice.source}`}
+                            </span>
+                        )}
                         {/* 折叠条数是这一轮唯一的「关键量」：留在收起态，但降一档色 */}
                         <span className="shrink-0 text-muted-foreground">折叠 {notice.dropped} 条</span>
                         {failed && <span className="shrink-0 text-amber-600">摘要没成</span>}
@@ -99,6 +108,13 @@ export function CompactResultCard({ notice, text }: { notice: CompactResultNotic
                 </TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
                     <div className="space-y-1">
+                        {(notice.reason !== undefined || notice.source !== undefined) && (
+                            <div className="text-muted-foreground/60">
+                                {notice.reason === undefined ? null : <>原因：{notice.reason}</>}
+                                {notice.reason !== undefined && notice.source !== undefined ? ' · ' : null}
+                                {notice.source === undefined ? null : <>来源：{notice.source}</>}
+                            </div>
+                        )}
                         <div className="text-muted-foreground/60 tabular-nums">
                             {notice.before.entries} → {notice.after.entries} 条 · {fmt(notice.before.chars)} →{' '}
                             {fmt(notice.after.chars)} 字符
@@ -139,6 +155,8 @@ export function CompactCard({ item }: { item: AgentItem }): React.JSX.Element {
         before: { entries: before.entries ?? 0, chars: before.chars ?? 0 },
         after: { entries: after.entries ?? 0, chars: after.chars ?? 0 },
         ...(data['summarize'] === true ? { summary: item.text ?? '' } : {}),
+        ...(typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
+        ...(typeof data['source'] === 'string' ? { source: data['source'] } : {}),
     };
     return <CompactResultCard notice={notice} {...(item.text === undefined ? {} : { text: item.text })} />;
 }

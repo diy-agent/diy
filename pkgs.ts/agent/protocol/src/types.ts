@@ -303,6 +303,10 @@ export type CompactNotice =
            * 界面在同一张结论卡上标一个「自动」，与手动区分（2026-12-12 用户裁：两处 UI 一致）。
            */
           auto?: boolean;
+          /** 自动压缩为什么压（人话；手动 / compress 工具缺省） */
+          reason?: string;
+          /** 触发这次自动压缩的模块名（如 `turn-engine` / `context-guard` / `bot-runtime`） */
+          source?: string;
           /** bot 写的摘要正文（结论卡展开看的）；没成 = 缺省，看 summaryError */
           summary?: string;
           /** 摘要没成的原因（折叠已生效）；undefined = 成了或没试 */

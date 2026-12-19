@@ -1,16 +1,20 @@
 // ChaosDock —— dev 构建的**全局悬浮故障注入框**（2026-12-19 用户：设置页太绕，做成悬浮按钮）。
 //
-// 交互（2026-12-19 两次追加）：
-//   · 折叠态是右下角一颗按钮；点开是悬浮面板；**整块可拖动**（位置记 localStorage）；
-//   · 按当前页面 view 筛预设 + 分类过滤（模型请求 / 呈现策略 / 换段 / 未检出破坏）；
-//   · **可改大小**：浮动态拖右下角（宽高都改）；吸附在左右时拖内侧边改宽；上下时拖内侧边改高；
-//   · **可吸附**：标题栏的九宫格图标点开「吸附区域图」（上/下/左/右/浮动），点哪个吸到哪边；
-//     吸附后鼠标移开就缩成该边一个小图标，hover 再展开；拖动/改大小时不会误收。
+// 交互（2026-12-19 用户要求）：
+//   · 折叠态是右下角一颗按钮；点开是悬浮面板；**折叠按钮与标题栏都能拖动**（位置记 localStorage）；
+//   · **吸附上下左右 = 只是把悬浮框贴到屏幕边上**：拖到边（松手时离边 ≤ SNAP_PX）就贴边 ——
+//     它**还是同一块悬浮框**（保持宽高、浮在页面上，不撑满整边、不缩成图标、不弹吸附菜单）；
+//   · **可改大小**：拖右下角（宽高都改），夹在视口内；
+//   · 按当前页面 view 筛预设 + 分类过滤（模型请求 / 呈现策略 / 换段 / 未检出破坏）。
 //
-// 位置/尺寸/吸附态全在 `dev:chaos-dock-layout`（localStorage）里；resize 事件会被夹回视口。
+// 位置/尺寸在 `dev:chaos-dock-layout`（localStorage）里；resize 事件会被夹回视口。
+//
+// ⚠️ fixed 元素**不要再叠 `relative` 类**：Tailwind 里 `relative` 定义在 `fixed` 之后，会把它
+// 变成 relative（面板掉进文档流、拖动坐标全错 —— 2026-12-19 用户报「无法拖拽」的根因）。
+// fixed 本身已是绝对定位子元素（resize 把手）的包含块，不需要那个类。
 
 import * as React from 'react';
-import { Grid2x2, X, Zap } from 'lucide-react';
+import { X, Zap } from 'lucide-react';
 
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -27,25 +31,18 @@ import {
 const LAYOUT_KEY = 'dev:chaos-dock-layout';
 /** 旧版只存了拖动坐标的键（兼容读一次） */
 const LEGACY_POS_KEY = 'dev:chaos-dock-pos';
-
-type DockMode = 'floating' | 'left' | 'right' | 'top' | 'bottom';
-type Edge = 'floating' | 'left' | 'right' | 'top' | 'bottom';
+/** 松手时离屏幕边 ≤ 这么多 px 就贴边 */
+const SNAP_PX = 16;
 
 interface Layout {
-    mode: DockMode;
+    /** 左上角视口坐标；null = 缺省锚点（右下角） */
     pos: { x: number; y: number } | null;
     size: { w: number; h: number };
-    /** 左右吸附时的宽 / 上下吸附时的高 */
-    snapWidth: number;
-    snapHeight: number;
 }
 
 const DEFAULT_LAYOUT: Layout = {
-    mode: 'floating',
     pos: null,
     size: { w: 384, h: 384 },
-    snapWidth: 360,
-    snapHeight: 300,
 };
 
 function clampNum(value: number, min: number, max: number): number {
@@ -57,24 +54,34 @@ function readLayout(): Layout {
     try {
         const raw = localStorage.getItem(LAYOUT_KEY);
         if (raw !== null) {
-            const parsed = JSON.parse(raw) as Partial<Layout>;
-            const mode: DockMode =
-                parsed.mode === 'left' || parsed.mode === 'right' || parsed.mode === 'top' || parsed.mode === 'bottom'
-                    ? parsed.mode
-                    : 'floating';
+            const parsed = JSON.parse(raw) as {
+                pos?: { x?: unknown; y?: unknown } | null;
+                size?: { w?: unknown; h?: unknown };
+                // 旧版字段（吸附位 / 吸附态宽高）：只用来迁移尺寸
+                mode?: unknown;
+                snapWidth?: unknown;
+                snapHeight?: unknown;
+            };
             const pos =
                 parsed.pos !== null &&
-                typeof parsed.pos?.x === 'number' &&
-                typeof parsed.pos?.y === 'number'
+                parsed.pos !== undefined &&
+                typeof parsed.pos.x === 'number' &&
+                typeof parsed.pos.y === 'number'
                     ? { x: parsed.pos.x, y: parsed.pos.y }
                     : null;
-            const w = typeof parsed.size?.w === 'number' ? parsed.size.w : DEFAULT_LAYOUT.size.w;
-            const h = typeof parsed.size?.h === 'number' ? parsed.size.h : DEFAULT_LAYOUT.size.h;
-            const snapWidth =
-                typeof parsed.snapWidth === 'number' ? parsed.snapWidth : DEFAULT_LAYOUT.snapWidth;
-            const snapHeight =
-                typeof parsed.snapHeight === 'number' ? parsed.snapHeight : DEFAULT_LAYOUT.snapHeight;
-            return { mode, pos, size: { w, h }, snapWidth, snapHeight };
+            const w =
+                typeof parsed.size?.w === 'number'
+                    ? parsed.size.w
+                    : typeof parsed.snapWidth === 'number'
+                      ? parsed.snapWidth
+                      : DEFAULT_LAYOUT.size.w;
+            const h =
+                typeof parsed.size?.h === 'number'
+                    ? parsed.size.h
+                    : typeof parsed.snapHeight === 'number'
+                      ? parsed.snapHeight
+                      : DEFAULT_LAYOUT.size.h;
+            return { pos, size: { w, h } };
         }
         // 兼容上一版只存坐标的格式
         const legacy = localStorage.getItem(LEGACY_POS_KEY);
@@ -96,6 +103,17 @@ function clampPos(x: number, y: number, width: number, height: number): { x: num
     return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) };
 }
 
+/** 松手贴边：夹在视口内后，离屏幕边 ≤ SNAP_PX 就贴上去；其余按原位置 */
+function snapPos(pos: { x: number; y: number }, size: { w: number; h: number }): { x: number; y: number } {
+    const clamped = clampPos(pos.x, pos.y, size.w, size.h);
+    let { x, y } = clamped;
+    if (x <= SNAP_PX) x = 0;
+    else if (x + size.w >= window.innerWidth - SNAP_PX) x = Math.max(0, window.innerWidth - size.w);
+    if (y <= SNAP_PX) y = 0;
+    else if (y + size.h >= window.innerHeight - SNAP_PX) y = Math.max(0, window.innerHeight - size.h);
+    return { x, y };
+}
+
 function errorOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
@@ -108,13 +126,6 @@ function hitsText(state: ChaosState | undefined): string {
         : `已命中 ${String(state.hits)} 次`;
 }
 
-const EDGE_ICON_CLASS: Record<Exclude<DockMode, 'floating'>, string> = {
-    left: 'fixed left-0 top-1/2 z-50 -translate-y-1/2 rounded-r-md border border-l-0',
-    right: 'fixed right-0 top-1/2 z-50 -translate-y-1/2 rounded-l-md border border-r-0',
-    top: 'fixed top-0 left-1/2 z-50 -translate-x-1/2 rounded-b-md border border-t-0',
-    bottom: 'fixed bottom-0 left-1/2 z-50 -translate-x-1/2 rounded-t-md border border-b-0',
-};
-
 export function ChaosDock({ view }: { view: string }) {
     const dev = import.meta.env.DEV;
     const [open, setOpen] = React.useState(false);
@@ -125,20 +136,16 @@ export function ChaosDock({ view }: { view: string }) {
     const [manual, setManual] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState<string | undefined>(undefined);
-    const [snapMenu, setSnapMenu] = React.useState(false);
 
-    // ── 布局：浮动坐标/尺寸、吸附位、吸附后是否展开（hover 展开 / 移开变图标）──
+    // ── 布局：悬浮框坐标（null = 缺省右下角）与尺寸 ──
     const dockRef = React.useRef<HTMLDivElement | null>(null);
     const [layout, setLayout] = React.useState<Layout>(() => readLayout());
-    const [hovered, setHovered] = React.useState(false);
-    const hideTimerRef = React.useRef<number | null>(null);
     const [dragging, setDragging] = React.useState(false);
     const [resizing, setResizing] = React.useState(false);
     const dragRef = React.useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(
         null,
     );
     const resizeRef = React.useRef<{
-        edge: Edge;
         startX: number;
         startY: number;
         startW: number;
@@ -147,6 +154,10 @@ export function ChaosDock({ view }: { view: string }) {
         y: number;
     } | null>(null);
     const suppressClickRef = React.useRef(false);
+    const endDragRef = React.useRef<(() => void) | null>(null);
+
+    // 卸载时把挂着的拖动监听摘掉
+    React.useEffect(() => () => endDragRef.current?.(), []);
 
     // 写盘（拖/改大小时不写，脱手后再落）
     React.useEffect(() => {
@@ -160,12 +171,11 @@ export function ChaosDock({ view }: { view: string }) {
 
     // 浮动位置 / 视口变化时夹回可视区
     React.useEffect(() => {
-        if (!dev || layout.mode !== 'floating' || layout.pos === null) return;
+        if (!dev || layout.pos === null) return;
         const clampNow = (): void => {
-            const el = dockRef.current;
-            if (el === null) return;
+            if (dockRef.current === null) return;
             setLayout((prev) => {
-                if (prev.pos === null || prev.mode !== 'floating') return prev;
+                if (prev.pos === null) return prev;
                 const next = clampPos(prev.pos.x, prev.pos.y, prev.size.w, prev.size.h);
                 return next.x === prev.pos.x && next.y === prev.pos.y ? prev : { ...prev, pos: next };
             });
@@ -173,83 +183,61 @@ export function ChaosDock({ view }: { view: string }) {
         clampNow();
         window.addEventListener('resize', clampNow);
         return () => window.removeEventListener('resize', clampNow);
-    }, [dev, layout.mode, layout.pos, layout.size.w, layout.size.h, open]);
-
-    React.useEffect(
-        () => () => {
-            if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
-        },
-        [],
-    );
-
-    const cancelHide = (): void => {
-        if (hideTimerRef.current !== null) {
-            window.clearTimeout(hideTimerRef.current);
-            hideTimerRef.current = null;
-        }
-        setHovered(true);
-    };
-    const scheduleHide = (): void => {
-        if (resizing || dragging || snapMenu) return;
-        if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
-        hideTimerRef.current = window.setTimeout(() => {
-            hideTimerRef.current = null;
-            setHovered(false);
-        }, 180);
-    };
+    }, [dev, layout.pos, layout.size.w, layout.size.h, open]);
 
     // ── 拖动（折叠按钮 / 浮动面板标题栏）──
+    //
+    // 拖拽期间把 pointermove / pointerup 监听挂在 window 上（不依赖指针还留在框内）。
+    // 不用 setPointerCapture：pointerdown 就捕获会把后续 click 的 target 抢到外层（折叠按钮点不开），
+    // 而等到「移动 > 4px 才捕获」又会漏掉甩得快时的那次 move（指针已经离开框）→ 拖不动。
     const beginDrag = (event: React.PointerEvent<HTMLElement>): void => {
-        if (event.button !== 0 || layout.mode !== 'floating') return;
+        if (event.button !== 0) return;
         const target = event.target as HTMLElement;
         if (target.closest('input,textarea,select,a,[data-no-drag]') !== null) return;
         const el = dockRef.current;
         if (el === null) return;
         suppressClickRef.current = false;
         const rect = el.getBoundingClientRect();
-        dragRef.current = {
+        const drag = {
             dx: event.clientX - rect.left,
             dy: event.clientY - rect.top,
             moved: false,
             startX: event.clientX,
             startY: event.clientY,
         };
+        dragRef.current = drag;
         setDragging(true);
-    };
-
-    const moveDrag = (event: React.PointerEvent<HTMLElement>): void => {
-        const drag = dragRef.current;
-        const el = dockRef.current;
-        if (drag === null || el === null) return;
-        if (!drag.moved && (Math.abs(event.clientX - drag.startX) > 4 || Math.abs(event.clientY - drag.startY) > 4)) {
-            drag.moved = true;
-            // 真开始拖才捕获指针：先捕获会把普通 click 的 target 抢到外层（折叠按钮点不开）
-            try {
-                event.currentTarget.setPointerCapture(event.pointerId);
-            } catch {
-                /* 指针已释放 */
+        const { w, h } = layout.size;
+        const onMove = (e: PointerEvent): void => {
+            if (!dragRef.current || dragRef.current !== drag) return;
+            if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - drag.startY) > 4)) {
+                drag.moved = true;
             }
-        }
-        if (!drag.moved) return;
-        const next = clampPos(event.clientX - drag.dx, event.clientY - drag.dy, layout.size.w, layout.size.h);
-        setLayout((prev) => ({ ...prev, pos: next }));
+            if (!drag.moved) return;
+            const next = clampPos(e.clientX - drag.dx, e.clientY - drag.dy, w, h);
+            setLayout((prev) => ({ ...prev, pos: next }));
+        };
+        const finish = (): void => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            endDragRef.current = null;
+            dragRef.current = null;
+            setDragging(false);
+            if (drag.moved) {
+                suppressClickRef.current = true;
+                // 松手贴边：只改位置（仍是同一块悬浮框，宽高不变）
+                setLayout((prev) => (prev.pos === null ? prev : { ...prev, pos: snapPos(prev.pos, prev.size) }));
+            }
+        };
+        endDragRef.current = finish;
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
     };
 
-    const endDrag = (event: React.PointerEvent<HTMLElement>): void => {
-        const drag = dragRef.current;
-        if (drag === null) return;
-        dragRef.current = null;
-        setDragging(false);
-        if (drag.moved) suppressClickRef.current = true;
-        try {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-        } catch {
-            /* 已释放 */
-        }
-    };
-
-    // ── 改大小（浮动右下角；左右吸附拖内侧边改宽；上下吸附拖内侧边改高）──
-    const beginResize = (edge: Edge) => (event: React.PointerEvent<HTMLElement>): void => {
+    // ── 改大小（拖右下角，夹在视口内）──
+    const beginResize = (event: React.PointerEvent<HTMLElement>): void => {
         if (event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
@@ -257,7 +245,6 @@ export function ChaosDock({ view }: { view: string }) {
         if (el === null) return;
         const rect = el.getBoundingClientRect();
         resizeRef.current = {
-            edge,
             startX: event.clientX,
             startY: event.clientY,
             startW: rect.width,
@@ -280,23 +267,9 @@ export function ChaosDock({ view }: { view: string }) {
         const vh = window.innerHeight;
         const MIN_W = 300;
         const MIN_H = 200;
-        if (r.edge === 'floating') {
-            const w = clampNum(r.startW + (event.clientX - r.startX), MIN_W, vw - r.x);
-            const h = clampNum(r.startH + (event.clientY - r.startY), MIN_H, vh - r.y);
-            setLayout((prev) => ({ ...prev, size: { w, h } }));
-        } else if (r.edge === 'left') {
-            const w = clampNum(r.startW + (event.clientX - r.startX), 220, Math.min(vw, 720));
-            setLayout((prev) => ({ ...prev, snapWidth: w }));
-        } else if (r.edge === 'right') {
-            const w = clampNum(r.startW + (r.startX - event.clientX), 220, Math.min(vw, 720));
-            setLayout((prev) => ({ ...prev, snapWidth: w }));
-        } else if (r.edge === 'top') {
-            const h = clampNum(r.startH + (event.clientY - r.startY), 160, Math.min(vh, 720));
-            setLayout((prev) => ({ ...prev, snapHeight: h }));
-        } else {
-            const h = clampNum(r.startH + (r.startY - event.clientY), 160, Math.min(vh, 720));
-            setLayout((prev) => ({ ...prev, snapHeight: h }));
-        }
+        const w = clampNum(r.startW + (event.clientX - r.startX), MIN_W, vw - r.x);
+        const h = clampNum(r.startH + (event.clientY - r.startY), MIN_H, vh - r.y);
+        setLayout((prev) => ({ ...prev, size: { w, h } }));
     };
 
     const endResize = (event: React.PointerEvent<HTMLElement>): void => {
@@ -310,19 +283,6 @@ export function ChaosDock({ view }: { view: string }) {
         }
     };
 
-    const snapTo = (mode: DockMode): void => {
-        setSnapMenu(false);
-        if (mode === 'floating') {
-            setLayout((prev) => ({ ...prev, mode: 'floating' }));
-            setHovered(false);
-            setOpen(true);
-            return;
-        }
-        setLayout((prev) => ({ ...prev, mode }));
-        setHovered(true);
-        cancelHide();
-    };
-
     const reload = React.useCallback(() => {
         devChaos
             .state()
@@ -331,13 +291,13 @@ export function ChaosDock({ view }: { view: string }) {
     }, []);
 
     React.useEffect(() => {
-        if (!dev || !(open || hovered)) return;
+        if (!dev || !open) return;
         reload();
         devChaos
             .presets()
             .then(setPresets)
             .catch((cause: unknown) => setError(errorOf(cause)));
-    }, [dev, open, hovered, reload]);
+    }, [dev, open, reload]);
 
     if (!dev) return null;
 
@@ -354,8 +314,8 @@ export function ChaosDock({ view }: { view: string }) {
         layout.pos === null ? {} : { left: layout.pos.x, top: layout.pos.y };
     const floatingAnchorClass = layout.pos === null ? 'bottom-4 right-4' : '';
 
-    // ── 折叠态（浮动：右下角按钮；吸附：边缘一个图标，hover 展开）──
-    if (layout.mode === 'floating' && !open) {
+    // ── 折叠态（右下角按钮）──
+    if (!open) {
         return (
             <div
                 ref={dockRef}
@@ -363,9 +323,6 @@ export function ChaosDock({ view }: { view: string }) {
                 className={`fixed z-50 ${floatingAnchorClass} ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                 style={floatingStyle}
                 onPointerDown={beginDrag}
-                onPointerMove={moveDrag}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
             >
                 <Button
                     variant="outline"
@@ -378,7 +335,7 @@ export function ChaosDock({ view }: { view: string }) {
                         }
                         setOpen(true);
                     }}
-                    title={`故障注入（dev）· 当前视图：${chaosViewLabel(view)} · 可拖动 / 可吸附`}
+                    title={`故障注入（dev）· 当前视图：${chaosViewLabel(view)} · 可拖动（拖到屏幕边贴边）`}
                 >
                     <Zap className="size-3.5 text-amber-500" aria-hidden="true" />
                     故障注入
@@ -388,68 +345,26 @@ export function ChaosDock({ view }: { view: string }) {
         );
     }
 
-    if (layout.mode !== 'floating' && !hovered) {
-        const iconMode = layout.mode;
-        return (
-            <button
-                type="button"
-                data-chaos-dock
-                className={`${EDGE_ICON_CLASS[iconMode]} z-50 flex items-center justify-center border-border bg-background p-1.5 text-amber-500 shadow-lg`}
-                onMouseEnter={cancelHide}
-                onClick={cancelHide}
-                title="故障注入（hover 展开）"
-            >
-                <Zap className="size-4" aria-hidden="true" />
-            </button>
-        );
-    }
-
     const categories = ['all', ...chaosCategoriesOf(presets)];
     const visible = filterChaosPresets(presets, { view, category, includeAllViews: allViews });
     const hiddenCount = filterChaosPresets(presets, { view, category, includeAllViews: true }).length - visible.length;
 
-    const snapped = layout.mode !== 'floating';
-    const rootClass = snapped
-        ? `fixed z-50 flex flex-col overflow-hidden border border-border bg-background text-sm shadow-2xl rounded-none ${
-              layout.mode === 'left'
-                  ? 'left-0 top-0 h-screen'
-                  : layout.mode === 'right'
-                    ? 'right-0 top-0 h-screen'
-                    : layout.mode === 'top'
-                      ? 'top-0 left-0 right-0'
-                      : 'bottom-0 left-0 right-0'
-          }`
-        : `fixed z-50 ${floatingAnchorClass} flex flex-col overflow-hidden rounded-lg border border-border bg-background text-sm shadow-2xl`;
-    const rootStyle: React.CSSProperties =
-        layout.mode === 'floating'
-            ? { ...floatingStyle, width: layout.size.w, height: layout.size.h }
-            : layout.mode === 'left' || layout.mode === 'right'
-              ? { width: layout.snapWidth }
-              : { height: layout.snapHeight };
+    const rootClass = `fixed z-50 ${floatingAnchorClass} flex flex-col overflow-hidden rounded-lg border border-border bg-background text-sm shadow-2xl`;
+    const rootStyle: React.CSSProperties = { ...floatingStyle, width: layout.size.w, height: layout.size.h };
 
     return (
-        <div
-            ref={dockRef}
-            data-chaos-dock
-            className={`${rootClass} relative`}
-            style={rootStyle}
-            onMouseEnter={snapped ? cancelHide : undefined}
-            onMouseLeave={snapped ? scheduleHide : undefined}
-        >
-            {/* 标题栏（浮动态=拖动把手）：当前视图 + 吸附图 toggle + 关闭 */}
+        <div ref={dockRef} data-chaos-dock className={rootClass} style={rootStyle}>
+            {/* 标题栏（拖动把手）：当前视图 + 收起 */}
             <div
                 className={`flex items-center gap-2 border-b border-border px-3 py-2 select-none ${
-                    snapped ? '' : dragging ? 'cursor-grabbing' : 'cursor-grab'
+                    dragging ? 'cursor-grabbing' : 'cursor-grab'
                 }`}
                 onPointerDown={(event) => {
                     // 标题栏里的按钮不抢拖动
                     if ((event.target as HTMLElement).closest('button') !== null) return;
                     beginDrag(event);
                 }}
-                onPointerMove={moveDrag}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
-                title={snapped ? undefined : '拖动移动位置'}
+                title="拖动移动位置（拖到屏幕边自动贴边）"
             >
                 <Zap className="size-4 shrink-0 text-amber-500" aria-hidden="true" />
                 <span className="font-medium">故障注入</span>
@@ -460,103 +375,13 @@ export function ChaosDock({ view }: { view: string }) {
                     variant="ghost"
                     size="xs"
                     className="ml-auto shrink-0"
-                    onClick={() => setSnapMenu((value) => !value)}
-                    title="吸附位置（点击选择贴边区域）"
-                    data-no-drag
-                >
-                    <Grid2x2 className="size-3.5" />
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="xs"
-                    className="shrink-0"
-                    onClick={() => {
-                        if (layout.mode === 'floating') {
-                            setOpen(false);
-                        } else {
-                            snapTo('floating');
-                            setOpen(false);
-                        }
-                    }}
-                    title={snapped ? '取消吸附（回到浮动按钮）' : '收起'}
+                    onClick={() => setOpen(false)}
+                    title="收起"
                     data-no-drag
                 >
                     <X className="size-3.5" />
                 </Button>
             </div>
-
-            {/* 吸附区域图（九宫格：上/左/浮动/右/下） */}
-            {snapMenu && (
-                <div
-                    className="absolute right-2 top-9 z-30 w-44 rounded-md border border-border bg-background p-2 shadow-xl"
-                    data-no-drag
-                >
-                    <div className="grid grid-cols-3 grid-rows-3 gap-1 text-xs">
-                        <div />
-                        <button
-                            type="button"
-                            onClick={() => snapTo('top')}
-                            className={`rounded-sm border py-1 ${
-                                layout.mode === 'top'
-                                    ? 'border-primary bg-primary/15 text-primary'
-                                    : 'border-border text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            上
-                        </button>
-                        <div />
-                        <button
-                            type="button"
-                            onClick={() => snapTo('left')}
-                            className={`rounded-sm border py-1 ${
-                                layout.mode === 'left'
-                                    ? 'border-primary bg-primary/15 text-primary'
-                                    : 'border-border text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            左
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => snapTo('floating')}
-                            className={`rounded-sm border px-1 py-1 ${
-                                layout.mode === 'floating'
-                                    ? 'border-primary bg-primary/15 text-primary'
-                                    : 'border-border text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            浮动
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => snapTo('right')}
-                            className={`rounded-sm border py-1 ${
-                                layout.mode === 'right'
-                                    ? 'border-primary bg-primary/15 text-primary'
-                                    : 'border-border text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            右
-                        </button>
-                        <div />
-                        <button
-                            type="button"
-                            onClick={() => snapTo('bottom')}
-                            className={`rounded-sm border py-1 ${
-                                layout.mode === 'bottom'
-                                    ? 'border-primary bg-primary/15 text-primary'
-                                    : 'border-border text-muted-foreground hover:bg-muted'
-                            }`}
-                        >
-                            下
-                        </button>
-                        <div />
-                    </div>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                        吸附后鼠标移开缩小为图标，hover 展开；左右吸附拖内侧边改宽，上下拖内侧边改高
-                    </p>
-                </div>
-            )}
 
             {/* 状态条：注入是否生效 / 命中次数 / 关掉 */}
             <div className="border-b border-border bg-muted/40 px-3 py-1.5 text-xs">
@@ -679,62 +504,16 @@ export function ChaosDock({ view }: { view: string }) {
                 </Button>
             </div>
 
-            {/* 改大小的把手：浮动=右下角；左右吸附=内侧竖边；上下吸附=内侧横边 */}
-            {layout.mode === 'floating' && (
-                <div
-                    data-no-drag
-                    className="absolute bottom-0 right-0 z-10 size-4 cursor-nwse-resize"
-                    title="拖动改宽高"
-                    onPointerDown={beginResize('floating')}
-                    onPointerMove={moveResize}
-                    onPointerUp={endResize}
-                    onPointerCancel={endResize}
-                />
-            )}
-            {layout.mode === 'left' && (
-                <div
-                    data-no-drag
-                    className="absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize"
-                    title="拖动改宽"
-                    onPointerDown={beginResize('left')}
-                    onPointerMove={moveResize}
-                    onPointerUp={endResize}
-                    onPointerCancel={endResize}
-                />
-            )}
-            {layout.mode === 'right' && (
-                <div
-                    data-no-drag
-                    className="absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize"
-                    title="拖动改宽"
-                    onPointerDown={beginResize('right')}
-                    onPointerMove={moveResize}
-                    onPointerUp={endResize}
-                    onPointerCancel={endResize}
-                />
-            )}
-            {layout.mode === 'top' && (
-                <div
-                    data-no-drag
-                    className="absolute bottom-0 left-0 right-0 z-10 h-1.5 cursor-row-resize"
-                    title="拖动改高"
-                    onPointerDown={beginResize('top')}
-                    onPointerMove={moveResize}
-                    onPointerUp={endResize}
-                    onPointerCancel={endResize}
-                />
-            )}
-            {layout.mode === 'bottom' && (
-                <div
-                    data-no-drag
-                    className="absolute top-0 left-0 right-0 z-10 h-1.5 cursor-row-resize"
-                    title="拖动改高"
-                    onPointerDown={beginResize('bottom')}
-                    onPointerMove={moveResize}
-                    onPointerUp={endResize}
-                    onPointerCancel={endResize}
-                />
-            )}
+            {/* 改大小的把手：右下角 */}
+            <div
+                data-no-drag
+                className="absolute bottom-0 right-0 z-10 size-4 cursor-nwse-resize"
+                title="拖动改宽高"
+                onPointerDown={beginResize}
+                onPointerMove={moveResize}
+                onPointerUp={endResize}
+                onPointerCancel={endResize}
+            />
         </div>
     );
 }

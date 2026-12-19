@@ -109,10 +109,11 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         expect(packed).toContain('压缩已完成');
         expect(packed).toContain('- 目标');
         expect(packed).toContain('系统自动压了一次');
-        // 自查指令只进本次请求、不进 transcript（下一轮不再出现）
+        // 自查指令随历史保留进 transcript（2026-12-19 修：以前只进当轮请求 → 下一轮少一条 →
+        // 前缀断、无 reset 记录 → 成本归因误判 self）
         await waitFor(() => !restarted.chat.busy(), 5000);
         const loaded = h.store.sessionJournal(BOT_A.id).load();
-        expect(JSON.stringify(loaded?.entries)).not.toContain('压缩已完成');
+        expect(JSON.stringify(loaded?.entries)).toContain('压缩已完成');
     });
 
     it('配置 keepTurns=2 时，tools 指纹变换段仍强制 0 轮（不留最近 2 轮）+ 带自查指令', async () => {
