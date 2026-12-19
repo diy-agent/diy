@@ -13,6 +13,7 @@ export * from './model-store';
 export * from './models';
 export * from './context';
 export * from './skills';
+export * from './definition';
 export * from './runtime';
 export * from './service';
 export * from './handler';

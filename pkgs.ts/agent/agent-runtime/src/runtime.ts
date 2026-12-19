@@ -20,6 +20,7 @@ import type {
 } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
+import { createDefinitionAdapter, isAgentDefinition } from './definition';
 import { createAgentModelStore } from './model-store';
 import { createAgentStore } from './store-strategy';
 import type {
@@ -62,9 +63,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
     const adapterOf = (agentId: string | undefined): AgentAdapter => {
         const key = agentId ?? 'default';
-        const adapter = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
-        if (adapter === undefined) throw new Error(`没有注册的 agent：${key}`);
-        return adapter;
+        const value = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
+        if (value === undefined) throw new Error(`没有注册的 agent：${key}`);
+        return isAgentDefinition(value) ? createDefinitionAdapter(value) : value;
     };
 
     const contextState = (threadId: string): AgentContextState | undefined => {
@@ -310,6 +311,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         ...(options.tools === undefined ? {} : { tools: options.tools }),
                         ...(runModel === undefined ? {} : { model: runModel }),
                         ...(skillRefs.length === 0 ? {} : { skills: skillRefs }),
+                        ...(input.context === undefined ? {} : { context: input.context }),
                     };
 
                     await new Promise<void>((resolve) => {

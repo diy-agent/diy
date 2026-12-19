@@ -11,7 +11,7 @@
 
 import { encodeNdjson, type AgentCommandRequest, type AgentEvent } from '@diy-agent/agent-protocol';
 
-import type { AgentRuntime } from './types';
+import type { AgentRequestContext, AgentRuntime } from './types';
 
 export interface AgentRuntimeHandlerOptions {
     runtime: AgentRuntime;
@@ -37,9 +37,11 @@ export function createAgentRuntimeHandler(
         if (url.pathname !== base && !url.pathname.startsWith(`${base}/`)) {
             return new Response('not found', { status: 404 });
         }
+        let context: AgentRequestContext | undefined;
         if (runtime.auth !== undefined) {
             try {
-                await runtime.auth(req);
+                // auth 可以只验（void）也可以产出请求上下文（RFC §5）
+                context = (await runtime.auth(req)) ?? undefined;
             } catch (error) {
                 return json({ error: error instanceof Error ? error.message : String(error) }, 401);
             }
@@ -48,7 +50,7 @@ export function createAgentRuntimeHandler(
         if (req.method === 'GET' && url.pathname === `${base}/snapshot`) {
             const threadId = url.searchParams.get('threadId');
             if (threadId === null || threadId === '') return json({ error: '缺 threadId' }, 400);
-            return json(await runtime.snapshot(threadId), 200);
+            return json(await runtime.snapshot(threadId, context), 200);
         }
 
         if (req.method === 'POST' && url.pathname === `${base}/command`) {
@@ -77,6 +79,7 @@ export function createAgentRuntimeHandler(
                             threadId: body.threadId,
                             ...(body.agentId === undefined ? {} : { agentId: body.agentId }),
                             command: body.command,
+                            ...(context === undefined ? {} : { context }),
                         })
                         .subscribe({
                             next: (event) => controller.enqueue(encoder.encode(encodeNdjson(event))),
