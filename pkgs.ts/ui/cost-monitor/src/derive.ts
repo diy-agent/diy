@@ -2,7 +2,7 @@
 //
 // 这些口径写进纯函数是为了可单测，也为了「图表 / 表 / 详情」读的是同一份判断。
 
-import type { CostAnalysisData, CostAttr, CostRequest } from './types';
+import type { CostAnalysisData, CostAttr, CostRequest, CostVersionStat } from './types';
 
 export type HitKind = 'hit' | 'partial' | 'miss';
 
@@ -182,16 +182,221 @@ export interface RowFilters {
     provider: string;
     model: string;
     range: readonly [number, number] | null;
+    /** 版本过滤：'' = 全部；'__none' = 未记录版本；其余 = app 版本串 */
+    version?: string;
 }
 
-/** 供应商 / 模型 / 时间窗过滤（三张剖面图与表格共用这一段） */
+/** 版本过滤值：未记录版本归到 `__none`（与 UI 表行 key 同口径） */
+export function versionKeyOf(version: string | undefined): string {
+    return version === undefined || version === '' ? '__none' : version;
+}
+
+/** 供应商 / 模型 / 版本 / 时间窗过滤（三张剖面图与表格共用这一段） */
 export function filterRows(rows: readonly CostRow[], f: RowFilters): CostRow[] {
+    const version = f.version ?? '';
     return rows.filter(
         (r) =>
             (f.provider === '' || r.provider === f.provider) &&
             (f.model === '' || r.modelKey === f.model) &&
-            (f.range === null || (r.at >= f.range[0] && r.at <= f.range[1])),
+            (f.range === null || (r.at >= f.range[0] && r.at <= f.range[1])) &&
+            (version === '' || versionKeyOf(r.appVersion) === version),
     );
+}
+
+/**
+ * 版本维度聚合（按请求当时的 app 版本）：currentVersion 给了就排在首位；
+ * 当前版本还没请求也占一行（0 次，方便看升级后的收敛）。
+ */
+export function aggregateByVersion(
+    rows: readonly CostRow[],
+    options: { currentVersion?: string } = {},
+): CostVersionStat[] {
+    const groups = new Map<
+        string | null,
+        {
+            version: string | null;
+            requests: number;
+            cost: number;
+            wasted: number;
+            attrs: Record<CostAttr, number>;
+            firstAt: number | null;
+            lastAt: number | null;
+        }
+    >();
+    const touch = (version: string | null) => {
+        let g = groups.get(version);
+        if (g === undefined) {
+            g = {
+                version,
+                requests: 0,
+                cost: 0,
+                wasted: 0,
+                attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+                firstAt: null,
+                lastAt: null,
+            };
+            groups.set(version, g);
+        }
+        return g;
+    };
+    for (const r of rows) {
+        const g = touch(r.appVersion === undefined || r.appVersion === '' ? null : r.appVersion);
+        g.requests += 1;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.attrs[r.attr] += 1;
+        g.firstAt = g.firstAt === null ? r.at : Math.min(g.firstAt, r.at);
+        g.lastAt = g.lastAt === null ? r.at : Math.max(g.lastAt, r.at);
+    }
+    if (options.currentVersion !== undefined && !groups.has(options.currentVersion)) touch(options.currentVersion);
+    return [...groups.values()].sort((a, b) => {
+        const ac = a.version === options.currentVersion ? 0 : 1;
+        const bc = b.version === options.currentVersion ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        const an = a.version === null ? 1 : 0;
+        const bn = b.version === null ? 1 : 0;
+        if (an !== bn) return an - bn;
+        return (b.lastAt ?? 0) - (a.lastAt ?? 0);
+    });
+}
+
+// ---------- 冷却时间（两次请求的间隔）视角 ----------
+
+export type GapBucket = 'same-turn' | 'under5' | 'under15' | 'under60' | 'over60' | 'unknown';
+
+export const GAP_BUCKET_ORDER: readonly GapBucket[] = [
+    'same-turn',
+    'under5',
+    'under15',
+    'under60',
+    'over60',
+    'unknown',
+];
+
+export const GAP_BUCKET_LABEL: Record<GapBucket, string> = {
+    'same-turn': '同轮内',
+    under5: '< 5 分钟',
+    under15: '5–15 分钟',
+    under60: '15–60 分钟',
+    over60: '≥ 1 小时',
+    unknown: '首条（无上条）',
+};
+
+/** 按两次请求的间隔（gapMin）分档；同轮内单独一档，没有上条的归 unknown */
+export function gapBucketOf(row: Pick<CostRow, 'gapMin' | 'sameTurn'>): GapBucket {
+    if (row.sameTurn) return 'same-turn';
+    if (row.gapMin === null) return 'unknown';
+    if (row.gapMin < 5) return 'under5';
+    if (row.gapMin < 15) return 'under15';
+    if (row.gapMin < 60) return 'under60';
+    return 'over60';
+}
+
+export interface GapBucketStat {
+    readonly bucket: GapBucket;
+    readonly n: number;
+    /** 命中次数（hitKind === 'hit'） */
+    readonly hitN: number;
+    /** token 加权的缓存命中率 = sum(cacheRead) / sum(input)；input 为 0 时为 0 */
+    readonly hitRate: number;
+    readonly cost: number;
+    readonly wasted: number;
+    readonly providerN: number;
+    readonly selfN: number;
+    /** 已知换段（合法）次数：known-reset 细分总 ----------------------------------- */
+    readonly knownResetN: number;
+    /** 该档平均间隔（分钟；同轮/unknown 不算） */
+    readonly avgGapMin: number | null;
+}
+
+/**
+ * 冷却时间视角：按间隔分档聚合（固定输出全部六档，顺序同 GAP_BUCKET_ORDER）。
+ * 用来回答「隔多久没请求才容易缓存过期（服务商侧 miss）/ 多付多少」。
+ */
+export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
+    const acc = new Map<
+        GapBucket,
+        { n: number; hitN: number; input: number; cacheRead: number; cost: number; wasted: number; providerN: number; selfN: number; knownResetN: number; gapSum: number; gapN: number }
+    >();
+    for (const b of GAP_BUCKET_ORDER) {
+        acc.set(b, {
+            n: 0,
+            hitN: 0,
+            input: 0,
+            cacheRead: 0,
+            cost: 0,
+            wasted: 0,
+            providerN: 0,
+            selfN: 0,
+            knownResetN: 0,
+            gapSum: 0,
+            gapN: 0,
+        });
+    }
+    for (const r of rows) {
+        const g = acc.get(gapBucketOf(r))!;
+        g.n += 1;
+        if (r.hitKind === 'hit') g.hitN += 1;
+        g.input += r.inputTokens;
+        g.cacheRead += r.cacheReadTokens;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        if (r.attr === 'provider') g.providerN += 1;
+        if (r.attr === 'self') g.selfN += 1;
+        if (r.attr === 'known-reset') g.knownResetN += 1;
+        if (r.gapMin !== null && !r.sameTurn) {
+            g.gapSum += r.gapMin;
+            g.gapN += 1;
+        }
+    }
+    return GAP_BUCKET_ORDER.map((bucket) => {
+        const g = acc.get(bucket)!;
+        return {
+            bucket,
+            n: g.n,
+            hitN: g.hitN,
+            hitRate: g.input > 0 ? g.cacheRead / g.input : 0,
+            cost: g.cost,
+            wasted: g.wasted,
+            providerN: g.providerN,
+            selfN: g.selfN,
+            knownResetN: g.knownResetN,
+            avgGapMin: g.gapN > 0 ? g.gapSum / g.gapN : null,
+        };
+    });
+}
+
+// ---------- 高亮（分类数字可点击 → 图上高亮该分类，不清除其他数据） ----------
+
+/** 高亮目标：归因（attr，如 provider / known-reset / self）或归因细分（class） */
+export interface HighlightTarget {
+    readonly field: 'attr' | 'class';
+    readonly value: string;
+}
+
+/** 某一行是否命中高亮目标（无高亮时全部命中） */
+export function isHighlighted(
+    row: Pick<CostRow, 'attr' | 'cls'>,
+    highlight: HighlightTarget | null,
+): boolean {
+    if (highlight === null) return true;
+    return highlight.field === 'attr' ? row.attr === highlight.value : row.cls === highlight.value;
+}
+
+/** 某归因细分（class）是否命中高亮目标（attr='known-reset' 命中六类换段） */
+export function classHighlighted(cls: CostClass, highlight: HighlightTarget | null): boolean {
+    if (highlight === null) return true;
+    if (highlight.field === 'class') return cls === highlight.value;
+    if (highlight.value === 'known-reset') return cls.startsWith('known-reset:');
+    return cls === highlight.value;
+}
+
+/**
+ * 图上不透明度：高亮时命中项用 base、其余淡化到 base 的 15%（**仍画出来**，不清除数据）。
+ */
+export function highlightAlpha(matched: boolean, highlight: HighlightTarget | null, base = 1): number {
+    if (highlight === null) return base;
+    return matched ? base : Math.round(base * 0.15 * 100) / 100;
 }
 
 export interface ScatterRegion {
@@ -450,8 +655,37 @@ export function sqlFor(r: CostRow): string {
     ].join('\n');
 }
 
+/** 一位小数、去掉 `.0`（1.0 → 1，1.5 → 1.5） */
+const trim1 = (x: number): string => {
+    const s = x.toFixed(1);
+    return s.endsWith('.0') ? s.slice(0, -2) : s;
+};
+
+/**
+ * 分钟数 → 通用中文词（45 秒 / 20 分钟 / 1.5 小时 / 2 天）。
+ * 不用 `20m` / `1.5h` / `1.2s` 这类 SI 简写（2026-12-19 用户：改成通用标准词汇）。
+ */
+export function durationWords(minutes: number): string {
+    if (!Number.isFinite(minutes)) return '—';
+    const abs = Math.abs(minutes);
+    if (abs < 1) return `${trim1(abs * 60)} 秒`;
+    if (abs < 60) return `${trim1(abs)} 分钟`;
+    if (abs < 1440) return `${trim1(abs / 60)} 小时`;
+    return `${trim1(abs / 1440)} 天`;
+}
+
+/**
+ * 金额刻度（图轴）：通用美元写法（$0.02 / $0.2 / $2），
+ * 不走 Plot 默认 SI 刻度（会把 0.02 写成 `20m`，看着像 20 分钟）。
+ */
+export function usdTick(d: number): string {
+    if (!Number.isFinite(d)) return '';
+    if (d === 0) return '$0';
+    const abs = Math.abs(d);
+    return `$${String(abs >= 1 ? Number(d.toPrecision(3)) : Number(d.toPrecision(2)))}`;
+}
+
 export function rangeLabel(range: readonly [number, number] | null): string {
     if (range === null) return '全段（默认）';
-    const h = ((range[1] - range[0]) / 3_600_000).toFixed(1);
-    return `${timeStr(range[0])} → ${timeStr(range[1])}（${h}h）`;
+    return `${timeStr(range[0])} → ${timeStr(range[1])}（${durationWords((range[1] - range[0]) / 60_000)}）`;
 }

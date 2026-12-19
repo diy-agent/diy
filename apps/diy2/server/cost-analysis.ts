@@ -70,12 +70,78 @@ export interface CostRequest {
     readonly wasted: number | null;
 }
 
+/** 版本维度的一行：按请求当时的 app 版本（agent_turn_requests.app_version）聚合 */
+export interface CostVersionStat {
+    /** app 版本串；null = 未记录版本（app_version 为空的旧数据） */
+    readonly version: string | null;
+    readonly requests: number;
+    readonly cost: number;
+    readonly wasted: number;
+    /** 归因计数（hit / known-reset / self / provider / unknown） */
+    readonly attrs: Readonly<Record<CostAttr, number>>;
+    readonly firstAt: number | null;
+    readonly lastAt: number | null;
+}
+
+/** 按 app 版本聚合（纯函数，可单测）：currentVersion 给了就排在首位；当前版本还没请求也占一行（0 次） */
+export function aggregateByVersion(
+    requests: readonly CostRequest[],
+    options: { currentVersion?: string } = {},
+): CostVersionStat[] {
+    const groups = new Map<string | null, {
+        version: string | null;
+        requests: number;
+        cost: number;
+        wasted: number;
+        attrs: Record<CostAttr, number>;
+        firstAt: number | null;
+        lastAt: number | null;
+    }>();
+    const touch = (version: string | null) => {
+        let g = groups.get(version);
+        if (g === undefined) {
+            g = {
+                version,
+                requests: 0,
+                cost: 0,
+                wasted: 0,
+                attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+                firstAt: null,
+                lastAt: null,
+            };
+            groups.set(version, g);
+        }
+        return g;
+    };
+    for (const r of requests) {
+        const g = touch(r.appVersion ?? null);
+        g.requests += 1;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.attrs[r.attr] += 1;
+        g.firstAt = g.firstAt === null ? r.at : Math.min(g.firstAt, r.at);
+        g.lastAt = g.lastAt === null ? r.at : Math.max(g.lastAt, r.at);
+    }
+    if (options.currentVersion !== undefined && !groups.has(options.currentVersion)) touch(options.currentVersion);
+    return [...groups.values()].sort((a, b) => {
+        const ac = a.version === options.currentVersion ? 0 : 1;
+        const bc = b.version === options.currentVersion ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        const an = a.version === null ? 1 : 0;
+        const bn = b.version === null ? 1 : 0;
+        if (an !== bn) return an - bn;
+        return (b.lastAt ?? 0) - (a.lastAt ?? 0);
+    });
+}
+
 export interface CostAnalysis {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
     readonly chatId: string | null;
     readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly requests: readonly CostRequest[];
+    /** 版本维度：按请求当时的 app 版本聚合（当前版本排首位） */
+    readonly byVersion: readonly CostVersionStat[];
     /** 当前运行的 app 版本（bug 提示按它收敛：只认当前版本发生的 self；2026-12-19 用户） */
     readonly currentVersion?: string;
     /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
@@ -596,12 +662,18 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         chats.push({ id: req.chatId, name: nameById.get(req.chatId) ?? req.chatId });
     }
 
+    const byVersion = aggregateByVersion(
+        requests,
+        options.appVersion === undefined ? {} : { currentVersion: options.appVersion },
+    );
+
     const data: CostAnalysis = {
         generatedAt: Date.now(),
         scope,
         chatId: scope === 'chat' ? chatId : null,
         chats,
         requests,
+        byVersion,
         ...(options.appVersion === undefined ? {} : { currentVersion: options.appVersion }),
         ...(options.buildCommit === undefined ? {} : { currentCommit: options.buildCommit }),
     };
