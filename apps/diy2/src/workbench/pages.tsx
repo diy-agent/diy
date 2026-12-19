@@ -32,6 +32,7 @@ import {
 import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
+import { LoopModesView } from './LoopModesView';
 import { ServicesView } from './ServicesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
@@ -318,6 +319,8 @@ function SettingsBody() {
                     <MaintenanceView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />
+                ) : section === 'loop' ? (
+                    <LoopModesView />
                 ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
                     // 只在 dev 构建可达（tab 栏由 visibleSettingsSections 过滤；生产实例连 RPC 都没绑）

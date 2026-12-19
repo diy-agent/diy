@@ -404,7 +404,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
 
         h.chat.setLoopMode('loop');
-        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false });
+        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false, policyId: 'open' });
         expect(h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'loop')).toBe(true);
 
         const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '任务');
@@ -510,5 +510,39 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(
             h.store.listDeliveries(h.spec.id).some((d) => d.state === 'pending' && d.messageId === first.id),
         ).toBe(false);
+    });
+
+    it('Loop 模式选择工作模式（policyId）：选中记住、未知模式被拒、open 策略的 next 进下一轮指令', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => {
+                const n = h.modelCalls.length;
+                if (n === 1) {
+                    return loopReport({ status: 'continue', summary: '第一轮做完', next: '第二轮请做 B 并验证' });
+                }
+                return loopReport({ status: 'complete', summary: '都做完了' });
+            },
+        });
+        // 未知模式被拒（不静默当成缺省模式）
+        expect(h.chat.setLoopMode('loop', 'no-such-mode')).toMatchObject({ ok: false });
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        // 选中 dev-review：待命状态就带着选中的 policyId
+        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false, policyId: 'dev-review' });
+        // 换回 open 并起循环：loop_report.next 逐字进下一轮指令
+        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
+        expect((await h.chat.startLoop(BOT_A.id, 'open', '任务')).ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        const rounds = notices(h, 'loop');
+        expect(rounds).toHaveLength(2);
+        expect(String(rounds[1]!.data.text)).toContain('【下一步指令】');
+        expect(String(rounds[1]!.data.text)).toContain('第二轮请做 B 并验证');
+        // 下一轮模型真的收到了这句指令
+        expect(JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {})).toContain('第二轮请做 B 并验证');
     });
 });
