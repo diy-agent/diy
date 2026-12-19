@@ -7,10 +7,15 @@
 //   ③ get 按 ref 取原文，切片带 nextOffset 续读，拼起来逐字等于原文（截断不断链）；
 //   ④ related 沿关系图/既有外键追关联（journal → requirement → batch / artifact），
 //      coverage 如实报索引状态（无结果 ≠ 不存在）。
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     backfillHistorySearch,
     buildRef,
+    describeRef,
+    HISTORY_SOURCE_ADAPTERS,
     historyGet,
     historyOverview,
     historyRelated,
@@ -275,7 +280,26 @@ describe('history.related / overview：关联图与目录（u37）', () => {
 
         const work = historyOverview(store.db, { scope: 'work' });
         expect(work.items.every((i) => i.kind === 'task')).toBe(true);
-        expect(Array.isArray(work.items)).toBe(true);
+        expect(work.budget.maxResults).toBeGreaterThan(0);
+        store.db.close();
+    });
+
+    it('overview(scope=work, id=…) 把需求与批次混排成一个工作单元目录，并带 budget', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-o2';
+        const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史入口', status: 'open' });
+        store.saveBatch({ taskId: chatId, title: '历史入口批', requirements: [req.id], status: 'active' });
+
+        const res = historyOverview(store.db, { id: chatId, scope: 'work' });
+        expect(res.items.some((i) => i.kind === 'requirement')).toBe(true);
+        expect(res.items.some((i) => i.kind === 'batch')).toBe(true);
+        expect(res.budget.maxResults).toBeGreaterThan(0);
+        expect(res.budget.maxOutputChars).toBeGreaterThan(0);
+        expect(res.budget.usedChars).toBeGreaterThan(0);
+
+        const filtered = historyOverview(store.db, { id: chatId, scope: 'work', topic: '历史入口批' });
+        expect(filtered.items.some((i) => i.kind === 'batch')).toBe(true);
+        expect(filtered.items.every((i) => i.kind === 'batch')).toBe(true);
         store.db.close();
     });
 });
@@ -306,6 +330,114 @@ describe('chat.sessionHistory 兼容薄壳（u35）', () => {
 
         // 搜 JSON 字段名不命中（旧实现 LIKE 原始 JSON 会中）
         expect(historySessionHistory(store.db, { botId, q: 'assistant' }).items).toEqual([]);
+        store.db.close();
+    });
+
+    it('limit 仍能到旧上限 100（不静默截到 50）', () => {
+        const store = openTestStore(':memory:');
+        const botId = 'task-s2';
+        store.appendBotMessages(
+            botId,
+            'out',
+            Array.from({ length: 60 }, (_, i) => ({
+                message: { role: 'assistant', content: [{ type: 'text', text: `第 ${String(i)} 条 关键词` }] },
+                turn: 1,
+            })),
+        );
+        const res = historySessionHistory(store.db, { botId, q: '关键词', limit: 100 });
+        expect(res.items.length).toBe(60);
+        expect(res.hasMore).toBe(false);
+        store.db.close();
+    });
+});
+
+describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapter 契约', () => {
+    it('describeRef 能取到 chat 条目的标题（segments 下标正确，不退化成 ref 原文）', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-dr';
+        store.appendItem(chatId, chatItem('u-1', 1000, '一段话用来测 describeRef 标题') as never);
+        const hit = historySearch(store.db, { q: 'describeRef', filters: { chatId } }).results[0]!;
+        const desc = describeRef(store.db, hit.ref);
+        expect(desc.title).toContain('describeRef');
+        expect(desc.title).not.toBe(hit.ref);
+        expect(desc.at).toBe(1000);
+        store.db.close();
+    });
+
+    it('外置工具输出可续读：entry ref 的 get 读文件全文，outputRef 是 history ref，按它切片拼回全文', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hist-tool-'));
+        const rel = 'runs/tool/2026-12-19/task-t1/c1.txt';
+        mkdirSync(join(dir, 'runs/tool/2026-12-19/task-t1'), { recursive: true });
+        const full = '输出行甲 '.repeat(40) + '结束标记';
+        writeFileSync(join(dir, rel), full);
+        const store = openTestStore(':memory:');
+        const chatId = 'task-t1';
+        store.appendItem(chatId, {
+            id: 'tool-1',
+            seq: 0,
+            at: 1000,
+            order: 1,
+            turn: 1,
+            turnId: 'turn-1',
+            type: 'tool',
+            status: 'done',
+            data: { name: 'bash', args: { cmd: 'ls' }, output: { ref: rel, preview: { head: '首片' } } },
+        } as never);
+
+        const hit = historySearch(store.db, { q: 'bash', filters: { chatId } }).results.find((r) => r.type === 'tool_call')!;
+        const entry = historyGet(store.db, { ref: hit.ref }, { home: dir });
+        // 不再只拿到 preview 首片：直接读 runs/tool 文件全文
+        expect(entry.content).toBe(full);
+        expect(entry.outputRef?.ref).toMatch(/^history:\/\/execution\/tool-output\//);
+
+        let offset = 0;
+        let assembled = '';
+        let calls = 0;
+        for (;;) {
+            const slice = historyGet(store.db, { ref: entry.outputRef!.ref, range: { offset, maxChars: 100 } }, { home: dir });
+            assembled += slice.content;
+            calls += 1;
+            if (slice.nextOffset === null) break;
+            offset = slice.nextOffset;
+            if (calls > 50) throw new Error('切片没在 50 次内结束');
+        }
+        expect(assembled).toBe(full);
+        expect(calls).toBeGreaterThan(1);
+        store.db.close();
+    });
+
+    it('旧决策标 superseded + supersededBy 指向取代它的那条；新决策不标', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-sup';
+        const req = store.saveRequirement({ taskId: chatId, requirement: '规则', status: 'open' });
+        const j1 = store.appendJournal(chatId, { kind: 'decision', text: '先按甲方案', requirement: req.id });
+        const j2 = store.appendJournal(chatId, { kind: 'decision', text: '改成乙方案', requirement: req.id });
+        backfillHistorySearch(store.db, { maxRows: 100 });
+
+        const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, requirementId: req.id } }).results;
+        const r1 = rows.find((r) => r.location.seq === j1.seq)!;
+        const r2 = rows.find((r) => r.location.seq === j2.seq)!;
+        expect(r1.status).toBe('superseded');
+        expect(r1.supersededBy).toBe(buildRef('decision', 'journal', chatId, j2.seq));
+        expect(r2.supersededBy).toBeUndefined();
+        store.db.close();
+    });
+
+    it('Source Adapter 契约：注册表五源都在，每个源自报 available / status / search', () => {
+        const store = openTestStore(':memory:');
+        expect(HISTORY_SOURCE_ADAPTERS.map((a) => a.source)).toEqual(['chat', 'session', 'journal', 'work', 'artifact']);
+        for (const adapter of HISTORY_SOURCE_ADAPTERS) {
+            expect(adapter.available(store.db)).toBe(true);
+            expect(typeof adapter.status(store.db).state).toBe('string');
+            const draft = adapter.search(store.db, {
+                input: {},
+                terms: ['不存在的词'],
+                cursor: undefined,
+                limit: 5,
+                scopes: new Set(['conversation', 'decision', 'execution', 'work', 'artifact', 'memory'] as const),
+            });
+            expect(Array.isArray(draft.rows)).toBe(true);
+        }
         store.db.close();
     });
 });

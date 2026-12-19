@@ -385,13 +385,8 @@ function indexStateOf(db: DatabaseSync): { indexStatus: Record<string, string>; 
 }
 
 function coverageOf(db: DatabaseSync, queried: string[], snapshotAt: number, missing: string[] = []): HistoryCoverage {
-    const available = ALL_SOURCES.filter((s) => {
-        if (s === 'chat') return tableExists(db, 'chat_entries');
-        if (s === 'session') return tableExists(db, 'agent_session_messages');
-        if (s === 'journal') return tableExists(db, 'work_journal');
-        if (s === 'work') return tableExists(db, 'work_requirements') || tableExists(db, 'work_batches');
-        return tableExists(db, 'work_artifacts');
-    });
+    // 可用源由各 Source Adapter 自己回答（新来源注册进 HISTORY_SOURCE_ADAPTERS 就自动进 coverage）
+    const available = HISTORY_SOURCE_ADAPTERS.filter((adapter) => adapter.available(db)).map((adapter) => adapter.source);
     const { indexStatus, searchedThrough } = indexStateOf(db);
     const missingSet = new Set([...missing, ...queried.filter((s) => !available.includes(s as (typeof ALL_SOURCES)[number]))]);
     const complete = missingSet.size === 0 && queried.every((s) => (indexStatus[s] ?? 'indexed') === 'indexed');
@@ -508,7 +503,23 @@ export interface HistoryOverviewResult {
     items: HistoryOverviewItem[];
     nextCursor: string | null;
     hasMore: boolean;
+    /** 统一响应协议（RFC §6）：每次响应必带 budget */
+    budget: HistoryOverviewBudget;
     coverage: HistoryCoverage;
+}
+
+export interface HistoryOverviewBudget {
+    maxResults: number;
+    maxOutputChars: number;
+    usedChars: number;
+}
+
+function overviewBudgetOf(items: HistoryOverviewItem[], limit: number, input: HistoryOverviewInput): HistoryOverviewBudget {
+    return {
+        maxResults: limit,
+        maxOutputChars: Math.max(500, Math.floor(input.budget?.maxOutputChars ?? 4000)),
+        usedChars: JSON.stringify(items).length,
+    };
 }
 
 function resolveBotIdOfChat(db: DatabaseSync, chatId: string): string | undefined {
@@ -533,7 +544,13 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
     const snapshotAt = cursor?.snapshotAt ?? Date.now();
     const beforeTurn = cursor?.beforeTurn;
     if (!tableExists(db, 'chat_entries')) {
-        return { items: [], nextCursor: null, hasMore: false, coverage: coverageOf(db, ['chat'], snapshotAt) };
+        return {
+            items: [],
+            nextCursor: null,
+            hasMore: false,
+            budget: overviewBudgetOf([], limit, input),
+            coverage: coverageOf(db, ['chat'], snapshotAt),
+        };
     }
     const params: SQLInputValue[] = [id];
     let where = 'chat_id = ? AND turn IS NOT NULL';
@@ -566,6 +583,7 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
             items: [],
             nextCursor: null,
             hasMore: false,
+            budget: overviewBudgetOf([], limit, input),
             coverage: coverageOf(db, ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])], snapshotAt),
         };
     }
@@ -669,6 +687,7 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
         items,
         nextCursor,
         hasMore,
+        budget: overviewBudgetOf(items, limit, input),
         coverage: coverageOf(
             db,
             ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])],
@@ -715,40 +734,88 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
             items,
             nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
             hasMore,
+            budget: overviewBudgetOf(items, limit, input),
             coverage: coverageOf(db, ['work'], snapshotAt),
         };
     }
-    if (id !== undefined && tableExists(db, 'work_requirements')) {
-        const rows = db
-            .prepare(
-                'SELECT task_id, id, number, status, requirement, updated_at, created_at FROM work_requirements ' +
-                    'WHERE task_id = ? ORDER BY number DESC LIMIT ? OFFSET ?',
-            )
-            .all(id, limit + 1, offset) as Array<Record<string, unknown>>;
-        for (const row of rows.slice(0, limit)) {
-            items.push({
-                ref: buildRef('work', 'requirement', str(row['task_id']), str(row['id'])),
-                kind: 'requirement',
-                chatId: str(row['task_id']),
-                at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
-                number: num(row['number']),
-                topic: `#${String(num(row['number']) ?? '')} ${titleOf(str(row['requirement']), '')}`.trim(),
-                title: str(row['requirement']),
-                result: str(row['status']),
-                status: str(row['status']),
-                sources: ['work'],
-                related: 0,
-            });
+    // 工作单元目录：需求 + 批次统一按时间倒序混排（RFC §7.1：一行 = 一个工作单元，不拆两张表看）
+    if (id !== undefined && (tableExists(db, 'work_requirements') || tableExists(db, 'work_batches'))) {
+        const units: Array<{ item: HistoryOverviewItem; order: number; tie: string }> = [];
+        if (tableExists(db, 'work_requirements')) {
+            const rows = db
+                .prepare(
+                    'SELECT task_id, id, number, status, requirement, updated_at, created_at FROM work_requirements ' +
+                        'WHERE task_id = ?',
+                )
+                .all(id) as Array<Record<string, unknown>>;
+            for (const row of rows) {
+                const number = num(row['number']);
+                units.push({
+                    item: {
+                        ref: buildRef('work', 'requirement', str(row['task_id']), str(row['id'])),
+                        kind: 'requirement',
+                        chatId: str(row['task_id']),
+                        at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
+                        ...(number === undefined ? {} : { number }),
+                        topic: `#${String(number ?? '')} ${titleOf(str(row['requirement']), '')}`.trim(),
+                        title: str(row['requirement']),
+                        result: str(row['status']),
+                        status: str(row['status']),
+                        sources: ['work'],
+                        related: 0,
+                    },
+                    order: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
+                    tie: `r:${String(number ?? 0).padStart(8, '0')}`,
+                });
+            }
         }
-        const hasMore = rows.length > limit;
+        if (tableExists(db, 'work_batches')) {
+            const rows = db
+                .prepare('SELECT task_id, id, title, requirements, status, created_at FROM work_batches WHERE task_id = ?')
+                .all(id) as Array<Record<string, unknown>>;
+            for (const row of rows) {
+                const reqs = parseJson(row['requirements']);
+                const title = str(row['title']);
+                units.push({
+                    item: {
+                        ref: buildRef('work', 'batch', str(row['task_id']), str(row['id'])),
+                        kind: 'batch',
+                        chatId: str(row['task_id']),
+                        at: num(row['created_at']) ?? 0,
+                        topic: titleOf(`批 ${str(row['id'])} ${title}`, ''),
+                        title,
+                        userIntent: '',
+                        result: str(row['status']),
+                        status: str(row['status']),
+                        sources: ['work'],
+                        related: Array.isArray(reqs) ? reqs.length : 0,
+                    },
+                    order: num(row['created_at']) ?? 0,
+                    tie: `b:${str(row['id'])}`,
+                });
+            }
+        }
+        const topic = (input.topic ?? '').trim().toLowerCase();
+        const filtered = topic === ''
+            ? units
+            : units.filter((u) =>
+                  `${u.item.topic ?? ''} ${u.item.title ?? ''} ${u.item.userIntent ?? ''} ${u.item.result ?? ''}`
+                      .toLowerCase()
+                      .includes(topic),
+              );
+        filtered.sort((a, b) => b.order - a.order || (a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0));
+        const page = filtered.slice(offset, offset + limit);
+        const hasMore = filtered.length > offset + limit;
+        const pageItems = page.map((u) => u.item);
         return {
-            items,
+            items: pageItems,
             nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
             hasMore,
+            budget: overviewBudgetOf(pageItems, limit, input),
             coverage: coverageOf(db, ['work'], snapshotAt),
         };
     }
-    return { items, nextCursor: null, hasMore: false, coverage: coverageOf(db, ['work'], snapshotAt) };
+    return { items, nextCursor: null, hasMore: false, budget: overviewBudgetOf(items, limit, input), coverage: coverageOf(db, ['work'], snapshotAt) };
 }
 
 export function historyOverview(db: DatabaseSync, input: HistoryOverviewInput): HistoryOverviewResult {
@@ -1182,8 +1249,28 @@ function searchJournal(
         const at = num(row['at']) ?? 0;
         const seq = num(row['seq']) ?? 0;
         const chatId = str(row['chat_id']);
+        const ref = buildRef('decision', 'journal', chatId, seq);
+        const requirement = str(row['requirement']);
+        // 权威状态（RFC §9）：旧决策不装当前决策 —— supersededBy 指向取代它的那条
+        let supersededBy: string | undefined;
+        if (str(row['kind']) === 'decision') {
+            if (tableExists(db, 'history_relations')) {
+                const rel = db
+                    .prepare("SELECT from_ref FROM history_relations WHERE to_ref = ? AND relation = 'supersedes' LIMIT 1")
+                    .get(ref) as { from_ref?: string } | undefined;
+                if (typeof rel?.from_ref === 'string') supersededBy = rel.from_ref;
+            }
+            if (supersededBy === undefined && requirement !== '') {
+                const later = db
+                    .prepare(
+                        "SELECT seq FROM work_journal WHERE chat_id = ? AND requirement = ? AND kind = 'decision' AND seq > ? ORDER BY seq ASC LIMIT 1",
+                    )
+                    .get(chatId, requirement, seq) as { seq?: number } | undefined;
+                if (later?.seq !== undefined) supersededBy = buildRef('decision', 'journal', chatId, later.seq);
+            }
+        }
         result.rows.push({
-            ref: buildRef('decision', 'journal', chatId, seq),
+            ref,
             category: 'decision',
             source: 'journal',
             type: str(row['kind']),
@@ -1197,6 +1284,7 @@ function searchJournal(
                 ...(str(row['requirement']) === '' ? {} : { requirementId: str(row['requirement']) }),
             },
             evidenceLevel: 'E2',
+            ...(supersededBy === undefined ? {} : { status: 'superseded', supersededBy }),
             relatedCount: 0,
             _sort: { at, rank: RANK.journal, seq, table: 'journal' },
         });
@@ -1521,8 +1609,92 @@ function stripInternal(row: HistoryRow): HistoryRowPublic {
     return rest;
 }
 
-export function historySearch(db: DatabaseSync, input: HistorySearchInput): HistorySearchResult {
-    const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
+// ─── Source Adapter 契约 / 注册表（RFC v2 §4）──────────────
+//
+// 新来源接入只实现 `HistorySourceAdapter` 并注册到下面这张表：不改 bot 用法（还是那一套 history.*）、
+// 也不改 `historySearch` 本体。每个源自己负责：有没有这张表（available）、索引状态（status）、怎么搜（search）。
+
+export interface HistoryAdapterQuery {
+    input: HistorySearchInput;
+    terms: string[];
+    cursor: HistoryCursor | undefined;
+    limit: number;
+    scopes: Set<HistoryScope>;
+}
+
+export interface HistoryAdapterStatus {
+    /** pending | indexed | partial | failed | retired */
+    state: string;
+    indexedThrough: string | null;
+    indexedAt: number | null;
+}
+
+export interface HistorySourceAdapter {
+    source: HistorySource;
+    /** 这个源此刻在这份库里可不可用（表不在 / 尚未接入 → false；coverage 据此报 missing） */
+    available(db: DatabaseSync): boolean;
+    status(db: DatabaseSync): HistoryAdapterStatus;
+    /** 只定位（不返全文）：各源自己查自己，返回统一行协议 */
+    search(db: DatabaseSync, query: HistoryAdapterQuery): SearchDraft;
+}
+
+function adapterStatusOf(db: DatabaseSync, source: HistorySource): HistoryAdapterStatus {
+    if (!tableExists(db, 'history_index_state')) return { state: 'indexed', indexedThrough: null, indexedAt: null };
+    const row = db
+        .prepare('SELECT state, indexed_through, indexed_at FROM history_index_state WHERE source = ?')
+        .get(source) as { state?: string; indexed_through?: string | null; indexed_at?: number | null } | undefined;
+    if (row === undefined) return { state: 'indexed', indexedThrough: null, indexedAt: null };
+    return {
+        state: typeof row.state === 'string' ? row.state : 'indexed',
+        indexedThrough: row.indexed_through ?? null,
+        indexedAt: row.indexed_at ?? null,
+    };
+}
+
+function searchDraftOf(adapter: HistorySourceAdapter, db: DatabaseSync, query: HistoryAdapterQuery): SearchDraft {
+    return adapter.search(db, query);
+}
+
+export const HISTORY_SOURCE_ADAPTERS: readonly HistorySourceAdapter[] = [
+    {
+        source: 'chat',
+        available: (db) => tableExists(db, 'chat_entries'),
+        status: (db) => adapterStatusOf(db, 'chat'),
+        search: (db, q) => searchTimeline(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
+    },
+    {
+        source: 'session',
+        available: (db) => tableExists(db, 'agent_session_messages'),
+        status: (db) => adapterStatusOf(db, 'session'),
+        search: (db, q) => searchSession(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
+    },
+    {
+        source: 'journal',
+        available: (db) => tableExists(db, 'work_journal'),
+        status: (db) => adapterStatusOf(db, 'journal'),
+        search: (db, q) => searchJournal(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
+    },
+    {
+        source: 'work',
+        available: (db) => tableExists(db, 'work_requirements') || tableExists(db, 'work_batches'),
+        status: (db) => adapterStatusOf(db, 'work'),
+        search: (db, q) => searchWork(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
+    },
+    {
+        source: 'artifact',
+        available: (db) => tableExists(db, 'work_artifacts'),
+        status: (db) => adapterStatusOf(db, 'artifact'),
+        search: (db, q) => searchArtifact(db, q.input, q.terms, q.cursor, q.limit, q.scopes),
+    },
+];
+
+export function historySearch(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    /** 内部用：旧 `chat.sessionHistory` 兼容薄壳允许 limit 到 100（RPC 新口仍封顶 50） */
+    options: { limitCap?: number } = {},
+): HistorySearchResult {
+    const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, options.limitCap ?? 50);
     const scopes = new Set<HistoryScope>(input.scope !== undefined && input.scope.length > 0 ? input.scope : SCOPE_ALL);
     const terms = (input.q ?? '').trim().split(/\s+/).filter((t) => t !== '');
     const order = input.order ?? 'time';
@@ -1536,13 +1708,8 @@ export function historySearch(db: DatabaseSync, input: HistorySearchInput): Hist
     });
     const cursor = checkCursor(input, 'search', fp);
     const snapshotAt = cursor?.snapshotAt ?? Date.now();
-    const drafts = [
-        searchTimeline(db, input, terms, cursor, limit, scopes),
-        searchSession(db, input, terms, cursor, limit, scopes),
-        searchJournal(db, input, terms, cursor, limit, scopes),
-        searchWork(db, input, terms, cursor, limit, scopes),
-        searchArtifact(db, input, terms, cursor, limit, scopes),
-    ];
+    const adapterQuery: HistoryAdapterQuery = { input, terms, cursor, limit, scopes };
+    const drafts = HISTORY_SOURCE_ADAPTERS.map((adapter) => searchDraftOf(adapter, db, adapterQuery));
     const merged = drafts.flatMap((d) => d.rows);
     merged.sort((a, b) => {
         if (order === 'relevance') {
@@ -1676,8 +1843,10 @@ function describeRef(db: DatabaseSync, ref: string): {
     try {
         const p = parseRef(ref);
         if (p.source === 'chat') {
-            const seq = Number(p.segments[5]);
-            const row = db.prepare('SELECT type, author_role, at, COALESCE(search_text,\'\') AS text FROM chat_entries WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
+            // ref 形如 history://<category>/chat/<chatId>/entry/<seq> ⇒ segments = [cat, 'chat', chatId, 'entry', seq]
+            const chatId = p.segments[2] ?? '';
+            const seq = Number(p.segments[4]);
+            const row = db.prepare('SELECT type, author_role, at, COALESCE(search_text,\'\') AS text FROM chat_entries WHERE seq = ? AND chat_id = ?').get(seq, chatId) as Record<string, unknown> | undefined;
             if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['type'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: str(row['type']) === 'tool' ? 'E0' : 'E1' };
         } else if (p.source === 'session') {
             const seq = Number(p.segments[4]);
@@ -1736,13 +1905,13 @@ export function historyGet(
         const item = parseJson(row['item']);
         const rec = asRecord(item);
         const data = asRecord(rec['data']);
-        const text = extractItemText(item, false);
-        if (p.category === 'execution' && p.segments[1] === 'tool-output') {
-            /* unreachable here */
-        }
         const output = asRecord(data['output']);
         const outRef = typeof output['ref'] === 'string' && output['ref'] !== '' ? output['ref'] : undefined;
+        // 外置工具输出（`runs/tool/…`）：全文在文件里，get 直接读文件切片（否则只能拿到 preview 首片）
+        const fileText = outRef === undefined ? undefined : readToolOutputFile(options.home, outRef);
+        const text = fileText ?? extractItemText(item, false);
         const sl = sliceText(text, offset, maxChars);
+        const toolOutputRef = outRef === undefined ? undefined : buildRef('execution', 'tool-output', chatId, seq);
         return {
             ...sliceBase,
             category: p.category,
@@ -1754,7 +1923,8 @@ export function historyGet(
             ...(typeof data['name'] === 'string' ? { toolName: data['name'] } : {}),
             ...(typeof row['author_role'] === 'string' ? { role: row['author_role'] } : {}),
             ...sl,
-            ...(outRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: outRef, itemSeq: seq } }),
+            // outputRef.ref 是**可直接传给 history.get 的 history ref**（不是磁盘路径），bot 不拼路径
+            ...(toolOutputRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: toolOutputRef, itemSeq: seq } }),
         };
     }
 
@@ -1786,7 +1956,9 @@ export function historyGet(
             kind: 'tool',
             ...(typeof data['name'] === 'string' ? { toolName: data['name'] } : {}),
             ...sl,
-            ...(outRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: outRef, itemSeq: seq } }),
+            ...(outRef === undefined
+                ? {}
+                : { outputRef: { kind: 'tool-output', ref: buildRef('execution', 'tool-output', chatId, seq), itemSeq: seq } }),
         };
     }
 
@@ -2166,7 +2338,9 @@ export function historySessionHistory(db: DatabaseSync, input: HistorySessionHis
         },
         order: 'time',
         limit,
-    });
+        // 旧接口没有字符预算（旧行为：limit 条都返回）—— 给个足够大的预算，不因 6 KB 默认值静默截断
+        budget: { maxResults: limit, maxOutputChars: 100000 },
+    }, { limitCap: 100 });
     const items: HistorySessionHistoryItem[] = res.results.map((row) => ({
         seq: Number(row.location.seq ?? 0),
         at: row.at,
