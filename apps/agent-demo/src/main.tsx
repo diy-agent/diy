@@ -20,14 +20,28 @@ import {
     SkillList,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
-import { Slider } from '@diy-agent/ui-shadcn';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '@diy-agent/ui-shadcn';
 
 registerFenceRenderer(['a2ui', 'a2ui-json'], A2uiJsonFence);
 registerFenceRenderer('a2ui-express', A2uiExpressFence);
 registerFenceRenderer('mermaid', MermaidFence);
 
+/** demo 注册的两个 agent（服务端 DEMO_AGENTS 同名：每个 agent 有自己的会话、上下文与工作目录） */
+const DEMO_AGENTS = [
+    { id: 'default', name: '演示助手' },
+    { id: 'reviewer', name: '审阅助手' },
+] as const;
+/** 两条演示线程（同一 agent 下各是一份独立历史 / contextSession） */
+const DEMO_THREADS = [
+    { name: 'demo-a', label: '会话 A' },
+    { name: 'demo-b', label: '会话 B' },
+] as const;
+
 /** demo 的 @ 候选（与主 app 的 mentionCandidates 同形：id / name / color / isOwner） */
-const DEMO_MENTIONS = [{ id: 'demo-bot', name: '演示助手', color: '#6366f1', isOwner: true }] as const;
+const DEMO_MENTIONS = [
+    { id: 'demo-bot', name: '演示助手', color: '#6366f1', isOwner: true },
+    { id: 'demo-reviewer', name: '审阅助手', color: '#0ea5e9', isOwner: false },
+] as const;
 
 function ChatWorkspace(): React.JSX.Element {
     const { items, contextUsage, compact, model, models, setModel, skills, context, state } = useAgent();
@@ -182,14 +196,55 @@ function ChatWorkspace(): React.JSX.Element {
 
 function Demo(): React.JSX.Element {
     const client = useMemo(() => createHttpClient({ baseUrl: '/api/agent' }), []);
+    const [agentId, setAgentId] = useState<string>('default');
+    const [threadName, setThreadName] = useState<string>('demo-a');
+    /** threadId 约定 `<agentId>/<会话名>`：thread 是会话地址，agent 是执行者 */
+    const threadId = `${agentId}/${threadName}`;
     return (
         <div className="mx-auto flex min-h-screen max-w-4xl flex-col gap-3 p-6">
-            <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
+                <div className="flex items-center gap-2">
+                    <Select
+                        items={DEMO_AGENTS.map((agent) => ({ value: agent.id, label: agent.name }))}
+                        value={agentId}
+                        onValueChange={(next) => setAgentId(String(next))}
+                    >
+                        <SelectTrigger size="sm" className="w-32" aria-label="选择 agent">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {DEMO_AGENTS.map((agent) => (
+                                <SelectItem key={agent.id} value={agent.id}>
+                                    {agent.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    <Select
+                        items={DEMO_THREADS.map((thread) => ({ value: thread.name, label: thread.label }))}
+                        value={threadName}
+                        onValueChange={(next) => setThreadName(String(next))}
+                    >
+                        <SelectTrigger size="sm" className="w-28" aria-label="选择会话">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {DEMO_THREADS.map((thread) => (
+                                <SelectItem key={thread.name} value={thread.name}>
+                                    {thread.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+            </div>
             <p className="text-sm text-muted-foreground">
                 只依赖 @diy-agent/agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn（a2ui 是可选渲染扩展）；
-                安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。可演示：流式文本、Markdown / a2ui 围栏、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能。
+                安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。可演示：流式文本、Markdown / a2ui 围栏、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能；
+                多 agent / 多会话隔离（右上角切 agent 与会话，threadId = <span className="font-mono">{threadId}</span>）。
             </p>
-            <AgentProvider client={client} threadId="demo">
+            <AgentProvider key={`${agentId}:${threadName}`} client={client} threadId={threadId} agentId={agentId}>
                 <ChatWorkspace />
             </AgentProvider>
         </div>

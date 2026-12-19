@@ -67,8 +67,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         return adapter;
     };
 
-    const contextState = (): AgentContextState | undefined => {
-        const value = options.context?.();
+    const contextState = (threadId: string): AgentContextState | undefined => {
+        const value = options.context?.(threadId);
         return value === undefined || Object.keys(value).length === 0 ? undefined : value;
     };
 
@@ -76,7 +76,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         const snap = await store.load(threadId);
         const model = modelStateOf(threadId);
         const skills = options.skills?.list() ?? [];
-        const context = contextState();
+        const context = contextState(threadId);
         return {
             ...snap,
             running: active.has(threadId),
@@ -317,7 +317,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.append(input.threadId, [botItem]);
                         emit({ type: 'item', item: botItem });
                     }
-                    const context = contextState();
+                    const context = contextState(input.threadId);
                     if (context !== undefined) emit({ type: 'context.changed', context });
                     emit({
                         type: 'run.finished',

@@ -50,8 +50,8 @@ export interface SafeAgentOptions {
     stallTimeouts?: { firstMs: number; idleMs: number; toolMs: number };
     /** 可选技能源：提供 `skill` 工具，并把技能索引 / 本轮引用的正文注入上下文 */
     skills?: AgentSkillProvider;
-    /** 可选结构化上下文会话（YAML 信封 + 每步 vars 增量） */
-    contextSession?: AgentContextSession;
+    /** 可选结构化上下文会话（YAML 信封 + 每步 vars 增量）；按 threadId 取（工厂）= 线程级隔离 */
+    contextSession?: AgentContextSession | ((threadId: string) => AgentContextSession | undefined);
 }
 
 const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
@@ -124,9 +124,14 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             }
                             const messages = historyMessages(input.history);
                             messages.push({ role: 'user', content: promptOf({ text: cmd.text, author: human }) });
+                            /** 线程级上下文会话：传工厂 = 每线程一份（不共享 step/commit 状态） */
+                            const contextSession =
+                                typeof options.contextSession === 'function'
+                                    ? options.contextSession(input.threadId)
+                                    : options.contextSession;
                             const systemContext =
                                 options.contextSession !== undefined
-                                    ? options.contextSession.system()
+                                    ? contextSession?.system()
                                     : identityContextOf(bot);
                             /** 技能索引 + 本轮 `/skill:<名>` 引用的正文 → 注入 systemNote */
                             const skillIndex =
@@ -190,11 +195,11 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                                 ...(systemContext === undefined ? {} : { systemContext }),
                                 ...(systemNote === '' ? {} : { systemNote }),
-                                ...(options.contextSession === undefined
+                                ...(contextSession === undefined
                                     ? {}
                                     : {
-                                          takeDelta: () => options.contextSession!.step(),
-                                          commitDelta: () => options.contextSession!.commit(),
+                                          takeDelta: () => contextSession.step(),
+                                          commitDelta: () => contextSession.commit(),
                                       }),
                                 ...(tools === undefined ? {} : { tools }),
                                 ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
