@@ -877,7 +877,7 @@ export function selfcheckInstruction(
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
         '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
-        '被折叠的旧对话**原文还在会话日志里**：run_code 调 `api.chat.sessionHistory({ id, q })` 可按关键词 / 轮号 / seq 搜回片段（id = 本房间 id），别只凭印象猜。',
+        '被折叠的旧对话**原文没丢**：run_code 调 `api.history.overview({ id })` 看轮目录 → `api.history.search({ q, filters: { chatId: id } })` 定位拿 ref → `api.history.get({ ref })` 取原文（nextOffset 续读）→ `api.history.related({ ref })` 追关联；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。别只凭印象猜。',
         '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',
         '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',

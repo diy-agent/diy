@@ -2676,7 +2676,7 @@ function collapsedHint(position?: CompactPosition): string {
             : from === to
               ? `（轮 ${String(from)}）`
               : `（轮 ${String(from)}–${String(to)}）`;
-    return `旧原文没丢${range}：run_code 调 api.chat.sessionHistory({ id, q }) 按关键词检索`;
+    return `旧原文没丢${range}：run_code 调 api.history.search({ q, filters: { chatId: id } }) 定位拿 ref → api.history.get({ ref }) 取原文（旧 api.chat.sessionHistory 仍可用）`;
 }
 
 /** 折叠说明的头部（label + 找回指引）；`applyCollapsedNote` 写、`compactEstimate` 估 token 共用同一份 */

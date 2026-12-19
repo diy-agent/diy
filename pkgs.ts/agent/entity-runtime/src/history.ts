@@ -1724,11 +1724,26 @@ export function historySearch(
     const hasMoreDraft = merged.length > limit;
     const page = merged.slice(0, limit);
     const maxOutputChars = Math.max(500, Math.floor(input.budget?.maxOutputChars ?? 6000));
+    const queried = [...new Set(drafts.flatMap((d) => d.queried))];
+    const missing = [...new Set(drafts.flatMap((d) => d.missing))];
+    const before = input.snippet?.before ?? 100;
+    const after = input.snippet?.after ?? 200;
+    const maxSnippetChars = input.budget?.maxSnippetChars ?? input.snippetChars ?? before + after;
+    const coverage = coverageOf(db, queried, snapshotAt, missing);
+    // 响应总字节预算（RFC §14：首屏 ≤ 6 KB）：先扣掉信封（coverage / budget / nextCursor）再装行
+    const envelope = JSON.stringify({
+        results: [],
+        nextCursor: null,
+        hasMore: false,
+        coverage,
+        budget: { maxResults: limit, maxOutputChars, maxSnippetChars, usedChars: 0 },
+    }).length;
+    const rowBudget = Math.max(200, maxOutputChars - envelope - 300);
     const kept: HistoryRow[] = [];
     let usedChars = 0;
     for (const row of page) {
-        const size = JSON.stringify(stripInternal(row)).length;
-        if (kept.length > 0 && usedChars + size > maxOutputChars) break;
+        const size = JSON.stringify(stripInternal(row)).length + 1;
+        if (kept.length > 0 && usedChars + size > rowBudget) break;
         kept.push(row);
         usedChars += size;
     }
@@ -1746,16 +1761,11 @@ export function historySearch(
                   seq: last._sort.seq,
               })
             : null;
-    const queried = [...new Set(drafts.flatMap((d) => d.queried))];
-    const missing = [...new Set(drafts.flatMap((d) => d.missing))];
-    const before = input.snippet?.before ?? 100;
-    const after = input.snippet?.after ?? 200;
-    const maxSnippetChars = input.budget?.maxSnippetChars ?? input.snippetChars ?? before + after;
     return {
         results: kept.map(stripInternal),
         nextCursor,
         hasMore,
-        coverage: coverageOf(db, queried, snapshotAt, missing),
+        coverage,
         budget: {
             maxResults: limit,
             maxOutputChars,
