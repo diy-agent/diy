@@ -503,6 +503,8 @@ export class BotRuntime {
     private readonly stepNextChain = new Map<string, number>();
     /** 当前 loop 轮（按 botId）：一轮 loop_report 受理即算决策 + 排下一轮（见 @diy-agent/orchestrator） */
     private readonly loops = new Map<string, ActiveLoopTurn>();
+    /** `loop_report` 已为哪一轮受理过（botId → 本轮 turnId）：同轮第二份报告拒掉（不靠 turnId 对快照） */
+    private readonly loopReportedTurn = new Map<string, string>();
     /** 房间对话模式（普通 / Loop）：内存态，进程重启回普通（实验版） */
     private loopMode: LoopMode = 'normal';
     private initialized = false;
@@ -2758,10 +2760,11 @@ export class BotRuntime {
                 const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;
                 this.stepNextTurnOf.delete(bot.id);
                 if (!scheduledFromThisTurn) this.stepNextChain.delete(bot.id);
-                // loop：这一轮没被受理的 loop_report 就结束了 → 阻塞（不盲续）
-                if (this.loops.get(bot.id)?.turnId === event.result.turnId) {
-                    this.settleLoopOnTurnEnd(bot.id, event.result);
-                }
+                // loop：这一轮（带 loop 指令的那一轮）没被受理的 loop_report 就结束了 → 阻塞 / 有限重试。
+                // 判据是「这一轮是不是 loop 轮」（`result.loop`），不再比 loop 快照的 turnId ——
+                // 预分配 turn 被并进别的轮时 turnId 对不上，正是 loop 悬空的根因。
+                if (event.result.loop === true) this.settleLoopOnTurnEnd(bot.id, event.result);
+                this.loopReportedTurn.delete(bot.id);
                 // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
                 // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
                 //
@@ -3076,9 +3079,9 @@ export class BotRuntime {
         return { mode: this.loopMode, active: false };
     }
 
-    /** context vars `loop` 节的值：对话模式 + loop_report 开关（当前在循环轮里才为 true） */
+    /** context vars `loop` 节的值：对话模式 + loop_report 开关（**本轮**带 loop 指令才为 true） */
     private loopContextValue(botId: string): { mode: LoopMode; enabled: boolean } {
-        return { mode: this.loopMode, enabled: this.loops.has(botId) };
+        return { mode: this.loopMode, enabled: this.engineOf(botId)?.currentTurn?.loop === true };
     }
 
     private publishLoopState(): void {
@@ -3152,6 +3155,8 @@ export class BotRuntime {
     ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
         const bot = this.botWithId(botId);
+        // 新起一条循环：旧报告标记作废（新循环的第 1 轮自己算新的一轮）
+        this.loopReportedTurn.delete(botId);
         /*
          * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
          * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 human chat：
@@ -3260,19 +3265,24 @@ export class BotRuntime {
     private acceptLoopReport(botId: string, input: LoopReportInput): LoopReportOutcome {
         const loop = this.loops.get(botId);
         const running = this.engineOf(botId)?.currentTurn;
-        if (loop === undefined || running === undefined || running.turnId !== loop.turnId) {
+        // 判据 = 正在跑的这一轮**带着 loop 指令**（队列项 loop:true），不比 turnId
+        if (running === undefined || running.loop !== true) {
             return {
                 ok: false,
                 error: '对话模式开关未开启（vars.loop.enabled=false，当前不在循环轮）：loop_report 不可调用',
             };
         }
-        if (loop.accepted) return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
+        if (loop === undefined) return { ok: false, error: '本轮循环已结束（loop_report 每轮只报一次）' };
+        if (loop.accepted || this.loopReportedTurn.get(botId) === running.turnId) {
+            return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
+        }
         const policy = this.deps.loopPolicies?.[loop.policyId];
         if (policy === undefined) {
             this.finishLoop(botId, 'blocked', `循环策略不存在：${loop.policyId}`, running.turnId);
             return { ok: false, error: `未知循环策略：${loop.policyId}` };
         }
         loop.accepted = true;
+        this.loopReportedTurn.set(botId, running.turnId);
         const result: LoopResult = {
             status: input.status,
             summary: input.summary,
@@ -3324,7 +3334,9 @@ export class BotRuntime {
     /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
     private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
         const loop = this.loops.get(botId);
-        if (loop === undefined || loop.turnId !== result.turnId) return;
+        if (loop === undefined) return;
+        // 本轮已受理 loop_report（受理即排了下一轮 / 已结束）→ 不需要在这里结算
+        if (this.loopReportedTurn.get(botId) === result.turnId) return;
         const type = result.endReason.type;
         if (type === 'completed') {
             const policy = this.deps.loopPolicies?.[loop.policyId];
