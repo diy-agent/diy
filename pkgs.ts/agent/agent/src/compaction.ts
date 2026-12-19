@@ -864,6 +864,9 @@ export function selfcheckInstruction(
     keepTurns: number,
     dropped: number,
     trigger: 'manual' | 'auto' = 'manual',
+    /** 本房间 id：直接写进指令里（2026-12-19 u44）—— 不写的话 bot 会写 `vars.chat.chatId`，
+     * 而 `run_code` 里根本没有 `vars` 变量（lab 实测 ReferenceError）。 */
+    chatId?: string,
 ): string {
     // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
     // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
@@ -884,11 +887,11 @@ export function selfcheckInstruction(
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
         '',
-        '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（`id` = 本房间 id，见 `vars.chat`）：',
-        '1. `run_code` 调 `api.history.overview({ id, scope: \'turn\', limit: 3 })`：每个 item 是一轮，`userIntent` = 用户原话、`result` = 这一轮的 bot 结论（都截断，只当目录）；',
-        '2. 取最新一轮的 `ref` 调 `api.history.get({ ref })` 把原文捞回来 —— **至少拿到最后一条用户消息 + 最后一条 bot 结论（最后一步的 text）**；',
-        '3. 还要更早的细节：`api.history.search({ q, filters: { chatId: id } })` 定位拿 ref → `api.history.get({ ref })` 原文；`api.history.related({ ref })` 追关联。',
-        '被折叠的旧对话**原文没丢**（就靠上面那三个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
+        '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（直接回发给 LLM 的消息正文，不是元数据）：',
+        `1. \`run_code\` 调 \`api.history.messages({ id: ${chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`}, turns: 2 })\` —— 回最近两轮的对话正文（人的话 + bot 结论，纯文本）：**至少看清最后一条用户消息 + 最后一条 bot 结论（最后一步的 text）**；`,
+        "   要思考 / 工具调用与结果加 `include: ['reasoning','tools']`；更早的轮次把 `turns` 调大（≤5），或 `api.history.search({ q, filters: { chatId } })` 定位拿 ref → `api.history.get({ ref })` 原文。",
+        '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
+        '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
         '',
         '**已经在上下文里动态挂载的东西，别再去查一遍**：需求账本 `vars.requirements`、批次 `vars.batches`（含 plan / memo / todos）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `requirements.list` / `batch.list` / `journal.list` 重读**（只有缺已收批这类数据时才用）。',
         '其余按需用工具补：`git status` / `git log` / 关键文件现状。',

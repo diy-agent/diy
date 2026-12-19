@@ -17,13 +17,14 @@ import {
     describeRef,
     HISTORY_SOURCE_ADAPTERS,
     historyGet,
+    historyMessages,
     historyOverview,
     historyRelated,
     historySearch,
     historySessionHistory,
     parseRef,
 } from '../src/history';
-import { openTestStore } from './test-store';
+import { openTestStore, seedBot } from './test-store';
 
 type Store = ReturnType<typeof openTestStore>;
 
@@ -438,6 +439,111 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
             });
             expect(Array.isArray(draft.rows)).toBe(true);
         }
+        store.db.close();
+    });
+});
+
+describe('history.messages：把发给 LLM 的消息历史按可读文本拉回来（u45）', () => {
+    /** 造一个 rooms 有 bot 的库（agent_bots.domain_id = chatId）+ 两轮消息 */
+    function seedMessages(): { store: Store; chatId: string; botId: string } {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-m1';
+        const botId = 'bot-m1';
+        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+        );
+        const add = (at: number, turn: number, message: unknown, meta: unknown): void => {
+            insert.run(botId, at, turn, 'out', JSON.stringify(message), JSON.stringify(meta));
+        };
+        // 第 1 轮：用户（chat envelope）→ assistant（思考 + tool-call + 正文）→ tool → vars 增量 → 正文
+        add(1000, 1, { role: 'user', content: 'chat:\n  - from: "human:我"\n    text: "旧问题"' }, {
+            origin: 'public',
+            envelope: { chat: [{ from: 'human:我', text: '旧问题' }] },
+        });
+        add(1001, 1, {
+            role: 'assistant',
+            content: [
+                { type: 'reasoning', text: '想一下' },
+                { type: 'tool-call', toolName: 'bash', input: { command: 'ls' } },
+            ],
+        }, { origin: 'self' });
+        add(1002, 1, {
+            role: 'tool',
+            content: [{ type: 'tool-result', toolName: 'bash', output: { type: 'text', value: 'file.txt' } }],
+        }, { origin: 'self' });
+        add(1003, 1, { role: 'user', content: 'vars:\n  self: {}' }, { origin: 'self' });
+        add(1004, 1, { role: 'assistant', content: [{ type: 'text', text: '旧结论' }] }, { origin: 'self' });
+        // 第 2 轮：人话 + 结论
+        add(2000, 2, { role: 'user', content: 'chat:\n  - from: "human:我"\n    text: "新问题"' }, {
+            origin: 'public',
+            envelope: { chat: [{ from: 'human:我', text: '新问题' }] },
+        });
+        add(2001, 2, { role: 'assistant', content: [{ type: 'text', text: '新结论' }] }, { origin: 'self' });
+        return { store, chatId, botId };
+    }
+
+    it('缺省只回对话正文（chat envelope 取原文；跳过 vars 增量 / 思考 / 工具），不是元数据 JSON', () => {
+        const { store, chatId, botId } = seedMessages();
+        const res = historyMessages(store.db, { id: chatId });
+        expect(res.botId).toBe(botId);
+        expect(res.turns).toEqual([2]);
+        expect(res.items.map((i) => `${i.role}:${i.text}`)).toEqual(['user:human:我: 新问题', 'assistant:新结论']);
+
+        const two = historyMessages(store.db, { id: chatId, turns: 2 });
+        expect(two.turns).toEqual([1, 2]);
+        expect(two.items.map((i) => i.text)).toEqual(['human:我: 旧问题', '旧结论', 'human:我: 新问题', '新结论']);
+        expect(two.items.every((i) => i.kind === 'message')).toBe(true);
+        store.db.close();
+    });
+
+    it('include 加 reasoning / tools / deltas：工具条带 tool 名，工具结果回正文', () => {
+        const { store, chatId } = seedMessages();
+        const res = historyMessages(store.db, { id: chatId, turns: 2, include: ['reasoning', 'tools', 'deltas'] });
+        const kinds = res.items.map((i) => i.kind);
+        expect(kinds).toContain('reasoning');
+        expect(kinds).toContain('tool-call');
+        expect(kinds).toContain('tool-result');
+        expect(kinds).toContain('delta');
+        const toolResult = res.items.find((i) => i.kind === 'tool-result')!;
+        expect(toolResult.tool).toBe('bash');
+        expect(toolResult.text).toContain('file.txt');
+        const toolCall = res.items.find((i) => i.kind === 'tool-call')!;
+        expect(toolCall.tool).toBe('bash');
+        expect(toolCall.text).toContain('ls');
+        store.db.close();
+    });
+
+    it('预算：单条超 maxChars 截断并标 truncated；超 maxTotalChars 丢最早的并报 omittedBefore', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-m2';
+        const botId = 'bot-m2';
+        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+        );
+        insert.run(botId, 1000, 1, 'out', JSON.stringify({ role: 'assistant', content: [{ type: 'text', text: 'A'.repeat(50) }] }), null);
+        insert.run(botId, 1001, 1, 'out', JSON.stringify({ role: 'assistant', content: [{ type: 'text', text: 'B'.repeat(20) }] }), null);
+
+        const cut = historyMessages(store.db, { id: chatId, maxChars: 10 });
+        expect(cut.items[0]!.truncated).toBe(true);
+        expect(cut.items[0]!.chars).toBe(50);
+        expect(cut.items[0]!.text).toContain('+40 字');
+        expect(cut.truncated).toBe(true);
+
+        const budget = historyMessages(store.db, { id: chatId, maxTotalChars: 25 });
+        expect(budget.items.map((i) => i.text)).toEqual(['B'.repeat(20)]);
+        expect(budget.omittedBefore).toBe(1);
+        expect(budget.totalChars).toBe(20);
+        expect(budget.truncated).toBe(true);
+        store.db.close();
+    });
+
+    it('find 不到 bot（房间没对应 bot）⇒ 空结果，不抛', () => {
+        const store = openTestStore(':memory:');
+        const res = historyMessages(store.db, { id: 'no-such-chat' });
+        expect(res.items).toEqual([]);
+        expect(res.turns).toEqual([]);
         store.db.close();
     });
 });

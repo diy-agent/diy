@@ -1697,7 +1697,7 @@ export class BotRuntime {
             }
             const turn = this.newTurn(botId);
             this.appendCompactResult(botId, event, keepTurns, turn);
-            const instruction = selfcheckInstruction(keepTurns, event.dropped);
+            const instruction = selfcheckInstruction(keepTurns, event.dropped, 'manual', this.id);
             const notice = this.appendCompactNotice({
                 botId,
                 turn,

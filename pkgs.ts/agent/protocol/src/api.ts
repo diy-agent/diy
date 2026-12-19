@@ -1006,6 +1006,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.search': '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor',
     'history.get': '按 ref 取原文（结构化切片 + nextOffset 续读）—— 摘录/回包都不算证据，结论要落到这里',
     'history.related': '从一条记录追关联：讨论它的对话 / 实现它的需求与批次 / 产出的产物 / model supersedes',
+    'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
@@ -1131,7 +1132,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     recovery: '启动时可恢复的房间：清单 / 恢复',
     services: '受管服务：列 / 配置 / 起停 / 重启 / 日志',
     skills: '技能清单：列（名字 + 说明）',
-    history: '历史检索与还原：目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
+    history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     requirements: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
@@ -1496,7 +1497,7 @@ export const historyBudgetSchema = z.object({
 });
 
 export const historyApi = RpcSchema.group({
-    desc: '历史检索与还原：目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
+    desc: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
     children: {
         overview: RpcSchema.unary({
             input: {
@@ -1565,6 +1566,27 @@ export const historyApi = RpcSchema.group({
                     .optional()
                     .describe('只看这几类关系（缺省全部：discussed_in / implemented_by / verified_by / belongs_to / produced / supersedes / summarized_from）'),
                 limit: z.number().int().min(1).max(20).optional().describe('最多几条（缺省 10，封顶 20）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 发给 LLM 的消息历史（2026-12-19，u45）：直读 `agent_session_messages` ——
+         * 就是模型每次请求真正看到的那些 message。缺省只回「对话正文」（人的话 + assistant 正文），
+         * 要思考 / 工具调用与结果 / 每步 vars 增量再加 `include`。
+         */
+        messages: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id（chatId）'),
+                botId: z.string().optional().describe('bot id（缺省按房间解析）'),
+                turns: z.number().int().min(1).max(5).optional().describe('最近几轮（缺省 1，封顶 5）；给了 turnFrom / turnTo 就用区间'),
+                turnFrom: z.number().int().optional().describe('起始轮号（含）'),
+                turnTo: z.number().int().optional().describe('结束轮号（含）'),
+                include: z
+                    .array(z.enum(['reasoning', 'tools', 'deltas']))
+                    .optional()
+                    .describe('缺省只回对话正文；reasoning 思考 / tools 工具调用与结果 / deltas 每步 vars 增量'),
+                maxChars: z.number().int().positive().optional().describe('单条消息文本上限（缺省 2000，封顶 8000）'),
+                maxTotalChars: z.number().int().positive().optional().describe('整包字符预算（缺省 8000，封顶 20000）'),
             },
             output: Any,
         }),

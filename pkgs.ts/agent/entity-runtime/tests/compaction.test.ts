@@ -485,15 +485,25 @@ describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
 });
 
 describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别再重读账本）', () => {
-    it('第一步硬性要求 history.overview → get，至少拿到最后用户消息 + bot 结论', () => {
-        const text = selfcheckInstruction(2, 12);
+    it('第一步硬性要求 history.messages（直接回 LLM 消息正文），至少拿到最后用户消息 + bot 结论', () => {
+        const text = selfcheckInstruction(2, 12, 'manual', 'chat-1');
         expect(text).toContain('压缩已完成');
-        expect(text).toContain("api.history.overview({ id, scope: 'turn'");
-        expect(text).toContain('api.history.get({ ref })');
+        expect(text).toContain("api.history.messages({ id: 'chat-1', turns: 2 })");
         expect(text).toContain('最后一条用户消息');
         expect(text).toContain('最后一条 bot 结论');
+        // 更早的细节仍走 search → get
+        expect(text).toContain('api.history.get({ ref })');
         // 第一步必须写在八个维度之前（顺序变了就不叫「第一步」）
         expect(text.indexOf('第一步（必做')).toBeLessThan(text.indexOf('八个维度'));
+    });
+
+    it('房间 id 直接写进指令，并明说 run_code 里没有 vars 变量（u44）', () => {
+        const text = selfcheckInstruction(2, 12, 'manual', 'chat-1');
+        expect(text).toContain("id: 'chat-1'");
+        expect(text).toContain('没有 `vars` 变量');
+        expect(text).not.toContain('见 `vars.chat`');
+        // 没传 chatId（估算 / 测试）时用占位符，不写成可执行的 vars 表达式
+        expect(selfcheckInstruction(2, 12)).toContain('<本房间 chatId>');
     });
 
     it('不再叫 bot 重读需求 / 批次（账本与日志已在上下文动态挂载）', () => {

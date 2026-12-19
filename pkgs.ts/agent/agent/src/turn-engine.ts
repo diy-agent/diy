@@ -1054,7 +1054,9 @@ export class TurnEngine {
         } else {
             // 找回记忆：折叠本身不调 LLM，但压完立刻叫醒 bot 自查（多步轮）——
             // 保留轮次（缓存失效） + 自查多步预估值（日志案例，见下方 SELFCHECK_SAMPLE_*）
-            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
+            const instructionTokens = estimateTokensOf(
+                selfcheckInstruction(keepTurns, 0, 'manual', this.deps.chatId),
+            );
             nextTokens = compressedContextTokens + instructionTokens;
             compressTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
         }
@@ -1696,6 +1698,7 @@ export class TurnEngine {
                         forcedKeepTurns ?? this.budgetWith({}).keepTurns,
                         compacted.dropped,
                         'auto',
+                        this.deps.chatId,
                     ),
                 );
             }
@@ -2033,7 +2036,12 @@ export class TurnEngine {
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
                                 this.appendSelfcheckNote(
-                                    selfcheckInstruction(this.budgetWith({}).keepTurns, compressed.dropped, 'auto'),
+                                    selfcheckInstruction(
+                                        this.budgetWith({}).keepTurns,
+                                        compressed.dropped,
+                                        'auto',
+                                        this.deps.chatId,
+                                    ),
                                 );
                             }
                         }

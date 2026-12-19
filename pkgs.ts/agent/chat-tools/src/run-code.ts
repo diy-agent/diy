@@ -43,6 +43,8 @@ function describe(host: RunCodeHost): string {
         '· JSON / Math / Date / URL / TextEncoder / TextDecoder',
         '',
         '没有：process / require / import —— 读写文件用 `read` / `write` / `edit`，跑命令用 `bash`（本工具只跑代码体）。',
+        '代码里**没有 `vars` / 上下文变量**（系统消息里的 `vars.*` 不是 JS 变量；要什么值就从消息正文抄进代码，或调 api 查）。',
+        '失败（抛异常 / 超时）会把错误正文 + console 日志作为失败结果返回（与 bash 一样标错）。',
         '**分工**：要数东西 / 筛数据 / 一次改多条 → 用它（比 bash 拼 CLI 再解析文本可靠）；只是看一眼文件 / 改几行 → `read` / `edit`。',
         '返回值必须可序列化：函数、循环引用会得到 `[unserializable: …]` 占位串。',
         `超时缺省 ${String(host.timeoutMs ?? DEFAULT_RUN_CODE_TIMEOUT_MS)}ms（可用 timeoutMs 调）。`,
@@ -79,6 +81,27 @@ export function runCodeTool(host: RunCodeHost) {
                     ...(host.signal === undefined ? {} : { signal: host.signal }),
                 }),
             });
+            /*
+             * 失败要**抛**（与 bash 的 `if (run.failed) throw new Error(run.text)` 同一口径）：
+             * 返回 `{outcome:'error'}` 对象会被当成一次**成功**的工具调用 —— 事件条 state=ok、
+             * 时间线不标红、错误数不记，模型也只看到一段正常工具输出（2026-12-19 用户报：
+             * lab 自查里 ReferenceError 那条「没有把对应的事件条标示错误」）。
+             */
+            if (result.outcome !== 'ok') {
+                const head =
+                    typeof result.value === 'string' && result.value !== ''
+                        ? result.value
+                        : result.outcome === 'timeout'
+                          ? `[超时] 代码执行超过 ${String(budget)}ms 未返回（timeoutMs 可调；长任务用 bash background）`
+                          : result.outcome === 'aborted'
+                            ? '[已中止] 代码执行被中止'
+                            : '[错误] 代码执行失败';
+                const tail =
+                    result.logs.length === 0
+                        ? ''
+                        : '\n' + result.logs.map((l) => `[${l.level}] ${l.text}`).join('\n');
+                throw new Error(`${head}${tail}`);
+            }
             return {
                 outcome: result.outcome,
                 value: result.value,

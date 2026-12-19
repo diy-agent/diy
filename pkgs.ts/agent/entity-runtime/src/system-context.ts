@@ -541,7 +541,7 @@ const HISTORY_GUIDE = [
     '① 当前需求 / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
     '② 先判问题类型选数据域，不机械走层级；',
     '③ 不要一次性拉全部历史；',
-    '④ api.history.overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；',
+    '④ 最近几轮的对话原文用 api.history.messages({ id, turns })（直接回发给 LLM 的消息正文）；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；',
     '⑤ snippet 只是定位，不是证据；',
     '⑥ 无结果先看 coverage / hasMore，不要认定不存在；',
     '⑦ 截断用 nextOffset 续读，不重搜；',

@@ -2294,6 +2294,248 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
     return { ref: input.ref, items: items.slice(0, limit), hasMore };
 }
 
+// ─── messages：把发给 LLM 的消息历史按可读文本拉回来 ────────
+//
+// 为什么要有它（2026-12-19 用户裁，u45）：overview 是一行元数据（ref / turnId / sessionSeq /
+// tools / sources …）、get 是按 ref 取原文片段 —— 恢复状态时 bot 只能「翻目录 → 逐段 get」，
+// lab 实测 6 次 run_code 才拼回一轮。而模型每次请求真正看到的就是 `agent_session_messages`
+// 里的 message（transcript）—— 直接按轮把它们吐成可读文本：缺省只要「对话正文」
+// （人的话 + assistant 正文），要思考 / 工具调用与结果 / vars 增量再加 `include`。
+
+export interface HistoryMessagesInput {
+    /** 房间 id（chatId） */
+    id: string;
+    /** bot id（缺省按房间解析：`agent_bots.domain_id = id`） */
+    botId?: string;
+    /** 最近几轮（缺省 1，封顶 5）；给了 turnFrom / turnTo 就用区间 */
+    turns?: number;
+    turnFrom?: number;
+    turnTo?: number;
+    /** 缺省只回对话正文；reasoning 思考 / tools 工具调用与结果 / deltas 每步 vars 增量 */
+    include?: Array<'reasoning' | 'tools' | 'deltas'>;
+    /** 单条消息文本上限（缺省 2000，封顶 8000） */
+    maxChars?: number;
+    /** 整包字符预算（缺省 8000，封顶 20000）—— 超了丢最早的 */
+    maxTotalChars?: number;
+}
+
+export type HistoryMessageKind = 'message' | 'delta' | 'notice' | 'reasoning' | 'tool-call' | 'tool-result';
+
+export interface HistoryMessageItem {
+    seq: number;
+    turn: number | null;
+    at: number;
+    role: string;
+    kind: HistoryMessageKind;
+    text: string;
+    /** 原文长度（截断前） */
+    chars: number;
+    truncated?: boolean;
+    tool?: string;
+}
+
+export interface HistoryMessagesResult {
+    id: string;
+    botId?: string;
+    turns: number[];
+    items: HistoryMessageItem[];
+    totalChars: number;
+    /** 被总预算丢掉的较早条数（>0 ⇒ 看更早的再调一次，或加大 maxTotalChars） */
+    omittedBefore: number;
+    truncated: boolean;
+}
+
+interface HistoryMessagePart {
+    role: string;
+    kind: HistoryMessageKind;
+    text: string;
+    tool?: string;
+}
+
+/** 从 envelope（meta.envelope）里取更可读的正文（chat 列表 → `from: text`；notify → summary） */
+function envelopeTextOf(meta: Record<string, unknown>, prefix: string): string | undefined {
+    const env = asRecord(meta['envelope']);
+    if (prefix === 'chat:') {
+        const chat = env['chat'];
+        if (!Array.isArray(chat) || chat.length === 0) return undefined;
+        return chat
+            .map((c) => {
+                const rec = asRecord(c);
+                return `${str(rec['from'])}: ${str(rec['text'])}`;
+            })
+            .join('\n');
+    }
+    if (prefix === 'notify:') {
+        const notify = env['notify'];
+        if (!Array.isArray(notify) || notify.length === 0) return undefined;
+        const lines = notify
+            .map((n) => {
+                const rec = asRecord(n);
+                return str(rec['summary']) || str(rec['text']) || str(rec['note']);
+            })
+            .filter((l) => l !== '');
+        return lines.length === 0 ? undefined : lines.join('\n');
+    }
+    return undefined;
+}
+
+function extractMessageParts(
+    raw: unknown,
+    meta: Record<string, unknown>,
+    include: Set<string>,
+): HistoryMessagePart[] {
+    const obj = asRecord(raw);
+    const role = str(obj['role']) || 'other';
+    const content = obj['content'];
+    const out: HistoryMessagePart[] = [];
+    if (typeof content === 'string') {
+        if (content === '') return out;
+        if (content.startsWith('vars:')) {
+            if (include.has('deltas')) out.push({ role, kind: 'delta', text: content });
+            return out;
+        }
+        if (content.startsWith('chat:') || content.startsWith('notify:')) {
+            const isNotice = content.startsWith('notify:');
+            const pretty = envelopeTextOf(meta, isNotice ? 'notify:' : 'chat:');
+            out.push({ role, kind: isNotice ? 'notice' : 'message', text: pretty ?? content });
+            return out;
+        }
+        out.push({ role, kind: 'message', text: content });
+        return out;
+    }
+    if (!Array.isArray(content)) return out;
+    for (const rawPart of content) {
+        const part = asRecord(rawPart);
+        const type = str(part['type']);
+        if (type === 'text') {
+            const t = str(part['text']);
+            if (t !== '') out.push({ role, kind: 'message', text: t });
+        } else if (type === 'reasoning') {
+            if (!include.has('reasoning')) continue;
+            const t = str(part['text']);
+            if (t !== '') out.push({ role, kind: 'reasoning', text: t });
+        } else if (type === 'tool-call') {
+            if (!include.has('tools')) continue;
+            const name = str(part['toolName']) || 'tool';
+            const args = part['input'] ?? part['args'];
+            const argsText = typeof args === 'string' ? args : JSON.stringify(args ?? {}, null, 2);
+            out.push({ role, kind: 'tool-call', text: argsText, tool: name });
+        } else if (type === 'tool-result') {
+            if (!include.has('tools')) continue;
+            const name = str(part['toolName']) || 'tool';
+            const output = asRecord(part['output']);
+            let value = '';
+            if (str(output['type']) === 'text' && typeof output['value'] === 'string') value = output['value'];
+            else if (output['value'] !== undefined) value = JSON.stringify(output['value'], null, 2);
+            out.push({ role, kind: 'tool-result', text: value, tool: name });
+        }
+    }
+    return out;
+}
+
+export function historyMessages(db: DatabaseSync, input: HistoryMessagesInput): HistoryMessagesResult {
+    const result: HistoryMessagesResult = {
+        id: input.id,
+        turns: [],
+        items: [],
+        totalChars: 0,
+        omittedBefore: 0,
+        truncated: false,
+    };
+    if (!tableExists(db, 'agent_session_messages')) return result;
+    const botId = input.botId ?? resolveBotIdOfChat(db, input.id);
+    if (botId === undefined) return result;
+    const include = new Set<string>(input.include ?? []);
+    const maxChars = ceilLimit(input.maxChars, 2000, 8000);
+    const maxTotal = ceilLimit(input.maxTotalChars, 8000, 20000);
+
+    let turns: number[];
+    if (input.turnFrom !== undefined || input.turnTo !== undefined) {
+        const conds = ['bot_id = ?', 'turn IS NOT NULL'];
+        const params: SQLInputValue[] = [botId];
+        if (input.turnFrom !== undefined) {
+            conds.push('turn >= ?');
+            params.push(input.turnFrom);
+        }
+        if (input.turnTo !== undefined) {
+            conds.push('turn <= ?');
+            params.push(input.turnTo);
+        }
+        const rows = db
+            .prepare(
+                `SELECT DISTINCT turn FROM agent_session_messages WHERE ${conds.join(' AND ')} ORDER BY turn ASC LIMIT 50`,
+            )
+            .all(...params) as Array<{ turn?: number }>;
+        turns = rows.map((r) => num(r['turn'])).filter((n): n is number => n !== undefined);
+    } else {
+        const n = ceilLimit(input.turns, 1, 5);
+        const rows = db
+            .prepare(
+                'SELECT DISTINCT turn FROM agent_session_messages WHERE bot_id = ? AND turn IS NOT NULL ORDER BY turn DESC LIMIT ?',
+            )
+            .all(botId, n) as Array<{ turn?: number }>;
+        turns = rows
+            .map((r) => num(r['turn']))
+            .filter((n): n is number => n !== undefined)
+            .sort((a, b) => a - b);
+    }
+    result.botId = botId;
+    result.turns = turns;
+    if (turns.length === 0) return result;
+
+    const placeholders = turns.map(() => '?').join(',');
+    const rows = db
+        .prepare(
+            `SELECT seq, turn, at, message, meta FROM agent_session_messages ` +
+                `WHERE bot_id = ? AND turn IN (${placeholders}) ORDER BY seq ASC`,
+        )
+        .all(botId, ...turns) as Array<Record<string, unknown>>;
+
+    const items: HistoryMessageItem[] = [];
+    for (const row of rows) {
+        const seq = num(row['seq']) ?? 0;
+        const turn = num(row['turn']) ?? null;
+        const at = num(row['at']) ?? 0;
+        const rawMessage = parseJson(row['message']) ?? row['message'];
+        const meta = asRecord(parseJson(row['meta']));
+        for (const part of extractMessageParts(rawMessage, meta, include)) {
+            const full = part.text;
+            let text = full;
+            let truncated = false;
+            if (text.length > maxChars) {
+                text = `${text.slice(0, maxChars)}… (+${String(full.length - maxChars)} 字)`;
+                truncated = true;
+            }
+            items.push({
+                seq,
+                turn,
+                at,
+                role: part.role,
+                kind: part.kind,
+                text,
+                chars: full.length,
+                ...(part.tool === undefined ? {} : { tool: part.tool }),
+                ...(truncated ? { truncated: true } : {}),
+            });
+        }
+    }
+    // 总预算：保住**最近**的 —— 从尾部往前装，装不下就停（丢最早的）
+    let total = 0;
+    let keepFrom = items.length;
+    for (let i = items.length - 1; i >= 0; i--) {
+        const len = items[i]!.text.length;
+        if (total + len > maxTotal && keepFrom < items.length) break;
+        total += len;
+        keepFrom = i;
+    }
+    const kept = items.slice(keepFrom);
+    result.items = kept;
+    result.totalChars = kept.reduce((n, item) => n + item.text.length, 0);
+    result.omittedBefore = keepFrom;
+    result.truncated = keepFrom > 0 || kept.some((item) => item.truncated === true);
+    return result;
+}
+
 // ─── 兼容薄壳：chat.sessionHistory → history.search ────────
 
 export interface HistorySessionHistoryInput {
