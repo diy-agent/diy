@@ -1,0 +1,157 @@
+// message-list.tsx —— 消息列表 + 滚动视口（批 19 / u63-b：从 legacy Surface.tsx 原样提取）。
+//
+// 分组/锚点/定位/重试文案表与 legacy 一致；宿主差异（takeLocate / ask 跳转注册 / OriginTag）
+// 经 `useChatViewPorts()` 注入。
+
+import * as React from 'react';
+
+import type { TimelineEntry } from '@diy-agent/chat-core';
+import {
+    MessageScrollerContent,
+    MessageScrollerItem,
+    MessageScrollerViewport,
+    useMessageScroller,
+} from '@diy-agent/ui-shadcn';
+
+import { EntryView } from './entry';
+import { useChatViewPorts } from './ports';
+
+export const MessageList = React.memo(function MessageList({
+    entries,
+    chatId,
+    onStopBot,
+    locate,
+}: {
+    entries: readonly TimelineEntry[];
+    chatId: string;
+    onStopBot?: (botId: string) => void;
+    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次 */
+    locate?: { itemId: string; seq: number } | undefined;
+}) {
+    const ports = useChatViewPorts();
+    const takeLocate = ports.takeLocate;
+    const OriginTag = ports.OriginTag;
+    const lastLocateSeq = React.useRef(-1);
+    React.useEffect(() => {
+        const pending = takeLocate?.(chatId);
+        const external =
+            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
+        if (locate !== undefined) lastLocateSeq.current = locate.seq;
+        const itemId = pending ?? external;
+        if (itemId === undefined) return;
+        const attempt = (tryCount: number): void => {
+            const key = entries.find((entry) => entry.itemIds?.includes(itemId))?.key;
+            const element =
+                key === undefined
+                    ? undefined
+                    : [...document.querySelectorAll<HTMLElement>(`[data-message-id="${key}"]`)].find(
+                          (candidate) => candidate.getClientRects().length > 0,
+                      );
+            if (element === undefined) {
+                if (tryCount < 6) window.setTimeout(() => attempt(tryCount + 1), 120);
+                return;
+            }
+            element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            element.classList.add('ring-2', 'ring-sky-400');
+            window.setTimeout(() => {
+                element.classList.remove('ring-2', 'ring-sky-400');
+            }, 1600);
+        };
+        attempt(0);
+    }, [chatId, entries, locate?.seq, takeLocate]);
+
+    const retryTexts = React.useMemo(() => {
+        const map = new Map<string, string>();
+        let lastUser: string | undefined;
+        for (const entry of entries) {
+            if (entry.kind === 'user') {
+                const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('').trim();
+                lastUser = text === '' ? undefined : text;
+                continue;
+            }
+            if (lastUser !== undefined) map.set(entry.key, lastUser);
+        }
+        return map;
+    }, [entries]);
+
+    const lastUserKey = React.useMemo(() => {
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+            if (entries[index]!.kind === 'user') return entries[index]!.key;
+        }
+        return undefined;
+    }, [entries]);
+
+    return (
+        <>
+            {entries.map((entry) => (
+                <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
+                    <div data-message-id={entry.key}>
+                        {entry.origin !== undefined && OriginTag !== undefined && <OriginTag origin={entry.origin} />}
+                        <EntryView
+                            entry={entry}
+                            chatId={chatId}
+                            {...(onStopBot === undefined ? {} : { onStopBot })}
+                            {...(retryTexts.get(entry.key) === undefined
+                                ? {}
+                                : { retryText: retryTexts.get(entry.key)! })}
+                        />
+                    </div>
+                </MessageScrollerItem>
+            ))}
+        </>
+    );
+});
+
+/** 视口 + 内容：必须在 MessageScrollerProvider 内部才拿得到 useMessageScroller。 */
+export function ThreadViewport({
+    entries,
+    chatId,
+    onStopBot,
+    locate,
+    olderHint,
+}: {
+    entries: readonly TimelineEntry[];
+    chatId: string;
+    onStopBot?: (botId: string) => void;
+    locate?: { itemId: string; seq: number } | undefined;
+    olderHint?: React.ReactNode;
+}) {
+    const ports = useChatViewPorts();
+    const scroller = useMessageScroller();
+    const register = ports.registerAskJumper;
+    const flashAskCard = ports.flashAskCard;
+
+    React.useEffect(() => {
+        const dispose = register?.((askId) => {
+            const hit = entries.find((entry) =>
+                entry.parts.some((part) => part.kind === 'ask' && part.request.askId === askId),
+            );
+            if (hit !== undefined) scroller.scrollToMessage(hit.key, { align: 'center' });
+            flashAskCard?.(askId);
+        });
+        return () => {
+            if (typeof dispose === 'function') dispose();
+        };
+    }, [entries, scroller, register, flashAskCard]);
+
+    return (
+        <MessageScrollerViewport
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions text"
+            preserveScrollOnPrepend
+            className="px-4 py-4"
+        >
+            <MessageScrollerContent>
+                {entries.length === 0 ? null : olderHint}
+                {entries.length === 0 ? (
+                    <div className="mt-16 text-center text-sm text-muted-foreground">
+                        还没有消息。发一句，或 @ 一个 bot。
+                    </div>
+                ) : (
+                    <MessageList entries={entries} chatId={chatId} onStopBot={onStopBot} />
+                )}
+            </MessageScrollerContent>
+        </MessageScrollerViewport>
+    );
+}

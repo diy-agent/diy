@@ -1,35 +1,25 @@
-// agent-surface.tsx —— diy2 聊天面挂到「共用组件」的新路径（批 18 / u56 阶段 1c）。
+// agent-surface.tsx —— diy2 聊天面的「共享组件」路径（批 18 / u56 → 批 19 / u64 改为同一份 chat-view）。
 //
-// 链路：diy2 会话状态 --agent-source--> AgentItem/AgentSnapshot/AgentEvent --AgentProvider-->
-//       agent-ui-shadcn 的 AgentChatWorkspace（+ diy2 域槽位 diy2ChatSlots）。
-//
-// 这是**新增的可选导出**：现有 `surfaces/shadcn/Surface.tsx` 的默认聊天面不动（阶段 1d 再切默认）。
-// 域渲染件通过 slots 注入，api 包（agent-ui / agent-ui-shadcn）不 import 任何 diy2 域包。
+// 渲染树 = agent-ui-shadcn 的 ChatViewSurface（与 legacy ShadcnSurface 同一份，Diy2ChatView 装配
+// diy2 的数据与域端口）；外层壳 = AgentChatWorkspace（顶栏 / 视图 tab / 右侧栏面板）。
+// 不再走摘抄版的 AgentChatShadcn 简化渲染。
 
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
-import type { AgentClient } from '@diy-agent/agent-client';
-import { createHttpClient } from '@diy-agent/agent-client';
-import { AgentProvider, type AgentMentionCandidate } from '@diy-agent/agent-ui';
-import {
-    AgentChatWorkspace,
-    type AgentChatWorkspacePanel,
-    type AgentChatWorkspaceView,
-    type AgentChatShadcnProps,
+import type {
+    AgentChatWorkspacePanel,
+    AgentChatWorkspaceView,
 } from '@diy-agent/agent-ui-shadcn';
+import { AgentChatWorkspace } from '@diy-agent/agent-ui-shadcn';
 
-import { createDiy2AgentClient, type Diy2AgentDeps } from './agent-source';
-import { setComposerMentions } from './composerMentions';
-import { useMentionCandidates } from './mentions';
-import { ChatStatusBar } from './components/ChatStatusBar';
+import { Diy2ChatView } from './diy2-chat-view';
 import { TraceLedger } from './components/TraceLedger';
-import { diy2ChatSlots } from './diy2-chat-kit';
-import { answerAsk, conversationOf } from './store';
+import { conversationOf } from './store';
 
 /**
  * 执行视图（共享面 views 的「执行」面）：TraceLedger 要的 prompts / tools 从 diy2 的会话状态现算
- * （与 ShadcnSurface 里 turnPrompts / toolItems 同一口径）。
+ * （与 Diy2ChatView / ShadcnSurface 里 turnPrompts / toolItems 同一口径）。
  */
 export function Diy2TraceView({ chatId }: { chatId: string }): ReactNode {
     const conversation = React.useMemo(() => conversationOf(chatId), [chatId]);
@@ -67,23 +57,6 @@ export function Diy2TraceView({ chatId }: { chatId: string }): ReactNode {
     return <TraceLedger chatId={chatId} prompts={turnPrompts} tools={toolItems} />;
 }
 
-/** HTTP 客户端（`/api/agent`，diy2 的 createAgentService 入口）：模块级缓存，避免每渲染新建 */
-let httpClient: AgentClient | undefined;
-export function diy2HttpAgentClient(): AgentClient {
-    httpClient ??= createHttpClient({ baseUrl: '/api/agent' });
-    return httpClient;
-}
-
-/** 真实 diy2 路径的依赖：会话源 = conversationOf(chatId)，回答提问 = store.answerAsk */
-export function diy2AgentDeps(): Diy2AgentDeps {
-    return {
-        // ConversationStore 满足这个接口（send/stop/cancel/get/subscribe）；attachments 形参类型放宽容错
-        conversation: (chatId) =>
-            conversationOf(chatId) as unknown as ReturnType<Diy2AgentDeps['conversation']>,
-        answerAsk,
-    };
-}
-
 export interface Diy2AgentSurfaceProps {
     chatId: string;
     /** 输入框占位 */
@@ -94,71 +67,34 @@ export interface Diy2AgentSurfaceProps {
     composerAbove?: ReactNode;
     /** 顶栏（房间名 / 表面切换） */
     header?: ReactNode;
-    /** 消息区下方状态条 */
+    /** 消息区下方状态条（缺省不画：Diy2ChatView 里已含 ChatStatusBar） */
     status?: ReactNode;
     /** 右侧栏面板（技能 / 上下文 / 步骤明细） */
     side?: readonly AgentChatWorkspacePanel[];
     /** 视图（对话 / 执行）：`{id,label,content?}`，缺省 = 只有对话 */
     views?: readonly AgentChatWorkspaceView[];
-    /** 追加槽位（覆盖 diy2ChatSlots 同名项） */
-    slots?: AgentChatShadcnProps['slots'];
-    /** 客户端：缺省 = createDiy2AgentClient（diy2 ConversationStore 适配）；传则用（如 HTTP `/api/agent`） */
-    client?: AgentClient;
-    /** 可 @ 的候选：缺省 = useMentionCandidates(chatId)（diy2 容器里的 bot） */
-    mentions?: readonly AgentMentionCandidate[];
-    /** 当前输入里 @ 了谁（名字）：缺省 = 写入 diy2 的 composerMentions 通道（底栏指示器） */
-    onMentionsChange?: (names: readonly string[]) => void;
     className?: string;
 }
 
 /**
- * diy2 聊天面（共用组件版）：AgentProvider（diy2 适配客户端）+ AgentChatWorkspace + 域槽位。
+ * diy2 聊天面（共享壳版）：AgentChatWorkspace（顶栏 / 视图 / 右侧栏）+ Diy2ChatView（同一份 chat-view）。
  *
- * 依赖由 `deps` 注入（缺省 = 真实 diy2 store 路径）；测试可传假实现。
+ * 数据与域能力由 Diy2ChatView 走 diy2 store（与 legacy 面完全同一份）；`deps` 不再需要。
  */
-export function Diy2AgentSurface(
-    props: Diy2AgentSurfaceProps & { deps?: Diy2AgentDeps },
-): ReactNode {
-    const {
-        chatId,
-        deps,
-        slots,
-        status,
-        placeholder,
-        client: givenClient,
-        mentions,
-        onMentionsChange,
-        ...rest
-    } = props;
-    const mentionCandidates = useMentionCandidates(chatId);
-    const handleMentions = React.useCallback(
-        (names: readonly string[]) => {
-            const ids = names
-                .map((name) => mentionCandidates.find((candidate) => candidate.name === name)?.id)
-                .filter((id): id is string => id !== undefined);
-            setComposerMentions(chatId, ids);
-        },
-        [chatId, mentionCandidates],
-    );
-    const client = React.useMemo(
-        () => givenClient ?? createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
-        [chatId, deps, givenClient],
-    );
-    const mergedSlots = React.useMemo(
-        () => ({ ...diy2ChatSlots({ chatId }), ...slots }),
-        [chatId, slots],
-    );
+export function Diy2AgentSurface(props: Diy2AgentSurfaceProps): ReactNode {
+    const { chatId, placeholder, status, ...rest } = props;
     return (
-        <AgentProvider client={client} threadId={chatId}>
-            <AgentChatWorkspace
-                grouping="turns"
-                slots={mergedSlots}
-                status={status ?? <ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
-                placeholder={placeholder ?? '和这个实体对话…（@ 选 bot、粘贴/拖入图片）'}
-                mentions={mentions ?? mentionCandidates}
-                onMentionsChange={onMentionsChange ?? handleMentions}
-                {...rest}
-            />
-        </AgentProvider>
+        <AgentChatWorkspace
+            chat={
+                <Diy2ChatView
+                    chatId={chatId}
+                    {...(placeholder === undefined ? {} : { placeholder })}
+                    {...(rest.composerExtras === undefined ? {} : { composerExtras: rest.composerExtras })}
+                    {...(rest.composerAbove === undefined ? {} : { composerAbove: rest.composerAbove })}
+                />
+            }
+            {...rest}
+            {...(status === undefined ? {} : { status })}
+        />
     );
 }

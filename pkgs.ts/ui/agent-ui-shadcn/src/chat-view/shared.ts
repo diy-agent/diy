@@ -7,6 +7,14 @@
 
 import type { ErrorFacts, TimelinePart } from '@diy-agent/chat-core';
 
+/** 技能清单一行（宿主传入；legacy SkillRow 的结构子集）。批 19 / u63-c 搬 Composer 用。 */
+export interface ChatSkill {
+    name: string;
+    desc: string;
+    source?: string;
+    path?: string;
+}
+
 /** target 太长会把工具行撑成一条横线（一长串 bash 命令），所以压成单行并截断 */
 const TOOL_TARGET_LIMIT = 60;
 
