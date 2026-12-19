@@ -130,9 +130,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     ? options.contextSession(input.threadId)
                                     : options.contextSession;
                             const systemContext =
-                                options.contextSession !== undefined
-                                    ? contextSession?.system()
-                                    : identityContextOf(bot);
+                                contextSession !== undefined ? contextSession.system() : identityContextOf(bot);
                             /** 技能索引 + 本轮 `/skill:<名>` 引用的正文 → 注入 systemNote */
                             const skillIndex =
                                 options.skills === undefined

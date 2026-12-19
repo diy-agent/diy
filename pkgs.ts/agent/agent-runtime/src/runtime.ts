@@ -117,6 +117,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             };
 
             void (async () => {
+                let claimed = false;
                 try {
                     const cmd = input.command;
                     if (cmd.type === 'run.cancel') {
@@ -210,6 +211,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         finish();
                         return;
                     }
+                    // 同一线程单写者（thread = 会话地址）：已有正在跑的轮 → 拒绝；先同步占位防并发
+                    if (cmd.type === 'user.message') {
+                        if (active.has(input.threadId)) {
+                            throw new Error(
+                                `线程 ${input.threadId} 已有正在跑的轮：等它结束或先 run.cancel 再发下一条`,
+                            );
+                        }
+                        active.set(input.threadId, { abort: new AbortController() });
+                        claimed = true;
+                    }
                     if (cmd.type === 'user.message' && options.compact?.triggerTokens !== undefined) {
                         const tokens = lastContextTokens.get(input.threadId);
                         if (tokens !== undefined && tokens >= options.compact.triggerTokens && store.replace !== undefined) {
@@ -248,8 +259,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     emit({ type: 'item', item: userItem });
                     emit({ type: 'run.started', runId, at: Date.now() });
 
-                    const abort = new AbortController();
-                    active.set(input.threadId, { abort });
+                    const abort = active.get(input.threadId)!.abort;
                     let reply = '';
                     let failed: string | undefined;
                     /** adapter 发的 `item` 事件（step / tool 等）→ 收尾时一并落 store */
@@ -297,6 +307,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         });
                     });
                     active.delete(input.threadId);
+                    claimed = false;
                     if (extraItems.length > 0) await store.append(input.threadId, extraItems);
 
                     if (failed !== undefined) {
@@ -326,6 +337,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     });
                     finish();
                 } catch (error) {
+                    if (claimed) active.delete(input.threadId);
                     fail(error);
                 }
             })();

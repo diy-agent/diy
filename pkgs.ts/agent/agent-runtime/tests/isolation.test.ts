@@ -206,6 +206,26 @@ describe.each(['memory', 'file'] as const)('隔离：%s store（2 Agent × 2 用
         }
     });
 
+    it('同一线程单写者：已有正在跑的轮再发 user.message → 拒绝；结束后可再发', async () => {
+        const dir = makeTmpDir();
+        const runtime = createAgentRuntime({
+            agents: { alpha: echoAdapter('alpha', 60), beta: echoAdapter('beta') },
+            store: storeOf(dir),
+        });
+
+        const first = send(runtime, 'alice/t1', 'alpha', '第一条');
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        await expect(send(runtime, 'alice/t1', 'alpha', '第二条')).rejects.toThrow(/已有正在跑的轮/);
+        await first;
+        expect((await runtime.snapshot('alice/t1')).items.map((item) => item.text)).toEqual([
+            '第一条',
+            'alice/t1 ← 第一条',
+        ]);
+
+        await send(runtime, 'alice/t1', 'alpha', '第三条');
+        expect((await runtime.snapshot('alice/t1')).items).toHaveLength(4);
+    });
+
     it('结构化上下文按线程隔离：context(threadId) 钩子（snapshot + context.changed）', async () => {
         const dir = makeTmpDir();
         const runtime = createAgentRuntime({
@@ -314,5 +334,25 @@ describe('safe-agent：contextSession 工厂按 threadId 取（线程级隔离�
         expect(systems[0]).not.toContain('/w/bob/t1');
         expect(systems[1]).toContain('/w/bob/t1');
         expect(systems[1]).not.toContain('/w/alice/t1');
+    });
+
+    it('contextSession 工厂返回 undefined（未登记线程）→ 回退 identityContextOf(bot)', async () => {
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: () => Promise.resolve(textReply('ok')),
+        });
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({ bot: BOT, model, contextSession: () => undefined }),
+            },
+        });
+
+        await send(runtime, 'unknown/thread', 'default', '你好');
+        const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;
+        const system = prompt.find((message) => message.role === 'system');
+        const systemText = typeof system?.content === 'string' ? system.content : JSON.stringify(system?.content);
+        expect(systemText).toContain('演示助手');
+        expect(systemText).toContain('回答短。');
     });
 });

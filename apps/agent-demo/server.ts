@@ -23,6 +23,7 @@ import {
     createAgentService,
     createSafeAgent,
     skillProviderOf,
+    type AgentContextSession,
 } from '@diy-agent/agent-runtime';
 import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
 
@@ -112,19 +113,27 @@ const DEMO_AGENTS: readonly DemoAgentDef[] = [
 ];
 for (const def of DEMO_AGENTS) mkdirSync(def.workdir, { recursive: true });
 
-/** threadId 约定 `<agentId>/<会话名>`；没有前缀或前缀不是已注册 agent → default */
+/** threadId 约定 `<agentId>/<会话名>`（无前缀 = default）；前缀不是已注册 agent → 抛错 */
 function agentDefOfThread(threadId: string): DemoAgentDef {
-    const prefix = threadId.split('/')[0] ?? '';
-    return DEMO_AGENTS.find((def) => def.id === prefix) ?? DEMO_AGENTS[0]!;
+    const slash = threadId.indexOf('/');
+    const prefix = slash === -1 ? '' : threadId.slice(0, slash);
+    if (prefix === '') return DEMO_AGENTS[0]!;
+    const def = DEMO_AGENTS.find((item) => item.id === prefix);
+    if (def === undefined) {
+        throw new Error(
+            `未知的 agent 前缀：${prefix}（threadId 应形如 <agentId>/<会话名>；已注册：${DEMO_AGENTS.map((item) => item.id).join(' / ')}）`,
+        );
+    }
+    return def;
 }
 
-/** 线程级结构化上下文（YAML 信封：vars / mounts；每步增量各线程自己算）—— 按 threadId 一份 */
-const contextSessions = new Map<string, ReturnType<typeof createAgentContext>>();
+/** 线程级结构化上下文（YAML 信封：vars / mounts；每步增量各线程自己算）—— 按 (agent, threadId) 一份 */
+const contextSessions = new Map<string, AgentContextSession>();
 
-function contextSessionOf(threadId: string): ReturnType<typeof createAgentContext> {
-    let session = contextSessions.get(threadId);
+function contextSessionOf(def: DemoAgentDef, threadId: string): AgentContextSession {
+    const key = `${def.id}:${threadId}`;
+    let session = contextSessions.get(key);
     if (session === undefined) {
-        const def = agentDefOfThread(threadId);
         session = createAgentContext({
             sections: [
                 {
@@ -157,7 +166,7 @@ function contextSessionOf(threadId: string): ReturnType<typeof createAgentContex
         });
         // 首屏快照就有 vars / mounts（之后 system 逐字稳定）
         session.system();
-        contextSessions.set(threadId, session);
+        contextSessions.set(key, session);
     }
     return session;
 }
@@ -197,7 +206,8 @@ const agents = Object.fromEntries(
         def.id,
         createSafeAgent({
             skills,
-            contextSession: (threadId) => contextSessionOf(threadId),
+            // 闭包固定 def：agent 自己的上下文定义不按 threadId 猜（与路由一致由 bridge 校验）
+            contextSession: (threadId) => contextSessionOf(def, threadId),
             bot: def.bot,
             tools: toolsOf(def),
             toolsHint: {
@@ -219,7 +229,13 @@ const { handler: agentHandler } = createAgentService({
     modelStoreConfig: { kind: MODEL_STORE_KIND },
     skills,
     context: (threadId) => {
-        const values = contextSessionOf(threadId).snapshot() ?? {};
+        let def: DemoAgentDef;
+        try {
+            def = agentDefOfThread(threadId);
+        } catch {
+            return {};
+        }
+        const values = contextSessionOf(def, threadId).snapshot() ?? {};
         const { mounts, ...vars } = values;
         return {
             vars,
@@ -228,6 +244,39 @@ const { handler: agentHandler } = createAgentService({
     },
     agents,
 });
+
+/**
+ * 命令体校验：threadId 决定 agent 归属（前缀），agentId 必须与之一致（缺省补齐）。
+ * 避免「按 agentId 执行、按 threadId 取上下文」两条路由不一致。
+ */
+function normalizeCommandBody(body: string): { ok: true; body: string } | { ok: false; error: string } {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(body);
+    } catch {
+        return { ok: false, error: 'body 不是合法 JSON' };
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { ok: false, error: 'body 必须是对象' };
+    }
+    const record = parsed as Record<string, unknown>;
+    const threadId = record['threadId'];
+    if (typeof threadId !== 'string' || threadId === '') return { ok: false, error: '缺 threadId' };
+    let def: DemoAgentDef;
+    try {
+        def = agentDefOfThread(threadId);
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    const agentId = record['agentId'];
+    if (agentId !== undefined && agentId !== def.id) {
+        return {
+            ok: false,
+            error: `agentId（${String(agentId)}）与 threadId 前缀（${def.id}）不一致：threadId=${threadId}`,
+        };
+    }
+    return { ok: true, body: JSON.stringify({ ...record, agentId: def.id }) };
+}
 
 /** node http ↔ WHATWG Request/Response 桥（挂 agent-runtime 的 handler） */
 async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -245,7 +294,17 @@ async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> 
         }
         body = Buffer.concat(chunks).toString('utf8');
     }
-    const request = new Request(new URL(req.url ?? '/', 'http://localhost'), {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (method === 'POST' && url.pathname === '/api/agent/command' && body !== undefined) {
+        const normalized = normalizeCommandBody(body);
+        if (!normalized.ok) {
+            res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: normalized.error }));
+            return;
+        }
+        body = normalized.body;
+    }
+    const request = new Request(url, {
         method,
         headers,
         ...(body === undefined ? {} : { body }),
