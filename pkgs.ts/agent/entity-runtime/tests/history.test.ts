@@ -24,7 +24,7 @@ import {
     historySessionHistory,
     parseRef,
 } from '../src/history';
-import { openTestStore, seedBot } from './test-store';
+import { openTestStore, seedBot, TEST_PROJECT_ID } from './test-store';
 
 type Store = ReturnType<typeof openTestStore>;
 
@@ -544,6 +544,102 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         const res = historyMessages(store.db, { id: 'no-such-chat' });
         expect(res.items).toEqual([]);
         expect(res.turns).toEqual([]);
+        store.db.close();
+    });
+});
+
+describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
+    it('kinds 全是 journal-only（decision）时 timeline 不能退回「不过滤」', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-k1';
+        store.appendItem(chatId, chatItem('u-1', 1000, '普通对话 关键词甲乙', { turn: 1 }) as never);
+        store.appendJournal(chatId, { kind: 'decision', text: '决定：统一走新入口' });
+        backfillHistorySearch(store.db, { maxRows: 100 });
+
+        const res = historySearch(store.db, { filters: { kinds: ['decision'] } });
+        expect(res.results.length).toBeGreaterThan(0);
+        expect(res.results.every((r) => r.source === 'journal')).toBe(true);
+        store.db.close();
+    });
+
+    it('session 源：assistant 里的 tool-call 计入 execution（scope 与 kinds 都找得到 invocation）', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-s1';
+        const botId = 'bot-s1';
+        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta, search_text) VALUES (?,?,?,?,?,?,?)',
+        );
+        const tcMsg = {
+            role: 'assistant',
+            content: [{ type: 'tool-call', toolCallId: 'c1', toolName: 'bash', input: { command: 'ls' } }],
+        };
+        insert.run(botId, 1000, 1, 'out', JSON.stringify(tcMsg), null, 'bash ls');
+        const resultMsg = {
+            role: 'tool',
+            content: [{ type: 'tool-result', toolCallId: 'c1', toolName: 'bash', output: { type: 'text', value: 'a.txt' } }],
+        };
+        insert.run(botId, 1001, 1, 'out', JSON.stringify(resultMsg), null, '[bash] a.txt');
+
+        const exec = historySearch(store.db, { scope: ['execution'], filters: { chatId } });
+        expect(exec.results.some((r) => r.type === 'tool_call' && r.location.role === 'assistant')).toBe(true);
+
+        const byKind = historySearch(store.db, { filters: { chatId, kinds: ['tool_call'] } });
+        expect(byKind.results.some((r) => r.location.role === 'assistant')).toBe(true);
+
+        // 只查 conversation：assistant 带 tool-call 的消息还能命中（不丢对话）
+        const conv = historySearch(store.db, { scope: ['conversation'], filters: { chatId } });
+        expect(conv.results.some((r) => r.location.role === 'assistant')).toBe(true);
+        store.db.close();
+    });
+
+    it('overview 无 id（任务目录）真的套用 topic / from / to 过滤', () => {
+        const store = openTestStore(':memory:');
+        const input = (id: string, extra: Record<string, unknown> = {}) => ({
+            id,
+            title: id,
+            summary: '',
+            body: '',
+            projectId: TEST_PROJECT_ID,
+            workspace: null,
+            status: 'open',
+            closedAt: null,
+            modelKey: 'm',
+            ...extra,
+        });
+        store.saveTask(input('t-a', { title: '甲 找接口', createdAt: 1000 }) as never);
+        store.saveTask(input('t-b', { body: '涉及 找接口', createdAt: 2000 }) as never);
+        // saveTask 会把 updated_at 写成现在 —— 直接钉成想测的时间
+        store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(1000, 't-a');
+        store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(2000, 't-b');
+
+        const all = historyOverview(store.db, {});
+        expect(all.items.length).toBe(2);
+        const byTopic = historyOverview(store.db, { topic: '找接口' });
+        expect(byTopic.items.length).toBe(2);
+        const byTopicMiss = historyOverview(store.db, { topic: '不存在的词' });
+        expect(byTopicMiss.items).toEqual([]);
+        const byTime = historyOverview(store.db, { from: 1500 });
+        expect(byTime.items.map((i) => i.chatId)).toEqual(['t-b']);
+        store.db.close();
+    });
+
+    it('related(turn ref) 认 relations 过滤：只要 produced 时不返回 discussed_in', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-r1';
+        const botId = 'bot-r1';
+        seedBot(store, { id: botId, type: 'task', domainId: chatId });
+        store.db
+            .prepare(
+                'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+            )
+            .run(botId, 1000, 1, 'out', JSON.stringify({ role: 'user', content: 'hi' }), null);
+        const ref = buildRef('work', 'turn', chatId, 1);
+
+        const onlyProduced = historyRelated(store.db, { ref, relations: ['produced'] });
+        expect(onlyProduced.items.some((i) => i.relation === 'discussed_in')).toBe(false);
+        const all = historyRelated(store.db, { ref });
+        expect(all.items.some((i) => i.relation === 'discussed_in')).toBe(true);
         store.db.close();
     });
 });

@@ -710,9 +710,29 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
     const offset = cursor?.offset ?? 0;
     const items: HistoryOverviewItem[] = [];
     if (tableExists(db, 'work_tasks') && id === undefined) {
+        // from / to / topic 要真的过滤（codex review：之前收了入参、也进了 cursor 指纹，但 SQL 没用）
+        const conds: string[] = [];
+        const params: SQLInputValue[] = [];
+        if (input.from !== undefined) {
+            conds.push('COALESCE(updated_at, created_at) >= ?');
+            params.push(input.from);
+        }
+        if (input.to !== undefined) {
+            conds.push('COALESCE(updated_at, created_at) <= ?');
+            params.push(input.to);
+        }
+        if (input.topic !== undefined && input.topic.trim() !== '') {
+            conds.push("COALESCE(title,'') LIKE ? ESCAPE '\\' OR COALESCE(body,'') LIKE ? ESCAPE '\\'");
+            const pat = `%${escapeLike(input.topic.trim())}%`;
+            params.push(pat, pat);
+        }
+        const whereSql = conds.length === 0 ? '' : ` WHERE ${conds.join(' AND ')}`;
         const rows = db
-            .prepare('SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks ORDER BY updated_at DESC LIMIT ? OFFSET ?')
-            .all(limit + 1, offset) as Array<Record<string, unknown>>;
+            .prepare(
+                `SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks${whereSql} ` +
+                    'ORDER BY updated_at DESC LIMIT ? OFFSET ?',
+            )
+            .all(...params, limit + 1, offset) as Array<Record<string, unknown>>;
         for (const row of rows.slice(0, limit)) {
             items.push({
                 ref: buildRef('work', 'task', str(row['id'])),
@@ -796,13 +816,14 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
             }
         }
         const topic = (input.topic ?? '').trim().toLowerCase();
-        const filtered = topic === ''
-            ? units
-            : units.filter((u) =>
-                  `${u.item.topic ?? ''} ${u.item.title ?? ''} ${u.item.userIntent ?? ''} ${u.item.result ?? ''}`
-                      .toLowerCase()
-                      .includes(topic),
-              );
+        const filtered = units.filter((u) => {
+            if (input.from !== undefined && u.order < input.from) return false;
+            if (input.to !== undefined && u.order > input.to) return false;
+            if (topic === '') return true;
+            return `${u.item.topic ?? ''} ${u.item.title ?? ''} ${u.item.userIntent ?? ''} ${u.item.result ?? ''}`
+                .toLowerCase()
+                .includes(topic);
+        });
         filtered.sort((a, b) => b.order - a.order || (a.tie < b.tie ? -1 : a.tie > b.tie ? 1 : 0));
         const page = filtered.slice(offset, offset + limit);
         const hasMore = filtered.length > offset + limit;
@@ -827,7 +848,16 @@ export function historyOverview(db: DatabaseSync, input: HistoryOverviewInput): 
 
 // ─── search ──────────────────────────────────────────────
 
-function mapTimelineKinds(kinds: string[] | undefined): string[] | undefined {
+/**
+ * 过滤 kinds 映射到 timeline（chat_entries）的 type 集合。
+ *
+ * 三种返回值别搞混（2026-12-19 codex review 抓到的）：
+ *   · `undefined` —— 没给 kinds（不按 kind 过滤）；
+ *   · `null` —— 给了 kinds 但里面**没有一个适用于 timeline**（journal-only 如 `decision`）→
+ *     不能退回「不过滤」（那会返回全部 chat 行，比要的更宽）；调用方直接不查 chat 源；
+ *   · `string[]` —— 要过滤的 type 列表。
+ */
+function mapTimelineKinds(kinds: string[] | undefined): string[] | null | undefined {
     if (kinds === undefined || kinds.length === 0) return undefined;
     const known = new Set(['chat', 'notice', 'tool', 'reasoning', 'error']);
     const out = new Set<string>();
@@ -840,7 +870,7 @@ function mapTimelineKinds(kinds: string[] | undefined): string[] | undefined {
         else if (k === 'decision' || k === 'review' || k === 'pitfall' || k === 'progress' || k === 'learn') out.add('');
     }
     out.delete('');
-    return out.size === 0 ? undefined : [...out];
+    return out.size === 0 ? null : [...out];
 }
 
 function timelineTypeOf(row: Record<string, unknown>): string {
@@ -932,6 +962,8 @@ function searchTimeline(
         params.push(input.filters.agentId);
     }
     const kinds = mapTimelineKinds(input.filters?.kinds);
+    // null = kinds 全是 journal-only（如 decision）：timeline 一条都不该命中（不能退回不过滤）
+    if (kinds === null) return result;
     if (kinds !== undefined) {
         where.push(`e.type IN (${kinds.map(() => '?').join(',')})`);
         params.push(...kinds);
@@ -1094,26 +1126,37 @@ function searchSession(
         where.push("COALESCE(m.search_text,'') LIKE ? ESCAPE '\\'");
         params.push(`%${escapeLike(input.filters.tool)}%`);
     }
+    // 会话里的工具调用是 `role='assistant'` 消息里的 `tool-call` content part（codex review 抓到的：
+    // 之前 execution 只看 `role='tool'` 行，漏了 invocation，只剩工具结果）
+    const tcExpr = `instr(m.message, '"tool-call"') > 0`;
     // kinds：user/assistant/tool/note 的映射
     if (input.filters?.kinds !== undefined && input.filters.kinds.length > 0) {
         const roles = new Set<string>();
         let wantNote = false;
+        let wantToolCall = false;
+        let wantToolResult = false;
         for (const k of input.filters.kinds) {
             if (k === 'user_message' || k === 'user') roles.add('user');
             else if (k === 'assistant_message' || k === 'assistant') roles.add('assistant');
-            else if (k === 'tool_call' || k === 'tool_result' || k === 'tool') roles.add('tool');
-            else if (k === 'summary' || k === 'note' || k === 'memory') wantNote = true;
+            else if (k === 'tool_call') wantToolCall = true;
+            else if (k === 'tool_result') wantToolResult = true;
+            else if (k === 'tool') {
+                wantToolCall = true;
+                wantToolResult = true;
+            } else if (k === 'summary' || k === 'note' || k === 'memory') wantNote = true;
             else if (k === 'chat') {
                 roles.add('user');
                 roles.add('assistant');
             }
         }
-        if (roles.size === 0 && !wantNote) return result; // kinds 不适用于 session
+        if (roles.size === 0 && !wantNote && !wantToolCall && !wantToolResult) return result; // kinds 不适用于 session
         const parts: string[] = [];
         if (roles.size > 0) {
             parts.push(`${roleExpr} IN (${[...roles].map(() => '?').join(',')})`);
             params.push(...roles);
         }
+        if (wantToolCall) parts.push(`(${roleExpr} = 'assistant' AND ${tcExpr})`);
+        if (wantToolResult) parts.push(`${roleExpr} = 'tool'`);
         if (wantNote) parts.push("m.kind = 'note'");
         where.push(`(${parts.join(' OR ')})`);
     }
@@ -1121,7 +1164,7 @@ function searchSession(
     const catParts: string[] = [];
     if (categories.has('memory')) catParts.push("m.kind = 'note'");
     if (categories.has('conversation')) catParts.push(`${roleExpr} IN ('user','assistant')`);
-    if (categories.has('execution')) catParts.push(`${roleExpr} = 'tool'`);
+    if (categories.has('execution')) catParts.push(`(${roleExpr} = 'tool' OR (${roleExpr} = 'assistant' AND ${tcExpr}))`);
     if (catParts.length > 0) where.push(`(${catParts.join(' OR ')})`);
     if (input.filters?.batchId !== undefined || input.filters?.requirementId !== undefined) return result;
     const q = qCond('m', terms, 'agent_session_messages_fts');
@@ -1135,7 +1178,7 @@ function searchSession(
     const rows = db
         .prepare(
             `SELECT m.seq, m.bot_id, b.domain_id AS chat_id, m.turn, m.at, m.kind, m.retired_at, ` +
-                `COALESCE(m.search_text,'') AS text, ${roleExpr} AS role ` +
+                `COALESCE(m.search_text,'') AS text, ${roleExpr} AS role, ${tcExpr} AS has_tc ` +
                 `FROM agent_session_messages m LEFT JOIN agent_bots b ON b.id = m.bot_id ` +
                 `WHERE ${where.join(' AND ')} ORDER BY m.at DESC, m.seq DESC LIMIT ?`,
         )
@@ -1145,7 +1188,17 @@ function searchSession(
         const role = str(row['role']);
         const text = str(row['text']);
         const isNote = kind === 'note';
-        const category: HistoryScope = isNote ? 'memory' : role === 'tool' ? 'execution' : 'conversation';
+        const hasTc = Number(row['has_tc'] ?? 0) === 1;
+        // assistant 里带 tool-call part 的消息：既有「对话」属性又是执行调用；
+        // 只查 execution 时归 execution，否则归 conversation（两者都查时进 conversation）
+        const isExec = role === 'tool' || (role === 'assistant' && hasTc);
+        // 同时查 conversation + execution 时带 tool-call 的 assistant 消息仍算 conversation（不改变默认结果）；
+        // 只查 execution 时它才归 execution（之前只看 role='tool'，漏了 invocation）
+        const category: HistoryScope = isNote
+            ? 'memory'
+            : isExec && !categories.has('conversation')
+              ? 'execution'
+              : 'conversation';
         if (!categories.has(category)) continue;
         const at = num(row['at']) ?? 0;
         const seq = num(row['seq']) ?? 0;
@@ -1158,7 +1211,9 @@ function searchSession(
               : role === 'tool'
                 ? 'tool_call'
                 : role === 'assistant'
-                  ? 'assistant_message'
+                  ? hasTc && categories.has('execution')
+                      ? 'tool_call'
+                      : 'assistant_message'
                   : kind;
         const evidenceLevel: HistoryRow['evidenceLevel'] = isNote ? 'E3' : role === 'user' ? 'E0' : 'E1';
         result.rows.push({
@@ -2268,11 +2323,11 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
                 const first = db
                     .prepare('SELECT seq FROM agent_session_messages WHERE bot_id = ? AND turn = ? ORDER BY seq ASC LIMIT 1')
                     .get(botId, turn) as { seq?: number } | undefined;
-                if (first?.seq !== undefined) {
+                if (first?.seq !== undefined && allow('discussed_in')) {
                     // turn 单元本身是 overview 生成的（无独立表）：用第一条会话消息作「讨论」的指针
                     pushUnique(items, seen, {
                         ref: buildRef('conversation', 'session', botId, 'msg', first.seq),
-                        relation: allow('discussed_in') ? 'discussed_in' : 'discussed_in',
+                        relation: 'discussed_in',
                         title: `轮 #${String(turn)} 的会话原文（首条）`,
                         evidenceLevel: 'E1',
                     });

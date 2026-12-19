@@ -878,6 +878,7 @@ export function selfcheckInstruction(
     // ② 原来只写了一句「原文没丢，可调 history.*」，不是硬性步骤 —— 实测 bot 一次都没调过
     //    history.*，最后那份「恢复出来的状态」全凭上下文印象。现在把「先拉回最近历史原文」
     //    写成第一步（必做），并写明至少要拿到最后一条用户消息 + 最后一条 bot 结论（最后一步 text）。
+    const idLiteral = chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`;
     return [
         trigger === 'auto'
             ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
@@ -888,8 +889,8 @@ export function selfcheckInstruction(
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
         '',
         '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（直接回发给 LLM 的消息正文，不是元数据）：',
-        `1. \`run_code\` 调 \`api.history.messages({ id: ${chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`}, turns: 2 })\` —— 回最近两轮的对话正文（人的话 + bot 结论，纯文本）：**至少看清最后一条用户消息 + 最后一条 bot 结论（最后一步的 text）**；`,
-        "   要思考 / 工具调用与结果加 `include: ['reasoning','tools']`；更早的轮次把 `turns` 调大（≤5），或 `api.history.search({ q, filters: { chatId } })` 定位拿 ref → `api.history.get({ ref })` 原文。",
+        `1. \`run_code\` 调 \`api.history.messages({ id: ${idLiteral}, turns: 2 })\` —— 回最近两轮发给模型的对话正文（人的话 + bot 结论，纯文本）：**至少看清最后一条用户消息 + 最后一条 bot 结论（最后一步的 text）**；`,
+        `   要思考 / 工具调用与结果加 \`include: ['reasoning','tools']\`；更早的轮次把 \`turns\` 调大（≤5），或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文。`,
         '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
         '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
         '',
