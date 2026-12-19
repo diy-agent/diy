@@ -110,7 +110,6 @@ import { Markdown } from '../../components/Markdown';
 import { ChatStatusBar } from '../../components/ChatStatusBar';
 import { RetryButton } from '../../components/RetryButton';
 import { LiveStatusLine } from '../../components/LiveStatusLine';
-import { TurnFooter } from '../../components/TurnFooter';
 import { useDraft } from '../../drafts';
 import { mentionIdsOf, setComposerMentions } from '../../composerMentions';
 import { useMentionCandidates } from '../../mentions';
@@ -130,14 +129,9 @@ import {
 import { addressOf } from '../../address';
 import {
     ChatViewProvider,
-    ProcessGroup,
-    Time,
-    displayOf,
-    plainTextOf,
-    runsOf,
-    toolTargetOf,
+    RawItemsContext,
+    ThreadViewport,
     type ChatViewPorts,
-    type Run,
 } from '@diy-agent/agent-ui-shadcn';
 import type { Item } from '../../model';
 import type { FenceAction } from '../../extensions/fences';
@@ -161,584 +155,6 @@ function fenceActionSender(chatId: string | undefined): ((action: FenceAction) =
 const ChatViewMarkdown: NonNullable<ChatViewPorts['Markdown']> = (props) => (
     <Markdown {...props} onLinkClick={openLinkInNewWindow} />
 );
-
-/** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
-/** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
-function ErrorBox({ text, facts, retry }: { text: string; facts?: ErrorFacts; retry?: RetrySpec }) {
-    return <ErrorCard message={text} facts={facts} {...(retry === undefined ? {} : { action: <RetryButton {...retry} /> })} />;
-}
-
-/** 「重发这一轮」需要的东西：房间 + 人说的那句话（`retryTextOf` 给的） */
-type RetrySpec = { chatId: string; text: string };
-
-/** 一个 assistant 条目内部的块（正文 / 工具组 / 提问卡 / 失败） */
-function RunsView({
-    runs,
-    chatId,
-    live,
-    retryText,
-}: {
-    runs: Run[];
-    chatId: string;
-    live?: boolean;
-    retryText?: string;
-}) {
-    const sendFenceAction = fenceActionSender(chatId);
-    // 一轮回复按 displayOf 切成「过程折叠组 / 答复正文 / 提问 / 失败」：
-    // 过程（中间叙述 + 全部工具）收进一个 Trace 折叠组，避免「说一句 + 跑一个工具」碎成一片。
-    return (
-        <>
-            {displayOf(runs).map((block, index) => {
-                if (block.kind === 'error')
-                    return (
-                        <ErrorBox
-                            key={`e${index}`}
-                            text={block.message}
-                            facts={block.facts}
-                            /*
-                             * 重试按钮**只出现在这一轮底行**（用户 2026-12-10：按钮位置固定放左边）。
-                             * 错误块这里只交代「什么错」，不再各挂一颗 —— 否则失败时一屏两颗按钮，
-                             * 位置还各不相同。
-                             */
-                        />
-                    );
-                if (block.kind === 'ask')
-                    return (
-                        <AskCard
-                            key={`a${index}`}
-                            chatId={chatId}
-                            request={block.part.request}
-                            {...(block.part.answer === undefined &&
-                            block.part.cancelled !== true &&
-                            block.part.expired !== true
-                                ? {}
-                                : {
-                                      resolved: {
-                                          ...(block.part.answer === undefined ? {} : { answer: block.part.answer }),
-                                          ...(block.part.cancelled === true ? { cancelled: true } : {}),
-                                          ...(block.part.expired === true ? { expired: true } : {}),
-                                          ...(block.part.reason === undefined ? {} : { reason: block.part.reason }),
-                                      },
-                                  })}
-                        />
-                    );
-                if (block.kind === 'text')
-                    return (
-                        <Markdown
-                            key={`t${index}`}
-                            text={block.text}
-                            onLinkClick={openLinkInNewWindow}
-                            {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
-                        />
-                    );
-                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} />;
-            })}
-        </>
-    );
-}
-
-/**
- * 原始条目（`state.items`，chat_entries 里的 Item 原文）按 id 索引 —— 系统卡的「源代码」要显示它。
- *
- * 为什么不显示 `TimelineEntry`：那是展示层派生视图（`parts` 合并/拼接后的文本、去掉了 `data.display/text/note`
- * 的区别），当「源代码」展示会骗人（用户 2026-12-17：「派生的貌似没啥用，还误导」）。
- */
-const RawItemsContext = React.createContext<ReadonlyMap<string, Item> | undefined>(undefined);
-
-/** 系统消息卡片：图标 + 来源 + 时间 + 正文 + 「源代码」（原始条目 JSON） */
-function SystemNotice({ entry, text }: { entry: TimelineEntry; text: string }): React.JSX.Element {
-    const [source, setSource] = React.useState(false);
-    const itemsById = React.useContext(RawItemsContext);
-    const raw = React.useMemo(() => {
-        // `itemIds` 是时间线条目回指原始 Item 的键（notice / 系统身份发言都带）
-        const picked = (entry.itemIds ?? [])
-            .map((id) => itemsById?.get(id))
-            .filter((item): item is Item => item !== undefined);
-        // 兜底（测试 / 拿不到原始列表）：退回条目视图，总比空着强
-        const value = picked.length === 0 ? entry : picked.length === 1 ? picked[0] : picked;
-        return JSON.stringify(value, null, 2);
-    }, [entry, itemsById]);
-    return (
-        <>
-            {/* 用户 2026-12-10：`--- 系统: xxxxx ---` 一条横线，下面跟一张卡说清详细内容 */}
-            <SystemLine summary={text} {...(entry.source === undefined ? {} : { source: entry.source })} />
-            <div className="my-1 rounded-lg border border-border bg-card px-2.5 py-2">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <TerminalIcon className="size-3 shrink-0" />
-                    <Time at={entry.at} />
-                    <ScopeBadge visibility={entry.visibility} />
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="ml-auto h-5 shrink-0 px-1 text-xs text-muted-foreground"
-                        onClick={() => setSource((value) => !value)}
-                    >
-                        {source ? '收起' : '源代码'}
-                    </Button>
-                </div>
-                {/* 正文走与普通消息同一条 Markdown 管线：链接 / 代码 / 列表，以及 a2ui / a2ui-express / mermaid 围栏 */}
-                <div className="mt-1 min-w-0 overflow-x-auto text-foreground/90">
-                    <Markdown text={text} onLinkClick={openLinkInNewWindow} />
-                </div>
-                {source && (
-                    <pre className="mt-1.5 max-h-64 overflow-auto rounded-md bg-background/60 p-2 font-mono text-xs text-muted-foreground">
-                        {raw}
-                    </pre>
-                )}
-            </div>
-        </>
-    );
-}
-
-/**
- * 摘要：第一条有内容的非围栏行、去 markdown 记号、截断到 48 字 —— 横线那一行只当标题用，全文在下面的卡里。
- *
- * 为什么要跳围栏行（2026-12-17）：notice 正文现在是 Markdown/图示（模型给的 display 常常第一行就是
- * ```a2ui-express），拿它当摘要只会看到一串反引号。
- */
-function summaryOf(text: string): string {
-    const first =
-        text
-            .split('\n')
-            .map((line) => line.trim())
-            .find((line) => line !== '' && !/^(`{3,}|~{3,})/.test(line)) ?? '';
-    const plain = first
-        .replace(/^#{1,6}\s+/, '')
-        .replace(/^[>*\-\s]+/, '')
-        .replace(/\*\*|__|`/g, '');
-    return plain.length > 48 ? `${plain.slice(0, 48)}…` : plain;
-}
-
-/**
- * `--- 系统: xxxxx ---`：checkpoint 式横线 + 一句摘要（用户 2026-12-10 指定格式）。
- *
- * 摘要优先取**出处**（`sourceLabelOf`：插件名 / 模块名 / 作业），没有出处才退回正文首行
- * —— 用户原话「这个是不是能改为出处，比如 plugin、module 等」。
- */
-function SystemLine({
-    source,
-    origin,
-    summary,
-}: {
-    source?: EventSource;
-    /** 错误归因（`ErrorFacts.origin` 的中文标签）：比「系统: bot」有信息量 */
-    origin?: string;
-    summary: string;
-}): React.JSX.Element {
-    const label = origin ?? sourceLabelOf(source);
-    return (
-        <Marker variant="separator" className="mt-1">
-            <MarkerContent className="max-w-[85%] text-center text-xs text-muted-foreground">
-                系统: {label ?? summaryOf(summary)}
-            </MarkerContent>
-        </Marker>
-    );
-}
-
-function EntryView({
-    entry,
-    chatId,
-    onStopBot,
-    retryText,
-}: {
-    entry: TimelineEntry;
-    chatId: string;
-    onStopBot?: (botId: string) => void;
-    /** 这一轮人说的话（重发用）；没有就不给重试按钮 */
-    retryText?: string;
-}) {
-    /** 模型名要查目录（`muse-spark-1.3-contributor` → 「Muse Spark 1.3 (Contributor)」） */
-    const providers = useProviders();
-    /** 本房间的 bot 显示名统一成 `bot`（见 chat-core 的 `botDisplayName`）—— 只订阅 bot 表 */
-    const bots = useBots();
-    if (entry.kind === 'notice') {
-        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        // 后台作业收口：带结构化事实的画卡片（run id / 状态 / 退出码 / 输出尾部）
-        if (entry.job !== undefined) return <JobCard view={jobViewOfNotice(entry.job, text)} />;
-        // 压缩两态：请求（要开始压缩了 + 可点开的指令原文）与结论卡（压了多少 / 摘要可展开）
-        if (entry.compact?.kind === 'request') return <CompactRequestCard notice={entry.compact} text={text} />;
-        if (entry.compact?.kind === 'result') return <CompactResultCard notice={entry.compact} />;
-        // 系统提示（2026-12-04 用户）：**不要画成 bot 消息**，也不是「一条细横线中间夹一句」
-        // —— 改成系统卡片：谁发的 + 时间 + 「源代码」，正文完整可读。
-        // 工作流的执行指令就落在这里，人要看的是「它到底说了什么」，不是一行灰字。
-        return <SystemNotice entry={entry} text={text} />;
-    }
-
-    // 系统身份发的消息（工作流的执行指令、控制动作）：**不是 bot 说话**，不画头像，
-    // 一律是系统卡片（用户 2026-12-04）
-    if (entry.author?.role === 'system') {
-        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        return <SystemNotice entry={entry} text={text} />;
-    }
-
-    if (entry.kind === 'error') {
-        /*
-         * 系统信息（2026-12-10 用户：「这种是系统信息，应该没有头像，只有 checkpoint 这种
-         * 特殊格式的系统卡需要一个特殊的横线分割」）。
-         *
-         * 之前它套着 bot 外壳（头像 + 名字 + 角色 + 可见性），读起来像「bot 说了句报错」；
-         * 可「模型目录里没有 xxx」不是某个 bot 说的话，是这一轮**没跑起来**的原因。
-         * 现在照 ai-elements base 的 checkpoint：一条横线 + 一句说明，点击看详情（title）。
-         * 重试按钮仍然只在底行（上一版这里还各挂一颗，失败时一屏两颗）。
-         */
-        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        const errorPart = entry.parts.find((part) => part.kind === 'error');
-        return (
-            <>
-                <SystemLine
-                    summary={text}
-                    {...(entry.source === undefined ? {} : { source: entry.source })}
-                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined
-                        ? { origin: ORIGIN_LABEL[errorPart.facts.origin] }
-                        : {})}
-                />
-                {/* 出错 ⇒ 下面挂的是**错误卡**（带机器码 / 归因 / HTTP / 原始）；不是一行文字了事 */}
-                <ErrorCard
-                    message={text}
-                    {...(errorPart?.kind === 'error' && errorPart.facts !== undefined ? { facts: errorPart.facts } : {})}
-                />
-            </>
-        );
-    }
-
-    if (entry.kind === 'typing') {
-        // 这条占位条目的**唯一作用**就是“有东西在跑”，具体的那一行已经搬到输入框上沿了
-        // （u104，2026-12-13）。这里留空：它的位置一换就会把状态行拽着跳，而那正是要修的事。
-        // 条目本身不能删 —— 时间线要靠它占住“这一轮还没结束”这个事实。
-        return null;
-    }
-
-    if (entry.kind === 'user') {
-        const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
-        return (
-            <Message align="end">
-                <MessageContent>
-                    {/* 附件在气泡**上方**（图比文字更该先看到）；
-                        只有附件没有正文时不出空气泡 —— 空 Bubble 会留一道边 */}
-                    <MessageAttachments
-                        {...(entry.attachments === undefined ? {} : { refs: entry.attachments })}
-                        read={(attachment) =>
-                            conversationOf(chatId).readAttachment?.(attachment) ??
-                            Promise.reject(new Error('当前后端不支持附件'))
-                        }
-                    />
-                    {/*
-                      * 人说的话走 `default`（`bg-primary` 实心）：
-                            2026-11-27 用户报「翻历史很难一眼看出哪些是我说的」。
-                            实测语义变量的亮度台阶 —— background 1.0 / muted·secondary·accent 0.967 /
-                            border 0.92 / tinted 0.93，彼此只差 0.03~0.07，白底上几乎同色，
-                            怎么调都「看不出」；只有 primary（0.21，暗色主题下 0.92）是真正的反差档。
-                            所以这里不再走浅色低档，直接实心（与 iMessage / WhatsApp 的用户气泡同理）。
-                      * 发送失败仍走 destructive（failed 才算；queued/delivering 不算：
-                      * 那时 bot 正在执行，界面上已经有执行中指示器，再标一次会重复）。
-                      * 全程语义 token，无 hex / 任意值。
-                      */}
-                    {text !== '' && (
-                        // variant 对齐 shadcn ai-elements base chat 的示例：人的气泡是 `muted` 浅色，
-                        // 靠**右对齐**区分「我说的」，不是靠一块实心深色（2026-12-10 用户对照 ~/git-ref）
-                        <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
-                            <BubbleContent className="whitespace-pre-wrap break-words">
-                                {/* `/skill:<名>` 就地渲染成 inline 技能块，hover 弹出信息卡（path / 正文） */}
-                                <UserMessageText text={text} skills={entry.skills} />
-                            </BubbleContent>
-                        </Bubble>
-                    )}
-                    <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
-                        {/* 回执（2026-12-03 用户）：chat 能发言就得让人知道话去了哪 ——
-                            「发给：dev」/「没有接收人」都在这一行，不让一句话看起来凭空消失。 */}
-                        {entry.receipt !== undefined && (
-                            <span title={entry.receipt.reason}>
-                                {entry.receipt.names.length > 0
-                                    ? `发给：${entry.receipt.names.join('、')}`
-                                    : (entry.receipt.reason ?? '没有接收人')}
-                            </span>
-                        )}
-                        {failed.length > 0 && (
-                            <span className="text-destructive">{failed.map((d) => `${d.name} 未送达`).join('、')}</span>
-                        )}
-                        <Time at={entry.at} />
-                        {/* 复制这条用户消息（2026-12-10 用户：「用户消息下面需要 copy 按钮」）。
-                            与 assistant 那边同一个 `CopyButton`（1.5s 的「已复制」反馈也在里头）。 */}
-                        {text !== '' && <CopyButton text={text} title="复制这条消息" />}
-                    </div>
-                </MessageContent>
-            </Message>
-        );
-    }
-
-    // assistant：头像 + 名字一行，内容按「连续同类块」渲染（与 astryx 面同一份 runsOf）
-    const runs = runsOf(entry.parts);
-    const copyable = plainTextOf(entry.parts);
-    // 续段（segment > 0）：同一条回复被人插话打断后接着写的后半段。不重复头像 / 名字 / 时间
-    // （否则看起来像 bot 说了两遍），只留小一号头像 + 一条淡的「继续」标记 —— 观感上就是
-    // 「说话被打断、接着往下说」。
-    const continuation = entry.segment !== undefined && entry.segment > 0;
-    return (
-        // 版式（2026-12-04 用户）：**头像 + 名字同一行，内容从下一行起**。
-        // 之前用 Message/MessageAvatar/MessageContent 的左右两栏，头像独占 26px 一列、
-        // 正文往里缩 —— 多 bot 的房间里左边缘整片空白，看不出层级。
-        <div className="group">
-            <div className="mb-1 flex items-center gap-1.5 text-xs">
-                <BotAvatar author={entry.author} chatId={chatId} size={continuation ? 16 : 20} />
-                {continuation ? (
-                    <>
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author === undefined
-                                ? 'bot'
-                                : botDisplayName(bots, entry.author.id, chatId, entry.author.name)}
-                        </span>
-                        <span className="text-muted-foreground opacity-70">↳ 接着上一条继续</span>
-                    </>
-                ) : (
-                    <>
-                        <span className="font-medium" style={{ color: entry.author?.color }}>
-                            {entry.author === undefined
-                                ? 'bot'
-                                : botDisplayName(bots, entry.author.id, chatId, entry.author.name)}
-                        </span>
-                        <span className="text-xs text-muted-foreground">
-                            <Time at={entry.turn?.startedAt ?? entry.at} />
-                        </span>
-                        {/*
-                         * 这一条回复是哪个模型跑的（2026-12-05 用户要求）。
-                         *
-                         * 为什么必须可见：刚出过「换了模型没生效」—— 配置里改了、会话还跑老的，
-                         * 界面上看不出区别，只能事后猜。把**实际生效**的 modelKey 贴在名字这一行，
-                         * 一眼就能对账。数据来自服务端 `turn.end`（不是前端猜的配置值）。
-                         * 老数据没记模型名 → 不画占位，省得让人以为「用的就是未设置」。
-                         */}
-                        {entry.turn?.modelKey !== undefined && entry.turn.modelKey !== '' && (
-                            <span
-                                className="shrink-0 rounded border border-border px-1 font-mono text-[10px] text-muted-foreground"
-                                title={`这一轮实际用的模型：${entry.turn.modelKey}`}
-                            >
-                                {modelLabel(providers, entry.turn.modelKey)}
-                            </span>
-                        )}
-                        {copyable !== '' && (
-                            // 悬停才浮现：常驻的复制按钮会让每条回复都多一行视觉噪音
-                            <CopyButton
-                                text={copyable}
-                                className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
-                            />
-                        )}
-                    </>
-                )}
-            </div>
-            <div className="min-w-0">
-                <RunsView runs={runs} chatId={chatId} live={entry.waiting === true} {...(retryText === undefined ? {} : { retryText })} />
-                {entry.stopNote !== undefined && (
-                    // 「被停止」是**提示不是错误**：不用 destructive、不单独成条，
-                    // 就贴在发言下面一行（微信「发送失败」那种位置感）。详情（对上游的影响）放 title。
-                    <div
-                        className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                        title={entry.stopNote.text}
-                    >
-                        <Square className="size-3 shrink-0" />
-                        <span>已按你的停止中止</span>
-                        <Time at={entry.stopNote.at} />
-                    </div>
-                )}
-                {/* 轮次最下面一行：运行中「正在调用 bash… 44s / 已用 2m44s」，结束换成结算
-                    （`EndFooterLine` 的「这一轮是怎么停的」已并进 TurnFooter 的 settle 标签，
-                    见 `chat-core/end-footer` 的 `endFooterOf`） */}
-                <TurnFooter
-                    entry={entry}
-                    chatId={chatId}
-                    {...(retryText === undefined ? {} : { retryText })}
-                />
-            </div>
-        </div>
-    );
-}
-
-/**
- * 消息列表单独 memo：输入框每敲一个字都会让 Surface 重渲染，
- * 但整棵消息树（含 Markdown 解析）不该跟着重算 —— 不 memo 的话长会话里输入会明显卡。
- */
-const MessageList = React.memo(function MessageList({
-    entries,
-    chatId,
-    onStopBot,
-    locate,
-}: {
-    entries: readonly TimelineEntry[];
-    chatId: string;
-    onStopBot?: (botId: string) => void;
-    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
-    locate?: { itemId: string; seq: number } | undefined;
-}) {
-    // **只有最后一条用户消息**是锚点。之前写的是「每条 user 都是」，126 条消息的会话里就有
-    // 37 个锚点 —— 组件的锚点解析（取可见区内最后一个）在这种密度下会把初始位置定到最上面，
-    // 于是进房间 / 发完消息就停在历史顶部（用户报的「自动滚到最上面」）。
-    // 语义上锚点本来也该是「当前这一轮的起点」，历史回合没有资格当参考系。
-    // 每条 bot 条目「重发这一轮」要发的那句话（往前最近一条人话）。
-    // 一次算全表：retryTextOf 是 O(n)，逐条算就是 O(n²)，长会话里会卡输入。
-    // 跨房间跳转：到这边之后滚到来源那条（一次性；找不到就等渲染几帧再试）
-    /** 上一次执行过的外部 locate 序号（同一 seq 不重复滚） */
-    const lastLocateSeq = React.useRef(-1);
-    React.useEffect(() => {
-        const pending = takeLocate(chatId);
-        const external =
-            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
-        if (locate !== undefined) lastLocateSeq.current = locate.seq;
-        const itemId = pending ?? external;
-        if (itemId === undefined) return;
-        const attempt = (tryCount: number): void => {
-            const key = entries.find((entry) => entry.itemIds?.includes(itemId))?.key;
-            const element =
-                key === undefined
-                    ? undefined
-                    : [...document.querySelectorAll<HTMLElement>(`[data-message-id="${key}"]`)].find(
-                          (candidate) => candidate.getClientRects().length > 0,
-                      );
-            if (element === undefined) {
-                if (tryCount < 6) window.setTimeout(() => attempt(tryCount + 1), 120);
-                return;
-            }
-            element.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            element.classList.add('ring-2', 'ring-sky-400');
-            window.setTimeout(() => {
-                element.classList.remove('ring-2', 'ring-sky-400');
-            }, 1600);
-        };
-        attempt(0);
-    }, [chatId, entries, locate?.seq]);
-
-    const retryTexts = React.useMemo(() => {
-        const map = new Map<string, string>();
-        let lastUser: string | undefined;
-        for (const entry of entries) {
-            if (entry.kind === 'user') {
-                const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('').trim();
-                lastUser = text === '' ? undefined : text;
-                continue;
-            }
-            if (lastUser !== undefined) map.set(entry.key, lastUser);
-        }
-        return map;
-    }, [entries]);
-
-    const lastUserKey = React.useMemo(() => {
-        for (let index = entries.length - 1; index >= 0; index -= 1) {
-            if (entries[index]!.kind === 'user') return entries[index]!.key;
-        }
-        return undefined;
-    }, [entries]);
-
-    const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
-        const conversation = conversationOf(chatId);
-        const fenceAction = fenceActionSender(chatId);
-        const readAttachment = conversation.readAttachment;
-        return {
-            loadReasoning: (botId, turn) =>
-                fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`).then((response) =>
-                    response.ok ? response.text() : Promise.reject(new Error('no')),
-                ),
-            loadToolOutput: async ({ id, bytes }) => {
-                const url = `/api/tool-output?call=${encodeURIComponent(id)}`;
-                if ((bytes ?? 0) > 2 * 1024 * 1024) {
-                    window.open(url, '_blank', 'noopener');
-                    return '[原文超过 2 MB，已在新窗口打开]';
-                }
-                return (await fetch(url)).text();
-            },
-            ...(readAttachment === undefined
-                ? {}
-                : { readAttachment: (ref: AttachmentRef) => readAttachment(ref) }),
-            ...(fenceAction === undefined ? {} : { fenceAction }),
-            Markdown: ChatViewMarkdown,
-            MessageAttachments,
-            JobCard,
-            CompactResultCard,
-        };
-    }, [chatId]);
-
-    return (
-        <ChatViewProvider ports={chatViewPorts}>
-        <>
-            {entries.map((entry) => (
-                // 最后一条用户消息当锚点：新问题落在顶部、回复在它下面流式长出
-                <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
-                    {/* data-message-id：账本条目上的「来自哪句话」靠它滚过来（见 askJump.ts::jumpToMessage） */}
-                    <div data-message-id={entry.key}>
-                        {/* 跨房间消息：标明来源房间并可跳过去（`post_message`） */}
-                        {entry.origin !== undefined && <OriginTag origin={entry.origin} />}
-                        <EntryView
-                            entry={entry}
-                            chatId={chatId}
-                            {...(onStopBot === undefined ? {} : { onStopBot })}
-                            {...(retryTexts.get(entry.key) === undefined ? {} : { retryText: retryTexts.get(entry.key)! })}
-                        />
-                    </div>
-                </MessageScrollerItem>
-            ))}
-        </>
-        </ChatViewProvider>
-    );
-});
-
-/**
- * 视口 + 内容。必须在 MessageScrollerProvider 内部才拿得到 useMessageScroller。
- *
- * 「跳到某条待答卡」以前靠窗口化的 reveal（先把那条纳入窗口再闪一下）；
- * 现在直接 scrollToMessage —— 消息全在 DOM 里，不需要先让它存在。
- */
-function ThreadViewport({
-    entries,
-    chatId,
-    onStopBot,
-    locate,
-    olderHint,
-}: {
-    entries: readonly TimelineEntry[];
-    chatId: string;
-    onStopBot?: (botId: string) => void;
-    /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次（工作流左栏点卡片用，2026-12-04） */
-    locate?: { itemId: string; seq: number } | undefined;
-    /**
-     * 「还有更早的消息」那条按钮：**放进滚动内容第一条**（不是列表上方的常驻条）——
-     * 只有翻到顶上才看得见（用户 2026-12-09）。
-     */
-    olderHint?: React.ReactNode;
-}) {
-    const scroller = useMessageScroller();
-
-    React.useEffect(() => {
-        registerAskJumper('shadcn', (askId) => {
-            const hit = entries.find((entry) =>
-                entry.parts.some((part) => part.kind === 'ask' && part.request.askId === askId),
-            );
-            if (hit !== undefined) scroller.scrollToMessage(hit.key, { align: 'center' });
-            flashAskCardWhenRendered(askId);
-        });
-        return () => registerAskJumper('shadcn', undefined);
-    }, [entries, scroller]);
-
-    return (
-        <MessageScrollerViewport
-            role="log"
-            aria-live="polite"
-            aria-relevant="additions text"
-            preserveScrollOnPrepend
-            /* 左右留白**与输入框同宽**（2026-12-13 用户：「和文本输入框对齐一致」，输入区是 px-4）；
-               纵向仍留一点，避免首条贴住区域头 */
-            className="px-4 py-4"
-        >
-            <MessageScrollerContent>
-                {entries.length === 0 ? null : olderHint}
-                {entries.length === 0 ? (
-                    <div className="mt-16 text-center text-sm text-muted-foreground">
-                        还没有消息。发一句，或 @ 一个 bot。
-                    </div>
-                ) : (
-                    <MessageList entries={entries} chatId={chatId} onStopBot={onStopBot} />
-                )}
-            </MessageScrollerContent>
-        </MessageScrollerViewport>
-    );
-}
 
 /** @ 候选浮层：键盘可达（上下选、Enter/Tab 确认、Esc 关），鼠标也能点 */
 /**
@@ -1518,6 +934,50 @@ export function ShadcnSurface({
     const conversation = conversationOf(targetId);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
 
+    const providers = useProviders();
+    const bots = useBots();
+    const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
+        const fenceAction = fenceActionSender(targetId);
+        return {
+            authorName: (author) =>
+                author === undefined ? 'bot' : botDisplayName(bots, author.id, targetId, author.name),
+            modelLabel: (modelKey) => modelLabel(providers, modelKey),
+            originLabel: (origin) => ORIGIN_LABEL[origin],
+            loadReasoning: (botId, turn) =>
+                fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`).then((response) =>
+                    response.ok ? response.text() : Promise.reject(new Error('no')),
+                ),
+            loadToolOutput: async ({ id, bytes }) => {
+                const url = `/api/tool-output?call=${encodeURIComponent(id)}`;
+                if ((bytes ?? 0) > 2 * 1024 * 1024) {
+                    window.open(url, '_blank', 'noopener');
+                    return '[原文超过 2 MB，已在新窗口打开]';
+                }
+                return (await fetch(url)).text();
+            },
+            readAttachment: (ref) =>
+                conversation.readAttachment?.(ref) ?? Promise.reject(new Error('当前后端不支持附件')),
+            ...(fenceAction === undefined ? {} : { fenceAction }),
+            takeLocate,
+            registerAskJumper: (jumper) => {
+                registerAskJumper('shadcn', jumper);
+                return () => registerAskJumper('shadcn', undefined);
+            },
+            flashAskCard: flashAskCardWhenRendered,
+            Markdown: ChatViewMarkdown,
+            MessageAttachments,
+            JobCard,
+            CompactResultCard,
+            ErrorCard,
+            AskCard,
+            UserMessageText,
+            BotAvatar,
+            ScopeBadge,
+            OriginTag,
+            RetryButton,
+        };
+    }, [targetId, providers, bots, conversation]);
+
     // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）
     const stopBot = React.useCallback((botId: string) => conversation.stop(botId), [conversation]);
 
@@ -1622,6 +1082,7 @@ export function ShadcnSurface({
             </button>
         ) : null;
     const inner = (
+        <ChatViewProvider ports={chatViewPorts}>
         <div className="flex min-h-0 flex-1 flex-col">
             {state.error !== undefined && state.error !== '' && (
                 <ErrorBar error={state.error} onRetry={conversation.reload} />
@@ -1722,6 +1183,7 @@ export function ShadcnSurface({
                 }
             />
         </div>
+        </ChatViewProvider>
     );
 
     return inner;

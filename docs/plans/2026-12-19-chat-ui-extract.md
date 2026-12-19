@@ -98,3 +98,15 @@ diff -u /tmp/legacy.txt /tmp/shared.txt
 - **legacy 适配**：`Surface.tsx` 删除原实现并 import 共享件；`MessageList` 用 `ChatViewProvider` 注入 diy2 端口（`/api/reasoning`、`/api/tool-output`、`conversation.readAttachment`、fenceAction、Markdown/MessageAttachments/JobCard/CompactResultCard）；`TraceLedger` / `displayRuns.test` import 改共享出口。
 - **验证**：`./sha.sh check all` exit 0；entity-chat 全量 446 tests 绿（含 displayRuns/yaml）；agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = 0 行，展开过程组（思考行 / bash 行）与 console 0 error 正常；demo 5350 重建通过。
 - **下一步（u63-b）**：搬 `EntryView / RunsView / MessageList / ThreadViewport / SystemNotice / SystemLine / ErrorBox / TurnFooter` 等更大的渲染树；共享面 / demo 适配 ports 后接同一组件（u64）。
+
+## 6. u63-b · 重构提取第二刀（2026-12-19）
+
+把大件渲染树继续从 legacy `Surface.tsx` 原样搬进 `agent-ui-shadcn/src/chat-view/`：
+
+- `ports.tsx`：`ChatViewPorts` 扩到覆盖整棵消息树 —— `modelLabel / authorName / originLabel / takeLocate / registerAskJumper / flashAskCard` 回调 + `ErrorCard / AskCard / UserMessageText / BotAvatar / ScopeBadge / OriginTag / TurnFooter / RetryButton` 组件槽。
+- `entry.tsx`（新）：搬 `ErrorBox / RunsView / RawItemsContext / SystemNotice / summaryOf / SystemLine / EntryView`（代码原样；域组件/文案走 ports；`CompactRequestCard/CompactResultCard` 直接用共享卡）。
+- `message-list.tsx`（新）：搬 `MessageList / ThreadViewport`（锚点 / retryTexts / locate / ask 跳转注册 / olderHint 全原样）。
+- `turn-footer.tsx`（新）：搬 `TurnFooter`（结算行 + 结论复制/查看）；entity-chat `components/TurnFooter.tsx` 变薄 wrapper（注入 legacy RetryButton，保留测试直接渲染）。
+- `Surface.tsx`：删这一整段原实现（-600 行），只留 `ShadcnSurface` 壳 + `Composer/PlusMenu/MentionMenu` + `fenceActionSender`/`ChatViewMarkdown`；壳里建 `chatViewPorts`（providers/bots/conversation/fetch 端点/组件槽）并用 `<ChatViewProvider>` 包住消息区。
+- **验证**：`./sha.sh check all` exit 0（ui-token 两处 legacy 同款任意值带 `ui-token-ok` 注释）；entity-chat 全量 446 tests 绿、agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = **0 行**，展开过程组/思考行/结论按钮正常，console 0 error；demo 5350 重建通过 200。
+- **剩余（u63-c / u64）**：`Composer / PlusMenu / MentionMenu` 还没搬（仍留在 Surface）；共享面 (`Diy2AgentSurface`) 与 demo 还没接 chat-view 的 ports；搬完后删摘抄版渲染。

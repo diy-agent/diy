@@ -2,8 +2,11 @@
 //
 // 渲染件（ProcessGroup / ReasoningBlock / ToolText / ToolRow）与纯函数（runsOf / displayOf /
 // format / yaml）原样搬来；域 IO 与域组件经 ChatViewPorts 注入（legacy / 共享面 / demo 各自适配）。
+export * from './entry';
 export * from './format';
+export * from './message-list';
 export * from './ports';
 export * from './process';
 export * from './shared';
+export * from './turn-footer';
 export * from './yaml';
