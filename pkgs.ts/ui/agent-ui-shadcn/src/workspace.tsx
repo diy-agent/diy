@@ -118,7 +118,9 @@ export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
                     {viewContent}
                 </div>
             ) : chatSlot !== undefined ? (
-                <div className="min-h-0 flex-1 overflow-hidden">{chatSlot}</div>
+                // 必须是 flex 容器：chatSlot（ChatViewSurface）自己带 flex-1，放进 block 里 flex-1 失效
+                // ⇒ 长历史会把它撑到内容高度、把输入框挤出窗口外（u65）。
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chatSlot}</div>
             ) : (
                 <AgentChatShadcn {...chat} className="min-h-0 flex-1" />
             )}

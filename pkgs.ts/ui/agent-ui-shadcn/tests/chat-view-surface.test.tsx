@@ -156,5 +156,7 @@ describe('AgentChatWorkspace 的 chat 槽位', () => {
         expect(html).toContain('data-custom-chat');
         expect(html).not.toContain('agent-chat-shadcn');
         expect(html).toContain('data-workspace-side');
+        // u65：chat 槽位容器必须是 flex（否则 ChatViewSurface 的 flex-1 失效，长历史把输入框挤出窗口）
+        expect(html).toContain('flex min-h-0 flex-1 flex-col overflow-hidden');
     });
 });

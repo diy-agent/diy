@@ -134,3 +134,12 @@ diff -u /tmp/legacy.txt /tmp/shared.txt
   - Playwright demo 5350：首屏 0 error；发「echo 你好」→ 用户消息 +「执行了 1 步 · 思考 1 段」过程组 + 回复「你好」，发送后草稿清空，console 0 error。
 - **对照地址**：lab http://127.0.0.1:58454/project/diy （legacy） / http://127.0.0.1:58454/project/diy?surface=shared （共享面，均是 diy2 lab 数据根 dev 服务）；demo http://127.0.0.1:5350/ 。
 - **剩余**：默认面仍 legacy（u59 口径：验收后再谈切默认）；`AgentChatShadcn` 仍被迁移页（MigrationScreen）使用，不在共享面/demo 路径上；共享面在 `bar=self` 传 views 时的「执行」tab 仍用 Diy2TraceView（与 legacy TraceLedger 同源）。
+
+### 补修 u65（2026-12-19）：共享面长历史把输入框挤出窗口
+
+- 原因：`AgentChatWorkspace` 的 `chat` 槽位包在 block 容器（`min-h-0 flex-1 overflow-hidden`）里，
+  而 `ChatViewSurface` 根是 `flex min-h-0 flex-1 flex-col` —— `flex-1` 在 block 父级下不生效，
+  长历史把整块撑到内容高度（实测编辑器 top≈169753px、视口 800），又被外层 overflow-hidden 裁掉。
+- 修：槽位容器改成 flex（`flex min-h-0 flex-1 flex-col overflow-hidden`），消息区内部滚动、输入框固定可见。
+- 复测（Playwright，lab 58454 `/project/diy?surface=shared`，1280×800）：编辑器 top=711/bottom=751 在视口内；
+  `[role=log]` scrollHeight 1819 / clientHeight 643 可内部滚动；输入框可正常键入；legacy `/project/diy` 与 shared innerText 仍完全一致（992 字）、console 0 error；新增 SSR 回归断言（workspace chat 槽位 class）。
