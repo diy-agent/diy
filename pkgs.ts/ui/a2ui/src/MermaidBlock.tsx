@@ -10,6 +10,8 @@
 
 import * as React from 'react';
 
+import { MediaZoom } from '@diy-agent/ui-shadcn';
+
 export function MermaidBlock({
     code,
     fallback,
@@ -85,12 +87,25 @@ export function MermaidBlock({
         );
     }
 
+    // 双击打开放大浮层（半屏 + 可拖高度 + 缩放）：同一份 SVG 放进浮层里再画一次
+    const zoomContent = (
+        <div
+            className="flex h-full w-full items-center justify-center [&_svg]:h-auto [&_svg]:max-h-full [&_svg]:max-w-full"
+            dangerouslySetInnerHTML={{ __html: svg }}
+        />
+    );
     return (
-        <div className="my-2 overflow-x-auto rounded-lg border border-border bg-card p-3" data-slot="mermaid-block">
+        <MediaZoom as="div" title="Mermaid 图" content={zoomContent}>
             <div
-                className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
-                dangerouslySetInnerHTML={{ __html: svg }}
-            />
-        </div>
+                className="my-2 overflow-x-auto rounded-lg border border-border bg-card p-3"
+                data-slot="mermaid-block"
+                title="双击放大查看"
+            >
+                <div
+                    className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
+                    dangerouslySetInnerHTML={{ __html: svg }}
+                />
+            </div>
+        </MediaZoom>
     );
 }

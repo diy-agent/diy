@@ -25,7 +25,7 @@ import {
     type AgentMentionCandidate,
     type AgentTimelineEntry,
 } from '@diy-agent/agent-ui';
-import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
+import { Badge, Bubble, BubbleContent, Button, Input, MediaZoom, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
 
 import { MessageAttachments } from './attachments';
 import { BotAvatar, ChatTime } from './bot-avatar';
@@ -245,6 +245,30 @@ export function ShadcnMarkdown({ text }: { text: string }): ReactNode {
                         <th className="border border-border px-1.5 py-1 text-left font-medium">{children}</th>
                     ),
                     td: ({ children }) => <td className="border border-border px-1.5 py-1">{children}</td>,
+                    // 嵌入图片：双击打开放大浮层（与 diy2 的 Markdown img 同一套）
+                    img: ({ src, alt, title }) => {
+                        if (src === undefined) return null;
+                        return (
+                            <MediaZoom
+                                title={title ?? alt ?? '图片'}
+                                content={
+                                    <img
+                                        src={src}
+                                        alt={alt ?? ''}
+                                        className="rounded-md object-contain"
+                                        draggable={false}
+                                    />
+                                }
+                            >
+                                <img
+                                    src={src}
+                                    alt={alt ?? ''}
+                                    title={title}
+                                    className="my-1 max-w-full rounded-md border border-border"
+                                />
+                            </MediaZoom>
+                        );
+                    },
                 }}
             >
                 {text}

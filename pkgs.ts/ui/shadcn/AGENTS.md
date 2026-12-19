@@ -6,6 +6,7 @@
 ## 内容
 
 - `src/components/ui/*.tsx` —— 来自 shadcn registry 的 `base-nova` 风格（Base UI 原语 `@base-ui/react`），22 个
+- `src/components/media-zoom.tsx` —— 媒体放大查看浮层（双击半屏 + 拖高度 + 滚轮/按钮缩放；图片与 mermaid 共用）。**不是 registry 组件**，所以放在 `components/` 而不是 `components/ui/`（后者要能被 CLI 重跑覆盖）
 - `src/lib/cn.ts` —— `clsx` + `tailwind-merge`
 - `src/styles.css` —— 23 个语义变量（`--background` / `--ring` / `--border` …）+ `@theme inline` 映射 + Border 基线
 - `components.json` —— 记录风格（`base-nova`），供 CLI 与后来人对照

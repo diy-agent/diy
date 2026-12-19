@@ -26,6 +26,7 @@ import {
     CodeBlockHeader,
     CodeBlockLine,
     CodeBlockTitle,
+    MediaZoom,
     useHighlightedCode,
 } from '@diy-agent/ui-shadcn';
 import { RequirementRefChip } from './RequirementRefChip';
@@ -187,14 +188,29 @@ export const Markdown = React.memo(function Markdown({
                     td: ({ children }) => <td className="border border-border px-2 py-1">{children}</td>,
                     hr: () => <hr className="my-3 border-border" />,
                     // 宿主刻意不引 Tailwind preflight，img 没有缺省约束 —— 一张大图会直接把气泡撑开
-                    img: ({ src, alt, title }) => (
-                        <img
-                            src={src}
-                            alt={alt ?? ''}
-                            title={title}
-                            className="my-1.5 max-w-full rounded-md border border-border"
-                        />
-                    ),
+                    img: ({ src, alt, title }) => {
+                        if (src === undefined) return null;
+                        return (
+                            <MediaZoom
+                                title={title ?? alt ?? '图片'}
+                                content={
+                                    <img
+                                        src={src}
+                                        alt={alt ?? ''}
+                                        className="rounded-md object-contain"
+                                        draggable={false}
+                                    />
+                                }
+                            >
+                                <img
+                                    src={src}
+                                    alt={alt ?? ''}
+                                    title={title}
+                                    className="my-1.5 max-w-full rounded-md border border-border"
+                                />
+                            </MediaZoom>
+                        );
+                    },
                 }}
             >
                 {safe}
