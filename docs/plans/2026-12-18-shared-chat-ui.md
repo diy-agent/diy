@@ -123,3 +123,39 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - 修：`agent-adapter` 的 subscribe 过滤 `item.type==='chat' && author.role==='human'`（runtime 自己会造 `u-<runId>`）；`createBotRuntimeAgentStore({resolve})` → `load` = `actor.items()` 映射、`append` no-op；diy2 `createAgentService` 传上它。
 - lab 58454 重测：`/project/diy?surface=shared&client=http` → 历史 3 条目（旧消息 + 过程组 + 回复）直接出现；再发 `pwd` → 只有 **1** 个「pwd」用户条目、回复 `/Users/ccc/git/diy/diy`、console 0 error。
 - 又一条域差异（待补）：diy2 的 **结论项** `c-<turnId>-<botId>`（`publishConclusion` 的 chat item、无 author）与最后一条 `msg-*#1` 文本相同 → 共享 turns 分组下把两处都画出来（回复文字重复）；diy2 默认面怎么处理它待对照（可能跳过无 author 的 chat 或按 conclusion 行渲染）。
+
+## u58 · 继续分离公共组件（未验收不合 main）
+
+> 用户 2026-12-19：继续对接和分离出公共组件，并提供 demo 对齐；**未验收的不要合 main**。
+
+### 第一刀 · @ 提及补全进公共 composer（feat/18-shared-mentions）
+
+- **纯逻辑进 api 包**：`@diy-agent/agent-ui` 新增 `src/mention.ts`（`AgentMentionCandidate` + `mentionQuery / filterMentionCandidates / completeMention / moveActive / mentionNamesOf`；与 chat-core mention.ts 同一套规则），5 个单测。
+- **皮肤接上**：`AgentComposerShadcn` 新增 props `mentions` / `onMentionsChange` —— 输入 `@` 弹候选菜单（颜色点 / owner 标记 / 没匹配提示），↑↓ / Enter / Tab / Esc（优先于 slash 菜单），选中把末尾 `@query` 补成 `@name `；草稿变化时回调「当前 @ 了谁」。
+- **主 app 对接**：`Diy2AgentSurface` 缺省候选取 `useMentionCandidates(chatId)`，缺省回调把名字映射成 id 写进 diy2 的 `setComposerMentions(chatId, ids)` 通道（`AgentChatWorkspace` 透传）。
+- **demo 对齐**：`apps/agent-demo` 传单 bot 候选 `[{id:'demo-bot', name:'演示助手', color, isOwner}]`，底栏显示「发给：…」指示器（与主 app 的 @ 对象指示同一形态）。
+- **实测**：demo 5350（worktree）输入 `@` → 菜单「演示助手 owner」→ Enter → 输入框 `@演示助手 ` + 底栏「发给：演示助手」；diy2 lab 58454 `/project/diy` 共享面输入 `@` → 菜单「diy owner」→ Enter → `@diy`；两边 console 0 error。
+- **下一步（u58 后续，未做）**：附件（粘贴/拖拽/缩略图行 + AgentClient 上传口）→ LiveStatusLine / loadMore / 重试按钮（turns 外壳槽位）。
+
+### 第二刀 · 附件进公共 composer（feat/18-shared-mentions 追加提交）
+
+- **协议 / 客户端**：`AgentAttachmentRef` 补可选 `displayName / bytes / kind`（让 diy2 的 AttachmentRef 直接结构兼容，原对象透传不搬字）；`AgentClient` 加可选 `putAttachment` / `readAttachment`（缺 = 不支持附件）；`AgentProvider.send(text, attachments?)` 把 refs 带进 `user.message`；`AgentChatSlots.composer` 的 `send` 同步加参数；`useComposer` 加 `allowEmptySubmit`（空正文 + 有附件可发）。
+- **公共附件层**：`agent-ui-shadcn/src/attachments.tsx` —— `useComposerAttachments({ putAttachment?, resetKey })` / `AttachmentsRow` / `MessageAttachments`（图：url 直接显示或按需 read + 缓存；非图：文件条）、归一函数 `attachmentLabelOf / attachmentSizeOf / attachmentKindOf`。
+- **公共 composer / chat**：`AgentComposerShadcn` 接 `uploadAttachment / attachmentsKey`（粘贴 / 拖拽 / 文件选择 → 缩略图行 / 上传中 / 移除 / 错误提示；加号菜单「添加附件」+ 技能；无上传口 = 禁用）；`AgentChatShadcn` 从 `useAgentContext().client` 自动取 put/read 并渲染气泡 `data.attachments`。
+- **diy2 对接**：`createDiy2AgentClient` 挂 `putAttachment / readAttachment`（conversation 有才挂）+ `user.message` 附件透传 `conversation.send(text, refs)`；entity-chat 的 `useComposerAttachments` / `AttachmentsRow` 改为薄适配层（逻辑在公共包）。
+- **修掉一个共享 composer 老 bug**：`ComposerEditor` 的 ChangePlugin 把内联 onChange 放进 useCallback 依赖，每次渲染都重跑初始同步 → 点加号菜单刚开就被关掉；改成 ref 存最新 onChange，初始同步只在挂载跑一次。
+- **实测**：demo 5350 加号菜单「添加附件（不支持）」disabled（mock/http 无上传口）；diy2 lab 58454 `/project/diy` 共享面加号菜单「添加附件」可点 → 选 `/tmp/mxt-test.png` → 缩略图行 → 输入「看这张图」发送 → 待发行清空、气泡里 `<img src="data:image/png;base64,…">`（readAttachment 拉回），console 0 error。
+- **未做（u58 剩余）**：LiveStatusLine / loadMore / 重试按钮 / 工作方式 chip / 通知/回执域槽位。
+
+## u59 · 纠偏：默认聊天面回到 legacy（2026-12-19）
+
+> 用户反馈：对话显示格式漂移成问题代码（对照未重启 prod 的正确格式）；查历史（`git log`）定位。
+
+- **根因**：#1113 把聊天页默认切到了共享面（`apps/diy2/src/workbench/pages.tsx` 的 `sharedSurfaceOn()` 默认 true、`?surface=legacy` 回退）。但共享面（`AgentChatWorkspace` + `Diy2AgentSurface`）是**新写的简化渲染**，尚未补齐 legacy `ShadcnSurface` 的显示细节 → 默认页格式漂移。legacy `Surface.tsx` 本身没有被改坏（git diff 确认 #1108–#1114 未动它）。
+- **修复**：`sharedSurfaceOn()` 收回 opt-in —— 默认 false（走 legacy `ShadcnSurface`），只有 `?surface=shared` 才挂共享面；`App.tsx` 的 `surface` 注释同步。lab 58454 已热更新：默认 `/project/diy` 回到「发给：bot / 模型 chip DeepSeek V4.1 Flash · gh@commandcode / 执行步骤『执行了 1 步 · 思考 2 段』展开=思考行+bash 行 / 结论复制·查看按钮 / 结束于 08:57」，console 0 error。
+- **共享面还欠的 parity（补齐并验收前不切默认）**：
+  1. bot 头部：名字应按 `botDisplayName`（显示 `bot` 而非 `author.name=diy`）；缺本轮实际模型 chip（`turn.modelKey` → `modelLabel`）
+  2. 用户消息：缺回执「发给：bot」/ 未送达提示 / `/skill:` inline 引用
+  3. 过程组：legacy 是 `TraceCollapsible`（ListTreeIcon + summary + 展开后左侧竖线里逐行 `ReasoningBlock` 思考行 / `ToolRow` 工具行：图标 + cwd:意图 + 耗时 + 失败徽标 / CompactResultCard，运行中默认展开）；共享面只是 `<details><summary>` 平铺简化 `Diy2ReasoningCard`（思考（N 字））/ `Diy2ToolCard`（JSON 大块），缺图标、单行折叠、running/failed 状态，且分组拆成两个（「思考 1 段」+「执行了 1 步 · 思考 1 段」）
+  4. 结算行：缺「复制这一轮的结论正文 / 看这一轮的结论正文」按钮、`结束于 HH:MM`、工具次数与步骤口径、tone 颜色 / detail tooltip（legacy `TurnFooter` + `settleFactsOf`）
+  5. 缺 LiveStatusLine（运行中状态行）/ RetryButton（失败重试）/ loadMore（truncated 提示）/ 接收人回执等

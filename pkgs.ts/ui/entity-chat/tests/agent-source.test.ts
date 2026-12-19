@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ConversationState, Item } from '@diy-agent/chat-core';
+import type { AttachmentRef, ConversationState, Item } from '@diy-agent/chat-core';
 
 import {
     createDiy2AgentClient,
@@ -305,15 +305,50 @@ describe('createDiy2AgentClient：AgentClient（snapshot / post / watch / cancel
         await expect(
             client.post({ threadId: 'c1', command: { type: 'ask.answer', askId: 'a1', answer: {} } }, () => {}),
         ).rejects.toThrow(/没有注入 answerAsk/);
-        await expect(
-            client.post(
-                {
-                    threadId: 'c1',
-                    command: { type: 'user.message', text: '带附件', attachments: [{ id: 'a1' }] },
-                },
-                () => {},
-            ),
-        ).rejects.toThrow(/附件/);
+    });
+
+    it('附件：带 attachments 的 user.message 透传 source.send；putAttachment / readAttachment 挂客户端', async () => {
+        const stateRef = { current: state() };
+        const send = vi.fn(async (_text: string, _attachments?: unknown) => {});
+        const ref = {
+            id: 'att-1',
+            displayName: '图.png',
+            mime: 'image/png',
+            bytes: 12,
+            kind: 'image',
+        } as unknown as AttachmentRef;
+        const putAttachment = vi.fn(async () => ref);
+        const readAttachment = vi.fn(async () => ({ base64: 'AA==', mime: 'image/png' }));
+        const source = {
+            get: () => stateRef.current,
+            subscribe: () => () => {},
+            send,
+            stop: () => {},
+            cancel: () => {},
+            putAttachment,
+            readAttachment,
+        };
+        const client = createDiy2AgentClient({ conversation: () => source }, 'c1');
+        expect(client.putAttachment).toBeTypeOf('function');
+        expect(client.readAttachment).toBeTypeOf('function');
+        const input = { bytes: new Uint8Array([1]), name: '图.png', mime: 'image/png', source: 'pick' as const };
+        const uploaded = await client.putAttachment!(input);
+        expect(uploaded).toBe(ref);
+        expect(putAttachment).toHaveBeenCalledWith(input);
+        await client.readAttachment!(uploaded);
+        expect(readAttachment).toHaveBeenCalledWith(ref);
+        await client.post(
+            { threadId: 'c1', command: { type: 'user.message', text: '', attachments: [uploaded] } },
+            () => {},
+        );
+        expect(send).toHaveBeenCalledWith('', [uploaded]);
+    });
+
+    it('没有 putAttachment / readAttachment 的会话源 → 客户端不挂附件方法（UI 自动禁用入口）', () => {
+        const fake = fakeSource({ current: state() });
+        const client = createDiy2AgentClient({ conversation: () => fake.source }, 'c1');
+        expect(client.putAttachment).toBeUndefined();
+        expect(client.readAttachment).toBeUndefined();
     });
 
     it('watch：会话源变化 → 对账出 item 事件（同 id 再变再发）', () => {

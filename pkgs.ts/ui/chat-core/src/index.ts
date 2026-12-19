@@ -76,6 +76,7 @@ export {
     type AskQuestion,
     type AskQuestionAnswer,
     type AskRequest,
+    type AttachmentRef,
     type Author,
     type Bot,
     type Capabilities,

@@ -48,7 +48,14 @@ export interface AgentAttachmentRef {
     name?: string;
     mime?: string;
     size?: number;
+    /** 可直接展示的 URL（本地预览 / 远端） */
     url?: string;
+    /** 原名（宿主 ref 用 displayName 时同名保留；缺省看 name） */
+    displayName?: string;
+    /** 字节数（宿主 ref 用 bytes 时同名保留；缺省看 size） */
+    bytes?: number;
+    /** 语义类别（image = 可预览图片；缺省按 mime 判） */
+    kind?: string;
 }
 
 // ── 向用户提问（human-in-the-loop）───────────────────────────────

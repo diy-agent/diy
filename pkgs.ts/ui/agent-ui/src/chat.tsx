@@ -14,6 +14,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type {
     AgentAskAnswer,
     AgentAskRequest,
+    AgentAttachmentRef,
     AgentItem,
     AgentSkillRef,
     AgentStepInfo,
@@ -50,7 +51,11 @@ export interface AgentChatSlots {
     /** 压缩条目（type === 'compact'） */
     compact?(props: { item: AgentItem }): ReactNode;
     /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
-    composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
+    composer?(props: {
+        send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
+        stop(): Promise<void>;
+        running: boolean;
+    }): ReactNode;
     /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
     skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
     /** 「按轮分组」模式下每条轮次的外壳（`grouping: 'turns'` 时用；缺省包一层 div + 作者名） */

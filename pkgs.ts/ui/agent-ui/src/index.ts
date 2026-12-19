@@ -15,6 +15,7 @@ export {
     type ConversationState,
 } from './reducer';
 export type {
+    AgentAttachmentRef,
     AgentContextState,
     AgentModelOption,
     AgentModelState,
@@ -48,6 +49,14 @@ export {
     type ComposerOptions,
     type ComposerState,
 } from './composer';
+export {
+    completeMention,
+    filterMentionCandidates,
+    mentionNamesOf,
+    mentionQuery,
+    moveActive,
+    type AgentMentionCandidate,
+} from './mention';
 export {
     isImeComposing,
     useEnterSubmit,

@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { AgentClient } from '@diy-agent/agent-client';
-import type { AgentAskAnswer, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAttachmentRef, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
 
 import {
     applyAgentEvent,
@@ -33,8 +33,8 @@ export interface AgentContextValue {
     conversation: ConversationState;
     /** 前端工具表（useAgentAction 登记） */
     actions: Map<string, AgentAction>;
-    /** 说一句话（user.message） */
-    send(text: string): Promise<void>;
+    /** 说一句话（user.message）；可选带附件 refs（空正文 + 有附件也合法） */
+    send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
     /** 取消当前轮（client.cancel 缺省 = post run.cancel） */
     stop(): Promise<void>;
     /** 回答一条挂起的提问（post ask.answer；本地立即标成已回答） */
@@ -110,14 +110,18 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
             ...(agentId === undefined ? {} : { agentId }),
             conversation,
             actions,
-            async send(text: string): Promise<void> {
+            async send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void> {
                 const trimmed = text.trim();
-                if (trimmed === '') return;
+                if (trimmed === '' && (attachments === undefined || attachments.length === 0)) return;
                 await client.post(
                     {
                         threadId,
                         ...(agentId === undefined ? {} : { agentId }),
-                        command: { type: 'user.message', text: trimmed },
+                        command: {
+                            type: 'user.message',
+                            text: trimmed,
+                            ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+                        },
                     },
                     (event) => setConversation((prev) => applyAgentEvent(prev, event)),
                 );
