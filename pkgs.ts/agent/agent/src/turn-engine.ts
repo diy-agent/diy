@@ -513,6 +513,12 @@ export class TurnEngine {
     private modelKey: string;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
+    /**
+     * 构造时 legacy 升级里「content 已是信封 → 直接透传」的条目数（#141）。
+     * >0 = 本次 load 相对上次请求的字节变了（把包错的 legacy 信封还原回去）→
+     * BotRuntime 记一条 known-reset `legacy-unwrap`（已发现换段），不算「我们破坏缓存」。
+     */
+    readonly legacyUnwrapCount: number = 0;
 
     /**
      * 自己读到哪一条公共日志了（重启回放从它往后补）。
@@ -544,6 +550,7 @@ export class TurnEngine {
          * 直接拼进请求就和信封混排了。这里不回写磁盘（1.2G 会话文件、不可逆），
          * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
          */
+        let legacyUnwrapCount = 0;
         this.transcript = (seed?.entries ?? []).map((entry) => {
             // `verbatim` = content 已是最终给模型的字节（每步注入的 vars 增量块）：
             // 不套 chat 信封 —— 套上变成 `from: system:legacy` 包住原文，重放时模型读到的就变了。
@@ -556,11 +563,16 @@ export class TurnEngine {
              * SDK 追加的 steering 用户消息）—— 直接透传，不能再包一层 `chat: from system:legacy`。
              * 2026-12-19 真事故：重启 re-load 后这两类消息被 legacy 升级重包 → 前缀第 1/19 条变 →
              * 392k 全价重算。整份历史只要是信封（首行顶层键 in ENVELOPE_TOP_KEYS）就不动它。
+             * 透传 = 相对上次请求的字节变了（#141 / #137 判：known-reset legacy-unwrap，不是 bug）。
              */
-            if (isEnvelopeText(text)) return entry;
+            if (isEnvelopeText(text)) {
+                legacyUnwrapCount += 1;
+                return entry;
+            }
             const parts = legacyUserPartsOf(text);
             return { ...entry, message: { ...entry.message, content: renderEnvelope(parts) }, envelope: parts };
         });
+        this.legacyUnwrapCount = legacyUnwrapCount;
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
         for (const [chat, seq] of Object.entries(seed?.logSeqs ?? {})) {
