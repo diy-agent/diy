@@ -107,6 +107,7 @@ import { toYamlDisplay } from '../../lib/yaml';
 
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
+import { TraceTree } from '../../components/TraceTree';
 import { NextRequestView } from '../../components/NextRequestView';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from '../../view';
 import { AuthorName } from '../../components/AuthorName';
@@ -2156,6 +2157,11 @@ export function ShadcnSurface({
                 // 所以在那边接 MessageScroller（跟对话面同一套：贴底跟随 + 回到底部的箭头）。
                 <div className="min-h-0 flex-1 overflow-hidden">
                     <TraceLedger chatId={targetId} prompts={turnPrompts} tools={toolItems} />
+                </div>
+            ) : conversationView === 'debug' ? (
+                // debug：按 trace 的 span 父子关系看事件流（一棵树）—— 与执行看同一份 span
+                <div className="min-h-0 flex-1 overflow-hidden">
+                    <TraceTree chatId={targetId} />
                 </div>
             ) : conversationView === 'next' ? (
                 <NextRequestView chatId={targetId} />

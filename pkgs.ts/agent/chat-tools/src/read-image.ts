@@ -29,7 +29,7 @@ import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
-import type { TokenUsage } from '@diy-agent/agent';
+import { endChildSpan, startChildSpan, type TokenUsage } from '@diy-agent/agent';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
 /** 单张图送进 vision 请求前的上限（不落 transcript，但仍是一次请求体） */
@@ -244,35 +244,63 @@ export function readImageTool(options: ReadImageOptions) {
 
 /** 缺省 vision 调用：一条 user message，无 system / tools / 主历史 */
 async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResult> {
-    const provider = parseModelKey(input.modelKey).provider;
+    const parsed = parseModelKey(input.modelKey);
+    const provider = parsed.provider;
+    // `diy2.vision.request` span（2026-12-19）：debug 页签的 span 树里，读图请求要挂在
+    // `diy2.tool.read_image` 下（agent.ts 把工具 execute 包进了 tool span 的 active context）。
+    // 它不是主模型请求：不叫 `diy2.llm.request`、不进主请求序号（执行表里仍单列 vision）。
+    const span = startChildSpan('diy2.vision.request', {
+        'gen_ai.operation.name': 'chat',
+        'gen_ai.request.model': parsed.model,
+        'gen_ai.provider.name': provider,
+        'gen_ai.system': provider,
+        'diy2.llm.model': parsed.model,
+        'diy2.llm.provider': provider,
+        'diy2.model.key': input.modelKey,
+    });
     // 先查 models.dev 的 effort 档位：没有 off/none 就不要发 reasoning_effort（xiaomi 实测会 400）。
     // 没 off 的模型用默认档；把 maxOutputTokens 放宽，让默认 reasoning 也有机会把正文写出来。
     const efforts = reasoningEffortsOf(input.modelKey);
     const canDisableReasoning = efforts.includes('off') || efforts.includes('none');
-    const result = await generateText({
-        model: modelOf(input.modelKey, {
-            sessionId: input.sessionId,
-            ...(input.onRequest === undefined ? {} : { onRequest: input.onRequest }),
-        }),
-        messages: [
-            {
-                role: 'user',
-                content: [
-                    { type: 'text', text: input.question },
-                    {
-                        type: 'file',
-                        mediaType: input.mime,
-                        data: input.bytes,
-                        filename: input.filename,
-                    },
-                ],
-            },
-        ],
-        maxOutputTokens: MAX_VISION_OUTPUT_TOKENS,
-        maxRetries: 0,
-        ...(canDisableReasoning ? { providerOptions: { [provider]: { reasoningEffort: 'off' } } } : {}),
-        ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
-    });
+    let result: Awaited<ReturnType<typeof generateText>>;
+    try {
+        result = await generateText({
+            model: modelOf(input.modelKey, {
+                sessionId: input.sessionId,
+                ...(input.onRequest === undefined ? {} : { onRequest: input.onRequest }),
+            }),
+            messages: [
+                {
+                    role: 'user',
+                    content: [
+                        { type: 'text', text: input.question },
+                        {
+                            type: 'file',
+                            mediaType: input.mime,
+                            data: input.bytes,
+                            filename: input.filename,
+                        },
+                    ],
+                },
+            ],
+            maxOutputTokens: MAX_VISION_OUTPUT_TOKENS,
+            maxRetries: 0,
+            ...(canDisableReasoning ? { providerOptions: { [provider]: { reasoningEffort: 'off' } } } : {}),
+            ...(input.signal === undefined ? {} : { abortSignal: input.signal }),
+        });
+        if (result.usage.inputTokens !== undefined) {
+            span.setAttribute('gen_ai.usage.input_tokens', result.usage.inputTokens);
+            span.setAttribute('diy2.llm.input_tokens', result.usage.inputTokens);
+        }
+        if (result.usage.outputTokens !== undefined) {
+            span.setAttribute('gen_ai.usage.output_tokens', result.usage.outputTokens);
+            span.setAttribute('diy2.llm.output_tokens', result.usage.outputTokens);
+        }
+        endChildSpan(span);
+    } catch (error) {
+        endChildSpan(span, error);
+        throw error;
+    }
     const usage = result.usage;
     const tokenUsage: TokenUsage = {
         inputTokens: usage.inputTokens ?? 0,

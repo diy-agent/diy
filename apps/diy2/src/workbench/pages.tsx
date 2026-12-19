@@ -236,6 +236,21 @@ function TraceBody() {
     );
 }
 
+/** debug：按 trace 的 span 树看这一轮的运行结构（只读，与执行看同一份 span） */
+function DebugBody() {
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                bar="host"
+                view="debug"
+                onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
+            />
+        </div>
+    );
+}
+
 /** 下次请求：估算下一次请求的上下文与相对上次实际请求的 diff（只读） */
 function NextRequestBody() {
     return (
@@ -503,6 +518,17 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <TraceBody />,
+    }),
+    // debug：按 trace 的 span 树看事件流（父子关系：轮 → 步骤 → 请求 / 工具，read_image 下挂视觉请求）
+    defineView({
+        id: 'debug',
+        title: 'debug',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <DebugBody />,
     }),
     // 下次请求：预估下一次要发出去的上下文 + 与上次实际请求的 diff（只读、不发送）
     defineView({

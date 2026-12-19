@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
 import { scrubMedia } from './media-scrub';
-import { endChildSpan, startChildSpan } from './tracing';
+import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { toYaml } from '@diy-agent/context';
 import { costOf } from '@diy-agent/llm-provider/cost';
 import { captureCase } from './case-capture';
@@ -567,6 +567,36 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         }
     };
     const providerOptions = providerOptionsOf(currentModelKey, options.reasoningEffort);
+    /**
+     * 工具执行时把 activated span 换成它自己的 `diy2.tool.<名>`。
+     *
+     * 为什么需要（2026-12-19，debug 页签的 span 树）：工具 span 只用 `startChildSpan(..., stepSpan)`
+     * 建了对象，**没切 active context** —— 工具 execute 里再开的子 span（例如 `read_image` 内部
+     * 的 `diy2.vision.request`）就挂到了外层的 turn 上，而不是自己的工具节点下。
+     * 在 execute 外面包一层 `contextWithSpan(toolSpan)`，子 span 就自然挂对了父亲。
+     * 没找到 span（工具 callId 对不上 / 工具没 execute）→ 原样调用，不改变行为。
+     */
+    const toolsWithSpanContext = (source: ToolSet): ToolSet => {
+        const out: ToolSet = {};
+        for (const [name, entry] of Object.entries(source)) {
+            const def = entry as { execute?: (input: unknown, opts: unknown) => unknown };
+            const execute = def.execute;
+            if (typeof execute !== 'function') {
+                out[name] = entry;
+                continue;
+            }
+            out[name] = {
+                ...(entry as Record<string, unknown>),
+                execute: (input: unknown, opts: unknown) => {
+                    const toolCallId = (opts as { toolCallId?: unknown } | undefined)?.toolCallId;
+                    const span = typeof toolCallId === 'string' ? toolSpans.get(toolCallId) : undefined;
+                    if (span === undefined) return execute(input, opts);
+                    return contextWithSpan(span, () => Promise.resolve(execute(input, opts)));
+                },
+            } as ToolSet[string];
+        }
+        return out;
+    };
     const resolveModel =
         options.resolveModel ??
         ((key: string) =>
@@ -586,7 +616,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         ...(providerOptions === undefined ? {} : { providerOptions }),
         instructions,
         messages: options.messages,
-        tools: options.tools ?? defaultTools,
+        tools: toolsWithSpanContext(options.tools ?? defaultTools),
         // 步数上限：到顶就停（`stopWhen` 缺省是 1 步，必须显式覆盖；**不能**写成 `() => false`
         // —— 那样唯一刹车就是用户点停止，见 `RunOptions.maxSteps`）。
         //
