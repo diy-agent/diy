@@ -165,6 +165,68 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(String(notices(h, 'loop-end')[0]!.data.text)).toContain('loop_report');
     });
 
+    it('本轮异常结束 → 有限重试同一轮（不一步失败就断链）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (call) => {
+                if (call !== 0) return sayAndStop('不该多跑');
+                const n = h.modelCalls.length;
+                if (n === 1) {
+                    // 不可重试的 401（turn-engine 不自动重发）→ 这一轮异常结束 → LoopHost 重试同一轮
+                    return Promise.reject(
+                        Object.assign(new Error('Unauthorized'), { name: 'AI_APICallError', statusCode: 401 }),
+                    ) as unknown as LanguageModelV3StreamResult;
+                }
+                if (n === 2) return loopReport({ status: 'continue', summary: '开发完成（重试后）' });
+                if (n === 3) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 4) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        expect(h.modelCalls.length).toBe(4);
+        // loop notice：round 1（首跑）→ round 1（重试 1）→ round 2 → round 3
+        const loopNotices = notices(h, 'loop');
+        expect(loopNotices.map((item) => (item.data.loop as { round?: number } | undefined)?.round)).toEqual([
+            1, 1, 2, 3,
+        ]);
+        expect((loopNotices[1]!.data.loop as { retries?: number }).retries).toBe(1);
+        // 重试轮收到的指令带重试说明（说清上一轮为什么异常结束）
+        const envelopes = envelopesOf(h.modelCalls[1]!);
+        const notify = envelopes.flatMap((p) =>
+            Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : [],
+        );
+        expect(
+            notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【重试说明】')),
+        ).toBe(true);
+    });
+
+    it('异常连续发生 → 重试上限后 blocked（不无限重跑）', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () =>
+                Promise.reject(
+                    Object.assign(new Error('Unauthorized'), { name: 'AI_APICallError', statusCode: 401 }),
+                ) as unknown as LanguageModelV3StreamResult,
+        });
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
+            15_000,
+        );
+        expect(h.modelCalls.length).toBe(3); // 1 次首跑 + 2 次重试
+        expect(notices(h, 'loop').length).toBe(3);
+        expect(String(notices(h, 'loop-end')[0]!.data.text)).toContain('已重试 2 次');
+    });
+
     it('同一步两个 loop_report ⇒ 只受理一份（只推进一轮）', async () => {
         let h!: Harness;
         h = makeChat({
