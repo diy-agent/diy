@@ -160,6 +160,8 @@ export function toAgentAskAnswer(answer: AskAnswer | undefined): AgentAskAnswer 
 function askItemOf(request: AskRequest, resolved: AnsweredAsk | undefined): AgentItem {
     const data: Record<string, unknown> = {
         ask: toAgentAskRequest(request),
+        // 原始 diy2 AskRequest（diy2 AskCard 要它：allowFreeform/note/翻页等域字段不在通用协议里）
+        askRaw: request,
         askId: request.askId,
         ...(request.owner === undefined ? {} : { owner: request.owner }),
         ...(request.toolCallId === undefined ? {} : { toolCallId: request.toolCallId }),

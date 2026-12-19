@@ -126,4 +126,9 @@ describe('diy2ChatSlots：diy2 域字段 → AgentChatShadcn 槽位', () => {
         expect(html).toContain('12ms');
         expect(html).toContain('折叠 2 条');
     });
+
+    it('ask 槽位：传 chatId 才接 diy2 AskCard（不传则回退共享简化卡）', () => {
+        expect(diy2ChatSlots().ask).toBeUndefined();
+        expect(diy2ChatSlots({ chatId: 'c1' }).ask).toBeTypeOf('function');
+    });
 });

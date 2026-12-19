@@ -84,3 +84,9 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
   - 输入框 placeholder / @mention / 工作方式 / 附件 / PlusMenu 未接（ComposerBar 的 extras 已接）。
   - 用户消息行出现重复时间/作者（共享 ChatBubble + turn 壳叠加）待去重。
   - 默认面已有的「后端：Cannot read properties of undefined (reading 'list')」是 `?mock=1` 只换 chat 传输、其它 RPC 面缺的 mock 假象（两面都有）。
+
+## 阶段 1g 补差（实测收口）
+
+- **ask 槽位接回 diy2 AskCard**：`agent-source` 的 ask 条目 `data` 加 `askRaw`（原始 diy2 AskRequest；allowFreeform/note/翻页等域字段协议装不下）；`diy2ChatSlots({ chatId })` 在传 chatId 时提供 `ask` 槽（把 `data.answer/cancelled/expired/reason` 还原成 `ResolvedAsk`，直接挂 entity-chat 的 `AskCard`——草稿 / 分页 / 跳过 / 撤掉 都回来了）；不传 chatId 不接（回退共享简化卡）。lab 实测：三题卡与默认面文案一致（1/3、跳过、提交（3 题）、撤掉这一批、还有 1 题没答…）。
+- **composer placeholder**：`Diy2AgentSurface` 缺省传「和这个实体对话…（@ 选 bot、粘贴/拖入图片）」（与主 app 一致）。
+- **更正**：「用户消息重复时间/作者」是 1f 误读 —— 用户条目一行时间、下一条取助条目的「mock 时间」是头，不是重复。

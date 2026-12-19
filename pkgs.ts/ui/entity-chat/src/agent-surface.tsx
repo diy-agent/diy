@@ -58,14 +58,14 @@ export interface Diy2AgentSurfaceProps {
 export function Diy2AgentSurface(
     props: Diy2AgentSurfaceProps & { deps?: Diy2AgentDeps },
 ): ReactNode {
-    const { chatId, deps, slots, status, ...rest } = props;
+    const { chatId, deps, slots, status, placeholder, ...rest } = props;
     const client = React.useMemo(
         () => createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
         [chatId, deps],
     );
     const mergedSlots = React.useMemo(
-        () => ({ ...diy2ChatSlots(), ...slots }),
-        [slots],
+        () => ({ ...diy2ChatSlots({ chatId }), ...slots }),
+        [chatId, slots],
     );
     return (
         <AgentProvider client={client} threadId={chatId}>
@@ -73,6 +73,7 @@ export function Diy2AgentSurface(
                 grouping="turns"
                 slots={mergedSlots}
                 status={status ?? <ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
+                placeholder={placeholder ?? '和这个实体对话…（@ 选 bot、粘贴/拖入图片）'}
                 {...rest}
             />
         </AgentProvider>

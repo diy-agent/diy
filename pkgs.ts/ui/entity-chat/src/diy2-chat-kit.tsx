@@ -11,11 +11,14 @@ import type { AgentChatSlots } from '@diy-agent/agent-ui';
 import { Badge } from '@diy-agent/ui-shadcn';
 import {
     jobViewOfNotice,
+    type AskRequest,
     type CompactNotice,
     type ErrorFacts,
     type JobNotice,
 } from '@diy-agent/chat-core';
 
+import { toDiy2AskAnswer } from './agent-source';
+import { AskCard, type ResolvedAsk } from './components/AskCard';
 import { ErrorCard } from './components/ErrorCard';
 import { JobCard } from './components/JobCard';
 import { toYamlDisplay } from './lib/yaml';
@@ -137,16 +140,52 @@ export function Diy2ErrorCard({ item }: { item: AgentItem }): ReactNode {
     );
 }
 
+/** 从 ask 条目还原 diy2 的 `ResolvedAsk`（已答 / 有结局；pending 时 undefined） */
+function resolvedOf(item: AgentItem): ResolvedAsk | undefined {
+    if (item.status === 'pending') return undefined;
+    const data = dataOf(item);
+    const flat = data['answer'];
+    return {
+        ...(flat === undefined ? {} : { answer: toDiy2AskAnswer(flat as Record<string, unknown>) }),
+        ...(data['cancelled'] === true ? { cancelled: true } : {}),
+        ...(data['expired'] === true ? { expired: true } : {}),
+        ...(typeof data['reason'] === 'string' ? { reason: data['reason'] } : {}),
+    };
+}
+
+export interface Diy2ChatSlotsOptions {
+    /** 房间 id（diy2 AskCard 的草稿 / 提交按它归属，直接用 store）；不传 = 不接 ask 槽（回退共享简化卡） */
+    chatId?: string;
+}
+
 /**
  * diy2 的域槽位表：传给 `AgentChatShadcn` / `AgentChatWorkspace` 的 `slots`。
  *
- * 只用 `AgentItem.data` 里的域字段（agent-source 已放进去）；不碰任何 store —— 单测可直接渲染。
+ * 用 `AgentItem.data` 里的域字段（agent-source 已放进去）；传 `chatId` 时 ask 槽用 diy2 自己的
+ * AskCard（分页 / 跳过 / 撤掉 / 草稿 / allowFreeform 这些域能力只在它里）。
  */
-export function diy2ChatSlots(): AgentChatSlots {
+export function diy2ChatSlots(options: Diy2ChatSlotsOptions = {}): AgentChatSlots {
+    const { chatId } = options;
     return {
         reasoning: ({ item }) => <Diy2ReasoningCard item={item} />,
         tool: ({ item }) => <Diy2ToolCard item={item} />,
         notice: ({ item }) => <Diy2NoticeCard item={item} />,
         error: ({ item }) => <Diy2ErrorCard item={item} />,
+        ...(chatId === undefined
+            ? {}
+            : {
+                  ask: ({ item }) => {
+                      const request = dataOf(item)['askRaw'] as AskRequest | undefined;
+                      if (request === undefined) return null;
+                      const resolved = resolvedOf(item);
+                      return (
+                          <AskCard
+                              chatId={chatId}
+                              request={request}
+                              {...(resolved === undefined ? {} : { resolved })}
+                          />
+                      );
+                  },
+              }),
     };
 }
