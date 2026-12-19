@@ -78,6 +78,8 @@ export interface CostAnalysis {
     readonly requests: readonly CostRequest[];
     /** 当前运行的 app 版本（bug 提示按它收敛：只认当前版本发生的 self；2026-12-19 用户） */
     readonly currentVersion?: string;
+    /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
+    readonly currentCommit?: string;
 }
 
 export interface CostAnalysisOptions {
@@ -90,6 +92,8 @@ export interface CostAnalysisOptions {
     readonly env?: NodeJS.ProcessEnv;
     /** 当前运行的 app 版本；给了就写进返回的 currentVersion（UI 告警按它收敛） */
     readonly appVersion?: string;
+    /** 当前构建标识（git 短 commit）；给了就写进返回的 currentCommit */
+    readonly buildCommit?: string;
 }
 
 // ---------- manifest 摘要与比较（纯函数，可单测） ----------
@@ -389,8 +393,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                   .get(chatId)
             : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL').get()
     ) as { n: number; m: number };
-    // appVersion 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
-    const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${options.appVersion ?? ''}`;
+    // appVersion / buildCommit 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
+    const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
     const cacheKey = `${scope}:${chatId}`;
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
@@ -599,6 +603,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         chats,
         requests,
         ...(options.appVersion === undefined ? {} : { currentVersion: options.appVersion }),
+        ...(options.buildCommit === undefined ? {} : { currentCommit: options.buildCommit }),
     };
     cache.set(cacheKey, { signature, data });
     return data;
