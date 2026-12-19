@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
 
-import { botAskToAgentAsk, botItemToAgentItem, createBotRuntimeAgentAdapter } from '../src/agent-adapter';
+import {
+    botAskToAgentAsk,
+    botItemToAgentItem,
+    createBotRuntimeAgentAdapter,
+    createBotRuntimeAgentStore,
+} from '../src/agent-adapter';
 import { BOT_A, makeChat, waitFor } from './support/harness';
 
 describe('botItemToAgentItem：diy2 Item → 通用 AgentItem', () => {
@@ -84,7 +89,7 @@ describe('createBotRuntimeAgentAdapter', () => {
                 });
         });
 
-    it('user.message → runtime.say 跑一轮 → item 事件（用户消息 + 回复）→ complete', async () => {
+    it('user.message → runtime.say 跑一轮 → item 事件（跳过人类 user 条目，回复在）→ complete', async () => {
         const harness = makeChat({ reply: () => '你好呀' });
         const adapter = createBotRuntimeAgentAdapter({
             runtime: harness.chat,
@@ -95,8 +100,28 @@ describe('createBotRuntimeAgentAdapter', () => {
         const items = events
             .filter((event): event is Extract<AgentEvent, { type: 'item' }> => event.type === 'item')
             .map((event) => event.item as AgentItem);
-        expect(items.some((item) => (item.text ?? '').includes('在吗'))).toBe(true);
+        // 人类 chat 条目被过滤（runtime 自己会造 u-<runId> user item，避免重复）；回复保留
+        expect(items.some((item) => (item.text ?? '').includes('在吗'))).toBe(false);
         expect(items.some((item) => (item.text ?? '').includes('你好呀'))).toBe(true);
+    });
+
+    it('createBotRuntimeAgentStore：load 读 BotRuntime.items() 映射；append 是 no-op', async () => {
+        const harness = makeChat({ reply: () => '库存测试' });
+        const store = createBotRuntimeAgentStore({
+            resolve: (threadId) => (threadId === harness.spec.id ? harness.chat : undefined),
+        });
+        await store.append(harness.spec.id, []); // no-op 不抛
+        const adapter = createBotRuntimeAgentAdapter({
+            runtime: harness.chat,
+            subscribe: harness.subscribe,
+            botId: BOT_A.id,
+        });
+        await runToCompletion(adapter, harness, new AbortController().signal);
+        const snap = await store.load(harness.spec.id);
+        expect(snap.threadId).toBe(harness.spec.id);
+        expect(snap.items.some((item) => (item.text ?? '').includes('库存测试'))).toBe(true);
+        const missing = await store.load('nope');
+        expect(missing.items).toEqual([]);
     });
 
     it('abort → runtime.cancel：挂着的这一轮被取消，run 也能收尾', async () => {

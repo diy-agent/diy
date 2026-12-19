@@ -109,3 +109,17 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 1. `pkgs.ts/agent/entity-runtime/src/agent-adapter.ts`：`createBotRuntimeAgentAdapter({ runtime, botId, ...})` 骨架 + 单测（用 `tests/support/harness.ts` 的 BotRuntime）。
 2. diy2 聊天页/服务端接上同一个 `createAgentService` 入口（diy2 装配方传 adapter + buildChatTools + 它的 store）。
 3. 核对：demo 与 diy2 两边只差 tools/参数，check all 绿。
+
+### u57 · 前端 HTTP 客户端实测（`?surface=shared&client=http`）
+
+- `Diy2AgentSurface` 加 `client?: AgentClient` 注入；`entity-chat` 的 `diy2HttpAgentClient()` = `createHttpClient({ baseUrl: '/api/agent' })`；`App.tsx` 读 `?client=http` 选它（缺省仍 `createDiy2AgentClient` rpc 适配，mock 路径不变）。
+- lab 58454 实测（真数据根 / diy-test 模型）：打开 `/project/diy?surface=shared&client=http` → 发「现在几点」→ 3 个条目：用户消息 + 助手（思考 1 段 + 执行了 1 步 · 思考 1 段）+ 回复「现在是 2026-12-19 08:57:10（CST）」；console 0 error。全链路 `createHttpClient → /api/agent → createAgentService → BotRuntime adapter → AgentEvent → AgentChatShadcn` 跑通。
+- 发现两条待补（下一步）：
+  1. **用户消息重复**：runtime 自己补一条 `u-<runId>` user item（emit 给客户端），diy2 的 BotRuntime.say 也落一条用户消息（经 adapter item 事件转发）→ 时间线上两条「现在几点」。⇒ 要么 adapter 不转发人类 user chat item，要么 runtime 不对 diy2 adapter 造 userItem。
+  2. **历史快照空**：runtime 缺省 memory store → `GET /api/agent/snapshot` 的 items 只有本次进程内的；要读 diy2 的 chat_entries 需写 `AgentStore`（load → actor.items() 映射 / append no-op 或同步）。
+
+### u57 · 两条修复后的实测
+
+- 修：`agent-adapter` 的 subscribe 过滤 `item.type==='chat' && author.role==='human'`（runtime 自己会造 `u-<runId>`）；`createBotRuntimeAgentStore({resolve})` → `load` = `actor.items()` 映射、`append` no-op；diy2 `createAgentService` 传上它。
+- lab 58454 重测：`/project/diy?surface=shared&client=http` → 历史 3 条目（旧消息 + 过程组 + 回复）直接出现；再发 `pwd` → 只有 **1** 个「pwd」用户条目、回复 `/Users/ccc/git/diy/diy`、console 0 error。
+- 又一条域差异（待补）：diy2 的 **结论项** `c-<turnId>-<botId>`（`publishConclusion` 的 chat item、无 author）与最后一条 `msg-*#1` 文本相同 → 共享 turns 分组下把两处都画出来（回复文字重复）；diy2 默认面怎么处理它待对照（可能跳过无 author 的 chat 或按 conclusion 行渲染）。

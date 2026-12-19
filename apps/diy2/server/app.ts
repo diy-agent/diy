@@ -75,6 +75,7 @@ import { openLog } from './log';
 import {
     BotRuntime,
     createBotRuntimeAgentAdapter,
+    createBotRuntimeAgentStore,
     createJobRegistry,
     createCachedTurnLookup,
     newEntityId,
@@ -403,6 +404,8 @@ function broadcast(chatId: string, payload: ChatFrame): void {
 // 自己的；旧 rpc 通道原样并存。
 const diy2AgentService = createAgentService({
     basePath: '/api/agent',
+    // 历史快照读 diy2 自己的 chat_entries；append 是 no-op（BotRuntime.say 已经落库）
+    store: createBotRuntimeAgentStore({ resolve: (threadId) => chatOf(threadId) }),
     agents: {
         default: {
             id: 'diy2',
