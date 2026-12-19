@@ -224,15 +224,20 @@ function KeyDownPlugin({ onKey }: { onKey: (event: KeyboardEvent) => void }): nu
     return null;
 }
 
-/** 每次文档变化就把文字同步给外层（受控草稿） */
+/**
+ * 每次文档变化就把文字同步给外层（受控草稿）。
+ *
+ * onChange 用 ref 存最新的：外层每次渲染都会新建一个内联回调，如果把它放进 useCallback 依赖，
+ * 每次渲染都会重跑「初始同步」→ 把外部状态又「改」一次（batch 18 / u58 实测：加号菜单刚点开
+ * 就被这个初始同步的 onChange 关掉）。初始同步只在编辑器挂载时跑一次。
+ */
 function ChangePlugin({ onChange }: { onChange: (text: string) => void }): React.JSX.Element {
     const [editor] = useLexicalComposerContext();
-    const handle = React.useCallback(
-        (state: EditorState) => {
-            onChange(state.read(() => $getRoot().getTextContent()));
-        },
-        [onChange],
-    );
+    const latest = React.useRef(onChange);
+    latest.current = onChange;
+    const handle = React.useCallback((state: EditorState) => {
+        latest.current(state.read(() => $getRoot().getTextContent()));
+    }, []);
     // 初始也要同步一次（草案从 store 恢复时，第一次挂载不会触发 onChange）
     React.useEffect(() => {
         handle(editor.getEditorState());

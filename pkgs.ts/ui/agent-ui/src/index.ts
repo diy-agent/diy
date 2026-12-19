@@ -15,6 +15,7 @@ export {
     type ConversationState,
 } from './reducer';
 export type {
+    AgentAttachmentRef,
     AgentContextState,
     AgentModelOption,
     AgentModelState,

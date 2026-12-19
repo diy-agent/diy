@@ -15,11 +15,19 @@ import type {
     AgentAskAnswer,
     AgentAskQuestion,
     AgentAskRequest,
+    AgentAttachmentRef,
     AgentEvent,
     AgentItem,
     AgentSnapshot,
 } from '@diy-agent/agent-protocol';
-import type { AnsweredAsk, AskAnswer, AskRequest, ConversationState, Item } from '@diy-agent/chat-core';
+import type {
+    AnsweredAsk,
+    AskAnswer,
+    AskRequest,
+    AttachmentRef,
+    ConversationState,
+    Item,
+} from '@diy-agent/chat-core';
 
 /** 域字段（会话状态里不属于通用协议的那一半）：原样塞进 `AgentSnapshot.state` */
 export function domainStateOf(state: ConversationState): Record<string, unknown> {
@@ -292,6 +300,14 @@ export interface Diy2AgentDeps {
         send(text: string, attachments?: unknown): Promise<void>;
         stop(botId?: string): void;
         cancel(): void;
+        /** 上传 / 读取附件（ConversationStore 上有；缺省 = 不支持） */
+        putAttachment?(input: {
+            name?: string;
+            mime?: string;
+            bytes: Uint8Array;
+            source?: 'paste' | 'drop' | 'pick' | 'tool';
+        }): Promise<AttachmentRef>;
+        readAttachment?(ref: AttachmentRef): Promise<{ base64: string; mime: string }>;
     };
     /** 回答提问（diy2: store 的 `answerAsk`） */
     answerAsk?(chatId: string, askId: string, answer: AskAnswer): Promise<void>;
@@ -312,7 +328,7 @@ export interface Diy2AgentDeps {
  */
 export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): AgentClient {
     const source = deps.conversation(chatId);
-    return {
+    const client: AgentClient = {
         async snapshot(threadId: string): Promise<AgentSnapshot> {
             return toAgentSnapshot(source.get(), threadId);
         },
@@ -320,10 +336,12 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
             const command = input.command;
             switch (command.type) {
                 case 'user.message': {
-                    if (command.attachments !== undefined && command.attachments.length > 0) {
-                        throw new Error('diy2 适配层暂不支持经 AgentCommand 带附件（用 entity-chat 自己的附件通道）');
+                    // 附件 refs 就是 diy2 putAttachment 返回的原对象（上面原样返回，不搬字）；直接透传
+                    if (command.attachments === undefined || command.attachments.length === 0) {
+                        await source.send(command.text);
+                    } else {
+                        await source.send(command.text, command.attachments);
                     }
-                    await source.send(command.text);
                     return;
                 }
                 case 'run.cancel':
@@ -375,4 +393,15 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
             source.cancel();
         },
     };
+    // 附件上传 / 读取：只有会话源真的有这两个能力才挂方法（缺了 = 公共 UI 自动禁用附件入口）
+    const put = source.putAttachment;
+    if (put !== undefined) {
+        client.putAttachment = async (input) => (await put.call(source, input)) as unknown as AgentAttachmentRef;
+    }
+    const read = source.readAttachment;
+    if (read !== undefined) {
+        client.readAttachment = async (ref) =>
+            read.call(source, ref as unknown as AttachmentRef);
+    }
+    return client;
 }

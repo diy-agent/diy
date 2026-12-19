@@ -3,10 +3,10 @@
 //
 // 迁移页与 demo 的 AgentChatShadcn 都用这一份；entity-chat 的 composer 也复用同一份 ComposerEditor。
 
-import { Plus, Send, Square } from 'lucide-react';
+import { Paperclip, Plus, Send, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import type { AgentSkillInfo } from '@diy-agent/agent-protocol';
+import type { AgentAttachmentRef, AgentSkillInfo } from '@diy-agent/agent-protocol';
 import {
     completeMention,
     filterMentionCandidates,
@@ -19,6 +19,11 @@ import {
 } from '@diy-agent/agent-ui';
 import { InputGroup, InputGroupAddon, InputGroupButton, cn } from '@diy-agent/ui-shadcn';
 
+import {
+    AttachmentsRow,
+    useComposerAttachments,
+    type AttachmentUploader,
+} from './attachments';
 import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
 import { slashTriggerOf } from './slash-trigger';
 
@@ -54,7 +59,8 @@ export function slashCandidatesOf(draft: string, skills: readonly AgentSkillInfo
 }
 
 export interface AgentComposerShadcnProps {
-    onSend(text: string): unknown;
+    /** 发送；有附件时带 refs（空正文 + 有附件也合法） */
+    onSend(text: string, attachments?: readonly AgentAttachmentRef[]): unknown;
     onStop?(): unknown;
     running?: boolean;
     disabled?: boolean;
@@ -69,12 +75,34 @@ export interface AgentComposerShadcnProps {
     mentions?: readonly AgentMentionCandidate[];
     /** 当前输入里 @ 了谁（名字，出现顺序去重）：底栏指示器等用 */
     onMentionsChange?: (names: readonly string[]) => void;
+    /** 附件上传口：不传 = 后端不支持附件（入口禁用） */
+    uploadAttachment?: AttachmentUploader;
+    /** 换房间 / 换线程时清空待发附件 */
+    attachmentsKey?: string;
     className?: string;
 }
 
 /** shadcn 皮肤版输入区：原 ComposerEditor（Lexical）+ slash 补全菜单 + 发送/停止 + extras */
 export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode {
-    const composer = useComposer({ onSend: props.onSend, running: props.running, disabled: props.disabled });
+    const attachments = useComposerAttachments({
+        ...(props.uploadAttachment === undefined ? {} : { putAttachment: props.uploadAttachment }),
+        ...(props.attachmentsKey === undefined ? {} : { resetKey: props.attachmentsKey }),
+    });
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const composer = useComposer({
+        onSend: (text: string) => {
+            const trimmed = text.trim();
+            if (trimmed === '' && attachments.refs === undefined) return;
+            const sent = props.onSend(trimmed, attachments.refs);
+            void Promise.resolve(sent).then(
+                () => attachments.clear(),
+                () => undefined,
+            );
+        },
+        running: props.running,
+        disabled: props.disabled === true || attachments.busy === true,
+        allowEmptySubmit: attachments.items.length > 0,
+    });
     const handleRef = useRef<ComposerEditorHandle | null>(null);
     const [active, setActive] = useState(0);
     const [dismissed, setDismissed] = useState(false);
@@ -166,6 +194,10 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
         if (props.disabled !== true && props.running !== true) {
             if (isSubmitKey({ key: event.key, shiftKey: event.shiftKey, isComposing: event.isComposing })) {
                 event.preventDefault();
+                if (attachments.busy) {
+                    attachments.warn('图还在上传，等缩略图出来再发（就一下）');
+                    return;
+                }
                 composer.submit();
             }
         }
@@ -180,7 +212,39 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
             }}
         >
             {props.above}
-            <div className="relative min-w-0 flex-1">
+            <AttachmentsRow items={attachments.items} onRemove={attachments.remove} busy={attachments.busy} />
+            {attachments.error !== undefined ? (
+                <div className="text-xs text-destructive">{attachments.error}</div>
+            ) : null}
+            <div
+                className="relative min-w-0 flex-1"
+                onPaste={(event) => {
+                    const transfer = event.clipboardData;
+                    const fromItems = Array.from(transfer.items)
+                        .filter((item) => item.kind === 'file')
+                        .map((item) => item.getAsFile())
+                        .filter((file): file is File => file !== null);
+                    const files = fromItems.length > 0 ? fromItems : Array.from(transfer.files);
+                    if (files.length > 0) {
+                        event.preventDefault();
+                        attachments.addFiles(files);
+                        return;
+                    }
+                    if (transfer.types.includes('Files')) {
+                        event.preventDefault();
+                        attachments.warn('这条粘贴没带文件内容，拿不到图片字节 —— 把文件拖进来，或点回形针选');
+                    }
+                }}
+                onDragOver={(event) => {
+                    if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                    const files = Array.from(event.dataTransfer.files);
+                    if (files.length === 0) return;
+                    event.preventDefault();
+                    attachments.addFiles(files);
+                }}
+            >
                 {mentionOpen ? (
                     <div
                         role="listbox"
@@ -249,8 +313,23 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                         ))}
                     </div>
                 ) : null}
-                {plusOpen && skillList.length > 0 ? (
+                {plusOpen && (skillList.length > 0 || attachments.supported) ? (
                     <div className="absolute bottom-full left-0 z-20 mb-1 max-h-56 w-full overflow-auto rounded-lg border border-border bg-popover p-1 text-xs shadow-md">
+                        <button
+                            type="button"
+                            disabled={!attachments.supported}
+                            title={attachments.supported ? '添加附件（图片 / 文件）' : '当前后端不支持附件'}
+                            onMouseDown={(event) => {
+                                event.preventDefault();
+                                if (!attachments.supported) return;
+                                fileInputRef.current?.click();
+                                setPlusOpen(false);
+                            }}
+                            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted/60 disabled:opacity-50"
+                        >
+                            <Paperclip className="size-3.5" />
+                            添加附件{attachments.supported ? '' : '（不支持）'}
+                        </button>
                         {skillList.map((skill) => (
                             <button
                                 key={skill.name}
@@ -271,11 +350,22 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                 ) : null}
                 <InputGroup className="h-auto flex-col">
                     <div className="flex w-full items-center">
-                        {skillList.length > 0 ? (
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            multiple
+                            className="hidden"
+                            onChange={(event) => {
+                                const files = Array.from(event.target.files ?? []);
+                                if (files.length > 0) attachments.addFiles(files);
+                                event.target.value = '';
+                            }}
+                        />
+                        {skillList.length > 0 || attachments.supported ? (
                             <InputGroupAddon align="inline-start" className="shrink-0 gap-0.5 self-start pl-1.5 pt-1.5">
                                 <InputGroupButton
                                     size="icon-sm"
-                                    title="添加（技能）"
+                                    title="添加（附件 / 技能）"
                                     aria-expanded={plusOpen}
                                     onClick={() => setPlusOpen((value) => !value)}
                                 >
@@ -304,7 +394,11 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                                 <InputGroupButton
                                     size="icon-sm"
                                     title="发送"
-                                    disabled={props.disabled === true || composer.draft.trim() === ''}
+                                    disabled={
+                                        props.disabled === true ||
+                                        attachments.busy ||
+                                        (composer.draft.trim() === '' && attachments.items.length === 0)
+                                    }
                                     onClick={() => composer.submit()}
                                 >
                                     <Send className="size-4" />

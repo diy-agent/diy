@@ -4,14 +4,22 @@
 //   chat 气泡 / markdown / reasoning 折叠 / tool 卡 / ask 表单 / notice / composer。
 // 别的 app 可以不用它（`AgentProvider + AgentChat` headless，自带样式）。
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentSkillInfo, AgentStepInfo } from '@diy-agent/agent-protocol';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentAttachmentRef,
+    AgentItem,
+    AgentSkillInfo,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
 import {
     AgentChat,
     textOfEntry,
+    useAgentContext,
     type AgentChatProps,
     type AgentChatSlots,
     type AgentMentionCandidate,
@@ -19,6 +27,7 @@ import {
 } from '@diy-agent/agent-ui';
 import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
 
+import { MessageAttachments } from './attachments';
 import { BotAvatar, ChatTime } from './bot-avatar';
 import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
@@ -43,8 +52,30 @@ export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
 
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
 export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
+    const context = useAgentContext();
+    const client = context.client;
+    const readAttachment = useMemo(
+        () =>
+            client.readAttachment === undefined
+                ? undefined
+                : (ref: AgentAttachmentRef): Promise<{ base64: string; mime: string }> =>
+                      client.readAttachment!(ref),
+        [client],
+    );
+    const uploadAttachment = useMemo(
+        () =>
+            client.putAttachment === undefined
+                ? undefined
+                : (input: Parameters<NonNullable<typeof client.putAttachment>>[0]): Promise<AgentAttachmentRef> =>
+                      client.putAttachment!(input),
+        [client],
+    );
     const slots: AgentChatSlots = {
-        chat: ({ item, children }) => <ChatBubble item={item}>{children}</ChatBubble>,
+        chat: ({ item, children }) => (
+            <ChatBubble item={item} {...(readAttachment === undefined ? {} : { readAttachment })}>
+                {children}
+            </ChatBubble>
+        ),
         markdown: ({ text }) => <ShadcnMarkdown text={text} />,
         reasoning: ({ item }) => <ReasoningCard item={item} />,
         tool: ({ item }) => <ToolCard item={item} />,
@@ -57,9 +88,11 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         compact: ({ item }) => <CompactCard item={item} />,
         composer: ({ send, stop, running }) => (
             <AgentComposerShadcn
-                onSend={send}
+                onSend={(text, attachments) => send(text, attachments)}
                 onStop={stop}
                 running={running}
+                attachmentsKey={context.threadId}
+                {...(uploadAttachment === undefined ? {} : { uploadAttachment })}
                 {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
                 {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
                 {...(props.composerAbove === undefined ? {} : { above: props.composerAbove })}
@@ -115,13 +148,32 @@ function ChatTurn({ entry, children }: { entry: AgentTimelineEntry; children: Re
     );
 }
 
-function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }): ReactNode {
+function ChatBubble({
+    item,
+    children,
+    readAttachment,
+}: {
+    item: AgentItem;
+    children: ReactNode;
+    readAttachment?: (ref: AgentAttachmentRef) => Promise<{ base64: string; mime: string }>;
+}): ReactNode {
     const isHuman = item.author?.role === 'human';
+    const rawAttachments = item.data?.['attachments'];
+    const attachments = Array.isArray(rawAttachments)
+        ? (rawAttachments as readonly AgentAttachmentRef[])
+        : undefined;
+    const attachmentsNode = (
+        <MessageAttachments
+            {...(attachments === undefined ? {} : { refs: attachments })}
+            {...(readAttachment === undefined ? {} : { read: readAttachment })}
+        />
+    );
     if (isHuman) {
         return (
             <div className="group" data-role="human">
                 <Message align="end">
                     <MessageContent>
+                        {attachmentsNode}
                         <Bubble align="end" variant="muted">
                             <BubbleContent className="whitespace-pre-wrap break-words">{children}</BubbleContent>
                         </Bubble>
@@ -152,7 +204,10 @@ function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }
                 </span>
                 {(item.text ?? '') !== '' ? <CopyButton text={item.text ?? ''} /> : null}
             </div>
-            <div className="min-w-0 text-sm">{children}</div>
+            <div className="min-w-0 text-sm">
+                {attachmentsNode}
+                {children}
+            </div>
         </div>
     );
 }

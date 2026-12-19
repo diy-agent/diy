@@ -11,6 +11,7 @@
 
 import {
     decodeNdjson,
+    type AgentAttachmentRef,
     type AgentCommand,
     type AgentCommandRequest,
     type AgentEvent,
@@ -36,6 +37,18 @@ export interface AgentClient {
     watch?(threadId: string, onEvent: (event: AgentEvent) => void): () => void;
     /** 可选：取消当前轮（等价于 post run.cancel） */
     cancel?(threadId: string): Promise<void>;
+    /**
+     * 可选：把一份字节传进附件库（粘贴 / 拖拽 / 选图），拿回 ref。
+     * 缺这个方法 = 后端不支持附件（界面据此禁用入口，而不是贴完图才发现发不出去）。
+     */
+    putAttachment?(input: {
+        bytes: Uint8Array;
+        name?: string;
+        mime?: string;
+        source?: 'paste' | 'drop' | 'pick' | 'tool';
+    }): Promise<AgentAttachmentRef>;
+    /** 可选：取回附件内容（展示缩略图 / 原图） */
+    readAttachment?(ref: AgentAttachmentRef): Promise<{ base64: string; mime: string }>;
 }
 
 export interface HttpClientOptions {

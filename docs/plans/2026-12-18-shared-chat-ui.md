@@ -136,3 +136,13 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - **demo 对齐**：`apps/agent-demo` 传单 bot 候选 `[{id:'demo-bot', name:'演示助手', color, isOwner}]`，底栏显示「发给：…」指示器（与主 app 的 @ 对象指示同一形态）。
 - **实测**：demo 5350（worktree）输入 `@` → 菜单「演示助手 owner」→ Enter → 输入框 `@演示助手 ` + 底栏「发给：演示助手」；diy2 lab 58454 `/project/diy` 共享面输入 `@` → 菜单「diy owner」→ Enter → `@diy`；两边 console 0 error。
 - **下一步（u58 后续，未做）**：附件（粘贴/拖拽/缩略图行 + AgentClient 上传口）→ LiveStatusLine / loadMore / 重试按钮（turns 外壳槽位）。
+
+### 第二刀 · 附件进公共 composer（feat/18-shared-mentions 追加提交）
+
+- **协议 / 客户端**：`AgentAttachmentRef` 补可选 `displayName / bytes / kind`（让 diy2 的 AttachmentRef 直接结构兼容，原对象透传不搬字）；`AgentClient` 加可选 `putAttachment` / `readAttachment`（缺 = 不支持附件）；`AgentProvider.send(text, attachments?)` 把 refs 带进 `user.message`；`AgentChatSlots.composer` 的 `send` 同步加参数；`useComposer` 加 `allowEmptySubmit`（空正文 + 有附件可发）。
+- **公共附件层**：`agent-ui-shadcn/src/attachments.tsx` —— `useComposerAttachments({ putAttachment?, resetKey })` / `AttachmentsRow` / `MessageAttachments`（图：url 直接显示或按需 read + 缓存；非图：文件条）、归一函数 `attachmentLabelOf / attachmentSizeOf / attachmentKindOf`。
+- **公共 composer / chat**：`AgentComposerShadcn` 接 `uploadAttachment / attachmentsKey`（粘贴 / 拖拽 / 文件选择 → 缩略图行 / 上传中 / 移除 / 错误提示；加号菜单「添加附件」+ 技能；无上传口 = 禁用）；`AgentChatShadcn` 从 `useAgentContext().client` 自动取 put/read 并渲染气泡 `data.attachments`。
+- **diy2 对接**：`createDiy2AgentClient` 挂 `putAttachment / readAttachment`（conversation 有才挂）+ `user.message` 附件透传 `conversation.send(text, refs)`；entity-chat 的 `useComposerAttachments` / `AttachmentsRow` 改为薄适配层（逻辑在公共包）。
+- **修掉一个共享 composer 老 bug**：`ComposerEditor` 的 ChangePlugin 把内联 onChange 放进 useCallback 依赖，每次渲染都重跑初始同步 → 点加号菜单刚开就被关掉；改成 ref 存最新 onChange，初始同步只在挂载跑一次。
+- **实测**：demo 5350 加号菜单「添加附件（不支持）」disabled（mock/http 无上传口）；diy2 lab 58454 `/project/diy` 共享面加号菜单「添加附件」可点 → 选 `/tmp/mxt-test.png` → 缩略图行 → 输入「看这张图」发送 → 待发行清空、气泡里 `<img src="data:image/png;base64,…">`（readAttachment 拉回），console 0 error。
+- **未做（u58 剩余）**：LiveStatusLine / loadMore / 重试按钮 / 工作方式 chip / 通知/回执域槽位。

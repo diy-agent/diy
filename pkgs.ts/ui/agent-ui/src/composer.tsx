@@ -15,6 +15,8 @@ export interface ComposerOptions {
     onSend(text: string): unknown;
     running?: boolean;
     disabled?: boolean;
+    /** 空正文也能提交（配了待发附件时） */
+    allowEmptySubmit?: boolean;
 }
 
 export interface ComposerState {
@@ -30,7 +32,10 @@ export interface ComposerState {
 export function useComposer(options: ComposerOptions): ComposerState {
     const [draft, setDraft] = useState('');
     const composing = useRef(false);
-    const canSubmit = options.disabled !== true && options.running !== true && draft.trim() !== '';
+    const canSubmit =
+        options.disabled !== true &&
+        options.running !== true &&
+        (draft.trim() !== '' || options.allowEmptySubmit === true);
     const submit = (): void => {
         if (!canSubmit) return;
         const text = draft;
