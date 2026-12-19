@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react';
 
 import type { AgentItem } from '@diy-agent/agent-protocol';
-import type { AgentChatSlots } from '@diy-agent/agent-ui';
+import { useAgent, type AgentChatSlots, type AgentTimelineEntry } from '@diy-agent/agent-ui';
 import { Badge } from '@diy-agent/ui-shadcn';
 import {
     jobViewOfNotice,
@@ -15,6 +15,7 @@ import {
     type CompactNotice,
     type ErrorFacts,
     type JobNotice,
+    type TurnSettlement,
 } from '@diy-agent/chat-core';
 
 import { toDiy2AskAnswer } from './agent-source';
@@ -153,6 +154,68 @@ function resolvedOf(item: AgentItem): ResolvedAsk | undefined {
     };
 }
 
+function fmtTokens(n: number): string {
+    return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+}
+
+const END_REASON_LABEL: Record<string, string> = {
+    completed: '完成',
+    'max-tokens': '截断',
+    'max-steps': '步数上限',
+    filtered: '被过滤',
+    'tool-mismatch': '工具不匹配',
+    interrupted: '中断',
+    stalled: '失联',
+    unknown: '未知',
+    error: '失败',
+};
+
+/**
+ * 轮次结算行（TurnFooter 的共享版）：从 `AgentSnapshot.state.turns`（diy2 的 TurnSettlement）
+ * 取这一轮的事实 → 「完成 · 4s · 39.3k tokens · $0.0032 · 2 步」。
+ */
+export function Diy2TurnFooter({ entry }: { entry: AgentTimelineEntry }): ReactNode {
+    const { state } = useAgent();
+    if (entry.role !== 'assistant') return null;
+    const turns = state?.['turns'] as Record<string, TurnSettlement> | undefined;
+    if (turns === undefined) return null;
+    const key = `${entry.turnId}\u0000${entry.author?.id ?? ''}`;
+    const settle =
+        turns[key] ?? Object.entries(turns).find(([k]) => k.startsWith(`${entry.turnId}\u0000`))?.[1];
+    if (settle === undefined || settle.endedAt === undefined) return null;
+    const parts: string[] = [];
+    // TurnEndReason 是对象（`{ type }`，见 protocol）；老数据可能是字符串
+    const reasonRaw = settle.reason as unknown;
+    const reasonType =
+        typeof reasonRaw === 'object' && reasonRaw !== null
+            ? (reasonRaw as { type?: string }).type
+            : typeof reasonRaw === 'string'
+              ? reasonRaw
+              : undefined;
+    if (reasonType !== undefined) parts.push(END_REASON_LABEL[reasonType] ?? reasonType);
+    if (settle.startedAt !== undefined) {
+        const ms = Math.max(0, settle.endedAt - settle.startedAt);
+        parts.push(
+            ms >= 60_000
+                ? `${String(Math.floor(ms / 60_000))}m${String(Math.round((ms % 60_000) / 1000))}s`
+                : `${(ms / 1000).toFixed(1)}s`,
+        );
+    }
+    if (settle.usage !== undefined) {
+        const total = (settle.usage.inputTokens ?? 0) + (settle.usage.outputTokens ?? 0);
+        if (total > 0) parts.push(`${fmtTokens(total)} tokens`);
+    }
+    if (typeof settle.cost === 'number' && settle.cost > 0) parts.push(`$${settle.cost.toFixed(4)}`);
+    const toolCalls = settle.toolCalls ?? (typeof reasonRaw === 'object' && reasonRaw !== null ? (reasonRaw as { toolCalls?: number }).toolCalls : undefined);
+    if ((toolCalls ?? 0) > 0) parts.push(`${String(toolCalls)} 步`);
+    if (parts.length === 0) return null;
+    return (
+        <div className="mt-1 text-xs text-muted-foreground tabular-nums" data-turn-footer>
+            {parts.join(' · ')}
+        </div>
+    );
+}
+
 export interface Diy2ChatSlotsOptions {
     /** 房间 id（diy2 AskCard 的草稿 / 提交按它归属，直接用 store）；不传 = 不接 ask 槽（回退共享简化卡） */
     chatId?: string;
@@ -171,6 +234,7 @@ export function diy2ChatSlots(options: Diy2ChatSlotsOptions = {}): AgentChatSlot
         tool: ({ item }) => <Diy2ToolCard item={item} />,
         notice: ({ item }) => <Diy2NoticeCard item={item} />,
         error: ({ item }) => <Diy2ErrorCard item={item} />,
+        turnFooter: ({ entry }) => <Diy2TurnFooter entry={entry} />,
         ...(chatId === undefined
             ? {}
             : {
