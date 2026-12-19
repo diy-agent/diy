@@ -10,6 +10,7 @@
 import * as React from 'react';
 
 import type { AttachmentRef } from '@diy-agent/protocol';
+import { MediaZoom } from '@diy-agent/ui-shadcn';
 
 /** id → data URL（同一张图在时间线里重渲多次只拉一次） */
 const urlCache = new Map<string, string>();
@@ -84,15 +85,23 @@ function ImageAttachment({
     if (url === undefined) {
         return <Box title={attachment.displayName}>加载中…</Box>;
     }
+    // 单击走原有的 onOpen（宿主灯箱）；双击打开统一的放大浮层（半屏 + 缩放 + 拖高度）
     return (
-        <img
-            src={url}
-            alt={attachment.displayName}
+        <MediaZoom
             title={attachment.displayName}
-            onClick={() => onOpen?.(url)}
-            // 尺寸用 Tailwind 刻度（max-h-56 = 224px / max-w-72 = 288px），不写任意值
-            className={`max-h-56 max-w-72 rounded-lg object-contain ${onOpen === undefined ? '' : 'cursor-zoom-in'}`}
-        />
+            content={
+                <img src={url} alt={attachment.displayName} className="rounded-md object-contain" draggable={false} />
+            }
+        >
+            <img
+                src={url}
+                alt={attachment.displayName}
+                title={attachment.displayName}
+                onClick={() => onOpen?.(url)}
+                // 尺寸用 Tailwind 刻度（max-h-56 = 224px / max-w-72 = 288px），不写任意值
+                className={`max-h-56 max-w-72 rounded-lg object-contain ${onOpen === undefined ? '' : 'cursor-zoom-in'}`}
+            />
+        </MediaZoom>
     );
 }
 
