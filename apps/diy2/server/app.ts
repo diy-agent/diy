@@ -68,6 +68,11 @@ import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { createDbReader } from './db-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
+import {
+    CONTEXT_CHAOS_PRESETS,
+    isContextFaultLine,
+    type ContextChaos,
+} from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
@@ -290,6 +295,8 @@ let rawRequestDir: string | undefined;
  * 见 `./dev-chaos` 文件头。
  */
 let devChaos: DevChaos | undefined;
+/** 上下文/缓存链路的混沌故障注入（dev 入口才建；生产 undefined） */
+let contextChaos: ContextChaos | undefined;
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
@@ -710,6 +717,7 @@ function botOf(spec: Chat): BotRuntime {
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
@@ -1806,6 +1814,8 @@ export async function createDiy2App(opts: {
      * 但一个进了房间装配、一个只挂在 RPC 上 —— 混成一个参数会让「谁依赖谁」看不出来。
      */
     devChaos?: DevChaos;
+    /** 上下文 / 缓存混沌故障注入器（dev 入口才传；生产 undefined） */
+    contextChaos?: ContextChaos;
     /**
      * 调用链句柄（缺省 = 没装 tracing）。
      *
@@ -1856,6 +1866,7 @@ export async function createDiy2App(opts: {
     // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
     rawRequestDir = join(config.home, 'log', 'request');
     devChaos = opts.devChaos;
+    contextChaos = opts.contextChaos;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
     // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
@@ -3467,10 +3478,54 @@ export async function createDiy2App(opts: {
              * 等于没绑）。界面只在 `import.meta.env.DEV` 下渲染那块面板，CLI 也只在 dev 用。
              */
             dev: {
-                state: async () => devChaosOrThrow().state(),
-                apply: async ({ input }) => devChaosOrThrow().apply(input.faults),
-                off: async () => devChaosOrThrow().off(),
-                presets: async () => ({ presets: CHAOS_PRESETS }),
+                state: async () => {
+                    const base = devChaosOrThrow().state();
+                    const ctx = contextChaos?.state();
+                    if (ctx === undefined) return base;
+                    const last =
+                        ctx.last !== undefined && (base.last === undefined || ctx.last.at > base.last.at)
+                            ? { at: ctx.last.at, fault: ctx.last.fault, path: 'context' }
+                            : base.last;
+                    return {
+                        ...base,
+                        enabled: base.enabled || ctx.enabled,
+                        description: [...base.description, ...ctx.description],
+                        hits: base.hits + ctx.hits,
+                        ...(last === undefined ? {} : { last }),
+                    };
+                },
+                apply: async ({ input }) => {
+                    const ctxLines = input.faults.filter(isContextFaultLine).map((line) => line.replace(/^ctx:/, ''));
+                    const modelLines = input.faults.filter((line) => !isContextFaultLine(line));
+                    const modelResult =
+                        modelLines.length === 0
+                            ? { state: devChaosOrThrow().state(), rejected: [] as string[] }
+                            : devChaosOrThrow().apply(modelLines);
+                    const ctxResult =
+                        ctxLines.length === 0 || contextChaos === undefined
+                            ? null
+                            : contextChaos.apply(ctxLines);
+                    const base = modelResult.state;
+                    const ctx = contextChaos?.state();
+                    return {
+                        state:
+                            ctx === undefined
+                                ? base
+                                : {
+                                      ...base,
+                                      enabled: base.enabled || ctx.enabled,
+                                      description: [...base.description, ...ctx.description],
+                                      hits: base.hits + ctx.hits,
+                                  },
+                        rejected: [...modelResult.rejected, ...(ctxResult?.rejected ?? [])],
+                    };
+                },
+                off: async () => {
+                    const base = devChaosOrThrow().off();
+                    const ctx = contextChaos?.off();
+                    return ctx === undefined ? base : { ...base, ...ctx };
+                },
+                presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
             },
             /*
              * 受管外部服务（##63/#65）：判据全在 ./services（CLI 与界面共用一份）。

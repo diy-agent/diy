@@ -51,7 +51,14 @@ describe('manifest 比较（纯函数）', () => {
         expect(attributeOf('miss', cmp)).toBe('self');
     });
 
-    it('命中不依赖比较；无比较 = unknown', () => {
+    it('前缀变了但有已登记换段（known reset）→ known-reset（不算 bug）', () => {
+        const cmp = compareManifests(summary(['s1', 'm1']), summary(['s2', 'm1']));
+        expect(cmp.state).toBe('changed');
+        expect(attributeOf('miss', cmp, 'compact · auto')).toBe('known-reset');
+        expect(attributeOf('miss', cmp, null)).toBe('self');
+    });
+
+    it('命中不依赖依赖比较；无比较 = unknown', () => {
         expect(attributeOf('hit', null)).toBe('hit');
         expect(attributeOf('miss', null)).toBe('unknown');
         expect(kindOf(0.8)).toBe('hit');
@@ -138,5 +145,38 @@ describe('readCostAnalysis 端到端', () => {
         const all = await readCostAnalysis({ db, home, scope: 'all', env: {} as NodeJS.ProcessEnv });
         expect(all.requests).toHaveLength(5);
         expect(all.chats.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    });
+
+    it('前缀变了但有 context_state.resets 记录 → known-reset（不是 self bug）', async () => {
+        home = mkdtempSync(join(tmpdir(), 'diy2-cost-reset-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER
+        )`);
+        db.exec('CREATE TABLE agent_session_state (bot_id TEXT PRIMARY KEY, context_state TEXT)');
+        const t0 = 1797580000000;
+        db.prepare('INSERT INTO agent_session_state (bot_id, context_state) VALUES (?,?)').run(
+            'b1',
+            JSON.stringify({ resets: [{ at: t0 + 9_000, kind: 'uncontrolled-change', detail: 'tools-changed' }] }),
+        );
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 100, 'ok', 'stop', t0);
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 3000, 100, 0, 0, 0.03, 100, 'ok', 'stop', t0 + 20_000);
+        const body = (system: string): string =>
+            JSON.stringify({ model: 'm', messages: [{ role: 'system', content: system }, { role: 'user', content: 'a' }] });
+        recordRequest(home, { at: t0, turnId: 't1', seq: 0, url: '/x', method: 'POST', body: body('sys-A') });
+        recordRequest(home, { at: t0 + 20_000, turnId: 't2', seq: 0, url: '/x', method: 'POST', body: body('sys-B') });
+        await expect.poll(async () => (await listSteps(home, 't1')).length, { timeout: 5000 }).toBe(1);
+        await expect.poll(async () => (await listSteps(home, 't2')).length, { timeout: 5000 }).toBe(1);
+
+        const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+        expect(chat.requests.map((r) => r.attr)).toEqual(['unknown', 'known-reset']);
+        expect(chat.requests[1]?.knownReset).toContain('uncontrolled-change');
     });
 });

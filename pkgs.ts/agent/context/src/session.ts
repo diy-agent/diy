@@ -28,6 +28,11 @@ import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { hasTopLevelVars } from './snapshot.js';
+import {
+    DEFAULT_PRESENTATION_STRATEGY,
+    presentOpen,
+    type PresentationStrategy,
+} from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
 
@@ -86,6 +91,12 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      * 重启后同段（help 未变、有顶格 `vars:`）直接逐字复用；只有 help 段变了才重建。
      */
     readonly initialSystem?: string;
+    /** 呈现策略（缺省 `envelope-in-system`）；切换策略 = 换段 */
+    readonly presentation?: PresentationStrategy;
+    /** 重启恢复：上次落盘的策略 / help 指纹 / 段首首条 user 消息（新策略下 system 可能为空） */
+    readonly initialPresentation?: PresentationStrategy;
+    readonly initialHelpSig?: string;
+    readonly initialUser?: string | null;
     /**
      * **本轮有哪些单元**（增量粒度）——缺省 = 内置的静态名单。
      *
@@ -98,8 +109,14 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
 }
 
 export interface ContextOpenResult {
-    /** 真正要发给模型的 system 原文（instructions + 信封） */
+    /** 真正要发给模型的 system 原文（按呈现策略算：可能是信封 / 只剩 help / 空） */
     readonly system: string;
+    /** 段首要附加的首条 user 消息（按呈现策略算；null = 没有） */
+    readonly initialUser: string | null;
+    /** 本段的呈现策略 */
+    readonly presentation: PresentationStrategy;
+    /** help 段指纹（含 prelude）；重启复用判据 */
+    readonly helpSig: string;
     /** 这一次的变量树快照（落盘用） */
     readonly snapshot: DeltaSnapshot;
     /** 完整投递（含行号映射；观测 / 测试用） */
@@ -116,8 +133,14 @@ export interface ContextStepResult {
 }
 
 export interface ContextSession {
-    /** open 之后的 system；open 之前是空串 */
+    /** open 之后的 system（按呈现策略渲染）；open 之前是空串 */
     readonly system: string;
+    /** open 之后的段首 user 消息（按呈现策略）；无 / 未 open = null */
+    readonly initialUser: string | null;
+    /** 当前段的呈现策略 */
+    readonly presentation: PresentationStrategy;
+    /** 当前段的 help 指纹 */
+    readonly helpSig: string;
     /** 当前已提交的快照（模型已经看过的树）；null = 还没有 */
     readonly snapshot: DeltaSnapshot | null;
     open(): ContextOpenResult;
@@ -126,14 +149,22 @@ export interface ContextSession {
     preview(): ContextStepResult;
     commit(): void;
     reset(): void;
+    /** 切换呈现策略（= 换段）：改策略并清段（下一次 open 按新策略重建） */
+    setPresentation(strategy: PresentationStrategy): void;
 }
 
 export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     opts: ContextSessionOptions<T>,
 ): ContextSession {
+    let strategy: PresentationStrategy = opts.presentation ?? DEFAULT_PRESENTATION_STRATEGY;
     let system = '';
+    let initialUser: string | null = null;
+    let helpSig = '';
     let cursor: DeltaSnapshot | null = opts.initialSnapshot ?? null;
     let resumeSystem = opts.initialSystem ?? '';
+    let resumePresentation = opts.initialPresentation;
+    let resumeHelpSig = opts.initialHelpSig ?? '';
+    let resumeInitialUser: string | null | undefined = opts.initialUser;
     let pending: DeltaSnapshot | null = null;
     /**
      * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
@@ -156,32 +187,59 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         get system() {
             return system;
         },
+        get initialUser() {
+            return initialUser;
+        },
+        get presentation() {
+            return strategy;
+        },
+        get helpSig() {
+            return helpSig;
+        },
         get snapshot() {
             return cursor;
         },
         open() {
             const { delivery, snapshot } = assemble();
             const prelude = (opts.instructions ?? '').trim();
+            const live = presentOpen({ strategy, prelude, delivery });
             const liveSystem = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
             /*
-             * 重启恢复：同段（顶格 `vars:` 且 help 段未变）→ 逐字沿用上次的 system，
-             * cursor 保持上次的变量树快照（离开期间的变化走 user 增量）；
-             * help 变了 / 老格式 / 没有快照 → 新建段，system 与 cursor 都取当前全量。
+             * 重启恢复：同段（策略一致 + help 指纹一致）→ 逐字沿用上次的 system / 首条 user /
+             * cursor（离开期间的变化走 user 增量）；否则新建段，全部取当前全量。
+             * 老落盘只存了 system（envelope-in-system 时代）：按旧判据（顶格 vars + help 段相同）兼容。
              */
             const reused =
-                resumeSystem !== '' &&
-                hasTopLevelVars(resumeSystem) &&
-                helpPartOf(resumeSystem) === helpPartOf(liveSystem);
+                resumePresentation !== undefined
+                    ? resumePresentation === strategy && resumeHelpSig === live.helpSig
+                    : strategy === 'envelope-in-system' &&
+                      resumeSystem !== '' &&
+                      hasTopLevelVars(resumeSystem) &&
+                      helpPartOf(resumeSystem) === helpPartOf(liveSystem);
             if (reused) {
                 system = resumeSystem;
+                initialUser = resumeInitialUser ?? live.initialUser;
+                helpSig = resumeHelpSig === '' ? live.helpSig : resumeHelpSig;
                 if (cursor === null) cursor = snapshot;
             } else {
-                system = liveSystem;
-                if (resumeSystem !== '' || cursor === null) cursor = snapshot;
+                system = live.system;
+                initialUser = live.initialUser;
+                helpSig = live.helpSig;
+                if (
+                    resumeSystem !== '' ||
+                    resumePresentation !== undefined ||
+                    resumeInitialUser !== undefined ||
+                    cursor === null
+                ) {
+                    cursor = snapshot;
+                }
             }
             resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
             pending = null;
-            return { system, snapshot, delivery };
+            return { system, initialUser, presentation: strategy, helpSig, snapshot, delivery };
         },
         step() {
             const { snapshot, units } = assemble();
@@ -203,7 +261,25 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         },
         reset() {
             system = '';
+            initialUser = null;
+            helpSig = '';
             resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
+            cursor = null;
+            pending = null;
+        },
+        setPresentation(next: PresentationStrategy) {
+            strategy = next;
+            // 策略是段的身份之一：换策略就是换段（不能段中改）→ 清段，下一次 open 重建
+            system = '';
+            initialUser = null;
+            helpSig = '';
+            resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
             cursor = null;
             pending = null;
         },

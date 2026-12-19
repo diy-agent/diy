@@ -18,7 +18,13 @@ import { costOf } from '@diy-agent/llm-provider/cost';
 import { decompressZstdFrame } from '@diy-agent/log';
 import { modelRatesOf } from '@diy-agent/model-runtime';
 
-export type CostAttr = 'hit' | 'self' | 'provider' | 'unknown';
+export type CostAttr = 'hit' | 'known-reset' | 'self' | 'provider' | 'unknown';
+
+interface ResetRecord {
+    readonly at: number;
+    readonly kind: string;
+    readonly detail?: string;
+}
 
 export interface CostRequest {
     readonly id: number;
@@ -42,8 +48,10 @@ export interface CostRequest {
     readonly at: number;
     /** 缓存命中率 = cache_read / input */
     readonly hitRatio: number;
-    /** 归因：正常命中 / 我们破坏缓存 / 服务商侧 / 无 manifest */
+    /** 归因：正常命中 / 已知换段（压缩/检测到不可控变更）/ 我们破坏缓存（未发现）/ 服务商侧 / 无 manifest */
     readonly attr: CostAttr;
+    /** attr === 'known-reset' 时：换段语义（compact / uncontrolled-change / help-changed / strategy-changed） */
+    readonly knownReset?: string;
     /** 与上一条请求的 manifest 比较结论（append / changed / shrunk / tools-changed / unknown） */
     readonly cmpState: string;
     /** 人话：第一处变化是什么（system.vars 变 / #12 user→assistant …） */
@@ -188,14 +196,24 @@ export function diffTextOf(cmp: ManifestCompare | null): string {
     return '';
 }
 
-/** 单条请求的归因：命中 → hit；否则纯追加（append，tools 也同）→ 服务商侧；其余变化（changed / shrunk / tools-changed）→ 我们破坏；没 trace → unknown */
+/**
+ * 单条请求的归因：
+ *   · 命中 → hit；
+ *   · 没 trace → unknown；
+ *   · 纯追加（append，tools 也同）→ 服务商侧（provider）；
+ *   · 前缀变了 + 有**已登记的换段**（knownResetKind 非空）→ known-reset（不算 bug）；
+ *   · 前缀变了 + 没有任何换段记录 → self（未发现的破坏缓存 = 真 bug）。
+ */
 export function attributeOf(
     kind: 'hit' | 'partial' | 'miss',
     cmp: ManifestCompare | null,
+    knownResetKind?: string | null,
 ): CostAttr {
     if (kind === 'hit') return 'hit';
     if (cmp === null) return 'unknown';
-    return cmp.state === 'append' ? 'provider' : 'self';
+    if (cmp.state === 'append') return 'provider';
+    if (knownResetKind !== undefined && knownResetKind !== null) return 'known-reset';
+    return 'self';
 }
 
 export function kindOf(hitRatio: number): 'hit' | 'partial' | 'miss' {
@@ -218,6 +236,7 @@ interface IdxEntry {
 interface DbRow {
     readonly id: number;
     readonly chat_id: string;
+    readonly bot_id: string;
     readonly turn: number;
     readonly turn_id: string;
     readonly step: number;
@@ -370,14 +389,14 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         scope === 'chat'
             ? db
                   .prepare(
-                      'SELECT id, chat_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
                           'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
                           'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
                   )
                   .all(chatId)
             : db
                   .prepare(
-                      'SELECT id, chat_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
                           'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
                           'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
                   )
@@ -386,6 +405,26 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
 
     const store = new ManifestStore(home, new Set(rows.map((r) => r.turn_id)));
     await store.loadIndex();
+
+    // 换段记录（known reset）读自 `agent_session_state.context_state.resets`（按 bot 分组）
+    const resetsByBot = new Map<string, readonly ResetRecord[]>();
+    try {
+        const stateRows = db
+            .prepare('SELECT bot_id, context_state FROM agent_session_state WHERE context_state IS NOT NULL')
+            .all() as Array<{ bot_id: string; context_state: string }>;
+        for (const stateRow of stateRows) {
+            try {
+                const parsed = JSON.parse(stateRow.context_state) as { resets?: unknown };
+                if (Array.isArray(parsed.resets)) {
+                    resetsByBot.set(stateRow.bot_id, parsed.resets as ResetRecord[]);
+                }
+            } catch {
+                /* 坏 JSON 当无记录 */
+            }
+        }
+    } catch {
+        /* 单测的老库可能没这张表：当无记录 */
+    }
 
     const env: NodeJS.ProcessEnv =
         options.modelConfigPath === undefined
@@ -428,7 +467,18 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                 if (prev !== null) cmp = compareManifests(prev, cur);
             }
         }
-        const attr = attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp);
+        /*
+         * 已知换段（known reset）：只在该行与上一条之间的时间窗里找（换段发生在这一请求之前）；
+         * `at` 是响应完写行，所以窗口取 [prev.at - 1s, row.at + 1s]。
+         */
+        const resets = resetsByBot.get(row.bot_id) ?? [];
+        const resetWindowStart = (prevRow?.at ?? row.at) - 1_000;
+        const matchedReset =
+            cmp !== null && cmp.state !== 'append'
+                ? resets.find((r) => r.at >= resetWindowStart && r.at <= row.at + 1_000)
+                : undefined;
+        const knownResetKind = matchedReset === undefined ? null : `${matchedReset.kind}${matchedReset.detail === undefined ? '' : ` · ${matchedReset.detail}`}`;
+        const attr = attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp, knownResetKind);
 
         // 命中本该花多少：按模型价目、把输入全算成 cacheRead（同口径成本，峰谷倍率按当时时刻）
         const rates = ratesOf(row.model_key);
@@ -477,6 +527,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             at: row.at,
             hitRatio,
             attr,
+            ...(attr === 'known-reset' && knownResetKind !== null ? { knownReset: knownResetKind } : {}),
             cmpState: cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown'),
             diffText: diffTextOf(cmp),
             gapMin: gapMin === null ? null : Math.round(gapMin * 10) / 10,

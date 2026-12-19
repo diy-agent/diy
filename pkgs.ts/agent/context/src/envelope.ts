@@ -414,12 +414,42 @@ export function varsEnvelope(
     /** 各 provider 交上来的结构说明；缺省 = 从 zod 派生（向后兼容） */
     helps?: Record<string, SchemaDoc>,
 ): EnvelopeRendering {
-    const help = buildHelpDoc({
+    return envelopeParts(tree, places, helpPlaces, helps).combined;
+}
+
+/** 信封的**分节渲染**（呈现策略用）：`help:` 段 / `vars:` 段 / 两者合一份（现状） */
+export interface EnvelopePartsRendering {
+    readonly help: EnvelopeRendering;
+    readonly vars: EnvelopeRendering;
+    readonly combined: EnvelopeRendering;
+}
+
+/**
+ * 同一份 (tree, places, helps) 的三次渲染，一一对应：
+ *   · `combined` = `help:` + `vars:` 一份完整信封（策略 `envelope-in-system`）
+ *   · `help`     = 只有 `help:` 段（策略 `help-in-system` 的 system）
+ *   · `vars`     = 只有 `vars:` 段（策略 `help-in-system` 的首条 user / `all-in-first-user` 的一部分）
+ * 三者必须从同一份 places/helps 算 —— 否则「换策略 ≠ 同一内容换位置」。
+ */
+export function envelopeParts(
+    tree: ContextTreeState,
+    places: readonly ContextPath[],
+    helpPlaces: readonly ContextPath[] = places,
+    helps?: Record<string, SchemaDoc>,
+): EnvelopePartsRendering {
+    const helpDoc = buildHelpDoc({
         places: helpPlaces,
         ...(helps === undefined ? {} : { helps }),
     });
-    const r = emitYamlTraced({ help, vars: subsetOf(tree, places) });
-    return { text: r.text, lines: strip(r.lines as never, 'vars') };
+    const vars = subsetOf(tree, places);
+    const combined = emitYamlTraced({ help: helpDoc, vars });
+    const help = emitYamlTraced({ help: helpDoc });
+    const varsOnly = emitYamlTraced({ vars });
+    return {
+        help: { text: help.text, lines: {} },
+        vars: { text: varsOnly.text, lines: strip(varsOnly.lines as never, 'vars') },
+        combined: { text: combined.text, lines: strip(combined.lines as never, 'vars') },
+    };
 }
 
 /** `chat` 数组的元素（人 / agent 发言） */

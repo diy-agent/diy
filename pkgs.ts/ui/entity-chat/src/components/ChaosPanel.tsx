@@ -69,7 +69,7 @@ export function ChaosPanel() {
                 <Zap className="size-4 text-amber-500" aria-hidden="true" />
                 <h3 className="font-medium">故障注入</h3>
                 <span className="text-xs text-muted-foreground">
-                    只在 dev 实例有 —— 造模型请求的故障，验重试与「重试中」那一行
+                    只在 dev 实例有 —— 模型请求故障（验重试）+ 上下文/缓存混沌（呈现策略切换 / 不可控换段 / 未检出破坏）
                 </span>
             </div>
 
@@ -140,7 +140,7 @@ export function ChaosPanel() {
             <div className="flex items-center gap-2">
                 <Input
                     value={manual}
-                    placeholder="自定义剧本（逗号分隔）：status=503,epipe"
+                    placeholder="自定义剧本（逗号分隔）：status=503,ctx:uncontrolled"
                     className="h-8 text-xs"
                     onChange={(event) => setManual(event.target.value)}
                 />

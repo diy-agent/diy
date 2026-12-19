@@ -112,6 +112,8 @@ export { defaultBotTraitsOf } from './bot-defaults';
 
 // 房间上下文的装配契约（从 context 核心搬出来，见 #18）
 export * from './globals-schema';
+// 上下文 / 缓存链路的可注入故障（typed；测试与 dev 混沌面板共用）
+export * from './context-faults';
 
 // 通用 agent 协议适配（批 18 / u57）：BotRuntime → AgentAdapter
 export {

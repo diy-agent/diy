@@ -47,7 +47,14 @@ import {
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import { createMountLayer, type ContextSession, type MountLayer } from '@diy-agent/context';
+import {
+    createMountLayer,
+    DEFAULT_PRESENTATION_STRATEGY,
+    type ContextSession,
+    type MountLayer,
+    type PresentationStrategy,
+} from '@diy-agent/context';
+import type { ContextFaultDigest } from './context-faults';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
@@ -86,7 +93,7 @@ import { type RequirementsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent } from '@diy-agent/agent';
+import type { CompactEvent, SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent';
 import {
     TurnEngine,
     type CompactOptions,
@@ -311,6 +318,10 @@ export interface BotRuntimeDeps {
     hasVision?: (modelKey: string) => boolean;
     /** 覆盖附件路径推导（缺省 stored → `<home>/blobs/<relPath>`，linked → 原路径） */
     attachmentPath?: AttachmentPathOf;
+    /** 呈现策略（缺省 envelope-in-system）；切策略 = 换段（known reset: strategy-changed） */
+    presentationStrategy?: () => PresentationStrategy | undefined;
+    /** 上下文 / 缓存链路的混沌故障注入（只测试 / dev；生产传 NO_CONTEXT_FAULTS 或不传） */
+    contextFaults?: ContextFaultDigest;
 }
 
 /**
@@ -488,6 +499,10 @@ export class BotRuntime {
     private readonly contexts = new Map<string, ContextSession>();
     /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
     private readonly knownToolsHash = new Map<string, string>();
+    /** 换段语义记录（known reset；跟 context_state 一起落盘，成本归因靠它区分 bug） */
+    private readonly segmentResets = new Map<string, SegmentResetRecord[]>();
+    /** 等下一次「引擎换段回调」时使用的语义（tools / help / strategy / chaos 分别标） */
+    private readonly pendingResetKind = new Map<string, { kind: SegmentResetKind; detail?: string }>();
     /** 系统自己的身份：「你的提问被挤掉了」这类通知的作者（不能冒充用户） */
     private static readonly SYSTEM: Author = { id: 'system:ask', name: '系统', color: '#9ca3af', role: 'system' };
     private lastRunningKey = '';
@@ -1592,7 +1607,7 @@ export class BotRuntime {
          */
         if (options.reset === true) {
             const dropped = this.sessionOf(bot).resetContext();
-            this.resetContextSegment(botId);
+            this.resetContextSegment(botId, { kind: 'reset' });
             const now = this.deps.now?.() ?? Date.now();
             const turn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
             const item: Item = {
@@ -2311,12 +2326,27 @@ export class BotRuntime {
         const journal = this.deps.store.sessionJournal(bot.id);
         const persisted = journal.loadContextState?.();
         if (persisted?.toolsHash !== undefined) this.knownToolsHash.set(bot.id, persisted.toolsHash);
+        if (persisted?.resets !== undefined) {
+            this.segmentResets.set(bot.id, [...persisted.resets]);
+        } else {
+            this.segmentResets.set(bot.id, []);
+        }
+        const presentation = this.desiredPresentation();
         const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
+            presentation,
             ...(persisted === undefined
                 ? {}
-                : { initialSnapshot: persisted.snapshot, initialSystem: persisted.system }),
+                : {
+                      initialSnapshot: persisted.snapshot,
+                      initialSystem: persisted.system,
+                      ...(persisted.presentation === undefined
+                          ? {}
+                          : { initialPresentation: persisted.presentation }),
+                      ...(persisted.helpSig === undefined ? {} : { initialHelpSig: persisted.helpSig }),
+                      ...(persisted.initialUser === undefined ? {} : { initialUser: persisted.initialUser }),
+                  }),
             // 身份（人物名 + 行为指令）→ vars.identity（u28：从 system 顶层搬回模版节，现取）
             identity: () => {
                 const current = this.deps.bots().find((item) => item.id === bot.id);
@@ -2357,14 +2387,42 @@ export class BotRuntime {
         ctx.open();
         this.contexts.set(bot.id, ctx);
         if (!this.knownToolsHash.has(bot.id)) this.knownToolsHash.set(bot.id, toolsFingerprintOf(this.toolsFor(bot.id)));
+        /*
+         * 重启/切策略后的前缀漂移检测（不可控）：
+         *   · 呈现策略变了（配置 / 混沌注入切换）→ strategy-changed；
+         *   · help 指纹变了 → help-changed。
+         * 两者都会让旧前缀不可命中 —— 记下 pending 原因，等 sessionOf 建出引擎
+         * 后通过 noteUncontrolledChange 走「自动压缩（0 轮 + 八维自查）+ known reset」。
+         */
+        if (persisted !== undefined) {
+            if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
+                this.pendingResetKind.set(bot.id, {
+                    kind: 'strategy-changed',
+                    detail: `${persisted.presentation} → ${ctx.presentation}`,
+                });
+            } else if (persisted.helpSig !== undefined && persisted.helpSig !== ctx.helpSig) {
+                this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
+            }
+        }
         this.persistContextState(bot.id, ctx);
         return ctx;
     }
 
-    /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹）；`updateToolsHash` = 刚真发过一轮 */
+    /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
+    private desiredPresentation(): PresentationStrategy {
+        return (
+            this.deps.contextFaults?.strategy() ??
+            this.deps.presentationStrategy?.() ??
+            DEFAULT_PRESENTATION_STRATEGY
+        );
+    }
+
+    /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹 + 呈现/换段语义）；`updateToolsHash` = 刚真发过一轮 */
     private persistContextState(botId: string, ctx: ContextSession, updateToolsHash = false): void {
         const snapshot = ctx.snapshot;
-        if (snapshot === null || ctx.system === '') return;
+        if (snapshot === null) return;
+        // 策略 all-in-first-user 下 system 为空，但 initialUser 有内容 —— 不应因此跳过落盘
+        if (ctx.system === '' && ctx.initialUser === null) return;
         if (updateToolsHash) {
             this.knownToolsHash.set(
                 botId,
@@ -2372,19 +2430,34 @@ export class BotRuntime {
             );
         }
         const toolsHash = this.knownToolsHash.get(botId);
+        const resets = this.segmentResets.get(botId) ?? [];
         this.deps.store.sessionJournal(botId).saveContextState?.({
             system: ctx.system,
+            initialUser: ctx.initialUser,
+            presentation: ctx.presentation,
+            helpSig: ctx.helpSig,
             snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
             ...(toolsHash === undefined ? {} : { toolsHash }),
+            ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
         });
     }
 
-    /** 换段：压缩 / 不可控变更后重开上下文（新 system 快照 + 新 cursor） */
-    private resetContextSegment(botId: string): void {
+    /** 换段：压缩 / 不可控变更 / help 变 / 策略切换 / 清零 —— 唯一入口；记得语义（known reset） */
+    private resetContextSegment(
+        botId: string,
+        reason: { kind: SegmentResetKind; detail?: string } = { kind: 'compact' },
+    ): void {
         const ctx = this.contexts.get(botId);
         if (ctx === undefined) return;
         ctx.reset();
         ctx.open();
+        const list = this.segmentResets.get(botId) ?? [];
+        list.push({
+            at: this.deps.now?.() ?? Date.now(),
+            kind: reason.kind,
+            ...(reason.detail === undefined ? {} : { detail: reason.detail }),
+        });
+        this.segmentResets.set(botId, list.slice(-20));
         this.persistContextState(botId, ctx, true);
     }
 
@@ -2398,7 +2471,38 @@ export class BotRuntime {
             return;
         }
         if (known !== current) {
+            this.pendingResetKind.set(botId, { kind: 'uncontrolled-change', detail: 'tools-changed' });
             session.noteUncontrolledChange('工具定义变了（AI SDK 拼进请求前缀，写不进 user 增量）');
+        }
+    }
+
+    /** 把 pendingResetKind（重启/切策略/tools 漂移）的语义交给引擎 → 下一轮轮首自动压缩换段 */
+    private applyPendingDrift(botId: string, session: TurnEngine): void {
+        const pending = this.pendingResetKind.get(botId);
+        if (pending === undefined) return;
+        session.noteUncontrolledChange(pending.detail ?? pending.kind);
+    }
+
+    /**
+     * 运行时故障注入（混沌面板 / 测试）：
+     *   · 呈现策略切了 → `ctx.setPresentation` + 记 strategy-changed + 告知引擎（下一轮压缩换段）；
+     *   · `contextFaults.take()` → 按剧本记一个 known 换段原因。
+     */
+    private applyRuntimeFaults(botId: string, session: TurnEngine): void {
+        const ctx = this.contexts.get(botId);
+        if (ctx !== undefined) {
+            const want = this.desiredPresentation();
+            if (ctx.presentation !== want) {
+                const from = ctx.presentation;
+                ctx.setPresentation(want);
+                this.pendingResetKind.set(botId, { kind: 'strategy-changed', detail: `${from} → ${want}` });
+                session.noteUncontrolledChange(`呈现策略切换：${from} → ${want}`);
+            }
+        }
+        const action = this.deps.contextFaults?.take(botId) ?? null;
+        if (action !== null) {
+            this.pendingResetKind.set(botId, { kind: action.kind, detail: action.detail });
+            session.noteUncontrolledChange(action.detail);
         }
     }
 
@@ -2409,6 +2513,8 @@ export class BotRuntime {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
             // 每次取 session 都对齐一次，别让先算出的那份定格
             this.syncTools(bot.id, session, this.toolsFor(bot.id));
+            this.applyRuntimeFaults(bot.id, session);
+            this.applyPendingDrift(bot.id, session);
             return session;
         }
 
@@ -2451,13 +2557,25 @@ export class BotRuntime {
             ...(context === null
                 ? {}
                 : {
-                      systemContext: () => context.system,
-                      takeDelta: () => context.step().user,
-                      commitDelta: () => {
-                          context.commit();
-                          this.persistContextState(bot.id, context, true);
+                      // 用动态取（策略切换 / 换段后 contexts 里的对象 / 策略会变）
+                      systemContext: () => {
+                          const ctx = this.contexts.get(bot.id) ?? context;
+                          const base = ctx.system;
+                          const brk = this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
+                          return brk ? `${base}\n# chaos: undetected-prefix-break` : base;
                       },
-                      onSegmentReset: () => this.resetContextSegment(bot.id),
+                      initialUserContext: () => (this.contexts.get(bot.id) ?? context).initialUser,
+                      takeDelta: () => (this.contexts.get(bot.id) ?? context).step().user,
+                      commitDelta: () => {
+                          const ctx = this.contexts.get(bot.id) ?? context;
+                          ctx.commit();
+                          this.persistContextState(bot.id, ctx, true);
+                      },
+                      onSegmentReset: () => {
+                          const pending = this.pendingResetKind.get(bot.id);
+                          this.pendingResetKind.delete(bot.id);
+                          this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change' });
+                      },
                   }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
             ...(this.output === undefined ? {} : { chatId: this.id, output: this.output }),
@@ -2465,6 +2583,8 @@ export class BotRuntime {
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
         this.syncTools(bot.id, session, tools);
+        this.applyRuntimeFaults(bot.id, session);
+        this.applyPendingDrift(bot.id, session);
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
 
@@ -2657,7 +2777,10 @@ export class BotRuntime {
             }
             case 'compact':
                 // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
-                this.resetContextSegment(bot.id);
+                this.resetContextSegment(bot.id, {
+                    kind: 'compact',
+                    detail: `${event.event.origin}${event.event.dropped > 0 ? ` dropped=${String(event.event.dropped)}` : ''}`,
+                });
                 this.deps.onCompact?.(bot, event.event);
                 /*
                  * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
