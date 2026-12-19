@@ -9,6 +9,8 @@
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
+import type { AgentClient } from '@diy-agent/agent-client';
+import { createHttpClient } from '@diy-agent/agent-client';
 import { AgentProvider } from '@diy-agent/agent-ui';
 import {
     AgentChatWorkspace,
@@ -20,6 +22,13 @@ import { createDiy2AgentClient, type Diy2AgentDeps } from './agent-source';
 import { ChatStatusBar } from './components/ChatStatusBar';
 import { diy2ChatSlots } from './diy2-chat-kit';
 import { answerAsk, conversationOf } from './store';
+
+/** HTTP 客户端（`/api/agent`，diy2 的 createAgentService 入口）：模块级缓存，避免每渲染新建 */
+let httpClient: AgentClient | undefined;
+export function diy2HttpAgentClient(): AgentClient {
+    httpClient ??= createHttpClient({ baseUrl: '/api/agent' });
+    return httpClient;
+}
 
 /** 真实 diy2 路径的依赖：会话源 = conversationOf(chatId)，回答提问 = store.answerAsk */
 export function diy2AgentDeps(): Diy2AgentDeps {
@@ -47,6 +56,8 @@ export interface Diy2AgentSurfaceProps {
     side?: readonly AgentChatWorkspacePanel[];
     /** 追加槽位（覆盖 diy2ChatSlots 同名项） */
     slots?: AgentChatShadcnProps['slots'];
+    /** 客户端：缺省 = createDiy2AgentClient（diy2 ConversationStore 适配）；传则用（如 HTTP `/api/agent`） */
+    client?: AgentClient;
     className?: string;
 }
 
@@ -58,10 +69,10 @@ export interface Diy2AgentSurfaceProps {
 export function Diy2AgentSurface(
     props: Diy2AgentSurfaceProps & { deps?: Diy2AgentDeps },
 ): ReactNode {
-    const { chatId, deps, slots, status, placeholder, ...rest } = props;
+    const { chatId, deps, slots, status, placeholder, client: givenClient, ...rest } = props;
     const client = React.useMemo(
-        () => createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
-        [chatId, deps],
+        () => givenClient ?? createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
+        [chatId, deps, givenClient],
     );
     const mergedSlots = React.useMemo(
         () => ({ ...diy2ChatSlots({ chatId }), ...slots }),
