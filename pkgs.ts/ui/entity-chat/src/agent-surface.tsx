@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 
 import type { AgentClient } from '@diy-agent/agent-client';
 import { createHttpClient } from '@diy-agent/agent-client';
-import { AgentProvider } from '@diy-agent/agent-ui';
+import { AgentProvider, type AgentMentionCandidate } from '@diy-agent/agent-ui';
 import {
     AgentChatWorkspace,
     type AgentChatWorkspacePanel,
@@ -20,6 +20,8 @@ import {
 } from '@diy-agent/agent-ui-shadcn';
 
 import { createDiy2AgentClient, type Diy2AgentDeps } from './agent-source';
+import { setComposerMentions } from './composerMentions';
+import { useMentionCandidates } from './mentions';
 import { ChatStatusBar } from './components/ChatStatusBar';
 import { TraceLedger } from './components/TraceLedger';
 import { diy2ChatSlots } from './diy2-chat-kit';
@@ -102,6 +104,10 @@ export interface Diy2AgentSurfaceProps {
     slots?: AgentChatShadcnProps['slots'];
     /** 客户端：缺省 = createDiy2AgentClient（diy2 ConversationStore 适配）；传则用（如 HTTP `/api/agent`） */
     client?: AgentClient;
+    /** 可 @ 的候选：缺省 = useMentionCandidates(chatId)（diy2 容器里的 bot） */
+    mentions?: readonly AgentMentionCandidate[];
+    /** 当前输入里 @ 了谁（名字）：缺省 = 写入 diy2 的 composerMentions 通道（底栏指示器） */
+    onMentionsChange?: (names: readonly string[]) => void;
     className?: string;
 }
 
@@ -113,7 +119,27 @@ export interface Diy2AgentSurfaceProps {
 export function Diy2AgentSurface(
     props: Diy2AgentSurfaceProps & { deps?: Diy2AgentDeps },
 ): ReactNode {
-    const { chatId, deps, slots, status, placeholder, client: givenClient, ...rest } = props;
+    const {
+        chatId,
+        deps,
+        slots,
+        status,
+        placeholder,
+        client: givenClient,
+        mentions,
+        onMentionsChange,
+        ...rest
+    } = props;
+    const mentionCandidates = useMentionCandidates(chatId);
+    const handleMentions = React.useCallback(
+        (names: readonly string[]) => {
+            const ids = names
+                .map((name) => mentionCandidates.find((candidate) => candidate.name === name)?.id)
+                .filter((id): id is string => id !== undefined);
+            setComposerMentions(chatId, ids);
+        },
+        [chatId, mentionCandidates],
+    );
     const client = React.useMemo(
         () => givenClient ?? createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
         [chatId, deps, givenClient],
@@ -129,6 +155,8 @@ export function Diy2AgentSurface(
                 slots={mergedSlots}
                 status={status ?? <ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
                 placeholder={placeholder ?? '和这个实体对话…（@ 选 bot、粘贴/拖入图片）'}
+                mentions={mentions ?? mentionCandidates}
+                onMentionsChange={onMentionsChange ?? handleMentions}
                 {...rest}
             />
         </AgentProvider>

@@ -123,3 +123,16 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - 修：`agent-adapter` 的 subscribe 过滤 `item.type==='chat' && author.role==='human'`（runtime 自己会造 `u-<runId>`）；`createBotRuntimeAgentStore({resolve})` → `load` = `actor.items()` 映射、`append` no-op；diy2 `createAgentService` 传上它。
 - lab 58454 重测：`/project/diy?surface=shared&client=http` → 历史 3 条目（旧消息 + 过程组 + 回复）直接出现；再发 `pwd` → 只有 **1** 个「pwd」用户条目、回复 `/Users/ccc/git/diy/diy`、console 0 error。
 - 又一条域差异（待补）：diy2 的 **结论项** `c-<turnId>-<botId>`（`publishConclusion` 的 chat item、无 author）与最后一条 `msg-*#1` 文本相同 → 共享 turns 分组下把两处都画出来（回复文字重复）；diy2 默认面怎么处理它待对照（可能跳过无 author 的 chat 或按 conclusion 行渲染）。
+
+## u58 · 继续分离公共组件（未验收不合 main）
+
+> 用户 2026-12-19：继续对接和分离出公共组件，并提供 demo 对齐；**未验收的不要合 main**。
+
+### 第一刀 · @ 提及补全进公共 composer（feat/18-shared-mentions）
+
+- **纯逻辑进 api 包**：`@diy-agent/agent-ui` 新增 `src/mention.ts`（`AgentMentionCandidate` + `mentionQuery / filterMentionCandidates / completeMention / moveActive / mentionNamesOf`；与 chat-core mention.ts 同一套规则），5 个单测。
+- **皮肤接上**：`AgentComposerShadcn` 新增 props `mentions` / `onMentionsChange` —— 输入 `@` 弹候选菜单（颜色点 / owner 标记 / 没匹配提示），↑↓ / Enter / Tab / Esc（优先于 slash 菜单），选中把末尾 `@query` 补成 `@name `；草稿变化时回调「当前 @ 了谁」。
+- **主 app 对接**：`Diy2AgentSurface` 缺省候选取 `useMentionCandidates(chatId)`，缺省回调把名字映射成 id 写进 diy2 的 `setComposerMentions(chatId, ids)` 通道（`AgentChatWorkspace` 透传）。
+- **demo 对齐**：`apps/agent-demo` 传单 bot 候选 `[{id:'demo-bot', name:'演示助手', color, isOwner}]`，底栏显示「发给：…」指示器（与主 app 的 @ 对象指示同一形态）。
+- **实测**：demo 5350（worktree）输入 `@` → 菜单「演示助手 owner」→ Enter → 输入框 `@演示助手 ` + 底栏「发给：演示助手」；diy2 lab 58454 `/project/diy` 共享面输入 `@` → 菜单「diy owner」→ Enter → `@diy`；两边 console 0 error。
+- **下一步（u58 后续，未做）**：附件（粘贴/拖拽/缩略图行 + AgentClient 上传口）→ LiveStatusLine / loadMore / 重试按钮（turns 外壳槽位）。

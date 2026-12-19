@@ -4,10 +4,19 @@
 // 迁移页与 demo 的 AgentChatShadcn 都用这一份；entity-chat 的 composer 也复用同一份 ComposerEditor。
 
 import { Plus, Send, Square } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { AgentSkillInfo } from '@diy-agent/agent-protocol';
-import { isSubmitKey, useComposer } from '@diy-agent/agent-ui';
+import {
+    completeMention,
+    filterMentionCandidates,
+    isSubmitKey,
+    mentionNamesOf,
+    mentionQuery,
+    moveActive,
+    useComposer,
+    type AgentMentionCandidate,
+} from '@diy-agent/agent-ui';
 import { InputGroup, InputGroupAddon, InputGroupButton, cn } from '@diy-agent/ui-shadcn';
 
 import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
@@ -56,6 +65,10 @@ export interface AgentComposerShadcnProps {
     above?: ReactNode;
     /** 可用技能（输入 `/` 或 `/skill:` 弹出补全） */
     skills?: readonly AgentSkillInfo[];
+    /** 可 @ 的候选（输入 `@` 弹出补全菜单；不传 = 不启用） */
+    mentions?: readonly AgentMentionCandidate[];
+    /** 当前输入里 @ 了谁（名字，出现顺序去重）：底栏指示器等用 */
+    onMentionsChange?: (names: readonly string[]) => void;
     className?: string;
 }
 
@@ -70,6 +83,24 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
     const menu = dismissed ? undefined : slashCandidatesOf(composer.draft, props.skills ?? []);
     const items = menu?.items ?? [];
     const activeIndex = items.length === 0 ? 0 : Math.min(active, items.length - 1);
+    // @ 补全：规则全在 agent-ui 的 mention.ts（与主 app 同一套），这里只做菜单 / 键盘
+    const mentionList = useMemo(() => props.mentions ?? [], [props.mentions]);
+    const mention = mentionQuery(composer.draft);
+    const matches = useMemo(
+        () => (mention === null ? [] : filterMentionCandidates(mentionList, mention)),
+        [mentionList, mention],
+    );
+    const mentionOpen = mention !== null && !dismissed && mentionList.length > 0;
+    const [mentionActive, setMentionActive] = useState(0);
+    const mentionIndex = matches.length === 0 ? 0 : Math.min(mentionActive, matches.length - 1);
+
+    useEffect(() => {
+        setMentionActive(0);
+    }, [mention]);
+
+    useEffect(() => {
+        props.onMentionsChange?.(mentionNamesOf(composer.draft, mentionList));
+    }, [composer.draft, mentionList, props.onMentionsChange]);
 
     const pick = (candidate: SlashCandidate): void => {
         if (menu === undefined) return;
@@ -78,8 +109,39 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
         setActive(0);
     };
 
+    const pickMention = (name: string): void => {
+        composer.setDraft(completeMention(composer.draft, name));
+        setDismissed(false);
+        setMentionActive(0);
+        requestAnimationFrame(() => handleRef.current?.focus());
+    };
+
     const onKey = (event: KeyboardEvent): void => {
-        if (items.length > 0 && menu !== undefined) {
+        // @ 菜单优先于 slash 菜单（浮层开着时，这几键不能落到发送上）
+        if (mentionOpen) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                setDismissed(true);
+                return;
+            }
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                if (matches.length === 0) return;
+                event.preventDefault();
+                setMentionActive((current) =>
+                    moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
+                );
+                return;
+            }
+            if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
+                const picked = matches[mentionIndex];
+                if (picked !== undefined) {
+                    event.preventDefault();
+                    pickMention(picked.name);
+                    return;
+                }
+            }
+        }
+        if (!mentionOpen && items.length > 0 && menu !== undefined) {
             if (event.key === 'ArrowDown') {
                 event.preventDefault();
                 setActive((activeIndex + 1) % items.length);
@@ -119,7 +181,48 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
         >
             {props.above}
             <div className="relative min-w-0 flex-1">
-                {items.length > 0 && menu !== undefined ? (
+                {mentionOpen ? (
+                    <div
+                        role="listbox"
+                        aria-label="提及成员"
+                        className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-56 overflow-y-auto rounded-md border border-border bg-popover py-1 text-xs shadow-md"
+                    >
+                        {matches.length === 0 ? (
+                            <div className="px-2.5 py-1.5 text-muted-foreground">没有匹配的成员</div>
+                        ) : (
+                            matches.map((candidate, index) => (
+                                <button
+                                    key={candidate.id}
+                                    type="button"
+                                    role="option"
+                                    data-mention-index={index}
+                                    aria-selected={index === mentionIndex}
+                                    onMouseEnter={() => setMentionActive(index)}
+                                    onMouseDown={(event) => {
+                                        event.preventDefault();
+                                        pickMention(candidate.name);
+                                    }}
+                                    className={cn(
+                                        'flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs',
+                                        index === mentionIndex ? 'bg-accent text-foreground' : 'hover:bg-muted/60',
+                                    )}
+                                >
+                                    {candidate.color !== undefined ? (
+                                        <span
+                                            className="size-1.5 rounded-full"
+                                            style={{ background: candidate.color }}
+                                        />
+                                    ) : null}
+                                    <span className="truncate">{candidate.name}</span>
+                                    {candidate.isOwner === true ? (
+                                        <span className="ml-auto text-muted-foreground">owner</span>
+                                    ) : null}
+                                </button>
+                            ))
+                        )}
+                    </div>
+                ) : null}
+                {!mentionOpen && items.length > 0 && menu !== undefined ? (
                     <div
                         role="listbox"
                         aria-label="slash 命令"

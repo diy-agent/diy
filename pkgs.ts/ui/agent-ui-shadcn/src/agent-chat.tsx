@@ -14,6 +14,7 @@ import {
     textOfEntry,
     type AgentChatProps,
     type AgentChatSlots,
+    type AgentMentionCandidate,
     type AgentTimelineEntry,
 } from '@diy-agent/agent-ui';
 import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
@@ -34,6 +35,10 @@ export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     composerAbove?: ReactNode;
     /** 可用技能（输入 `/` 弹出 slash 补全） */
     skills?: readonly AgentSkillInfo[];
+    /** 可 @ 的候选（输入 `@` 弹出补全） */
+    mentions?: readonly AgentMentionCandidate[];
+    /** 当前输入里 @ 了谁（名字，去重） */
+    onMentionsChange?: (names: readonly string[]) => void;
 }
 
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
@@ -59,6 +64,8 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
                 {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
                 {...(props.composerAbove === undefined ? {} : { above: props.composerAbove })}
                 {...(props.skills === undefined ? {} : { skills: props.skills })}
+                {...(props.mentions === undefined ? {} : { mentions: props.mentions })}
+                {...(props.onMentionsChange === undefined ? {} : { onMentionsChange: props.onMentionsChange })}
             />
         ),
         skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,

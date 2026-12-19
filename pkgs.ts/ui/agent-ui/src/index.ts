@@ -49,6 +49,14 @@ export {
     type ComposerState,
 } from './composer';
 export {
+    completeMention,
+    filterMentionCandidates,
+    mentionNamesOf,
+    mentionQuery,
+    moveActive,
+    type AgentMentionCandidate,
+} from './mention';
+export {
     isImeComposing,
     useEnterSubmit,
     type EnterSubmitHandlers,

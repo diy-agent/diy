@@ -26,11 +26,15 @@ registerFenceRenderer(['a2ui', 'a2ui-json'], A2uiJsonFence);
 registerFenceRenderer('a2ui-express', A2uiExpressFence);
 registerFenceRenderer('mermaid', MermaidFence);
 
+/** demo 的 @ 候选（与主 app 的 mentionCandidates 同形：id / name / color / isOwner） */
+const DEMO_MENTIONS = [{ id: 'demo-bot', name: '演示助手', color: '#6366f1', isOwner: true }] as const;
+
 function ChatWorkspace(): React.JSX.Element {
     const { items, contextUsage, compact, model, models, setModel, skills, context, state } = useAgent();
     const [compacting, setCompacting] = useState(false);
     const [keepTurns, setKeepTurns] = useState(2);
     const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
+    const [mentioned, setMentioned] = useState<readonly string[]>([]);
     const selectOptions = useMemo<ModelSelectOption[]>(
         () =>
             models.map((option) => ({
@@ -64,8 +68,18 @@ function ChatWorkspace(): React.JSX.Element {
         <AgentChatWorkspace
             placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
             skills={skills}
+            mentions={DEMO_MENTIONS}
+            onMentionsChange={setMentioned}
             composerExtras={
                         <div className="flex flex-wrap items-center gap-1.5">
+                            {mentioned.length > 0 ? (
+                                <span
+                                    data-mention-indicator
+                                    className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                                >
+                                    发给：{mentioned.join('、')}
+                                </span>
+                            ) : null}
                             <CompactPanel
                                 variant="popover"
                                 side="up"
