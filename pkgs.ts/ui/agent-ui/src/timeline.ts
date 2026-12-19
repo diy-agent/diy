@@ -164,6 +164,10 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
             continue;
         }
         if (item.type === 'chat') {
+            // 空正文（流式占位落成的空条目 / 纯空白）不是一道输出：不能切开相邻过程组
+            // （对齐 chat-core shared.ts runsOf：文本空白 continue）。不跳会把同一轮过程
+            // 拆成「思考 1 段」+「执行了 1 步 · 思考 1 段」两段（2026-12-19 实测）。
+            if ((item.text ?? '').trim() === '') continue;
             flushProcess(cur);
             cur.blocks.push({ kind: 'text', item });
             continue;

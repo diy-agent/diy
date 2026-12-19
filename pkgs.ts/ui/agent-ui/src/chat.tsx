@@ -26,6 +26,7 @@ import { useAgent } from './hooks';
 import {
     buildAgentTimeline,
     processSummaryOf,
+    type AgentProcessRun,
     type AgentTimelineEntry,
 } from './timeline';
 
@@ -59,7 +60,9 @@ export interface AgentChatSlots {
     /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
     skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
     /** 「按轮分组」模式下每条轮次的外壳（`grouping: 'turns'` 时用；缺省包一层 div + 作者名） */
-    turn?(props: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode;
+    turn?(props: { entry: AgentTimelineEntry; children?: ReactNode }): ReactNode;
+    /** 「按轮分组」模式下的过程折叠组（思考 / 工具 / 压缩）：缺省 = `<details>`；皮肤可换 Trace 样式 */
+    processGroup?(props: { runs: readonly AgentProcessRun[]; children?: ReactNode }): ReactNode;
     /** 「按轮分组」模式下每条轮次尾部的结算行（统计行/底行）；缺省不画 */
     turnFooter?(props: { entry: AgentTimelineEntry }): ReactNode;
 }
@@ -164,14 +167,23 @@ function renderTurns(
         const children = entry.blocks.map((block, index) => {
             const key = `${entry.key}:${String(index)}`;
             if (block.kind === 'process') {
+                const runs = block.runs.map((run) => (
+                    <div key={run.item.id} className="agent-process-item" data-run-kind={run.kind}>
+                        {renderItem(run.item, slots, answerAsk, false)}
+                    </div>
+                ));
+                const ProcessGroup = slots?.processGroup;
+                if (ProcessGroup !== undefined) {
+                    return (
+                        <ProcessGroup key={key} runs={block.runs}>
+                            {runs}
+                        </ProcessGroup>
+                    );
+                }
                 return (
                     <details key={key} className="agent-process-group" data-process-runs={block.runs.length}>
                         <summary>{processSummaryOf(block.runs)}</summary>
-                        {block.runs.map((run) => (
-                            <div key={run.item.id} className="agent-process-item" data-run-kind={run.kind}>
-                                {renderItem(run.item, slots, answerAsk, false)}
-                            </div>
-                        ))}
+                        {runs}
                     </details>
                 );
             }

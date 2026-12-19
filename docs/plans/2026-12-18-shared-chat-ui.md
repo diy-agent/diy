@@ -159,3 +159,14 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
   3. 过程组：legacy 是 `TraceCollapsible`（ListTreeIcon + summary + 展开后左侧竖线里逐行 `ReasoningBlock` 思考行 / `ToolRow` 工具行：图标 + cwd:意图 + 耗时 + 失败徽标 / CompactResultCard，运行中默认展开）；共享面只是 `<details><summary>` 平铺简化 `Diy2ReasoningCard`（思考（N 字））/ `Diy2ToolCard`（JSON 大块），缺图标、单行折叠、running/failed 状态，且分组拆成两个（「思考 1 段」+「执行了 1 步 · 思考 1 段」）
   4. 结算行：缺「复制这一轮的结论正文 / 看这一轮的结论正文」按钮、`结束于 HH:MM`、工具次数与步骤口径、tone 颜色 / detail tooltip（legacy `TurnFooter` + `settleFactsOf`）
   5. 缺 LiveStatusLine（运行中状态行）/ RetryButton（失败重试）/ loadMore（truncated 提示）/ 接收人回执等
+
+## u60 · 修复 PR 合入 main + 共享面 parity 第一刀（2026-12-19）
+
+- **合 main**：PR #1118（@提及 + 附件 + 默认面回退 legacy 修复）squash 合入 main（`78b265007`）；本地 main 已跟到该提交。prod 未重启（guard：生产实例不动）。
+- **继续 lab 开发（分支 `feat/18-shared-parity`，基于 origin/main，共享面仍 opt-in `?surface=shared`）**——过程组 parity：
+  - `agent-ui/src/timeline.ts`：**空正文 chat 条目不切开过程组**（对齐 chat-core `runsOf` 的 `text.trim()==='' continue`）——修掉同一轮被拆成「思考 1 段」+「执行了 1 步 · 思考 1 段」两组的 bug；新增单测。
+  - `agent-ui/src/chat.tsx`：`AgentChatSlots` 加 `processGroup` 槽（缺省仍是 `<details>`）；`renderTurns` 走槽位渲染。
+  - `agent-ui-shadcn/src/process-group.tsx`（新）：`AgentProcessGroup` —— 对齐 legacy `ProcessGroup` 的 Trace 折叠行（ListTree 图标 + 摘要「执行了 N 步 · 思考 N 段」、运行中默认展开、展开体左侧竖线）；`AgentChatShadcn` 默认挂这个槽。
+  - `entity-chat/src/diy2-chat-kit.tsx`：`Diy2ReasoningCard` 改成 Trace 单行（Brain 图标 + 思考正文开头一行，点开看全文）；`Diy2ToolCard` 改成 Trace 单行（SquareTerminal/Terminal/X 图标 + `cwd: 意图 耗时` / `name: target`，点开看 args/输出）；与 legacy `ReasoningBlock` / `ToolRow` 同形。
+  - lab `?surface=shared` 实测：那轮不再是两组，而是单按钮「执行了 1 步 · 思考 2 段」；展开=思考行（正文开头）/ `~/git/diy/diy: 查看当前时间 17ms` / 思考行；console 0 error。默认页仍 legacy（正确格式）。
+- **仍欠 parity**（下一刀）：bot 头部模型 chip + `botDisplayName`；用户回执「发给：…」/失败提示；结算行结论按钮 + 结束于 + 步数口径；LiveStatusLine / 重试 / loadMore；过程组 compact 卡。

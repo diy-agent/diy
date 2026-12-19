@@ -31,6 +31,7 @@ import { MessageAttachments } from './attachments';
 import { BotAvatar, ChatTime } from './bot-avatar';
 import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
+import { AgentProcessGroup } from './process-group';
 import { CopyButton } from './copy-button';
 import { SkillCitation } from './skills';
 import { StepCard } from './trace';
@@ -103,6 +104,7 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         ),
         skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
         turn: ({ entry, children }) => <ChatTurn entry={entry}>{children}</ChatTurn>,
+        processGroup: ({ runs, children }) => <AgentProcessGroup runs={runs}>{children}</AgentProcessGroup>,
         ...props.slots,
     };
     return (

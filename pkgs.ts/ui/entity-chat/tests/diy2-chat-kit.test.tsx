@@ -106,12 +106,12 @@ describe('diy2ChatSlots：diy2 域字段 → AgentChatShadcn 槽位', () => {
     it('chat / reasoning / tool / notice / error 都按 diy2 的字段画出来', () => {
         const html = render();
         expect(html).toContain('先看看目录');
-        expect(html).toContain('思考（1200 字）');
+        // 思考行：单行折叠（TraceLine：图标 + 正文开头），不再是一块「思考（N 字）」details
         expect(html).toContain('先想想');
+        // 工具行：Trace 单行（bash + 目标 + 耗时）
         expect(html).toContain('bash');
-        expect(html).toContain('完成');
+        expect(html).toContain('pwd');
         expect(html).toContain('12ms');
-        expect(html).toContain('/tmp');
         // job-done → JobCard（exited → 已结束）
         expect(html).toContain('已结束');
         // compact result → CompactResultCard（折叠条数）
@@ -120,7 +120,7 @@ describe('diy2ChatSlots：diy2 域字段 → AgentChatShadcn 槽位', () => {
         expect(html).toContain('过载了，稍后再试');
     });
 
-    it('工具卡的 diy2 字段名（args / result / state）参与渲染：状态标签与耗时来自 data', () => {
+    it('工具卡的 diy2 字段名（args / result / state）参与渲染：状态与耗时来自 data', () => {
         const html = render();
         expect(html).toContain('data-tool-status="ok"');
         expect(html).toContain('12ms');

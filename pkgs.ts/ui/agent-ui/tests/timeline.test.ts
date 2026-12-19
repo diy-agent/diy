@@ -56,6 +56,19 @@ describe('buildAgentTimeline：按轮分组', () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 
+    it('空正文的 chat 条目（流式占位）不切开过程组（对齐 chat-core runsOf）', () => {
+        const items: AgentItem[] = [
+            item({ id: 'r1', type: 'reasoning', at: 1, author: bot, text: '先想', data: { turnId: 't1' } }),
+            item({ id: 'b0', type: 'chat', at: 2, author: bot, text: '', data: { turnId: 't1' } }),
+            item({ id: 'tool1', type: 'tool', at: 3, author: bot, data: { turnId: 't1', name: 'bash' } }),
+            item({ id: 'r2', type: 'reasoning', at: 4, author: bot, text: '再想', data: { turnId: 't1' } }),
+            item({ id: 'b1', type: 'chat', at: 5, author: bot, text: '答完了', data: { turnId: 't1' } }),
+        ];
+        const blocks = buildAgentTimeline(items)[0]!.blocks;
+        expect(blocks.map((block) => block.kind)).toEqual(['process', 'text']);
+        expect(processSummaryOf(blocks[0]!.kind === 'process' ? blocks[0]!.runs : [])).toBe('执行了 1 步 · 思考 2 段');
+    });
+
     it('无 author 的 chat（结论项 c-*）不进时间线（对齐 chat-core buildTimeline）', () => {
         const items: AgentItem[] = [
             item({ id: 'msg-1#1', type: 'chat', at: 1, author: bot, text: '现在是 10:00', data: { turnId: 't1' } }),

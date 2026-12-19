@@ -4,11 +4,27 @@
 // facts / state / args / result …）。这里把这些域字段接回 `AgentChatShadcn` 的 slots，让主 app
 // 与 demo 挂**同一个** AgentChatWorkspace：通用渲染在 api 包，域能力 = 插槽（不进 api 包）。
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+
+import {
+    Brain as BrainIcon,
+    Loader2,
+    SquareTerminal as SquareTerminalIcon,
+    Terminal as TerminalIcon,
+    X as XIcon,
+} from 'lucide-react';
 
 import type { AgentItem } from '@diy-agent/agent-protocol';
 import { useAgent, type AgentChatSlots, type AgentTimelineEntry } from '@diy-agent/agent-ui';
-import { Badge } from '@diy-agent/ui-shadcn';
+import {
+    Trace,
+    TraceCollapsible,
+    TraceCollapsibleContent,
+    TraceCollapsibleTrigger,
+    TraceIcon,
+    TraceLine,
+    TraceTitle,
+} from '@diy-agent/ui-shadcn';
 import {
     jobViewOfNotice,
     type AskRequest,
@@ -39,14 +55,42 @@ function yamlOf(value: unknown): string {
     }
 }
 
-const TOOL_STATE_LABEL: Record<string, string> = { running: '运行中', ok: '完成', error: '失败' };
+function shortPath(path: string): string {
+    return path.replace(/^\/Users\/[^/]+/, '~');
+}
 
-/** diy2 工具卡（字段名是 diy2 的：args / result / output / state / durationMs / exitCode） */
+function shellHeadOf(command: string): string {
+    const [head = command] = command.replace(/\s+/g, ' ').trim().split(/\s*(?:&&|\|\||;)\s*/);
+    return head;
+}
+
+/** diy2 工具卡（对齐 legacy 的 Trace 单行：图标 + cwd:意图 耗时/退出码；点开看 args / 输出） */
 export function Diy2ToolCard({ item }: { item: AgentItem }): ReactNode {
     const data = dataOf(item);
     const name = typeof data['name'] === 'string' ? data['name'] : 'tool';
     const state = typeof data['state'] === 'string' ? data['state'] : (item.status ?? 'done');
+    const failed = state === 'error' || state === 'failed';
+    const running = state === 'running' || item.status === 'streaming' || item.status === 'pending';
+    const isShell = name === 'bash' || name === 'pwsh';
     const args = data['args'];
+    const record =
+        typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : undefined;
+    const intent =
+        typeof record?.['description'] === 'string' && record['description'].trim() !== ''
+            ? record['description'].trim()
+            : undefined;
+    const cwd = typeof record?.['cwd'] === 'string' && record['cwd'] !== '' ? shortPath(record['cwd']) : undefined;
+    const target =
+        intent ??
+        (isShell
+            ? typeof record?.['command'] === 'string'
+                ? shellHeadOf(record['command'])
+                : undefined
+            : typeof record?.['path'] === 'string'
+              ? record['path'].split('/').at(-1)
+              : typeof record?.['command'] === 'string'
+                ? shellHeadOf(record['command'])
+                : undefined);
     const result = data['result'];
     const output = data['output'] as
         | { preview?: { head?: string; tail?: string }; bytes?: number; lines?: number }
@@ -54,54 +98,100 @@ export function Diy2ToolCard({ item }: { item: AgentItem }): ReactNode {
     const error = data['error'] as { message?: string } | undefined;
     const durationMs = typeof data['durationMs'] === 'number' ? data['durationMs'] : undefined;
     const exitCode = typeof data['exitCode'] === 'number' ? data['exitCode'] : undefined;
+    const [open, setOpen] = useState(failed);
     return (
-        <details className="rounded-lg border border-border text-sm" data-tool-status={state}>
-            <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
-                <span className="font-mono text-xs">{name}</span>
-                <Badge variant={state === 'error' ? 'destructive' : 'secondary'}>
-                    {TOOL_STATE_LABEL[state] ?? state}
-                </Badge>
-                {durationMs !== undefined ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">{durationMs}ms</span>
-                ) : null}
-                {exitCode !== undefined && exitCode !== 0 ? (
-                    <Badge variant="destructive">exit {exitCode}</Badge>
-                ) : null}
-            </summary>
-            <div className="space-y-1 px-3 pb-2">
-                {args !== undefined ? (
-                    <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{yamlOf(args)}</pre>
-                ) : null}
-                {error?.message !== undefined ? (
-                    <pre className="overflow-auto rounded bg-destructive/10 p-2 font-mono text-xs">
-                        {error.message}
-                    </pre>
-                ) : null}
-                {result !== undefined ? (
-                    <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{yamlOf(result)}</pre>
-                ) : output?.preview?.head !== undefined ? (
-                    <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">
-                        {`${output.preview.head}${output.preview.tail ? `\n…（中间省略）…\n${output.preview.tail}` : ''}`}
-                    </pre>
-                ) : null}
-            </div>
-        </details>
+        <Trace className="my-1" data-tool-status={state}>
+            <TraceCollapsible open={open} onOpenChange={setOpen}>
+                <TraceCollapsibleTrigger>
+                    <TraceLine
+                        status={running ? 'running' : failed ? 'error' : undefined}
+                        title={name}
+                    >
+                        <TraceIcon>
+                            {failed ? (
+                                <XIcon />
+                            ) : isShell ? (
+                                <SquareTerminalIcon />
+                            ) : (
+                                <TerminalIcon />
+                            )}
+                        </TraceIcon>
+                        {isShell ? (
+                            <>
+                                {cwd !== undefined && <span className="shrink-0">{cwd}:</span>}
+                                <span className="min-w-0 truncate">{target ?? ''}</span>
+                                {durationMs !== undefined && (
+                                    <span className="shrink-0 tabular-nums">{durationMs}ms</span>
+                                )}
+                                {exitCode !== undefined && exitCode !== 0 && (
+                                    <span className="shrink-0 text-destructive">退出 {exitCode}</span>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                <TraceTitle className="truncate">
+                                    {target === undefined ? name : `${name}: ${target}`}
+                                </TraceTitle>
+                                {durationMs !== undefined && (
+                                    <span className="shrink-0 tabular-nums">{durationMs}ms</span>
+                                )}
+                            </>
+                        )}
+                        {running && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
+                    </TraceLine>
+                </TraceCollapsibleTrigger>
+                <TraceCollapsibleContent>
+                    <div className="space-y-1 pt-1">
+                        {args !== undefined ? (
+                            <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{yamlOf(args)}</pre>
+                        ) : null}
+                        {error?.message !== undefined ? (
+                            <pre className="overflow-auto rounded bg-destructive/10 p-2 font-mono text-xs">
+                                {error.message}
+                            </pre>
+                        ) : null}
+                        {result !== undefined ? (
+                            <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">{yamlOf(result)}</pre>
+                        ) : output?.preview?.head !== undefined ? (
+                            <pre className="overflow-auto rounded bg-muted p-2 font-mono text-xs">
+                                {`${output.preview.head}${output.preview.tail ? `\n…（中间省略）…\n${output.preview.tail}` : ''}`}
+                            </pre>
+                        ) : null}
+                    </div>
+                </TraceCollapsibleContent>
+            </TraceCollapsible>
+        </Trace>
     );
 }
 
-/** diy2 思考卡：折叠显示「思考（N 字）」，字数取 data.chars（被截断时与正文长度不同） */
+/** diy2 思考行（对齐 legacy：单行折叠，图标 + 正文开头；点开看全文） */
 export function Diy2ReasoningCard({ item }: { item: AgentItem }): ReactNode {
     const data = dataOf(item);
     const text = item.text ?? '';
     const chars = typeof data['chars'] === 'number' ? data['chars'] : text.length;
+    const [open, setOpen] = useState(false);
+    const oneLine = text.replace(/\s+/g, ' ').trim();
     return (
-        <details
-            className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm"
-            data-status={item.status ?? 'done'}
-        >
-            <summary className="cursor-pointer text-xs text-muted-foreground">思考（{chars} 字）</summary>
-            <pre className="mt-1 font-sans text-xs whitespace-pre-wrap text-muted-foreground">{text}</pre>
-        </details>
+        <Trace className="my-1" data-status={item.status ?? 'done'}>
+            <TraceCollapsible open={open} onOpenChange={setOpen}>
+                <TraceCollapsibleTrigger>
+                    <TraceLine title="思考">
+                        <TraceIcon>
+                            <BrainIcon />
+                        </TraceIcon>
+                        <TraceTitle>{oneLine}</TraceTitle>
+                    </TraceLine>
+                </TraceCollapsibleTrigger>
+                <TraceCollapsibleContent>
+                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
+                        {text}
+                    </pre>
+                    {chars > text.length && (
+                        <span className="text-xs text-muted-foreground">（只存了开头，原文 {chars} 字）</span>
+                    )}
+                </TraceCollapsibleContent>
+            </TraceCollapsible>
+        </Trace>
     );
 }
 
