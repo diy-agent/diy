@@ -7,6 +7,9 @@
 - `server.ts`：`createAgentService`（runtime + handler 一把装配）+ `createSafeAgent`（安全模式：内存 store、
   无 sqlite、宿主注入工具）
   - handler 路由：`GET /api/agent/snapshot?threadId=`、`POST /api/agent/command` → NDJSON 流
+  - node:http 挂载：`createNodeHandler`（`@diy-agent/agent-runtime`）—— WHATWG handler ↔ node `IncomingMessage`/
+    `ServerResponse` 适配（流式写回 + 背压；client 断开 → abort `Request.signal` + cancel reader → 退订 → abort run）；
+    demo 自己的域校验（threadId 前缀 / agentId 一致 / body JSON）留在 WHATWG 层，不进适配器
   - 两个 agent：`default`（演示助手）/ `reviewer`（审阅助手）—— 各自定义身份 / 工作目录 / 工具
   - 工作目录（按 agent 隔离）：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）/
     `DEMO_WORKDIR_REVIEWER`（缺省 `run/agent-demo/workspace-reviewer`）
