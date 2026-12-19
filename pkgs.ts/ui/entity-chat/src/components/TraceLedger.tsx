@@ -1774,7 +1774,8 @@ export function columnTextOf(entry: LedgerEntry, columnId: string): string {
     if (columnId === 'step') return entry.stepNumber === undefined ? '—' : String(entry.stepNumber);
     if (columnId === 'cost') return metricOf('cost') ?? '—';
     if (columnId === 'content') {
-        return `${row.subtitle ?? '—'}${row.deltaBadge === undefined ? '' : ` 较上一步 ${row.deltaBadge}`}`;
+        // 只按副标题量宽：增量徒标是次要信息（已被 truncate），算进去会把内容列撞得很宽（真机 738px）
+        return row.subtitle ?? '—';
     }
     if (columnId === 'input') return tokensIn === undefined ? '—' : String(tokensIn);
     if (columnId === 'output') return tokensOut === undefined ? '—' : String(tokensOut);
