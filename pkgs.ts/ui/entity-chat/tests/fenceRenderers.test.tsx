@@ -52,4 +52,11 @@ describe('围栏渲染器注册表', () => {
         // 「批 1 等你验收。」是正文，不能跟围栏代码混在一起
         expect(html).not.toContain('批 1 等你验收。sequenceDiagram');
     });
+
+    it('围栏粘连时先修围栏再规范化地址：图内 `**url**` 不被剥成裸地址', () => {
+        registerFenceRenderer('mermaid', ({ code }) => <div data-test="m-renderer">{code}</div>);
+        const text = '批 1 等你验收。```mermaid\nflowchart LR\n  A["**https://example.com/x**"] --> B\n```';
+        const html = renderToStaticMarkup(<Markdown text={text} />);
+        expect(html).toContain('**https://example.com/x**');
+    });
 });

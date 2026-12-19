@@ -351,9 +351,11 @@ describe('splitFences', () => {
         expect(normalizeFences('批 1 等你验收。```mermaid\nA-->B\n```')).toBe(
             '批 1 等你验收。\n```mermaid\nA-->B\n```',
         );
-        expect(normalizeFences('```ts\nconst x = 1```后续正文')).toBe('```ts\nconst x = 1\n```\n后续正文');
-        // 行尾裸 ``` 不开围栏（防误伤正文）
+        expect(normalizeFences('```ts\nconst x = 1```')).toBe('```ts\nconst x = 1\n```');
+        expect(normalizeFences('```ts\nconst x = 1\n```后续正文')).toBe('```ts\nconst x = 1\n```\n后续正文');
+        // 行尾裸 ``` 不开围栏（防误伤正文）；代码行中间的 ``` 也不关围栏（举例说明）
         expect(normalizeFences('围栏用 ```')).toBe('围栏用 ```');
+        expect(normalizeFences('```md\n用 ``` 包起来\n```')).toBe('```md\n用 ``` 包起来\n```');
     });
 
     it('splitFences：围栏粘连（缺换行）时三块 mermaid 都能拆出来', () => {
