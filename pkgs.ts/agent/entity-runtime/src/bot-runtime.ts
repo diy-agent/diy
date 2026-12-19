@@ -343,6 +343,8 @@ export interface BotRuntimeDeps {
     presentationStrategy?: () => PresentationStrategy | undefined;
     /** 上下文 / 缓存链路的混沌故障注入（只测试 / dev；生产传 NO_CONTEXT_FAULTS 或不传） */
     contextFaults?: ContextFaultDigest;
+    /** 当前运行的 app 版本（请求账带 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
+    appVersion?: string;
 }
 
 /**
@@ -2559,6 +2561,7 @@ export class BotRuntime {
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
+            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
             // 续跑：同一个 turnId 崩溃前已经花掉的量（journal 里那些 `usage` 记录还在）。
             // 不叠加的话，recover 重投会把结算行 upsert 成「只剩续跑这次」，旧钱只活在 journal 里。
             resumeUsage: (_turnId) => {

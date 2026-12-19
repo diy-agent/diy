@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     aggregateByAttr,
+    aggregateByClass,
     aggregateFlow,
     enrichRows,
     filterRows,
@@ -171,6 +172,41 @@ describe('derive 纯口径', () => {
         expect(k.missCount).toBe(2);
         expect(k.selfCount).toBe(1);
         expect(k.providerWasted).toBeCloseTo(0.4);
+    });
+
+    it('新能力分类：归因细分（known-reset 按语义拆）+ 按当前版本收敛 bug 统计', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({ id: 1, attr: 'known-reset', knownResetKind: 'compact', knownReset: 'compact · auto', cost: 1, wasted: 0.5 }),
+                row({ id: 2, attr: 'known-reset', knownReset: 'strategy-changed · a → b', cost: 2, wasted: 1 }),
+                row({ id: 3, attr: 'self', appVersion: 'v2', cost: 3, wasted: 2 }),
+                row({ id: 4, attr: 'self', appVersion: 'v1', cost: 4, wasted: 3 }),
+            ]),
+        );
+        expect(rows.map((r) => r.cls)).toEqual([
+            'known-reset:compact',
+            'known-reset:strategy-changed',
+            'self',
+            'self',
+        ]);
+        expect(aggregateByClass(rows).map((g) => [g.cls, g.n])).toEqual([
+            ['known-reset:compact', 1],
+            ['known-reset:strategy-changed', 1],
+            ['self', 2],
+        ]);
+        const k = kpisOf(rows, { currentVersion: 'v2' });
+        expect(k.selfCount).toBe(1);
+        expect(k.selfWasted).toBe(2);
+        expect(k.selfHistoryCount).toBe(1);
+        expect(k.selfHistoryWasted).toBe(3);
+        expect(k.knownResetCount).toBe(2);
+        expect(k.knownResetWasted).toBe(1.5);
+        expect(k.knownResetByKind.compact).toBe(1);
+        expect(k.knownResetByKind['strategy-changed']).toBe(1);
+        // class 过滤（点构成柱 → 按归因细筛）
+        expect(
+            selectRows(rows, { cat: { field: 'class', value: 'known-reset:compact' }, region: null }).map((r) => r.id),
+        ).toEqual([1]);
     });
 
     it('rangeLabel / sqlFor：空段与明细查询串', () => {

@@ -12,6 +12,112 @@ export interface CostRow extends CostRequest {
     readonly hitKind: HitKind;
     readonly chatName: string;
     readonly modelShort: string;
+    /** 新能力分类（fine-grained）：归因细分（已知换段按语义拆开） */
+    readonly cls: CostClass;
+    /** attr === 'known-reset' 时的换段语义裸类名 */
+    readonly resetKind?: ResetKind;
+}
+
+// ---------- 新能力分类：归因细分（已知换段按语义拆开） ----------
+
+export type ResetKind = 'compact' | 'uncontrolled-change' | 'help-changed' | 'strategy-changed' | 'reset' | 'other';
+
+export const RESET_KIND_ORDER: readonly ResetKind[] = [
+    'compact',
+    'uncontrolled-change',
+    'help-changed',
+    'strategy-changed',
+    'reset',
+    'other',
+];
+
+export const RESET_KIND_LABEL: Record<ResetKind, string> = {
+    compact: '压缩换段',
+    'uncontrolled-change': '不可控前缀变更',
+    'help-changed': 'help 段变',
+    'strategy-changed': '策略切换',
+    reset: '清零',
+    other: '其他换段',
+};
+
+/** 换段语义（先看新增的 knownResetKind；旧数据从 knownReset 文本头里拆） */
+export function resetKindOf(row: Pick<CostRequest, 'knownResetKind' | 'knownReset'>): ResetKind {
+    const raw = (row.knownResetKind ?? (row.knownReset ?? '').split(' · ')[0] ?? '').trim();
+    if (
+        raw === 'compact' ||
+        raw === 'uncontrolled-change' ||
+        raw === 'help-changed' ||
+        raw === 'strategy-changed' ||
+        raw === 'reset'
+    ) {
+        return raw;
+    }
+    return 'other';
+}
+
+export type CostClass = 'hit' | 'self' | 'provider' | 'unknown' | `known-reset:${ResetKind}`;
+
+export function classOf(row: Pick<CostRequest, 'attr' | 'knownResetKind' | 'knownReset'>): CostClass {
+    if (row.attr === 'known-reset') return `known-reset:${resetKindOf(row)}`;
+    return row.attr;
+}
+
+export const CLASS_ORDER: readonly CostClass[] = [
+    'hit',
+    'known-reset:compact',
+    'known-reset:uncontrolled-change',
+    'known-reset:help-changed',
+    'known-reset:strategy-changed',
+    'known-reset:reset',
+    'known-reset:other',
+    'self',
+    'provider',
+    'unknown',
+];
+
+export const CLASS_LABEL: Record<CostClass, string> = {
+    hit: '正常命中',
+    'known-reset:compact': '换段 · 压缩',
+    'known-reset:uncontrolled-change': '换段 · 不可控前缀',
+    'known-reset:help-changed': '换段 · help 变',
+    'known-reset:strategy-changed': '换段 · 策略切换',
+    'known-reset:reset': '换段 · 清零',
+    'known-reset:other': '换段 · 其它',
+    self: '我们破坏缓存（bug）',
+    provider: '服务商侧',
+    unknown: '无 trace',
+};
+
+export const CLASS_VAR: Record<CostClass, string> = {
+    hit: '--chart-2',
+    'known-reset:compact': '--chart-3',
+    'known-reset:uncontrolled-change': '--chart-4',
+    'known-reset:help-changed': '--chart-5',
+    'known-reset:strategy-changed': '--chart-1',
+    'known-reset:reset': '--muted-foreground',
+    'known-reset:other': '--chart-3',
+    self: '--destructive',
+    provider: '--warning',
+    unknown: '--muted-foreground',
+};
+
+export interface ClassAggregate {
+    readonly cls: CostClass;
+    readonly cost: number;
+    readonly wasted: number;
+    readonly n: number;
+}
+
+export function aggregateByClass(rows: readonly CostRow[]): ClassAggregate[] {
+    return CLASS_ORDER.map((cls) => {
+        const rs = rows.filter((r) => r.cls === cls);
+        return {
+            cls,
+            cost: rs.reduce((a, r) => a + r.cost, 0),
+            wasted: rs.reduce((a, r) => a + (r.wasted ?? 0), 0),
+            n: rs.length,
+        };
+    }).filter((g) => g.n > 0);
 }
 
 export const ATTR_ORDER: readonly CostAttr[] = ['hit', 'known-reset', 'self', 'provider', 'unknown'];
@@ -66,6 +172,8 @@ export function enrichRows(data: CostAnalysisData | null): CostRow[] {
             hitKind: hitKindOf(r.hitRatio),
             chatName: nameById.get(r.chatId) ?? r.chatId,
             modelShort: r.model.includes('/') ? (r.model.split('/').pop() ?? r.model) : r.model,
+            cls: classOf(r),
+            ...(r.attr === 'known-reset' ? { resetKind: resetKindOf(r) } : {}),
         }))
         .sort((a, b) => a.at - b.at || a.id - b.id);
 }
@@ -96,8 +204,8 @@ export interface ScatterRegion {
 }
 
 export interface RowSelectors {
-    /** 点柱过滤：归因 / 供应商 */
-    readonly cat: { readonly field: 'attr' | 'provider'; readonly value: string } | null;
+    /** 点柱过滤：归因 / 供应商 / 归因细分（class） */
+    readonly cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     /** 散点框选区域 */
     readonly region: ScatterRegion | null;
 }
@@ -106,7 +214,7 @@ export interface RowSelectors {
 export function selectRows(rows: readonly CostRow[], sel: RowSelectors): CostRow[] {
     return rows.filter((r) => {
         if (sel.cat !== null) {
-            const v = sel.cat.field === 'attr' ? r.attr : r.provider;
+            const v = sel.cat.field === 'attr' ? r.attr : sel.cat.field === 'class' ? r.cls : r.provider;
             if (v !== sel.cat.value) return false;
         }
         if (sel.region !== null) {
@@ -178,38 +286,125 @@ export function aggregateFlow(rows: readonly CostRow[]): FlowAggregate {
     };
 }
 
+export interface ClassFlowLink {
+    readonly provider: string;
+    readonly cls: CostClass;
+    readonly cost: number;
+    readonly wasted: number;
+    readonly n: number;
+}
+
+export interface ClassFlowAggregate {
+    readonly providers: ReadonlyArray<{ readonly name: string; readonly cost: number }>;
+    readonly classes: ReadonlyArray<{ readonly cls: CostClass; readonly cost: number }>;
+    readonly links: readonly ClassFlowLink[];
+}
+
+/** 供应商 → **归因细分**（新能力分类）的流向聚合 */
+export function aggregateFlowByClass(rows: readonly CostRow[]): ClassFlowAggregate {
+    const linkMap = new Map<string, { provider: string; cls: CostClass; cost: number; wasted: number; n: number }>();
+    for (const r of rows) {
+        const key = `${r.provider}\u0000${r.cls}`;
+        const cur = linkMap.get(key);
+        if (cur === undefined) {
+            linkMap.set(key, { provider: r.provider, cls: r.cls, cost: r.cost, wasted: r.wasted ?? 0, n: 1 });
+        } else {
+            cur.cost += r.cost;
+            cur.wasted += r.wasted ?? 0;
+            cur.n += 1;
+        }
+    }
+    const links = [...linkMap.values()];
+    const prov = new Map<string, number>();
+    const cls = new Map<CostClass, number>();
+    for (const l of links) {
+        prov.set(l.provider, (prov.get(l.provider) ?? 0) + l.cost);
+        cls.set(l.cls, (cls.get(l.cls) ?? 0) + l.cost);
+    }
+    return {
+        providers: [...prov.entries()].map(([name, cost]) => ({ name, cost })).sort((a, b) => b.cost - a.cost),
+        classes: CLASS_ORDER.filter((c) => cls.has(c)).map((c) => ({ cls: c, cost: cls.get(c) ?? 0 })),
+        links,
+    };
+}
+
 export interface Kpis {
     readonly cost: number;
     readonly wasted: number;
     readonly n: number;
     readonly missCount: number;
+    /** 我们破坏缓存（bug）：有 currentVersion 时只算**当前版本**的（历史版本的另计入 selfHistoryCount） */
     readonly selfCount: number;
     readonly selfWasted: number;
+    readonly selfHistoryCount: number;
+    readonly selfHistoryWasted: number;
     readonly providerCount: number;
     readonly providerWasted: number;
+    /** 已知换段（合法换段）：次数 / 多付 / 按语义细分 */
+    readonly knownResetCount: number;
+    readonly knownResetWasted: number;
+    readonly knownResetByKind: Readonly<Record<ResetKind, number>>;
 }
 
-export function kpisOf(rows: readonly CostRow[]): Kpis {
+export function kpisOf(rows: readonly CostRow[], options: { currentVersion?: string } = {}): Kpis {
     let cost = 0;
     let wasted = 0;
     let missCount = 0;
     let selfCount = 0;
     let selfWasted = 0;
+    let selfHistoryCount = 0;
+    let selfHistoryWasted = 0;
     let providerCount = 0;
     let providerWasted = 0;
+    let knownResetCount = 0;
+    let knownResetWasted = 0;
+    const knownResetByKind: Record<ResetKind, number> = {
+        compact: 0,
+        'uncontrolled-change': 0,
+        'help-changed': 0,
+        'strategy-changed': 0,
+        reset: 0,
+        other: 0,
+    };
     for (const r of rows) {
         cost += r.cost;
         wasted += r.wasted ?? 0;
         if (r.hitKind !== 'hit') missCount += 1;
         if (r.attr === 'self') {
-            selfCount += 1;
-            selfWasted += r.wasted ?? 0;
+            // 有当前版本时：只认当前版本的 bug（旧版本的算历史，不报警）；无版本概念时全部算当前
+            const current = options.currentVersion === undefined || r.appVersion === options.currentVersion;
+            if (current) {
+                selfCount += 1;
+                selfWasted += r.wasted ?? 0;
+            } else {
+                selfHistoryCount += 1;
+                selfHistoryWasted += r.wasted ?? 0;
+            }
         } else if (r.attr === 'provider') {
             providerCount += 1;
             providerWasted += r.wasted ?? 0;
+        } else if (r.attr === 'known-reset') {
+            knownResetCount += 1;
+            knownResetWasted += r.wasted ?? 0;
+            const k = resetKindOf(r);
+            knownResetByKind[k] = (knownResetByKind[k] ?? 0) + 1;
         }
     }
-    return { cost, wasted, n: rows.length, missCount, selfCount, selfWasted, providerCount, providerWasted };
+    return {
+        cost,
+        wasted,
+        n: rows.length,
+        missCount,
+        selfCount,
+        selfWasted,
+        selfHistoryCount,
+        selfHistoryWasted,
+        providerCount,
+        providerWasted,
+        knownResetCount,
+        knownResetWasted,
+        knownResetByKind,
+    };
 }
 
 // ---------- 格式化（与 demo 同口径） ----------

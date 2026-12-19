@@ -29,6 +29,10 @@ export interface CostRequest {
     readonly attr: CostAttr;
     /** attr === 'known-reset' 时的换段语义（compact / uncontrolled-change / …） */
     readonly knownReset?: string;
+    /** 换段语义的裸类名（compact / uncontrolled-change / help-changed / strategy-changed / reset） */
+    readonly knownResetKind?: string;
+    /** 该请求当时的 app 版本（agent_turn_requests.app_version；旧行为空） */
+    readonly appVersion?: string;
     readonly cmpState: string;
     readonly diffText: string;
     readonly gapMin: number | null;
@@ -45,4 +49,6 @@ export interface CostAnalysisData {
     readonly chatId: string | null;
     readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly requests: readonly CostRequest[];
+    /** 当前运行的 app 版本（bug 告警只提报当前版本发生的；2026-12-19 用户） */
+    readonly currentVersion?: string;
 }

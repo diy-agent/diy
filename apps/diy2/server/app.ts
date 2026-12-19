@@ -75,6 +75,7 @@ import {
 } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
+import { appVersionOf } from './version';
 import { openLog } from './log';
 
 import {
@@ -333,6 +334,8 @@ let bots = new Map<string, BotRuntime>();
  * 一个进程里可能起多个 app（测试），每次装配重写这个值。
  */
 let appBootAt = Date.now();
+/** 当前运行的 app 版本（createDiy2App 时异步算一次；请求账 app_version + 花费分析告警收敛用） */
+let currentAppVersion = '';
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
@@ -718,6 +721,8 @@ function botOf(spec: Chat): BotRuntime {
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
             ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
+            // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
+            ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
@@ -1423,25 +1428,34 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             try {
+                const currentVersion = currentAppVersion;
                 const data = await readCostAnalysis({
                     db: store.db,
                     home: config.home,
                     scope,
                     ...(scope === 'chat' ? { chatId: chat } : {}),
                     modelConfigPath: config.modelConfigPath,
+                    ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
                 });
                 if (url.searchParams.get('summary') === '1') {
+                    /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
                     const agg = (attr: string): { n: number; wasted: number } => {
                         let n = 0;
                         let wasted = 0;
                         for (const r of data.requests) {
                             if (r.attr !== attr) continue;
+                            if (attr === 'self' && currentVersion !== '' && r.appVersion !== currentVersion) continue;
                             n += 1;
                             wasted += r.wasted ?? 0;
                         }
                         return { n, wasted };
                     };
-                    json(res, 200, { total: data.requests.length, bug: agg('self'), warn: agg('provider') });
+                    json(res, 200, {
+                        total: data.requests.length,
+                        bug: agg('self'),
+                        warn: agg('provider'),
+                        currentVersion,
+                    });
                     return;
                 }
                 json(res, 200, data);
@@ -1843,6 +1857,7 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
+    currentAppVersion = await appVersionOf(config.appRoot);
     tracing = opts.tracing;
     /*
      * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。

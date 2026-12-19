@@ -93,7 +93,7 @@ describe('readCostAnalysis 端到端', () => {
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
             step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
             cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
-            status TEXT, finish_reason TEXT, at INTEGER
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
         )`);
 
         const t0 = 1797580000000;
@@ -154,7 +154,7 @@ describe('readCostAnalysis 端到端', () => {
             id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
             step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
             cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
-            status TEXT, finish_reason TEXT, at INTEGER
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
         )`);
         db.exec('CREATE TABLE agent_session_state (bot_id TEXT PRIMARY KEY, context_state TEXT)');
         const t0 = 1797580000000;
@@ -178,5 +178,18 @@ describe('readCostAnalysis 端到端', () => {
         const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
         expect(chat.requests.map((r) => r.attr)).toEqual(['unknown', 'known-reset']);
         expect(chat.requests[1]?.knownReset).toContain('uncontrolled-change');
+        // 新能力分类：naked kind + 请求当时的版本 + 当前版本（告警收敛数据口子）
+        expect(chat.requests[1]?.knownResetKind).toBe('uncontrolled-change');
+        db.prepare('UPDATE agent_turn_requests SET app_version = ? WHERE turn_id = ?').run('v1', 't2');
+        const chatV2 = await readCostAnalysis({
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+            appVersion: 'v2',
+        });
+        expect(chatV2.currentVersion).toBe('v2');
+        expect(chatV2.requests[1]?.appVersion).toBe('v1');
     });
 });
