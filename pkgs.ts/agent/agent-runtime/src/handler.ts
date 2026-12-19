@@ -72,9 +72,10 @@ export function createAgentRuntimeHandler(
                 return json({ error: '缺 threadId / command' }, 400);
             }
             const encoder = new TextEncoder();
+            let subscription: { unsubscribe(): void } | undefined;
             const stream = new ReadableStream<Uint8Array>({
                 start(controller) {
-                    const subscription = runtime
+                    subscription = runtime
                         .command({
                             threadId: body.threadId,
                             ...(body.agentId === undefined ? {} : { agentId: body.agentId }),
@@ -94,7 +95,11 @@ export function createAgentRuntimeHandler(
                             },
                             complete: () => controller.close(),
                         });
-                    req.signal.addEventListener('abort', () => subscription.unsubscribe());
+                    req.signal.addEventListener('abort', () => subscription?.unsubscribe());
+                },
+                // 消费者 cancel（client 断开 → reader.cancel）同样要退订 → abort run
+                cancel() {
+                    subscription?.unsubscribe();
                 },
             });
             return new Response(stream, {

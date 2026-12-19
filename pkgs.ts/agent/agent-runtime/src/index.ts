@@ -17,4 +17,5 @@ export * from './definition';
 export * from './runtime';
 export * from './service';
 export * from './handler';
+export * from './node-handler';
 export * from './safe-agent';

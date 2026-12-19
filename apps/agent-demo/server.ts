@@ -11,7 +11,7 @@
 // 同一 threadId 换 agent 视为同一会话换执行者（thread 是会话地址，agent 是执行者）。
 
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 
 import type { ToolSet } from 'ai';
@@ -21,6 +21,7 @@ import { z } from 'zod';
 import {
     createAgentContext,
     createAgentService,
+    createNodeHandler,
     createSafeAgent,
     skillProviderOf,
     type AgentContextSession,
@@ -249,13 +250,9 @@ const { handler: agentHandler } = createAgentService({
  * 命令体校验：threadId 决定 agent 归属（前缀），agentId 必须与之一致（缺省补齐）。
  * 避免「按 agentId 执行、按 threadId 取上下文」两条路由不一致。
  */
-function normalizeCommandBody(body: string): { ok: true; body: string } | { ok: false; error: string } {
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(body);
-    } catch {
-        return { ok: false, error: 'body 不是合法 JSON' };
-    }
+function normalizeCommandPayload(
+    parsed: unknown,
+): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return { ok: false, error: 'body 必须是对象' };
     }
@@ -275,66 +272,58 @@ function normalizeCommandBody(body: string): { ok: true; body: string } | { ok: 
             error: `agentId（${String(agentId)}）与 threadId 前缀（${def.id}）不一致：threadId=${threadId}`,
         };
     }
-    return { ok: true, body: JSON.stringify({ ...record, agentId: def.id }) };
+    return { ok: true, body: { ...record, agentId: def.id } };
 }
 
-/** node http ↔ WHATWG Request/Response 桥（挂 agent-runtime 的 handler） */
-async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const method = req.method ?? 'GET';
-    const headers = new Headers();
-    for (const [key, value] of Object.entries(req.headers)) {
-        if (typeof value === 'string') headers.set(key, value);
-        else if (Array.isArray(value)) headers.set(key, value.join(', '));
-    }
-    let body: string | undefined;
-    if (method !== 'GET' && method !== 'HEAD') {
-        const chunks: Buffer[] = [];
-        for await (const chunk of req) {
-            chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer));
-        }
-        body = Buffer.concat(chunks).toString('utf8');
-    }
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    if (method === 'GET' && url.pathname === '/api/agent/snapshot') {
+function jsonError(status: number, error: string): Response {
+    return new Response(JSON.stringify({ error }), {
+        status,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+}
+
+/**
+ * demo 域的前置校验（WHATWG 层，传输无关）：通过后交给 agent-runtime 的 handler；失败直接回 400 JSON。
+ * 传输适配（node http ↔ WHATWG、流式背压、client 断开 → abort run）在 createNodeHandler 里。
+ */
+async function guardAgentRequest(req: Request): Promise<Request | Response> {
+    const url = new URL(req.url);
+    if (req.method === 'GET' && url.pathname === '/api/agent/snapshot') {
         const threadId = url.searchParams.get('threadId');
         if (threadId !== null && threadId !== '') {
             try {
                 agentDefOfThread(threadId);
             } catch (error) {
-                res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
-                res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
-                return;
+                return jsonError(400, error instanceof Error ? error.message : String(error));
             }
         }
     }
-    if (method === 'POST' && url.pathname === '/api/agent/command' && body !== undefined) {
-        const normalized = normalizeCommandBody(body);
-        if (!normalized.ok) {
-            res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ error: normalized.error }));
-            return;
+    if (req.method === 'POST' && url.pathname === '/api/agent/command') {
+        let parsed: unknown;
+        try {
+            parsed = await req.json();
+        } catch {
+            return jsonError(400, 'body 不是合法 JSON');
         }
-        body = normalized.body;
+        const normalized = normalizeCommandPayload(parsed);
+        if (!normalized.ok) return jsonError(400, normalized.error);
+        const headers = new Headers(req.headers);
+        headers.delete('content-length');
+        return new Request(req.url, {
+            method: req.method,
+            headers,
+            body: JSON.stringify(normalized.body),
+            signal: req.signal,
+        });
     }
-    const request = new Request(url, {
-        method,
-        headers,
-        ...(body === undefined ? {} : { body }),
-    });
-    const response = await agentHandler(request);
-    res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
-    if (response.body === null) {
-        res.end();
-        return;
-    }
-    const reader = response.body.getReader();
-    for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        res.write(Buffer.from(value));
-    }
-    res.end();
+    return req;
 }
+
+/** node http 挂载：createNodeHandler（传输）+ demo 校验 + agent handler */
+const nodeHandler = createNodeHandler(async (req) => {
+    const guarded = await guardAgentRequest(req);
+    return guarded instanceof Response ? guarded : agentHandler(guarded);
+});
 
 const MIME: Record<string, string> = {
     '.html': 'text/html; charset=utf-8',
@@ -348,7 +337,7 @@ const server = createServer((req, res) => {
     void (async () => {
         const url = new URL(req.url ?? '/', 'http://localhost');
         if (url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
-            await bridge(req, res);
+            await nodeHandler(req, res);
             return;
         }
         const rel = url.pathname === '/' ? '/index.html' : url.pathname;
