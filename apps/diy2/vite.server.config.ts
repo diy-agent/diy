@@ -1,7 +1,7 @@
 import { builtinModules } from 'node:module';
 import { defineConfig, type UserConfig } from 'vite';
 
-import { computeBuildAppVersion } from './server/version';
+import { appVersionOf, buildCommitOf } from './server/version';
 
 // 服务端产物：把 server/index.ts（含 @diy-agent/* 工作区包）打成单个 ESM 文件，
 // 给 `bin/diy2` 用。node: 内建保持 external，其余依赖一律打进来 ——
@@ -10,12 +10,18 @@ const builtins = new Set([...builtinModules, ...builtinModules.map((name) => `no
 
 // 产物目录固定（与 vite.config.ts 同一条规则）：`build/prod/server`
 //
-// 构建期定下 app 版本（`<pkg.version>+<短 commit>`）：运行期 version.ts 读它；
-// `agent_turn_requests.app_version` 记下来 → 花费分析 bug 告警按版本收敛（2026-12-19 用户）。
+// 构建期定下两个常量（见 server/version.ts，2026-12-19 用户裁）：
+//   · `__DIY2_APP_VERSION__` = 包（package.json）的 version（semver；唯一真源，非法/读不到 → 构建失败）
+//   · `__DIY2_BUILD_COMMIT__` = 构建时的 git 短 commit（单独的构建标识，不混进 version）
+// 运行期 version.ts 直接读这两个常量；`agent_turn_requests.app_version` 记 version → 花费分析 bug 告警按它收敛。
 export default defineConfig(async () => {
-    const appVersion = await computeBuildAppVersion(import.meta.dirname);
+    const appVersion = await appVersionOf(import.meta.dirname);
+    const buildCommit = await buildCommitOf(import.meta.dirname);
     const config: UserConfig = {
-        define: { __DIY2_APP_VERSION__: JSON.stringify(appVersion) },
+        define: {
+            __DIY2_APP_VERSION__: JSON.stringify(appVersion),
+            __DIY2_BUILD_COMMIT__: JSON.stringify(buildCommit),
+        },
         build: {
             outDir: 'build/prod/server',
             emptyOutDir: true,

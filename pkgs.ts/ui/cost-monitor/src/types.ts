@@ -51,4 +51,6 @@ export interface CostAnalysisData {
     readonly requests: readonly CostRequest[];
     /** 当前运行的 app 版本（bug 告警只提报当前版本发生的；2026-12-19 用户） */
     readonly currentVersion?: string;
+    /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
+    readonly currentCommit?: string;
 }

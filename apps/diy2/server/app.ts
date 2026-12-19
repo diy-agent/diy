@@ -75,7 +75,7 @@ import {
 } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
-import { appVersionOf } from './version';
+import { appVersionOf, buildCommitOf } from './version';
 import { openLog } from './log';
 
 import {
@@ -334,8 +334,12 @@ let bots = new Map<string, BotRuntime>();
  * 一个进程里可能起多个 app（测试），每次装配重写这个值。
  */
 let appBootAt = Date.now();
-/** 当前运行的 app 版本（createDiy2App 时异步算一次；请求账 app_version + 花费分析告警收敛用） */
+/**
+ * 当前运行的 app 版本与构建标识（createDiy2App 时读一次，见 server/version.ts；
+ * version → 请求账 app_version + 花费分析告警收敛；commit → 显示 / 排障）
+ */
 let currentAppVersion = '';
+let currentBuildCommit = '';
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
@@ -1436,6 +1440,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     ...(scope === 'chat' ? { chatId: chat } : {}),
                     modelConfigPath: config.modelConfigPath,
                     ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 if (url.searchParams.get('summary') === '1') {
                     /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
@@ -1455,6 +1460,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                         bug: agg('self'),
                         warn: agg('provider'),
                         currentVersion,
+                        currentCommit: currentBuildCommit,
                     });
                     return;
                 }
@@ -1857,7 +1863,9 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
+    // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-19 用户：不兜底）
     currentAppVersion = await appVersionOf(config.appRoot);
+    currentBuildCommit = await buildCommitOf(config.appRoot);
     tracing = opts.tracing;
     /*
      * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。

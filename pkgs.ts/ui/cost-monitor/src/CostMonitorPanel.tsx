@@ -275,7 +275,7 @@ export function CostMonitorPanel({
                               rows[0]?.at ?? null,
                           )} → ${timeStr(rows[rows.length - 1]?.at ?? null)} · 版本 ${
                               data.currentVersion ?? '未知'
-                          }`}
+                          }${data.currentCommit ? ` · 构建 ${data.currentCommit}` : ''}`}
                 </span>
                 <Button variant="ghost" size="icon-xs" onClick={reload} title="重新拉取数据" aria-label="刷新">
                     <RefreshCw className={loading ? 'animate-spin' : ''} />
