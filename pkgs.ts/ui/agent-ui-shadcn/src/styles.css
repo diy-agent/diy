@@ -1,0 +1,30 @@
+/*
+ * @diy-agent/agent-ui-shadcn 的样式入口：本包渲染件（chat-view / composer-editor）自己 emit 的
+ * 普通 CSS 类（不是 Tailwind 工具类，宿主 @source 扫不到/不该扫这些运行时 DOM）。
+ *
+ * 宿主（diy2 / demo）的样式根里 `@import '@diy-agent/agent-ui-shadcn/styles.css'` 即可；
+ * diy2 经 `@diy-agent/entity-chat/styles.css` 传递导入。
+ */
+
+/*
+ * 技能命令的 chip（2026-12-12）：Lexical 的 token 节点会被渲染成
+ * `<span class="cn-skill-chip">/skill:xxx</span>`（见 composer-editor.tsx）。
+ *
+ * 为什么用普通 CSS 而不是 Tailwind 类：节点是 createDOM 自己拼的，类名在运行时决定；
+ * 样式跟着组件所在的包走，宿主不用（也不该）把扫描范围覆盖到运行时拼的类名。
+ */
+.cn-skill-chip {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--muted);
+    color: var(--foreground);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 0.86em;
+    line-height: 1.5;
+    vertical-align: baseline;
+    white-space: nowrap;
+    /* 点一下选中整个 chip（特选一个词，而不是像打字那样选半个）—— 与“整体删除”同一个直觉 */
+    user-select: all;
+}

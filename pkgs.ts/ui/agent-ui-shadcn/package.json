@@ -13,7 +13,8 @@
         ".": {
             "types": "./src/index.ts",
             "default": "./src/index.ts"
-        }
+        },
+        "./styles.css": "./src/styles.css"
     },
     "dependencies": {
         "@diy-agent/agent-protocol": "*",

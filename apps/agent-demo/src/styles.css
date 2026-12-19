@@ -1,7 +1,14 @@
+/*
+ * demo 的样式根 —— 与主 app（apps/diy2/src/index.css）同一套宿主约定：
+ *   · 刻意不引 Tailwind preflight（与 diy2 的 Markdown 排版共用一页时只留一套 reset）；
+ *   · 缺 preflight 时宿主要自己补的 base 规则（button / input / a / 正文字体行高）写在本文件；
+ *   · 共享渲染件的普通 CSS（agent-ui-shadcn/styles.css：skill chip 等）随组件包导入。
+ */
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import '@diy-agent/ui-shadcn/styles.css';
+@import '@diy-agent/agent-ui-shadcn/styles.css';
 @import '@diy-agent/a2ui/styles.css';
 
 @source '../../../pkgs.ts/ui/agent-ui-shadcn/src';
@@ -19,7 +26,7 @@
     html,
     body,
     #root {
-        min-height: 100%;
+        height: 100%;
         margin: 0;
         padding: 0;
     }
@@ -27,6 +34,30 @@
     body {
         background: var(--background);
         color: var(--foreground);
-        font-family: system-ui, -apple-system, sans-serif;
+        font-family: -apple-system, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', sans-serif;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+    }
+
+    /* 原生控件的字体不会继承（无 preflight 时靠这两条对齐 diy2 的按钮/输入观感） */
+    button,
+    input,
+    textarea,
+    select {
+        font: inherit;
+        color: inherit;
+    }
+
+    button {
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+    }
+
+    /* 无 preflight 时 <a> 会回到 UA 默认（蓝字 + 下划线） */
+    a {
+        color: inherit;
+        text-decoration: inherit;
     }
 }
