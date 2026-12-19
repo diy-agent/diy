@@ -18,6 +18,7 @@ import type {
 } from '@diy-agent/agent-protocol';
 import {
     AgentChat,
+    normalizeFences,
     textOfEntry,
     useAgentContext,
     type AgentChatProps,
@@ -271,7 +272,7 @@ export function ShadcnMarkdown({ text }: { text: string }): ReactNode {
                     },
                 }}
             >
-                {text}
+                {normalizeFences(text)}
             </ReactMarkdown>
         </div>
     );
