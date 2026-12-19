@@ -268,8 +268,13 @@ function checkCursor(input: { cursor?: string } | undefined, kind: HistoryCursor
 // ─── 索引回填（search_text）──────────────────────────────
 
 export interface BackfillOptions {
-    /** 单次最多处理多少行（缺省 2000） */
+    /** 单次最多处理多少行（**每张源表各自**的上限；缺省 2000） */
     maxRows?: number;
+    /**
+     * 单次最多占用事件循环多久（毫秒；缺省不限）。
+     * 服务里传 40ms：到点就收手，剩下的下一 tick 接着来（一个 tick 不再卡 900ms）。
+     */
+    timeBudgetMs?: number;
 }
 
 export interface BackfillResult {
@@ -277,83 +282,146 @@ export interface BackfillResult {
     sessionProcessed: number;
     journalProcessed: number;
     done: boolean;
+    /** 本 tick 是否因时间预算用完提前收手（还有行没回填，下一 tick 继续） */
+    budgetHit: boolean;
+}
+
+interface BackfillSource {
+    source: 'chat' | 'session' | 'journal';
+    table: string;
+    /** 原始文本列：chat_entries 是 item JSON，另两张是 message JSON / text 纯文本 */
+    rawColumn: string;
+    toText: (raw: unknown) => string;
 }
 
 /**
  * 分批回填 `search_text`（`chat_entries` / `agent_session_messages` / `work_journal`）。
  * 写入路径（appendItem / 会话日志 / appendJournal）也会现算；这里只补**迁移前的老行**。
- * 每次最多处理 `maxRows` 行；返回 done=false 时再调一次接着填（服务启动后台循环跑）。
+ *
+ * 过载修复（u48 / #卡了 报告）：
+ *   · `maxRows` 是**每张源表**各自的上限 —— journal 不再被 chat/session 吃光预算；
+ *   · 一批 UPDATE 包一个事务（FTS 触发器跟一起提交，省掉逐条 autocommit）；
+ *   · `timeBudgetMs` 到点就收手（前一张表没用完的份额留给后面），返回 done=false 时再调一次接着填；
+ *   · 剩余行数 / MAX(seq) 每张表只查一次（原 left() 一个 tick 被调 6 次、COUNT 全表扫）。
  */
 export function backfillHistorySearch(db: DatabaseSync, options: BackfillOptions = {}): BackfillResult {
-    const budget = Math.max(1, Math.floor(options.maxRows ?? 2000));
-    const now = Date.now();
-    let remainingBudget = budget;
-    const step = (table: string, extract: (raw: unknown) => string): number => {
-        if (!tableExists(db, table)) return 0;
-        if (!columnsOf(db, table).has('search_text')) return 0;
+    const perSourceCap = Math.max(1, Math.floor(options.maxRows ?? 2000));
+    const timeBudget = options.timeBudgetMs;
+    const startedAt = Date.now();
+    const hasSearchText = (table: string): boolean => tableExists(db, table) && columnsOf(db, table).has('search_text');
+
+    const step = (
+        table: string,
+        rawColumn: string,
+        toText: (raw: unknown) => string,
+        limit: number,
+        deadline: number,
+    ): number => {
+        if (limit <= 0 || !hasSearchText(table) || Date.now() >= deadline) return 0;
         const rows = db
-            .prepare(`SELECT seq, ${table === 'chat_entries' ? 'item' : 'message'} AS raw FROM ${table} WHERE search_text IS NULL ORDER BY seq LIMIT ?`)
-            .all(Math.min(remainingBudget, 500)) as Array<{ seq: number; raw: string }>;
+            .prepare(`SELECT seq, ${rawColumn} AS raw FROM ${table} WHERE search_text IS NULL ORDER BY seq LIMIT ?`)
+            .all(Math.min(limit, 500)) as Array<{ seq: number; raw: unknown }>;
         if (rows.length === 0) return 0;
         const update = db.prepare(`UPDATE ${table} SET search_text = ? WHERE seq = ?`);
-        for (const row of rows) {
-            const parsed = parseJson(row.raw);
-            let text = '';
-            try {
-                text = extract(parsed ?? row.raw);
-            } catch {
-                text = '';
+        let processed = 0;
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            for (const row of rows) {
+                // 时间预算到点就收手：只提交算好的那部分，剩下的下一 tick 接着来
+                if (processed > 0 && Date.now() >= deadline) break;
+                let text = '';
+                try {
+                    text = toText(row.raw);
+                } catch {
+                    text = '';
+                }
+                update.run(text, row.seq);
+                processed += 1;
             }
-            update.run(text, row.seq);
+            db.exec('COMMIT');
+        } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
         }
-        remainingBudget -= rows.length;
-        return rows.length;
+        return processed;
     };
-    const chatProcessed = step('chat_entries', (raw) => extractItemText(raw, true));
-    const sessionProcessed = step('agent_session_messages', (raw) => extractSessionText(raw, true));
-    let journalProcessed = 0;
-    if (tableExists(db, 'work_journal') && columnsOf(db, 'work_journal').has('search_text') && remainingBudget > 0) {
-        // 逐个按 seq 更新真实文本（抽取器在 TS 侧，走 JS 与别的源同一份口径）
-        const rows = db
-            .prepare('SELECT seq, text FROM work_journal WHERE search_text IS NULL ORDER BY seq LIMIT ?')
-            .all(Math.min(remainingBudget, 500)) as Array<{ seq: number; text: string }>;
-        const update = db.prepare('UPDATE work_journal SET search_text = ? WHERE seq = ?');
-        for (const row of rows) {
-            update.run(extractItemText({ type: 'chat', data: { text: row.text } }, true), row.seq);
-        }
-        journalProcessed = rows.length;
+
+    const sources: BackfillSource[] = [
+        {
+            source: 'chat',
+            table: 'chat_entries',
+            rawColumn: 'item',
+            toText: (raw) => {
+                const parsed = parseJson(raw);
+                return extractItemText(parsed ?? raw, true);
+            },
+        },
+        {
+            source: 'session',
+            table: 'agent_session_messages',
+            rawColumn: 'message',
+            toText: (raw) => {
+                const parsed = parseJson(raw);
+                return extractSessionText(parsed ?? raw, true);
+            },
+        },
+        {
+            source: 'journal',
+            table: 'work_journal',
+            rawColumn: 'text',
+            // 逐个按 seq 更新真实文本（抽取器在 TS 侧，走 JS 与别的源同一份口径）
+            toText: (raw) => extractItemText({ type: 'chat', data: { text: raw ?? '' } }, true),
+        },
+    ];
+
+    // 时间预算按顺序往下传：第 i 张表到 startedAt + (i+1)/n 的预算；提前做完的份额留给后面
+    const processed = [0, 0, 0];
+    for (let i = 0; i < sources.length; i++) {
+        const src = sources[i]!;
+        const deadline =
+            timeBudget === undefined ? Number.POSITIVE_INFINITY : startedAt + (timeBudget * (i + 1)) / sources.length;
+        processed[i] = step(src.table, src.rawColumn, src.toText, perSourceCap, deadline);
     }
-    // 还有没有没填的
-    const left = (table: string): number => {
-        if (!tableExists(db, table) || !columnsOf(db, table).has('search_text')) return 0;
-        return (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE search_text IS NULL`).get() as { n: number }).n;
-    };
-    const done = left('chat_entries') + left('agent_session_messages') + left('work_journal') === 0;
+
+    // 剩余未回填行数 / 各表最新 seq：每张表只查一次（给 done 与 history_index_state 复用）
+    const remaining = sources.map((src) => {
+        if (!hasSearchText(src.table)) return 0;
+        return (db.prepare(`SELECT COUNT(*) AS n FROM ${src.table} WHERE search_text IS NULL`).get() as { n: number }).n;
+    });
+    const done = remaining.every((n) => n === 0);
     if (tableExists(db, 'history_index_state')) {
         const up = db.prepare(
             'UPDATE history_index_state SET state = ?, indexed_through = ?, indexed_at = ?, note = ? WHERE source = ?',
         );
-        for (const source of ['chat', 'session', 'journal'] as const) {
-            const leftN = left(source === 'chat' ? 'chat_entries' : source === 'session' ? 'agent_session_messages' : 'work_journal');
-            const table = source === 'chat' ? 'chat_entries' : source === 'session' ? 'agent_session_messages' : 'work_journal';
-            const maxSeq = tableExists(db, table)
-                ? ((db.prepare(`SELECT MAX(seq) AS m FROM ${table}`).get() as { m: number | null }).m ?? null)
+        for (let i = 0; i < sources.length; i++) {
+            const src = sources[i]!;
+            const leftN = remaining[i] ?? 0;
+            const maxSeq = tableExists(db, src.table)
+                ? ((db.prepare(`SELECT MAX(seq) AS m FROM ${src.table}`).get() as { m: number | null }).m ?? null)
                 : null;
             up.run(
                 leftN === 0 ? 'indexed' : 'partial',
                 leftN === 0 ? (maxSeq === null ? null : String(maxSeq)) : null,
-                leftN === 0 ? now : null,
+                leftN === 0 ? startedAt : null,
                 leftN === 0 ? null : `尚有 ${leftN} 行未回填`,
-                source,
+                src.source,
             );
         }
     }
-    return { chatProcessed, sessionProcessed, journalProcessed, done };
+    const budgetHit =
+        timeBudget !== undefined && !done && startedAt + timeBudget <= Date.now();
+    return {
+        chatProcessed: processed[0] ?? 0,
+        sessionProcessed: processed[1] ?? 0,
+        journalProcessed: processed[2] ?? 0,
+        done,
+        budgetHit,
+    };
 }
 
 /** 一直回填到完（测试 / 一次性命令用；服务里用分批后台循环） */
 export function backfillHistorySearchAll(db: DatabaseSync, maxBatches = 1000): BackfillResult {
-    let last: BackfillResult = { chatProcessed: 0, sessionProcessed: 0, journalProcessed: 0, done: false };
+    let last: BackfillResult = { chatProcessed: 0, sessionProcessed: 0, journalProcessed: 0, done: false, budgetHit: false };
     for (let i = 0; i < maxBatches; i++) {
         last = backfillHistorySearch(db, { maxRows: 2000 });
         if (last.done) return last;
