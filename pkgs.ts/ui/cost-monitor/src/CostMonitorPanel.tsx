@@ -242,10 +242,21 @@ export function CostMonitorPanel({
     );
     // 版本维度表：看当前供应商/模型/时间窗下的全部版本（不受版本过滤本身影响，行还都在）
     const versionRows = React.useMemo(() => filterRows(rows, { provider, model, range }), [rows, provider, model, range]);
-    const versions = React.useMemo(
-        () => aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion }),
-        [versionRows, currentVersion],
-    );
+    // 版本维度：无供应商/模型/时间窗筛选时直接用服务端口径的 `data.byVersion`（同一份契约）；
+    // 有筛选时本地按过滤后的行重算（版本过滤本身不影响这张表，所以不看 version）
+    const versions = React.useMemo(() => {
+        const local = aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion });
+        if (
+            provider === '' &&
+            model === '' &&
+            range === null &&
+            data?.byVersion !== undefined &&
+            data.byVersion.length > 0
+        ) {
+            return data.byVersion;
+        }
+        return local;
+    }, [provider, model, range, data, versionRows, currentVersion]);
     const gapStats = React.useMemo(() => aggregateByGap(inRange).filter((s) => s.n > 0), [inRange]);
     const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
     const tableSorted = React.useMemo(() => {
@@ -579,16 +590,56 @@ export function CostMonitorPanel({
                                                 <td className="px-1 py-1 text-right tabular-nums">{num(v.requests)}</td>
                                                 <td className="px-1 py-1 text-right tabular-nums">{money(v.cost)}</td>
                                                 <td className="px-1 py-1 text-right tabular-nums">{money(v.wasted)}</td>
-                                                <td className="px-1 py-1 text-right tabular-nums">{num(v.attrs['known-reset'])}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`cost-version-hl-${key}-known-reset`}
+                                                        className={cn(
+                                                            'cursor-pointer rounded px-1 hover:bg-accent/60',
+                                                            hlIs('attr', 'known-reset') && 'ring-1 ring-ring',
+                                                        )}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleHighlight({ field: 'attr', value: 'known-reset' });
+                                                        }}
+                                                    >
+                                                        {num(v.attrs['known-reset'])}
+                                                    </button>
+                                                </td>
                                                 <td
                                                     className={cn(
                                                         'px-1 py-1 text-right tabular-nums',
                                                         v.attrs.self > 0 && 'text-destructive',
                                                     )}
                                                 >
-                                                    {num(v.attrs.self)}
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`cost-version-hl-${key}-self`}
+                                                        className="cursor-pointer rounded px-1 hover:bg-accent/60"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleHighlight({ field: 'attr', value: 'self' });
+                                                        }}
+                                                    >
+                                                        {num(v.attrs.self)}
+                                                    </button>
                                                 </td>
-                                                <td className="px-1 py-1 text-right tabular-nums">{num(v.attrs.provider)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">
+                                                    <button
+                                                        type="button"
+                                                        data-testid={`cost-version-hl-${key}-provider`}
+                                                        className={cn(
+                                                            'cursor-pointer rounded px-1 hover:bg-accent/60',
+                                                            hlIs('attr', 'provider') && 'ring-1 ring-ring',
+                                                        )}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleHighlight({ field: 'attr', value: 'provider' });
+                                                        }}
+                                                    >
+                                                        {num(v.attrs.provider)}
+                                                    </button>
+                                                </td>
                                             </tr>
                                         );
                                     })}
@@ -935,25 +986,26 @@ function KpiCard({
     testId?: string;
 }): React.ReactNode {
     const cls = cn(
-        'rounded-lg border border-border bg-card p-2',
+        'block w-full rounded-lg border border-border bg-card p-2',
         tone === 'warn' && 'border-amber-500/40',
         tone === 'danger' && 'border-destructive/40',
         active && 'ring-2 ring-ring',
         onClick !== undefined && 'cursor-pointer text-left hover:bg-accent/40',
     );
+    // 用 span（button 的内容模型只允许 phrasing content，里面放 div 不合规范）
     const inner = (
         <>
-            <div className="text-xs text-muted-foreground">{label}</div>
-            <div
+            <span className="block text-xs text-muted-foreground">{label}</span>
+            <span
                 className={cn(
-                    'text-sm font-medium tabular-nums',
+                    'block text-sm font-medium tabular-nums',
                     tone === 'warn' && 'text-amber-600',
                     tone === 'danger' && 'text-destructive',
                 )}
             >
                 {value}
-            </div>
-            <div className="truncate text-xs text-muted-foreground tabular-nums">{note}</div>
+            </span>
+            <span className="block truncate text-xs text-muted-foreground tabular-nums">{note}</span>
         </>
     );
     return onClick === undefined ? (
