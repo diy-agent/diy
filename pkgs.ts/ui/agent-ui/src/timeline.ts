@@ -105,6 +105,9 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
     };
 
     for (const item of items) {
+        // 无 author 的 chat 条目是 diy2 的**结论**（`publishConclusion` 的 `c-*`，scope='trace'、只留档）：
+        // 同一句话在 msg-* 的流式回复里已经显示过 —— 不进时间线（对齐 chat-core buildTimeline）。
+        if (item.type === 'chat' && item.author === undefined) continue;
         const role = roleOf(item);
         const turnId = turnIdOf(item);
         const run = processRunOf(item);
