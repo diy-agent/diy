@@ -110,3 +110,13 @@ diff -u /tmp/legacy.txt /tmp/shared.txt
 - `Surface.tsx`：删这一整段原实现（-600 行），只留 `ShadcnSurface` 壳 + `Composer/PlusMenu/MentionMenu` + `fenceActionSender`/`ChatViewMarkdown`；壳里建 `chatViewPorts`（providers/bots/conversation/fetch 端点/组件槽）并用 `<ChatViewProvider>` 包住消息区。
 - **验证**：`./sha.sh check all` exit 0（ui-token 两处 legacy 同款任意值带 `ui-token-ok` 注释）；entity-chat 全量 446 tests 绿、agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = **0 行**，展开过程组/思考行/结论按钮正常，console 0 error；demo 5350 重建通过 200。
 - **剩余（u63-c / u64）**：`Composer / PlusMenu / MentionMenu` 还没搬（仍留在 Surface）；共享面 (`Diy2AgentSurface`) 与 demo 还没接 chat-view 的 ports；搬完后删摘抄版渲染。
+
+## 7. u63-c · 重构提取第三刀（2026-12-19）
+
+把 **Composer 组**从 legacy `Surface.tsx` 原样搬进 `agent-ui-shadcn/src/chat-view/`：
+
+- `composer.tsx`（新）：`ChatViewComposer / PlusMenu / MentionMenu / SkillDetailCard / fuzzyMatch / skillCommand`（代码原样；数据与动作用 props 注入：draft / skills / mentionCandidates / attachments / noVision / placeholder / send / cancel / reportMentions）；`ChatComposerAttachments` 端口类型（AttachmentRef）。
+- `work-modes.ts`（从 entity-chat 搬 workModes：WorkModeState/applyWorkMode/loadWorkMode/saveWorkMode）；`loop-commands.ts`（loopSlashItems 搬）；`work-mode-chip.tsx`（WorkModeChip 搬，ChatSkill 类型）；entity-chat 对应文件变薄转发；`skillCommand` 移到共享、entity-chat/skills re-export；`shared.ts` 增 `ChatSkill`。
+- legacy `Surface.tsx`：删整块 Composer 组（fuzzyMatch/SkillDetailCard/MentionMenu/Composer/PlusMenu，-745 行），只剩 `fenceActionSender` + `ChatViewMarkdown` + `ShadcnSurface` 壳；壳里调 `useDraft/useSkills/useMentionCandidates/useComposerAttachments/useChats/useVisionModelKey/useBotProfiles` 建 props 喂 `ChatViewComposer`，并保留 `chatViewPorts`。
+- **验证**：`./sha.sh check all` exit 0（ui-token 通过）；entity-chat 446 tests 绿、agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = 0 行；输入框 `/` slash 候选、`@` 候选、加号菜单（添加附件/使用技能/工作流）正常；发「收到请回 ok」→ 执行中（停止生成 + LiveStatusLine）→ 回复「ok」+ 结算行「完成 · 6s · 20.6k tokens · $0.0031 · 1 步 · 结束于 14:41」，console 0 error；demo 5350 重建 200。
+- **剩余（u63 收口 → u64）**：`ShadcnSurface` 壳里通用部分（ErrorBar/queued 行/ChatStatusBar/LiveStatusLine/views 切面/loadMore）仍留在 legacy；共享面与 demo 还没接 chat-view（下一个：u64）。
