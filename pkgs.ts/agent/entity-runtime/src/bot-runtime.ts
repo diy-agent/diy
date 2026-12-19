@@ -2088,14 +2088,11 @@ export class BotRuntime {
                           schedule: (input: { instruction: string; note?: string }) =>
                               this.scheduleNextTurn(botId, input.instruction, input.note),
                       },
-                      // 单 Agent loop：只在 loop 轮里挂 loop_report（普通对话不骚扰）
-                      ...(this.loops.has(botId)
-                          ? {
-                                loopReport: {
-                                    report: (input: LoopReportInput) => this.acceptLoopReport(botId, input),
-                                },
-                            }
-                          : {}),
+                      // 单 Agent loop 的能力工具：**常驻**在工具表里（不随模式增删，否则工具指纹一变
+                      // 就会触发自动换段压缩）；能不能调看 vars.loop.enabled 开关（acceptLoopReport 里把关）
+                      loopReport: {
+                          report: (input: LoopReportInput) => this.acceptLoopReport(botId, input),
+                      },
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
@@ -2407,6 +2404,8 @@ export class BotRuntime {
                 const bot = this.bot();
                 return bot === undefined ? [] : [{ id: bot.id, name: bot.name, key: bot.name, main: true }];
             },
+            // 对话模式开关（vars.loop）：loop_report 的调用门控
+            loop: () => this.loopContextValue(bot.id),
             /**
              * 自量：取数在 `TurnEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
              *
@@ -3077,6 +3076,11 @@ export class BotRuntime {
         return { mode: this.loopMode, active: false };
     }
 
+    /** context vars `loop` 节的值：对话模式 + loop_report 开关（当前在循环轮里才为 true） */
+    private loopContextValue(botId: string): { mode: LoopMode; enabled: boolean } {
+        return { mode: this.loopMode, enabled: this.loops.has(botId) };
+    }
+
     private publishLoopState(): void {
         this.deps.emit({ kind: 'loop.mode', state: this.loopState() });
     }
@@ -3257,7 +3261,10 @@ export class BotRuntime {
         const loop = this.loops.get(botId);
         const running = this.engineOf(botId)?.currentTurn;
         if (loop === undefined || running === undefined || running.turnId !== loop.turnId) {
-            return { ok: false, error: '当前这轮不是循环轮：loop_report 只能在循环安排的轮次里调用' };
+            return {
+                ok: false,
+                error: '对话模式开关未开启（vars.loop.enabled=false，当前不在循环轮）：loop_report 不可调用',
+            };
         }
         if (loop.accepted) return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
         const policy = this.deps.loopPolicies?.[loop.policyId];
@@ -3320,7 +3327,13 @@ export class BotRuntime {
         if (loop === undefined || loop.turnId !== result.turnId) return;
         const type = result.endReason.type;
         if (type === 'completed') {
-            this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            const policy = this.deps.loopPolicies?.[loop.policyId];
+            if (policy?.silentEnd === 'exited') {
+                // 开放循环：没报 loop_report = 不想再续，自然结束并退出循环
+                this.finishLoop(botId, 'exited', '本轮正常结束、未请求继续循环（自动退出）', result.turnId);
+            } else {
+                this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            }
             return;
         }
         // 人按了停止（interrupted）= 手工退出循环（不是异常受阻，也不算重试）

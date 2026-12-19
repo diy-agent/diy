@@ -35,13 +35,14 @@ export const loopReportStopWhen: RunStopWhen = ({ steps }) => {
 export function loopReportTool(host: LoopReportHost) {
     return tool({
         description:
-            '汇报本轮结果（每轮结束前调用一次；受理后本轮立即结束，宿主按循环策略决定下一轮）：\n' +
-            'status：`continue` = 本轮报完（下一步由策略定）/ `blocked` = 卡住、停循环等人。\n' +
-            'summary：一句话小结。output：策略要的结构化事实（例如 review 的 `{verdict:"pass"|"fail", issues}`、' +
-            '交付的 `{delivered:true}`）——模型只报事实，完成与否由策略判。\n' +
-            '每轮只报一次；受理后不要再调其他工具。全部完成后也由策略结束，不要跳过阶段。',
+            '循环能力工具：本轮结束时汇报结果，并决定要不要再来一轮（受理后本轮立即结束；每轮只报一次）。\n' +
+            '仅当上下文 vars.loop.enabled 为 true（当前在循环轮中）才可调用；关闭时调用会返回错误。\n' +
+            'status：`continue` = 本轮告一段落、还要下一轮 / `complete` = 已做完、结束循环 / ' +
+            '`blocked` = 卡住或需要人决定、结束循环交还人。\n' +
+            'summary：一句话小结（continue 时写清本轮做了什么与下一步打算）；output：可选的结构化事实。\n' +
+            '不调用也可以：本轮正常结束后循环自动退出（开放循环）。每轮只报一次；受理后不要再调其他工具。',
         inputSchema: z.object({
-            status: z.enum(['continue', 'blocked']),
+            status: z.enum(['continue', 'complete', 'blocked']),
             summary: z.string().min(1),
             output: z.record(z.string(), z.unknown()).optional(),
         }),

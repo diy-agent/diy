@@ -144,8 +144,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         const notify = envelopes.flatMap((p) => (Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : []));
         expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【复审】'))).toBe(true);
 
-        // 下一轮 prompt 里真的有 loop_report 工具（只给 loop 轮）
+        // 下一轮 prompt 里真的有 loop_report 工具（工具常驻，但开关由 vars.loop.enabled 控制）
         expect(JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {})).toContain(LOOP_REPORT_TOOL);
+        // 首轮不再因「工具定义变了」触发自动换段压缩（工具常驻）
+        expect(notices(h, 'compact-result')).toHaveLength(0);
     });
 
     it('一轮结束没给 loop_report → blocked（不盲续）', async () => {
@@ -339,6 +341,57 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         // 命令这条是 quiet（不按 @ 路由叫醒人），target 上留了给人看的回执
         expect(humanItems[0]!.target.recipients).toEqual([]);
         expect(humanItems[0]!.target.reason).toContain('已起循环');
+    });
+
+    it('普通对话：loop_report 也在工具表里（常驻），但开关关着调用会报错', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => {
+                if (h.modelCalls.length === 1) {
+                    return loopReport({ status: 'continue', summary: '普通对话里不该受理' });
+                }
+                return sayAndStop('好');
+            },
+        });
+        await h.chat.say({ text: '你好', author: HUMAN });
+        const promptText = JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {});
+        expect(promptText).toContain(LOOP_REPORT_TOOL);
+        // 普通对话里开关关着（vars.loop.mode = normal, enabled = false）
+        expect(promptText).toContain('mode: normal');
+        expect(promptText).toContain('enabled: false');
+        // 调用被拒（开关未开）→ 没有受理、也不会排下一轮
+        expect(JSON.stringify(h.items())).toContain('对话模式开关未开启');
+        expect(notices(h, 'loop')).toHaveLength(0);
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+    });
+
+    it('open 策略：没报 loop_report 的普通回复自然结束循环（不叫受阻），自动退回普通模式', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => sayAndStop('你好呀，随便聊聊～'),
+        });
+        const started = await h.chat.startLoop(BOT_A.id, 'open', '你好');
+        expect(started.ok).toBe(true);
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'exited') && !h.chat.busy(),
+            15_000,
+        );
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        // 首轮不因工具变化触发压缩
+        expect(notices(h, 'compact-result')).toHaveLength(0);
+        // 指令只说能力（不限定开发流程）
+        const promptText = JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {});
+        expect(promptText).toContain('写一首曲子');
+        expect(promptText).toContain('loop_report');
+        // 上下文变量开关：循环轮里 vars.loop = { mode: loop, enabled: true }
+        expect(promptText).toContain('mode: loop');
+        expect(promptText).toContain('enabled: true');
+        // 首轮结束没报报告：静默退出（exited），不是受阻
+        expect(notices(h, 'loop-end')[0]!.data.outcome).toBe('exited');
     });
 
     it('Loop 模式（房间状态）：切到 loop / 循环结束自动退回普通', async () => {

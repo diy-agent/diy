@@ -28,7 +28,7 @@ import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
-import { devReviewPolicy } from '@diy-agent/orchestrator';
+import { devReviewPolicy, openLoopPolicy } from '@diy-agent/orchestrator';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -693,8 +693,8 @@ function botOf(spec: Chat): BotRuntime {
             buildTools: buildChatTools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
             stopWhen: chatToolsStopWhen,
-            // 单 Agent loop 的策略表（id → LoopPolicy）；/loop:<id> 按它起循环
-            loopPolicies: { 'dev-review': devReviewPolicy },
+            // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认的通用自主循环；dev-review 保留给 /loop:dev-review
+            loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -2649,7 +2649,7 @@ export async function createDiy2App(opts: {
                             throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
                         const started = await actor.startLoop(
                             bot.id,
-                            loopMatch[1] ?? 'dev-review',
+                            loopMatch[1] ?? 'open',
                             loopMatch[2]!.trim(),
                             // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
                             input.text.trim(),
@@ -2668,7 +2668,7 @@ export async function createDiy2App(opts: {
                         if (actor.loopState().active) actor.exitLoop('被新任务接管');
                         const started = await actor.startLoop(
                             bot.id,
-                            'dev-review',
+                            'open',
                             task,
                             task,
                             '已进入 Loop 模式（按任务起循环）',

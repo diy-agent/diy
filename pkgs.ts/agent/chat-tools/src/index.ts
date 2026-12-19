@@ -143,7 +143,7 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     if (compress !== undefined) extra.compress = compress;
     // 下一轮（step_next）：没给宿主就没有这个工具（测试 / 无房间的场景不该能自己续命）
     if (options.nextTurn !== undefined) extra[STEP_NEXT_TOOL] = stepNextTool(options.nextTurn);
-    // 单 Agent loop 的结果出口（只在 loop 轮里传宿主）
+    // 单 Agent loop 的结果出口（常驻工具表，不随模式增删；能不能调看 vars.loop.enabled 开关）
     if (options.loopReport !== undefined) extra[LOOP_REPORT_TOOL] = loopReportTool(options.loopReport);
 
     // 技能：按名字取全文（索引里的 location 给了路径，这里再给一个不靠拼路径的入口）

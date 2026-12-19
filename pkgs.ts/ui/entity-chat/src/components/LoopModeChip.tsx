@@ -1,4 +1,4 @@
-// LoopModeChip —— 输入框底栏的「对话模式」：普通对话 / Loop（步骤算法）。
+// LoopModeChip —— 输入框底栏的「对话模式」：普通对话 / Loop（自主循环能力）。
 //
 // 2026-12-19 用户提议的实验：loop 不再是一道 `/loop:` 指令，而是房间的**状态** ——
 // 可以在状态上切换 / 退出；循环完成 / 受阻 / 被停止时服务端自动退回普通（bot 自动退出）。
@@ -60,7 +60,7 @@ export function LoopModeChip({
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="text-xs text-foreground">Loop 模式</span>
                         <span className="text-xs text-muted-foreground">
-                            步骤算法：开发 → 复审 → 交付（发消息即起循环，结束自动退回普通）
+                            自主循环：由 bot 自己决定做什么（聊天 / 写代码 / 作曲…），结束自动退回普通
                         </span>
                     </span>
                     {value.mode === 'loop' && <Check className="size-3 shrink-0 text-foreground" />}

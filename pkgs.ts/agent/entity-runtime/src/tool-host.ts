@@ -184,7 +184,7 @@ export interface NextTurnHost {
 
 /** `loop_report` 的入参（每轮结束前提交的结构化结果；与 `LoopResult` 同形） */
 export interface LoopReportInput {
-    status: 'continue' | 'blocked';
+    status: 'continue' | 'complete' | 'blocked';
     summary: string;
     output?: Record<string, unknown>;
 }
@@ -297,7 +297,8 @@ export interface ChatToolsOptions {
     nextTurn?: NextTurnHost;
     /**
      * 单 Agent loop 的结构化结果出口（`loop_report` 工具）；不传 = 没这个工具。
-     * 只在 loop 轮里由宿主传入（普通对话不该看到它）。
+     * 宿主**常驻传入**（工具表不随模式增删，避免工具定义变化触发压缩）；
+     * 能不能调用看 context vars 的 `loop.enabled` 开关：关闭时调用返回错误。
      */
     loopReport?: LoopReportHost;
     /**
