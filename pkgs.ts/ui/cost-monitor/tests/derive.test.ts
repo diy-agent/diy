@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
     aggregateByAttr,
     aggregateByClass,
+    aggregateByVersion,
     aggregateFlow,
     enrichRows,
     filterRows,
@@ -16,6 +17,7 @@ import {
     selectRows,
     sqlFor,
     timeStr,
+    versionKeyOf,
     type CostRow,
 } from '../src/derive';
 import type { CostAnalysisData, CostRequest } from '../src/types';
@@ -207,6 +209,51 @@ describe('derive 纯口径', () => {
         expect(
             selectRows(rows, { cat: { field: 'class', value: 'known-reset:compact' }, region: null }).map((r) => r.id),
         ).toEqual([1]);
+    });
+
+    it('版本维度：aggregateByVersion 分组/当前版本置顶/无请求的当前版本也占一行 + 版本过滤', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({ id: 1, at: 1000, attr: 'hit', cost: 1, wasted: 0, appVersion: 'v1' }),
+                row({ id: 2, at: 2000, attr: 'self', cost: 2, wasted: 1.5, appVersion: 'v1' }),
+                row({ id: 3, at: 3000, attr: 'provider', cost: 0.5, wasted: 0.4 }),
+                row({ id: 4, at: 4000, attr: 'known-reset', knownResetKind: 'compact', cost: 3, wasted: 1, appVersion: 'v2' }),
+            ]),
+        );
+        const withCurrent = aggregateByVersion(rows, { currentVersion: 'v2' });
+        expect(withCurrent.map((v) => [v.version, v.requests])).toEqual([
+            ['v2', 1],
+            ['v1', 2],
+            [null, 1],
+        ]);
+        const v1 = withCurrent[1]!;
+        expect(v1.cost).toBeCloseTo(3);
+        expect(v1.wasted).toBeCloseTo(1.5);
+        expect(v1.attrs).toEqual({ hit: 1, 'known-reset': 0, self: 1, provider: 0, unknown: 0 });
+        expect(v1.firstAt).toBe(1000);
+        expect(v1.lastAt).toBe(2000);
+        expect(withCurrent[2]!.attrs.provider).toBe(1);
+        // 当前版本还没有请求：也占一行（0 次，排首位）
+        const emptyCurrent = aggregateByVersion(rows, { currentVersion: 'v3' });
+        expect(emptyCurrent.map((v) => [v.version, v.requests])).toEqual([
+            ['v3', 0],
+            ['v2', 1],
+            ['v1', 2],
+            [null, 1],
+        ]);
+        expect(emptyCurrent[0]!.firstAt).toBeNull();
+        expect(emptyCurrent[0]!.attrs).toEqual({ hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 });
+        // 版本过滤：v1 / 未记录版本（__none）
+        expect(
+            filterRows(rows, { provider: '', model: '', range: null, version: 'v1' }).map((r) => r.id),
+        ).toEqual([1, 2]);
+        expect(
+            filterRows(rows, { provider: '', model: '', range: null, version: versionKeyOf(undefined) }).map(
+                (r) => r.id,
+            ),
+        ).toEqual([3]);
+        // version 不吃掉的调用方：不传仍全部
+        expect(filterRows(rows, { provider: '', model: '', range: null })).toHaveLength(4);
     });
 
     it('rangeLabel / sqlFor：空段与明细查询串', () => {

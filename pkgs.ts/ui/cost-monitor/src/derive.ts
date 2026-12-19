@@ -2,7 +2,7 @@
 //
 // 这些口径写进纯函数是为了可单测，也为了「图表 / 表 / 详情」读的是同一份判断。
 
-import type { CostAnalysisData, CostAttr, CostRequest } from './types';
+import type { CostAnalysisData, CostAttr, CostRequest, CostVersionStat } from './types';
 
 export type HitKind = 'hit' | 'partial' | 'miss';
 
@@ -182,16 +182,82 @@ export interface RowFilters {
     provider: string;
     model: string;
     range: readonly [number, number] | null;
+    /** 版本过滤：'' = 全部；'__none' = 未记录版本；其余 = app 版本串 */
+    version?: string;
 }
 
-/** 供应商 / 模型 / 时间窗过滤（三张剖面图与表格共用这一段） */
+/** 版本过滤值：未记录版本归到 `__none`（与 UI 表行 key 同口径） */
+export function versionKeyOf(version: string | undefined): string {
+    return version === undefined || version === '' ? '__none' : version;
+}
+
+/** 供应商 / 模型 / 版本 / 时间窗过滤（三张剖面图与表格共用这一段） */
 export function filterRows(rows: readonly CostRow[], f: RowFilters): CostRow[] {
+    const version = f.version ?? '';
     return rows.filter(
         (r) =>
             (f.provider === '' || r.provider === f.provider) &&
             (f.model === '' || r.modelKey === f.model) &&
-            (f.range === null || (r.at >= f.range[0] && r.at <= f.range[1])),
+            (f.range === null || (r.at >= f.range[0] && r.at <= f.range[1])) &&
+            (version === '' || versionKeyOf(r.appVersion) === version),
     );
+}
+
+/**
+ * 版本维度聚合（按请求当时的 app 版本）：currentVersion 给了就排在首位；
+ * 当前版本还没请求也占一行（0 次，方便看升级后的收敛）。
+ */
+export function aggregateByVersion(
+    rows: readonly CostRow[],
+    options: { currentVersion?: string } = {},
+): CostVersionStat[] {
+    const groups = new Map<
+        string | null,
+        {
+            version: string | null;
+            requests: number;
+            cost: number;
+            wasted: number;
+            attrs: Record<CostAttr, number>;
+            firstAt: number | null;
+            lastAt: number | null;
+        }
+    >();
+    const touch = (version: string | null) => {
+        let g = groups.get(version);
+        if (g === undefined) {
+            g = {
+                version,
+                requests: 0,
+                cost: 0,
+                wasted: 0,
+                attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+                firstAt: null,
+                lastAt: null,
+            };
+            groups.set(version, g);
+        }
+        return g;
+    };
+    for (const r of rows) {
+        const g = touch(r.appVersion === undefined || r.appVersion === '' ? null : r.appVersion);
+        g.requests += 1;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.attrs[r.attr] += 1;
+        g.firstAt = g.firstAt === null ? r.at : Math.min(g.firstAt, r.at);
+        g.lastAt = g.lastAt === null ? r.at : Math.max(g.lastAt, r.at);
+    }
+    if (options.currentVersion !== undefined && !groups.has(options.currentVersion)) touch(options.currentVersion);
+    return [...groups.values()].sort((a, b) => {
+        const ac = a.version === options.currentVersion ? 0 : 1;
+        const bc = b.version === options.currentVersion ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        const an = a.version === null ? 1 : 0;
+        const bn = b.version === null ? 1 : 0;
+        if (an !== bn) return an - bn;
+        return (b.lastAt ?? 0) - (a.lastAt ?? 0);
+    });
 }
 
 export interface ScatterRegion {

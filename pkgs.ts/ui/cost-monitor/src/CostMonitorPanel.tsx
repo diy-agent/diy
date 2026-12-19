@@ -31,6 +31,7 @@ import {
     CLASS_VAR,
     RESET_KIND_LABEL,
     RESET_KIND_ORDER,
+    aggregateByVersion,
     enrichRows,
     filterRows,
     fullTime,
@@ -43,6 +44,7 @@ import {
     selectRows,
     sqlFor,
     timeStr,
+    versionKeyOf,
     type CostRow,
     type ScatterRegion,
 } from './derive';
@@ -136,6 +138,7 @@ export function CostMonitorPanel({
     const [tick, setTick] = React.useState(0);
     const [provider, setProvider] = React.useState('');
     const [model, setModel] = React.useState('');
+    const [version, setVersion] = React.useState('');
     const [range, setRange] = React.useState<readonly [number, number] | null>(null);
     const [region, setRegion] = React.useState<ScatterRegion | null>(null);
     const [cat, setCat] = React.useState<CatFilter | null>(null);
@@ -178,6 +181,7 @@ export function CostMonitorPanel({
     React.useEffect(() => {
         setProvider('');
         setModel('');
+        setVersion('');
         setRange(null);
         setRegion(null);
         setCat(null);
@@ -187,6 +191,7 @@ export function CostMonitorPanel({
     }, [scope, chatId]);
 
     const rows = React.useMemo(() => enrichRows(data), [data]);
+    const currentVersion = data?.currentVersion;
     const providers = React.useMemo(() => [...new Set(rows.map((r) => r.provider))].sort(), [rows]);
     const models = React.useMemo(
         () =>
@@ -203,9 +208,25 @@ export function CostMonitorPanel({
     React.useEffect(() => {
         if (model !== '' && !models.includes(model)) setModel('');
     }, [models, model]);
+    const versionKeys = React.useMemo(() => new Set(rows.map((r) => versionKeyOf(r.appVersion))), [rows]);
+    React.useEffect(() => {
+        if (version !== '' && !versionKeys.has(version)) setVersion('');
+    }, [versionKeys, version]);
 
-    const base = React.useMemo(() => filterRows(rows, { provider, model, range: null }), [rows, provider, model]);
-    const inRange = React.useMemo(() => filterRows(rows, { provider, model, range }), [rows, provider, model, range]);
+    const base = React.useMemo(
+        () => filterRows(rows, { provider, model, version, range: null }),
+        [rows, provider, model, version],
+    );
+    const inRange = React.useMemo(
+        () => filterRows(rows, { provider, model, version, range }),
+        [rows, provider, model, version, range],
+    );
+    // 版本维度表：看当前供应商/模型/时间窗下的全部版本（不受版本过滤本身影响，行还都在）
+    const versionRows = React.useMemo(() => filterRows(rows, { provider, model, range }), [rows, provider, model, range]);
+    const versions = React.useMemo(
+        () => aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion }),
+        [versionRows, currentVersion],
+    );
     const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
     const tableSorted = React.useMemo(() => {
         const mul = sort.dir === 'asc' ? 1 : -1;
@@ -230,7 +251,6 @@ export function CostMonitorPanel({
         () => (selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)),
         [rows, selectedId],
     );
-    const currentVersion = data?.currentVersion;
     const kpis = React.useMemo(
         () => kpisOf(inRange, currentVersion === undefined ? {} : { currentVersion }),
         [inRange, currentVersion],
@@ -376,6 +396,15 @@ export function CostMonitorPanel({
                             ))}
                         </SelectContent>
                     </Select>
+                    {version !== '' ? (
+                        <Chip
+                            text={`版本：${version === '__none' ? '未记录' : version}`}
+                            onClear={() => {
+                                setVersion('');
+                                setSelectedId(null);
+                            }}
+                        />
+                    ) : null}
                     {range !== null ? (
                         <Chip
                             text={`时间窗：${rangeLabel(range)}`}
@@ -436,6 +465,90 @@ export function CostMonitorPanel({
                         tone="warn"
                     />
                 </div>
+
+                {/* 版本维度（按请求当时的 app 版本聚合；2026-12-19 用户） */}
+                <section className="rounded-lg border border-border bg-card p-2.5" data-testid="cost-by-version">
+                    <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-xs font-medium">版本维度 · 按 app 版本聚合</h3>
+                        <span className="text-xs text-muted-foreground">
+                            按各请求当时的 app 版本（agent_turn_requests.app_version）分组 · 点版本行→按版本过滤
+                        </span>
+                    </div>
+                    {versions.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-muted-foreground">还没有带金额的请求</div>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                                <thead className="text-muted-foreground">
+                                    <tr className="border-b border-border">
+                                        <th className="px-1 py-1 text-left">版本</th>
+                                        <th className="px-1 py-1 text-right">请求数</th>
+                                        <th className="px-1 py-1 text-right">花费</th>
+                                        <th className="px-1 py-1 text-right">多付</th>
+                                        <th className="px-1 py-1 text-right">已知换段</th>
+                                        <th className="px-1 py-1 text-right">我们破坏缓存</th>
+                                        <th className="px-1 py-1 text-right">服务商侧</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {versions.map((v) => {
+                                        const key = v.version ?? '__none';
+                                        const isCurrent = v.version !== null && v.version === currentVersion;
+                                        const isActive = version === key;
+                                        const clickable = v.requests > 0;
+                                        return (
+                                            <tr
+                                                key={key}
+                                                data-testid={`cost-version-${key}`}
+                                                title={
+                                                    v.firstAt === null
+                                                        ? '还没有请求'
+                                                        : `${timeStr(v.firstAt)} → ${timeStr(v.lastAt)}`
+                                                }
+                                                className={cn(
+                                                    'border-b border-border/50',
+                                                    clickable && 'cursor-pointer hover:bg-accent/60',
+                                                    isActive && 'bg-accent',
+                                                    isCurrent && !isActive && 'bg-accent/40',
+                                                    isCurrent && 'font-medium',
+                                                )}
+                                                onClick={() => {
+                                                    if (!clickable) return;
+                                                    setVersion(version === key ? '' : key);
+                                                    setRange(null);
+                                                    clearSelection();
+                                                    setSelectedId(null);
+                                                }}
+                                            >
+                                                <td className="px-1 py-1">
+                                                    <span className="font-mono">{v.version ?? '未记录'}</span>
+                                                    {isCurrent ? (
+                                                        <span className="ml-1 inline-block rounded-full border border-border bg-muted px-1.5 py-px text-xs text-muted-foreground">
+                                                            当前
+                                                        </span>
+                                                    ) : null}
+                                                </td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{num(v.requests)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{money(v.cost)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{money(v.wasted)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{num(v.attrs['known-reset'])}</td>
+                                                <td
+                                                    className={cn(
+                                                        'px-1 py-1 text-right tabular-nums',
+                                                        v.attrs.self > 0 && 'text-destructive',
+                                                    )}
+                                                >
+                                                    {num(v.attrs.self)}
+                                                </td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{num(v.attrs.provider)}</td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
 
                 {/* ① 时序 */}
                 <section className="rounded-lg border border-border bg-card p-2.5">
