@@ -366,6 +366,39 @@ export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
     });
 }
 
+// ---------- 高亮（分类数字可点击 → 图上高亮该分类，不清除其他数据） ----------
+
+/** 高亮目标：归因（attr，如 provider / known-reset / self）或归因细分（class） */
+export interface HighlightTarget {
+    readonly field: 'attr' | 'class';
+    readonly value: string;
+}
+
+/** 某一行是否命中高亮目标（无高亮时全部命中） */
+export function isHighlighted(
+    row: Pick<CostRow, 'attr' | 'cls'>,
+    highlight: HighlightTarget | null,
+): boolean {
+    if (highlight === null) return true;
+    return highlight.field === 'attr' ? row.attr === highlight.value : row.cls === highlight.value;
+}
+
+/** 某归因细分（class）是否命中高亮目标（attr='known-reset' 命中六类换段） */
+export function classHighlighted(cls: CostClass, highlight: HighlightTarget | null): boolean {
+    if (highlight === null) return true;
+    if (highlight.field === 'class') return cls === highlight.value;
+    if (highlight.value === 'known-reset') return cls.startsWith('known-reset:');
+    return cls === highlight.value;
+}
+
+/**
+ * 图上不透明度：高亮时命中项用 base、其余淡化到 base 的 15%（**仍画出来**，不清除数据）。
+ */
+export function highlightAlpha(matched: boolean, highlight: HighlightTarget | null, base = 1): number {
+    if (highlight === null) return base;
+    return matched ? base : Math.round(base * 0.15 * 100) / 100;
+}
+
 export interface ScatterRegion {
     /** 命中率区间 [0,1] */
     readonly x0: number;

@@ -19,12 +19,16 @@ import {
     KIND_VAR,
     aggregateByClass,
     aggregateFlowByClass,
+    classHighlighted,
+    highlightAlpha,
+    isHighlighted,
     money,
     num,
     pct,
     timeStr,
     usdTick,
     type CostClass,
+    type HighlightTarget,
     type CostRow,
     type HitKind,
     type ScatterRegion,
@@ -169,9 +173,18 @@ export interface TimeChartProps {
     onRangeChange: (range: readonly [number, number] | null) => void;
     selectedId: number | null;
     onSelect: (id: number | null) => void;
+    /** 高亮的分类（只影响视觉，不过滤数据） */
+    highlight?: HighlightTarget | null;
 }
 
-export function TimeChart({ rows, range, onRangeChange, selectedId, onSelect }: TimeChartProps): React.ReactNode {
+export function TimeChart({
+    rows,
+    range,
+    onRangeChange,
+    selectedId,
+    onSelect,
+    highlight = null,
+}: TimeChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 900);
@@ -234,8 +247,9 @@ export function TimeChart({ rows, range, onRangeChange, selectedId, onSelect }: 
                     x: 'date',
                     y: 'cost',
                     fill: 'cls',
-                    r: (d: CostRow) => (d.id === selectedId ? 5 : 2),
-                    opacity: 0.72,
+                    r: (d: CostRow) =>
+                        d.id === selectedId ? 5 : highlight !== null && isHighlighted(d, highlight) ? 4 : 2,
+                    opacity: (d: CostRow) => highlightAlpha(isHighlighted(d, highlight), highlight, 0.72),
                 }),
             ],
         }) as unknown as PlotSvg;
@@ -249,7 +263,7 @@ export function TimeChart({ rows, range, onRangeChange, selectedId, onSelect }: 
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, H, ML, MR, MT, MB });
-    }, [rows, width, selectedId, ML, MR, MT, MB]);
+    }, [rows, width, selectedId, highlight, ML, MR, MT, MB]);
 
     // 卸载 / 重画时清掉悬浮
     React.useEffect(() => () => setHover(null), [rows]);
@@ -433,9 +447,18 @@ export interface ScatterChartProps {
     onRegionChange: (region: ScatterRegion | null) => void;
     selectedId: number | null;
     onSelect: (id: number | null) => void;
+    /** 高亮的分类（只影响视觉，不过滤数据） */
+    highlight?: HighlightTarget | null;
 }
 
-export function ScatterChart({ rows, region, onRegionChange, selectedId, onSelect }: ScatterChartProps): React.ReactNode {
+export function ScatterChart({
+    rows,
+    region,
+    onRegionChange,
+    selectedId,
+    onSelect,
+    highlight = null,
+}: ScatterChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 360);
@@ -485,7 +508,21 @@ export function ScatterChart({ rows, region, onRegionChange, selectedId, onSelec
             r: { range: [1.5, 6] },
             style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
             marks: [
-                Plot.dot(rows, { x: 'hitRatio', y: 'cost', fill: 'hitKind', r: 'inputTokens', opacity: 0.45 }),
+                Plot.dot(rows, {
+                    x: 'hitRatio',
+                    y: 'cost',
+                    fill: 'hitKind',
+                    r: 'inputTokens',
+                    opacity: (d: CostRow) => highlightAlpha(isHighlighted(d, highlight), highlight, 0.45),
+                }),
+                ...(highlight === null
+                    ? []
+                    : [
+                          Plot.dot(
+                              rows.filter((r) => isHighlighted(r, highlight)),
+                              { x: 'hitRatio', y: 'cost', fill: 'hitKind', r: 4, stroke: pal.text, strokeWidth: 1.5 },
+                          ),
+                      ]),
                 ...(selectedId === null
                     ? []
                     : [
@@ -506,7 +543,7 @@ export function ScatterChart({ rows, region, onRegionChange, selectedId, onSelec
         const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
         const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
         setGeom({ xs, ys, k, ML, MR, MT, MB });
-    }, [rows, width, selectedId, ML, MR, MT, MB]);
+    }, [rows, width, selectedId, highlight, ML, MR, MT, MB]);
 
     const plotW = Math.max(10, width - ML - MR);
     const plotH = H - MT - MB;
@@ -620,9 +657,11 @@ export interface FlowChartProps {
     rows: readonly CostRow[];
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
+    /** 高亮的分类（只影响视觉，不过滤数据） */
+    highlight?: HighlightTarget | null;
 }
 
-export function FlowChart({ rows, cat, onCatChange }: FlowChartProps): React.ReactNode {
+export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 380);
     const [hover, setHover] = React.useState<{
@@ -713,7 +752,17 @@ export function FlowChart({ rows, cat, onCatChange }: FlowChartProps): React.Rea
                         data-flow-link={r.l.cls}
                         d={r.d}
                         style={{ fill: r.color }}
-                        fillOpacity={r.active ? 0.7 : 0.35}
+                        fillOpacity={
+                            highlight === null
+                                ? r.active
+                                    ? 0.7
+                                    : 0.35
+                                : classHighlighted(r.l.cls, highlight)
+                                  ? r.active
+                                      ? 0.75
+                                      : 0.55
+                                  : 0.1
+                        }
                         stroke="none"
                         className="cursor-pointer"
                         onClick={r.onClick}
@@ -773,7 +822,15 @@ export function FlowChart({ rows, cat, onCatChange }: FlowChartProps): React.Rea
                                 width={NODE_W}
                                 height={Math.max(1, a.y1 - a.y0)}
                                 style={{ fill: classColorOf(a.cls) }}
-                                opacity={active ? 1 : 0.85}
+                                opacity={
+                                    highlight === null
+                                        ? active
+                                            ? 1
+                                            : 0.85
+                                        : classHighlighted(a.cls, highlight)
+                                          ? 1
+                                          : 0.15
+                                }
                                 className="cursor-pointer"
                                 onClick={() => onCatChange(active ? null : { field: 'class', value: a.cls })}
                             >
@@ -812,9 +869,19 @@ export interface CompositionChartProps {
     rows: readonly CostRow[];
     cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null;
     onCatChange: (cat: { readonly field: 'attr' | 'provider' | 'class'; readonly value: string } | null) => void;
+    /** 高亮的分类（只影响视觉，不过滤数据） */
+    highlight?: HighlightTarget | null;
+    /** 点图例 → 高亮/取消该分类（可选） */
+    onHighlight?: (cls: CostClass) => void;
 }
 
-export function CompositionChart({ rows, cat, onCatChange }: CompositionChartProps): React.ReactNode {
+export function CompositionChart({
+    rows,
+    cat,
+    onCatChange,
+    highlight = null,
+    onHighlight,
+}: CompositionChartProps): React.ReactNode {
     const wrapRef = React.useRef<HTMLDivElement | null>(null);
     const boxRef = React.useRef<HTMLDivElement | null>(null);
     const width = useWidth(wrapRef, 340);
@@ -855,6 +922,8 @@ export function CompositionChart({ rows, cat, onCatChange }: CompositionChartPro
                     y: 'cost',
                     fill: 'cls',
                     rx: 2,
+                    opacity: (d: (typeof agg)[number]) =>
+                        highlight === null ? 1 : classHighlighted(d.cls, highlight) ? 1 : 0.15,
                     title: (d: (typeof agg)[number]) =>
                         `${CLASS_LABEL[d.cls]} · ${money(d.cost)} · ${String(d.n)} 次请求 · 多付 ${money(d.wasted)}`,
                 }),
@@ -865,6 +934,8 @@ export function CompositionChart({ rows, cat, onCatChange }: CompositionChartPro
                     dy: -6,
                     fontSize: 10,
                     fill: pal.text,
+                    opacity: (d: (typeof agg)[number]) =>
+                        highlight === null ? 1 : classHighlighted(d.cls, highlight) ? 1 : 0.25,
                 }),
             ],
         }) as unknown as PlotSvg;
@@ -883,7 +954,7 @@ export function CompositionChart({ rows, cat, onCatChange }: CompositionChartPro
             k: r.width > 0 ? r.width / svgW : 1,
             plotWidth: Math.max(1, width - 46 - 12),
         });
-    }, [agg, width, H]);
+    }, [agg, width, H, highlight]);
 
     // Plot 的 rect 上 `__data__` 是序号不是数据行（0.6.19 实测），所以用坐标命中：
     // 把点击点换回 svg 坐标，落在哪根柱的 band 与高度范围里就选哪个归因。
@@ -911,12 +982,35 @@ export function CompositionChart({ rows, cat, onCatChange }: CompositionChartPro
         <div ref={wrapRef} className="relative w-full">
             <div ref={boxRef} className="cursor-pointer" data-testid="comp-box" onClick={onClick} />
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                {agg.map((g) => (
-                    <span key={g.cls} className="inline-flex items-center gap-1">
-                        <i className="inline-block size-2 rounded-full" style={{ background: classColorOf(g.cls) }} />
-                        {CLASS_LABEL[g.cls]}
-                    </span>
-                ))}
+                {agg.map((g) => {
+                    const on = classHighlighted(g.cls, highlight);
+                    const content = (
+                        <>
+                            <i
+                                className="inline-block size-2 rounded-full"
+                                style={{ background: classColorOf(g.cls) }}
+                            />
+                            {CLASS_LABEL[g.cls]}
+                        </>
+                    );
+                    const style = highlight === null ? undefined : { opacity: on ? 1 : 0.4 };
+                    return onHighlight === undefined ? (
+                        <span key={g.cls} className="inline-flex items-center gap-1" style={style}>
+                            {content}
+                        </span>
+                    ) : (
+                        <button
+                            key={g.cls}
+                            type="button"
+                            data-testid={`cost-comp-legend-${g.cls}`}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-px hover:bg-accent/60"
+                            style={style}
+                            onClick={() => onHighlight(g.cls)}
+                        >
+                            {content}
+                        </button>
+                    );
+                })}
             </div>
         </div>
     );

@@ -49,6 +49,7 @@ import {
     timeStr,
     versionKeyOf,
     type CostRow,
+    type HighlightTarget,
     type ScatterRegion,
 } from './derive';
 import type { CostAnalysisData } from './types';
@@ -160,6 +161,8 @@ export function CostMonitorPanel({
     const [selectedId, setSelectedId] = React.useState<number | null>(null);
     const [bugNoticeDismissed, setBugNoticeDismissed] = React.useState(false);
     const [sort, setSort] = React.useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'cost', dir: 'desc' });
+    /** 高亮的分类（视觉层：点击分类数字 / 图例切换，**不**过滤数据） */
+    const [highlight, setHighlight] = React.useState<HighlightTarget | null>(null);
 
     const reload = (): void => setTick((n) => n + 1);
 
@@ -203,6 +206,7 @@ export function CostMonitorPanel({
         setSelectedId(null);
         setBugNoticeDismissed(false);
         setSort({ key: 'cost', dir: 'desc' });
+        setHighlight(null);
     }, [scope, chatId]);
 
     const rows = React.useMemo(() => enrichRows(data), [data]);
@@ -262,6 +266,13 @@ export function CostMonitorPanel({
             // 数值列默认从大到小（先看贵的/多的）；文本列从 A→Z
             return { key, dir: SORT_TEXT_KEYS.has(key) ? 'asc' : 'desc' };
         });
+    };
+    const hlIs = (field: HighlightTarget['field'], value: string): boolean =>
+        highlight !== null && highlight.field === field && highlight.value === value;
+    const toggleHighlight = (target: HighlightTarget): void => {
+        setHighlight((cur) =>
+            cur !== null && cur.field === target.field && cur.value === target.value ? null : target,
+        );
     };
     const selected = React.useMemo(
         () => (selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)),
@@ -452,6 +463,16 @@ export function CostMonitorPanel({
                             onClear={() => setCat(null)}
                         />
                     ) : null}
+                    {highlight !== null ? (
+                        <Chip
+                            text={`高亮：${
+                                highlight.field === 'class'
+                                    ? (CLASS_LABEL[highlight.value as keyof typeof CLASS_LABEL] ?? highlight.value)
+                                    : (ATTR_LABEL[highlight.value as keyof typeof ATTR_LABEL] ?? highlight.value)
+                            }`}
+                            onClear={() => setHighlight(null)}
+                        />
+                    ) : null}
                 </div>
 
                 {/* KPI（按新能力分类：已知换段按语义拆开、bug 只认当前版本） */}
@@ -467,6 +488,9 @@ export function CostMonitorPanel({
                         label="已知换段（合法）"
                         value={`${num(kpis.knownResetCount)} 次`}
                         note={`${money(kpis.knownResetWasted)} · ${kpiResetNote(kpis.knownResetByKind)}`}
+                        testId="cost-hl-known-reset"
+                        active={hlIs('attr', 'known-reset')}
+                        onClick={() => toggleHighlight({ field: 'attr', value: 'known-reset' })}
                     />
                     <KpiCard
                         label="我们破坏缓存（bug）"
@@ -475,12 +499,18 @@ export function CostMonitorPanel({
                             kpis.selfHistoryCount > 0 ? ` · 历史版本 ${num(kpis.selfHistoryCount)} 次不告警` : ''
                         }`}
                         tone="danger"
+                        testId="cost-hl-self"
+                        active={hlIs('attr', 'self')}
+                        onClick={() => toggleHighlight({ field: 'attr', value: 'self' })}
                     />
                     <KpiCard
                         label="服务商侧"
                         value={`${num(kpis.providerCount)} 次`}
                         note={money(kpis.providerWasted)}
                         tone="warn"
+                        testId="cost-hl-provider"
+                        active={hlIs('attr', 'provider')}
+                        onClick={() => toggleHighlight({ field: 'attr', value: 'provider' })}
                     />
                 </div>
 
@@ -611,15 +641,48 @@ export function CostMonitorPanel({
                                             </td>
                                             <td className="px-1 py-1 text-right tabular-nums">{money(s.cost)}</td>
                                             <td className="px-1 py-1 text-right tabular-nums">{money(s.wasted)}</td>
-                                            <td className="px-1 py-1 text-right tabular-nums">{num(s.knownResetN)}</td>
-                                            <td className="px-1 py-1 text-right tabular-nums">{num(s.providerN)}</td>
+                                            <td className="px-1 py-1 text-right tabular-nums">
+                                                <button
+                                                    type="button"
+                                                    data-testid={`cost-gap-hl-${s.bucket}-known-reset`}
+                                                    className={cn(
+                                                        'cursor-pointer rounded px-1 hover:bg-accent/60',
+                                                        hlIs('attr', 'known-reset') && 'ring-1 ring-ring',
+                                                    )}
+                                                    onClick={() =>
+                                                        toggleHighlight({ field: 'attr', value: 'known-reset' })
+                                                    }
+                                                >
+                                                    {num(s.knownResetN)}
+                                                </button>
+                                            </td>
+                                            <td className="px-1 py-1 text-right tabular-nums">
+                                                <button
+                                                    type="button"
+                                                    data-testid={`cost-gap-hl-${s.bucket}-provider`}
+                                                    className={cn(
+                                                        'cursor-pointer rounded px-1 hover:bg-accent/60',
+                                                        hlIs('attr', 'provider') && 'ring-1 ring-ring',
+                                                    )}
+                                                    onClick={() => toggleHighlight({ field: 'attr', value: 'provider' })}
+                                                >
+                                                    {num(s.providerN)}
+                                                </button>
+                                            </td>
                                             <td
                                                 className={cn(
                                                     'px-1 py-1 text-right tabular-nums',
                                                     s.selfN > 0 && 'text-destructive',
                                                 )}
                                             >
-                                                {num(s.selfN)}
+                                                <button
+                                                    type="button"
+                                                    data-testid={`cost-gap-hl-${s.bucket}-self`}
+                                                    className="cursor-pointer rounded px-1 hover:bg-accent/60"
+                                                    onClick={() => toggleHighlight({ field: 'attr', value: 'self' })}
+                                                >
+                                                    {num(s.selfN)}
+                                                </button>
                                             </td>
                                             <td className="px-1 py-1 text-right tabular-nums">
                                                 {s.avgGapMin === null ? '—' : durationWords(s.avgGapMin)}
@@ -656,6 +719,7 @@ export function CostMonitorPanel({
                             }}
                             selectedId={selectedId}
                             onSelect={setSelectedId}
+                            highlight={highlight}
                         />
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -687,6 +751,7 @@ export function CostMonitorPanel({
                             onRegionChange={setRegion}
                             selectedId={selectedId}
                             onSelect={setSelectedId}
+                            highlight={highlight}
                         />
                     </section>
                     <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
@@ -696,7 +761,7 @@ export function CostMonitorPanel({
                                 供应商 → 归因（带宽=花费）· 点带/节点→按归因或供应商过滤
                             </p>
                         </div>
-                        <FlowChart rows={inRange} cat={cat} onCatChange={setCat} />
+                        <FlowChart rows={inRange} cat={cat} onCatChange={setCat} highlight={highlight} />
                     </section>
                     <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
                         <div className="mb-1">
@@ -705,7 +770,13 @@ export function CostMonitorPanel({
                                 按归因的金额（当前时间段）· 点柱→过滤下表
                             </p>
                         </div>
-                        <CompositionChart rows={inRange} cat={cat} onCatChange={setCat} />
+                        <CompositionChart
+                            rows={inRange}
+                            cat={cat}
+                            onCatChange={setCat}
+                            highlight={highlight}
+                            onHighlight={(cls) => toggleHighlight({ field: 'class', value: cls })}
+                        />
                     </section>
                 </div>
 
@@ -850,20 +921,28 @@ function KpiCard({
     value,
     note,
     tone = 'plain',
+    onClick,
+    active = false,
+    testId,
 }: {
     label: string;
     value: string;
     note: string;
     tone?: 'plain' | 'warn' | 'danger';
+    /** 给了就变成可点击（点击分类数字 → 图上高亮该分类） */
+    onClick?: () => void;
+    active?: boolean;
+    testId?: string;
 }): React.ReactNode {
-    return (
-        <div
-            className={cn(
-                'rounded-lg border border-border bg-card p-2',
-                tone === 'warn' && 'border-amber-500/40',
-                tone === 'danger' && 'border-destructive/40',
-            )}
-        >
+    const cls = cn(
+        'rounded-lg border border-border bg-card p-2',
+        tone === 'warn' && 'border-amber-500/40',
+        tone === 'danger' && 'border-destructive/40',
+        active && 'ring-2 ring-ring',
+        onClick !== undefined && 'cursor-pointer text-left hover:bg-accent/40',
+    );
+    const inner = (
+        <>
             <div className="text-xs text-muted-foreground">{label}</div>
             <div
                 className={cn(
@@ -875,7 +954,16 @@ function KpiCard({
                 {value}
             </div>
             <div className="truncate text-xs text-muted-foreground tabular-nums">{note}</div>
+        </>
+    );
+    return onClick === undefined ? (
+        <div className={cls} data-testid={testId}>
+            {inner}
         </div>
+    ) : (
+        <button type="button" className={cls} data-testid={testId} aria-pressed={active} onClick={onClick}>
+            {inner}
+        </button>
     );
 }
 

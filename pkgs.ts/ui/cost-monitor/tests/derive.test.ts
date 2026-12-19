@@ -8,11 +8,14 @@ import {
     aggregateByGap,
     aggregateByVersion,
     aggregateFlow,
+    classHighlighted,
     durationWords,
     enrichRows,
     filterRows,
     gapBucketOf,
+    highlightAlpha,
     hitKindOf,
+    isHighlighted,
     kpisOf,
     money,
     money3,
@@ -366,6 +369,29 @@ describe('derive 纯口径', () => {
         expect(by('unknown').n).toBe(1);
         expect(by('unknown').selfN).toBe(1);
         expect(by('unknown').avgGapMin).toBeNull();
+    });
+
+    it('高亮：分类命中判断 + 不透明度（其余不归零，仍画出来）', () => {
+        const rowHit = { attr: 'hit' as const, cls: 'hit' as const };
+        const rowReset = { attr: 'known-reset' as const, cls: 'known-reset:compact' as const };
+        const rowProv = { attr: 'provider' as const, cls: 'provider' as const };
+        expect(isHighlighted(rowProv, null)).toBe(true);
+        expect(isHighlighted(rowProv, { field: 'attr', value: 'provider' })).toBe(true);
+        expect(isHighlighted(rowHit, { field: 'attr', value: 'provider' })).toBe(false);
+        expect(isHighlighted(rowReset, { field: 'class', value: 'known-reset:compact' })).toBe(true);
+        expect(isHighlighted(rowHit, { field: 'class', value: 'known-reset:compact' })).toBe(false);
+
+        // class 级：known-reset 的六个细分都算命中
+        expect(classHighlighted('known-reset:compact', { field: 'attr', value: 'known-reset' })).toBe(true);
+        expect(classHighlighted('known-reset:help-changed', { field: 'attr', value: 'known-reset' })).toBe(true);
+        expect(classHighlighted('provider', { field: 'attr', value: 'known-reset' })).toBe(false);
+        expect(classHighlighted('provider', { field: 'class', value: 'provider' })).toBe(true);
+        expect(classHighlighted('hit', null)).toBe(true);
+
+        expect(highlightAlpha(true, null, 0.72)).toBe(0.72);
+        expect(highlightAlpha(true, { field: 'attr', value: 'provider' }, 0.72)).toBe(0.72);
+        expect(highlightAlpha(false, { field: 'attr', value: 'provider' }, 0.72)).toBeCloseTo(0.108);
+        expect(highlightAlpha(false, { field: 'attr', value: 'provider' }, 0.72)).toBeGreaterThan(0);
     });
 
     it('rangeLabel / sqlFor：空段与明细查询串', () => {
