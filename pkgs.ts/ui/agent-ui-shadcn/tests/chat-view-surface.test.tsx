@@ -79,6 +79,40 @@ describe('agentSnapshotToTimeline（AgentSnapshot → TimelineEntry[]）', () =>
         expect(tool.kind === 'tool' && tool.name === 'now' && tool.state === 'ok').toBe(true);
     });
 
+    it('step 条目的 stepInfo 汇总成轮次结算（turn.usage / steps / toolCalls）', () => {
+        const entries = agentSnapshotToTimeline({
+            items: [
+                { id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human', name: '我', role: 'human' }, text: '几点了' },
+                { id: 'reason-1', seq: 2, at: 2000, type: 'reasoning', status: 'done', text: '看时钟' },
+                { id: 'tool-1', seq: 3, at: 2000, type: 'tool', status: 'done', data: { name: 'now', output: '19:00' } },
+                {
+                    id: 'step-0',
+                    seq: 4,
+                    at: 4000,
+                    type: 'step',
+                    status: 'done',
+                    data: {
+                        stepInfo: {
+                            step: 0,
+                            status: 'ok',
+                            finishReason: 'stop',
+                            durationMs: 3000,
+                            usage: { inputTokens: 100, outputTokens: 20 },
+                        },
+                    },
+                },
+                { id: 'b-1', seq: 5, at: 4000, type: 'chat', author: { id: 'demo-bot', name: '演示助手', role: 'bot' }, text: '19:00' },
+            ],
+        });
+        const assistant = entries.find((entry) => entry.kind === 'assistant')!;
+        expect(assistant.parts.map((part) => part.kind)).toEqual(['reasoning', 'tool', 'text']);
+        expect(assistant.turn?.startedAt).toBe(1000);
+        expect(assistant.turn?.endedAt).toBe(4000);
+        expect(assistant.turn?.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+        expect(assistant.turn?.reason?.steps).toBe(1);
+        expect(assistant.turn?.toolCalls).toBe(1);
+    });
+
     it('ask 条目转成 chat-core AskRequest（askId + at）', () => {
         const entries = agentSnapshotToTimeline({
             items: [

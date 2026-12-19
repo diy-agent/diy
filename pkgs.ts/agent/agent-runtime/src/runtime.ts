@@ -67,8 +67,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         return adapter;
     };
 
-    const contextState = (): AgentContextState | undefined => {
-        const value = options.context?.();
+    const contextState = (threadId: string): AgentContextState | undefined => {
+        const value = options.context?.(threadId);
         return value === undefined || Object.keys(value).length === 0 ? undefined : value;
     };
 
@@ -76,7 +76,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         const snap = await store.load(threadId);
         const model = modelStateOf(threadId);
         const skills = options.skills?.list() ?? [];
-        const context = contextState();
+        const context = contextState(threadId);
         return {
             ...snap,
             running: active.has(threadId),
@@ -114,6 +114,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 if (closed) return;
                 closed = true;
                 observer.error?.(error);
+            };
+            let claimed = false;
+            /** 本订阅自己的 abort（late-unsubscribe 不能误杀同线程的新一轮） */
+            let ownAbort: AbortController | undefined;
+            /** 释放单写者闸门（幂等）：所有收尾写入结束后、finish/fail 之前调 */
+            const release = (): void => {
+                if (!claimed) return;
+                claimed = false;
+                active.delete(input.threadId);
             };
 
             void (async () => {
@@ -210,6 +219,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         finish();
                         return;
                     }
+                    // 同一线程单写者（thread = 会话地址）：已有正在跑的轮 → 拒绝；先同步占位防并发
+                    if (cmd.type === 'user.message') {
+                        if (active.has(input.threadId)) {
+                            throw new Error(
+                                `线程 ${input.threadId} 已有正在跑的轮：等它结束或先 run.cancel 再发下一条`,
+                            );
+                        }
+                        ownAbort = new AbortController();
+                        active.set(input.threadId, { abort: ownAbort });
+                        claimed = true;
+                    }
                     if (cmd.type === 'user.message' && options.compact?.triggerTokens !== undefined) {
                         const tokens = lastContextTokens.get(input.threadId);
                         if (tokens !== undefined && tokens >= options.compact.triggerTokens && store.replace !== undefined) {
@@ -248,12 +268,27 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     emit({ type: 'item', item: userItem });
                     emit({ type: 'run.started', runId, at: Date.now() });
 
-                    const abort = new AbortController();
-                    active.set(input.threadId, { abort });
+                    const abort = ownAbort!;
                     let reply = '';
                     let failed: string | undefined;
-                    /** adapter 发的 `item` 事件（step / tool 等）→ 收尾时一并落 store */
-                    const extraItems: AgentItem[] = [];
+                    /**
+                     * 本轮产生、收尾时要落 store 的条目（保持事件到达顺序）：
+                     *   · adapter 发的 `item` 事件（step / ask 等）；
+                     *   · 由 `reasoning.delta` / `tool.call` / `tool.result` 归约出的 reasoning / tool 条目
+                     *     —— 与前端 reducer 的 id 口径相同（reasoning-<runId> / tool-<callId>），
+                     *     否则刷新后 snapshot 里没有过程（过程组折叠就不见了）。
+                     */
+                    const pendingItems: AgentItem[] = [];
+                    const pendingById = new Map<string, AgentItem>();
+                    const upsertPending = (item: AgentItem): void => {
+                        const existing = pendingById.get(item.id);
+                        if (existing !== undefined) {
+                            pendingItems[pendingItems.indexOf(existing)] = item;
+                        } else {
+                            pendingItems.push(item);
+                        }
+                        pendingById.set(item.id, item);
+                    };
 
                     const modelOverride = modelOverrides.get(input.threadId);
                     const runModel: AgentModelState | undefined =
@@ -281,7 +316,50 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         subscription = adapter.run(runInput).subscribe({
                             next: (event) => {
                                 if (event.type === 'text.delta') reply += event.delta;
-                                if (event.type === 'item') extraItems.push(event.item);
+                                if (event.type === 'item') upsertPending(event.item);
+                                if (event.type === 'reasoning.delta') {
+                                    const id = `reasoning-${runId}`;
+                                    const existing = pendingById.get(id);
+                                    const text = `${typeof existing?.text === 'string' ? existing.text : ''}${event.delta}`;
+                                    upsertPending({
+                                        ...(existing ?? {
+                                            id,
+                                            at: Date.now(),
+                                            type: 'reasoning',
+                                            status: 'streaming',
+                                        }),
+                                        text,
+                                        data: { chars: text.length },
+                                    });
+                                }
+                                if (event.type === 'tool.call') {
+                                    const id = `tool-${event.callId}`;
+                                    const existing = pendingById.get(id);
+                                    upsertPending({
+                                        ...(existing ?? { id, at: Date.now(), type: 'tool' }),
+                                        status: 'streaming',
+                                        data: {
+                                            ...existing?.data,
+                                            callId: event.callId,
+                                            name: event.name,
+                                            input: event.input,
+                                        },
+                                    });
+                                }
+                                if (event.type === 'tool.result') {
+                                    const id = `tool-${event.callId}`;
+                                    const existing = pendingById.get(id);
+                                    upsertPending({
+                                        ...(existing ?? { id, at: Date.now(), type: 'tool' }),
+                                        status: event.isError === true ? 'failed' : 'done',
+                                        data: {
+                                            ...existing?.data,
+                                            callId: event.callId,
+                                            output: event.output,
+                                            ...(event.isError === true ? { isError: true } : {}),
+                                        },
+                                    });
+                                }
                                 if (event.type === 'context.usage' && event.tokens !== undefined) {
                                     lastContextTokens.set(input.threadId, event.tokens);
                                 }
@@ -296,11 +374,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                             },
                         });
                     });
-                    active.delete(input.threadId);
-                    if (extraItems.length > 0) await store.append(input.threadId, extraItems);
+                    for (const item of pendingById.values()) {
+                        if (item.type === 'reasoning' && item.status === 'streaming') {
+                            upsertPending({ ...item, status: 'done' });
+                        }
+                    }
+                    if (pendingItems.length > 0) await store.append(input.threadId, pendingItems);
 
                     if (failed !== undefined) {
                         emit({ type: 'run.failed', runId, message: failed });
+                        release();
                         finish();
                         return;
                     }
@@ -317,16 +400,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.append(input.threadId, [botItem]);
                         emit({ type: 'item', item: botItem });
                     }
-                    const context = contextState();
+                    const context = contextState(input.threadId);
                     if (context !== undefined) emit({ type: 'context.changed', context });
                     emit({
                         type: 'run.finished',
                         runId,
                         reason: abort.signal.aborted ? 'cancelled' : 'done',
                     });
+                    release();
                     finish();
                 } catch (error) {
+                    release();
                     fail(error);
+                } finally {
+                    // 单写者闸门在收尾（含最后的 store.append）全部结束后才释放
+                    release();
                 }
             })();
 
@@ -334,7 +422,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 unsubscribe(): void {
                     closed = true;
                     subscription?.unsubscribe();
-                    active.get(input.threadId)?.abort.abort();
+                    // 只停本订阅自己的 run（不能用 active.get(threadId)：可能已是下一轮的）
+                    ownAbort?.abort();
                 },
             };
         },

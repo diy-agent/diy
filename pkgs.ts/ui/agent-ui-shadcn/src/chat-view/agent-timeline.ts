@@ -184,6 +184,47 @@ export function agentSnapshotToTimeline(
     const assistants = new Map<string, TimelineEntry>();
     let lastAssistant: TimelineEntry | undefined;
 
+    /** 每轮的结算事实（step 条目里的 stepInfo / 工具调用数）—— 走 TurnFooter 结算行 */
+    interface TurnFacts {
+        startedAt?: number;
+        lastAt?: number;
+        inputTokens: number;
+        outputTokens: number;
+        steps: number;
+        toolCalls: number;
+        modelKey?: string;
+    }
+    const turnFacts = new Map<string, TurnFacts>();
+    const factsOf = (turnId: string): TurnFacts => {
+        let facts = turnFacts.get(turnId);
+        if (facts === undefined) {
+            facts = { inputTokens: 0, outputTokens: 0, steps: 0, toolCalls: 0 };
+            turnFacts.set(turnId, facts);
+        }
+        return facts;
+    };
+    for (let index = 0; index < items.length; index += 1) {
+        const item = items[index]!;
+        const facts = factsOf(turnIds[index]!);
+        if (item.author?.role === 'human' && facts.startedAt === undefined) facts.startedAt = item.at;
+        facts.lastAt = Math.max(facts.lastAt ?? 0, item.at);
+        if (item.type === 'tool') facts.toolCalls += 1;
+        if (item.type === 'step') {
+            const info = item.data?.['stepInfo'] as
+                | {
+                      modelKey?: string;
+                      usage?: { inputTokens?: number; outputTokens?: number };
+                  }
+                | undefined;
+            if (info !== undefined) {
+                facts.steps += 1;
+                facts.inputTokens += Number(info.usage?.inputTokens ?? 0);
+                facts.outputTokens += Number(info.usage?.outputTokens ?? 0);
+                if (typeof info.modelKey === 'string' && info.modelKey !== '') facts.modelKey = info.modelKey;
+            }
+        }
+    }
+
     const assistantFor = (turnId: string, rawAuthor: AgentAuthor | undefined): TimelineEntry => {
         const author =
             authorOf(rawAuthor) ?? botAuthorByTurn.get(turnId) ?? BOT_FALLBACK;
@@ -193,6 +234,29 @@ export function agentSnapshotToTimeline(
             lastAssistant = existing;
             return existing;
         }
+        const facts = turnFacts.get(turnId);
+        const settled = facts !== undefined && snapshot.running !== true && facts.lastAt !== undefined;
+        const turn =
+            facts === undefined
+                ? undefined
+                : {
+                      ...(facts.startedAt === undefined ? {} : { startedAt: facts.startedAt }),
+                      ...(settled ? { endedAt: facts.lastAt } : {}),
+                      ...(facts.modelKey === undefined ? {} : { modelKey: facts.modelKey }),
+                      ...(facts.inputTokens + facts.outputTokens > 0
+                          ? { usage: { inputTokens: facts.inputTokens, outputTokens: facts.outputTokens } }
+                          : {}),
+                      ...(facts.toolCalls > 0 ? { toolCalls: facts.toolCalls } : {}),
+                      ...(settled
+                          ? {
+                                reason: {
+                                    type: 'completed' as const,
+                                    ...(facts.steps > 0 ? { steps: facts.steps } : {}),
+                                    ...(facts.toolCalls > 0 ? { toolCalls: facts.toolCalls } : {}),
+                                },
+                            }
+                          : {}),
+                  };
         const entry: TimelineEntry = {
             key,
             kind: 'assistant',
@@ -203,6 +267,7 @@ export function agentSnapshotToTimeline(
             deliveries: [],
             visibility: DEFAULT_VISIBILITY,
             at: 0,
+            ...(turn === undefined ? {} : { turn }),
         };
         assistants.set(key, entry);
         entries.push(entry);
