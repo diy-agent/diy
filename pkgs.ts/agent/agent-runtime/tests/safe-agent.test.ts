@@ -98,7 +98,11 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         });
         const events = await collect(runtime, 'demo', '在吗');
 
-        expect(events.map((event) => event.type)).toEqual([
+        // progress / turn.usage 是轮内递减节流的遥测（UI 状态行 / 实时花费用），单独验；内容事件按固定顺序
+        const contentTypes = events
+            .map((event) => event.type)
+            .filter((type) => type !== 'progress' && type !== 'turn.usage');
+        expect(contentTypes).toEqual([
             'item', // user 条目
             'run.started',
             'text.delta',
@@ -107,6 +111,13 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
             'item', // assistant 条目
             'run.finished',
         ]);
+        const progress = events.filter((event) => event.type === 'progress');
+        expect(progress.length).toBeGreaterThan(0);
+        expect(progress[0]!.type === 'progress' && progress[0]!.awaiting).toBe('model-first');
+        expect(progress.some((event) => event.type === 'progress' && event.alive)).toBe(true);
+        const usage = events.filter((event) => event.type === 'turn.usage');
+        expect(usage.length).toBe(1);
+        expect(usage[0]!.type === 'turn.usage' && usage[0]!.running?.usage.inputTokens).toBeGreaterThan(0);
         const textDelta = events.find((event) => event.type === 'text.delta');
         expect(textDelta?.type === 'text.delta' && textDelta.delta).toBe('你好，我在');
 
