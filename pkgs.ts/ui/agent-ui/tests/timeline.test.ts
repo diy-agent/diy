@@ -56,6 +56,17 @@ describe('buildAgentTimeline：按轮分组', () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 
+    it('无 author 的 chat（结论项 c-*）不进时间线（对齐 chat-core buildTimeline）', () => {
+        const items: AgentItem[] = [
+            item({ id: 'msg-1#1', type: 'chat', at: 1, author: bot, text: '现在是 10:00', data: { turnId: 't1' } }),
+            item({ id: 'c-t1-bot', type: 'chat', at: 2, text: '现在是 10:00', data: { turnId: 't1' } }),
+        ];
+        const entries = buildAgentTimeline(items);
+        expect(entries.length).toBe(1);
+        expect(entries[0]!.blocks.length).toBe(1);
+        expect(textOfEntry(entries[0]!)).toBe('现在是 10:00');
+    });
+
     it('error / ask 是硬边界：切断过程组并独立成块', () => {
         const items: AgentItem[] = [
             item({ id: 'r1', type: 'reasoning', at: 1, author: bot, text: '想', data: { turnId: 't1' } }),
