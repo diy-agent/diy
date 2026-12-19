@@ -52,6 +52,8 @@ export interface AgentComposerShadcnProps {
     placeholder?: string;
     /** 输入框下方的额外内容：模型 chip、上下文信息… */
     extras?: ReactNode;
+    /** 输入框上方的块（运行状态行 / 工作流参数卡） */
+    above?: ReactNode;
     /** 可用技能（输入 `/` 或 `/skill:` 弹出补全） */
     skills?: readonly AgentSkillInfo[];
     className?: string;
@@ -115,6 +117,7 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                 composer.submit();
             }}
         >
+            {props.above}
             <div className="relative min-w-0 flex-1">
                 {items.length > 0 && menu !== undefined ? (
                     <div

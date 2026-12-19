@@ -645,6 +645,8 @@
       "name": "@diy-agent/entity-chat",
       "version": "0.0.1",
       "dependencies": {
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/chat-core": "*",

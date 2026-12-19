@@ -1,0 +1,92 @@
+# 共享聊天 UI + 统一 runtime（批 18，u56 / u57）
+
+> 状态：草稿（分支 `feat/18-shared-chat-ui`）
+> 用户 2026-12-18 纠偏：**不是**「对照 demo 和主 app 的渲染顺序、逐项摘抄细节对齐」——
+> 是**把主 app（entity-chat）整个聊天组件抽成可配置的公共组件**，主 app 与 demo 用同一份；
+> **后端也用同一个 runtime 服务**，不同 app 只配不同的 tools 等参数。
+
+## 现状（两侧各一套，这是不一致的根因）
+
+| 层 | 主 app（diy2） | demo | 问题 |
+|---|---|---|---|
+| 聊天 UI | `pkgs.ts/ui/entity-chat/src/App.tsx` + `surfaces/shadcn/Surface.tsx`（2222 行，自带 Composer / 时间线渲染 / 状态条） | `apps/agent-demo/src/main.tsx` 里手写的 `ChatWorkspace` + `AgentChatShadcn` | 两套页面拼装 ⇒ 组件顺序/分组/统计行天然对不齐 |
+| 数据/协议 | `@diy-agent/chat-core` 的 `Item` / `buildTimeline` + `chat-transport-rpc` | `@diy-agent/agent-protocol` 的 `AgentItem` + `agent-ui` reducer + `agent-client` | 两个 item 模型（agent-protocol 就是 chat-core 的通用子集） |
+| 服务端 | `@diy-agent/entity-runtime`（sqlite + 域） | `apps/agent-demo/server.ts` 的 `createAgentRuntime` + `createAgentRuntimeHandler` | demo 自己拼服务端，不是同一条服务路径 |
+
+已有基础（u26–u55）：`agent-protocol` / `agent-runtime` / `agent-client` / `agent-ui` / `agent-ui-shadcn` 五包，
+entity-chat 已经复用了 `BotAvatar / CompactCard / CopyButton / ModelPicker / EffortButtons / ModelSelectPanel /
+ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` 等薄适配件。
+
+## 目标形态
+
+```
+        ┌─────────────── @diy-agent/agent-ui-shadcn（整页聊天组件，可配置） ───────────────┐
+        │  AgentChatWorkspace: 消息区（timeline 渲染） + 输入框 + 底栏 + 视图 tab + 插件槽位 │
+        │  配置项：views / plugins(item 渲染) / composer(extras·above·skills·attachments)      │
+        │         header·status 槽位 / features 开关（成本·步骤·压缩卡·工作方式…）              │
+        └───────────────────────────────────────────────────────────────────────────────┘
+             ↑ diy2 传「域插件 + ChatSource 适配」              ↑ demo 传「最小配置 + ChatSource 适配」
+        entity-chat = 薄适配层（域件 + rpc Adapter）             apps/agent-demo = 薄配置
+             ↑ 后端：同一 createAgentRuntime + createAgentRuntimeHandler（tools 作为参数）
+        diy2: AgentAdapter + AgentStore（包 entity-runtime）    demo: createSafeAgent + tools
+```
+
+## 阶段（每阶段一个 PR，diy2 行为不变）
+
+| 阶段 | 内容 | 判据 |
+|---|---|---|
+| 1 · u56-a | agent-ui-shadcn 定义 `AgentChatWorkspace` 接口 + `ChatSource` 端口（从 entity-chat conversation store 抽最小集）；把 Surface.tsx 里独占的渲染件（时间线渲染 EntryView/MessageList/ThreadViewport、Composer）搬进共享包（依赖走 props/config） | check all 绿；entity-chat 现有测试不改仍绿 |
+| 2 · u56-b | entity-chat `surfaces/shadcn/Surface.tsx` 变薄壳：构造 diy2 `ChatSource` + 传 diy2 plugins/config，再导出现有导出；`ShadcnSurface` 签名不变 | entity-chat 全测试绿；lab 实测聊天页一致 |
+| 3 · u56-c | demo `main.tsx` 删掉手写 `ChatWorkspace`，改挂同一个 `AgentChatWorkspace`（agent-ui client 适配 ChatSource + 最小 config） | demo 实测（deepseek-v4.1-flash）与主 app 组件顺序一致 |
+| 4 · u57 | diy2 聊天后端实现 `AgentAdapter` + `AgentStore`（包 entity-runtime，域不动）；demo server 与 diy2 共用 `createAgentRuntime` + `createAgentRuntimeHandler`，差异仅 tools/参数配置；旧 rpc 通道并存过渡 | 两侧同一套 runtime 入口；check all 绿 |
+
+## 硬约束
+
+- api 包（agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn）不 import diy2 域包（task/unit/entity-runtime/entity-chat）。
+- 域扩展（任务/需求账本/产物/作业/成本/工作方式/附件/回执）只能经 `Item.data` 扩展字段 + plugins/config 进共享组件。
+- 不做大爆炸重写：每阶段 diy2 行为不变、测试绿、CI pass 后再进下一阶段。
+
+## 阶段 1c 差距表（diy2 域能力 ↔ 共享组件）
+
+已接（`diy2ChatSlots` → `AgentChatShadcn` 槽位，数据从 `AgentItem.data` 取）：
+
+- chat：共享默认气泡（BotAvatar / 作者 / 时间 / 复制 / Markdown）
+- reasoning：`Diy2ReasoningCard`（data.chars 字数）
+- tool：`Diy2ToolCard`（args / result / output 预览 / state / durationMs / exitCode / error）
+- notice：job-done → `JobCard`；compact request/result → `CompactRequestCard` / `CompactResultCard`；其余 → 通知卡
+- error：`ErrorCard`（message / facts / modelKey；agent-ui 的 AgentChat 新增 `error` 槽位）
+
+尚未进共享组件（阶段 1d 前要补或留作槽位）：
+
+1. **时间线分组**：diy2 的 buildTimeline「一轮 = 一条 assistant，过程（思考/工具/压缩）收进 ProcessGroup」——共享 AgentChat 目前逐 item 平铺，没有按轮分组 / 过程折叠组。需共享组件加分组渲染（或 timeline slot）。
+2. **视图**：TraceLedger（执行视图）/ NextRequestView /「对话·执行」切换 —— AgentChatWorkspace 还没有 `views` 配置。
+3. **ask 卡**：diy2 的 AskRequest 在 ConversationState.asks/answered（不在 items）；agent-source 还没映射成 `type:'ask'` item；diy2 AskCard 依赖 drafts store（chatId/draftField）。
+4. **状态条 / 运行状态行**：ChatStatusBar / LiveStatusLine / queued 提示 —— workspace 有 status/composerAbove 位置，数据要从 snapshot 域状态（deliveries/asks/turns）取。
+5. **统计行 / 成本 / 作业 chip**：TurnFooter、CostChip、CostForecastChart、JobsChip。
+6. **Composer 域能力**：工作方式 chip（workModes）、@mention 候选、附件、PlusMenu —— 共享 AgentComposerShadcn 只有 skills slash 补全 + extras。
+7. **域标签**：OriginTag（跨房间来源）、ScopeBadge（可见性）、RequirementRefChip、CiteChip、链接跳转。
+8. **定位 / 跳转动作**：askJump、takeLocate（滚到某条并高亮）。
+9. **失败动作**：RetryButton（canManualRetry）、ErrorBar reload、loadMore（truncated 提示）。
+10. **底栏整体**：ComposerBar（ModelConfigChip + ContextPanel + 成本预估）+ Sidebar/ConversationBar（外壳）。
+
+## 阶段 1f 实测（diy2 lab `?mock=1` vs `?mock=1&surface=shared`）
+
+- 开关：`apps/diy2/src/workbench/pages.tsx` 的 `sharedSurfaceOn()`（`?surface=shared`）；`EntityChatApp surface="shared"` → `Diy2AgentSurface`（`App.tsx`）。默认面未动。
+- 实测环境：worktree lab（run/diy2/lab，端口见 `run/diy2/lab/app.port`）+ `?mock=1`（MockChatClient 预置 24 条填充 + 工具/作业/压缩/ask/error 全形态）。
+- 两面都出的：填充消息、用户/助手气泡、过程折叠组「执行了 N 步」、JobCard「后台任务 r-3 已结束 1m02s 退出码 0」、错误行「上游返回 429…」、共享 AskCard（三题选项+提交）、模型 chip 底栏。共享面控制台 0 error。
+- 修复（实测踩到的真 bug）：
+  1. `agent-ui` Provider 的**快照晚到会盖掉 watch 事件**（StrictMode 重挂时先收到 items 又被空快照覆盖）→ 快照 resolved 时按 seq/items 数判断新旧，旧快照不覆盖；`agent-source` 的 watch 订阅时把当前快照补发一遍（幂等 upsert）。
+  2. `buildAgentTimeline` 的 key 在同轮同作者被用户插话打断成多段时重复（`turn-seed:bot` 撞 key）→ 第二段起带 `#n` 后缀。
+  3. `entity-chat/src/skills.ts`：mock 传输没有 `skills` 面时 `useSkills` 抛错把输入区炸掉 → 缺该面时返回空数组。
+- 仍差的（1f 看到，待补）：
+  - 过程组标题缺失败标注（主 app「执行了 2 步（1 步失败）」；共享按 `item.status==='failed'`，diy2 的 tool 失败在 `data.state==='error'`）→ `processSummaryOf` 按 diy2 口径补判。
+  - ask 卡：共享 AskCard 简化版（无分页/跳过/撤掉/多选提示）→ diy2 AskCard 作为 ask 槽位插件（依赖 drafts store，需注入）。
+  - 输入框 placeholder / @mention / 工作方式 / 附件 / PlusMenu 未接（ComposerBar 的 extras 已接）。
+  - 用户消息行出现重复时间/作者（共享 ChatBubble + turn 壳叠加）待去重。
+  - 默认面已有的「后端：Cannot read properties of undefined (reading 'list')」是 `?mock=1` 只换 chat 传输、其它 RPC 面缺的 mock 假象（两面都有）。
+
+## 阶段 1g 补差（实测收口）
+
+- **ask 槽位接回 diy2 AskCard**：`agent-source` 的 ask 条目 `data` 加 `askRaw`（原始 diy2 AskRequest；allowFreeform/note/翻页等域字段协议装不下）；`diy2ChatSlots({ chatId })` 在传 chatId 时提供 `ask` 槽（把 `data.answer/cancelled/expired/reason` 还原成 `ResolvedAsk`，直接挂 entity-chat 的 `AskCard`——草稿 / 分页 / 跳过 / 撤掉 都回来了）；不传 chatId 不接（回退共享简化卡）。lab 实测：三题卡与默认面文案一致（1/3、跳过、提交（3 题）、撤掉这一批、还有 1 题没答…）。
+- **composer placeholder**：`Diy2AgentSurface` 缺省传「和这个实体对话…（@ 选 bot、粘贴/拖入图片）」（与主 app 一致）。
+- **更正**：「用户消息重复时间/作者」是 1f 误读 —— 用户条目一行时间、下一条取助条目的「mock 时间」是头，不是重复。

@@ -89,6 +89,7 @@ export {
     type EventSource,
     type Chat,
     type Item,
+    type JobNotice,
     type ProgressStage,
     type Snapshot,
     type StreamEvent,

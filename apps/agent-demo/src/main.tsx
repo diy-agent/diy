@@ -13,7 +13,7 @@ import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '@diy-agent/a2ui';
 import { createHttpClient } from '@diy-agent/agent-client';
 import { AgentProvider, registerFenceRenderer, useAgent } from '@diy-agent/agent-ui';
 import {
-    AgentChatShadcn,
+    AgentChatWorkspace,
     AgentTracePanel,
     CompactPanel,
     ModelConfigChip,
@@ -61,12 +61,10 @@ function ChatWorkspace(): React.JSX.Element {
         }
     };
     return (
-        <div className="grid gap-4 md:grid-cols-3">
-            <div className="flex min-w-0 flex-col gap-3 md:col-span-2">
-                <AgentChatShadcn
-                    placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
-                    skills={skills}
-                    composerExtras={
+        <AgentChatWorkspace
+            placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
+            skills={skills}
+            composerExtras={
                         <div className="flex flex-wrap items-center gap-1.5">
                             <CompactPanel
                                 variant="popover"
@@ -142,28 +140,29 @@ function ChatWorkspace(): React.JSX.Element {
                                 effortHint="demo 会话：模型与推理强度按线程保存；「缺省」= 不指定，交给模型/服务商。"
                             />
                         </div>
-                    }
-                />
-            </div>
-            <aside className="flex flex-col gap-3 self-start rounded-lg border border-border p-3">
-                <h2 className="text-xs font-medium text-muted-foreground">技能</h2>
-                <SkillList skills={skills} />
-                <h2 className="text-xs font-medium text-muted-foreground">结构化上下文</h2>
-                <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-muted/40 p-2 text-xs">
-                    {JSON.stringify(
-                        {
-                            vars: context?.vars ?? {},
-                            mounts: context?.mounts ?? {},
-                            state: state ?? {},
-                        },
-                        null,
-                        2,
-                    )}
-                </pre>
-                <h2 className="text-xs font-medium text-muted-foreground">执行步骤明细</h2>
-                <AgentTracePanel items={items} />
-            </aside>
-        </div>
+            }
+            side={[
+                { id: 'skills', title: '技能', content: <SkillList skills={skills} /> },
+                {
+                    id: 'context',
+                    title: '结构化上下文',
+                    content: (
+                        <pre className="max-h-64 overflow-auto rounded-lg border border-border bg-muted/40 p-2 text-xs">
+                            {JSON.stringify(
+                                {
+                                    vars: context?.vars ?? {},
+                                    mounts: context?.mounts ?? {},
+                                    state: state ?? {},
+                                },
+                                null,
+                                2,
+                            )}
+                        </pre>
+                    ),
+                },
+                { id: 'trace', title: '执行步骤明细', content: <AgentTracePanel items={items} /> },
+            ]}
+        />
     );
 }
 

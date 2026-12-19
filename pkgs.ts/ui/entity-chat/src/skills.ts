@@ -51,8 +51,14 @@ export function useSkills(chatId: string | undefined): readonly SkillRow[] {
             setRows(hit);
             return;
         }
+        // 传输可能没有 skills 面（dev "?mock=1" 的内存 MockChatClient）—— 没有就返回空（不炸输入区）
+        const skillsApi = (diy2 as { skills?: { list(input: { chatId: string }): Promise<unknown> } }).skills;
+        if (skillsApi === undefined) {
+            setRows([]);
+            return;
+        }
         let alive = true;
-        void diy2.skills
+        void skillsApi
             .list({ chatId })
             .then((result) => {
                 const list = ((result as { rows?: unknown[] }).rows ?? []) as SkillRow[];

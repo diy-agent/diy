@@ -35,6 +35,23 @@ export {
 } from './address';
 export type { NavAddress } from './address';
 
+// ── 通用 agent 协议适配（批 18 / u56）─────────────────────────
+export {
+    createDiy2AgentClient,
+    diffAgentEvents,
+    domainStateOf,
+    toAgentAskAnswer,
+    toAgentAskItems,
+    toAgentAskRequest,
+    toAgentItem,
+    toAgentSnapshot,
+    toDiy2AskAnswer,
+} from './agent-source';
+export type { Diy2AgentDeps } from './agent-source';
+export { Diy2AgentSurface, diy2AgentDeps } from './agent-surface';
+export type { Diy2AgentSurfaceProps } from './agent-surface';
+export { diy2ChatSlots } from './diy2-chat-kit';
+
 // ── 侧栏插槽 ──────────────────────────────────────────────────
 export { registerNavSource, unregisterNavSource, useNavSources } from './nav';
 export type { NavContext, NavHost, NavSource } from './nav';
