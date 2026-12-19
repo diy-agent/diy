@@ -125,6 +125,100 @@ export function throttleToolOutput(
     };
 }
 
+/**
+ * 把 shell 的输出块变成「实时正文流」（u10）：按调用累积 + UTF-8 流式解码 + 窗口合并。
+ *
+ * 为什么在这里做而不是在 UI：`tail -f` / 编译进度能每秒吐上千块 —— 每块都发一个事件
+ * 等于把事件流灌满。这里 ~150ms 合并一次（首块立刻发），既够「实时」又不刷屏。
+ * 解码用 `TextDecoder(..., { stream: true })`：多字节字符被块边界切开时由它补齐。
+ * `end()` 由 shell 的 onEnd 调：收尾 flush 并释放该调用的解码器状态（不泄漏）。
+ */
+export function createToolChunkStreamer(
+    emit: (info: { tool: string; toolCallId?: string; chunk: string }) => void,
+    options: {
+        now?: () => number;
+        windowMs?: number;
+        /** 安排一次延迟 flush（返回取消函数）；测试可注入假实现 */
+        schedule?: (fn: () => void, ms: number) => () => void;
+    } = {},
+): {
+    push(info: { tool: string; toolCallId?: string; bytes: Buffer }): void;
+    end(info: { tool: string; toolCallId?: string }): void;
+} {
+    const now = options.now ?? Date.now;
+    const windowMs = options.windowMs ?? 150;
+    const schedule =
+        options.schedule ??
+        ((fn: () => void, ms: number): (() => void) => {
+            const timer = setTimeout(fn, ms);
+            (timer as { unref?: () => void }).unref?.();
+            return () => clearTimeout(timer);
+        });
+    interface State {
+        tool: string;
+        toolCallId?: string;
+        decoder: TextDecoder;
+        text: string;
+        /** 上一次 flush 的时刻（undefined = 还没发过，首块立刻发） */
+        last?: number;
+        cancel?: () => void;
+    }
+    const states = new Map<string, State>();
+    const keyOf = (info: { tool: string; toolCallId?: string }): string => `${info.tool}\u0000${info.toolCallId ?? ''}`;
+    const flush = (key: string): void => {
+        const st = states.get(key);
+        if (st === undefined) return;
+        if (st.cancel !== undefined) {
+            st.cancel();
+            st.cancel = undefined;
+        }
+        if (st.text === '') return;
+        const chunk = st.text;
+        st.text = '';
+        st.last = now();
+        emit({ tool: st.tool, ...(st.toolCallId === undefined ? {} : { toolCallId: st.toolCallId }), chunk });
+    };
+    return {
+        push({ tool, toolCallId, bytes }) {
+            const key = keyOf({ tool, ...(toolCallId === undefined ? {} : { toolCallId }) });
+            let st = states.get(key);
+            if (st === undefined) {
+                st = {
+                    tool,
+                    ...(toolCallId === undefined ? {} : { toolCallId }),
+                    decoder: new TextDecoder('utf-8'),
+                    text: '',
+                };
+                states.set(key, st);
+            }
+            const text = st.decoder.decode(bytes, { stream: true });
+            if (text !== '') st.text += text;
+            if (st.text === '') return;
+            const at = now();
+            if (st.last === undefined || at - st.last >= windowMs) {
+                flush(key);
+                return;
+            }
+            if (st.cancel === undefined) {
+                st.cancel = schedule(() => {
+                    const current = states.get(key);
+                    if (current !== undefined) current.cancel = undefined;
+                    flush(key);
+                }, Math.max(0, windowMs - (at - st.last)));
+            }
+        },
+        end({ tool, toolCallId }) {
+            const key = keyOf({ tool, ...(toolCallId === undefined ? {} : { toolCallId }) });
+            const st = states.get(key);
+            if (st === undefined) return;
+            const tail = st.decoder.decode();
+            if (tail !== '') st.text += tail;
+            flush(key);
+            states.delete(key);
+        },
+    };
+}
+
 /** 给一个房间装配工具集 */
 export function buildChatTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
@@ -148,19 +242,30 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     if (options.shell !== false) {
         const spec = preferredShell();
         const jobs = options.jobs;
-        extra[spec.kind === 'pwsh' ? 'pwsh' : 'bash'] = makeShellTool(spec, {
+        const shellName = spec.kind === 'pwsh' ? 'pwsh' : 'bash';
+        const chunkStream =
+            options.onToolOutputChunk === undefined ? undefined : createToolChunkStreamer(options.onToolOutputChunk);
+        const beatInfo = (call: { toolCallId?: string }): { tool: string; toolCallId?: string } => ({
+            tool: shellName,
+            ...(call.toolCallId === undefined ? {} : { toolCallId: call.toolCallId }),
+        });
+        extra[shellName] = makeShellTool(spec, {
             cwd,
             // 不传 ≠ 不限：缺省就带预算（见 DEFAULT_BASH_TIMEOUT_MS）
             limits: { bashTimeoutMs: options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS },
-            // 有输出 = 还活着（节流在 `throttleToolOutput`，每次调用各算各的）
-            ...(beatTool === undefined
+            // 有输出 = 还活着（心跳节流在 `throttleToolOutput`，每次调用各算各的）；
+            // 正文流按 `createToolChunkStreamer` 的窗口合并（u10）
+            ...(beatTool === undefined && chunkStream === undefined
                 ? {}
                 : {
-                      onOutput: (_chunk: Buffer, call: { toolCallId?: string }) =>
-                          beatTool({
-                              tool: spec.kind === 'pwsh' ? 'pwsh' : 'bash',
-                              ...(call.toolCallId === undefined ? {} : { toolCallId: call.toolCallId }),
-                          }),
+                      onOutput: (chunk: Buffer, call: { toolCallId?: string }) => {
+                          const info = beatInfo(call);
+                          beatTool?.(info);
+                          chunkStream?.push({ ...info, bytes: chunk });
+                      },
+                      ...(chunkStream === undefined
+                          ? {}
+                          : { onEnd: (call: { toolCallId?: string }) => chunkStream.end(beatInfo(call)) }),
                   }),
             // 投递层截断统一在下面遍历注入（见 ./delivery.ts）—— 这里不再单传，
             // 否则「bash 接了、别人没接」的分叉会再次长出来。

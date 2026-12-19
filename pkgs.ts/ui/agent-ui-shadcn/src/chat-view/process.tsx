@@ -4,7 +4,7 @@
 // （取思考全文 / 取工具输出全文 / 读附件 / 围栏动作 / Markdown / JobCard / MessageAttachments /
 // CompactResultCard）改成从 `useChatViewPorts()` 取。
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
     Brain as BrainIcon,
@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 
 import type { TimelinePart } from '@diy-agent/chat-core';
-import { factOf, fmtDuration, humanizeToolError, jobOf, parseBashHead } from '@diy-agent/chat-core';
+import { factOf, fmtDuration, humanizeToolError, jobOf, parseBashHead, stripAnsi } from '@diy-agent/chat-core';
 import {
     CodeBlock,
     CodeBlockContent,
@@ -32,6 +32,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { CompactResultCard as SharedCompactResultCard } from '../compact-card';
+import { AnsiText } from './ansi';
 import { TOOL_STATUS, inputOf, intentOf, offloadedOf, outputOf, shortPath, stringify } from './format';
 import { useChatViewPorts } from './ports';
 import { toolTargetOf, type Run } from './shared';
@@ -179,6 +180,8 @@ export function ToolText({
     total,
     unit = '字',
     load,
+    live,
+    ansi,
 }: {
     label: string;
     text: string;
@@ -186,13 +189,49 @@ export function ToolText({
     total?: number;
     unit?: '字' | '行';
     load?: () => Promise<string>;
+    /** 工具还在跑：实时显示全文（不裁 120 字、不提供「取全文」），上限内滚动并跟底（u10） */
+    live?: boolean;
+    /** shell 输出：按 ANSI 控制序列渲染（u11） */
+    ansi?: boolean;
 }): ReactNode {
     const [full, setFull] = useState<string | undefined>(undefined);
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [failedToLoad, setFailedToLoad] = useState(false);
-    const chars = total ?? text.length;
-    const preview = text.slice(0, PREVIEW_CHARS);
+    const scrollRef = useRef<HTMLPreElement | null>(null);
+    /** 跟底：用户手动往上翻（不再贴底）时不强拉回底部 */
+    const stickRef = useRef(true);
+    useEffect(() => {
+        if (live !== true) return;
+        const el = scrollRef.current;
+        if (el === null || !stickRef.current) return;
+        el.scrollTop = el.scrollHeight;
+    }, [live, text]);
+    const body = (value: string): ReactNode => (ansi === true ? <AnsiText text={value} /> : value);
+    if (live === true) {
+        return (
+            <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
+                <CodeBlockHeader>
+                    <CodeBlockTitle>{label}</CodeBlockTitle>
+                </CodeBlockHeader>
+                <CodeBlockContent
+                    wrap
+                    className="max-h-64"
+                    ref={scrollRef}
+                    onScroll={(event) => {
+                        const el = event.currentTarget;
+                        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+                    }}
+                >
+                    {body(text)}
+                </CodeBlockContent>
+            </CodeBlock>
+        );
+    }
+    // 预览用纯文本：ANSI 色码被切在 120 字中间会解析出残缺序列
+    const plain = ansi === true ? stripAnsi(text) : text;
+    const chars = total ?? plain.length;
+    const preview = plain.slice(0, PREVIEW_CHARS);
     const more = chars > preview.length || load !== undefined;
     return (
         <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
@@ -200,7 +239,7 @@ export function ToolText({
                 <CodeBlockTitle>{label}</CodeBlockTitle>
             </CodeBlockHeader>
             <CodeBlockContent wrap className={open ? 'max-h-96' : undefined}>
-                {open ? (full ?? text) : preview}
+                {open ? body(full ?? text) : preview}
                 {more && (
                     <button
                         type="button"
@@ -311,9 +350,10 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
     }
     const Attachments = ports.MessageAttachments;
     const loadToolOutput = ports.loadToolOutput;
+    const liveRunning = live && tool.state === 'running';
     return (
         <Trace className="my-1">
-            <TraceCollapsible defaultOpen={failed || hasAttachments}>
+            <TraceCollapsible defaultOpen={failed || hasAttachments || liveRunning}>
                 <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
                 <TraceCollapsibleContent>
                     {hasAttachments && Attachments !== undefined && (
@@ -337,20 +377,25 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
                             label={output.label}
                             text={output.text}
                             failed={failed || output.failed}
+                            live={liveRunning}
+                            ansi={isShell}
                             {...(tool.output === undefined ? {} : { total: tool.output.lines, unit: '行' as const })}
                             {...(tool.output === undefined && tool.result === undefined
                                 ? {}
-                                : {
-                                      load: async () => {
-                                          if (loadToolOutput === undefined) throw new Error('没有 loadToolOutput 端口');
-                                          return loadToolOutput({
-                                              id: tool.id,
-                                              ...(tool.output?.bytes === undefined
-                                                  ? {}
-                                                  : { bytes: tool.output.bytes }),
-                                          });
-                                      },
-                                  })}
+                                : liveRunning
+                                  ? {}
+                                  : {
+                                        load: async () => {
+                                            if (loadToolOutput === undefined)
+                                                throw new Error('没有 loadToolOutput 端口');
+                                            return loadToolOutput({
+                                                id: tool.id,
+                                                ...(tool.output?.bytes === undefined
+                                                    ? {}
+                                                    : { bytes: tool.output.bytes }),
+                                            });
+                                        },
+                                    })}
                         />
                     )}
                 </TraceCollapsibleContent>

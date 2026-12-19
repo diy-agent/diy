@@ -233,6 +233,14 @@ export interface ChatToolsOptions {
      */
     onToolOutput?: (info: { tool: string; toolCallId?: string }) => void;
     /**
+     * 工具输出的实时正文块（u10）：`bash` / `pwsh` 吐出的输出内容，**已按调用合并 / 节流**，
+     * 字符串是 UTF-8 解码后的文本（可能在一个多字节字符中间切块，解码器会补齐）。
+     *
+     * 与 `onToolOutput` 的分工：那个只报「还在吐」（心跳，1s 一次、不带内容）；
+     * 这个带内容、~150ms 一合并，宿主把它拼进运行中的 tool 条目给界面实时看。
+     */
+    onToolOutputChunk?: (info: { tool: string; toolCallId?: string; chunk: string }) => void;
+    /**
      * 产物清单的显式维护（`work_artifact` 工具：attach / update / drop）；不传 = 没这个工具。
      * 自动捕获在 `db.appendItem` 里，这条是「用户要求改/挂」时的结构化出口。
      */

@@ -232,4 +232,66 @@ describe('Projector', () => {
         expect(tools[1]?.type === 'tool' && tools[1].data.durationMs).toBeUndefined();
         expect(tools[1]?.type === 'tool' && tools[1].data.exitCode).toBeUndefined();
     });
+
+    // u10：bash 输出实时流式展示——运行中的 tool 条目要把输出块拼进 data.result（status: streaming），
+    // 界面才能一边跑一边看到内容；工具完成时被完整结果覆盖。
+    it('appendToolOutput：流式追加到运行中 tool 条目；tool.completed 用完整结果覆盖', () => {
+        const projector = new Projector(AUTHOR, 1);
+        projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        projector.apply(
+            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash', args: { command: 'echo hi' } },
+            1000,
+        );
+        const first = projector.appendToolOutput('c1', 'he');
+        expect(first?.type).toBe('tool');
+        if (first?.type !== 'tool') return;
+        expect(first.status).toBe('streaming');
+        expect(first.data.result).toBe('he');
+
+        const second = projector.appendToolOutput('c1', 'llo\n');
+        if (second?.type !== 'tool') return;
+        expect(second.data.result).toBe('hello\n');
+
+        const [done] = projector.apply(
+            {
+                seq: 3,
+                type: 'tool.completed',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'bash',
+                result: '---\nok: true\nduration_ms: 3\n---\nhello\n',
+            },
+            1000,
+        );
+        expect(done?.type === 'tool' && done.status).toBe('done');
+        expect(done?.type === 'tool' && typeof done.data.result === 'string' && done.data.result.includes('hello')).toBe(true);
+        // 完成后再追加不会改到已收尾的条目
+        expect(projector.appendToolOutput('c1', 'x')).toBeUndefined();
+    });
+
+    it('appendToolOutput：输出先于 tool.started 到达时先缓存，tool.started 时补上', () => {
+        const projector = new Projector(AUTHOR, 1);
+        projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        expect(projector.appendToolOutput('c1', 'early ')).toBeUndefined();
+        const ops = projector.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        const tool = ops.filter((item) => item.type === 'tool').at(-1);
+        expect(tool?.type === 'tool' && tool.data.result).toBe('early ');
+        // 补上后继续追加是追加在它后面（不是覆盖）
+        const next = projector.appendToolOutput('c1', 'more');
+        expect(next?.type === 'tool' && next.data.result).toBe('early more');
+    });
+
+    it('appendToolOutput：超上限保留尾部 + 前置折叠标记', () => {
+        const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: 40 });
+        projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        projector.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        for (let i = 0; i < 10; i += 1) projector.appendToolOutput('c1', `${String(i).repeat(5)}`);
+        const item = projector.all().find((each) => each.type === 'tool');
+        if (item?.type !== 'tool') throw new Error('没有工具条目');
+        const text = typeof item.data.result === 'string' ? item.data.result : '';
+        expect(text.length).toBeLessThanOrEqual(40);
+        expect(text.startsWith('…（更早输出已折叠）\n')).toBe(true);
+        // 最近一块（'9'.repeat(5)）一定还在尾部
+        expect(text.endsWith('9'.repeat(5))).toBe(true);
+    });
 });
