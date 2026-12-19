@@ -260,6 +260,107 @@ export function aggregateByVersion(
     });
 }
 
+// ---------- 冷却时间（两次请求的间隔）视角 ----------
+
+export type GapBucket = 'same-turn' | 'under5' | 'under15' | 'under60' | 'over60' | 'unknown';
+
+export const GAP_BUCKET_ORDER: readonly GapBucket[] = [
+    'same-turn',
+    'under5',
+    'under15',
+    'under60',
+    'over60',
+    'unknown',
+];
+
+export const GAP_BUCKET_LABEL: Record<GapBucket, string> = {
+    'same-turn': '同轮内',
+    under5: '< 5 分钟',
+    under15: '5–15 分钟',
+    under60: '15–60 分钟',
+    over60: '≥ 1 小时',
+    unknown: '首条（无上条）',
+};
+
+/** 按两次请求的间隔（gapMin）分档；同轮内单独一档，没有上条的归 unknown */
+export function gapBucketOf(row: Pick<CostRow, 'gapMin' | 'sameTurn'>): GapBucket {
+    if (row.sameTurn) return 'same-turn';
+    if (row.gapMin === null) return 'unknown';
+    if (row.gapMin < 5) return 'under5';
+    if (row.gapMin < 15) return 'under15';
+    if (row.gapMin < 60) return 'under60';
+    return 'over60';
+}
+
+export interface GapBucketStat {
+    readonly bucket: GapBucket;
+    readonly n: number;
+    /** 命中次数（hitKind === 'hit'） */
+    readonly hitN: number;
+    /** token 加权的缓存命中率 = sum(cacheRead) / sum(input)；input 为 0 时为 0 */
+    readonly hitRate: number;
+    readonly cost: number;
+    readonly wasted: number;
+    readonly providerN: number;
+    readonly selfN: number;
+    /** 该档平均间隔（分钟；同轮/unknown 不算） */
+    readonly avgGapMin: number | null;
+}
+
+/**
+ * 冷却时间视角：按间隔分档聚合（固定输出全部六档，顺序同 GAP_BUCKET_ORDER）。
+ * 用来回答「隔多久没请求才容易缓存过期（服务商侧 miss）/ 多付多少」。
+ */
+export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
+    const acc = new Map<
+        GapBucket,
+        { n: number; hitN: number; input: number; cacheRead: number; cost: number; wasted: number; providerN: number; selfN: number; gapSum: number; gapN: number }
+    >();
+    for (const b of GAP_BUCKET_ORDER) {
+        acc.set(b, {
+            n: 0,
+            hitN: 0,
+            input: 0,
+            cacheRead: 0,
+            cost: 0,
+            wasted: 0,
+            providerN: 0,
+            selfN: 0,
+            gapSum: 0,
+            gapN: 0,
+        });
+    }
+    for (const r of rows) {
+        const g = acc.get(gapBucketOf(r))!;
+        g.n += 1;
+        if (r.hitKind === 'hit') g.hitN += 1;
+        g.input += r.inputTokens;
+        g.cacheRead += r.cacheReadTokens;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        if (r.attr === 'provider') g.providerN += 1;
+        if (r.attr === 'self') g.selfN += 1;
+        if (r.gapMin !== null && !r.sameTurn) {
+            g.gapSum += r.gapMin;
+            g.gapN += 1;
+        }
+    }
+    return GAP_BUCKET_ORDER.map((bucket) => {
+        const g = acc.get(bucket)!;
+        return {
+            bucket,
+            n: g.n,
+            hitN: g.hitN,
+            hitRate: g.input > 0 ? g.cacheRead / g.input : 0,
+            cost: g.cost,
+            wasted: g.wasted,
+            providerN: g.providerN,
+            selfN: g.selfN,
+            avgGapMin: g.gapN > 0 ? g.gapSum / g.gapN : null,
+        };
+    });
+}
+
 export interface ScatterRegion {
     /** 命中率区间 [0,1] */
     readonly x0: number;

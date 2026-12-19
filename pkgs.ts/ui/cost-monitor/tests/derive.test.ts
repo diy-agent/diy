@@ -2,13 +2,16 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    GAP_BUCKET_ORDER,
     aggregateByAttr,
     aggregateByClass,
+    aggregateByGap,
     aggregateByVersion,
     aggregateFlow,
     durationWords,
     enrichRows,
     filterRows,
+    gapBucketOf,
     hitKindOf,
     kpisOf,
     money,
@@ -274,6 +277,81 @@ describe('derive 纯口径', () => {
         for (const v of [0.001, 0.005, 0.02, 0.2, 2, 40]) {
             expect(usdTick(v)).not.toMatch(/[mμu]$/);
         }
+    });
+
+    it('冷却时间：gapBucketOf 边界（5/15/60 分钟、同轮、无上条）', () => {
+        expect(gapBucketOf({ gapMin: 12, sameTurn: true })).toBe('same-turn');
+        expect(gapBucketOf({ gapMin: null, sameTurn: false })).toBe('unknown');
+        expect(gapBucketOf({ gapMin: 4.9, sameTurn: false })).toBe('under5');
+        expect(gapBucketOf({ gapMin: 5, sameTurn: false })).toBe('under15');
+        expect(gapBucketOf({ gapMin: 14.9, sameTurn: false })).toBe('under15');
+        expect(gapBucketOf({ gapMin: 15, sameTurn: false })).toBe('under60');
+        expect(gapBucketOf({ gapMin: 59.9, sameTurn: false })).toBe('under60');
+        expect(gapBucketOf({ gapMin: 60, sameTurn: false })).toBe('over60');
+    });
+
+    it('冷却时间聚合：命中率/多付/服务商侧/self/平均间隔，固定六档顺序', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({
+                    id: 1,
+                    hitRatio: 0.9,
+                    cacheReadTokens: 900,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 2,
+                    attr: 'hit',
+                    wasted: 0,
+                }),
+                row({
+                    id: 2,
+                    hitRatio: 0.1,
+                    cacheReadTokens: 100,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 30,
+                    attr: 'provider',
+                    cost: 0.6,
+                    wasted: 0.5,
+                }),
+                row({
+                    id: 3,
+                    hitRatio: 0.9,
+                    cacheReadTokens: 900,
+                    inputTokens: 1000,
+                    sameTurn: true,
+                    gapMin: 0.2,
+                    attr: 'hit',
+                    wasted: 0,
+                }),
+                row({
+                    id: 4,
+                    hitRatio: 0.2,
+                    cacheReadTokens: 200,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: null,
+                    attr: 'self',
+                    cost: 0.4,
+                    wasted: 0.3,
+                }),
+            ]),
+        );
+        const stats = aggregateByGap(rows);
+        expect(stats.map((s) => s.bucket)).toEqual([...GAP_BUCKET_ORDER]);
+        const by = (b: string) => stats.find((s) => s.bucket === b)!;
+        expect(by('under5').n).toBe(1);
+        expect(by('under5').hitRate).toBeCloseTo(0.9);
+        expect(by('under5').avgGapMin).toBe(2);
+        expect(by('under15').n).toBe(0);
+        expect(by('under60').n).toBe(1);
+        expect(by('under60').providerN).toBe(1);
+        expect(by('under60').wasted).toBeCloseTo(0.5);
+        expect(by('same-turn').n).toBe(1);
+        expect(by('same-turn').avgGapMin).toBeNull();
+        expect(by('unknown').n).toBe(1);
+        expect(by('unknown').selfN).toBe(1);
+        expect(by('unknown').avgGapMin).toBeNull();
     });
 
     it('rangeLabel / sqlFor：空段与明细查询串', () => {

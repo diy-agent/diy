@@ -29,8 +29,10 @@ import {
     CLASS_LABEL,
     CLASS_ORDER,
     CLASS_VAR,
+    GAP_BUCKET_LABEL,
     RESET_KIND_LABEL,
     RESET_KIND_ORDER,
+    aggregateByGap,
     aggregateByVersion,
     durationWords,
     enrichRows,
@@ -228,6 +230,7 @@ export function CostMonitorPanel({
         () => aggregateByVersion(versionRows, currentVersion === undefined ? {} : { currentVersion }),
         [versionRows, currentVersion],
     );
+    const gapStats = React.useMemo(() => aggregateByGap(inRange).filter((s) => s.n > 0), [inRange]);
     const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
     const tableSorted = React.useMemo(() => {
         const mul = sort.dir === 'asc' ? 1 : -1;
@@ -545,6 +548,68 @@ export function CostMonitorPanel({
                                             </tr>
                                         );
                                     })}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </section>
+
+                {/* 冷却时间（两次请求的间隔）视角：看间隔越长是否命中率越低（服务商缓存过期） */}
+                <section className="rounded-lg border border-border bg-card p-2.5" data-testid="cost-by-gap">
+                    <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-xs font-medium">冷却时间 · 两次请求的间隔</h3>
+                        <span className="text-xs text-muted-foreground">
+                            同一 bot 上一条到这一条的间隔 · 看间隔越长是否命中率越低（服务商缓存过期）/ 多付多少
+                        </span>
+                    </div>
+                    {gapStats.length === 0 ? (
+                        <div className="py-4 text-center text-xs text-muted-foreground">当前筛选下没有请求</div>
+                    ) : (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-xs">
+                                <thead className="text-muted-foreground">
+                                    <tr className="border-b border-border">
+                                        <th className="px-1 py-1 text-left">间隔档位</th>
+                                        <th className="px-1 py-1 text-right">请求数</th>
+                                        <th className="px-1 py-1 text-right">命中率</th>
+                                        <th className="px-1 py-1 text-right">花费</th>
+                                        <th className="px-1 py-1 text-right">多付</th>
+                                        <th className="px-1 py-1 text-right">服务商侧</th>
+                                        <th className="px-1 py-1 text-right">我们破坏缓存</th>
+                                        <th className="px-1 py-1 text-right">平均间隔</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {gapStats.map((s) => (
+                                        <tr
+                                            key={s.bucket}
+                                            data-testid={`cost-gap-${s.bucket}`}
+                                            className="border-b border-border/50"
+                                        >
+                                            <td className="px-1 py-1">{GAP_BUCKET_LABEL[s.bucket]}</td>
+                                            <td className="px-1 py-1 text-right tabular-nums">{num(s.n)}</td>
+                                            <td
+                                                className="px-1 py-1 text-right tabular-nums"
+                                                title={`命中 ${num(s.hitN)} / ${num(s.n)} 次`}
+                                            >
+                                                {pct(s.hitRate)}
+                                            </td>
+                                            <td className="px-1 py-1 text-right tabular-nums">{money(s.cost)}</td>
+                                            <td className="px-1 py-1 text-right tabular-nums">{money(s.wasted)}</td>
+                                            <td className="px-1 py-1 text-right tabular-nums">{num(s.providerN)}</td>
+                                            <td
+                                                className={cn(
+                                                    'px-1 py-1 text-right tabular-nums',
+                                                    s.selfN > 0 && 'text-destructive',
+                                                )}
+                                            >
+                                                {num(s.selfN)}
+                                            </td>
+                                            <td className="px-1 py-1 text-right tabular-nums">
+                                                {s.avgGapMin === null ? '—' : durationWords(s.avgGapMin)}
+                                            </td>
+                                        </tr>
+                                    ))}
                                 </tbody>
                             </table>
                         </div>
