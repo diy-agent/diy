@@ -13,6 +13,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import {
+    compactColumnWidths,
+    DEFAULT_COLUMN_WIDTHS,
     filterEntriesByKind,
     keyOfEntry,
     KindFilter,
@@ -20,9 +22,13 @@ import {
     ledgerEntriesOf,
     LedgerTable,
     nextSelection,
+    previousRequestOf,
     sortLedgerEntries,
     toolRowOf,
+    totalWidthOf,
     type LedgerEntry,
+    type LedgerRow,
+    type LedgerTurn,
 } from '../src/components/TraceLedger';
 
 function entryOf(overrides: {
@@ -163,7 +169,7 @@ describe('T4 结构：表头在、缺省按时刻升序、行数与步数一致'
                 onOpen={() => undefined}
             />,
         );
-        for (const label of ['时刻', '轮', '耗时', 'tok', '花费']) expect(html).toContain(label);
+        for (const label of ['类型', '时间', '轮', '总耗时', 'tok', '花费']) expect(html).toContain(label);
         expect(html).toContain('aria-sort="ascending"');
         expect(html).not.toContain('aria-sort="descending"');
     });
@@ -236,8 +242,8 @@ describe('L 列结构（u91）', () => {
     );
     const headerRow = html.slice(html.indexOf('<thead'), html.indexOf('</thead>'));
 
-    it('L1 表头 12 列、顺序固定、类型与内容各自有列名', () => {
-        const labels = ['时刻', '轮', '步', '类型', '内容', 'tok 入', 'tok 出', '轮耗时', '耗时', '花费', '首字', '体量'];
+    it('L1 表头 11 列、顺序固定（2026-12-19 用户改：类型最前、花费提前、去轮耗时）', () => {
+        const labels = ['类型', '时间', '轮', '步', '花费', '内容', 'tok 入', 'tok 出', '首字耗时', '总耗时', '字节数'];
         let cursor = -1;
         for (const label of labels) {
             const at = headerRow.indexOf(`>${label}`);
@@ -256,17 +262,67 @@ describe('L 列结构（u91）', () => {
         expect(entries.map((entry) => entry.stepNumber ?? null)).toEqual([null, 1, 1, 2]);
     });
 
-    it('L4 tok 拆两列；轮耗时与耗时是两个数（583.19s vs 1.20s）', () => {
+    it('L4 tok 拆两列；总耗时/首字耗时各自成列（轮耗时列已按用户给定去掉）', () => {
         expect(html).toContain('21000');
         expect(html).toContain('22000');
         expect(html).not.toContain('21000→87');
-        expect(html).toContain('583.19s');
         expect(html).toContain('1.20s');
+        expect(html).not.toContain('583.19s');
     });
 
-    it('L5 装不下靠外层横向滚动（overflow-x-auto + min-w-max）', () => {
+    it('L5 装不下靠外层横向滚动 + 表是 table-fixed + colgroup（列宽由 widths 决定）', () => {
         expect(html).toContain('overflow-x-auto');
-        expect(html).toContain('min-w-max');
+        expect(html).toContain('table-fixed');
+        expect(html).toContain('<colgroup>');
+    });
+});
+
+// ── R（2026-12-19 用户）：列宽可拖拽 + 自动列宽紧凑模式 ─────────────
+describe('R 列宽可拖拽 / 自动列宽', () => {
+    it('给 onWidthChange 时表头每列都有拖拽手柄', () => {
+        const entries = [entryOf({ turnId: 'turn-a', turnNumber: 1, rowIndex: 0, at: '2026-12-11T10:00:00.000+0800' })];
+        const html = renderToStaticMarkup(
+            <LedgerTable
+                entries={entries}
+                sort={{ key: 'at', desc: false }}
+                onSortChange={() => undefined}
+                selectedKey={null}
+                onOpen={() => undefined}
+                onWidthChange={() => undefined}
+            />,
+        );
+        expect(html).toContain('role="separator"');
+        expect(html).toContain('cursor-col-resize');
+        // 11 列，每列一个手柄
+        expect((html.match(/cursor-col-resize/g) ?? []).length).toBe(11);
+    });
+
+    it('不给 onWidthChange 就没有手柄（SSR / 只读场景不出现拖拽面）', () => {
+        const entries = [entryOf({ turnId: 'turn-a', turnNumber: 1, rowIndex: 0, at: '2026-12-11T10:00:00.000+0800' })];
+        const html = renderToStaticMarkup(
+            <LedgerTable
+                entries={entries}
+                sort={{ key: 'at', desc: false }}
+                onSortChange={() => undefined}
+                selectedKey={null}
+                onOpen={() => undefined}
+            />,
+        );
+        expect(html).not.toContain('cursor-col-resize');
+    });
+
+    it('自动列宽：按内容量出的宽度比缺省小（紧凑），且每个列 id 都有', () => {
+        const entries = [
+            entryOf({ turnId: 'turn-a', turnNumber: 1, rowIndex: 0, at: '2026-12-11T10:00:00.000+0800' }),
+        ];
+        const widths = compactColumnWidths(entries);
+        for (const id of ['type', 'at', 'turn', 'step', 'cost', 'content', 'input', 'output', 'ttfb', 'duration', 'bytes']) {
+            expect(typeof widths[id]).toBe('number');
+            expect(widths[id]).toBeGreaterThanOrEqual(44);
+        }
+        // 缺省 content 360px，短内容下紧凑宽度更小
+        expect(widths['content']).toBeLessThan(DEFAULT_COLUMN_WIDTHS['content']!);
+        expect(totalWidthOf(widths)).toBeLessThan(totalWidthOf(DEFAULT_COLUMN_WIDTHS));
     });
 });
 
@@ -379,5 +435,71 @@ describe('C 工具行：与对话页同一句（intent 优先，其次命令/路
             }),
         );
         expect(row.subtitle ?? '').not.toContain('{"command"');
+    });
+});
+
+describe('上一步模型请求（差异页签基线）', () => {
+    const requestRow = (requestIndex: number): LedgerRow =>
+        ({
+            kind: 'request',
+            title: '模型请求',
+            at: '2026-12-18T10:00:00',
+            failed: false,
+            metrics: [],
+            attrs: {},
+            requestIndex,
+        }) as LedgerRow;
+    const turnOf = (turnId: string, requests: number[]): LedgerTurn => ({
+        turnId,
+        at: '2026-12-18T10:00:00',
+        failed: false,
+        rows: requests.map(requestRow),
+    });
+
+    it('同轮第 2 次请求 → 同轮第 1 次', () => {
+        const turns = [turnOf('t2', [1, 2]), turnOf('t1', [1])];
+        expect(previousRequestOf(turns, 't2', requestRow(2))).toEqual({ turnId: 't2', seq: 1 });
+    });
+
+    it('本轮第 1 次请求 → 上一轮最后一次请求（一轮只发一次也能比较）', () => {
+        const turns = [turnOf('t2', [1]), turnOf('t1', [1, 2])];
+        expect(previousRequestOf(turns, 't2', requestRow(1))).toEqual({ turnId: 't1', seq: 2 });
+    });
+
+    it('会话的第一次请求 → 没有上一步', () => {
+        const turns = [turnOf('t1', [1])];
+        expect(previousRequestOf(turns, 't1', requestRow(1))).toBeUndefined();
+    });
+});
+
+describe('V 看图请求（vision）单独一类', () => {
+    const rowOf = (kind: 'request' | 'vision', title: string) => ({
+        kind,
+        title,
+        at: '2026-12-18T10:00:00.000+0800',
+        failed: false,
+        metrics: [],
+        attrs: {},
+    });
+    const rows = [
+        rowOf('request', '模型请求'),
+        rowOf('vision', '看图请求'),
+        rowOf('request', '模型请求'),
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0][number]['rows'];
+    const entries = ledgerEntriesOf([
+        { turnId: 'turn-v', at: '2026-12-18T10:00:00.000+0800', durationMs: 3000, failed: false, rows },
+    ] as unknown as Parameters<typeof ledgerEntriesOf>[0]);
+
+    it('V1 步号只给主请求（vision 不占步号，显示 —）', () => {
+        expect(entries.map((entry) => entry.stepNumber ?? null)).toEqual([1, null, 2]);
+    });
+
+    it('V2 筛选项里有「看图请求」；选它只留 vision 行', () => {
+        expect(kindsOf(entries)).toEqual(['request', 'vision']);
+        expect(filterEntriesByKind(entries, ['vision']).map((entry) => entry.row.title)).toEqual(['看图请求']);
+        const html = renderToStaticMarkup(
+            <KindFilter available={kindsOf(entries)} active={[]} onChange={() => undefined} />,
+        );
+        expect(html).toContain('看图请求');
     });
 });

@@ -310,8 +310,8 @@ describe('pageFor：未知类型不许掉进任务页', () => {
     it('任务页的左栏（detail）：只剩目标（批次账本）—— 任务详情 / Bot tab 已删（2026-12-16 u23）', () => {
         // 用户裁：「彻底删除任务详情、相关任务等字段，把任务简化成 chat 聊天的概念，并去掉 BOT viewtab」
         expect(viewsIn(wbViews, 'task', 'detail').map((item) => item.id)).toEqual(['requirements']);
-        // 产物 view 也已删（2026-12-16 u24）：对话区只剩 chat / trace
-        expect(viewsIn(wbViews, 'task', 'conversation').map((item) => item.id)).toEqual(['chat', 'trace', 'next-request']);
+        // 产物 view 也已删（2026-12-16 u24）：对话区只剩 chat / trace / debug / next-request
+        expect(viewsIn(wbViews, 'task', 'conversation').map((item) => item.id)).toEqual(['chat', 'trace', 'debug', 'next-request']);
         // 项目没有内部拆分（requirement 是 task 私有的轻实体）
         expect(viewsIn(wbViews, 'project', 'detail').map((item) => item.id)).toEqual(['detail']);
     });

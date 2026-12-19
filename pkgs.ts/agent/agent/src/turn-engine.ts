@@ -749,7 +749,7 @@ export class TurnEngine {
      * 与真发出去的那份共用同一批组装函数（去重 / 悬空 tool-call 修复 / 附件说明），
      * 所以「预估」与「实际」不会各拼一套。
      */
-    async previewNextMessages(options: { deltaText?: string } = {}): Promise<ModelMessage[]> {
+    async previewNextMessages(options: { deltaText?: string; draftText?: string } = {}): Promise<ModelMessage[]> {
         const initialUser = this.initialUserOf();
         const initialEntries: TranscriptEntry[] =
             initialUser === null ? [] : [{ message: { role: 'user', content: initialUser }, origin: 'note' }];
@@ -777,9 +777,14 @@ export class TurnEngine {
                 }),
             ),
         );
+        // 顺序与真发一致：输入框草稿（若发送 = 队列里的 user 消息）在下一步变量增量之前
+        const draftText = options.draftText ?? '';
+        const draftMessage: ModelMessage = { role: 'user', content: draftText };
+        const withDraft = draftText === '' ? messages : [...messages, draftMessage];
         const deltaText = options.deltaText ?? '';
-        if (deltaText === '') return messages;
-        return [...messages, { role: 'user', content: deltaText }];
+        if (deltaText === '') return withDraft;
+        const deltaMessage: ModelMessage = { role: 'user', content: deltaText };
+        return [...withDraft, deltaMessage];
     }
 
     /** 队列项 → 本轮用户条目（真发与预估共用一份；堆物消息先在入队时定稿信封） */
@@ -804,7 +809,11 @@ export class TurnEngine {
      * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
      * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
      */
-    recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
+    recordVisionUsage(
+        usage: TokenUsage,
+        modelKey: string = this.effectiveModelKey(),
+        meta?: { durationMs?: number; finishReason?: string },
+    ): void {
         const key = effectiveModelKeyOf(modelKey);
         const priced = this.turnCostOf(usage, Date.now(), key);
         const active = this.activeTurn;
@@ -826,6 +835,11 @@ export class TurnEngine {
             usage,
             kind: 'vision',
             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            // 耗时 / 收尾原因：执行 / debug 表的「总耗时」「结束」列（2026-12-19 用户：看图请求没有耗时？）
+            ...(meta?.durationMs === undefined ? {} : { durationMs: meta.durationMs }),
+            ...(meta?.finishReason === undefined
+                ? {}
+                : { finishReason: meta.finishReason, status: 'ok' as const }),
             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
         });
         this.emit({

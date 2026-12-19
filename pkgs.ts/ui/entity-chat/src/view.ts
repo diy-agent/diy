@@ -14,7 +14,7 @@
 // 全都不用额外写（这就是 `SettingsBody` 那排段 tab 的做法）。
 // 所以这一层只声明「有哪两种看法」，选哪个由宿主的地址决定。
 
-/** 会话区的看法：对话 / 执行（已发生） / 下次请求（预估） */
-export type ConversationView = 'chat' | 'trace' | 'next';
+/** 会话区的看法：对话 / 执行（已发生） / 下次请求（预估） / debug（trace span 树） */
+export type ConversationView = 'chat' | 'trace' | 'next' | 'debug';
 
 export const DEFAULT_CONVERSATION_VIEW: ConversationView = 'chat';

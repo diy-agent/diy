@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { foldYamlToDepth, yamlMaxDepth, yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
+import { yamlMaxDepth, yamlOfRawBody, yamlOfValue } from '../src/lib/raw-yaml';
 
 const SYSTEM = '你是「diy」，这个实体的专属 bot。\nhelp:\n  about: |-\n    YAML 信封\n  vars:\n    - a\n    - b';
 
@@ -118,15 +118,8 @@ describe('Y7 按层次折叠（编辑器循环展开按钮）', () => {
         expect(yamlMaxDepth(body)).toBe(2);
     });
 
-    it('0 层只剩顶层键；每展开一层多露出下一层；到头原样返回', () => {
-        expect(foldYamlToDepth(body, 0).split('\n')).toEqual(['model: m', 'system:', 'messages:']);
-        expect(foldYamlToDepth(body, 1).split('\n')).toEqual([
-            'model: m',
-            'system:',
-            '  tools:',
-            'messages:',
-            '  - role: user',
-        ]);
-        expect(foldYamlToDepth(body, 2)).toBe(body);
+    it('层次折叠不再删行：由显示组件的默认折叠集实现（见 codeLines.test）', () => {
+        // 旧的「按深度过滤掉行」已取消 —— 折叠只藏子孙、可逐行点开；这里只钉最大层次口径
+        expect(yamlMaxDepth('a: 1')).toBe(0);
     });
 });

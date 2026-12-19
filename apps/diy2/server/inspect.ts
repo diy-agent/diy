@@ -125,8 +125,12 @@ interface SpanLine {
 function readSpans(traceDir: string): SpanLine[] {
     let names: string[];
     try {
+        // 轮转出来的 `.jsonl.1` / `.jsonl.2` 也要读：一轮可能落在被轮转走的那份里
+        // （10MB 就转，当天早些时候的轮次经常已在 .1；只看 `.jsonl` 会把它报成「两处都没有记录」）。
         // sync-io-ok: 一次性命令（`diy2 traces inspect`），列几十个文件名，不在请求热路径
-        names = readdirSync(traceDir).filter((name) => name.endsWith('.jsonl'));
+        names = readdirSync(traceDir)
+            .filter((name) => /\.jsonl(\.\d+)?$/.test(name))
+            .sort();
     } catch {
         return [];
     }

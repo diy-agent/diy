@@ -32,6 +32,7 @@ import { OriginTag } from './components/OriginTag';
 import { UserMessageText } from './components/SkillCitation';
 import { NextRequestView } from './components/NextRequestView';
 import { TraceLedger } from './components/TraceLedger';
+import { TraceTree } from './components/TraceTree';
 import { useComposerAttachments } from './components/useComposerAttachments';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
 import { acceptsImages, modelLabel } from './models';
@@ -278,9 +279,14 @@ export function Diy2ChatView({
                               <TraceLedger chatId={chatId} prompts={turnPrompts} tools={toolItems} />
                           ),
                       }
-                    : conversationView === 'next'
-                      ? { content: <NextRequestView chatId={chatId} /> }
-                      : {})}
+                    : conversationView === 'debug'
+                      ? {
+                            // debug：按 trace 的 span 父子关系看事件流（一棵树）—— 与执行看同一份 span
+                            content: <TraceTree chatId={chatId} />,
+                        }
+                      : conversationView === 'next'
+                        ? { content: <NextRequestView chatId={chatId} /> }
+                        : {})}
                 {...(state.error !== undefined && state.error !== ''
                     ? { top: <ErrorBar error={state.error} onRetry={conversation.reload} /> }
                     : {})}

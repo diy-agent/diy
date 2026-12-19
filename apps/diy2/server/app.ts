@@ -2822,13 +2822,16 @@ export async function createDiy2App(opts: {
                 },
                 nextRequest: async ({ input }) => {
                     const actor = requireBot(input.id);
-                    const estimate = await actor.nextRequestEstimate();
+                    const draft = input.draft?.trim() ?? '';
+                    // 基线 = 当前上下文（已含上一轮回复，不含下一步增量 / 草稿）；next = 基线 + 下一步增量 + 草稿
+                    const baseline = await actor.nextRequestEstimate({ includeDelta: false });
+                    const estimate = await actor.nextRequestEstimate(draft === '' ? {} : { draftText: draft });
                     const bot = actor.bot();
                     return nextRequestPreview({
-                        home: config.home,
                         chatId: input.id,
                         ...(bot === undefined ? {} : { botId: bot.id }),
                         estimate,
+                        baseline,
                     });
                 },
                 /**

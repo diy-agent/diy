@@ -1,42 +1,10 @@
-// code-lines.ts —— 文本 → **行模型**（给「编辑器质感」的展示用）。
+// code-lines.ts —— 按 YAML 缩进层级折叠的纯函数（2 空格 = 1 级）。
 //
-// ── 为什么要有它（用户 2026-12-10）──
-//   「这些本质是 yaml，请用 yaml 编辑器格式化……我需要观测文本内容，需要编辑器的质量」
-//   原来正文是一坨 `<pre>` 原文：44KB 的 system 铺进去看不出层级，也找不到「哪一节是哪个键」。
-//   但我们要的**不是**重新排版 —— 把模型真正收到的文本改写一遍，观测就不诚实了
-//   （用户要看的是「实际发了什么」）。所以这里只做一件小事：**逐行加元信息**
-//   （缩进层级 / 是否可折叠 / 这一行是键还是值还是注释），原文一个字不动。
-//
-// ── 为什么不用 js-yaml 解析 ──
-//   两件事：① 要解析的那段不一定是完整 YAML（历史老消息 / 工具输出 / 原文 JSON 都在这一屏），
-//   整篇 parse 会抛；② 解析再序列化会重排键序、改引号风格 —— 那就不是「实际发出去的文本」了。
-//   行首结构推导对「观测」这个用途足够了，而且永远不会因为格式怪一点就整段报错。
+// 2026-12-18 换 CodeMirror 6 之后，行渲染 / 折叠状态 / diff 都交给编辑器；
+// 这里只保留「展开 N 层」需要的最纯计算：缩进层次 → 该折起哪些行、折到哪一行。
 
-/** 一行的分类（只影响配色，不影响内容） */
-export type CodeLineKind = 'key' | 'value' | 'comment' | 'blank' | 'prose';
-
-export interface CodeLine {
-    /** 1 起的行号（展示用；也是折叠/展开的键） */
-    readonly no: number;
-    /** 缩进层级（2 空格 = 1 级，制表符算 1 级；取整，不做美化） */
-    readonly depth: number;
-    /**
-     * **原行**（含前导空白）。
-     *
-     * 为什么保留缩进而不是 strip 掉再靠 CSS 补：缩进就是 YAML 的结构，
-     * 用 `padding-left` 补的话**一复制就全丢**（实测：粘出来的 `help:` 与 `about:` 平级），
-     * 而这一屏的用途恰恰是「把它拷出去对照」。空格是真字符，复制走得了。
-     */
-    readonly text: string;
-    readonly kind: CodeLineKind;
-    /** 能折叠：后面还有更深缩进的行 */
-    readonly foldable: boolean;
-}
-
-/** `key:` / `- key:` / `"quoted key":` —— YAML 里最像「键」的几种行首 */
-const KEY_RE = /^\s*(-\s+)?("[^"]*"|'[^']*'|[\w.$/-]+)\s*:(\s|$)/;
-
-function depthOf(line: string): number {
+/** 缩进层次（2 空格 = 1 级；制表符算 1 级；不做美化） */
+export function lineDepthOf(line: string): number {
     const match = /^[ \t]*/.exec(line);
     const head = match?.[0] ?? '';
     let depth = 0;
@@ -44,71 +12,41 @@ function depthOf(line: string): number {
     return Math.floor(depth);
 }
 
-function kindOf(line: string): CodeLineKind {
-    const trimmed = line.trim();
-    if (trimmed === '') return 'blank';
-    if (trimmed.startsWith('#')) return 'comment';
-    if (KEY_RE.test(line)) return 'key';
-    // 一层里的「- 值」或普通文本：都当值/prose，配色一样，分开只为以后能扩展
-    if (/^\s*-(\s|$)/.test(line)) return 'value';
-    return 'prose';
+export interface FoldStop {
+    /** 折叠起点行（0 起） */
+    readonly index: number;
+    /** 这棵子树最后一个更深缩进行（0 起；中间空行不算子行） */
+    readonly lastChildIndex: number;
 }
 
 /**
- * 文本 → 行。**不重排、不转义、不丢行**（末尾换行不额外造一行空行）。
+ * 展开到第 `level` 层时要折起的最外层折叠点。
  *
- * 折叠判定看「下一行比这一行更深」—— 空行不参与（空行后面接缩进内容不算这一行有子级）。
+ * `level` = 最多可见的缩进层次（0 = 只露顶层键）；只取最外层折叠点（避免嵌套范围重叠），
+ * 折叠后被盖住的子行不再单独产出。`level` 大于等于最大层次时返回 `[]`（全展开）。
  */
-export function codeLinesOf(text: string): CodeLine[] {
-    const raw = text === '' ? [] : text.replace(/\r\n/g, '\n').split('\n');
-    const lines: CodeLine[] = raw.map((line, index) => ({
-        no: index + 1,
-        depth: depthOf(line),
-        text: line,
-        kind: kindOf(line),
-        foldable: false,
-    }));
+export function topFoldStopsOfLines(lines: readonly string[], level: number): FoldStop[] {
+    const depths = lines.map((line) => (line.trim() === '' ? -1 : lineDepthOf(line)));
+    const stops: FoldStop[] = [];
+    let coveredDepth: number | undefined;
     for (let index = 0; index < lines.length; index += 1) {
-        const current = lines[index]!;
-        const next = lines[index + 1];
-        if (current.kind === 'blank' || next === undefined || next.kind === 'blank') continue;
-        if (next.depth > current.depth) {
-            lines[index] = { ...current, foldable: true };
+        const depth = depths[index]!;
+        if (depth < 0) continue;
+        if (coveredDepth !== undefined) {
+            if (depth > coveredDepth) continue;
+            coveredDepth = undefined;
         }
-    }
-    return lines;
-}
-
-/**
- * 折叠后仍要显示的行（`collapsed` 是「被折起来的那些行号」）。
- *
- * 规则：某行被折叠后，它后面**所有更深的行**都跟着藏起来，直到回到同级或更浅。
- */
-export function visibleLines(lines: readonly CodeLine[], collapsed: ReadonlySet<number>): CodeLine[] {
-    const out: CodeLine[] = [];
-    let hiddenDepth: number | undefined;
-    for (const line of lines) {
-        if (hiddenDepth !== undefined) {
-            if (line.kind === 'blank' || line.depth > hiddenDepth) continue;
-            hiddenDepth = undefined;
+        if (depth < level) continue;
+        let lastChildIndex = -1;
+        for (let next = index + 1; next < depths.length; next += 1) {
+            const nextDepth = depths[next]!;
+            if (nextDepth < 0) continue;
+            if (nextDepth <= depth) break;
+            lastChildIndex = next;
         }
-        out.push(line);
-        if (collapsed.has(line.no) && line.foldable) hiddenDepth = line.depth;
+        if (lastChildIndex < 0) continue;
+        stops.push({ index, lastChildIndex });
+        coveredDepth = depth;
     }
-    return out;
-}
-
-/** 被折起来的行数（折叠标上显示 `+N`，不然人不知道藏了多少） */
-export function hiddenCountOf(lines: readonly CodeLine[], line: CodeLine): number {
-    if (!line.foldable) return 0;
-    const index = lines.findIndex((item) => item.no === line.no);
-    if (index < 0) return 0;
-    let count = 0;
-    for (let next = index + 1; next < lines.length; next += 1) {
-        const item = lines[next]!;
-        if (item.kind === 'blank') continue;
-        if (item.depth <= line.depth) break;
-        count += 1;
-    }
-    return count;
+    return stops;
 }

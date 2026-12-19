@@ -1730,12 +1730,10 @@ export interface NextRequestPreview {
     readonly modelKey?: string;
     /** 正在跑一轮（此时 next 是当前轮下一步的预估；false = 下一轮首步） */
     readonly running: boolean;
-    /** 预估的下一次请求全文（pretty JSON，可直接文本 diff） */
+    /** 预估的下一次请求全文（pretty JSON，含下一步变量增量与输入框草稿） */
     readonly next: { readonly text: string };
-    /** 上一次实际请求全文（内容仓最新一轮最后一步）；没有记录时缺席并给 note */
+    /** 基线全文：当前上下文（上一轮结束时，已含上次 assistant 回复；不含下一步增量与草稿） */
     readonly previous?: {
-        readonly turnId: string;
-        readonly seq: number;
         readonly at: string;
         readonly text: string;
     };

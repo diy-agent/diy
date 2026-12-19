@@ -78,6 +78,7 @@ export { Sidebar } from './components/Sidebar';
 export { ChatMenu, chatMenuItems, SurfaceTabs } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
 export { TraceLedger } from './components/TraceLedger';
+export { TraceTree } from './components/TraceTree';
 // 工作流页要嵌一段「这个 chat 的对话」：直接复用同一份 shadcn 面，不另写一套消息流
 export { ShadcnSurface } from './surfaces/shadcn/Surface';
 export { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';

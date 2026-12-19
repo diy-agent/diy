@@ -24,7 +24,7 @@
 //   · 表格能按耗时 / token / 花费 / 体量排 —— 「这一轮时间都去哪了」不用逐个点开；
 //   · 抽屉是**覆盖**：读详情时表的列不重新折行，关掉就回到原处。
 
-import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -124,7 +124,7 @@ function kb(bytes: number | undefined): string {
     return `${String(bytes)}B`;
 }
 
-function usd(value: unknown): string | undefined {
+export function usd(value: unknown): string | undefined {
     if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
     return value >= 0.01 ? `$${value.toFixed(3)}` : `$${value.toFixed(5)}`;
 }
@@ -133,7 +133,7 @@ const num = (value: unknown): number | undefined => (typeof value === 'number' ?
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 /** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
-type RowKind = 'turn' | 'user' | 'request' | 'tool' | 'compact';
+export type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact' | 'step';
 
 /**
  * 一条账本记录。
@@ -141,7 +141,7 @@ type RowKind = 'turn' | 'user' | 'request' | 'tool' | 'compact';
  * `kind` 不直接等于 span 名：**一次 `diy2.llm.request` 就是人眼里的一行「模型请求」**，
  * 而不是「llm span + 它的 8 个属性」。把 span 翻译成人话是这一层的职责。
  */
-interface LedgerRow {
+export interface LedgerRow {
     kind: RowKind;
     /** 主标题（人话） */
     title: string;
@@ -180,7 +180,7 @@ interface LedgerRow {
  * 字节 / 条数来自 span；system 靠 `system_hash`（内容关时也算真指纹，见 llm-content 的修正）；
  * 工具靠 `tools_bytes` + 名单。**判不出就写「未知」** —— 不说成「未变」。
  */
-function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): string {
+export function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): string {
     if (previous === undefined) {
         // 第一次请求：说它**带上了什么**（用户 2026-12-10：「第一行不能是空的」）
         const attrs = current.attrs ?? {};
@@ -235,7 +235,7 @@ function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): st
 }
 
 /** 一次模型请求 → 一行 */
-function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
+export function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
     const attrs = span.attrs ?? {};
     const metrics: { key: string; text: string }[] = [];
     const model = str(attrs['gen_ai.request.model']);
@@ -278,9 +278,20 @@ function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
 function requestRowOfDb(
     request: TurnRequestView,
     span: RecentSpan | undefined,
-    requestIndex: number,
+    requestIndex: number | undefined,
 ): LedgerRow {
-    const attrs = span?.attrs ?? {};
+    // 看图请求（vision）没有 `diy2.llm.request` span（它是 read_image 工具里的一次无历史子调用）：
+    // span 缺的 token 两列从 DB 行补上 —— 不然表格的 tok 入/出 / 概览就只剩 `—`。
+    const spanAttrs = span?.attrs ?? {};
+    const attrs: Record<string, unknown> = {
+        ...spanAttrs,
+        ...(spanAttrs['gen_ai.usage.input_tokens'] === undefined
+            ? { 'gen_ai.usage.input_tokens': request.inputTokens }
+            : {}),
+        ...(spanAttrs['gen_ai.usage.output_tokens'] === undefined
+            ? { 'gen_ai.usage.output_tokens': request.outputTokens }
+            : {}),
+    };
     const metrics: { key: string; text: string }[] = [];
     metrics.push({ key: 'tok', text: `${String(request.inputTokens)}→${String(request.outputTokens)}` });
     const cost = usd(request.cost);
@@ -301,17 +312,14 @@ function requestRowOfDb(
     if (thinkChars !== undefined && thinkChars > 0) metrics.push({ key: '思考', text: `${String(thinkChars)} 字` });
 
     const rawModel = request.modelKey ?? str(attrs['gen_ai.request.model']);
-    const subtitle =
-        request.kind === 'vision'
-            ? rawModel === undefined
-                ? 'vision'
-                : `vision · ${rawModel}`
-            : rawModel;
+    // 看图请求（vision）= read_image 工具里的一次子调用，不进主请求序列：
+    // 单独一类 `vision`（表格里有自己的标签色与筛选项、步号列 `—`），不冒充模型请求。
+    const vision = request.kind === 'vision';
     const durationMs = request.durationMs ?? span?.duration_ms;
     return {
-        kind: 'request',
-        title: '模型请求',
-        ...(subtitle === undefined ? {} : { subtitle }),
+        kind: vision ? 'vision' : 'request',
+        title: vision ? '看图请求' : '模型请求',
+        ...(rawModel === undefined ? {} : { subtitle: rawModel }),
         at: new Date(request.at).toISOString(),
         ...(durationMs === undefined ? {} : { durationMs }),
         failed: request.status === 'error' || span?.status === 'error',
@@ -411,12 +419,12 @@ export function toolRowOf(span: RecentSpan): LedgerRow {
  * 没越线时它什么都没做 —— 真机上一轮 4 行里有一行是「压缩 194ms 压前 0 条 结果 skipped」，
  * 零信息却占了一行。真正发生了压缩（改了上下文）才是要醒目的事。
  */
-function isNoopCompact(span: RecentSpan): boolean {
+export function isNoopCompact(span: RecentSpan): boolean {
     const outcome = str(span.attrs?.['diy2.compact.outcome']);
     return outcome === 'skipped' || outcome === 'skipped-no-gain';
 }
 
-function compactRowOf(span: RecentSpan): LedgerRow {
+export function compactRowOf(span: RecentSpan): LedgerRow {
     const attrs = span.attrs ?? {};
     const before = num(attrs['diy2.compact.before.entries']);
     const after = num(attrs['diy2.compact.after.entries']);
@@ -441,7 +449,7 @@ function compactRowOf(span: RecentSpan): LedgerRow {
 }
 
 /** 一轮的账本 */
-interface LedgerTurn {
+export interface LedgerTurn {
     turnId: string;
     /** 这一轮的起点（`diy2.turn` 的开始时间）；缺 turn span 时退回最早一条 */
     at: string;
@@ -500,6 +508,37 @@ function toolRowOfItem(item: ToolItemView): LedgerRow {
     };
 }
 
+/**
+ * 视觉看图请求（`diy2.vision.request` span）→ 一行。
+ *
+ * 2026-12-19 口径 A（外部 trace 拥有数据）：看图请求也有自己的 span（挂在 `diy2.tool.read_image` 下，
+ * 带 model / tok / cost / 耗时 / 结束原因）—— 执行表也直接读它成行，不再依赖 DB 反向拼。
+ */
+export function visionRowOf(span: RecentSpan): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const metrics: { key: string; text: string }[] = [];
+    const tokensIn = num(attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(attrs['gen_ai.usage.output_tokens']);
+    if (tokensIn !== undefined) metrics.push({ key: 'tok', text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
+    const cost = usd(attrs['gen_ai.usage.cost']);
+    if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
+    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
+    const finish = str(attrs['diy2.llm.finish_reason']);
+    if (finish !== undefined) metrics.push({ key: '结束', text: finish });
+    const model = str(attrs['gen_ai.request.model']) ?? str(attrs['diy2.llm.model']);
+    return {
+        kind: 'vision',
+        title: '看图请求',
+        ...(model === undefined ? {} : { subtitle: model }),
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === 'error',
+        metrics,
+        attrs,
+    };
+}
+
 export function buildLedger(
     spans: readonly RecentSpan[],
     prompts?: Record<string, string>,
@@ -525,40 +564,50 @@ export function buildLedger(
     for (const turnId of turnIds) {
         const list = byTurn.get(turnId) ?? [];
         const dbRequests = [...(requestsByTurn.get(turnId) ?? [])].sort((a, b) => a.at - b.at || a.id - b.id);
-        const useDbRequests = dbRequests.length > 0;
         const turnSpan = list.find((span) => span.name === 'diy2.turn');
         const rows: LedgerRow[] = [];
         // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
         // 否则「点第 2 次请求」会拿到第 1 次的 system。
         const ordered = [...list].sort((a, b) => a.at.localeCompare(b.at));
+        // **口径 A（2026-12-19）**：结构/请求行主读 span（含 `diy2.vision.request`）；
+        // 只有这一轮根本没任何请求 span（trace 轮转 / 盘被清 / 历史旧轮）才回退 DB 请求账。
+        const hasRequestSpans = ordered.some(
+            (span) => span.name === 'diy2.llm.request' || span.name === 'diy2.vision.request',
+        );
+        const useDbRequests = !hasRequestSpans && dbRequests.length > 0;
         let requestIndex = 0;
         let previousRequest: RecentSpan | undefined;
         for (const span of ordered) {
             if (span.name === 'diy2.llm.request') {
-                // DB 请求账存在时请求行以它为主（下面统一加）；老轮次没有行才回退到 span
                 if (useDbRequests) continue;
                 const row = requestRowOf(span, ++requestIndex);
                 row.deltaBadge = deltaBadgeOf(previousRequest, span);
                 previousRequest = span;
                 rows.push(row);
+            } else if (span.name === 'diy2.vision.request') {
+                if (useDbRequests) continue;
+                rows.push(visionRowOf(span));
             } else if (span.name.startsWith('diy2.tool.')) rows.push(toolRowOf(span));
             else if (span.name === 'diy2.compact') {
                 if (!isNoopCompact(span)) rows.push(compactRowOf(span));
             }
         }
         if (useDbRequests) {
-            // trace span 只按发生顺序配对补「重详情 / 增量徽标」——请求行本身的
-            // tok / 花费 / 耗时 / 结束原因是 DB 真源（不依赖 trace 是否还在环里）。
+            // 无 span 请求的旧轮：光靠 DB 请求账画整轮（tok / 花费 / 耗时 / 结束原因是 DB 真源）。
             const llmSpans = ordered.filter((span) => span.name === 'diy2.llm.request');
-            for (let index = 0; index < dbRequests.length; index += 1) {
-                const request = dbRequests[index]!;
-                const span = llmSpans[index];
-                const row = requestRowOfDb(request, span, index + 1);
-                if (span !== undefined) {
-                    const previousSpan = index > 0 ? llmSpans[index - 1] : undefined;
-                    if (index === 0 || previousSpan !== undefined) {
-                        row.deltaBadge = deltaBadgeOf(index === 0 ? undefined : previousSpan, span);
-                    }
+            // 序号只给**主请求**（kind=main）：`vision`（看图）是辅助请求，不进模型请求序列 ——
+            // 既没有 `diy2.llm.request` span，也没有内容仓正文（seq 是主请求的 1..N）。
+            // 以前拿 DB 行索引当序号，中间多一条 vision 就把后面全错位一位：
+            // 最后一主请求变成「第 23 次」，inspect/内容仓只有 22 次 → 「trace 里没有…」。
+            let mainIndex = 0;
+            for (const request of dbRequests) {
+                const isMain = request.kind !== 'vision';
+                const span = isMain ? llmSpans[mainIndex] : undefined;
+                if (isMain) mainIndex += 1;
+                const row = requestRowOfDb(request, span, isMain ? mainIndex : undefined);
+                if (isMain && span !== undefined) {
+                    const previousSpan = mainIndex > 1 ? llmSpans[mainIndex - 2] : undefined;
+                    row.deltaBadge = deltaBadgeOf(previousSpan, span);
                 }
                 rows.push(row);
             }
@@ -622,9 +671,11 @@ export function buildLedger(
 }
 
 /** 种类 → 标签配色（只用语义色，见 DESIGN） */
-function tagClassOf(kind: RowKind): string {
+export function tagClassOf(kind: RowKind): string {
     if (kind === 'user') return 'bg-accent text-foreground';
     if (kind === 'request') return 'bg-primary/10 text-primary';
+    // 看图请求是辅助调用，不上调色板色（DESIGN 只给四档状态色）：用淡墨 + 自己的文字
+    if (kind === 'vision') return 'bg-muted text-muted-foreground';
     if (kind === 'tool') return 'bg-amber/10 text-amber';
     if (kind === 'compact') return 'bg-muted text-muted-foreground';
     return 'bg-muted text-foreground';
@@ -720,7 +771,7 @@ function AttrList({ attrs }: { attrs: Record<string, unknown> }): React.JSX.Elem
         () => yamlOfValue(Object.fromEntries(Object.entries(attrs).filter(([key]) => !key.startsWith('session.')))),
         [attrs],
     );
-    return <CodePane text={yaml} empty="（这一步没有属性）" />;
+    return <CodePane text={yaml} empty="（这一步没有属性）" yaml />;
 }
 
 /**
@@ -744,11 +795,17 @@ const PANE_LABEL: Record<PaneId, string> = {
     callOutput: '结果',
 };
 
-function panesOf(kind: RowKind): PaneId[] {
+function panesOf(row: { kind: RowKind; requestIndex?: number | undefined }): PaneId[] {
     // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」——
     // 原来是「输入」页签里再一排二级切换，多占一行高度；现在平级页签。
-    if (kind === 'request') return ['overview', 'sections', 'diff', 'full', 'bytes', 'output'];
-    if (kind === 'tool') return ['overview', 'callInput', 'callOutput'];
+    //
+    // `requestIndex` 缺省 = 辅助请求（看图 vision）：它不进主请求序列，没有内容仓正文，
+    // 也没有 inspect 详情 —— 只给概览，不挂全文 / 差异页签（否则会指错一步）。
+    if (row.kind === 'request') {
+        if (row.requestIndex === undefined) return ['overview'];
+        return ['overview', 'sections', 'diff', 'full', 'bytes', 'output'];
+    }
+    if (row.kind === 'tool') return ['overview', 'callInput', 'callOutput'];
     return ['overview'];
 }
 
@@ -1144,7 +1201,7 @@ function SystemReconcile({
                 </button>
             </div>
             {!open || rawSystem === undefined || localSystem === undefined ? null : (
-                <SideBySideDiff before={localSystem} after={rawSystem} height="max-h-96" />
+                <SideBySideDiff before={localSystem} after={rawSystem} height="max-h-96" yaml />
             )}
         </div>
     );
@@ -1161,24 +1218,25 @@ function SystemReconcile({
 function RequestDiffBody({
     raw,
     previousRaw,
+    hasPrevious,
     detail,
-    previousSeq,
 }: {
     raw: { data?: RawRequestView; reason?: string };
     previousRaw: { data?: RawRequestView; reason?: string };
+    /** 有没有上一步请求可以比较（同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次） */
+    hasPrevious: boolean;
     detail: InspectRequestView | undefined;
-    previousSeq: number | undefined;
 }): React.JSX.Element {
     if (raw.reason !== undefined) return <div className="py-1 text-xs text-muted-foreground">{raw.reason}</div>;
     if (raw.data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
     // 有上一步时，上一步的正文也拉一次：两者都到齐再 diff（否则会先闪一帧单栏）
-    const expectPrevious = previousSeq !== undefined && previousSeq >= 2;
+    const expectPrevious = hasPrevious;
     if (expectPrevious && previousRaw.data === undefined && previousRaw.reason === undefined) {
         return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
     }
     const shape = shapeOfRawBody(raw.data.body);
     return (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex h-full min-h-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                 <span>
                     {raw.data.method} {raw.data.url}
@@ -1202,30 +1260,47 @@ function RequestDiffBody({
                     上一步正文拿不到（{previousRaw.reason}），下面只显示本步全文。
                 </div>
             ) : null}
+            {hasPrevious ? null : (
+                <div className="text-xs text-muted-foreground">
+                    这是这个会话的第一次模型请求，没有上一步可比较，下面显示本步全文。
+                </div>
+            )}
             <EditorDiff
                 before={previousRaw.data?.body}
                 after={raw.data.body}
                 format={YAML_DIFF_FORMAT}
-                height="max-h-112"
+                height="min-h-0 flex-1"
                 empty="（请求体是空的）"
             />
         </div>
     );
 }
 
-function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.JSX.Element {
-    const panes = panesOf(row.kind);
+export function RowDetail({
+    row,
+    turnId,
+    previousRequest,
+}: {
+    row: LedgerRow;
+    turnId: string;
+    /** 上一步模型请求（差异页签的基线）：同轮前一次；本步是这一轮第 1 次时退到上一轮最后一次 */
+    previousRequest: { turnId: string; seq: number } | undefined;
+}): React.JSX.Element {
+    const panes = panesOf(row);
     // 首屏「差异」（用户 2026-12-10）：选中一个模型请求就该直接看到「比上一步多了什么」
-    const [pane, setPane] = React.useState<PaneId>(row.kind === 'request' ? 'diff' : 'overview');
+    const [pane, setPane] = React.useState<PaneId>(panes.includes('diff') ? 'diff' : 'overview');
     // 只有需要全文的页签才拉 —— 「概览」不该为了一次展开去读几十 MB 文件
     // `diff` 也要 inspect：原件里的 system 要拿本机那份来对账（u49）
     const needsInspect = pane === 'diff' || pane === 'full' || pane === 'bytes';
     const { data, error } = useTurnInspect(turnId, needsInspect && row.kind === 'request');
     const detail = row.requestIndex === undefined ? undefined : data?.requests[row.requestIndex - 1];
     const raw = useRawRequest(turnId, row.requestIndex, pane === 'diff' && row.kind === 'request');
-    // 上一步的请求正文做并排 diff（同轮前一次请求；seq 1 没有上一步）
-    const previousSeq = row.requestIndex === undefined || row.requestIndex < 2 ? undefined : row.requestIndex - 1;
-    const previousRaw = useRawRequest(turnId, previousSeq, pane === 'diff' && row.kind === 'request');
+    // 上一步请求的正文做并排 diff（同轮前一次；本步是这一轮第 1 次时是上一轮最后一次）
+    const previousRaw = useRawRequest(
+        previousRequest?.turnId ?? turnId,
+        previousRequest?.seq,
+        pane === 'diff' && row.kind === 'request',
+    );
 
     const bodyOf = (): React.JSX.Element => {
         if (pane === 'overview') return <AttrList attrs={row.attrs} />;
@@ -1251,15 +1326,8 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                 />
             );
         }
-        if (error !== undefined) return <div className="py-1 text-xs text-destructive">{error}</div>;
-        if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
-        if (detail === undefined) {
-            return (
-                <div className="py-1 text-xs text-muted-foreground">
-                    trace 里没有这一轮的第 {String(row.requestIndex)} 次请求（落盘可能已轮转掉）。
-                </div>
-            );
-        }
+        // 「差异」页签的正文走内容仓（`raw` / `previousRaw`，按 turnId+seq），**不依赖 inspect** ——
+        // inspect 只是拿去对账 system；它读不到（trace 轮转 / 落盘丢）时照样把 diff 画出来。
         // 2026-12-10 用户：「差异和全量升级到顶部 tab 分开吧，嵌套太占地方」；
         // 2026-12-17：「差异」+「原始」合并成一个 tab（u60）
         if (pane === 'diff') {
@@ -1267,9 +1335,18 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                 <RequestDiffBody
                     raw={raw}
                     previousRaw={previousRaw}
+                    hasPrevious={previousRequest !== undefined}
                     detail={detail}
-                    previousSeq={row.requestIndex}
                 />
+            );
+        }
+        if (error !== undefined) return <div className="py-1 text-xs text-destructive">{error}</div>;
+        if (data === undefined) return <div className="py-1 text-xs text-muted-foreground">读取中…</div>;
+        if (detail === undefined) {
+            return (
+                <div className="py-1 text-xs text-muted-foreground">
+                    trace 里没有这一轮的第 {String(row.requestIndex)} 次请求（落盘可能已轮转掉）。
+                </div>
             );
         }
         if (pane === 'bytes') return <BytesBody detail={detail} />;
@@ -1323,7 +1400,17 @@ function RowDetail({ row, turnId }: { row: LedgerRow; turnId: string }): React.J
                     ))}
                 </div>
             ) : null}
-            <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{bodyOf()}</div>
+            {/* 「差异」页签的编辑器要自己撑满并内部滚（外面不能再 overflow-auto，否则高度是内容高度、
+                编辑器不会滚）；其余页签仍是整页滚动 */}
+            <div
+                className={
+                    pane === 'diff'
+                        ? 'flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-2'
+                        : 'min-h-0 flex-1 overflow-auto px-3 py-2'
+                }
+            >
+                {bodyOf()}
+            </div>
         </div>
     );
 }
@@ -1363,6 +1450,33 @@ export function keyOfEntry(entry: LedgerEntry): string {
     return `${entry.turnId}#${String(entry.rowIndex)}`;
 }
 
+/**
+ * 「差异」页签的**上一步请求**（基线）：同轮前一次请求；
+ * 本步是这一轮的第 1 次时，退到上一轮（更老的那一轮）最后一次请求 ——
+ * 否则一轮只发一次请求的对话里，差异页永远只有单栏、没有比较。
+ * `turns` 是**新→旧**（与 `ledgerEntriesOf` 同一份输入）。
+ */
+export function previousRequestOf(
+    turns: readonly LedgerTurn[],
+    turnId: string,
+    row: LedgerRow,
+): { turnId: string; seq: number } | undefined {
+    if (row.kind !== 'request' || row.requestIndex === undefined) return undefined;
+    const at = turns.findIndex((turn) => turn.turnId === turnId);
+    if (at < 0) return undefined;
+    if (row.requestIndex >= 2) return { turnId, seq: row.requestIndex - 1 };
+    for (let index = at + 1; index < turns.length; index += 1) {
+        const older = turns[index]!;
+        let last: number | undefined;
+        for (const candidate of older.rows) {
+            if (candidate.kind !== 'request' || candidate.requestIndex === undefined) continue;
+            if (last === undefined || candidate.requestIndex > last) last = candidate.requestIndex;
+        }
+        if (last !== undefined) return { turnId: older.turnId, seq: last };
+    }
+    return undefined;
+}
+
 /** 轮（新→旧）→ 表格行（老→新，轮内按发生顺序） */
 export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
     const entries: LedgerEntry[] = [];
@@ -1374,11 +1488,12 @@ export function ledgerEntriesOf(turns: readonly LedgerTurn[]): LedgerEntry[] {
         // 轮首那条压缩还没进任何一步 → 不给序号（界面显示 `—`），比硬凑一个 0 诚实。
         let step = 0;
         turn.rows.forEach((row, rowIndex) => {
+            // 步 = 第几次主模型请求；看图请求（vision）是工具里的辅助调用，不占步号
             if (row.kind === 'request') step += 1;
             entries.push({
                 turnId: turn.turnId,
                 turnNumber,
-                ...(step === 0 ? {} : { stepNumber: step }),
+                ...(step === 0 || row.kind === 'vision' ? {} : { stepNumber: step }),
                 ...(turn.durationMs === undefined ? {} : { turnDurationMs: turn.durationMs }),
                 rowIndex,
                 row,
@@ -1462,12 +1577,15 @@ export const ROW_KIND_LABEL: Record<RowKind, string> = {
     // 用户发言不是 span（e98）：从正文仓读第 1 步的第一条 user 消息，读不到就不给这一行
     user: '用户发言',
     request: '模型请求',
+    vision: '看图请求',
     tool: '工具',
     compact: '压缩',
+    // debug 树表的 step 节点（执行表不展示它，只在这里用）
+    step: '步骤',
 };
 
 /** chip 的顺序 = 发生频率从高到低（人最常想只看模型请求） */
-const KIND_ORDER: readonly RowKind[] = ['request', 'tool', 'user', 'compact', 'turn'];
+const KIND_ORDER: readonly RowKind[] = ['request', 'vision', 'tool', 'user', 'compact', 'turn'];
 
 /**
  * 按行类型过滤（u92，用户 2026-12-12：「可以勾选多种事件类型，比如压缩和模型请求，
@@ -1556,38 +1674,41 @@ export function nextSelection(current: string | null, key: string): string | nul
  * 不同窗口宽度下列都不一样；表头与单元格各写一份可见性还会错位（真机踩过：表头藏了、格子还在）。
  * 现在：列名固定、列全在，容器装不下就整张表横向滚（外层 `overflow-x-auto`）。
  */
-interface LedgerColumn {
+export interface LedgerColumn {
+    /** 稳定 id（列宽状态 / 拖拽 / 紧凑列宽都用它，不靠 label） */
+    readonly id: string;
     /** 可排序列才有 key；「类型」「内容」是纯展示列 */
     readonly key?: LedgerSortKey;
     readonly label: string;
     readonly align: 'left' | 'right';
     /** 这一列自己的类名（宽度 / 等宽数字 / 弱化色）；缺省按内容撑 */
     readonly className?: string;
-    /** 表头悬浮说明 —— 口径容易混的列（轮耗时 vs 耗时）必须写清 */
+    /** 表头悬浮说明 —— 口径容易混的列必须写清 */
     readonly hint?: string;
 }
 
-const COLUMNS: readonly LedgerColumn[] = [
-    { key: 'at', label: '时刻', align: 'left', className: 'tabular-nums text-muted-foreground' },
-    { key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
-    { key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
-    { label: '类型', align: 'left' },
-    { label: '内容', align: 'left', className: 'w-96 max-w-96' },
-    { key: 'input', label: 'tok 入', align: 'right', className: 'tabular-nums' },
-    { key: 'output', label: 'tok 出', align: 'right', className: 'tabular-nums' },
+/**
+ * 列顺序（2026-12-19 用户给定）：
+ *  类型 / 时间 / 轮 / 步 / 花费 / 内容 / tok 入 / tok 出 / 首字耗时 / 总耗时 / 字节数
+ *
+ * 与上一版的差别：类型拉到最前、花费提到内容前、换名（时刻→时间 / 首字→首字耗时 /
+ * 耗时→总耗时 / 体量→字节数），去掉「轮耗时」列（轮总时长仍在抽屉顶部与轮头行）。
+ */
+export const COLUMNS: readonly LedgerColumn[] = [
+    { id: 'type', label: '类型', align: 'left' },
+    { id: 'at', key: 'at', label: '时间', align: 'left', className: 'tabular-nums text-muted-foreground' },
+    { id: 'turn', key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
+    { id: 'step', key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
+    { id: 'cost', key: 'cost', label: '花费', align: 'right', className: 'tabular-nums' },
+    { id: 'content', label: '内容', align: 'left' },
+    { id: 'input', key: 'input', label: 'tok 入', align: 'right', className: 'tabular-nums' },
+    { id: 'output', key: 'output', label: 'tok 出', align: 'right', className: 'tabular-nums' },
+    { id: 'ttfb', key: 'ttfb', label: '首字耗时', align: 'right', className: 'tabular-nums', hint: '首字节延迟' },
+    { id: 'duration', key: 'duration', label: '总耗时', align: 'right', className: 'tabular-nums', hint: '这一行自己花了多久' },
     {
-        key: 'turnDuration',
-        label: '轮耗时',
-        align: 'right',
-        className: 'tabular-nums text-muted-foreground',
-        hint: '这一轮从开始到现在的总时长（同一轮每行一样）',
-    },
-    { key: 'duration', label: '耗时', align: 'right', className: 'tabular-nums', hint: '这一行自己花了多久' },
-    { key: 'cost', label: '花费', align: 'right', className: 'tabular-nums' },
-    { key: 'ttfb', label: '首字', align: 'right', className: 'tabular-nums', hint: '首字节延迟' },
-    {
+        id: 'bytes',
         key: 'bytes',
-        label: '体量',
+        label: '字节数',
         align: 'right',
         className: 'tabular-nums',
         hint: 'system + 工具 + 消息 三段之和',
@@ -1601,59 +1722,326 @@ const SORTABLE: readonly { key: LedgerSortKey; label: string }[] = COLUMNS.filte
 
 /** 给 aria-label / 排序按钮用的短名（每列都有） */
 const LABEL_OF: Record<LedgerSortKey, string> = {
-    at: '时刻',
+    at: '时间',
     turn: '轮',
     step: '步',
-    duration: '耗时',
+    duration: '总耗时',
     turnDuration: '轮耗时',
     input: 'tok 入',
     output: 'tok 出',
     cost: '花费',
-    ttfb: '首字',
-    bytes: '体量',
+    ttfb: '首字耗时',
+    bytes: '字节数',
 };
 
-function SortHead({
+/** 列宽表：列 id → 像素宽 */
+export type ColumnWidths = Readonly<Record<string, number>>;
+
+/** 缺省列宽（全部列都有，拖拽 / 紧凑模式都在这基础上改） */
+export const DEFAULT_COLUMN_WIDTHS: ColumnWidths = {
+    type: 128,
+    at: 84,
+    turn: 56,
+    step: 56,
+    cost: 92,
+    content: 360,
+    input: 92,
+    output: 92,
+    ttfb: 96,
+    duration: 92,
+    bytes: 96,
+};
+
+/** 宽度取不到时的兜底 */
+function widthOf(widths: ColumnWidths, column: LedgerColumn): number {
+    return widths[column.id] ?? DEFAULT_COLUMN_WIDTHS[column.id] ?? 80;
+}
+
+/** 整张表的总宽（colgroup 的 width 之和） */
+export function totalWidthOf(widths: ColumnWidths): number {
+    return COLUMNS.reduce((sum, column) => sum + widthOf(widths, column), 0);
+}
+
+/** 一列在紧凑模式下的最小宽度（表头 / 单元格文字量测 + 内边距） */
+export function compactColumnWidths(
+    entries: readonly LedgerEntry[],
+    options: { treeIndentPx?: number } = {},
+): ColumnWidths {
+    const widths: Record<string, number> = {};
+    for (const column of COLUMNS) {
+        let max = measureTextWidth(column.label) + 28;
+        for (const entry of entries) {
+            const text = columnTextOf(entry, column.id);
+            const extra = column.id === 'type' ? (options.treeIndentPx ?? 0) + 20 : 0;
+            max = Math.max(max, measureTextWidth(text) + 24 + extra);
+        }
+        widths[column.id] = Math.max(44, Math.ceil(max));
+    }
+    return widths;
+}
+
+let measureCanvas: CanvasRenderingContext2D | null | undefined;
+
+/** 量文字宽：浏览器里用 canvas（与正文同为 12px），测试环境（无 DOM）按字数估算 */
+function measureTextWidth(text: string): number {
+    if (measureCanvas === undefined) {
+        if (typeof document === 'undefined') measureCanvas = null;
+        else measureCanvas = document.createElement('canvas').getContext('2d');
+    }
+    if (measureCanvas === null || measureCanvas === undefined) return text.length * 7;
+    measureCanvas.font = '12px system-ui, sans-serif';
+    return measureCanvas.measureText(text).width;
+}
+
+/** 某一格要显示的文字（量宽 + 紧凑模式用；与 `LedgerCells` 同一套取值） */
+export function columnTextOf(entry: LedgerEntry, columnId: string): string {
+    const row = entry.row;
+    const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
+    const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
+    const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
+    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+        .map((name) => num(row.attrs[name]))
+        .filter((value): value is number => value !== undefined);
+    if (columnId === 'type') {
+        return `${row.title}${row.live === true ? ' 运行中' : ''}${row.failed ? ' 失败' : ''}`;
+    }
+    if (columnId === 'at') return time;
+    if (columnId === 'turn') return String(entry.turnNumber);
+    if (columnId === 'step') return entry.stepNumber === undefined ? '—' : String(entry.stepNumber);
+    if (columnId === 'cost') return metricOf('cost') ?? '—';
+    if (columnId === 'content') {
+        // 只按副标题量宽：增量徒标是次要信息（已被 truncate），算进去会把内容列撞得很宽（真机 738px）
+        return row.subtitle ?? '—';
+    }
+    if (columnId === 'input') return tokensIn === undefined ? '—' : String(tokensIn);
+    if (columnId === 'output') return tokensOut === undefined ? '—' : String(tokensOut);
+    if (columnId === 'ttfb') return metricOf('ttfb') ?? '—';
+    if (columnId === 'duration') return ms(row.durationMs);
+    if (columnId === 'bytes') {
+        return bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0));
+    }
+    return '';
+}
+
+/**
+ * 表头的一个单元格：排序按钮（可排序列）+ 右边缘的拖拽改宽手柄。
+ *
+ * 拖拽的宽度回调由外层给（`onWidthChange`）；不给就只有表头、不能拖（SSR / 测试）。
+ */
+function ColumnHead({
     column,
-    align,
-    hint,
+    width,
+    onWidthChange,
     sort,
     onSortChange,
 }: {
-    column: { key: LedgerSortKey; label: string };
-    align: 'left' | 'right';
-    hint?: string;
-    sort: LedgerSort;
-    onSortChange: (next: LedgerSort) => void;
+    column: LedgerColumn;
+    width: number;
+    onWidthChange?: (id: string, width: number) => void;
+    sort?: LedgerSort;
+    onSortChange?: (next: LedgerSort) => void;
 }): React.JSX.Element {
-    const active = sort.key === column.key;
-    // 点已排序的列 = 换方向；点别的列 = 换列并从升序开始（人的预期是「先小到大再反过来」）
+    const sortable = sort !== undefined && onSortChange !== undefined && column.key !== undefined;
+    const active = sortable && sort.key === column.key;
     const toggle = (): void => {
+        if (!sortable || sort === undefined || onSortChange === undefined || column.key === undefined) return;
         onSortChange(active ? { key: column.key, desc: !sort.desc } : { key: column.key, desc: false });
+    };
+    const onPointerDown = (event: React.PointerEvent<HTMLSpanElement>): void => {
+        if (onWidthChange === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const startX = event.clientX;
+        const startWidth = width;
+        const move = (e: PointerEvent): void => {
+            onWidthChange(column.id, Math.max(40, Math.round(startWidth + e.clientX - startX)));
+        };
+        const up = (): void => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', up);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
     };
     return (
         <TableHead
-            className={`${align === 'left' ? 'text-left' : 'text-right'} text-xs`}
-            aria-sort={active ? (sort.desc ? 'descending' : 'ascending') : 'none'}
+            style={{ width: `${String(width)}px` }}
+            className={`relative ${column.align === 'left' ? 'text-left' : 'text-right'} text-xs`}
+            aria-sort={sortable ? (active ? (sort?.desc === true ? 'descending' : 'ascending') : 'none') : undefined}
+            title={column.hint}
         >
-            <button
-                type="button"
-                onClick={toggle}
-                className={`inline-flex items-center gap-1 ${active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                title={`按${column.label}排序${hint === undefined ? '' : ` · ${hint}`}`}
-            >
-                {column.label}
-                {active ? (
-                    sort.desc ? (
-                        <ArrowDown className="size-3" />
+            {sortable ? (
+                <button
+                    type="button"
+                    onClick={toggle}
+                    className={`inline-flex items-center gap-1 ${active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                    title={`按${column.label}排序${column.hint === undefined ? '' : ` · ${column.hint}`}`}
+                >
+                    {column.label}
+                    {active ? (
+                        sort?.desc === true ? (
+                            <ArrowDown className="size-3" />
+                        ) : (
+                            <ArrowUp className="size-3" />
+                        )
                     ) : (
-                        <ArrowUp className="size-3" />
-                    )
-                ) : (
-                    <ChevronsUpDown className="size-3 opacity-40" />
-                )}
-            </button>
+                        <ChevronsUpDown className="size-3 opacity-40" />
+                    )}
+                </button>
+            ) : (
+                column.label
+            )}
+            {onWidthChange === undefined ? null : (
+                <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`拖动调整${column.label}列宽`}
+                    title="拖动改列宽"
+                    onPointerDown={onPointerDown}
+                    className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize touch-none select-none hover:bg-border"
+                />
+            )}
         </TableHead>
+    );
+}
+
+/** 表头（执行表与 debug 树表共用；给 sort 就有排序按钮，给 onWidthChange 就能拖拽改宽） */
+export function LedgerHead({
+    widths,
+    onWidthChange,
+    sort,
+    onSortChange,
+}: {
+    widths: ColumnWidths;
+    onWidthChange?: (id: string, width: number) => void;
+    sort?: LedgerSort;
+    onSortChange?: (next: LedgerSort) => void;
+}): React.JSX.Element {
+    return (
+        <TableHeader className="sticky top-0 z-10 bg-background">
+            <TableRow>
+                {COLUMNS.map((column) => (
+                    <ColumnHead
+                        key={column.id}
+                        column={column}
+                        width={widthOf(widths, column)}
+                        {...(onWidthChange === undefined ? {} : { onWidthChange })}
+                        {...(sort === undefined ? {} : { sort })}
+                        {...(onSortChange === undefined ? {} : { onSortChange })}
+                    />
+                ))}
+            </TableRow>
+        </TableHeader>
+    );
+}
+
+/** 配合 `table-fixed` 的 colgroup（列宽真的按 widths 走，不全靠内容撑） */
+export function LedgerColgroup({ widths }: { widths: ColumnWidths }): React.JSX.Element {
+    return (
+        <colgroup>
+            {COLUMNS.map((column) => (
+                <col key={column.id} style={{ width: `${String(widthOf(widths, column))}px` }} />
+            ))}
+        </colgroup>
+    );
+}
+
+/**
+ * 一行的 12 个单元格（列顺序 = `COLUMNS`）。
+ *
+ * 执行表与 debug 树表**共用这一份**（2026-12-19 用户：「把执行里的那些字段和数据也放到 debug 里」）——
+ * 两页各写一套单元格，列名 / 口径迟早对不上。树表只是多一个 `tree` 参数（缩进 + 折叠钮）。
+ */
+export function LedgerCells({
+    entry,
+    tree,
+}: {
+    entry: LedgerEntry;
+    tree?: {
+        depth: number;
+        hasChildren: boolean;
+        collapsed: boolean;
+        onToggle: () => void;
+    };
+}): React.JSX.Element {
+    const row = entry.row;
+    const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
+    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
+        .map((name) => num(row.attrs[name]))
+        .filter((value): value is number => value !== undefined);
+    const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
+    // tok 拆两列（用户 2026-12-12）：直读 attrs，不用原来那条 `入→出` 的拼串
+    const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
+    // 列顺序 = `COLUMNS`：类型 / 时间 / 轮 / 步 / 花费 / 内容 / tok 入 / tok 出 / 首字耗时 / 总耗时 / 字节数
+    return (
+        <>
+            <TableCell className="overflow-hidden">
+                <span
+                    className="flex items-center gap-1"
+                    style={tree === undefined ? undefined : { paddingLeft: `${String(tree.depth * 14)}px` }}
+                >
+                    {tree === undefined ? null : tree.hasChildren ? (
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="size-5 shrink-0"
+                            aria-label={tree.collapsed ? `展开 ${row.title}` : `折叠 ${row.title}`}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                tree.onToggle();
+                            }}
+                        >
+                            {tree.collapsed ? (
+                                <ChevronRight className="size-3" />
+                            ) : (
+                                <ChevronDown className="size-3" />
+                            )}
+                        </Button>
+                    ) : (
+                        <span className="inline-block size-5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className={`shrink-0 rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                    {row.live === true ? (
+                        <span className="ml-1 animate-pulse text-primary">运行中</span>
+                    ) : null}
+                    {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
+                </span>
+            </TableCell>
+            <TableCell className="overflow-hidden tabular-nums text-muted-foreground">{time}</TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">{entry.turnNumber}</TableCell>
+            {/* 步号 = 这一轮的第几次模型请求（轮首那条压缩还没进任何一步 → `—`，不硬凑 0） */}
+            <TableCell className="overflow-hidden text-right tabular-nums text-muted-foreground">
+                {entry.stepNumber === undefined ? '—' : entry.stepNumber}
+            </TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">{metricOf('cost') ?? '—'}</TableCell>
+            {/* 「内容」是有界的那一列：宽度由列宽控制（不靠 max-w 撑） */}
+            <TableCell className="overflow-hidden">
+                <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-muted-foreground">{row.subtitle ?? '—'}</span>
+                    {row.deltaBadge === undefined ? null : (
+                        <span className="shrink-0 truncate text-xs text-muted-foreground opacity-70">
+                            较上一步 {row.deltaBadge}
+                        </span>
+                    )}
+                </span>
+            </TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">
+                {tokensIn === undefined ? '—' : tokensIn}
+            </TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">
+                {tokensOut === undefined ? '—' : tokensOut}
+            </TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">{metricOf('ttfb') ?? '—'}</TableCell>
+            {/* 总耗时 = 这一行自己花了多久（轮总时长在抽屉顶部有） */}
+            <TableCell className="overflow-hidden text-right tabular-nums">{ms(row.durationMs)}</TableCell>
+            <TableCell className="overflow-hidden text-right tabular-nums">
+                {bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0))}
+            </TableCell>
+        </>
     );
 }
 
@@ -1670,14 +2058,6 @@ function LedgerTableRow({
     rowRef: (element: HTMLTableRowElement | null) => void;
 }): React.JSX.Element {
     const row = entry.row;
-    const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
-    const bytes = ['diy2.request.system_bytes', 'diy2.request.tools_bytes', 'diy2.request.messages_bytes']
-        .map((name) => num(row.attrs[name]))
-        .filter((value): value is number => value !== undefined);
-    const time = row.at.length >= 19 ? row.at.slice(11, 19) : row.at;
-    // tok 拆两列（用户 2026-12-12）：直读 attrs，不用原来那条 `入→出` 的拼串
-    const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
-    const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
     return (
         <TableRow
             ref={rowRef}
@@ -1693,41 +2073,7 @@ function LedgerTableRow({
             className="cursor-pointer text-xs"
             title={`${row.title}${row.subtitle === undefined ? '' : ` · ${row.subtitle}`} · ${entry.turnId}`}
         >
-            {/* 列顺序 = `COLUMNS`：时刻 / 轮 / 步 / 类型 / 内容 / tok 入 / tok 出 / 轮耗时 / 耗时 / 花费 / 首字 / 体量 */}
-            <TableCell className="tabular-nums text-muted-foreground">{time}</TableCell>
-            <TableCell className="text-right tabular-nums">{entry.turnNumber}</TableCell>
-            {/* 步号 = 这一轮的第几次模型请求（轮首那条压缩还没进任何一步 → `—`，不硬凑 0） */}
-            <TableCell className="text-right tabular-nums text-muted-foreground">
-                {entry.stepNumber === undefined ? '—' : entry.stepNumber}
-            </TableCell>
-            <TableCell>
-                <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
-                {row.live === true ? (
-                    <span className="ml-1 animate-pulse text-primary">运行中</span>
-                ) : null}
-                {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
-            </TableCell>
-            {/* 「内容」是有界的那一列（`w-96` = 24rem）：不给上限，一条长工具入参能把表撑到天边 */}
-            <TableCell className="max-w-96">
-                <span className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 truncate text-muted-foreground">{row.subtitle ?? '—'}</span>
-                    {row.deltaBadge === undefined ? null : (
-                        <span className="shrink-0 truncate text-xs text-muted-foreground opacity-70">
-                            较上一步 {row.deltaBadge}
-                        </span>
-                    )}
-                </span>
-            </TableCell>
-            <TableCell className="text-right tabular-nums">{tokensIn === undefined ? '—' : tokensIn}</TableCell>
-            <TableCell className="text-right tabular-nums">{tokensOut === undefined ? '—' : tokensOut}</TableCell>
-            {/* 轮耗时 = 这一轮的总时长（同一轮每行一样，弱化色）；耗时 = 这一行自己的 */}
-            <TableCell className="text-right tabular-nums text-muted-foreground">{ms(entry.turnDurationMs)}</TableCell>
-            <TableCell className="text-right tabular-nums">{ms(row.durationMs)}</TableCell>
-            <TableCell className="text-right tabular-nums">{metricOf('cost') ?? '—'}</TableCell>
-            <TableCell className="text-right tabular-nums">{metricOf('ttfb') ?? '—'}</TableCell>
-            <TableCell className="text-right tabular-nums">
-                {bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0))}
-            </TableCell>
+            <LedgerCells entry={entry} />
         </TableRow>
     );
 }
@@ -1740,6 +2086,8 @@ export function LedgerTable({
     selectedKey,
     onOpen,
     rowRefOf,
+    widths = DEFAULT_COLUMN_WIDTHS,
+    onWidthChange,
 }: {
     entries: readonly LedgerEntry[];
     sort: LedgerSort;
@@ -1747,36 +2095,25 @@ export function LedgerTable({
     selectedKey: string | null;
     onOpen: (key: string) => void;
     rowRefOf?: (key: string) => (element: HTMLTableRowElement | null) => void;
+    /** 列宽（拖拽 / 自动列宽都在这一份上改）；缺省 = `DEFAULT_COLUMN_WIDTHS` */
+    widths?: ColumnWidths;
+    onWidthChange?: (id: string, width: number) => void;
 }): React.JSX.Element {
     return (
-        // 装不下就横向滚（用户 2026-12-12「表格宽度过宽，给左右滚动条」）：
-        // 列不再逐档隐去，宽度交给这一条滚动条 —— 列名与数据永远一一对应，不会错位。
+        // 装不下就横向滚（用户 2026-12-12「表格宽度过宽，给左右滚动条」）
+        // 表是 `table-fixed` + colgroup：列宽由 widths 决定（2026-12-19 可拖拽改宽 / 自动列宽）。
         <div className="min-w-0 overflow-x-auto">
-            <Table className="min-w-max">
-                <TableHeader className="sticky top-0 z-10 bg-background">
-                    <TableRow>
-                        {COLUMNS.map((column) =>
-                            column.key === undefined ? (
-                                <TableHead
-                                    key={column.label}
-                                    className={`${column.align === 'left' ? 'text-left' : 'text-right'} text-xs`}
-                                    title={column.hint}
-                                >
-                                    {column.label}
-                                </TableHead>
-                            ) : (
-                                <SortHead
-                                    key={column.key}
-                                    column={{ key: column.key, label: column.label }}
-                                    align={column.align}
-                                    {...(column.hint === undefined ? {} : { hint: column.hint })}
-                                    sort={sort}
-                                    onSortChange={onSortChange}
-                                />
-                            ),
-                        )}
-                    </TableRow>
-                </TableHeader>
+            <Table
+                className="table-fixed"
+                style={{ width: `${String(totalWidthOf(widths))}px` }}
+            >
+                <LedgerColgroup widths={widths} />
+                <LedgerHead
+                    widths={widths}
+                    {...(onWidthChange === undefined ? {} : { onWidthChange })}
+                    sort={sort}
+                    onSortChange={onSortChange}
+                />
                 <TableBody>
                     {entries.map((entry) => {
                         const key = keyOfEntry(entry);
@@ -1937,12 +2274,24 @@ export function TraceLedger({
      * 筛一下就重排等于撒谎。
      */
     const [kinds, setKinds] = React.useState<readonly RowKind[]>([]);
+    /** 列宽（2026-12-19 用户：表头可拖拽改宽 + 「自动列宽」按钮按内容最小需求收紧） */
+    const [widths, setWidths] = React.useState<ColumnWidths>(DEFAULT_COLUMN_WIDTHS);
+    const setColumnWidth = React.useCallback((id: string, width: number): void => {
+        setWidths((current) => ({ ...current, [id]: width }));
+    }, []);
     const allEntries = React.useMemo(() => sortLedgerEntries(ledgerEntriesOf(turns), sort), [turns, sort]);
     const availableKinds = React.useMemo(() => kindsOf(allEntries), [allEntries]);
     const entries = React.useMemo(() => filterEntriesByKind(allEntries, kinds), [allEntries, kinds]);
     const activeEntry = React.useMemo(
         () => entries.find((entry) => keyOfEntry(entry) === selectedKey),
         [entries, selectedKey],
+    );
+    const previousRequest = React.useMemo(
+        () =>
+            activeEntry === undefined
+                ? undefined
+                : previousRequestOf(turns, activeEntry.turnId, activeEntry.row),
+        [turns, activeEntry],
     );
 
     /**
@@ -2034,6 +2383,17 @@ export function TraceLedger({
                     >
                         {sort.desc ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
                     </Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="ml-1 h-6 px-1.5 text-xs text-muted-foreground"
+                        onClick={() => {
+                            setWidths(compactColumnWidths(entries));
+                        }}
+                        title="按内容的最小需求自动收紧列宽（紧凑模式）"
+                    >
+                        自动列宽
+                    </Button>
                 </span>
             </div>
             {/*
@@ -2053,6 +2413,8 @@ export function TraceLedger({
                                 onSortChange={setSort}
                                 selectedKey={selectedKey}
                                 onOpen={open}
+                                widths={widths}
+                                onWidthChange={setColumnWidth}
                                 rowRefOf={(key) => (element) => {
                                     // 回调 ref：行挂上 / 卸下时更新，focus 还原按 key 取
                                     if (element === null) rowRefs.current.delete(key);
@@ -2097,6 +2459,7 @@ export function TraceLedger({
                             key={selectedKey ?? ''}
                             row={activeEntry.row}
                             turnId={activeEntry.turnId}
+                            previousRequest={previousRequest}
                         />
                     )}
                 </SheetContent>

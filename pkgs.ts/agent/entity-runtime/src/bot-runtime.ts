@@ -155,6 +155,14 @@ export interface NextRequestEstimate {
     readonly note?: string;
 }
 
+/** `nextRequestEstimate` 的选项 */
+export interface NextRequestEstimateOptions {
+    /** 输入框里尚未发送的草稿（作为新 user 消息拼进预估；缺省不拼） */
+    readonly draftText?: string;
+    /** 是否拼下一步变量增量（缺省 true；false = 当前上下文基线，不含下一步增量） */
+    readonly includeDelta?: boolean;
+}
+
 export interface SessionInfo {
     botId: string;
     name: string;
@@ -1910,20 +1918,24 @@ export class BotRuntime {
      * - messages：`TurnEngine.previewNextMessages`（空闲=下一轮首步，运行中=本轮下一步）
      * - tools：当前 `toolsFor()` 的名字 + description（schema 未展开）
      */
-    async nextRequestEstimate(): Promise<NextRequestEstimate> {
+    async nextRequestEstimate(options: NextRequestEstimateOptions = {}): Promise<NextRequestEstimate> {
         const bot = this.bot();
         if (bot === undefined) throw new Error('房间没有 bot');
         const engine = this.sessionOf(bot);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
-        const peeked = context === null ? null : context.preview();
+        const peeked = context === null || options.includeDelta === false ? null : context.preview();
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
+        const draftText = options.draftText?.trim() ?? '';
         const systemContext = context?.system ?? '';
         const toolsHint = this.hasTools ? this.toolsHint(bot.id) : undefined;
         const system = instructionsOf({
             ...(systemContext === '' ? {} : { systemContext }),
             ...(toolsHint === undefined ? {} : { toolsHint }),
         });
-        const messages = await engine.previewNextMessages({ deltaText });
+        const messages = await engine.previewNextMessages({
+            deltaText,
+            ...(draftText === '' ? {} : { draftText }),
+        });
         // 与 streamText → openai-compatible 同一条转换链（ai/internal + provider/internal），
         // 得到与真发出去的请求体相同的消息 / 工具 JSON（去掉了 baseline 不存的其余字段）。
         const prompt = await convertToLanguageModelPrompt({
@@ -2138,7 +2150,8 @@ export class BotRuntime {
                                         // 视觉子请求的 usage 回收到 bot 自己的这一轮：
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
                                         // 请求摘要不再进会话日志（属于 OTel 观测，2026-12-11）。
-                                        onUsage: (usage) => this.engineOf(botId)?.recordVisionUsage(usage, modelKey),
+                                        onUsage: (usage, meta) =>
+                                            this.engineOf(botId)?.recordVisionUsage(usage, modelKey, meta),
                                     },
                                 };
                       })(),

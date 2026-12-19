@@ -246,6 +246,15 @@ describe('TurnEngine', () => {
         // 空闲（还没有 transcript）：队列里的下一条 + delta 接在末尾
         const withDelta = await h.session.previewNextMessages({ deltaText: 'vars:\n  task.state: open' });
         expect(withDelta).toEqual([{ role: 'user', content: 'vars:\n  task.state: open' }]);
+        // 草稿拼在变量增量之前（跟真发时「队列里的 user 消息 + 下一步增量」顺序一致）
+        const withDraft = await h.session.previewNextMessages({
+            draftText: '输入框里的字',
+            deltaText: 'vars:\n  task.state: open',
+        });
+        expect(withDraft).toEqual([
+            { role: 'user', content: '输入框里的字' },
+            { role: 'user', content: 'vars:\n  task.state: open' },
+        ]);
 
         const posting = h.session.post({ messageId: 'm1', text: '问一句' });
         await sleep(1); // 本轮已开跑、模型还在等首包（run 里 sleep(5)）
@@ -352,6 +361,34 @@ describe('TurnEngine', () => {
         expect(end?.type).toBe('turn.end');
         if (end?.type !== 'turn.end') return;
         expect(end.result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+    });
+
+    it('vision 的耗时 / 收尾原因进 journal.usage（执行/debug 表的「总耗时」）', async () => {
+        const calls: Array<{ kind?: string; durationMs?: number; finishReason?: string; status?: string }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: () => undefined,
+            append: () => undefined,
+            toolStart: () => undefined,
+            commit: () => undefined,
+            usage: (record: { kind?: string; durationMs?: number; finishReason?: string; status?: string }) => {
+                calls.push(record);
+            },
+        };
+        const h = makeSession({ hangOnAbort: true, journal });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionUsage({ inputTokens: 100, outputTokens: 20 }, 'vision/model', {
+            durationMs: 1234,
+            finishReason: 'stop',
+        });
+        h.session.cancel();
+        await running;
+
+        const record = calls.find((item) => item.kind === 'vision');
+        expect(record?.durationMs).toBe(1234);
+        expect(record?.finishReason).toBe('stop');
+        expect(record?.status).toBe('ok');
     });
 
     it('cancel：中止在跑的 turn，并丢弃排队', async () => {

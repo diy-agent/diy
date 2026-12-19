@@ -43,6 +43,20 @@ export interface DiskSpansResult {
     readonly stats: { readonly files: number; readonly bytes: number; readonly scanned: number };
 }
 
+interface TraceFilePart {
+    /** 文件名里的日期段（`2026-12-18`） */
+    date: string;
+    /** 轮转号：0 = 当前文件（`.jsonl`），1 = `.jsonl.1`（比当前老），越大越老 */
+    rotation: number;
+}
+
+/** `2026-12-18.jsonl` / `2026-12-18.jsonl.1` → 日期 + 轮转号；别的文件（如 spool）不算 */
+function traceFilePartOf(name: string): TraceFilePart | undefined {
+    const match = /^(.+)\.jsonl(?:\.(\d+))?$/.exec(name);
+    if (match === null) return undefined;
+    return { date: match[1] ?? name, rotation: match[2] === undefined ? 0 : Number(match[2]) };
+}
+
 /** 一行 trace jsonl 里本模块用得上的字段（别的字段原样透传） */
 interface TraceLine {
     readonly at?: unknown;
@@ -73,12 +87,19 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
 
     let names: string[];
     try {
+        // 轮转出来的 `.jsonl.1` / `.jsonl.2` 也要算：10MB 就轮转，当天早些时候的轮次常常已经在 .1
+        // 里；当天最新的是无后缀的 `.jsonl`，同一天的轮转号越大越老（.1 → .2 依次递减）。
         // sync-io-ok: 列几十个文件名（一次性），不在热路径
         names = readdirSync(dir)
-            .filter((name) => name.endsWith('.jsonl'))
-            .sort()
-            .reverse()
-            .slice(0, options.files ?? DEFAULT_FILES);
+            .map((name) => ({ name, part: traceFilePartOf(name) }))
+            .filter((item): item is { name: string; part: TraceFilePart } => item.part !== undefined)
+            .sort((a, b) =>
+                a.part.date === b.part.date
+                    ? a.part.rotation - b.part.rotation
+                    : b.part.date.localeCompare(a.part.date),
+            )
+            .slice(0, options.files ?? DEFAULT_FILES)
+            .map((item) => item.name);
     } catch {
         return { spans: [], stats: { files: 0, bytes: 0, scanned: 0 } };
     }

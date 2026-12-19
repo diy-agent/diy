@@ -1,263 +1,379 @@
-// CodePane —— 「编辑器质感」的只读正文（u44）+ 左右并排 diff（u46）。
+// CodePane —— CodeMirror 6 只读编辑器（单栏）+ 并排 diff（MergeView）。
 //
-// 用户 2026-12-10：「这些本质是 yaml，请用 yaml 编辑器格式化……我需要观测文本内容，
-// 需要编辑器的质量，能否达到类似 vscode diff 的效果？即实际的 history 消息的比较」。
+// 2026-12-18 用户：「太慢了，已经卡了，需要换个，先换 CodeMirror 6 试试」——
+// 原来自己写行模型 + 全量 DOM 行渲染，几万行的请求体 YAML 会把页面拖死；
+// 现在交给 CodeMirror 6（视口虚拟化 + 原生行号 / 折叠 / YAML 高亮 / diff 对齐）。
 //
-// 三条硬约定（都是「观测」这个用途带来的）：
-//   1. **不改写原文** —— 行模型只加元信息（层级 / 可折叠 / 键还是值），文本一个字不动。
-//      「实际发出去的东西」被排版美化过，观测就不诚实了。
-//   2. **不折行** —— 长行靠横向滚动看，折行会把 YAML 的层级关系毁掉（一行变三行，缩进全乱）。
-//   3. **行号 + 缩进导轨 + 折叠** —— 这三样才是「编辑器质感」的实质，不是配色。
-//   4. **缩进是真空格，行号不进文本流** —— 这屏的用途之一是「拷出去对照」：
-//      缩进用 `padding-left` 补的话一复制就全丢（实测粘出来 `help:` 与 `about:` 平级），
-//      行号若在文本流里，复制会掺出空行。所以行号 / 折叠标绝对定位 + `select-none`。
+// 保留的行为：
+//   1. 只读、不改写原文（复制出去的仍是原文本，行号/折叠标不进选区）；
+//   2. 「展开 N/M」层级折叠：选层级 N = 折起深度 ≥ N 的可折叠行（只折叠、不删行），
+//      每行折叠标可单独点开 / 收起；
+//   3. 并排 diff 高亮变化行，未变长段折叠（点开）—— 由 MergeView 自带。
 
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { yaml } from '@codemirror/lang-yaml';
+import { defaultHighlightStyle, foldEffect, foldGutter, foldService, foldedRanges, syntaxHighlighting, unfoldEffect } from '@codemirror/language';
+import { Chunk, MergeView, unifiedMergeView } from '@codemirror/merge';
+import { EditorState, Text, type Extension, type StateEffect } from '@codemirror/state';
+import { EditorView, lineNumbers } from '@codemirror/view';
 import * as React from 'react';
 
-import { codeLinesOf, hiddenCountOf, visibleLines, type CodeLine } from '../lib/code-lines';
-import { foldDiff, lineDiff, numberDiff } from '../lib/code-diff';
+import { lineDepthOf, topFoldStopsOfLines } from '../lib/code-lines';
 
-/** 一行文本按「键: 值」拆开上色；拆不出来就整行按值色 */
-function LineText({ line }: { line: CodeLine }): React.JSX.Element {
-    if (line.kind === 'comment') {
-        return <span className="text-muted-foreground italic">{line.text}</span>;
+type FoldRange = { from: number; to: number };
+
+/** 缩进折叠服务：一行后面紧跟的非空行更深，就能折（与「展开 N 层」同一套 2 空格口径） */
+const indentFoldService = foldService.of((state, lineStart) => {
+    const doc = state.doc;
+    const line = doc.lineAt(lineStart);
+    if (line.text.trim() === '') return null;
+    const depth = lineDepthOf(line.text);
+    let lastTo = -1;
+    let found = false;
+    for (let no = line.number + 1; no <= doc.lines; no += 1) {
+        const next = doc.line(no);
+        if (next.text.trim() === '') continue;
+        const nextDepth = lineDepthOf(next.text);
+        if (!found) {
+            if (nextDepth <= depth) return null;
+            found = true;
+        } else if (nextDepth <= depth) {
+            break;
+        }
+        lastTo = next.to;
     }
-    if (line.kind !== 'key') return <span className="text-foreground">{line.text}</span>;
-    const index = line.text.indexOf(':');
-    if (index < 0) return <span className="text-foreground">{line.text}</span>;
+    if (!found || lastTo <= line.to) return null;
+    return { from: line.to, to: lastTo };
+});
+
+const cmPhrases = EditorState.phrases.of({
+    '$ unchanged lines': '$ 行未变（点开）',
+    'Fold line': '折叠',
+    'Unfold line': '展开',
+    'folded code': '已折叠',
+    unfold: '展开',
+});
+
+const cmTheme = EditorView.theme({
+    '&': {
+        height: '100%',
+        maxHeight: 'inherit',
+        overflow: 'hidden',
+        color: 'var(--foreground)',
+        backgroundColor: 'var(--background)',
+        fontSize: '12px',
+    },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        lineHeight: '1.25rem',
+        minHeight: '0',
+    },
+    '.cm-content': { padding: '4px 0' },
+    '.cm-gutters': {
+        backgroundColor: 'var(--background)',
+        color: 'var(--muted-foreground)',
+        border: 'none',
+    },
+    '.cm-lineNumbers .cm-gutterElement': { padding: '0 6px 0 4px', minWidth: '30px' },
+    '.cm-foldGutter .cm-gutterElement': { padding: '0 2px', cursor: 'pointer' },
+    '.cm-collapsedLines': {
+        cursor: 'pointer',
+        color: 'var(--muted-foreground)',
+        backgroundColor: 'var(--muted)',
+        padding: '0 4px',
+    },
+});
+
+/**
+ * 变更概览（VS Code 滚动条上的彩色标记）：整份新文档里哪几行变了，
+ * 不用滚到那儿也能看出分布。`top` / `height` 是 0~1 的纵向比例。
+ */
+export interface ChangeMark {
+    top: number;
+    height: number;
+    kind: 'added' | 'deleted' | 'modified';
+    /** 新文档里的行号（1 起）：点色块就滚到这一行 */
+    line: number;
+}
+
+const EMPTY_MARKS: readonly ChangeMark[] = [];
+
+/** 用与新文本同一套 diff 配置（timeout 300 / scanLimit 500）算变更概览 */
+export function changeMarksOf(before: string, after: string): readonly ChangeMark[] {
+    const a = Text.of(before.split('\n'));
+    const b = Text.of(after.split('\n'));
+    let chunks: readonly Chunk[];
+    try {
+        chunks = Chunk.build(a, b, { timeout: 300, scanLimit: 500 });
+    } catch {
+        return EMPTY_MARKS;
+    }
+    const total = Math.max(1, b.lines);
+    const lineOf = (pos: number): number => b.lineAt(Math.max(0, Math.min(pos, b.length))).number;
+    const marks: ChangeMark[] = [];
+    for (const chunk of chunks) {
+        const fromLine = lineOf(chunk.fromB);
+        const toLine = chunk.toB > chunk.fromB ? lineOf(chunk.endB) : fromLine;
+        const added = chunk.fromA === chunk.toA;
+        const deleted = chunk.fromB === chunk.toB;
+        marks.push({
+            top: ((fromLine - 1) / total) * 100,
+            height: Math.max(0.6, ((toLine - fromLine + 1) / total) * 100),
+            kind: added ? 'added' : deleted ? 'deleted' : 'modified',
+            line: fromLine,
+        });
+    }
+    return marks;
+}
+
+const MARK_CLASS: Record<ChangeMark['kind'], string> = {
+    added: 'bg-emerald-500/80',
+    deleted: 'bg-red-500/80',
+    modified: 'bg-amber-500/80',
+};
+
+const MARK_LABEL: Record<ChangeMark['kind'], string> = {
+    added: '新增',
+    deleted: '删除',
+    modified: '修改',
+};
+
+/** 右侧窄条：把变更位置按文档比例画成色块，点一下滚到那儿 */
+function ChangeOverview({
+    marks,
+    onJump,
+}: {
+    marks: readonly ChangeMark[];
+    onJump: (line: number) => void;
+}): React.JSX.Element | null {
+    if (marks.length === 0) return null;
     return (
-        <>
-            <span className="font-medium text-primary">{line.text.slice(0, index + 1)}</span>
-            <span className="text-foreground">{line.text.slice(index + 1)}</span>
-        </>
+        <div
+            data-cm-overview
+            className="pointer-events-none absolute inset-y-0 right-0 z-20 w-2"
+            aria-label="变更概览"
+        >
+            {marks.map((mark, index) => (
+                <button
+                    key={`${String(mark.line)}-${String(index)}`}
+                    type="button"
+                    title={`${MARK_LABEL[mark.kind]}（第 ${String(mark.line)} 行）· 点击滚到此处`}
+                    onClick={() => onJump(mark.line)}
+                    className={`pointer-events-auto absolute right-0 w-2 rounded-sm ${MARK_CLASS[mark.kind]}`}
+                    style={{ top: `${String(mark.top)}%`, height: `${String(mark.height)}%` }}
+                />
+            ))}
+        </div>
     );
 }
 
-/**
- * 只读代码/文本面板：行号 + 缩进导轨 + 可折叠 + 不折行横向滚动。
- *
- * @param text 原文（`''` / undefined 时显示 `empty`，不装作「这里什么都没有」）
- * @param height 可视高度类（默认 28rem；调用方按位置给大一点/小一点）
- */
+function baseExtensions(yamlMode: boolean): Extension[] {
+    return [
+        lineNumbers(),
+        foldGutter(),
+        indentFoldService,
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        ...(yamlMode ? [yaml()] : []),
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        cmPhrases,
+        cmTheme,
+    ];
+}
+
+/** 按 `level` 重设折叠：先全展开，再把深度 ≥ level 的最外层可折叠行折起 */
+function applyFoldLevel(view: EditorView, level: number | undefined): void {
+    const effects: StateEffect<FoldRange>[] = [];
+    const folded = foldedRanges(view.state);
+    if (folded.size > 0) {
+        folded.between(0, view.state.doc.length, (from, to) => {
+            effects.push(unfoldEffect.of({ from, to }));
+        });
+    }
+    if (level !== undefined) {
+        const doc = view.state.doc;
+        const stops = topFoldStopsOfLines(doc.toString().split('\n'), level);
+        for (const stop of stops) {
+            const startLine = doc.line(stop.index + 1);
+            const endLine = doc.line(stop.lastChildIndex + 1);
+            if (startLine.to < endLine.to) effects.push(foldEffect.of({ from: startLine.to, to: endLine.to }));
+        }
+    }
+    if (effects.length > 0) view.dispatch({ effects });
+}
+
+/** 只读文本面板（CodeMirror 6）：行号 + 折叠标 + 横向滚动（不折行） */
 export function CodePane({
     text,
     empty,
     height = 'max-h-112',
+    foldLevel,
+    yaml: yamlMode = false,
 }: {
     text?: string | undefined;
     empty: string;
     height?: string;
+    /** 展开到第几层（0 = 只露顶层）；只折起更深层，仍可逐行点折叠标展开；缺省 = 不预折叠 */
+    foldLevel?: number | undefined;
+    yaml?: boolean;
 }): React.JSX.Element {
-    const lines = React.useMemo(() => codeLinesOf(text ?? ''), [text]);
-    const [collapsed, setCollapsed] = React.useState<ReadonlySet<number>>(() => new Set());
-    const visible = React.useMemo(() => visibleLines(lines, collapsed), [lines, collapsed]);
+    const host = React.useRef<HTMLDivElement | null>(null);
+    const viewRef = React.useRef<EditorView | null>(null);
+    const value = text ?? '';
+    const valueRef = React.useRef(value);
+    valueRef.current = value;
+    const hasText = text !== undefined && text !== '';
 
-    if (text === undefined || text === '') {
+    // 视图只建一次（文本 / 层级变化走 dispatch，避免每次重渲染重建编辑器）
+    React.useEffect(() => {
+        if (!hasText) return;
+        const parent = host.current;
+        if (parent === null) return;
+        const view = new EditorView({
+            state: EditorState.create({ doc: valueRef.current, extensions: baseExtensions(yamlMode) }),
+            parent,
+        });
+        viewRef.current = view;
+        return () => {
+            viewRef.current = null;
+            view.destroy();
+        };
+    }, [hasText, yamlMode]);
+
+    React.useEffect(() => {
+        const view = viewRef.current;
+        if (view === null) return;
+        if (view.state.doc.toString() !== value) {
+            view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+        }
+    }, [value]);
+
+    React.useEffect(() => {
+        const view = viewRef.current;
+        if (view !== null) applyFoldLevel(view, foldLevel);
+    }, [foldLevel, value, hasText, yamlMode]);
+
+    if (!hasText) {
         return <div className="py-1 text-xs text-muted-foreground">{empty}</div>;
     }
-
-    const toggle = (no: number): void => {
-        setCollapsed((current) => {
-            const next = new Set(current);
-            if (next.has(no)) next.delete(no);
-            else next.add(no);
-            return next;
-        });
-    };
-
     return (
-        <div className={`${height} overflow-auto rounded-md border border-border/60 bg-background`}>
-            <div className="w-max min-w-full py-1 font-mono text-xs leading-5">
-                {visible.map((line) => (
-                    // 行号与折叠标**绝对定位**：它们不进文本流，所以「选中复制」时
-                    // 粘出来的就是原文（带缩进），不会掺空行也不会丢结构。
-                    <div key={line.no} className="relative pl-12 hover:bg-accent/40">
-                        <span className="absolute left-0 top-0 w-10 select-none pr-2 text-right tabular-nums text-muted-foreground/60">
-                            {line.no}
-                        </span>
-                        <span className="absolute left-10 top-0 w-2 select-none text-center">
-                            {line.foldable ? (
-                                <button
-                                    type="button"
-                                    onClick={() => toggle(line.no)}
-                                    title={collapsed.has(line.no) ? '展开' : '折叠'}
-                                    className="text-muted-foreground hover:text-foreground"
-                                >
-                                    {collapsed.has(line.no) ? (
-                                        <span className="tabular-nums">{`+${String(hiddenCountOf(lines, line))}`}</span>
-                                    ) : (
-                                        <ChevronDown className="inline size-3" />
-                                    )}
-                                </button>
-                            ) : null}
-                        </span>
-                        <span className="whitespace-pre">
-                            <LineText line={line} />
-                        </span>
-                    </div>
-                ))}
-            </div>
-        </div>
-    );
-}
-
-/** diff 两侧的一个单元格（行号 + 内容 + ± 底色） */
-function DiffCell({
-    no,
-    text,
-    tone,
-}: {
-    no: number | null;
-    text: string | null;
-    tone: 'same' | 'add' | 'del' | 'empty';
-}): React.JSX.Element {
-    const bg =
-        tone === 'add' ? 'bg-primary/10' : tone === 'del' ? 'bg-destructive/10' : tone === 'empty' ? 'bg-muted/40' : '';
-    const fg = tone === 'add' ? 'text-foreground' : tone === 'del' ? 'text-destructive' : 'text-foreground';
-    return (
-        <div className={`flex w-full min-w-0 items-baseline ${bg}`}>
-            <span className="w-9 shrink-0 select-none pr-1 text-right tabular-nums text-muted-foreground/60">
-                {no ?? ''}
-            </span>
-            {/* 超长行**折行**而不是撑宽列：否则一行的 1200 字会把右列推到屏幕外很远处
-                （YAML 里的长段说明 / 长 URL 很常见）。两列各占一半，行号仍只在首行。 */}
-            <span className={`min-w-0 whitespace-pre-wrap break-words pr-2 ${fg}`}>{text ?? ''}</span>
+        <div
+            data-cm-pane="single"
+            className={`flex min-h-0 flex-col overflow-hidden rounded-md border border-border/60 bg-background ${height}`}
+        >
+            <div ref={host} className={`h-full w-full min-h-0 flex-1 ${height}`} />
         </div>
     );
 }
 
 /**
- * 左右并排 diff（VS Code 的并排视图）：行号、`-`/`+` 底色、未改动的空隙折成一行可展开。
+ * 左右并排 diff（CodeMirror MergeView）：行号、变化行高亮、未变长段折叠。
  *
- * 为什么并排而不是统一 diff：用户要看的是「这条历史消息**被改成了什么**」，
- * 并排能让同一处改动两边同时停在同一行；统一 diff 要来回扫 `+`/`-` 配对。
+ * 只读展示：不做 accept/reject（观测不是编辑）。折叠未变行由 `collapseUnchanged` 负责，
+ * 折起来的段落显示「N 行未变（点开）」。
  */
 export function SideBySideDiff({
     before,
     after,
     height = 'max-h-112',
+    foldLevel,
+    yaml: yamlMode = false,
+    rightOnly = false,
 }: {
     before: string;
     after: string;
     height?: string;
+    /** 展开到第几层（0 = 只露顶层）；只折起更深层，仍可逐行点折叠标展开；缺省 = 不做层次折叠 */
+    foldLevel?: number | undefined;
+    yaml?: boolean;
+    /** 只看右侧新内容（全宽，保留 diff 高亮），不显示左栏 */
+    rightOnly?: boolean;
 }): React.JSX.Element {
-    const diff = React.useMemo(() => lineDiff(before, after), [before, after]);
-    const numbered = React.useMemo(() => numberDiff(diff), [diff]);
-    const folded = React.useMemo(() => foldDiff(diff), [diff]);
-    /** 已展开的 gap id（点开 = 加进来；再点一次 = 折叠回去） */
-    const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(() => new Set());
-    // 换了一对文本就重置（否则会拿着上一对的展开状态）
-    React.useEffect(() => setExpanded(new Set()), [before, after]);
+    const host = React.useRef<HTMLDivElement | null>(null);
+    const mergeRef = React.useRef<MergeView | null>(null);
+    /** 右栏视图（只看右侧时 = 唯一那栏）：点击概览色块时滚它 */
+    const viewRef = React.useRef<EditorView | null>(null);
+    const same = before === after;
+    const marks = React.useMemo(() => (same ? EMPTY_MARKS : changeMarksOf(before, after)), [before, after, same]);
 
-    const changed = diff.filter((line) => line.t !== ' ').length;
-    if (changed === 0) {
+    React.useEffect(() => {
+        if (same) return;
+        const parent = host.current;
+        if (parent === null) return;
+        if (rightOnly) {
+            // 只看右侧 = 单编辑器 + unifiedMergeView（只排新文本，插入/修改高亮、删除段照旧标出）。
+            // 不能靠隐藏 MergeView 的左栏：两栏的滚动同步还开着，隐藏侧 scrollTop 恒为 0，
+            // 滚右栏会被同步回顶部（「无法滚动、自动回滚」）。
+            const view = new EditorView({
+                state: EditorState.create({
+                    doc: after,
+                    extensions: [
+                        ...baseExtensions(yamlMode),
+                        unifiedMergeView({
+                            original: before,
+                            highlightChanges: true,
+                            gutter: true,
+                            mergeControls: false,
+                            collapseUnchanged: { margin: 3, minSize: 4 },
+                            diffConfig: { timeout: 300, scanLimit: 500 },
+                        }),
+                    ],
+                }),
+                parent,
+            });
+            viewRef.current = view;
+            return () => {
+                viewRef.current = null;
+                view.destroy();
+            };
+        }
+        const merge = new MergeView({
+            a: { doc: before, extensions: baseExtensions(yamlMode) },
+            b: { doc: after, extensions: baseExtensions(yamlMode) },
+            parent,
+            highlightChanges: true,
+            gutter: true,
+            collapseUnchanged: { margin: 3, minSize: 4 },
+            diffConfig: { timeout: 300, scanLimit: 500 },
+        });
+        merge.dom.style.height = '100%';
+        merge.dom.style.width = '100%';
+        mergeRef.current = merge;
+        viewRef.current = merge.b;
+        return () => {
+            mergeRef.current = null;
+            viewRef.current = null;
+            merge.destroy();
+        };
+    }, [before, after, yamlMode, same, rightOnly]);
+
+    React.useEffect(() => {
+        const view = viewRef.current;
+        if (view !== null) applyFoldLevel(view, foldLevel);
+        const merge = mergeRef.current;
+        if (merge === null) return;
+        applyFoldLevel(merge.a, foldLevel);
+        applyFoldLevel(merge.b, foldLevel);
+    }, [foldLevel, before, after, yamlMode, same, rightOnly]);
+
+    const jumpToLine = React.useCallback((lineNo: number) => {
+        const view = viewRef.current;
+        if (view === null) return;
+        const line = view.state.doc.line(Math.max(1, Math.min(lineNo, view.state.doc.lines)));
+        view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+    }, []);
+
+    if (same) {
         return <div className="py-1 text-xs text-muted-foreground">两侧文本逐行相同（没有实质变化）。</div>;
     }
-
-    const toggle = (id: string): void => {
-        setExpanded((current) => {
-            const next = new Set(current);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-        });
-    };
-
-    const rows: React.ReactNode[] = [];
-    folded.forEach((row) => {
-        if (row.kind === 'gap') {
-            const open = expanded.has(row.id);
-            rows.push(
-                <button
-                    key={`gap-${row.id}`}
-                    type="button"
-                    onClick={() => toggle(row.id)}
-                    className="col-span-2 w-full bg-muted/50 px-2 py-0.5 text-left text-muted-foreground hover:bg-accent"
-                >
-                    {open ? '▾' : '⋯'} {String(row.count)} 行未变
-                    {row.truncated === true
-                        ? '（后面的太长，没全列）'
-                        : open
-                          ? '（点此折叠）'
-                          : '（点开）'}
-                </button>,
-            );
-            if (!open) return;
-            // 展开的未变行放进一个**限高内滚框**（而不是把后面所有行推下去）：
-            // 不然像「657 行未变（点开）」这种会把下面的变更行推出屏幕 —— 用户以为 diff 没了。
-            const body: React.ReactNode[] = [];
-            for (let index = row.fromIdx; index <= row.toIdx; index += 1) {
-                const line = numbered[index];
-                if (line === undefined) continue;
-                body.push(
-                    <React.Fragment key={`expanded-${row.id}-${String(index)}`}>
-                        <DiffCell
-                            no={line.oldNo}
-                            text={line.t === '+' ? null : line.s}
-                            tone={line.t === '-' ? 'del' : line.t === '+' ? 'empty' : 'same'}
-                        />
-                        <DiffCell
-                            no={line.newNo}
-                            text={line.t === '-' ? null : line.s}
-                            tone={line.t === '+' ? 'add' : line.t === '-' ? 'empty' : 'same'}
-                        />
-                    </React.Fragment>,
-                );
-            }
-            rows.push(
-                <div
-                    key={`expanded-${row.id}`}
-                    className="col-span-2 max-h-64 overflow-auto border-y border-border/60"
-                >
-                    <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{body}</div>
-                </div>,
-            );
-            return;
-        }
-        rows.push(
-            <React.Fragment key={`row-${String(row.line.oldNo ?? '')}-${String(row.line.newNo ?? '')}-${row.line.t}`}>
-                <DiffCell
-                    no={row.line.oldNo}
-                    text={row.line.t === '+' ? null : row.line.s}
-                    tone={row.line.t === '-' ? 'del' : row.line.t === '+' ? 'empty' : 'same'}
-                />
-                <DiffCell
-                    no={row.line.newNo}
-                    text={row.line.t === '-' ? null : row.line.s}
-                    tone={row.line.t === '+' ? 'add' : row.line.t === '-' ? 'empty' : 'same'}
-                />
-            </React.Fragment>,
-        );
-    });
-
     return (
         <div
-            className={`${height} overflow-auto rounded-md border border-border/60 bg-background font-mono text-xs leading-5`}
+            data-cm-pane={rightOnly ? 'right-only' : 'diff'}
+            className={`relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border/60 bg-background ${height}`}
         >
-            <div className="grid w-full min-w-0 grid-cols-2 divide-x divide-border/60">{rows}</div>
+            <div ref={host} className="h-full w-full min-h-0 flex-1" />
+            <ChangeOverview marks={marks} onJump={jumpToLine} />
         </div>
     );
 }
 
-/** 折叠三角（给「整块内容要不要展开」这类外层折叠用） */
-export function FoldHeader({
-    open,
-    onToggle,
-    children,
-}: {
-    open: boolean;
-    onToggle: () => void;
-    children: React.ReactNode;
-}): React.JSX.Element {
-    return (
-        <button
-            type="button"
-            onClick={onToggle}
-            className="flex items-center gap-1 text-xs text-primary hover:underline"
-        >
-            {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-            {children}
-        </button>
-    );
-}
