@@ -86,6 +86,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 会按项拆成动态单元（`mounts['skill:名']`），不走这里的静态单元
     { path: 'mounts', reason: '挂载的上下文资源（namespace:key → 值）：挂载/卸载/资源更新就变' },
     { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
+    { path: 'history', reason: '历史检索指南（10 条固定指令）：静态文本，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
     { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },

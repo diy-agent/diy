@@ -162,6 +162,10 @@ export const AssembleGlobalsSchema = z.object({
             'code API 清单（RPC 方法，**随契约动态生成**）：run_code 里 `api.<路径>({...})` 调；' +
                 '说明 / 参数 / 返回看 `apiHelp("域")` 或 `apiHelp("域.方法")`；全量 `apiHelp()`',
         ),
+    history: z
+        .string()
+        .optional()
+        .describe('历史检索指南（10 条固定指令，RFC v2 §11）：找历史先 overview → search → get → related；无结果看 coverage'),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
      *

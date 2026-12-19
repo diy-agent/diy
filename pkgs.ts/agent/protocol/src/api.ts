@@ -1001,6 +1001,12 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.turns': '这个房间最近几轮：轮次 id / 时间 / 步数 / system 字节（先选轮次再点开）',
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
+    // —— 历史检索与还原（RFC v2；bot 找历史的统一入口）——
+    'history.overview': '先看这里：一轮 / 一个需求 / 一个批次一行的工作单元目录（人话 + 结果 + 关联数），不知道从哪查时先过一遍',
+    'history.search': '定位历史：在对话 / 决策 / 执行 / 工作 / 产物 / 记忆里按关键词 + 过滤条件找，只回片段与 ref，分页用 nextCursor',
+    'history.get': '按 ref 取原文（结构化切片 + nextOffset 续读）—— 摘录/回包都不算证据，结论要落到这里',
+    'history.related': '从一条记录追关联：讨论它的对话 / 实现它的需求与批次 / 产出的产物 / model supersedes',
+    'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
@@ -1024,7 +1030,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
-    'chat.sessionHistory': '压缩后找回旧历史：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
+    'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
@@ -1126,6 +1132,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     recovery: '启动时可恢复的房间：清单 / 恢复',
     services: '受管服务：列 / 配置 / 起停 / 重启 / 日志',
     skills: '技能清单：列（名字 + 说明）',
+    history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     requirements: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
@@ -1471,6 +1478,121 @@ export const maintenanceApi = RpcSchema.group({
     },
 });
 
+/**
+ * 历史检索与还原（RFC v2，批 8）—— bot 找历史的**统一入口**。
+ *
+ * 四个原语：`overview`（工作单元目录）→ `search`（定位，只回片段 + ref）→ `get`（按 ref 取原文，
+ * `nextOffset` 续读）→ `related`（追关联）。每个响应都带 `coverage`（哪些源查了 / 索引是否回填完 /
+ * 是否还有下一页）—— 无结果 ≠ 不存在。
+ *
+ * `ref` 对 bot 不透明（只存、只传，不解析拼装）；`cursor` 同样不透明（查询条件变了再用报 cursor-mismatch）。
+ * 设计真源：`docs/plans/2026-12-19-history-lookup-design.md`。
+ */
+export const historyScopeEnum = z.enum(['conversation', 'decision', 'execution', 'work', 'artifact', 'memory']);
+export const historySourceEnum = z.enum(['chat', 'session', 'journal', 'work', 'artifact']);
+export const historyBudgetSchema = z.object({
+    maxResults: z.number().int().min(1).max(50).optional().describe('最多几条（缺省 20，封顶 50）'),
+    maxOutputChars: z.number().int().positive().optional().describe('输出字符预算（总片段 + 行信息的顶）'),
+    maxSnippetChars: z.number().int().positive().optional().describe('每条片段最长字符数'),
+});
+
+export const historyApi = RpcSchema.group({
+    desc: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
+    children: {
+        overview: RpcSchema.unary({
+            input: {
+                id: Id.optional().describe('房间 id（缺省 = 全部房间；只看一个房间时给）'),
+                scope: z.enum(['all', 'turn', 'work']).optional().describe('看什么：工作单元（需求/批/任务）或轮次目录（缺省 all）'),
+                from: z.number().optional().describe('时间下限（epoch ms）'),
+                to: z.number().optional().describe('时间上限（epoch ms）'),
+                topic: z.string().optional().describe('主题关键词（对标题 / 人话 / 结果做匹配）'),
+                cursor: z.string().optional().describe('上一页的 nextCursor（不透明串，原样传回）'),
+                limit: z.number().int().min(1).max(50).optional().describe('最多几条（缺省 20，封顶 50）'),
+                budget: historyBudgetSchema.optional(),
+            },
+            output: Any,
+        }),
+        search: RpcSchema.unary({
+            input: {
+                q: z.string().optional().describe('关键词（空格分隔 = 都要命中；在抽取后的纯文本上搜，中文子串可搜）'),
+                scope: z.array(historyScopeEnum).optional().describe('只查这几类（缺省全部）'),
+                filters: z
+                    .object({
+                        time: z
+                            .object({ from: z.number().optional(), to: z.number().optional() })
+                            .optional()
+                            .describe('时间区间（epoch ms）'),
+                        chatId: z.string().optional().describe('只查这个房间'),
+                        chatIds: z.array(z.string()).optional().describe('只查这几个房间'),
+                        agentId: z.string().optional().describe('只查这个 bot / agent'),
+                        kinds: z.array(z.string()).optional().describe('条目种类（如 decision / review / pitfall）'),
+                        source: z.array(historySourceEnum).optional().describe('只查这几个源'),
+                        status: z.array(z.string()).optional().describe('状态（如 open / done / closed）'),
+                        batchId: z.string().optional().describe('只查这个批次'),
+                        requirementId: z.string().optional().describe('只查这条需求'),
+                        tool: z.string().optional().describe('只查这个工具名的调用 / 输出'),
+                    })
+                    .optional()
+                    .describe('结构化过滤（与 q 可组合）'),
+                order: z.enum(['time', 'relevance']).optional().describe('排序（缺省 time；relevance 先精确命中）'),
+                cursor: z.string().optional().describe('上一页的 nextCursor（不透明串，原样传回）'),
+                limit: z.number().int().min(1).max(50).optional().describe('最多几条（缺省 20，封顶 50）'),
+                snippet: z
+                    .object({ before: z.number().optional(), after: z.number().optional() })
+                    .optional()
+                    .describe('命中词前后保留多少字符的片段'),
+                snippetChars: z.number().int().positive().optional().describe('片段长度上限（字符）'),
+                budget: historyBudgetSchema.optional(),
+            },
+            output: Any,
+        }),
+        get: RpcSchema.unary({
+            input: {
+                ref: z.string().min(1).describe('Resource Ref（search/overview/related 返回的那个，原样传回）'),
+                range: z
+                    .object({ offset: z.number().int().nonnegative().optional(), maxChars: z.number().int().positive().optional() })
+                    .optional()
+                    .describe('切片范围（缺省 offset 0 / maxChars 4000，封顶 16000）'),
+                offset: z.number().int().nonnegative().optional().describe('range.offset 的简写'),
+                maxChars: z.number().int().positive().optional().describe('range.maxChars 的简写'),
+            },
+            output: Any,
+        }),
+        related: RpcSchema.unary({
+            input: {
+                ref: z.string().min(1).describe('Resource Ref'),
+                relations: z
+                    .array(z.string())
+                    .optional()
+                    .describe('只看这几类关系（缺省全部：discussed_in / implemented_by / verified_by / belongs_to / produced / supersedes / summarized_from）'),
+                limit: z.number().int().min(1).max(20).optional().describe('最多几条（缺省 10，封顶 20）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 发给 LLM 的消息历史（2026-12-19，u45）：直读 `agent_session_messages` ——
+         * 就是模型每次请求真正看到的那些 message。缺省只回「对话正文」（人的话 + assistant 正文），
+         * 要思考 / 工具调用与结果 / 每步 vars 增量再加 `include`。
+         */
+        messages: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id（chatId）'),
+                botId: z.string().optional().describe('bot id（缺省按房间解析）'),
+                turns: z.number().int().min(1).max(5).optional().describe('最近几轮（缺省 1，封顶 5）；给了 turnFrom / turnTo 就用区间'),
+                turnFrom: z.number().int().optional().describe('起始轮号（含）'),
+                turnTo: z.number().int().optional().describe('结束轮号（含）'),
+                include: z
+                    .array(z.enum(['reasoning', 'tools', 'deltas']))
+                    .optional()
+                    .describe('缺省只回对话正文；reasoning 思考 / tools 工具调用与结果 / deltas 每步 vars 增量'),
+                maxChars: z.number().int().positive().optional().describe('单条消息文本上限（缺省 2000，封顶 8000）'),
+                maxTotalChars: z.number().int().positive().optional().describe('整包字符预算（缺省 8000，封顶 20000）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1495,6 +1617,7 @@ export const diy2Api = RpcSchema.group({
         services: servicesApi,
         maintenance: maintenanceApi,
         traces: tracesApi,
+        history: historyApi,
         db: dbApi,
     },
 });

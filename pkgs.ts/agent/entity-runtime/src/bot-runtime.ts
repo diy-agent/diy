@@ -1656,8 +1656,9 @@ export class BotRuntime {
          * 默认**不取摘要**（用户 2026-12-09）：
          *
          * 摘要是一次额外的 LLM 调用，而且它把“找状态”换成了“读一份别人写的笔记”。
-         * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：拿 journal / git /
-         * 文件把八个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
+         * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：先 history.overview/get
+         * 拉回最近历史原文，再按需看已挂载上下文 / git / 文件，把八个维度找回来） ——
+         * 不消耗那次调用，也不依赖摘要质量。
          * 只有人把面板上的「摘要」显式打开（`summarize === true`）才走旧的摘要路径。
          */
         const summarize = options.summarize === true;
@@ -1696,7 +1697,7 @@ export class BotRuntime {
             }
             const turn = this.newTurn(botId);
             this.appendCompactResult(botId, event, keepTurns, turn);
-            const instruction = selfcheckInstruction(keepTurns, event.dropped);
+            const instruction = selfcheckInstruction(keepTurns, event.dropped, 'manual', this.id);
             const notice = this.appendCompactNotice({
                 botId,
                 turn,

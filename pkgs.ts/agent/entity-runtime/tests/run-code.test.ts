@@ -45,10 +45,23 @@ describe('run_code 工具', () => {
         expect(out['logs']).toEqual([{ level: 'log', text: 'hi' }]);
     });
 
-    it('超时按 outcome=timeout 收场（不抛）', async () => {
+    it('超时抛错（与 bash 同一口径：失败不能长得像成功）', async () => {
         const tool = runCodeTool({ runtime, api: {} });
-        const out = await callTool(tool, { code: 'while (true) {}', timeoutMs: 30 });
-        expect(out['outcome']).toBe('timeout');
+        await expect(callTool(tool, { code: 'while (true) {}', timeoutMs: 30 })).rejects.toThrow(/超时/);
+    });
+
+    it('代码报错（ReferenceError 这类）抛错，带「[引擎错误]」正文 + console 日志', async () => {
+        const tool = runCodeTool({ runtime, api: {} });
+        await expect(
+            callTool(tool, { code: 'console.log("before"); throw new Error("boom");' }),
+        ).rejects.toThrow(/\[引擎错误\].*boom[\s\S]*\[log\] before/s);
+    });
+
+    it('未捕获的 ReferenceError（如 vars.chat）也走失败（state=error 那条路）', async () => {
+        const tool = runCodeTool({ runtime, api: {} });
+        await expect(callTool(tool, { code: 'const id = vars.chat.chatId; return id;' })).rejects.toThrow(
+            /ReferenceError/,
+        );
     });
 
     it('没有 api 时说明书写明"没有挂 RPC"', () => {
