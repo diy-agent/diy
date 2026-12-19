@@ -101,6 +101,13 @@ export interface ChatViewPorts {
     }>;
     /** 失败重试按钮（legacy RetryButton） */
     RetryButton?: ComponentType<{ chatId: string; text: string; label?: string }>;
+    /** 运行状态行（legacy LiveStatusLine；挂在本轮末尾 typing 条目上，位置固定在输入框上沿） */
+    LiveStatusLine?: ComponentType<{
+        entry: TimelineEntry;
+        chatId: string;
+        name?: string;
+        onStopBot?: (botId: string) => void;
+    }>;
     /** 系统行出处标签用的来源类型（保留给 port 透传） */
     sourceLabelOf?: (source?: EventSource) => string | undefined;
 }

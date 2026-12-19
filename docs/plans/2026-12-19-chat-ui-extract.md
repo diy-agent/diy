@@ -120,3 +120,17 @@ diff -u /tmp/legacy.txt /tmp/shared.txt
 - legacy `Surface.tsx`：删整块 Composer 组（fuzzyMatch/SkillDetailCard/MentionMenu/Composer/PlusMenu，-745 行），只剩 `fenceActionSender` + `ChatViewMarkdown` + `ShadcnSurface` 壳；壳里调 `useDraft/useSkills/useMentionCandidates/useComposerAttachments/useChats/useVisionModelKey/useBotProfiles` 建 props 喂 `ChatViewComposer`，并保留 `chatViewPorts`。
 - **验证**：`./sha.sh check all` exit 0（ui-token 通过）；entity-chat 446 tests 绿、agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = 0 行；输入框 `/` slash 候选、`@` 候选、加号菜单（添加附件/使用技能/工作流）正常；发「收到请回 ok」→ 执行中（停止生成 + LiveStatusLine）→ 回复「ok」+ 结算行「完成 · 6s · 20.6k tokens · $0.0031 · 1 步 · 结束于 14:41」，console 0 error；demo 5350 重建 200。
 - **剩余（u63 收口 → u64）**：`ShadcnSurface` 壳里通用部分（ErrorBar/queued 行/ChatStatusBar/LiveStatusLine/views 切面/loadMore）仍留在 legacy；共享面与 demo 还没接 chat-view（下一个：u64）。
+
+## 8. u64 · 共享面 + demo 接同一份 chat-view（2026-12-19）
+
+把 `chat-view` 的渲染树真正接到共享面与 demo，并删掉摘抄路线的重写件：
+
+- **共享壳 `chat-view/surface.tsx`（新）**：`ChatViewSurface` —— 从 legacy `ShadcnSurface` 提取的整块装配（MessageScroller / ThreadViewport / 排队行 / 状态条 / `ChatViewComposer`，错误条 `top`、分支内容 `content`、`olderHint`、`rawItems` 经 props 注入）；`ChatViewPorts` 增 `LiveStatusLine`。`workspace.tsx` 增 `chat?: ReactNode` 槽位（缺省仍是 AgentChatShadcn）。
+- **diy2 单一适配 `entity-chat/src/diy2-chat-view.tsx`（新）**：唯一 diy2 数据/端口/输入区装配（ConversationState → buildTimeline、ChatViewPorts 全套 diy2 组件、composer 契约）；`Diy2ChatView` = `ChatViewProvider + ChatViewSurface`。legacy `Surface.tsx` 变薄壳（`ShadcnSurface` 直接调 `Diy2ChatView`，-414 行）；共享面 `Diy2AgentSurface` = `AgentChatWorkspace chat={<Diy2ChatView/>}`（同一份渲染 + 壳的顶栏/视图/侧栏）。删除 `diy2-chat-kit.tsx`（摘抄槽位）与 `?client=http` 旧路径（共享面改直接读 diy2 store）。
+- **demo 数据适配 `chat-view/agent-timeline.ts`（新）+ `chat-view/markdown.tsx`（新）**：`agentSnapshotToTimeline(snapshot)` 把 AgentSnapshot/AgentItem 转成 chat-core `TimelineEntry[]`（人消息、同轮同作者 assistant、无作者 notice/error、ask→AskRequest+at、tool 的 input/output→args/result/state）；`ChatViewMarkdown` 是通用 Markdown 端口（prose + `registerFenceRenderer` 围栏）。`apps/agent-demo/src/main.tsx` 改为 `AgentProvider` + `AgentChatWorkspace chat={<ChatViewProvider ports={最小ports}><ChatViewSurface .../></ChatViewProvider>}`（不再用 AgentChatShadcn 简化渲染）；草稿 `clearIfMatches` 与 legacy 同口径（trim 比较，修发送后输入框不清）。
+- **验证**：
+  - `./sha.sh check all` exit 0；agent-ui-shadcn 40 tests 绿（新增 chat-view-surface 5）、entity-chat 442 tests 绿；demo build 通过。
+  - Playwright lab 58454：`/project/diy`（legacy）vs `/project/diy?surface=shared`（共享面）`innerText` **完全一致**（992 字，diff 0 行），两边 console 0 error。
+  - Playwright demo 5350：首屏 0 error；发「echo 你好」→ 用户消息 +「执行了 1 步 · 思考 1 段」过程组 + 回复「你好」，发送后草稿清空，console 0 error。
+- **对照地址**：lab http://127.0.0.1:58454/project/diy （legacy） / http://127.0.0.1:58454/project/diy?surface=shared （共享面，均是 diy2 lab 数据根 dev 服务）；demo http://127.0.0.1:5350/ 。
+- **剩余**：默认面仍 legacy（u59 口径：验收后再谈切默认）；`AgentChatShadcn` 仍被迁移页（MigrationScreen）使用，不在共享面/demo 路径上；共享面在 `bar=self` 传 views 时的「执行」tab 仍用 Diy2TraceView（与 legacy TraceLedger 同源）。

@@ -10,17 +10,7 @@ import { useSurfaceId } from './surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
 import { Button } from '@diy-agent/ui-shadcn';
-import { Diy2AgentSurface, Diy2TraceView, diy2HttpAgentClient } from './agent-surface';
-
-/** 共享面用哪个客户端（批 18 / u57）：`?client=http` 走 `/api/agent`（createAgentService）；缺省 rpc 适配（mock 也走它） */
-function sharedAgentClientKind(): 'rpc' | 'http' {
-    if (typeof window === 'undefined') return 'rpc';
-    try {
-        return new URLSearchParams(window.location.search).get('client') === 'http' ? 'http' : 'rpc';
-    } catch {
-        return 'rpc';
-    }
-}
+import { Diy2AgentSurface, Diy2TraceView } from './agent-surface';
 
 /**
  * 对话区的**唯一一行头**（用户 2026-11-24）：左侧表面切换，右侧能力入口。
@@ -233,7 +223,6 @@ export function App({
                                 <div className="flex min-h-0 flex-1 flex-col">
                                     <Diy2AgentSurface
                                         chatId={chat.id}
-                                        {...(sharedAgentClientKind() === 'http' ? { client: diy2HttpAgentClient() } : {})}
                                         {...(bar === 'self'
                                             ? {
                                                   views: [

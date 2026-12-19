@@ -55,6 +55,8 @@ export interface AgentChatWorkspaceView {
 
 export interface AgentChatWorkspaceProps extends Omit<AgentChatShadcnProps, 'className'> {
     className?: string;
+    /** 消息区（缺省 = AgentChatShadcn；共享面 / demo 可传 chat-view 的 ChatViewSurface） */
+    chat?: ReactNode;
     /** 顶栏（房间名 / 表面切换 / 房间菜单）：不传就不占一行 */
     header?: ReactNode;
     /** 消息区下方的状态条（排队提示 / 房间状态）：不传就不画 */
@@ -71,7 +73,7 @@ export interface AgentChatWorkspaceProps extends Omit<AgentChatShadcnProps, 'cla
 
 /** 整页聊天工作区：一份组件，两边同一套结构（主 app 传域配置，demo 传最小配置） */
 export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
-    const { className, header, status, side, views, activeView, onViewChange, ...chat } = props;
+    const { className, header, status, side, views, activeView, onViewChange, chat: chatSlot, ...chat } = props;
     const [internalView, setInternalView] = useState<string | undefined>(undefined);
     const currentId = activeView ?? internalView ?? views?.[0]?.id;
     const current = views?.find((view) => view.id === currentId);
@@ -115,6 +117,8 @@ export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
                 <div className="min-h-0 flex-1 overflow-hidden" data-workspace-view={current?.id}>
                     {viewContent}
                 </div>
+            ) : chatSlot !== undefined ? (
+                <div className="min-h-0 flex-1 overflow-hidden">{chatSlot}</div>
             ) : (
                 <AgentChatShadcn {...chat} className="min-h-0 flex-1" />
             )}
