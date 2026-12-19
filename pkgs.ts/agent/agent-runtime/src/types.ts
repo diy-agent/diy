@@ -13,6 +13,10 @@ import type {
     AgentItem,
     AgentModelOption,
     AgentModelState,
+    AgentContextState,
+    AgentSkillContent,
+    AgentSkillInfo,
+    AgentSkillRef,
     AgentSnapshot,
 } from '@diy-agent/agent-protocol';
 
@@ -42,6 +46,8 @@ export interface AgentRunInput {
     tools?: ToolSet;
     /** 当前线程的模型配置（model.set 设过才有；adapter 据此选模型 / reasoningEffort） */
     model?: AgentModelState;
+    /** 本轮用户消息里引用的技能（`/skill:<名>`；含正文，adapter 据此注入上下文） */
+    skills?: readonly AgentSkillRef[];
 }
 
 /**
@@ -58,6 +64,12 @@ export interface AgentAdapter {
     run(input: AgentRunInput): Observable<AgentEvent>;
     /** 可选：取消当前 run（不传 = runtime 靠 unsubscribe 关） */
     cancel?(runId: string): void;
+}
+
+/** 技能源（可插拔）：清单 + 按名字取正文 */
+export interface AgentSkillProvider {
+    list(): readonly AgentSkillInfo[];
+    load(name: string): AgentSkillContent | undefined;
 }
 
 /** 存储端口（可选）：不传 = `createMemoryStore()`（进程内、退即失） */
@@ -85,6 +97,16 @@ export interface AgentRuntimeOptions {
     compact?: { triggerTokens?: number; keepTurns?: number };
     /** 可选模型目录（宿主注入；数组或函数）。快照里的 model.options 来自它 */
     models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]);
+    /** 可选模型存储（策略实例）；优先于 models / modelStoreConfig */
+    modelStore?: import('./model-store').AgentModelStore;
+    /** 可选模型存储配置（策略名 + 选项；内置 file / static） */
+    modelStoreConfig?: import('./model-store').AgentModelStoreConfig;
+    /** 可选线程存储配置（策略名 + 选项；内置 memory / file）。store 传了实例时忽略 */
+    storeConfig?: import('./store-strategy').AgentStoreConfig;
+    /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */
+    skills?: AgentSkillProvider;
+    /** 可选结构化上下文快照（vars / mounts）：进快照并在每轮结束后发 context.changed */
+    context?: () => AgentContextState;
 }
 
 /** 提交一条命令的输入 */

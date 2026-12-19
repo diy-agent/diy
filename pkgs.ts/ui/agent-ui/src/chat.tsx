@@ -11,11 +11,23 @@
 
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentAttachmentRef,
+    AgentItem,
+    AgentSkillRef,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
 
 import { AgentComposer } from './composer';
 import { getFenceRenderer, splitFences } from './fences';
 import { useAgent } from './hooks';
+import {
+    buildAgentTimeline,
+    processSummaryOf,
+    type AgentTimelineEntry,
+} from './timeline';
 
 export interface AgentChatSlots {
     /** 万能覆盖：接管一条条目的渲染（优先于按类型分发） */
@@ -32,16 +44,39 @@ export interface AgentChatSlots {
     ask?(props: { item: AgentItem; answer(answer: AgentAskAnswer): Promise<void> }): ReactNode;
     /** notice 条目 */
     notice?(props: { item: AgentItem }): ReactNode;
+    /** error 条目（轮级 / 运行失败） */
+    error?(props: { item: AgentItem }): ReactNode;
     /** step 明细条目（执行视图） */
     step?(props: { item: AgentItem }): ReactNode;
+    /** 压缩条目（type === 'compact'） */
+    compact?(props: { item: AgentItem }): ReactNode;
     /** 输入区（默认：input + 发送 + 运行中时的停止按钮） */
-    composer?(props: { send(text: string): Promise<void>; stop(): Promise<void>; running: boolean }): ReactNode;
+    composer?(props: {
+        send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
+        stop(): Promise<void>;
+        running: boolean;
+    }): ReactNode;
+    /** chat 文本里的 `/skill:<名>` 引用块（匹配到 item.data.skills 才换；缺省纯文本） */
+    skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
+    /** 「按轮分组」模式下每条轮次的外壳（`grouping: 'turns'` 时用；缺省包一层 div + 作者名） */
+    turn?(props: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode;
+    /** 「按轮分组」模式下每条轮次尾部的结算行（统计行/底行）；缺省不画 */
+    turnFooter?(props: { entry: AgentTimelineEntry }): ReactNode;
 }
 
 export interface AgentChatProps {
     slots?: AgentChatSlots;
     /** 输入框占位符（缺省「说点什么…」） */
     placeholder?: string;
+    /** chat 正文前是否带「作者：」前缀（缺省 true；有独立作者栏的皮肤可关掉） */
+    showAuthorPrefix?: boolean;
+    /**
+     * 条目的排布：
+     *   · `flat`（缺省）= 逐 item 平铺；
+     *   · `turns` = 按轮（`data.turnId` + 作者）分组：同一轮的条目归一条消息，相邻的
+     *     思考 / 工具 / 压缩收进过程折叠组，文本正文直接露出。
+     */
+    grouping?: 'flat' | 'turns';
 }
 
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
@@ -50,12 +85,19 @@ export function AgentChat(props: AgentChatProps = {}): ReactNode {
 
     return (
         <div className="agent-chat" data-running={running ? 'true' : 'false'}>
-            <div className="agent-chat-items">
-                {items.map((item) => (
-                    <div key={item.id} className="agent-chat-item" data-role={item.author?.role ?? 'unknown'} data-type={item.type}>
-                        {renderItem(item, slots, answerAsk)}
-                    </div>
-                ))}
+            <div className="agent-chat-items" data-grouping={props.grouping ?? 'flat'}>
+                {props.grouping === 'turns'
+                    ? renderTurns(items, slots, answerAsk, props.showAuthorPrefix !== false)
+                    : items.map((item) => (
+                          <div
+                              key={item.id}
+                              className="agent-chat-item"
+                              data-role={item.author?.role ?? 'unknown'}
+                              data-type={item.type}
+                          >
+                              {renderItem(item, slots, answerAsk, props.showAuthorPrefix !== false)}
+                          </div>
+                      ))}
                 {streaming !== undefined && streaming !== '' ? (
                     <div className="agent-chat-streaming">{streaming}</div>
                 ) : null}
@@ -78,11 +120,12 @@ function renderItem(
     item: AgentItem,
     slots: AgentChatSlots | undefined,
     answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+    showAuthorPrefix: boolean,
 ): ReactNode {
     if (slots?.item !== undefined) return slots.item({ item });
     switch (item.type) {
         case 'chat': {
-            const body = <ChatBody item={item} slots={slots} />;
+            const body = <ChatBody item={item} slots={slots} showAuthorPrefix={showAuthorPrefix} />;
             return slots?.chat !== undefined ? slots.chat({ item, children: body }) : body;
         }
         case 'reasoning':
@@ -97,11 +140,81 @@ function renderItem(
             );
         case 'notice':
             return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
+        case 'error':
+            return slots?.error !== undefined ? slots.error({ item }) : null;
         case 'step':
             return slots?.step !== undefined ? slots.step({ item }) : <StepDefault item={item} />;
+        case 'compact':
+            return slots?.compact !== undefined ? slots.compact({ item }) : <CompactDefault item={item} />;
         default:
             return null;
     }
+}
+
+/** 按轮分组渲染（`grouping: 'turns'`）：同一轮一条消息，过程收进过程折叠组，文本直接露出 */
+function renderTurns(
+    items: readonly AgentItem[],
+    slots: AgentChatSlots | undefined,
+    answerAsk: (askId: string, answer: AgentAskAnswer) => Promise<void>,
+    showAuthorPrefix: boolean,
+): ReactNode {
+    const entries = buildAgentTimeline(items);
+    return entries.map((entry) => {
+        const footer = slots?.turnFooter !== undefined ? slots.turnFooter({ entry }) : null;
+        const children = entry.blocks.map((block, index) => {
+            const key = `${entry.key}:${String(index)}`;
+            if (block.kind === 'process') {
+                return (
+                    <details key={key} className="agent-process-group" data-process-runs={block.runs.length}>
+                        <summary>{processSummaryOf(block.runs)}</summary>
+                        {block.runs.map((run) => (
+                            <div key={run.item.id} className="agent-process-item" data-run-kind={run.kind}>
+                                {renderItem(run.item, slots, answerAsk, false)}
+                            </div>
+                        ))}
+                    </details>
+                );
+            }
+            if (block.kind === 'text' && entry.role === 'assistant') {
+                return (
+                    <div key={key} className="agent-turn-text">
+                        <ChatBody item={block.item} slots={slots} showAuthorPrefix={false} />
+                    </div>
+                );
+            }
+            return (
+                <div key={key} className="agent-turn-block" data-block-kind={block.kind}>
+                    {renderItem(block.item, slots, answerAsk, showAuthorPrefix)}
+                </div>
+            );
+        });
+        if (footer !== null && footer !== undefined && footer !== false) {
+            children.push(
+                <div key={`${entry.key}:footer`} className="agent-turn-footer">
+                    {footer}
+                </div>,
+            );
+        }
+        return (
+            <div
+                key={entry.key}
+                className="agent-chat-item agent-chat-turn"
+                data-role={entry.role}
+                data-turn-id={entry.turnId}
+            >
+                {slots?.turn !== undefined ? (
+                    slots.turn({ entry, children })
+                ) : (
+                    <>
+                        {entry.role === 'assistant' && entry.author !== undefined ? (
+                            <div className="agent-turn-author">{entry.author.name}</div>
+                        ) : null}
+                        {children}
+                    </>
+                )}
+            </div>
+        );
+    });
 }
 
 function answerAskFor(
@@ -115,30 +228,77 @@ function answerAskFor(
 }
 
 /** chat 条目：作者 + 文本（``` 围栏交给注册的渲染器 / 缺省 pre code；非围栏文本交给 slots.markdown） */
-function ChatBody({ item, slots }: { item: AgentItem; slots: AgentChatSlots | undefined }): ReactNode {
+function ChatBody({
+    item,
+    slots,
+    showAuthorPrefix,
+}: {
+    item: AgentItem;
+    slots: AgentChatSlots | undefined;
+    showAuthorPrefix: boolean;
+}): ReactNode {
     const text = item.text ?? '';
     const author = item.author?.name ?? '';
+    const prefix = showAuthorPrefix ? `${author}：` : null;
     const blocks = splitFences(text);
     const single = blocks.length === 0 ? text : blocks.length === 1 && blocks[0]!.kind === 'text' ? blocks[0]!.text : undefined;
+    const skills = (item.data?.['skills'] as readonly AgentSkillRef[] | undefined) ?? [];
     if (single !== undefined) {
         return (
             <span>
-                {author}：{slots?.markdown !== undefined ? slots.markdown({ text: single }) : single}
+                {prefix}
+                <ChatText text={single} skills={skills} slots={slots} />
             </span>
         );
     }
     return (
         <>
-            <span>{author}：</span>
+            {prefix === null ? null : <span>{prefix}</span>}
             {blocks.map((block, index) =>
                 block.kind === 'text' ? (
-                    <span key={index}>{slots?.markdown !== undefined ? slots.markdown({ text: block.text }) : block.text}</span>
+                    <span key={index}>
+                        <ChatText text={block.text} skills={skills} slots={slots} />
+                    </span>
                 ) : (
                     <FenceBlock key={index} language={block.language} code={block.code} />
                 ),
             )}
         </>
     );
+}
+
+/** chat 文本：把 `/skill:<名>`（匹配到 skills）换成引用块，其余交给 slots.markdown */
+function ChatText({
+    text,
+    skills,
+    slots,
+}: {
+    text: string;
+    skills: readonly AgentSkillRef[];
+    slots: AgentChatSlots | undefined;
+}): ReactNode {
+    const markdown = (chunk: string): ReactNode =>
+        slots?.markdown !== undefined ? slots.markdown({ text: chunk }) : chunk;
+    if (skills.length === 0) return markdown(text);
+    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+    const parts: ReactNode[] = [];
+    let last = 0;
+    let index = 0;
+    for (const match of text.matchAll(/\/skill:([A-Za-z0-9_.-]+)/g)) {
+        const skill = byName.get(match[1]!);
+        if (skill === undefined) continue;
+        if (match.index > last) parts.push(<span key={`t${String(index)}`}>{markdown(text.slice(last, match.index))}</span>);
+        const label = match[0];
+        parts.push(
+            <span key={`s${String(index)}`} className="agent-skill-citation" data-skill={skill.name} title={skill.desc}>
+                {slots?.skillCitation !== undefined ? slots.skillCitation({ skill, label }) : label}
+            </span>,
+        );
+        last = match.index + label.length;
+        index += 1;
+    }
+    if (last < text.length) parts.push(<span key={`t${String(index)}`}>{markdown(text.slice(last))}</span>);
+    return <>{parts}</>;
 }
 
 function FenceBlock({ language, code }: { language: string; code: string }): ReactNode {
@@ -209,6 +369,20 @@ function StepDefault({ item }: { item: AgentItem }): ReactNode {
         <details className="agent-step" data-status={info?.status ?? 'ok'}>
             <summary>{parts.join(' · ')}</summary>
             <pre className="agent-step-detail">{JSON.stringify(info ?? {}, null, 2)}</pre>
+        </details>
+    );
+}
+
+function CompactDefault({ item }: { item: AgentItem }): ReactNode {
+    const data = item.data ?? {};
+    const dropped = typeof data['dropped'] === 'number' ? data['dropped'] : undefined;
+    return (
+        <details className="agent-compact">
+            <summary>
+                压缩完成{dropped === undefined ? '' : ` · 折叠 ${String(dropped)} 条`}
+            </summary>
+            <pre>{safeJson(data)}</pre>
+            {item.text !== undefined ? <p>{item.text}</p> : null}
         </details>
     );
 }

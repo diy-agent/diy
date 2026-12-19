@@ -382,6 +382,27 @@ describe('stepsOf + step 条目默认渲染', () => {
 });
 
 describe('context.usage 归约', () => {
+    it('fromSnapshot 从最后一条 step 还原 contextUsage（刷新后保留占用）', () => {
+        const state = fromSnapshot({
+            ...SNAPSHOT,
+            model: {
+                modelKey: 'acc@p/m1',
+                options: [{ modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', contextWindow: 8000 }],
+            },
+            items: [
+                ...SNAPSHOT.items,
+                {
+                    id: 'step-r1-0',
+                    seq: 3,
+                    at: 1,
+                    type: 'step',
+                    data: { stepInfo: { step: 0, modelKey: 'acc@p/m1', usage: { inputTokens: 1000 } } },
+                },
+            ],
+        });
+        expect(state.contextUsage).toEqual({ tokens: 1000, windowTokens: 8000 });
+    });
+
     it('context.usage 事件更新 contextUsage（tokens / windowTokens），缺省保留已有值', () => {
         let state = emptyConversation('demo');
         expect(state.contextUsage).toBeUndefined();
@@ -433,5 +454,75 @@ describe('模型配置（model / model.changed / useAgent）', () => {
             </AgentProvider>,
         );
         expect(html).toContain('acc@p/m1|high|1|function');
+    });
+});
+
+describe('技能（skills / /skill 引用）', () => {
+    const SKILLS = [{ name: 'demo', desc: '演示技能', source: 'custom', userInvocable: true }];
+
+    it('fromSnapshot 带出 skills；useAgent 暴露 skills', () => {
+        expect(fromSnapshot({ ...SNAPSHOT, skills: SKILLS }).skills).toEqual(SKILLS);
+        function Probe(): React.JSX.Element {
+            const { skills } = useAgent();
+            return <div>{skills.map((skill) => skill.name).join(',')}</div>;
+        }
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}>
+                <Probe />
+            </AgentProvider>,
+        );
+        expect(html).toContain('demo');
+    });
+
+    it('chat 里的 /skill:<名> 渲染成引用块；slots.skillCitation 可接管', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 1,
+            items: [
+                {
+                    id: 'u-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'chat',
+                    author: { id: 'human:me', name: '我', role: 'human' },
+                    text: '/skill:demo 你好',
+                    data: { skills: [{ ...SKILLS[0], content: '正文' }] },
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat />
+            </AgentProvider>,
+        );
+        expect(html).toContain('agent-skill-citation');
+        expect(html).toContain('data-skill="demo"');
+        const custom = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChat slots={{ skillCitation: ({ skill }) => <b>CITE:{skill.name}</b> }} />
+            </AgentProvider>,
+        );
+        expect(custom).toContain('CITE:demo');
+    });
+});
+
+describe('结构化上下文（context / context.changed）', () => {
+    it('fromSnapshot 带出 context；context.changed 更新；useAgent 暴露 context', () => {
+        const ctx = { vars: { cwd: { path: '/tmp' } }, mounts: { 'skill:demo': { desc: '演示' } } };
+        const state = fromSnapshot({ ...SNAPSHOT, context: ctx });
+        expect(state.context).toEqual(ctx);
+        const next = applyAgentEvent(state, { type: 'context.changed', context: { vars: { cwd: { path: '/x' } } } });
+        expect(next.context).toEqual({ vars: { cwd: { path: '/x' } } });
+
+        function Probe(): React.JSX.Element {
+            const { context } = useAgent();
+            return <div>{JSON.stringify(context?.vars ?? {})}</div>;
+        }
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, context: ctx }}>
+                <Probe />
+            </AgentProvider>,
+        );
+        expect(html).toContain('/tmp');
     });
 });

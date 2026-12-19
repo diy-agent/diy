@@ -1,0 +1,22 @@
+{
+    "name": "@diy-agent/orchestrator",
+    "version": "0.1.0",
+    "private": true,
+    "description": "单 Agent 轮次循环编排（纯逻辑）：LoopPolicy 契约 + While 骨架 + dev-review 策略。不依赖 AI SDK / runtime",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

@@ -14,7 +14,15 @@ export {
     type ContextUsage,
     type ConversationState,
 } from './reducer';
-export type { AgentModelOption, AgentModelState, AgentStepInfo } from '@diy-agent/agent-protocol';
+export type {
+    AgentAttachmentRef,
+    AgentContextState,
+    AgentModelOption,
+    AgentModelState,
+    AgentSkillInfo,
+    AgentSkillRef,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
 export {
     AgentProvider,
     useAgentContext,
@@ -25,6 +33,15 @@ export {
 export { useAgent, useAgentAction, useAgentState, type UseAgentResult } from './hooks';
 export { AgentChat, type AgentChatProps, type AgentChatSlots } from './chat';
 export {
+    buildAgentTimeline,
+    processSummaryOf,
+    textOfEntry,
+    type AgentProcessRun,
+    type AgentTimelineBlock,
+    type AgentTimelineEntry,
+    type AgentTimelineRole,
+} from './timeline';
+export {
     AgentComposer,
     isSubmitKey,
     useComposer,
@@ -32,6 +49,14 @@ export {
     type ComposerOptions,
     type ComposerState,
 } from './composer';
+export {
+    completeMention,
+    filterMentionCandidates,
+    mentionNamesOf,
+    mentionQuery,
+    moveActive,
+    type AgentMentionCandidate,
+} from './mention';
 export {
     isImeComposing,
     useEnterSubmit,

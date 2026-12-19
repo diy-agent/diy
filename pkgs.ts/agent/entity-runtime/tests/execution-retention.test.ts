@@ -7,7 +7,11 @@
 //      （retired_at IS NOT NULL 的已退休行）。这里用防御测试钉死。
 import { describe, expect, it } from 'vitest';
 
-import { pruneExecutionContent, stripReasoningFromMessage } from '../src/execution-retention';
+import {
+    pruneExecutionContent,
+    pruneExecutionContentChunked,
+    stripReasoningFromMessage,
+} from '../src/execution-retention';
 import { openTestStore, seedBot, TEST_PROJECT_ID } from './test-store';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -18,12 +22,16 @@ function addTask(
     id: string,
     opts: { status?: 'open' | 'closed'; closedAt?: number | null; at: number },
 ): void {
+    // 一个库里可能放多个任务：number 是 UNIQUE，按已有最大值 +1（不是写死 1）
+    const number = (
+        store.db.prepare('SELECT COALESCE(MAX(number), 0) + 1 AS n FROM work_tasks').get() as { n: number }
+    ).n;
     store.db
         .prepare(
             'INSERT INTO work_tasks (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
         )
-        .run(id, 1, id, '', '', TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, null, opts.at, opts.at);
+        .run(id, number, id, '', '', TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, null, opts.at, opts.at);
 }
 
 function insertMsg(
@@ -183,6 +191,67 @@ describe('#15 执行内容清理策略', () => {
         });
         expect(second.toolEntries).toBe(1);
         expect(second.toolPurgedChatIds).toEqual(['task-idle']);
+    });
+
+    it('分片版（#136）：结果与同步版一致；分片边界会调 yieldToLoop', async () => {
+        const syncStore = openTestStore();
+        const chunkedStore = openTestStore();
+        // 两份完全一样的库：一个关闭 31 天（tools 也过期）+ 一个活跃但带退休历史
+        for (const store of [syncStore, chunkedStore]) {
+            addTask(store, 'task-old', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
+            seedBot(store, { id: 'bot-old', type: 'task', domainId: 'task-old' });
+            store.appendItem('task-old', item('r-old', NOW - 31 * DAY, 'reasoning') as never);
+            store.appendItem('task-old', item('t-old', NOW - 31 * DAY, 'tool') as never);
+            insertMsg(store, 'bot-old', 'still current', null);
+            addTask(store, 'task-live', { status: 'open', at: NOW - DAY });
+            seedBot(store, { id: 'bot-live', type: 'task', domainId: 'task-live' });
+            insertMsg(store, 'bot-live', 'history', NOW - DAY);
+        }
+        const expected = pruneExecutionContent(syncStore.db, policy(30 * DAY, 30 * DAY));
+        let yields = 0;
+        const chunked = await pruneExecutionContentChunked(chunkedStore.db, {
+            ...policy(30 * DAY, 30 * DAY),
+            chunkSize: 1,
+            yieldToLoop: async () => {
+                yields += 1;
+            },
+        });
+        expect(yields).toBeGreaterThan(0);
+        expect(chunked.cancelled).toBe(false);
+        expect(chunked).toEqual({ ...expected, cancelled: false });
+    });
+
+    it('分片版可取消：取消后返回已完成的部分（cancelled: true），重跑幂等做完', async () => {
+        const store = openTestStore();
+        addTask(store, 'task-a', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
+        addTask(store, 'task-b', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
+        seedBot(store, { id: 'bot-a', type: 'task', domainId: 'task-a' });
+        seedBot(store, { id: 'bot-b', type: 'task', domainId: 'task-b' });
+        store.appendItem('task-a', item('r-a', NOW - 31 * DAY, 'reasoning') as never);
+        store.appendItem('task-b', item('r-b', NOW - 31 * DAY, 'reasoning') as never);
+
+        const abort = new AbortController();
+        const first = await pruneExecutionContentChunked(store.db, {
+            ...policy(30 * DAY, 30 * DAY),
+            chunkSize: 1,
+            signal: abort.signal,
+            yieldToLoop: async () => {
+                abort.abort();
+            },
+        });
+        // 第一批之后就停了：只做了半个集（两个任务里只做掉一个）
+        expect(first.cancelled).toBe(true);
+        expect(first.reasoningEntries).toBe(1);
+
+        const second = await pruneExecutionContentChunked(store.db, {
+            ...policy(30 * DAY, 30 * DAY),
+            chunkSize: 1,
+        });
+        expect(second.cancelled).toBe(false);
+        expect(second.reasoningEntries).toBe(1);
+        expect(
+            (store.db.prepare("SELECT COUNT(*) AS n FROM chat_entries WHERE type = 'reasoning'").get() as { n: number }).n,
+        ).toBe(0);
     });
 
     it('活跃会话：不归档、时间线 reasoning/tool 不动；但历史（retired）reasoning 清掉', () => {

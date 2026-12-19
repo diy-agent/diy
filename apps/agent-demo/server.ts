@@ -13,7 +13,12 @@ import type { ToolSet } from 'ai';
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent, modelOptionsOf } from '@diy-agent/agent-runtime';
+import {
+    createAgentContext,
+    createAgentService,
+    createSafeAgent,
+    skillProviderOf,
+} from '@diy-agent/agent-runtime';
 import { buildTools, detectPreferredShell, makeShellTool } from '@diy-agent/tools';
 
 const repoRoot = resolve(import.meta.dirname, '..', '..');
@@ -24,6 +29,11 @@ if (process.env['DIY_HOME'] === undefined && process.env['DIY_MODEL_CONFIG'] ===
 
 const PORT = Number(process.env['DEMO_PORT'] ?? '5300');
 const DIST = join(import.meta.dirname, 'dist');
+/** 线程 store 策略：memory（缺省）/ file（DEMO_STORE_DIR） */
+const STORE_KIND = process.env['DEMO_STORE'] ?? 'memory';
+const STORE_DIR = process.env['DEMO_STORE_DIR'] ?? join(repoRoot, 'run', 'agent-demo', 'store');
+/** 模型 store 策略：file（缺省 = 读 model.yaml）/ static（宿主注入） */
+const MODEL_STORE_KIND = process.env['DEMO_MODEL_STORE'] ?? 'file';
 /** 工具的工作目录（read / write / edit / bash 的相对路径基准；DEMO_WORKDIR 可换） */
 const WORKDIR = process.env['DEMO_WORKDIR'] ?? join(repoRoot, 'run', 'agent-demo', 'workspace');
 mkdirSync(WORKDIR, { recursive: true });
@@ -35,6 +45,8 @@ const A2UI_HINT =
     '前端会把它画成真组件（不写 HTML/CSS/JS，只发组件名+属性+`{"path":"/x"}` 数据绑定）。' +
     'Basic Catalog 可用组件：Text / Image / Icon / Row / Column / List / Card / Tabs / Modal / Divider / ' +
     'Button / TextField / CheckBox / ChoicePicker / Slider / DateTimeInput / Video / AudioPlayer。' +
+    '注意：Text 只支持 `text` 与 `variant`（`caption` / `body`），不要写 `usageHint` 等未定义字段；' +
+    'Card 用 `child` 指向唯一子组件，Column/Row 用 `children` 数组；组件属性必须是 Basic Catalog 里的字段。' +
     '也可以写 `a2ui-express` 围栏（更省 token 的 DSL：`root = Column([t1])` / `t1 = Text("你好")`）；' +
     '流程图 / 时序图用 `mermaid` 围栏。最小例子：\n```a2ui\n' +
     '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
@@ -45,6 +57,60 @@ const A2UI_HINT =
     '"action":{"event":{"name":"ping","context":{}}}},' +
     '{"id":"b1t","component":"Text","text":"点我"}]}}]\n```';
 
+/** 技能目录（DEMO_SKILLS_DIR 可换；缺省 apps/agent-demo/skills；不扫宿主的 ~/.agents/skills） */
+const SKILLS_DIR = process.env['DEMO_SKILLS_DIR'] ?? join(import.meta.dirname, 'skills');
+const skills = skillProviderOf({
+    cwd: WORKDIR,
+    customDirs: [SKILLS_DIR],
+    bundledRoots: [],
+    globalRoot: join(repoRoot, 'run', 'agent-demo', 'no-global'),
+});
+
+/** 结构化上下文（YAML 信封：vars / mounts；每步增量由 contextSession 计算） */
+const DEMO_BOT = {
+    id: 'demo-bot',
+    name: '演示助手',
+    color: '#6366f1',
+    persona:
+        '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
+        '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
+        '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
+    modelKey: '',
+};
+const contextSession = createAgentContext({
+    sections: [
+        {
+            key: 'identity',
+            help: { type: 'string', desc: '身份与行为指令' },
+            value: () => `你是「${DEMO_BOT.name}」，这个实体的专属 bot。\n${DEMO_BOT.persona}`,
+        },
+        {
+            key: 'cwd',
+            help: { type: 'object', desc: '工具工作目录', properties: { path: { type: 'string' } } },
+            value: () => ({ path: WORKDIR }),
+        },
+        {
+            key: 'skills',
+            help: { type: 'object', desc: '技能索引（名字 → 说明）' },
+            value: () => Object.fromEntries(skills.list().map((item) => [item.name, item.desc])),
+        },
+        {
+            key: 'mounts',
+            help: { type: 'object', desc: '可挂载资源（技能正文等）' },
+            value: () =>
+                Object.fromEntries(
+                    skills.list().map((item) => [
+                        `skill:${item.name}`,
+                        { desc: item.desc, path: item.path ?? '', source: item.source ?? 'custom' },
+                    ]),
+                ),
+        },
+    ],
+});
+
+// 启动时 open 一次：首屏快照就有 vars/mounts（之后 system 逐字稳定）
+contextSession.system();
+
 const shellSpec = detectPreferredShell();
 const shellTools: ToolSet = {
     [shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash']: makeShellTool(shellSpec, {
@@ -53,20 +119,26 @@ const shellTools: ToolSet = {
     }),
 };
 
-const runtime = createAgentRuntime({
-    models: modelOptionsOf(),
+// 统一服务入口（批 18 / u57）：runtime + handler 用 @diy-agent/agent-runtime 的 createAgentService 一把给；
+// 主 app 聊天将来走同一入口，只换 tools / adapter 配置。
+const { handler: agentHandler } = createAgentService({
+    basePath: '/api/agent',
+    storeConfig: STORE_KIND === 'file' ? { kind: 'file', options: { dir: STORE_DIR } } : { kind: STORE_KIND },
+    modelStoreConfig: { kind: MODEL_STORE_KIND },
+    skills,
+    context: () => {
+        const values = contextSession.snapshot() ?? {};
+        const { mounts, ...vars } = values;
+        return {
+            vars,
+            ...(mounts !== null && typeof mounts === 'object' ? { mounts: mounts as Record<string, unknown> } : {}),
+        };
+    },
     agents: {
         default: createSafeAgent({
-            bot: {
-                id: 'demo-bot',
-                name: '演示助手',
-                color: '#6366f1',
-                persona:
-                    '你在一个最小 demo 页面里（不是 diy2）。回答简洁，可用 Markdown 排版；' +
-                    '问时间用 now 工具，要求回显文本用 echo 工具；读写文件用 read / write / edit，跑命令用 bash；' +
-                    '用户要图/表/卡片时，用 ```a2ui 围栏（A2UI 1.0 消息数组）画出来。',
-                modelKey: '',
-            },
+            skills,
+            contextSession,
+            bot: DEMO_BOT,
             tools: buildTools({
                 cwd: WORKDIR,
                 extraTools: {
@@ -93,12 +165,12 @@ const runtime = createAgentRuntime({
                 '这是一个最小 demo：只依赖 @diy-agent/agent-* api 包（a2ui 是可选渲染扩展）；没有任务域、没有 sqlite，存储是内存。' +
                 `工具工作目录是 ${WORKDIR}（可用 DEMO_WORKDIR 环境变量配置）。` +
                 '可演示：read / write / edit / ' +
-                `${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'} / now / echo 工具、Markdown 排版、执行步骤明细、上下文占用与手动压缩。` +
+                `${shellSpec.kind === 'pwsh' ? 'pwsh' : 'bash'} / now / echo / skill 工具、Markdown 排版、执行步骤明细、上下文占用与手动压缩、` +
+                '`/skill:<名>` 引用（如 `/skill:demo 介绍一下自己`）。' +
                 A2UI_HINT,
         }),
     },
 });
-const agentHandler = createAgentRuntimeHandler({ runtime, basePath: '/api/agent' });
 
 /** node http ↔ WHATWG Request/Response 桥（挂 agent-runtime 的 handler） */
 async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -174,6 +246,6 @@ const server = createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
     console.log(
-        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；安全模式内存 store；工作目录 ${WORKDIR}）`,
+        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；store=${STORE_KIND}${STORE_KIND === 'file' ? `@${STORE_DIR}` : ''}；modelStore=${MODEL_STORE_KIND}；工作目录 ${WORKDIR}）`,
     );
 });

@@ -77,6 +77,14 @@ describe('compactItems', () => {
         expect(result.items.some((i) => i.id === 'step-1')).toBe(true);
         expect(compactItems(items, { keepTurns: 5 }).dropped).toBe(0);
     });
+
+    it('keepTurns = 0 折叠全部 chat，只留摘要（含只有一轮对话时）', () => {
+        const items: AgentItem[] = [chat('h1', 'human', 1), chat('b1', 'bot', 2)];
+        const result = compactItems(items, { keepTurns: 0 });
+        expect(result.dropped).toBe(2);
+        expect(result.items).toHaveLength(1);
+        expect(result.items[0]!.type).toBe('compact');
+    });
 });
 
 describe('runtime：compact 命令 + context.usage + 自动水位', () => {
@@ -131,5 +139,30 @@ describe('runtime：compact 命令 + context.usage + 自动水位', () => {
         ).toBe(true);
         const snapshot = await runtime.snapshot('t1');
         expect(snapshot.items.some((item) => item.type === 'compact')).toBe(true);
+    });
+});
+
+describe('compact reset', () => {
+    it('compact reset: true → 清空上下文并提示已清零', async () => {
+        const adapter: AgentAdapter = {
+            id: 'a',
+            run(input) {
+                return {
+                    subscribe(observer) {
+                        queueMicrotask(() => {
+                            observer.next?.({ type: 'text.delta', runId: input.runId, delta: 'ok' });
+                            observer.complete?.();
+                        });
+                        return { unsubscribe() {} };
+                    },
+                };
+            },
+        };
+        const runtime = createAgentRuntime({ agents: { default: adapter } });
+        await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: 'hi' } }));
+        expect((await runtime.snapshot('t1')).items.length).toBeGreaterThan(0);
+        const events = await collect(runtime.command({ threadId: 't1', command: { type: 'compact', reset: true } }));
+        expect(events.some((event) => event.type === 'notice' && event.kind === 'reset')).toBe(true);
+        expect((await runtime.snapshot('t1')).items).toEqual([]);
     });
 });

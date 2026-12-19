@@ -17,6 +17,17 @@
 // `subscribe()` 交给房间。房间负责编号、持久化、广播、结论发布。
 //
 // 不做：路由、持久化、SSE —— 那些属于 BotRuntime。
+//
+// ⚠️ **缓存前缀契约（严肃，别随手改）**：
+//   · 段内（同一段快照）`system` **逐字不变**、历史消息**只允许尾部追加**（不重写、不改旧消息）；
+//   · 变的东西（变量 / 账本 / journal…）只能走 user 的 `vars:` 增量（空增量不注入）；
+//   · 换段的全部理由只有三个：① 压缩（自动水位 / 超窗 / 手动手册）② help 段变了（重启重建）
+//     ③ 不可控前缀变了（tools 定义指纹变）；换段一律为「保留 0 轮 + 八维自查指令」
+//     （不可控前缀那条不受 keepTurns 配置影响 —— 旧段缓存已不可命中，留轮次只会旧历史混发）；
+//   · 为什么严肃：被折/断一次前缀 = 整段历史按 cache miss 计费（实测 18× 价差，见
+//     `.diy/knowledge/dev/context.md#cache-economics`）；
+//   · 改动前必读并跑：`pkgs.ts/agent/entity-runtime/tests/context-prefix-stability.test.ts`、
+//     `context-snapshot.test.ts`、`pkgs.ts/agent/context/tests/{snapshot,session}.test.ts`。
 
 import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
@@ -30,7 +41,7 @@ import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './
 import type { Span } from '@opentelemetry/api';
 import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
-import { capturePlanOf } from './llm-content';
+import { capturePlanOf, fingerprint } from './llm-content';
 import type { RawRequestSink } from './raw-capture';
 import { friendlyError } from './errors';
 import {
@@ -55,6 +66,7 @@ import {
     selfcheckInstruction,
     simpleCompactor,
     type CompactEvent,
+    type CompactPosition,
     type CompactionBudget,
     type CompactionResult,
     type Compactor,
@@ -298,7 +310,11 @@ export interface SessionDeps {
     journal?: SessionLog;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
-    /** 压缩策略；默认 simpleCompactor */
+    /**
+     * 压缩策略（**摘要路径**用）；缺省 `createSummaryCompactor`。
+     * 注意：默认压缩**不摘要**（`compact()` 默认走 `simpleCompactor`），只有显式要摘要
+     * （`noSummary: false` / 给了 `providedSummary`）才用这份。
+     */
     compactor?: Compactor;
     /**
      * 包在最底层 fetch 外面的装饰器（缺省不装）。
@@ -327,7 +343,12 @@ export interface SessionDeps {
     /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
     stopWhen?: RunOptions['stopWhen'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
-    systemContext?: string;
+    systemContext?: string | (() => string);
+    /**
+     * 呈现策略要求的**段首首条 user 消息**（如 `help-in-system` / `all-in-first-user`）；
+     * null = 没有（缺省策略）。它不进 transcript，每次请求现读；段内不变、换段才变。
+     */
+    initialUserContext?: () => string | null;
     /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */
     systemNote?: string;
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
@@ -336,6 +357,8 @@ export interface SessionDeps {
     takeDelta?: () => string;
     /** 该步成功收尾后推进快照 */
     commitDelta?: () => void;
+    /** 压缩 / 不可控变更后换段：宿主重建 system 快照与新 cursor（下一条请求生效） */
+    onSegmentReset?: (reason: string) => void;
     /** 本轮输出上限（缺省按 modelKey 推，见 providers.ts `maxOutputTokensOf`） */
     maxOutputTokens?: number;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾，不算失败） */
@@ -480,6 +503,8 @@ export class TurnEngine {
     private turnNow = 0;
     /** 当前使用的模型：房间改模型时要能推下来（构造时的 deps.modelKey 只是初值） */
     private modelKey: string;
+    /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
+    private uncontrolledReason: string | null = null;
 
     /**
      * 自己读到哪一条公共日志了（重启回放从它往后补）。
@@ -598,6 +623,33 @@ export class TurnEngine {
         this.deps.tools = tools;
     }
 
+    /**
+     * 不可控前缀变化（如 tools 定义变了）：AI SDK 自己拼 tools 定义，我们无法把它写进 user 增量。
+     * 记下原因，下一轮开跑前自动压缩换段（重建 system 快照 + 清旧 cursor）。
+     */
+    noteUncontrolledChange(reason: string): void {
+        if (this.uncontrolledReason === null) this.uncontrolledReason = reason;
+    }
+
+    /** 当前这份（上次 setTools 进来的）工具定义的指纹 —— 宿主据此保存「真发过的 tools」 */
+    toolsFingerprint(): string {
+        return toolsFingerprintOf(this.deps.tools);
+    }
+
+    /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变） */
+    private systemContextOf(): string | undefined {
+        const ctx = this.deps.systemContext;
+        if (ctx === undefined) return undefined;
+        const text = typeof ctx === 'function' ? ctx() : ctx;
+        return text === '' ? undefined : text;
+    }
+
+    /** 呈现策略的段首首条 user 消息（不进 transcript；空串 = 没有） */
+    private initialUserOf(): string | null {
+        const text = this.deps.initialUserContext?.() ?? null;
+        return text === null || text === '' ? null : text;
+    }
+
     setModelKey(modelKey: string): void {
         this.modelKey = modelKey;
     }
@@ -662,15 +714,24 @@ export class TurnEngine {
      * 所以「预估」与「实际」不会各拼一套。
      */
     async previewNextMessages(options: { deltaText?: string; draftText?: string } = {}): Promise<ModelMessage[]> {
+        const initialUser = this.initialUserOf();
+        const initialEntries: TranscriptEntry[] =
+            initialUser === null ? [] : [{ message: { role: 'user', content: initialUser }, origin: 'note' }];
         const base =
             this.liveTurn !== null
                 ? dropRetriedUserDuplicates([
+                      ...initialEntries,
                       ...this.transcript,
                       ...this.liveTurn.postCompactEntries,
                       ...this.liveTurn.userEntries,
                       ...this.liveTurn.produced,
                   ])
-                : dropRetriedUserDuplicates([...this.transcript, ...this.pending, ...this.userEntriesOf(this.queue)]);
+                : dropRetriedUserDuplicates([
+                      ...initialEntries,
+                      ...this.transcript,
+                      ...this.pending,
+                      ...this.userEntriesOf(this.queue),
+                  ]);
         const repaired = repairDanglingToolCalls(base);
         const hasVision = this.deps.hasVision?.(this.modelKey) ?? false;
         const messages = await Promise.all(
@@ -935,14 +996,15 @@ export class TurnEngine {
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
         // 固定开销：system 与 runAgent 同一份拼法 + 工具声明（每请求都带）
+        const systemContext = this.systemContextOf();
         const systemText = instructionsOf({
-            ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+            ...(systemContext === undefined ? {} : { systemContext }),
             ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
             ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
         });
         const fixedTokens =
             estimateMessagesTokens([{ role: 'system', content: systemText }]) + estimateToolsTokens(this.deps.tools);
-        const noteTokens = estimateTokensOf(collapsedLabel(this.collapsed));
+        const noteTokens = estimateTokensOf(collapsedNoteHead(this.collapsed));
         const compressedContextTokens = fixedTokens + retainedTokens + noteTokens;
 
         // 不压缩：下一请求带当前全部上下文
@@ -1476,7 +1538,7 @@ export class TurnEngine {
         // 写完新一条 turn.start 后，重放看到的就是新的一段了（旧的那段只能靠 turnId 相同拼回来，
         // 但拿它的时机越早越不容易被别的写入干扰）。
         this.resumedUsage = this.deps.resumeUsage?.(turn.turnId);
-        // 先广播"这一轮开始了"：房间据此把上一个回合留下的未答提问判过期（ask.ts 的寿命规则）
+        // 先广播"这一轮开始了"（未结提问**不因新轮过期** —— 2026-12-18 用户）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
         this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
@@ -1541,18 +1603,51 @@ export class TurnEngine {
         // 开跑前先把已到的公共条目并进来，再按自己的预算压一次（压不压只看自己）
         this.drainPending();
         watch.enter('compact');
+        /**
+         * 不可控前缀变了（tools 定义被 AI SDK 自己拼进请求体，写不进 user 增量）：
+         * 先记一笔，再**强制自动压缩换段**——旧段前缀不可能再命中，旧历史也只能靠压完的
+         * 折叠说明 + 新 system 快照找回；换段后宿主会重建 system 与新 cursor。
+         */
+        const uncontrolled = this.uncontrolledReason;
+        if (uncontrolled !== null) {
+            this.uncontrolledReason = null;
+            this.deps.journal?.step({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                step: 'uncontrolled-change',
+                text: uncontrolled,
+            });
+        }
         try {
-            const compacted = await this.compact({ turn: turn.turn, turnId: turn.turnId, origin: 'auto' });
+            /*
+             * 不可控前缀变了 ⇒ 旧段整段作废：**强制保留 0 轮**（不看配置的 keepTurns）。
+             * 原段前缀已不可命中，留最近 N 轮也救不回缓存，只会让旧历史与新 system 混着发；
+             * 自查指令也按同一口径（0 轮）给模型。
+             */
+            const forcedKeepTurns = uncontrolled === null ? undefined : 0;
+            const compacted = await this.compact({
+                turn: turn.turn,
+                turnId: turn.turnId,
+                origin: 'auto',
+                ...(forcedKeepTurns === undefined
+                    ? {}
+                    : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
+            });
+            if (uncontrolled !== null) this.deps.onSegmentReset?.(uncontrolled);
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
              *
              * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
              * 所以把同一份指令挂到**本次请求**上（`postCompactEntries`，只进请求、不进 transcript、
-             * 也不落 journal）—— 模型先按七维把状态找回来，再答这一轮的话。
+             * 也不落 journal）—— 模型先按八维把状态找回来，再答这一轮的话。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                postCompactInstruction = selfcheckInstruction(this.budgetWith({}).keepTurns, compacted.dropped, 'auto');
+                postCompactInstruction = selfcheckInstruction(
+                    forcedKeepTurns ?? this.budgetWith({}).keepTurns,
+                    compacted.dropped,
+                    'auto',
+                );
             }
         } finally {
             watch.settle('compact');
@@ -1697,7 +1792,14 @@ export class TurnEngine {
                               },
                           ];
                 if (this.liveTurn !== null) this.liveTurn.postCompactEntries = postCompactEntries;
+                // 呈现策略的段首首条 user 消息（缺省策略下 null → 不产生）：每次请求放在最前
+                const initialUserNow = this.initialUserOf();
+                const initialEntries: TranscriptEntry[] =
+                    initialUserNow === null
+                        ? []
+                        : [{ message: { role: 'user', content: initialUserNow }, origin: 'note' }];
                 const pendingMessages = dropRetriedUserDuplicates([
+                    ...initialEntries,
                     ...this.transcript,
                     ...postCompactEntries,
                     ...userEntries,
@@ -1730,6 +1832,7 @@ export class TurnEngine {
                 finished = false;
                 finishReason = undefined;
                 let retry = false;
+                const systemContextNow = this.systemContextOf();
                 for await (const event of run({
                     bot: this.deps.bot,
                     modelKey: this.modelKey,
@@ -1747,7 +1850,7 @@ export class TurnEngine {
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
                     ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
-                    ...(this.deps.systemContext === undefined ? {} : { systemContext: this.deps.systemContext }),
+                    ...(systemContextNow === undefined ? {} : { systemContext: systemContextNow }),
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),
                     ...(windowTokens === undefined ? {} : { windowTokens }),
@@ -2245,7 +2348,11 @@ export class TurnEngine {
 
         this.transcript = result.entries;
         this.collapsed += result.dropped;
-        this.applyCollapsedNote(result.summary);
+        // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
+        // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
+        // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
+        const position = deriveCompactPosition(result);
+        this.applyCollapsedNote(result.summary, position);
 
         const event: CompactEvent = {
             at: Date.now(),
@@ -2265,6 +2372,7 @@ export class TurnEngine {
             summarized: result.summarized,
             ...(result.summary === undefined ? {} : { summary: result.summary }),
             ...(result.summaryError === undefined ? {} : { summaryError: result.summaryError }),
+            ...(result.summaryUsage === undefined ? {} : { summaryUsage: result.summaryUsage }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
         };
         this.events.push(event);
@@ -2284,11 +2392,12 @@ export class TurnEngine {
             summarized: event.summarized === true,
             ...(event.summary === undefined ? {} : { summaryChars: event.summary.length }),
             ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+            ...(event.summaryUsage === undefined ? {} : { summaryUsage: event.summaryUsage }),
             budget: event.budget,
             // 位置：用 `result` 而不是 `this.transcript` —— 后者刚被 applyCollapsedNote 塞了
             // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
             // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
-            ...deriveCompactPosition(result),
+            ...position,
         });
         this.emit({ type: 'compact', event });
         // 正常收口：这里才知道压掉了多少（before 是开跑时记的，after 是现在的）
@@ -2296,6 +2405,10 @@ export class TurnEngine {
         span.setAttribute('diy2.compact.after.entries', event.after.entries);
         span.setAttribute('diy2.compact.summarized', event.summarized === true);
         if (event.summaryError !== undefined) span.setAttribute('diy2.compact.summary_error', event.summaryError);
+        if (event.summaryUsage !== undefined) {
+            span.setAttribute('diy2.compact.summary_input_tokens', event.summaryUsage.inputTokens);
+            span.setAttribute('diy2.compact.summary_output_tokens', event.summaryUsage.outputTokens);
+        }
         endChildSpan(span);
         return event;
     }
@@ -2331,7 +2444,7 @@ export class TurnEngine {
      * 它是一起机器事件（`notify.kind = 'compact'`），所以走 `notify:` 而不是 `chat:` ——
      * 这些自动生成的元数据不能伪装成“用户说的话”（##310 那条硬规则）。
      */
-    private applyCollapsedNote(summary?: string): void {
+    private applyCollapsedNote(summary?: string, position?: CompactPosition): void {
         if (this.collapsed === 0 && summary === undefined) return;
         let previousSummary = '';
         if (this.transcript[0]?.origin === 'note') {
@@ -2339,7 +2452,7 @@ export class TurnEngine {
             this.transcript.shift();
         }
         const body = summary ?? previousSummary;
-        const text = [this.collapsed > 0 ? collapsedLabel(this.collapsed) : '', body]
+        const text = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
         this.transcript.unshift({
@@ -2447,10 +2560,12 @@ const COMPACT_WRAP_UP_TOKENS = 200;
  * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
  * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
  */
-function estimateToolsTokens(tools: ToolSet | undefined): number {
-    if (tools === undefined) return 0;
+/** 工具声明投影（名字 / 描述 / JSON schema）：估算与指纹共用同一份，避免两套口径 */
+function toolDefsOf(tools: ToolSet | undefined): unknown[] {
+    if (tools === undefined) return [];
     const defs: unknown[] = [];
-    for (const [name, item] of Object.entries(tools)) {
+    for (const name of Object.keys(tools).sort()) {
+        const item = tools[name];
         const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
         let parameters: unknown;
         try {
@@ -2468,15 +2583,60 @@ function estimateToolsTokens(tools: ToolSet | undefined): number {
             },
         });
     }
+    return defs;
+}
+
+function estimateToolsTokens(tools: ToolSet | undefined): number {
+    if (tools === undefined) return 0;
     try {
-        return estimateTokensOf(JSON.stringify(defs));
+        return estimateTokensOf(JSON.stringify(toolDefsOf(tools)));
     } catch {
         return 0;
     }
 }
 
+/**
+ * tools 定义指纹（不可控前缀）：名字 / 描述 / JSON schema 变了 ⇒ 请求前缀变了。
+ *
+ * AI SDK 自己把 tools 定义拼进请求体，我们只能观察不能续写进 user 增量 ——
+ * 所以拿它判断「上一轮真发的 tools 与现在这份是否仍逐字节一致」。
+ */
+export function toolsFingerprintOf(tools: ToolSet | undefined): string {
+    if (tools === undefined) return 'none';
+    try {
+        return fingerprint(JSON.stringify(toolDefsOf(tools)));
+    } catch {
+        return 'unserializable';
+    }
+}
+
 function collapsedLabel(count: number): string {
     return `[更早的 ${String(count)} 条消息已折叠]`;
+}
+
+/**
+ * 折叠说明的「找回指引」：被折的是哪几轮 + 原文在哪能搜回来。
+ *
+ * 原文并没有丢 —— `agent_session_messages` 的退休行（`retired_at IS NOT NULL`）里原样留着；
+ * 但以前 note 只写「[更早的 N 条消息已折叠]」，接手者根本不知道有这回事，只能去翻 git / journal 猜状态。
+ * 这里常驻一行指引（很小），并带上 `deriveCompactPosition` 算出的轮范围。
+ */
+function collapsedHint(position?: CompactPosition): string {
+    const from = position?.turnFrom;
+    const to = position?.turnTo;
+    const range =
+        from === undefined || to === undefined
+            ? ''
+            : from === to
+              ? `（轮 ${String(from)}）`
+              : `（轮 ${String(from)}–${String(to)}）`;
+    return `旧原文没丢${range}：run_code 调 api.chat.sessionHistory({ id, q }) 按关键词检索`;
+}
+
+/** 折叠说明的头部（label + 找回指引）；`applyCollapsedNote` 写、`compactEstimate` 估 token 共用同一份 */
+function collapsedNoteHead(count: number, position?: CompactPosition): string {
+    if (!(count > 0)) return '';
+    return `${collapsedLabel(count)}\n${collapsedHint(position)}`;
 }
 
 /**

@@ -7,13 +7,18 @@
 //   「函数测试全绿、缓存还是失效」是结构必然。
 //
 // 门面只暴露四个动作：
-//   open()   —— 组装一次、固定 system（首轮 / 换段）；返回快照
+//   open()   —— 组装一次、固定 system（首轮 / 换段 / 重启恢复：同段逐字复用 `initialSystem`，
+//               help 段变了才重建）；返回快照
 //   step()   —— 现算全量树，和上一次「模型看过的树」比出增量（不提交）
 //   commit() —— 本步结束（**成败都调**，与 bot 的 finally 语义一致）
 //   reset()  —— 丢快照；下一次 open 重建 system
 //
-// 不变量（测试守的就是这几条）：
+// 不变量（测试守的就是这几条；⚠️ **缓存契约，严肃**：破一次 = 整段历史按 cache miss
+// 计费，实测 18× 价差 —— 改本文件前先读 `context/tests/{snapshot,session}.test.ts` 与
+// `entity-runtime/tests/context-prefix-stability.test.ts`）：
 //   · `system` 在 open 之后逐字不变；`step` 永不改它
+//   · 重启恢复同段（help 未变、有顶格 `vars:`）→ 逐字沿用上次的 system + cursor
+//     （离开期间变化走 user 增量）；只有 help 段变了 / 老格式 / 无快照才重建
 //   · `step().user` 为空串 ⇒ **不要发消息**（不加字节、不砸缓存）
 //   · `step` 只列变化的原子单元，值是变更后的新值
 
@@ -22,8 +27,20 @@ import type { z } from 'zod';
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
+import { hasTopLevelVars } from './snapshot.js';
+import {
+    DEFAULT_PRESENTATION_STRATEGY,
+    presentOpen,
+    type PresentationStrategy,
+} from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
+
+/** 信封里 `vars:` 之前的部分（help 段）：它进 system，逐字冻结的判据之一 */
+function helpPartOf(text: string): string | undefined {
+    const at = text.search(/(^|\n)vars:\n/);
+    return at < 0 ? undefined : text.slice(0, at);
+}
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -69,6 +86,18 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
     /** 调用方持久化恢复的上一份快照；null / 缺省 = 首轮（第一个 step 不发增量） */
     readonly initialSnapshot?: DeltaSnapshot | null;
     /**
+     * 调用方持久化恢复的上一份 system 信封（`help:` + `vars:`）。
+     *
+     * 重启后同段（help 未变、有顶格 `vars:`）直接逐字复用；只有 help 段变了才重建。
+     */
+    readonly initialSystem?: string;
+    /** 呈现策略（缺省 `envelope-in-system`）；切换策略 = 换段 */
+    readonly presentation?: PresentationStrategy;
+    /** 重启恢复：上次落盘的策略 / help 指纹 / 段首首条 user 消息（新策略下 system 可能为空） */
+    readonly initialPresentation?: PresentationStrategy;
+    readonly initialHelpSig?: string;
+    readonly initialUser?: string | null;
+    /**
      * **本轮有哪些单元**（增量粒度）——缺省 = 内置的静态名单。
      *
      * 为什么是个函数而不是数组（2026-12-13，`#18`）：map 型数据的单元是**从值里算出来的**
@@ -80,8 +109,14 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
 }
 
 export interface ContextOpenResult {
-    /** 真正要发给模型的 system 原文（instructions + 信封） */
+    /** 真正要发给模型的 system 原文（按呈现策略算：可能是信封 / 只剩 help / 空） */
     readonly system: string;
+    /** 段首要附加的首条 user 消息（按呈现策略算；null = 没有） */
+    readonly initialUser: string | null;
+    /** 本段的呈现策略 */
+    readonly presentation: PresentationStrategy;
+    /** help 段指纹（含 prelude）；重启复用判据 */
+    readonly helpSig: string;
     /** 这一次的变量树快照（落盘用） */
     readonly snapshot: DeltaSnapshot;
     /** 完整投递（含行号映射；观测 / 测试用） */
@@ -98,8 +133,14 @@ export interface ContextStepResult {
 }
 
 export interface ContextSession {
-    /** open 之后的 system；open 之前是空串 */
+    /** open 之后的 system（按呈现策略渲染）；open 之前是空串 */
     readonly system: string;
+    /** open 之后的段首 user 消息（按呈现策略）；无 / 未 open = null */
+    readonly initialUser: string | null;
+    /** 当前段的呈现策略 */
+    readonly presentation: PresentationStrategy;
+    /** 当前段的 help 指纹 */
+    readonly helpSig: string;
     /** 当前已提交的快照（模型已经看过的树）；null = 还没有 */
     readonly snapshot: DeltaSnapshot | null;
     open(): ContextOpenResult;
@@ -108,13 +149,22 @@ export interface ContextSession {
     preview(): ContextStepResult;
     commit(): void;
     reset(): void;
+    /** 切换呈现策略（= 换段）：改策略并清段（下一次 open 按新策略重建） */
+    setPresentation(strategy: PresentationStrategy): void;
 }
 
 export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     opts: ContextSessionOptions<T>,
 ): ContextSession {
+    let strategy: PresentationStrategy = opts.presentation ?? DEFAULT_PRESENTATION_STRATEGY;
     let system = '';
+    let initialUser: string | null = null;
+    let helpSig = '';
     let cursor: DeltaSnapshot | null = opts.initialSnapshot ?? null;
+    let resumeSystem = opts.initialSystem ?? '';
+    let resumePresentation = opts.initialPresentation;
+    let resumeHelpSig = opts.initialHelpSig ?? '';
+    let resumeInitialUser: string | null | undefined = opts.initialUser;
     let pending: DeltaSnapshot | null = null;
     /**
      * help 是**常量**（provider 名单 + schema 都不变）：算一次就锁住。
@@ -137,18 +187,59 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         get system() {
             return system;
         },
+        get initialUser() {
+            return initialUser;
+        },
+        get presentation() {
+            return strategy;
+        },
+        get helpSig() {
+            return helpSig;
+        },
         get snapshot() {
             return cursor;
         },
         open() {
             const { delivery, snapshot } = assemble();
             const prelude = (opts.instructions ?? '').trim();
-            system = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
-            // 有 initialSnapshot = 模型已经看过那棵树：**保留它**作为增量基准（重启后接着算）。
-            // 没有（首轮 / reset 后的新段）：system 里就是当前全量，基准设成这份。
-            if (cursor === null) cursor = snapshot;
+            const live = presentOpen({ strategy, prelude, delivery });
+            const liveSystem = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
+            /*
+             * 重启恢复：同段（策略一致 + help 指纹一致）→ 逐字沿用上次的 system / 首条 user /
+             * cursor（离开期间的变化走 user 增量）；否则新建段，全部取当前全量。
+             * 老落盘只存了 system（envelope-in-system 时代）：按旧判据（顶格 vars + help 段相同）兼容。
+             */
+            const reused =
+                resumePresentation !== undefined
+                    ? resumePresentation === strategy && resumeHelpSig === live.helpSig
+                    : strategy === 'envelope-in-system' &&
+                      resumeSystem !== '' &&
+                      hasTopLevelVars(resumeSystem) &&
+                      helpPartOf(resumeSystem) === helpPartOf(liveSystem);
+            if (reused) {
+                system = resumeSystem;
+                initialUser = resumeInitialUser ?? live.initialUser;
+                helpSig = resumeHelpSig === '' ? live.helpSig : resumeHelpSig;
+                if (cursor === null) cursor = snapshot;
+            } else {
+                system = live.system;
+                initialUser = live.initialUser;
+                helpSig = live.helpSig;
+                if (
+                    resumeSystem !== '' ||
+                    resumePresentation !== undefined ||
+                    resumeInitialUser !== undefined ||
+                    cursor === null
+                ) {
+                    cursor = snapshot;
+                }
+            }
+            resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
             pending = null;
-            return { system, snapshot, delivery };
+            return { system, initialUser, presentation: strategy, helpSig, snapshot, delivery };
         },
         step() {
             const { snapshot, units } = assemble();
@@ -170,6 +261,25 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
         },
         reset() {
             system = '';
+            initialUser = null;
+            helpSig = '';
+            resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
+            cursor = null;
+            pending = null;
+        },
+        setPresentation(next: PresentationStrategy) {
+            strategy = next;
+            // 策略是段的身份之一：换策略就是换段（不能段中改）→ 清段，下一次 open 重建
+            system = '';
+            initialUser = null;
+            helpSig = '';
+            resumeSystem = '';
+            resumePresentation = undefined;
+            resumeHelpSig = '';
+            resumeInitialUser = undefined;
             cursor = null;
             pending = null;
         },

@@ -35,6 +35,23 @@ export {
 } from './address';
 export type { NavAddress } from './address';
 
+// ── 通用 agent 协议适配（批 18 / u56）─────────────────────────
+export {
+    createDiy2AgentClient,
+    diffAgentEvents,
+    domainStateOf,
+    toAgentAskAnswer,
+    toAgentAskItems,
+    toAgentAskRequest,
+    toAgentItem,
+    toAgentSnapshot,
+    toDiy2AskAnswer,
+} from './agent-source';
+export type { Diy2AgentDeps } from './agent-source';
+export { Diy2AgentSurface, diy2AgentDeps, diy2HttpAgentClient } from './agent-surface';
+export type { Diy2AgentSurfaceProps } from './agent-surface';
+export { diy2ChatSlots } from './diy2-chat-kit';
+
 // ── 侧栏插槽 ──────────────────────────────────────────────────
 export { registerNavSource, unregisterNavSource, useNavSources } from './nav';
 export type { NavContext, NavHost, NavSource } from './nav';
@@ -122,10 +139,22 @@ export { modelConfig } from './modelConfig';
  * 生产实例上 `diy2.dev.*` 根本没绑 —— 两个面是同一件事。
  */
 export { ChaosPanel } from './components/ChaosPanel';
-export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
+export { ChaosDock } from './components/ChaosDock';
+export {
+    devChaos,
+    chaosViewLabel,
+    chaosCategoriesOf,
+    chaosCategoryLabelOf,
+    filterChaosPresets,
+    type ChaosPreset,
+    type ChaosState,
+} from './devChaos';
 
 /** 受管外部服务一行（设置页「外部服务」用；形状来自 RPC 客户端） */
 export type { ManagedExportRow, ManagedServiceRow } from '@diy-agent/chat-transport-rpc';
+
+/** 系统维护任务一行（设置页「维护任务」用） */
+export type { MaintenanceTaskRow } from '@diy-agent/chat-transport-rpc';
 
 /**
  * 机器人配置的写面（设置页「机器人」那一段专用）—— 与 `modelConfig` 同一个理由：

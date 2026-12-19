@@ -517,7 +517,7 @@ describe('TurnEngine', () => {
         await h.session.post({ messageId: 'm1', text: '继续' });
 
         const text = JSON.stringify(h.seen[0]!);
-        // 与手动同一份文案：压完要求按七维自查
+        // 与手动同一份文案：压完要求按八维自查
         expect(text).toContain('压缩已完成');
         expect(text).toContain('- 目标');
         expect(text).toContain('不要调用 compress 工具');
@@ -525,6 +525,10 @@ describe('TurnEngine', () => {
         expect(text).toContain('系统自动压了一次');
         // 且默认不摘要：压缩事件如实标 summarized=false
         expect(h.session.compactions()[0]?.summarized).toBe(false);
+        // 且默认保留 0 轮：旧轮次全部折叠，不再随请求发
+        expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
+        expect(text).not.toContain('麻烦修改 bug 并提交');
+        expect(text).not.toContain('最新一句');
         // 指令不进 transcript：下一轮上下文里不再有它
         expect(JSON.stringify(h.session.context())).not.toContain('系统自动压了一次');
     });
@@ -623,6 +627,17 @@ describe('TurnEngine', () => {
         expect(event?.dropped).toBe(before);
         expect(JSON.stringify(h.session.context())).not.toContain('最新一句');
         expect(JSON.stringify(h.session.context())).not.toContain('早期需求');
+    });
+
+    it('压缩说明带找回指引：被折轮号 + api.chat.sessionHistory 入口', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        const event = await h.session.forceCompact({ keepTurns: 0 });
+
+        expect(event).not.toBeNull();
+        const ctx = JSON.stringify(h.session.context());
+        expect(ctx).toContain('api.chat.sessionHistory');
+        // 被折的是轮 1 与轮 2，且轮范围写进了说明
+        expect(ctx).toContain('轮 1–2');
     });
 
     it('手动 forceCompact：保留 1 轮 = 只留最后一轮', async () => {

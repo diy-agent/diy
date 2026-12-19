@@ -9,11 +9,17 @@
 //   即：system 与历史消息是**段内不可变的**；变量树再怎么变，都只以 user 侧的变量增量补丁发出
 //   （`step-delta.ts`）。
 //
-// ── 什么时候必须重建（只有这四种原因）──
+// ⚠️ **运行时判据不在本文件**：现行唯一实现是 `session.ts::open()`（重启同段复用
+// `initialSystem` + `initialSnapshot`；help 段变了才重建）。本文件的 `segmentSystemSnapshotOf`
+// 是老宿主 / 先测试的**纯函数契约**（当前无生产调用者）—— 别把它当现行判据搬到新代码里。
+//
+// ── 什么时候必须重建（本函数判据）──
 //   · `first`           还没有快照（首轮 / 会话清零）
 //   · `segment-changed` 压缩换了段（`boundary.at` ≠ 上一步快照的 `compactAt`）
 //   · `legacy-format`   老格式快照（没有顶格 `vars:`）
 //   · `reuse`           （不是重建）逐字复用
+//   · 现行实现额外一条：**help 段变了**（重启时 `helpPartOf` 不一致）→ 重建 system
+//     （见 `session.ts::open()` 与 `context/tests/session.test.ts`）。
 //
 // 约定：本文件只放纯函数，禁止 import node:*（renderer 会打进包）。
 

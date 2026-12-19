@@ -17,7 +17,9 @@ export function modelOptionsOf(env: NodeJS.ProcessEnv = process.env): AgentModel
                 options.push({
                     modelKey: `${account.name}@${provider.id}/${model.id}`,
                     provider: provider.id,
+                    providerName: provider.name,
                     account: account.name,
+                    accountConfigured: account.configured,
                     model: model.id,
                     label: model.name,
                     ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),

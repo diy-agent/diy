@@ -48,7 +48,14 @@ export interface AgentAttachmentRef {
     name?: string;
     mime?: string;
     size?: number;
+    /** 可直接展示的 URL（本地预览 / 远端） */
     url?: string;
+    /** 原名（宿主 ref 用 displayName 时同名保留；缺省看 name） */
+    displayName?: string;
+    /** 字节数（宿主 ref 用 bytes 时同名保留；缺省看 size） */
+    bytes?: number;
+    /** 语义类别（image = 可预览图片；缺省按 mime 判） */
+    kind?: string;
 }
 
 // ── 向用户提问（human-in-the-loop）───────────────────────────────
@@ -95,7 +102,11 @@ export interface AgentModelOption {
     /** 完整模型键 `account@provider/model` */
     modelKey: string;
     provider: string;
+    /** provider 展示名（缺省用 provider id） */
+    providerName?: string;
     account?: string;
+    /** 账号是否已配 key（false 时界面标「未填 key」） */
+    accountConfigured?: boolean;
     model: string;
     /** 展示名（缺省用 model） */
     label?: string;
@@ -115,6 +126,34 @@ export interface AgentModelState {
     options?: readonly AgentModelOption[];
 }
 
+// ── 技能（可选：宿主注入技能目录；skill 工具 / `/skill:<名>` 用）────
+
+export interface AgentSkillInfo {
+    name: string;
+    desc: string;
+    source?: string;
+    path?: string;
+    userInvocable?: boolean;
+}
+
+/** 用户消息里的技能引用（`/skill:<名>`；带正文供聊天里展开） */
+export interface AgentSkillRef extends AgentSkillInfo {
+    content?: string;
+}
+
+export interface AgentSkillContent extends AgentSkillInfo {
+    content: string;
+}
+
+// ── 结构化上下文（vars / mounts；YAML 信封的 UI 视图）────────────
+
+export interface AgentContextState {
+    /** 变量树（vars 节；宿主按 provider 现算） */
+    vars?: Record<string, unknown>;
+    /** 挂载层（mounts 节；可挂载资源） */
+    mounts?: Record<string, unknown>;
+}
+
 // ── 命令（客户端 → 服务端）──────────────────────────────────────
 
 export type AgentCommand =
@@ -122,8 +161,9 @@ export type AgentCommand =
     | { type: 'run.cancel'; runId?: string }
     | { type: 'ask.answer'; askId: string; answer: AgentAskAnswer }
     | { type: 'state.patch'; patch: Record<string, unknown> }
-    | { type: 'compact'; keepTurns?: number }
-    | { type: 'model.set'; modelKey?: string; reasoningEffort?: string };
+    | { type: 'compact'; keepTurns?: number; summarize?: boolean; reset?: boolean }
+    | { type: 'model.set'; modelKey?: string; reasoningEffort?: string }
+    | { type: 'skill.load'; name: string };
 
 /** POST `{basePath}/command` 的请求体 */
 export interface AgentCommandRequest {
@@ -165,6 +205,8 @@ export type AgentEvent =
     | { type: 'notice'; kind: string; text: string }
     | { type: 'context.usage'; runId: string; tokens?: number; windowTokens?: number }
     | { type: 'model.changed'; model: AgentModelState }
+    | { type: 'skill.loaded'; name: string; skill?: AgentSkillContent; error?: string }
+    | { type: 'context.changed'; context: AgentContextState }
     | { type: 'item'; item: AgentItem }
     | { type: 'run.finished'; runId: string; reason: AgentRunEndReason; usage?: AgentUsage }
     | { type: 'run.failed'; runId: string; message: string };
@@ -181,6 +223,10 @@ export interface AgentSnapshot {
     asks?: readonly AgentAskRequest[];
     /** 当前模型配置（模型键 / 推理强度 / 可选目录） */
     model?: AgentModelState;
+    /** 宿主提供的可用技能清单（没有 = 不可用） */
+    skills?: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；宿主配置 provider 才有） */
+    context?: AgentContextState;
 }
 
 // ── wire：NDJSON 编解码（HTTP 缺省传输；SSE 用 `data:` 包同一份 JSON）──

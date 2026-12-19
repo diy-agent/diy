@@ -11,10 +11,17 @@
 
 import { randomUUID } from 'node:crypto';
 
-import type { AgentEvent, AgentItem, AgentModelState } from '@diy-agent/agent-protocol';
+import type {
+    AgentContextState,
+    AgentEvent,
+    AgentItem,
+    AgentModelState,
+    AgentSkillRef,
+} from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
-import { createMemoryStore } from './memory-store';
+import { createAgentModelStore } from './model-store';
+import { createAgentStore } from './store-strategy';
 import type {
     AgentAdapter,
     AgentCommandInput,
@@ -27,7 +34,8 @@ import type {
 const HUMAN_AUTHOR = { id: 'human:me', name: '我', role: 'human' as const };
 
 export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
-    const store = options.store ?? createMemoryStore();
+    const store = options.store ?? createAgentStore(options.storeConfig ?? { kind: 'memory' });
+    const modelStore = options.modelStore ?? (options.modelStoreConfig === undefined ? undefined : createAgentModelStore(options.modelStoreConfig));
     /** 正在跑的轮：threadId → abort 控制器（run.cancel / unsubscribe 都停它） */
     const active = new Map<string, { abort: AbortController }>();
     /** 每条线程上一步的 context tokens（context.usage 事件）—— 自动压缩水位用 */
@@ -37,7 +45,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
     const modelOptionsOf = () => {
         const value = typeof options.models === 'function' ? options.models() : options.models;
-        return value === undefined ? [] : value;
+        if (value !== undefined) return value;
+        return modelStore === undefined ? [] : modelStore.list();
     };
     /** 当前线程的模型状态（含可选目录）；没设过也没目录 = undefined */
     const modelStateOf = (threadId: string): AgentModelState | undefined => {
@@ -58,10 +67,33 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         return adapter;
     };
 
+    const contextState = (): AgentContextState | undefined => {
+        const value = options.context?.();
+        return value === undefined || Object.keys(value).length === 0 ? undefined : value;
+    };
+
     const snapshot = async (threadId: string) => {
         const snap = await store.load(threadId);
         const model = modelStateOf(threadId);
-        return { ...snap, running: active.has(threadId), ...(model === undefined ? {} : { model }) };
+        const skills = options.skills?.list() ?? [];
+        const context = contextState();
+        return {
+            ...snap,
+            running: active.has(threadId),
+            ...(model === undefined ? {} : { model }),
+            ...(skills.length === 0 ? {} : { skills }),
+            ...(context === undefined ? {} : { context }),
+        };
+    };
+
+    /** 用户消息里的 `/skill:<名>`（去重、保序） */
+    const skillNamesIn = (text: string): string[] => {
+        const names: string[] = [];
+        for (const match of text.matchAll(/\/skill:([A-Za-z0-9_.-]+)/g)) {
+            const name = match[1]!;
+            if (!names.includes(name)) names.push(name);
+        }
+        return names;
     };
 
     const command = (input: AgentCommandInput): Observable<AgentEvent> => ({
@@ -100,6 +132,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         finish();
                         return;
                     }
+                    if (cmd.type === 'skill.load') {
+                        const skill = options.skills?.load(cmd.name);
+                        if (skill === undefined) {
+                            emit({
+                                type: 'skill.loaded',
+                                name: cmd.name,
+                                error: `没有这个技能：${cmd.name}`,
+                            });
+                        } else {
+                            emit({ type: 'skill.loaded', name: cmd.name, skill });
+                        }
+                        finish();
+                        return;
+                    }
                     if (cmd.type === 'model.set') {
                         const prev = modelOverrides.get(input.threadId) ?? {};
                         const next: { modelKey?: string; reasoningEffort?: string } = { ...prev };
@@ -121,16 +167,42 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         return;
                     }
                     if (cmd.type === 'compact') {
+                        if (cmd.reset === true) {
+                            if (store.replace !== undefined) {
+                                await store.replace(input.threadId, []);
+                            } else {
+                                await store.delete?.(input.threadId);
+                            }
+                            emit({ type: 'notice', kind: 'reset', text: '上下文已清零' });
+                            finish();
+                            return;
+                        }
                         const keepTurns = cmd.keepTurns ?? options.compact?.keepTurns ?? 2;
                         const snap = await store.load(input.threadId);
                         const result = compactItems(snap.items, { keepTurns });
                         if (result.dropped > 0 && store.replace !== undefined) {
                             await store.replace(input.threadId, result.items);
-                            emit({ type: 'item', item: result.items[0]! });
+                            const charsOf = (list: readonly AgentItem[]): number =>
+                                list.reduce((sum, item) => sum + (typeof item.text === 'string' ? item.text.length : 0), 0);
+                            const summaryItem = result.items[0]!;
+                            const enriched: AgentItem = {
+                                ...summaryItem,
+                                data: {
+                                    ...summaryItem.data,
+                                    before: { entries: snap.items.length, chars: charsOf(snap.items) },
+                                    after: { entries: result.items.length, chars: charsOf(result.items) },
+                                    ...(cmd.summarize === true ? { summarize: true } : {}),
+                                },
+                            };
+                            await store.replace(input.threadId, [enriched, ...result.items.slice(1)]);
+                            emit({ type: 'item', item: enriched });
                             emit({
                                 type: 'notice',
                                 kind: 'compacted',
-                                text: `已折叠 ${String(result.dropped)} 条更早的消息`,
+                                text:
+                                    cmd.summarize === true
+                                        ? `已折叠 ${String(result.dropped)} 条更早的消息（demo 未接摘要，按折叠处理）`
+                                        : `已折叠 ${String(result.dropped)} 条更早的消息`,
                             });
                         } else {
                             emit({ type: 'notice', kind: 'compacted', text: '没有可折叠的历史' });
@@ -158,6 +230,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     const adapter = adapterOf(input.agentId);
                     const runId = randomUUID();
                     const snap = await store.load(input.threadId);
+                    const skillRefs: AgentSkillRef[] = [];
+                    for (const name of skillNamesIn(cmd.text)) {
+                        const skill = options.skills?.load(name);
+                        if (skill !== undefined) skillRefs.push(skill);
+                    }
                     const userItem: AgentItem = {
                         id: `u-${runId}`,
                         at: Date.now(),
@@ -165,6 +242,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         author: HUMAN_AUTHOR,
                         status: 'done',
                         text: cmd.text,
+                        ...(skillRefs.length === 0 ? {} : { data: { skills: skillRefs } }),
                     };
                     await store.append(input.threadId, [userItem]);
                     emit({ type: 'item', item: userItem });
@@ -196,6 +274,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         signal: abort.signal,
                         ...(options.tools === undefined ? {} : { tools: options.tools }),
                         ...(runModel === undefined ? {} : { model: runModel }),
+                        ...(skillRefs.length === 0 ? {} : { skills: skillRefs }),
                     };
 
                     await new Promise<void>((resolve) => {
@@ -238,6 +317,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         await store.append(input.threadId, [botItem]);
                         emit({ type: 'item', item: botItem });
                     }
+                    const context = contextState();
+                    if (context !== undefined) emit({ type: 'context.changed', context });
                     emit({
                         type: 'run.finished',
                         runId,

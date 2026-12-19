@@ -8,11 +8,12 @@
 // 一封信封（##520：system / runtime 两容器已删）：
 //   `system.text` = `help:`（结构说明）+ `vars:`（变量树**全量**），放 streamText 的 system 参数；
 //   之后任何变化都只追加一条 user 增量（`controlDeltaDelivery`），不重写已发出的 system。
-//   system 是**段首快照**（压缩才重建），前缀缓存命中靠它。
+//   system 是**段首快照**（只有换段才重建：压缩 / help 段变了 / tools 不可控前缀变了），
+//   段内逐字不变 —— 前缀缓存命中靠它。
 
 import { project as projectTree } from './projection.js';
 import { applyFacts, createTree, setPlaces } from './reducer.js';
-import { controlDeltaEnvelope, dataText, varsEnvelope } from './envelope.js';
+import { controlDeltaEnvelope, dataText, envelopeParts } from './envelope.js';
 import type { SchemaDoc } from './schema/schema-doc.js';
 import { hashValue } from './hash.js';
 import { WIRE_VERSION } from './wire.js';
@@ -146,6 +147,9 @@ export interface Delivery {
     tree: ContextTreeState;
     /** 信封全文（`help:` + `vars:`）→ 放 `streamText` 的 system 参数 */
     text: DeliveryPart;
+    /** 分节渲染（呈现策略用）：`help:` 段 / `vars:` 段 */
+    help: DeliveryPart;
+    vars: DeliveryPart;
     /** 变量树的**纯数据**部分（只有变量树、不带 help 段）—— golden 比对与调试用 */
     data: DeliveryPart;
     /** path → 子树值 hash（前 12 位）：步间比较"哪些变量变了" */
@@ -239,7 +243,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, candidates, helps);
+    const env = envelopeParts(tree, places, candidates, helps);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,
@@ -249,7 +253,9 @@ export function buildDelivery(
     });
     return {
         tree,
-        text: part(places, env),
+        text: part(places, env.combined),
+        help: part(places, env.help),
+        vars: part(places, env.vars),
         data: part(places, { text: dataText(tree, places), lines: {} }),
         valueHashes: valueHashesOf(tree),
         wireVersion: WIRE_VERSION,

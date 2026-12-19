@@ -25,6 +25,8 @@ describe('agent-protocol', () => {
             { type: 'tool.result', runId: 'r1', callId: 'c1', output: { value: 42 } },
             { type: 'run.finished', runId: 'r1', reason: 'done', usage: { inputTokens: 10, outputTokens: 5 } },
             { type: 'model.changed', model: { modelKey: 'acc@p/m', reasoningEffort: 'high' } },
+            { type: 'skill.loaded', name: 'demo', skill: { name: 'demo', desc: '演示技能', content: '正文' } },
+            { type: 'context.changed', context: { vars: { cwd: { path: '/tmp' } }, mounts: { 'skill:demo': {} } } },
         ];
         const text = events.map(encodeNdjson).join('');
         expect(text.split('\n').filter((line) => line !== '')).toHaveLength(events.length);
@@ -48,6 +50,8 @@ describe('agent-protocol', () => {
 
         const commandModel: AgentCommand = { type: 'model.set', modelKey: 'acc@p/m', reasoningEffort: 'high' };
         expect(JSON.parse(JSON.stringify(commandModel))).toEqual(commandModel);
+        const skillCmd: AgentCommand = { type: 'skill.load', name: 'demo' };
+        expect(JSON.parse(JSON.stringify(skillCmd))).toEqual(skillCmd);
 
         const snapshot: AgentSnapshot = {
             threadId: 'demo',
@@ -60,6 +64,8 @@ describe('agent-protocol', () => {
                 reasoningEffort: 'high',
                 options: [{ modelKey: 'acc@p/m', provider: 'p', account: 'acc', model: 'm', efforts: ['low', 'high'] }],
             },
+            skills: [{ name: 'demo', desc: '演示技能', source: 'custom' }],
+            context: { vars: { cwd: { path: '/tmp' } } },
         };
         expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot);
     });

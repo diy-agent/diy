@@ -1,0 +1,790 @@
+// CostMonitorPanel —— 花费分析面板（输入框花费指示器点开的半窗里挂这一个）。
+//
+// 两档范围：本会话（默认）/ 全部花费，对应 `/api/cost/analysis?scope=chat|all`。
+// 分区（与 demo 的「一页流」一致）：
+//   ① 时序（左右边可拖的时间窗） → ② 阶段剖面（散点框选 / 归因流向 / 花费构成）
+//   → ③ 数据细节（关键请求表 + 请求数据行详情：request id / chatId / turnId + 查询 SQL）。
+
+import { CircleAlert, RefreshCw, X } from 'lucide-react';
+import * as React from 'react';
+
+import {
+    Button,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+    Tabs,
+    TabsList,
+    TabsTrigger,
+    cn,
+} from '@diy-agent/ui-shadcn';
+
+import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
+import {
+    ATTR_LABEL,
+    ATTR_ORDER,
+    ATTR_VAR,
+    enrichRows,
+    filterRows,
+    fullTime,
+    kpisOf,
+    money,
+    money3,
+    num,
+    pct,
+    rangeLabel,
+    selectRows,
+    sqlFor,
+    timeStr,
+    type CostRow,
+    type ScatterRegion,
+} from './derive';
+import type { CostAnalysisData } from './types';
+
+export interface CostMonitorPanelProps {
+    /** 当前房间 id（本会话档位用它过滤） */
+    chatId: string;
+    /** 初始档位（缺省 chat） */
+    initialScope?: 'chat' | 'all';
+    /** 覆盖 fetch（测试用） */
+    fetchImpl?: typeof fetch;
+    className?: string;
+    /** 提供时在头部显示关闭按钮（最大化弹层里用） */
+    onClose?: () => void;
+}
+
+type Scope = 'chat' | 'all';
+
+type SortKey = 'at' | 'chatName' | 'provider' | 'step' | 'inputTokens' | 'hitRatio' | 'cost' | 'attr';
+
+type SortValue = number | string;
+
+/** ③ 关键请求表格的列（列头可点排序；align 决定表头/单元格对齐） */
+const SORT_COLUMNS: ReadonlyArray<{ readonly key: SortKey; readonly label: string; readonly align: 'left' | 'right' }> = [
+    { key: 'at', label: '时间', align: 'left' },
+    { key: 'chatName', label: '房间', align: 'left' },
+    { key: 'provider', label: '供应商', align: 'left' },
+    { key: 'step', label: 'step', align: 'right' },
+    { key: 'inputTokens', label: 'input', align: 'right' },
+    { key: 'hitRatio', label: '命中率', align: 'right' },
+    { key: 'cost', label: '花费', align: 'right' },
+    { key: 'attr', label: '归因', align: 'left' },
+];
+/** 文本列首次点列头默认 A→Z；数值列默认大→小 */
+const SORT_TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(['chatName', 'provider', 'attr']);
+
+function sortValue(r: CostRow, key: SortKey): SortValue {
+    switch (key) {
+        case 'at':
+            return r.at;
+        case 'chatName':
+            return r.chatName;
+        case 'provider':
+            return r.provider;
+        case 'step':
+            return r.step;
+        case 'inputTokens':
+            return r.inputTokens;
+        case 'hitRatio':
+            return r.hitRatio;
+        case 'cost':
+            return r.cost;
+        case 'attr':
+            return ATTR_ORDER.indexOf(r.attr);
+    }
+}
+
+interface CatFilter {
+    readonly field: 'attr' | 'provider';
+    readonly value: string;
+}
+
+function Chip({ text, onClear }: { text: string; onClear: () => void }): React.ReactNode {
+    return (
+        <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            <span className="tabular-nums">{text}</span>
+            <button
+                type="button"
+                className="inline-flex size-4 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+                aria-label={`清除 ${text}`}
+                onClick={onClear}
+            >
+                <X className="size-3" />
+            </button>
+        </span>
+    );
+}
+
+export function CostMonitorPanel({
+    chatId,
+    initialScope = 'chat',
+    fetchImpl,
+    className,
+    onClose,
+}: CostMonitorPanelProps): React.ReactNode {
+    const [scope, setScope] = React.useState<Scope>(initialScope);
+    const [data, setData] = React.useState<CostAnalysisData | null>(null);
+    const [loading, setLoading] = React.useState(true);
+    const [error, setError] = React.useState<string | null>(null);
+    const [tick, setTick] = React.useState(0);
+    const [provider, setProvider] = React.useState('');
+    const [model, setModel] = React.useState('');
+    const [range, setRange] = React.useState<readonly [number, number] | null>(null);
+    const [region, setRegion] = React.useState<ScatterRegion | null>(null);
+    const [cat, setCat] = React.useState<CatFilter | null>(null);
+    const [selectedId, setSelectedId] = React.useState<number | null>(null);
+    const [bugNoticeDismissed, setBugNoticeDismissed] = React.useState(false);
+    const [sort, setSort] = React.useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'cost', dir: 'desc' });
+
+    const reload = (): void => setTick((n) => n + 1);
+
+    React.useEffect(() => {
+        let alive = true;
+        setLoading(true);
+        setError(null);
+        const f = fetchImpl ?? fetch;
+        const url =
+            scope === 'all'
+                ? '/api/cost/analysis?scope=all'
+                : `/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chatId)}`;
+        f(url, { headers: { accept: 'application/json' } })
+            .then(async (res) => {
+                if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+                return (await res.json()) as CostAnalysisData;
+            })
+            .then((body) => {
+                if (!alive) return;
+                setData(body);
+                setLoading(false);
+            })
+            .catch((err: unknown) => {
+                if (!alive) return;
+                setError(err instanceof Error ? err.message : String(err));
+                setLoading(false);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [scope, chatId, fetchImpl, tick]);
+
+    // 换档位 / 换房间：把筛选与选中清掉（原来的时间窗对新数据没意义）
+    React.useEffect(() => {
+        setProvider('');
+        setModel('');
+        setRange(null);
+        setRegion(null);
+        setCat(null);
+        setSelectedId(null);
+        setBugNoticeDismissed(false);
+        setSort({ key: 'cost', dir: 'desc' });
+    }, [scope, chatId]);
+
+    const rows = React.useMemo(() => enrichRows(data), [data]);
+    const providers = React.useMemo(() => [...new Set(rows.map((r) => r.provider))].sort(), [rows]);
+    const models = React.useMemo(
+        () =>
+            [...new Set(rows.filter((r) => provider === '' || r.provider === provider).map((r) => r.modelKey ?? ''))]
+                .filter((m) => m !== '')
+                .sort(),
+        [rows, provider],
+    );
+
+    // 数据变了以后旧过滤值可能不存在 → 清掉
+    React.useEffect(() => {
+        if (provider !== '' && !providers.includes(provider)) setProvider('');
+    }, [providers, provider]);
+    React.useEffect(() => {
+        if (model !== '' && !models.includes(model)) setModel('');
+    }, [models, model]);
+
+    const base = React.useMemo(() => filterRows(rows, { provider, model, range: null }), [rows, provider, model]);
+    const inRange = React.useMemo(() => filterRows(rows, { provider, model, range }), [rows, provider, model, range]);
+    const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
+    const tableSorted = React.useMemo(() => {
+        const mul = sort.dir === 'asc' ? 1 : -1;
+        return tableRows
+            .slice()
+            .sort((a, b) => {
+                const av = sortValue(a, sort.key);
+                const bv = sortValue(b, sort.key);
+                const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv), 'zh');
+                return cmp !== 0 ? cmp * mul : a.id - b.id;
+            })
+            .slice(0, 80);
+    }, [tableRows, sort]);
+    const toggleSort = (key: SortKey): void => {
+        setSort((cur) => {
+            if (cur.key === key) return { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' };
+            // 数值列默认从大到小（先看贵的/多的）；文本列从 A→Z
+            return { key, dir: SORT_TEXT_KEYS.has(key) ? 'asc' : 'desc' };
+        });
+    };
+    const selected = React.useMemo(
+        () => (selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)),
+        [rows, selectedId],
+    );
+    const kpis = React.useMemo(() => kpisOf(inRange), [inRange]);
+    // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）
+    const bugRows = React.useMemo(() => rows.filter((r) => r.attr === 'self'), [rows]);
+    const bugWasted = React.useMemo(() => bugRows.reduce((a, r) => a + (r.wasted ?? 0), 0), [bugRows]);
+
+    const clearSelection = (): void => {
+        setRegion(null);
+        setCat(null);
+    };
+
+    return (
+        <div className={cn('flex h-full min-h-0 flex-col bg-background text-foreground', className)} data-testid="cost-monitor">
+            {/* 标题 + 两档切换 */}
+            <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+                <h2 className="text-sm font-medium">花费分析</h2>
+                <Tabs value={scope} onValueChange={(value) => setScope(value === 'all' ? 'all' : 'chat')}>
+                    <TabsList>
+                        <TabsTrigger value="chat">本会话</TabsTrigger>
+                        <TabsTrigger value="all">全部花费</TabsTrigger>
+                    </TabsList>
+                </Tabs>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums">
+                    {data === null
+                        ? loading
+                            ? '加载中…'
+                            : ''
+                        : `${num(rows.length)} 条逐请求记录 · ${num(data.chats.length)} 个房间 · ${timeStr(
+                              rows[0]?.at ?? null,
+                          )} → ${timeStr(rows[rows.length - 1]?.at ?? null)}`}
+                </span>
+                <Button variant="ghost" size="icon-xs" onClick={reload} title="重新拉取数据" aria-label="刷新">
+                    <RefreshCw className={loading ? 'animate-spin' : ''} />
+                </Button>
+                {onClose === undefined ? null : (
+                    <Button variant="ghost" size="icon-xs" onClick={onClose} title="关闭花费分析" aria-label="关闭花费分析">
+                        <X className="size-3" />
+                    </Button>
+                )}
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">
+                {/* 告警：我们的 bug → 红条 + 复制报告 / 更新版本提示（用户 2026-12-18） */}
+                {bugRows.length > 0 && !bugNoticeDismissed ? (
+                    <div
+                        data-testid="cost-bug-alert"
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                        <CircleAlert className="size-4 shrink-0" />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="font-medium">
+                                {scope === 'chat' ? '本会话' : '当前范围'}检测到 {num(bugRows.length)} 次「我们破坏缓存」（bug），多付 {money(bugWasted)}
+                            </div>
+                            <div className="text-destructive/80">
+                                这是 diy2 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
+                            </div>
+                        </div>
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            className="border-destructive/40 text-destructive"
+                            onClick={() => {
+                                void navigator.clipboard?.writeText(bugReportText(bugRows, chatId, scope));
+                            }}
+                        >
+                            复制 bug 报告
+                        </Button>
+                        <Button variant="ghost" size="xs" onClick={() => setBugNoticeDismissed(true)}>
+                            知道了
+                        </Button>
+                    </div>
+                ) : null}
+
+                {error !== null ? (
+                    <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                        读取花费数据失败：{error}
+                    </div>
+                ) : null}
+
+                {/* 过滤器 */}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Select
+                        items={[{ value: '__all', label: '全部供应商' }, ...providers.map((p) => ({ value: p, label: p }))]}
+                        value={provider === '' ? '__all' : provider}
+                        onValueChange={(next) => {
+                            setProvider(String(next) === '__all' ? '' : String(next));
+                            setRange(null);
+                            clearSelection();
+                            setSelectedId(null);
+                        }}
+                    >
+                        <SelectTrigger size="sm" className="w-36" aria-label="供应商过滤">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="__all">全部供应商</SelectItem>
+                            {providers.map((p) => (
+                                <SelectItem key={p} value={p}>
+                                    {p}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    <Select
+                        items={[
+                            { value: '__all', label: '全部模型' },
+                            ...models.map((m) => ({ value: m, label: m.replace(/^[^/]*\//, '') })),
+                        ]}
+                        value={model === '' ? '__all' : model}
+                        onValueChange={(next) => {
+                            setModel(String(next) === '__all' ? '' : String(next));
+                            setRange(null);
+                            clearSelection();
+                            setSelectedId(null);
+                        }}
+                    >
+                        <SelectTrigger size="sm" className="w-44" aria-label="模型过滤">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem value="__all">全部模型</SelectItem>
+                            {models.map((m) => (
+                                <SelectItem key={m} value={m}>
+                                    {m.replace(/^[^/]*\//, '')}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    {range !== null ? (
+                        <Chip
+                            text={`时间窗：${rangeLabel(range)}`}
+                            onClear={() => {
+                                setRange(null);
+                                setSelectedId(null);
+                            }}
+                        />
+                    ) : null}
+                    {region !== null ? (
+                        <Chip
+                            text={`框选：命中率 ${pct(region.x0)}–${pct(region.x1)} · 花费 ${money(region.y0)}–${money(
+                                region.y1,
+                            )}`}
+                            onClear={() => setRegion(null)}
+                        />
+                    ) : null}
+                    {cat !== null ? (
+                        <Chip
+                            text={`筛选：${cat.field === 'attr' ? ATTR_LABEL[cat.value as keyof typeof ATTR_LABEL] ?? cat.value : cat.value}`}
+                            onClear={() => setCat(null)}
+                        />
+                    ) : null}
+                </div>
+
+                {/* KPI */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <KpiCard label="当前时间段" value={range === null ? '全段' : '已圈选'} note={rangeLabel(range)} />
+                    <KpiCard label="时段内花费" value={money(kpis.cost)} note={`${num(kpis.n)} 次请求`} />
+                    <KpiCard
+                        label="多付（未命中部分）"
+                        value={money(kpis.wasted)}
+                        note={`占 ${pct(kpis.cost > 0 ? kpis.wasted / kpis.cost : 0)} · 未命中 ${num(kpis.missCount)} 次`}
+                    />
+                    <KpiCard
+                        label="我们破坏缓存（bug）"
+                        value={`${num(kpis.selfCount)} 次`}
+                        note={money(kpis.selfWasted)}
+                        tone="danger"
+                    />
+                    <KpiCard
+                        label="服务商侧"
+                        value={`${num(kpis.providerCount)} 次`}
+                        note={money(kpis.providerWasted)}
+                        tone="warn"
+                    />
+                </div>
+
+                {/* ① 时序 */}
+                <section className="rounded-lg border border-border bg-card p-2.5">
+                    <div className="mb-1 flex flex-wrap items-baseline gap-2">
+                        <h3 className="text-xs font-medium">① 时序 · 每个请求的花费</h3>
+                        <span className="text-xs text-muted-foreground">
+                            拖动圈时间段（两端都能拖、窗内可平移），点空白清除；点 = 选中请求
+                        </span>
+                    </div>
+                    {loading && data === null ? (
+                        <div className="py-16 text-center text-xs text-muted-foreground">加载中…</div>
+                    ) : base.length === 0 ? (
+                        <div className="py-16 text-center text-xs text-muted-foreground">
+                            还没有带金额的请求（发一条消息再回来看）
+                        </div>
+                    ) : (
+                        <TimeChart
+                            rows={base}
+                            range={range}
+                            onRangeChange={(next) => {
+                                setRange(next);
+                                if (next === null) setSelectedId(null);
+                            }}
+                            selectedId={selectedId}
+                            onSelect={setSelectedId}
+                        />
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                        {ATTR_ORDER.map((a) => (
+                            <span key={a} className="inline-flex items-center gap-1">
+                                <i
+                                    className="inline-block size-2 rounded-full"
+                                    style={{ background: `var(${attrVarOf(a)})` }}
+                                />
+                                {ATTR_LABEL[a]}
+                            </span>
+                        ))}
+                        <span className="ml-auto">虚线 = $0.05 高额线</span>
+                    </div>
+                </section>
+
+                {/* ② 剖面三图 */}
+                <div className="grid gap-3 lg:grid-cols-3">
+                    <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                        <div className="mb-1">
+                            <h3 className="text-xs font-medium">②a 散点诊断</h3>
+                            <p className="text-xs text-muted-foreground">
+                                x=命中率 · y=花费 · 点一下点→详情；拖矩形→框选区域
+                            </p>
+                        </div>
+                        <ScatterChart
+                            rows={inRange}
+                            region={region}
+                            onRegionChange={setRegion}
+                            selectedId={selectedId}
+                            onSelect={setSelectedId}
+                        />
+                    </section>
+                    <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                        <div className="mb-1">
+                            <h3 className="text-xs font-medium">②b 归因流向</h3>
+                            <p className="text-xs text-muted-foreground">
+                                供应商 → 归因（带宽=花费）· 点带/节点→按归因或供应商过滤
+                            </p>
+                        </div>
+                        <FlowChart rows={inRange} cat={cat} onCatChange={setCat} />
+                    </section>
+                    <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                        <div className="mb-1">
+                            <h3 className="text-xs font-medium">②c 花费构成</h3>
+                            <p className="text-xs text-muted-foreground">
+                                按归因的金额（当前时间段）· 点柱→过滤下表
+                            </p>
+                        </div>
+                        <CompositionChart rows={inRange} cat={cat} onCatChange={setCat} />
+                    </section>
+                </div>
+
+                {/* ③ 数据细节 */}
+                <div className="grid gap-3 lg:grid-cols-2">
+                    <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                        <div className="mb-1 flex flex-wrap items-center gap-2">
+                            <h3 className="text-xs font-medium">③ 关键请求</h3>
+                            <span className="text-xs text-muted-foreground">
+                                {num(tableRows.length)} 条 · 点列头排序（默认花费降序）· 最多 80 行 · 点行看详情
+                            </span>
+                        </div>
+                        <div className="max-h-72 overflow-auto">
+                            {tableSorted.length === 0 ? (
+                                <div className="py-8 text-center text-xs text-muted-foreground">
+                                    当前范围 / 过滤下没有请求
+                                </div>
+                            ) : (
+                                <table className="w-full text-xs">
+                                    <thead className="sticky top-0 bg-card text-muted-foreground">
+                                        <tr className="border-b border-border">
+                                            {SORT_COLUMNS.map((col) => {
+                                                const active = sort.key === col.key;
+                                                return (
+                                                    <th
+                                                        key={col.key}
+                                                        scope="col"
+                                                        aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                                                        className={cn('px-1 py-1', col.align === 'left' ? 'text-left' : 'text-right')}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            data-sort={col.key}
+                                                            onClick={() => toggleSort(col.key)}
+                                                            title={`按${col.label}排序`}
+                                                            className={cn(
+                                                                'inline-flex cursor-pointer items-center gap-0.5 bg-transparent p-0 hover:text-foreground',
+                                                                active ? 'text-foreground' : 'text-muted-foreground',
+                                                                col.align === 'right' ? 'flex-row-reverse' : '',
+                                                            )}
+                                                        >
+                                                            {col.label}
+                                                            <span aria-hidden="true">
+                                                                {active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}
+                                                            </span>
+                                                        </button>
+                                                    </th>
+                                                );
+                                            })}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {tableSorted.map((r) => (
+                                            <tr
+                                                key={r.id}
+                                                className={cn(
+                                                    'cursor-pointer border-b border-border/50 hover:bg-accent/50',
+                                                    selectedId === r.id && 'bg-accent',
+                                                )}
+                                                onClick={() => setSelectedId(r.id)}
+                                            >
+                                                <td className="px-1 py-1 tabular-nums">{timeStr(r.at)}</td>
+                                                <td className="max-w-32 truncate px-1 py-1">{r.chatName}</td>
+                                                <td className="px-1 py-1">{r.provider}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{r.step}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{num(r.inputTokens)}</td>
+                                                <td className="px-1 py-1 text-right tabular-nums">{pct(r.hitRatio)}</td>
+                                                <td className="px-1 py-1 text-right font-medium tabular-nums">
+                                                    {money(r.cost)}
+                                                </td>
+                                                <td className="px-1 py-1">
+                                                    <AttrPill attr={r.attr} />
+                                                    {r.diffText !== '' ? (
+                                                        <span className="ml-1 text-muted-foreground">{r.diffText}</span>
+                                                    ) : null}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            )}
+                        </div>
+                    </section>
+                    <section className="min-w-0 rounded-lg border border-border bg-card p-2.5">
+                        <h3 className="mb-1 text-xs font-medium">请求数据行</h3>
+                        {selected === null ? (
+                            <p className="py-8 text-center text-xs text-muted-foreground">
+                                点时序图 / 散点图里的点，或点左表任意一行 → 这里显示请求的数据行
+                            </p>
+                        ) : (
+                            <RequestDetail row={selected} rows={rows} selectedId={selectedId} onSelect={setSelectedId} />
+                        )}
+                    </section>
+                </div>
+
+            </div>
+        </div>
+    );
+}
+
+function attrVarOf(attr: string): string {
+    return (ATTR_VAR as Record<string, string>)[attr] ?? '--muted-foreground';
+}
+
+/** 「复制 bug 报告」的正文：开发拿去定位用的最小信息集（chatId + 请求 id / turnId + 模型 + 时间） */
+function bugReportText(rows: readonly CostRow[], chatId: string, scope: Scope): string {
+    const sample = [...rows].sort((a, b) => b.cost - a.cost).slice(0, 20);
+    const wasted = rows.reduce((a, r) => a + (r.wasted ?? 0), 0);
+    const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
+    return [
+        '【diy2 花费分析 · bug 报告】',
+        `chatId: ${chatId}（范围：${scope === 'chat' ? '本会话' : '全部花费'}）`,
+        `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,
+        `请求 id: ${sample.map((r) => String(r.id)).join(', ')}`,
+        `turnId: ${[...new Set(sample.map((r) => r.turnId))].join(', ')}`,
+        `模型: ${models}`,
+        `时间: ${sample
+            .slice(0, 3)
+            .map((r) => fullTime(r.at))
+            .join(', ')}`,
+    ].join('\n');
+}
+
+function KpiCard({
+    label,
+    value,
+    note,
+    tone = 'plain',
+}: {
+    label: string;
+    value: string;
+    note: string;
+    tone?: 'plain' | 'warn' | 'danger';
+}): React.ReactNode {
+    return (
+        <div
+            className={cn(
+                'rounded-lg border border-border bg-card p-2',
+                tone === 'warn' && 'border-amber-500/40',
+                tone === 'danger' && 'border-destructive/40',
+            )}
+        >
+            <div className="text-xs text-muted-foreground">{label}</div>
+            <div
+                className={cn(
+                    'text-sm font-medium tabular-nums',
+                    tone === 'warn' && 'text-amber-600',
+                    tone === 'danger' && 'text-destructive',
+                )}
+            >
+                {value}
+            </div>
+            <div className="truncate text-xs text-muted-foreground tabular-nums">{note}</div>
+        </div>
+    );
+}
+
+function AttrPill({ attr }: { attr: CostRow['attr'] }): React.ReactNode {
+    const cls =
+        attr === 'hit'
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+            : attr === 'known-reset'
+              ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
+              : attr === 'self'
+              ? 'border-destructive/30 bg-destructive/10 text-destructive'
+              : attr === 'provider'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
+                : 'border-border bg-muted text-muted-foreground';
+    return (
+        <span className={cn('inline-block rounded-full border px-1.5 py-px text-xs', cls)}>{ATTR_LABEL[attr]}</span>
+    );
+}
+
+function RequestDetail({
+    row,
+    rows,
+    selectedId,
+    onSelect,
+}: {
+    row: CostRow;
+    rows: readonly CostRow[];
+    selectedId: number | null;
+    onSelect: (id: number) => void;
+}): React.ReactNode {
+    const turnRows = rows
+        .filter((x) => x.chatId === row.chatId && x.turn === row.turn)
+        .sort((a, b) => a.step - b.step || a.id - b.id);
+    const sql = sqlFor(row);
+    const [copied, setCopied] = React.useState(false);
+
+    const reason =
+        row.hitKind === 'hit'
+            ? `正常：缓存命中率 ${pct(row.hitRatio)}。${money3(row.cost)}。`
+            : row.attr === 'known-reset'
+              ? `已知换段（不算 bug）：本轮是压缩 / 检测到不可控变更 / help 变 / 策略切换导致的换段（${row.knownReset ?? ''}）→ 前缀合法地变了，新基线从这一步重算。第一处变化：${row.diffText || row.cmpState}。多付 ${money(row.wasted ?? 0)}。`
+              : row.attr === 'self'
+              ? `我们破坏了缓存前缀（bug）→ 整段按全价重算。第一处变化：${row.diffText || row.cmpState}（${row.cmpState}）。输入 ${num(row.inputTokens)} tokens；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
+              : row.attr === 'provider'
+                ? `服务商侧：本地前缀没变（messages 纯追加、tools 一致）却没给缓存。${row.sameTurn ? '同一轮内的下一步' : '跨轮（上一轮尾 → 这轮第一步）'}${row.gapMin === null ? '' : `，距上条请求 ${String(row.gapMin)} 分钟`}。${money3(row.cost)}；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
+                : '归因未知：content 仓里对齐不到上一条 manifest。';
+
+    return (
+        <div className="space-y-2 text-xs" data-testid="request-detail">
+            <div
+                className={cn(
+                    'rounded-md border px-2 py-1.5',
+                    row.hitKind === 'hit'
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
+                        : row.attr === 'known-reset'
+                          ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
+                          : row.attr === 'self'
+                          ? 'border-destructive/30 bg-destructive/10 text-destructive'
+                          : row.attr === 'provider'
+                            ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
+                            : 'border-border bg-muted text-muted-foreground',
+                )}
+            >
+                {reason}
+            </div>
+            <dl className="space-y-1">
+                <DetailKv k="请求 id" v={`${String(row.id)}（agent_turn_requests.id）`} mono />
+                <DetailKv k="chatId" v={`${row.chatId}（${row.chatName}）`} mono />
+                <DetailKv
+                    k="turnId"
+                    v={`${row.turnId} · 第 ${String(row.turn)} 轮 · step ${String(row.step)}`}
+                    mono
+                />
+                <DetailKv
+                    k="时间 / 耗时"
+                    v={`${fullTime(row.at)} · ${(row.durationMs / 1000).toFixed(1)}s · ${row.status}`}
+                />
+                <DetailKv k="供应商 / 账号" v={`${row.provider} · ${row.account}`} />
+                <DetailKv k="模型" v={row.modelKey ?? '—'} mono />
+                <DetailKv
+                    k="token"
+                    v={`输入 ${num(row.inputTokens)}（缓存读 ${num(row.cacheReadTokens)}） / 输出 ${num(row.outputTokens)}`}
+                />
+                <DetailKv
+                    k="花费 / 多付"
+                    v={`${money3(row.cost)}${row.wasted === null ? '' : ` · 多付 ${money(row.wasted)}`}`}
+                />
+                <DetailKv
+                    k="归因"
+                    v={`${ATTR_LABEL[row.attr]}${row.diffText === '' ? '' : ` · ${row.diffText}`}${
+                        row.gapMin === null ? '' : ` · 距上条 ${String(row.gapMin)}m`
+                    }${row.sameTurn ? ' · 同轮' : ' · 轮首'}`}
+                />
+            </dl>
+            <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">给 agent 的查询串：</span>
+                <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                        void navigator.clipboard?.writeText(sql).then(() => {
+                            setCopied(true);
+                            setTimeout(() => setCopied(false), 1500);
+                        });
+                    }}
+                >
+                    {copied ? '已复制' : '复制 SQL'}
+                </Button>
+            </div>
+            <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap">{sql}</pre>
+            <div>
+                同一轮（第 {String(row.turn)} 轮）共 {turnRows.length} 步，合计{' '}
+                <span className="font-medium tabular-nums">
+                    {money(turnRows.reduce((a, x) => a + x.cost, 0))}
+                </span>
+                ：
+            </div>
+            <div className="max-h-40 overflow-auto">
+                <table className="w-full text-xs">
+                    <thead className="text-muted-foreground">
+                        <tr className="border-b border-border">
+                            <th className="px-1 py-1 text-right">step</th>
+                            <th className="px-1 py-1 text-right">input</th>
+                            <th className="px-1 py-1 text-right">命中率</th>
+                            <th className="px-1 py-1 text-right">花费</th>
+                            <th className="px-1 py-1 text-left">归因</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {turnRows.map((x) => (
+                            <tr
+                                key={x.id}
+                                className={cn(
+                                    'cursor-pointer border-b border-border/50 hover:bg-accent/50',
+                                    selectedId === x.id && 'bg-accent',
+                                )}
+                                onClick={() => onSelect(x.id)}
+                            >
+                                <td className="px-1 py-1 text-right tabular-nums">{x.step}</td>
+                                <td className="px-1 py-1 text-right tabular-nums">{num(x.inputTokens)}</td>
+                                <td className="px-1 py-1 text-right tabular-nums">{pct(x.hitRatio)}</td>
+                                <td className="px-1 py-1 text-right tabular-nums">{money(x.cost)}</td>
+                                <td className="px-1 py-1">{x.hitKind === 'hit' ? '' : <AttrPill attr={x.attr} />}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+}
+
+function DetailKv({ k, v, mono = false }: { k: string; v: string; mono?: boolean }): React.ReactNode {
+    return (
+        <div className="flex gap-2">
+            <dt className="w-20 shrink-0 text-muted-foreground">{k}</dt>
+            <dd className={cn('min-w-0 break-all', mono && 'font-mono')}>{v}</dd>
+        </div>
+    );
+}

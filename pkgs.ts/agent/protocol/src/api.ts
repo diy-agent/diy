@@ -261,8 +261,29 @@ export const chatApi = RpcSchema.group({
         }),
         sessions: RpcSchema.unary({ input: { id: Id.describe('房间 id') }, output: Any }),
         /**
-         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量 + 输入框草稿，
-         * 以及相对当前上下文（上一轮结束时）的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
+         * 找回被压缩掉的旧对话：按关键词 / 轮号 / seq 检索这个 bot 的会话消息（**含已折叠的退休行**）。
+         *
+         * 压缩只是把旧条目打上 `retired_at`（不删行，原文一直在 `agent_session_messages`）——
+         * 以前没有任何入口能读它们，压缩后只能翻 git / journal 猜状态。回片段（snippet），
+         * 按 seq 升序；缺省最近 20 条，最多 100。
+         */
+        sessionHistory: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: z.string().optional().describe('查哪个 bot 的会话（缺省 = 这个房间的 bot）'),
+                q: z.string().optional().describe('关键词（对 message 做 LIKE，大小写不敏感）'),
+                turnFrom: z.number().int().optional().describe('轮号下限（含）'),
+                turnTo: z.number().int().optional().describe('轮号上限（含）'),
+                seqFrom: z.number().int().optional().describe('会话行 seq 下限（含）'),
+                seqTo: z.number().int().optional().describe('会话行 seq 上限（含）'),
+                limit: z.number().int().min(1).max(100).optional().describe('最多几条（缺省 20，封顶 100）'),
+                includeRetired: z.boolean().optional().describe('含已折叠的退休行（缺省 true；false = 只看当前上下文）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
+         * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
          */
         nextRequest: RpcSchema.unary({
             input: {
@@ -978,6 +999,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'traces.turns': '这个房间最近几轮：轮次 id / 时间 / 步数 / system 字节（先选轮次再点开）',
     'traces.series': '一轮一行：system/tools/messages/总字节 + system 指纹（画曲线、判 system 跳变）',
     'traces.recent': '最近的 span（先内存环，缺这个房间就读盘）：问「哪条慢 / 失败 / 首包久」',
+    // —— 只读查库 ——
+    'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
     'chat.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
@@ -998,6 +1021,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.chat': '发一条消息（受理即返，事件从 chat 流回来）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
+    'chat.sessionHistory': '压缩后找回旧历史：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
@@ -1067,6 +1091,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'dev.apply': '换注入剧本（`status=500` / `epipe` / `mid-stream-reset@5`；空数组 = 关掉）',
     'dev.off': '关掉注入，继续纯转发',
     'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
+    'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
+    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
+    'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
+    'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
     info: '这个实例是谁：端口 / 数据根 / 版本',
 };
 
@@ -1082,12 +1110,14 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     attachment: '附件：传内容拿 ref / 按 ref 取回',
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
+    db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
     info: '这个实例是谁：端口 / 数据根 / 版本',
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
     journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
     links: '引用关系：加 / 列 / 删',
+    maintenance: '系统维护任务：列 / 运行 / 停止 / 开关与周期',
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
     recovery: '启动时可恢复的房间：清单 / 恢复',
@@ -1321,6 +1351,123 @@ export const skillsApi = RpcSchema.group({
     },
 });
 
+/**
+ * 只读查库（2026-12-18 用户：「sqlite3 命令在用户机器上不一定有，需要提供一个 code api
+ * 专门 read db，方便没现成 API 时自己 SQL 检索，甚至修复问题」）。
+ *
+ * 为什么进 RPC 而不是让模型拼 sqlite3：`run_code` 里没有 `process`、也不保证机器上有命令。
+ * 护栏在 `apps/diy2/server/db-read.ts`：独立只读连接（`readOnly: true`）+ 单条语句 +
+ * 行数/体积上限；库内写操作会被 sqlite 自己拒。
+ */
+export const dbApi = RpcSchema.group({
+    desc: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
+    children: {
+        query: RpcSchema.unary({
+            input: {
+                sql: z.string().describe('单条只读 SQL（SELECT / WITH / EXPLAIN / PRAGMA 开头；禁多条与写语句）'),
+                params: z
+                    .array(z.union([z.string(), z.number(), z.null()]))
+                    .optional()
+                    .describe('位置参数（? 占位，按顺序）'),
+                limit: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(1000)
+                    .optional()
+                    .describe('最多返回多少行（缺省 200，上限 1000）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
+ * 系统维护任务（#136）：配置页「维护任务」这一页的读写口。
+ *
+ * 任务表由服务端注册（同一份列表 → 界面 / RPC / 定时调度共用）；这里只给形状。
+ * 状态是现算的（`list` 读调度器内存 + 落盘的运行记录），界面刷新 = 拿到真相。
+ */
+export const MaintenanceRunStatusSchema = z.enum(['ok', 'error', 'cancelled']);
+export const MaintenanceTriggerSchema = z.enum(['schedule', 'manual']);
+
+export const MaintenanceRunRecordSchema = z.object({
+    id: z.string(),
+    trigger: MaintenanceTriggerSchema,
+    startedAt: z.number().describe('开始时刻（epoch ms）'),
+    endedAt: z.number().describe('结束时刻（epoch ms）'),
+    durationMs: z.number(),
+    status: MaintenanceRunStatusSchema,
+    summary: z.string().describe('人读的一句话（成功摘要 / 错误信息）'),
+    stats: z.record(z.string(), z.number()).optional().describe('结构化数字（处理条数等）'),
+});
+
+/** 任务可配的淘汰参数（定义 + 当前值；界面按 label/unit 渲染输入框） */
+export const MaintenanceParamRowSchema = z.object({
+    key: z.string().describe('参数键（config 时放回 params 的键）'),
+    label: z.string().describe('人看的名字（如「保留天数」）'),
+    unit: z.string().describe('单位（如「天」「GB」）'),
+    default: z.number().describe('缺省值'),
+    min: z.number().optional().describe('下限（含）'),
+    max: z.number().optional().describe('上限（含）'),
+    value: z.number().describe('当前生效值'),
+});
+
+/** 任务的「这是啥」折叠说明（summary / 操作对象 / 范例） */
+export const MaintenanceTaskDocSchema = z.object({
+    summary: z.string().describe('一段话：这条任务是干嘛的 / 边界（什么不摧）'),
+    targets: z.array(z.string()).describe('操作对象：表.字段 / 文件路径模式 / 判据（每条一行）'),
+    example: z.string().describe('具体范例（什么会被清 / 什么不动）'),
+});
+
+export const MaintenanceTaskRowSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    desc: z.string(),
+    enabled: z.boolean().describe('是否按周期自动运行'),
+    intervalHours: z.number().describe('当前周期（小时）'),
+    defaultIntervalHours: z.number(),
+    running: z.boolean(),
+    startedAt: z.number().nullable(),
+    trigger: MaintenanceTriggerSchema.nullable(),
+    progress: z.string().nullable().describe('运行中的进度一句话'),
+    nextRunAt: z.number().nullable().describe('下次自动运行时刻（epoch ms）；未启用 = null'),
+    params: z.array(MaintenanceParamRowSchema).describe('可配的淘汰参数（定义 + 当前值；没参数 = 空）'),
+    doc: MaintenanceTaskDocSchema.nullable().describe('「这是啥」折叠说明（动哪些表 / 路径 + 范例）；没写 = null'),
+    lastRun: MaintenanceRunRecordSchema.nullable(),
+    recentRuns: z.array(MaintenanceRunRecordSchema).describe('最近 N 次运行记录（新的在前）'),
+});
+
+export const maintenanceApi = RpcSchema.group({
+    desc: '系统维护任务：列 / 手动运行 / 停止 / 开关与周期（调度器在 server/maintenance.ts）',
+    children: {
+        list: RpcSchema.unary({
+            input: {},
+            output: z.object({ tasks: z.array(MaintenanceTaskRowSchema) }),
+        }),
+        run: RpcSchema.unary({
+            input: { id: Id.describe('维护任务 id（如 retention-content-sweep）') },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+        stop: RpcSchema.unary({
+            input: { id: Id.describe('维护任务 id') },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+        config: RpcSchema.unary({
+            input: {
+                id: Id.describe('维护任务 id'),
+                enabled: z.boolean().optional().describe('是否按周期自动运行'),
+                intervalHours: z.number().positive().optional().describe('周期（小时）'),
+                params: z
+                    .record(z.string(), z.number())
+                    .optional()
+                    .describe('淘汰参数覆盖（键见 list 行的 params；只给要改的那几个）'),
+            },
+            output: z.object({ task: MaintenanceTaskRowSchema }),
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1343,6 +1490,8 @@ export const diy2Api = RpcSchema.group({
         attachment: attachmentApi,
         dev: devApi,
         services: servicesApi,
+        maintenance: maintenanceApi,
         traces: tracesApi,
+        db: dbApi,
     },
 });

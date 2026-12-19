@@ -732,7 +732,7 @@ export interface ClippedToolDetail {
 export type CompactTrigger =
     /** 用户手动点的（含 CLI） */
     | 'manual'
-    /** 系统上下文（system 容器）变了 → 前缀缓存必**作废**（invalidated） */
+    /** 旧触发（##442 已删；system/runtime 两容器也已 ##520 废）：只为读老账本保留 */
     | 'systemContextChanged'
     /** 缓存**过期**（旧口径：距上次请求 > 生效 TTL）—— ##442 已删该触发器，只为读老账本保留 */
     | 'cacheExpired'

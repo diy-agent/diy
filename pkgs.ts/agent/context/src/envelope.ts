@@ -7,7 +7,7 @@
 //
 // 于是两个投递位置各是一个信封：
 //
-//   system 参数（进 `streamText({system})`；段首全量，压缩点前不重建）
+//   system 参数（进 `streamText({system})`；段首全量，段内不重建 —— 换段条件见 `session.ts`）
 //     help:  ← **唯一的结构说明源**：zod 递归派生（`describeSchema`），禁手写
 //     vars:  ← 上下文变量树（**只有这一份**，全量；##520 删掉了 system/runtime 两容器）
 //
@@ -403,8 +403,8 @@ function strip(lines: Record<ContextPath, { from: number; to: number }>, top: st
  * **system 信封**：`help:`（zod 递归派生的结构说明）+ `vars:`（变量树全量）。
  *
  * 变量树只留**一份全量**（##520：system / runtime 两容器已删）；之后任何变化都只追加
- * user 增量（`controlDeltaEnvelope`）。于是 system 是**段首快照**，压缩点之前不重建 ——
- * 前缀缓存命中靠它。
+ * user 增量（`controlDeltaEnvelope`）。于是 system 是**段首快照**，段内不重建（换段只有：
+ * 压缩 / help 段变了 / tools 不可控前缀变）—— 前缀缓存命中靠它。
  */
 export function varsEnvelope(
     tree: ContextTreeState,
@@ -414,12 +414,42 @@ export function varsEnvelope(
     /** 各 provider 交上来的结构说明；缺省 = 从 zod 派生（向后兼容） */
     helps?: Record<string, SchemaDoc>,
 ): EnvelopeRendering {
-    const help = buildHelpDoc({
+    return envelopeParts(tree, places, helpPlaces, helps).combined;
+}
+
+/** 信封的**分节渲染**（呈现策略用）：`help:` 段 / `vars:` 段 / 两者合一份（现状） */
+export interface EnvelopePartsRendering {
+    readonly help: EnvelopeRendering;
+    readonly vars: EnvelopeRendering;
+    readonly combined: EnvelopeRendering;
+}
+
+/**
+ * 同一份 (tree, places, helps) 的三次渲染，一一对应：
+ *   · `combined` = `help:` + `vars:` 一份完整信封（策略 `envelope-in-system`）
+ *   · `help`     = 只有 `help:` 段（策略 `help-in-system` 的 system）
+ *   · `vars`     = 只有 `vars:` 段（策略 `help-in-system` 的首条 user / `all-in-first-user` 的一部分）
+ * 三者必须从同一份 places/helps 算 —— 否则「换策略 ≠ 同一内容换位置」。
+ */
+export function envelopeParts(
+    tree: ContextTreeState,
+    places: readonly ContextPath[],
+    helpPlaces: readonly ContextPath[] = places,
+    helps?: Record<string, SchemaDoc>,
+): EnvelopePartsRendering {
+    const helpDoc = buildHelpDoc({
         places: helpPlaces,
         ...(helps === undefined ? {} : { helps }),
     });
-    const r = emitYamlTraced({ help, vars: subsetOf(tree, places) });
-    return { text: r.text, lines: strip(r.lines as never, 'vars') };
+    const vars = subsetOf(tree, places);
+    const combined = emitYamlTraced({ help: helpDoc, vars });
+    const help = emitYamlTraced({ help: helpDoc });
+    const varsOnly = emitYamlTraced({ vars });
+    return {
+        help: { text: help.text, lines: {} },
+        vars: { text: varsOnly.text, lines: strip(varsOnly.lines as never, 'vars') },
+        combined: { text: combined.text, lines: strip(combined.lines as never, 'vars') },
+    };
 }
 
 /** `chat` 数组的元素（人 / agent 发言） */

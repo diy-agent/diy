@@ -2,7 +2,7 @@
 // 🎯 Context Tree → 模型 wire 的投影（纯函数）。
 //
 // 只有一个投递形态（##520：system / runtime 两容器已删）：
-//   · 全量 = 信封（`help:` + `vars:`），每次请求重建，放 system 参数
+//   · 全量 = 信封（`help:` + `vars:`），**段首**重建（open / 换段），段内逐字不变，放 system 参数
 //   · 增量 = 按**原子单元**逐条比 `renderedHash`；变了的单元才发
 //
 // 增量判据只有一个：place 的 **renderedHash**（渲染出来的文本 hash）。

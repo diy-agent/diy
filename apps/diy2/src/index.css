@@ -10,6 +10,12 @@
  *
  * 我们自己的壳只需要下面这几条中性规则；不要在这里重置 h1-h6 / p / ul / table。
  */
+/* 告警级别黄（warn）：花费分析里「服务商侧没给缓存」用它；bug 红用 shadcn 的 --destructive。
+   为什么在 app 层定义：shadcn 的 styles.css 只给官方基准色，语义色由宿主决定（见其文件头注释）。 */
+:root {
+    --warning: oklch(0.769 0.188 70.08);
+}
+
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
@@ -21,6 +27,12 @@
 @import '@diy-agent/ui-shadcn/themes.css';
 
 @source '../../../pkgs.ts/ui/entity-chat/src';
+/* agent-ui-shadcn 是 #1084 抽离出来的共用皮肤（模型 chip / 模型选择弹窗 / 压缩面板）：
+   它只在 diy2 可达（diy2 自己 @source 才能扫到）。漏了这一行，该包所有工具类（含
+   `max-h-[54vh]`）不生成 → 模型选择弹窗的表格不限高、把搜索 / 筛选等表单顶出屏幕。
+   2026-12-18 用户报「看不到表单，被表格撑满屏幕」就是这一行。 */
+@source '../../../pkgs.ts/ui/agent-ui-shadcn/src';
+@source '../../../pkgs.ts/ui/cost-monitor/src';
 @source '../../../pkgs.ts/ui/a2ui/src';
 @source '../../../pkgs.ts/ui/shadcn/src';
 @source './';

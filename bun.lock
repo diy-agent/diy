@@ -76,6 +76,7 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/models-dev-snapshot": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
@@ -157,7 +158,9 @@
         "@diy-agent/context": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/skills": "*",
         "ai": "^7.0.173",
+        "zod": "^4.4.3",
       },
       "devDependencies": {
         "@ai-sdk/provider": "^4.0.38",
@@ -250,6 +253,8 @@
       "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.92",
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
         "@diy-agent/agents-chain": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
@@ -261,6 +266,7 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",
@@ -298,6 +304,14 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/orchestrator": {
+      "name": "@diy-agent/orchestrator",
+      "version": "0.1.0",
+      "devDependencies": {
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -578,6 +592,9 @@
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/ui-shadcn": "*",
+        "@lexical/react": "^0.54.0",
+        "lexical": "^0.54.0",
+        "lucide-react": "^0.545.0",
         "react": "^19.3.1",
         "react-markdown": "^10.1.0",
         "remark-gfm": "^4.0.1",
@@ -609,6 +626,23 @@
         "zod": "^4.4.3",
       },
     },
+    "pkgs.ts/ui/cost-monitor": {
+      "name": "@diy-agent/cost-monitor",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/ui-shadcn": "*",
+        "@observablehq/plot": "0.6.19",
+        "lucide-react": "^0.545.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+      },
+      "devDependencies": {
+        "@types/react": "^19.3.0",
+        "@types/react-dom": "^19.3.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
     "pkgs.ts/ui/entity-chat": {
       "name": "@diy-agent/entity-chat",
       "version": "0.0.1",
@@ -618,9 +652,13 @@
         "@codemirror/merge": "^6.13.0",
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.44.3",
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-ui": "*",
+        "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/chat-core": "*",
         "@diy-agent/chat-transport-rpc": "*",
+        "@diy-agent/cost-monitor": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",
@@ -764,6 +802,8 @@
 
     "@diy-agent/context": ["@diy-agent/context@workspace:pkgs.ts/agent/context"],
 
+    "@diy-agent/cost-monitor": ["@diy-agent/cost-monitor@workspace:pkgs.ts/ui/cost-monitor"],
+
     "@diy-agent/dev-paths": ["@diy-agent/dev-paths@workspace:pkgs.ts/core/dev-paths"],
 
     "@diy-agent/entity-chat": ["@diy-agent/entity-chat@workspace:pkgs.ts/ui/entity-chat"],
@@ -787,6 +827,8 @@
     "@diy-agent/model-runtime": ["@diy-agent/model-runtime@workspace:pkgs.ts/model/runtime"],
 
     "@diy-agent/models-dev-snapshot": ["@diy-agent/models-dev-snapshot@workspace:pkgs.ts/model/models-dev-snapshot"],
+
+    "@diy-agent/orchestrator": ["@diy-agent/orchestrator@workspace:pkgs.ts/agent/orchestrator"],
 
     "@diy-agent/os": ["@diy-agent/os@workspace:pkgs.ts/core/os"],
 
@@ -1017,6 +1059,8 @@
     "@mermaid-js/parser": ["@mermaid-js/parser@2.0.1", "https://registry.npmmirror.com/@mermaid-js/parser/-/parser-2.0.1.tgz", { "dependencies": { "@chevrotain/types": "~13.2.0" } }, "sha512-j37dj/h6p6pots1L7pLPPNuABEEu9WP4OYg9pW1g+nYG331j0+3canE9OagtYdytYvdSAMG+2fKU5cxep6LgjA=="],
 
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.1.6", "https://registry.npmmirror.com/@napi-rs/wasm-runtime/-/wasm-runtime-1.1.6.tgz", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1", "@emnapi/runtime": "^1.7.1" } }, "sha512-ZLv/JdUfkvOy9eCnnBaGfiO+XimbjebAeO+MRQqD/B+FR1tnRN0tpKSJHRbE8sFfS6aqsXZ67TQjfwfsxULVbg=="],
+
+    "@observablehq/plot": ["@observablehq/plot@0.6.19", "https://registry.npmmirror.com/@observablehq/plot/-/plot-0.6.19.tgz", { "dependencies": { "d3": "^7.9.2", "interval-tree-1d": "^1.0.4", "isoformat": "^0.2.1" } }, "sha512-8Tg8+doIBDKTG6gL9Px7Tws+Tuni+bwjhaJufAKR3V8HFi2dtGQf57fH0UKwOrMYgjmEdX2PP1E4LIi7gyhgYw=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "https://registry.npmmirror.com/@opentelemetry/api/-/api-1.10.0.tgz", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
 
@@ -1538,6 +1582,8 @@
 
     "bail": ["bail@2.0.2", "https://registry.npmmirror.com/bail/-/bail-2.0.2.tgz", {}, "sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw=="],
 
+    "binary-search-bounds": ["binary-search-bounds@2.0.5", "https://registry.npmmirror.com/binary-search-bounds/-/binary-search-bounds-2.0.5.tgz", {}, "sha512-H0ea4Fd3lS1+sTEB2TgcLoK21lLhwEJzlQv3IN47pJS976Gx4zoWe0ak3q+uYh60ppQxg9F16Ri4tS1sfD4+jA=="],
+
     "buffer-image-size": ["buffer-image-size@0.6.4", "https://registry.npmmirror.com/buffer-image-size/-/buffer-image-size-0.6.4.tgz", { "dependencies": { "@types/node": "*" } }, "sha512-nEh+kZOPY1w+gcCMobZ6ETUp9WfibndnosbpwB1iJk/8Gt5ZF2bhS6+B6bPYz424KtwsR6Rflc3tCz1/ghX2dQ=="],
 
     "ccount": ["ccount@2.0.1", "https://registry.npmmirror.com/ccount/-/ccount-2.0.1.tgz", {}, "sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg=="],
@@ -1726,6 +1772,8 @@
 
     "internmap": ["internmap@1.0.1", "https://registry.npmmirror.com/internmap/-/internmap-1.0.1.tgz", {}, "sha512-lDB5YccMydFBtasVtxnZ3MRBHuaoE8GKsppq+EchKL2U4nK/DmEpPHNH8MZe5HkMtpSiTSOZwfN0tzYjO/lJEw=="],
 
+    "interval-tree-1d": ["interval-tree-1d@1.0.4", "https://registry.npmmirror.com/interval-tree-1d/-/interval-tree-1d-1.0.4.tgz", { "dependencies": { "binary-search-bounds": "^2.0.0" } }, "sha512-wY8QJH+6wNI0uh4pDQzMvl+478Qh7Rl4qLmqiluxALlNvl+I+o5x38Pw3/z7mDPTPS1dQalZJXsmbvxx5gclhQ=="],
+
     "is-alphabetical": ["is-alphabetical@2.0.1", "https://registry.npmmirror.com/is-alphabetical/-/is-alphabetical-2.0.1.tgz", {}, "sha512-FWyyY60MeTNyeSRpkM2Iry0G9hpr7/9kD40mD/cGQEuilcZYS4okz8SN2Q6rLCJ8gbCt6fN+rC+6tMGS99LaxQ=="],
 
     "is-alphanumerical": ["is-alphanumerical@2.0.1", "https://registry.npmmirror.com/is-alphanumerical/-/is-alphanumerical-2.0.1.tgz", { "dependencies": { "is-alphabetical": "^2.0.0", "is-decimal": "^2.0.0" } }, "sha512-hmbYhX/9MUMF5uh7tOXyK/n0ZvWpad5caBA17GsC6vyuCqaWliRG5K1qS9inmUhEMaOBIW7/whAnSwveW/LtZw=="],
@@ -1735,6 +1783,8 @@
     "is-hexadecimal": ["is-hexadecimal@2.0.1", "https://registry.npmmirror.com/is-hexadecimal/-/is-hexadecimal-2.0.1.tgz", {}, "sha512-DgZQp241c8oO6cA1SbTEWiXeoxV42vlcJxgH+B3hi1AiqqKruZR3ZGF8In3fj4+/y/7rHvlOZLZtgJ/4ttYGZg=="],
 
     "is-plain-obj": ["is-plain-obj@4.1.0", "https://registry.npmmirror.com/is-plain-obj/-/is-plain-obj-4.1.0.tgz", {}, "sha512-+Pgi+vMuUNkJyExiMBt5IlFoMyKnr5zhJ4Uspz58WOhBF5QoIZkFyNHIbBAtHwzVAgk5RtndVNsDRN61/mmDqg=="],
+
+    "isoformat": ["isoformat@0.2.1", "https://registry.npmmirror.com/isoformat/-/isoformat-0.2.1.tgz", {}, "sha512-tFLRAygk9NqrRPhJSnNGh7g7oaVWDwR0wKh/GM2LgmPa50Eg4UfyaCO4I8k6EqJHl1/uh2RAD6g06n5ygEnrjQ=="],
 
     "jiti": ["jiti@2.7.0", "https://registry.npmmirror.com/jiti/-/jiti-2.7.0.tgz", { "bin": "lib/jiti-cli.mjs" }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 

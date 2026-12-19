@@ -91,6 +91,7 @@ describe('#15 执行内容清理（server）', () => {
                     toolPurgedChatIds: [],
                     toolDirsRemoved: 0,
                     legacyTooloutRemoved: 0,
+                    cancelled: false,
                 };
             },
             intervalHours: 24,

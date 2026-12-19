@@ -8,7 +8,10 @@
 import type { ReactNode } from 'react';
 
 import type { AgentModelOption } from '@diy-agent/agent-protocol';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn } from '@diy-agent/ui-shadcn';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn } from '@diy-agent/ui-shadcn';
+
+// ui-token-ok: 与 entity-chat 原 EffortButtons 样式一致（抽离不改外观，11px 小胶囊）
+const EFFORT_TEXT = 'text-[11px]';
 
 interface ParsedModelKey {
     account: string;
@@ -40,6 +43,11 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
     }
     const providers: string[] = [];
     for (const option of models) if (!providers.includes(option.provider)) providers.push(option.provider);
+    const providerLabel = (id: string): string => models.find((option) => option.provider === id)?.providerName ?? id;
+    const accountLabel = (providerId: string, name: string): string => {
+        const option = models.find((item) => item.provider === providerId && item.account === name);
+        return option?.accountConfigured === false ? `${name}（未填 key）` : name;
+    };
     const parsed = value === undefined || value.trim() === '' ? undefined : parseKey(value);
     const provider = providers.includes(parsed?.provider ?? '') ? parsed!.provider : providers[0]!;
     const providerModels = models.filter((option) => option.provider === provider);
@@ -73,7 +81,8 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
     };
 
     return (
-        <div className={cn('grid grid-cols-3 gap-2', className)} data-model-picker>
+        <div className={cn('space-y-2', className)} data-model-picker>
+            <div className="grid grid-cols-3 gap-2">
             <label className="block text-xs">
                 <span className="mb-1 block text-muted-foreground">provider</span>
                 <Select
@@ -87,7 +96,7 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
                     <SelectContent>
                         {providers.map((id) => (
                             <SelectItem key={id} value={id}>
-                                {id}
+                                {providerLabel(id)}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -106,7 +115,7 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
                     <SelectContent>
                         {accounts.map((name) => (
                             <SelectItem key={name} value={name}>
-                                {name}
+                                {accountLabel(provider, name)}
                             </SelectItem>
                         ))}
                     </SelectContent>
@@ -131,6 +140,7 @@ export function ModelPicker({ value, models, onChange, disabled, className }: Mo
                     </SelectContent>
                 </Select>
             </label>
+            </div>
         </div>
     );
 }
@@ -147,27 +157,27 @@ export interface EffortButtonsProps {
 
 /** 推理强度选项按钮组：永远显示「缺省」占位 */
 export function EffortButtons({ value, efforts, onChange, busy, className }: EffortButtonsProps): ReactNode {
+    // 去重：缺省 + 模型候选（有些模型 efforts 里就含 none，跟缺省同名也不重复画）
     const options: string[] = [''];
     for (const effort of efforts) if (effort !== '' && !options.includes(effort)) options.push(effort);
-    const current = value ?? '';
     return (
         <div className={cn('flex flex-wrap gap-1.5', className)} data-effort-buttons>
-            {options.map((effort) => {
-                const active = current === effort;
-                return (
-                    <Button
-                        key={effort}
-                        type="button"
-                        size="sm"
-                        variant={active ? 'secondary' : 'outline'}
-                        aria-pressed={active}
-                        disabled={busy === true}
-                        onClick={() => onChange(effort)}
-                    >
-                        {effort === '' ? '缺省' : effort}
-                    </Button>
-                );
-            })}
+            {options.map((effort) => (
+                <button
+                    key={effort}
+                    type="button"
+                    aria-pressed={(value ?? '') === effort}
+                    disabled={busy === true}
+                    onClick={() => onChange(effort)}
+                    className={`rounded-full border px-2.5 py-0.5 ${EFFORT_TEXT} disabled:opacity-40 ${
+                        (value ?? '') === effort
+                            ? 'border-ring bg-muted font-medium'
+                            : 'border-border text-muted-foreground hover:bg-muted/60'
+                    }`}
+                >
+                    {effort === '' ? '缺省' : effort}
+                </button>
+            ))}
         </div>
     );
 }

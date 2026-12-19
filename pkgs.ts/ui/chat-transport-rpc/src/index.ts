@@ -8,7 +8,11 @@
 //   · 事件：`chat({ chat })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
-import { ExportStatusSchema, ServiceStatusSchema } from '@diy-agent/protocol';
+import {
+    ExportStatusSchema,
+    MaintenanceTaskRowSchema,
+    ServiceStatusSchema,
+} from '@diy-agent/protocol';
 import type { z } from 'zod';
 
 import type {
@@ -389,6 +393,9 @@ export type ManagedServiceRow = z.infer<typeof ServiceStatusSchema>;
 /** 外送出口（OTLP）一行（##110）：监控类，挂起只在服务处显示、不通知用户 */
 export type ManagedExportRow = z.infer<typeof ExportStatusSchema>;
 
+/** 系统维护任务一行（配置页「维护任务」；形状直接取 protocol 的 schema 推断） */
+export type MaintenanceTaskRow = z.infer<typeof MaintenanceTaskRowSchema>;
+
 /** `skills.list` 的一行（三源之一里的一条技能） */
 export interface SkillListRow {
     readonly name: string;
@@ -530,6 +537,24 @@ export class RpcChatClient implements ChatClient {
             autoStart?: boolean;
             stopWithApp?: boolean;
         }): Promise<{ service: ManagedServiceRow }> => this.call('services.config', input),
+    };
+
+    /**
+     * 系统维护任务（#136）：配置页「维护任务」这一页。
+     *
+     * `run` / `stop` 都是异步执行 —— 返回的是启动 / 停止后的快照，任务本身在后台跑
+     * （进度 / 下次运行 / 最近记录靠刷新 `list` 看）。
+     */
+    readonly maintenance = {
+        list: (): Promise<{ tasks: MaintenanceTaskRow[] }> => this.call('maintenance.list', {}),
+        run: (id: string): Promise<{ task: MaintenanceTaskRow }> => this.call('maintenance.run', { id }),
+        stop: (id: string): Promise<{ task: MaintenanceTaskRow }> => this.call('maintenance.stop', { id }),
+        config: (input: {
+            id: string;
+            enabled?: boolean;
+            intervalHours?: number;
+            params?: Record<string, number>;
+        }): Promise<{ task: MaintenanceTaskRow }> => this.call('maintenance.config', input),
     };
 
     readonly compactConfig = {

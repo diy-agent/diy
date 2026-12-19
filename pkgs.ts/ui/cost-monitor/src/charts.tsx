@@ -1,0 +1,906 @@
+// charts.tsx —— 花费分析的四张图（Observable Plot + 手写 SVG 归因流向）。
+//
+// 交互口径（2026-12-18 用户修过的三条，搬进 app 时一并改对）：
+//   · 时序图的时间窗**左右两条边都能拖**，窗内可整体平移；
+//   · 归因流向画成真正的「供应商 → 归因」带宽流（不是横条）；
+//   · 下面三张图都能点选：散点点击选点 + 拖矩形框选区域；流向点带/节点按归因过滤；构成点柱按归因过滤。
+
+import * as Plot from '@observablehq/plot';
+import * as React from 'react';
+
+import {
+    ATTR_LABEL,
+    ATTR_ORDER,
+    ATTR_VAR,
+    KIND_LABEL,
+    KIND_VAR,
+    aggregateByAttr,
+    aggregateFlow,
+    money,
+    num,
+    pct,
+    timeStr,
+    type CostRow,
+    type HitKind,
+    type ScatterRegion,
+} from './derive';
+import type { CostAttr } from './types';
+
+type PlotScale = { apply(value: unknown): number; invert(value: number): unknown };
+type PlotSvg = SVGSVGElement & { scale?: (name: string) => PlotScale | undefined };
+
+const FALLBACK_COLORS: Record<string, string> = {
+    hit: '#0d9488',
+    partial: '#f59e0b',
+    miss: '#dc2626',
+    provider: '#f59e0b',
+    'known-reset': '#64748b',
+    self: '#dc2626',
+    unknown: '#94a3b8',
+    text: '#94a3b8',
+    grid: '#3f3f46',
+    muted: '#27272a',
+};
+
+/** 从 :root 读 CSS 变量（真源：--destructive 红 / --warning 黄 / --chart-*）；读不到用兜底色（测试 / 未挂样式） */
+export function paletteOf(): Record<CostAttr | 'partial' | 'miss' | 'text' | 'grid' | 'muted', string> {
+    const read = (name: string, fallback: string): string => {
+        if (typeof document === 'undefined') return fallback;
+        const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return value === '' ? fallback : value;
+    };
+    const varOf = (varName: string, fallbackKey: string): string =>
+        read(varName, FALLBACK_COLORS[fallbackKey] ?? '#94a3b8');
+    return {
+        hit: varOf(ATTR_VAR.hit, 'hit'),
+        'known-reset': varOf(ATTR_VAR['known-reset'], 'known-reset'),
+        self: varOf(ATTR_VAR.self, 'self'),
+        provider: varOf(ATTR_VAR.provider, 'provider'),
+        unknown: varOf(ATTR_VAR.unknown, 'unknown'),
+        partial: varOf(KIND_VAR.partial, 'partial'),
+        miss: varOf(KIND_VAR.miss, 'miss'),
+        text: read('--muted-foreground', FALLBACK_COLORS.text ?? '#94a3b8'),
+        grid: read('--border', FALLBACK_COLORS.grid ?? '#3f3f46'),
+        muted: read('--muted', FALLBACK_COLORS.muted ?? '#27272a'),
+    };
+}
+
+function attrColor(pal: ReturnType<typeof paletteOf>, attr: CostAttr): string {
+    return pal[attr];
+}
+
+/** 容器宽度（ResizeObserver；首帧回退 720） */
+function useWidth(ref: React.RefObject<HTMLDivElement | null>, fallback = 720): number {
+    const [width, setWidth] = React.useState(fallback);
+    React.useEffect(() => {
+        const el = ref.current;
+        if (el === null) return;
+        const apply = (): void => {
+            const w = el.clientWidth;
+            if (w > 0) setWidth(w);
+        };
+        apply();
+        if (typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(apply);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [ref]);
+    return width;
+}
+
+function findMainSvg(root: Element): PlotSvg | null {
+    const svgs = [...root.querySelectorAll('svg')];
+    if (svgs.length === 0) return root instanceof SVGSVGElement ? (root as PlotSvg) : null;
+    // Plot 的图例会多带小 svg；主图是宽的那一个
+    const main = svgs.reduce((a, b) => (Number(b.getAttribute('width')) > Number(a.getAttribute('width')) ? b : a));
+    return main as PlotSvg;
+}
+
+function nearestRow(
+    rows: readonly CostRow[],
+    xs: PlotScale,
+    ys: PlotScale,
+    px: number,
+    py: number,
+    xOf: (r: CostRow) => number,
+    maxDist = 18,
+): CostRow | null {
+    let best: CostRow | null = null;
+    let bestDist = maxDist;
+    for (const r of rows) {
+        const d = Math.hypot(xs.apply(xOf(r)) - px, ys.apply(r.cost) - py);
+        if (d < bestDist) {
+            bestDist = d;
+            best = r;
+        }
+    }
+    return best;
+}
+
+export interface HoverInfo {
+    readonly row: CostRow;
+    readonly clientX: number;
+    readonly clientY: number;
+}
+
+/** 浮动 tooltip（图表内的点在 overlay 下，用 React 的 div 画） */
+function HoverTip({ info, host }: { info: HoverInfo | null; host: HTMLDivElement | null }): React.ReactNode {
+    if (info === null) return null;
+    const rect = host?.getBoundingClientRect();
+    const left = rect === undefined ? info.clientX : info.clientX - rect.left + 12;
+    const top = rect === undefined ? info.clientY : info.clientY - rect.top - 12;
+    return (
+        <div
+            className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+            style={{ left, top }}
+            role="tooltip"
+        >
+            <div className="tabular-nums">
+                #{info.row.id} · {timeStr(info.row.at)}
+            </div>
+            <div className="tabular-nums">
+                命中率 {pct(info.row.hitRatio)} · 花费 {money(info.row.cost)}
+            </div>
+            <div className="text-muted-foreground">
+                输入 {num(info.row.inputTokens)} · {ATTR_LABEL[info.row.attr]}
+            </div>
+        </div>
+    );
+}
+
+// ---------- ① 时序 + 可拖两边的时间窗 ----------
+
+export interface TimeChartProps {
+    /** 供应商/模型过滤后的全量（不含时间窗过滤）：图上画全部点，窗只是叠层 */
+    rows: readonly CostRow[];
+    range: readonly [number, number] | null;
+    onRangeChange: (range: readonly [number, number] | null) => void;
+    selectedId: number | null;
+    onSelect: (id: number | null) => void;
+}
+
+export function TimeChart({ rows, range, onRangeChange, selectedId, onSelect }: TimeChartProps): React.ReactNode {
+    const wrapRef = React.useRef<HTMLDivElement | null>(null);
+    const boxRef = React.useRef<HTMLDivElement | null>(null);
+    const width = useWidth(wrapRef, 900);
+    const [geom, setGeom] = React.useState<{
+        xs: PlotScale;
+        ys: PlotScale;
+        k: number;
+        H: number;
+        ML: number;
+        MR: number;
+        MT: number;
+        MB: number;
+    } | null>(null);
+    const [preview, setPreview] = React.useState<readonly [number, number] | null>(null);
+    const [ghost, setGhost] = React.useState<readonly [number, number] | null>(null);
+    const [hover, setHover] = React.useState<HoverInfo | null>(null);
+    const dragRef = React.useRef<{
+        mode: 'create' | 'left' | 'right' | 'move';
+        startPx: number;
+        startT: number;
+        moved: boolean;
+        base: readonly [number, number] | null;
+    } | null>(null);
+
+    const H = 250;
+    const ML = 58;
+    const MR = 14;
+    const MT = 10;
+    const MB = 28;
+    const tMin = rows.length > 0 ? rows[0]!.at : 0;
+    const tMax = rows.length > 0 ? rows[rows.length - 1]!.at : 1;
+
+    React.useEffect(() => {
+        const box = boxRef.current;
+        if (box === null) return;
+        if (rows.length === 0) {
+            box.replaceChildren();
+            setGeom(null);
+            return;
+        }
+        const pal = paletteOf();
+        const svg = Plot.plot({
+            width,
+            height: H,
+            marginLeft: ML,
+            marginRight: MR,
+            marginTop: MT,
+            marginBottom: MB,
+            x: { label: null, ticks: 6, tickFormat: '%m-%d %H:%M' },
+            y: { type: 'log', label: '花费（USD，对数）', grid: true, labelArrow: null },
+            color: { domain: [...ATTR_ORDER], range: ATTR_ORDER.map((a) => attrColor(pal, a)) },
+            style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
+            marks: [
+                Plot.ruleY([0.05], { stroke: pal.self, strokeDasharray: '3 3', opacity: 0.45 }),
+                Plot.dot(rows, {
+                    x: 'date',
+                    y: 'cost',
+                    fill: 'attr',
+                    r: (d: CostRow) => (d.id === selectedId ? 5 : 2),
+                    opacity: 0.72,
+                }),
+            ],
+        }) as unknown as PlotSvg;
+        box.replaceChildren(svg);
+        const mainSvg = findMainSvg(svg);
+        if (mainSvg === null) return;
+        const xs = mainSvg.scale?.('x');
+        const ys = mainSvg.scale?.('y');
+        if (xs === undefined || ys === undefined) return;
+        const rect = mainSvg.getBoundingClientRect();
+        const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
+        const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
+        setGeom({ xs, ys, k, H, ML, MR, MT, MB });
+    }, [rows, width, selectedId, ML, MR, MT, MB]);
+
+    // 卸载 / 重画时清掉悬浮
+    React.useEffect(() => () => setHover(null), [rows]);
+
+    const clampRange = (a: number, b: number): readonly [number, number] => {
+        const lo = Math.max(tMin, Math.min(a, b));
+        const hi = Math.min(tMax, Math.max(a, b));
+        return [lo, hi];
+    };
+
+    const showRange = preview ?? range;
+    // overlay 坐标（CSS px，原点 = plot 区左上角）↔ svg 坐标（含 margin，可能被 CSS 缩放 k 倍）
+    const tOfPx = (px: number): number =>
+        geom === null ? 0 : Number(geom.xs.invert(px / (geom.k || 1) + ML));
+    const pxOfT = (t: number): number => (geom === null ? 0 : (geom.xs.apply(new Date(t)) - ML) * (geom.k || 1));
+
+    const plotW = Math.max(10, width - ML - MR);
+    const plotH = H - MT - MB;
+
+    const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+        if (geom === null) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        let mode: 'create' | 'left' | 'right' | 'move' = 'create';
+        if (showRange !== null) {
+            const l = pxOfT(showRange[0]);
+            const r = pxOfT(showRange[1]);
+            if (Math.abs(px - l) <= 8) mode = 'left';
+            else if (Math.abs(px - r) <= 8) mode = 'right';
+            else if (px > l && px < r) mode = 'move';
+        }
+        dragRef.current = {
+            mode,
+            startPx: px,
+            startT: tOfPx(px),
+            moved: false,
+            base: showRange,
+        };
+        if (mode === 'left' || mode === 'right') {
+            setPreview(showRange);
+        }
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+            /* 测试环境 / 旧浏览器没有 pointer capture */
+        }
+    };
+
+    const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+        if (geom === null) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const drag = dragRef.current;
+        if (drag === null) {
+            // hover 最近点
+            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
+            setHover(hit === null ? null : { row: hit, clientX: e.clientX, clientY: e.clientY });
+            return;
+        }
+        if (Math.abs(px - drag.startPx) > 3) drag.moved = true;
+        if (!drag.moved) return;
+        if (drag.mode === 'create') {
+            setGhost([Math.min(drag.startPx, px), Math.max(drag.startPx, px)]);
+            return;
+        }
+        const base = drag.base;
+        if (base === null) return;
+        const curT = tOfPx(px);
+        if (drag.mode === 'left') {
+            setPreview(clampRange(curT, base[1]));
+        } else if (drag.mode === 'right') {
+            setPreview(clampRange(base[0], curT));
+        } else {
+            const span = base[1] - base[0];
+            const shift = curT - drag.startT;
+            let a = base[0] + shift;
+            let b = base[1] + shift;
+            if (a < tMin) {
+                a = tMin;
+                b = tMin + span;
+            }
+            if (b > tMax) {
+                b = tMax;
+                a = tMax - span;
+            }
+            setPreview([a, b]);
+        }
+    };
+
+    const onPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+        const drag = dragRef.current;
+        dragRef.current = null;
+        setGhost(null);
+        if (geom === null || drag === null) return;
+        if (drag.mode === 'create') {
+            if (drag.moved) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const px = e.clientX - rect.left;
+                const a = tOfPx(Math.min(drag.startPx, px));
+                const b = tOfPx(Math.max(drag.startPx, px));
+                if (b - a >= 60_000) {
+                    onRangeChange(clampRange(a, b));
+                    setPreview(null);
+                    return;
+                }
+            }
+            // 单击：命中点 → 选中；空白 → 清除圈选
+            const rect = e.currentTarget.getBoundingClientRect();
+            const px = e.clientX - rect.left;
+            const py = e.clientY - rect.top;
+            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
+            if (hit !== null) {
+                onSelect(hit.id);
+            } else if (range !== null) {
+                onRangeChange(null);
+                onSelect(null);
+            }
+            setPreview(null);
+            return;
+        }
+        if (preview !== null) {
+            onRangeChange(preview);
+        }
+        setPreview(null);
+    };
+
+    return (
+        <div ref={wrapRef} className="relative w-full" data-chart="time">
+            <div ref={boxRef} />
+            {geom !== null && (
+                <div
+                    className="absolute cursor-crosshair touch-none select-none"
+                    style={{ left: ML, top: MT, width: plotW, height: plotH }}
+                    data-testid="time-overlay"
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onPointerLeave={() => setHover(null)}
+                >
+                    {showRange !== null && (() => {
+                        const l = Math.max(0, Math.min(plotW, pxOfT(showRange[0])));
+                        const r = Math.max(0, Math.min(plotW, pxOfT(showRange[1])));
+                        return (
+                            <div
+                                className="absolute inset-y-0 border-x-2 border-primary bg-primary/10"
+                                style={{ left: l, width: Math.max(1, r - l) }}
+                                data-range-band
+                            >
+                                <div
+                                    className="absolute inset-y-0 -left-1 w-2 cursor-ew-resize bg-primary/40"
+                                    data-handle="left"
+                                    aria-label="拖动时间窗左边缘"
+                                />
+                                <div
+                                    className="absolute inset-y-0 -right-1 w-2 cursor-ew-resize bg-primary/40"
+                                    data-handle="right"
+                                    aria-label="拖动时间窗右边缘"
+                                />
+                            </div>
+                        );
+                    })()}
+                    {ghost !== null && (
+                        <div
+                            className="pointer-events-none absolute inset-y-0 border-x border-primary bg-primary/10"
+                            style={{ left: ghost[0], width: Math.max(1, ghost[1] - ghost[0]) }}
+                        />
+                    )}
+                </div>
+            )}
+            <HoverTip info={hover} host={wrapRef.current} />
+        </div>
+    );
+}
+
+// ---------- ②a 散点诊断 + 矩形框选 ----------
+
+export interface ScatterChartProps {
+    rows: readonly CostRow[];
+    region: ScatterRegion | null;
+    onRegionChange: (region: ScatterRegion | null) => void;
+    selectedId: number | null;
+    onSelect: (id: number | null) => void;
+}
+
+export function ScatterChart({ rows, region, onRegionChange, selectedId, onSelect }: ScatterChartProps): React.ReactNode {
+    const wrapRef = React.useRef<HTMLDivElement | null>(null);
+    const boxRef = React.useRef<HTMLDivElement | null>(null);
+    const width = useWidth(wrapRef, 360);
+    const [geom, setGeom] = React.useState<{
+        xs: PlotScale;
+        ys: PlotScale;
+        k: number;
+        ML: number;
+        MR: number;
+        MT: number;
+        MB: number;
+    } | null>(null);
+    const [ghost, setGhost] = React.useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+    const [hover, setHover] = React.useState<HoverInfo | null>(null);
+    const dragRef = React.useRef<{ x0: number; y0: number; moved: boolean } | null>(null);
+
+    const H = 270;
+    const ML = 52;
+    const MR = 10;
+    const MT = 8;
+    const MB = 34;
+
+    React.useEffect(() => {
+        const box = boxRef.current;
+        if (box === null) return;
+        if (rows.length === 0) {
+            box.replaceChildren();
+            setGeom(null);
+            return;
+        }
+        const pal = paletteOf();
+        const svg = Plot.plot({
+            width,
+            height: H,
+            marginLeft: ML,
+            marginRight: MR,
+            marginTop: MT,
+            marginBottom: MB,
+            x: {
+                label: '缓存命中率',
+                domain: [0, 1],
+                ticks: [0, 0.25, 0.5, 0.75, 1],
+                tickFormat: (d: number) => `${Math.round(d * 100)}%`,
+            },
+            y: { type: 'log', label: '单请求花费（USD）', grid: true },
+            color: { domain: ['hit', 'partial', 'miss'], range: [pal.hit, pal.partial, pal.miss] },
+            r: { range: [1.5, 6] },
+            style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
+            marks: [
+                Plot.dot(rows, { x: 'hitRatio', y: 'cost', fill: 'hitKind', r: 'inputTokens', opacity: 0.45 }),
+                ...(selectedId === null
+                    ? []
+                    : [
+                          Plot.dot(
+                              rows.filter((r) => r.id === selectedId),
+                              { x: 'hitRatio', y: 'cost', fill: 'none', stroke: pal.text, strokeWidth: 2, r: 7 },
+                          ),
+                      ]),
+            ],
+        }) as unknown as PlotSvg;
+        box.replaceChildren(svg);
+        const mainSvg = findMainSvg(svg);
+        if (mainSvg === null) return;
+        const xs = mainSvg.scale?.('x');
+        const ys = mainSvg.scale?.('y');
+        if (xs === undefined || ys === undefined) return;
+        const rect = mainSvg.getBoundingClientRect();
+        const attrW = Number(mainSvg.getAttribute('width')) || rect.width || width;
+        const k = attrW > 0 && rect.width > 0 ? rect.width / attrW : 1;
+        setGeom({ xs, ys, k, ML, MR, MT, MB });
+    }, [rows, width, selectedId, ML, MR, MT, MB]);
+
+    const plotW = Math.max(10, width - ML - MR);
+    const plotH = H - MT - MB;
+
+    const pxOf = (x: number): number => (geom === null ? 0 : (geom.xs.apply(x) - ML) / (geom.k || 1));
+    const pyOf = (y: number): number => (geom === null ? 0 : (geom.ys.apply(y) - MT) / (geom.k || 1));
+
+    const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+        if (geom === null) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        dragRef.current = { x0: e.clientX - rect.left, y0: e.clientY - rect.top, moved: false };
+        try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+            /* ignore */
+        }
+    };
+
+    const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+        if (geom === null) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        const drag = dragRef.current;
+        if (drag === null) {
+            const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio);
+            setHover(hit === null ? null : { row: hit, clientX: e.clientX, clientY: e.clientY });
+            return;
+        }
+        if (Math.abs(px - drag.x0) > 3 || Math.abs(py - drag.y0) > 3) drag.moved = true;
+        if (drag.moved) setGhost({ x0: drag.x0, y0: drag.y0, x1: px, y1: py });
+    };
+
+    const onPointerUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+        const drag = dragRef.current;
+        dragRef.current = null;
+        setGhost(null);
+        if (geom === null || drag === null) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const px = e.clientX - rect.left;
+        const py = e.clientY - rect.top;
+        if (drag.moved) {
+            const svgX = (v: number): number => v / geom.k + ML;
+            const svgY = (v: number): number => v / geom.k + MT;
+            const xa = Number(geom.xs.invert(svgX(Math.min(drag.x0, px))));
+            const xb = Number(geom.xs.invert(svgX(Math.max(drag.x0, px))));
+            const ya = Number(geom.ys.invert(svgY(Math.max(drag.y0, py))));
+            const yb = Number(geom.ys.invert(svgY(Math.min(drag.y0, py))));
+            if (Math.abs(px - drag.x0) >= 4 && Math.abs(py - drag.y0) >= 4) {
+                onRegionChange({
+                    x0: Math.max(0, Math.min(1, Math.min(xa, xb))),
+                    x1: Math.max(0, Math.min(1, Math.max(xa, xb))),
+                    y0: Math.min(ya, yb),
+                    y1: Math.max(ya, yb),
+                });
+                return;
+            }
+        }
+        // 单击：点中选点；点空白清除框选
+        const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio, 16);
+        if (hit !== null) onSelect(hit.id);
+        else if (region !== null) onRegionChange(null);
+    };
+
+    return (
+        <div ref={wrapRef} className="relative w-full" data-chart="scatter">
+            <div ref={boxRef} />
+            {geom !== null && (
+                <div
+                    className="absolute cursor-crosshair touch-none select-none"
+                    style={{ left: ML, top: MT, width: plotW, height: plotH }}
+                    data-testid="scatter-overlay"
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={onPointerUp}
+                    onPointerLeave={() => setHover(null)}
+                >
+                    {region !== null && (
+                        <div
+                            className="pointer-events-none absolute border border-primary bg-primary/10"
+                            style={{
+                                left: Math.max(0, Math.min(plotW, pxOf(region.x0))),
+                                top: Math.max(0, Math.min(plotH, pyOf(region.y1))),
+                                width: Math.max(1, Math.abs(pxOf(region.x1) - pxOf(region.x0))),
+                                height: Math.max(1, Math.abs(pyOf(region.y0) - pyOf(region.y1))),
+                            }}
+                            data-region-rect
+                        />
+                    )}
+                    {ghost !== null && (
+                        <div
+                            className="pointer-events-none absolute border border-primary bg-primary/10"
+                            style={{
+                                left: Math.min(ghost.x0, ghost.x1),
+                                top: Math.min(ghost.y0, ghost.y1),
+                                width: Math.abs(ghost.x1 - ghost.x0),
+                                height: Math.abs(ghost.y1 - ghost.y0),
+                            }}
+                        />
+                    )}
+                </div>
+            )}
+            <HoverTip info={hover} host={wrapRef.current} />
+        </div>
+    );
+}
+
+// ---------- ②b 归因流向（供应商 → 归因，真带宽流） ----------
+
+export interface FlowChartProps {
+    rows: readonly CostRow[];
+    cat: { readonly field: 'attr' | 'provider'; readonly value: string } | null;
+    onCatChange: (cat: { readonly field: 'attr' | 'provider'; readonly value: string } | null) => void;
+}
+
+export function FlowChart({ rows, cat, onCatChange }: FlowChartProps): React.ReactNode {
+    const wrapRef = React.useRef<HTMLDivElement | null>(null);
+    const width = useWidth(wrapRef, 380);
+    const [hover, setHover] = React.useState<{
+        text: string;
+        clientX: number;
+        clientY: number;
+    } | null>(null);
+    const agg = React.useMemo(() => aggregateFlow(rows), [rows]);
+    const H = 270;
+    const LEFT = 88;
+    const RIGHT = 132;
+    const TOP = 10;
+    const BOTTOM = 10;
+    const NODE_W = 12;
+    const pal = paletteOf();
+    const total = agg.links.reduce((a, l) => a + l.cost, 0);
+
+    if (agg.links.length === 0) {
+        return <p className="py-10 text-center text-xs text-muted-foreground">当前范围 / 过滤下没有请求</p>;
+    }
+
+    const layoutColumn = <T extends { cost: number }>(items: readonly T[], gap: number): Array<T & { y0: number; y1: number }> => {
+        const avail = H - TOP - BOTTOM - gap * Math.max(0, items.length - 1);
+        const sum = items.reduce((a, i) => a + i.cost, 0) || 1;
+        let y = TOP;
+        return items.map((item) => {
+            const h = Math.max(1, (item.cost / sum) * avail);
+            const out = { ...item, y0: y, y1: y + h };
+            y += h + gap;
+            return out;
+        });
+    };
+
+    const provNodes = layoutColumn(agg.providers, 8);
+    const attrNodes = layoutColumn(agg.attrs, 8);
+    // 按「供应商顺序 → 归因顺序」排带子：分流/合流时各段不交叉错位
+    const orderedLinks = [...agg.links].sort((a, b) => {
+        const pa = provNodes.findIndex((n) => n.name === a.provider) - provNodes.findIndex((n) => n.name === b.provider);
+        if (pa !== 0) return pa;
+        return attrNodes.findIndex((n) => n.attr === a.attr) - attrNodes.findIndex((n) => n.attr === b.attr);
+    });
+    const provNode = new Map(provNodes.map((n) => [n.name, n]));
+    const attrNode = new Map(attrNodes.map((n) => [n.attr, n]));
+    const provCursor = new Map<string, number>();
+    const attrCursor = new Map<string, number>();
+    const x1 = LEFT;
+    const x2 = Math.max(x1 + 20, width - RIGHT);
+
+    const ribbons = orderedLinks.flatMap((l) => {
+        const pn = provNode.get(l.provider);
+        const an = attrNode.get(l.attr);
+        if (pn === undefined || an === undefined) return [];
+        const pScale = (pn.y1 - pn.y0) / (pn.cost || 1);
+        const aScale = (an.y1 - an.y0) / (an.cost || 1);
+        const pStart = provCursor.get(l.provider) ?? pn.y0;
+        const aStart = attrCursor.get(l.attr) ?? an.y0;
+        const ph = Math.max(0.5, l.cost * pScale);
+        const ah = Math.max(0.5, l.cost * aScale);
+        provCursor.set(l.provider, pStart + ph);
+        attrCursor.set(l.attr, aStart + ah);
+        const py0 = pStart;
+        const py1 = pStart + ph;
+        const ay0 = aStart;
+        const ay1 = aStart + ah;
+        const xm = (x1 + x2) / 2;
+        const d =
+            `M ${x1} ${py0} C ${xm} ${py0}, ${xm} ${ay0}, ${x2} ${ay0} ` +
+            `L ${x2} ${ay1} C ${xm} ${ay1}, ${xm} ${py1}, ${x1} ${py1} Z`;
+        const active = cat !== null && cat.field === 'attr' && cat.value === l.attr;
+        return [
+            {
+                l,
+                d,
+                active,
+                color: attrColor(pal, l.attr),
+                onClick: () =>
+                    onCatChange(active ? null : { field: 'attr', value: l.attr }),
+            },
+        ];
+    });
+
+    return (
+        <div ref={wrapRef} className="relative w-full">
+            <svg width={width} height={H} role="img" aria-label="供应商到归因的花费流向" data-testid="flow-svg">
+                {ribbons.map((r, i) => (
+                    <path
+                        key={`${r.l.provider}-${r.l.attr}-${String(i)}`}
+                        data-flow-link={r.l.attr}
+                        d={r.d}
+                        style={{ fill: r.color }}
+                        fillOpacity={r.active ? 0.7 : 0.35}
+                        stroke="none"
+                        className="cursor-pointer"
+                        onClick={r.onClick}
+                        onPointerMove={(e) =>
+                            setHover({
+                                text: `${r.l.provider} → ${ATTR_LABEL[r.l.attr]} · ${money(r.l.cost)} · ${String(r.l.n)} 次`,
+                                clientX: e.clientX,
+                                clientY: e.clientY,
+                            })
+                        }
+                        onPointerLeave={() => setHover(null)}
+                    >
+                        <title>
+                            {r.l.provider} → {ATTR_LABEL[r.l.attr]}：{money(r.l.cost)}（多付 {money(r.l.wasted)} · {r.l.n} 次）
+                        </title>
+                    </path>
+                ))}
+                {provNodes.map((p) => {
+                    const active = cat !== null && cat.field === 'provider' && cat.value === p.name;
+                    return (
+                        <g key={p.name}>
+                            <rect
+                                x={LEFT - NODE_W}
+                                y={p.y0}
+                                width={NODE_W}
+                                height={Math.max(1, p.y1 - p.y0)}
+                                style={{ fill: 'var(--muted-foreground)' }}
+                                opacity={active ? 1 : 0.55}
+                                className="cursor-pointer"
+                                onClick={() =>
+                                    onCatChange(active ? null : { field: 'provider', value: p.name })
+                                }
+                            >
+                                <title>
+                                    {p.name}：{money(p.cost)} · 点击按供应商过滤
+                                </title>
+                            </rect>
+                            <text
+                                x={LEFT - NODE_W - 6}
+                                y={p.y0 + Math.max(8, Math.min(12, (p.y1 - p.y0) / 2 + 3))}
+                                textAnchor="end"
+                                fontSize={10}
+                                style={{ fill: 'var(--muted-foreground)' }}
+                            >
+                                {p.name}
+                            </text>
+                        </g>
+                    );
+                })}
+                {attrNodes.map((a) => {
+                    const active = cat !== null && cat.field === 'attr' && cat.value === a.attr;
+                    return (
+                        <g key={a.attr}>
+                            <rect
+                                x={x2}
+                                y={a.y0}
+                                width={NODE_W}
+                                height={Math.max(1, a.y1 - a.y0)}
+                                style={{ fill: attrColor(pal, a.attr) }}
+                                opacity={active ? 1 : 0.85}
+                                className="cursor-pointer"
+                                onClick={() =>
+                                    onCatChange(active ? null : { field: 'attr', value: a.attr })
+                                }
+                            />
+                            <text
+                                x={x2 + NODE_W + 4}
+                                y={a.y0 + Math.max(8, Math.min(12, (a.y1 - a.y0) / 2 + 3))}
+                                fontSize={10}
+                                style={{ fill: 'var(--muted-foreground)' }}
+                            >
+                                {ATTR_LABEL[a.attr]} · {total > 0 ? pct(a.cost / total) : '—'}
+                            </text>
+                        </g>
+                    );
+                })}
+            </svg>
+            {hover !== null && (
+                <div
+                    className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+                    style={{
+                        left: hover.clientX - (wrapRef.current?.getBoundingClientRect().left ?? 0) + 12,
+                        top: hover.clientY - (wrapRef.current?.getBoundingClientRect().top ?? 0) - 12,
+                    }}
+                >
+                    {hover.text}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// ---------- ②c 花费构成（按归因，可点柱过滤） ----------
+
+export interface CompositionChartProps {
+    rows: readonly CostRow[];
+    cat: { readonly field: 'attr' | 'provider'; readonly value: string } | null;
+    onCatChange: (cat: { readonly field: 'attr' | 'provider'; readonly value: string } | null) => void;
+}
+
+export function CompositionChart({ rows, cat, onCatChange }: CompositionChartProps): React.ReactNode {
+    const wrapRef = React.useRef<HTMLDivElement | null>(null);
+    const boxRef = React.useRef<HTMLDivElement | null>(null);
+    const width = useWidth(wrapRef, 340);
+    const agg = React.useMemo(() => aggregateByAttr(rows), [rows]);
+    const [geom, setGeom] = React.useState<{
+        xs: PlotScale;
+        ys: PlotScale;
+        k: number;
+        plotWidth: number;
+    } | null>(null);
+    const H = 270;
+
+    React.useEffect(() => {
+        const box = boxRef.current;
+        if (box === null) return;
+        if (agg.length === 0) {
+            box.replaceChildren();
+            setGeom(null);
+            return;
+        }
+        const pal = paletteOf();
+        const domain = ATTR_ORDER.filter((a) => agg.some((g) => g.attr === a));
+        const svg = Plot.plot({
+            width,
+            height: H,
+            marginLeft: 46,
+            marginRight: 12,
+            marginTop: 8,
+            marginBottom: 34,
+            x: { label: '归因', domain: [...domain], tickFormat: (d: string) => ATTR_LABEL[d as CostAttr] },
+            y: { label: '花费 USD', grid: true },
+            color: { domain: [...domain], range: domain.map((a) => attrColor(pal, a)) },
+            style: { fontFamily: 'inherit', fontSize: '11px', background: 'transparent', color: pal.text },
+            marks: [
+                Plot.barY(agg, {
+                    x: 'attr',
+                    y: 'cost',
+                    fill: 'attr',
+                    rx: 2,
+                    title: (d: (typeof agg)[number]) =>
+                        `${ATTR_LABEL[d.attr]} · ${money(d.cost)} · ${String(d.n)} 次请求 · 多付 ${money(d.wasted)}`,
+                }),
+                Plot.text(agg, {
+                    x: 'attr',
+                    y: 'cost',
+                    text: (d: (typeof agg)[number]) => money(d.cost),
+                    dy: -6,
+                    fontSize: 10,
+                    fill: pal.text,
+                }),
+            ],
+        }) as unknown as PlotSvg;
+        box.replaceChildren(svg);
+        const mainSvg = findMainSvg(svg);
+        if (mainSvg === null) return;
+        const xs = mainSvg.scale?.('x');
+        const ys = mainSvg.scale?.('y');
+        if (xs === undefined || ys === undefined) return;
+        const r = mainSvg.getBoundingClientRect();
+        const svgW = Number(mainSvg.getAttribute('width')) || width;
+        const svgH = Number(mainSvg.getAttribute('height')) || H;
+        setGeom({
+            xs,
+            ys,
+            k: r.width > 0 ? r.width / svgW : 1,
+            plotWidth: Math.max(1, width - 46 - 12),
+        });
+    }, [agg, width, H]);
+
+    // Plot 的 rect 上 `__data__` 是序号不是数据行（0.6.19 实测），所以用坐标命中：
+    // 把点击点换回 svg 坐标，落在哪根柱的 band 与高度范围里就选哪个归因。
+    const onClick = (e: React.MouseEvent<HTMLDivElement>): void => {
+        if (geom === null) return;
+        const r = boxRef.current?.getBoundingClientRect();
+        if (r === undefined) return;
+        const px = (e.clientX - r.left) / (geom.k || 1);
+        const py = (e.clientY - r.top) / (geom.k || 1);
+        const ys0 = geom.ys.apply(0);
+        for (const g of agg) {
+            const cx = geom.xs.apply(g.attr);
+            const top = geom.ys.apply(g.cost);
+            const band = geom.plotWidth / Math.max(1, agg.length);
+            const halfW = Math.max(8, band / 2);
+            if (Math.abs(px - cx) <= halfW && py >= Math.min(top, ys0) - 2 && py <= Math.max(top, ys0) + 2) {
+                const active = cat !== null && cat.field === 'attr' && cat.value === g.attr;
+                onCatChange(active ? null : { field: 'attr', value: g.attr });
+                return;
+            }
+        }
+    };
+
+    return (
+        <div ref={wrapRef} className="relative w-full">
+            <div ref={boxRef} className="cursor-pointer" data-testid="comp-box" onClick={onClick} />
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {(['hit', 'partial', 'miss'] as HitKind[]).map((k) => (
+                    <span key={k} className="inline-flex items-center gap-1">
+                        <i className="inline-block size-2 rounded-full" style={{ background: paletteOf()[k] }} />
+                        {KIND_LABEL[k]}
+                    </span>
+                ))}
+            </div>
+        </div>
+    );
+}

@@ -30,13 +30,13 @@ import { installTracing, traceCapText } from './trace';
 import { announce, retract } from './registry';
 import { createDiy2App } from './app';
 import { resumeIfEnabled, resumeNotice } from './resume';
-import { startRetentionSweep } from './retention';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './services';
 import { liveMonitorConfig } from './monitor-config';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
+import { createContextChaos } from './context-chaos';
 
 /** 看护循环约定的「请重启」退出码（`sysexits.h` 的 EX_TEMPFAIL） */
 export const RESTART_CODE = 75;
@@ -161,6 +161,8 @@ const portOf = (): number | null => {
  * 与自动测试共用同一份（见 ./dev-chaos 文件头）。
  */
 const chaos = createDevChaos({ log: (line) => boot.info(line) });
+/** 上下文 / 缓存混沌故障注入（与模型故障独立；同一块「故障注入」面板分流） */
+const contextChaos = createContextChaos();
 /** 命令行给的剧本（`--chaos status=500,epipe`）：逗号分隔，与面板上的 apply 同一套解析 */
 const chaosInput = (options.input.chaos ?? '')
     .split(',')
@@ -187,6 +189,7 @@ const buildApp = () =>
         port: portOf,
         decorateFetch: chaos.decorate,
         devChaos: chaos,
+        contextChaos,
     });
 
 // ── 启动闸门（与生产入口 server/index.ts 同一套，2026-11-27）───────────────
@@ -199,24 +202,9 @@ if (migration.pending) {
 }
 
 let app = migration.pending ? null : await buildApp();
-/** 执行内容清理（#15）：与生产入口同一套（启动即扫 + 定时）；不进 createDiy2App，测试装配不受影响。 */
-let stopRetentionSweep: (() => void) | undefined;
-const startRetentionLoop = (): void => {
-    stopRetentionSweep?.();
-    stopRetentionSweep = startRetentionSweep({
-        sweep: () => app?.sweepRetention() ?? Promise.resolve(undefined),
-        intervalHours: config.retention.sweepIntervalHours,
-        onResult: (result) => {
-            const total =
-                result.reasoningEntries +
-                result.reasoningMessages +
-                result.toolEntries +
-                result.toolDirsRemoved +
-                result.legacyTooloutRemoved;
-            if (total > 0) boot.info('清理历史执行内容', { ...result });
-        },
-        onError: (error) => boot.warn('清理历史执行内容失败', { error: error instanceof Error ? error.message : String(error) }),
-    });
+/** 维护任务（#136）：与生产入口同一套（只排期、首次运行延后；不挡启动）。 */
+const startMaintenance = (): void => {
+    void app?.maintenance.start();
 };
 const migrator = migration.pending
     ? await createMigrateModeApp({
@@ -238,7 +226,7 @@ const migrator = migration.pending
           onDone: async () => {
               app = await buildApp();
               const restarted = app;
-              startRetentionLoop();
+              startMaintenance();
               resumeIfEnabled(config, () => restarted.resume());
           },
       })
@@ -324,7 +312,7 @@ const supervisor = superviseOnBoot(config, (line) => {
 const started = app;
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
-startRetentionLoop();
+startMaintenance();
 resumeIfEnabled(config, started === null ? undefined : () => started.resume());
 
 // ── 服务端代码变更 → 请看护循环重启 ──────────────────────────────
@@ -340,7 +328,6 @@ const scheduleRestart = (file: string | null): void => {
     boot.info(`服务端代码变了${file === null ? '' : `（${file}）`} → 重启`);
     timer = setTimeout(() => {
         supervisor?.stop();
-        stopRetentionSweep?.();
         app?.close();
         migrator?.close();
         void retract();
@@ -363,7 +350,6 @@ for (const root of watchRoots) {
 const shutdown = (): void => {
     // 刻意**不删** app.port：重启（看护循环 / Ctrl-C 再起）都还回同一个 URL。
     supervisor?.stop();
-    stopRetentionSweep?.();
     void tracing.shutdown();
     app?.close();
     migrator?.close();

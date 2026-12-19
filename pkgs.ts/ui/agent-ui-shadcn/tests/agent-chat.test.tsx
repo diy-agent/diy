@@ -10,11 +10,22 @@ import {
     AgentChatShadcn,
     AgentComposerShadcn,
     AgentTracePanel,
+    BotAvatar,
+    ChatTime,
+    CompactCard,
     CompactPanel,
     EffortButtons,
+    ModelConfigChip,
     ModelConfigPanel,
     ModelPicker,
+    SessionModelHead,
+    ModelSelectButton,
+    ModelSelectPanel,
+    SkillCitation,
+    SkillList,
     StepCard,
+    slashCandidatesOf,
+    slashTriggerOf,
 } from '@diy-agent/agent-ui-shadcn';
 
 const SNAPSHOT: AgentSnapshot = {
@@ -42,19 +53,23 @@ describe('AgentChatShadcn（shadcn 皮肤）', () => {
         expect(html).toContain('data-role="human"');
         expect(html).toContain('data-role="bot"');
         expect(html).toContain('发送');
-        expect(html).toContain('aria-label="消息"');
-        expect(html).toContain('<textarea');
+        expect(html).toContain('说点什么…');
+        expect(html).not.toContain('我：');
+        expect(html).not.toContain('演示助手：');
+        expect(html).toContain('复制这条消息');
+        expect(html).toContain('复制这段回复');
     });
 
-    it('AgentComposerShadcn：Textarea + 发送/停止 + extras', () => {
-        const html = renderToStaticMarkup(
+    it('AgentComposerShadcn：ComposerEditor + 发送/停止 + extras', () => {
+        const runningHtml = renderToStaticMarkup(
             <AgentComposerShadcn onSend={() => {}} onStop={() => {}} running extras={<span data-extras>模型</span>} />,
         );
-        expect(html).toContain('<textarea');
-        expect(html).toContain('aria-label="消息"');
-        expect(html).toContain('发送');
-        expect(html).toContain('停止');
-        expect(html).toContain('data-extras');
+        expect(runningHtml).toContain('停止生成');
+        expect(runningHtml).not.toContain('发送');
+        expect(runningHtml).toContain('data-extras');
+        const idleHtml = renderToStaticMarkup(<AgentComposerShadcn onSend={() => {}} onStop={() => {}} />);
+        expect(idleHtml).toContain('发送');
+        expect(idleHtml).not.toContain('停止生成');
     });
 });
 
@@ -269,5 +284,192 @@ describe('模型 / 推理强度组件（shadcn 皮肤）', () => {
         expect(panel).toContain('data-model-config-panel');
         expect(panel).toContain('data-model-picker');
         expect(panel).toContain('data-effort-buttons');
+    });
+});
+
+describe('技能组件（shadcn 皮肤）', () => {
+    it('SkillCitation 显示技能名/说明/正文；SkillList 列出技能、onPick 渲染按钮', () => {
+        const cite = renderToStaticMarkup(
+            <SkillCitation
+                skill={{ name: 'demo', desc: '演示技能', content: '正文内容', source: 'custom' }}
+                label="/skill:demo"
+            />,
+        );
+        expect(cite).toContain('/skill:demo');
+        expect(cite).toContain('title="技能 demo"');
+
+        const list = renderToStaticMarkup(
+            <SkillList skills={[{ name: 'demo', desc: '演示技能', source: 'custom' }]} />,
+        );
+        expect(list).toContain('data-skill-list');
+        expect(list).toContain('/skill:demo');
+        expect(list).toContain('演示技能');
+        expect(renderToStaticMarkup(<SkillList skills={[]} />)).toContain('还没有可用技能');
+
+        const pick = renderToStaticMarkup(
+            <SkillList skills={[{ name: 'demo', desc: '演示技能' }]} onPick={() => {}} />,
+        );
+        expect(pick).toContain('<button');
+    });
+});
+
+describe('CompactPanel popover 形态（与 entity-chat 共用）', () => {
+    it('popover：圆环 + 百分比触发 chip，rows 取首个会话算比例', () => {
+        const html = renderToStaticMarkup(
+            <CompactPanel
+                variant="popover"
+                side="up"
+                rows={[
+                    { key: 'b1', tokens: 2000, windowTokens: 8000, turns: 3 },
+                    { key: 'b2', tokens: 1000, windowTokens: 8000, turns: 1 },
+                ]}
+                tabs={[
+                    { id: 'recall', label: '找回记忆' },
+                    { id: 'summary', label: '摘要' },
+                    { id: 'reset', label: '清零' },
+                ]}
+                onRun={() => {}}
+                runLabel="运行"
+            />,
+        );
+        expect(html).toContain('25%');
+        expect(html).toContain('title="上下文 2.0k / 8.0k tok（25%）"');
+    });
+
+    it('popover：无会话时触发 chip 标题说还没有会话', () => {
+        const html = renderToStaticMarkup(<CompactPanel variant="popover" rows={[]} />);
+        expect(html).toContain('上下文（还没有会话）');
+        expect(html).toContain('—');
+    });
+});
+
+describe('模型搜索表格（共享 ModelSelectPanel / ModelSelectButton）', () => {
+    const OPTIONS = [
+        {
+            key: 'acc@p/m1',
+            providerId: 'p',
+            providerName: 'Provider P',
+            account: 'acc',
+            modelId: 'm1',
+            modelName: '模型一',
+            enabled: true,
+            contextWindow: 8000,
+        },
+        {
+            key: 'acc@p/m2',
+            providerId: 'p',
+            providerName: 'Provider P',
+            account: 'acc',
+            modelId: 'm2',
+            modelName: '模型二',
+            enabled: true,
+        },
+    ];
+
+    it('ModelSelectButton：显示当前模型名；空值显示 emptyText / 跟随默认', () => {
+        const raw = renderToStaticMarkup(<ModelSelectButton value="acc@p/m1" options={OPTIONS} onPick={() => {}} />);
+        expect(raw).toContain('acc@p/m1');
+        const html = renderToStaticMarkup(
+            <ModelSelectButton value="acc@p/m1" options={OPTIONS} displayName onPick={() => {}} />,
+        );
+        expect(html).toContain('模型一');
+        const empty = renderToStaticMarkup(
+            <ModelSelectButton value="" options={OPTIONS} defaultModelKey="acc@p/m2" onPick={() => {}} />,
+        );
+        expect(empty).toContain('跟随默认 · acc@p/m2');
+        const custom = renderToStaticMarkup(
+            <ModelSelectButton value="" options={OPTIONS} emptyText="跟随默认模型" onPick={() => {}} />,
+        );
+        expect(custom).toContain('跟随默认模型');
+    });
+
+    it('ModelSelectPanel：可静态渲染（搜索表格 + 无启用回调时不显示启用列）', () => {
+        const html = renderToStaticMarkup(
+            <ModelSelectPanel options={OPTIONS} current="acc@p/m1" onPick={() => {}} onClose={() => {}} />,
+        );
+        expect(typeof html).toBe('string');
+    });
+});
+
+describe('AgentChatShadcn composerExtras', () => {
+    it('extras 渲染进输入框底栏', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={SNAPSHOT}>
+                <AgentChatShadcn composerExtras={<span data-composer-extras>上下文</span>} />
+            </AgentProvider>,
+        );
+        expect(html).toContain('data-composer-extras');
+        expect(html).toContain('agent-composer-extras');
+    });
+});
+
+describe('ModelConfigChip（与 entity-chat 共用的底栏两枚 chip）', () => {
+    it('渲染模型 chip（中间截断）+ effort chip + 错误提示；SessionModelHead 对照卡', () => {
+        const options = [
+            { key: 'acc@p/m1', providerId: 'p', providerName: 'P', account: 'acc', modelId: 'm1', modelName: '模型一', enabled: true },
+        ];
+        const html = renderToStaticMarkup(
+            <ModelConfigChip
+                modelValue="acc@p/m1"
+                modelLabel="gh@commandcode/deepseek/deepseek-v4.1-flash"
+                effort=""
+                efforts={['low', 'high']}
+                options={options}
+                onPickModel={() => {}}
+                onChangeEffort={() => {}}
+                error="boom"
+            />,
+        );
+        expect(html).toContain('缺省');
+        expect(html).toContain('保存失败');
+        expect(html).toContain('…');
+
+        const head = renderToStaticMarkup(
+            <SessionModelHead current="acc@p/m1" defaultKey="acc@p/m2" onSetDefault={() => {}} onResetDefault={() => {}} />,
+        );
+        expect(head).toContain('当前模型');
+        expect(head).toContain('缺省模型');
+    });
+});
+
+describe('u50-52 对齐当前聊天页：压缩卡 / 头像时间 / slash 补全', () => {
+    it('CompactCard：Trace 形态「压缩完成 · 折叠 N 条」，展开层有前后统计与说明', () => {
+        const html = renderToStaticMarkup(
+            <CompactCard
+                item={{
+                    id: 'compact-1',
+                    at: 1,
+                    type: 'compact',
+                    status: 'done',
+                    text: '更早的 3 条消息已折叠',
+                    data: { dropped: 3, keepTurns: 2, before: { entries: 8, chars: 1200 }, after: { entries: 5, chars: 900 } },
+                }}
+            />,
+        );
+        expect(html).toContain('压缩完成');
+        expect(html).toContain('折叠 3 条');
+    });
+
+    it('BotAvatar / ChatTime 渲染', () => {
+        const avatar = renderToStaticMarkup(<BotAvatar author={{ id: 'bot', name: '演示助手', role: 'bot', color: '#123456' }} />);
+        expect(avatar).toContain('<svg');
+        const time = renderToStaticMarkup(<ChatTime at={Date.now()} />);
+        expect(time).toMatch(/\d{2}:\d{2}/);
+    });
+
+    it('slashTriggerOf / slashCandidatesOf：/ 与 /skill: 过滤技能', () => {
+        expect(slashTriggerOf('你好')).toBeNull();
+        expect(slashTriggerOf('/')).toEqual({ query: '', tokenLength: 1 });
+        expect(slashTriggerOf('hi /skill:d')).toEqual({ query: 'skill d', tokenLength: 8 });
+        const skills = [
+            { name: 'demo', desc: '演示技能' },
+            { name: 'other', desc: '其他技能' },
+        ];
+        const all = slashCandidatesOf('/', skills);
+        expect(all?.items.map((item) => item.name)).toEqual(['demo', 'other']);
+        const demo = slashCandidatesOf('/skill:d', skills);
+        expect(demo?.items).toEqual([{ name: 'demo', desc: '演示技能', command: '/skill:demo ' }]);
+        expect(demo?.tokenLength).toBe(8);
+        expect(slashCandidatesOf('/zzz', skills)).toBeUndefined();
     });
 });

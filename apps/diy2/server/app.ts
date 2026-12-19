@@ -16,7 +16,7 @@ import { type IncomingMessage, type ServerResponse } from 'node:http';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
-import { homedir } from 'node:os';
+import { cpus, homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
@@ -27,7 +27,8 @@ import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
-import { buildChatTools, stepNextStopWhen } from '@diy-agent/chat-tools';
+import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
+import { devReviewPolicy } from '@diy-agent/orchestrator';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -53,18 +54,33 @@ import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } fro
 import { restartStats } from './boot-history';
 import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
-import { contentDirOf, recordRequest as recordContentRequest, sweepContent } from './content-store';
-import { pruneDebugLogs, sweepExecutionRetention, type ExecutionSweepResult } from './retention';
+import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
+import { readCostAnalysis } from './cost-analysis';
+import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
+import { createAgentService } from '@diy-agent/agent-runtime';
+import { bridgeAgentRequest } from './agent-bridge';
+import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
+// 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
+import { maintenanceStatsFromTasks } from './maintenance-stats';
+import { runRetentionSweepInWorker } from './maintenance-worker';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
+import { createDbReader } from './db-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
+import {
+    CONTEXT_CHAOS_PRESETS,
+    isContextFaultLine,
+    type ContextChaos,
+} from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { openLog } from './log';
 
 import {
     BotRuntime,
+    createBotRuntimeAgentAdapter,
+    createBotRuntimeAgentStore,
     createJobRegistry,
     createCachedTurnLookup,
     newEntityId,
@@ -279,6 +295,8 @@ let rawRequestDir: string | undefined;
  * 见 `./dev-chaos` 文件头。
  */
 let devChaos: DevChaos | undefined;
+/** 上下文/缓存链路的混沌故障注入（dev 入口才建；生产 undefined） */
+let contextChaos: ContextChaos | undefined;
 
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
@@ -296,6 +314,10 @@ let info: () => Diy2AppInfo;
 let lagMonitor: LoopLagMonitor | undefined;
 /** 卡顿期间的 CPU profile（./profile-watch）：只在有 lag 时落盘，close 时停 */
 let cpuProfileWatch: CpuProfileWatch | undefined;
+/** 系统维护任务调度器（./maintenance，#136）：/api/health 与 /metrics 读它的 lastRun/recentRuns */
+let maintenanceScheduler: MaintenanceScheduler | undefined;
+/** 跑在独立子进程里的维护任务（与 createDiy2App 的任务注册同步：retention-content-sweep 用 runRetentionSweepInWorker） */
+const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
 
@@ -381,6 +403,44 @@ function attach(chatId: string, sink: Sink): () => void {
 function broadcast(chatId: string, payload: ChatFrame): void {
     for (const sink of subscribers.get(chatId) ?? []) sink(payload);
 }
+
+// ─── 通用 agent 服务（批 18 / u57）────────────────────────────────
+//
+// diy2 聊天与 demo 共用同一条 `createAgentService` 入口（agent-protocol / agent-runtime）：这里只把
+// adapter 换成「按 threadId 找房间的 BotRuntime」（threadId = chatId），tools / 模型 / 域表仍是 diy2
+// 自己的；旧 rpc 通道原样并存。
+const diy2AgentService = createAgentService({
+    basePath: '/api/agent',
+    // 历史快照读 diy2 自己的 chat_entries；append 是 no-op（BotRuntime.say 已经落库）
+    store: createBotRuntimeAgentStore({ resolve: (threadId) => chatOf(threadId) }),
+    agents: {
+        default: {
+            id: 'diy2',
+            author: { id: 'diy2', name: 'diy2', role: 'bot' },
+            run(input) {
+                const actor = chatOf(input.threadId);
+                if (actor === undefined) {
+                    return {
+                        subscribe(observer) {
+                            observer.error?.(new Error(`chat 不存在：${input.threadId}`));
+                            return { unsubscribe: () => {} };
+                        },
+                    };
+                }
+                const subscribe = (listener: (event: ChatEvent) => void): (() => void) =>
+                    attach(input.threadId, (frame) => {
+                        if (frame.kind === 'done' || frame.kind === 'trace') return;
+                        listener(frame);
+                    });
+                return createBotRuntimeAgentAdapter({
+                    runtime: actor,
+                    subscribe,
+                    botId: actor.spec.botId,
+                }).run(input);
+            },
+        },
+    },
+});
 
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
 
@@ -629,7 +689,9 @@ function botOf(spec: Chat): BotRuntime {
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
             buildTools: buildChatTools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
-            stopWhen: stepNextStopWhen,
+            stopWhen: chatToolsStopWhen,
+            // 单 Agent loop 的策略表（id → LoopPolicy）；/loop:<id> 按它起循环
+            loopPolicies: { 'dev-review': devReviewPolicy },
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -655,6 +717,7 @@ function botOf(spec: Chat): BotRuntime {
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
@@ -945,39 +1008,10 @@ async function resume(): Promise<void> {
         log.warn('清理投递失败（不影响启动）', { error: (error as Error).message });
     }
     /*
-     * 调试产物的保留期（2026-12-11，u243）：`log/profile` 与 `log/request` 以前没有上限，
-     * 生产实测 535MB + 176MB。按**时间**清（缺省 7 天），不按体积 —— 理由见 retention.ts。
-     * 只清自己认识的文件名，认不出来的一律留着。
+     * 调试产物保留期（u243）与正文仓滚动淘汰（##75）已经搬进「维护任务」（#136）：
+     * 不再在续跑路径里顺手做，而是由调度器按周期在后台做（配置页看得见 / 能停 / 有记录）。
      */
-    try {
-        const pruned = await pruneDebugLogs({ home: config.home });
-        if (pruned.removed > 0) {
-            log.info('清理过期调试产物', {
-                removed: pruned.removed,
-                mb: Math.round(pruned.bytes / 1024 / 1024),
-            });
-        }
-    } catch (error) {
-        log.warn('清理调试产物失败（不影响启动）', { error: (error as Error).message });
-    }
-    /*
-     * 正文仓的体积纪律（##75，用户 2026-12-12：5GB 上限、滚动淘汰、至少保留今天）。
-     * 与上面的「按时间保留」互补：那边管「超过 7 天的没价值」，这里管「总共别超过 5GB」。
-     */
-    try {
-        const swept = await sweepContent(config.home);
-        if (swept.removedDays.length > 0 || swept.removedBlobs > 0) {
-            log.info('正文仓滚动淘汰', {
-                days: swept.removedDays,
-                blobs: swept.removedBlobs,
-                mb: Math.round(swept.bytes / 1024 / 1024),
-            });
-        }
-        if (swept.overBudget)
-            log.warn('正文仓仍超预算（今天自己就超了，按规矩今天不删）', { dir: contentDirOf(config.home) });
-    } catch (error) {
-        log.warn('正文仓淘汰失败（不影响启动）', { error: (error as Error).message });
-    }
+
     /*
      * 各房间**并发**续跑，而不是串行等。
      *
@@ -1176,6 +1210,12 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
     );
 
     try {
+        // 通用 agent 服务（批 18 / u57）：threadId = chatId；旧 rpc 通道并存
+        if (url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
+            await bridgeAgentRequest(req, res, diy2AgentService.handler);
+            return;
+        }
+
         // GET /api/info —— 实例自报身份（探活判据：`app` + `home`）。端口/pid 都是缓存，
         // 「谁在监听这个端口、用哪个数据根」只有监听者自己答得准（仓库 ##328 同一现场）。
         if (req.method === 'GET' && url.pathname === '/api/info') {
@@ -1264,6 +1304,11 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     slowest: slowestSpansOf(500),
                     // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
                     restarts: await restartStats(config.home),
+                    // 系统维护任务耗时（见 ./maintenance-stats，从调度器 lastRun/recentRuns 派生）
+                    maintenance: maintenanceStatsFromTasks(
+                        maintenanceScheduler?.list() ?? [],
+                        WORKER_MAINTENANCE_JOB_IDS,
+                    ),
                 }),
             );
             return;
@@ -1363,6 +1408,46 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             json(res, 200, {
                 requests: readTurnRequests(store.db, { chatId: chat, ...(limit === undefined ? {} : { limit }) }),
             });
+            return;
+        }
+
+        // GET /api/cost/analysis?scope=chat|all&chat=<chatId> —— 花费分析页的数据源。
+        // 逐请求行（agent_turn_requests）+ content 仓 manifest 前缀比对的缓存归因。
+        // scope=all 跨房间（「全部花费」档）；scope=chat 只取这个房间。
+        // summary=1：只回告警计数（输入框花费按钮的红点 / 黄点用）—— 不传整份逐请求行。
+        if (req.method === 'GET' && url.pathname === '/api/cost/analysis') {
+            const scope = url.searchParams.get('scope') === 'all' ? 'all' : 'chat';
+            const chat = url.searchParams.get('chat') ?? '';
+            if (scope === 'chat' && chat === '') {
+                json(res, 400, { error: 'scope=chat 需要 chat 参数' });
+                return;
+            }
+            try {
+                const data = await readCostAnalysis({
+                    db: store.db,
+                    home: config.home,
+                    scope,
+                    ...(scope === 'chat' ? { chatId: chat } : {}),
+                    modelConfigPath: config.modelConfigPath,
+                });
+                if (url.searchParams.get('summary') === '1') {
+                    const agg = (attr: string): { n: number; wasted: number } => {
+                        let n = 0;
+                        let wasted = 0;
+                        for (const r of data.requests) {
+                            if (r.attr !== attr) continue;
+                            n += 1;
+                            wasted += r.wasted ?? 0;
+                        }
+                        return { n, wasted };
+                    };
+                    json(res, 200, { total: data.requests.length, bug: agg('self'), warn: agg('provider') });
+                    return;
+                }
+                json(res, 200, data);
+            } catch (error) {
+                json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+            }
             return;
         }
 
@@ -1508,6 +1593,11 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 footprint: footprintOf(config.home),
                 // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
                 restarts: await restartStats(config.home),
+                // 系统维护任务耗时（见 ./maintenance-stats）
+                maintenance: maintenanceStatsFromTasks(
+                    maintenanceScheduler?.list() ?? [],
+                    WORKER_MAINTENANCE_JOB_IDS,
+                ),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -1568,8 +1658,13 @@ export interface Diy2App {
      */
     /** 串行续跑所有房间（拿到 Promise 是为了测试 / 优雅关闭能等它）；入口不必 await */
     resume: () => Promise<void>;
-    /** 跑一遍业务存储执行内容的清理（#15；entry 启动 + 定时调） */
-    sweepRetention: () => Promise<ExecutionSweepResult>;
+    /**
+     * 系统维护任务调度器（#136）：配置页「维护任务」与定时调度的同一份真源。
+     *
+     * 入口在 **listen 之后**调 `maintenance.start()`（只排期，首次运行还延后几十秒）——
+     * 启动那几秒不再被清理按停。测试直接装配 app 时调度器不 start，不会莫名删数据。
+     */
+    maintenance: MaintenanceScheduler;
     /**
      * 处理一条 HTTP upgrade（`/rpc` 归这里，返回 true；其余返回 false 交给别人 ——
      * dev 里 vite 的 HMR 也走 upgrade 通道，**不要动不是自己的 socket**）。
@@ -1690,6 +1785,20 @@ function sizeOf(file: string): number {
     }
 }
 
+/**
+ * 「系统现在忙不忙」判据（维护任务调度器用，见 ./maintenance 文件头）。
+ *
+ * 两条任中一条就算忙：事件循环刚被卡过（>1s），或机器 load 高（load1 > 核数 × 1.5）。
+ * 命中时调度器延后再试（最多几次，不会永远不跑）；真跑起来也是分片 + pause。
+ */
+function systemBusy(): boolean {
+    const snap = lagMonitor?.snapshot();
+    if (snap !== undefined && snap.max > 1000) return true;
+    const [load1 = 0] = loadavg();
+    const cores = cpus().length === 0 ? 1 : cpus().length;
+    return load1 > cores * 1.5;
+}
+
 export async function createDiy2App(opts: {
     config: Diy2Config;
     webDir?: string | null | undefined;
@@ -1717,6 +1826,8 @@ export async function createDiy2App(opts: {
      * 但一个进了房间装配、一个只挂在 RPC 上 —— 混成一个参数会让「谁依赖谁」看不出来。
      */
     devChaos?: DevChaos;
+    /** 上下文 / 缓存混沌故障注入器（dev 入口才传；生产 undefined） */
+    contextChaos?: ContextChaos;
     /**
      * 调用链句柄（缺省 = 没装 tracing）。
      *
@@ -1767,6 +1878,7 @@ export async function createDiy2App(opts: {
     // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
     rawRequestDir = join(config.home, 'log', 'request');
     devChaos = opts.devChaos;
+    contextChaos = opts.contextChaos;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
     // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
@@ -1982,6 +2094,179 @@ export async function createDiy2App(opts: {
         return blobStore;
     };
 
+    /**
+     * 只读查库口（`api.db.query`，2026-12-18）：连接懒开到第一次调用（见 `./db-read`）。
+     * 不传 `store.db` 复用主连接 —— 写库的主连接一旦设 query_only 会连带影响业务写。
+     */
+    const dbRead = createDbReader(config.dbPath);
+
+    /*
+     * 系统维护任务（#136）：把「清理 / 淘汰」这类维护活从启动路径里搬出来，做成配置页里
+     * 看得见、能启停、有固定周期的后台任务（契约见 ./maintenance 文件头）。
+     *
+     * 这里只注册与装配，**不 start** —— 入口在 listen 之后调 `app.maintenance.start()`，
+     * 而 start 也只排期（首次运行延后 initialDelayMs），启动那几秒不再被清理按停。
+     * 重的那一条（执行内容清理）在独立子进程里跑（./maintenance-worker），主进程循环一点不停。
+     */
+    // 正文仓配置（content.json）当参数缺省：已有配置文件的人升级后不改变当前行为
+    const contentCfg = await loadContentConfig(config.home);
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const maintenance = createMaintenanceScheduler({
+        home: config.home,
+        isBusy: systemBusy,
+        log: {
+            info: (message, meta) => log.info(message, meta),
+            warn: (message, meta) => log.warn(message, meta),
+        },
+        tasks: [
+            {
+                id: 'retention-content-sweep',
+                title: '执行内容清理',
+                desc: '按保留策略清业务库里过期会话的 reasoning / tool 行与盘上 tool 输出（重活；在独立子进程里跑）',
+                doc: {
+                    summary:
+                        '清「已不活跃会话」的历史执行内容（reasoning / tool 行与盘上 tool 输出）。当前会话（agent_session_messages.retired_at IS NULL）永不碰——即使任务关闭了，也可能被转回来继续聊；只动过期的旧东西，幂等可重复跑。',
+                    targets: [
+                        "表 chat_entries（按 chat_id）：删 type='reasoning' 的行（该会话归档即清）；删 type='tool' 的行（归档 / 关闭后再过「tool 保留天数」才清）。",
+                        "表 agent_session_messages：只改 retired_at IS NOT NULL 的历史行——从 message JSON 的 content[] 里剥掉 type='reasoning' 的 part、删顶层 reasoning_content 键（当前会话行原样不动）。",
+                        "归档判据：work_tasks.status = 'closed'，或最后活动（chat_entries.at / agent_session_messages.at / work_tasks.updated_at）距今超过「归档空闲天数」。",
+                        '磁盘：<home>/runs/tool/<日期>/<chatId>/ 整个目录（该 chat 的 tool 行到期时一起删）；<home>/toolout/*.txt（旧路径，mtime 超过「tool 保留天数」天）。',
+                        '不动：当前会话（retired_at IS NULL）、活跃会话、未到期的行 / 文件。',
+                    ],
+                    example:
+                        "例：task-abc 已 closed、closed_at 在 40 天前；tool 保留天数=30 → 它的 chat_entries 里 type='reasoning' 行立即删，type='tool' 行在关闭满 30 天后删，runs/tool/2026-10-01/task-abc/ 目录一起删。\n例：task-xyz 开着但 45 天没任何活动（归档空闲天数=30）→ 按归档处理：清它时间线上的 reasoning / tool 行；但它 agent_session_messages 里的当前会话一行不改，只有 retired_at 非空的历史行剥掉 reasoning part。\n例：昨天还在聊的会话 → 不动。",
+                },
+                defaultIntervalHours: config.retention.sweepIntervalHours,
+                initialDelayMs: 2 * 60 * 1000,
+                params: [
+                    {
+                        key: 'archiveIdleDays',
+                        label: '归档空闲天数',
+                        unit: '天',
+                        default: config.retention.archiveIdleDays,
+                        min: 1,
+                    },
+                    {
+                        key: 'toolKeepDays',
+                        label: 'tool 保留天数',
+                        unit: '天',
+                        default: config.retention.toolKeepDays,
+                        min: 0,
+                    },
+                ],
+                run: (ctx) =>
+                    runRetentionSweepInWorker({
+                        home: config.home,
+                        dbPath: config.dbPath,
+                        policy: {
+                            archiveIdleDays: ctx.params['archiveIdleDays'] ?? config.retention.archiveIdleDays,
+                            toolKeepDays: ctx.params['toolKeepDays'] ?? config.retention.toolKeepDays,
+                            sweepIntervalHours: config.retention.sweepIntervalHours,
+                        },
+                        signal: ctx.signal,
+                        onProgress: (text) => ctx.progress(text),
+                    }),
+            },
+            {
+                id: 'debug-log-prune',
+                title: '调试产物清理',
+                desc: '按时间清 log/profile 与 log/request 里超过保留期的文件',
+                doc: {
+                    summary:
+                        '按时间清两类事后排查用的调试文件（只删文件，不动数据库）。超过保留天数的删；文件名认不出日期的一律留着。',
+                    targets: [
+                        '目录 <home>/log/profile/：文件名形如 cpu-<YYYY>-<MM>-<DD>T<hh>-<mm>-<ss>…cpuprofile，按文件名里的本地时间判，早于「保留天数」的删。',
+                        '目录 <home>/log/request/：按天分片的 <YYYY-MM-DD>.jsonl.zst 与 <YYYY-MM-DD>.idx.jsonl，该天 00:00 早于「保留天数」的整天删。',
+                        '不动：其它目录、认不出日期的文件名、数据库表。',
+                    ],
+                    example:
+                        '例：保留天数=7、今天 2026-12-18 → 删掉 cpu-2026-12-10T… 及更早的 profile、2026-12-10.jsonl.zst / .idx.jsonl 及更早的日期文件；2026-12-11 起留着。\n例：README.md / notes.txt 这种认不出日期的文件不动。',
+                },
+                defaultIntervalHours: 24,
+                params: [
+                    { key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 },
+                ],
+                run: async (ctx) => {
+                    const keepDays = ctx.params['keepDays'] ?? DEBUG_LOG_KEEP_DAYS;
+                    const pruned = await pruneDebugLogs({ home: config.home, keepMs: keepDays * DAY_MS });
+                    const mb = Math.round(pruned.bytes / 1024 / 1024);
+                    return {
+                        summary:
+                            pruned.removed === 0
+                                ? '无需清理（没有超过保留期的调试产物）'
+                                : `删掉 ${String(pruned.removed)} 个文件（${String(mb)} MB）`,
+                        stats: { removed: pruned.removed, bytes: pruned.bytes },
+                    };
+                },
+            },
+            {
+                id: 'content-store-evict',
+                title: '正文仓滚动淘汰',
+                desc: '按体积预算滚动淘汰旧日期的请求正文、清久未引用的 blob（今天永远不删）',
+                doc: {
+                    summary:
+                        '给「请求正文仓」做体积预算：超预算就按整天从旧到新整份淘汰，并清掉很久没被读写的 blob。今天永远不删；不动数据库。',
+                    targets: [
+                        '计入体积：<home>/content/requests/<YYYY-MM-DD>.jsonl.zst（每请求一条 manifest 的 zstd 帧）与同目录 <day>.idx.jsonl（明文索引）；旧路径 <home>/log/request/<day>.jsonl.zst 与 <day>.idx.jsonl 一并计入。',
+                        '淘汰规则：上述文件总字节 >「体积预算」时，取非今天的最旧日期，整天删掉那两个文件，删到 ≤ 预算为止。',
+                        'blob：<home>/content/blobs/<sha前2位>/<sha>.zst（正文 / 附件的内容寻址块）——文件 mtime 超过「blob 保留天数」天没被读写就删。',
+                        '不动：当天的请求文件（哪怕今天自己超预算也只 warn）；预算内的日期一天都不删；数据库表。',
+                    ],
+                    example:
+                        '例：体积预算=5 GB，content/requests + log/request 合计 6.2 GB → 从最旧一天起整份删（如 content/requests/2026-11-03.jsonl.zst + 2026-11-03.idx.jsonl），删到 ≤5 GB 停；今天的文件不删。\n例：blob 保留天数=7 → content/blobs/ab/abcd….zst 超过 7 天没被读写就删；最近写过的留着。\n例：合计 3.8 GB（预算内）→ 无需淘汰（什么都没删）。',
+                },
+                defaultIntervalHours: 6,
+                params: [
+                    {
+                        key: 'maxGB',
+                        label: '体积预算',
+                        unit: 'GB',
+                        default: Math.round((contentCfg.maxBytes / 1024 ** 3) * 100) / 100,
+                        min: 0.1,
+                    },
+                    {
+                        key: 'blobKeepDays',
+                        label: 'blob 保留天数',
+                        unit: '天',
+                        default: contentCfg.blobKeepDays,
+                        min: 1,
+                    },
+                ],
+                run: async (ctx) => {
+                    const maxGB = ctx.params['maxGB'] ?? contentCfg.maxBytes / 1024 ** 3;
+                    const blobKeepDays = ctx.params['blobKeepDays'] ?? contentCfg.blobKeepDays;
+                    const swept = await sweepContent(config.home, {
+                        config: {
+                            maxBytes: Math.max(1, Math.round(maxGB * 1024 ** 3)),
+                            minDays: contentCfg.minDays,
+                            blobKeepDays,
+                        },
+                    });
+                    const mb = Math.round(swept.bytes / 1024 / 1024);
+                    const stats = {
+                        removedDays: swept.removedDays.length,
+                        removedBlobs: swept.removedBlobs,
+                        bytes: swept.bytes,
+                    };
+                    if (swept.overBudget) {
+                        return {
+                            summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）；仍超预算（今天自己就超了，按规矩今天不删）`,
+                            stats,
+                        };
+                    }
+                    if (swept.removedDays.length === 0 && swept.removedBlobs === 0) {
+                        return { summary: '无需淘汰（预算内、没有孤儿 blob）', stats };
+                    }
+                    return {
+                        summary: `淘汰 ${String(swept.removedDays.length)} 天 / ${String(swept.removedBlobs)} 个 blob（${String(mb)} MB）`,
+                        stats,
+                    };
+                },
+            },
+        ],
+    });
+    maintenanceScheduler = maintenance;
+
     const bindDiy2Api = (server: ChannelServerBinding): void => {
         /*
          * ── 域自己的建 / 改 / 删（2026-12-11，u248「消除 chat」）──
@@ -2074,6 +2359,10 @@ export async function createDiy2App(opts: {
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
+            },
+            // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read）
+            db: {
+                query: async ({ input }) => dbRead.query(input),
             },
             /**
              * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。
@@ -2334,6 +2623,24 @@ export async function createDiy2App(opts: {
                 },
                 chat: async ({ input }) => {
                     const actor = requireBot(input.id);
+                    // `/loop:<策略> <任务>`：宿主驱动的 while 循环（第一版只有 dev-review）；
+                    // 不按普通消息投：直接由 LoopHost 起第 1 轮（后续每轮由策略决定）
+                    const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
+                    if (loopMatch !== null) {
+                        const bot = actor.bot();
+                        if (bot === undefined)
+                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                        const started = await actor.startLoop(
+                            bot.id,
+                            loopMatch[1] ?? 'dev-review',
+                            loopMatch[2]!.trim(),
+                            // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
+                            input.text.trim(),
+                        );
+                        if (!started.ok)
+                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                        return { ok: true };
+                    }
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
@@ -2377,6 +2684,26 @@ export async function createDiy2App(opts: {
                     return { ok: true };
                 },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
+                /**
+                 * 找回被压缩掉的旧对话（只读）：按关键词 / 轮号 / seq 查 `agent_session_messages`，
+                 * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。
+                 */
+                sessionHistory: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const botId = input.botId ?? actor.bot()?.id ?? actor.sessionsInfo()[0]?.botId;
+                    if (botId === undefined) return { items: [] };
+                    return {
+                        items: store.searchBotMessages(botId, {
+                            ...(input.q === undefined ? {} : { q: input.q }),
+                            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                            ...(input.limit === undefined ? {} : { limit: input.limit }),
+                            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+                        }),
+                    };
+                },
                 nextRequest: async ({ input }) => {
                     const actor = requireBot(input.id);
                     const draft = input.draft?.trim() ?? '';
@@ -3166,10 +3493,54 @@ export async function createDiy2App(opts: {
              * 等于没绑）。界面只在 `import.meta.env.DEV` 下渲染那块面板，CLI 也只在 dev 用。
              */
             dev: {
-                state: async () => devChaosOrThrow().state(),
-                apply: async ({ input }) => devChaosOrThrow().apply(input.faults),
-                off: async () => devChaosOrThrow().off(),
-                presets: async () => ({ presets: CHAOS_PRESETS }),
+                state: async () => {
+                    const base = devChaosOrThrow().state();
+                    const ctx = contextChaos?.state();
+                    if (ctx === undefined) return base;
+                    const last =
+                        ctx.last !== undefined && (base.last === undefined || ctx.last.at > base.last.at)
+                            ? { at: ctx.last.at, fault: ctx.last.fault, path: 'context' }
+                            : base.last;
+                    return {
+                        ...base,
+                        enabled: base.enabled || ctx.enabled,
+                        description: [...base.description, ...ctx.description],
+                        hits: base.hits + ctx.hits,
+                        ...(last === undefined ? {} : { last }),
+                    };
+                },
+                apply: async ({ input }) => {
+                    const ctxLines = input.faults.filter(isContextFaultLine).map((line) => line.replace(/^ctx:/, ''));
+                    const modelLines = input.faults.filter((line) => !isContextFaultLine(line));
+                    const modelResult =
+                        modelLines.length === 0
+                            ? { state: devChaosOrThrow().state(), rejected: [] as string[] }
+                            : devChaosOrThrow().apply(modelLines);
+                    const ctxResult =
+                        ctxLines.length === 0 || contextChaos === undefined
+                            ? null
+                            : contextChaos.apply(ctxLines);
+                    const base = modelResult.state;
+                    const ctx = contextChaos?.state();
+                    return {
+                        state:
+                            ctx === undefined
+                                ? base
+                                : {
+                                      ...base,
+                                      enabled: base.enabled || ctx.enabled,
+                                      description: [...base.description, ...ctx.description],
+                                      hits: base.hits + ctx.hits,
+                                  },
+                        rejected: [...modelResult.rejected, ...(ctxResult?.rejected ?? [])],
+                    };
+                },
+                off: async () => {
+                    const base = devChaosOrThrow().off();
+                    const ctx = contextChaos?.off();
+                    return ctx === undefined ? base : { ...base, ...ctx };
+                },
+                presets: async () => ({ presets: [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS] }),
             },
             /*
              * 受管外部服务（##63/#65）：判据全在 ./services（CLI 与界面共用一份）。
@@ -3201,6 +3572,22 @@ export async function createDiy2App(opts: {
                     service: await updateServiceConfig(config.deviceHome, input.name, {
                         ...(input.autoStart === undefined ? {} : { autoStart: input.autoStart }),
                         ...(input.stopWithApp === undefined ? {} : { stopWithApp: input.stopWithApp }),
+                    }),
+                }),
+            },
+            /*
+             * 系统维护任务（#136）：状态是现算的（调度器内存 + 落盘运行记录），刷新 = 真相。
+             * `run` / `stop` 是异步的：立即返回启动 / 停止后的快照，进度靠刷新 `list` 看。
+             */
+            maintenance: {
+                list: async () => ({ tasks: maintenance.list() }),
+                run: async ({ input }) => ({ task: maintenance.run(input.id) }),
+                stop: async ({ input }) => ({ task: maintenance.stopTask(input.id) }),
+                config: async ({ input }) => ({
+                    task: await maintenance.setConfig(input.id, {
+                        ...(input.enabled === undefined ? {} : { enabled: input.enabled }),
+                        ...(input.intervalHours === undefined ? {} : { intervalHours: input.intervalHours }),
+                        ...(input.params === undefined ? {} : { params: input.params }),
                     }),
                 }),
             },
@@ -3357,12 +3744,14 @@ export async function createDiy2App(opts: {
     });
 
     const close = (): void => {
+        maintenance.stop();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
         lagMonitor?.stop();
         lagMonitor = undefined;
         void cpuProfileWatch?.stop();
         cpuProfileWatch = undefined;
+        maintenanceScheduler = undefined;
         rpc.close();
         subscribers.clear();
         activitySinks.clear();
@@ -3380,7 +3769,7 @@ export async function createDiy2App(opts: {
     return {
         handle,
         resume,
-        sweepRetention: () => sweepExecutionRetention({ home: config.home, store, policy: config.retention }),
+        maintenance,
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,

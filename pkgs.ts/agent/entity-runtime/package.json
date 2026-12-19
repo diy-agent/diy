@@ -30,6 +30,8 @@
     "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.92",
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
         "@diy-agent/agents-chain": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
@@ -41,6 +43,7 @@
         "@diy-agent/migration": "*",
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
+        "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/time": "*",

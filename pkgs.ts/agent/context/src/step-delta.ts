@@ -8,7 +8,8 @@
 //   · 段内顺序 = path 字典序（同一份变化两次渲染逐字节相同）
 //
 // ── 为什么只有这一条路（不要把增量塞回 system）──
-//   段首 system 是快照（`segment-snapshot.ts`），压缩点前不重建。任何"这里改一下 system
+//   段首 system 是快照（`snapshot.ts` / `session.ts`），段内不重建（换段才重建：压缩 / help 变 /
+//   不可控前缀变）。任何"这里改一下 system
 //   更直接"的写法都会让整段历史每轮按 cache miss 计费 —— 实测 ##266 单步成本 ×12。
 //
 // 约定：本文件只放纯函数，禁止 import node:*（renderer 会打进包）。

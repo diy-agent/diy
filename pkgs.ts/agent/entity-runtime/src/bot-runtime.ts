@@ -47,7 +47,14 @@ import {
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import { createMountLayer, type ContextSession, type MountLayer } from '@diy-agent/context';
+import {
+    createMountLayer,
+    DEFAULT_PRESENTATION_STRATEGY,
+    type ContextSession,
+    type MountLayer,
+    type PresentationStrategy,
+} from '@diy-agent/context';
+import type { ContextFaultDigest } from './context-faults';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
 import { activitySourceOf, touchActivity } from './activity';
@@ -58,6 +65,7 @@ import {
     DEFAULT_BUDGET,
     instructionsOf,
     selfcheckInstruction,
+    toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
@@ -70,13 +78,22 @@ import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
 import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
-import type { AdoptImage, ChatToolsOptions, CompressHost, NextTurnOutcome, RunCodeHost } from './tool-host';
+import type {
+    AdoptImage,
+    ChatToolsOptions,
+    CompressHost,
+    LoopReportInput,
+    LoopReportOutcome,
+    NextTurnOutcome,
+    RunCodeHost,
+} from './tool-host';
+import { WhileOrchestrator, type LoopPolicy, type LoopResult } from '@diy-agent/orchestrator';
 import { createToolOutputCapper } from './tool-output';
 import { type RequirementsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
 import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent } from '@diy-agent/agent';
+import type { CompactEvent, SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent';
 import {
     TurnEngine,
     type CompactOptions,
@@ -181,6 +198,43 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
     return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
+/** 一轮 loop 的持久化快照（写进 notice.data.loop；恢复时从它还原） */
+interface LoopTurnSnapshot {
+    policyId: string;
+    round: number;
+    state: unknown;
+    /** loop 开始时的 lastHumanChatAt：受理时若变大了 ⇒ 人已插话，停 loop */
+    humanWatermark: number;
+    /** 本轮基础指令（异常结束重排同一轮时重发；旧快照没有则从 notice 原文兜底） */
+    instruction?: string;
+    /** 本轮因异常已重试次数（0 / 缺省 = 首次投递） */
+    retries?: number;
+}
+
+interface ActiveLoopTurn extends LoopTurnSnapshot {
+    /** 本轮所在的 turnId：只受理这一轮里的 loop_report */
+    turnId: string;
+    /** 本轮那条 notice 的 id（重试时兜底取指令原文） */
+    noticeId?: string;
+    /** 本轮报告是否已受理（每轮一次） */
+    accepted: boolean;
+}
+
+/** 每轮因异常（error / stalled / 步数撞顶…）最多自动重试几次（不含首次） */
+const MAX_LOOP_RETRIES = 2;
+
+/** 这些 endReason 允许有限重试同一轮（completed = 没报 loop_report → 直接 blocked；interrupted / filtered 不重试） */
+const LOOP_RETRYABLE_END = new Set(['error', 'unknown', 'stalled', 'max-tokens', 'max-steps', 'tool-mismatch']);
+
+/** 异常结束的一句话说明（写进重试说明与终态原因） */
+function loopEndReasonText(reason: TurnEndReason): string {
+    const parts: string[] = [reason.type];
+    if (reason.note !== undefined) parts.push(reason.note);
+    if (reason.awaiting !== undefined) parts.push(`等 ${reason.awaiting}`);
+    if (reason.steps !== undefined) parts.push(`${reason.steps} 步`);
+    return parts.join(' / ');
+}
+
 export interface BotRuntimeDeps {
     spec: Chat;
     /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
@@ -265,6 +319,11 @@ export interface BotRuntimeDeps {
      * 比如 step_next 的受理判据（工具名 + ok 形状）归 chat-tools，由装配根（apps/diy2）接线。
      */
     stopWhen?: RunStopWhen;
+    /**
+     * 单 Agent loop 的策略表（id → LoopPolicy）；不传 = 没有 loop 能力（startLoop 报未知策略）。
+     * 策略是纯逻辑（@diy-agent/orchestrator），宿主只为它提供执行 / 持久化 / 硬约束。
+     */
+    loopPolicies?: Readonly<Record<string, LoopPolicy<any>>>;
     /** shell 缺省超时 */
     bashTimeoutMs?: number;
 
@@ -288,6 +347,10 @@ export interface BotRuntimeDeps {
     hasVision?: (modelKey: string) => boolean;
     /** 覆盖附件路径推导（缺省 stored → `<home>/blobs/<relPath>`，linked → 原路径） */
     attachmentPath?: AttachmentPathOf;
+    /** 呈现策略（缺省 envelope-in-system）；切策略 = 换段（known reset: strategy-changed） */
+    presentationStrategy?: () => PresentationStrategy | undefined;
+    /** 上下文 / 缓存链路的混沌故障注入（只测试 / dev；生产传 NO_CONTEXT_FAULTS 或不传） */
+    contextFaults?: ContextFaultDigest;
 }
 
 /**
@@ -442,6 +505,8 @@ export class BotRuntime {
     private readonly stepNextTurnOf = new Map<string, string>();
     /** `step_next` 当前这条连续链已经排了几轮（按 botId）；某轮收尾时没排下一轮 ⇒ 链断了，清零 */
     private readonly stepNextChain = new Map<string, number>();
+    /** 当前 loop 轮（按 botId）：一轮 loop_report 受理即算决策 + 排下一轮（见 @diy-agent/orchestrator） */
+    private readonly loops = new Map<string, ActiveLoopTurn>();
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -461,6 +526,12 @@ export class BotRuntime {
      * 一个成员没被 @ 时只 ingest、不 step；等它下一次跑，增量会一次补齐。
      */
     private readonly contexts = new Map<string, ContextSession>();
+    /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
+    private readonly knownToolsHash = new Map<string, string>();
+    /** 换段语义记录（known reset；跟 context_state 一起落盘，成本归因靠它区分 bug） */
+    private readonly segmentResets = new Map<string, SegmentResetRecord[]>();
+    /** 等下一次「引擎换段回调」时使用的语义（tools / help / strategy / chaos 分别标） */
+    private readonly pendingResetKind = new Map<string, { kind: SegmentResetKind; detail?: string }>();
     /** 系统自己的身份：「你的提问被挤掉了」这类通知的作者（不能冒充用户） */
     private static readonly SYSTEM: Author = { id: 'system:ask', name: '系统', color: '#9ca3af', role: 'system' };
     private lastRunningKey = '';
@@ -826,6 +897,8 @@ export class BotRuntime {
         /** 谁发的：缺省 `human`（人的话，能并进当前轮就并）；系统消息传 `system` */
         kind?: MessageKind;
         quiet?: boolean;
+        /** `quiet` 时条目上那行回执（缺省 `quiet：只留痕，不叫醒`）—— `/loop:` 命令用「已起循环」 */
+        quietReason?: string;
         /**
          * 随消息带的附件（已落 blobs 的 ref）。
          *
@@ -861,6 +934,11 @@ export class BotRuntime {
          * 进了模型的上下文也不会混进 `chat`，而是落在 `notify:` 段（见 user-envelope.ts）。
          */
         notify?: NotifyItem;
+        /**
+         * 挂到已开好的回合（缺省按收件人算 / 新开一个）。
+         * 用于 `/loop:<策略> <任务>`：人发的命令原文要与第 1 轮 notice 同属一个 turn。
+         */
+        turn?: Turn;
     }): Promise<Item> {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
@@ -895,8 +973,11 @@ export class BotRuntime {
          */
         const turnOfRecipient = new Map<string, Turn>();
         for (const bot of recipients) turnOfRecipient.set(bot.id, this.turnFor(bot.id));
-        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）
-        const turn = turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
+        // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）；调用方给了 turn 就用它
+        const turn =
+            input.turn ??
+            turnOfRecipient.get(recipients[0]?.id ?? '') ??
+            this.newTurn(participants[0]!.id);
         const now = this.deps.now?.() ?? Date.now();
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
@@ -915,7 +996,7 @@ export class BotRuntime {
                 how: 'mention',
                 text,
                 recipients: recipients.map((bot) => bot.id),
-                ...(input.quiet === true ? { reason: 'quiet：只留痕，不叫醒' } : {}),
+                ...(input.quiet === true ? { reason: input.quietReason ?? 'quiet：只留痕，不叫醒' } : {}),
             },
             data: {
                 text,
@@ -1228,10 +1309,32 @@ export class BotRuntime {
             // 这条投递对应的公共条目（只有 say 带 messageId）。拿到它才能问 session
             // 「你上下文里到底有没有它」—— 不传的话 session 无处可查，只像个眼瞎的盲标。
             const entry = this.log.all().find((item) => item.kind === 'say' && item.messageId === delivery.messageId);
-            // step_next 排的下一轮不是 say：它的条目是 `type:'notice'`（`data.kind:'step-next'`），
-            // 不在公共日志里（`chatEntries` 只认 `type:'chat'`）。重投时按 notice 原文还原 `notify`
-            // 形状，否则模型会把 instruction 当成一条普通 chat 人话。
-            const notify = entry === undefined ? this.stepNextNotifyOf(delivery.messageId) : undefined;
+            // step_next / loop 排的下一轮不是 say：它们的条目是 `type:'notice'`（`data.kind` =
+            // `step-next` / `loop`），不在公共日志里（`chatEntries` 只认 `type:'chat'`）。
+            // 重投时按 notice 原文还原 `notify` 形状，否则模型会把 instruction 当成一条普通 chat 人话。
+            let notify = entry === undefined ? this.stepNextNotifyOf(delivery.messageId) : undefined;
+            if (entry === undefined && notify === undefined) {
+                const item = this.deps.store.itemOf(this.id, delivery.messageId);
+                const snap = item?.type === 'notice' && item.data.kind === 'loop' ? item.data.loop : undefined;
+                if (item?.type === 'notice' && item.data.kind === 'loop' && snap !== undefined && typeof snap === 'object') {
+                    const loop = snap as LoopTurnSnapshot;
+                    // 把 loop 轮的内存态从 notice 快照里恢复：重跑的这轮才能拿到 loop_report、
+                    // 受理后才能按 round/state 继续 Policy（不注入就会退成普通一轮）。
+                    this.loops.set(bot.id, {
+                        policyId: loop.policyId,
+                        round: loop.round,
+                        state: loop.state,
+                        humanWatermark: loop.humanWatermark,
+                        ...(typeof loop.instruction === 'string' ? { instruction: loop.instruction } : {}),
+                        ...(typeof loop.retries === 'number' ? { retries: loop.retries } : {}),
+                        turnId: turn?.turnId ?? delivery.turnId ?? '',
+                        noticeId: delivery.messageId,
+                        accepted: false,
+                    });
+                    const noticeText = (item.data as { text?: unknown }).text;
+                    notify = { kind: 'loop', text: typeof noticeText === 'string' ? noticeText : delivery.text ?? '' };
+                }
+            }
             await this.postOrWarn(bot, delivery, text, entry, turn, notify);
         }
     }
@@ -1536,6 +1639,7 @@ export class BotRuntime {
          */
         if (options.reset === true) {
             const dropped = this.sessionOf(bot).resetContext();
+            this.resetContextSegment(botId, { kind: 'reset' });
             const now = this.deps.now?.() ?? Date.now();
             const turn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
             const item: Item = {
@@ -1568,7 +1672,7 @@ export class BotRuntime {
          *
          * 摘要是一次额外的 LLM 调用，而且它把“找状态”换成了“读一份别人写的笔记”。
          * 现在的默认是「折叠 + 叫醒 bot 自查」（`selfcheckInstruction`：拿 journal / git /
-         * 文件把七个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
+         * 文件把八个维度找回来） —— 不消耗那次调用，也不依赖摘要质量。
          * 只有人把面板上的「摘要」显式打开（`summarize === true`）才走旧的摘要路径。
          */
         const summarize = options.summarize === true;
@@ -1986,6 +2090,14 @@ export class BotRuntime {
                           schedule: (input: { instruction: string; note?: string }) =>
                               this.scheduleNextTurn(botId, input.instruction, input.note),
                       },
+                      // 单 Agent loop：只在 loop 轮里挂 loop_report（普通对话不骚扰）
+                      ...(this.loops.has(botId)
+                          ? {
+                                loopReport: {
+                                    report: (input: LoopReportInput) => this.acceptLoopReport(botId, input),
+                                },
+                            }
+                          : {}),
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
@@ -2233,15 +2345,44 @@ export class BotRuntime {
         return { requirements: this.deps.store.listRequirements(this.id), batches: this.deps.store.listBatches(this.id) };
     }
 
-    /** 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据） */
+    /**
+     * ⚠️ **缓存前缀契约（严肃）**：本方法 = 会话级 system 快照的恢复/落盘入口（`context_state`：
+     * system 信封 + 变量树 cursor + tools 指纹）。同段必须逐字复用旧 system（重启也不重渲染）；
+     * help 段变了才重建；tools 指纹变了 → `syncTools` → 不可控换段（强制 0 轮 + 八维自查）。
+     * 改这里 = 改计费（命中/未命中实测 ≈18× 价差）——改前先跑 context-snapshot /
+     * context-prefix-stability 及 `context/tests/{snapshot,session}.test.ts`。
+     *
+     * 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据）
+     */
     private contextSessionOf(bot: Bot): ContextSession {
         const existing = this.contexts.get(bot.id);
         if (existing !== undefined) return existing;
         const cwd = this.deps.cwd;
         if (cwd === undefined) throw new Error('contextOf: 房间没有 cwd');
+        const journal = this.deps.store.sessionJournal(bot.id);
+        const persisted = journal.loadContextState?.();
+        if (persisted?.toolsHash !== undefined) this.knownToolsHash.set(bot.id, persisted.toolsHash);
+        if (persisted?.resets !== undefined) {
+            this.segmentResets.set(bot.id, [...persisted.resets]);
+        } else {
+            this.segmentResets.set(bot.id, []);
+        }
+        const presentation = this.desiredPresentation();
         const ctx = createChatContext({
             spec: this.deps.spec,
             cwd,
+            presentation,
+            ...(persisted === undefined
+                ? {}
+                : {
+                      initialSnapshot: persisted.snapshot,
+                      initialSystem: persisted.system,
+                      ...(persisted.presentation === undefined
+                          ? {}
+                          : { initialPresentation: persisted.presentation }),
+                      ...(persisted.helpSig === undefined ? {} : { initialHelpSig: persisted.helpSig }),
+                      ...(persisted.initialUser === undefined ? {} : { initialUser: persisted.initialUser }),
+                  }),
             // 身份（人物名 + 行为指令）→ vars.identity（u28：从 system 顶层搬回模版节，现取）
             identity: () => {
                 const current = this.deps.bots().find((item) => item.id === bot.id);
@@ -2281,7 +2422,124 @@ export class BotRuntime {
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
+        if (!this.knownToolsHash.has(bot.id)) this.knownToolsHash.set(bot.id, toolsFingerprintOf(this.toolsFor(bot.id)));
+        /*
+         * 重启/切策略后的前缀漂移检测（不可控）：
+         *   · 呈现策略变了（配置 / 混沌注入切换）→ strategy-changed；
+         *   · help 指纹变了 → help-changed。
+         * 两者都会让旧前缀不可命中 —— 记下 pending 原因，等 sessionOf 建出引擎
+         * 后通过 noteUncontrolledChange 走「自动压缩（0 轮 + 八维自查）+ known reset」。
+         */
+        if (persisted !== undefined) {
+            if (persisted.presentation !== undefined && persisted.presentation !== ctx.presentation) {
+                this.pendingResetKind.set(bot.id, {
+                    kind: 'strategy-changed',
+                    detail: `${persisted.presentation} → ${ctx.presentation}`,
+                });
+            } else if (persisted.helpSig !== undefined && persisted.helpSig !== ctx.helpSig) {
+                this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
+            }
+        }
+        this.persistContextState(bot.id, ctx);
         return ctx;
+    }
+
+    /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
+    private desiredPresentation(): PresentationStrategy {
+        return (
+            this.deps.contextFaults?.strategy() ??
+            this.deps.presentationStrategy?.() ??
+            DEFAULT_PRESENTATION_STRATEGY
+        );
+    }
+
+    /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹 + 呈现/换段语义）；`updateToolsHash` = 刚真发过一轮 */
+    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash = false): void {
+        const snapshot = ctx.snapshot;
+        if (snapshot === null) return;
+        // 策略 all-in-first-user 下 system 为空，但 initialUser 有内容 —— 不应因此跳过落盘
+        if (ctx.system === '' && ctx.initialUser === null) return;
+        if (updateToolsHash) {
+            this.knownToolsHash.set(
+                botId,
+                this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(this.toolsFor(botId)),
+            );
+        }
+        const toolsHash = this.knownToolsHash.get(botId);
+        const resets = this.segmentResets.get(botId) ?? [];
+        this.deps.store.sessionJournal(botId).saveContextState?.({
+            system: ctx.system,
+            initialUser: ctx.initialUser,
+            presentation: ctx.presentation,
+            helpSig: ctx.helpSig,
+            snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
+            ...(toolsHash === undefined ? {} : { toolsHash }),
+            ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
+        });
+    }
+
+    /** 换段：压缩 / 不可控变更 / help 变 / 策略切换 / 清零 —— 唯一入口；记得语义（known reset） */
+    private resetContextSegment(
+        botId: string,
+        reason: { kind: SegmentResetKind; detail?: string } = { kind: 'compact' },
+    ): void {
+        const ctx = this.contexts.get(botId);
+        if (ctx === undefined) return;
+        ctx.reset();
+        ctx.open();
+        const list = this.segmentResets.get(botId) ?? [];
+        list.push({
+            at: this.deps.now?.() ?? Date.now(),
+            kind: reason.kind,
+            ...(reason.detail === undefined ? {} : { detail: reason.detail }),
+        });
+        this.segmentResets.set(botId, list.slice(-20));
+        this.persistContextState(botId, ctx, true);
+    }
+
+    /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
+    private syncTools(botId: string, session: TurnEngine, tools: ToolSet | undefined): void {
+        session.setTools(tools);
+        const current = toolsFingerprintOf(tools);
+        const known = this.knownToolsHash.get(botId);
+        if (known === undefined) {
+            this.knownToolsHash.set(botId, current);
+            return;
+        }
+        if (known !== current) {
+            this.pendingResetKind.set(botId, { kind: 'uncontrolled-change', detail: 'tools-changed' });
+            session.noteUncontrolledChange('工具定义变了（AI SDK 拼进请求前缀，写不进 user 增量）');
+        }
+    }
+
+    /** 把 pendingResetKind（重启/切策略/tools 漂移）的语义交给引擎 → 下一轮轮首自动压缩换段 */
+    private applyPendingDrift(botId: string, session: TurnEngine): void {
+        const pending = this.pendingResetKind.get(botId);
+        if (pending === undefined) return;
+        session.noteUncontrolledChange(pending.detail ?? pending.kind);
+    }
+
+    /**
+     * 运行时故障注入（混沌面板 / 测试）：
+     *   · 呈现策略切了 → `ctx.setPresentation` + 记 strategy-changed + 告知引擎（下一轮压缩换段）；
+     *   · `contextFaults.take()` → 按剧本记一个 known 换段原因。
+     */
+    private applyRuntimeFaults(botId: string, session: TurnEngine): void {
+        const ctx = this.contexts.get(botId);
+        if (ctx !== undefined) {
+            const want = this.desiredPresentation();
+            if (ctx.presentation !== want) {
+                const from = ctx.presentation;
+                ctx.setPresentation(want);
+                this.pendingResetKind.set(botId, { kind: 'strategy-changed', detail: `${from} → ${want}` });
+                session.noteUncontrolledChange(`呈现策略切换：${from} → ${want}`);
+            }
+        }
+        const action = this.deps.contextFaults?.take(botId) ?? null;
+        if (action !== null) {
+            this.pendingResetKind.set(botId, { kind: action.kind, detail: action.detail });
+            session.noteUncontrolledChange(action.detail);
+        }
     }
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
@@ -2290,7 +2548,9 @@ export class BotRuntime {
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
             // 每次取 session 都对齐一次，别让先算出的那份定格
-            session.setTools(this.toolsFor(bot.id));
+            this.syncTools(bot.id, session, this.toolsFor(bot.id));
+            this.applyRuntimeFaults(bot.id, session);
+            this.applyPendingDrift(bot.id, session);
             return session;
         }
 
@@ -2299,7 +2559,7 @@ export class BotRuntime {
         const saved = journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
-        const systemContext = context?.system ?? '';
+        const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
             bot,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
@@ -2328,15 +2588,39 @@ export class BotRuntime {
             ...(this.deps.windowTokens === undefined ? {} : { windowTokens: this.deps.windowTokens }),
             ...(this.deps.maxSteps === undefined ? {} : { maxSteps: this.deps.maxSteps }),
             ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
-            ...(this.toolsFor(bot.id) === undefined ? {} : { tools: this.toolsFor(bot.id) }),
+            ...(tools === undefined ? {} : { tools }),
             ...(this.hasTools ? { toolsHint: this.toolsHint(bot.id) } : {}),
-            ...(systemContext === '' ? {} : { systemContext }),
-            ...(context === null ? {} : { takeDelta: () => context.step().user, commitDelta: () => context.commit() }),
+            ...(context === null
+                ? {}
+                : {
+                      // 用动态取（策略切换 / 换段后 contexts 里的对象 / 策略会变）
+                      systemContext: () => {
+                          const ctx = this.contexts.get(bot.id) ?? context;
+                          const base = ctx.system;
+                          const brk = this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
+                          return brk ? `${base}\n# chaos: undetected-prefix-break` : base;
+                      },
+                      initialUserContext: () => (this.contexts.get(bot.id) ?? context).initialUser,
+                      takeDelta: () => (this.contexts.get(bot.id) ?? context).step().user,
+                      commitDelta: () => {
+                          const ctx = this.contexts.get(bot.id) ?? context;
+                          ctx.commit();
+                          this.persistContextState(bot.id, ctx, true);
+                      },
+                      onSegmentReset: () => {
+                          const pending = this.pendingResetKind.get(bot.id);
+                          this.pendingResetKind.delete(bot.id);
+                          this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change' });
+                      },
+                  }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
             ...(this.output === undefined ? {} : { chatId: this.id, output: this.output }),
             hasVision: this.hasVision,
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
+        this.syncTools(bot.id, session, tools);
+        this.applyRuntimeFaults(bot.id, session);
+        this.applyPendingDrift(bot.id, session);
         // 房间订阅 session 的输出：编号、落库、广播都在这一侧
         session.subscribe((event) => this.onSessionEvent(bot, event));
 
@@ -2415,10 +2699,8 @@ export class BotRuntime {
                     turnId: event.turn.turnId,
                     startedAt: event.startedAt,
                 });
-                // 这个成员开启了新的一轮：它已经读到新消息、可能已经重新提问 —— 上一张还没答的
-                // 提问依赖的世界状态没了（寿命规则见 ask.ts 头部）。过期要点明、要通知它本人，
-                // 否则它永远停在「我问了、等回答」（ask 不阻塞，没有 tool call 能回填）。
-                this.gate.expireFor(bot.id, `${bot.name} 已开启新一轮`);
+                // 新的一轮 **不** 再把未结提问判过期（2026-12-18 用户：用户发言 / job 等系统消息都不该冲掉未结
+                // 提问）；失效只靠用户作答/撤回、agent 自己 ask_cancel / 重问取代、容器关闭。
                 // 落一行「这一轮开了、还没收尾」：进程若在这里被杀，磁盘上就留得住这个事实
                 // （`completed` / `interrupted` 不产条目，靠 items 是看不出「开始过」的）。
                 this.deps.store.openTurn(this.id, {
@@ -2474,6 +2756,10 @@ export class BotRuntime {
                 const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;
                 this.stepNextTurnOf.delete(bot.id);
                 if (!scheduledFromThisTurn) this.stepNextChain.delete(bot.id);
+                // loop：这一轮没被受理的 loop_report 就结束了 → 阻塞（不盲续）
+                if (this.loops.get(bot.id)?.turnId === event.result.turnId) {
+                    this.settleLoopOnTurnEnd(bot.id, event.result);
+                }
                 // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
                 // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
                 //
@@ -2526,6 +2812,11 @@ export class BotRuntime {
                 return;
             }
             case 'compact':
+                // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
+                this.resetContextSegment(bot.id, {
+                    kind: 'compact',
+                    detail: `${event.event.origin}${event.event.dropped > 0 ? ` dropped=${String(event.event.dropped)}` : ''}`,
+                });
                 this.deps.onCompact?.(bot, event.event);
                 /*
                  * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
@@ -2769,6 +3060,279 @@ export class BotRuntime {
             });
         // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
         return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
+    }
+
+    // ── 单 Agent loop（宿主驱动 while：@diy-agent/orchestrator）───────────
+
+    /**
+     * 启动一条单 Agent loop（按 policyId 取策略；首轮 = policy.initial）。
+     *
+     * 第一轮与后续各轮走同一条投递（notice + pending delivery + session.post notify），
+     * 与 `step_next` 同一条不变式：下一轮投递先落库、当前轮才结束（崩溃由 recover 接住）。
+     */
+    async startLoop(
+        botId: string,
+        policyId: string,
+        instruction: string,
+        /** 人发的命令原文（`/loop:<策略> <任务>`）：落时间线给人看，不叫醒任何人 */
+        commandText?: string,
+    ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
+        const policy = this.deps.loopPolicies?.[policyId];
+        const bot = this.botWithId(botId);
+        /*
+         * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
+         * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 human chat：
+         * `quiet` 只留痕不叫醒；挂进第 1 轮同一个 turn，界面把命令和第 1 轮并成一轮。
+         * 先落这条再判策略 / 房间状态：起不来时原话也照样看得见。
+         */
+        let turn: Turn | undefined;
+        if (bot !== undefined && commandText !== undefined && commandText.trim() !== '') {
+            turn = this.newTurn(bot.id);
+            await this.say({
+                text: commandText,
+                author: this.human,
+                quiet: true,
+                quietReason: '已起循环（由 /loop 接管，不叫醒普通轮）',
+                turn,
+            });
+        }
+        if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
+        if (bot === undefined) return { ok: false, error: '成员不存在' };
+        if (this.deps.store.chatStatusOf(this.id) !== 'active')
+            return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
+        const orch = new WhileOrchestrator(policy);
+        const step = orch.start({ instruction });
+        this.enqueueLoopTurn(
+            bot,
+            {
+                policyId,
+                round: 1,
+                state: step.state,
+                humanWatermark: this.deps.store.lastHumanChatAt(this.id),
+            },
+            step.instruction,
+            turn,
+        );
+        return { ok: true, round: 1 };
+    }
+
+    /** 把 loop 的一轮排进这个 bot 的队列（公告 notice + pending delivery + session.post notify） */
+    private enqueueLoopTurn(
+        bot: Bot,
+        loop: LoopTurnSnapshot,
+        instruction: string,
+        /** 第 1 轮可与「人发的命令」共用已开好的回合（不传则新开） */
+        presetTurn?: Turn,
+    ): { turn: Turn; notice: Item } {
+        const botId = bot.id;
+        const turn = presetTurn ?? this.newTurn(botId);
+        const now = this.deps.now?.() ?? Date.now();
+        // 快照里保住本轮**基础指令**（重试时拼重试说明，不重复叠加）；重试次数归 0 / 沿用
+        const snapshot: LoopTurnSnapshot = {
+            ...loop,
+            ...(loop.instruction === undefined ? { instruction } : {}),
+        };
+        const retries = snapshot.retries ?? 0;
+        const label = retries > 0 ? `循环 · 第 ${snapshot.round} 轮（重试 ${retries}）` : `循环 · 第 ${snapshot.round} 轮`;
+        const notice: Item = {
+            id: `n-${now.toString(36)}-${this.order + 1}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            turn: turn.turn,
+            turnId: turn.turnId,
+            at: now,
+            status: 'done',
+            type: 'notice',
+            source: { kind: 'system', id: 'loop', label },
+            scope: 'self',
+            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
+            data: { text: instruction, kind: 'loop', botId, loop: snapshot },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        // 投递落库（pending）：崩溃/重启后恢复清单靠它认出这条排好的下一轮
+        const delivery = this.deps.store.setDelivery({
+            chatId: this.id,
+            messageId: notice.id,
+            botId,
+            state: 'pending',
+            text: instruction,
+            mode: 'system',
+            turn: turn.turn,
+            turnId: turn.turnId,
+        });
+        this.deps.emit({ kind: 'delivery', delivery });
+        this.loops.set(botId, { ...snapshot, turnId: turn.turnId, noticeId: notice.id, accepted: false });
+        void this.sessionOf(bot)
+            .post({
+                messageId: notice.id,
+                turn,
+                kind: 'system',
+                text: instruction,
+                notify: { kind: 'loop', text: instruction },
+            })
+            .catch((e: unknown) => {
+                console.warn(`[loop] 下一轮投递失败 turn=${turn.turnId}:`, e);
+            });
+        return { turn, notice };
+    }
+
+    /**
+     * `loop_report` 受理：按 Policy 算决策 + 硬约束 → 排下一轮 / complete / blocked。
+     *
+     * 受理那一刻就把下一轮的 notice + pending delivery 落库（同 `scheduleNextTurn`）：
+     * 下一轮投递早于本轮结束 → 崩溃/重启由 `recover()` 原路接住，不需要额外检查点表。
+     */
+    private acceptLoopReport(botId: string, input: LoopReportInput): LoopReportOutcome {
+        const loop = this.loops.get(botId);
+        const running = this.engineOf(botId)?.currentTurn;
+        if (loop === undefined || running === undefined || running.turnId !== loop.turnId) {
+            return { ok: false, error: '当前这轮不是循环轮：loop_report 只能在循环安排的轮次里调用' };
+        }
+        if (loop.accepted) return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
+        const policy = this.deps.loopPolicies?.[loop.policyId];
+        if (policy === undefined) {
+            this.finishLoop(botId, 'blocked', `循环策略不存在：${loop.policyId}`, running.turnId);
+            return { ok: false, error: `未知循环策略：${loop.policyId}` };
+        }
+        loop.accepted = true;
+        const result: LoopResult = {
+            status: input.status,
+            summary: input.summary,
+            ...(input.output === undefined ? {} : { output: input.output }),
+        };
+        const decision = new WhileOrchestrator(policy).onReport({
+            state: loop.state,
+            result,
+            round: loop.round,
+        });
+        const left = Math.max(0, policy.maxRounds - loop.round);
+        if (decision.action !== 'continue') {
+            this.finishLoop(
+                botId,
+                decision.action === 'complete' ? 'complete' : 'blocked',
+                decision.action === 'complete' ? decision.result.summary : decision.reason,
+                running.turnId,
+            );
+            return { ok: true, round: loop.round, left };
+        }
+        // 硬约束（优先于 Policy 的 continue）：人插话 / 本轮发了 ask / 房间非 active → 停 loop
+        if (this.deps.store.lastHumanChatAt(this.id) > loop.humanWatermark) {
+            this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', running.turnId);
+            return { ok: true, round: loop.round, left };
+        }
+        if (this.gate.hasPendingFor(botId)) {
+            this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', running.turnId);
+            return { ok: true, round: loop.round, left };
+        }
+        if (this.deps.store.chatStatusOf(this.id) !== 'active') {
+            this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', running.turnId);
+            return { ok: true, round: loop.round, left };
+        }
+        const next: LoopTurnSnapshot = {
+            policyId: loop.policyId,
+            round: loop.round + 1,
+            state: decision.step.state,
+            humanWatermark: loop.humanWatermark,
+        };
+        const bot = this.botWithId(botId);
+        if (bot === undefined) {
+            this.finishLoop(botId, 'blocked', '成员不存在', running.turnId);
+            return { ok: true, round: loop.round, left };
+        }
+        this.enqueueLoopTurn(bot, next, decision.step.instruction);
+        return { ok: true, round: loop.round, left };
+    }
+
+    /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
+    private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
+        const loop = this.loops.get(botId);
+        if (loop === undefined || loop.turnId !== result.turnId) return;
+        const type = result.endReason.type;
+        if (type === 'completed') {
+            this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            return;
+        }
+        // 异常结束（error / unknown / stalled / max-tokens / max-steps / tool-mismatch）：
+        // 有限重试同一轮（而不是一步失败就把整条 loop 判死）；interrupted / filtered 不重试。
+        if (!LOOP_RETRYABLE_END.has(type)) {
+            this.finishLoop(botId, 'blocked', `本轮异常结束（${loopEndReasonText(result.endReason)}）`, result.turnId);
+            return;
+        }
+        const retries = loop.retries ?? 0;
+        if (retries >= MAX_LOOP_RETRIES) {
+            this.finishLoop(
+                botId,
+                'blocked',
+                `本轮异常结束（${loopEndReasonText(result.endReason)}），已重试 ${retries} 次仍失败`,
+                result.turnId,
+            );
+            return;
+        }
+        // 硬约束优先：人插话 / 本轮发了 ask / 房间非 active → 不重试
+        if (this.deps.store.lastHumanChatAt(this.id) > loop.humanWatermark) {
+            this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', result.turnId);
+            return;
+        }
+        if (this.gate.hasPendingFor(botId)) {
+            this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', result.turnId);
+            return;
+        }
+        if (this.deps.store.chatStatusOf(this.id) !== 'active') {
+            this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', result.turnId);
+            return;
+        }
+        const bot = this.botWithId(botId);
+        if (bot === undefined) {
+            this.finishLoop(botId, 'blocked', '成员不存在', result.turnId);
+            return;
+        }
+        // 重试要重发本轮**基础指令**：快照没有就翻这一轮的 notice 原文兜底
+        const notice =
+            loop.noticeId === undefined ? undefined : this.deps.store.itemOf(this.id, loop.noticeId);
+        const baseInstruction =
+            loop.instruction ??
+            (notice?.type === 'notice' && typeof notice.data.text === 'string' ? notice.data.text : undefined) ??
+            '（上一轮异常结束；请继续当前循环目标）';
+        const note =
+            `\n\n【重试说明】上一轮（第 ${loop.round} 轮）因「${loopEndReasonText(result.endReason)}」异常结束` +
+            '（未提交 loop_report）。请从中断处继续本轮目标，结束时调用 loop_report。';
+        const next: LoopTurnSnapshot = {
+            policyId: loop.policyId,
+            round: loop.round,
+            state: loop.state,
+            humanWatermark: loop.humanWatermark,
+            instruction: baseInstruction,
+            retries: retries + 1,
+        };
+        this.enqueueLoopTurn(bot, next, `${baseInstruction}${note}`);
+    }
+
+    /** 结束 / 暂停当前 loop：删内存态 + 落一条自读 notice（时间线看得到「循环完成 / 受阻 / 暂停」） */
+    private finishLoop(
+        botId: string,
+        outcome: 'complete' | 'blocked' | 'handoff',
+        reason: string,
+        turnId: string,
+    ): void {
+        const loop = this.loops.get(botId);
+        if (loop === undefined) return;
+        this.loops.delete(botId);
+        const now = this.deps.now?.() ?? Date.now();
+        const label = outcome === 'complete' ? '循环完成' : outcome === 'handoff' ? '循环暂停（交还人）' : '循环受阻';
+        const notice: Item = {
+            id: `n-${now.toString(36)}-${this.order + 1}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            turnId,
+            at: now,
+            status: 'done',
+            type: 'notice',
+            source: { kind: 'system', id: 'loop', label },
+            scope: 'self',
+            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
+            data: { text: reason, kind: 'loop-end', botId, outcome },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
     }
 
     /**

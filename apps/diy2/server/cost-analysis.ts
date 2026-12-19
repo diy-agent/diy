@@ -1,0 +1,577 @@
+// cost-analysis.ts —— 花费分析页的数据源：逐请求（agent_turn_requests）+ 缓存归因。
+//
+// 归因口径（与花費调查的 build-analysis.mjs 同源，2026-12-18 用户确认的结论）：
+//   · 一条请求的 manifest（`content/requests/<day>.jsonl.zst` 的一帧）里，segments 按顺序列
+//     每个 [role, label, sha, bytes]；messages = role==='message'，其余算 tools。
+//   · 「本地有没有改掉缓存前缀」= 与同房间上一条请求比：messages（含 #0 的 system）的 sha 序列
+//     是不是纯追加、tools 的 sha 串是否一致。纯追加 + tools 不变 ⇒ 不是我们改的（服务商侧丢缓存）。
+//   · hitRatio >= 0.8 记「命中」；未命中的再分 我们破坏前缀（self）/ 服务商侧（provider）/ 无 manifest（unknown）。
+//
+// 性能：只为「未命中」的行（以及它们的前一条）读 manifest 帧；按天开文件句柄、按需解帧。
+// 全部结果按 (scope, chatId, count, maxId) 缓存在内存里（新请求落库后签名会变，自动重算）。
+
+import { open, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+import { costOf } from '@diy-agent/llm-provider/cost';
+import { decompressZstdFrame } from '@diy-agent/log';
+import { modelRatesOf } from '@diy-agent/model-runtime';
+
+export type CostAttr = 'hit' | 'known-reset' | 'self' | 'provider' | 'unknown';
+
+interface ResetRecord {
+    readonly at: number;
+    readonly kind: string;
+    readonly detail?: string;
+}
+
+export interface CostRequest {
+    readonly id: number;
+    readonly chatId: string;
+    readonly turn: number;
+    readonly turnId: string;
+    readonly step: number;
+    readonly kind: 'main' | 'vision';
+    readonly modelKey: string | null;
+    readonly account: string;
+    readonly provider: string;
+    readonly model: string;
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+    readonly cacheReadTokens: number;
+    readonly cacheWriteTokens: number;
+    readonly cost: number;
+    readonly durationMs: number;
+    readonly status: string;
+    readonly finishReason: string;
+    readonly at: number;
+    /** 缓存命中率 = cache_read / input */
+    readonly hitRatio: number;
+    /** 归因：正常命中 / 已知换段（压缩/检测到不可控变更）/ 我们破坏缓存（未发现）/ 服务商侧 / 无 manifest */
+    readonly attr: CostAttr;
+    /** attr === 'known-reset' 时：换段语义（compact / uncontrolled-change / help-changed / strategy-changed） */
+    readonly knownReset?: string;
+    /** 与上一条请求的 manifest 比较结论（append / changed / shrunk / tools-changed / unknown） */
+    readonly cmpState: string;
+    /** 人话：第一处变化是什么（system.vars 变 / #12 user→assistant …） */
+    readonly diffText: string;
+    readonly gapMin: number | null;
+    readonly sameTurn: boolean;
+    readonly appended: number | null;
+    readonly prevLen: number | null;
+    /** 若缓存命中本该花多少（模型价目）；无价目 = null */
+    readonly hitCost: number | null;
+    /** 多付 = 实际 - 命中本该；无价目 = null */
+    readonly wasted: number | null;
+}
+
+export interface CostAnalysis {
+    readonly generatedAt: number;
+    readonly scope: 'chat' | 'all';
+    readonly chatId: string | null;
+    readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly requests: readonly CostRequest[];
+}
+
+export interface CostAnalysisOptions {
+    readonly db: DatabaseSync;
+    readonly home: string;
+    readonly scope: 'chat' | 'all';
+    readonly chatId?: string;
+    /** 模型目录根（读价目用）；缺省 = process.env 推出来的 */
+    readonly modelConfigPath?: string;
+    readonly env?: NodeJS.ProcessEnv;
+}
+
+// ---------- manifest 摘要与比较（纯函数，可单测） ----------
+
+export interface ManifestSummary {
+    readonly msgShas: readonly string[];
+    readonly msgLabels: readonly string[];
+    readonly toolsShas: string;
+    readonly sysChunks: ReadonlyArray<{ readonly label?: string; readonly sha?: string }>;
+}
+
+interface RawSegment {
+    readonly role: string;
+    readonly label?: string;
+    readonly sha?: unknown;
+    readonly chunks?: ReadonlyArray<{ readonly label?: string; readonly sha?: unknown }>;
+}
+
+/** manifest.segments → 比较用的摘要（sha 截 8 位就够认前缀） */
+export function summarizeSegments(segments: readonly RawSegment[]): ManifestSummary {
+    const msg: RawSegment[] = [];
+    const tools: RawSegment[] = [];
+    for (const seg of segments) {
+        if (seg.role === 'message') msg.push(seg);
+        else tools.push(seg);
+    }
+    const sys = msg.find((s) => s.label === 'system');
+    return {
+        msgShas: msg.map((s) => String(s.sha ?? '').slice(0, 8)),
+        msgLabels: msg.map((s) => s.label ?? '?'),
+        toolsShas: tools.map((s) => String(s.sha ?? '').slice(0, 8)).join('|'),
+        sysChunks: (sys?.chunks ?? []).map((c) => ({
+            ...(c.label === undefined ? {} : { label: c.label }),
+            ...(c.sha === undefined ? {} : { sha: String(c.sha).slice(0, 8) }),
+        })),
+    };
+}
+
+export interface ManifestCompare {
+    readonly state: 'append' | 'changed' | 'shrunk' | 'tools-changed';
+    readonly appended?: number;
+    readonly prevLen?: number;
+    readonly diffAt?: number;
+    readonly prevLabel?: string;
+    readonly curLabel?: string;
+    readonly toolsSame?: boolean;
+    readonly sysChanged?: string;
+    readonly curLen?: number;
+}
+
+function sysChunkDiff(prev: ManifestSummary, cur: ManifestSummary): string {
+    if (prev.sysChunks.length === 0 || cur.sysChunks.length === 0) return '';
+    const changed: string[] = [];
+    const n = Math.max(prev.sysChunks.length, cur.sysChunks.length);
+    for (let i = 0; i < n; i += 1) {
+        const a = prev.sysChunks[i];
+        const b = cur.sysChunks[i];
+        if (a === undefined || b === undefined || a.label !== b.label || a.sha !== b.sha) {
+            changed.push((b ?? a)?.label ?? '?');
+        }
+    }
+    return changed.join('+');
+}
+
+/** 上一条 → 这一条的 manifest 比较（messages 是否纯追加 + tools 是否一致） */
+export function compareManifests(prev: ManifestSummary, cur: ManifestSummary): ManifestCompare {
+    const p = prev.msgShas;
+    const c = cur.msgShas;
+    const n = Math.min(p.length, c.length);
+    let diffAt = -1;
+    for (let i = 0; i < n; i += 1) {
+        if (p[i] !== c[i]) {
+            diffAt = i;
+            break;
+        }
+    }
+    const toolsSame = prev.toolsShas === cur.toolsShas;
+    if (diffAt === -1 && c.length >= p.length) {
+        return {
+            state: toolsSame ? 'append' : 'tools-changed',
+            appended: c.length - p.length,
+            toolsSame,
+            prevLen: p.length,
+        };
+    }
+    if (diffAt === -1) {
+        return { state: 'shrunk', prevLen: p.length, curLen: c.length, toolsSame };
+    }
+    return {
+        state: 'changed',
+        diffAt,
+        prevLabel: prev.msgLabels[diffAt] ?? '?',
+        curLabel: cur.msgLabels[diffAt] ?? '?',
+        prevLen: p.length,
+        curLen: c.length,
+        toolsSame,
+        sysChanged: diffAt === 0 ? sysChunkDiff(prev, cur) : '',
+    };
+}
+
+/** 比较结论 → 人话（写进数据行的「第一处变化」） */
+export function diffTextOf(cmp: ManifestCompare | null): string {
+    if (cmp === null) return '';
+    if (cmp.state === 'changed') {
+        if (cmp.diffAt === 0 && cmp.sysChanged !== undefined && cmp.sysChanged !== '') {
+            return `system.${cmp.sysChanged} 变${cmp.toolsSame === true ? '' : ' +tools'}`;
+        }
+        return `#${String(cmp.diffAt)} ${cmp.prevLabel ?? '?'}→${cmp.curLabel ?? '?'}${cmp.toolsSame === true ? '' : ' +tools'}`;
+    }
+    if (cmp.state === 'shrunk') return `${String(cmp.prevLen ?? 0)}→${String(cmp.curLen ?? 0)} 条消息`;
+    if (cmp.state === 'tools-changed') return 'tools 变';
+    return '';
+}
+
+/**
+ * 单条请求的归因：
+ *   · 命中 → hit；
+ *   · 没 trace → unknown；
+ *   · 纯追加（append，tools 也同）→ 服务商侧（provider）；
+ *   · 前缀变了 + 有**已登记的换段**（knownResetKind 非空）→ known-reset（不算 bug）；
+ *   · 前缀变了 + 没有任何换段记录 → self（未发现的破坏缓存 = 真 bug）。
+ */
+export function attributeOf(
+    kind: 'hit' | 'partial' | 'miss',
+    cmp: ManifestCompare | null,
+    knownResetKind?: string | null,
+): CostAttr {
+    if (kind === 'hit') return 'hit';
+    if (cmp === null) return 'unknown';
+    if (cmp.state === 'append') return 'provider';
+    if (knownResetKind !== undefined && knownResetKind !== null) return 'known-reset';
+    return 'self';
+}
+
+export function kindOf(hitRatio: number): 'hit' | 'partial' | 'miss' {
+    if (hitRatio >= 0.8) return 'hit';
+    if (hitRatio >= 0.3) return 'partial';
+    return 'miss';
+}
+
+// ---------- 读盘 ----------
+
+interface IdxEntry {
+    readonly at: number;
+    readonly turnId: string;
+    readonly seq: number;
+    readonly start: number;
+    readonly end: number;
+    readonly day: string;
+}
+
+interface DbRow {
+    readonly id: number;
+    readonly chat_id: string;
+    readonly bot_id: string;
+    readonly turn: number;
+    readonly turn_id: string;
+    readonly step: number;
+    readonly kind: string | null;
+    readonly model_key: string | null;
+    readonly input_tokens: number;
+    readonly output_tokens: number;
+    readonly cache_read_tokens: number | null;
+    readonly cache_write_tokens: number | null;
+    readonly cost: number;
+    readonly duration_ms: number | null;
+    readonly status: string | null;
+    readonly finish_reason: string | null;
+    readonly at: number;
+}
+
+function parseModelKey(modelKey: string | null): { account: string; provider: string; model: string } {
+    const s = modelKey ?? '';
+    const at = s.indexOf('@');
+    const account = at >= 0 ? s.slice(0, at) : '';
+    const rest = at >= 0 ? s.slice(at + 1) : s;
+    const slash = rest.indexOf('/');
+    const provider = slash >= 0 ? rest.slice(0, slash) : rest;
+    const model = slash >= 0 ? rest.slice(slash + 1) : '';
+    return { account, provider, model };
+}
+
+class ManifestStore {
+    private readonly idxByTurn = new Map<string, IdxEntry[]>();
+    private readonly handles = new Map<string, Awaited<ReturnType<typeof open>>>();
+    private readonly pathByDay = new Map<string, string>();
+
+    constructor(
+        private readonly home: string,
+        turnIds: ReadonlySet<string>,
+    ) {
+        this.turnIds = turnIds;
+    }
+
+    private readonly turnIds: ReadonlySet<string>;
+
+    async loadIndex(): Promise<void> {
+        const dir = join(this.home, 'content', 'requests');
+        const names = await readdir(dir).catch(() => [] as string[]);
+        for (const name of names) {
+            const match = /^(\d{4}-\d{2}-\d{2})\.idx\.jsonl$/.exec(name);
+            if (match === null) continue;
+            const day = match[1] as string;
+            const text = await readFile(join(dir, name), 'utf8').catch(() => '');
+            for (const line of text.split('\n')) {
+                if (line.trim() === '') continue;
+                try {
+                    const j = JSON.parse(line) as { turnId?: string; at?: number; seq?: number; start?: number; end?: number };
+                    if (j.turnId === undefined || !this.turnIds.has(j.turnId)) continue;
+                    let arr = this.idxByTurn.get(j.turnId);
+                    if (arr === undefined) this.idxByTurn.set(j.turnId, (arr = []));
+                    arr.push({
+                        at: Number(j.at ?? 0),
+                        turnId: j.turnId,
+                        seq: Number(j.seq ?? 0),
+                        start: Number(j.start ?? 0),
+                        end: Number(j.end ?? 0),
+                        day,
+                    });
+                } catch {
+                    /* 坏行跳过 */
+                }
+            }
+            this.pathByDay.set(day, join(dir, `${day}.jsonl.zst`));
+        }
+        for (const arr of this.idxByTurn.values()) arr.sort((a, b) => a.at - b.at || a.seq - b.seq);
+    }
+
+    /** 给一条请求找最近的 manifest（turnId 相同 + |at 差| ≤ 60s），读出摘要；找不到 = null */
+    async summaryAt(turnId: string, at: number): Promise<ManifestSummary | null> {
+        const cands = this.idxByTurn.get(turnId);
+        if (cands === undefined || cands.length === 0) return null;
+        let best: IdxEntry | null = null;
+        let bestDiff = Infinity;
+        for (const c of cands) {
+            const d = Math.abs(c.at - at);
+            if (d < bestDiff) {
+                bestDiff = d;
+                best = c;
+            }
+        }
+        if (best === null || bestDiff > 60_000) return null;
+        const text = await this.frameText(best);
+        if (text === null) return null;
+        try {
+            const raw = JSON.parse(text) as { segments?: RawSegment[] };
+            return summarizeSegments(raw.segments ?? []);
+        } catch {
+            return null;
+        }
+    }
+
+    private async frameText(entry: IdxEntry): Promise<string | null> {
+        const path = this.pathByDay.get(entry.day);
+        if (path === undefined) return null;
+        try {
+            let handle = this.handles.get(entry.day);
+            if (handle === undefined) {
+                handle = await open(path, 'r');
+                this.handles.set(entry.day, handle);
+            }
+            const len = Math.max(0, entry.end - entry.start);
+            const buf = Buffer.alloc(len);
+            const { bytesRead } = await handle.read(buf, 0, len, entry.start);
+            if (bytesRead !== len) return null;
+            const out = decompressZstdFrame(buf, { start: 0, end: len });
+            return out.toString('utf8');
+        } catch {
+            return null;
+        }
+    }
+
+    async close(): Promise<void> {
+        for (const handle of this.handles.values()) await handle.close().catch(() => undefined);
+        this.handles.clear();
+    }
+}
+
+// ---------- 主入口 ----------
+
+const cache = new Map<string, { signature: string; data: CostAnalysis }>();
+
+export function clearCostAnalysisCache(): void {
+    cache.clear();
+}
+
+export async function readCostAnalysis(options: CostAnalysisOptions): Promise<CostAnalysis> {
+    const { db, home, scope } = options;
+    const chatId = scope === 'chat' ? (options.chatId ?? '') : '';
+    if (scope === 'chat' && chatId === '') throw new Error('scope=chat 需要 chatId', { cause: { code: 'cost-analysis/chat-required' } });
+
+    const sigRow = (
+        scope === 'chat'
+            ? db
+                  .prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ?')
+                  .get(chatId)
+            : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL').get()
+    ) as { n: number; m: number };
+    const signature = `${String(sigRow.n)}:${String(sigRow.m)}`;
+    const cacheKey = `${scope}:${chatId}`;
+    const hit = cache.get(cacheKey);
+    if (hit !== undefined && hit.signature === signature) return hit.data;
+
+    const rows = (
+        scope === 'chat'
+            ? db
+                  .prepare(
+                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
+                          'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
+                  )
+                  .all(chatId)
+            : db
+                  .prepare(
+                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
+                          'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
+                  )
+                  .all()
+    ) as unknown as DbRow[];
+
+    const store = new ManifestStore(home, new Set(rows.map((r) => r.turn_id)));
+    await store.loadIndex();
+
+    // 换段记录（known reset）读自 `agent_session_state.context_state.resets`（按 bot 分组）
+    const resetsByBot = new Map<string, readonly ResetRecord[]>();
+    try {
+        const stateRows = db
+            .prepare('SELECT bot_id, context_state FROM agent_session_state WHERE context_state IS NOT NULL')
+            .all() as Array<{ bot_id: string; context_state: string }>;
+        for (const stateRow of stateRows) {
+            try {
+                const parsed = JSON.parse(stateRow.context_state) as { resets?: unknown };
+                if (Array.isArray(parsed.resets)) {
+                    resetsByBot.set(stateRow.bot_id, parsed.resets as ResetRecord[]);
+                }
+            } catch {
+                /* 坏 JSON 当无记录 */
+            }
+        }
+    } catch {
+        /* 单测的老库可能没这张表：当无记录 */
+    }
+
+    const env: NodeJS.ProcessEnv =
+        options.modelConfigPath === undefined
+            ? (options.env ?? process.env)
+            : { ...(options.env ?? process.env), DIY_MODEL_CONFIG: options.modelConfigPath };
+    const ratesCache = new Map<string, ReturnType<typeof modelRatesOf>>();
+    const ratesOf = (modelKey: string | null): ReturnType<typeof modelRatesOf> => {
+        if (modelKey === null) return undefined;
+        if (!ratesCache.has(modelKey)) ratesCache.set(modelKey, modelRatesOf(modelKey, env));
+        return ratesCache.get(modelKey);
+    };
+
+    // 摘要按 row id 缓存：未命中的行要它自己和前一条的
+    const summaryCache = new Map<number, ManifestSummary | null>();
+    const summaryOf = async (row: DbRow): Promise<ManifestSummary | null> => {
+        const existing = summaryCache.get(row.id);
+        if (existing !== undefined) return existing;
+        const value = await store.summaryAt(row.turn_id, row.at);
+        summaryCache.set(row.id, value);
+        return value;
+    };
+
+    const requests: CostRequest[] = [];
+    let prevRow: DbRow | null = null;
+    for (const row of rows) {
+        if (prevRow !== null && prevRow.chat_id !== row.chat_id) prevRow = null;
+        const inputTokens = Number(row.input_tokens ?? 0);
+        const outputTokens = Number(row.output_tokens ?? 0);
+        const cacheReadTokens = Number(row.cache_read_tokens ?? 0);
+        const cacheWriteTokens = Number(row.cache_write_tokens ?? 0);
+        const cost = Number(row.cost ?? 0);
+        const hitRatio = inputTokens > 0 ? cacheReadTokens / inputTokens : 0;
+        const kind = kindOf(hitRatio);
+
+        let cmp: ManifestCompare | null = null;
+        if (kind !== 'hit' && prevRow !== null) {
+            const cur = await summaryOf(row);
+            if (cur !== null) {
+                const prev = await summaryOf(prevRow);
+                if (prev !== null) cmp = compareManifests(prev, cur);
+            }
+        }
+        /*
+         * 已知换段（known reset）：只在该行与上一条之间的时间窗里找（换段发生在这一请求之前）；
+         * `at` 是响应完写行，所以窗口取 [prev.at - 1s, row.at + 1s]。
+         */
+        const resets = resetsByBot.get(row.bot_id) ?? [];
+        const resetWindowStart = (prevRow?.at ?? row.at) - 1_000;
+        const matchedReset =
+            cmp !== null && cmp.state !== 'append'
+                ? resets.find((r) => r.at >= resetWindowStart && r.at <= row.at + 1_000)
+                : undefined;
+        const knownResetKind = matchedReset === undefined ? null : `${matchedReset.kind}${matchedReset.detail === undefined ? '' : ` · ${matchedReset.detail}`}`;
+        const attr = attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp, knownResetKind);
+
+        // 命中本该花多少：按模型价目、把输入全算成 cacheRead（同口径成本，峰谷倍率按当时时刻）
+        const rates = ratesOf(row.model_key);
+        let hitCost: number | null = null;
+        if (rates?.cost !== undefined) {
+            const ctx = {
+                providerId: rates.providerId,
+                modelId: rates.modelId,
+                at: new Date(row.at),
+            };
+            const computed = costOf(
+                rates.cost,
+                {
+                    inputTokens,
+                    outputTokens,
+                    cacheReadTokens: inputTokens,
+                    cacheWriteTokens: 0,
+                },
+                ctx,
+            );
+            hitCost = computed === undefined ? null : computed;
+        }
+        const wasted = hitCost === null ? null : Math.max(0, cost - hitCost);
+
+        const { account, provider, model } = parseModelKey(row.model_key);
+        const gapMin = prevRow === null ? null : (row.at - prevRow.at) / 60_000;
+        requests.push({
+            id: row.id,
+            chatId: row.chat_id,
+            turn: row.turn,
+            turnId: row.turn_id,
+            step: row.step,
+            kind: row.kind === 'vision' ? 'vision' : 'main',
+            modelKey: row.model_key,
+            account,
+            provider,
+            model,
+            inputTokens,
+            outputTokens,
+            cacheReadTokens,
+            cacheWriteTokens,
+            cost,
+            durationMs: Number(row.duration_ms ?? 0),
+            status: row.status ?? '',
+            finishReason: row.finish_reason ?? '',
+            at: row.at,
+            hitRatio,
+            attr,
+            ...(attr === 'known-reset' && knownResetKind !== null ? { knownReset: knownResetKind } : {}),
+            cmpState: cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown'),
+            diffText: diffTextOf(cmp),
+            gapMin: gapMin === null ? null : Math.round(gapMin * 10) / 10,
+            sameTurn: prevRow !== null && prevRow.turn_id === row.turn_id,
+            appended: cmp?.appended ?? null,
+            prevLen: cmp?.prevLen ?? null,
+            hitCost,
+            wasted,
+        });
+        prevRow = row;
+    }
+    await store.close();
+
+    // 房间名：任务 `#号 标题` / 项目名（与 demo 同口径）
+    const nameById = new Map<string, string>();
+    try {
+        for (const r of db.prepare('SELECT id, number, title FROM work_tasks').all() as Array<{ id: string; number: number; title: string }>) {
+            nameById.set(String(r.id), `#${String(r.number)} ${r.title}`);
+        }
+    } catch {
+        /* 空库 / 单测里没有任务表：名字退回 id */
+    }
+    try {
+        for (const r of db.prepare('SELECT id, name FROM work_projects').all() as Array<{ id: string; name: string }>) {
+            if (typeof r.id === 'string' && typeof r.name === 'string') nameById.set(r.id, r.name);
+        }
+    } catch {
+        /* 同上 */
+    }
+    const chats: Array<{ id: string; name: string }> = [];
+    const seenChat = new Set<string>();
+    for (const req of requests) {
+        if (seenChat.has(req.chatId)) continue;
+        seenChat.add(req.chatId);
+        chats.push({ id: req.chatId, name: nameById.get(req.chatId) ?? req.chatId });
+    }
+
+    const data: CostAnalysis = {
+        generatedAt: Date.now(),
+        scope,
+        chatId: scope === 'chat' ? chatId : null,
+        chats,
+        requests,
+    };
+    cache.set(cacheKey, { signature, data });
+    return data;
+}

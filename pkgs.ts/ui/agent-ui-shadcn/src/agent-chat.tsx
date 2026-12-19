@@ -4,26 +4,78 @@
 //   chat 气泡 / markdown / reasoning 折叠 / tool 卡 / ask 表单 / notice / composer。
 // 别的 app 可以不用它（`AgentProvider + AgentChat` headless，自带样式）。
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
-import type { AgentAskAnswer, AgentAskRequest, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { AgentChat, type AgentChatProps, type AgentChatSlots } from '@diy-agent/agent-ui';
-import { Badge, Button, Input, Textarea, cn } from '@diy-agent/ui-shadcn';
+import type {
+    AgentAskAnswer,
+    AgentAskRequest,
+    AgentAttachmentRef,
+    AgentItem,
+    AgentSkillInfo,
+    AgentStepInfo,
+} from '@diy-agent/agent-protocol';
+import {
+    AgentChat,
+    textOfEntry,
+    useAgentContext,
+    type AgentChatProps,
+    type AgentChatSlots,
+    type AgentMentionCandidate,
+    type AgentTimelineEntry,
+} from '@diy-agent/agent-ui';
+import { Badge, Bubble, BubbleContent, Button, Input, Message, MessageContent, Textarea, cn } from '@diy-agent/ui-shadcn';
 
+import { MessageAttachments } from './attachments';
+import { BotAvatar, ChatTime } from './bot-avatar';
+import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
+import { CopyButton } from './copy-button';
+import { SkillCitation } from './skills';
 import { StepCard } from './trace';
 
 export interface AgentChatShadcnProps extends Omit<AgentChatProps, 'slots'> {
     slots?: AgentChatSlots;
     className?: string;
+    /** 输入框底栏 extras（上下文 chip / 模型 / 作业…） */
+    composerExtras?: ReactNode;
+    /** 输入框上方的块（运行状态行 / 工作流参数卡…） */
+    composerAbove?: ReactNode;
+    /** 可用技能（输入 `/` 弹出 slash 补全） */
+    skills?: readonly AgentSkillInfo[];
+    /** 可 @ 的候选（输入 `@` 弹出补全） */
+    mentions?: readonly AgentMentionCandidate[];
+    /** 当前输入里 @ 了谁（名字，去重） */
+    onMentionsChange?: (names: readonly string[]) => void;
 }
 
 /** shadcn 皮肤版 AgentChat：直接挂（需要外层有 <AgentProvider>） */
 export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
+    const context = useAgentContext();
+    const client = context.client;
+    const readAttachment = useMemo(
+        () =>
+            client.readAttachment === undefined
+                ? undefined
+                : (ref: AgentAttachmentRef): Promise<{ base64: string; mime: string }> =>
+                      client.readAttachment!(ref),
+        [client],
+    );
+    const uploadAttachment = useMemo(
+        () =>
+            client.putAttachment === undefined
+                ? undefined
+                : (input: Parameters<NonNullable<typeof client.putAttachment>>[0]): Promise<AgentAttachmentRef> =>
+                      client.putAttachment!(input),
+        [client],
+    );
     const slots: AgentChatSlots = {
-        chat: ({ item, children }) => <ChatBubble item={item}>{children}</ChatBubble>,
+        chat: ({ item, children }) => (
+            <ChatBubble item={item} {...(readAttachment === undefined ? {} : { readAttachment })}>
+                {children}
+            </ChatBubble>
+        ),
         markdown: ({ text }) => <ShadcnMarkdown text={text} />,
         reasoning: ({ item }) => <ReasoningCard item={item} />,
         tool: ({ item }) => <ToolCard item={item} />,
@@ -33,31 +85,128 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
             const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
             return info === undefined ? null : <StepCard info={info} />;
         },
+        compact: ({ item }) => <CompactCard item={item} />,
         composer: ({ send, stop, running }) => (
-            <AgentComposerShadcn onSend={send} onStop={stop} running={running} placeholder={props.placeholder} />
+            <AgentComposerShadcn
+                onSend={(text, attachments) => send(text, attachments)}
+                onStop={stop}
+                running={running}
+                attachmentsKey={context.threadId}
+                {...(uploadAttachment === undefined ? {} : { uploadAttachment })}
+                {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+                {...(props.composerExtras === undefined ? {} : { extras: props.composerExtras })}
+                {...(props.composerAbove === undefined ? {} : { above: props.composerAbove })}
+                {...(props.skills === undefined ? {} : { skills: props.skills })}
+                {...(props.mentions === undefined ? {} : { mentions: props.mentions })}
+                {...(props.onMentionsChange === undefined ? {} : { onMentionsChange: props.onMentionsChange })}
+            />
         ),
+        skillCitation: ({ skill, label }) => <SkillCitation skill={skill} label={label} />,
+        turn: ({ entry, children }) => <ChatTurn entry={entry}>{children}</ChatTurn>,
         ...props.slots,
     };
     return (
         <div className={cn('agent-chat-shadcn flex min-h-0 flex-col gap-3', props.className)}>
-            <AgentChat slots={slots} {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })} />
+            <AgentChat
+                slots={slots}
+                showAuthorPrefix={props.showAuthorPrefix ?? false}
+                {...(props.grouping === undefined ? {} : { grouping: props.grouping })}
+                {...(props.placeholder === undefined ? {} : { placeholder: props.placeholder })}
+            />
         </div>
     );
 }
 
-function ChatBubble({ item, children }: { item: AgentItem; children: ReactNode }): ReactNode {
-    const isHuman = item.author?.role === 'human';
+/** 「按轮分组」模式的整条轮次外壳：助手消息 = 头像 + 名字 + 时间 + 复制 + 内容；其他只是包一层 */
+function ChatTurn({ entry, children }: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode {
+    const author = entry.author;
+    if (entry.role !== 'assistant') {
+        return (
+            <div className="group" data-role={entry.role}>
+                {children}
+            </div>
+        );
+    }
+    const text = textOfEntry(entry);
     return (
-        <div className={cn('flex w-full', isHuman ? 'justify-end' : 'justify-start')}>
-            <div
-                data-role={item.author?.role ?? 'unknown'}
-                className={cn(
-                    'max-w-prose rounded-lg px-3 py-2 text-sm',
-                    isHuman ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground',
-                )}
-            >
-                <div className="text-xs opacity-70">{item.author?.name ?? ''}</div>
-                <div>{children}</div>
+        <div className="group" data-role={author?.role ?? 'bot'} data-turn-id={entry.turnId}>
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={author} size={20} />
+                <span
+                    className="font-medium"
+                    style={author?.color === undefined ? undefined : { color: author.color }}
+                >
+                    {author?.name ?? 'bot'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                    <ChatTime at={entry.at} />
+                </span>
+                {text !== '' ? <CopyButton text={text} /> : null}
+            </div>
+            <div className="min-w-0 text-sm">{children}</div>
+        </div>
+    );
+}
+
+function ChatBubble({
+    item,
+    children,
+    readAttachment,
+}: {
+    item: AgentItem;
+    children: ReactNode;
+    readAttachment?: (ref: AgentAttachmentRef) => Promise<{ base64: string; mime: string }>;
+}): ReactNode {
+    const isHuman = item.author?.role === 'human';
+    const rawAttachments = item.data?.['attachments'];
+    const attachments = Array.isArray(rawAttachments)
+        ? (rawAttachments as readonly AgentAttachmentRef[])
+        : undefined;
+    const attachmentsNode = (
+        <MessageAttachments
+            {...(attachments === undefined ? {} : { refs: attachments })}
+            {...(readAttachment === undefined ? {} : { read: readAttachment })}
+        />
+    );
+    if (isHuman) {
+        return (
+            <div className="group" data-role="human">
+                <Message align="end">
+                    <MessageContent>
+                        {attachmentsNode}
+                        <Bubble align="end" variant="muted">
+                            <BubbleContent className="whitespace-pre-wrap break-words">{children}</BubbleContent>
+                        </Bubble>
+                        <div className="flex items-center gap-2 self-end pr-1 text-xs text-muted-foreground">
+                            <ChatTime at={item.at} />
+                            {(item.text ?? '') !== '' ? (
+                                <CopyButton text={item.text ?? ''} title="复制这条消息" />
+                            ) : null}
+                        </div>
+                    </MessageContent>
+                </Message>
+            </div>
+        );
+    }
+    const author = item.author;
+    return (
+        <div className="group" data-role={author?.role ?? 'bot'}>
+            <div className="mb-1 flex items-center gap-1.5 text-xs">
+                <BotAvatar author={author} size={20} />
+                <span
+                    className="font-medium"
+                    style={author?.color === undefined ? undefined : { color: author.color }}
+                >
+                    {author?.name ?? 'bot'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                    <ChatTime at={item.at} />
+                </span>
+                {(item.text ?? '') !== '' ? <CopyButton text={item.text ?? ''} /> : null}
+            </div>
+            <div className="min-w-0 text-sm">
+                {attachmentsNode}
+                {children}
             </div>
         </div>
     );
@@ -151,7 +300,20 @@ function ToolCard({ item }: { item: AgentItem }): ReactNode {
 }
 
 function NoticeLine({ item }: { item: AgentItem }): ReactNode {
-    return <div className="px-1 text-xs text-muted-foreground">{item.text ?? ''}</div>;
+    const kind = typeof item.data?.['kind'] === 'string' ? item.data['kind'] : undefined;
+    // 压缩结论由 compact 条目卡（CompactCard）画；这里跳过避免重复
+    if (kind === 'compacted') return null;
+    return (
+        <div
+            className="my-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs text-muted-foreground"
+            data-notice-kind={kind ?? ''}
+        >
+            <div className="flex items-center gap-1.5">
+                <ChatTime at={item.at} />
+            </div>
+            <div className="mt-1 text-foreground/90">{item.text ?? ''}</div>
+        </div>
+    );
 }
 
 /** shadcn 版提问卡：选项用 Button（选中高亮）/ 文本用 Input·Textarea / 提交走 answer */

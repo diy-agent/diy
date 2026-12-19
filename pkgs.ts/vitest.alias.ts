@@ -49,6 +49,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/agent': { dir: 'pkgs.ts/agent/agent', entry: 'src/index.ts' },
     '@diy-agent/entity-runtime': { dir: 'pkgs.ts/agent/entity-runtime', entry: 'src/index.ts' },
     '@diy-agent/agents-chain': { dir: 'pkgs.ts/agent/agents-chain', entry: 'src/index.ts' },
+    '@diy-agent/orchestrator': { dir: 'pkgs.ts/agent/orchestrator', entry: 'src/index.ts' },
     '@diy-agent/skills': { dir: 'pkgs.ts/agent/skills', entry: 'src/index.ts' },
     '@diy-agent/code-runtime': { dir: 'pkgs.ts/agent/code-runtime', entry: 'src/index.ts' },
     '@diy-agent/work': { dir: 'pkgs.ts/agent/work', entry: 'src/index.ts' },
@@ -58,6 +59,7 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/agent-ui-shadcn': { dir: 'pkgs.ts/ui/agent-ui-shadcn', entry: 'src/index.ts' },
     '@diy-agent/chat-transport-rpc': { dir: 'pkgs.ts/ui/chat-transport-rpc', entry: 'src/index.ts' },
     '@diy-agent/entity-chat': { dir: 'pkgs.ts/ui/entity-chat', entry: 'src/index.ts' },
+    '@diy-agent/cost-monitor': { dir: 'pkgs.ts/ui/cost-monitor', entry: 'src/index.ts' },
     '@diy-agent/a2ui': { dir: 'pkgs.ts/ui/a2ui', entry: 'src/index.ts' },
 };
 

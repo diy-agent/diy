@@ -16,7 +16,9 @@ import type {
     AgentAskRequest,
     AgentEvent,
     AgentItem,
+    AgentContextState,
     AgentModelState,
+    AgentSkillInfo,
     AgentSnapshot,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
@@ -42,13 +44,33 @@ export interface ConversationState {
     contextUsage?: ContextUsage;
     /** 当前模型配置（快照 / model.changed 事件；模型选择器用） */
     model?: AgentModelState;
+    /** 可用技能清单（快照；技能列表 / 引用用） */
+    skills?: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；快照 / context.changed 事件） */
+    context?: AgentContextState;
 }
 
 export function emptyConversation(threadId: string): ConversationState {
     return { threadId, seq: 0, items: [], running: false, asks: [] };
 }
 
+/** 从最后一条 step 明细还原上下文占用（刷新后 context.usage 事件不重放，靠它恢复） */
+function contextUsageFromSnapshot(snapshot: AgentSnapshot): ContextUsage | undefined {
+    for (let i = snapshot.items.length - 1; i >= 0; i -= 1) {
+        const item = snapshot.items[i]!;
+        if (item.type !== 'step') continue;
+        const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+        const tokens = info?.usage?.inputTokens;
+        if (typeof tokens !== 'number') continue;
+        const modelKey = info?.modelKey ?? snapshot.model?.modelKey;
+        const windowTokens = snapshot.model?.options?.find((option) => option.modelKey === modelKey)?.contextWindow;
+        return { tokens, ...(windowTokens === undefined ? {} : { windowTokens }) };
+    }
+    return undefined;
+}
+
 export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
+    const contextUsage = contextUsageFromSnapshot(snapshot);
     return {
         threadId: snapshot.threadId,
         seq: snapshot.seq,
@@ -57,6 +79,9 @@ export function fromSnapshot(snapshot: AgentSnapshot): ConversationState {
         ...(snapshot.state === undefined ? {} : { state: snapshot.state }),
         asks: [...(snapshot.asks ?? [])],
         ...(snapshot.model === undefined ? {} : { model: snapshot.model }),
+        ...(snapshot.skills === undefined ? {} : { skills: snapshot.skills }),
+        ...(snapshot.context === undefined ? {} : { context: snapshot.context }),
+        ...(contextUsage === undefined ? {} : { contextUsage }),
     };
 }
 
@@ -198,6 +223,8 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
         }
         case 'model.changed':
             return { ...state, model: event.model };
+        case 'context.changed':
+            return { ...state, context: event.context };
         case 'state':
             return { ...state, state: event.state };
         default:

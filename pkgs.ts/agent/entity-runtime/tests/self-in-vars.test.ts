@@ -5,7 +5,7 @@
 //   ② 变化只以 user 增量出现，且**不注入空增量**。
 //
 // 为什么必须走真 runAgent + mock 模型：`self` 的取数在 `TurnEngine`，而「谁来取、什么时候取」
-// 是房间层接的线（`chat.ts::contextSessionOf` 的 `self: () => sessions.get(bot.id)?.selfValue()`）。
+// 是房间层接的线（`bot-runtime.ts::contextSessionOf` 的 `self: () => engineOf(bot.id)?.selfValue()`）。
 // 只测 `buildSelfValue` 测不到接线。
 
 import { mkdtempSync } from 'node:fs';

@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { AgentClient } from '@diy-agent/agent-client';
-import type { AgentAskAnswer, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
+import type { AgentAskAnswer, AgentAttachmentRef, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
 
 import {
     applyAgentEvent,
@@ -33,14 +33,14 @@ export interface AgentContextValue {
     conversation: ConversationState;
     /** 前端工具表（useAgentAction 登记） */
     actions: Map<string, AgentAction>;
-    /** 说一句话（user.message） */
-    send(text: string): Promise<void>;
+    /** 说一句话（user.message）；可选带附件 refs（空正文 + 有附件也合法） */
+    send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
     /** 取消当前轮（client.cancel 缺省 = post run.cancel） */
     stop(): Promise<void>;
     /** 回答一条挂起的提问（post ask.answer；本地立即标成已回答） */
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
     /** 压缩上下文（post compact 命令；完成后拉快照替换旧 items） */
-    compact(options?: { keepTurns?: number }): Promise<void>;
+    compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
     /** 切换模型 / 推理强度（post model.set 命令；事件走 applyAgentEvent） */
     setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
@@ -76,7 +76,15 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
         void client
             .snapshot(threadId)
             .then((snapshot) => {
-                if (!cancelled) setConversation(fromSnapshot(snapshot));
+                if (cancelled) return;
+                const next = fromSnapshot(snapshot);
+                setConversation((prev) => {
+                    // 快照可能比 watch 补发的事件晚到（StrictMode 重挂 / 网络慢）：已有状态更新时
+                    // 不要用旧快照盖回去（seq 更小 = 旧）。
+                    if (prev.seq > next.seq) return prev;
+                    if (prev.seq === next.seq && prev.items.length > next.items.length) return prev;
+                    return next;
+                });
             })
             .catch(() => {
                 // 拉不到快照：保留空态（界面仍可发消息）
@@ -102,14 +110,18 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
             ...(agentId === undefined ? {} : { agentId }),
             conversation,
             actions,
-            async send(text: string): Promise<void> {
+            async send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void> {
                 const trimmed = text.trim();
-                if (trimmed === '') return;
+                if (trimmed === '' && (attachments === undefined || attachments.length === 0)) return;
                 await client.post(
                     {
                         threadId,
                         ...(agentId === undefined ? {} : { agentId }),
-                        command: { type: 'user.message', text: trimmed },
+                        command: {
+                            type: 'user.message',
+                            text: trimmed,
+                            ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
+                        },
                     },
                     (event) => setConversation((prev) => applyAgentEvent(prev, event)),
                 );
@@ -132,13 +144,18 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
                 );
                 setConversation((prev) => applyLocalAskAnswer(prev, askId, answer));
             },
-            async compact(options?: { keepTurns?: number }): Promise<void> {
+            async compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void> {
                 const keepTurns = options?.keepTurns;
                 await client.post(
                     {
                         threadId,
                         ...(agentId === undefined ? {} : { agentId }),
-                        command: { type: 'compact', ...(keepTurns === undefined ? {} : { keepTurns }) },
+                        command: {
+                            type: 'compact',
+                            ...(keepTurns === undefined ? {} : { keepTurns }),
+                            ...(options?.summarize === undefined ? {} : { summarize: options.summarize }),
+                            ...(options?.reset === undefined ? {} : { reset: options.reset }),
+                        },
                     },
                     (event) => setConversation((prev) => applyAgentEvent(prev, event)),
                 );

@@ -7,9 +7,11 @@ import { useEffect } from 'react';
 import type {
     AgentAskAnswer,
     AgentAskRequest,
+    AgentContextState,
     AgentItem,
     AgentModelOption,
     AgentModelState,
+    AgentSkillInfo,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
 
@@ -32,11 +34,15 @@ export interface UseAgentResult {
     model?: AgentModelState;
     /** 可选模型目录（model.options 的简写；没有 = 空数组） */
     models: readonly AgentModelOption[];
+    /** 可用技能清单（快照 skills；没有 = 空数组） */
+    skills: readonly AgentSkillInfo[];
+    /** 结构化上下文（vars / mounts；宿主配置 provider 才有） */
+    context?: AgentContextState;
     send(text: string): Promise<void>;
     stop(): Promise<void>;
     answerAsk(askId: string, answer: AgentAskAnswer): Promise<void>;
-    /** 压缩上下文（可传保留轮数） */
-    compact(options?: { keepTurns?: number }): Promise<void>;
+    /** 压缩上下文（可传保留轮数 / 摘要 / 清零） */
+    compact(options?: { keepTurns?: number; summarize?: boolean; reset?: boolean }): Promise<void>;
     /** 切换模型 / 推理强度 */
     setModel(patch: { modelKey?: string; reasoningEffort?: string }): Promise<void>;
 }
@@ -53,6 +59,8 @@ export function useAgent(): UseAgentResult {
         ...(conversation.contextUsage === undefined ? {} : { contextUsage: conversation.contextUsage }),
         ...(conversation.model === undefined ? {} : { model: conversation.model }),
         models: conversation.model?.options ?? [],
+        skills: conversation.skills ?? [],
+        ...(conversation.context === undefined ? {} : { context: conversation.context }),
         send,
         stop,
         answerAsk,

@@ -5,6 +5,8 @@ updated: 2026-10-22
 
 ## context-tree
 
+> ⚠️ **历史原稿（2026-10-22）**：本段描述的「system 容器（每请求全量重建）/ runtime 容器」两层已废弃 —— ##520 之后变**单信封 `help:` + `vars:`**、system 是**段首快照**（段内逐字不变，只在换段时重建）+ user 增量；现行机制见 `pkgs.ts/agent/context/src/session.ts`。下面保留原稿只作历史参考。
+
 事件日志 ≠ model wire：**Context Tree 是唯一上下文状态**（不维护事实树与投影树两套），三层 = `places`（割点集合，唯一 placement 配置）/ system 容器（每请求全量重建）/ runtime 容器（路径级 patch + 定期 snapshot）。规则：places 两两不可互为祖先后代；system 不进消息历史故不需补丁；compaction / 恢复 / patch 超阈值 / placement 迁移 / wire 版本升级 / 用户手动 ⇒ 发全量 snapshot 且 `supersedes: all`；变化按 step 最终 hash 比较（中途改后恢复原值 = 未变）；`WIRE_VERSION = sha256(canonical(WIRE_ENCODING)).slice(0,8)`。
 
 （见 b0ff9948:~/.diy2/docs-archive/plans/2026-09-22-agent-event-protocol.md:531）

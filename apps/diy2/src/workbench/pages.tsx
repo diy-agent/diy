@@ -31,6 +31,7 @@ import { useWb } from '@diy-agent/workbench-shell';
 import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { ServicesView } from './ServicesView';
+import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
@@ -194,6 +195,22 @@ function openCompactSettings(): void {
  * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
+/**
+ * 共享聊天面开关（批 18 / u56 / u59）：**默认false**，走原来的 ShadcnSurface（格式完整、与 prod 一致）；
+ * `?surface=shared` 才挂共享组件（AgentChatWorkspace + Diy2AgentSurface）。
+ * 2026-12-19 纠偏：之前 #1113 过早把默认切到共享面，共享面尚未补齐 legacy 的渲染细节
+ * （过程组思考/工具行、模型 chip、发给回执、结算行结论按钮…）→ 默认漂移成问题格式；
+ * 等共享面 parity 补齐并验收后再谈切默认。
+ */
+function sharedSurfaceOn(): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+        return new URLSearchParams(window.location.search).get('surface') === 'shared';
+    } catch {
+        return false;
+    }
+}
+
 function ChatBody() {
     // 正文里的 `[标题](requirement:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
     //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `requirement-detail`
@@ -204,6 +221,7 @@ function ChatBody() {
             <EntityChatApp
                 sidebar={false}
                 bar="host"
+                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
             />
@@ -298,6 +316,8 @@ function SettingsBody() {
             <div className="min-h-0 flex-1">
                 {section === 'services' ? (
                     <ServicesView />
+                ) : section === 'maintenance' ? (
+                    <MaintenanceView />
                 ) : section === 'compact' ? (
                     <CompactConfigView />
                 ) : section === 'dev' ? (
