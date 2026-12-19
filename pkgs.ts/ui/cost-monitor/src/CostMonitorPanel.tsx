@@ -26,6 +26,11 @@ import {
     ATTR_LABEL,
     ATTR_ORDER,
     ATTR_VAR,
+    CLASS_LABEL,
+    CLASS_ORDER,
+    CLASS_VAR,
+    RESET_KIND_LABEL,
+    RESET_KIND_ORDER,
     enrichRows,
     filterRows,
     fullTime,
@@ -97,7 +102,7 @@ function sortValue(r: CostRow, key: SortKey): SortValue {
 }
 
 interface CatFilter {
-    readonly field: 'attr' | 'provider';
+    readonly field: 'attr' | 'provider' | 'class';
     readonly value: string;
 }
 
@@ -225,10 +230,25 @@ export function CostMonitorPanel({
         () => (selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)),
         [rows, selectedId],
     );
-    const kpis = React.useMemo(() => kpisOf(inRange), [inRange]);
-    // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）
-    const bugRows = React.useMemo(() => rows.filter((r) => r.attr === 'self'), [rows]);
+    const currentVersion = data?.currentVersion;
+    const kpis = React.useMemo(
+        () => kpisOf(inRange, currentVersion === undefined ? {} : { currentVersion }),
+        [inRange, currentVersion],
+    );
+    // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）；
+    // 有 currentVersion 时**只报当前版本**的（2026-12-19 用户：升级后旧版本的 bug 不再持续提示）
+    const bugRows = React.useMemo(
+        () => rows.filter((r) => r.attr === 'self' && (currentVersion === undefined || r.appVersion === currentVersion)),
+        [rows, currentVersion],
+    );
     const bugWasted = React.useMemo(() => bugRows.reduce((a, r) => a + (r.wasted ?? 0), 0), [bugRows]);
+    const historyBugRows = React.useMemo(
+        () =>
+            currentVersion === undefined
+                ? []
+                : rows.filter((r) => r.attr === 'self' && r.appVersion !== currentVersion),
+        [rows, currentVersion],
+    );
 
     const clearSelection = (): void => {
         setRegion(null);
@@ -253,7 +273,9 @@ export function CostMonitorPanel({
                             : ''
                         : `${num(rows.length)} 条逐请求记录 · ${num(data.chats.length)} 个房间 · ${timeStr(
                               rows[0]?.at ?? null,
-                          )} → ${timeStr(rows[rows.length - 1]?.at ?? null)}`}
+                          )} → ${timeStr(rows[rows.length - 1]?.at ?? null)} · 版本 ${
+                              data.currentVersion ?? '未知'
+                          }`}
                 </span>
                 <Button variant="ghost" size="icon-xs" onClick={reload} title="重新拉取数据" aria-label="刷新">
                     <RefreshCw className={loading ? 'animate-spin' : ''} />
@@ -279,6 +301,8 @@ export function CostMonitorPanel({
                             </div>
                             <div className="text-destructive/80">
                                 这是 diy2 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
+                                {historyBugRows.length > 0 ?
+                                    `（已按当前版本 ${currentVersion ?? ''} 收敛，旧版本的 ${num(historyBugRows.length)} 次不再提示）` : null}
                             </div>
                         </div>
                         <Button
@@ -371,14 +395,20 @@ export function CostMonitorPanel({
                     ) : null}
                     {cat !== null ? (
                         <Chip
-                            text={`筛选：${cat.field === 'attr' ? ATTR_LABEL[cat.value as keyof typeof ATTR_LABEL] ?? cat.value : cat.value}`}
+                            text={`筛选：${
+                                cat.field === 'attr'
+                                    ? (ATTR_LABEL[cat.value as keyof typeof ATTR_LABEL] ?? cat.value)
+                                    : cat.field === 'class'
+                                      ? (CLASS_LABEL[cat.value as keyof typeof CLASS_LABEL] ?? cat.value)
+                                      : cat.value
+                            }`}
                             onClear={() => setCat(null)}
                         />
                     ) : null}
                 </div>
 
-                {/* KPI */}
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {/* KPI（按新能力分类：已知换段按语义拆开、bug 只认当前版本） */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                     <KpiCard label="当前时间段" value={range === null ? '全段' : '已圈选'} note={rangeLabel(range)} />
                     <KpiCard label="时段内花费" value={money(kpis.cost)} note={`${num(kpis.n)} 次请求`} />
                     <KpiCard
@@ -387,9 +417,16 @@ export function CostMonitorPanel({
                         note={`占 ${pct(kpis.cost > 0 ? kpis.wasted / kpis.cost : 0)} · 未命中 ${num(kpis.missCount)} 次`}
                     />
                     <KpiCard
+                        label="已知换段（合法）"
+                        value={`${num(kpis.knownResetCount)} 次`}
+                        note={`${money(kpis.knownResetWasted)} · ${kpiResetNote(kpis.knownResetByKind)}`}
+                    />
+                    <KpiCard
                         label="我们破坏缓存（bug）"
                         value={`${num(kpis.selfCount)} 次`}
-                        note={money(kpis.selfWasted)}
+                        note={`${money(kpis.selfWasted)}${
+                            kpis.selfHistoryCount > 0 ? ` · 历史版本 ${num(kpis.selfHistoryCount)} 次不告警` : ''
+                        }`}
                         tone="danger"
                     />
                     <KpiCard
@@ -427,13 +464,13 @@ export function CostMonitorPanel({
                         />
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        {ATTR_ORDER.map((a) => (
-                            <span key={a} className="inline-flex items-center gap-1">
+                        {CLASS_ORDER.filter((c) => base.some((r) => r.cls === c)).map((c) => (
+                            <span key={c} className="inline-flex items-center gap-1">
                                 <i
                                     className="inline-block size-2 rounded-full"
-                                    style={{ background: `var(${attrVarOf(a)})` }}
+                                    style={{ background: `var(${CLASS_VAR[c]})` }}
                                 />
-                                {ATTR_LABEL[a]}
+                                {CLASS_LABEL[c]}
                             </span>
                         ))}
                         <span className="ml-auto">虚线 = $0.05 高额线</span>
@@ -576,6 +613,14 @@ export function CostMonitorPanel({
 
 function attrVarOf(attr: string): string {
     return (ATTR_VAR as Record<string, string>)[attr] ?? '--muted-foreground';
+}
+
+/** KPI「已知换段（合法）」的 note：按语义拆分（只列 >0 的；没有就「无换段」） */
+function kpiResetNote(byKind: Readonly<Record<string, number>>): string {
+    const parts = RESET_KIND_ORDER.filter((k) => (byKind[k] ?? 0) > 0).map(
+        (k) => `${RESET_KIND_LABEL[k]} ${String(byKind[k])}`,
+    );
+    return parts.length === 0 ? '无换段' : parts.join(' · ');
 }
 
 /** 「复制 bug 报告」的正文：开发拿去定位用的最小信息集（chatId + 请求 id / turnId + 模型 + 时间） */

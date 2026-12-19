@@ -214,6 +214,8 @@ export interface JournalUsageRecord {
     status?: 'ok' | 'error';
     /** 模型收尾原因（`stop` / `tool-calls` / `length` …） */
     finishReason?: string;
+    /** 记录这次请求时运行的 app 版本（花费分析按版本收敛 bug 提示；2026-12-19 用户） */
+    appVersion?: string;
 }
 
 /** 一轮的累计用量（请求求和） */

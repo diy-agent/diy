@@ -308,6 +308,8 @@ export interface SessionDeps {
      * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
      */
     journal?: SessionLog;
+    /** 当前运行的 app 版本（落请求账时带上；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
+    appVersion?: string;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /**
@@ -796,6 +798,7 @@ export class TurnEngine {
             usage,
             kind: 'vision',
             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
         });
         this.emit({
             type: 'usage',
@@ -1904,6 +1907,7 @@ export class TurnEngine {
                             ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),
                             ...(info.status === undefined ? {} : { status: info.status }),
                             ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
+                            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
                         });
                         this.emit({
                             type: 'usage',
