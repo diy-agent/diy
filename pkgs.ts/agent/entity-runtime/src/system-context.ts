@@ -123,6 +123,11 @@ export interface ChatContextOptions {
      * 不传 = 不投 `api` 节（测试 / 无 code 宿主的房间）。
      */
     readonly apiHelp?: () => readonly ApiHelpItem[] | undefined;
+    /**
+     * 对话模式开关（vars.loop）：mode = 普通 / Loop；enabled = 当前在循环轮里才为 true。
+     * 不传 = 不投 loop 节（测试 / 无 loop 宿主的房间）。
+     */
+    readonly loop?: () => { readonly mode: 'normal' | 'loop'; readonly enabled: boolean } | undefined;
 }
 
 /** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
@@ -526,6 +531,29 @@ function identityProvider(identity: ChatContextOptions['identity']): ContextProv
     };
 }
 
+/**
+ * 历史检索指南（RFC v2 / 批 8 §11）：固定 10 条进 vars.history（很小，防压缩后忘）。
+ *
+ * 字面量恒定（不进时间戳 / 不随状态变）—— 保证 system 段首逐字稳定、不破前缀缓存。
+ * 三处注入之一：① 这里；② `apiHelp('history')`（api.ts 域/方法说明）；③ 压缩自查 / 折叠 note 一句。
+ */
+const HISTORY_GUIDE = [
+    '① 当前需求 / 已确认决策 / 账本 / 产物索引优先于翻旧聊天；',
+    '② 先判问题类型选数据域，不机械走层级；',
+    '③ 不要一次性拉全部历史；',
+    "④ 最近几轮的对话原文用 api.history.messages({ id: '<房间 id>', turns: 2 })（直接回发给 LLM 的消息正文）；更早的：overview 看目录 → search 定位（拿 ref）→ get 原文 → related 追关联；",
+    '⑤ snippet 只是定位，不是证据；',
+    '⑥ 无结果先看 coverage / hasMore，不要认定不存在；',
+    '⑦ 截断用 nextOffset 续读，不重搜；',
+    '⑧ 摘要 / memory 不能冒充原始记录；',
+    '⑨ 决策原因 / 用户原话 / 执行结果尽量读原始证据（get）；',
+    '⑩ 别为查历史先做全量 SQL 或完整 Timeline（db.query 只是 P4 兜底）。',
+].join('\n');
+
+function historyProvider(): ContextProvider {
+    return { key: 'history', provide: () => HISTORY_GUIDE };
+}
+
 /** 房间 provider 集：diy / cwd / identity / chain / skills / kb / task（task 仅 task 房间） */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
@@ -592,15 +620,25 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         kbProvider(opts.cwd, opts.deviceHome),
         docsProvider(opts.cwd),
         apiProvider(opts.apiHelp),
+        historyProvider(),
         chatProvider(opts),
         dirsProvider(opts),
         journalProvider(opts.journal),
         batchesProvider(opts.requirements),
         requirementsSummaryProvider(opts.requirements, opts.requirementsHint),
+        loopProvider(opts.loop),
         selfProvider(opts.self),
         taskProvider(opts.spec, opts.cwd),
         ...(opts.mounts === undefined ? [] : [opts.mounts.provider]),
     ];
+}
+
+/** 对话模式开关（vars.loop）：loop_report 的调用门控，值随模式 / 循环轮变化 */
+function loopProvider(get?: ChatContextOptions['loop']): ContextProvider {
+    return {
+        key: 'loop',
+        provide: () => get?.(),
+    };
 }
 
 /** 普通对象判定（这里只关心「能不能按 key 迭代」，与 zod 的口径无关） */

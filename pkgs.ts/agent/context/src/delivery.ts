@@ -86,6 +86,7 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 会按项拆成动态单元（`mounts['skill:名']`），不走这里的静态单元
     { path: 'mounts', reason: '挂载的上下文资源（namespace:key → 值）：挂载/卸载/资源更新就变' },
     { path: 'api', reason: 'code API 清单（域 → 方法路径）：随 RPC 契约动态生成，进程内不变' },
+    { path: 'history', reason: '历史检索指南（10 条固定指令）：静态文本，进程内不变' },
     // 房间上下文（##377 第 26 刀）：**两个原子单元，别合成一个** —— 增量按 place 逐条比
     // （`projection.ts` 的 renderedHash），合起来则"成员改个名"会把整段 recent 重发一遍。
     { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
@@ -110,6 +111,9 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 目录三层（##213/214）：项目目录 / 专属目录 / 本次干活目录。**只投和本次工作有关的**——
     // 不再投「全机 worktree 一览」（2026-12-08 删掉 worktrees 节：目录名 + mtime 不是归属证据）。
     { path: 'dirs', reason: '目录三层（项目 / 专属 / 工作目录）：跟着任务与运行变（低频）' },
+    // 对话模式开关（2026-12-19）：普通对话 / Loop 模式 + loop_report 的调用开关（vars.loop）。
+    // 低频：切模式 / 循环轮启停才变；它是 loop_report 能不能调的门控，漏了模型就看不见开关。
+    { path: 'loop', reason: '对话模式开关（普通 / Loop）：模式切换 / 循环轮启停时变（低频）' },
     // 自量（##404 / ##9 提案）：窗口占用 / 上一步消耗 / 本轮累计。
     // 为什么单列：它的变化频率是**最高档**（每步一次），与其他单元混在一起会让"别的字段改一下"
     // 也把这份高频段重发一遍；且不进变更历史（见 changelog 字段）。

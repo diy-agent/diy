@@ -29,6 +29,10 @@ export interface CostRequest {
     readonly attr: CostAttr;
     /** attr === 'known-reset' 时的换段语义（compact / uncontrolled-change / …） */
     readonly knownReset?: string;
+    /** 换段语义的裸类名（compact / uncontrolled-change / help-changed / strategy-changed / reset） */
+    readonly knownResetKind?: string;
+    /** 该请求当时的 app 版本（agent_turn_requests.app_version；旧行为空） */
+    readonly appVersion?: string;
     readonly cmpState: string;
     readonly diffText: string;
     readonly gapMin: number | null;
@@ -39,10 +43,29 @@ export interface CostRequest {
     readonly wasted: number | null;
 }
 
+/** 版本维度的一行：按请求当时的 app 版本（agent_turn_requests.app_version）聚合 */
+export interface CostVersionStat {
+    /** app 版本串；null = 未记录版本（旧数据） */
+    readonly version: string | null;
+    readonly requests: number;
+    readonly cost: number;
+    readonly wasted: number;
+    /** 归因计数（hit / known-reset / self / provider / unknown） */
+    readonly attrs: Readonly<Record<CostAttr, number>>;
+    readonly firstAt: number | null;
+    readonly lastAt: number | null;
+}
+
 export interface CostAnalysisData {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
     readonly chatId: string | null;
     readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly requests: readonly CostRequest[];
+    /** 版本维度：按请求当时的 app 版本聚合（当前版本排首位） */
+    readonly byVersion?: readonly CostVersionStat[];
+    /** 当前运行的 app 版本（bug 告警只提报当前版本发生的；2026-12-19 用户） */
+    readonly currentVersion?: string;
+    /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
+    readonly currentCommit?: string;
 }

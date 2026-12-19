@@ -28,7 +28,7 @@ import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
-import { devReviewPolicy } from '@diy-agent/orchestrator';
+import { devReviewPolicy, openLoopPolicy } from '@diy-agent/orchestrator';
 import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
@@ -75,14 +75,22 @@ import {
 } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
+import { appVersionOf, buildCommitOf } from './version';
 import { openLog } from './log';
 
 import {
+    backfillHistorySearch,
     BotRuntime,
     createBotRuntimeAgentAdapter,
     createBotRuntimeAgentStore,
     createJobRegistry,
     createCachedTurnLookup,
+    historyGet,
+    historyMessages,
+    historyOverview,
+    historyRelated,
+    historySearch,
+    historySessionHistory,
     newEntityId,
     openStore,
     readTurnRequests,
@@ -320,6 +328,46 @@ let maintenanceScheduler: MaintenanceScheduler | undefined;
 const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
+/** 历史索引回填（批 8 / u36）：老行 `search_text IS NULL` 后台分批补齐；关服时停 */
+let stopHistoryBackfill: (() => void) | undefined;
+
+/**
+ * 历史索引回填（批 8 / u36）：迁移加的是派生列 + FTS；老行的 `search_text` 还是 NULL，
+ * 这里后台分批补（每次 `maxRows` 行、跨三张源表），`done` 就停，期间让出事件循环。
+ *
+ * 为什么不在迁移里填：抽取器的真源在 entity-runtime（`history-text.ts`），迁移包不该复制一份；
+ * 为什么后台：超大库（实测 1.4 万条 chat_entries）一次性做会卡启动。
+ */
+function startHistoryBackfill(db: Parameters<typeof backfillHistorySearch>[0]): () => void {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+        if (stopped) return;
+        try {
+            const result = backfillHistorySearch(db, { maxRows: 500 });
+            if (result.done) {
+                if (result.chatProcessed + result.sessionProcessed + result.journalProcessed > 0) {
+                    log.info('历史索引回填完成', {
+                        chat: result.chatProcessed,
+                        session: result.sessionProcessed,
+                        journal: result.journalProcessed,
+                    });
+                }
+                return;
+            }
+            timer = setTimeout(tick, 60);
+            timer.unref?.();
+        } catch (error) {
+            log.warn('历史索引回填失败（不影响启动）', { error: (error as Error).message });
+        }
+    };
+    timer = setTimeout(tick, 1500);
+    timer.unref?.();
+    return () => {
+        stopped = true;
+        if (timer !== undefined) clearTimeout(timer);
+    };
+}
 
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
@@ -333,6 +381,12 @@ let bots = new Map<string, BotRuntime>();
  * 一个进程里可能起多个 app（测试），每次装配重写这个值。
  */
 let appBootAt = Date.now();
+/**
+ * 当前运行的 app 版本与构建标识（createDiy2App 时读一次，见 server/version.ts；
+ * version → 请求账 app_version + 花费分析告警收敛；commit → 显示 / 排障）
+ */
+let currentAppVersion = '';
+let currentBuildCommit = '';
 /**
  * 后台作业账本：**进程级一张表**（`bash(background)` 起的 run 与 `job` 工具查的是同一份）。
  * 收口通知按归属串 `<chatId>#<botId>` 回到对应房间 —— 房间不在（已删 / 别的进程起的）就静默。
@@ -688,10 +742,10 @@ function botOf(spec: Chat): BotRuntime {
             domainStore: store,
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
             buildTools: buildChatTools,
-            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
+            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
-            // 单 Agent loop 的策略表（id → LoopPolicy）；/loop:<id> 按它起循环
-            loopPolicies: { 'dev-review': devReviewPolicy },
+            // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认的通用自主循环；dev-review 保留给 /loop:dev-review
+            loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -718,6 +772,8 @@ function botOf(spec: Chat): BotRuntime {
             compactTriggerTokens: () => config.compact.triggerTokens,
             onCompact: (bot, event) => logCompact(spec.id, bot, event),
             ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
+            // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
+            ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
@@ -1423,25 +1479,36 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 return;
             }
             try {
+                const currentVersion = currentAppVersion;
                 const data = await readCostAnalysis({
                     db: store.db,
                     home: config.home,
                     scope,
                     ...(scope === 'chat' ? { chatId: chat } : {}),
                     modelConfigPath: config.modelConfigPath,
+                    ...(currentVersion === '' ? {} : { appVersion: currentVersion }),
+                    ...(currentBuildCommit === '' ? {} : { buildCommit: currentBuildCommit }),
                 });
                 if (url.searchParams.get('summary') === '1') {
+                    /* 标记收敛到**当前版本**（2026-12-19 用户）：升级后旧版本出的 bug 不再持续报警 */
                     const agg = (attr: string): { n: number; wasted: number } => {
                         let n = 0;
                         let wasted = 0;
                         for (const r of data.requests) {
                             if (r.attr !== attr) continue;
+                            if (attr === 'self' && currentVersion !== '' && r.appVersion !== currentVersion) continue;
                             n += 1;
                             wasted += r.wasted ?? 0;
                         }
                         return { n, wasted };
                     };
-                    json(res, 200, { total: data.requests.length, bug: agg('self'), warn: agg('provider') });
+                    json(res, 200, {
+                        total: data.requests.length,
+                        bug: agg('self'),
+                        warn: agg('provider'),
+                        currentVersion,
+                        currentCommit: currentBuildCommit,
+                    });
                     return;
                 }
                 json(res, 200, data);
@@ -1843,6 +1910,9 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
+    // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-19 用户：不兜底）
+    currentAppVersion = await appVersionOf(config.appRoot);
+    currentBuildCommit = await buildCommitOf(config.appRoot);
     tracing = opts.tracing;
     /*
      * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。
@@ -2005,6 +2075,9 @@ export async function createDiy2App(opts: {
     // 模型粘性（2026-12-15）：升级前建的会话没有自己的模型快照，用当时的缺省补上（只补 NULL 行）
     const filledModels = bootStage('backfillBotModels', backfillBotModels);
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
+    // 历史索引回填（批 8 / u36）：后台分批补 search_text（不挡启动；关服时停）
+    stopHistoryBackfill?.();
+    stopHistoryBackfill = startHistoryBackfill(store.db);
 
     /**
      * 任务的需求账本视图：`requirementBoard` + 当前批次。
@@ -2396,6 +2469,17 @@ export async function createDiy2App(opts: {
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
             },
+            /**
+             * 历史检索与还原（RFC v2，批 8）：bot 找历史的统一入口。
+             * 四个原语全部直读同一份库（`store.db`），ref / cursor 对 bot 不透明。
+             */
+            history: {
+                overview: ({ input }) => historyOverview(store.db, input),
+                search: ({ input }) => historySearch(store.db, input),
+                get: ({ input }) => historyGet(store.db, input, { home: config.home }),
+                related: ({ input }) => historyRelated(store.db, input),
+                messages: ({ input }) => historyMessages(store.db, input),
+            },
             /*
              * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。
              *
@@ -2601,6 +2685,8 @@ export async function createDiy2App(opts: {
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
                         turnSettlements: actor.turnSettlements(),
+                        // 房间的对话模式（普通 / Loop）：切换 / 刷新后输入框 chip 靠它恢复
+                        loop: actor.loopState(),
                     };
                 },
                 wait: async ({ input }) => {
@@ -2632,10 +2718,29 @@ export async function createDiy2App(opts: {
                             throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
                         const started = await actor.startLoop(
                             bot.id,
-                            loopMatch[1] ?? 'dev-review',
+                            loopMatch[1] ?? 'open',
                             loopMatch[2]!.trim(),
                             // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
                             input.text.trim(),
+                        );
+                        if (!started.ok)
+                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                        return { ok: true };
+                    }
+                    // Loop 模式（房间状态，不是命令）：切到 loop 后，人发一条消息 = 按策略起循环。
+                    // 已有循环在跑时新任务接管（先手工退出旧的）；空正文（只发附件）仍走普通对话。
+                    if (actor.loopState().mode === 'loop' && input.text.trim() !== '') {
+                        const bot = actor.bot();
+                        if (bot === undefined)
+                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                        const task = input.text.trim();
+                        if (actor.loopState().active) actor.exitLoop('被新任务接管');
+                        const started = await actor.startLoop(
+                            bot.id,
+                            'open',
+                            task,
+                            task,
+                            '已进入 Loop 模式（按任务起循环）',
                         );
                         if (!started.ok)
                             throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
@@ -2683,26 +2788,37 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true };
                 },
+                /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
+                setLoopMode: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const result = actor.setLoopMode(input.mode);
+                    if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
+                    return { ok: true, loop: actor.loopState() };
+                },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
                 /**
                  * 找回被压缩掉的旧对话（只读）：按关键词 / 轮号 / seq 查 `agent_session_messages`，
                  * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。
                  */
                 sessionHistory: async ({ input }) => {
+                    // 兼容薄壳（RFC v2 §13）：旧入参 + 旧返回形状，底下走 history.search 的
+                    // session 源（search_text + FTS，不再 LIKE 原始 JSON）。新代码请直接用 `api.history.*`。
                     const actor = requireBot(input.id);
                     const botId = input.botId ?? actor.bot()?.id ?? actor.sessionsInfo()[0]?.botId;
-                    if (botId === undefined) return { items: [] };
-                    return {
-                        items: store.searchBotMessages(botId, {
-                            ...(input.q === undefined ? {} : { q: input.q }),
-                            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
-                            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
-                            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
-                            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
-                            ...(input.limit === undefined ? {} : { limit: input.limit }),
-                            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
-                        }),
-                    };
+                    if (botId === undefined) {
+                        return { items: [], nextCursor: null, hasMore: false };
+                    }
+                    return historySessionHistory(store.db, {
+                        chatId: input.id,
+                        botId,
+                        ...(input.q === undefined ? {} : { q: input.q }),
+                        ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                        ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                        ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                        ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+                    });
                 },
                 nextRequest: async ({ input }) => {
                     const actor = requireBot(input.id);
@@ -3747,6 +3863,8 @@ export async function createDiy2App(opts: {
         maintenance.stop();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
+        stopHistoryBackfill?.();
+        stopHistoryBackfill = undefined;
         lagMonitor?.stop();
         lagMonitor = undefined;
         void cpuProfileWatch?.stop();

@@ -18,6 +18,7 @@ import {
     clearFenceRenderers,
     emptyConversation,
     fromSnapshot,
+    normalizeFences,
     registerFenceRenderer,
     splitFences,
     stepsOf,
@@ -218,7 +219,14 @@ const MULTI: AgentSnapshot = {
     threadId: 'demo',
     seq: 5,
     items: [
-        { id: 'u-1', seq: 1, at: 1, type: 'chat', author: { id: 'human:me', name: '我', role: 'human' }, text: '查一下' },
+        {
+            id: 'u-1',
+            seq: 1,
+            at: 1,
+            type: 'chat',
+            author: { id: 'human:me', name: '我', role: 'human' },
+            text: '查一下',
+        },
         { id: 'reasoning-r1', seq: 2, at: 2, type: 'reasoning', status: 'done', text: '先想想' },
         {
             id: 'tool-c1',
@@ -237,7 +245,9 @@ const MULTI: AgentSnapshot = {
             data: {
                 ask: {
                     id: 'a1',
-                    questions: [{ id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] }],
+                    questions: [
+                        { id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] },
+                    ],
                 },
             },
         },
@@ -335,6 +345,44 @@ describe('splitFences', () => {
         expect(splitFences('a\n```ts\nxx')).toEqual([{ kind: 'text', text: 'a\n```ts\nxx' }]);
         expect(splitFences('纯文本')).toEqual([{ kind: 'text', text: '纯文本' }]);
     });
+
+    it('normalizeFences：修补粘在正文末尾的开启围栏 / 粘在代码末尾的关闭围栏', () => {
+        expect(normalizeFences('a\n```ts\nconst x = 1\n```\nb')).toBe('a\n```ts\nconst x = 1\n```\nb');
+        expect(normalizeFences('批 1 等你验收。```mermaid\nA-->B\n```')).toBe(
+            '批 1 等你验收。\n```mermaid\nA-->B\n```',
+        );
+        expect(normalizeFences('```ts\nconst x = 1```')).toBe('```ts\nconst x = 1\n```');
+        expect(normalizeFences('```ts\nconst x = 1\n```后续正文')).toBe('```ts\nconst x = 1\n```\n后续正文');
+        // 行尾裸 ``` 不开围栏（防误伤正文）；代码行中间的 ``` 也不关围栏（举例说明）
+        expect(normalizeFences('围栏用 ```')).toBe('围栏用 ```');
+        expect(normalizeFences('```md\n用 ``` 包起来\n```')).toBe('```md\n用 ``` 包起来\n```');
+    });
+
+    it('splitFences：围栏粘连（缺换行）时三块 mermaid 都能拆出来', () => {
+        const text = [
+            '```mermaid',
+            'flowchart TB',
+            '  A --> B',
+            '```',
+            '',
+            '批 1 等你验收。```mermaid',
+            'sequenceDiagram',
+            '  U->>B: hi',
+            '```',
+            '',
+            '```mermaid',
+            'flowchart LR',
+            '  A --> B',
+            '```',
+        ].join('\n');
+        const blocks = splitFences(text);
+        const codes = blocks.filter(
+            (block): block is Extract<(typeof blocks)[number], { kind: 'code' }> => block.kind === 'code',
+        );
+        expect(codes).toHaveLength(3);
+        expect(codes[1]).toEqual({ kind: 'code', language: 'mermaid', code: 'sequenceDiagram\n  U->>B: hi' });
+        expect(blocks.some((block) => block.kind === 'text' && block.text.includes('批 1 等你验收。'))).toBe(true);
+    });
 });
 
 describe('stepsOf + step 条目默认渲染', () => {
@@ -358,7 +406,15 @@ describe('stepsOf + step 条目默认渲染', () => {
                     at: 1,
                     type: 'step',
                     status: 'done',
-                    data: { stepInfo: { step: 0, modelKey: 'm', usage: { inputTokens: 10, outputTokens: 5 }, durationMs: 12, status: 'ok' } },
+                    data: {
+                        stepInfo: {
+                            step: 0,
+                            modelKey: 'm',
+                            usage: { inputTokens: 10, outputTokens: 5 },
+                            durationMs: 12,
+                            status: 'ok',
+                        },
+                    },
                 },
             ],
         };
@@ -414,9 +470,7 @@ describe('context.usage 归约', () => {
 });
 
 describe('模型配置（model / model.changed / useAgent）', () => {
-    const OPTIONS = [
-        { modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', efforts: ['low', 'high'] },
-    ];
+    const OPTIONS = [{ modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', efforts: ['low', 'high'] }];
 
     it('fromSnapshot 带出 model；model.changed 事件更新 model', () => {
         const state = fromSnapshot({
@@ -436,8 +490,7 @@ describe('模型配置（model / model.changed / useAgent）', () => {
             const { model, models, setModel } = useAgent();
             return (
                 <div>
-                    {model?.modelKey ?? 'none'}|{model?.reasoningEffort ?? 'default'}|{models.length}|
-                    {typeof setModel}
+                    {model?.modelKey ?? 'none'}|{model?.reasoningEffort ?? 'default'}|{models.length}|{typeof setModel}
                 </div>
             );
         }
@@ -467,7 +520,11 @@ describe('技能（skills / /skill 引用）', () => {
             return <div>{skills.map((skill) => skill.name).join(',')}</div>;
         }
         const html = renderToStaticMarkup(
-            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}>
+            <AgentProvider
+                client={createMockClient()}
+                threadId="demo"
+                initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}
+            >
                 <Probe />
             </AgentProvider>,
         );
@@ -524,5 +581,41 @@ describe('结构化上下文（context / context.changed）', () => {
             </AgentProvider>,
         );
         expect(html).toContain('/tmp');
+    });
+});
+
+describe('轮内进展 / 实时用量（progress / turn.usage）', () => {
+    it('progress 存成 BotProgress 同形；turn.usage 取累计值；run.finished 清掉两份 ephemeral', () => {
+        let state = emptyConversation('demo');
+        state = applyAgentEvent(state, { type: 'run.started', runId: 'r1', at: 1000 });
+        expect(state.liveTurn?.startedAt).toBe(1000);
+        state = applyAgentEvent(state, {
+            type: 'progress',
+            runId: 'r1',
+            botId: 'demo',
+            awaiting: 'model-first',
+            step: 1,
+            idleMs: 250,
+            alive: false,
+            stage: 'quiet',
+        });
+        expect(state.progress).toMatchObject({ awaiting: 'model-first', step: 1, idleMs: 250, alive: false, stage: 'quiet' });
+        expect(typeof state.progress?.at).toBe('number');
+        state = applyAgentEvent(state, {
+            type: 'turn.usage',
+            runId: 'r1',
+            step: 2,
+            modelKey: 'demo@x/y',
+            usage: { inputTokens: 10, outputTokens: 2 },
+            cost: 0.001,
+            running: { usage: { inputTokens: 100, outputTokens: 20 }, cost: 0.011, requests: 2 },
+        });
+        expect(state.liveTurn?.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
+        expect(state.liveTurn?.cost).toBe(0.011);
+        expect(state.liveTurn?.modelKey).toBe('demo@x/y');
+        state = applyAgentEvent(state, { type: 'run.finished', runId: 'r1', reason: 'done' });
+        expect(state.progress).toBeUndefined();
+        expect(state.liveTurn).toBeUndefined();
+        expect(state.running).toBe(false);
     });
 });

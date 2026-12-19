@@ -1,7 +1,7 @@
 // loop-report.ts —— 单 Agent loop 的结构化结果出口（`loop_report` 工具 + 停止条件）。
 //
-// 与 `step_next` 同一模式：工具 `execute` 同步回调宿主，宿主受理后（`ok:true`）本轮就停在
-// 这一步（`loopReportStopWhen` 认 `ok:true`）—— 区别是后续由宿主按 Policy 决定，
+// 唯一轮末出口（`step_next` 已退役）：工具 `execute` 同步回调宿主，宿主受理后（`ok:true`）
+// 本轮就停在这一步（`loopReportStopWhen` 认 `ok:true`）—— 后续由宿主按 Policy 决定，
 // 而不是模型自己给下一轮指令。
 //
 // 每轮只受理一次（宿主判）：同一轮第二份报告回 `ok:false` → 不停轮，模型看得到错误自行收尾。
@@ -23,7 +23,7 @@ function reportAccepted(output: unknown): boolean {
 /**
  * loop 模式的停止条件：最近一步里 `loop_report` 已受理（`ok:true`）时停在这一步。
  *
- * 与 `stepNextStopWhen` 同一挂点（`RunOptions.stopWhen`，由装配方注入）—— 引擎不认识工具名。
+ * 与 `askStopWhen` 同一挂点（`RunOptions.stopWhen`，由装配方注入）—— 引擎不认识工具名。
  */
 export const loopReportStopWhen: RunStopWhen = ({ steps }) => {
     const last = steps[steps.length - 1];
@@ -35,13 +35,14 @@ export const loopReportStopWhen: RunStopWhen = ({ steps }) => {
 export function loopReportTool(host: LoopReportHost) {
     return tool({
         description:
-            '汇报本轮结果（每轮结束前调用一次；受理后本轮立即结束，宿主按循环策略决定下一轮）：\n' +
-            'status：`continue` = 本轮报完（下一步由策略定）/ `blocked` = 卡住、停循环等人。\n' +
-            'summary：一句话小结。output：策略要的结构化事实（例如 review 的 `{verdict:"pass"|"fail", issues}`、' +
-            '交付的 `{delivered:true}`）——模型只报事实，完成与否由策略判。\n' +
-            '每轮只报一次；受理后不要再调其他工具。全部完成后也由策略结束，不要跳过阶段。',
+            '循环能力工具：本轮结束时汇报结果，并决定要不要再来一轮（受理后本轮立即结束；每轮只报一次）。\n' +
+            '仅当上下文 vars.loop.enabled 为 true（当前在循环轮中）才可调用；关闭时调用会返回错误。\n' +
+            'status：`continue` = 本轮告一段落、还要下一轮 / `complete` = 已做完、结束循环 / ' +
+            '`blocked` = 卡住或需要人决定、结束循环交还人。\n' +
+            'summary：一句话小结（continue 时写清本轮做了什么与下一步打算）；output：可选的结构化事实。\n' +
+            '不调用也可以：本轮正常结束后循环自动退出（开放循环）。每轮只报一次；受理后不要再调其他工具。',
         inputSchema: z.object({
-            status: z.enum(['continue', 'blocked']),
+            status: z.enum(['continue', 'complete', 'blocked']),
             summary: z.string().min(1),
             output: z.record(z.string(), z.unknown()).optional(),
         }),

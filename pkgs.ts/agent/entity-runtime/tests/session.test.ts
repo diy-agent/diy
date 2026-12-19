@@ -51,6 +51,8 @@ interface Harness {
         endReason: TurnEndReason;
         /** 实际生效的模型（界面「这条回复是哪个模型跑的」就靠它） */
         modelKey?: string;
+        /** 这一轮带了 loop 指令（turn.end 的 loop 标记） */
+        loop?: boolean;
     }>;
     events: SessionEvent[];
 }
@@ -66,6 +68,11 @@ function makeSession(
          * 就必须把这个事实喂进来 —— 否则就是 hangOnAbort 到天荒地老。
          */
         stall?: { afterMs: number; phase: StallPhase; waitedMs: number };
+        /**
+         * 第一轮卡在这里（测试用来把这一轮挖着：期间再排进来的队列项才能攒成一批）。
+         * 单位 = 解门 Promise；缺省不卡。
+         */
+        holdFirstTurn?: Promise<void>;
         /** 第一次开跑就失败（`run.failed` 的原文），用来锁「同一句话不出现两次」 */
         fail?: string;
         seed?: SessionDeps['seed'];
@@ -112,6 +119,7 @@ function makeSession(
         seen.push(input.messages);
         budgets.push(input.maxOutputTokens ?? 0);
         yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
+        if (options.holdFirstTurn !== undefined && runs.length === 1) await options.holdFirstTurn;
         await sleep(5);
         if (options.fail !== undefined && runs.length === 1) {
             yield { seq: 2, type: 'run.failed', turnId, message: options.fail };
@@ -280,6 +288,65 @@ describe('TurnEngine', () => {
         await Promise.all([first, later]);
 
         expect(h.runs).toEqual(['turn-1', 'turn-2']);
+    });
+
+    it('pump 按预分配轮次分桶：不同 turnId 的队列项不并进同一轮（预分配的 turn 不再被吞）', async () => {
+        let release!: () => void;
+        const holdFirstTurn = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const h = makeSession({ holdFirstTurn });
+        const first = h.session.post({
+            messageId: 'm1',
+            text: '一',
+            kind: 'system',
+            turn: { turn: 1, turnId: 'turn-a' },
+        });
+        await sleep(2);
+        // 这一轮还在跑时排进来两条，各自预分配了轮次（loop 的下一轮 / 机器事件）
+        const second = h.session.post({
+            messageId: 'm2',
+            text: '二',
+            kind: 'system',
+            turn: { turn: 2, turnId: 'turn-b' },
+        });
+        const third = h.session.post({
+            messageId: 'm3',
+            text: '三',
+            kind: 'system',
+            turn: { turn: 3, turnId: 'turn-c' },
+        });
+        release();
+        await Promise.all([first, second, third]);
+
+        // 三个预分配轮次各跑各的一轮（以前一把 splice 走，后两个预分配 turn 被吞掉）
+        expect(h.runs).toEqual(['turn-a', 'turn-b', 'turn-c']);
+    });
+
+    it('带 loop 投递的那一轮：turn.end 带 loop 标记、currentTurn.loop=true（结算判据不看 turnId）', async () => {
+        let release!: () => void;
+        const holdFirstTurn = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const h = makeSession({ holdFirstTurn });
+        const done = h.session.post({
+            messageId: 'm1',
+            text: '循环轮',
+            kind: 'system',
+            notify: { kind: 'loop', text: '第 1 轮' },
+        });
+        await sleep(2);
+        const during = h.session.currentTurn?.loop;
+        release();
+        await done;
+
+        expect(during).toBe(true);
+        expect(h.ends[0]?.loop).toBe(true);
+
+        // 普通一轮没有这个标记
+        const plain = makeSession();
+        await plain.session.post({ messageId: 'm1', text: '你好' });
+        expect(plain.ends[0]?.loop).toBeUndefined();
     });
 
     it('vision 子请求的 usage 计入 turn.end（即使主 run 没有 usage）', async () => {
@@ -524,7 +591,7 @@ describe('TurnEngine', () => {
     it('自动压缩（轮首水位）压完：本轮请求里带自查指令，且不生成摘要（2026-12-09）', async () => {
         // 用户：「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」——
         // 手动那条会发一条自查指令让 bot 拿工具找回状态；自动压缩这一轮本来就要跑，
-        // 所以指令挂在**本次请求**上（不落 transcript）。
+        // 所以指令钉进 transcript（2026-12-19 起随历史保留，不再只进当轮请求）。
         const long = '工具输出'.repeat(200);
         const seed = () => ({
             entries: [
@@ -557,8 +624,8 @@ describe('TurnEngine', () => {
         expect(h.session.compactions()[0]?.budget.keepTurns).toBe(0);
         expect(text).not.toContain('麻烦修改 bug 并提交');
         expect(text).not.toContain('最新一句');
-        // 指令不进 transcript：下一轮上下文里不再有它
-        expect(JSON.stringify(h.session.context())).not.toContain('系统自动压了一次');
+        // 指令钉进 transcript：下一轮上下文里还在（以前只进当轮请求 → 下一轮少一条 → 前缀断、归 self）
+        expect(JSON.stringify(h.session.context())).toContain('系统自动压了一次');
     });
 
     it('只靠事件观察输出：条目 / 投递 / 回合结束，且不自己分配展示顺序', async () => {

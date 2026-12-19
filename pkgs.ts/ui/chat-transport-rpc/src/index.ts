@@ -825,6 +825,7 @@ export class RpcChatClient implements ChatClient {
             runningTurns?: Snapshot['runningTurns'];
             progress?: Snapshot['progress'];
             turnSettlements?: Snapshot['turnSettlements'];
+            loop?: Snapshot['loop'];
             total?: number;
             hasMore?: boolean;
         }>('chat.history', { id: entityId, ...(options?.limit === undefined ? {} : { limit: options.limit }) });
@@ -843,6 +844,8 @@ export class RpcChatClient implements ChatClient {
             ...(history.progress === undefined ? {} : { progress: history.progress }),
             // 每一轮的结算事实（落盘）：没有它的老服务端 = 历史轮次没有结算行（与 11-27 之前同形）
             ...(history.turnSettlements === undefined ? {} : { turnSettlements: history.turnSettlements }),
+            // 房间对话模式（普通 / Loop）：刷新后 chip 靠快照恢复
+            ...(history.loop === undefined ? {} : { loop: history.loop }),
         };
     }
 
@@ -854,6 +857,11 @@ export class RpcChatClient implements ChatClient {
     /** 实例级活动（谁在跑 / 几个作业在跑）：一条流汇报全实例，首帧就是当前快照 */
     subscribeActivity(onFrame: (frame: ActivityFrame) => void): () => void {
         return this.hub.subscribeActivity(onFrame);
+    }
+
+    /** 切换房间对话模式（普通 / Loop）；服务端改了会广播 `loop.mode` 事件 */
+    async setLoopMode(entityId: string, mode: 'normal' | 'loop'): Promise<void> {
+        await this.call('chat.setLoopMode', { id: entityId, mode });
     }
 
     async sessions(entityId: string): Promise<SessionInfo[]> {

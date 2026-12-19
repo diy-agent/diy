@@ -30,14 +30,17 @@ function mountsOf(text: string, name: string): number {
 
 describe('房间级提示只画一处', () => {
     it('ChatStatusBar（谁在等你 / 谁没动）只在面里挂一次，壳里不再挂', () => {
-        expect(mountsOf(source('surfaces/shadcn/Surface.tsx'), 'ChatStatusBar')).toBe(1);
+        // 批 19 / u64：渲染树提取后，diy2 面装配在 diy2-chat-view.tsx（legacy 与共享面共用）
+        expect(mountsOf(source('diy2-chat-view.tsx'), 'ChatStatusBar')).toBe(1);
+        expect(mountsOf(source('surfaces/shadcn/Surface.tsx'), 'ChatStatusBar')).toBe(0);
+        expect(mountsOf(source('agent-surface.tsx'), 'ChatStatusBar')).toBe(0);
         expect(mountsOf(source('App.tsx'), 'ChatStatusBar')).toBe(0);
     });
 
     it('「更早的内容已压缩」常驻横幅不再挂载（组件文件已删）', () => {
         // 判据是「没挂 / 没导入」，不是「文中一次都不许提」—— 注释里留一句「为什么删掉」
         // 恰恰是接手的人最需要的东西，把它也算成违规只会逼人删掉解释。
-        for (const file of ['surfaces/shadcn/Surface.tsx', 'App.tsx']) {
+        for (const file of ['surfaces/shadcn/Surface.tsx', 'diy2-chat-view.tsx', 'agent-surface.tsx', 'App.tsx']) {
             const text = source(file);
             expect(mountsOf(text, 'CompactCutBar')).toBe(0);
             expect(text).not.toMatch(/^import .*CompactCutBar/m);

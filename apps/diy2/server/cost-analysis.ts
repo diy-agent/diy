@@ -52,6 +52,10 @@ export interface CostRequest {
     readonly attr: CostAttr;
     /** attr === 'known-reset' 时：换段语义（compact / uncontrolled-change / help-changed / strategy-changed） */
     readonly knownReset?: string;
+    /** 换段语义的**裸类名**（`compact` / `uncontrolled-change` / `help-changed` / `strategy-changed` / `reset`；UI 细分用） */
+    readonly knownResetKind?: string;
+    /** 这次请求当时的 app 版本（`agent_turn_requests.app_version`；旧行为空） */
+    readonly appVersion?: string;
     /** 与上一条请求的 manifest 比较结论（append / changed / shrunk / tools-changed / unknown） */
     readonly cmpState: string;
     /** 人话：第一处变化是什么（system.vars 变 / #12 user→assistant …） */
@@ -66,12 +70,82 @@ export interface CostRequest {
     readonly wasted: number | null;
 }
 
+/** 版本维度的一行：按请求当时的 app 版本（agent_turn_requests.app_version）聚合 */
+export interface CostVersionStat {
+    /** app 版本串；null = 未记录版本（app_version 为空的旧数据） */
+    readonly version: string | null;
+    readonly requests: number;
+    readonly cost: number;
+    readonly wasted: number;
+    /** 归因计数（hit / known-reset / self / provider / unknown） */
+    readonly attrs: Readonly<Record<CostAttr, number>>;
+    readonly firstAt: number | null;
+    readonly lastAt: number | null;
+}
+
+/** 按 app 版本聚合（纯函数，可单测）：currentVersion 给了就排在首位；当前版本还没请求也占一行（0 次） */
+export function aggregateByVersion(
+    requests: readonly CostRequest[],
+    options: { currentVersion?: string } = {},
+): CostVersionStat[] {
+    const groups = new Map<string | null, {
+        version: string | null;
+        requests: number;
+        cost: number;
+        wasted: number;
+        attrs: Record<CostAttr, number>;
+        firstAt: number | null;
+        lastAt: number | null;
+    }>();
+    const touch = (version: string | null) => {
+        let g = groups.get(version);
+        if (g === undefined) {
+            g = {
+                version,
+                requests: 0,
+                cost: 0,
+                wasted: 0,
+                attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+                firstAt: null,
+                lastAt: null,
+            };
+            groups.set(version, g);
+        }
+        return g;
+    };
+    for (const r of requests) {
+        const g = touch(r.appVersion ?? null);
+        g.requests += 1;
+        g.cost += r.cost;
+        g.wasted += r.wasted ?? 0;
+        g.attrs[r.attr] += 1;
+        g.firstAt = g.firstAt === null ? r.at : Math.min(g.firstAt, r.at);
+        g.lastAt = g.lastAt === null ? r.at : Math.max(g.lastAt, r.at);
+    }
+    if (options.currentVersion !== undefined && !groups.has(options.currentVersion)) touch(options.currentVersion);
+    return [...groups.values()].sort((a, b) => {
+        const ac = a.version === options.currentVersion ? 0 : 1;
+        const bc = b.version === options.currentVersion ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        const an = a.version === null ? 1 : 0;
+        const bn = b.version === null ? 1 : 0;
+        if (an !== bn) return an - bn;
+        return (b.lastAt ?? 0) - (a.lastAt ?? 0);
+    });
+}
+
 export interface CostAnalysis {
     readonly generatedAt: number;
     readonly scope: 'chat' | 'all';
     readonly chatId: string | null;
     readonly chats: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly requests: readonly CostRequest[];
+    /** 版本维度：按请求当时的 app 版本聚合（当前版本排首位） */
+    readonly byVersion: readonly CostVersionStat[];
+    /** 当前运行的 app 版本（bug 提示按它收敛：只认当前版本发生的 self；2026-12-19 用户） */
+    readonly currentVersion?: string;
+    /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
+    readonly currentCommit?: string;
 }
 
 export interface CostAnalysisOptions {
@@ -82,6 +156,10 @@ export interface CostAnalysisOptions {
     /** 模型目录根（读价目用）；缺省 = process.env 推出来的 */
     readonly modelConfigPath?: string;
     readonly env?: NodeJS.ProcessEnv;
+    /** 当前运行的 app 版本；给了就写进返回的 currentVersion（UI 告警按它收敛） */
+    readonly appVersion?: string;
+    /** 当前构建标识（git 短 commit）；给了就写进返回的 currentCommit */
+    readonly buildCommit?: string;
 }
 
 // ---------- manifest 摘要与比较（纯函数，可单测） ----------
@@ -251,6 +329,7 @@ interface DbRow {
     readonly status: string | null;
     readonly finish_reason: string | null;
     readonly at: number;
+    readonly app_version?: string | null;
 }
 
 function parseModelKey(modelKey: string | null): { account: string; provider: string; model: string } {
@@ -380,7 +459,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                   .get(chatId)
             : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL').get()
     ) as { n: number; m: number };
-    const signature = `${String(sigRow.n)}:${String(sigRow.m)}`;
+    // appVersion / buildCommit 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
+    const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
     const cacheKey = `${scope}:${chatId}`;
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
@@ -390,14 +470,14 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             ? db
                   .prepare(
                       'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
+                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
                           'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
                   )
                   .all(chatId)
             : db
                   .prepare(
                       'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at ' +
+                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
                           'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
                   )
                   .all()
@@ -448,9 +528,12 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     };
 
     const requests: CostRequest[] = [];
-    let prevRow: DbRow | null = null;
+    const prevByBot = new Map<string, DbRow>();
+    /** 已用过的换段记录（`bot\0at\0kind`）—— 同一条 reset 只归一次（不重复匹配多条非 append 行） */
+    const usedResets = new Set<string>();
     for (const row of rows) {
-        if (prevRow !== null && prevRow.chat_id !== row.chat_id) prevRow = null;
+        // 同一 bot 的上一行才是可比的上一条（同房间可能多个 bot 交错，拿别的 bot 的 manifest 比会误判）
+        const prevRow = prevByBot.get(row.bot_id) ?? null;
         const inputTokens = Number(row.input_tokens ?? 0);
         const outputTokens = Number(row.output_tokens ?? 0);
         const cacheReadTokens = Number(row.cache_read_tokens ?? 0);
@@ -473,10 +556,22 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
          */
         const resets = resetsByBot.get(row.bot_id) ?? [];
         const resetWindowStart = (prevRow?.at ?? row.at) - 1_000;
+        // 时间窗内**最后一条**还没被消费的换段（reset 发生在该请求之前）；
+        // 旧实现 `find()` 拿最早的、且同一条 reset 能被多条非 append 行重复匹配（窗口边缘重叠）
         const matchedReset =
             cmp !== null && cmp.state !== 'append'
-                ? resets.find((r) => r.at >= resetWindowStart && r.at <= row.at + 1_000)
+                ? resets
+                      .filter(
+                          (r) =>
+                              r.at >= resetWindowStart &&
+                              r.at <= row.at + 1_000 &&
+                              !usedResets.has(`${row.bot_id}\u0000${String(r.at)}\u0000${r.kind}`),
+                      )
+                      .at(-1)
                 : undefined;
+        if (matchedReset !== undefined) {
+            usedResets.add(`${row.bot_id}\u0000${String(matchedReset.at)}\u0000${matchedReset.kind}`);
+        }
         const knownResetKind = matchedReset === undefined ? null : `${matchedReset.kind}${matchedReset.detail === undefined ? '' : ` · ${matchedReset.detail}`}`;
         const attr = attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp, knownResetKind);
 
@@ -528,6 +623,8 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             hitRatio,
             attr,
             ...(attr === 'known-reset' && knownResetKind !== null ? { knownReset: knownResetKind } : {}),
+            ...(attr === 'known-reset' && matchedReset !== undefined ? { knownResetKind: matchedReset.kind } : {}),
+            ...(typeof row.app_version === 'string' && row.app_version !== '' ? { appVersion: row.app_version } : {}),
             cmpState: cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown'),
             diffText: diffTextOf(cmp),
             gapMin: gapMin === null ? null : Math.round(gapMin * 10) / 10,
@@ -537,7 +634,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             hitCost,
             wasted,
         });
-        prevRow = row;
+        prevByBot.set(row.bot_id, row);
     }
     await store.close();
 
@@ -565,12 +662,20 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         chats.push({ id: req.chatId, name: nameById.get(req.chatId) ?? req.chatId });
     }
 
+    const byVersion = aggregateByVersion(
+        requests,
+        options.appVersion === undefined ? {} : { currentVersion: options.appVersion },
+    );
+
     const data: CostAnalysis = {
         generatedAt: Date.now(),
         scope,
         chatId: scope === 'chat' ? chatId : null,
         chats,
         requests,
+        byVersion,
+        ...(options.appVersion === undefined ? {} : { currentVersion: options.appVersion }),
+        ...(options.buildCommit === undefined ? {} : { currentCommit: options.buildCommit }),
     };
     cache.set(cacheKey, { signature, data });
     return data;

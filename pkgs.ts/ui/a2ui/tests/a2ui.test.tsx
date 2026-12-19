@@ -64,9 +64,12 @@ describe('围栏组件（宿主注册表只认 FenceProps）', () => {
         expect(bad).toContain('FALLBACK');
     });
 
-    it('MermaidFence：出 mermaid 占位块（浏览器里才真画 SVG）', () => {
+    it('MermaidFence：出 mermaid 占位块 + 顶部 bar（含源码切换键）', () => {
         const html = render(<MermaidFence code="flowchart LR\n A --> B" language="mermaid" />);
         expect(html).toContain('data-slot="mermaid-block"');
+        expect(html).toContain('data-slot="mermaid-bar"');
+        expect(html).toContain('data-slot="mermaid-view-toggle"');
+        expect(html).toContain('查看源码');
     });
 
     it('compileA2uiExpress 单测：产出 1.0 消息含 @path 与 action', () => {

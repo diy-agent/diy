@@ -2,11 +2,20 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    GAP_BUCKET_ORDER,
     aggregateByAttr,
+    aggregateByClass,
+    aggregateByGap,
+    aggregateByVersion,
     aggregateFlow,
+    classHighlighted,
+    durationWords,
     enrichRows,
     filterRows,
+    gapBucketOf,
+    highlightAlpha,
     hitKindOf,
+    isHighlighted,
     kpisOf,
     money,
     money3,
@@ -15,6 +24,8 @@ import {
     selectRows,
     sqlFor,
     timeStr,
+    usdTick,
+    versionKeyOf,
     type CostRow,
 } from '../src/derive';
 import type { CostAnalysisData, CostRequest } from '../src/types';
@@ -173,9 +184,220 @@ describe('derive 纯口径', () => {
         expect(k.providerWasted).toBeCloseTo(0.4);
     });
 
+    it('新能力分类：归因细分（known-reset 按语义拆）+ 按当前版本收敛 bug 统计', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({ id: 1, attr: 'known-reset', knownResetKind: 'compact', knownReset: 'compact · auto', cost: 1, wasted: 0.5 }),
+                row({ id: 2, attr: 'known-reset', knownReset: 'strategy-changed · a → b', cost: 2, wasted: 1 }),
+                row({ id: 3, attr: 'self', appVersion: 'v2', cost: 3, wasted: 2 }),
+                row({ id: 4, attr: 'self', appVersion: 'v1', cost: 4, wasted: 3 }),
+            ]),
+        );
+        expect(rows.map((r) => r.cls)).toEqual([
+            'known-reset:compact',
+            'known-reset:strategy-changed',
+            'self',
+            'self',
+        ]);
+        expect(aggregateByClass(rows).map((g) => [g.cls, g.n])).toEqual([
+            ['known-reset:compact', 1],
+            ['known-reset:strategy-changed', 1],
+            ['self', 2],
+        ]);
+        const k = kpisOf(rows, { currentVersion: 'v2' });
+        expect(k.selfCount).toBe(1);
+        expect(k.selfWasted).toBe(2);
+        expect(k.selfHistoryCount).toBe(1);
+        expect(k.selfHistoryWasted).toBe(3);
+        expect(k.knownResetCount).toBe(2);
+        expect(k.knownResetWasted).toBe(1.5);
+        expect(k.knownResetByKind.compact).toBe(1);
+        expect(k.knownResetByKind['strategy-changed']).toBe(1);
+        // class 过滤（点构成柱 → 按归因细筛）
+        expect(
+            selectRows(rows, { cat: { field: 'class', value: 'known-reset:compact' }, region: null }).map((r) => r.id),
+        ).toEqual([1]);
+    });
+
+    it('版本维度：aggregateByVersion 分组/当前版本置顶/无请求的当前版本也占一行 + 版本过滤', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({ id: 1, at: 1000, attr: 'hit', cost: 1, wasted: 0, appVersion: 'v1' }),
+                row({ id: 2, at: 2000, attr: 'self', cost: 2, wasted: 1.5, appVersion: 'v1' }),
+                row({ id: 3, at: 3000, attr: 'provider', cost: 0.5, wasted: 0.4 }),
+                row({ id: 4, at: 4000, attr: 'known-reset', knownResetKind: 'compact', cost: 3, wasted: 1, appVersion: 'v2' }),
+            ]),
+        );
+        const withCurrent = aggregateByVersion(rows, { currentVersion: 'v2' });
+        expect(withCurrent.map((v) => [v.version, v.requests])).toEqual([
+            ['v2', 1],
+            ['v1', 2],
+            [null, 1],
+        ]);
+        const v1 = withCurrent[1]!;
+        expect(v1.cost).toBeCloseTo(3);
+        expect(v1.wasted).toBeCloseTo(1.5);
+        expect(v1.attrs).toEqual({ hit: 1, 'known-reset': 0, self: 1, provider: 0, unknown: 0 });
+        expect(v1.firstAt).toBe(1000);
+        expect(v1.lastAt).toBe(2000);
+        expect(withCurrent[2]!.attrs.provider).toBe(1);
+        // 当前版本还没有请求：也占一行（0 次，排首位）
+        const emptyCurrent = aggregateByVersion(rows, { currentVersion: 'v3' });
+        expect(emptyCurrent.map((v) => [v.version, v.requests])).toEqual([
+            ['v3', 0],
+            ['v2', 1],
+            ['v1', 2],
+            [null, 1],
+        ]);
+        expect(emptyCurrent[0]!.firstAt).toBeNull();
+        expect(emptyCurrent[0]!.attrs).toEqual({ hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 });
+        // 版本过滤：v1 / 未记录版本（__none）
+        expect(
+            filterRows(rows, { provider: '', model: '', range: null, version: 'v1' }).map((r) => r.id),
+        ).toEqual([1, 2]);
+        expect(
+            filterRows(rows, { provider: '', model: '', range: null, version: versionKeyOf(undefined) }).map(
+                (r) => r.id,
+            ),
+        ).toEqual([3]);
+        // version 不吃掉的调用方：不传仍全部
+        expect(filterRows(rows, { provider: '', model: '', range: null })).toHaveLength(4);
+    });
+
+    it('durations / 金额刻度：通用中文词，不出现 m/h/s 简写', () => {
+        expect(durationWords(0.75)).toBe('45 秒');
+        expect(durationWords(0.25)).toBe('15 秒');
+        expect(durationWords(20)).toBe('20 分钟');
+        expect(durationWords(1.5)).toBe('1.5 分钟');
+        expect(durationWords(90)).toBe('1.5 小时');
+        expect(durationWords(120)).toBe('2 小时');
+        expect(durationWords(2880)).toBe('2 天');
+        expect(durationWords(Number.NaN)).toBe('—');
+        expect(usdTick(0.02)).toBe('$0.02');
+        expect(usdTick(0.2)).toBe('$0.2');
+        expect(usdTick(2)).toBe('$2');
+        expect(usdTick(12.5)).toBe('$12.5');
+        for (const v of [0.001, 0.005, 0.02, 0.2, 2, 40]) {
+            expect(usdTick(v)).not.toMatch(/[mμu]$/);
+        }
+    });
+
+    it('冷却时间：gapBucketOf 边界（5/15/60 分钟、同轮、无上条）', () => {
+        expect(gapBucketOf({ gapMin: 12, sameTurn: true })).toBe('same-turn');
+        expect(gapBucketOf({ gapMin: null, sameTurn: false })).toBe('unknown');
+        expect(gapBucketOf({ gapMin: 4.9, sameTurn: false })).toBe('under5');
+        expect(gapBucketOf({ gapMin: 5, sameTurn: false })).toBe('under15');
+        expect(gapBucketOf({ gapMin: 14.9, sameTurn: false })).toBe('under15');
+        expect(gapBucketOf({ gapMin: 15, sameTurn: false })).toBe('under60');
+        expect(gapBucketOf({ gapMin: 59.9, sameTurn: false })).toBe('under60');
+        expect(gapBucketOf({ gapMin: 60, sameTurn: false })).toBe('over60');
+    });
+
+    it('冷却时间聚合：命中率/多付/服务商侧/self/平均间隔，固定六档顺序', () => {
+        const rows = enrichRows(
+            dataOf([
+                row({
+                    id: 1,
+                    hitRatio: 0.9,
+                    cacheReadTokens: 900,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 2,
+                    attr: 'hit',
+                    wasted: 0,
+                }),
+                row({
+                    id: 2,
+                    hitRatio: 0.1,
+                    cacheReadTokens: 100,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 30,
+                    attr: 'provider',
+                    cost: 0.6,
+                    wasted: 0.5,
+                }),
+                row({
+                    id: 3,
+                    hitRatio: 0.9,
+                    cacheReadTokens: 900,
+                    inputTokens: 1000,
+                    sameTurn: true,
+                    gapMin: 0.2,
+                    attr: 'hit',
+                    wasted: 0,
+                }),
+                row({
+                    id: 4,
+                    hitRatio: 0.2,
+                    cacheReadTokens: 200,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: null,
+                    attr: 'self',
+                    cost: 0.4,
+                    wasted: 0.3,
+                }),
+                row({
+                    id: 5,
+                    hitRatio: 0.2,
+                    cacheReadTokens: 200,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 10,
+                    attr: 'known-reset',
+                    knownResetKind: 'compact',
+                    cost: 0.2,
+                    wasted: 0.1,
+                }),
+            ]),
+        );
+        const stats = aggregateByGap(rows);
+        expect(stats.map((s) => s.bucket)).toEqual([...GAP_BUCKET_ORDER]);
+        const by = (b: string) => stats.find((s) => s.bucket === b)!;
+        expect(by('under5').n).toBe(1);
+        expect(by('under5').hitRate).toBeCloseTo(0.9);
+        expect(by('under5').avgGapMin).toBe(2);
+        expect(by('under15').n).toBe(1);
+        expect(by('under15').knownResetN).toBe(1);
+        expect(by('under15').avgGapMin).toBe(10);
+        expect(by('under60').n).toBe(1);
+        expect(by('under60').providerN).toBe(1);
+        expect(by('under60').wasted).toBeCloseTo(0.5);
+        expect(by('same-turn').n).toBe(1);
+        expect(by('same-turn').avgGapMin).toBeNull();
+        expect(by('unknown').n).toBe(1);
+        expect(by('unknown').selfN).toBe(1);
+        expect(by('unknown').avgGapMin).toBeNull();
+    });
+
+    it('高亮：分类命中判断 + 不透明度（其余不归零，仍画出来）', () => {
+        const rowHit = { attr: 'hit' as const, cls: 'hit' as const };
+        const rowReset = { attr: 'known-reset' as const, cls: 'known-reset:compact' as const };
+        const rowProv = { attr: 'provider' as const, cls: 'provider' as const };
+        expect(isHighlighted(rowProv, null)).toBe(true);
+        expect(isHighlighted(rowProv, { field: 'attr', value: 'provider' })).toBe(true);
+        expect(isHighlighted(rowHit, { field: 'attr', value: 'provider' })).toBe(false);
+        expect(isHighlighted(rowReset, { field: 'class', value: 'known-reset:compact' })).toBe(true);
+        expect(isHighlighted(rowHit, { field: 'class', value: 'known-reset:compact' })).toBe(false);
+
+        // class 级：known-reset 的六个细分都算命中
+        expect(classHighlighted('known-reset:compact', { field: 'attr', value: 'known-reset' })).toBe(true);
+        expect(classHighlighted('known-reset:help-changed', { field: 'attr', value: 'known-reset' })).toBe(true);
+        expect(classHighlighted('provider', { field: 'attr', value: 'known-reset' })).toBe(false);
+        expect(classHighlighted('provider', { field: 'class', value: 'provider' })).toBe(true);
+        expect(classHighlighted('hit', null)).toBe(true);
+
+        expect(highlightAlpha(true, null, 0.72)).toBe(0.72);
+        expect(highlightAlpha(true, { field: 'attr', value: 'provider' }, 0.72)).toBe(0.72);
+        expect(highlightAlpha(false, { field: 'attr', value: 'provider' }, 0.72)).toBeCloseTo(0.108);
+        expect(highlightAlpha(false, { field: 'attr', value: 'provider' }, 0.72)).toBeGreaterThan(0);
+    });
+
     it('rangeLabel / sqlFor：空段与明细查询串', () => {
         expect(rangeLabel(null)).toBe('全段（默认）');
-        expect(rangeLabel([0, 3_600_000])).toContain('1.0h');
+        expect(rangeLabel([0, 3_600_000])).toContain('1 小时');
+        expect(rangeLabel([0, 3_600_000])).not.toContain('1.0h');
         const sql = sqlFor(enrichRows(dataOf([row({ id: 7, chatId: 'c1', turnId: 't9' })]))[0] as CostRow);
         expect(sql).toContain('where id = 7;');
         expect(sql).toContain("chat_id = 'c1' and turn_id = 't9'");

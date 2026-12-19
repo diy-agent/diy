@@ -31,7 +31,7 @@
 
 import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
+import { isEnvelopeText, userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -182,6 +182,8 @@ export interface TurnResult extends Turn {
      * 否则「被截断」和「说完了」在数据里没有区别（就是「执行一半停下」那个 bug）。
      */
     endReason: TurnEndReason;
+    /** 这一轮里带了 loop 指令（队列项 `loop:true`）：LoopHost 的结算判据看它，不看 turnId */
+    loop?: boolean;
 }
 
 /** session 对外的全部输出（房间订阅它） */
@@ -308,6 +310,8 @@ export interface SessionDeps {
      * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
      */
     journal?: SessionLog;
+    /** 当前运行的 app 版本（落请求账时带上；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
+    appVersion?: string;
     /** 便于测试注入；默认用 runAgent（真实模型） */
     run?: (input: RunOptions) => AsyncIterable<AgentEvent>;
     /**
@@ -343,7 +347,14 @@ export interface SessionDeps {
     /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
     stopWhen?: RunOptions['stopWhen'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
-    systemContext?: string | (() => string);
+    /**
+     * 系统上下文（含 help / vars 信封）。传函数时**每次用都重算**（换段后 system 会变）。
+     *
+     * `purpose` 区分「这条是估算还是真发请求」：估算（`compactEstimate` / 面板刷新）**不得**
+     * 有副作用 —— 混沌注入的 `takeUndetectedBreak` 只能在真请求路径（'request'）消费，
+     * 否则打开面板就把它吃掉了（2026-12-19 用户 report / review 必修 #2）。
+     */
+    systemContext?: string | ((purpose: 'estimate' | 'request') => string);
     /**
      * 呈现策略要求的**段首首条 user 消息**（如 `help-in-system` / `all-in-first-user`）；
      * null = 没有（缺省策略）。它不进 transcript，每次请求现读；段内不变、换段才变。
@@ -432,6 +443,13 @@ interface QueueItem {
     attachments?: readonly AttachmentRef[];
     /** 谁发的：`human` 能并进当前轮就并，`system` 永远等下一轮 */
     kind: MessageKind;
+    /**
+     * 这条投递是 loop 的一轮（`notify.kind === 'loop'`）。
+     *
+     * 本轮的身份标记：`loop_report` 受理 / 轮末结算 / `vars.loop.enabled` 都看它 ——
+     * **不再比 `turnId`**（预分配 turn 曾被 pump 并进别的轮吞掉，turnId 对不上 → 报告被拒、loop 悬空）。
+     */
+    loop?: boolean;
     /** 容器分配的轮次（同一条用户消息的所有 bot 共享） */
     turn?: Turn;
     /** 这条消息在房间日志里的条目：steering 没送到时兜底 ingest，避免丢掉 */
@@ -452,8 +470,7 @@ export class TurnEngine {
      * 正在跑的这一轮里的产出（供「下一次请求预估」拼消息用）：`produced` 是数组引用，
      * `onStepTranscript`/`userEntries` 往里 push 时这里能实时看到。`null` = 空闲。
      */
-    private liveTurn: { userEntries: TranscriptEntry[]; produced: TranscriptEntry[]; postCompactEntries: TranscriptEntry[] } | null =
-        null;
+    private liveTurn: { userEntries: TranscriptEntry[]; produced: TranscriptEntry[] } | null = null;
     private running = false;
     /** `pump` 因异常提前退出后，自动重试消费 `queue` 的次数（见 `reschedulePump`） */
     private pumpRetries = 0;
@@ -467,7 +484,7 @@ export class TurnEngine {
      * （发号的地方），「进程死了哪一轮没收尾」的兜底是 `turns.ended_at IS NULL`（只有构造与
      * 续跑读）。三者分工见 `.diy/knowledge/chat/state.md`。
      */
-    private activeTurn: { turnId: string; startedAt: number } | null = null;
+    private activeTurn: { turnId: string; startedAt: number; loop: boolean } | null = null;
     /**
      * 本轮的进展账本（`ProgressWatch`）：存着不只为了 tick 自己用 ——
      * **新订阅的房间流 / 首屏快照要问它「此刻在干什么」**，否则只能等到下一次事实变化
@@ -505,6 +522,12 @@ export class TurnEngine {
     private modelKey: string;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
+    /**
+     * 构造时 legacy 升级里「content 已是信封 → 直接透传」的条目数（#141）。
+     * >0 = 本次 load 相对上次请求的字节变了（把包错的 legacy 信封还原回去）→
+     * BotRuntime 记一条 known-reset `legacy-unwrap`（已发现换段），不算「我们破坏缓存」。
+     */
+    readonly legacyUnwrapCount: number = 0;
 
     /**
      * 自己读到哪一条公共日志了（重启回放从它往后补）。
@@ -536,6 +559,7 @@ export class TurnEngine {
          * 直接拼进请求就和信封混排了。这里不回写磁盘（1.2G 会话文件、不可逆），
          * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
          */
+        let legacyUnwrapCount = 0;
         this.transcript = (seed?.entries ?? []).map((entry) => {
             // `verbatim` = content 已是最终给模型的字节（每步注入的 vars 增量块）：
             // 不套 chat 信封 —— 套上变成 `from: system:legacy` 包住原文，重放时模型读到的就变了。
@@ -543,9 +567,21 @@ export class TurnEngine {
             const content = entry.message.content;
             const text = typeof content === 'string' ? content : '';
             if (text.trim() === '') return entry;
+            /*
+             * content **已经是信封**（早期写点没落 `envelope` 字段：压缩说明条 / 自查指令 note、
+             * SDK 追加的 steering 用户消息）—— 直接透传，不能再包一层 `chat: from system:legacy`。
+             * 2026-12-19 真事故：重启 re-load 后这两类消息被 legacy 升级重包 → 前缀第 1/19 条变 →
+             * 392k 全价重算。整份历史只要是信封（首行顶层键 in ENVELOPE_TOP_KEYS）就不动它。
+             * 透传 = 相对上次请求的字节变了（#141 / #137 判：known-reset legacy-unwrap，不是 bug）。
+             */
+            if (isEnvelopeText(text)) {
+                legacyUnwrapCount += 1;
+                return entry;
+            }
             const parts = legacyUserPartsOf(text);
             return { ...entry, message: { ...entry.message, content: renderEnvelope(parts) }, envelope: parts };
         });
+        this.legacyUnwrapCount = legacyUnwrapCount;
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
         for (const [chat, seq] of Object.entries(seed?.logSeqs ?? {})) {
@@ -579,7 +615,7 @@ export class TurnEngine {
     }
 
     /** 本轮的 turnId 与开始时刻（没在跑就是 undefined）—— 房间的快照直接读这个 */
-    get currentTurn(): { turnId: string; startedAt: number } | undefined {
+    get currentTurn(): { turnId: string; startedAt: number; loop: boolean } | undefined {
         return this.activeTurn ?? undefined;
     }
 
@@ -636,11 +672,11 @@ export class TurnEngine {
         return toolsFingerprintOf(this.deps.tools);
     }
 
-    /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变） */
-    private systemContextOf(): string | undefined {
+    /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变）；`purpose='estimate'` = 纯读不消费 */
+    private systemContextOf(purpose: 'estimate' | 'request' = 'request'): string | undefined {
         const ctx = this.deps.systemContext;
         if (ctx === undefined) return undefined;
-        const text = typeof ctx === 'function' ? ctx() : ctx;
+        const text = typeof ctx === 'function' ? ctx(purpose) : ctx;
         return text === '' ? undefined : text;
     }
 
@@ -722,7 +758,6 @@ export class TurnEngine {
                 ? dropRetriedUserDuplicates([
                       ...initialEntries,
                       ...this.transcript,
-                      ...this.liveTurn.postCompactEntries,
                       ...this.liveTurn.userEntries,
                       ...this.liveTurn.produced,
                   ])
@@ -805,6 +840,7 @@ export class TurnEngine {
             ...(meta?.finishReason === undefined
                 ? {}
                 : { finishReason: meta.finishReason, status: 'ok' as const }),
+            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
         });
         this.emit({
             type: 'usage',
@@ -1005,7 +1041,8 @@ export class TurnEngine {
         const retainedTokens = Math.min(tokens, retainTokensForTurns(this.transcript, keepTurns));
         const foldTokens = Math.max(0, tokens - retainedTokens);
         // 固定开销：system 与 runAgent 同一份拼法 + 工具声明（每请求都带）
-        const systemContext = this.systemContextOf();
+        // → 纯读（'estimate'）：估算时许不能消费一次性混沌注入（如 undetected-break）
+        const systemContext = this.systemContextOf('estimate');
         const systemText = instructionsOf({
             ...(systemContext === undefined ? {} : { systemContext }),
             ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
@@ -1031,7 +1068,9 @@ export class TurnEngine {
         } else {
             // 找回记忆：折叠本身不调 LLM，但压完立刻叫醒 bot 自查（多步轮）——
             // 保留轮次（缓存失效） + 自查多步预估值（日志案例，见下方 SELFCHECK_SAMPLE_*）
-            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0));
+            const instructionTokens = estimateTokensOf(
+                selfcheckInstruction(keepTurns, 0, 'manual', this.deps.chatId),
+            );
             nextTokens = compressedContextTokens + instructionTokens;
             compressTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
         }
@@ -1315,6 +1354,7 @@ export class TurnEngine {
                     prompt,
                     parts,
                     kind,
+                    ...(input.notify?.kind === 'loop' ? { loop: true } : {}),
                     turn: input.turn,
                     entry: input.entry,
                     alreadyInContext,
@@ -1350,6 +1390,7 @@ export class TurnEngine {
             parts,
             ...(attachments === undefined ? {} : { attachments }),
             kind,
+            ...(input.notify?.kind === 'loop' ? { loop: true } : {}),
             turn: input.turn,
             entry: input.entry,
             alreadyInContext,
@@ -1468,7 +1509,20 @@ export class TurnEngine {
         this.emit({ type: 'busy', busy: true });
         try {
             while (this.queue.length > 0) {
-                const items = this.queue.splice(0, this.queue.length);
+                /*
+                 * 按**预分配的轮次**分桶（2026-12-19 裁）：不同 turnId 的队列项不并进同一轮。
+                 * 以前把整个 queue 一把 splice 走，`runTurn` 取 `items[0].turn`，后面的
+                 * 预分配 turn（loop 的下一轮 / step_next / 作业通知）被吞掉 —— turnId 对不上，
+                 * 报告被拒、loop 悬空。没预分配 turn 的普通消息照旧并进这一批。
+                 */
+                const firstTurnId = this.queue[0]?.turn?.turnId;
+                let take = 1;
+                while (take < this.queue.length) {
+                    const next = this.queue[take]!;
+                    if (next.turn !== undefined && next.turn.turnId !== firstTurnId) break;
+                    take += 1;
+                }
+                const items = this.queue.splice(0, take);
                 // **取走即算 working**：不等 `runTurn` 里压缩/读附件那一串跑完。
                 // 否则中间那段（`busy` 已 true、投递还是 `pending`）UI 会写
                 // 「在跑却在排队」（2026-11-26 报的就是这个形状）。
@@ -1530,16 +1584,13 @@ export class TurnEngine {
 
     /** `runTurn` 的本体（拆出来只为把「开 trace」放在最外层；错误处理 / 收尾都在这里） */
     private async runTurnBody(items: QueueItem[], turn: Turn, span: Span): Promise<void> {
-        /**
-         * 自动压缩（轮首水位 / 超窗自救）刚压完、还没让模型自查 —— 这条指令只进**请求**：
-         * 不写 transcript、不落 journal（否则下次回放会当成人说过的话）。
-         */
-        let postCompactInstruction: string | undefined;
         this.turnNow = turn.turn;
         // 这一轮的起止时刻：**一个来源**（广播、turn.end、界面消息头 / 结算行全从这里来）。
         // 不让客户端各自 `Date.now()`：跨刷新、跨 surface 的两个数字必须说的是同一件事。
         const startedAt = Date.now();
-        this.activeTurn = { turnId: turn.turnId, startedAt };
+        // 本轮是不是 loop 的一轮：看这一批队列项里有没有 loop 投递（不是比 turnId）
+        const loopTurn = items.some((item) => item.loop === true);
+        this.activeTurn = { turnId: turn.turnId, startedAt, loop: loopTurn };
         this.turnUsage = undefined;
         this.stepUsages = [];
         this.visionCalls = [];
@@ -1638,6 +1689,10 @@ export class TurnEngine {
                 turn: turn.turn,
                 turnId: turn.turnId,
                 origin: 'auto',
+                // 为什么压 / 哪个模块干的（自动压缩卡上要显示；2026-12-19 用户）
+                ...(uncontrolled === null
+                    ? { reason: '轮首水位到触发线', source: 'turn-engine' }
+                    : { reason: uncontrolled, source: 'bot-runtime' }),
                 ...(forcedKeepTurns === undefined
                     ? {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
@@ -1648,14 +1703,17 @@ export class TurnEngine {
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
              *
              * 手动那条是「压完发一条自查指令、单独叫醒一轮」；自动压缩时这一轮本来就要跑，
-             * 所以把同一份指令挂到**本次请求**上（`postCompactEntries`，只进请求、不进 transcript、
-             * 也不落 journal）—— 模型先按八维把状态找回来，再答这一轮的话。
+             * 所以把同一份指令钉进 transcript（`appendSelfcheckNote`）—— 模型先按八维把状态找回来，
+             * 再答这一轮的话；而且它**下一轮还在**（以前只插进当轮请求 → 下一轮少一条、前缀断）。
              */
             if (compacted !== null && compacted.summarized !== true && compacted.dropped > 0) {
-                postCompactInstruction = selfcheckInstruction(
-                    forcedKeepTurns ?? this.budgetWith({}).keepTurns,
-                    compacted.dropped,
-                    'auto',
+                this.appendSelfcheckNote(
+                    selfcheckInstruction(
+                        forcedKeepTurns ?? this.budgetWith({}).keepTurns,
+                        compacted.dropped,
+                        'auto',
+                        this.deps.chatId,
+                    ),
                 );
             }
         } finally {
@@ -1678,7 +1736,7 @@ export class TurnEngine {
 
         const produced: TranscriptEntry[] = [];
         // 预估下一步请求时看这几份引用（produced 会被 push 原地变）
-        this.liveTurn = { userEntries, produced, postCompactEntries: [] };
+        this.liveTurn = { userEntries, produced };
         let text = '';
         let failed = false;
         /** 运行给的失败原文（`run.failed.message`）：错误条目要把它说出来，别把话丢了 */
@@ -1786,21 +1844,6 @@ export class TurnEngine {
                  * 刚自动压完的那一轮：把自查指令作为一条 `notify.compact` 信封插在本轮用户消息**之前**。
                  * 它是平台要求（不是谁在说话），与手动那条同一个文案函数。
                  */
-                const postCompactEntries: TranscriptEntry[] =
-                    postCompactInstruction === undefined
-                        ? []
-                        : [
-                              {
-                                  message: {
-                                      role: 'user',
-                                      content: userEnvelope({
-                                          notify: [{ kind: 'compact', summary: postCompactInstruction }],
-                                      }),
-                                  },
-                                  origin: 'note',
-                              },
-                          ];
-                if (this.liveTurn !== null) this.liveTurn.postCompactEntries = postCompactEntries;
                 // 呈现策略的段首首条 user 消息（缺省策略下 null → 不产生）：每次请求放在最前
                 const initialUserNow = this.initialUserOf();
                 const initialEntries: TranscriptEntry[] =
@@ -1810,7 +1853,6 @@ export class TurnEngine {
                 const pendingMessages = dropRetriedUserDuplicates([
                     ...initialEntries,
                     ...this.transcript,
-                    ...postCompactEntries,
                     ...userEntries,
                     ...produced,
                 ]);
@@ -1870,7 +1912,14 @@ export class TurnEngine {
                      */
                     onWatermark: async () => {
                         try {
-                            await this.compact({ turn: turn.turn, turnId: turn.turnId, force: true, origin: 'auto' });
+                            await this.compact({
+                                turn: turn.turn,
+                                turnId: turn.turnId,
+                                force: true,
+                                origin: 'auto',
+                                reason: '轮内水位超线（context-guard 折不动 → 真压一次）',
+                                source: 'context-guard',
+                            });
                         } catch {
                             // 静默：真发不出去的错会由本步的请求自己报
                         }
@@ -1891,8 +1940,13 @@ export class TurnEngine {
                             message: scrubMedia(message),
                             origin: 'self',
                             turn: turn.turn,
-                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封
-                            ...(message === info?.contextDelta ? { verbatim: true } : {}),
+                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封；
+                            // 同一步由 SDK 追加的 steering 用户消息本身已是信封（renderParts 产出）
+                            // —— 它们也要标 verbatim，否则重启后 legacy 升级会把它们再包一层 system:legacy。
+                            ...(message === info?.contextDelta ||
+                            (message.role === 'user' && typeof message.content === 'string' && isEnvelopeText(message.content))
+                                ? { verbatim: true }
+                                : {}),
                         }));
                         produced.push(...entries);
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
@@ -1920,6 +1974,7 @@ export class TurnEngine {
                             ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),
                             ...(info.status === undefined ? {} : { status: info.status }),
                             ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
+                            ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
                         });
                         this.emit({
                             type: 'usage',
@@ -1986,16 +2041,21 @@ export class TurnEngine {
                                     turnId: turn.turnId,
                                     force: true,
                                     origin: 'auto',
+                                    reason: '上下文超窗（provider 拒绝：context/overflow）',
+                                    source: 'turn-engine',
                                 });
                             } finally {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
-                                postCompactInstruction = selfcheckInstruction(
-                                    this.budgetWith({}).keepTurns,
-                                    compressed.dropped,
-                                    'auto',
+                                this.appendSelfcheckNote(
+                                    selfcheckInstruction(
+                                        this.budgetWith({}).keepTurns,
+                                        compressed.dropped,
+                                        'auto',
+                                        this.deps.chatId,
+                                    ),
                                 );
                             }
                         }
@@ -2176,6 +2236,7 @@ export class TurnEngine {
                     text: text.trim(),
                     failed: endReason.type === 'error' || endReason.type === 'unknown',
                     endReason,
+                    ...(loopTurn ? { loop: true } : {}),
                     startedAt,
                     endedAt,
                     // **实际生效**的模型键 —— 必须走 `effectiveModelKey()`，不能直接写 `this.modelKey`：
@@ -2259,6 +2320,10 @@ export class TurnEngine {
         noSummary?: boolean;
         /** 谁发起的：`auto` = 轮首水位 / 超窗自救；缺省 `manual`（面板 / compress 工具） */
         origin?: 'auto' | 'manual';
+        /** 自动压缩的原因（写进结论卡的 reason）；手动不给 */
+        reason?: string;
+        /** 触发这次自动压缩的模块名（写进结论卡的 source，如 `turn-engine` / `context-guard`） */
+        source?: string;
         signal?: AbortSignal;
     }): Promise<CompactEvent | null> {
         const budget = options.budget ?? this.budgetWith({});
@@ -2367,6 +2432,8 @@ export class TurnEngine {
             at: Date.now(),
             strategy: compactor.name,
             origin: options.origin ?? 'manual',
+            ...(options.reason === undefined ? {} : { reason: options.reason }),
+            ...(options.source === undefined ? {} : { source: options.source }),
             turn: options.turn,
             turnId: options.turnId,
             durationMs: Date.now() - startedAt,
@@ -2447,6 +2514,25 @@ export class TurnEngine {
     }
 
     /**
+     * 自动压缩刚压完：把「八维自查指令」作为一条 `notify.compact` 信封**钉进 transcript**。
+     *
+     * 以前它只插在「刚压完的那一轮」的请求里（一次性 `postCompactEntries`），下一轮就没了 ——
+     * 于是每次压缩后下一轮的消息列表都在同一位置少一条 → 缓存前缀断掉、又没有 reset 记录 →
+     * 成本归因误判成「我们破坏缓存（self）」（2026-12-19 实测：turn 4 s0 归因 self、多付 $0.003）。
+     * 现在它与折叠说明一样随历史保留（`origin: 'note'`）：下次压缩时一起被裁掉，要找回状态
+     * 再发新的自查指令。
+     */
+    private appendSelfcheckNote(text: string): void {
+        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
+        this.transcript.push({
+            message: { role: 'user', content: userEnvelope(envelope) },
+            origin: 'note',
+            // 结构化信封跟着走：重启 re-load 时靠它判断「已升级」而不重包（见构造函数 legacy 升级）
+            envelope,
+        });
+    }
+
+    /**
      * 压缩说明只保留一条，且始终在最前面；后续摘要由策略基于旧说明重新生成。
      *
      * 说明条**也是信封**（a1：模型收到的每条 user 消息都是合法 YAML）：
@@ -2464,12 +2550,12 @@ export class TurnEngine {
         const text = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
+        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
         this.transcript.unshift({
-            message: {
-                role: 'user',
-                content: userEnvelope({ notify: [{ kind: 'compact', summary: text }] }),
-            },
+            message: { role: 'user', content: userEnvelope(envelope) },
             origin: 'note',
+            // 同上：结构化信封存一份——重启后不得被 legacy 升级重包（2026-12-19 真 bug）
+            envelope,
             // **总是**写（空串也算“这条说明里没有摘要”）：缺键表示老快照，那才走正文剪裁。
             summary: body,
         });
@@ -2639,7 +2725,7 @@ function collapsedHint(position?: CompactPosition): string {
             : from === to
               ? `（轮 ${String(from)}）`
               : `（轮 ${String(from)}–${String(to)}）`;
-    return `旧原文没丢${range}：run_code 调 api.chat.sessionHistory({ id, q }) 按关键词检索`;
+    return `旧原文没丢${range}：run_code 调 api.history.search({ q, filters: { chatId: id } }) 定位拿 ref → api.history.get({ ref }) 取原文（旧 api.chat.sessionHistory 仍可用）`;
 }
 
 /** 折叠说明的头部（label + 找回指引）；`applyCollapsedNote` 写、`compactEstimate` 估 token 共用同一份 */

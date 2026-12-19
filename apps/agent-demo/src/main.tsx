@@ -1,8 +1,9 @@
-// demo 的 web 入口：只依赖 @diy-agent/agent-* 的 api 包（AgentProvider + AgentChatShadcn +
-// CompactPanel + AgentTracePanel），外加可选的渲染扩展 @diy-agent/a2ui（注册 a2ui / mermaid 围栏渲染器）。
+// demo 的 web 入口：只依赖 @diy-agent/agent-* 的 api 包（AgentProvider + AgentChatWorkspace +
+// chat-view 的 ChatViewSurface：与主 app 同一份聊天渲染）。外加可选的渲染扩展 @diy-agent/a2ui
+// （注册 a2ui / mermaid 围栏渲染器）。
 //
-// 聊天主 view 核心能力演示：流式文本 / Markdown / 围栏 / reasoning / 工具 / ask 卡片 /
-// 执行步骤明细（AgentTracePanel）/ 上下文占用与压缩（CompactPanel + useAgent().compact）。
+// 数据适配 = AgentSnapshot/AgentItem --agentSnapshotToTimeline--> TimelineEntry[] + 最小 ChatViewPorts；
+// 聊天渲染树（消息 / 过程组 / 输入区）全部来自 @diy-agent/agent-ui-shadcn 的 chat-view。
 
 import './styles.css';
 
@@ -11,30 +12,96 @@ import { createRoot } from 'react-dom/client';
 
 import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '@diy-agent/a2ui';
 import { createHttpClient } from '@diy-agent/agent-client';
-import { AgentProvider, registerFenceRenderer, useAgent } from '@diy-agent/agent-ui';
+import { AgentProvider, registerFenceRenderer, useAgent, useAgentContext } from '@diy-agent/agent-ui';
 import {
     AgentChatWorkspace,
     AgentTracePanel,
+    BotAvatar as ShadcnBotAvatar,
+    ChatViewMarkdown,
+    ChatViewProvider,
+    ChatViewSurface,
     CompactPanel,
+    LiveStatusLine as SharedLiveStatusLine,
+    MessageAttachments as ShadcnMessageAttachments,
     ModelConfigChip,
     SkillList,
+    agentSnapshotToTimeline,
+    useComposerAttachments,
+    type ChatComposerAttachments,
+    type ChatViewPorts,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
-import { Slider } from '@diy-agent/ui-shadcn';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '@diy-agent/ui-shadcn';
 
 registerFenceRenderer(['a2ui', 'a2ui-json'], A2uiJsonFence);
 registerFenceRenderer('a2ui-express', A2uiExpressFence);
 registerFenceRenderer('mermaid', MermaidFence);
 
+/** demo 注册的两个 agent（服务端 DEMO_AGENTS 同名：每个 agent 有自己的会话、上下文与工作目录） */
+const DEMO_AGENTS = [
+    { id: 'default', name: '演示助手', botId: 'demo-bot', color: '#6366f1' },
+    { id: 'reviewer', name: '审阅助手', botId: 'demo-reviewer', color: '#0ea5e9' },
+] as const;
+/** 两条演示线程（同一 agent 下各是一份独立历史 / contextSession） */
+const DEMO_THREADS = [
+    { name: 'demo-a', label: '会话 A' },
+    { name: 'demo-b', label: '会话 B' },
+] as const;
+
 /** demo 的 @ 候选（与主 app 的 mentionCandidates 同形：id / name / color / isOwner） */
-const DEMO_MENTIONS = [{ id: 'demo-bot', name: '演示助手', color: '#6366f1', isOwner: true }] as const;
+const DEMO_MENTIONS = [
+    { id: 'demo-bot', name: '演示助手', color: '#6366f1', isOwner: true },
+    { id: 'demo-reviewer', name: '审阅助手', color: '#0ea5e9', isOwner: false },
+] as const;
+
+/** 运行中状态行：共享组件 + demo 会话状态的 progress 事实（retry 事件 runtime 暂不发） */
+function DemoLiveStatusLine(props: {
+    entry: Parameters<NonNullable<ChatViewPorts['LiveStatusLine']>>[0]['entry'];
+    chatId: string;
+    name?: string;
+    onStopBot?: (botId: string) => void;
+}): React.JSX.Element {
+    const { conversation } = useAgentContext();
+    const progress = conversation.progress;
+    return (
+        <SharedLiveStatusLine
+            {...props}
+            {...(progress === undefined ? {} : { progress: progress as never })}
+        />
+    );
+}
+
+/** demo 的最小端口：通用 Markdown（含注册的围栏渲染器）+ 附件 + 头像 + 运行状态行 */
+const DEMO_PORTS: ChatViewPorts = {
+    LiveStatusLine: DemoLiveStatusLine,
+    Markdown: ({ text, onFenceAction }) => (
+        <ChatViewMarkdown text={text} {...(onFenceAction === undefined ? {} : { onFenceAction })} />
+    ),
+    MessageAttachments: ({ refs, read, onOpenImage }) => (
+        <ShadcnMessageAttachments
+            refs={refs as never}
+            {...(read === undefined ? {} : { read: read as never })}
+            {...(onOpenImage === undefined ? {} : { onOpenImage })}
+        />
+    ),
+    BotAvatar: ({ author, size }) => (
+        <ShadcnBotAvatar
+            {...(author === undefined
+                ? {}
+                : { author: { id: author.id, name: author.name, color: author.color, role: author.role } })}
+            {...(size === undefined ? {} : { size })}
+        />
+    ),
+};
 
 function ChatWorkspace(): React.JSX.Element {
-    const { items, contextUsage, compact, model, models, setModel, skills, context, state } = useAgent();
+    const { items, running, liveTurn, contextUsage, compact, model, models, skills, context, state } = useAgent();
+    const agentContext = useAgentContext();
     const [compacting, setCompacting] = useState(false);
     const [keepTurns, setKeepTurns] = useState(2);
     const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
     const [mentioned, setMentioned] = useState<readonly string[]>([]);
+    const [draftText, setDraftText] = useState('');
     const selectOptions = useMemo<ModelSelectOption[]>(
         () =>
             models.map((option) => ({
@@ -64,97 +131,158 @@ function ChatWorkspace(): React.JSX.Element {
             setCompacting(false);
         }
     };
+
+    const currentAgent = DEMO_AGENTS.find((agent) => agent.id === agentContext.agentId) ?? DEMO_AGENTS[0];
+    const entries = useMemo(
+        () =>
+            agentSnapshotToTimeline(
+                { items, running },
+                {
+                    ...liveTurn,
+                    author: { id: currentAgent.botId, name: currentAgent.name, color: currentAgent.color, role: 'bot' },
+                },
+            ),
+        [items, running, liveTurn, currentAgent],
+    );
+    const upload = useMemo(() => {
+        const put = agentContext.client.putAttachment;
+        return put === undefined ? undefined : (input: Parameters<typeof put>[0]) => put(input);
+    }, [agentContext.client]);
+    const attachments = useComposerAttachments({
+        ...(upload === undefined ? {} : { putAttachment: upload }),
+        resetKey: agentContext.threadId,
+    });
+    const draft = useMemo(
+        () => ({
+            text: draftText,
+            setText: setDraftText,
+            // 与 legacy useDraft 同口径：比较要 trim（发送用的是 trim 后的正文）
+            clearIfMatches: (text: string) => {
+                setDraftText((prev) => (prev === text || prev.trim() === text ? '' : prev));
+            },
+        }),
+        [draftText],
+    );
+    const reportMentions = (text: string): void => {
+        setMentioned(DEMO_MENTIONS.filter((mention) => text.includes(`@${mention.name}`)).map((m) => m.name));
+    };
+
+    const composerExtras = (
+        <div className="flex flex-wrap items-center gap-1.5">
+            {mentioned.length > 0 ? (
+                <span
+                    data-mention-indicator
+                    className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                >
+                    发给：{mentioned.join('、')}
+                </span>
+            ) : null}
+            <CompactPanel
+                variant="popover"
+                side="up"
+                rows={
+                    contextUsage?.tokens === undefined
+                        ? []
+                        : [
+                              {
+                                  key: 'default',
+                                  tokens: contextUsage.tokens,
+                                  ...(contextUsage.windowTokens === undefined
+                                      ? {}
+                                      : { windowTokens: contextUsage.windowTokens }),
+                              },
+                          ]
+                }
+                tabs={[
+                    { id: 'recall', label: '找回记忆' },
+                    { id: 'summary', label: '摘要' },
+                    { id: 'reset', label: '清零' },
+                ]}
+                tab={ctxTab}
+                onTabChange={(value) =>
+                    setCtxTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
+                }
+                onRun={() => {
+                    void onRunCompact();
+                }}
+                runLabel="运行"
+                runDisabled={compacting}
+                runTitle={
+                    ctxTab !== 'reset'
+                        ? '按上面的设置压缩上下文'
+                        : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
+                }
+                busy={compacting}
+            >
+                {ctxTab !== 'reset' ? (
+                    <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+                        <div className="flex items-baseline justify-between">
+                            <span>
+                                保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
+                            </span>
+                            <span className="opacity-60">按轮次折叠更早消息</span>
+                        </div>
+                        <Slider
+                            min={0}
+                            max={10}
+                            step={1}
+                            value={keepTurns}
+                            onValueChange={(value) => {
+                                if (typeof value === 'number') setKeepTurns(value);
+                            }}
+                            aria-label="压缩时保留最近几轮"
+                        />
+                    </div>
+                ) : null}
+            </CompactPanel>
+            <ModelConfigChip
+                modelValue={currentModelKey}
+                modelLabel={selectedModel?.label ?? (currentModelKey || '未配置模型')}
+                effort={model?.reasoningEffort ?? ''}
+                efforts={efforts}
+                options={selectOptions}
+                onPickModel={(key) => {
+                    void agentContext.setModel({ modelKey: key });
+                }}
+                onChangeEffort={(effort) => {
+                    void agentContext.setModel({ reasoningEffort: effort });
+                }}
+                effortTitle="demo 机器人"
+                effortHint="demo 会话：模型与推理强度按线程保存；「缺省」= 不指定，交给模型/服务商。"
+            />
+        </div>
+    );
+
+    const chat = (
+        <ChatViewProvider ports={DEMO_PORTS}>
+            <ChatViewSurface
+                chatId={agentContext.threadId}
+                entries={entries}
+                onStopBot={() => {
+                    void agentContext.stop();
+                }}
+                composer={{
+                    running,
+                    extras: composerExtras,
+                    draft,
+                    skills,
+                    mentionCandidates: DEMO_MENTIONS,
+                    attachments: attachments as unknown as ChatComposerAttachments,
+                    placeholder: '问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）',
+                    send: (text, refs) => agentContext.send(text, refs as never),
+                    cancel: () => {
+                        void agentContext.stop();
+                    },
+                    reportMentions,
+                }}
+            />
+        </ChatViewProvider>
+    );
+
     return (
         <AgentChatWorkspace
-            placeholder="问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）"
-            skills={skills}
-            mentions={DEMO_MENTIONS}
-            onMentionsChange={setMentioned}
-            composerExtras={
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            {mentioned.length > 0 ? (
-                                <span
-                                    data-mention-indicator
-                                    className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-                                >
-                                    发给：{mentioned.join('、')}
-                                </span>
-                            ) : null}
-                            <CompactPanel
-                                variant="popover"
-                                side="up"
-                                rows={
-                                    contextUsage?.tokens === undefined
-                                        ? []
-                                        : [
-                                              {
-                                                  key: 'default',
-                                                  tokens: contextUsage.tokens,
-                                                  ...(contextUsage.windowTokens === undefined
-                                                      ? {}
-                                                      : { windowTokens: contextUsage.windowTokens }),
-                                              },
-                                          ]
-                                }
-                                tabs={[
-                                    { id: 'recall', label: '找回记忆' },
-                                    { id: 'summary', label: '摘要' },
-                                    { id: 'reset', label: '清零' },
-                                ]}
-                                tab={ctxTab}
-                                onTabChange={(value) =>
-                                    setCtxTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall')
-                                }
-                                onRun={() => {
-                                    void onRunCompact();
-                                }}
-                                runLabel="运行"
-                                runDisabled={compacting}
-                                runTitle={
-                                    ctxTab !== 'reset'
-                                        ? '按上面的设置压缩上下文'
-                                        : '彻底截断上下文：不摘要、不发自查指令、不叫醒 bot；下一轮从零开始'
-                                }
-                                busy={compacting}
-                            >
-                                {ctxTab !== 'reset' ? (
-                                    <div className="mt-2 space-y-2 text-xs text-muted-foreground">
-                                        <div className="flex items-baseline justify-between">
-                                            <span>
-                                                保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
-                                            </span>
-                                            <span className="opacity-60">按轮次折叠更早消息</span>
-                                        </div>
-                                        <Slider
-                                            min={0}
-                                            max={10}
-                                            step={1}
-                                            value={keepTurns}
-                                            onValueChange={(value) => {
-                                                if (typeof value === 'number') setKeepTurns(value);
-                                            }}
-                                            aria-label="压缩时保留最近几轮"
-                                        />
-                                    </div>
-                                ) : null}
-                            </CompactPanel>
-                            <ModelConfigChip
-                                modelValue={currentModelKey}
-                                modelLabel={selectedModel?.label ?? (currentModelKey || '未配置模型')}
-                                effort={model?.reasoningEffort ?? ''}
-                                efforts={efforts}
-                                options={selectOptions}
-                                onPickModel={(key) => {
-                                    void setModel({ modelKey: key });
-                                }}
-                                onChangeEffort={(effort) => {
-                                    void setModel({ reasoningEffort: effort });
-                                }}
-                                effortTitle="demo 机器人"
-                                effortHint="demo 会话：模型与推理强度按线程保存；「缺省」= 不指定，交给模型/服务商。"
-                            />
-                        </div>
-            }
+            className="min-h-0 flex-1"
+            chat={chat}
             side={[
                 { id: 'skills', title: '技能', content: <SkillList skills={skills} /> },
                 {
@@ -182,14 +310,59 @@ function ChatWorkspace(): React.JSX.Element {
 
 function Demo(): React.JSX.Element {
     const client = useMemo(() => createHttpClient({ baseUrl: '/api/agent' }), []);
+    const [agentId, setAgentId] = useState<string>('default');
+    const [threadName, setThreadName] = useState<string>('demo-a');
+    /** threadId 约定 `<agentId>/<会话名>`：thread 是会话地址，agent 是执行者 */
+    const threadId = `${agentId}/${threadName}`;
     return (
-        <div className="mx-auto flex min-h-screen max-w-4xl flex-col gap-3 p-6">
-            <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
+        // 固定视口高度 + overflow-hidden：聊天面（MessageScroller / flex-1 消息区）必须有**有界**高度；
+        // 以前是 min-h-screen（只给下限）→ 内层 flex-1 失效，MessageScroller 的 spacer 高度反馈循环
+        // 把内容区越撑越大（实测发送后 3s 就 6 万 px）→ 历史消息被刷到屏幕外。
+        <div className="mx-auto flex h-screen max-w-4xl flex-col gap-3 overflow-hidden p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
+                <div className="flex items-center gap-2">
+                    <Select
+                        items={DEMO_AGENTS.map((agent) => ({ value: agent.id, label: agent.name }))}
+                        value={agentId}
+                        onValueChange={(next) => setAgentId(String(next))}
+                    >
+                        <SelectTrigger size="sm" className="w-32" aria-label="选择 agent">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {DEMO_AGENTS.map((agent) => (
+                                <SelectItem key={agent.id} value={agent.id}>
+                                    {agent.name}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    <Select
+                        items={DEMO_THREADS.map((thread) => ({ value: thread.name, label: thread.label }))}
+                        value={threadName}
+                        onValueChange={(next) => setThreadName(String(next))}
+                    >
+                        <SelectTrigger size="sm" className="w-28" aria-label="选择会话">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {DEMO_THREADS.map((thread) => (
+                                <SelectItem key={thread.name} value={thread.name}>
+                                    {thread.label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
+            </div>
             <p className="text-sm text-muted-foreground">
                 只依赖 @diy-agent/agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn（a2ui 是可选渲染扩展）；
-                安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。可演示：流式文本、Markdown / a2ui 围栏、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能。
+                安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。聊天渲染与主 app 同一份 chat-view（ChatViewSurface）：
+                流式文本、Markdown / a2ui 围栏、过程组、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能；
+                多 agent / 多会话隔离（右上角切 agent 与会话，threadId = <span className="font-mono">{threadId}</span>）。
             </p>
-            <AgentProvider client={client} threadId="demo">
+            <AgentProvider key={`${agentId}:${threadName}`} client={client} threadId={threadId} agentId={agentId}>
                 <ChatWorkspace />
             </AgentProvider>
         </div>

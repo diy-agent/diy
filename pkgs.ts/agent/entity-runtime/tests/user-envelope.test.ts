@@ -10,6 +10,10 @@
 //   a4 · 机器事件（job-done / compact / 账本）走 notify，**不进 chat**
 //   a2 · 变量增量真的到得了请求体（有变化才注入、没变化不注入空段）
 
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { userEnvelope } from '@diy-agent/context/envelope';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { MockLanguageModelV3 } from 'ai/test';
@@ -397,5 +401,68 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         const deltaEntry = context.find((message) => JSON.stringify(message).includes('zz-vars.md'));
         expect(deltaEntry === undefined ? '' : String((deltaEntry as { content?: unknown }).content ?? '')).toBe(delta);
         expect(JSON.stringify(context)).not.toContain('system:legacy');
+    });
+
+    it('content 已是信封的条目（压缩说明 note / steering 用户消息）载入时不再套 system:legacy，字节不变', () => {
+        // 2026-12-19 真 bug：applyCollapsedNote / onStepTranscript 写出的条目没落 envelope，
+        // 重启后 legacy 升级把已是信封的 content 又包一层 chat: from system:legacy → 前缀断裂。
+        const h = makeChat({ reply: () => '好' });
+        const noteContent = 'notify:\n  - kind: compact\n    summary: 已折叠 3 条'; 
+        const steerContent = 'chat:\n  - from: human:我\n    text: 未验收的不要合main';
+        h.store.sessionJournal(FIXTURE_BOT.id).commit({
+            turn: 1,
+            collapsed: 3,
+            entries: [
+                { message: { role: 'user', content: noteContent }, origin: 'note', summary: '已折叠 3 条' },
+                { message: { role: 'user', content: steerContent }, origin: 'self' },
+            ],
+            logSeqs: {},
+        });
+        const restarted = h.rebuild();
+        const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
+        const texts = context.map((message) => {
+            const content = (message as { content?: unknown }).content;
+            return typeof content === 'string' ? content : '';
+        });
+        expect(texts).toContain(noteContent);
+        expect(texts).toContain(steerContent);
+        expect(JSON.stringify(context)).not.toContain('system:legacy');
+    });
+
+    it('透传（isEnvelopeText 命中）→ 记一条 known-reset legacy-unwrap，且不重复；裸文本升级不记', () => {
+        /*
+         * #141 / #137：修复把包错的 legacy 信封还原回原字节，相对上次请求是一次已发现换段
+         * → known-reset `legacy-unwrap`（不是 self bug）。不 reset ContextSession，只记记录；
+         * 每次 load 只记一次（resets 里已有 detail='legacy-unwrap' 就不重复加）。
+         */
+        const cwd = mkdtempSync(join(tmpdir(), 'legacy-unwrap-'));
+        const h = makeChat({ reply: () => '好', cwd });
+        const noteContent = 'notify:\n  - kind: compact\n    summary: 已折叠 3 条';
+        h.store.sessionJournal(FIXTURE_BOT.id).commit({
+            turn: 1,
+            collapsed: 3,
+            entries: [{ message: { role: 'user', content: noteContent }, origin: 'note', summary: '已折叠 3 条' }],
+            logSeqs: {},
+        });
+        const restarted = h.rebuild();
+        const resets1 = restarted.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
+        expect(resets1.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(1);
+        expect(resets1.at(-1)?.kind).toBe('reset');
+        // 再重建一次（同一个 store）：不重复加
+        const again = restarted.rebuild();
+        const resets2 = again.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
+        expect(resets2.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(1);
+
+        // 裸文本（legacy 升级真的包了一层）→ 不是「透传还原」，不该记 legacy-unwrap
+        const h2 = makeChat({ reply: () => '好', cwd });
+        h2.store.sessionJournal(FIXTURE_BOT.id).commit({
+            turn: 1,
+            collapsed: 0,
+            entries: [{ message: { role: 'user', content: '把导出修一下' }, origin: 'public', seq: 1, chat: h2.spec.id }],
+            logSeqs: {},
+        });
+        const r2 = h2.rebuild();
+        const resets3 = r2.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
+        expect(resets3.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(0);
     });
 });

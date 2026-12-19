@@ -9,6 +9,7 @@
 // 留档与回滚，读的一侧一律走这里；删文件的代码在 u258。
 import type { DatabaseSync } from 'node:sqlite';
 import type { TranscriptEntry } from '@diy-agent/agent';
+import { extractSessionText } from './history-text';
 import type { BotMessageKind } from './db';
 import type {
     CompactJournalDetail,
@@ -319,12 +320,12 @@ export function syncRowsToSnapshot(
  */
 export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionLog {
     const insert = db.prepare(
-        'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?)',
+        'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message, search_text) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?)',
     );
     const insertRequest = db.prepare(
-        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) ' +
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version) ' +
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     );
     /** bot 归哪个 chat（`agent_bots.domain_id`；老 fixture 没有这行时留空串） */
     const chatIdOf = (): string => {
@@ -364,6 +365,7 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 entry.seq ?? null,
                 Object.keys(meta).length === 0 ? null : JSON.stringify(meta),
                 JSON.stringify(entry.message ?? null),
+                extractSessionText(entry.message, true),
             );
         }
     };
@@ -408,6 +410,7 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 record.status ?? null,
                 record.finishReason ?? null,
                 now,
+                record.appVersion ?? null,
             );
             const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };
             writeBotSessionState(db, botId, { ...state, openUsage: addOpenUsage(state.openUsage, record) });

@@ -50,3 +50,4 @@ export * from './components/ui/code-block';
 export * from './components/ui/textarea';
 export * from './components/ui/trace';
 export * from './components/ui/tooltip';
+export * from './components/media-zoom';

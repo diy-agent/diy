@@ -210,6 +210,19 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         expect(req.bodyTexts.some((text) => text.includes('已折叠'))).toBe(true);
         expect(req.bodyTexts.some((text) => text.includes('第一句'))).toBe(false);
         expect(s.resets().at(-1)?.kind).toBe('uncontrolled-change');
+        // 自动压缩结论卡带上了「为何压 / 来源模块」（u20 2026-12-19）
+        const notice = s.h
+            .items()
+            .find(
+                (item) =>
+                    item.type === 'notice' &&
+                    (item.data as { kind?: unknown } | undefined)?.kind === 'compact-result',
+            );
+        const compact = (notice?.data as { compact?: { auto?: boolean; reason?: string; source?: string } })
+            ?.compact;
+        expect(compact?.auto).toBe(true);
+        expect(compact?.reason).toContain('chaos: uncontrolled');
+        expect(compact?.source).toBe('bot-runtime');
     });
 
     it('未检出的前缀破坏：system 被改了、但没有任何 reset 记录（成本归因应判 bug）', async () => {
@@ -220,6 +233,18 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         await s.say('第二句');
         expect(s.lastRequest().system).toContain('# chaos: undetected-prefix-break');
         expect(s.resets().length).toBe(resetsBefore);
+    });
+
+    it('未检出的前缀破坏不被面板估算偷吃（compactEstimate / nextRequestEstimate 纯读）', async () => {
+        const s = await openScenario();
+        await s.say('第一句');
+        s.faults.breakNextRequest();
+        // 打开面板 / 刷新上下文预估：都不应消费这次 one-shot（2026-12-19 用户 report）
+        s.h.chat.compactEstimate(BOT_A.id);
+        await s.h.chat.nextRequestEstimate();
+        s.h.chat.compactEstimate(BOT_A.id);
+        await s.say('第二句');
+        expect(s.lastRequest().system).toContain('# chaos: undetected-prefix-break');
     });
 
     it('切换呈现策略 = 换段（strategy-changed + known reset），内容落到新位置', async () => {

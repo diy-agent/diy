@@ -162,6 +162,10 @@ export const AssembleGlobalsSchema = z.object({
             'code API 清单（RPC 方法，**随契约动态生成**）：run_code 里 `api.<路径>({...})` 调；' +
                 '说明 / 参数 / 返回看 `apiHelp("域")` 或 `apiHelp("域.方法")`；全量 `apiHelp()`',
         ),
+    history: z
+        .string()
+        .optional()
+        .describe('历史检索指南（10 条固定指令，RFC v2 §11）：找历史先 overview → search → get → related；无结果看 coverage'),
     /**
      * 模版节的**渲染结果**（144「模版即节点」方向的第一步）。
      *
@@ -376,6 +380,24 @@ export const AssembleGlobalsSchema = z.object({
         })
         .optional()
         .describe('需求账本汇总（counts + hint）；全量需求在 batches 里。空账本且无 hint 则整节缺席'),
+    /**
+     * **对话模式开关**（2026-12-19）：普通对话 / Loop 模式。
+     *
+     * `loop_report` 工具**常驻工具表**（不随模式增删，否则工具指纹变了会触发自动换段压缩），
+     * 能不能调用看这里：`enabled: true`（当前在循环轮里）才允许，`false` 调用会报错。
+     */
+    loop: z
+        .object({
+            mode: z.enum(['normal', 'loop']).describe('房间对话模式：normal = 普通对话；loop = Loop 模式（自主循环）'),
+            enabled: z
+                .boolean()
+                .describe('开关：true = 当前在循环轮里，允许调用 loop_report；false = 不允许（调用会报错）'),
+        })
+        .optional()
+        .describe(
+            '对话模式（普通 / Loop）：loop_report 的调用开关。loop_report 工具常驻（不随模式增删，避免触发压缩）；' +
+                '只有 enabled=true 才允许调用，false 调用会报错',
+        ),
     chat: z
         .object({
             members: z

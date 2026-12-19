@@ -75,6 +75,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'flow-specs': '1ca814e782130a19', /* 056-flow-specs.ts */
     'flow-state': '30fafddbb4135011', /* 052-flow-state.ts */
     'fold-bots': 'c2da4d530e84a40c', /* 014-fold-bots.ts */
+    'history-index': '39b170eb9c0e4a2e', /* 128-history-index.ts */
     'index-and-context-usage': 'f01b4849110ab265', /* 124-index-and-context-usage.ts */
     'item-id-index': '292d6b8b220832dc', /* 022-item-id-index.ts */
     'journal-kind': 'b7d7eb5670900756', /* 087-journal-kind.ts */
@@ -108,6 +109,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-facts': '5698b3a26142b33c', /* 020-turn-facts.ts */
     'turn-model': '6043007339b9814e', /* 054-turn-model.ts */
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
+    'turn-request-app-version': '52b68f60352bf0b1', /* 127-turn-request-app-version.ts */
     'turn-request-facts': '87b25d94d1eafb51', /* 121-turn-request-facts.ts */
     'turn-requests': '2f17c494c120463d', /* 117-turn-requests.ts */
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */

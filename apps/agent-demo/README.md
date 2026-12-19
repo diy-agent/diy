@@ -4,12 +4,24 @@
 `agent-ui-shadcn`），外加可选渲染扩展 `@diy-agent/a2ui`（注册 a2ui / mermaid 围栏渲染器）；不依赖 diy2 的任何域包
 （task / unit / 账本）与 sqlite：
 
-- `server.ts`：`createAgentRuntime` + `createSafeAgent`（安全模式：内存 store、无 sqlite、宿主注入工具）
-  + `createAgentRuntimeHandler`（`GET /api/agent/snapshot?threadId=`、`POST /api/agent/command` → NDJSON 流）
+- `server.ts`：`createAgentService`（runtime + handler 一把装配）+ `createSafeAgent`（安全模式：内存 store、
+  无 sqlite、宿主注入工具）
+  - handler 路由：`GET /api/agent/snapshot?threadId=`、`POST /api/agent/command` → NDJSON 流
+  - node:http 挂载：`createNodeHandler`（`@diy-agent/agent-runtime`）—— WHATWG handler ↔ node `IncomingMessage`/
+    `ServerResponse` 适配（流式写回 + 背压；client 断开 → abort `Request.signal` + cancel reader → 退订 → abort run）；
+    demo 自己的域校验（threadId 前缀 / agentId 一致 / body JSON）留在 WHATWG 层，不进适配器
+  - 两个 agent：`default`（演示助手）/ `reviewer`（审阅助手）—— 各自定义身份 / 工作目录 / 工具
+  - 工作目录（按 agent 隔离）：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）/
+    `DEMO_WORKDIR_REVIEWER`（缺省 `run/agent-demo/workspace-reviewer`）
+  - 线程级上下文：`contextSession` 按（agent, threadId）各一份（不再是模块级全局共享）；每线程独立的
+    YAML 信封与步间增量
+  - threadId 约定 `<agentId>/<会话名>`（无前缀 = `default`）：前缀决定 agent 归属（不认识的前缀 → 400），
+    请求里的 `agentId` 必须与之一致（缺省补齐，不一致 400）
+  - 同一 threadId 单写者：已有轮在跑时再发 `user.message` 会被拒绝（等它结束或先 `run.cancel`）
   - 工具：`read` / `write` / `edit`（`@diy-agent/tools` 的 `buildTools`）+ `bash`/`pwsh`（`makeShellTool`）+ `now` / `echo`
-  - 工作目录：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）
   - 系统提示带 A2UI 1.0 围栏说明（`a2ui` / `a2ui-express` / `mermaid`）
-- `src/main.tsx`：`createHttpClient` + `<AgentProvider>`（`AgentChatShadcn` + 侧栏 `CompactPanel` / `AgentTracePanel`）
+- `src/main.tsx`：`createHttpClient` + `<AgentProvider>`（`AgentChatWorkspace` + 侧栏 `CompactPanel` /
+  `AgentTracePanel`）；右上角可切 agent 与会话（对应 `threadId = <agentId>/<会话名>`，切换即重挂 Provider）
 - 存储策略（`storeConfig` / `modelStoreConfig`，可插拔）：
   - 线程 store：`DEMO_STORE=memory`（缺省）/ `file`（`DEMO_STORE_DIR`，缺省 `run/agent-demo/store`）
   - 模型 store：`DEMO_MODEL_STORE=file`（缺省 = 读 model.yaml）/ `static`（宿主注入）

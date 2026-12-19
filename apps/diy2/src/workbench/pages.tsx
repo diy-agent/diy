@@ -3,12 +3,14 @@
 // 这里只有**内容区**：导航不进模板 —— 它是全局层（跨页类型共享宽度与收起），住在
 // App.tsx 的壳里。页模板回答的是「这一页除了导航还有什么、各自在哪、多大」。
 //
-// 区域一律用**概念 id** 声明（`conversation` / `detail` / `assets` / `diag`），`slot` 只说位置。
+// 区域一律用**概念 id** 声明（`conversation` / `detail` / `diag`），`slot` 只说位置。
 // 所以「把详情从左侧挪到右侧」= 改一个 `slot`，插在 `detail` 里的 view 一行都不用动。
 //
-// 页模板的差别只有一处：任务页多一个「资产」区（这一轮聊出来的东西）。这足够说明
-// 「骨架按页类型定」—— 同一个区域 id 在别的页里可能根本不存在（assets 在项目页没有），
-// 所以折叠入口只能长在区域自己身上：不存在的区域没有条可收，也不该有开关。
+// 骨架按页类型定：同一个区域 id 在别的页里未必存在（这一页没有就没有条可收），
+// 所以折叠入口只能长在区域自己身上 —— 不存在的区域没有条可收，也不该有开关。
+//
+// 2026-12-19 用户裁：任务页右侧的「会话资产（资产）」区删掉 —— 它是**预留的空态**
+// （agent 侧还没有资产协议），白占一列宽度；以后真有产出协议再加回来。
 //
 // 第三个模板 `generic` 兜的不是「以后再说」，而是一个**安全边界**：`Chat.type` 是开放
 // 字符串（`stock` 之类都可能出现），没有它时未知类型会掉进任务页。
@@ -69,13 +71,11 @@ const taskPage = definePage({
     type: 'task',
     title: '任务',
     center: conversation(),
-    // 三块附件：详情（左）/ 资产（右）/ 诊断（下）
+    // 两块附件：目标（左）/ 诊断（下）
     sides: [
         // 2026-12-16 u23：任务页不再有「任务详情」，左栏只剩目标（批次账本）；
         // 源码开关挂在区域标题栏右端（视图内部不再占一行）
         area('detail', { slot: 'left', title: '目标', size: 320, min: 240, bar: <RequirementSourceToggle /> }),
-        // 右侧 viewset：只放资产（工作流列表 2026-12-06 挪回左栏，见 `task-workflows` 的注释）
-        area('assets', { slot: 'right', title: '产出', size: 340, min: 260 }),
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
 });
@@ -87,13 +87,11 @@ export const projectPage = definePage({
     sides: [
         area('detail', { slot: 'left', title: '项目信息', size: 320, min: 240 }),
         /*
-         * 项目页**没有** `assets` 区（2026-12-06）。
+         * 项目页**没有**右侧区（2026-12-06）。
          *
          * 它原先存在的唯一理由就是装工作流列表（2026-12-05 项目也能起 run，「没有落点」）；
          * 那个 view 现在住左栏（`task-workflows` 在两个页里都是 `detail`），右侧就空了 ——
          * 一块**没有任何 view 的区域**会渲染成永远的空白列，还会白占宽度。
-         * 项目页将来真有「产出」类的东西，再把这块加回来（`AREA_SLOTS` 里那颗开关本来
-         * 就允许给「这一页没有」留灰按钮）。
          */
         area('diag', { slot: 'bottom', title: '诊断', size: 200, min: 120, initial: 'collapsed' }),
     ],
@@ -190,7 +188,7 @@ function openCompactSettings(): void {
 // ── 视图 ────────────────────────────────────────────────────────────────────────
 
 /**
- * 对话：只留主区。导航 / 详情 / 资产各归自己的区域 —— 一个布局只该有一个真源。
+ * 对话：只留主区。导航 / 详情 / 诊断各归自己的区域 —— 一个布局只该有一个真源。
  *
  * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
@@ -397,25 +395,6 @@ function DetailArea() {
     return <InfoCard chat={chat} />;
 }
 
-/**
- * 会话资产（**预留**）。
- *
- * agent 侧还没有「资产」这一层（工具产出全在会话流水里），所以现在只有空态。
- * 位置先定下来，等有了产出协议（写哪、怎么列）再填内容 —— 省得以后又挪一次骨架。
- */
-function AssetsArea() {
-    return (
-        <div className="wb-info">
-            <div className="wb-info-title">会话资产</div>
-            <div className="wb-empty">（暂无）</div>
-            <p className="wb-hint">
-                这一栏留给<b>会话生成的资产文件</b>：代码片段、报告、截图、导出件… 数据源还没接 （agent
-                侧尚无「资产」协议），位置先定。
-            </p>
-        </div>
-    );
-}
-
 /** 诊断：这一页是谁、区域怎么开、偏好在哪 —— 排错时第一眼要看的东西 */
 function DiagArea() {
     const api = useWb();
@@ -469,7 +448,7 @@ function GuideArea() {
                 </li>
                 <li>
                     <b>区域的身份是概念 id，不是方位</b>：插 view / 接插件一律按 id（<code>detail</code>、
-                    <code>assets</code>…），不按 <code>left</code> 这样的位置 —— 位置会变，概念不会。
+                    <code>diag</code>…），不按 <code>left</code> 这样的位置 —— 位置会变，概念不会。
                 </li>
                 <li>
                     <b>视图不可关闭、不可搬</b>：它声明自己在哪个区域的哪，就只在那儿。
@@ -560,12 +539,6 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <NextRequestBody />,
-    }),
-    defineView({
-        id: 'assets',
-        title: '资产',
-        placement: { task: { area: 'assets' } },
-        render: () => <AssetsArea />,
     }),
     defineView({
         id: 'diag',

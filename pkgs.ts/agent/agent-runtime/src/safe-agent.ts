@@ -14,13 +14,18 @@ import { z } from 'zod';
 import {
     identityContextOf,
     promptOf,
+    progressPolicyFromStall,
+    ProgressBroadcast,
+    ProgressWatch,
     runAgent,
+    stallTimeoutsFromEnv,
     type AgentEvent as CoreAgentEvent,
     type Author,
     type Bot,
     type ToolsHint,
 } from '@diy-agent/agent';
-import { contextWindowOf } from '@diy-agent/model-runtime';
+import { costOf } from '@diy-agent/llm-provider/cost';
+import { contextWindowOf, effectiveModelKeyOf, modelRatesOf } from '@diy-agent/model-runtime';
 
 import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
 
@@ -50,8 +55,8 @@ export interface SafeAgentOptions {
     stallTimeouts?: { firstMs: number; idleMs: number; toolMs: number };
     /** 可选技能源：提供 `skill` 工具，并把技能索引 / 本轮引用的正文注入上下文 */
     skills?: AgentSkillProvider;
-    /** 可选结构化上下文会话（YAML 信封 + 每步 vars 增量） */
-    contextSession?: AgentContextSession;
+    /** 可选结构化上下文会话（YAML 信封 + 每步 vars 增量）；按 threadId 取（工厂）= 线程级隔离 */
+    contextSession?: AgentContextSession | ((threadId: string) => AgentContextSession | undefined);
 }
 
 const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
@@ -115,6 +120,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                     if (input.signal.aborted) controller.abort();
                     else input.signal.addEventListener('abort', onAbort);
 
+                    let progressTimer: ReturnType<typeof setInterval> | undefined;
                     void (async () => {
                         try {
                             const cmd = input.command;
@@ -124,10 +130,13 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             }
                             const messages = historyMessages(input.history);
                             messages.push({ role: 'user', content: promptOf({ text: cmd.text, author: human }) });
+                            /** 线程级上下文会话：传工厂 = 每线程一份（不共享 step/commit 状态） */
+                            const contextSession =
+                                typeof options.contextSession === 'function'
+                                    ? options.contextSession(input.threadId)
+                                    : options.contextSession;
                             const systemContext =
-                                options.contextSession !== undefined
-                                    ? options.contextSession.system()
-                                    : identityContextOf(bot);
+                                contextSession !== undefined ? contextSession.system() : identityContextOf(bot);
                             /** 技能索引 + 本轮 `/skill:<名>` 引用的正文 → 注入 systemNote */
                             const skillIndex =
                                 options.skills === undefined
@@ -182,6 +191,37 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const modelKey = input.model?.modelKey ?? options.modelKey ?? bot.modelKey;
                             const reasoningEffort = input.model?.reasoningEffort;
                             const windowTokens = contextWindowOf(modelKey);
+                            // 空串 = 跟随数据根缺省模型：算钱 / 事件里的模型键都按实际生效的那个
+                            const effectiveModelKey = effectiveModelKeyOf(modelKey) ?? modelKey;
+                            // 轮内进展事实（与 diy2 同一套 ProgressWatch / ProgressBroadcast）：
+                            // 只在事实变了时发（awaiting / alive / stage），UI 拿 idleMs 自走。
+                            // 档位阈值与看门狗同一套 stallTimeouts（否则自定义超时下界面档位不匹配）。
+                            const stallTimeouts = options.stallTimeouts ?? stallTimeoutsFromEnv();
+                            const progressPolicy = progressPolicyFromStall(stallTimeouts);
+                            const watch = new ProgressWatch({ policy: progressPolicy });
+                            watch.start(input.runId);
+                            const broadcast = new ProgressBroadcast(progressPolicy);
+                            const emitProgress = (): void => {
+                                const fact = watch.fact();
+                                if (fact === undefined) return;
+                                const stage = broadcast.shouldSend(fact);
+                                if (stage === null) return;
+                                observer.next?.({
+                                    type: 'progress',
+                                    runId: input.runId,
+                                    botId: bot.id,
+                                    awaiting: fact.awaiting,
+                                    step: fact.step,
+                                    ...(fact.toolStartedAt === undefined ? {} : { toolStartedAt: fact.toolStartedAt }),
+                                    idleMs: fact.idleMs,
+                                    alive: fact.alive,
+                                    stage,
+                                });
+                            };
+                            // 轮内每步用量 + 金额（与 diy2 的 turn.usage 同形：usage = 本步，running = 累计）
+                            const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+                            let turnRequests = 0;
+                            let turnCost: number | undefined;
                             const events = runAgent({
                                 bot,
                                 modelKey,
@@ -190,17 +230,17 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
                                 ...(systemContext === undefined ? {} : { systemContext }),
                                 ...(systemNote === '' ? {} : { systemNote }),
-                                ...(options.contextSession === undefined
+                                ...(contextSession === undefined
                                     ? {}
                                     : {
-                                          takeDelta: () => options.contextSession!.step(),
-                                          commitDelta: () => options.contextSession!.commit(),
+                                          takeDelta: () => contextSession.step(),
+                                          commitDelta: () => contextSession.commit(),
                                       }),
                                 ...(tools === undefined ? {} : { tools }),
                                 ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
                                 ...(options.model === undefined ? {} : { model: options.model }),
                                 ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
-                                ...(options.stallTimeouts === undefined ? {} : { stallTimeouts: options.stallTimeouts }),
+                                stallTimeouts,
                                 onContextUsage: (usage) => {
                                     observer.next?.({
                                         type: 'context.usage',
@@ -210,6 +250,47 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     });
                                 },
                                 onStepUsage: (info) => {
+                                    const stepUsage = {
+                                        inputTokens: info.usage.inputTokens,
+                                        outputTokens: info.usage.outputTokens,
+                                        ...(info.usage.cacheReadTokens === undefined
+                                            ? {}
+                                            : { cacheReadTokens: info.usage.cacheReadTokens }),
+                                        ...(info.usage.cacheWriteTokens === undefined
+                                            ? {}
+                                            : { cacheWriteTokens: info.usage.cacheWriteTokens }),
+                                    };
+                                    // 累计用量（失败 / 中断前已跑完的步也算）
+                                    turnUsage.inputTokens += stepUsage.inputTokens;
+                                    turnUsage.outputTokens += stepUsage.outputTokens;
+                                    turnUsage.cacheReadTokens += info.usage.cacheReadTokens ?? 0;
+                                    turnUsage.cacheWriteTokens += info.usage.cacheWriteTokens ?? 0;
+                                    turnRequests += 1;
+                                    // 价目按这一步实际用的模型键查（每步可能换模型）
+                                    const stepModelKey = info.modelKey === '' ? effectiveModelKey : info.modelKey;
+                                    const rates = modelRatesOf(stepModelKey);
+                                    const stepCost = costOf(
+                                        rates?.cost,
+                                        stepUsage,
+                                        rates === undefined
+                                            ? undefined
+                                            : { providerId: rates.providerId, modelId: rates.modelId, at: new Date() },
+                                    );
+                                    if (stepCost !== undefined) turnCost = (turnCost ?? 0) + stepCost;
+                                    observer.next?.({
+                                        type: 'turn.usage',
+                                        runId: input.runId,
+                                        botId: bot.id,
+                                        step: info.step + 1,
+                                        ...(stepModelKey === '' ? {} : { modelKey: stepModelKey }),
+                                        usage: stepUsage,
+                                        ...(stepCost === undefined ? {} : { cost: stepCost }),
+                                        running: {
+                                            usage: { ...turnUsage },
+                                            ...(turnCost === undefined ? {} : { cost: turnCost }),
+                                            requests: turnRequests,
+                                        },
+                                    });
                                     steps.push({
                                         step: info.step,
                                         ...(info.modelKey === '' ? {} : { modelKey: info.modelKey }),
@@ -229,7 +310,12 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     });
                                 },
                             });
+                            // 初始进展（等首包）+ 1s 心跳：事实变了才发（Broadcast 自己节流）
+                            emitProgress();
+                            progressTimer = setInterval(emitProgress, 1000);
                             for await (const event of events) {
+                                watch.apply(event);
+                                emitProgress();
                                 const mapped = mapCoreEvent(event, input.runId);
                                 if (mapped !== undefined) observer.next?.(mapped);
                             }
@@ -253,6 +339,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             }
                             observer.error?.(error);
                         } finally {
+                            if (progressTimer !== undefined) clearInterval(progressTimer);
                             input.signal.removeEventListener('abort', onAbort);
                         }
                     })();

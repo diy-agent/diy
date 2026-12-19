@@ -255,6 +255,18 @@ export interface CompactEvent {
      * 「自动压缩和手工压缩 UI 一致」），否则自动压了历史却什么都没显示。
      */
     origin?: 'auto' | 'manual';
+    /**
+     * **为什么压**（自动压缩的来源说明；2026-12-19 用户：自动压缩要看得到原因与来源）：
+     * 人话一句（「轮首水位到触发线」/「上下文超窗」/「工具定义变了（AI SDK 拼进请求前缀…）」）。
+     * 手动 / compress 工具不给（缺省）。
+     */
+    reason?: string;
+    /**
+     * 触发这次压缩的**模块名**（自动压缩才有）：`turn-engine`（轮首水位 / 超窗自救）/
+     * `context-guard`（轮内水位）/ `bot-runtime`（不可控前缀变更）……
+     * 自动压缩结论卡与账本用它回答「谁干的」。
+     */
+    source?: string;
     durationMs: number;
     budget: CompactionBudget;
     before: { entries: number; chars: number; tokens: number };
@@ -852,10 +864,21 @@ export function selfcheckInstruction(
     keepTurns: number,
     dropped: number,
     trigger: 'manual' | 'auto' = 'manual',
+    /** 本房间 id：直接写进指令里（2026-12-19 u44）—— 不写的话 bot 会写 `vars.chat.chatId`，
+     * 而 `run_code` 里根本没有 `vars` 变量（lab 实测 ReferenceError）。 */
+    chatId?: string,
 ): string {
     // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
-    // 把摘要模板的八个维度拿过来当「自查清单」，只是获取方式从「回忆原对话」换成
-    // 「拿工具去查」（journal / git / 文件）——摘要的精华是那套维度，不是那段文字。
+    // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
+    //
+    // 2026-12-19（u41/u42，lab 实测一段自查）：
+    // ① 需求账本 / 批次 / 日志已经每轮动态挂在上下文（vars.requirements / vars.batches /
+    //    vars.journal）—— 原句提示「任务日志 journal / 计划与任务树」，bot 于是连调
+    //    requirements.list / batch.list 好几步，读回来的东西它本来就有；
+    // ② 原来只写了一句「原文没丢，可调 history.*」，不是硬性步骤 —— 实测 bot 一次都没调过
+    //    history.*，最后那份「恢复出来的状态」全凭上下文印象。现在把「先拉回最近历史原文」
+    //    写成第一步（必做），并写明至少要拿到最后一条用户消息 + 最后一条 bot 结论（最后一步 text）。
+    const idLiteral = chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`;
     return [
         trigger === 'auto'
             ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
@@ -863,9 +886,16 @@ export function selfcheckInstruction(
             : `[压缩已完成] 系统指令：用户点了「压缩」，这次**不生成摘要** —— 较老的历史已经折叠掉了` +
                   `（折叠 ${dropped} 条，按设置的保留轮次压的），你不需要再压缩。`,
         '',
-        '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了；用工具查：',
-        '任务日志 journal / git status / git log / 关键文件现状 / 计划与任务树——按本任务实际需要选）。',
-        '被折叠的旧对话**原文还在会话日志里**：run_code 调 `api.chat.sessionHistory({ id, q })` 可按关键词 / 轮号 / seq 搜回片段（id = 本房间 id），别只凭印象猜。',
+        '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
+        '',
+        '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（直接回发给 LLM 的消息正文，不是元数据）：',
+        `1. \`run_code\` 调 \`api.history.messages({ id: ${idLiteral}, turns: 2 })\` —— 回最近两轮发给模型的对话正文（人的话 + bot 结论，纯文本）：**至少看清最后一条用户消息 + 最后一条 bot 结论（最后一步的 text）**；`,
+        `   要思考 / 工具调用与结果加 \`include: ['reasoning','tools']\`；更早的轮次把 \`turns\` 调大（≤5），或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文。`,
+        '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
+        '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
+        '',
+        '**已经在上下文里动态挂载的东西，别再去查一遍**：需求账本 `vars.requirements`、批次 `vars.batches`（含 plan / memo / todos）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `requirements.list` / `batch.list` / `journal.list` 重读**（只有缺已收批这类数据时才用）。',
+        '其余按需用工具补：`git status` / `git log` / 关键文件现状。',
         '按下面八个维度逐项确认，找不到的写「未知」，不要编：',
         '- 目标：用户要达成什么',
         '- 当前聚焦：现在做哪一项（带编号/标题）、为什么是它、停在哪种判断上',
@@ -881,7 +911,8 @@ export function selfcheckInstruction(
                   '也不要因为要交代而停下来）。核完**直接从下一步动作接着干**：该跑的命令、该改的文件、该验的东西，接着做。',
               ]
             : [
-                  '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**）；',
+                  '把找回的关键事实用要点记在正文里（**路径、命令、错误串、标识符原样保留**），',
+                  '并且要写进拉回来的「最后一条用户消息 + 最后一条 bot 结论」（没写 = 没拉）；',
                   '只记接手用得上的，不要抄文件全文。',
               ]),
         '',

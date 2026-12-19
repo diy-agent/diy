@@ -4,14 +4,17 @@
 //   · LoopPolicy（可换的任务规则）决定「下一轮做什么 / 停 / 阻塞」；
 //   · Host（entity-runtime）负责执行、持久化、恢复、**强制约束**（轮次上限/预算/人工插话）。
 //
-// 关键取舍（2026-12-18 评审）：模型只能报告**事实**，不能宣布「我完成了」跳过阶段：
-// `LoopResult.status` 只有 `continue` / `blocked`；「做完了」是 `output` 里的结构化事实
-// （如 `verdict: 'pass'` / `delivered: true`），由 Policy 判定是否真的完成。
+// 关键取舍（2026-12-18 评审）：有固定流程的 Policy（如 dev-review）里模型只能报告**事实**，
+// 不能宣布「我完成了」跳过阶段：`LoopResult.status` 里的 `complete` 仅在 Policy 声明
+// `allowModelComplete: true`（开放循环）时才直接结束；否则交给 `policy.next` 判。
 
 /** 一轮结束前模型通过 `loop_report` 工具提交的结构化结果 */
 export interface LoopResult {
-    /** `continue` = 本轮报完（下一步由 Policy 定）；`blocked` = 卡住，停 loop 等人 */
-    status: 'continue' | 'blocked';
+    /**
+     * `continue` = 本轮报完（下一步由 Policy 定）；`complete` = 模型认为已完成（仅 `allowModelComplete` 的 Policy 认）；
+     * `blocked` = 卡住 / 需人决定，停 loop 等人
+     */
+    status: 'continue' | 'complete' | 'blocked';
     /** 一句话小结（给人看 + policy 阻塞原因） */
     summary: string;
     /** 策略自定义的结构化事实（如 `{ verdict: 'pass' }` / `{ delivered: true }`） */
@@ -35,6 +38,16 @@ export interface LoopPolicy<State = unknown> {
     id: string;
     /** 连续自动推进的轮次上限（Host 也按它做硬约束） */
     maxRounds: number;
+    /**
+     * 是否允许模型用 `loop_report status='complete'` 直接结束循环（缺省 false = 完成权在 Policy，
+     * 同 dev-review）；开放循环（open-loop）设为 true。
+     */
+    allowModelComplete?: boolean;
+    /**
+     * 一轮正常结束但没报 `loop_report` 时怎么算（缺省 `blocked` = 受阻）：
+     * `exited` = 自然结束，自动退出循环（开放循环用这个：不报就表示不想再续）。
+     */
+    silentEnd?: 'blocked' | 'exited';
     /** 第一轮的指令与初始状态（用户任务文本作为 instruction 传入） */
     initial(input: { instruction: string }): LoopStep<State>;
     /** 一轮报告后的下一步：基于 state / result / round 做决定 */
