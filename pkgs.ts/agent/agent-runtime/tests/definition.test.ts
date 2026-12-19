@@ -108,10 +108,15 @@ describe('AgentDefinition / AgentRequestContext（P1 契约）', () => {
 
     it('runtime 路由对齐：input.context 不能改写 agentId / threadId', async () => {
         let workspaceCtx: AgentRequestContext | undefined;
+        let resolveWorkspace: () => void;
+        const seenByWorkspace = new Promise<void>((resolve) => {
+            resolveWorkspace = resolve;
+        });
         const def: AgentDefinition = {
             ...DEF,
             workspace: (ctx) => {
                 workspaceCtx = ctx;
+                resolveWorkspace();
                 return { root: '/tmp/ws' };
             },
         };
@@ -124,9 +129,23 @@ describe('AgentDefinition / AgentRequestContext（P1 契约）', () => {
                 context: { userId: 'mallory', agentId: 'beta', threadId: 'other-thread' },
             })
             .subscribe({ next: () => {}, error: () => {}, complete: () => {} });
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await seenByWorkspace;
         subscription.unsubscribe();
         expect(workspaceCtx).toMatchObject({ userId: 'mallory', agentId: 'alpha', threadId: 'real-thread' });
+    });
+
+    it('author.color 空串与缺省都不带 color（与 createSafeAgent 同口径）', () => {
+        const noColor = createDefinitionAdapter({
+            ...DEF,
+            bot: { ...DEF.bot, color: '' },
+        });
+        expect(noColor.author).toEqual({ id: 'alpha-bot', name: '甲助手', role: 'bot' });
+        expect('color' in (noColor.author ?? {})).toBe(false);
+        const omitted = createDefinitionAdapter({
+            ...DEF,
+            bot: { id: DEF.bot.id, name: DEF.bot.name, persona: DEF.bot.persona, modelKey: DEF.bot.modelKey },
+        });
+        expect('color' in (omitted.author ?? {})).toBe(false);
     });
 
     it('auth 产出 context → handler 透传到 adapter.run(input.context)（POST command NDJSON）', async () => {

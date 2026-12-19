@@ -30,7 +30,8 @@ export function createDefinitionAdapter(def: AgentDefinition): AgentAdapter {
         author: {
             id: def.bot.id,
             name: def.bot.name,
-            ...(def.bot.color === undefined ? {} : { color: def.bot.color }),
+            // 与 createSafeAgent 的 author 同口径：undefined / 空串都不带 color
+            ...(def.bot.color === undefined || def.bot.color === '' ? {} : { color: def.bot.color }),
             role: 'bot',
         },
         run(input: AgentRunInput): Observable<AgentEvent> {
