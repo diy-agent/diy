@@ -10,6 +10,7 @@
 import * as React from 'react';
 
 import { diy2 } from './store';
+export { skillCommand } from '@diy-agent/agent-ui-shadcn';
 
 /** 一条技能（`skills.list` 的回包行；正文不在这条路上） */
 export interface SkillRow {
@@ -79,6 +80,3 @@ export function useSkills(chatId: string | undefined): readonly SkillRow[] {
  * 为什么一处定义：`+` 菜单与斜杠补全插的是同一个东西 —— 两处各拼一遍必然有一天对不上
  * （服务端认的是 `/skill:<名>`，多一个空格或少一个冒号就是「未知命令」）。
  */
-export function skillCommand(name: string): string {
-    return `/skill:${name} `;
-}

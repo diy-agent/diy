@@ -2465,6 +2465,12 @@ export class BotRuntime {
         if (ctx === undefined) return;
         ctx.reset();
         ctx.open();
+        this.pushSegmentReset(botId, reason);
+        this.persistContextState(botId, ctx, true);
+    }
+
+    /** 只记一条换段语义（**不**动 ContextSession）—— 换段已由读侧自己完成时用 */
+    private pushSegmentReset(botId: string, reason: { kind: SegmentResetKind; detail?: string }): void {
         const list = this.segmentResets.get(botId) ?? [];
         list.push({
             at: this.deps.now?.() ?? Date.now(),
@@ -2472,7 +2478,21 @@ export class BotRuntime {
             ...(reason.detail === undefined ? {} : { detail: reason.detail }),
         });
         this.segmentResets.set(botId, list.slice(-20));
-        this.persistContextState(botId, ctx, true);
+    }
+
+    /**
+     * 载入时 legacy 升级把「已是信封」的老条目透传（不再包 system:legacy）→ 相对上次请求
+     * 字节变了，是一次**已发现的换段**（#141 / #137 判：known-reset `legacy-unwrap`，不是 bug）。
+     *
+     * 不走 resetContextSegment：那会 ctx.reset()，而字节已经在变，再 reset 雪上加霜。
+     * 每次 load 只记一次；resets 里已有 detail='legacy-unwrap' 就不重复加。
+     */
+    private recordLegacyUnwrapReset(botId: string): void {
+        const list = this.segmentResets.get(botId) ?? [];
+        if (list.some((r) => r.detail === 'legacy-unwrap')) return;
+        this.pushSegmentReset(botId, { kind: 'reset', detail: 'legacy-unwrap' });
+        const ctx = this.contexts.get(botId);
+        if (ctx !== undefined) this.persistContextState(botId, ctx);
     }
 
     /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
@@ -2601,6 +2621,8 @@ export class BotRuntime {
             hasVision: this.hasVision,
             ...(this.attachmentPath === undefined ? {} : { attachmentPath: this.attachmentPath }),
         });
+        // #141：载入时 legacy 升级透传了「已是信封」的老条目 ≥1 条 → 记一条 known-reset（legacy-unwrap）
+        if (session.legacyUnwrapCount > 0) this.recordLegacyUnwrapReset(bot.id);
         this.syncTools(bot.id, session, tools);
         this.applyRuntimeFaults(bot.id, session);
         this.applyPendingDrift(bot.id, session);

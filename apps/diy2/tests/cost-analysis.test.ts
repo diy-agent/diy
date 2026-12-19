@@ -192,4 +192,68 @@ describe('readCostAnalysis 端到端', () => {
         expect(chatV2.currentVersion).toBe('v2');
         expect(chatV2.requests[1]?.appVersion).toBe('v1');
     });
+
+    it('版本维度 byVersion：按 app_version 聚合（当前版本置顶、没请求也占 0 次一行、未记录归 null）', async () => {
+        home = mkdtempSync(join(tmpdir(), 'diy2-cost-version-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
+        )`);
+        const t0 = 1797580000000;
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        // 1) 未记录版本（旧数据）→ 未命中 unknown
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 100, 'ok', 'stop', t0, null);
+        // 2) v1 两条（都命中）：不同时间 / 不同花费
+        ins.run('c1', 'b1', 1, 't1', 1, 'main', null, 2000, 100, 1900, 0, 0.002, 100, 'ok', 'stop', t0 + 5000, 'v1');
+        ins.run('c1', 'b1', 1, 't1', 2, 'main', null, 2000, 100, 1900, 0, 0.003, 100, 'ok', 'stop', t0 + 10_000, 'v1');
+        // 3) v2 一条（命中）
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 2000, 100, 1900, 0, 0.004, 100, 'ok', 'stop', t0 + 15_000, 'v2');
+
+        const all = await readCostAnalysis({
+            db,
+            home,
+            scope: 'all',
+            env: {} as NodeJS.ProcessEnv,
+            appVersion: 'v2',
+        });
+        expect(all.byVersion.map((v) => [v.version, v.requests])).toEqual([
+            ['v2', 1],
+            ['v1', 2],
+            [null, 1],
+        ]);
+        const v1 = all.byVersion[1]!;
+        expect(v1.cost).toBeCloseTo(0.005);
+        expect(v1.wasted).toBe(0);
+        expect(v1.attrs).toEqual({ hit: 2, 'known-reset': 0, self: 0, provider: 0, unknown: 0 });
+        expect(v1.firstAt).toBe(t0 + 5000);
+        expect(v1.lastAt).toBe(t0 + 10_000);
+        const unrecorded = all.byVersion[2]!;
+        expect(unrecorded.attrs.unknown).toBe(1);
+        expect(unrecorded.cost).toBeCloseTo(0.01);
+
+        // 当前版本还没请求的旧库：当前版本也占一行（0 次）
+        const older = await readCostAnalysis({
+            db,
+            home,
+            scope: 'all',
+            env: {} as NodeJS.ProcessEnv,
+            appVersion: 'v3',
+        });
+        expect(older.byVersion[0]).toEqual({
+            version: 'v3',
+            requests: 0,
+            cost: 0,
+            wasted: 0,
+            attrs: { hit: 0, 'known-reset': 0, self: 0, provider: 0, unknown: 0 },
+            firstAt: null,
+            lastAt: null,
+        });
+        expect(older.byVersion.map((v) => v.version)).toEqual(['v3', 'v2', 'v1', null]);
+    });
 });

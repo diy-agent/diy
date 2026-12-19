@@ -143,6 +143,52 @@ describe('createAgentRuntime + createMemoryStore', () => {
         expect((await runtime.snapshot('t1')).items.map((item) => item.id)).toContain('step-r1-0');
     });
 
+    it('reasoning.delta / tool.call+result 归约成 reasoning / tool 条目，收尾落 store（刷新后过程组不丢）', async () => {
+        const adapter: AgentAdapter = {
+            id: 'a',
+            author: { id: 'demo-bot', name: '演示助手', role: 'bot' },
+            run(input) {
+                return {
+                    subscribe(observer) {
+                        queueMicrotask(() => {
+                            observer.next?.({ type: 'reasoning.delta', runId: input.runId, delta: '想一' });
+                            observer.next?.({ type: 'reasoning.delta', runId: input.runId, delta: '想' });
+                            observer.next?.({
+                                type: 'tool.call',
+                                runId: input.runId,
+                                callId: 'c1',
+                                name: 'bash',
+                                input: { command: 'pwd' },
+                            });
+                            observer.next?.({
+                                type: 'tool.result',
+                                runId: input.runId,
+                                callId: 'c1',
+                                output: '---\nok: true',
+                            });
+                            observer.next?.({ type: 'text.delta', runId: input.runId, delta: '好了' });
+                            observer.complete?.();
+                        });
+                        return { unsubscribe() {} };
+                    },
+                };
+            },
+        };
+        const runtime = createAgentRuntime({ agents: { default: adapter } });
+        await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: '跑 pwd' } }));
+        const snapshot = await runtime.snapshot('t1');
+        expect(snapshot.items.map((item) => item.type)).toEqual(['chat', 'reasoning', 'tool', 'chat']);
+        const reasoning = snapshot.items[1]!;
+        expect(reasoning.text).toBe('想一想');
+        expect(reasoning.status).toBe('done');
+        expect(reasoning.data?.chars).toBe(3);
+        const tool = snapshot.items[2]!;
+        expect(tool.status).toBe('done');
+        expect(tool.data?.name).toBe('bash');
+        expect(tool.data?.output).toBe('---\nok: true');
+        expect(snapshot.items[3]!.text).toBe('好了');
+    });
+
     it('createMemoryStore 单独用：append 补 seq，load 拿副本', async () => {
         const store = createMemoryStore();
         await store.append('t1', [{ id: 'a', at: 1, type: 'chat', text: 'x' }]);

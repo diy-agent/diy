@@ -1,0 +1,294 @@
+// diy2-chat-view.tsx —— diy2 数据（ConversationStore）→ 共享聊天渲染（agent-ui-shadcn chat-view）的适配层（批 19 / u64）。
+//
+// 唯一的 diy2 适配：legacy Surface（ShadcnSurface）与共享面（Diy2AgentSurface）都挂这一份 Diy2ChatView，
+// 渲染树是 @diy-agent/agent-ui-shadcn 的 ChatViewSurface（MessageList / EntryView / ChatViewComposer…），
+// 域组件与 IO 经 ChatViewPorts 注入；本文件只做数据与端口的装配，不另写渲染。
+
+import * as React from 'react';
+
+import { botDisplayName, buildTimeline } from '@diy-agent/chat-core';
+import {
+    ChatViewProvider,
+    ChatViewSurface,
+    type ChatViewComposerProps,
+    type ChatViewPorts,
+} from '@diy-agent/agent-ui-shadcn';
+
+import { AskCard } from './components/AskCard';
+import { ChatStatusBar } from './components/ChatStatusBar';
+import { LoopModeChip } from './components/LoopModeChip';
+
+import { ErrorBar } from './components/ErrorBar';
+import { ErrorCard, ORIGIN_LABEL } from './components/ErrorCard';
+import { JobCard } from './components/JobCard';
+import { CompactResultCard } from './components/CompactCard';
+import { Markdown } from './components/Markdown';
+import { MessageAttachments } from './components/MessageAttachments';
+import { LiveStatusLine } from './components/LiveStatusLine';
+import { RetryButton } from './components/RetryButton';
+import { BotAvatar } from './components/BotAvatar';
+import { ScopeBadge } from './components/ScopeBadge';
+import { OriginTag } from './components/OriginTag';
+import { UserMessageText } from './components/SkillCitation';
+import { NextRequestView } from './components/NextRequestView';
+import { TraceLedger } from './components/TraceLedger';
+import { useComposerAttachments } from './components/useComposerAttachments';
+import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
+import { acceptsImages, modelLabel } from './models';
+import { takeLocate } from './originLocate';
+import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
+import { openLinkInNewWindow } from './links';
+import { useDraft } from './drafts';
+import { useSkills } from './skills';
+import { mentionIdsOf, setComposerMentions } from './composerMentions';
+import { useMentionCandidates } from './mentions';
+import {
+    conversationOf,
+    useBotProfiles,
+    useProviders,
+    useQueuedOf,
+    useChats,
+    useVisionModelKey,
+    useStore,
+    useBots,
+} from './store';
+import type { FenceAction } from './extensions/fences';
+
+/**
+ * 围栏渲染器里的 UI 操作（A2UI 按钮等）→ 当作一条人消息发回房间。
+ *
+ * 形状是通用的 `{name, context}`（见 extensions/fences.tsx）；这里把它拍成一句给 bot 读的话
+ * （带 context 的 JSON），下一轮 bot 可以据此回 `updateComponents` / `updateDataModel`。
+ * 没有 chatId（预览件）就没有回调。
+ */
+function fenceActionSender(chatId: string | undefined): ((action: FenceAction) => void) | undefined {
+    if (chatId === undefined) return undefined;
+    return (action) => {
+        const context = JSON.stringify(action.context ?? {});
+        void conversationOf(chatId).send(`（UI 操作）${action.name} ${context}`);
+    };
+}
+
+/** 过程组里的 Markdown 端口：legacy 链接策略挂上（其余透传） */
+const ChatViewMarkdown: NonNullable<ChatViewPorts['Markdown']> = (props) => (
+    <Markdown {...props} onLinkClick={openLinkInNewWindow} />
+);
+
+export interface Diy2ChatViewProps {
+    chatId: string;
+    composerExtras?: React.ReactNode;
+    composerAbove?: React.ReactNode;
+    placeholder?: string;
+    locate?: { itemId: string; seq: number } | undefined;
+    /** 「对话 / 执行 / 下一步请求」看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给 */
+    view?: ConversationView;
+}
+
+/**
+ * diy2 会话视图（单一实现）：数据 = conversationOf(chatId) 的 ConversationState → buildTimeline，
+ * 渲染 = 共享 ChatViewSurface，域组件 = ChatViewPorts。
+ */
+export function Diy2ChatView({
+    chatId,
+    composerExtras,
+    composerAbove,
+    placeholder = '和这个实体对话…（@ 选 bot、粘贴/拖入图片）',
+    locate,
+    view,
+}: Diy2ChatViewProps) {
+    const shell = useStore();
+    const conversationView = view ?? DEFAULT_CONVERSATION_VIEW;
+    const queued = useQueuedOf(chatId);
+    const conversation = conversationOf(chatId);
+    const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
+
+    const providers = useProviders();
+    const bots = useBots();
+    const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
+        const fenceAction = fenceActionSender(chatId);
+        return {
+            authorName: (author) =>
+                author === undefined ? 'bot' : botDisplayName(bots, author.id, chatId, author.name),
+            modelLabel: (modelKey) => modelLabel(providers, modelKey),
+            originLabel: (origin) => ORIGIN_LABEL[origin],
+            loadReasoning: (botId, turn) =>
+                fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`).then((response) =>
+                    response.ok ? response.text() : Promise.reject(new Error('no')),
+                ),
+            loadToolOutput: async ({ id, bytes }) => {
+                const url = `/api/tool-output?call=${encodeURIComponent(id)}`;
+                if ((bytes ?? 0) > 2 * 1024 * 1024) {
+                    window.open(url, '_blank', 'noopener');
+                    return '[原文超过 2 MB，已在新窗口打开]';
+                }
+                return (await fetch(url)).text();
+            },
+            readAttachment: (ref) =>
+                conversation.readAttachment?.(ref) ?? Promise.reject(new Error('当前后端不支持附件')),
+            ...(fenceAction === undefined ? {} : { fenceAction }),
+            takeLocate,
+            registerAskJumper: (jumper) => {
+                registerAskJumper('shadcn', jumper);
+                return () => registerAskJumper('shadcn', undefined);
+            },
+            flashAskCard: flashAskCardWhenRendered,
+            Markdown: ChatViewMarkdown,
+            MessageAttachments,
+            JobCard,
+            CompactResultCard,
+            ErrorCard,
+            AskCard,
+            UserMessageText,
+            BotAvatar,
+            ScopeBadge,
+            OriginTag,
+            RetryButton,
+            LiveStatusLine,
+        };
+    }, [chatId, providers, bots, conversation]);
+
+    const draft = useDraft(chatId, 'composer');
+    const skills = useSkills(chatId);
+    const mentionCandidates = useMentionCandidates(chatId);
+    const attachments = useComposerAttachments(conversation, chatId);
+    const chats = useChats();
+    const visionModelKey = useVisionModelKey();
+    const botProfiles = useBotProfiles();
+    const chat = chats.find((item) => item.id === chatId);
+    const modelKeyOfChat = botProfiles.find((profile) => profile.id === chat?.botId)?.modelKey ?? '';
+    const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfChat;
+    const noVision = attachments.items.length > 0 && !acceptsImages(providers, visionKey);
+    const reportMentions = React.useCallback(
+        (text: string) => setComposerMentions(chatId, mentionIdsOf(text, mentionCandidates)),
+        [chatId, mentionCandidates],
+    );
+
+    // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）
+    const stopBot = React.useCallback((botId: string) => conversation.stop(botId), [conversation]);
+
+    const entries = React.useMemo(
+        () =>
+            buildTimeline(state.items, state.deliveries, shell.bots, {
+                speaking: state.speaking,
+                asks: state.asks,
+                answered: state.answered,
+                turns: state.turns,
+                // 本房间的 bot 显示名统一成 `bot`（用户 2026-12-10：「发给：」要显示 bot 名）
+                chatId,
+            }),
+        [
+            state.items,
+            state.deliveries,
+            shell.bots,
+            state.speaking,
+            state.asks,
+            state.answered,
+            // 轮次时刻 / 结算随 turns 变化：漏了它，收尾时底部行不会从「已用」换成结算
+            state.turns,
+        ],
+    );
+
+    /** 原始条目按 id 索引（系统卡「源代码」用）：`state.items` 就是库里的 Item 原文 */
+    const rawItemById = React.useMemo(
+        () => new Map(state.items.map((item) => [item.id, item] as const)),
+        [state.items],
+    );
+
+    /** 每一轮「人说的那句话」（u98）：`turnId → 第一条 human 的 chat`（执行视图用） */
+    const turnPrompts = React.useMemo(() => {
+        const map: Record<string, string> = {};
+        for (const item of state.items) {
+            if (item.type !== 'chat') continue;
+            if (item.author?.role !== 'human') continue;
+            const text = item.data.text.trim();
+            if (text === '') continue;
+            if (map[item.turnId] === undefined) map[item.turnId] = text;
+        }
+        return map;
+    }, [state.items]);
+
+    /** 工具条目（u100）：实时（running → ok/error）+ 完整入参（执行视图用） */
+    const toolItems = React.useMemo(
+        () =>
+            state.items.flatMap((item) =>
+                item.type === 'tool'
+                    ? [
+                          {
+                              callId: item.id,
+                              turnId: item.turnId,
+                              name: item.data.name,
+                              ...(item.data.args === undefined ? {} : { args: item.data.args }),
+                              state: item.data.state,
+                              at: item.at,
+                              ...(item.data.error === undefined ? {} : { error: item.data.error.message }),
+                          },
+                      ]
+                    : [],
+            ),
+        [state.items],
+    );
+
+    const olderHint =
+        state.truncated === true ? (
+            <button
+                onClick={() => conversation.loadMore()}
+                title="每次加载当前的再一倍（不是一次全量）"
+                className="my-1 w-full rounded border border-border px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+            >
+                上面还有 {Math.max(0, (state.totalItems ?? 0) - state.items.length)} 条更早的消息未加载 ·
+                点此再加载一倍
+            </button>
+        ) : null;
+
+    const composer: Omit<ChatViewComposerProps, 'chatId' | 'above'> = {
+        running: state.running,
+        // 底栏「对话模式」chip：状态真源在服务端（state.loop），这里只画状态、发切换意图
+        modeChip: (
+            <LoopModeChip
+                value={state.loop}
+                onChange={(mode) => {
+                    void conversation.setLoopMode(mode).catch(() => undefined);
+                }}
+            />
+        ),
+        ...(composerExtras === undefined ? {} : { extras: composerExtras }),
+        draft,
+        skills,
+        mentionCandidates,
+        attachments,
+        noVision,
+        placeholder,
+        send: (text, refs) => conversation.send(text, refs),
+        cancel: () => conversation.cancel(),
+        reportMentions,
+    };
+
+    return (
+        <ChatViewProvider ports={chatViewPorts}>
+            <ChatViewSurface
+                chatId={chatId}
+                entries={entries}
+                onStopBot={stopBot}
+                locate={locate}
+                olderHint={olderHint}
+                rawItems={rawItemById}
+                {...(conversationView === 'trace'
+                    ? {
+                          content: (
+                              <TraceLedger chatId={chatId} prompts={turnPrompts} tools={toolItems} />
+                          ),
+                      }
+                    : conversationView === 'next'
+                      ? { content: <NextRequestView chatId={chatId} /> }
+                      : {})}
+                {...(state.error !== undefined && state.error !== ''
+                    ? { top: <ErrorBar error={state.error} onRetry={conversation.reload} /> }
+                    : {})}
+                queued={queued}
+                status={<ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
+                composer={composer}
+                {...(composerAbove === undefined ? {} : { composerAbove })}
+            />
+        </ChatViewProvider>
+    );
+}

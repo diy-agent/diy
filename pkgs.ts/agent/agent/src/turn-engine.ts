@@ -31,7 +31,7 @@
 
 import type { CompactCostForecast, CompactEstimate, EventOrigin, TurnPricing } from '@diy-agent/protocol';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
-import { userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
+import { isEnvelopeText, userEnvelope, type NotifyItem } from '@diy-agent/context/envelope';
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
@@ -522,6 +522,12 @@ export class TurnEngine {
     private modelKey: string;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
+    /**
+     * 构造时 legacy 升级里「content 已是信封 → 直接透传」的条目数（#141）。
+     * >0 = 本次 load 相对上次请求的字节变了（把包错的 legacy 信封还原回去）→
+     * BotRuntime 记一条 known-reset `legacy-unwrap`（已发现换段），不算「我们破坏缓存」。
+     */
+    readonly legacyUnwrapCount: number = 0;
 
     /**
      * 自己读到哪一条公共日志了（重启回放从它往后补）。
@@ -553,6 +559,7 @@ export class TurnEngine {
          * 直接拼进请求就和信封混排了。这里不回写磁盘（1.2G 会话文件、不可逆），
          * 只在载入时换成等价的信封 —— 判据见 `legacyUserPartsOf`。
          */
+        let legacyUnwrapCount = 0;
         this.transcript = (seed?.entries ?? []).map((entry) => {
             // `verbatim` = content 已是最终给模型的字节（每步注入的 vars 增量块）：
             // 不套 chat 信封 —— 套上变成 `from: system:legacy` 包住原文，重放时模型读到的就变了。
@@ -560,9 +567,21 @@ export class TurnEngine {
             const content = entry.message.content;
             const text = typeof content === 'string' ? content : '';
             if (text.trim() === '') return entry;
+            /*
+             * content **已经是信封**（早期写点没落 `envelope` 字段：压缩说明条 / 自查指令 note、
+             * SDK 追加的 steering 用户消息）—— 直接透传，不能再包一层 `chat: from system:legacy`。
+             * 2026-12-19 真事故：重启 re-load 后这两类消息被 legacy 升级重包 → 前缀第 1/19 条变 →
+             * 392k 全价重算。整份历史只要是信封（首行顶层键 in ENVELOPE_TOP_KEYS）就不动它。
+             * 透传 = 相对上次请求的字节变了（#141 / #137 判：known-reset legacy-unwrap，不是 bug）。
+             */
+            if (isEnvelopeText(text)) {
+                legacyUnwrapCount += 1;
+                return entry;
+            }
             const parts = legacyUserPartsOf(text);
             return { ...entry, message: { ...entry.message, content: renderEnvelope(parts) }, envelope: parts };
         });
+        this.legacyUnwrapCount = legacyUnwrapCount;
         this.collapsed = seed?.collapsed ?? 0;
         this.lastUsage = seed?.usage;
         for (const [chat, seq] of Object.entries(seed?.logSeqs ?? {})) {
@@ -1904,8 +1923,13 @@ export class TurnEngine {
                             message: scrubMedia(message),
                             origin: 'self',
                             turn: turn.turn,
-                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封
-                            ...(message === info?.contextDelta ? { verbatim: true } : {}),
+                            // 每步注入的 vars 增量块：原字节重放，载入时不要当老消息升级成信封；
+                            // 同一步由 SDK 追加的 steering 用户消息本身已是信封（renderParts 产出）
+                            // —— 它们也要标 verbatim，否则重启后 legacy 升级会把它们再包一层 system:legacy。
+                            ...(message === info?.contextDelta ||
+                            (message.role === 'user' && typeof message.content === 'string' && isEnvelopeText(message.content))
+                                ? { verbatim: true }
+                                : {}),
                         }));
                         produced.push(...entries);
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
@@ -2477,12 +2501,12 @@ export class TurnEngine {
      * 再发新的自查指令。
      */
     private appendSelfcheckNote(text: string): void {
+        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
         this.transcript.push({
-            message: {
-                role: 'user',
-                content: userEnvelope({ notify: [{ kind: 'compact', summary: text }] }),
-            },
+            message: { role: 'user', content: userEnvelope(envelope) },
             origin: 'note',
+            // 结构化信封跟着走：重启 re-load 时靠它判断「已升级」而不重包（见构造函数 legacy 升级）
+            envelope,
         });
     }
 
@@ -2504,12 +2528,12 @@ export class TurnEngine {
         const text = [this.collapsed > 0 ? collapsedNoteHead(this.collapsed, position) : '', body]
             .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
             .join('\n\n');
+        const envelope: EnvelopeParts = { notify: [{ kind: 'compact', summary: text }] };
         this.transcript.unshift({
-            message: {
-                role: 'user',
-                content: userEnvelope({ notify: [{ kind: 'compact', summary: text }] }),
-            },
+            message: { role: 'user', content: userEnvelope(envelope) },
             origin: 'note',
+            // 同上：结构化信封存一份——重启后不得被 legacy 升级重包（2026-12-19 真 bug）
+            envelope,
             // **总是**写（空串也算“这条说明里没有摘要”）：缺键表示老快照，那才走正文剪裁。
             summary: body,
         });
