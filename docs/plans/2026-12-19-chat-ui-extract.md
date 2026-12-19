@@ -88,3 +88,13 @@ diff -u /tmp/legacy.txt /tmp/shared.txt
 ```
 
 **硬判据（P2 起）**：同一状态渲染文本 diff 为空（数据只允许时间/耗时等非确定性差异归一化）；提取后的共享面必须与 legacy 逐项一致，不再以「眼睛看差多少」验收。
+
+## 5. u63-a · 重构提取第一刀（2026-12-19，分支 feat/19-shared-extract）
+
+按清单把**纯函数 + 过程渲染件**从 legacy `Surface.tsx` 原样搬进共享 `agent-ui-shadcn/src/chat-view/`（单一实现，legacy 改为 import 它，不留两份）：
+
+- **纯函数搬移**（删原实现）：`surfaces/shared.ts` → `chat-view/shared.ts`（runsOf / displayOf / plainTextOf / toolTargetOf / intentFromArgs / toolTargetFromArgs）；`lib/yaml.ts` → `chat-view/yaml.ts`（entity-chat 的 `lib/yaml.ts` 变薄转发）；Surface 的 `inputOf / outputOf / intentOf / shortPath / offloadedOf / stringify / TOOL_STATUS` → `chat-view/format.tsx`；`Time` 复用 bot-avatar 已有的 `ChatTime` 口径。
+- **渲染件搬移**（ports 注入）：`chat-view/ports.tsx` 定义 `ChatViewPorts`（loadReasoning / loadToolOutput / readAttachment / fenceAction / Markdown / MessageAttachments / JobCard / CompactResultCard）+ `ChatViewProvider`；`chat-view/process.tsx` 搬 `ProcessGroup / ReasoningBlock / ToolText / ToolRow`（代码原样，域 IO 与域组件改从 ports 取）。
+- **legacy 适配**：`Surface.tsx` 删除原实现并 import 共享件；`MessageList` 用 `ChatViewProvider` 注入 diy2 端口（`/api/reasoning`、`/api/tool-output`、`conversation.readAttachment`、fenceAction、Markdown/MessageAttachments/JobCard/CompactResultCard）；`TraceLedger` / `displayRuns.test` import 改共享出口。
+- **验证**：`./sha.sh check all` exit 0；entity-chat 全量 446 tests 绿（含 displayRuns/yaml）；agent-ui-shadcn 35 绿；lab 58454 默认 `/project/diy` 提取前后 innerText diff = 0 行，展开过程组（思考行 / bash 行）与 console 0 error 正常；demo 5350 重建通过。
+- **下一步（u63-b）**：搬 `EntryView / RunsView / MessageList / ThreadViewport / SystemNotice / SystemLine / ErrorBox / TurnFooter` 等更大的渲染树；共享面 / demo 适配 ports 后接同一组件（u64）。

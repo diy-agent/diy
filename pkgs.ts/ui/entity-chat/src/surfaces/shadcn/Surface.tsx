@@ -18,17 +18,12 @@
 
 import {
     Hourglass,
-    Loader2,
-    Brain as BrainIcon,
-    ListTree as ListTreeIcon,
     Paperclip,
     Sparkles,
     Plus,
     Send,
     Square,
-    SquareTerminal as SquareTerminalIcon,
     Terminal as TerminalIcon,
-    X as XIcon,
 } from 'lucide-react';
 import * as React from 'react';
 
@@ -48,17 +43,13 @@ import {
     mentionQuery,
     moveActive,
     type MentionCandidate,
+    type AttachmentRef,
     type TimelineEntry,
     type TimelinePart,
-    type ToolOutputRef,
 } from '@diy-agent/chat-core';
 import {
     botDisplayName,
     canManualRetry,
-    factOf,
-    fmtDuration,
-    humanizeToolError,
-    parseBashHead,
     sourceLabelOf,
     type ErrorFacts,
     type EventSource,
@@ -68,10 +59,6 @@ import {
     Bubble,
     BubbleContent,
     Button,
-    CodeBlock,
-    CodeBlockContent,
-    CodeBlockHeader,
-    CodeBlockTitle,
     Dialog,
     DialogContent,
     DialogDescription,
@@ -81,13 +68,6 @@ import {
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
-    Trace,
-    TraceCollapsible,
-    TraceCollapsibleContent,
-    TraceCollapsibleTrigger,
-    TraceIcon,
-    TraceLine,
-    TraceTitle,
     Message,
     MessageAvatar,
     MessageContent,
@@ -104,7 +84,6 @@ import {
     Textarea,
 } from '@diy-agent/ui-shadcn';
 
-import { toYamlDisplay } from '../../lib/yaml';
 
 import { AskCard } from '../../components/AskCard';
 import { TraceLedger } from '../../components/TraceLedger';
@@ -123,7 +102,6 @@ import { CopyButton } from '../../components/CopyButton';
 import { BotAvatar } from '../../components/BotAvatar';
 import { flashAskCardWhenRendered, registerAskJumper } from '../../askJump';
 import { openLinkInNewWindow } from '../../links';
-import { formatAtAbsolute, formatClock } from '../../model';
 import { ErrorBar } from '../../components/ErrorBar';
 import { ErrorCard, ORIGIN_LABEL } from '../../components/ErrorCard';
 import { JobCard } from '../../components/JobCard';
@@ -150,7 +128,17 @@ import {
     useBots,
 } from '../../store';
 import { addressOf } from '../../address';
-import { displayOf, plainTextOf, runsOf, toolTargetOf, type Run } from '../shared';
+import {
+    ChatViewProvider,
+    ProcessGroup,
+    Time,
+    displayOf,
+    plainTextOf,
+    runsOf,
+    toolTargetOf,
+    type ChatViewPorts,
+    type Run,
+} from '@diy-agent/agent-ui-shadcn';
 import type { Item } from '../../model';
 import type { FenceAction } from '../../extensions/fences';
 
@@ -169,533 +157,10 @@ function fenceActionSender(chatId: string | undefined): ((action: FenceAction) =
     };
 }
 
-const TOOL_STATUS = { running: 'running', ok: 'ok', error: 'error' } as const;
-
-// 时间显示与 astryx 面共用同一份口径（model.ts）：
-// 看得见的是 `formatClock`（今天 HH:mm / 跨天带日期），悬停给 `formatAtAbsolute` 的完整版。
-// 之前这里自己写了一个只吐 HH:mm 的 timeOf —— 跨天对话分不清是哪天，也没有悬停提示。
-function Time({ at }: { at: number | undefined }) {
-    if (at === undefined) return null;
-    return (
-        <span title={formatAtAbsolute(at)} className="tabular-nums">
-            {formatClock(at)}
-        </span>
-    );
-}
-
-/**
- * 入参怎么显示：认出高频键就只显示值，认不出来才回退整段 JSON。
- *
- * `label` 是为了让读者知道「这一行是什么」——`command` 读作「命令」比读作「入参」直观。
- */
-function inputOf(args: unknown): { label: string; text: string } | undefined {
-    if (args === undefined || args === null) return undefined;
-    if (typeof args === 'string') return args === '' ? undefined : { label: '入参', text: args };
-    if (typeof args !== 'object') return { label: '入参', text: String(args) };
-    const record = args as Record<string, unknown>;
-    // 值的形状优先：命令 > 路径 > 查询。其余键不丢 —— 附在末尾，免得「还有别的参数」看不见
-    const known: Array<[key: string, label: string]> = [
-        ['command', '命令'],
-        ['cmd', '命令'],
-        ['script', '脚本'],
-        ['file_path', '路径'],
-        ['path', '路径'],
-        ['query', '查询'],
-        ['pattern', '模式'],
-        ['url', '地址'],
-        // write / edit 类工具的正文：不认它就会整段落到「附带参数」里被 JSON 包住 ——
-        // 而那正是用户要读的东西（2026-11-27 报「显示的是纯 json」主要是这个）
-        ['content', '内容'],
-        ['new_string', '新内容'],
-        ['old_string', '原内容'],
-    ];
-    for (const [key, label] of known) {
-        const value = record[key];
-        if (typeof value !== 'string' || value === '') continue;
-        const rest = Object.entries(record).filter(
-            ([other, item]) => other !== key && other !== 'description' && item !== undefined,
-        );
-        return {
-            label,
-            text:
-                rest.length === 0
-                    ? value
-                    : `${value}\n\n（附带参数）\n${toYamlDisplay(Object.fromEntries(rest))}`,
-        };
-    }
-    return { label: '入参', text: stringify(args) };
-}
-
-/**
- * 输出怎么显示：`stdout` / `stderr` / `error` 三个键拆开读，别整个对象 JSON 一遍。
- *
- * 这三样是工具结果的全部语义：跑出什么、报错什么、错在哪。剩下的键（exitCode / durationMs…）
- * 附在后面 —— 它们是旁注，不是正文。
- */
-function outputOf(result: unknown): { label: string; text: string; failed: boolean } | undefined {
-    if (result === undefined || result === null) return undefined;
-    if (typeof result === 'string') return result === '' ? undefined : { label: '输出', text: result, failed: false };
-    if (typeof result !== 'object') return { label: '输出', text: String(result), failed: false };
-    const record = result as Record<string, unknown>;
-    // ai-sdk 的 content 结果（`{type:'content', value:[text, file…]}`）：只把 text part 拼成
-    // 可读正文。文件 part 已被 scrub 成一行说明、附件另由工具卡片画出来 —— 整段 JSON 没有
-    // 信息量（用户 2026-11-27 报「tool 显示的是一坨 json」）。
-    if (record.type === 'content' && Array.isArray(record.value)) {
-        const text = (record.value as Array<{ type?: string; text?: unknown }>)
-            .filter((part) => part.type === 'text' && typeof part.text === 'string')
-            .map((part) => String(part.text))
-            .join('\n')
-            .trim();
-        return text === '' ? undefined : { label: '输出', text, failed: false };
-    }
-    const stdout = typeof record.stdout === 'string' ? record.stdout : undefined;
-    const stderr = typeof record.stderr === 'string' ? record.stderr : undefined;
-    const error = typeof record.error === 'string' ? record.error : undefined;
-    const rest = Object.entries(record).filter(
-        ([key]) => !['stdout', 'stderr', 'error'].includes(key) && record[key] !== undefined,
-    );
-    const parts: string[] = [];
-    if (stdout !== undefined && stdout !== '') parts.push(stdout);
-    if (stderr !== undefined && stderr !== '') parts.push(`stderr:\n${stderr}`);
-    if (error !== undefined && error !== '') parts.push(`错误:\n${error}`);
-    if (parts.length === 0) return { label: '输出', text: stringify(result), failed: false };
-    if (rest.length > 0) parts.push(`（其他）\n${toYamlDisplay(Object.fromEntries(rest))}`);
-    return { label: error !== undefined ? '错误' : '输出', text: parts.join('\n\n'), failed: error !== undefined };
-}
-
-/**
- * 工具自报的「在干什么」一句话（bash / pwsh / run_code 的 `description` 参数，
- * 2026-12-12 对齐 dsh）：卡片拿它当标题 —— 命令 / 代码本体收在展开体里。
- */
-function intentOf(args: unknown): string | undefined {
-    if (args === null || typeof args !== 'object') return undefined;
-    const v = (args as Record<string, unknown>).description;
-    return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
-}
-
-/**
- * 绝对路径缩成 `~/…`（只认 `/Users/<名>` / `/home/<名>` 这种一眼能认出来的 home 前缀）。
- *
- * 为什么在前端做：卡上那行要的是「哪块地方」，完整绝对路径除了把行推长没别的用处；
- * 而服务端送的 `cwd` 是原样的绝对路径（那是要真去跑的，不能改）。
- */
-function shortPath(path: string): string {
-    return path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
-}
-
-/**
- * 正文落在库外的输出：用头尾预览画，标题写清「有多长」——
- * 不把 31MB 拉进浏览器，也不让用户以为「没输出」（2026-11-28）。
- *
- * 路径不进标题（人排障要的是**能看**，不是能复制一个相对路径）：
- * 点开 `GET /api/tool-output?call=<itemId>` 就是全文（2026-11-30）。
- */
-function offloadedOf(
-    output: ToolOutputRef | undefined,
-    /** bash / pwsh：预览的开头就是结果头，把它从正文里去掉（头已经画成 chips 了） */
-    stripShellHead = false,
-): { label: string; text: string; failed: boolean } | undefined {
-    if (output === undefined) return undefined;
-    const head = stripShellHead ? (parseBashHead(output.preview.head)?.body ?? output.preview.head) : output.preview.head;
-    const size =
-        output.bytes >= 1024 * 1024
-            ? `${(output.bytes / 1048576).toFixed(1)}MB`
-            : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
-    const text =
-        output.preview.tail === ''
-            ? head
-            : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
-    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
-}
-
-function stringify(value: unknown): string {
-    try {
-        // 人读的版本是 YAML，不是 JSON（2026-12-11 用户再提「嵌套 JSON 很难阅读」）：
-        // 源码视图早就改成 YAML 了，工具结果还停在 JSON，两边不一致。
-        return toYamlDisplay(value);
-    } catch {
-        return String(value);
-    }
-}
-
-/**
- * 文本之间相邻的「过程」：思考 + 工具调用 + 压缩卡，收进一个 Trace 折叠组。
- *
- * 2026-12-18 用户（参照 dsh）：**文本正文由外层直接露出**，不再有包住整轮的总折叠；
- * 相邻的思考 / 工具事件才归成一组（展开看事件列表，再展开单个事件看详情）。
- * 分组规则在 `shared.ts` 的 `displayOf`（纯函数 + 单测），这里只负责画。
- */
-function ProcessGroup({ runs, live, chatId }: { runs: Run[]; live?: boolean; chatId?: string }) {
-    const sendFenceAction = fenceActionSender(chatId);
-    // 跑的时候默认展开（让人看到正在做什么），答完自动收起；用户一旦手动点过就以手动为准。
-    const [userOpen, setUserOpen] = React.useState<boolean | undefined>(undefined);
-    const open = userOpen ?? live === true;
-    const tools = runs.flatMap((run) => (run.kind === 'tool' ? run.tools : []));
-    const running = live ? tools.filter((tool) => TOOL_STATUS[tool.state] === 'running').length : 0;
-    const failed = tools.filter((tool) => TOOL_STATUS[tool.state] === 'error').length;
-    // 摘要说清发生了多少、「几步」按工具调用数算。
-    // 压缩结论卡也算过程里的一步（2026-12-16 用户）：不计入步骤数，在组头标「压缩 N 次」。
-    const steps = tools.length;
-    const thinks = runs.filter((run) => run.kind === 'reasoning').length;
-    const compacts = runs.filter((run) => run.kind === 'compact').length;
-    const parts: string[] = [];
-    if (steps > 0) {
-        parts.push(
-            running > 0
-                ? `正在执行 ${steps} 步…`
-                : failed > 0
-                  ? `执行了 ${steps} 步（${failed} 步失败）`
-                  : `执行了 ${steps} 步`,
-        );
-    }
-    if (thinks > 0) parts.push(steps === 0 && live === true ? '正在思考…' : `思考 ${thinks} 段`);
-    if (compacts > 0) parts.push(`压缩 ${compacts} 次`);
-    const summary = parts.join(' · ');
-    return (
-        <Trace className="my-1">
-            <TraceCollapsible open={open} onOpenChange={setUserOpen}>
-                <TraceCollapsibleTrigger>
-                    <TraceLine
-                        status={running > 0 ? 'running' : failed > 0 ? 'error' : undefined}
-                        title="执行步骤"
-                    >
-                        <TraceIcon>
-                            <ListTreeIcon />
-                        </TraceIcon>
-                        <TraceTitle>{summary}</TraceTitle>
-                    </TraceLine>
-                </TraceCollapsibleTrigger>
-                <TraceCollapsibleContent>
-                    {/* 卡左缩进只留一条竖线的宽度（2026-12-13 用户连说两次「向左移一格」）——
-                        层级由竖线本身表达，不靠 padding */}
-                    <div className="mt-1 flex flex-col gap-1 border-l border-border pl-1">
-                        {runs.map((run, index) =>
-                            run.kind === 'reasoning' ? (
-                                <ReasoningBlock
-                                    key={`r${index}`}
-                                    text={run.text}
-                                    truncated={run.truncated === true}
-                                    {...(run.botId === undefined ? {} : { botId: run.botId })}
-                                    {...(run.turn === undefined ? {} : { turn: run.turn })}
-                                />
-                            ) : run.kind === 'text' ? (
-                                <Markdown
-                                    key={`t${index}`}
-                                    text={run.text}
-                                    onLinkClick={openLinkInNewWindow}
-                                    {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
-                                />
-                            ) : run.kind === 'tool' ? (
-                                run.tools.map((tool) => (
-                                    <ToolRow key={tool.id} tool={tool} live={live === true} chatId={chatId} />
-                                ))
-                            ) : run.kind === 'compact' ? (
-                                <CompactResultCard key={`c${index}`} notice={run.part.compact} />
-                            ) : null,
-                        )}
-                    </div>
-                </TraceCollapsibleContent>
-            </TraceCollapsible>
-        </Trace>
-    );
-}
-
-/**
- * 一段思考：**单行折叠态**，点一下展开全文。
- *
- * 2026-12-16 用户：去掉「想了想 · N 字 /（只存了开头）」这些字 —— 只留图标 + 正文开头，
- * 行上 tooltip 写「思考」（类型靠 tooltip，省地方）；形式跟 bash / 压缩步骤完全一致
- * （TraceLine + TraceIcon + 统一 chevron，不再自己手写 button）。
- *
- * 全文**按需加载**：时间线里只存开头 400 字（投影层的选择），展开时才去 /api/reasoning 取 ——
- * 历史里有几十上百条思考，首屏不该把它们的正文一起拖下来（2026-12-13 用户：「惰性加载」）。
- */
-function ReasoningBlock({
-    text,
-    truncated,
-    botId,
-    turn,
-}: {
-    text: string;
-    truncated: boolean;
-    botId?: string;
-    turn?: number;
-}) {
-    const [open, setOpen] = React.useState(false);
-    const [full, setFull] = React.useState<string | undefined>(undefined);
-    const [loading, setLoading] = React.useState(false);
-    const canLoad = truncated && botId !== undefined && turn !== undefined;
-    const onOpenChange = (next: boolean): void => {
-        setOpen(next);
-        if (!next || !canLoad || full !== undefined || loading) return;
-        setLoading(true);
-        void fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`)
-            .then((response) => (response.ok ? response.text() : Promise.reject(new Error('no'))))
-            .then((loaded) => setFull(loaded))
-            .catch(() => {})
-            .finally(() => setLoading(false));
-    };
-    // 单行：换行压成空格，剩下交给 `truncate`
-    const oneLine = text.replace(/\s+/g, ' ').trim();
-    return (
-        <Trace className="my-1">
-            <TraceCollapsible open={open} onOpenChange={onOpenChange}>
-                <TraceCollapsibleTrigger>
-                    <TraceLine title="思考">
-                        <TraceIcon>
-                            <BrainIcon />
-                        </TraceIcon>
-                        <TraceTitle>{oneLine}</TraceTitle>
-                    </TraceLine>
-                </TraceCollapsibleTrigger>
-                <TraceCollapsibleContent>
-                    <pre className="max-h-96 overflow-auto rounded-md bg-muted p-2 text-xs whitespace-pre-wrap wrap-break-word text-muted-foreground">
-                        {full ?? text}</pre>
-                    {loading && <span className="text-xs text-muted-foreground">加载全文…</span>}
-                    {full === undefined && !loading && canLoad && (
-                        <span className="text-xs text-destructive">取全文失败（先显示已存的开头）</span>
-                    )}
-                </TraceCollapsibleContent>
-            </TraceCollapsible>
-        </Trace>
-    );
-}
-
-/** 卡片里的长正文只带前 120 字，点这行就**就近展开**（2026-12-13 用户：「太麻烦了」） */
-const PREVIEW_CHARS = 120;
-
-/**
- * 长正文：默认只显示前 120 字 + 一行「…（历史里只带前 120 字，原文 N 字）」，
- * 点它**就地展开**（再点收起）—— 不再有「查看全文」/「放大」两个按钮，也不弹层。
- *
- * 正文外置（超 64KB）时这里只有预览：展开时才去 `/api/tool-output?call=` 取全文 ——
- * 与原来那个链接同一个端点，只是把「新开一页」改成「就地换掉这一块」。
- */
-function ToolText({
-    label,
-    text,
-    failed,
-    total,
-    unit = '字',
-    load,
-}: {
-    label: string;
-    text: string;
-    failed?: boolean;
-    /** 原文总量（缺省 = 这段文字的字符数）；正文外置时传行数 */
-    total?: number;
-    unit?: '字' | '行';
-    /** 展开时取全文（正文外置 / 被裁的情况）；不传 = 本地就有全文 */
-    load?: () => Promise<string>;
-}) {
-    const [full, setFull] = React.useState<string | undefined>(undefined);
-    const [open, setOpen] = React.useState(false);
-    const [busy, setBusy] = React.useState(false);
-    const [failedToLoad, setFailedToLoad] = React.useState(false);
-    const chars = total ?? text.length;
-    const preview = text.slice(0, PREVIEW_CHARS);
-    const more = chars > preview.length || load !== undefined;
-    return (
-        <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
-            <CodeBlockHeader>
-                <CodeBlockTitle>{label}</CodeBlockTitle>
-            </CodeBlockHeader>
-            {/* 折叠态**不要 max-h**：120 字 + 提示行本来就这么高，再限高就又变成「显示不全」
-                （真渲染实测：`max-h-24` 时 scrollHeight 153 > clientHeight 96，提示行被滚到了视口外）。 */}
-            <CodeBlockContent wrap className={open ? 'max-h-96' : undefined}>
-                {open ? (full ?? text) : preview}
-                {more && (
-                    <button
-                        type="button"
-                        className="mt-1 block cursor-pointer text-left text-xs text-muted-foreground underline-offset-2 hover:underline"
-                        onClick={() => {
-                            if (open) {
-                                setOpen(false);
-                                return;
-                            }
-                            setOpen(true);
-                            if (load === undefined || full !== undefined) return;
-                            setBusy(true);
-                            setFailedToLoad(false);
-                            void load()
-                                .then((loaded) => setFull(loaded))
-                                .catch(() => setFailedToLoad(true))
-                                .finally(() => setBusy(false));
-                        }}
-                    >
-                        {open ? '收起' : `…（历史里只带前 ${PREVIEW_CHARS} 字，原文 ${chars} ${unit}）`}
-                    </button>
-                )}
-                {busy && <span className="ml-2 text-xs text-muted-foreground">加载中…</span>}
-                {failedToLoad && <span className="ml-2 text-xs text-destructive">取全文失败，再点一次重试</span>}
-            </CodeBlockContent>
-        </CodeBlock>
-    );
-}
-
-function ToolRow({ tool, live, chatId }: { tool: TimelinePart & { kind: 'tool' }; live: boolean; chatId?: string }) {
-    // 后台作业（job / bash background）单独成卡：普通工具行只剩 name + target，而用户要看的
-    // 是 run id / 状态 / 退出码 / 输出（判据在 chat-core 的 `jobOf`）
-    const job = jobOf(tool);
-    if (job !== undefined) return <JobCard view={job} live={live} />;
-
-    const target = toolTargetOf(tool);
-    const status = TOOL_STATUS[tool.state];
-    const failed = status === 'error';
-    // 工具产出的图（read_image 看过的）：像人贴的图那样画出来，让人看得见 bot 看的是什么。
-    // 有图时默认展开，否则藏在折叠里跟没显示一样。
-    const refs = tool.attachments;
-    const hasAttachments = refs !== undefined && refs.length > 0;
-    const readAttachment = chatId === undefined ? undefined : conversationOf(chatId).readAttachment;
-    // 入参 / 输出按**工具的已知形状**渲染，而不是一律 `JSON.stringify`：
-    // 用户 2026-11-27：「tool 显示的是纯 json，有更好的显示组件吗」。`{"command":"pwd"}`
-    // 这层括号是数据结构的痕迹，不是他关心的东西 —— 他要看的是「跑了什么、输出了什么」。
-    // 所以先认几个高频键（命令 / 路径 / 查询），认得出来就只显示那个值；认不出来才回退 JSON。
-    const input = inputOf(tool.args);
-    // bash / pwsh 的**完整头**（`execute` 返回值里那份；`slimBashHead` 只改发给模型的那一份）：
-    // 参数行 / 事实行 / 正文都从这里拆，正文块里不再重复 10 行头（2026-12-12 用户）。
-    // 正文外置时 ops 条目里没有 `result` 全文，但「库外输出」的预览开头就是原文开头 —— 头在那儿。
-    const isShell = tool.name === 'bash' || tool.name === 'pwsh';
-    const shellText =
-        typeof tool.result === 'string' ? tool.result : (tool.output === undefined ? '' : tool.output.preview.head);
-    const bash = isShell ? parseBashHead(shellText) : undefined;
-    // 失败原因排在输出前面：坏入参的工具**根本没有 result**，这时「为什么失败」就是全部正文。
-    // 入参校验失败（模型漏给必填参数）翻成人话，原文收在下面 —— 2026-12-12 用户裁「只改显示层」。
-    const humanized = tool.error === undefined ? undefined : humanizeToolError(tool.error.message);
-    const failure =
-        tool.error === undefined
-            ? undefined
-            : {
-                  label: humanized === undefined ? '错误' : humanized.label,
-                  text:
-                      humanized === undefined
-                          ? tool.error.message
-                          : `${humanized.summary}\n\n—— 原始报错 ——\n${humanized.raw}`,
-                  failed: true,
-              };
-    // 两条判据：`output` = 正文在库外（超 64KB）；否则用 `result`（小输出 / 老数据）
-    const bashBody =
-        bash === undefined || bash.body === '' ? undefined : { label: '输出', text: bash.body, failed: false };
-    // 有头的时候**不要再回退到整段文本**：那份文本开头就是 10 行头，等于把人刚省掉的噪音又显示一遍。
-    // 头在、正文空 = 这条命令没输出，正文块就不出（事实行里已经有「退出 0 · 0 B」）。
-    const plain = bash === undefined ? outputOf(tool.result) : undefined;
-    const output = failure ?? offloadedOf(tool.output, isShell) ?? bashBody ?? plain;
-    // 官方 ai-elements 的 Tool 就是「Trace 里一行 + 有输出时套一层 Collapsible」：
-    // 标题说清发生了什么（Running / Ran / Failed），展开体分 Input / Output 两块。
-    // 标题优先用模型自报的意图（`description` 参数），没有才回退到工具名 + 目标
-    const intent = intentOf(tool.args);
-    /*
-     * 标题 = `工具名: 目标`（2026-12-12 用户：不要把「正在运行 / 失败 / 已运行」这些动词写进去，
-     * 啰嗦）。状态由图标与颜色表达（运行中 = Loader、失败 = X），标题只说清跑的是什么。
-     */
-    const title =
-        intent === undefined && target === undefined ? tool.name : `${tool.name}: ${intent ?? target}`;
-
-    /*
-     * bash / pwsh 卡只要**一行**（2026-12-13 用户：`~/git/diy/diy: 列全部 worktree 与哪些分支已合入 main 305ms`）：
-     * `cwd: 意图 耗时`。原来两行（标题行 + 参数/事实行），第二行把每条命令都撑高了。
-     * 其余事实（退出码 / 体积 / 限时 / 后台）在展开体里 —— 点开就能看到。
-     */
-    const shellCwd = (() => {
-        const cwd = (tool.args as { cwd?: unknown } | null | undefined)?.cwd;
-        return typeof cwd === 'string' && cwd !== '' ? shortPath(cwd) : undefined;
-    })();
-    const shellMs = (() => {
-        // 优先用落库时存下的（老数据没有 → 再试试从结果头里 parse，外置预览常 parse 不出来）
-        if (tool.durationMs !== undefined) return fmtDuration(tool.durationMs);
-        const raw = bash === undefined ? undefined : factOf(bash.fields, 'duration_ms');
-        const n = raw === undefined ? undefined : Number.parseInt(raw, 10);
-        return n === undefined || !Number.isFinite(n) ? undefined : fmtDuration(n);
-    })();
-    /*
-     * 失败信号仍要露在这一行：命令 `exit≠0` 时工具本身常常仍是 ok（`grep` 没命中就是这样），
-     * 单行卡如果把「退出 1」收进展开体，就等于把它藏了 —— 只在非 0 / 超时 / 被杀时补一个徽标。
-     */
-    const shellBadge = (() => {
-        if (tool.exitCode !== undefined && tool.exitCode !== 0) return `退出 ${String(tool.exitCode)}`;
-        if (bash !== undefined) {
-            const exit = factOf(bash.fields, 'exit_code');
-            if (exit !== undefined && exit !== '0') return `退出 ${exit}`;
-        }
-        if (bash?.fields.timed_out === 'true') return '超时';
-        if (bash?.fields.killed === 'true') return '被杀';
-        return undefined;
-    })();
-    const shellHead = (
-        <>
-            {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
-            <span className="min-w-0 truncate">{intent ?? target ?? ''}</span>
-            {shellMs !== undefined && <span className="shrink-0 tabular-nums">{shellMs}</span>}
-            {shellBadge !== undefined && <span className="shrink-0 text-destructive">{shellBadge}</span>}
-        </>
-    );
-    const head = (
-        <TraceLine status={failed ? 'error' : undefined} title={tool.name}>
-            {/* bash/pwsh 用 SquareTerminal（原来的 Terminal `>_` 像一个折叠 chevron，2026-12-16 用户） */}
-            <TraceIcon>{failed ? <XIcon /> : isShell ? <SquareTerminalIcon /> : <TerminalIcon />}</TraceIcon>
-            {isShell ? shellHead : <TraceTitle className="truncate">{title}</TraceTitle>}
-            {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
-        </TraceLine>
-    );
-    // 没有 args / result 就没什么可展开的 —— 保持纯一行（官方也是这个规则：
-    // 「a plain TraceLine while it runs, a TraceCollapsible once its output arrives」）
-    if (input === undefined && output === undefined && !hasAttachments) {
-        return (
-            <Trace className="my-1">
-                {head}
-            </Trace>
-        );
-    }
-
-    return (
-        <Trace className="my-1">
-            <TraceCollapsible defaultOpen={failed || hasAttachments}>
-                <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
-                <TraceCollapsibleContent>
-                    {hasAttachments && (
-                        <MessageAttachments
-                            refs={refs}
-                            {...(readAttachment === undefined ? {} : { read: readAttachment })}
-                        />
-                    )}
-                    {input !== undefined && (
-                        <CodeBlock size="sm" className="mb-1.5">
-                            <CodeBlockHeader>
-                                <CodeBlockTitle>{input.label}</CodeBlockTitle>
-                            </CodeBlockHeader>
-                            <CodeBlockContent wrap className="max-h-48">
-                                {input.text}
-                            </CodeBlockContent>
-                        </CodeBlock>
-                    )}
-                    {output !== undefined && (
-                        <ToolText
-                            label={output.label}
-                            text={output.text}
-                            failed={failed || output.failed}
-                            {...(tool.output === undefined ? {} : { total: tool.output.lines, unit: '行' as const })}
-                            {...(tool.output === undefined && tool.result === undefined
-                                ? {}
-                                : {
-                                      // 展开时才取全文（原来那个「查看全文」链接的端点）。
-                                      // 超大正文（> 2MB）**不在主线程里展开**：一次点击就把几十 MB 拉进 JS 内存，
-                                      // 所以交给浏览器原生打开（端点支持 Range）—— 与原 `<a target=_blank>` 同一条路。
-                                      load: async () => {
-                                          const url = `/api/tool-output?call=${encodeURIComponent(tool.id)}`;
-                                          if ((tool.output?.bytes ?? 0) > 2 * 1024 * 1024) {
-                                              window.open(url, '_blank', 'noopener');
-                                              return '[原文超过 2 MB，已在新窗口打开]';
-                                          }
-                                          return (await fetch(url)).text();
-                                      },
-                                  })}
-                        />
-                    )}
-                </TraceCollapsibleContent>
-            </TraceCollapsible>
-        </Trace>
-    );
-}
+/** 过程组里的 Markdown 端口：legacy 链接策略挂上（其余透传） */
+const ChatViewMarkdown: NonNullable<ChatViewPorts['Markdown']> = (props) => (
+    <Markdown {...props} onLinkClick={openLinkInNewWindow} />
+);
 
 /** 「动词 + 工具名 + 目标」拼成一行标题：目标太长时由外层 truncate 收尾 */
 /** 轮级 / 兜底用的薄壳：有 facts 就渲染卡片，没有就是一句话（老数据照旧） */
@@ -766,7 +231,7 @@ function RunsView({
                             {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
                         />
                     );
-                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} chatId={chatId} />;
+                return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} />;
             })}
         </>
     );
@@ -1162,7 +627,36 @@ const MessageList = React.memo(function MessageList({
         return undefined;
     }, [entries]);
 
+    const chatViewPorts = React.useMemo<ChatViewPorts>(() => {
+        const conversation = conversationOf(chatId);
+        const fenceAction = fenceActionSender(chatId);
+        const readAttachment = conversation.readAttachment;
+        return {
+            loadReasoning: (botId, turn) =>
+                fetch(`/api/reasoning?bot=${encodeURIComponent(botId)}&turn=${String(turn)}`).then((response) =>
+                    response.ok ? response.text() : Promise.reject(new Error('no')),
+                ),
+            loadToolOutput: async ({ id, bytes }) => {
+                const url = `/api/tool-output?call=${encodeURIComponent(id)}`;
+                if ((bytes ?? 0) > 2 * 1024 * 1024) {
+                    window.open(url, '_blank', 'noopener');
+                    return '[原文超过 2 MB，已在新窗口打开]';
+                }
+                return (await fetch(url)).text();
+            },
+            ...(readAttachment === undefined
+                ? {}
+                : { readAttachment: (ref: AttachmentRef) => readAttachment(ref) }),
+            ...(fenceAction === undefined ? {} : { fenceAction }),
+            Markdown: ChatViewMarkdown,
+            MessageAttachments,
+            JobCard,
+            CompactResultCard,
+        };
+    }, [chatId]);
+
     return (
+        <ChatViewProvider ports={chatViewPorts}>
         <>
             {entries.map((entry) => (
                 // 最后一条用户消息当锚点：新问题落在顶部、回复在它下面流式长出
@@ -1181,6 +675,7 @@ const MessageList = React.memo(function MessageList({
                 </MessageScrollerItem>
             ))}
         </>
+        </ChatViewProvider>
     );
 });
 
