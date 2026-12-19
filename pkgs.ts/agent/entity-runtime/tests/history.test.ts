@@ -197,6 +197,89 @@ describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', ()
     });
 });
 
+describe('历史索引回填过载修复（u48 / #卡了 报告）', () => {
+    const insertNullChat = (store: Store, chatId: string, n: number): void => {
+        const insert = store.db.prepare(
+            'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, author_role, at, item) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?)',
+        );
+        for (let i = 0; i < n; i++) {
+            insert.run(
+                chatId,
+                `old-${String(i)}`,
+                'chat',
+                'chat',
+                'done',
+                1,
+                'human',
+                1000 + i,
+                JSON.stringify(chatItem(`old-${String(i)}`, 1000 + i, `聊天老行 ${String(i)}`)),
+            );
+        }
+    };
+    const insertNullSession = (store: Store, botId: string, n: number): void => {
+        const insert = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
+        );
+        for (let i = 0; i < n; i++) {
+            insert.run(botId, 1000 + i, 1, 'out', JSON.stringify({ role: 'user', content: `会话老行 ${String(i)}` }), null);
+        }
+    };
+
+    it('每张源表各有预算：session 行再多也不会把 journal 饿死', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-b1';
+        insertNullChat(store, chatId, 5);
+        insertNullSession(store, 'bot-b1', 5);
+        for (let i = 0; i < 2; i++) store.appendJournal(chatId, { kind: 'decision', text: `日志老行 ${String(i)}` });
+        store.db.prepare('UPDATE work_journal SET search_text = NULL WHERE chat_id = ?').run(chatId);
+
+        const res = backfillHistorySearch(store.db, { maxRows: 2 });
+        // 旧实现：session 会把 2 行预算吃满 → journal 永远是 0
+        expect(res.chatProcessed).toBe(2);
+        expect(res.sessionProcessed).toBe(2);
+        expect(res.journalProcessed).toBe(2);
+        expect(res.done).toBe(false);
+
+        const rest = backfillHistorySearch(store.db, { maxRows: 100 });
+        expect(rest.chatProcessed).toBe(3);
+        expect(rest.sessionProcessed).toBe(3);
+        expect(rest.journalProcessed).toBe(0);
+        expect(rest.done).toBe(true);
+        store.db.close();
+    });
+
+    it('timeBudgetMs 到点就收手（budgetHit），剩下的留给下一 tick', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-b2';
+        insertNullChat(store, chatId, 10);
+
+        const stopped = backfillHistorySearch(store.db, { maxRows: 500, timeBudgetMs: 0 });
+        expect(stopped.chatProcessed).toBe(0);
+        expect(stopped.done).toBe(false);
+        expect(stopped.budgetHit).toBe(true);
+
+        const after = backfillHistorySearch(store.db, { maxRows: 500 });
+        expect(after.chatProcessed).toBe(10);
+        expect(after.done).toBe(true);
+        expect(after.budgetHit).toBe(false);
+        store.db.close();
+    });
+
+    it('迁移 129 给三张源表加了 search_text IS NULL 部分索引', () => {
+        const store = openTestStore(':memory:');
+        const names = (store.db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%_search_null'")
+            .all() as Array<{ name: string }>).map((r) => r.name);
+        expect(names.sort()).toEqual([
+            'agent_session_messages_search_null',
+            'chat_entries_search_null',
+            'work_journal_search_null',
+        ]);
+        store.db.close();
+    });
+});
+
 describe('history.get：按 ref 取原文，切片续读不断链（u35）', () => {
     it('整段取回 = 原文；按 maxChars 切片用 nextOffset 拼回同一段，不丢字', () => {
         const store = openTestStore(':memory:');
