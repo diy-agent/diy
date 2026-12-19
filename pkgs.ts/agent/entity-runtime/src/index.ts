@@ -112,3 +112,11 @@ export { defaultBotTraitsOf } from './bot-defaults';
 
 // 房间上下文的装配契约（从 context 核心搬出来，见 #18）
 export * from './globals-schema';
+
+// 通用 agent 协议适配（批 18 / u57）：BotRuntime → AgentAdapter
+export {
+    botAskToAgentAsk,
+    botItemToAgentItem,
+    createBotRuntimeAgentAdapter,
+    type BotRuntimeAgentAdapterOptions,
+} from './agent-adapter';
