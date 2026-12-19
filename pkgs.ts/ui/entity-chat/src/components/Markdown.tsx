@@ -14,6 +14,7 @@ import * as React from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { normalizeFences } from '@diy-agent/agent-ui';
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { getFenceRenderer, type FenceAction } from '../extensions/fences';
@@ -26,6 +27,7 @@ import {
     CodeBlockHeader,
     CodeBlockLine,
     CodeBlockTitle,
+    MediaZoom,
     useHighlightedCode,
 } from '@diy-agent/ui-shadcn';
 import { RequirementRefChip } from './RequirementRefChip';
@@ -85,7 +87,9 @@ export const Markdown = React.memo(function Markdown({
     // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
     // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
     // 这一层是「就算模型违反也不让用户踩坑」的底线。
-    const safe = normalizeUrls(text);
+    // 先修围栏粘连（模型少换行把 ```lang 粘在正文末尾），再规范化行内地址 ——
+    // 顺序不能反：normalizeUrls 靠围栏状态跳过代码，围墙没修好会把图内文字当正文改
+    const safe = normalizeUrls(normalizeFences(text));
     return (
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
@@ -187,14 +191,29 @@ export const Markdown = React.memo(function Markdown({
                     td: ({ children }) => <td className="border border-border px-2 py-1">{children}</td>,
                     hr: () => <hr className="my-3 border-border" />,
                     // 宿主刻意不引 Tailwind preflight，img 没有缺省约束 —— 一张大图会直接把气泡撑开
-                    img: ({ src, alt, title }) => (
-                        <img
-                            src={src}
-                            alt={alt ?? ''}
-                            title={title}
-                            className="my-1.5 max-w-full rounded-md border border-border"
-                        />
-                    ),
+                    img: ({ src, alt, title }) => {
+                        if (src === undefined) return null;
+                        return (
+                            <MediaZoom
+                                title={title ?? alt ?? '图片'}
+                                content={
+                                    <img
+                                        src={src}
+                                        alt={alt ?? ''}
+                                        className="rounded-md object-contain"
+                                        draggable={false}
+                                    />
+                                }
+                            >
+                                <img
+                                    src={src}
+                                    alt={alt ?? ''}
+                                    title={title}
+                                    className="my-1.5 max-w-full rounded-md border border-border"
+                                />
+                            </MediaZoom>
+                        );
+                    },
                 }}
             >
                 {safe}

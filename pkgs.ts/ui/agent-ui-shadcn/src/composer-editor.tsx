@@ -46,7 +46,7 @@ import {
     type SerializedTextNode,
 } from 'lexical';
 
-/** chip 的 DOM 类名（样式在 styles.css 的 `.cn-skill-chip`） */
+/** chip 的 DOM 类名（样式在本包 styles.css 的 `.cn-skill-chip`，宿主 @import '@diy-agent/agent-ui-shadcn/styles.css'） */
 const CHIP_CLASS = 'cn-skill-chip';
 
 /**

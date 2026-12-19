@@ -17,9 +17,11 @@ import type {
     AgentItem,
     AgentModelState,
     AgentSkillRef,
+    AgentUsage,
 } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
+import { createDefinitionAdapter, isAgentDefinition } from './definition';
 import { createAgentModelStore } from './model-store';
 import { createAgentStore } from './store-strategy';
 import type {
@@ -62,9 +64,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
     const adapterOf = (agentId: string | undefined): AgentAdapter => {
         const key = agentId ?? 'default';
-        const adapter = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
-        if (adapter === undefined) throw new Error(`没有注册的 agent：${key}`);
-        return adapter;
+        const value = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
+        if (value === undefined) throw new Error(`没有注册的 agent：${key}`);
+        return isAgentDefinition(value) ? createDefinitionAdapter(value) : value;
     };
 
     const contextState = (threadId: string): AgentContextState | undefined => {
@@ -280,6 +282,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                      */
                     const pendingItems: AgentItem[] = [];
                     const pendingById = new Map<string, AgentItem>();
+                    /** 轮内实时用量 / 金额（turn.usage 的累计值）→ 写进 run.finished */
+                    let runUsage: AgentUsage | undefined;
+                    let runCost: number | undefined;
                     const upsertPending = (item: AgentItem): void => {
                         const existing = pendingById.get(item.id);
                         if (existing !== undefined) {
@@ -310,6 +315,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         ...(options.tools === undefined ? {} : { tools: options.tools }),
                         ...(runModel === undefined ? {} : { model: runModel }),
                         ...(skillRefs.length === 0 ? {} : { skills: skillRefs }),
+                        ...(input.context === undefined ? {} : { context: input.context }),
                     };
 
                     await new Promise<void>((resolve) => {
@@ -363,6 +369,10 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                                 if (event.type === 'context.usage' && event.tokens !== undefined) {
                                     lastContextTokens.set(input.threadId, event.tokens);
                                 }
+                                if (event.type === 'turn.usage') {
+                                    runUsage = event.running?.usage ?? event.usage;
+                                    runCost = event.running?.cost ?? event.cost ?? runCost;
+                                }
                                 emit(event);
                             },
                             error: (error) => {
@@ -406,6 +416,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         type: 'run.finished',
                         runId,
                         reason: abort.signal.aborted ? 'cancelled' : 'done',
+                        ...(runUsage === undefined ? {} : { usage: runUsage }),
+                        ...(runCost === undefined ? {} : { cost: runCost }),
                     });
                     release();
                     finish();

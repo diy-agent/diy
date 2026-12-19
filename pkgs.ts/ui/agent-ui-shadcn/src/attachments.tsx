@@ -9,6 +9,7 @@ import * as React from 'react';
 import type { ReactNode } from 'react';
 
 import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
+import { MediaZoom } from '@diy-agent/ui-shadcn';
 
 /** 一条待发附件 */
 export interface PendingAttachment {
@@ -328,14 +329,20 @@ function ImageAttachment({
     if (url === undefined) {
         return <AttachmentBox title={label}>{read === undefined ? `图片：${label}` : '加载中…'}</AttachmentBox>;
     }
+    // 单击走原有的 onOpen；双击打开统一的放大浮层（半屏 + 缩放 + 拖高度）
     return (
-        <img
-            src={url}
-            alt={label}
+        <MediaZoom
             title={label}
-            onClick={() => onOpen?.(url)}
-            className={`max-h-56 max-w-72 rounded-lg object-contain ${onOpen === undefined ? '' : 'cursor-zoom-in'}`}
-        />
+            content={<img src={url} alt={label} className="rounded-md object-contain" draggable={false} />}
+        >
+            <img
+                src={url}
+                alt={label}
+                title={label}
+                onClick={() => onOpen?.(url)}
+                className={`max-h-56 max-w-72 rounded-lg object-contain ${onOpen === undefined ? '' : 'cursor-zoom-in'}`}
+            />
+        </MediaZoom>
     );
 }
 
