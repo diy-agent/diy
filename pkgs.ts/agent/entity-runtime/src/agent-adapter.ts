@@ -11,7 +11,7 @@
 //       runtime, subscribe: (l) => { hub.add(l); return () => hub.delete(l); }, botId: spec.botId,
 //   });
 
-import type { AgentAdapter, AgentRunInput, Observable } from '@diy-agent/agent-runtime';
+import type { AgentAdapter, AgentRunInput, AgentStore, Observable } from '@diy-agent/agent-runtime';
 import type {
     AgentAskOption,
     AgentAskQuestion,
@@ -19,6 +19,7 @@ import type {
     AgentAuthor,
     AgentEvent,
     AgentItem,
+    AgentSnapshot,
 } from '@diy-agent/agent-protocol';
 import type { AskRequest, Author, ChatEvent, Item } from '@diy-agent/agent';
 
@@ -114,6 +115,28 @@ export function botAskToAgentAsk(request: AskRequest): AgentAskRequest {
     return { id: request.askId, questions };
 }
 
+/**
+ * BotRuntime → `AgentStore`（agent-runtime 的快照 / 追加端口）：
+ *   load → `BotRuntime.items()` 映射成 `AgentItem[]`（历史来自 diy2 自己的 chat_entries）；
+ *   append = no-op（BotRuntime.say 已经落库，这里再写就重复）。
+ * 用途：diy2 的 `createAgentService` 传上它，`/api/agent/snapshot` 就能看到房间历史。
+ */
+export function createBotRuntimeAgentStore(options: {
+    resolve(threadId: string): BotRuntime | undefined;
+}): AgentStore {
+    return {
+        async load(threadId: string): Promise<AgentSnapshot> {
+            const actor = options.resolve(threadId);
+            const items = actor === undefined ? [] : actor.items().map(botItemToAgentItem);
+            const seq = items.reduce((max, item) => Math.max(max, item.seq ?? 0), 0);
+            return { threadId, seq, items };
+        },
+        async append(): Promise<void> {
+            /* BotRuntime 自己落库；no-op */
+        },
+    };
+}
+
 export interface BotRuntimeAgentAdapterOptions {
     /** 房间运行时（一个 BotRuntime = 一个 thread） */
     runtime: BotRuntime;
@@ -171,6 +194,9 @@ export function createBotRuntimeAgentAdapter(options: BotRuntimeAgentAdapterOpti
                     };
                     const unsubscribe = subscribe((event) => {
                         if (event.kind === 'item') {
+                            // runtime 会自己为 user.message 造一条 `u-<runId>` 用户条目；diy2 的 BotRuntime.say
+                            // 也会落一条人类 chat 条目 —— 跳过后者，否则时间线上两条「我说的话」。
+                            if (event.item.type === 'chat' && event.item.author?.role === 'human') return;
                             emit({ type: 'item', item: botItemToAgentItem(event.item) });
                         } else if (event.kind === 'ask') {
                             emit({ type: 'ask', runId: input.runId, ask: botAskToAgentAsk(event.request) });

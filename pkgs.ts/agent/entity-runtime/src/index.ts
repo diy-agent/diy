@@ -118,5 +118,6 @@ export {
     botAskToAgentAsk,
     botItemToAgentItem,
     createBotRuntimeAgentAdapter,
+    createBotRuntimeAgentStore,
     type BotRuntimeAgentAdapterOptions,
 } from './agent-adapter';
