@@ -1786,6 +1786,9 @@ export class BotRuntime {
                     keepTurns,
                     // 自动压缩（轮首水位 / 超窗自救）与手动同一个卡形；界面靠这个标记写「自动」
                     ...(event.origin === 'auto' ? { auto: true } : {}),
+                    // 为什么压 / 哪个模块干的（自动压缩的来源说明；2026-12-19 用户）
+                    ...(event.reason === undefined ? {} : { reason: event.reason }),
+                    ...(event.source === undefined ? {} : { source: event.source }),
                     ...(event.summary === undefined ? {} : { summary: event.summary }),
                     ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
                     at,
@@ -2558,10 +2561,14 @@ export class BotRuntime {
                 ? {}
                 : {
                       // 用动态取（策略切换 / 换段后 contexts 里的对象 / 策略会变）
-                      systemContext: () => {
+                      systemContext: (purpose) => {
                           const ctx = this.contexts.get(bot.id) ?? context;
                           const base = ctx.system;
-                          const brk = this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
+                          // 只在本真发请求（'request'）时消费一次性注入；估算（compactEstimate / 面板刷新）纯读
+                          // —— 否则打开 ContextPanel 就把 undetected-break 吃掉了，下一次真请求啥也看不到。
+                          const brk =
+                              purpose === 'request' &&
+                              this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
                           return brk ? `${base}\n# chaos: undetected-prefix-break` : base;
                       },
                       initialUserContext: () => (this.contexts.get(bot.id) ?? context).initialUser,

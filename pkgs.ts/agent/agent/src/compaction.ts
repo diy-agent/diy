@@ -255,6 +255,18 @@ export interface CompactEvent {
      * 「自动压缩和手工压缩 UI 一致」），否则自动压了历史却什么都没显示。
      */
     origin?: 'auto' | 'manual';
+    /**
+     * **为什么压**（自动压缩的来源说明；2026-12-19 用户：自动压缩要看得到原因与来源）：
+     * 人话一句（「轮首水位到触发线」/「上下文超窗」/「工具定义变了（AI SDK 拼进请求前缀…）」）。
+     * 手动 / compress 工具不给（缺省）。
+     */
+    reason?: string;
+    /**
+     * 触发这次压缩的**模块名**（自动压缩才有）：`turn-engine`（轮首水位 / 超窗自救）/
+     * `context-guard`（轮内水位）/ `bot-runtime`（不可控前缀变更）……
+     * 自动压缩结论卡与账本用它回答「谁干的」。
+     */
+    source?: string;
     durationMs: number;
     budget: CompactionBudget;
     before: { entries: number; chars: number; tokens: number };
