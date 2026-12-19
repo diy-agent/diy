@@ -197,13 +197,34 @@ interface LoopTurnSnapshot {
     state: unknown;
     /** loop 开始时的 lastHumanChatAt：受理时若变大了 ⇒ 人已插话，停 loop */
     humanWatermark: number;
+    /** 本轮基础指令（异常结束重排同一轮时重发；旧快照没有则从 notice 原文兜底） */
+    instruction?: string;
+    /** 本轮因异常已重试次数（0 / 缺省 = 首次投递） */
+    retries?: number;
 }
 
 interface ActiveLoopTurn extends LoopTurnSnapshot {
     /** 本轮所在的 turnId：只受理这一轮里的 loop_report */
     turnId: string;
+    /** 本轮那条 notice 的 id（重试时兜底取指令原文） */
+    noticeId?: string;
     /** 本轮报告是否已受理（每轮一次） */
     accepted: boolean;
+}
+
+/** 每轮因异常（error / stalled / 步数撞顶…）最多自动重试几次（不含首次） */
+const MAX_LOOP_RETRIES = 2;
+
+/** 这些 endReason 允许有限重试同一轮（completed = 没报 loop_report → 直接 blocked；interrupted / filtered 不重试） */
+const LOOP_RETRYABLE_END = new Set(['error', 'unknown', 'stalled', 'max-tokens', 'max-steps', 'tool-mismatch']);
+
+/** 异常结束的一句话说明（写进重试说明与终态原因） */
+function loopEndReasonText(reason: TurnEndReason): string {
+    const parts: string[] = [reason.type];
+    if (reason.note !== undefined) parts.push(reason.note);
+    if (reason.awaiting !== undefined) parts.push(`等 ${reason.awaiting}`);
+    if (reason.steps !== undefined) parts.push(`${reason.steps} 步`);
+    return parts.join(' / ');
 }
 
 export interface BotRuntimeDeps {
@@ -1296,7 +1317,10 @@ export class BotRuntime {
                         round: loop.round,
                         state: loop.state,
                         humanWatermark: loop.humanWatermark,
+                        ...(typeof loop.instruction === 'string' ? { instruction: loop.instruction } : {}),
+                        ...(typeof loop.retries === 'number' ? { retries: loop.retries } : {}),
                         turnId: turn?.turnId ?? delivery.turnId ?? '',
+                        noticeId: delivery.messageId,
                         accepted: false,
                     });
                     const noticeText = (item.data as { text?: unknown }).text;
@@ -3091,6 +3115,13 @@ export class BotRuntime {
         const botId = bot.id;
         const turn = presetTurn ?? this.newTurn(botId);
         const now = this.deps.now?.() ?? Date.now();
+        // 快照里保住本轮**基础指令**（重试时拼重试说明，不重复叠加）；重试次数归 0 / 沿用
+        const snapshot: LoopTurnSnapshot = {
+            ...loop,
+            ...(loop.instruction === undefined ? { instruction } : {}),
+        };
+        const retries = snapshot.retries ?? 0;
+        const label = retries > 0 ? `循环 · 第 ${snapshot.round} 轮（重试 ${retries}）` : `循环 · 第 ${snapshot.round} 轮`;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -3100,10 +3131,10 @@ export class BotRuntime {
             at: now,
             status: 'done',
             type: 'notice',
-            source: { kind: 'system', id: 'loop', label: `循环 · 第 ${loop.round} 轮` },
+            source: { kind: 'system', id: 'loop', label },
             scope: 'self',
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
-            data: { text: instruction, kind: 'loop', botId, loop },
+            data: { text: instruction, kind: 'loop', botId, loop: snapshot },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
         // 投递落库（pending）：崩溃/重启后恢复清单靠它认出这条排好的下一轮
@@ -3118,7 +3149,7 @@ export class BotRuntime {
             turnId: turn.turnId,
         });
         this.deps.emit({ kind: 'delivery', delivery });
-        this.loops.set(botId, { ...loop, turnId: turn.turnId, accepted: false });
+        this.loops.set(botId, { ...snapshot, turnId: turn.turnId, noticeId: notice.id, accepted: false });
         void this.sessionOf(bot)
             .post({
                 messageId: notice.id,
@@ -3200,15 +3231,68 @@ export class BotRuntime {
         return { ok: true, round: loop.round, left };
     }
 
-    /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked（不盲续） */
+    /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
     private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
         const loop = this.loops.get(botId);
         if (loop === undefined || loop.turnId !== result.turnId) return;
-        const why =
-            result.endReason.type === 'completed'
-                ? '本轮结束但没有受理的 loop_report'
-                : `本轮异常结束（${String(result.endReason.type)}）`;
-        this.finishLoop(botId, 'blocked', why, result.turnId);
+        const type = result.endReason.type;
+        if (type === 'completed') {
+            this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            return;
+        }
+        // 异常结束（error / unknown / stalled / max-tokens / max-steps / tool-mismatch）：
+        // 有限重试同一轮（而不是一步失败就把整条 loop 判死）；interrupted / filtered 不重试。
+        if (!LOOP_RETRYABLE_END.has(type)) {
+            this.finishLoop(botId, 'blocked', `本轮异常结束（${loopEndReasonText(result.endReason)}）`, result.turnId);
+            return;
+        }
+        const retries = loop.retries ?? 0;
+        if (retries >= MAX_LOOP_RETRIES) {
+            this.finishLoop(
+                botId,
+                'blocked',
+                `本轮异常结束（${loopEndReasonText(result.endReason)}），已重试 ${retries} 次仍失败`,
+                result.turnId,
+            );
+            return;
+        }
+        // 硬约束优先：人插话 / 本轮发了 ask / 房间非 active → 不重试
+        if (this.deps.store.lastHumanChatAt(this.id) > loop.humanWatermark) {
+            this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', result.turnId);
+            return;
+        }
+        if (this.gate.hasPendingFor(botId)) {
+            this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', result.turnId);
+            return;
+        }
+        if (this.deps.store.chatStatusOf(this.id) !== 'active') {
+            this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', result.turnId);
+            return;
+        }
+        const bot = this.botWithId(botId);
+        if (bot === undefined) {
+            this.finishLoop(botId, 'blocked', '成员不存在', result.turnId);
+            return;
+        }
+        // 重试要重发本轮**基础指令**：快照没有就翻这一轮的 notice 原文兜底
+        const notice =
+            loop.noticeId === undefined ? undefined : this.deps.store.itemOf(this.id, loop.noticeId);
+        const baseInstruction =
+            loop.instruction ??
+            (notice?.type === 'notice' && typeof notice.data.text === 'string' ? notice.data.text : undefined) ??
+            '（上一轮异常结束；请继续当前循环目标）';
+        const note =
+            `\n\n【重试说明】上一轮（第 ${loop.round} 轮）因「${loopEndReasonText(result.endReason)}」异常结束` +
+            '（未提交 loop_report）。请从中断处继续本轮目标，结束时调用 loop_report。';
+        const next: LoopTurnSnapshot = {
+            policyId: loop.policyId,
+            round: loop.round,
+            state: loop.state,
+            humanWatermark: loop.humanWatermark,
+            instruction: baseInstruction,
+            retries: retries + 1,
+        };
+        this.enqueueLoopTurn(bot, next, `${baseInstruction}${note}`);
     }
 
     /** 结束 / 暂停当前 loop：删内存态 + 落一条自读 notice（时间线看得到「循环完成 / 受阻 / 暂停」） */
