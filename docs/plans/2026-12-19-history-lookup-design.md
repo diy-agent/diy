@@ -6,7 +6,7 @@
 
 ## 1. 实测证据（2026-12-19，为什么必须做）
 
-- 全天去重后 3362 个工具调用；找历史 / 查别的会话 **199** 次（6 个 bot）：bash `sqlite3` 82、`api.db.query` 37、`chat.sessionHistory` 34、`chat.history` 30、`chat.list` 6、`chat.sessions` 1；**66 次指向别的房间，31 次报错**（`no such column text/content`、`near "left": syntax error`、参数 `chatId` vs `id` 的 ZodError）。
+- 2026-12-19 全天（表 `chat_entries` type=tool 去重统计，当日 00:00–24:00）：3362 个工具调用；找历史 / 查别的会话 **199** 次（6 个 bot）：<!-- numbers-ok: 2026-12-19 全天实测统计（表 chat_entries / agent_turn_requests） -->bash `sqlite3` 82、`api.db.query` 37、`chat.sessionHistory` 34、`chat.history` 30、`chat.list` 6、`chat.sessions` 1；**66 次指向别的房间，31 次报错**（`no such column text/content`、`near "left": syntax error`、参数 `chatId` vs `id` 的 ZodError）。
 - 最重样本：#141 turn 1 用 34 次跨查询（整轮 93 工具 / 1045 s / $0.069 / 7.6M input tok）；#127 turn 39 查 #100 用 16 次；#100 turn 221 用 14 次。
 - 现有口短板：`sessionHistory` 只回 240 字 snippet、limit≤100、无游标、LIKE 打在原始 JSON（搜 `user` 命中所有 role）、给不了全文；`chat.history` 只有 `id+limit`、大房间 5–20 MB（#100 14,373 条 / 20.3 MB）、无过滤；`db.query` 万能但 bot 不熟 schema、默认 200 行 / 64 KB 截断。
 - 数据散在：`agent_session_messages`（含 retired 行）、`chat_entries`（chat/notice/tool/reasoning）、`work_journal` / `work_requirements` / `work_batches` / `work_artifacts`、`agent_turns` / `agent_turn_requests`、tool 输出（`runs/tool/…`、`/api/tool-output?call=`）、内容仓 `content/`、trace、git/worktree。

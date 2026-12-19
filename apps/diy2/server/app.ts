@@ -79,11 +79,17 @@ import { appVersionOf, buildCommitOf } from './version';
 import { openLog } from './log';
 
 import {
+    backfillHistorySearch,
     BotRuntime,
     createBotRuntimeAgentAdapter,
     createBotRuntimeAgentStore,
     createJobRegistry,
     createCachedTurnLookup,
+    historyGet,
+    historyOverview,
+    historyRelated,
+    historySearch,
+    historySessionHistory,
     newEntityId,
     openStore,
     readTurnRequests,
@@ -321,6 +327,46 @@ let maintenanceScheduler: MaintenanceScheduler | undefined;
 const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
+/** 历史索引回填（批 8 / u36）：老行 `search_text IS NULL` 后台分批补齐；关服时停 */
+let stopHistoryBackfill: (() => void) | undefined;
+
+/**
+ * 历史索引回填（批 8 / u36）：迁移加的是派生列 + FTS；老行的 `search_text` 还是 NULL，
+ * 这里后台分批补（每次 `maxRows` 行、跨三张源表），`done` 就停，期间让出事件循环。
+ *
+ * 为什么不在迁移里填：抽取器的真源在 entity-runtime（`history-text.ts`），迁移包不该复制一份；
+ * 为什么后台：超大库（实测 1.4 万条 chat_entries）一次性做会卡启动。
+ */
+function startHistoryBackfill(db: Parameters<typeof backfillHistorySearch>[0]): () => void {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = (): void => {
+        if (stopped) return;
+        try {
+            const result = backfillHistorySearch(db, { maxRows: 500 });
+            if (result.done) {
+                if (result.chatProcessed + result.sessionProcessed + result.journalProcessed > 0) {
+                    log.info('历史索引回填完成', {
+                        chat: result.chatProcessed,
+                        session: result.sessionProcessed,
+                        journal: result.journalProcessed,
+                    });
+                }
+                return;
+            }
+            timer = setTimeout(tick, 60);
+            timer.unref?.();
+        } catch (error) {
+            log.warn('历史索引回填失败（不影响启动）', { error: (error as Error).message });
+        }
+    };
+    timer = setTimeout(tick, 1500);
+    timer.unref?.();
+    return () => {
+        stopped = true;
+        if (timer !== undefined) clearTimeout(timer);
+    };
+}
 
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
@@ -2028,6 +2074,9 @@ export async function createDiy2App(opts: {
     // 模型粘性（2026-12-15）：升级前建的会话没有自己的模型快照，用当时的缺省补上（只补 NULL 行）
     const filledModels = bootStage('backfillBotModels', backfillBotModels);
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
+    // 历史索引回填（批 8 / u36）：后台分批补 search_text（不挡启动；关服时停）
+    stopHistoryBackfill?.();
+    stopHistoryBackfill = startHistoryBackfill(store.db);
 
     /**
      * 任务的需求账本视图：`requirementBoard` + 当前批次。
@@ -2419,6 +2468,16 @@ export async function createDiy2App(opts: {
                     }),
                 recent: ({ input }) => recentSpansOf({ home: config.home, input }),
             },
+            /**
+             * 历史检索与还原（RFC v2，批 8）：bot 找历史的统一入口。
+             * 四个原语全部直读同一份库（`store.db`），ref / cursor 对 bot 不透明。
+             */
+            history: {
+                overview: ({ input }) => historyOverview(store.db, input),
+                search: ({ input }) => historySearch(store.db, input),
+                get: ({ input }) => historyGet(store.db, input, { home: config.home }),
+                related: ({ input }) => historyRelated(store.db, input),
+            },
             /*
              * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。
              *
@@ -2712,20 +2771,24 @@ export async function createDiy2App(opts: {
                  * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。
                  */
                 sessionHistory: async ({ input }) => {
+                    // 兼容薄壳（RFC v2 §13）：旧入参 + 旧返回形状，底下走 history.search 的
+                    // session 源（search_text + FTS，不再 LIKE 原始 JSON）。新代码请直接用 `api.history.*`。
                     const actor = requireBot(input.id);
                     const botId = input.botId ?? actor.bot()?.id ?? actor.sessionsInfo()[0]?.botId;
-                    if (botId === undefined) return { items: [] };
-                    return {
-                        items: store.searchBotMessages(botId, {
-                            ...(input.q === undefined ? {} : { q: input.q }),
-                            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
-                            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
-                            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
-                            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
-                            ...(input.limit === undefined ? {} : { limit: input.limit }),
-                            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
-                        }),
-                    };
+                    if (botId === undefined) {
+                        return { items: [], nextCursor: null, hasMore: false };
+                    }
+                    return historySessionHistory(store.db, {
+                        chatId: input.id,
+                        botId,
+                        ...(input.q === undefined ? {} : { q: input.q }),
+                        ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                        ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                        ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                        ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                        ...(input.limit === undefined ? {} : { limit: input.limit }),
+                        ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+                    });
                 },
                 nextRequest: async ({ input }) => {
                     const actor = requireBot(input.id);
@@ -3767,6 +3830,8 @@ export async function createDiy2App(opts: {
         maintenance.stop();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
+        stopHistoryBackfill?.();
+        stopHistoryBackfill = undefined;
         lagMonitor?.stop();
         lagMonitor = undefined;
         void cpuProfileWatch?.stop();

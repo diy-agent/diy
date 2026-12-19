@@ -1,0 +1,2190 @@
+// history.ts —— 历史检索与还原系统（RFC v2 / 批 8）的数据层原语。
+//
+// 四个原语：overview（工作单元目录）/ search（跨源定位：过滤 + 游标 + 预算 + coverage）/
+// get（按 Resource Ref 取原文，切片续读）/ related（关系追踪）。
+//
+// 设计真源：`docs/plans/2026-12-19-history-lookup-design.md`。
+// 关键取舍：
+//   · 原文不搬迁（各源表仍是 SoT）；这里只做派生索引与统一协议（ref 对 bot 不透明）。
+//   · 搜索匹配 `search_text`（抽取后的纯文本），不再 LIKE 原始 JSON（修「搜 user 命中所有 role」）。
+//   · 游标是 opaque cursor：服务端编码查询指纹 + 各源位置；查询条件变了就报 cursor-mismatch。
+//   · 搜索只返回片段 + 坐标 + contentLength；全文由 get 分片续读（nextOffset 不断链）。
+//   · 搜索无结果 ≠ 不存在：响应带 coverage（哪些源查了 / 索引是否回填完 / 是否还有更多）。
+
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute, normalize, resolve, sep } from 'node:path';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+
+import {
+    extractItemText,
+    extractSessionText,
+    sessionMessageRole,
+    toolOutputPreview,
+} from './history-text.js';
+
+// ─── 类型 ────────────────────────────────────────────────
+
+export type HistoryScope =
+    | 'conversation'
+    | 'decision'
+    | 'execution'
+    | 'work'
+    | 'artifact'
+    | 'memory';
+
+export type HistorySource = 'chat' | 'session' | 'journal' | 'work' | 'artifact';
+
+export interface HistoryBudget {
+    maxResults?: number;
+    maxOutputChars?: number;
+    maxSnippetChars?: number;
+}
+
+export interface HistoryCursor {
+    v: 1;
+    kind: 'overview' | 'search';
+    q: string;
+    snapshotAt: number;
+    /** search 排序位置（(at, rank, seq) 降序） */
+    at?: number;
+    rank?: number;
+    seq?: number;
+    /** overview(work) 的 offset 游标 */
+    offset?: number;
+    /** overview(turn) 的 beforeTurn */
+    beforeTurn?: number;
+}
+
+export interface HistoryLocation {
+    chatId?: string;
+    botId?: string;
+    turn?: number | null;
+    seq?: number;
+    turnId?: string;
+    entryId?: string;
+    requirementId?: string;
+    batchId?: string;
+    [key: string]: unknown;
+}
+
+export interface HistoryRow {
+    ref: string;
+    category: HistoryScope;
+    source: HistorySource;
+    type: string;
+    at: number;
+    title: string;
+    snippet: string;
+    contentLength: number;
+    score?: number;
+    location: HistoryLocation;
+    evidenceLevel: 'E0' | 'E1' | 'E2' | 'E3';
+    status?: string;
+    supersededBy?: string;
+    /** 已被压缩折叠的会话行（`retired_at IS NOT NULL`）；只在 session 源上有 */
+    retired?: boolean;
+    relatedCount: number;
+    /** 内部排序依据（不出现在响应里） */
+    _sort?: { at: number; rank: number; seq: number; table: string };
+}
+
+interface HistoryRowPublic extends Omit<HistoryRow, '_sort'> {
+    /* 输出前把 _sort 剔掉 */
+}
+
+export interface HistoryCoverage {
+    sourcesQueried: string[];
+    sourcesAvailable: string[];
+    complete: boolean;
+    missingSources: string[];
+    indexStatus: Record<string, string>;
+    searchedThrough: Record<string, number | null>;
+    snapshotAt: number;
+}
+
+export interface HistorySearchInput {
+    q?: string;
+    scope?: HistoryScope[];
+    filters?: {
+        time?: { from?: number; to?: number };
+        chatId?: string;
+        chatIds?: string[];
+        agentId?: string;
+        kinds?: string[];
+        source?: HistorySource[];
+        status?: string[];
+        batchId?: string;
+        requirementId?: string;
+        tool?: string;
+        /** 轮号 / seq 区间（兼容 `chat.sessionHistory` 的旧参数） */
+        turnFrom?: number;
+        turnTo?: number;
+        seqFrom?: number;
+        seqTo?: number;
+        /** session 源是否含已折叠的退休行（缺省 true）；别的源忽略 */
+        includeRetired?: boolean;
+    };
+    order?: 'time' | 'relevance';
+    cursor?: string;
+    limit?: number;
+    snippet?: { before?: number; after?: number };
+    snippetChars?: number;
+    budget?: HistoryBudget;
+}
+
+// ─── ref 规范 ────────────────────────────────────────────
+
+export const HISTORY_REF_PREFIX = 'history://';
+
+export interface ParsedRef {
+    category: string;
+    source: string;
+    /** `history://` 之后按 `/` 切开的全部分段（含 category/source） */
+    segments: string[];
+}
+
+export function buildRef(category: string, source: string, ...locator: Array<string | number>): string {
+    return `${HISTORY_REF_PREFIX}${[category, source, ...locator.map(String)].join('/')}`;
+}
+
+export function parseRef(ref: string): ParsedRef {
+    if (!ref.startsWith(HISTORY_REF_PREFIX)) {
+        throw new Error(`history/ref-invalid：ref 必须以 ${HISTORY_REF_PREFIX} 开头（收到：${ref.slice(0, 80)}）`);
+    }
+    const body = ref.slice(HISTORY_REF_PREFIX.length);
+    const segments = body.split('/').filter((s) => s !== '');
+    if (segments.length < 2) throw new Error(`history/ref-invalid：缺少 category/source（收到：${ref}）`);
+    return { category: segments[0] ?? '', source: segments[1] ?? '', segments };
+}
+
+// ─── 小工具 ──────────────────────────────────────────────
+
+function asRecord(value: unknown): Record<string, unknown> {
+    return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+}
+
+function str(value: unknown): string {
+    return typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value);
+}
+
+function num(value: unknown): number | undefined {
+    if (value === null || value === undefined) return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+}
+
+function ceilLimit(value: number | undefined, fallback: number, max: number): number {
+    const n = value === undefined ? fallback : Math.floor(value);
+    return Math.min(max, Math.max(1, n));
+}
+
+function tableExists(db: DatabaseSync, name: string): boolean {
+    return (
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined
+    );
+}
+
+function columnsOf(db: DatabaseSync, table: string): Set<string> {
+    try {
+        return new Set(
+            (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
+        );
+    } catch {
+        return new Set();
+    }
+}
+
+function parseJson(value: unknown): unknown {
+    if (typeof value !== 'string' || value === '') return undefined;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return undefined;
+    }
+}
+
+function flat(text: string): string {
+    return text.replace(/\s+/g, ' ').trim();
+}
+
+function titleOf(text: string, fallback: string): string {
+    const line = flat(text).slice(0, 80);
+    return line === '' ? fallback : line;
+}
+
+function snippetOf(text: string, q: string, before: number, after: number, hardMax?: number): string {
+    const flatText = flat(text);
+    const max = hardMax ?? before + after;
+    if (flatText === '') return '';
+    if (flatText.length <= max) return flatText;
+    if (q !== '') {
+        for (const term of q.split(/\s+/).filter((t) => t !== '')) {
+            const idx = flatText.toLowerCase().indexOf(term.toLowerCase());
+            if (idx >= 0) {
+                const start = Math.max(0, idx - before);
+                const end = Math.min(flatText.length, start + max);
+                return `${start > 0 ? '…' : ''}${flatText.slice(start, end)}${end < flatText.length ? '…' : ''}`;
+            }
+        }
+    }
+    return `${flatText.slice(0, max)}…`;
+}
+
+// ─── 游标编码（opaque）───────────────────────────────────
+
+function encodeCursor(cursor: HistoryCursor): string {
+    return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+}
+
+function decodeCursor(raw: string | undefined): HistoryCursor | undefined {
+    if (raw === undefined || raw === '') return undefined;
+    try {
+        const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as Partial<HistoryCursor>;
+        if (parsed.v !== 1 || (parsed.kind !== 'overview' && parsed.kind !== 'search')) {
+            throw new Error('bad cursor shape');
+        }
+        return parsed as HistoryCursor;
+    } catch {
+        throw new Error('history/cursor-invalid：游标无效（传回上一页返回的 nextCursor 即可，不要自己拼）');
+    }
+}
+
+function queryFingerprint(kind: string, payload: unknown): string {
+    return createHash('sha1').update(JSON.stringify([kind, payload])).digest('hex').slice(0, 16);
+}
+
+function checkCursor(input: { cursor?: string } | undefined, kind: HistoryCursor['kind'], fingerprint: string): HistoryCursor | undefined {
+    const cursor = decodeCursor(input?.cursor);
+    if (cursor === undefined) return undefined;
+    if (cursor.kind !== kind || cursor.q !== fingerprint) {
+        throw new Error(
+            'history/cursor-mismatch：游标属于另一次查询（查询条件变了）。请去掉 cursor 从头搜，不要混用两页',
+        );
+    }
+    return cursor;
+}
+
+// ─── 索引回填（search_text）──────────────────────────────
+
+export interface BackfillOptions {
+    /** 单次最多处理多少行（缺省 2000） */
+    maxRows?: number;
+}
+
+export interface BackfillResult {
+    chatProcessed: number;
+    sessionProcessed: number;
+    journalProcessed: number;
+    done: boolean;
+}
+
+/**
+ * 分批回填 `search_text`（`chat_entries` / `agent_session_messages` / `work_journal`）。
+ * 写入路径（appendItem / 会话日志 / appendJournal）也会现算；这里只补**迁移前的老行**。
+ * 每次最多处理 `maxRows` 行；返回 done=false 时再调一次接着填（服务启动后台循环跑）。
+ */
+export function backfillHistorySearch(db: DatabaseSync, options: BackfillOptions = {}): BackfillResult {
+    const budget = Math.max(1, Math.floor(options.maxRows ?? 2000));
+    const now = Date.now();
+    let remainingBudget = budget;
+    const step = (table: string, extract: (raw: unknown) => string): number => {
+        if (!tableExists(db, table)) return 0;
+        if (!columnsOf(db, table).has('search_text')) return 0;
+        const rows = db
+            .prepare(`SELECT seq, ${table === 'chat_entries' ? 'item' : 'message'} AS raw FROM ${table} WHERE search_text IS NULL ORDER BY seq LIMIT ?`)
+            .all(Math.min(remainingBudget, 500)) as Array<{ seq: number; raw: string }>;
+        if (rows.length === 0) return 0;
+        const update = db.prepare(`UPDATE ${table} SET search_text = ? WHERE seq = ?`);
+        for (const row of rows) {
+            const parsed = parseJson(row.raw);
+            let text = '';
+            try {
+                text = extract(parsed ?? row.raw);
+            } catch {
+                text = '';
+            }
+            update.run(text, row.seq);
+        }
+        remainingBudget -= rows.length;
+        return rows.length;
+    };
+    const chatProcessed = step('chat_entries', (raw) => extractItemText(raw, true));
+    const sessionProcessed = step('agent_session_messages', (raw) => extractSessionText(raw, true));
+    let journalProcessed = 0;
+    if (tableExists(db, 'work_journal') && columnsOf(db, 'work_journal').has('search_text') && remainingBudget > 0) {
+        // 逐个按 seq 更新真实文本（抽取器在 TS 侧，走 JS 与别的源同一份口径）
+        const rows = db
+            .prepare('SELECT seq, text FROM work_journal WHERE search_text IS NULL ORDER BY seq LIMIT ?')
+            .all(Math.min(remainingBudget, 500)) as Array<{ seq: number; text: string }>;
+        const update = db.prepare('UPDATE work_journal SET search_text = ? WHERE seq = ?');
+        for (const row of rows) {
+            update.run(extractItemText({ type: 'chat', data: { text: row.text } }, true), row.seq);
+        }
+        journalProcessed = rows.length;
+    }
+    // 还有没有没填的
+    const left = (table: string): number => {
+        if (!tableExists(db, table) || !columnsOf(db, table).has('search_text')) return 0;
+        return (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE search_text IS NULL`).get() as { n: number }).n;
+    };
+    const done = left('chat_entries') + left('agent_session_messages') + left('work_journal') === 0;
+    if (tableExists(db, 'history_index_state')) {
+        const up = db.prepare(
+            'UPDATE history_index_state SET state = ?, indexed_through = ?, indexed_at = ?, note = ? WHERE source = ?',
+        );
+        for (const source of ['chat', 'session', 'journal'] as const) {
+            const leftN = left(source === 'chat' ? 'chat_entries' : source === 'session' ? 'agent_session_messages' : 'work_journal');
+            const table = source === 'chat' ? 'chat_entries' : source === 'session' ? 'agent_session_messages' : 'work_journal';
+            const maxSeq = tableExists(db, table)
+                ? ((db.prepare(`SELECT MAX(seq) AS m FROM ${table}`).get() as { m: number | null }).m ?? null)
+                : null;
+            up.run(
+                leftN === 0 ? 'indexed' : 'partial',
+                leftN === 0 ? (maxSeq === null ? null : String(maxSeq)) : null,
+                leftN === 0 ? now : null,
+                leftN === 0 ? null : `尚有 ${leftN} 行未回填`,
+                source,
+            );
+        }
+    }
+    return { chatProcessed, sessionProcessed, journalProcessed, done };
+}
+
+/** 一直回填到完（测试 / 一次性命令用；服务里用分批后台循环） */
+export function backfillHistorySearchAll(db: DatabaseSync, maxBatches = 1000): BackfillResult {
+    let last: BackfillResult = { chatProcessed: 0, sessionProcessed: 0, journalProcessed: 0, done: false };
+    for (let i = 0; i < maxBatches; i++) {
+        last = backfillHistorySearch(db, { maxRows: 2000 });
+        if (last.done) return last;
+    }
+    return last;
+}
+
+// ─── coverage ────────────────────────────────────────────
+
+const ALL_SOURCES = ['chat', 'session', 'journal', 'work', 'artifact'] as const;
+
+function indexStateOf(db: DatabaseSync): { indexStatus: Record<string, string>; searchedThrough: Record<string, number | null> } {
+    const indexStatus: Record<string, string> = {};
+    const searchedThrough: Record<string, number | null> = {};
+    if (tableExists(db, 'history_index_state')) {
+        for (const row of db.prepare('SELECT source, state FROM history_index_state').all() as Array<{ source: string; state: string }>) {
+            indexStatus[row.source] = row.state;
+        }
+    }
+    const maxOf = (table: string): number | null => {
+        if (!tableExists(db, table)) return null;
+        return (db.prepare(`SELECT MAX(seq) AS m FROM ${table}`).get() as { m: number | null }).m;
+    };
+    searchedThrough['chat'] = maxOf('chat_entries');
+    searchedThrough['session'] = maxOf('agent_session_messages');
+    searchedThrough['journal'] = maxOf('work_journal');
+    for (const source of ALL_SOURCES) indexStatus[source] = indexStatus[source] ?? 'indexed';
+    return { indexStatus, searchedThrough };
+}
+
+function coverageOf(db: DatabaseSync, queried: string[], snapshotAt: number, missing: string[] = []): HistoryCoverage {
+    const available = ALL_SOURCES.filter((s) => {
+        if (s === 'chat') return tableExists(db, 'chat_entries');
+        if (s === 'session') return tableExists(db, 'agent_session_messages');
+        if (s === 'journal') return tableExists(db, 'work_journal');
+        if (s === 'work') return tableExists(db, 'work_requirements') || tableExists(db, 'work_batches');
+        return tableExists(db, 'work_artifacts');
+    });
+    const { indexStatus, searchedThrough } = indexStateOf(db);
+    const missingSet = new Set([...missing, ...queried.filter((s) => !available.includes(s as (typeof ALL_SOURCES)[number]))]);
+    const complete = missingSet.size === 0 && queried.every((s) => (indexStatus[s] ?? 'indexed') === 'indexed');
+    return {
+        sourcesQueried: queried,
+        sourcesAvailable: available,
+        complete,
+        missingSources: [...missingSet],
+        indexStatus,
+        searchedThrough,
+        snapshotAt,
+    };
+}
+
+// ─── 源标识 / 映射 ───────────────────────────────────────
+
+const SCOPE_ALL: HistoryScope[] = ['conversation', 'decision', 'execution', 'work', 'artifact', 'memory'];
+
+/** 物理源排序权重（值越大越新优先；仅用于同一毫秒内的稳定次序与游标比较） */
+const RANK = {
+    artifact: 1,
+    requirement: 2,
+    batch: 3,
+    task: 4,
+    journal: 5,
+    session: 6,
+    chat: 7,
+} as const;
+
+function beforeCond(rank: number, cursor: HistoryCursor | undefined, alias: string): { sql: string; params: SQLInputValue[] } {
+    if (cursor === undefined || cursor.at === undefined || cursor.rank === undefined || cursor.seq === undefined) {
+        return { sql: '', params: [] };
+    }
+    const { at, rank: curRank, seq } = cursor;
+    // 降序：(at, rank, seq)；位于游标之后（更旧/更小）的行
+    if (rank < curRank) {
+        return { sql: ` AND ${alias}.at <= ?`, params: [at] };
+    }
+    if (rank > curRank) {
+        return { sql: ` AND ${alias}.at < ?`, params: [at] };
+    }
+    return { sql: ` AND (${alias}.at < ? OR (${alias}.at = ? AND ${alias}.seq < ?))`, params: [at, at, seq] };
+}
+
+function qMatchesFts(terms: string[]): boolean {
+    return terms.every((t) => [...t].length >= 3);
+}
+
+function escapeLike(term: string): string {
+    return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** 给某张表的 search_text 构造 q 条件（FTS trigram，<3 字词回退 LIKE） */
+function qCond(
+    alias: string,
+    termList: string[],
+    ftsTable: string | undefined,
+): { sql: string; params: SQLInputValue[] } {
+    if (termList.length === 0) return { sql: '', params: [] };
+    if (ftsTable !== undefined && qMatchesFts(termList)) {
+        const match = termList.map((t) => `"${t.replace(/"/g, '""')}"`).join(' AND ');
+        return {
+            sql: ` AND ${alias}.seq IN (SELECT rowid FROM ${ftsTable} WHERE ${ftsTable} MATCH ?)`,
+            params: [match],
+        };
+    }
+    return {
+        sql: termList.map(() => ` AND COALESCE(${alias}.search_text, '') LIKE ? ESCAPE '\\'`).join(''),
+        params: termList.map((t) => `%${escapeLike(t)}%`),
+    };
+}
+
+// ─── overview ────────────────────────────────────────────
+
+export interface HistoryOverviewInput {
+    id?: string;
+    scope?: 'all' | 'turn' | 'work';
+    from?: number;
+    to?: number;
+    topic?: string;
+    cursor?: string;
+    limit?: number;
+    budget?: HistoryBudget;
+}
+
+export interface HistoryOverviewItem {
+    ref: string;
+    kind: 'turn' | 'requirement' | 'batch' | 'task';
+    date?: string;
+    at: number;
+    turn?: number;
+    turnId?: string;
+    chatId?: string;
+    topic?: string;
+    number?: number;
+    title?: string;
+    userIntent?: string;
+    result?: string;
+    status?: string;
+    sources: string[];
+    related: number;
+    tools?: Array<{ name: string; count: number; errors: number }>;
+    cost?: number;
+    tokensIn?: number;
+    tokensOut?: number;
+    steps?: number;
+    compacted?: boolean;
+    sessionBotId?: string;
+    sessionSeq?: [number, number];
+    entrySeq?: [number, number];
+}
+
+export interface HistoryOverviewResult {
+    items: HistoryOverviewItem[];
+    nextCursor: string | null;
+    hasMore: boolean;
+    coverage: HistoryCoverage;
+}
+
+function resolveBotIdOfChat(db: DatabaseSync, chatId: string): string | undefined {
+    if (!tableExists(db, 'agent_bots')) return undefined;
+    const row = db
+        .prepare('SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL ORDER BY rowid LIMIT 1')
+        .get(chatId) as { id?: string } | undefined;
+    return typeof row?.id === 'string' ? row.id : undefined;
+}
+
+function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string): HistoryOverviewResult {
+    const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
+    const fp = queryFingerprint('overview-turn', {
+        id,
+        scope: input.scope ?? 'turn',
+        from: input.from,
+        to: input.to,
+        topic: input.topic,
+        order: 'turn-desc',
+    });
+    const cursor = checkCursor(input, 'overview', fp);
+    const snapshotAt = cursor?.snapshotAt ?? Date.now();
+    const beforeTurn = cursor?.beforeTurn;
+    if (!tableExists(db, 'chat_entries')) {
+        return { items: [], nextCursor: null, hasMore: false, coverage: coverageOf(db, ['chat'], snapshotAt) };
+    }
+    const params: SQLInputValue[] = [id];
+    let where = 'chat_id = ? AND turn IS NOT NULL';
+    if (beforeTurn !== undefined) {
+        where += ' AND turn < ?';
+        params.push(beforeTurn);
+    }
+    if (input.from !== undefined) {
+        where += ' AND at >= ?';
+        params.push(input.from);
+    }
+    if (input.to !== undefined) {
+        where += ' AND at <= ?';
+        params.push(input.to);
+    }
+    if (input.topic !== undefined && input.topic !== '') {
+        where += " AND COALESCE(search_text,'') LIKE ? ESCAPE '\\'";
+        params.push(`%${escapeLike(input.topic)}%`);
+    }
+    const groups = db
+        .prepare(
+            `SELECT turn, MAX(turn_id) AS turn_id, MIN(at) AS started, MAX(at) AS ended ` +
+                `FROM chat_entries WHERE ${where} GROUP BY turn ORDER BY turn DESC LIMIT ?`,
+        )
+        .all(...params, limit + 1) as Array<{ turn: number; turn_id: string | null; started: number; ended: number }>;
+    const hasMore = groups.length > limit;
+    const page = groups.slice(0, limit);
+    if (page.length === 0) {
+        return {
+            items: [],
+            nextCursor: null,
+            hasMore: false,
+            coverage: coverageOf(db, ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])], snapshotAt),
+        };
+    }
+    const turns = page.map((g) => g.turn);
+    const questions = turns.map(() => '?').join(',');
+    const entries = db
+        .prepare(
+            `SELECT seq, turn, type, author_role, at, item_id, COALESCE(search_text,'') AS text, ` +
+                `json_extract(item,'$.data.name') AS tool_name, json_extract(item,'$.data.kind') AS notice_kind ` +
+                `FROM chat_entries WHERE chat_id = ? AND turn IN (${questions}) ORDER BY seq ASC`,
+        )
+        .all(id, ...turns) as Array<Record<string, unknown>>;
+    const botId = resolveBotIdOfChat(db, id);
+    const sessionRange = new Map<number, [number, number]>();
+    const sessionCount = new Map<number, number>();
+    if (botId !== undefined && tableExists(db, 'agent_session_messages')) {
+        const rows = db
+            .prepare(
+                `SELECT turn, MIN(seq) AS a, MAX(seq) AS b, COUNT(*) AS n FROM agent_session_messages ` +
+                    `WHERE bot_id = ? AND turn IN (${questions}) GROUP BY turn`,
+            )
+            .all(botId, ...turns) as Array<{ turn: number; a: number; b: number; n: number }>;
+        for (const row of rows) {
+            sessionRange.set(row.turn, [row.a, row.b]);
+            sessionCount.set(row.turn, row.n);
+        }
+    }
+    const turnFact = new Map<number, Record<string, unknown>>();
+    if (tableExists(db, 'agent_turns')) {
+        const facts = db
+            .prepare(
+                `SELECT turn, cost, usage, tool_calls FROM agent_turns WHERE chat_id = ? AND turn IN (${questions})`,
+            )
+            .all(id, ...turns) as Array<Record<string, unknown>>;
+        for (const f of facts) {
+            const t = num(f['turn']);
+            if (t !== undefined) turnFact.set(t, f);
+        }
+    }
+    const items: HistoryOverviewItem[] = page.map((g) => {
+        const list = entries.filter((e) => num(e['turn']) === g.turn);
+        const chats = list.filter((e) => str(e['type']) === 'chat');
+        const userRow = chats.find((e) => str(e['author_role']) === 'human');
+        const botRows = chats.filter((e) => str(e['author_role']) === 'bot');
+        const replyRow = botRows[botRows.length - 1];
+        const toolCount = new Map<string, { count: number; errors: number }>();
+        for (const e of list) {
+            if (str(e['type']) === 'tool') {
+                const name = str(e['tool_name']) || 'tool';
+                const cur = toolCount.get(name) ?? { count: 0, errors: 0 };
+                cur.count += 1;
+                toolCount.set(name, cur);
+            }
+        }
+        const errorCount = list.filter((e) => str(e['type']) === 'error').length;
+        const compacted = list.some((e) => {
+            if (str(e['type']) !== 'notice') return false;
+            return str(e['notice_kind']).includes('compact') || /折叠|压缩/.test(str(e['text']));
+        });
+        const fact = turnFact.get(g.turn);
+        const usage = parseJson(fact?.['usage']);
+        const usageRec = asRecord(usage);
+        const seqs = list.map((e) => num(e['seq'])).filter((n): n is number => n !== undefined);
+        const item: HistoryOverviewItem = {
+            ref: buildRef('work', 'turn', id, g.turn),
+            kind: 'turn',
+            at: g.ended,
+            turn: g.turn,
+            chatId: id,
+            topic: `第 ${g.turn} 轮`,
+            userIntent: userRow === undefined ? '' : titleOf(str(userRow['text']), ''),
+            result: replyRow === undefined ? '' : titleOf(str(replyRow['text']), ''),
+            sources: [
+                'chat',
+                ...(sessionCount.get(g.turn) !== undefined ? ['session'] : []),
+                ...(errorCount + toolCount.size > 0 ? ['execution'] : []),
+                ...(compacted ? ['memory'] : []),
+            ],
+            related: (sessionCount.get(g.turn) ?? 0) + list.length,
+            tools: [...toolCount.entries()].map(([name, v]) => ({ name, count: v.count, errors: v.errors })),
+            ...(errorCount > 0 ? { status: `${String(errorCount)} errors` } : {}),
+            ...(compacted ? { compacted: true } : {}),
+            ...(fact?.['cost'] !== null && fact?.['cost'] !== undefined ? { cost: num(fact['cost']) ?? 0 } : {}),
+            ...(num(usageRec['inputTokens']) !== undefined ? { tokensIn: num(usageRec['inputTokens']) } : {}),
+            ...(num(usageRec['outputTokens']) !== undefined ? { tokensOut: num(usageRec['outputTokens']) } : {}),
+            ...(num(fact?.['tool_calls']) !== undefined ? { steps: num(fact?.['tool_calls']) } : {}),
+            ...(g.turn_id === null || g.turn_id === undefined ? {} : { turnId: g.turn_id }),
+            ...(botId === undefined ? {} : { sessionBotId: botId }),
+            ...(sessionRange.has(g.turn) ? { sessionSeq: sessionRange.get(g.turn) as [number, number] } : {}),
+            ...(seqs.length > 0 ? { entrySeq: [Math.min(...seqs), Math.max(...seqs)] as [number, number] } : {}),
+            date: new Date(g.ended).toISOString().slice(0, 10),
+        };
+        return item;
+    });
+    const lastTurn = page[page.length - 1]?.turn;
+    const nextCursor =
+        hasMore && lastTurn !== undefined
+            ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, beforeTurn: lastTurn })
+            : null;
+    return {
+        items,
+        nextCursor,
+        hasMore,
+        coverage: coverageOf(
+            db,
+            ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])],
+            snapshotAt,
+        ),
+    };
+}
+
+function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string): HistoryOverviewResult {
+    const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
+    const fp = queryFingerprint('overview-work', {
+        id,
+        scope: input.scope ?? 'all',
+        from: input.from,
+        to: input.to,
+        topic: input.topic,
+    });
+    const cursor = checkCursor(input, 'overview', fp);
+    const snapshotAt = cursor?.snapshotAt ?? Date.now();
+    const offset = cursor?.offset ?? 0;
+    const items: HistoryOverviewItem[] = [];
+    if (tableExists(db, 'work_tasks') && id === undefined) {
+        const rows = db
+            .prepare('SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks ORDER BY updated_at DESC LIMIT ? OFFSET ?')
+            .all(limit + 1, offset) as Array<Record<string, unknown>>;
+        for (const row of rows.slice(0, limit)) {
+            items.push({
+                ref: buildRef('work', 'task', str(row['id'])),
+                kind: 'task',
+                chatId: str(row['id']),
+                at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
+                number: num(row['number']),
+                title: str(row['title']),
+                topic: str(row['title']),
+                userIntent: titleOf(str(row['body']), ''),
+                result: '',
+                status: str(row['status']),
+                sources: ['work'],
+                related: 0,
+            });
+        }
+        const hasMore = rows.length > limit;
+        return {
+            items,
+            nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
+            hasMore,
+            coverage: coverageOf(db, ['work'], snapshotAt),
+        };
+    }
+    if (id !== undefined && tableExists(db, 'work_requirements')) {
+        const rows = db
+            .prepare(
+                'SELECT task_id, id, number, status, requirement, updated_at, created_at FROM work_requirements ' +
+                    'WHERE task_id = ? ORDER BY number DESC LIMIT ? OFFSET ?',
+            )
+            .all(id, limit + 1, offset) as Array<Record<string, unknown>>;
+        for (const row of rows.slice(0, limit)) {
+            items.push({
+                ref: buildRef('work', 'requirement', str(row['task_id']), str(row['id'])),
+                kind: 'requirement',
+                chatId: str(row['task_id']),
+                at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
+                number: num(row['number']),
+                topic: `#${String(num(row['number']) ?? '')} ${titleOf(str(row['requirement']), '')}`.trim(),
+                title: str(row['requirement']),
+                result: str(row['status']),
+                status: str(row['status']),
+                sources: ['work'],
+                related: 0,
+            });
+        }
+        const hasMore = rows.length > limit;
+        return {
+            items,
+            nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
+            hasMore,
+            coverage: coverageOf(db, ['work'], snapshotAt),
+        };
+    }
+    return { items, nextCursor: null, hasMore: false, coverage: coverageOf(db, ['work'], snapshotAt) };
+}
+
+export function historyOverview(db: DatabaseSync, input: HistoryOverviewInput): HistoryOverviewResult {
+    if (input.scope === 'work' || input.id === undefined) return overviewWork(db, input, input.id);
+    if (input.scope === 'turn') return overviewTurns(db, input, input.id);
+    // scope=all / 缺省：有 id 时先给该房间的轮目录（有界），不带 id 时给任务目录
+    return overviewTurns(db, input, input.id);
+}
+
+// ─── search ──────────────────────────────────────────────
+
+function mapTimelineKinds(kinds: string[] | undefined): string[] | undefined {
+    if (kinds === undefined || kinds.length === 0) return undefined;
+    const known = new Set(['chat', 'notice', 'tool', 'reasoning', 'error']);
+    const out = new Set<string>();
+    for (const k of kinds) {
+        if (known.has(k)) out.add(k);
+        else if (k === 'user_message' || k === 'user') out.add('chat');
+        else if (k === 'assistant_message' || k === 'assistant') out.add('chat');
+        else if (k === 'tool_call' || k === 'tool_result') out.add('tool');
+        else if (k === 'summary') out.add('notice');
+        else if (k === 'decision' || k === 'review' || k === 'pitfall' || k === 'progress' || k === 'learn') out.add('');
+    }
+    out.delete('');
+    return out.size === 0 ? undefined : [...out];
+}
+
+function timelineTypeOf(row: Record<string, unknown>): string {
+    const type = str(row['type']);
+    if (type === 'chat') return str(row['author_role']) === 'human' ? 'user_message' : 'assistant_message';
+    if (type === 'tool') return 'tool_call';
+    if (type === 'notice') return str(row['notice_kind']).includes('compact') ? 'summary' : 'notice';
+    return type;
+}
+
+interface SearchDraft {
+    rows: HistoryRow[];
+    queried: string[];
+    missing: string[];
+}
+
+function snippetFor(text: string, input: HistorySearchInput): string {
+    const before = input.snippet?.before ?? 100;
+    const after = input.snippet?.after ?? 200;
+    const cap = input.budget?.maxSnippetChars ?? input.snippetChars;
+    const max = cap !== undefined && cap > 0 ? cap : before + after;
+    if (max <= 0) return '';
+    return snippetOf(text, (input.q ?? '').trim(), before, after, max);
+}
+
+function beforeCondExpr(
+    rank: number,
+    cursor: HistoryCursor | undefined,
+    atExpr: string,
+    seqExpr: string,
+): { sql: string; params: SQLInputValue[] } {
+    if (cursor === undefined || cursor.at === undefined || cursor.rank === undefined || cursor.seq === undefined) {
+        return { sql: '', params: [] };
+    }
+    const { at, rank: curRank, seq } = cursor;
+    if (rank < curRank) return { sql: ` AND ${atExpr} <= ?`, params: [at] };
+    if (rank > curRank) return { sql: ` AND ${atExpr} < ?`, params: [at] };
+    return { sql: ` AND (${atExpr} < ? OR (${atExpr} = ? AND ${seqExpr} < ?))`, params: [at, at, seq] };
+}
+
+function withWhere(where: string[], cur: { sql: string; params: SQLInputValue[] }): void {
+    if (cur.sql !== '') {
+        where.push(cur.sql.replace(/^ AND /, ''));
+    }
+}
+
+function chatIdsOf(input: HistorySearchInput): string[] {
+    return [...(input.filters?.chatId ? [input.filters.chatId] : []), ...(input.filters?.chatIds ?? [])];
+}
+
+function searchTimeline(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    terms: string[],
+    cursor: HistoryCursor | undefined,
+    limit: number,
+    scopes: Set<HistoryScope>,
+): SearchDraft {
+    const result: SearchDraft = { rows: [], queried: [], missing: [] };
+    if (!tableExists(db, 'chat_entries')) {
+        if (scopes.has('conversation') || scopes.has('execution') || scopes.has('memory')) result.missing.push('chat');
+        return result;
+    }
+    const categories = new Set<HistoryScope>();
+    if (scopes.has('conversation')) categories.add('conversation');
+    if (scopes.has('execution')) categories.add('execution');
+    if (scopes.has('memory')) categories.add('memory');
+    if (categories.size === 0) return result;
+    if (input.filters?.source !== undefined && !input.filters.source.includes('chat')) return result;
+    result.queried.push('chat');
+
+    const where: string[] = ['1=1'];
+    const params: SQLInputValue[] = [];
+    const chatIds = chatIdsOf(input);
+    if (chatIds.length > 0) {
+        where.push(`e.chat_id IN (${chatIds.map(() => '?').join(',')})`);
+        params.push(...chatIds);
+    }
+    if (input.filters?.time?.from !== undefined) {
+        where.push('e.at >= ?');
+        params.push(input.filters.time.from);
+    }
+    if (input.filters?.time?.to !== undefined) {
+        where.push('e.at <= ?');
+        params.push(input.filters.time.to);
+    }
+    if (input.filters?.agentId !== undefined) {
+        where.push('e.author_id = ?');
+        params.push(input.filters.agentId);
+    }
+    const kinds = mapTimelineKinds(input.filters?.kinds);
+    if (kinds !== undefined) {
+        where.push(`e.type IN (${kinds.map(() => '?').join(',')})`);
+        params.push(...kinds);
+    }
+    if (input.filters?.tool !== undefined) {
+        where.push("e.type = 'tool' AND json_extract(e.item,'$.data.name') = ?");
+        params.push(input.filters.tool);
+    }
+    if (input.filters?.turnFrom !== undefined) {
+        where.push('e.turn >= ?');
+        params.push(input.filters.turnFrom);
+    }
+    if (input.filters?.turnTo !== undefined) {
+        where.push('e.turn <= ?');
+        params.push(input.filters.turnTo);
+    }
+    if (input.filters?.seqFrom !== undefined) {
+        where.push('e.seq >= ?');
+        params.push(input.filters.seqFrom);
+    }
+    if (input.filters?.seqTo !== undefined) {
+        where.push('e.seq <= ?');
+        params.push(input.filters.seqTo);
+    }
+    const itemTypes: string[] = [];
+    if (categories.has('conversation')) itemTypes.push('chat', 'reasoning', 'notice');
+    if (categories.has('execution')) itemTypes.push('tool', 'error');
+    const compactNotice = "(e.type = 'notice' AND json_extract(e.item,'$.data.kind') LIKE '%compact%')";
+    if (categories.has('memory') && !categories.has('conversation') && !categories.has('execution')) {
+        where.push(compactNotice);
+    } else if (categories.has('memory') && itemTypes.length > 0) {
+        where.push(`(e.type IN (${itemTypes.map(() => '?').join(',')}) OR ${compactNotice})`);
+        params.push(...itemTypes);
+    } else if (itemTypes.length > 0) {
+        where.push(`e.type IN (${itemTypes.map(() => '?').join(',')})`);
+        params.push(...itemTypes);
+    }
+    const q = qCond('e', terms, 'chat_entries_fts');
+    if (q.sql !== '') {
+        where.push(q.sql.replace(/^ AND /, ''));
+        params.push(...q.params);
+    }
+    const cur = beforeCond(RANK.chat, cursor, 'e');
+    withWhere(where, cur);
+    params.push(...cur.params);
+    const rows = db
+        .prepare(
+            `SELECT e.seq, e.chat_id, e.type, e.turn, e.turn_id, e.at, e.author_id, e.author_role, e.item_id, ` +
+                `COALESCE(e.search_text,'') AS text, json_extract(e.item,'$.data.name') AS tool_name, ` +
+                `json_extract(e.item,'$.data.kind') AS notice_kind ` +
+                `FROM chat_entries e WHERE ${where.join(' AND ')} ORDER BY e.at DESC, e.seq DESC LIMIT ?`,
+        )
+        .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+        const type = str(row['type']);
+        const noticeKind = str(row['notice_kind']);
+        const text = str(row['text']);
+        const mapped = timelineTypeOf(row);
+        const isCompactNotice = type === 'notice' && noticeKind.includes('compact');
+        const category: HistoryScope =
+            type === 'tool' || type === 'error' ? 'execution' : isCompactNotice ? 'memory' : 'conversation';
+        // 当 scope 只含 conversation/execution 时，压缩 notice 不该混进来（除非 memory 也在 scope 里）
+        if (isCompactNotice && !categories.has('memory')) continue;
+        if (category === 'memory' && !categories.has('memory')) continue;
+        if (category === 'execution' && !categories.has('execution')) continue;
+        if (category === 'conversation' && !categories.has('conversation')) continue;
+        const at = num(row['at']) ?? 0;
+        const seq = num(row['seq']) ?? 0;
+        const chatId = str(row['chat_id']);
+        const authorRole = str(row['author_role']);
+        const evidenceLevel: HistoryRow['evidenceLevel'] =
+            type === 'tool' || type === 'error' || (type === 'chat' && authorRole === 'human')
+                ? 'E0'
+                : isCompactNotice
+                  ? 'E3'
+                  : 'E1';
+        result.rows.push({
+            ref: buildRef(category, 'chat', chatId, 'entry', seq),
+            category,
+            source: 'chat',
+            type: mapped,
+            at,
+            title: type === 'tool' ? `工具 ${str(row['tool_name']) || 'tool'}` : titleOf(text, `${mapped} #${String(seq)}`),
+            snippet: snippetFor(text, input),
+            contentLength: text.length,
+            location: {
+                chatId,
+                seq,
+                turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+                ...(str(row['turn_id']) === '' ? {} : { turnId: str(row['turn_id']) }),
+                ...(str(row['item_id']) === '' ? {} : { entryId: str(row['item_id']) }),
+                ...(authorRole === '' ? {} : { author: authorRole }),
+            },
+            evidenceLevel,
+            relatedCount: 0,
+            _sort: { at, rank: RANK.chat, seq, table: 'chat' },
+        });
+    }
+    return result;
+}
+
+function searchSession(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    terms: string[],
+    cursor: HistoryCursor | undefined,
+    limit: number,
+    scopes: Set<HistoryScope>,
+): SearchDraft {
+    const result: SearchDraft = { rows: [], queried: [], missing: [] };
+    if (!tableExists(db, 'agent_session_messages')) {
+        if (scopes.has('conversation') || scopes.has('execution') || scopes.has('memory')) result.missing.push('session');
+        return result;
+    }
+    const categories = new Set<HistoryScope>();
+    if (scopes.has('conversation')) categories.add('conversation');
+    if (scopes.has('execution')) categories.add('execution');
+    if (scopes.has('memory')) categories.add('memory');
+    if (categories.size === 0) return result;
+    if (input.filters?.source !== undefined && !input.filters.source.includes('session')) return result;
+    result.queried.push('session');
+    const where: string[] = ['1=1'];
+    const params: SQLInputValue[] = [];
+    const chatIds = chatIdsOf(input);
+    if (chatIds.length > 0) {
+        where.push(`b.domain_id IN (${chatIds.map(() => '?').join(',')})`);
+        params.push(...chatIds);
+    }
+    if (input.filters?.time?.from !== undefined) {
+        where.push('m.at >= ?');
+        params.push(input.filters.time.from);
+    }
+    if (input.filters?.time?.to !== undefined) {
+        where.push('m.at <= ?');
+        params.push(input.filters.time.to);
+    }
+    if (input.filters?.agentId !== undefined) {
+        where.push('(m.bot_id = ? OR b.domain_id = ?)');
+        params.push(input.filters.agentId, input.filters.agentId);
+    }
+    const roleExpr = "json_extract(m.message,'$.role')";
+    if (input.filters?.includeRetired === false) where.push('m.retired_at IS NULL');
+    if (input.filters?.turnFrom !== undefined) {
+        where.push('m.turn >= ?');
+        params.push(input.filters.turnFrom);
+    }
+    if (input.filters?.turnTo !== undefined) {
+        where.push('m.turn <= ?');
+        params.push(input.filters.turnTo);
+    }
+    if (input.filters?.seqFrom !== undefined) {
+        where.push('m.seq >= ?');
+        params.push(input.filters.seqFrom);
+    }
+    if (input.filters?.seqTo !== undefined) {
+        where.push('m.seq <= ?');
+        params.push(input.filters.seqTo);
+    }
+    if (input.filters?.tool !== undefined) {
+        where.push("COALESCE(m.search_text,'') LIKE ? ESCAPE '\\'");
+        params.push(`%${escapeLike(input.filters.tool)}%`);
+    }
+    // kinds：user/assistant/tool/note 的映射
+    if (input.filters?.kinds !== undefined && input.filters.kinds.length > 0) {
+        const roles = new Set<string>();
+        let wantNote = false;
+        for (const k of input.filters.kinds) {
+            if (k === 'user_message' || k === 'user') roles.add('user');
+            else if (k === 'assistant_message' || k === 'assistant') roles.add('assistant');
+            else if (k === 'tool_call' || k === 'tool_result' || k === 'tool') roles.add('tool');
+            else if (k === 'summary' || k === 'note' || k === 'memory') wantNote = true;
+            else if (k === 'chat') {
+                roles.add('user');
+                roles.add('assistant');
+            }
+        }
+        if (roles.size === 0 && !wantNote) return result; // kinds 不适用于 session
+        const parts: string[] = [];
+        if (roles.size > 0) {
+            parts.push(`${roleExpr} IN (${[...roles].map(() => '?').join(',')})`);
+            params.push(...roles);
+        }
+        if (wantNote) parts.push("m.kind = 'note'");
+        where.push(`(${parts.join(' OR ')})`);
+    }
+    // scope 类别
+    const catParts: string[] = [];
+    if (categories.has('memory')) catParts.push("m.kind = 'note'");
+    if (categories.has('conversation')) catParts.push(`${roleExpr} IN ('user','assistant')`);
+    if (categories.has('execution')) catParts.push(`${roleExpr} = 'tool'`);
+    if (catParts.length > 0) where.push(`(${catParts.join(' OR ')})`);
+    if (input.filters?.batchId !== undefined || input.filters?.requirementId !== undefined) return result;
+    const q = qCond('m', terms, 'agent_session_messages_fts');
+    if (q.sql !== '') {
+        where.push(q.sql.replace(/^ AND /, ''));
+        params.push(...q.params);
+    }
+    const cur = beforeCond(RANK.session, cursor, 'm');
+    withWhere(where, cur);
+    params.push(...cur.params);
+    const rows = db
+        .prepare(
+            `SELECT m.seq, m.bot_id, b.domain_id AS chat_id, m.turn, m.at, m.kind, m.retired_at, ` +
+                `COALESCE(m.search_text,'') AS text, ${roleExpr} AS role ` +
+                `FROM agent_session_messages m LEFT JOIN agent_bots b ON b.id = m.bot_id ` +
+                `WHERE ${where.join(' AND ')} ORDER BY m.at DESC, m.seq DESC LIMIT ?`,
+        )
+        .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+        const kind = str(row['kind']);
+        const role = str(row['role']);
+        const text = str(row['text']);
+        const isNote = kind === 'note';
+        const category: HistoryScope = isNote ? 'memory' : role === 'tool' ? 'execution' : 'conversation';
+        if (!categories.has(category)) continue;
+        const at = num(row['at']) ?? 0;
+        const seq = num(row['seq']) ?? 0;
+        const botId = str(row['bot_id']);
+        const chatId = str(row['chat_id']);
+        const type = isNote
+            ? 'summary'
+            : role === 'user'
+              ? 'user_message'
+              : role === 'tool'
+                ? 'tool_call'
+                : role === 'assistant'
+                  ? 'assistant_message'
+                  : kind;
+        const evidenceLevel: HistoryRow['evidenceLevel'] = isNote ? 'E3' : role === 'user' ? 'E0' : 'E1';
+        result.rows.push({
+            ref: buildRef(category, 'session', botId, 'msg', seq),
+            category,
+            source: 'session',
+            type,
+            at,
+            title: titleOf(text, `${type} #${String(seq)}`),
+            snippet: snippetFor(text, input),
+            contentLength: text.length,
+            location: {
+                ...(chatId === '' ? {} : { chatId }),
+                botId,
+                seq,
+                turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+                ...(str(row['kind']) === '' ? {} : { sessionKind: str(row['kind']) }),
+                ...(role === '' ? {} : { role }),
+            },
+            evidenceLevel,
+            ...(row['retired_at'] === null || row['retired_at'] === undefined ? {} : { retired: true }),
+            relatedCount: 0,
+            _sort: { at, rank: RANK.session, seq, table: 'session' },
+        });
+    }
+    return result;
+}
+
+const JOURNAL_KINDS = new Set(['decision', 'review', 'pitfall', 'progress', 'learn']);
+
+function searchJournal(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    terms: string[],
+    cursor: HistoryCursor | undefined,
+    limit: number,
+    scopes: Set<HistoryScope>,
+): SearchDraft {
+    const result: SearchDraft = { rows: [], queried: [], missing: [] };
+    if (!tableExists(db, 'work_journal')) {
+        if (scopes.has('decision')) result.missing.push('journal');
+        return result;
+    }
+    if (!scopes.has('decision')) return result;
+    if (input.filters?.source !== undefined && !input.filters.source.includes('journal')) return result;
+    result.queried.push('journal');
+    const where: string[] = ['1=1'];
+    const params: SQLInputValue[] = [];
+    const chatIds = chatIdsOf(input);
+    if (chatIds.length > 0) {
+        where.push(`j.chat_id IN (${chatIds.map(() => '?').join(',')})`);
+        params.push(...chatIds);
+    }
+    if (input.filters?.time?.from !== undefined) {
+        where.push('j.at >= ?');
+        params.push(input.filters.time.from);
+    }
+    if (input.filters?.time?.to !== undefined) {
+        where.push('j.at <= ?');
+        params.push(input.filters.time.to);
+    }
+    if (input.filters?.requirementId !== undefined) {
+        where.push('j.requirement = ?');
+        params.push(input.filters.requirementId);
+    }
+    if (input.filters?.kinds !== undefined && input.filters.kinds.length > 0) {
+        const jk = input.filters.kinds.filter((k) => JOURNAL_KINDS.has(k));
+        if (jk.length === 0) return result;
+        where.push(`j.kind IN (${jk.map(() => '?').join(',')})`);
+        params.push(...jk);
+    }
+    const q = qCond('j', terms, 'work_journal_fts');
+    if (q.sql !== '') {
+        where.push(q.sql.replace(/^ AND /, ''));
+        params.push(...q.params);
+    }
+    const cur = beforeCond(RANK.journal, cursor, 'j');
+    withWhere(where, cur);
+    params.push(...cur.params);
+    const rows = db
+        .prepare(
+            `SELECT j.seq, j.chat_id, j.at, j.kind, j.requirement, COALESCE(j.search_text, j.text) AS text ` +
+                `FROM work_journal j WHERE ${where.join(' AND ')} ORDER BY j.at DESC, j.seq DESC LIMIT ?`,
+        )
+        .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+        const text = str(row['text']);
+        const at = num(row['at']) ?? 0;
+        const seq = num(row['seq']) ?? 0;
+        const chatId = str(row['chat_id']);
+        result.rows.push({
+            ref: buildRef('decision', 'journal', chatId, seq),
+            category: 'decision',
+            source: 'journal',
+            type: str(row['kind']),
+            at,
+            title: titleOf(text, `journal #${String(seq)}`),
+            snippet: snippetFor(text, input),
+            contentLength: text.length,
+            location: {
+                chatId,
+                seq,
+                ...(str(row['requirement']) === '' ? {} : { requirementId: str(row['requirement']) }),
+            },
+            evidenceLevel: 'E2',
+            relatedCount: 0,
+            _sort: { at, rank: RANK.journal, seq, table: 'journal' },
+        });
+    }
+    return result;
+}
+
+function searchWork(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    terms: string[],
+    cursor: HistoryCursor | undefined,
+    limit: number,
+    scopes: Set<HistoryScope>,
+): SearchDraft {
+    const result: SearchDraft = { rows: [], queried: [], missing: [] };
+    if (!scopes.has('work')) return result;
+    if (input.filters?.source !== undefined && !input.filters.source.includes('work')) return result;
+    const hasReq = tableExists(db, 'work_requirements');
+    const hasBatch = tableExists(db, 'work_batches');
+    const hasTask = tableExists(db, 'work_tasks');
+    if (!hasReq && !hasBatch && !hasTask) {
+        result.missing.push('work');
+        return result;
+    }
+    result.queried.push('work');
+    const likeSql = (expr: string, termParams: unknown[]): string => {
+        const sql = terms.map(() => ` AND ${expr} LIKE ? ESCAPE '\\'`).join('');
+        termParams.push(...terms.map((t) => `%${escapeLike(t)}%`));
+        return sql;
+    };
+    const chatIds = chatIdsOf(input);
+    const kinds = (input.filters?.kinds ?? []).filter((k) => ['requirement', 'batch', 'task'].includes(k));
+    const typeAllowed = (t: string): boolean => kinds.length === 0 || kinds.includes(t);
+    const addCommon = (
+        ref: string,
+        category: HistoryScope,
+        source: HistorySource,
+        type: string,
+        at: number,
+        rank: number,
+        seq: number,
+        text: string,
+        title: string,
+        location: HistoryLocation,
+        status?: string,
+    ): void => {
+        result.rows.push({
+            ref,
+            category,
+            source,
+            type,
+            at,
+            title: title === '' ? titleOf(text, `${type} #${String(seq)}`) : title,
+            snippet: snippetFor(text, input),
+            contentLength: text.length,
+            location,
+            evidenceLevel: 'E2',
+            ...(status === undefined ? {} : { status }),
+            relatedCount: 0,
+            _sort: { at, rank, seq, table: type },
+        });
+    };
+    // 1) requirements
+    if (hasReq && typeAllowed('requirement')) {
+        const where: string[] = ['1=1'];
+        const params: SQLInputValue[] = [];
+        if (chatIds.length > 0) {
+            where.push(`r.task_id IN (${chatIds.map(() => '?').join(',')})`);
+            params.push(...chatIds);
+        }
+        if (input.filters?.requirementId !== undefined) {
+            where.push('r.id = ?');
+            params.push(input.filters.requirementId);
+        }
+        if (input.filters?.batchId !== undefined && hasBatch) {
+            const b = db.prepare('SELECT task_id, requirements FROM work_batches WHERE id = ?').get(input.filters.batchId) as
+                | { task_id?: string; requirements?: string }
+                | undefined;
+            const reqs = parseJson(b?.requirements);
+            if (Array.isArray(reqs) && reqs.length > 0 && typeof b?.task_id === 'string') {
+                where.push(`r.task_id = ? AND r.id IN (${reqs.map(() => '?').join(',')})`);
+                params.push(b.task_id, ...reqs.map(String));
+            } else {
+                return result;
+            }
+        }
+        if (input.filters?.status !== undefined && input.filters.status.length > 0) {
+            where.push(`r.status IN (${input.filters.status.map(() => '?').join(',')})`);
+            params.push(...input.filters.status);
+        }
+        if (input.filters?.time?.from !== undefined) {
+            where.push('COALESCE(r.updated_at, r.created_at) >= ?');
+            params.push(input.filters.time.from);
+        }
+        if (input.filters?.time?.to !== undefined) {
+            where.push('COALESCE(r.updated_at, r.created_at) <= ?');
+            params.push(input.filters.time.to);
+        }
+        if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(r.requirement,'') || ' ' || COALESCE(r.id,'') || ' #' || COALESCE(r.number,0)", params));
+        const cur = beforeCondExpr(RANK.requirement, cursor, 'COALESCE(r.updated_at, r.created_at)', 'r.seq');
+        withWhere(where, cur);
+        params.push(...cur.params);
+        const rows = db
+            .prepare(
+                `SELECT r.task_id, r.id, r.number, r.status, r.requirement, r.seq, ` +
+                    `COALESCE(r.updated_at, r.created_at) AS at FROM work_requirements r ` +
+                    `WHERE ${where.join(' AND ')} ORDER BY at DESC, r.seq DESC LIMIT ?`,
+            )
+            .all(...params, limit + 1) as Array<Record<string, unknown>>;
+        for (const row of rows) {
+            const taskId = str(row['task_id']);
+            const id = str(row['id']);
+            const at = num(row['at']) ?? 0;
+            addCommon(
+                buildRef('work', 'requirement', taskId, id),
+                'work',
+                'work',
+                'requirement',
+                at,
+                RANK.requirement,
+                num(row['seq']) ?? 0,
+                str(row['requirement']),
+                `#${String(num(row['number']) ?? '')} ${titleOf(str(row['requirement']), '')}`,
+                { chatId: taskId, requirementId: id, number: num(row['number']) },
+                str(row['status']),
+            );
+        }
+    }
+    // 2) batches
+    if (hasBatch && typeAllowed('batch')) {
+        const where: string[] = ['1=1'];
+        const params: SQLInputValue[] = [];
+        if (chatIds.length > 0) {
+            where.push(`b.task_id IN (${chatIds.map(() => '?').join(',')})`);
+            params.push(...chatIds);
+        }
+        if (input.filters?.batchId !== undefined) {
+            where.push('b.id = ?');
+            params.push(input.filters.batchId);
+        }
+        if (input.filters?.status !== undefined && input.filters.status.length > 0) {
+            where.push(`b.status IN (${input.filters.status.map(() => '?').join(',')})`);
+            params.push(...input.filters.status);
+        }
+        if (input.filters?.time?.from !== undefined) {
+            where.push('b.created_at >= ?');
+            params.push(input.filters.time.from);
+        }
+        if (input.filters?.time?.to !== undefined) {
+            where.push('b.created_at <= ?');
+            params.push(input.filters.time.to);
+        }
+        if (terms.length > 0) {
+            where.push(
+                '1=1' + likeSql("COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.accept,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.invariant,'') || ' ' || COALESCE(b.notes,'')", params),
+            );
+        }
+        const cur = beforeCondExpr(RANK.batch, cursor, 'b.created_at', 'b.rowid');
+        withWhere(where, cur);
+        params.push(...cur.params);
+        const rows = db
+            .prepare(
+                `SELECT b.task_id, b.id, b.title, b.plan, b.memo, b.status, b.created_at, b.rowid AS seq FROM work_batches b ` +
+                    `WHERE ${where.join(' AND ')} ORDER BY b.created_at DESC, b.rowid DESC LIMIT ?`,
+            )
+            .all(...params, limit + 1) as Array<Record<string, unknown>>;
+        for (const row of rows) {
+            const taskId = str(row['task_id']);
+            const id = str(row['id']);
+            const header = `批 ${id} ${str(row['title'])}`;
+            const text = `${header}\n${str(row['plan'])}`;
+            addCommon(
+                buildRef('work', 'batch', taskId, id),
+                'work',
+                'work',
+                'batch',
+                num(row['created_at']) ?? 0,
+                RANK.batch,
+                num(row['rowid']) ?? 0,
+                text,
+                header,
+                { chatId: taskId, batchId: id },
+                str(row['status']),
+            );
+        }
+    }
+    // 3) tasks
+    if (hasTask && typeAllowed('task')) {
+        if (input.filters?.batchId !== undefined || input.filters?.requirementId !== undefined) return result;
+        const where: string[] = ['1=1'];
+        const params: SQLInputValue[] = [];
+        if (chatIds.length > 0) {
+            where.push(`t.id IN (${chatIds.map(() => '?').join(',')})`);
+            params.push(...chatIds);
+        }
+        if (input.filters?.status !== undefined && input.filters.status.length > 0) {
+            where.push(`t.status IN (${input.filters.status.map(() => '?').join(',')})`);
+            params.push(...input.filters.status);
+        }
+        if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(t.title,'') || ' ' || COALESCE(t.body,'') || ' ' || COALESCE(t.id,'')", params));
+        const cur = beforeCondExpr(RANK.task, cursor, 'COALESCE(t.updated_at, t.created_at)', 't.rowid');
+        withWhere(where, cur);
+        params.push(...cur.params);
+        const rows = db
+            .prepare(
+                `SELECT t.id, t.number, t.title, t.body, t.status, COALESCE(t.updated_at, t.created_at) AS at, t.rowid AS seq ` +
+                    `FROM work_tasks t WHERE ${where.join(' AND ')} ORDER BY at DESC, t.rowid DESC LIMIT ?`,
+            )
+            .all(...params, limit + 1) as Array<Record<string, unknown>>;
+        for (const row of rows) {
+            const id = str(row['id']);
+            const text = `${str(row['title'])}\n${str(row['body'])}`;
+            addCommon(
+                buildRef('work', 'task', id),
+                'work',
+                'work',
+                'task',
+                num(row['at']) ?? 0,
+                RANK.task,
+                num(row['rowid']) ?? 0,
+                text,
+                `#${String(num(row['number']) ?? '')} ${str(row['title'])}`,
+                { chatId: id, number: num(row['number']) },
+                str(row['status']),
+            );
+        }
+    }
+    return result;
+}
+
+function searchArtifact(
+    db: DatabaseSync,
+    input: HistorySearchInput,
+    terms: string[],
+    cursor: HistoryCursor | undefined,
+    limit: number,
+    scopes: Set<HistoryScope>,
+): SearchDraft {
+    const result: SearchDraft = { rows: [], queried: [], missing: [] };
+    if (!scopes.has('artifact')) return result;
+    if (!tableExists(db, 'work_artifacts')) {
+        result.missing.push('artifact');
+        return result;
+    }
+    if (input.filters?.source !== undefined && !input.filters.source.includes('artifact')) return result;
+    result.queried.push('artifact');
+    const where: string[] = ['1=1'];
+    const params: SQLInputValue[] = [];
+    const chatIds = chatIdsOf(input);
+    if (chatIds.length > 0) {
+        where.push(`a.chat_id IN (${chatIds.map(() => '?').join(',')})`);
+        params.push(...chatIds);
+    }
+    if (input.filters?.requirementId !== undefined) {
+        where.push('a.requirement_id = ?');
+        params.push(input.filters.requirementId);
+    }
+    if (input.filters?.status !== undefined && input.filters.status.length > 0) {
+        where.push(`a.status IN (${input.filters.status.map(() => '?').join(',')})`);
+        params.push(...input.filters.status);
+    }
+    if (input.filters?.time?.from !== undefined) {
+        where.push('a.created_at >= ?');
+        params.push(input.filters.time.from);
+    }
+    if (input.filters?.time?.to !== undefined) {
+        where.push('a.created_at <= ?');
+        params.push(input.filters.time.to);
+    }
+    for (const term of terms) {
+        where.push(
+            "(COALESCE(a.url,'') || ' ' || COALESCE(a.label,'') || ' ' || COALESCE(a.title,'') || ' ' || COALESCE(a.kind,'')) LIKE ? ESCAPE '\\'",
+        );
+        params.push(`%${escapeLike(term)}%`);
+    }
+    const cur = beforeCondExpr(RANK.artifact, cursor, 'a.created_at', 'a.rowid');
+    withWhere(where, cur);
+    params.push(...cur.params);
+    const rows = db
+        .prepare(
+            `SELECT a.id, a.chat_id, a.requirement_id, a.kind, a.url, a.label, a.title, a.status, a.created_at, a.rowid AS seq ` +
+                `FROM work_artifacts a WHERE ${where.join(' AND ')} ORDER BY a.created_at DESC, a.rowid DESC LIMIT ?`,
+        )
+        .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+        const id = str(row['id']);
+        const text = `[${str(row['kind'])}] ${str(row['title']) || str(row['label'])}\n${str(row['url'])}`.trim();
+        result.rows.push({
+            ref: buildRef('artifact', 'artifact', id),
+            category: 'artifact',
+            source: 'artifact',
+            type: 'artifact',
+            at: num(row['created_at']) ?? 0,
+            title: str(row['title']) || str(row['label']) || str(row['url']),
+            snippet: snippetFor(text, input),
+            contentLength: text.length,
+            location: {
+                chatId: str(row['chat_id']),
+                artifactId: id,
+                ...(str(row['requirement_id']) === '' ? {} : { requirementId: str(row['requirement_id']) }),
+            },
+            evidenceLevel: 'E1',
+            status: str(row['status']),
+            relatedCount: 0,
+            _sort: { at: num(row['created_at']) ?? 0, rank: RANK.artifact, seq: num(row['rowid']) ?? 0, table: 'artifact' },
+        });
+    }
+    return result;
+}
+
+export interface HistorySearchResult {
+    results: HistoryRowPublic[];
+    nextCursor: string | null;
+    hasMore: boolean;
+    coverage: HistoryCoverage;
+    budget: { maxResults: number; maxOutputChars: number; maxSnippetChars: number; usedChars: number };
+}
+
+function stripInternal(row: HistoryRow): HistoryRowPublic {
+    const { _sort: _omit, ...rest } = row;
+    return rest;
+}
+
+export function historySearch(db: DatabaseSync, input: HistorySearchInput): HistorySearchResult {
+    const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
+    const scopes = new Set<HistoryScope>(input.scope !== undefined && input.scope.length > 0 ? input.scope : SCOPE_ALL);
+    const terms = (input.q ?? '').trim().split(/\s+/).filter((t) => t !== '');
+    const order = input.order ?? 'time';
+    const fp = queryFingerprint('search', {
+        q: input.q ?? '',
+        scope: [...scopes].sort(),
+        filters: input.filters ?? null,
+        order,
+        snippet: input.snippet ?? null,
+        snippetChars: input.snippetChars ?? null,
+    });
+    const cursor = checkCursor(input, 'search', fp);
+    const snapshotAt = cursor?.snapshotAt ?? Date.now();
+    const drafts = [
+        searchTimeline(db, input, terms, cursor, limit, scopes),
+        searchSession(db, input, terms, cursor, limit, scopes),
+        searchJournal(db, input, terms, cursor, limit, scopes),
+        searchWork(db, input, terms, cursor, limit, scopes),
+        searchArtifact(db, input, terms, cursor, limit, scopes),
+    ];
+    const merged = drafts.flatMap((d) => d.rows);
+    merged.sort((a, b) => {
+        if (order === 'relevance') {
+            const sa = a.source === 'chat' && a.type === 'tool_call' ? 1 : 0;
+            const sb = b.source === 'chat' && b.type === 'tool_call' ? 1 : 0;
+            if (sa !== sb) return sb - sa;
+        }
+        const sa = a._sort ?? { at: 0, rank: 0, seq: 0 };
+        const sb = b._sort ?? { at: 0, rank: 0, seq: 0 };
+        return sb.at - sa.at || sb.rank - sa.rank || sb.seq - sa.seq;
+    });
+    const hasMoreDraft = merged.length > limit;
+    const page = merged.slice(0, limit);
+    const maxOutputChars = Math.max(500, Math.floor(input.budget?.maxOutputChars ?? 6000));
+    const kept: HistoryRow[] = [];
+    let usedChars = 0;
+    for (const row of page) {
+        const size = JSON.stringify(stripInternal(row)).length;
+        if (kept.length > 0 && usedChars + size > maxOutputChars) break;
+        kept.push(row);
+        usedChars += size;
+    }
+    const hasMore = hasMoreDraft || kept.length < page.length;
+    const last = kept[kept.length - 1];
+    const nextCursor =
+        hasMore && last !== undefined && last._sort !== undefined
+            ? encodeCursor({
+                  v: 1,
+                  kind: 'search',
+                  q: fp,
+                  snapshotAt,
+                  at: last._sort.at,
+                  rank: last._sort.rank,
+                  seq: last._sort.seq,
+              })
+            : null;
+    const queried = [...new Set(drafts.flatMap((d) => d.queried))];
+    const missing = [...new Set(drafts.flatMap((d) => d.missing))];
+    const before = input.snippet?.before ?? 100;
+    const after = input.snippet?.after ?? 200;
+    const maxSnippetChars = input.budget?.maxSnippetChars ?? input.snippetChars ?? before + after;
+    return {
+        results: kept.map(stripInternal),
+        nextCursor,
+        hasMore,
+        coverage: coverageOf(db, queried, snapshotAt, missing),
+        budget: {
+            maxResults: limit,
+            maxOutputChars,
+            maxSnippetChars,
+            usedChars,
+        },
+    };
+}
+
+// ─── get ─────────────────────────────────────────────────
+
+export interface HistoryRange {
+    offset?: number;
+    maxChars?: number;
+}
+
+export interface HistoryGetInput {
+    ref: string;
+    range?: HistoryRange;
+    offset?: number;
+    maxChars?: number;
+}
+
+export interface HistoryGetResult {
+    ref: string;
+    category?: string;
+    source?: string;
+    type?: string;
+    seq?: number;
+    at?: number;
+    turn?: number | null;
+    kind?: string;
+    role?: string;
+    toolName?: string;
+    retired?: boolean;
+    totalChars: number;
+    offset: number;
+    returnedChars: number;
+    nextOffset: number | null;
+    hasMore: boolean;
+    content: string;
+    outputRef?: { kind: 'tool-output'; ref: string; itemSeq: number };
+}
+
+const DEFAULT_GET_CHARS = 4000;
+const MAX_GET_CHARS = 16000;
+
+function sliceText(text: string, offset: number, maxChars: number): {
+    content: string;
+    totalChars: number;
+    returnedChars: number;
+    nextOffset: number | null;
+    hasMore: boolean;
+} {
+    const totalChars = text.length;
+    const start = Math.min(Math.max(0, Math.floor(offset)), totalChars);
+    const len = Math.min(Math.max(1, Math.floor(maxChars)), MAX_GET_CHARS);
+    const content = text.slice(start, start + len);
+    const end = start + content.length;
+    const nextOffset = end < totalChars ? end : null;
+    return { content, totalChars, returnedChars: content.length, nextOffset, hasMore: nextOffset !== null };
+}
+
+function readToolOutputFile(home: string | undefined, ref: string): string | undefined {
+    if (home === undefined) return undefined;
+    const normalized = normalize(ref).split(sep).join('/');
+    if (isAbsolute(ref) || !normalized.startsWith('runs/tool/')) return undefined;
+    const root = resolve(home, 'runs/tool');
+    const file = resolve(home, normalized);
+    if (file !== root && !file.startsWith(root + sep)) return undefined;
+    try {
+        statSync(file);
+        return readFileSync(file, 'utf8');
+    } catch {
+        return undefined;
+    }
+}
+
+function describeRef(db: DatabaseSync, ref: string): {
+    title: string;
+    at?: number;
+    evidenceLevel?: HistoryRow['evidenceLevel'];
+    status?: string;
+} {
+    try {
+        const p = parseRef(ref);
+        if (p.source === 'chat') {
+            const seq = Number(p.segments[5]);
+            const row = db.prepare('SELECT type, author_role, at, COALESCE(search_text,\'\') AS text FROM chat_entries WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['type'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: str(row['type']) === 'tool' ? 'E0' : 'E1' };
+        } else if (p.source === 'session') {
+            const seq = Number(p.segments[4]);
+            const row = db.prepare('SELECT kind, at, COALESCE(search_text,\'\') AS text FROM agent_session_messages WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: str(row['kind']) === 'note' ? 'E3' : 'E1' };
+        } else if (p.source === 'journal') {
+            const seq = Number(p.segments[3]);
+            const row = db.prepare('SELECT kind, at, text FROM work_journal WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: 'E2' };
+        } else if (p.source === 'requirement') {
+            const reqId = p.segments[3] ?? '';
+            const taskId = p.segments[2] ?? '';
+            const row = db
+                .prepare('SELECT requirement, number, status, updated_at FROM work_requirements WHERE task_id = ? AND id = ?')
+                .get(taskId, reqId) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: `#${str(row['number'])} ${titleOf(str(row['requirement']), '')}`, at: num(row['updated_at']), evidenceLevel: 'E2', status: str(row['status']) };
+        } else if (p.source === 'batch') {
+            const taskId = p.segments[2] ?? '';
+            const batchId = p.segments[3] ?? '';
+            const row = db.prepare('SELECT title, status, created_at FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: `批 ${batchId} ${str(row['title'])}`, at: num(row['created_at']), evidenceLevel: 'E2', status: str(row['status']) };
+        } else if (p.source === 'artifact') {
+            const id = p.segments[2] ?? '';
+            const row = db.prepare('SELECT url, title, label, status, created_at FROM work_artifacts WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+            if (row !== undefined) return { title: str(row['title']) || str(row['label']) || str(row['url']), at: num(row['created_at']), evidenceLevel: 'E1', status: str(row['status']) };
+        } else if (p.source === 'turn') {
+            const chatId = p.segments[2] ?? '';
+            const turn = Number(p.segments[3]);
+            return { title: `轮 #${String(turn)}（${chatId.slice(0, 8)}）`, evidenceLevel: 'E1' };
+        }
+    } catch {
+        /* 不认识的 ref 就退回原串 */
+    }
+    return { title: ref };
+}
+
+export function historyGet(
+    db: DatabaseSync,
+    input: HistoryGetInput,
+    options: { home?: string } = {},
+): HistoryGetResult {
+    const ref = input.ref;
+    const p = parseRef(ref);
+    const offset = Math.max(0, Math.floor(input.range?.offset ?? input.offset ?? 0));
+    const maxChars = Math.min(MAX_GET_CHARS, Math.max(1, Math.floor(input.range?.maxChars ?? input.maxChars ?? DEFAULT_GET_CHARS)));
+    const sliceBase = { ref, offset };
+
+    if (p.source === 'chat') {
+        const chatId = p.segments[2] ?? '';
+        const seq = Number(p.segments[4]);
+        if (!Number.isFinite(seq)) throw new Error('history/ref-invalid：chat ref 需要 entry/<seq>');
+        const row = db
+            .prepare('SELECT seq, chat_id, item, type, turn, turn_id, at, author_role, item_id FROM chat_entries WHERE chat_id = ? AND seq = ?')
+            .get(chatId, seq) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const item = parseJson(row['item']);
+        const rec = asRecord(item);
+        const data = asRecord(rec['data']);
+        const text = extractItemText(item, false);
+        if (p.category === 'execution' && p.segments[1] === 'tool-output') {
+            /* unreachable here */
+        }
+        const output = asRecord(data['output']);
+        const outRef = typeof output['ref'] === 'string' && output['ref'] !== '' ? output['ref'] : undefined;
+        const sl = sliceText(text, offset, maxChars);
+        return {
+            ...sliceBase,
+            category: p.category,
+            source: 'chat',
+            seq,
+            at: num(row['at']) ?? 0,
+            turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+            kind: str(row['type']),
+            ...(typeof data['name'] === 'string' ? { toolName: data['name'] } : {}),
+            ...(typeof row['author_role'] === 'string' ? { role: row['author_role'] } : {}),
+            ...sl,
+            ...(outRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: outRef, itemSeq: seq } }),
+        };
+    }
+
+    if (p.source === 'tool-output') {
+        const chatId = p.segments[2] ?? '';
+        const seq = Number(p.segments[3]);
+        const row = db
+            .prepare('SELECT seq, item, at, turn FROM chat_entries WHERE chat_id = ? AND seq = ?')
+            .get(chatId, seq) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const item = asRecord(parseJson(row['item']));
+        const data = asRecord(item['data']);
+        const output = asRecord(data['output']);
+        const outRef = typeof output['ref'] === 'string' && output['ref'] !== '' ? output['ref'] : undefined;
+        let text: string | undefined;
+        if (outRef !== undefined) {
+            text = readToolOutputFile(options.home, outRef);
+            if (text === undefined) text = undefined;
+        }
+        if (text === undefined) text = toolOutputPreview(data);
+        const sl = sliceText(text, offset, maxChars);
+        return {
+            ...sliceBase,
+            category: p.category,
+            source: 'tool-output',
+            seq,
+            at: num(row['at']) ?? 0,
+            turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+            kind: 'tool',
+            ...(typeof data['name'] === 'string' ? { toolName: data['name'] } : {}),
+            ...sl,
+            ...(outRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: outRef, itemSeq: seq } }),
+        };
+    }
+
+    if (p.source === 'session') {
+        const botId = p.segments[2] ?? '';
+        const seq = Number(p.segments[4]);
+        const row = db
+            .prepare('SELECT seq, bot_id, at, turn, kind, retired_at, message, meta FROM agent_session_messages WHERE bot_id = ? AND seq = ?')
+            .get(botId, seq) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const message = parseJson(row['message']);
+        const text = extractSessionText(message, false);
+        const sl = sliceText(text, offset, maxChars);
+        return {
+            ...sliceBase,
+            category: p.category,
+            source: 'session',
+            seq,
+            at: num(row['at']) ?? 0,
+            turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+            kind: str(row['kind']),
+            role: sessionMessageRole(message),
+            retired: row['retired_at'] !== null && row['retired_at'] !== undefined,
+            ...sl,
+        };
+    }
+
+    if (p.source === 'journal') {
+        const chatId = p.segments[2] ?? '';
+        const seq = Number(p.segments[3]);
+        const row = db
+            .prepare('SELECT seq, chat_id, at, kind, text, requirement FROM work_journal WHERE seq = ? AND chat_id = ?')
+            .get(seq, chatId) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const sl = sliceText(str(row['text']), offset, maxChars);
+        return {
+            ...sliceBase,
+            category: 'decision',
+            source: 'journal',
+            seq,
+            at: num(row['at']) ?? 0,
+            kind: str(row['kind']),
+            ...sl,
+        };
+    }
+
+    if (p.source === 'turn') {
+        const chatId = p.segments[2] ?? '';
+        const turn = Number(p.segments[3]);
+        const rows = db
+            .prepare(
+                "SELECT seq, type, author_role, at, COALESCE(search_text,'') AS text FROM chat_entries " +
+                    'WHERE chat_id = ? AND turn = ? ORDER BY seq ASC',
+            )
+            .all(chatId, turn) as Array<Record<string, unknown>>;
+        const lines = rows.map((r) => `#${String(r['seq'])} [${str(r['type'])}${str(r['author_role']) ? '/' + str(r['author_role']) : ''}] ${str(r['text'])}`);
+        const text = lines.join('\n');
+        const sl = sliceText(text, offset, maxChars);
+        return { ...sliceBase, category: 'work', source: 'turn', at: rows[0] === undefined ? 0 : num(rows[0]['at']) ?? 0, turn, kind: 'turn', ...sl };
+    }
+
+    if (p.source === 'requirement') {
+        const taskId = p.segments[2] ?? '';
+        const reqId = p.segments[3] ?? '';
+        const row = db
+            .prepare('SELECT task_id, id, number, status, requirement, created_at, updated_at FROM work_requirements WHERE task_id = ? AND id = ?')
+            .get(taskId, reqId) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const text = `#${String(row['number'])} [${str(row['status'])}]\n${str(row['requirement'])}`;
+        const sl = sliceText(text, offset, maxChars);
+        return { ...sliceBase, category: 'work', source: 'requirement', at: num(row['updated_at']) ?? num(row['created_at']) ?? 0, kind: 'requirement', ...sl };
+    }
+
+    if (p.source === 'batch') {
+        const taskId = p.segments[2] ?? '';
+        const batchId = p.segments[3] ?? '';
+        const row = db
+            .prepare('SELECT task_id, id, title, plan, memo, status, accept, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?')
+            .get(taskId, batchId) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const text = `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}\n\n${str(row['memo'])}`.trim();
+        const sl = sliceText(text, offset, maxChars);
+        return { ...sliceBase, category: 'work', source: 'batch', at: num(row['created_at']) ?? 0, kind: 'batch', ...sl };
+    }
+
+    if (p.source === 'task') {
+        const taskId = p.segments[2] ?? '';
+        const row = db
+            .prepare('SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks WHERE id = ?')
+            .get(taskId) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const text = `#${String(row['number'])} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['body'])}`.trim();
+        const sl = sliceText(text, offset, maxChars);
+        return { ...sliceBase, category: 'work', source: 'task', at: num(row['updated_at']) ?? 0, kind: 'task', ...sl };
+    }
+
+    if (p.source === 'artifact') {
+        const id = p.segments[2] ?? '';
+        const row = db
+            .prepare('SELECT id, chat_id, requirement_id, kind, url, label, title, status, created_at FROM work_artifacts WHERE id = ?')
+            .get(id) as Record<string, unknown> | undefined;
+        if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
+        const text = `[${str(row['kind'])}] ${str(row['title']) || str(row['label'])}\n${str(row['url'])}`.trim();
+        const sl = sliceText(text, offset, maxChars);
+        return { ...sliceBase, category: 'artifact', source: 'artifact', at: num(row['created_at']) ?? 0, kind: 'artifact', ...sl };
+    }
+
+    throw new Error(`history/ref-invalid：不认识的 ref ${ref}`);
+}
+
+// ─── related ─────────────────────────────────────────────
+
+export type HistoryRelationName =
+    | 'discussed_in'
+    | 'implemented_by'
+    | 'verified_by'
+    | 'belongs_to'
+    | 'produced'
+    | 'supersedes'
+    | 'summarized_from'
+    | 'part_of'
+    | 'contains';
+
+export interface HistoryRelatedInput {
+    ref: string;
+    /** 关系名过滤（未知名字只是不命中；不报错，方便 bot 传错也不炸） */
+    relations?: string[];
+    limit?: number;
+}
+
+export interface HistoryRelatedItem {
+    ref: string;
+    relation: string;
+    title: string;
+    at?: number;
+    evidenceLevel?: string;
+    status?: string;
+}
+
+export interface HistoryRelatedResult {
+    ref: string;
+    items: HistoryRelatedItem[];
+    hasMore: boolean;
+}
+
+function pushUnique(list: HistoryRelatedItem[], seen: Set<string>, item: HistoryRelatedItem): void {
+    const key = `${item.ref}\u0000${item.relation}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(item);
+}
+
+export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): HistoryRelatedResult {
+    const limit = ceilLimit(input.limit, 10, 20);
+    const wanted = input.relations === undefined || input.relations.length === 0 ? undefined : new Set(input.relations);
+    const allow = (relation: HistoryRelationName): boolean => wanted === undefined || wanted.has(relation);
+    const p = parseRef(input.ref);
+    const items: HistoryRelatedItem[] = [];
+    const seen = new Set<string>();
+    const pushRef = (toRef: string, relation: HistoryRelationName, fallback?: string): void => {
+        if (!allow(relation)) return;
+        const desc = describeRef(db, toRef);
+        pushUnique(items, seen, {
+            ref: toRef,
+            relation,
+            title: desc.title || fallback || toRef,
+            ...(desc.at === undefined ? {} : { at: desc.at }),
+            ...(desc.evidenceLevel === undefined ? {} : { evidenceLevel: desc.evidenceLevel }),
+            ...(desc.status === undefined ? {} : { status: desc.status }),
+        });
+    };
+
+    // 1) 显式 / 迁移种下的关系图
+    if (tableExists(db, 'history_relations')) {
+        const rows = db
+            .prepare('SELECT from_ref, relation, to_ref FROM history_relations WHERE from_ref = ? OR to_ref = ? LIMIT ?')
+            .all(input.ref, input.ref, limit * 2) as Array<{ from_ref: string; relation: string; to_ref: string }>;
+        for (const row of rows) {
+            if (row.from_ref === input.ref) {
+                const rel = row.relation as HistoryRelationName;
+                if (allow(rel)) pushRef(row.to_ref, rel);
+            } else if (row.to_ref === input.ref) {
+                const rel = row.relation as HistoryRelationName;
+                if (allow(rel)) pushRef(row.from_ref, rel === 'implemented_by' ? 'belongs_to' : 'part_of');
+            }
+        }
+    }
+    // 2) 按 ref 类型推导（既有外键 / 同轮条目）
+    if (p.source === 'journal') {
+        const chatId = p.segments[2] ?? '';
+        const seq = Number(p.segments[3]);
+        const row = db.prepare('SELECT requirement FROM work_journal WHERE seq = ? AND chat_id = ?').get(seq, chatId) as
+            | { requirement?: string | null }
+            | undefined;
+        const req = row?.requirement;
+        if (typeof req === 'string' && req !== '') {
+            pushRef(buildRef('work', 'requirement', chatId, req), 'belongs_to');
+            if (tableExists(db, 'work_batches')) {
+                const batches = db
+                    .prepare("SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ?")
+                    .all(chatId, `%"${req}"%`) as Array<{ id: string }>;
+                for (const b of batches) pushRef(buildRef('work', 'batch', chatId, b.id), 'implemented_by');
+            }
+        }
+    } else if (p.source === 'requirement') {
+        const taskId = p.segments[2] ?? '';
+        const reqId = p.segments[3] ?? '';
+        if (tableExists(db, 'work_journal')) {
+            const js = db
+                .prepare('SELECT seq FROM work_journal WHERE chat_id = ? AND requirement = ? ORDER BY seq DESC LIMIT ?')
+                .all(taskId, reqId, limit) as Array<{ seq: number }>;
+            for (const j of js) pushRef(buildRef('decision', 'journal', taskId, j.seq), 'discussed_in');
+        }
+        if (tableExists(db, 'work_artifacts')) {
+            const arts = db
+                .prepare('SELECT id FROM work_artifacts WHERE chat_id = ? AND requirement_id = ? LIMIT ?')
+                .all(taskId, reqId, limit) as Array<{ id: string }>;
+            for (const a of arts) pushRef(buildRef('artifact', 'artifact', a.id), 'produced');
+        }
+        if (tableExists(db, 'work_batches')) {
+            const batches = db
+                .prepare('SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ? LIMIT ?')
+                .all(taskId, `%"${reqId}"%`, limit) as Array<{ id: string }>;
+            for (const b of batches) pushRef(buildRef('work', 'batch', taskId, b.id), 'implemented_by');
+        }
+    } else if (p.source === 'batch') {
+        const taskId = p.segments[2] ?? '';
+        const batchId = p.segments[3] ?? '';
+        const row = db.prepare('SELECT requirements FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
+            | { requirements?: string }
+            | undefined;
+        const list = parseJson(row?.requirements);
+        if (Array.isArray(list)) {
+            for (const reqId of list) {
+                if (typeof reqId === 'string') pushRef(buildRef('work', 'requirement', taskId, reqId), 'contains');
+            }
+        }
+    } else if (p.source === 'artifact') {
+        const id = p.segments[2] ?? '';
+        const row = db.prepare('SELECT chat_id, requirement_id FROM work_artifacts WHERE id = ?').get(id) as
+            | { chat_id?: string; requirement_id?: string }
+            | undefined;
+        if (typeof row?.chat_id === 'string' && typeof row?.requirement_id === 'string' && row.requirement_id !== '') {
+            pushRef(buildRef('work', 'requirement', row.chat_id, row.requirement_id), 'belongs_to');
+        }
+    } else if (p.source === 'chat' || p.source === 'session') {
+        // 条目 → 它所属的轮单元（+ 同轮摘要 / 产物的关联）
+        if (p.source === 'chat') {
+            const chatId = p.segments[2] ?? '';
+            const seq = Number(p.segments[4]);
+            const row = db.prepare('SELECT turn FROM chat_entries WHERE chat_id = ? AND seq = ?').get(chatId, seq) as
+                | { turn?: number | null }
+                | undefined;
+            if (typeof row?.turn === 'number') pushRef(buildRef('work', 'turn', chatId, row.turn), 'part_of');
+            if (tableExists(db, 'work_artifacts')) {
+                const arts = db
+                    .prepare('SELECT id FROM work_artifacts WHERE chat_id = ? AND source_entry_seq = ? LIMIT ?')
+                    .all(chatId, seq, limit) as Array<{ id: string }>;
+                for (const a of arts) pushRef(buildRef('artifact', 'artifact', a.id), 'produced');
+            }
+        } else {
+            const botId = p.segments[2] ?? '';
+            const seq = Number(p.segments[4]);
+            const row = db
+                .prepare('SELECT seq, turn, kind, message, COALESCE(search_text,\'\') AS text FROM agent_session_messages WHERE bot_id = ? AND seq = ?')
+                .get(botId, seq) as Record<string, unknown> | undefined;
+            if (row !== undefined) {
+                const chatId = resolveReverseChatId(db, botId) ?? botId;
+                if (typeof row['turn'] === 'number') pushRef(buildRef('work', 'turn', chatId, row['turn']), 'part_of');
+                // 摘要 → 被折叠的原文（note 文本里带「轮 a–b」）
+                if (str(row['kind']) === 'note') {
+                    const m = /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(str(row['text'])) ?? /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(extractSessionText(parseJson(row['message'])));
+                    if (m !== null) {
+                        const from = Number(m[1]);
+                        const to = Number(m[2]);
+                        if (Number.isFinite(from) && Number.isFinite(to) && to >= from) {
+                            const old = db
+                                .prepare(
+                                    'SELECT seq FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NOT NULL AND turn >= ? AND turn <= ? ORDER BY seq ASC LIMIT ?',
+                                )
+                                .all(botId, from, to, limit) as Array<{ seq: number }>;
+                            for (const o of old) {
+                                const cat = p.category === 'memory' ? 'conversation' : p.category;
+                                pushRef(buildRef(cat === 'memory' ? 'conversation' : 'conversation', 'session', botId, 'msg', o.seq), 'summarized_from');
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if (p.source === 'turn') {
+        const chatId = p.segments[2] ?? '';
+        const turn = Number(p.segments[3]);
+        if (tableExists(db, 'agent_session_messages')) {
+            const botId = resolveBotIdOfChat(db, chatId);
+            if (botId !== undefined) {
+                const first = db
+                    .prepare('SELECT seq FROM agent_session_messages WHERE bot_id = ? AND turn = ? ORDER BY seq ASC LIMIT 1')
+                    .get(botId, turn) as { seq?: number } | undefined;
+                if (first?.seq !== undefined) {
+                    // turn 单元本身是 overview 生成的（无独立表）：用第一条会话消息作「讨论」的指针
+                    pushUnique(items, seen, {
+                        ref: buildRef('conversation', 'session', botId, 'msg', first.seq),
+                        relation: allow('discussed_in') ? 'discussed_in' : 'discussed_in',
+                        title: `轮 #${String(turn)} 的会话原文（首条）`,
+                        evidenceLevel: 'E1',
+                    });
+                }
+            }
+        }
+        if (tableExists(db, 'work_artifacts')) {
+            const arts = db
+                .prepare(
+                    'SELECT a.id FROM work_artifacts a JOIN chat_entries e ON e.seq = a.source_entry_seq ' +
+                        'WHERE a.chat_id = ? AND e.chat_id = ? AND e.turn = ? LIMIT ?',
+                )
+                .all(chatId, chatId, turn, limit) as Array<{ id: string }>;
+            for (const a of arts) pushRef(buildRef('artifact', 'artifact', a.id), 'produced');
+        }
+    }
+
+    const hasMore = items.length > limit;
+    return { ref: input.ref, items: items.slice(0, limit), hasMore };
+}
+
+// ─── 兼容薄壳：chat.sessionHistory → history.search ────────
+
+export interface HistorySessionHistoryInput {
+    chatId?: string;
+    botId?: string;
+    q?: string;
+    turnFrom?: number;
+    turnTo?: number;
+    seqFrom?: number;
+    seqTo?: number;
+    limit?: number;
+    includeRetired?: boolean;
+}
+
+export interface HistorySessionHistoryItem {
+    seq: number;
+    at: number;
+    turn: number | null;
+    kind: string;
+    retired: boolean;
+    role: string;
+    snippet: string;
+    chars: number;
+}
+
+export interface HistorySessionHistoryResult {
+    items: HistorySessionHistoryItem[];
+    nextCursor: string | null;
+    hasMore: boolean;
+    coverage: HistoryCoverage;
+}
+
+/**
+ * `chat.sessionHistory` 的兼容薄壳（RFC v2 §13）：旧入参 / 旧返回形状（`items[]` 的八个字段）
+ * 走新的 `history.search`（`search_text` + FTS，不再 LIKE 原始 JSON），额外带上 `nextCursor` /
+ * `hasMore` / `coverage`。按 seq 升序返回（旧行为）。
+ */
+export function historySessionHistory(db: DatabaseSync, input: HistorySessionHistoryInput): HistorySessionHistoryResult {
+    const limit = ceilLimit(input.limit, 20, 100);
+    const res = historySearch(db, {
+        ...(input.q === undefined ? {} : { q: input.q }),
+        scope: ['conversation', 'execution', 'memory'],
+        filters: {
+            source: ['session'],
+            ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
+            ...(input.botId === undefined ? {} : { agentId: input.botId }),
+            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+        },
+        order: 'time',
+        limit,
+    });
+    const items: HistorySessionHistoryItem[] = res.results.map((row) => ({
+        seq: Number(row.location.seq ?? 0),
+        at: row.at,
+        turn: row.location.turn === undefined ? null : row.location.turn,
+        kind: str(row.location.sessionKind) || row.type,
+        retired: row.retired === true,
+        role: str(row.location.role),
+        snippet: row.snippet,
+        chars: row.contentLength,
+    }));
+    items.sort((a, b) => a.seq - b.seq);
+    return { items, nextCursor: res.nextCursor, hasMore: res.hasMore, coverage: res.coverage };
+}
+
+function resolveReverseChatId(db: DatabaseSync, botId: string): string | undefined {
+    if (!tableExists(db, 'agent_bots')) return undefined;
+    const row = db.prepare('SELECT domain_id FROM agent_bots WHERE id = ?').get(botId) as { domain_id?: string | null } | undefined;
+    return typeof row?.domain_id === 'string' ? row.domain_id : undefined;
+}
+
+export { describeRef };

@@ -1,0 +1,311 @@
+// history.test.ts —— 历史检索与还原（RFC v2 / 批 8：u35–u37）。
+//
+// 钉住四件事（都是 bot 找历史时依赖的契约）：
+//   ① Resource Ref 对 bot 不透明：buildRef 产出能 parseRef 原样解析回来，未知前缀要报错；
+//   ② 全文只搜**抽取后的纯文本**：中文 2 字子串可搜（FTS trigram 不够 3 字走 LIKE），
+//      JSON 字段名（`user` / `author`）不会误命中；分页游标稳定、换查询条件再传报 cursor-mismatch；
+//   ③ get 按 ref 取原文，切片带 nextOffset 续读，拼起来逐字等于原文（截断不断链）；
+//   ④ related 沿关系图/既有外键追关联（journal → requirement → batch / artifact），
+//      coverage 如实报索引状态（无结果 ≠ 不存在）。
+import { describe, expect, it } from 'vitest';
+import {
+    backfillHistorySearch,
+    buildRef,
+    historyGet,
+    historyOverview,
+    historyRelated,
+    historySearch,
+    historySessionHistory,
+    parseRef,
+} from '../src/history';
+import { openTestStore } from './test-store';
+
+type Store = ReturnType<typeof openTestStore>;
+
+const chatItem = (id: string, at: number, text: string, opts: { role?: string; turn?: number } = {}) => ({
+    id,
+    seq: 0,
+    at,
+    order: 1,
+    turn: opts.turn ?? 1,
+    turnId: `turn-${String(opts.turn ?? 1)}`,
+    type: 'chat' as const,
+    status: 'done' as const,
+    author: { id: 'human:ccc', role: opts.role ?? 'human' },
+    data: { text },
+});
+
+const toolItem = (id: string, at: number, name: string, result: string, turn = 1) => ({
+    id,
+    seq: 0,
+    at,
+    order: 2,
+    turn,
+    turnId: `turn-${String(turn)}`,
+    type: 'tool' as const,
+    status: 'done' as const,
+    data: { name, args: { path: '/tmp/x' }, result },
+});
+
+function addArtifact(
+    store: Store,
+    id: string,
+    chatId: string,
+    requirementId: string,
+    opts: { url?: string; title?: string; createdAt?: number; sourceEntrySeq?: number } = {},
+): void {
+    store.db
+        .prepare(
+            'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, title, status, source_entry_seq, created_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?)',
+        )
+        .run(
+            id,
+            chatId,
+            requirementId,
+            'doc',
+            opts.url ?? `docs/plans/${id}.md`,
+            id,
+            opts.title ?? `产物 ${id}`,
+            'live',
+            opts.sourceEntrySeq ?? null,
+            opts.createdAt ?? 5000,
+        );
+}
+
+describe('Resource Ref（u35）', () => {
+    it('buildRef / parseRef 往返，ref 原样保留 locator 各段', () => {
+        const ref = buildRef('conversation', 'chat', 'task-1', 'entry', 42);
+        expect(ref).toBe('history://conversation/chat/task-1/entry/42');
+        const parsed = parseRef(ref);
+        expect(parsed).toMatchObject({ category: 'conversation', source: 'chat' });
+        expect(parsed.segments.slice(2)).toEqual(['task-1', 'entry', '42']);
+    });
+
+    it('不是 history:// 的串报错（不静默解析成空 ref）', () => {
+        expect(() => parseRef('http://x/y')).toThrow(/ref/i);
+    });
+});
+
+describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', () => {
+    it('中文 2 字子串能搜到，JSON 字段名不会误命中，返回 snippet + ref + location', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-h1';
+        store.appendItem(chatId, chatItem('u-1', 1000, '我们讨论一下压缩损耗问题', { turn: 1 }) as never);
+        store.appendItem(chatId, chatItem('u-2', 2000, '同意，先改 history 层', { turn: 2 }) as never);
+        store.appendItem(chatId, toolItem('tool-1', 3000, 'bash', 'grep 压缩 结果') as never);
+
+        // 2 字中文（<3 字，FTS trigram 够不着 → 回退 LIKE on search_text）
+        const twoChar = historySearch(store.db, { q: '压缩', filters: { chatId } });
+        expect(twoChar.results.length).toBeGreaterThan(0);
+        expect(twoChar.results.every((r) => r.snippet.includes('压缩'))).toBe(true);
+        const hit = twoChar.results.find((r) => r.source === 'chat' && r.type === 'user_message');
+        expect(hit).toBeDefined();
+        expect(hit?.ref.startsWith('history://conversation/chat/')).toBe(true);
+        expect(parseRef(hit!.ref).segments[2]).toBe(chatId);
+        expect(hit?.location.chatId).toBe(chatId);
+
+        // JSON 字段名（`author` / `role` 只在 item JSON 里）不命中
+        const byJsonKey = historySearch(store.db, { q: 'author_role', filters: { chatId } });
+        expect(byJsonKey.results).toEqual([]);
+
+        // 工具条目走 execution 类
+        const tool = historySearch(store.db, { q: 'grep', scope: ['execution'], filters: { chatId } });
+        expect(tool.results.some((r) => r.type === 'tool_call' && r.evidenceLevel === 'E0')).toBe(true);
+        store.db.close();
+    });
+
+    it('分页游标稳定（翻页不重不漏）；换查询再传旧 cursor 报 cursor-mismatch', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-h2';
+        for (let i = 1; i <= 5; i += 1) {
+            store.appendItem(chatId, chatItem(`u-${String(i)}`, 1000 + i * 100, `第${String(i)}条 关键词在` + String(i)) as never);
+        }
+        const seen: string[] = [];
+        let cursor: string | undefined;
+        let pages = 0;
+        for (;;) {
+            const page = historySearch(store.db, {
+                q: '关键词',
+                scope: ['conversation'],
+                filters: { chatId },
+                limit: 2,
+                ...(cursor === undefined ? {} : { cursor }),
+            });
+            seen.push(...page.results.map((r) => r.ref));
+            pages += 1;
+            if (!page.hasMore) {
+                expect(page.nextCursor).toBeNull();
+                break;
+            }
+            expect(page.nextCursor).not.toBeNull();
+            cursor = page.nextCursor ?? undefined;
+            if (pages > 5) throw new Error('分页没在 5 页内结束');
+        }
+        expect(seen).toHaveLength(5);
+        expect(new Set(seen).size).toBe(5);
+        expect(pages).toBe(3);
+
+        const first = historySearch(store.db, { q: '关键词', filters: { chatId }, limit: 2 });
+        expect(first.nextCursor).not.toBeNull();
+        expect(() =>
+            historySearch(store.db, { q: '关键词改', filters: { chatId }, limit: 2, cursor: first.nextCursor ?? '' }),
+        ).toThrow(/cursor-mismatch/);
+        store.db.close();
+    });
+
+    it('老行 search_text 为 NULL：回填前搜不到且 coverage 报 partial；回填后搜得到并变 indexed', () => {
+        const store = openTestStore(':memory:');
+        // 直接插一行「迁移前的老行」：search_text 为 NULL
+        store.db
+            .prepare(
+                'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, author_role, at, item) ' +
+                    'VALUES (?,?,?,?,?,?,?,?,?)',
+            )
+            .run(
+                'task-h3',
+                'old-1',
+                'chat',
+                'chat',
+                'done',
+                1,
+                'human',
+                1000,
+                JSON.stringify(chatItem('old-1', 1000, '老记录里的独特词 银河折叠')),
+            );
+
+        const before = historySearch(store.db, { q: '银河折叠', filters: { chatId: 'task-h3' } });
+        expect(before.results).toEqual([]);
+        expect(before.coverage.indexStatus['chat']).not.toBe('indexed');
+        expect(before.coverage.complete).toBe(false);
+
+        const filled = backfillHistorySearch(store.db, { maxRows: 100 });
+        expect(filled.chatProcessed).toBe(1);
+        expect(filled.done).toBe(true);
+
+        const after = historySearch(store.db, { q: '银河折叠', filters: { chatId: 'task-h3' } });
+        expect(after.results).toHaveLength(1);
+        expect(after.coverage.indexStatus['chat']).toBe('indexed');
+        expect(after.coverage.complete).toBe(true);
+        store.db.close();
+    });
+});
+
+describe('history.get：按 ref 取原文，切片续读不断链（u35）', () => {
+    it('整段取回 = 原文；按 maxChars 切片用 nextOffset 拼回同一段，不丢字', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-g1';
+        const text = '开头·' + '甲'.repeat(40) + '·结尾标记·结束';
+        store.appendItem(chatId, chatItem('u-1', 1000, text) as never);
+        const hit = historySearch(store.db, { q: '开头', filters: { chatId } }).results[0]!;
+
+        const whole = historyGet(store.db, { ref: hit.ref });
+        expect(whole.content).toBe(text);
+        expect(whole.totalChars).toBe(text.length);
+        expect(whole.hasMore).toBe(false);
+        expect(whole.nextOffset).toBeNull();
+
+        let offset: number | null = 0;
+        let assembled = '';
+        let calls = 0;
+        while (offset !== null) {
+            const slice = historyGet(store.db, { ref: hit.ref, range: { offset, maxChars: 17 } });
+            assembled += slice.content;
+            offset = slice.nextOffset;
+            calls += 1;
+            if (calls > 20) throw new Error('切片没在 20 次内结束');
+        }
+        expect(assembled).toBe(text);
+        expect(calls).toBeGreaterThan(1);
+        store.db.close();
+    });
+
+    it('找不到的 ref 报 ref-not-found', () => {
+        const store = openTestStore(':memory:');
+        expect(() => historyGet(store.db, { ref: buildRef('conversation', 'chat', 'nope', 'entry', 999) })).toThrow(
+            /ref-not-found/,
+        );
+        store.db.close();
+    });
+});
+
+describe('history.related / overview：关联图与目录（u37）', () => {
+    it('journal → 需求 belongs_to / 批次 implemented_by；需求 → 产物 produced', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-r1';
+        const req = store.saveRequirement({ taskId: chatId, requirement: '优化历史查找功能', status: 'open' });
+        const batch = store.saveBatch({ taskId: chatId, title: '历史查找批', requirements: [req.id], status: 'active' });
+        const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', requirement: req.id });
+        addArtifact(store, 'art-1', chatId, req.id, { title: '历史查找 RFC' });
+        backfillHistorySearch(store.db, { maxRows: 100 });
+
+        const jRef = buildRef('decision', 'journal', chatId, journal.seq);
+        const fromJournal = historyRelated(store.db, { ref: jRef });
+        const refs = fromJournal.items.map((i) => `${i.relation}→${i.ref}`);
+        expect(refs).toContain(`belongs_to→${buildRef('work', 'requirement', chatId, req.id)}`);
+        expect(refs.some((r) => r.startsWith('implemented_by→history://work/batch/'))).toBe(true);
+
+        const reqRef = buildRef('work', 'requirement', chatId, req.id);
+        const fromReq = historyRelated(store.db, { ref: reqRef });
+        expect(fromReq.items.some((i) => i.relation === 'produced' && i.ref === 'history://artifact/artifact/art-1')).toBe(true);
+        expect(fromReq.items.some((i) => i.relation === 'discussed_in' && i.ref === jRef)).toBe(true);
+        expect(fromReq.items.some((i) => i.relation === 'implemented_by' && i.ref.endsWith(batch.id))).toBe(true);
+
+        // relations 过滤只回要的那类（未知名字不炸，只是不命中）
+        const onlyProduced = historyRelated(store.db, { ref: reqRef, relations: ['produced'] });
+        expect(onlyProduced.items.every((i) => i.relation === 'produced')).toBe(true);
+        expect(onlyProduced.items.length).toBeGreaterThan(0);
+        const unknown = historyRelated(store.db, { ref: reqRef, relations: ['no_such_relation'] });
+        expect(unknown.items).toEqual([]);
+        store.db.close();
+    });
+
+    it('overview：带 id 给该房间的轮目录（一轮一行）；不带 id 给任务目录', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-o1';
+        store.appendItem(chatId, chatItem('u-1', 1000, '第一轮的人话', { turn: 1 }) as never);
+        store.appendItem(chatId, chatItem('b-1', 1100, '第一轮的回复', { role: 'agent', turn: 1 }) as never);
+        store.appendItem(chatId, chatItem('u-2', 2000, '第二轮的人话', { turn: 2 }) as never);
+
+        const turns = historyOverview(store.db, { id: chatId, scope: 'turn' });
+        expect(turns.items.length).toBe(2);
+        expect(turns.items.every((i) => i.kind === 'turn' && i.chatId === chatId)).toBe(true);
+        expect(turns.items.some((i) => i.turn === 1 && (i.userIntent ?? '').includes('第一轮的人话'))).toBe(true);
+        expect(turns.coverage.sourcesQueried.length).toBeGreaterThan(0);
+
+        const work = historyOverview(store.db, { scope: 'work' });
+        expect(work.items.every((i) => i.kind === 'task')).toBe(true);
+        expect(Array.isArray(work.items)).toBe(true);
+        store.db.close();
+    });
+});
+
+describe('chat.sessionHistory 兼容薄壳（u35）', () => {
+    it('仍用旧入参/旧返回形状，但走新检索（search_text），带 nextCursor / hasMore / coverage', () => {
+        const store = openTestStore(':memory:');
+        const botId = 'task-s1';
+        store.appendBotMessages(botId, 'out', [
+            {
+                message: { role: 'assistant', content: [{ type: 'text', text: '会话里的独特词：压缩损耗' }] },
+                turn: 1,
+            },
+            {
+                message: { role: 'assistant', content: [{ type: 'text', text: '第二轮无关内容' }] },
+                turn: 2,
+            },
+        ]);
+
+        const res = historySessionHistory(store.db, { botId, q: '压缩损耗' });
+        expect(res.items.length).toBe(1);
+        expect(res.items[0]?.snippet).toContain('压缩损耗');
+        expect(res.items[0]?.role).toBe('assistant');
+        expect(res.items[0]?.turn).toBe(1);
+        expect(res).toHaveProperty('nextCursor');
+        expect(res).toHaveProperty('hasMore');
+        expect(res.coverage).toBeDefined();
+
+        // 搜 JSON 字段名不命中（旧实现 LIKE 原始 JSON 会中）
+        expect(historySessionHistory(store.db, { botId, q: 'assistant' }).items).toEqual([]);
+        store.db.close();
+    });
+});

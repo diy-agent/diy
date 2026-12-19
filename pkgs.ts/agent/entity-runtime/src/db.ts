@@ -89,6 +89,7 @@ import {
     type Artifact,
 } from '@diy-agent/work';
 import { isLinkKind, newEntityId } from './id';
+import { extractItemText, extractSessionText } from './history-text';
 import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent';
 import {
     cleanupLegacySnapshots,
@@ -2002,13 +2003,15 @@ const botMessageTable = (): string =>
         ? 'agent_session_messages'
         : 'bot_messages';
 
-const botMessageColumns = (table: string): { conversation: string; seq: string } => {
+const botMessageColumns = (table: string): { conversation: string; seq: string; searchText: boolean } => {
     const names = new Set(
         (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name),
     );
-    return names.has('from_bot_id')
+    const base = names.has('from_bot_id')
         ? { conversation: 'from_bot_id', seq: 'from_bot_seq' }
         : { conversation: 'room', seq: 'room_seq' };
+    // 128（历史索引）之后的表才有 search_text；老库迁移重放期（bot_messages）还没有它就别写
+    return { ...base, searchText: names.has('search_text') };
 };
 
 const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonly BotMessageInput[]): void => {
@@ -2021,8 +2024,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         const table = botMessageTable();
         const columns = botMessageColumns(table);
         const insert = db.prepare(
-            `INSERT OR IGNORE INTO ${table} (bot_id, at, turn, kind, source, ${columns.conversation}, ${columns.seq}, meta, message) ` +
-                'VALUES (?,?,?,?,?,?,?,?,?)',
+            `INSERT OR IGNORE INTO ${table} (bot_id, at, turn, kind, source, ${columns.conversation}, ${columns.seq}, meta, message` +
+                `${columns.searchText ? ', search_text' : ''}) ` +
+                `VALUES (?,?,?,?,?,?,?,?,?${columns.searchText ? ',?' : ''})`,
         );
         const at = Date.now();
         for (const entry of entries) {
@@ -2041,6 +2045,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 entry.seq ?? null,
                 metaOf(entry),
                 JSON.stringify(entry.message ?? null),
+                // 写路径现抽 search_text（FTS 触发器会同步）；老行由后台回填补
+                ...(columns.searchText ? [extractSessionText(entry.message ?? null, true)] : []),
             );
         }
     };
@@ -2669,8 +2675,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             // 2026-12-16（#16）：查询用字段写成列（与 item JSON 同刻镜像；JSON 仍是完整载荷）
             const result = db
                 .prepare(
-                    'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, turn_id, author_id, author_role, at, item) ' +
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, turn_id, author_id, author_role, at, item, search_text) ' +
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                 )
                 .run(
                     chatId,
@@ -2684,6 +2690,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                     item.author?.role ?? null,
                     item.at,
                     JSON.stringify(item),
+                    extractItemText(item, true),
                 );
             const saved = { ...item, seq: Number(result.lastInsertRowid) };
             // 产物识别：人与 agent 说的话里出现的地址 / 文档路径，自动挂到「这一轮在做的那条需求」名下。
@@ -2745,9 +2752,16 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              */
             const result = db
                 .prepare(
-                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, requirement) VALUES (?,?,?,?,?)`,
+                    `INSERT INTO work_journal (${journalBotColumn()}, at, kind, text, requirement, search_text) VALUES (?,?,?,?,?,?)`,
                 )
-                .run(chatId, at, input.kind, input.text, requirement ?? null);
+                .run(
+                    chatId,
+                    at,
+                    input.kind,
+                    input.text,
+                    requirement ?? null,
+                    extractItemText({ type: 'chat', data: { text: input.text } }, true),
+                );
             const seq = Number(result.lastInsertRowid);
             const entry: JournalEntry = {
                 seq,

@@ -105,6 +105,48 @@ export {
     type TurnRequestRow,
     type TurnRequestsQuery,
 } from './turn-requests';
+export {
+    backfillHistorySearch,
+    backfillHistorySearchAll,
+    buildRef,
+    describeRef,
+    HISTORY_REF_PREFIX,
+    historyGet,
+    historyOverview,
+    historyRelated,
+    historySearch,
+    historySessionHistory,
+    parseRef,
+    type BackfillOptions,
+    type BackfillResult,
+    type HistoryBudget,
+    type HistoryCoverage,
+    type HistoryCursor,
+    type HistoryGetInput,
+    type HistoryGetResult,
+    type HistoryOverviewInput,
+    type HistoryOverviewItem,
+    type HistoryOverviewResult,
+    type HistoryRange,
+    type HistoryRelatedInput,
+    type HistoryRelatedItem,
+    type HistoryRelatedResult,
+    type HistoryRow,
+    type HistoryScope,
+    type HistorySearchInput,
+    type HistorySearchResult,
+    type HistorySessionHistoryInput,
+    type HistorySessionHistoryItem,
+    type HistorySessionHistoryResult,
+    type HistorySource,
+    type ParsedRef,
+} from './history';
+export {
+    extractItemText,
+    extractSessionText,
+    sessionMessageRole,
+    toolOutputPreview,
+} from './history-text';
 
 
 // 新建 bot 的出厂值（颜色 / 人格）：出生模板删掉之后，这些常量就是唯一来源
