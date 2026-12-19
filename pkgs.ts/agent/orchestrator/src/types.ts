@@ -19,6 +19,12 @@ export interface LoopResult {
     summary: string;
     /** 策略自定义的结构化事实（如 `{ verdict: 'pass' }` / `{ delivered: true }`） */
     output?: Record<string, unknown>;
+    /**
+     * 下一步指令（可选，2026-12-19 u33）：模型给下一轮的开场指令。
+     * 文本循环策略（open / 自定义工作模式）把它逐字放进下一轮指令的【下一步指令】块；
+     * 固定流程策略（如 dev-review）可以忽略它。
+     */
+    next?: string;
 }
 
 /** 一轮要投给 agent 的指令与 loop 状态 */

@@ -6,7 +6,7 @@
 
 import * as React from 'react';
 
-import { botDisplayName, buildTimeline } from '@diy-agent/chat-core';
+import { botDisplayName, buildTimeline, type LoopModeView } from '@diy-agent/chat-core';
 import {
     ChatViewProvider,
     ChatViewSurface,
@@ -45,6 +45,7 @@ import { mentionIdsOf, setComposerMentions } from './composerMentions';
 import { useMentionCandidates } from './mentions';
 import {
     conversationOf,
+    diy2,
     useBotProfiles,
     useProviders,
     useQueuedOf,
@@ -102,6 +103,19 @@ export function Diy2ChatView({
     const queued = useQueuedOf(chatId);
     const conversation = conversationOf(chatId);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
+    // Loop 工作模式清单（内置 + 自定义）：底栏模式菜单列它们；菜单打开时重拉（设置页改完立即看见）
+    const [loopModes, setLoopModes] = React.useState<readonly LoopModeView[] | undefined>(undefined);
+    const reloadLoopModes = React.useCallback((): void => {
+        const api = diy2.loopModes;
+        if (api === undefined) return;
+        void api.list().then(
+            (back) => setLoopModes(back.modes),
+            () => undefined,
+        );
+    }, []);
+    React.useEffect(() => {
+        reloadLoopModes();
+    }, [chatId, reloadLoopModes]);
 
     const providers = useProviders();
     const bots = useBots();
@@ -247,8 +261,10 @@ export function Diy2ChatView({
         modeChip: (
             <LoopModeChip
                 value={state.loop}
-                onChange={(mode) => {
-                    void conversation.setLoopMode(mode).catch(() => undefined);
+                {...(loopModes === undefined ? {} : { modes: loopModes })}
+                onOpen={reloadLoopModes}
+                onChange={(mode, policyId) => {
+                    void conversation.setLoopMode(mode, policyId).catch(() => undefined);
                 }}
             />
         ),

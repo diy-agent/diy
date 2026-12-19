@@ -31,8 +31,8 @@ export interface ConversationModel {
         readonly source?: 'paste' | 'drop' | 'pick' | 'tool';
     }): Promise<AttachmentRef>;
     cancel(): void;
-    /** 切换房间对话模式（普通 / Loop）；切回普通 = 手工退出当前循环 */
-    setLoopMode(mode: LoopMode): Promise<void>;
+    /** 切换房间对话模式（普通 / Loop）；切回普通 = 手工退出当前循环；policyId = 选哪个 loop 模式 */
+    setLoopMode(mode: LoopMode, policyId?: string): Promise<void>;
     /** 只停某个成员（开会时用） */
     stop(botId?: string): void;
     /** 重拉快照（`limit` 缺省 = 服务端缺省的分页；`0` = 全量） */
@@ -201,11 +201,11 @@ export class ConversationStore implements ConversationModel {
     };
 
     /** 切换对话模式：服务端改了会广播 `loop.mode` 事件（与快照同源），这里只发请求 */
-    setLoopMode = async (mode: LoopMode): Promise<void> => {
+    setLoopMode = async (mode: LoopMode, policyId?: string): Promise<void> => {
         const client = this.client;
         if (client.setLoopMode === undefined) throw new Error('当前后端不支持切换对话模式');
         try {
-            await client.setLoopMode(this.entityId, mode);
+            await client.setLoopMode(this.entityId, mode, policyId);
         } catch (error) {
             const message = messageOf(error);
             this.emit({ ...this.state, error: message });

@@ -24,6 +24,7 @@ import type {
     Delivery,
     Item,
     Chat,
+    LoopModeView,
     SessionInfo,
     Snapshot,
     StreamEvent,
@@ -565,6 +566,16 @@ export class RpcChatClient implements ChatClient {
         }): Promise<{ triggerTokens: number | null; keepTurns: number }> => this.call('compact.save', input),
     };
 
+    /** Loop 工作模式配置（设置 → Loop 模式 页 / 模式选择器） */
+    readonly loopModes = {
+        list: (): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.list', {}),
+        save: (input: { id?: string; name: string; text: string }): Promise<{
+            mode: LoopModeView;
+            modes: LoopModeView[];
+        }> => this.call('loopModes.save', input),
+        remove: (id: string): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.remove', { id }),
+    };
+
     readonly models = {
         list: (): Promise<ModelCatalogSnapshot> => this.call('models.list', {}),
         config: (): Promise<ModelConfigSnapshot> => this.call('models.config', {}),
@@ -865,8 +876,12 @@ export class RpcChatClient implements ChatClient {
     }
 
     /** 切换房间对话模式（普通 / Loop）；服务端改了会广播 `loop.mode` 事件 */
-    async setLoopMode(entityId: string, mode: 'normal' | 'loop'): Promise<void> {
-        await this.call('chat.setLoopMode', { id: entityId, mode });
+    async setLoopMode(entityId: string, mode: 'normal' | 'loop', policyId?: string): Promise<void> {
+        await this.call('chat.setLoopMode', {
+            id: entityId,
+            mode,
+            ...(policyId === undefined ? {} : { policyId }),
+        });
     }
 
     async sessions(entityId: string): Promise<SessionInfo[]> {

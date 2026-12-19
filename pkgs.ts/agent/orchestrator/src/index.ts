@@ -13,11 +13,14 @@ export {
     type DevReviewStep,
 } from './policies/dev-review';
 export {
+    MAX_NEXT_CHARS,
     OPEN_LOOP_MAX_ROUNDS,
     OPEN_LOOP_HINT,
     createOpenLoopPolicy,
+    createTextLoopPolicy,
     openLoopBriefOf,
     openLoopPolicy,
     type OpenLoopState,
     type OpenLoopProgressEntry,
+    type TextLoopDef,
 } from './policies/open-loop';

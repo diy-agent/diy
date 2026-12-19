@@ -20,7 +20,14 @@ describe('loopModeLabel：普通 / Loop 待命 / Loop 第 N 轮', () => {
     it('三种状态各说人话', () => {
         expect(loopModeLabel({ mode: 'normal', active: false })).toBe('普通对话');
         expect(loopModeLabel({ mode: 'loop', active: false })).toBe('Loop 模式');
-        expect(loopModeLabel({ mode: 'loop', active: true, policyId: 'dev-review', round: 2 })).toBe('Loop · 第 2 轮');
+        expect(loopModeLabel({ mode: 'loop', active: false, policyId: 'mad-research' }, [
+            { id: 'mad-research', name: '研究模式', text: '调研' },
+        ])).toBe('研究模式');
+        expect(
+            loopModeLabel({ mode: 'loop', active: true, policyId: 'dev-review', round: 2 }, [
+                { id: 'dev-review', name: '开发复审（dev-review）', text: '', builtin: true },
+            ]),
+        ).toBe('开发复审（dev-review） · 第 2 轮');
     });
 });
 
@@ -61,7 +68,32 @@ describe('LoopModeChip：底栏状态切换（只剩 Loop 与普通）', () => {
 
         await click(items[1]!);
         expect(onChange).toHaveBeenCalledTimes(1);
-        expect(onChange.mock.calls[0]![0]).toBe('loop');
+        expect(onChange.mock.calls[0]).toEqual(['loop', 'open']);
+    });
+
+    it('多个工作模式：菜单列出普通 + 所有模式，选自定义模式 ⇒ onChange(loop, policyId)', async () => {
+        const onChange = vi.fn();
+        const modes = [
+            { id: 'open', name: 'Loop 模式', text: '', builtin: true },
+            { id: 'mode-research', name: '研究模式', text: '【研究模式】每轮调研一个小问题', builtin: false },
+        ];
+        await act(async () => {
+            root.render(
+                <LoopModeChip
+                    value={{ mode: 'loop', active: false, policyId: 'open' }}
+                    modes={modes}
+                    onChange={onChange}
+                />,
+            );
+        });
+        const trigger = container.querySelector('button[aria-haspopup="menu"]');
+        expect(trigger?.getAttribute('aria-label')).toBe('对话模式：Loop 模式');
+        await click(trigger!);
+        const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
+        expect(items.length).toBe(3);
+        expect(items[2]!.textContent).toContain('研究模式');
+        await click(items[2]!);
+        expect(onChange).toHaveBeenCalledWith('loop', 'mode-research');
     });
 
     it('循环在跑：显示第 N 轮；选普通对话 = 手工退出 ⇒ onChange(normal)', async () => {
@@ -70,16 +102,22 @@ describe('LoopModeChip：底栏状态切换（只剩 Loop 与普通）', () => {
             root.render(
                 <LoopModeChip
                     value={{ mode: 'loop', active: true, policyId: 'dev-review', round: 3 }}
+                    modes={[
+                        { id: 'open', name: 'Loop 模式', text: '', builtin: true },
+                        { id: 'dev-review', name: '开发复审（dev-review）', text: '', builtin: true },
+                    ]}
                     onChange={onChange}
                 />,
             );
         });
         const trigger = container.querySelector('button[aria-haspopup="menu"]');
-        expect(trigger?.getAttribute('aria-label')).toBe('对话模式：Loop · 第 3 轮');
+        expect(trigger?.getAttribute('aria-label')).toBe('对话模式：开发复审（dev-review） · 第 3 轮');
         await click(trigger!);
         const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
         expect(items[0]!.textContent).toContain('退出当前循环');
         await click(items[0]!);
         expect(onChange).toHaveBeenCalledWith('normal');
+        const menuText = items.map((item) => item.textContent ?? '').join('|');
+        expect(menuText).toContain('开发复审（dev-review）');
     });
 });

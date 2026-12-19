@@ -39,14 +39,24 @@ export function loopReportTool(host: LoopReportHost) {
             '仅当上下文 vars.loop.enabled 为 true（当前在循环轮中）才可调用；关闭时调用会返回错误。\n' +
             'status：`continue` = 本轮告一段落、还要下一轮 / `complete` = 已做完、结束循环 / ' +
             '`blocked` = 卡住或需要人决定、结束循环交还人。\n' +
-            'summary：一句话小结（continue 时写清本轮做了什么与下一步打算）；output：可选的结构化事实。\n' +
+            'summary：一句话小结（continue 时写清本轮做了什么与下一步打算）；' +
+            'next：可选，下一轮开场的指令（逐字进入下一轮；由当前循环模式的策略决定怎么用）；output：可选的结构化事实。\n' +
             '不调用也可以：本轮正常结束后循环自动退出（开放循环）。每轮只报一次；受理后不要再调其他工具。',
         inputSchema: z.object({
             status: z.enum(['continue', 'complete', 'blocked']),
             summary: z.string().min(1),
+            next: z
+                .string()
+                .optional()
+                .describe('下一轮指令（status=continue 时可选）：下一轮开场的指令原文（策略负责放进下一轮）'),
             output: z.record(z.string(), z.unknown()).optional(),
         }),
-        execute: async ({ status, summary, output }) =>
-            host.report({ status, summary, ...(output === undefined ? {} : { output }) }),
+        execute: async ({ status, summary, next, output }) =>
+            host.report({
+                status,
+                summary,
+                ...(next === undefined ? {} : { next }),
+                ...(output === undefined ? {} : { output }),
+            }),
     });
 }

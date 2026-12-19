@@ -37,6 +37,11 @@ export const SETTINGS_SECTIONS = {
      */
     compact: { id: 'compact', label: '压缩', address: addressOf(SETTINGS_PAGE, 'compact') },
     /**
+     * Loop 工作模式（2026-12-19 u35）：多个可编辑的「工作模式文本」（名称 + 文本），
+     * 底栏对话模式菜单 / `/loop:<id>` 里可选。自定义模式落 `<home>/loop-modes.json`。
+     */
+    loop: { id: 'loop', label: 'Loop 模式', address: addressOf(SETTINGS_PAGE, 'loop') },
+    /**
      * 外部服务（2026-12-12 用户：「这些服务…如何开启关闭管理？UI」）。
      *
      * 放设置页而不是单开一页：真正要动它的时刻是「它没跑 / 端口被占了」，
