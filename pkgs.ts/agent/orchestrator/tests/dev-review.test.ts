@@ -126,6 +126,40 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
         expect(d3).toMatchObject({ action: 'complete' });
     });
 
+    it('不绕圈子：连续 3 轮复审 fail → blocked 交还人（不再无限修 → 审 → 修）', () => {
+        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const state = stateOf('review', {
+            progress: [
+                { round: 1, stage: 'dev', summary: '开发' },
+                { round: 2, stage: 'review', summary: '问题 1', verdict: 'fail' },
+                { round: 3, stage: 'dev', summary: '修 1' },
+                { round: 4, stage: 'review', summary: '问题 2', verdict: 'fail' },
+                { round: 5, stage: 'dev', summary: '修 2' },
+            ],
+        });
+        // 第 3 次复审 fail（含本轮共 3 条）→ 停 loop，不再继续打回
+        const d = orch.onReport({
+            state,
+            result: { status: 'continue', summary: '还有问题', output: { verdict: 'fail', issues: ['x'] } },
+            round: 6,
+        });
+        expect(d.action).toBe('blocked');
+        expect(d.action === 'blocked' && d.reason).toContain('连续 3 轮复审未通过');
+
+        // 中间夹的 dev 轮不重置计数（仍算连续 fail）；一次 pass 才清零
+        const onceFails = orch.onReport({
+            state: stateOf('review', {
+                progress: [
+                    { round: 1, stage: 'review', summary: '问题 1', verdict: 'fail' },
+                    { round: 2, stage: 'dev', summary: '修 1' },
+                ],
+            }),
+            result: { status: 'continue', summary: '问题 2', output: { verdict: 'fail', issues: ['x'] } },
+            round: 3,
+        });
+        expect(onceFails.action).toBe('continue');
+    });
+
     it('初始指令带用户任务与「调 loop_report」要求', () => {
         const orch = new WhileOrchestrator(createDevReviewPolicy());
         const step = orch.start({ instruction: '加一个字段' });
