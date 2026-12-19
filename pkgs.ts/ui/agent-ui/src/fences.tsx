@@ -66,25 +66,32 @@ export function normalizeFences(text: string): string {
                 inFence = true;
                 continue;
             }
-            if (/^```([^\s`]*)\s*$/.test(line)) inFence = true;
+            if (/^\s*```([^\s`]*)\s*$/.test(line)) inFence = true;
             out.push(line);
             continue;
         }
-        if (/^```\s*$/.test(line)) {
+        if (/^\s*```\s*$/.test(line)) {
             inFence = false;
             out.push('```');
             continue;
         }
-        const at = line.indexOf('```');
-        if (at !== -1) {
-            const before = line.slice(0, at);
-            const after = line.slice(at + 3);
-            if (before.trim() !== '') out.push(before);
+        // 关闭围栏粘在代码末尾（`... const x = 1``` `，要求 ``` 在行尾）
+        const trailing = /^(.*?)```\s*$/.exec(line);
+        if (trailing !== null && trailing[1].trim() !== '') {
+            out.push(trailing[1]);
             out.push('```');
             inFence = false;
-            if (after.trim() !== '') out.push(after.trimStart());
             continue;
         }
+        // 关闭围栏写在行首、后面直接跟正文（```后有话）
+        const leading = /^\s*```(.*)$/.exec(line);
+        if (leading !== null && leading[1].trim() !== '') {
+            out.push('```');
+            inFence = false;
+            out.push(leading[1].trim());
+            continue;
+        }
+        // 代码行中间出现的 ``` 不关围栏（如文档里举例「用 ``` 包起来」）
         out.push(line);
     }
     return out.join('\n');
