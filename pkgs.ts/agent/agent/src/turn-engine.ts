@@ -774,7 +774,11 @@ export class TurnEngine {
      * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
      * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
      */
-    recordVisionUsage(usage: TokenUsage, modelKey: string = this.effectiveModelKey()): void {
+    recordVisionUsage(
+        usage: TokenUsage,
+        modelKey: string = this.effectiveModelKey(),
+        meta?: { durationMs?: number; finishReason?: string },
+    ): void {
         const key = effectiveModelKeyOf(modelKey);
         const priced = this.turnCostOf(usage, Date.now(), key);
         const active = this.activeTurn;
@@ -796,6 +800,11 @@ export class TurnEngine {
             usage,
             kind: 'vision',
             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            // 耗时 / 收尾原因：执行 / debug 表的「总耗时」「结束」列（2026-12-19 用户：看图请求没有耗时？）
+            ...(meta?.durationMs === undefined ? {} : { durationMs: meta.durationMs }),
+            ...(meta?.finishReason === undefined
+                ? {}
+                : { finishReason: meta.finishReason, status: 'ok' as const }),
         });
         this.emit({
             type: 'usage',

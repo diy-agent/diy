@@ -296,6 +296,34 @@ describe('TurnEngine', () => {
         expect(end.result.usage).toEqual({ inputTokens: 100, outputTokens: 20 });
     });
 
+    it('vision 的耗时 / 收尾原因进 journal.usage（执行/debug 表的「总耗时」）', async () => {
+        const calls: Array<{ kind?: string; durationMs?: number; finishReason?: string; status?: string }> = [];
+        const journal = {
+            load: () => undefined,
+            begin: () => undefined,
+            append: () => undefined,
+            toolStart: () => undefined,
+            commit: () => undefined,
+            usage: (record: { kind?: string; durationMs?: number; finishReason?: string; status?: string }) => {
+                calls.push(record);
+            },
+        };
+        const h = makeSession({ hangOnAbort: true, journal });
+        const running = h.session.post({ messageId: 'm1', text: '看下图' });
+        await sleep(5);
+        h.session.recordVisionUsage({ inputTokens: 100, outputTokens: 20 }, 'vision/model', {
+            durationMs: 1234,
+            finishReason: 'stop',
+        });
+        h.session.cancel();
+        await running;
+
+        const record = calls.find((item) => item.kind === 'vision');
+        expect(record?.durationMs).toBe(1234);
+        expect(record?.finishReason).toBe('stop');
+        expect(record?.status).toBe('ok');
+    });
+
     it('cancel：中止在跑的 turn，并丢弃排队', async () => {
         const h = makeSession({ hangOnAbort: true });
         const running = h.session.post({ messageId: 'm1', text: '会被取消' });

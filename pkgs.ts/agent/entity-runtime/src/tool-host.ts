@@ -78,6 +78,10 @@ export interface VisionReadInput {
 export interface VisionReadResult {
     readonly text: string;
     readonly usage?: TokenUsage;
+    /** 这次视觉调用的耗时（ms）：写进 DB 请求行的 `duration_ms`（执行 / debug 表的「总耗时」） */
+    readonly durationMs?: number;
+    /** 视觉模型的收尾原因（`stop` / `length` …） */
+    readonly finishReason?: string;
 }
 
 export interface ReadImageOptions {
@@ -89,8 +93,8 @@ export interface ReadImageOptions {
     readonly adopt?: AdoptImage;
     /** 测试 / 自定义装配注入；缺省走一次无历史的 generateText */
     readonly runVision?: (input: VisionReadInput) => Promise<string>;
-    /** 视觉子请求的 usage：计入本轮结算 / 花费 */
-    readonly onUsage?: (usage: TokenUsage) => void;
+    /** 视觉子请求的 usage（并可选带耗时 / 收尾原因）：计入本轮结算 / 花费，也进请求账 */
+    readonly onUsage?: (usage: TokenUsage, meta?: { durationMs?: number; finishReason?: string }) => void;
     /** 视觉子请求的请求摘要：进 requests 日志 */
     readonly onRequest?: RequestDigestSink;
 }

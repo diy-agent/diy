@@ -29,7 +29,7 @@ import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
-import { endChildSpan, startChildSpan, type TokenUsage } from '@diy-agent/agent';
+import { endChildSpan, startChildSpan } from '@diy-agent/agent';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
 /** 单张图送进 vision 请求前的上限（不落 transcript，但仍是一次请求体） */
@@ -209,7 +209,12 @@ export function readImageTool(options: ReadImageOptions) {
                         ...(options.onRequest === undefined ? {} : { onRequest: options.onRequest }),
                     });
                     text = vision.text;
-                    if (vision.usage !== undefined) options.onUsage?.(vision.usage);
+                    if (vision.usage !== undefined) {
+                        options.onUsage?.(vision.usage, {
+                            ...(vision.durationMs === undefined ? {} : { durationMs: vision.durationMs }),
+                            ...(vision.finishReason === undefined ? {} : { finishReason: vision.finishReason }),
+                        });
+                    }
                 } else {
                     text = await options.runVision({
                         modelKey: options.modelKey,
@@ -263,6 +268,7 @@ async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResu
     const efforts = reasoningEffortsOf(input.modelKey);
     const canDisableReasoning = efforts.includes('off') || efforts.includes('none');
     let result: Awaited<ReturnType<typeof generateText>>;
+    const startedAt = Date.now();
     try {
         result = await generateText({
             model: modelOf(input.modelKey, {
@@ -296,21 +302,27 @@ async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResu
             span.setAttribute('gen_ai.usage.output_tokens', result.usage.outputTokens);
             span.setAttribute('diy2.llm.output_tokens', result.usage.outputTokens);
         }
+        const durationMs = Date.now() - startedAt;
+        span.setAttribute('diy2.llm.ms', durationMs);
         endChildSpan(span);
+        const usage0 = result.usage;
+        return {
+            text: result.text,
+            usage: {
+                inputTokens: usage0.inputTokens ?? 0,
+                outputTokens: usage0.outputTokens ?? 0,
+                ...(usage0.inputTokenDetails.cacheReadTokens === undefined
+                    ? {}
+                    : { cacheReadTokens: usage0.inputTokenDetails.cacheReadTokens }),
+                ...(usage0.inputTokenDetails.cacheWriteTokens === undefined
+                    ? {}
+                    : { cacheWriteTokens: usage0.inputTokenDetails.cacheWriteTokens }),
+            },
+            durationMs,
+            ...(result.finishReason === undefined ? {} : { finishReason: String(result.finishReason) }),
+        };
     } catch (error) {
         endChildSpan(span, error);
         throw error;
     }
-    const usage = result.usage;
-    const tokenUsage: TokenUsage = {
-        inputTokens: usage.inputTokens ?? 0,
-        outputTokens: usage.outputTokens ?? 0,
-        ...(usage.inputTokenDetails.cacheReadTokens === undefined
-            ? {}
-            : { cacheReadTokens: usage.inputTokenDetails.cacheReadTokens }),
-        ...(usage.inputTokenDetails.cacheWriteTokens === undefined
-            ? {}
-            : { cacheWriteTokens: usage.inputTokenDetails.cacheWriteTokens }),
-    };
-    return { text: result.text, usage: tokenUsage };
 }
