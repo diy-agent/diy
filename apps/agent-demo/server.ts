@@ -295,6 +295,18 @@ async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> 
         body = Buffer.concat(chunks).toString('utf8');
     }
     const url = new URL(req.url ?? '/', 'http://localhost');
+    if (method === 'GET' && url.pathname === '/api/agent/snapshot') {
+        const threadId = url.searchParams.get('threadId');
+        if (threadId !== null && threadId !== '') {
+            try {
+                agentDefOfThread(threadId);
+            } catch (error) {
+                res.writeHead(400, { 'content-type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+                return;
+            }
+        }
+    }
     if (method === 'POST' && url.pathname === '/api/agent/command' && body !== undefined) {
         const normalized = normalizeCommandBody(body);
         if (!normalized.ok) {

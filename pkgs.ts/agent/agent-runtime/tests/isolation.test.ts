@@ -27,6 +27,7 @@ import {
     createMemoryStore,
     createSafeAgent,
     type AgentAdapter,
+    type AgentStore,
 } from '@diy-agent/agent-runtime';
 
 /** 2 个用户的 4 条线程：每用户各一条走 alpha、一条走 beta（2 Agent × 2 用户 × 4 Thread） */
@@ -223,6 +224,74 @@ describe.each(['memory', 'file'] as const)('隔离：%s store（2 Agent × 2 用
         ]);
 
         await send(runtime, 'alice/t1', 'alpha', '第三条');
+        expect((await runtime.snapshot('alice/t1')).items).toHaveLength(4);
+    });
+
+    it('单写者闸门覆盖收尾写入：收尾 append 期间第二条仍被拒绝', async () => {
+        const dir = makeTmpDir();
+        const base = storeOf(dir);
+        const slowStore: AgentStore = {
+            load: (threadId) => base.load(threadId),
+            append: async (threadId, items) => {
+                await new Promise((resolve) => setTimeout(resolve, 120));
+                await base.append(threadId, items);
+            },
+            ...(base.saveState === undefined ? {} : { saveState: base.saveState }),
+            ...(base.replace === undefined ? {} : { replace: base.replace }),
+            ...(base.delete === undefined ? {} : { delete: base.delete }),
+        };
+        const runtime = createAgentRuntime({
+            agents: { alpha: echoAdapter('alpha', 10) },
+            store: slowStore,
+        });
+
+        let startedResolve: () => void = () => {};
+        const started = new Promise<void>((resolve) => {
+            startedResolve = resolve;
+        });
+        const first = new Promise<void>((resolve, reject) => {
+            runtime
+                .command({ threadId: 'alice/t1', agentId: 'alpha', command: { type: 'user.message', text: '第一条' } })
+                .subscribe({
+                    next: (event) => {
+                        if (event.type === 'run.started') startedResolve();
+                    },
+                    error: (error: unknown) => reject(error instanceof Error ? error : new Error(String(error))),
+                    complete: () => resolve(),
+                });
+        });
+        await started;
+        // 等 adapter（10ms）跑完、进入收尾 bot append（120ms 窗口）
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        await expect(send(runtime, 'alice/t1', 'alpha', '第二条')).rejects.toThrow(/已有正在跑的轮/);
+        await first;
+        expect((await runtime.snapshot('alice/t1')).items.map((item) => item.text)).toEqual([
+            '第一条',
+            'alice/t1 ← 第一条',
+        ]);
+    });
+
+    it('旧订阅 late-unsubscribe 不会误杀同线程新一轮', async () => {
+        const dir = makeTmpDir();
+        const runtime = createAgentRuntime({
+            agents: { alpha: echoAdapter('alpha', 40) },
+            store: storeOf(dir),
+        });
+
+        let firstDone: () => void = () => {};
+        const firstDoneP = new Promise<void>((resolve) => {
+            firstDone = resolve;
+        });
+        const sub1 = runtime
+            .command({ threadId: 'alice/t1', agentId: 'alpha', command: { type: 'user.message', text: '第一轮' } })
+            .subscribe({ complete: () => firstDone() });
+        await firstDoneP;
+
+        const second = send(runtime, 'alice/t1', 'alpha', '第二轮');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        sub1.unsubscribe(); // late：第一轮已结束，此时 active 里是第二轮
+        const events2 = await second;
+        expect(events2.some((event) => event.type === 'run.finished' && event.reason === 'done')).toBe(true);
         expect((await runtime.snapshot('alice/t1')).items).toHaveLength(4);
     });
 

@@ -115,9 +115,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 closed = true;
                 observer.error?.(error);
             };
+            let claimed = false;
+            /** 本订阅自己的 abort（late-unsubscribe 不能误杀同线程的新一轮） */
+            let ownAbort: AbortController | undefined;
+            /** 释放单写者闸门（幂等）：所有收尾写入结束后、finish/fail 之前调 */
+            const release = (): void => {
+                if (!claimed) return;
+                claimed = false;
+                active.delete(input.threadId);
+            };
 
             void (async () => {
-                let claimed = false;
                 try {
                     const cmd = input.command;
                     if (cmd.type === 'run.cancel') {
@@ -218,7 +226,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                                 `线程 ${input.threadId} 已有正在跑的轮：等它结束或先 run.cancel 再发下一条`,
                             );
                         }
-                        active.set(input.threadId, { abort: new AbortController() });
+                        ownAbort = new AbortController();
+                        active.set(input.threadId, { abort: ownAbort });
                         claimed = true;
                     }
                     if (cmd.type === 'user.message' && options.compact?.triggerTokens !== undefined) {
@@ -259,7 +268,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     emit({ type: 'item', item: userItem });
                     emit({ type: 'run.started', runId, at: Date.now() });
 
-                    const abort = active.get(input.threadId)!.abort;
+                    const abort = ownAbort!;
                     let reply = '';
                     let failed: string | undefined;
                     /** adapter 发的 `item` 事件（step / tool 等）→ 收尾时一并落 store */
@@ -306,12 +315,11 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                             },
                         });
                     });
-                    active.delete(input.threadId);
-                    claimed = false;
                     if (extraItems.length > 0) await store.append(input.threadId, extraItems);
 
                     if (failed !== undefined) {
                         emit({ type: 'run.failed', runId, message: failed });
+                        release();
                         finish();
                         return;
                     }
@@ -335,10 +343,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                         runId,
                         reason: abort.signal.aborted ? 'cancelled' : 'done',
                     });
+                    release();
                     finish();
                 } catch (error) {
-                    if (claimed) active.delete(input.threadId);
+                    release();
                     fail(error);
+                } finally {
+                    // 单写者闸门在收尾（含最后的 store.append）全部结束后才释放
+                    release();
                 }
             })();
 
@@ -346,7 +358,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 unsubscribe(): void {
                     closed = true;
                     subscription?.unsubscribe();
-                    active.get(input.threadId)?.abort.abort();
+                    // 只停本订阅自己的 run（不能用 active.get(threadId)：可能已是下一轮的）
+                    ownAbort?.abort();
                 },
             };
         },
