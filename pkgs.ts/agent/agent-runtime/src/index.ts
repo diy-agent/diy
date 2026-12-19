@@ -14,5 +14,6 @@ export * from './models';
 export * from './context';
 export * from './skills';
 export * from './runtime';
+export * from './service';
 export * from './handler';
 export * from './safe-agent';

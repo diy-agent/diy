@@ -90,3 +90,22 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - **ask 槽位接回 diy2 AskCard**：`agent-source` 的 ask 条目 `data` 加 `askRaw`（原始 diy2 AskRequest；allowFreeform/note/翻页等域字段协议装不下）；`diy2ChatSlots({ chatId })` 在传 chatId 时提供 `ask` 槽（把 `data.answer/cancelled/expired/reason` 还原成 `ResolvedAsk`，直接挂 entity-chat 的 `AskCard`——草稿 / 分页 / 跳过 / 撤掉 都回来了）；不传 chatId 不接（回退共享简化卡）。lab 实测：三题卡与默认面文案一致（1/3、跳过、提交（3 题）、撤掉这一批、还有 1 题没答…）。
 - **composer placeholder**：`Diy2AgentSurface` 缺省传「和这个实体对话…（@ 选 bot、粘贴/拖入图片）」（与主 app 一致）。
 - **更正**：「用户消息重复时间/作者」是 1f 误读 —— 用户条目一行时间、下一条取助条目的「mock 时间」是头，不是重复。
+
+## u57 · 后端统一 runtime（设计草案）
+
+目标：demo server 与 diy2 聊天**共用同一条 agent-runtime 服务入口**，只差 tools / 参数配置（用户 2026-12-18）。
+
+| | 现在 | 目标 |
+|---|---|---|
+| demo | `apps/agent-demo/server.ts` 手写 `createAgentRuntime({storeConfig, modelStoreConfig, skills, context, agents:{default: createSafeAgent(...)}})` + `createAgentRuntimeHandler` | 调共用 `createAgentService(config)`；agent=createSafeAgent，tools=buildTools/shell/echo/now |
+| diy2 聊天 | `entity-runtime` 的 `BotRuntime`（TurnEngine，3056 行）+ diy-rpc `chat.*`（`chat-transport-rpc`） | `entity-runtime` 实现 `AgentAdapter`（`run(input)` Observable<AgentEvent>，把 BotRuntime 的 SessionEvent/ChatEvent 翻成 text.delta/reasoning.delta/tool.call/tool.result/ask/notice/item；取消→BotRuntime.cancel）+ `AgentStore`（读 entity_items / 落 items）；**域表与域行为不动** |
+
+- **公共入口**：`@diy-agent/agent-runtime` 的 `createAgentService(config)` = `createAgentRuntime` + `createAgentRuntimeHandler` 一把给（本 PR 先落这层 + demo server 改用它，行为不变）。
+- **差异只剩配置**：diy2 传自己的 `buildChatTools`（ChatToolsOptions 已有注入点）+ AgentAdapter；demo 传 buildTools/makeShellTools——同一 runtime 装配、同一 handler 路由。
+- **过渡**：diy2 旧 rpc 通道并存；UI 侧 diy2 `?surface=shared` 已走 AgentClient（`createDiy2AgentClient`，阶段 1），后端接上 AgentAdapter 后同一套 AgentPostInput/AgentEvent 走通。
+
+### 下一步（u57 第二刀）
+
+1. `pkgs.ts/agent/entity-runtime/src/agent-adapter.ts`：`createBotRuntimeAgentAdapter({ runtime, botId, ...})` 骨架 + 单测（用 `tests/support/harness.ts` 的 BotRuntime）。
+2. diy2 聊天页/服务端接上同一个 `createAgentService` 入口（diy2 装配方传 adapter + buildChatTools + 它的 store）。
+3. 核对：demo 与 diy2 两边只差 tools/参数，check all 绿。
