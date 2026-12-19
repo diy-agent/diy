@@ -442,6 +442,24 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 重试会再次进 prepareStep（同一步号、cursor 未 commit），覆盖成同一份文本，落盘只落一次。
      */
     let pendingDeltaText: string | undefined;
+    /**
+     * 失败 / 中止的步收尾：`prepareStep` 已把 `vars:` 增量发给了模型（成为这条请求的末条），
+     * 但没走到 `onStepFinish` ⇒ 这条增量没落 transcript。下一轮重建 messages 时它消失，
+     * 而上一条请求的末尾正是它 ⇒ 前缀从这一条起全变、下一个请求全价重算
+     * （2026-12-19 实测 3 起：turn 224 error → 225 首步 $0.0315、turn 53 error → 55 首步 $0.0199、
+     * turn 58 stalled → 59 首步 $0.0250）。
+     *
+     * 所以结束时把**已发出的那份增量**连同 cursor 一起落 transcript（只落它，本步响应不落）：
+     * `commitDelta` 让下一次 takeDelta 只拿失败之后的新变化，重试 / 下一轮都在原前缀之后纯追加。
+     */
+    const flushUncommittedDelta = (): void => {
+        if (pendingDeltaText === undefined) return;
+        const content = pendingDeltaText;
+        pendingDeltaText = undefined;
+        const contextDelta: ModelMessage = { role: 'user', content };
+        options.onStepTranscript?.([contextDelta], { contextDelta });
+        options.commitDelta?.();
+    };
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
     else options.signal.addEventListener('abort', forwardAbort, { once: true });
@@ -1148,6 +1166,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     } finally {
         watchdog.stop();
         options.signal.removeEventListener('abort', forwardAbort);
+        flushUncommittedDelta();
     }
 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
@@ -1168,6 +1187,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
             facts: stallFactsOf(stallInfo),
         };
+        flushUncommittedDelta();
         return;
     }
 
@@ -1194,6 +1214,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。
     if (hitStepCap && finishReason === 'tool-calls') finishReason = 'max-steps';
 
+    flushUncommittedDelta();
     yield { seq: ++seq, type: 'run.finished', turnId, finishReason, steps, maxOutputTokens, maxSteps };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };
