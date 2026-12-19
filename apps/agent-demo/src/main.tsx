@@ -281,6 +281,7 @@ function ChatWorkspace(): React.JSX.Element {
 
     return (
         <AgentChatWorkspace
+            className="min-h-0 flex-1"
             chat={chat}
             side={[
                 { id: 'skills', title: '技能', content: <SkillList skills={skills} /> },
@@ -314,7 +315,10 @@ function Demo(): React.JSX.Element {
     /** threadId 约定 `<agentId>/<会话名>`：thread 是会话地址，agent 是执行者 */
     const threadId = `${agentId}/${threadName}`;
     return (
-        <div className="mx-auto flex min-h-screen max-w-4xl flex-col gap-3 p-6">
+        // 固定视口高度 + overflow-hidden：聊天面（MessageScroller / flex-1 消息区）必须有**有界**高度；
+        // 以前是 min-h-screen（只给下限）→ 内层 flex-1 失效，MessageScroller 的 spacer 高度反馈循环
+        // 把内容区越撑越大（实测发送后 3s 就 6 万 px）→ 历史消息被刷到屏幕外。
+        <div className="mx-auto flex h-screen max-w-4xl flex-col gap-3 overflow-hidden p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
                 <div className="flex items-center gap-2">
