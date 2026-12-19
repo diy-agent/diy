@@ -1,0 +1,90 @@
+# 从当前 UI 重构提取共享聊天组件（批 19：u62 清单 + 对照基线）
+
+> 状态：草稿（分支 `feat/19-shared-extract`，基于 origin/main `540c2c769`）
+> 用户 2026-12-19 定调：**从当前 UI 重新提取组件，是重构，不是重写两套**。单一实现：legacy `ShadcnSurface`
+> 与共享面 / demo 只留各自的数据适配层，共用同一份渲染代码；每次交付给 lab + demo 地址对比验证。
+> 不再做「另写简化版 + 逐项补差」（批 18 的摘抄路线已作废，PR #1120 已关闭）。
+
+## 1. 盘点：当前聊天页渲染树（legacy `entity-chat/surfaces/shadcn/Surface.tsx`，2233 行）
+
+| 渲染单元 | 位置 | 作用 | 依赖的数据 / 回调端口 | 目标归属 |
+|---|---|---|---|---|
+| `fenceActionSender` | 164 | 围栏 A2UI 按钮 → 发回人消息 | `chatId` + `actions` | 端口回调 `onFenceAction` |
+| `Time` / `formatClock` / `formatAtAbsolute` | 177 / model.ts | 时间显示 | 纯函数 | 共享纯工具 |
+| `inputOf` / `outputOf` / `intentOf` / `shortPath` / `offloadedOf` / `stringify` | 191–311 | 工具行入参/输出/意图/tooltip 文本 | 纯函数 + `parseBashHead` / `jobOf` 等 chat-core 纯函数 | 共享纯工具（`chat-view/format`） |
+| `ProcessGroup` | 328 | 过程折叠组（Trace 折叠 + 图标 + 摘要 + 左侧竖线） | `runs` + `live` + `chatId` + 子件 `ReasoningBlock/ToolRow/CompactResultCard` | 共享组件（ports 给子件与 fenceAction） |
+| `ReasoningBlock` | 413 | 思考单行（图标+正文开头，点开全文）；截断时 `GET /api/reasoning` | `loadReasoning?(botId, turn)` 端口 | 共享组件 + 端口 |
+| `ToolText` | 474 | 长正文预览 + 就地展开 + 按需 `load()` | 端口 `loadToolOutput(callId)` | 共享组件 + 端口 |
+| `ToolRow` | 536 | 工具行（图标 + `cwd: 意图 耗时`/`name: target` + 失败徽标；展开 args/输出/附件/JobCard） | `jobOf/parseBashHead/factOf/humanizeToolError`、`readAttachment`、`loadToolOutput`、`JobCard` | 共享组件 + 端口 |
+| `ErrorBox` / `ErrorCard` | 702 | 错误卡 + 重试按钮 | `ErrorCard`（已在 shared skeleton 有）+ retry 回调 | 共享（组件参数化） |
+| `RunsView` | 710 | 一条 assistant 内的块切分（`displayOf`） | `runsOf/displayOf/plainTextOf`（surfaces/shared.ts）+ 子件 | 共享组件（`displayOf` 纯函数一起移） |
+| `RawItemsContext` / `SystemNotice` / `SystemLine` / `summaryOf` | 781–870 | 系统卡（源代码可展开）/ 系统分隔行 | `rawItemById`、`sourceLabelOf`、`ORIGIN_LABEL` | 共享组件 + ports |
+| `EntryView` | 873 | 一条时间线条目：notice / system / error / typing / user / assistant（头像、名字 `botDisplayName`、模型 chip `modelLabel`、续段、结算行、stopNote） | `shell.bots`、`providers`（模型标签）、`botDisplayName`、`modelLabel`、`TurnFooter`、`RunsView`、`MessageAttachments`、`UserMessageText`、`CopyButton`、`BotAvatar`、`ScopeBadge` | 共享组件 + ports（模型标签、bot 显示名、结论/复制按钮） |
+| `MessageList` | 1095 | 消息列表（last-user 锚点、外部 locate、retryTexts、OriginTag） | `entries`、`chatId`、`onStopBot`、`locate`、`takeLocate`、`OriginTag` | 共享组件 + ports |
+| `ThreadViewport` | 1193 | 滚动视口（MessageScroller + 空态 + olderHint + ask 定位） | `entries`、`olderHint`、`registerAskJumper` | 共享组件 + ports |
+| `fuzzyMatch` / `SkillDetailCard` / `MentionMenu` | 1254–1300 | slash 技能候选与详情、@ 候选浮层 | skills 数据、mentions 数据 | 共享组件（部分已在 agent-ui-shadcn，但须合并为单一实现） |
+| `Composer` | 1359 | 输入框（draft、workMode、skills、mentions、附件、粘贴/拖拽、菜单、发送/停止、above/extras） | `useDraft`、`loadWorkMode`、`useSkills`、`useMentionCandidates`、`useComposerAttachments`、`setComposerMentions`、`applyWorkMode`、`acceptsImages`、`conversation.send/stop/cancel` | 共享组件 + ports（draft/key、skills、mentions、workMode、vision 判据） |
+| `PlusMenu` | 1857 | 加号菜单（附件 / 技能列表 + 过滤 + 详情卡） | `skills`、`attachDisabled`、`onAttach`、`onInsert` | 共享组件 |
+| `ShadcnSurface` | 2000 | 壳：订阅 ConversationStore、`buildTimeline`、view 切换（chat / trace / next）、queued 行、ErrorBar、ChatStatusBar、LiveStatusLine、loadMore | `conversationOf`、`useStore`、`useQueuedOf`、`state`、`buildTimeline`、`TraceLedger`、`NextRequestView`、`ChatStatusBar`、`LiveStatusLine` | legacy 适配层保留；通用壳组件进共享 |
+
+**配套模块（legacy 专属，提取时一起搬 / 参数化）**
+
+- `surfaces/shared.ts`（210 行）：`runsOf` / `displayOf` / `plainTextOf` / `toolTargetOf` / `intentFromArgs` / `toolTargetFromArgs`（纯函数，全部要搬）
+- `components/` 里聊天渲染件：`AskCard`、`JobCard`、`CompactCard`（共享版已有一份 → 需合并为一份）、`ErrorCard`、`Markdown`、`TurnFooter`、`RetryButton`、`LiveStatusLine`、`ChatStatusBar`、`ErrorBar`、`MessageAttachments`、`AttachmentsRow`、`SkillCitation`、`CopyButton`、`BotAvatar`、`AuthorName`、`ScopeBadge`、`OriginTag`、`ChatStatusChips`、`TraceLedger`、`NextRequestView`
+- 域 helpers / hooks：`models.ts`（`modelLabel/acceptsImages`）、`model.ts`（`formatClock/formatAtAbsolute`）、`workModes.ts`、`drafts.ts`、`mentions.tsx`、`composerMentions.ts`、`skills.ts`、`loopCommands.ts`、`originLocate.ts`、`askJump.ts`、`links.ts`、`address.ts`、`store.tsx`（`conversationOf/useStore/useBots/useProviders/useBotProfiles/useChats/useQueuedOf/useVisionModelKey/actions`）、`surfaces/shared.ts`
+
+## 2. 目标分层（单一实现）
+
+```
+shared view layer（agent-ui-shadcn / chat-view，唯一实现）
+  EntryView / ProcessGroup / ReasoningBlock / ToolRow / RunsView / TurnFooter /
+  MessageList / ThreadViewport / Composer / PlusMenu / MentionMenu / 纯 format 工具与 displayOf
+  ↑ 只吃：ChatViewEntry[]（视图模型）+ ChatViewPorts（数据 / 回调 / 域子件）
+  ├─ legacy 适配层（entity-chat/surfaces/shadcn/Surface.tsx 变薄壳）：
+  │    conversationOf + buildTimeline → ChatViewEntry[]；域子件 = diy2 AskCard/JobCard/…
+  ├─ 共享面适配层（entity-chat/agent-surface.tsx + agent-source）：AgentSnapshot → 同一 ChatViewEntry[]
+  └─ demo 适配层（apps/agent-demo）：AgentSnapshot → 同一 ChatViewEntry[]（最小 ports）
+```
+
+**端口（待 u63 定稿，先列所需类别）**
+
+1. 文案/格式化：`botDisplayName(author)`、`modelLabel(modelKey)`、`formatClock/formatAtAbsolute`、`sourceLabelOf`
+2. 数据读取：`loadReasoning(botId, turn)`（截断思考全文）、`loadToolOutput(callId)`（外置输出全文）、`readAttachment(ref)`、`rawItemById`（系统卡源代码）
+3. 交互：`onStopBot`、`retryRound`、`loadMore`、`reload`、`onFenceAction`、`onOpenLink`、`takeLocate / onLocate`、`registerAskJumper`
+4. 域子件（组件槽）：`AskCard`、`JobCard`、`CompactCard`、`ErrorCard`、`ChatStatusBar`、`LiveStatusLine`、`TraceLedger`、`NextRequestView`
+5. Composer 域能力：`skills`、`mentionCandidates`、`workMode`（load/save/apply）、`draft`（draft store 接口）、`attachments`、`vision 判据`、`send/stop/cancel`
+
+## 3. 分阶段提取（每阶段都做 lab + demo 对照）
+
+- **P1（u62）**：本清单 + 同状态对照基线（见 §4）。
+- **P2（u63-a）**：搬纯函数与视图模型：`displayOf/runsOf/plainTextOf/toolTargetOf/intentFromArgs/format helpers` 进共享；定义 `ChatViewEntry` + `ChatViewPorts`；legacy 改 import 共享纯函数（行为零变化）。
+- **P3（u63-b）**：搬 `ProcessGroup / ReasoningBlock / ToolText / ToolRow / RunsView / SystemNotice / SystemLine / EntryView / MessageList / ThreadViewport` 进共享；legacy 用 ports 适配；Playwright 对照 legacy 前后零变化。
+- **P4（u63-c）**：搬 `Composer / PlusMenu / MentionMenu` 与聊天域组件；合并到 agent-ui-shadcn 现有 composer（去掉重复实现，而不是保留两份）。
+- **P5（u64）**：共享面 + demo 适配 `ChatViewEntry`/端口，挂同一组件；删掉摘抄版渲染（`AgentChatShadcn` 简化渲染 / `diy2-chat-kit` 重写件）；lab + demo 对照报告。
+
+## 4. 同状态对照基线（2026-12-19 实测，main `540c2c769`，lab 58454）
+
+同一 `proj:diy` 会话，`/project/diy`（legacy） vs `/project/diy?surface=shared` 的 `[role=tabpanel].innerText` diff 摘要：
+
+| 项 | legacy（正确） | shared（摘抄版现状，缺） |
+|---|---|---|
+| 用户回执 | `发给：bot` | 没有 |
+| bot 名 | `bot`（`botDisplayName`） | `diy`（author.name） |
+| 模型 chip | `DeepSeek V4.1 Flash · gh@commandcode` | 没有 |
+| 过程组 | 单按钮 `执行了 1 步 · 思考 2 段`（展开=思考行/工具行/思考行） | 拆成 `思考 1 段` + `执行了 1 步 · 思考 1 段`，且缺思考行/工具行样式 |
+| 结算行 | 有结论复制/查看按钮、`· 2 步 · 1 次工具`、`· 结束于 HH:MM`、耗时 4s | 仅 `完成 · 4.6s · tokens · cost · 1 步`，缺按钮/结束于/工具次数 |
+| 耗时精度 | `4s`（整秒） | `4.6s` |
+| 工作方式 chip | `普通对话` | 没有 |
+| 其它 | typed 占位、LiveStatusLine、错误条… | 待 P3 逐块对齐 |
+
+复现命令（lab 起在 58454）：
+
+```bash
+playwright-cli open http://localhost:58454/project/diy
+playwright-cli eval "document.querySelector('[role=tabpanel]').innerText" --raw > /tmp/legacy.txt
+playwright-cli goto "http://localhost:58454/project/diy?surface=shared"
+playwright-cli eval "document.querySelector('[role=tabpanel]').innerText" --raw > /tmp/shared.txt
+diff -u /tmp/legacy.txt /tmp/shared.txt
+```
+
+**硬判据（P2 起）**：同一状态渲染文本 diff 为空（数据只允许时间/耗时等非确定性差异归一化）；提取后的共享面必须与 legacy 逐项一致，不再以「眼睛看差多少」验收。
