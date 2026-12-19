@@ -15,8 +15,7 @@ import { z } from 'zod';
 
 import {
     createAgentContext,
-    createAgentRuntime,
-    createAgentRuntimeHandler,
+    createAgentService,
     createSafeAgent,
     skillProviderOf,
 } from '@diy-agent/agent-runtime';
@@ -120,7 +119,10 @@ const shellTools: ToolSet = {
     }),
 };
 
-const runtime = createAgentRuntime({
+// 统一服务入口（批 18 / u57）：runtime + handler 用 @diy-agent/agent-runtime 的 createAgentService 一把给；
+// 主 app 聊天将来走同一入口，只换 tools / adapter 配置。
+const { handler: agentHandler } = createAgentService({
+    basePath: '/api/agent',
     storeConfig: STORE_KIND === 'file' ? { kind: 'file', options: { dir: STORE_DIR } } : { kind: STORE_KIND },
     modelStoreConfig: { kind: MODEL_STORE_KIND },
     skills,
@@ -169,7 +171,6 @@ const runtime = createAgentRuntime({
         }),
     },
 });
-const agentHandler = createAgentRuntimeHandler({ runtime, basePath: '/api/agent' });
 
 /** node http ↔ WHATWG Request/Response 桥（挂 agent-runtime 的 handler） */
 async function bridge(req: IncomingMessage, res: ServerResponse): Promise<void> {
