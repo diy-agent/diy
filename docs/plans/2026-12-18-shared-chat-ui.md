@@ -146,3 +146,16 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 - **修掉一个共享 composer 老 bug**：`ComposerEditor` 的 ChangePlugin 把内联 onChange 放进 useCallback 依赖，每次渲染都重跑初始同步 → 点加号菜单刚开就被关掉；改成 ref 存最新 onChange，初始同步只在挂载跑一次。
 - **实测**：demo 5350 加号菜单「添加附件（不支持）」disabled（mock/http 无上传口）；diy2 lab 58454 `/project/diy` 共享面加号菜单「添加附件」可点 → 选 `/tmp/mxt-test.png` → 缩略图行 → 输入「看这张图」发送 → 待发行清空、气泡里 `<img src="data:image/png;base64,…">`（readAttachment 拉回），console 0 error。
 - **未做（u58 剩余）**：LiveStatusLine / loadMore / 重试按钮 / 工作方式 chip / 通知/回执域槽位。
+
+## u59 · 纠偏：默认聊天面回到 legacy（2026-12-19）
+
+> 用户反馈：对话显示格式漂移成问题代码（对照未重启 prod 的正确格式）；查历史（`git log`）定位。
+
+- **根因**：#1113 把聊天页默认切到了共享面（`apps/diy2/src/workbench/pages.tsx` 的 `sharedSurfaceOn()` 默认 true、`?surface=legacy` 回退）。但共享面（`AgentChatWorkspace` + `Diy2AgentSurface`）是**新写的简化渲染**，尚未补齐 legacy `ShadcnSurface` 的显示细节 → 默认页格式漂移。legacy `Surface.tsx` 本身没有被改坏（git diff 确认 #1108–#1114 未动它）。
+- **修复**：`sharedSurfaceOn()` 收回 opt-in —— 默认 false（走 legacy `ShadcnSurface`），只有 `?surface=shared` 才挂共享面；`App.tsx` 的 `surface` 注释同步。lab 58454 已热更新：默认 `/project/diy` 回到「发给：bot / 模型 chip DeepSeek V4.1 Flash · gh@commandcode / 执行步骤『执行了 1 步 · 思考 2 段』展开=思考行+bash 行 / 结论复制·查看按钮 / 结束于 08:57」，console 0 error。
+- **共享面还欠的 parity（补齐并验收前不切默认）**：
+  1. bot 头部：名字应按 `botDisplayName`（显示 `bot` 而非 `author.name=diy`）；缺本轮实际模型 chip（`turn.modelKey` → `modelLabel`）
+  2. 用户消息：缺回执「发给：bot」/ 未送达提示 / `/skill:` inline 引用
+  3. 过程组：legacy 是 `TraceCollapsible`（ListTreeIcon + summary + 展开后左侧竖线里逐行 `ReasoningBlock` 思考行 / `ToolRow` 工具行：图标 + cwd:意图 + 耗时 + 失败徽标 / CompactResultCard，运行中默认展开）；共享面只是 `<details><summary>` 平铺简化 `Diy2ReasoningCard`（思考（N 字））/ `Diy2ToolCard`（JSON 大块），缺图标、单行折叠、running/failed 状态，且分组拆成两个（「思考 1 段」+「执行了 1 步 · 思考 1 段」）
+  4. 结算行：缺「复制这一轮的结论正文 / 看这一轮的结论正文」按钮、`结束于 HH:MM`、工具次数与步骤口径、tone 颜色 / detail tooltip（legacy `TurnFooter` + `settleFactsOf`）
+  5. 缺 LiveStatusLine（运行中状态行）/ RetryButton（失败重试）/ loadMore（truncated 提示）/ 接收人回执等

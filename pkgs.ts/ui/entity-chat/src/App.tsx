@@ -77,9 +77,9 @@ export function App({
     sidebar?: boolean;
     /**
      * 聊天面用哪一套（批 18 / u56 阶段 1f）：
-     *   · `default` = 现有 `Surface`（ShadcnSurface 自家渲染）；
-     *   · `shared`  = 共享组件（AgentChatWorkspace + Diy2AgentSurface，同时 demo 在用）。
-     * 只在「对话」视图生效（trace / next 仍走原面）。开关由宿主给（`?surface=shared`）。
+     *   · `default` = 现有 `Surface`（ShadcnSurface 自家渲染；格式完整，默认走它）；
+     *   · `shared`  = 共享组件（AgentChatWorkspace + Diy2AgentSurface，同时 demo 在用；仍在补 parity）。
+     * 只在「对话」视图生效（trace / next 仍走原面）。开关由宿主给（`?surface=shared`，2026-12-19 纠偏后回退为 opt-in）。
      */
     surface?: 'default' | 'shared';
     /**
