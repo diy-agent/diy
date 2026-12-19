@@ -57,6 +57,45 @@ export interface CostMonitorPanelProps {
 
 type Scope = 'chat' | 'all';
 
+type SortKey = 'at' | 'chatName' | 'provider' | 'step' | 'inputTokens' | 'hitRatio' | 'cost' | 'attr';
+
+type SortValue = number | string;
+
+/** ③ 关键请求表格的列（列头可点排序；align 决定表头/单元格对齐） */
+const SORT_COLUMNS: ReadonlyArray<{ readonly key: SortKey; readonly label: string; readonly align: 'left' | 'right' }> = [
+    { key: 'at', label: '时间', align: 'left' },
+    { key: 'chatName', label: '房间', align: 'left' },
+    { key: 'provider', label: '供应商', align: 'left' },
+    { key: 'step', label: 'step', align: 'right' },
+    { key: 'inputTokens', label: 'input', align: 'right' },
+    { key: 'hitRatio', label: '命中率', align: 'right' },
+    { key: 'cost', label: '花费', align: 'right' },
+    { key: 'attr', label: '归因', align: 'left' },
+];
+/** 文本列首次点列头默认 A→Z；数值列默认大→小 */
+const SORT_TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(['chatName', 'provider', 'attr']);
+
+function sortValue(r: CostRow, key: SortKey): SortValue {
+    switch (key) {
+        case 'at':
+            return r.at;
+        case 'chatName':
+            return r.chatName;
+        case 'provider':
+            return r.provider;
+        case 'step':
+            return r.step;
+        case 'inputTokens':
+            return r.inputTokens;
+        case 'hitRatio':
+            return r.hitRatio;
+        case 'cost':
+            return r.cost;
+        case 'attr':
+            return ATTR_ORDER.indexOf(r.attr);
+    }
+}
+
 interface CatFilter {
     readonly field: 'attr' | 'provider';
     readonly value: string;
@@ -97,6 +136,7 @@ export function CostMonitorPanel({
     const [cat, setCat] = React.useState<CatFilter | null>(null);
     const [selectedId, setSelectedId] = React.useState<number | null>(null);
     const [bugNoticeDismissed, setBugNoticeDismissed] = React.useState(false);
+    const [sort, setSort] = React.useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'cost', dir: 'desc' });
 
     const reload = (): void => setTick((n) => n + 1);
 
@@ -138,6 +178,7 @@ export function CostMonitorPanel({
         setCat(null);
         setSelectedId(null);
         setBugNoticeDismissed(false);
+        setSort({ key: 'cost', dir: 'desc' });
     }, [scope, chatId]);
 
     const rows = React.useMemo(() => enrichRows(data), [data]);
@@ -161,10 +202,25 @@ export function CostMonitorPanel({
     const base = React.useMemo(() => filterRows(rows, { provider, model, range: null }), [rows, provider, model]);
     const inRange = React.useMemo(() => filterRows(rows, { provider, model, range }), [rows, provider, model, range]);
     const tableRows = React.useMemo(() => selectRows(inRange, { cat, region }), [inRange, cat, region]);
-    const tableSorted = React.useMemo(
-        () => tableRows.slice().sort((a, b) => b.cost - a.cost).slice(0, 80),
-        [tableRows],
-    );
+    const tableSorted = React.useMemo(() => {
+        const mul = sort.dir === 'asc' ? 1 : -1;
+        return tableRows
+            .slice()
+            .sort((a, b) => {
+                const av = sortValue(a, sort.key);
+                const bv = sortValue(b, sort.key);
+                const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv), 'zh');
+                return cmp !== 0 ? cmp * mul : a.id - b.id;
+            })
+            .slice(0, 80);
+    }, [tableRows, sort]);
+    const toggleSort = (key: SortKey): void => {
+        setSort((cur) => {
+            if (cur.key === key) return { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' };
+            // 数值列默认从大到小（先看贵的/多的）；文本列从 A→Z
+            return { key, dir: SORT_TEXT_KEYS.has(key) ? 'asc' : 'desc' };
+        });
+    };
     const selected = React.useMemo(
         () => (selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)),
         [rows, selectedId],
@@ -427,7 +483,7 @@ export function CostMonitorPanel({
                         <div className="mb-1 flex flex-wrap items-center gap-2">
                             <h3 className="text-xs font-medium">③ 关键请求</h3>
                             <span className="text-xs text-muted-foreground">
-                                {num(tableRows.length)} 条 · 按花费降序最多 80 · 点行看详情
+                                {num(tableRows.length)} 条 · 点列头排序（默认花费降序）· 最多 80 行 · 点行看详情
                             </span>
                         </div>
                         <div className="max-h-72 overflow-auto">
@@ -439,14 +495,34 @@ export function CostMonitorPanel({
                                 <table className="w-full text-xs">
                                     <thead className="sticky top-0 bg-card text-muted-foreground">
                                         <tr className="border-b border-border">
-                                            <th className="px-1 py-1 text-left">时间</th>
-                                            <th className="px-1 py-1 text-left">房间</th>
-                                            <th className="px-1 py-1 text-left">供应商</th>
-                                            <th className="px-1 py-1 text-right">step</th>
-                                            <th className="px-1 py-1 text-right">input</th>
-                                            <th className="px-1 py-1 text-right">命中率</th>
-                                            <th className="px-1 py-1 text-right">花费</th>
-                                            <th className="px-1 py-1 text-left">归因</th>
+                                            {SORT_COLUMNS.map((col) => {
+                                                const active = sort.key === col.key;
+                                                return (
+                                                    <th
+                                                        key={col.key}
+                                                        scope="col"
+                                                        aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                                                        className={cn('px-1 py-1', col.align === 'left' ? 'text-left' : 'text-right')}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            data-sort={col.key}
+                                                            onClick={() => toggleSort(col.key)}
+                                                            title={`按${col.label}排序`}
+                                                            className={cn(
+                                                                'inline-flex cursor-pointer items-center gap-0.5 bg-transparent p-0 hover:text-foreground',
+                                                                active ? 'text-foreground' : 'text-muted-foreground',
+                                                                col.align === 'right' ? 'flex-row-reverse' : '',
+                                                            )}
+                                                        >
+                                                            {col.label}
+                                                            <span aria-hidden="true">
+                                                                {active ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}
+                                                            </span>
+                                                        </button>
+                                                    </th>
+                                                );
+                                            })}
                                         </tr>
                                     </thead>
                                     <tbody>
