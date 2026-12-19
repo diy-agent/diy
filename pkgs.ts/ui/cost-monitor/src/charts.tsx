@@ -31,9 +31,9 @@ type PlotSvg = SVGSVGElement & { scale?: (name: string) => PlotScale | undefined
 
 const FALLBACK_COLORS: Record<string, string> = {
     hit: '#0d9488',
-    partial: '#d97706',
+    partial: '#f59e0b',
     miss: '#dc2626',
-    provider: '#d97706',
+    provider: '#f59e0b',
     'known-reset': '#64748b',
     self: '#dc2626',
     unknown: '#94a3b8',
@@ -42,7 +42,7 @@ const FALLBACK_COLORS: Record<string, string> = {
     muted: '#27272a',
 };
 
-/** 从 :root 读 CSS 变量（真源在 shadcn 的 --chart-*）；读不到用兜底色（测试 / 未挂样式） */
+/** 从 :root 读 CSS 变量（真源：--destructive 红 / --warning 黄 / --chart-*）；读不到用兜底色（测试 / 未挂样式） */
 export function paletteOf(): Record<CostAttr | 'partial' | 'miss' | 'text' | 'grid' | 'muted', string> {
     const read = (name: string, fallback: string): string => {
         if (typeof document === 'undefined') return fallback;

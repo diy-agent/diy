@@ -10,6 +10,12 @@
  *
  * 我们自己的壳只需要下面这几条中性规则；不要在这里重置 h1-h6 / p / ul / table。
  */
+/* 告警级别黄（warn）：花费分析里「服务商侧没给缓存」用它；bug 红用 shadcn 的 --destructive。
+   为什么在 app 层定义：shadcn 的 styles.css 只给官方基准色，语义色由宿主决定（见其文件头注释）。 */
+:root {
+    --warning: oklch(0.769 0.188 70.08);
+}
+
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);

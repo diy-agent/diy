@@ -5,7 +5,7 @@
 //   ① 时序（左右边可拖的时间窗） → ② 阶段剖面（散点框选 / 归因流向 / 花费构成）
 //   → ③ 数据细节（关键请求表 + 请求数据行详情：request id / chatId / turnId + 查询 SQL）。
 
-import { RefreshCw, X } from 'lucide-react';
+import { CircleAlert, RefreshCw, X } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -25,6 +25,7 @@ import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
 import {
     ATTR_LABEL,
     ATTR_ORDER,
+    ATTR_VAR,
     enrichRows,
     filterRows,
     fullTime,
@@ -95,6 +96,7 @@ export function CostMonitorPanel({
     const [region, setRegion] = React.useState<ScatterRegion | null>(null);
     const [cat, setCat] = React.useState<CatFilter | null>(null);
     const [selectedId, setSelectedId] = React.useState<number | null>(null);
+    const [bugNoticeDismissed, setBugNoticeDismissed] = React.useState(false);
 
     const reload = (): void => setTick((n) => n + 1);
 
@@ -135,6 +137,7 @@ export function CostMonitorPanel({
         setRegion(null);
         setCat(null);
         setSelectedId(null);
+        setBugNoticeDismissed(false);
     }, [scope, chatId]);
 
     const rows = React.useMemo(() => enrichRows(data), [data]);
@@ -167,6 +170,9 @@ export function CostMonitorPanel({
         [rows, selectedId],
     );
     const kpis = React.useMemo(() => kpisOf(inRange), [inRange]);
+    // 告警：我们破坏了缓存前缀（bug）—— 按整份范围算（不受时间窗/筛选遮蔽，免得清掉时间窗就看不见告警）
+    const bugRows = React.useMemo(() => rows.filter((r) => r.attr === 'self'), [rows]);
+    const bugWasted = React.useMemo(() => bugRows.reduce((a, r) => a + (r.wasted ?? 0), 0), [bugRows]);
 
     const clearSelection = (): void => {
         setRegion(null);
@@ -204,6 +210,37 @@ export function CostMonitorPanel({
             </header>
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2">
+                {/* 告警：我们的 bug → 红条 + 复制报告 / 更新版本提示（用户 2026-12-18） */}
+                {bugRows.length > 0 && !bugNoticeDismissed ? (
+                    <div
+                        data-testid="cost-bug-alert"
+                        className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                        <CircleAlert className="size-4 shrink-0" />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="font-medium">
+                                {scope === 'chat' ? '本会话' : '当前范围'}检测到 {num(bugRows.length)} 次「我们破坏缓存」（bug），多付 {money(bugWasted)}
+                            </div>
+                            <div className="text-destructive/80">
+                                这是 diy2 的 bug，不是你的用法问题：请先更新到最新版本再试；仍有就把报告发给开发者。
+                            </div>
+                        </div>
+                        <Button
+                            variant="outline"
+                            size="xs"
+                            className="border-destructive/40 text-destructive"
+                            onClick={() => {
+                                void navigator.clipboard?.writeText(bugReportText(bugRows, chatId, scope));
+                            }}
+                        >
+                            复制 bug 报告
+                        </Button>
+                        <Button variant="ghost" size="xs" onClick={() => setBugNoticeDismissed(true)}>
+                            知道了
+                        </Button>
+                    </div>
+                ) : null}
+
                 {error !== null ? (
                     <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                         读取花费数据失败：{error}
@@ -292,19 +329,18 @@ export function CostMonitorPanel({
                         label="多付（未命中部分）"
                         value={money(kpis.wasted)}
                         note={`占 ${pct(kpis.cost > 0 ? kpis.wasted / kpis.cost : 0)} · 未命中 ${num(kpis.missCount)} 次`}
-                        warn
                     />
                     <KpiCard
                         label="我们破坏缓存（bug）"
                         value={`${num(kpis.selfCount)} 次`}
                         note={money(kpis.selfWasted)}
-                        warn
+                        tone="danger"
                     />
                     <KpiCard
                         label="服务商侧"
                         value={`${num(kpis.providerCount)} 次`}
                         note={money(kpis.providerWasted)}
-                        warn
+                        tone="warn"
                     />
                 </div>
 
@@ -463,35 +499,57 @@ export function CostMonitorPanel({
 }
 
 function attrVarOf(attr: string): string {
-    switch (attr) {
-        case 'hit':
-            return '--chart-2';
-        case 'known-reset':
-            return '--chart-3';
-        case 'self':
-            return '--chart-1';
-        case 'provider':
-            return '--chart-4';
-        default:
-            return '--muted-foreground';
-    }
+    return (ATTR_VAR as Record<string, string>)[attr] ?? '--muted-foreground';
+}
+
+/** 「复制 bug 报告」的正文：开发拿去定位用的最小信息集（chatId + 请求 id / turnId + 模型 + 时间） */
+function bugReportText(rows: readonly CostRow[], chatId: string, scope: Scope): string {
+    const sample = [...rows].sort((a, b) => b.cost - a.cost).slice(0, 20);
+    const wasted = rows.reduce((a, r) => a + (r.wasted ?? 0), 0);
+    const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
+    return [
+        '【diy2 花费分析 · bug 报告】',
+        `chatId: ${chatId}（范围：${scope === 'chat' ? '本会话' : '全部花费'}）`,
+        `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,
+        `请求 id: ${sample.map((r) => String(r.id)).join(', ')}`,
+        `turnId: ${[...new Set(sample.map((r) => r.turnId))].join(', ')}`,
+        `模型: ${models}`,
+        `时间: ${sample
+            .slice(0, 3)
+            .map((r) => fullTime(r.at))
+            .join(', ')}`,
+    ].join('\n');
 }
 
 function KpiCard({
     label,
     value,
     note,
-    warn = false,
+    tone = 'plain',
 }: {
     label: string;
     value: string;
     note: string;
-    warn?: boolean;
+    tone?: 'plain' | 'warn' | 'danger';
 }): React.ReactNode {
     return (
-        <div className={cn('rounded-lg border border-border bg-card p-2', warn && 'border-amber-500/30')}>
+        <div
+            className={cn(
+                'rounded-lg border border-border bg-card p-2',
+                tone === 'warn' && 'border-amber-500/40',
+                tone === 'danger' && 'border-destructive/40',
+            )}
+        >
             <div className="text-xs text-muted-foreground">{label}</div>
-            <div className="text-sm font-medium tabular-nums">{value}</div>
+            <div
+                className={cn(
+                    'text-sm font-medium tabular-nums',
+                    tone === 'warn' && 'text-amber-600',
+                    tone === 'danger' && 'text-destructive',
+                )}
+            >
+                {value}
+            </div>
             <div className="truncate text-xs text-muted-foreground tabular-nums">{note}</div>
         </div>
     );

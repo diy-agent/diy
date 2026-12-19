@@ -10,26 +10,63 @@
 // 分析页本体在新包 `@diy-agent/cost-monitor`，这里只负责把触发点改成可点按钮 + 弹层尺寸。
 // 同日用户：页面先放到按钮上最大化 —— 点按钮开的是铺满窗口的弹层（四边留 8px 窄边），
 // 不再是 1100×640 半窗。
+// 同日用户：对话里没有「请求」这个对应位置，告警就直接标在本会话金额上 ——
+//   红点 = 我们破坏缓存（bug，去找开发者 / 更新版本）；黄点 = 服务商侧未给缓存（warn）。
+//   计数走 `/api/cost/analysis?...&summary=1`（只回计数，不拉整份逐请求行）。
 
 import { CircleDollarSign } from 'lucide-react';
 import * as React from 'react';
 
 import { moneyText, sessionCostOf } from '@diy-agent/chat-core';
 import { CostMonitorPanel } from '@diy-agent/cost-monitor';
-import { Button, Dialog, DialogContent, DialogTrigger } from '@diy-agent/ui-shadcn';
+import { Button, Dialog, DialogContent, DialogTrigger, cn } from '@diy-agent/ui-shadcn';
 import type { Chat } from '../model';
 
 import { conversationOf } from '../store';
+
+interface AlertSummary {
+    readonly total: number;
+    readonly bug: { readonly n: number; readonly wasted: number };
+    readonly warn: { readonly n: number; readonly wasted: number };
+}
 
 export function CostChip({ chat }: { chat: Chat }): React.ReactNode {
     const conversation = React.useMemo(() => conversationOf(chat.id), [chat.id]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const [open, setOpen] = React.useState(false);
+    const [alert, setAlert] = React.useState<AlertSummary | null>(null);
     const cost = sessionCostOf(state.turns);
+    const turnList = Object.values(state.turns);
+    const turnCount = turnList.length;
+    const lastCost = turnList[turnCount - 1]?.cost ?? 0;
+    // 每轮结束 / 换房间时拉一次告警计数（summary=1：只回 bug / warn 计数，不拉逐请求行）
+    React.useEffect(() => {
+        let alive = true;
+        fetch(`/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chat.id)}&summary=1`, {
+            headers: { accept: 'application/json' },
+        })
+            .then((res) => (res.ok ? (res.json() as Promise<AlertSummary>) : null))
+            .then((body) => {
+                if (alive && body !== null) setAlert(body);
+            })
+            .catch(() => {
+                /* 拿不到就不显示告警点（不是错误） */
+            });
+        return () => {
+            alive = false;
+        };
+    }, [chat.id, turnCount, lastCost]);
     // 一轮都没跑过：不占位置（空 chip 只是噪音）
     if (cost.pricedTurns === 0 && !cost.unknown) return null;
     // 模型没配价目（或 0 轮有价）时显示 $0（2026-12-03 用户口径：不要「未定价」这个文字值）
     const label = cost.pricedTurns === 0 ? moneyText(0) : moneyText(cost.total);
+    const dot = alert === null ? null : alert.bug.n > 0 ? 'bug' : alert.warn.n > 0 ? 'warn' : null;
+    const alertNote =
+        dot === null
+            ? ''
+            : dot === 'bug'
+              ? ` · ⚠ 本会话 ${String(alert?.bug.n ?? 0)} 次「我们破坏缓存」（bug，多付 ${moneyText(alert?.bug.wasted ?? 0)}）`
+              : ` · 服务商侧未给缓存 ${String(alert?.warn.n ?? 0)} 次（warn，多付 ${moneyText(alert?.warn.wasted ?? 0)}）`;
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger
@@ -37,14 +74,24 @@ export function CostChip({ chat }: { chat: Chat }): React.ReactNode {
                     <Button
                         variant="outline"
                         size="xs"
-                        className="gap-1 text-muted-foreground tabular-nums"
-                        title={`本房间累计花费 ${label}（USD，models.dev 原生价、不换汇）· ${cost.pricedTurns} 轮有价 —— 点击看花费分析`}
+                        className="relative gap-1 text-muted-foreground tabular-nums"
+                        title={`本房间累计花费 ${label}（USD，models.dev 原生价、不换汇）· ${cost.pricedTurns} 轮有价${alertNote} —— 点击看花费分析`}
                         aria-label="打开花费分析"
                     />
                 }
             >
                 <CircleDollarSign className="size-3" />
                 {label}
+                {dot === null ? null : (
+                    <span
+                        data-testid={dot === 'bug' ? 'cost-bug-dot' : 'cost-warn-dot'}
+                        title={alertNote.replace(/^ · /, '')}
+                        className={cn(
+                            'absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-background',
+                            dot === 'bug' ? 'bg-destructive' : 'bg-amber-500',
+                        )}
+                    />
+                )}
             </DialogTrigger>
             <DialogContent
                 showCloseButton={false}
