@@ -166,6 +166,12 @@ export interface ChatClient {
     subscribeActivity?(onFrame: (frame: ActivityFrame) => void): () => void;
 
     /**
+     * 可选：订阅 WS 连接状态（`true` = 刚连上，含首次与重连；`false` = 刚断开）。
+     * 重连后需要补拉的旁路数据（恢复提示清单 `diy2.recovery.list`）靠它触发。
+     */
+    subscribeConnection?(listener: (connected: boolean) => void): () => void;
+
+    /**
      * 可选：回答一次挂起的提问（整批一次提交）。
      * 服务端会校验题集（少题 / 多题 → 抛错，文案说明差哪几题）。
      */

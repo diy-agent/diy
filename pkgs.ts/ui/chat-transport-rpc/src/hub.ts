@@ -86,6 +86,9 @@ export class StreamHub {
     private started = false;
     private closed = false;
     private attempt = 0;
+    /** 连接状态监听的记录（首次连上 / 断开 / 重连都会回调；只报变化，不重复报） */
+    private readonly connectionListeners = new Set<(connected: boolean) => void>();
+    private connected = false;
 
     constructor(options: StreamHubOptions = {}) {
         this.rpcUrl = options.rpcUrl ?? defaultRpcUrl();
@@ -159,6 +162,32 @@ export class StreamHub {
         return binding.invoke<unknown, T>(method, { input });
     }
 
+    /**
+     * 订阅 WS 连接状态（`true` = 刚连上，含首次与重连；`false` = 刚断开）。
+     *
+     * 用途：旁路 UI（恢复提示横条）在后端重启、页面自动重连之后要**重新补拉**数据 ——
+     * 房间流会靠首帧 `ready` 自己 reload，但实例级快照（`diy2.recovery.list`）没人叫它重拉。
+     * 返回取消函数。
+     */
+    onConnectionChange(listener: (connected: boolean) => void): () => void {
+        this.connectionListeners.add(listener);
+        return () => {
+            this.connectionListeners.delete(listener);
+        };
+    }
+
+    private setConnected(next: boolean): void {
+        if (this.connected === next) return;
+        this.connected = next;
+        for (const listener of this.connectionListeners) {
+            try {
+                listener(next);
+            } catch (error) {
+                console.error('[StreamHub] 连接状态监听者抛错：', error);
+            }
+        }
+    }
+
     private connection(): Promise<ChannelClientBinding> {
         if (this.binding !== undefined) return Promise.resolve(this.binding);
         if (this.closed) return Promise.reject(new Error('rpc 连接已关闭'));
@@ -183,6 +212,7 @@ export class StreamHub {
 
     close(): void {
         this.closed = true;
+        this.setConnected(false);
         this.topics.clear();
         // 快照必须：`stopTopic` 会从 `controllers` 里删（边遍历边改会跳过）
         // oxlint-disable-next-line no-useless-spread
@@ -215,6 +245,7 @@ export class StreamHub {
                 this.binding = new ChannelClientBinding(transport);
                 this.attempt = 0;
                 this.settleWaiters(this.binding);
+                this.setConnected(true);
 
                 // 上次连接的流已经死了：清掉登记，重开还活着的那些话题
                 this.controllers.clear();
@@ -227,11 +258,15 @@ export class StreamHub {
                 /* 建连失败：走下面的退避 */
             }
 
-            if (this.closed) return;
+            if (this.closed) {
+                this.setConnected(false);
+                return;
+            }
             this.binding = undefined;
             this.transport = undefined;
             this.controllers.clear();
             this.settleWaiters();
+            this.setConnected(false);
 
             const wait = Math.min(RECONNECT.maxMs, RECONNECT.baseMs * 2 ** Math.min(this.attempt, 6));
             this.attempt += 1;
