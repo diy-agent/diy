@@ -56,38 +56,59 @@ function scenarioOf(line: string): Scenario | undefined {
 }
 
 /** 面板上能点的几条预设（点一下就是一次 apply） */
-export const CHAOS_PRESETS: ReadonlyArray<{ id: string; label: string; faults: readonly string[]; note: string }> = [
+export const CHAOS_PRESETS: ReadonlyArray<{
+    id: string;
+    label: string;
+    faults: readonly string[];
+    note: string;
+    /** 分类（面板过滤用）：model / strategy / reset / bug */
+    category?: string;
+    /** 适用的页面视图 key（`room:chat` / `room:next-request` / `settings:dev` …） */
+    views?: readonly string[];
+}> = [
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'gateway-500',
         label: '上游 500（3 次后恢复）',
         faults: ['status=500'],
         note: '验「重试救回来了」：第 1~3 次重试会失败，第 4 次成功 —— 底行能看到第 3/5 次',
     },
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'rate-limit',
         label: '一直限流 429',
         faults: ['status=429'],
         note: '验「用尽 5 次后报错」：底行走完 5 次 → 错误卡列出 5 条 rate-limit + 「重试」按钮',
     },
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'unknown-error',
         label: '400 无法识别的错误',
         faults: ['status=400'],
         note: '验需求第一句：**一次都不重试**，直接报错 + 「重试」按钮（重试一百次也不会成功）',
     },
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'epipe',
         label: '请求没送达（EPIPE）',
         faults: ['epipe'],
         note: '验传输重试：请求根本没到上游，重发安全',
     },
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'mid-stream',
         label: '吐 3 帧后断流',
         faults: ['mid-stream-reset@3'],
         note: '验「已经吐过字」的那一类：安全边界判定为不重试（重发会出现两遍话）',
     },
     {
+        category: 'model',
+        views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'slow-first-byte',
         label: '首包拖 30s',
         faults: ['headers-delay=30s'],
