@@ -13,7 +13,7 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { LOOP_REPORT_TOOL } from '@diy-agent/chat-tools';
-import { BOT_A, HUMAN, makeChat, waitFor, type Harness } from './support/harness';
+import { BOT_A, HUMAN, makeChat, sleep, waitFor, type Harness } from './support/harness';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -419,6 +419,28 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(
             h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'normal'),
         ).toBe(true);
+    });
+
+    it('startLoop 遇已有 loop：先收尾旧循环（loop-end exited），再起新循环不静默覆盖', async () => {
+        const h = makeChat({ hang: true });
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '旧任务')).ok).toBe(true);
+        await waitFor(() => h.chat.busy(), 5_000);
+        expect(notices(h, 'loop')).toHaveLength(1);
+
+        // 第二条循环接管：旧循环先落 loop-end exited（不静默覆盖）
+        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '新任务')).ok).toBe(true);
+        await waitFor(() => notices(h, 'loop-end').some((item) => item.data.outcome === 'exited'), 10_000);
+        expect(notices(h, 'loop')).toHaveLength(2);
+        expect(String(notices(h, 'loop')[1]!.data.text)).toContain('新任务');
+        const ended = notices(h, 'loop-end');
+        expect(ended).toHaveLength(1);
+        expect(String(ended[0]!.data.text)).toContain('接管');
+        await sleep(50);
+        // 旧轮被 cancel 后的 turn.end（turnId 属旧循环）不会再多发一条 loop-end / 误伤新循环
+        expect(notices(h, 'loop-end')).toHaveLength(1);
+        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, policyId: 'dev-review', round: 1 });
+        h.chat.setLoopMode('normal');
+        await waitFor(() => !h.chat.busy(), 10_000);
     });
 
     it('Loop 模式：手工切回普通 = 退出并停掉在跑的轮（loop-end exited）', async () => {

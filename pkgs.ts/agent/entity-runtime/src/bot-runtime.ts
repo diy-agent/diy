@@ -3178,6 +3178,9 @@ export class BotRuntime {
         if (bot === undefined) return { ok: false, error: '成员不存在' };
         if (this.deps.store.chatStatusOf(this.id) !== 'active')
             return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
+        // 已有一条循环在跑：先把它收尾（落 loop-end exited + 取消排好的下一轮 + 停当前轮），
+        // 再起新循环 —— 不静默覆盖（设计 D）。旧轮 turn.end 到达时会因 turnId 对不上被跳过。
+        if (this.loops.has(bot.id)) this.exitLoop('被新循环接管');
         const orch = new WhileOrchestrator(policy);
         const step = orch.start({ instruction });
         this.loopMode = 'loop';
@@ -3272,7 +3275,8 @@ export class BotRuntime {
                 error: '对话模式开关未开启（vars.loop.enabled=false，当前不在循环轮）：loop_report 不可调用',
             };
         }
-        if (loop === undefined) return { ok: false, error: '本轮循环已结束（loop_report 每轮只报一次）' };
+        if (loop === undefined || loop.turnId !== running.turnId)
+            return { ok: false, error: '这一轮不属于当前循环（已结束 / 被新循环接管）：loop_report 不可调用' };
         if (loop.accepted || this.loopReportedTurn.get(botId) === running.turnId) {
             return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
         }
@@ -3335,6 +3339,8 @@ export class BotRuntime {
     private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
+        // 只结算「这一轮」（loop 快照登记的 turnId）：新循环接管后残留的旧轮 turn.end 不能误伤新循环
+        if (loop.turnId !== result.turnId) return;
         // 本轮已受理 loop_report（受理即排了下一轮 / 已结束）→ 不需要在这里结算
         if (this.loopReportedTurn.get(botId) === result.turnId) return;
         const type = result.endReason.type;
