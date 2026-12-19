@@ -10,6 +10,7 @@ import { useSurfaceId } from './surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
 import { Button } from '@diy-agent/ui-shadcn';
+import { Diy2AgentSurface } from './agent-surface';
 
 /**
  * 对话区的**唯一一行头**（用户 2026-11-24）：左侧表面切换，右侧能力入口。
@@ -61,8 +62,16 @@ export function App({
     onOpenModelSettings,
     onOpenCompactSettings,
     view,
+    surface = 'default',
 }: {
     sidebar?: boolean;
+    /**
+     * 聊天面用哪一套（批 18 / u56 阶段 1f）：
+     *   · `default` = 现有 `Surface`（ShadcnSurface 自家渲染）；
+     *   · `shared`  = 共享组件（AgentChatWorkspace + Diy2AgentSurface，同时 demo 在用）。
+     * 只在「对话」视图生效（trace / next 仍走原面）。开关由宿主给（`?surface=shared`）。
+     */
+    surface?: 'default' | 'shared';
     /**
      * 会话区看哪一面（`chat` / `trace`）。
      *
@@ -210,12 +219,21 @@ export function App({
                              * （2026-12-06 用户：「ask 提示占满了上下两处重复了」）。留下面那份的理由：
                              * 它离输入框最近，跳过去答完就能继续打字。
                              */}
-                            <SurfaceViews
-                                surfaceId={surfaceId}
-                                targetId={chat.id}
-                                composerExtras={composerExtras}
-                                {...(view === undefined ? {} : { view })}
-                            />
+                            {surface === 'shared' && (view ?? 'chat') === 'chat' ? (
+                                <div className="flex min-h-0 flex-1 flex-col">
+                                    <Diy2AgentSurface
+                                        chatId={chat.id}
+                                        {...(composerExtras === undefined ? {} : { composerExtras })}
+                                    />
+                                </div>
+                            ) : (
+                                <SurfaceViews
+                                    surfaceId={surfaceId}
+                                    targetId={chat.id}
+                                    composerExtras={composerExtras}
+                                    {...(view === undefined ? {} : { view })}
+                                />
+                            )}
                         </>
                     )}
                     {loaded && error !== undefined && (

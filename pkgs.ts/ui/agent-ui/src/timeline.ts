@@ -81,6 +81,8 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
         process?: AgentProcessRun[];
     }
     let cur: MutableEntry | undefined;
+    /** 同一 (turnId, authorId) 可能被用户插话打断成多段 —— key 得唯一（首段不加后缀） */
+    const seenKeys = new Map<string, number>();
 
     const flushProcess = (entry: MutableEntry): void => {
         if (entry.process !== undefined && entry.process.length > 0) {
@@ -141,8 +143,11 @@ export function buildAgentTimeline(items: readonly AgentItem[]): AgentTimelineEn
         const authorId = item.author?.id ?? '';
         if (cur === undefined || cur.turnId !== turnId || (cur.author?.id ?? '') !== authorId) {
             close();
+            const baseKey = `${turnId}:${authorId}`;
+            const nth = seenKeys.get(baseKey) ?? 0;
+            seenKeys.set(baseKey, nth + 1);
             cur = {
-                key: `${turnId}:${authorId}`,
+                key: nth === 0 ? baseKey : `${baseKey}#${nth}`,
                 turnId,
                 role: 'assistant',
                 ...(item.author === undefined ? {} : { author: item.author }),
@@ -188,7 +193,10 @@ export function processSummaryOf(runs: readonly AgentProcessRun[]): string {
     const thinks = runs.filter((run) => run.kind === 'reasoning').length;
     const compacts = runs.filter((run) => run.kind === 'compact').length;
     const running = tools.filter((run) => run.item.status === 'streaming' || run.item.status === 'pending').length;
-    const failed = tools.filter((run) => run.item.status === 'failed').length;
+    // 失败判定：通用协议用 status='failed'；diy2 的 tool 条目把失败放在 data.state='error'
+    const failed = tools.filter(
+        (run) => run.item.status === 'failed' || run.item.data?.['state'] === 'error',
+    ).length;
     const parts: string[] = [];
     if (tools.length > 0) {
         parts.push(

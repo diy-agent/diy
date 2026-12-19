@@ -357,6 +357,11 @@ export function createDiy2AgentClient(deps: Diy2AgentDeps, chatId: string): Agen
         },
         watch(threadId: string, onEvent: (event: AgentEvent) => void): () => void {
             let prev = toAgentSnapshot(source.get(), threadId);
+            // 订阅时把当前快照**补发一遍**（item 是 upsert，幂等）：快照请求可能比会话加载早到（拿到空），
+            // 或 StrictMode 重挂时订阅在加载之后 —— 不补发的话状态会永远停在空的。
+            for (const item of prev.items) onEvent({ type: 'item', item });
+            if (prev.state !== undefined) onEvent({ type: 'state', state: prev.state });
+            if (prev.running) onEvent({ type: 'run.started', runId: `diy2-${prev.seq}`, at: Date.now() });
             return source.subscribe(() => {
                 const next = toAgentSnapshot(source.get(), threadId);
                 const events = diffAgentEvents(prev, next);

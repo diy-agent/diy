@@ -195,6 +195,16 @@ function openCompactSettings(): void {
  * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
+/** 共享聊天面开关（批 18 / u56 阶段 1f）：`?surface=shared` 时聊天区挂共享组件（AgentChatWorkspace） */
+function sharedSurfaceOn(): boolean {
+    if (typeof window === 'undefined') return false;
+    try {
+        return new URLSearchParams(window.location.search).get('surface') === 'shared';
+    } catch {
+        return false;
+    }
+}
+
 function ChatBody() {
     // 正文里的 `[标题](requirement:ID)` 只显示悬停卡片，**不导航**：中间对话区永远是聊天这一个 view
     //（2026-12-12 用户：「始终保持一个聊天页面 view」）。以前点它会在这里开一个 `requirement-detail`
@@ -205,6 +215,7 @@ function ChatBody() {
             <EntityChatApp
                 sidebar={false}
                 bar="host"
+                {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
             />

@@ -68,3 +68,19 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 8. **定位 / 跳转动作**：askJump、takeLocate（滚到某条并高亮）。
 9. **失败动作**：RetryButton（canManualRetry）、ErrorBar reload、loadMore（truncated 提示）。
 10. **底栏整体**：ComposerBar（ModelConfigChip + ContextPanel + 成本预估）+ Sidebar/ConversationBar（外壳）。
+
+## 阶段 1f 实测（diy2 lab `?mock=1` vs `?mock=1&surface=shared`）
+
+- 开关：`apps/diy2/src/workbench/pages.tsx` 的 `sharedSurfaceOn()`（`?surface=shared`）；`EntityChatApp surface="shared"` → `Diy2AgentSurface`（`App.tsx`）。默认面未动。
+- 实测环境：worktree lab（run/diy2/lab，端口见 `run/diy2/lab/app.port`）+ `?mock=1`（MockChatClient 预置 24 条填充 + 工具/作业/压缩/ask/error 全形态）。
+- 两面都出的：填充消息、用户/助手气泡、过程折叠组「执行了 N 步」、JobCard「后台任务 r-3 已结束 1m02s 退出码 0」、错误行「上游返回 429…」、共享 AskCard（三题选项+提交）、模型 chip 底栏。共享面控制台 0 error。
+- 修复（实测踩到的真 bug）：
+  1. `agent-ui` Provider 的**快照晚到会盖掉 watch 事件**（StrictMode 重挂时先收到 items 又被空快照覆盖）→ 快照 resolved 时按 seq/items 数判断新旧，旧快照不覆盖；`agent-source` 的 watch 订阅时把当前快照补发一遍（幂等 upsert）。
+  2. `buildAgentTimeline` 的 key 在同轮同作者被用户插话打断成多段时重复（`turn-seed:bot` 撞 key）→ 第二段起带 `#n` 后缀。
+  3. `entity-chat/src/skills.ts`：mock 传输没有 `skills` 面时 `useSkills` 抛错把输入区炸掉 → 缺该面时返回空数组。
+- 仍差的（1f 看到，待补）：
+  - 过程组标题缺失败标注（主 app「执行了 2 步（1 步失败）」；共享按 `item.status==='failed'`，diy2 的 tool 失败在 `data.state==='error'`）→ `processSummaryOf` 按 diy2 口径补判。
+  - ask 卡：共享 AskCard 简化版（无分页/跳过/撤掉/多选提示）→ diy2 AskCard 作为 ask 槽位插件（依赖 drafts store，需注入）。
+  - 输入框 placeholder / @mention / 工作方式 / 附件 / PlusMenu 未接（ComposerBar 的 extras 已接）。
+  - 用户消息行出现重复时间/作者（共享 ChatBubble + turn 壳叠加）待去重。
+  - 默认面已有的「后端：Cannot read properties of undefined (reading 'list')」是 `?mock=1` 只换 chat 传输、其它 RPC 面缺的 mock 假象（两面都有）。

@@ -45,6 +45,17 @@ describe('buildAgentTimeline：按轮分组', () => {
         expect(entries[0]!.blocks.map((block) => block.kind)).toEqual(['text', 'process', 'text']);
     });
 
+    it('同一轮同作者被用户插话打断成两段 → key 不重复（第二段带 #1）', () => {
+        const items: AgentItem[] = [
+            item({ id: 'b1', type: 'chat', at: 1, author: bot, text: '第一段', data: { turnId: 't1' } }),
+            item({ id: 'u1', type: 'chat', at: 2, author: human, text: '插话', data: { turnId: 't1' } }),
+            item({ id: 'b2', type: 'chat', at: 3, author: bot, text: '第二段', data: { turnId: 't1' } }),
+        ];
+        const keys = buildAgentTimeline(items).map((entry) => entry.key);
+        expect(keys).toEqual(['t1:bot', 'u1', 't1:bot#1']);
+        expect(new Set(keys).size).toBe(keys.length);
+    });
+
     it('error / ask 是硬边界：切断过程组并独立成块', () => {
         const items: AgentItem[] = [
             item({ id: 'r1', type: 'reasoning', at: 1, author: bot, text: '想', data: { turnId: 't1' } }),
@@ -87,6 +98,15 @@ describe('processSummaryOf：过程组标题', () => {
     it('有失败工具 → （K 步失败）；有运行中工具 → 正在执行 N 步…', () => {
         const failed = [run('tool', 'done'), run('tool', 'failed')] as never;
         expect(processSummaryOf(failed)).toBe('执行了 2 步（1 步失败）');
+        // diy2 的 tool 失败在 data.state='error'（item.status 仍是 done）
+        const diy2Failed = [
+            {
+                kind: 'tool',
+                item: item({ id: 'tool-x', type: 'tool', at: 1, status: 'done', data: { state: 'error' } }),
+            },
+            { kind: 'tool', item: item({ id: 'tool-y', type: 'tool', at: 2, status: 'done', data: { state: 'ok' } }) },
+        ] as never;
+        expect(processSummaryOf(diy2Failed)).toBe('执行了 2 步（1 步失败）');
         const running = [run('tool', 'streaming'), run('reasoning')] as never;
         expect(processSummaryOf(running)).toBe('正在执行 1 步… · 思考 1 段');
     });

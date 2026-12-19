@@ -17,6 +17,7 @@ import {
 } from '@diy-agent/agent-ui-shadcn';
 
 import { createDiy2AgentClient, type Diy2AgentDeps } from './agent-source';
+import { ChatStatusBar } from './components/ChatStatusBar';
 import { diy2ChatSlots } from './diy2-chat-kit';
 import { answerAsk, conversationOf } from './store';
 
@@ -57,7 +58,7 @@ export interface Diy2AgentSurfaceProps {
 export function Diy2AgentSurface(
     props: Diy2AgentSurfaceProps & { deps?: Diy2AgentDeps },
 ): ReactNode {
-    const { chatId, deps, slots, ...rest } = props;
+    const { chatId, deps, slots, status, ...rest } = props;
     const client = React.useMemo(
         () => createDiy2AgentClient(deps ?? diy2AgentDeps(), chatId),
         [chatId, deps],
@@ -68,7 +69,12 @@ export function Diy2AgentSurface(
     );
     return (
         <AgentProvider client={client} threadId={chatId}>
-            <AgentChatWorkspace grouping="turns" slots={mergedSlots} {...rest} />
+            <AgentChatWorkspace
+                grouping="turns"
+                slots={mergedSlots}
+                status={status ?? <ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
+                {...rest}
+            />
         </AgentProvider>
     );
 }

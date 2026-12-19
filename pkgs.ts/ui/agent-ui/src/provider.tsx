@@ -76,7 +76,15 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
         void client
             .snapshot(threadId)
             .then((snapshot) => {
-                if (!cancelled) setConversation(fromSnapshot(snapshot));
+                if (cancelled) return;
+                const next = fromSnapshot(snapshot);
+                setConversation((prev) => {
+                    // 快照可能比 watch 补发的事件晚到（StrictMode 重挂 / 网络慢）：已有状态更新时
+                    // 不要用旧快照盖回去（seq 更小 = 旧）。
+                    if (prev.seq > next.seq) return prev;
+                    if (prev.seq === next.seq && prev.items.length > next.items.length) return prev;
+                    return next;
+                });
             })
             .catch(() => {
                 // 拉不到快照：保留空态（界面仍可发消息）
