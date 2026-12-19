@@ -170,3 +170,15 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
   - `entity-chat/src/diy2-chat-kit.tsx`：`Diy2ReasoningCard` 改成 Trace 单行（Brain 图标 + 思考正文开头一行，点开看全文）；`Diy2ToolCard` 改成 Trace 单行（SquareTerminal/Terminal/X 图标 + `cwd: 意图 耗时` / `name: target`，点开看 args/输出）；与 legacy `ReasoningBlock` / `ToolRow` 同形。
   - lab `?surface=shared` 实测：那轮不再是两组，而是单按钮「执行了 1 步 · 思考 2 段」；展开=思考行（正文开头）/ `~/git/diy/diy: 查看当前时间 17ms` / 思考行；console 0 error。默认页仍 legacy（正确格式）。
 - **仍欠 parity**（下一刀）：bot 头部模型 chip + `botDisplayName`；用户回执「发给：…」/失败提示；结算行结论按钮 + 结束于 + 步数口径；LiveStatusLine / 重试 / loadMore；过程组 compact 卡。
+
+## u61 · 方法论纠正（2026-12-19 用户指出）
+
+> 用户：共享页面是**摘抄**出来的、没有通过**重构提取**，所以差异很大 / 漏了啥也查不出；方法论错了。
+
+**认账**：`agent-ui-shadcn` 的共享聊天渲染（AgentChatShadcn / AgentChat / timeline / diy2-chat-kit / 过程组 / 结算行…）是照着 legacy `ShadcnSurface` **另写的一份简化版**，不是把原实现抽出来。两份实现并存 → 永远在追 parity，且差距无法自动发现（靠眼睛和实测碰）。**不要再做「逐项补差」**。
+
+**改成「重构提取 → 单一实现」**：
+1. 把 legacy `pkgs.ts/ui/entity-chat/src/surfaces/shadcn/Surface.tsx` 的实际渲染子树（`EntryView` / `ProcessGroup` / `ReasoningBlock` / `ToolRow` / `RunsView` / `TurnFooter` / `MessageAttachments` / `Composer` / `MessageList`…）**整块搬进共享包**（`@diy-agent/agent-ui-shadcn` 的 chat 视图层），原样保留代码与行为。
+2. 共享视图只吃一份 **视图模型**（`TimelineEntry` 等价物）+ 注入的回调/数据端口（readAttachment / ask / 定位 / 重试 / 模型目录 / bot 显示名）。legacy `ShadcnSurface` 与共享面 `Diy2AgentSurface` 都走这份视图——`ShadcnSurface` 变薄壳（只提供 diy2 数据适配），共享面提供 Agent* 数据适配（agent-source）。**同一页面同一份代码**，不存在「摘抄漂移」。
+3. 验收工具：同一条会话分别走 legacy 与共享适配 → 渲染文本/结构 diff（Playwright / SSR markup）必须为空或只剩数据差异，作为回归判据。
+4. 过渡期的 `?surface=shared` 实验分支（PR #1120 的摘抄补差）**不再投入**；默认页继续 legacy。
