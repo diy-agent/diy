@@ -149,36 +149,7 @@ export interface CompressHost {
     compress(input: { summary?: string; keepTurns?: number }): Promise<CompressOutcome>;
 }
 
-// ── 下一轮（step_next）────────────────────────────────────────
-
-/**
- * `step_next` 的受理回执。
- *
- * `ok:false` 不是「出错了」而是「这一轮**不停**」：agent 的 stopWhen 只认 `ok:true`，
- * 所以拒绝时模型还在这一轮里，看得到这句话、自己决定收尾还是汇报（每轮一次 / 达上限
- * 都走这条）。
- */
-export type NextTurnOutcome =
-    | {
-          ok: true;
-          itemId: string;
-          /** 这是这条连续链的第几轮（1 起）：模型据此知道自己是第几次自动推进 */
-          n: number;
-          /** 本轮之后还剩几次自动推进额度（到 0 后下一次会被拒） */
-          left: number;
-      }
-    | { ok: false; error: string };
-
-/**
- * 宿主回调：把「下一轮做什么」排进这个成员自己的队列（当前轮结束后自动再激活一轮）。
- * 不传 = 没有 `step_next` 工具。
- *
- * **必须同步受理**：下一轮要等当前轮跑完才开，调用方（工具 execute）只拿回执、不等下一轮跑完 ——
- * 若这里 `await` 下一轮的 promise 就成了死锁（当前轮等工具返回、下一轮等当前轮结束）。
- */
-export interface NextTurnHost {
-    schedule(input: { instruction: string; note?: string }): NextTurnOutcome;
-}
+// （`step_next` 工具 / NextTurnHost 已于 2026-12-19 退役——模型要排下一轮统一走 `loop_report` + 循环策略）
 
 // ── 单 Agent loop（loop_report）───────────────────────────────
 
@@ -290,11 +261,6 @@ export interface ChatToolsOptions {
      * 由房间按成员绑好（压缩 per bot，宿主知道自己有哪些 session / 怎么 appendItem）。
      */
     compress?: CompressHost;
-    /**
-     * 安排下一轮（`step_next` 工具：一轮做一件事，做完自己排下一轮）；不传 = 没这个工具。
-     * 由房间按成员绑好（受理判据 + notice + 投递都在宿主那一侧）。
-     */
-    nextTurn?: NextTurnHost;
     /**
      * 单 Agent loop 的结构化结果出口（`loop_report` 工具）；不传 = 没这个工具。
      * 宿主**常驻传入**（工具表不随模式增删，避免工具定义变化触发压缩）；

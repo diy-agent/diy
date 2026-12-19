@@ -123,22 +123,11 @@ cd apps/diy-app && ./sha.sh test-e2e # E2E（需 DIY_VARIANT=test ./sha.sh build
 
 ---
 
-## step_next 多步循环冒烟（dev-loop）
+## step_next（2026-12-19 已退役）
 
-手工验**机制**（不是某个功能）：开发 → 复审 → 提 PR → 合并 → 收尾，一轮一步。
+`step_next` 工具 / `NextTurnHost` / `scheduleNextTurn` 已删：模型要排下一轮统一走 `loop_report` + 循环策略（见下节「单 Agent Orchestrator 冒烟」）；`loop_report` 是唯一轮末出口。
 
-1. 落需求条目并 `batch start`（账本进入 active），一条需求只写「要做成什么」，步骤写批的 `plan`。
-2. 每轮只做一步，做完调 `step_next({instruction})`：下一轮应收到**同一条** instruction 作为 notify，界面渲染「已安排下一轮」卡。
-3. `instruction` 前半段是给人看的步骤状态卡（Markdown / `a2ui-express`），后半段是行动契约（做什么 + 硬判据 + 通过去哪 / 不通过退回哪）；偏离写进 `note`。
-4. 收尾那一步用 `ask` 问回测，**不再** `step_next`。
-
-判据：每轮被唤醒且只唤醒一次；卡上能看出第几步 / 状态 / 下一步；打回那轮能退回第 1 步。
-
-崩溃/重启恢复：排好的下一轮会落一条 `chat_deliveries`（pending）。宿主崩在下一轮起跑前 / 跑一半，重启后它出现在启动恢复清单（`diy2.recovery.list`）里，人点「恢复」后按 notice 原文还原 `notify: step-next` 重投（同 bot、同 session、新 turnId）。
-
-### 已知缺口
-
-- **连续自动推进 12 轮封顶**：同一个 bot 连续 12 轮排过下一轮后，`step_next` 不再受理（`ok:false`，见 `pkgs.ts/agent/entity-runtime/src/bot-runtime.ts` 的 `MAX_STEP_NEXT_TURNS`）；本轮照常收尾，模型得自己汇报或改用 `ask`。某轮没排下一轮（正常收尾 / 人插话 / 失败）链就清零。
+**旧数据只读兼容**：库里已存在的 `notice(kind:'step-next')` / 旧 `chat_deliveries`（pending）仍能被 UI 展示与 `recover()` 重投（`stepNextNotifyOf`）；不再有新的事件产生。
 
 ### 单 Agent Orchestrator 冒烟
 

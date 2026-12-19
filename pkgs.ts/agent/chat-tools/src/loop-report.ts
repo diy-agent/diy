@@ -1,7 +1,7 @@
 // loop-report.ts —— 单 Agent loop 的结构化结果出口（`loop_report` 工具 + 停止条件）。
 //
-// 与 `step_next` 同一模式：工具 `execute` 同步回调宿主，宿主受理后（`ok:true`）本轮就停在
-// 这一步（`loopReportStopWhen` 认 `ok:true`）—— 区别是后续由宿主按 Policy 决定，
+// 唯一轮末出口（`step_next` 已退役）：工具 `execute` 同步回调宿主，宿主受理后（`ok:true`）
+// 本轮就停在这一步（`loopReportStopWhen` 认 `ok:true`）—— 后续由宿主按 Policy 决定，
 // 而不是模型自己给下一轮指令。
 //
 // 每轮只受理一次（宿主判）：同一轮第二份报告回 `ok:false` → 不停轮，模型看得到错误自行收尾。
@@ -23,7 +23,7 @@ function reportAccepted(output: unknown): boolean {
 /**
  * loop 模式的停止条件：最近一步里 `loop_report` 已受理（`ok:true`）时停在这一步。
  *
- * 与 `stepNextStopWhen` 同一挂点（`RunOptions.stopWhen`，由装配方注入）—— 引擎不认识工具名。
+ * 与 `askStopWhen` 同一挂点（`RunOptions.stopWhen`，由装配方注入）—— 引擎不认识工具名。
  */
 export const loopReportStopWhen: RunStopWhen = ({ steps }) => {
     const last = steps[steps.length - 1];

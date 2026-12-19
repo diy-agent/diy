@@ -291,7 +291,7 @@ export function makeChat(
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,
         buildTools: buildChatTools,
-        // 与 apps/diy2 装配一致：工具与其停止条件一起注入（核心引擎不认 step_next / ask / loop_report）
+        // 与 apps/diy2 装配一致：工具与其停止条件一起注入（核心引擎不认 ask / loop_report 这些具体工具）
         stopWhen: chatToolsStopWhen,
         loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },
         // 与 server 一致：每次实时读库（改名 / 换模型这类改动才看得见）

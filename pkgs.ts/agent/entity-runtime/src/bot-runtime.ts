@@ -86,7 +86,6 @@ import type {
     CompressHost,
     LoopReportInput,
     LoopReportOutcome,
-    NextTurnOutcome,
     RunCodeHost,
 } from './tool-host';
 import { WhileOrchestrator, type LoopPolicy, type LoopResult } from '@diy-agent/orchestrator';
@@ -117,14 +116,6 @@ import type {
     ChatEvent,
     TurnEndReason,
 } from '@diy-agent/agent';
-
-/**
- * `step_next` 连续自动推进的轮数上限。
- *
- * 为什么要宿主硬卡（不靠 prompt）：模型自己会陷入「再查一条 → 再查一条」——一条条烧钱还不收口。
- * 到顶后 `step_next` 不受理（`ok:false`），模型还在本轮、看得到这句话，得自己汇报或 ask。
- */
-export const MAX_STEP_NEXT_TURNS = 12;
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
@@ -494,13 +485,6 @@ export class BotRuntime {
      * 它们各开各的轮（各自的 `turnId`），只是消息条目 id 相同。
      */
     private readonly currentTurnOf = new Map<string, Turn>();
-    /**
-     * `step_next` 已为哪一轮排过下一轮（按 botId）：同一轮只受理一次
-     * （同一步里两个并发调用只会排一轮）。**按正在跑的轮的 turnId 判**，不是拿去替换的下一轮。
-     */
-    private readonly stepNextTurnOf = new Map<string, string>();
-    /** `step_next` 当前这条连续链已经排了几轮（按 botId）；某轮收尾时没排下一轮 ⇒ 链断了，清零 */
-    private readonly stepNextChain = new Map<string, number>();
     /** 当前 loop 轮（按 botId）：一轮 loop_report 受理即算决策 + 排下一轮（见 @diy-agent/orchestrator） */
     private readonly loops = new Map<string, ActiveLoopTurn>();
     /** `loop_report` 已为哪一轮受理过（botId → 本轮 turnId）：同轮第二份报告拒掉（不靠 turnId 对快照） */
@@ -2085,11 +2069,6 @@ export class BotRuntime {
                       onToolOutput: (info) => this.session?.engine.noteToolOutput(info),
                       // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
                       compress: this.compressHostFor(botId),
-                      // 下一轮（step_next）：受理判据 + notice + 投递都在宿主这边（同 bot、同会话、新 turnId）
-                      nextTurn: {
-                          schedule: (input: { instruction: string; note?: string }) =>
-                              this.scheduleNextTurn(botId, input.instruction, input.note),
-                      },
                       // 单 Agent loop 的能力工具：**常驻**在工具表里（不随模式增删，否则工具指纹一变
                       // 就会触发自动换段压缩）；能不能调看 vars.loop.enabled 开关（acceptLoopReport 里把关）
                       loopReport: {
@@ -2755,11 +2734,6 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
-                // `step_next` 连续计数：这一轮排过下一轮 ⇒ 链继续；没排（人说了一句 / 正常收尾 / 失败）⇒ 清零。
-                // 同一处收尾里先记后删：判据看的是「刚才这一轮的 turnId 有没有排过」
-                const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;
-                this.stepNextTurnOf.delete(bot.id);
-                if (!scheduledFromThisTurn) this.stepNextChain.delete(bot.id);
                 // loop：这一轮（带 loop 指令的那一轮）没被受理的 loop_report 就结束了 → 阻塞 / 有限重试。
                 // 判据是「这一轮是不是 loop 轮」（`result.loop`），不再比 loop 快照的 turnId ——
                 // 预分配 turn 被并进别的轮时 turnId 对不上，正是 loop 悬空的根因。
@@ -2979,95 +2953,10 @@ export class BotRuntime {
         return true;
     }
 
-    /**
-     * `step_next` 的宿主实现：把「下一轮做什么」排进这个成员自己的队列，当前轮结束后
-     * 自动再开一轮（同 bot、同 session、新 turnId）。
-     *
-     * 三件事按顺序做：
-     *   1. 受理判据（只在**正在跑**的轮里、同一轮一次、连续轮数上限）—— 不受理就返回 `{ok:false}`，
-     *      此时 agent 的 `stopWhen` 不成立，模型**还在本轮**、看得到错误可自己收尾；
-     *   2. 落一条 `scope:'self'` 的 notice（与压缩 / 作业收口同一形状：只有本 bot 读得到）；
-     *   3. 用 `kind:'system'` + `notify:{kind:'step-next'}` 投进会话 —— 进 `notify:` 段不进 `chat:`
-     *      （它是代理自己安排的交接，不是谁在说话），也不会走 steering（只有 human 会插当前步）。
-     *
-     * ⚠ 不能 await `session.post()`：它的 promise 要等**下一轮跑完**才 resolve，而下一轮得等当前轮
-     * 结束 —— 在那里等它就成了死锁（与 `notifyJobDone` 同一条纪律）。
-     *
-     * 崩溃恢复（2026-12-17）：这一条要落 `chat_deliveries`（pending）—— 进程若在下一轮起跑前
-     * 死掉/重启，启动恢复清单（`interruptedByChat`）靠它认出「这里断了一轮」，人点恢复后
-     * `recover()` 按 notice 原文还原 notify 重投（`stepNextNotifyOf`）。
-     */
-    private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
-        const bot = this.botWithId(botId);
-        const engine = this.engineOf(botId);
-        // 正在跑的那一轮：用引擎的 activeTurn（不是 currentTurnOf —— 下面 newTurn 会把它换成下一轮）
-        const running = engine?.currentTurn;
-        if (bot === undefined || engine === undefined || running === undefined) {
-            return { ok: false, error: '当前没有正在跑的轮次：step_next 只能在自己这一轮里调用' };
-        }
-        if (this.stepNextTurnOf.get(botId) === running.turnId) {
-            return { ok: false, error: '这一轮已经安排过下一轮了（每轮只受理一次）' };
-        }
-        const used = this.stepNextChain.get(botId) ?? 0;
-        if (used >= MAX_STEP_NEXT_TURNS) {
-            return {
-                ok: false,
-                error:
-                    `连续自动推进已达上限 ${String(MAX_STEP_NEXT_TURNS)} 轮，不再安排下一轮：` +
-                    '请直接向用户汇报进展 / 卡点（或改用 ask）',
-            };
-        }
-        const turn = this.newTurn(botId);
-        const n = used + 1;
-        const now = this.deps.now?.() ?? Date.now();
-        const notice: Item = {
-            id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
-            order: this.nextOrder(),
-            turn: turn.turn,
-            turnId: turn.turnId,
-            at: now,
-            status: 'done',
-            type: 'notice',
-            // 定向给它自己：别的成员不知道有这个交接（label 就是时间线分隔线上那句「系统: …」）
-            source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
-            scope: 'self',
-            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
-            // `note`（可选）= 调用方给的偏离 / 受阻 / 遗留备注：落 notice（界面拼在 instruction 后）也进下一轮 notify
-            data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
-        };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-        // 投递落库（pending）：崩溃/重启后恢复清单靠 chat_deliveries 认出这条排好的下一轮；
-        // 随后引擎的 delivery 事件照常把它推到 working / delivered（setDelivery 按同一个键 upsert）。
-        const delivery = this.deps.store.setDelivery({
-            chatId: this.id,
-            messageId: notice.id,
-            botId,
-            state: 'pending',
-            text: instruction,
-            mode: 'system',
-            turn: turn.turn,
-            turnId: turn.turnId,
-        });
-        this.deps.emit({ kind: 'delivery', delivery });
-        this.stepNextTurnOf.set(botId, running.turnId);
-        this.stepNextChain.set(botId, n);
-        void this.sessionOf(bot)
-            .post({
-                messageId: notice.id,
-                turn,
-                kind: 'system',
-                text: instruction,
-                notify: { kind: 'step-next', text: instruction, ...(note === undefined ? {} : { note }) },
-            })
-            .catch((e: unknown) => {
-                console.warn(`[step-next] 下一轮投递失败 turn=${turn.turnId}:`, e);
-            });
-        // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
-        return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
-    }
-
     // ── 单 Agent loop（宿主驱动 while：@diy-agent/orchestrator）───────────
+
+    // （`step_next` 工具与 scheduleNextTurn 已于 2026-12-19 退役：模型要排下一轮统一走
+    //   `loop_report` + 循环策略；旧库里的 step-next notice / 投递仍只读兼容（见 stepNextNotifyOf）。）
 
     /** 房间此刻的 loop 模式状态（快照 / RPC 用） */
     loopState(): LoopState {
@@ -3262,7 +3151,7 @@ export class BotRuntime {
     /**
      * `loop_report` 受理：按 Policy 算决策 + 硬约束 → 排下一轮 / complete / blocked。
      *
-     * 受理那一刻就把下一轮的 notice + pending delivery 落库（同 `scheduleNextTurn`）：
+     * 受理那一刻就把下一轮的 notice + pending delivery 落库（同上一轮投递的不变式）：
      * 下一轮投递早于本轮结束 → 崩溃/重启由 `recover()` 原路接住，不需要额外检查点表。
      */
     private acceptLoopReport(botId: string, input: LoopReportInput): LoopReportOutcome {
@@ -3453,11 +3342,10 @@ export class BotRuntime {
     }
 
     /**
-     * 按 item id 还原 step_next 那条 notice 的 `notify` 形状（崩溃恢复重投用）。
+     * 按 item id 还原 step_next 那条 notice 的 `notify` 形状（**旧数据只读兼容**；step_next 已退役）。
      *
-     * 首投的 envelope 来自 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；重投走
-     * `recover()`，它只能从投递行拿正文。notice 不在公共日志（只认 chat），拿不到 entry ——
-     * 所以在这里从原始 item 还原，让重投的信封与首投逐字一致。
+     * 首投的 envelope 来自已删的 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；
+     * 重投走 `recover()` —— 旧库里还挂着 pending 的 step-next 投递仍按原样还原重投。
      */
     private stepNextNotifyOf(itemId: string): NotifyItem | undefined {
         const item = this.deps.store.itemOf(this.id, itemId);

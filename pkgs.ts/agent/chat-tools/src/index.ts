@@ -28,7 +28,6 @@ import { skillTool } from './skills';
 import { mountTools } from './mounts';
 import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
-import { stepNextTool, stepNextStopWhen, STEP_NEXT_TOOL } from './step-next';
 import { loopReportTool, loopReportStopWhen, LOOP_REPORT_TOOL } from './loop-report';
 import type { RunStopWhen } from '@diy-agent/agent';
 import { runCodeTool } from './run-code';
@@ -49,8 +48,6 @@ import type {
     LoopReportHost,
     LoopReportInput,
     LoopReportOutcome,
-    NextTurnHost,
-    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,
@@ -70,8 +67,6 @@ export type {
     LoopReportHost,
     LoopReportInput,
     LoopReportOutcome,
-    NextTurnHost,
-    NextTurnOutcome,
     ReadImageOptions,
     RunCodeHost,
     RequirementHost,
@@ -79,16 +74,17 @@ export type {
     VisionReadResult,
 };
 export { DEFAULT_RUN_CODE_TIMEOUT_MS } from './run-code';
-export { STEP_NEXT_TOOL, stepNextStopWhen } from './step-next';
 export { LOOP_REPORT_TOOL, loopReportStopWhen, loopReportTool } from './loop-report';
 export { ASK_CANCEL_TOOL, ASK_TOOL, askCancelTool, askStopWhen } from './ask';
 
 /**
- * 房间工具循环的完整停止条件：`step_next` 受理（主动交接下一轮）/ `ask` 发出提问（停下等回答）/
- * `loop_report` 受理（单 Agent loop 一轮报完）。宿主把它装到 `RunOptions.stopWhen`。
+ * 房间工具循环的完整停止条件：`ask` 发出提问（停下等回答）/ `loop_report` 受理（单 Agent loop
+ * 一轮报完）。宿主把它装到 `RunOptions.stopWhen`。
+ *
+ * （`step_next` 已于 2026-12-19 退役：模型自己排下一轮统一走 `loop_report` + 循环策略。）
  */
 export const chatToolsStopWhen: RunStopWhen = async (context) =>
-    (await stepNextStopWhen(context)) || askStopWhen(context) || loopReportStopWhen(context);
+    (await askStopWhen(context)) || loopReportStopWhen(context);
 
 /**
  * 一条 bash 命令的缺省预算（毫秒）。
@@ -141,8 +137,6 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
     // 压缩：同上，没给宿主就没有这个工具
     const compress = compressTool(options.compress);
     if (compress !== undefined) extra.compress = compress;
-    // 下一轮（step_next）：没给宿主就没有这个工具（测试 / 无房间的场景不该能自己续命）
-    if (options.nextTurn !== undefined) extra[STEP_NEXT_TOOL] = stepNextTool(options.nextTurn);
     // 单 Agent loop 的结果出口（常驻工具表，不随模式增删；能不能调看 vars.loop.enabled 开关）
     if (options.loopReport !== undefined) extra[LOOP_REPORT_TOOL] = loopReportTool(options.loopReport);
 

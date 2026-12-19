@@ -691,7 +691,7 @@ function botOf(spec: Chat): BotRuntime {
             domainStore: store,
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
             buildTools: buildChatTools,
-            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识 step_next（依赖倒置）
+            // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认的通用自主循环；dev-review 保留给 /loop:dev-review
             loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },

@@ -58,7 +58,7 @@ const agentLog = logs.getLogger('entity-runtime:agent');
  * 装配方注入的「额外停止条件」入参里引擎会用到的子集：`steps[].toolCalls / toolResults`。
  *
  * 核心引擎**不认识具体工具**：什么时候算「这一轮该在这步收尾」由工具方判定（例如 chat-tools
- * 的 `stepNextStopWhen`：step_next 结果 `ok:true` 才算受理），由装配根通过 `RunOptions.stopWhen` 注入。
+ * 的 `loopReportStopWhen` / `askStopWhen`），由装配根通过 `RunOptions.stopWhen` 注入。
  */
 export interface RunStopStep {
     readonly toolCalls?: readonly { readonly toolName: string; readonly input?: unknown }[];
@@ -591,7 +591,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         // —— 那样唯一刹车就是用户点停止，见 `RunOptions.maxSteps`）。
         //
         // 第二条 = 装配方注入的额外停止条件（不传就只有 maxSteps）：何时算该收尾由工具方定
-        // （如 step_next 受理成功），引擎不认工具名 / 结果形状 —— 依赖倒置。
+        // （如 loop_report 受理成功 / ask 发出提问），引擎不认工具名 / 结果形状 —— 依赖倒置。
         stopWhen: [
             stepCountIs(maxSteps),
             ...(injectedStop === undefined
@@ -1185,7 +1185,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         });
     }
 
-    // 装配方注入的停止条件命中了（不是步数上限）⇒ 有意收尾（工具方要的轮次边界，如 step_next）：
+    // 装配方注入的停止条件命中了（不是步数上限）⇒ 有意收尾（工具方要的轮次边界，如 loop_report）：
     // 上游按「工具调用」给的 finish=tool-calls 只是表面原因；不改写会被 end-reason 报成
     // tool-mismatch（一条假错误 notice）。优先于下面的 max-steps。
     if (extraStopHit && finishReason === 'tool-calls') finishReason = 'stop';
