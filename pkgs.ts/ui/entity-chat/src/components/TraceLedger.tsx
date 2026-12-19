@@ -24,7 +24,7 @@
 //   · 表格能按耗时 / token / 花费 / 体量排 —— 「这一轮时间都去哪了」不用逐个点开；
 //   · 抽屉是**覆盖**：读详情时表的列不重新折行，关掉就回到原处。
 
-import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import * as React from 'react';
 
 import {
@@ -124,7 +124,7 @@ function kb(bytes: number | undefined): string {
     return `${String(bytes)}B`;
 }
 
-function usd(value: unknown): string | undefined {
+export function usd(value: unknown): string | undefined {
     if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
     return value >= 0.01 ? `$${value.toFixed(3)}` : `$${value.toFixed(5)}`;
 }
@@ -133,7 +133,7 @@ const num = (value: unknown): number | undefined => (typeof value === 'number' ?
 const str = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
 /** 一行的「种类」——决定左侧标签的措辞与配色（对齐 dsh 的 cell kind 用意） */
-type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact';
+export type RowKind = 'turn' | 'user' | 'request' | 'vision' | 'tool' | 'compact' | 'step';
 
 /**
  * 一条账本记录。
@@ -180,7 +180,7 @@ export interface LedgerRow {
  * 字节 / 条数来自 span；system 靠 `system_hash`（内容关时也算真指纹，见 llm-content 的修正）；
  * 工具靠 `tools_bytes` + 名单。**判不出就写「未知」** —— 不说成「未变」。
  */
-function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): string {
+export function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): string {
     if (previous === undefined) {
         // 第一次请求：说它**带上了什么**（用户 2026-12-10：「第一行不能是空的」）
         const attrs = current.attrs ?? {};
@@ -235,7 +235,7 @@ function deltaBadgeOf(previous: RecentSpan | undefined, current: RecentSpan): st
 }
 
 /** 一次模型请求 → 一行 */
-function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
+export function requestRowOf(span: RecentSpan, requestIndex: number): LedgerRow {
     const attrs = span.attrs ?? {};
     const metrics: { key: string; text: string }[] = [];
     const model = str(attrs['gen_ai.request.model']);
@@ -419,12 +419,12 @@ export function toolRowOf(span: RecentSpan): LedgerRow {
  * 没越线时它什么都没做 —— 真机上一轮 4 行里有一行是「压缩 194ms 压前 0 条 结果 skipped」，
  * 零信息却占了一行。真正发生了压缩（改了上下文）才是要醒目的事。
  */
-function isNoopCompact(span: RecentSpan): boolean {
+export function isNoopCompact(span: RecentSpan): boolean {
     const outcome = str(span.attrs?.['diy2.compact.outcome']);
     return outcome === 'skipped' || outcome === 'skipped-no-gain';
 }
 
-function compactRowOf(span: RecentSpan): LedgerRow {
+export function compactRowOf(span: RecentSpan): LedgerRow {
     const attrs = span.attrs ?? {};
     const before = num(attrs['diy2.compact.before.entries']);
     const after = num(attrs['diy2.compact.after.entries']);
@@ -634,7 +634,7 @@ export function buildLedger(
 }
 
 /** 种类 → 标签配色（只用语义色，见 DESIGN） */
-function tagClassOf(kind: RowKind): string {
+export function tagClassOf(kind: RowKind): string {
     if (kind === 'user') return 'bg-accent text-foreground';
     if (kind === 'request') return 'bg-primary/10 text-primary';
     // 看图请求是辅助调用，不上调色板色（DESIGN 只给四档状态色）：用淡墨 + 自己的文字
@@ -1239,7 +1239,7 @@ function RequestDiffBody({
     );
 }
 
-function RowDetail({
+export function RowDetail({
     row,
     turnId,
     previousRequest,
@@ -1543,6 +1543,8 @@ export const ROW_KIND_LABEL: Record<RowKind, string> = {
     vision: '看图请求',
     tool: '工具',
     compact: '压缩',
+    // debug 树表的 step 节点（执行表不展示它，只在这里用）
+    step: '步骤',
 };
 
 /** chip 的顺序 = 发生频率从高到低（人最常想只看模型请求） */
@@ -1635,7 +1637,7 @@ export function nextSelection(current: string | null, key: string): string | nul
  * 不同窗口宽度下列都不一样；表头与单元格各写一份可见性还会错位（真机踩过：表头藏了、格子还在）。
  * 现在：列名固定、列全在，容器装不下就整张表横向滚（外层 `overflow-x-auto`）。
  */
-interface LedgerColumn {
+export interface LedgerColumn {
     /** 可排序列才有 key；「类型」「内容」是纯展示列 */
     readonly key?: LedgerSortKey;
     readonly label: string;
@@ -1646,7 +1648,7 @@ interface LedgerColumn {
     readonly hint?: string;
 }
 
-const COLUMNS: readonly LedgerColumn[] = [
+export const COLUMNS: readonly LedgerColumn[] = [
     { key: 'at', label: '时刻', align: 'left', className: 'tabular-nums text-muted-foreground' },
     { key: 'turn', label: '轮', align: 'right', className: 'tabular-nums' },
     { key: 'step', label: '步', align: 'right', className: 'tabular-nums' },
@@ -1736,17 +1738,23 @@ function SortHead({
     );
 }
 
-/** 一行：点它开抽屉；再点同一行关（选中态跟着 `selectedKey`） */
-function LedgerTableRow({
+/**
+ * 一行的 12 个单元格（列顺序 = `COLUMNS`）。
+ *
+ * 执行表与 debug 树表**共用这一份**（2026-12-19 用户：「把执行里的那些字段和数据也放到 debug 里」）——
+ * 两页各写一套单元格，列名 / 口径迟早对不上。树表只是多一个 `tree` 参数（缩进 + 折叠钮）。
+ */
+export function LedgerCells({
     entry,
-    selected,
-    onOpen,
-    rowRef,
+    tree,
 }: {
     entry: LedgerEntry;
-    selected: boolean;
-    onOpen: () => void;
-    rowRef: (element: HTMLTableRowElement | null) => void;
+    tree?: {
+        depth: number;
+        hasChildren: boolean;
+        collapsed: boolean;
+        onToggle: () => void;
+    };
 }): React.JSX.Element {
     const row = entry.row;
     const metricOf = (key: string): string | undefined => row.metrics.find((metric) => metric.key === key)?.text;
@@ -1758,21 +1766,7 @@ function LedgerTableRow({
     const tokensIn = num(row.attrs['gen_ai.usage.input_tokens']);
     const tokensOut = num(row.attrs['gen_ai.usage.output_tokens']);
     return (
-        <TableRow
-            ref={rowRef}
-            data-state={selected ? 'selected' : undefined}
-            tabIndex={0}
-            onClick={onOpen}
-            onKeyDown={(event) => {
-                // 行是 div 质感的东西，但键盘也要能打开：Enter / Space 与点击同一个动作
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
-                onOpen();
-            }}
-            className="cursor-pointer text-xs"
-            title={`${row.title}${row.subtitle === undefined ? '' : ` · ${row.subtitle}`} · ${entry.turnId}`}
-        >
-            {/* 列顺序 = `COLUMNS`：时刻 / 轮 / 步 / 类型 / 内容 / tok 入 / tok 出 / 轮耗时 / 耗时 / 花费 / 首字 / 体量 */}
+        <>
             <TableCell className="tabular-nums text-muted-foreground">{time}</TableCell>
             <TableCell className="text-right tabular-nums">{entry.turnNumber}</TableCell>
             {/* 步号 = 这一轮的第几次模型请求（轮首那条压缩还没进任何一步 → `—`，不硬凑 0） */}
@@ -1780,11 +1774,36 @@ function LedgerTableRow({
                 {entry.stepNumber === undefined ? '—' : entry.stepNumber}
             </TableCell>
             <TableCell>
-                <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
-                {row.live === true ? (
-                    <span className="ml-1 animate-pulse text-primary">运行中</span>
-                ) : null}
-                {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
+                <span
+                    className="flex items-center gap-1"
+                    style={tree === undefined ? undefined : { paddingLeft: `${String(tree.depth * 14)}px` }}
+                >
+                    {tree === undefined ? null : tree.hasChildren ? (
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="size-5 shrink-0"
+                            aria-label={tree.collapsed ? `展开 ${row.title}` : `折叠 ${row.title}`}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                tree.onToggle();
+                            }}
+                        >
+                            {tree.collapsed ? (
+                                <ChevronRight className="size-3" />
+                            ) : (
+                                <ChevronDown className="size-3" />
+                            )}
+                        </Button>
+                    ) : (
+                        <span className="inline-block size-5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className={`rounded px-1 py-0.5 ${tagClassOf(row.kind)}`}>{row.title}</span>
+                    {row.live === true ? (
+                        <span className="ml-1 animate-pulse text-primary">运行中</span>
+                    ) : null}
+                    {row.failed ? <span className="ml-1 text-destructive">失败</span> : null}
+                </span>
             </TableCell>
             {/* 「内容」是有界的那一列（`w-96` = 24rem）：不给上限，一条长工具入参能把表撑到天边 */}
             <TableCell className="max-w-96">
@@ -1807,6 +1826,39 @@ function LedgerTableRow({
             <TableCell className="text-right tabular-nums">
                 {bytes.length === 0 ? '—' : kb(bytes.reduce((sum, value) => sum + value, 0))}
             </TableCell>
+        </>
+    );
+}
+
+/** 一行：点它开抽屉；再点同一行关（选中态跟着 `selectedKey`） */
+function LedgerTableRow({
+    entry,
+    selected,
+    onOpen,
+    rowRef,
+}: {
+    entry: LedgerEntry;
+    selected: boolean;
+    onOpen: () => void;
+    rowRef: (element: HTMLTableRowElement | null) => void;
+}): React.JSX.Element {
+    const row = entry.row;
+    return (
+        <TableRow
+            ref={rowRef}
+            data-state={selected ? 'selected' : undefined}
+            tabIndex={0}
+            onClick={onOpen}
+            onKeyDown={(event) => {
+                // 行是 div 质感的东西，但键盘也要能打开：Enter / Space 与点击同一个动作
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onOpen();
+            }}
+            className="cursor-pointer text-xs"
+            title={`${row.title}${row.subtitle === undefined ? '' : ` · ${row.subtitle}`} · ${entry.turnId}`}
+        >
+            <LedgerCells entry={entry} />
         </TableRow>
     );
 }

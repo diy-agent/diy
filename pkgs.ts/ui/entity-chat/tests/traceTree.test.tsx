@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { buildTraceForest, spanSummaryOf, spanTitleOf } from '../src/components/TraceTree';
+import { buildTraceForest, buildTreeRows, rowOfSpan, spanSummaryOf, spanTitleOf } from '../src/components/TraceTree';
 import type { RecentSpan } from '../src/components/TraceLedger';
 
 function span(
@@ -52,7 +52,7 @@ describe('D1 一条 trace 一棵树（turn → step → llm / tool）', () => {
         );
         expect(spanTitleOf(span({ name: 'diy2.llm.request', span_id: 'a', seq: 1 }))).toBe('模型请求');
         expect(spanTitleOf(span({ name: 'diy2.tool.read_image', span_id: 'a', seq: 1 }))).toBe('工具 · read_image');
-        expect(spanTitleOf(span({ name: 'diy2.vision.request', span_id: 'a', seq: 1 }))).toBe('视觉请求');
+        expect(spanTitleOf(span({ name: 'diy2.vision.request', span_id: 'a', seq: 1 }))).toBe('看图请求');
     });
 });
 
@@ -121,5 +121,111 @@ describe('D4 顺序：最新 trace 在前，子节点按时刻升序', () => {
         ];
         const root = buildTraceForest(spans)[0]!.roots[0]!;
         expect(root.children.map((c) => c.span.span_id)).toEqual(['b', 'a']);
+    });
+});
+
+describe('E 树表行（2026-12-19 第二版：把执行的字段放进 debug，可点开详情，不排序）', () => {
+    const sample: RecentSpan[] = [
+        span({
+            name: 'diy2.turn',
+            span_id: 't',
+            seq: 1,
+            at: '2026-12-19T10:00:00.000+08:00',
+            duration_ms: 9000,
+            attrs: { 'diy2.turn.id': 'turn-1', 'diy2.model.key': 'a@p/m' },
+        }),
+        span({
+            name: 'diy2.step',
+            span_id: 's0',
+            parent_id: 't',
+            seq: 2,
+            at: '2026-12-19T10:00:01.000+08:00',
+            duration_ms: 2000,
+            attrs: { 'diy2.step.number': 0 },
+        }),
+        span({
+            name: 'diy2.llm.request',
+            span_id: 'l0',
+            parent_id: 's0',
+            seq: 3,
+            at: '2026-12-19T10:00:01.100+08:00',
+            duration_ms: 800,
+            attrs: {
+                'gen_ai.request.model': 'deepseek',
+                'gen_ai.usage.input_tokens': 100,
+                'gen_ai.usage.output_tokens': 20,
+                'gen_ai.usage.cost': 0.002,
+            },
+        }),
+        span({
+            name: 'diy2.tool.read_image',
+            span_id: 'ri',
+            parent_id: 's0',
+            seq: 4,
+            at: '2026-12-19T10:00:02.000+08:00',
+            duration_ms: 1200,
+            attrs: {
+                'gen_ai.tool.name': 'read_image',
+                'diy2.tool.brief': '看截图',
+                'langfuse.observation.input': JSON.stringify({ description: '看截图' }),
+            },
+        }),
+        span({
+            name: 'diy2.vision.request',
+            span_id: 'v',
+            parent_id: 'ri',
+            seq: 5,
+            at: '2026-12-19T10:00:02.100+08:00',
+            duration_ms: 1000,
+            attrs: {
+                'gen_ai.request.model': 'vision-1',
+                'gen_ai.usage.input_tokens': 500,
+                'gen_ai.usage.output_tokens': 30,
+            },
+        }),
+    ];
+
+    it('前序展开，带层级 / 轮号 / 步号（步号 = step.number + 1，与执行表同一套）', () => {
+        const rows = buildTreeRows(buildTraceForest(sample), new Set());
+        expect(rows.map((r) => r.spanId)).toEqual(['t', 's0', 'l0', 'ri', 'v']);
+        expect(rows.map((r) => r.depth)).toEqual([0, 1, 2, 2, 3]);
+        expect(rows.every((r) => r.entry.turnNumber === 1)).toBe(true);
+        expect(rows[0]!.entry.turnDurationMs).toBe(9000);
+        // 轮头还没有步号；进入 step 0 后 = 1（执行表里第 1 次模型请求也是步 1）
+        expect(rows[0]!.entry.stepNumber).toBeUndefined();
+        expect(rows[2]!.entry.stepNumber).toBe(1);
+        expect(rows[0]!.hasChildren).toBe(true);
+        expect(rows[3]!.hasChildren).toBe(true);
+        expect(rows[4]!.hasChildren).toBe(false);
+    });
+
+    it('行里的字段与执行表同源：模型请求带 tok / 花费 / requestIndex，工具带 brief，vision 带 tok', () => {
+        const rows = buildTreeRows(buildTraceForest(sample), new Set());
+        const llm = rows.find((r) => r.spanId === 'l0')!.entry.row;
+        expect(llm.kind).toBe('request');
+        expect(llm.subtitle).toBe('deepseek');
+        expect(llm.requestIndex).toBe(1);
+        expect(llm.metrics.find((m) => m.key === 'tok')?.text).toBe('100→20');
+        expect(llm.metrics.find((m) => m.key === 'cost')?.text).toBe('$0.00200');
+        const tool = rows.find((r) => r.spanId === 'ri')!.entry.row;
+        expect(tool.kind).toBe('tool');
+        expect(tool.subtitle).toBe('看截图');
+        const vision = rows.find((r) => r.spanId === 'v')!.entry.row;
+        expect(vision.kind).toBe('vision');
+        expect(vision.title).toBe('看图请求');
+        expect(vision.metrics.find((m) => m.key === 'tok')?.text).toBe('500→30');
+    });
+
+    it('折叠某个节点只藏它的后代，其它行不动', () => {
+        const forest = buildTraceForest(sample);
+        const key = `${forest[0]!.traceId}#s0`;
+        const rows = buildTreeRows(forest, new Set([key]));
+        expect(rows.map((r) => r.spanId)).toEqual(['t', 's0']);
+    });
+
+    it('rowOfSpan 对未知 span 也有兜底行（不丢节点）', () => {
+        const row = rowOfSpan(span({ name: 'diy2.mystery', span_id: 'x', seq: 9 }));
+        expect(row.title).toBe('diy2.mystery');
+        expect(row.kind).toBe('turn');
     });
 });

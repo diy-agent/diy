@@ -1,24 +1,52 @@
-// TraceTree —— 「debug」页签：按 trace 的 **span 树** 看事件流（2026-12-19 用户：
-//   「既然是按 trace 搞出来的执行事件流，有没有可能直接搞个事件树？再加一页 tab 在「执行」旁边
-//    『debug』，按 trace 来组织一下？比如一个轮次包含多个步骤工具思考啥的，image 工具又包含一个
-//    ai 请求，这样能做到吗？按 trace 的 span 树形式展开？」）
+// TraceTree —— 「debug」页签：按 trace 的 **span 树** 看事件流的**树表**。
 //
-// 与「执行」（TraceLedger）的分工：
-//   · 执行 = 一张扁平可排序的账本（按轮分组、一行一个可读步骤）—— 回答「哪一步慢 / 花了多少」；
-//   · debug = 同一份 span 的**原始父子关系**（parent_id → 子 span）—— 回答「谁包着谁」：
-//     `diy2.turn` 根 → `diy2.step`（第 N 步）→ `diy2.llm.request` / `diy2.tool.<名>`，
-//     以及 `diy2.tool.read_image` 下嵌套的 `diy2.vision.request`（视觉看图模型请求）。
+// 2026-12-19 用户第一版：
+//   「既然是按 trace 搞出来的执行事件流，有没有可能直接搞个事件树？再加一页 tab 在「执行」
+//    旁边『debug』，按 trace 来组织一下？比如一个轮次包含多个步骤工具思考啥的，image 工具又包含
+//    一个 ai 请求，这样能做到吗？按 trace 的 span 树形式展开？」
+// 同日第二版（本文件当前形态）：
+//   「看样子是可以的，那是否可以把执行里的那些字段和数据也放到 debug 里，让 debug 变成树表，
+//    也可以打开一行看详情，因为是树表就不需要排序了，就按原顺序」
+//
+// 所以：
+//   · 表头 / 单元格 / 详情抽屉**与「执行」共用同一份**（`COLUMNS` / `LedgerCells` / `RowDetail`）——
+//     列的口径（时刻 / 轮 / 步 / 类型 / 内容 / tok / 轮耗时 / 耗时 / 花费 / 首字 / 体量）不会两页各说一套；
+//   · 行按 trace 的**原始父子关系**组织（`parent_id` → 子 span），不提供排序（原顺序）：
+//     `diy2.turn` → `diy2.step` → `diy2.llm.request` / `diy2.tool.<名>`，以及
+//     `diy2.tool.read_image` 下嵌套的 `diy2.vision.request`（视觉看图模型请求）；
+//   · 点一行开右侧抽屉看详情（`RowDetail`：概览 / 分节 / 差异 / 全量 / 体量 / 输出 / 入参 / 结果）。
 //
 // 数据源与执行同一份：`/api/traces/recent?chat=<chatId>`（内存环 + 落盘兜底），按 `trace_id`
-// 分组、`parent_id` 建树。**只读、不做聚合** —— 树的形状就是 trace 自己的形状。
+// 分组、`parent_id` 建树。**不做聚合** —— 树的形状就是 trace 自己的形状。
 
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
-import { Button } from '@diy-agent/ui-shadcn';
+import {
+    Sheet,
+    SheetContent,
+    Table,
+    TableBody,
+    TableHead,
+    TableHeader,
+    TableRow,
+} from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
-import type { RecentSpan } from './TraceLedger';
+import {
+    compactRowOf,
+    COLUMNS,
+    deltaBadgeOf,
+    LedgerCells,
+    previousRequestOf,
+    requestRowOf,
+    RowDetail,
+    toolRowOf,
+    usd,
+    type LedgerEntry,
+    type LedgerRow,
+    type LedgerTurn,
+    type RecentSpan,
+} from './TraceLedger';
 
 /** 树的节点：一条 span + 它的子节点（按发生时刻排序） */
 export interface SpanNode {
@@ -58,9 +86,8 @@ function num(value: unknown): number | undefined {
  *   · 同一个 trace 里父 span 不在这一批（内存环 / 落盘窗口截断）→ 该节点升为根，
  *     不丢——「孤儿」比「整棵树消失」可读得多；
  *   · parent_id 指向自己 / 成环（数据损坏）→ 同样当根，递归里带 visited 防死循环；
- *   · 同一 trace 里多条 root 按时刻升序（`diy2.compact` 可能与 `diy2.turn` 并存，
- *     正常都在 turn 下；孤儿与 root 并列时按时间说先后）；
- *   · 组的顺序：最新的一轮在最上面（按组内最早时刻倒序 —— 同时开跑的多轮按开始说）。
+ *   · 同一 trace 里多条 root 按时刻升序；
+ *   · 组的顺序：最新的一轮在最上面（按组内最早时刻倒序）。
  */
 export function buildTraceForest(spans: readonly RecentSpan[]): TraceTreeGroup[] {
     const byTrace = new Map<string, RecentSpan[]>();
@@ -114,7 +141,7 @@ export function buildTraceForest(spans: readonly RecentSpan[]): TraceTreeGroup[]
     return groups.sort((a, b) => b.at - a.at);
 }
 
-/** 一条 span 在树上的标题（人读的名字，不是原始 span 名） */
+/** 一条 span 在树上的标题（树本身的名字，不是行上的「类型」标签） */
 export function spanTitleOf(span: RecentSpan): string {
     const name = span.name;
     if (name === 'diy2.turn') return '轮次';
@@ -123,13 +150,13 @@ export function spanTitleOf(span: RecentSpan): string {
         return n === undefined ? '步骤' : `步骤 ${String(n)}`;
     }
     if (name === 'diy2.llm.request') return '模型请求';
-    if (name === 'diy2.vision.request') return '视觉请求';
+    if (name === 'diy2.vision.request') return '看图请求';
     if (name === 'diy2.compact') return '压缩';
     if (name.startsWith('diy2.tool.')) return `工具 · ${name.slice('diy2.tool.'.length)}`;
     return name;
 }
 
-/** 一行右侧的摘要（只取一两个最有用的属性；没有就不写） */
+/** 一行右侧的摘要（旧版树用；单测钉着它：模型名 / 工具 brief / tok） */
 export function spanSummaryOf(span: RecentSpan): string {
     const attrs = span.attrs ?? {};
     const bits: string[] = [];
@@ -157,89 +184,185 @@ export function spanSummaryOf(span: RecentSpan): string {
     return bits.join(' · ');
 }
 
-function durationOf(span: RecentSpan): string {
-    const d = span.duration_ms;
-    if (d === undefined) return '—';
-    if (d >= 1000) return `${(d / 1000).toFixed(2)}s`;
-    return `${String(Math.round(d))}ms`;
+/** 看图请求（`diy2.vision.request`）→ 一行：和执行表的 vision 行同一套字段（tok / 花费 / 结束原因） */
+function visionRowOf(span: RecentSpan): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const metrics: { key: string; text: string }[] = [];
+    const tokensIn = num(attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(attrs['gen_ai.usage.output_tokens']);
+    if (tokensIn !== undefined) metrics.push({ key: 'tok', text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
+    const cost = usd(attrs['gen_ai.usage.cost']);
+    if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
+    const finish = str(attrs['diy2.llm.finish_reason']);
+    if (finish !== undefined) metrics.push({ key: '结束', text: finish });
+    const model = str(attrs['gen_ai.request.model']) ?? str(attrs['diy2.llm.model']);
+    return {
+        kind: 'vision',
+        title: '看图请求',
+        ...(model === undefined ? {} : { subtitle: model }),
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === 'error',
+        metrics,
+        attrs,
+    };
 }
 
-function timeOf(span: RecentSpan): string {
-    const t = atOf(span);
-    if (t === 0) return '';
-    const d = new Date(t);
-    const pad = (n: number): string => String(n).padStart(2, '0');
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+/**
+ * 一条 span → 一行账本（字段口径与「执行」共用：requestRowOf / toolRowOf / compactRowOf）。
+ *
+ * `opts` 里是需要整轮上下文才算得出来的东西（第几次主请求、相对上一步的增量徽标）。
+ */
+export function rowOfSpan(
+    span: RecentSpan,
+    opts: { requestIndex?: number; deltaBadge?: string } = {},
+): LedgerRow {
+    const attrs = span.attrs ?? {};
+    if (span.name === 'diy2.llm.request') {
+        const row = requestRowOf(span, opts.requestIndex ?? 1);
+        if (opts.deltaBadge !== undefined) row.deltaBadge = opts.deltaBadge;
+        return row;
+    }
+    if (span.name.startsWith('diy2.tool.')) return toolRowOf(span);
+    if (span.name === 'diy2.compact') return compactRowOf(span);
+    if (span.name === 'diy2.vision.request') return visionRowOf(span);
+    if (span.name === 'diy2.turn') {
+        const modelKey = str(attrs['diy2.model.key']);
+        return {
+            kind: 'turn',
+            title: '轮次',
+            ...(modelKey === undefined ? {} : { subtitle: modelKey }),
+            at: span.at,
+            ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+            failed: span.status === 'error',
+            metrics: [],
+            attrs,
+        };
+    }
+    if (span.name === 'diy2.step') {
+        return {
+            kind: 'step',
+            title: spanTitleOf(span),
+            at: span.at,
+            ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+            failed: span.status === 'error',
+            metrics: [],
+            attrs,
+        };
+    }
+    return {
+        kind: 'turn',
+        title: span.name,
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === 'error',
+        metrics: [],
+        attrs,
+    };
 }
 
-function Row({
-    node,
-    depth,
-    collapsed,
-    onToggle,
-}: {
-    node: SpanNode;
+/** 树表里的一行：账本行（复用执行表的 12 列）+ 树的位置（缩进 / 有没有子节点） */
+export interface TreeRow {
+    /** 稳定键：trace + span（跨折叠不变，选中 / 抽屉都靠它） */
+    key: string;
+    traceId: string;
+    spanId: string;
+    entry: LedgerEntry;
     depth: number;
-    collapsed: ReadonlySet<string>;
-    onToggle: (spanId: string) => void;
-}): React.JSX.Element {
-    const { span, children } = node;
-    const hasKids = children.length > 0;
-    const isCollapsed = collapsed.has(span.span_id);
-    const summary = spanSummaryOf(span);
-    const failed = span.status === 'error' || str(span.attrs?.['error.type']) !== undefined;
-    return (
-        <>
-            <div
-                className="flex min-w-0 items-center gap-1.5 rounded-sm py-0.5 pr-2 text-xs hover:bg-accent/50"
-                style={{ paddingLeft: `${String(depth * 16 + 4)}px` }}
-            >
-                {hasKids ? (
-                    <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-5 shrink-0"
-                        aria-label={isCollapsed ? `展开 ${spanTitleOf(span)}` : `折叠 ${spanTitleOf(span)}`}
-                        onClick={() => {
-                            onToggle(span.span_id);
-                        }}
-                    >
-                        {isCollapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
-                    </Button>
-                ) : (
-                    <span className="inline-block size-5 shrink-0" aria-hidden="true" />
-                )}
-                <span className={failed ? 'shrink-0 font-medium text-destructive' : 'shrink-0 font-medium'}>
-                    {spanTitleOf(span)}
-                </span>
-                {summary === '' ? null : (
-                    <span className="min-w-0 truncate font-mono text-muted-foreground">{summary}</span>
-                )}
-                <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
-                    {durationOf(span)}
-                    {span.at === '' ? '' : ` · ${timeOf(span)}`}
-                </span>
-            </div>
-            {hasKids && !isCollapsed
-                ? children.map((child) => (
-                      <Row
-                          key={child.span.span_id}
-                          node={child}
-                          depth={depth + 1}
-                          collapsed={collapsed}
-                          onToggle={onToggle}
-                      />
-                  ))
-                : null}
-        </>
-    );
+    hasChildren: boolean;
 }
 
-/** 「debug」页签的本体：按 trace 分组、按 span 父子关系展开的树 */
+/** 一条 trace 内所有 span 按发生顺序排（给 requestIndex / 增量徽标算序号用） */
+function orderedSpansOf(group: TraceTreeGroup): RecentSpan[] {
+    const all: RecentSpan[] = [];
+    const walk = (node: SpanNode): void => {
+        all.push(node.span);
+        node.children.forEach(walk);
+    };
+    group.roots.forEach(walk);
+    return [...all].sort((a, b) => a.at.localeCompare(b.at) || a.seq - b.seq);
+}
+
+/**
+ * 森林 → 摊平的行（前序，尊重折叠状态；**不排序** —— 只是把树按原顺序读出来）。
+ *
+ * 轮号 / 步号与「执行」表同一套编号：轮按时间先后（最老的 = 1），步取最近一层 `diy2.step`
+ * 的 `diy2.step.number + 1`（第 0 步 → 步 1）。
+ */
+export function buildTreeRows(forest: readonly TraceTreeGroup[], collapsedKeys: ReadonlySet<string>): TreeRow[] {
+    const rows: TreeRow[] = [];
+    forest.forEach((group, groupIndex) => {
+        const turnId = group.turnId ?? group.traceId;
+        // 森林是「新→旧」，轮号跟执行表一样「最老的 = 1」
+        const turnNumber = forest.length - groupIndex;
+        const ordered = orderedSpansOf(group);
+        const requestIndexById = new Map<string, number>();
+        const deltaById = new Map<string, string>();
+        let requestIndex = 0;
+        let previous: RecentSpan | undefined;
+        for (const span of ordered) {
+            if (span.name !== 'diy2.llm.request') continue;
+            requestIndex += 1;
+            requestIndexById.set(span.span_id, requestIndex);
+            deltaById.set(span.span_id, deltaBadgeOf(previous, span));
+            previous = span;
+        }
+        const turnSpan = ordered.find((span) => span.name === 'diy2.turn');
+        const turnDurationMs = turnSpan?.duration_ms;
+        let rowIndex = 0;
+        const visit = (node: SpanNode, depth: number, stepNumber: number | undefined): void => {
+            const { span } = node;
+            let step = stepNumber;
+            if (span.name === 'diy2.step') {
+                const n = num(span.attrs?.['diy2.step.number']);
+                if (n !== undefined) step = n + 1;
+            }
+            const reqIndex = requestIndexById.get(span.span_id);
+            const delta = deltaById.get(span.span_id);
+            const row = rowOfSpan(span, {
+                ...(reqIndex === undefined ? {} : { requestIndex: reqIndex }),
+                ...(delta === undefined ? {} : { deltaBadge: delta }),
+            });
+            const key = `${group.traceId}#${span.span_id}`;
+            const entry: LedgerEntry = {
+                turnId,
+                turnNumber,
+                ...(step === undefined ? {} : { stepNumber: step }),
+                ...(turnDurationMs === undefined ? {} : { turnDurationMs }),
+                rowIndex,
+                row,
+            };
+            rowIndex += 1;
+            rows.push({
+                key,
+                traceId: group.traceId,
+                spanId: span.span_id,
+                entry,
+                depth,
+                hasChildren: node.children.length > 0,
+            });
+            if (collapsedKeys.has(key)) return;
+            for (const child of node.children) visit(child, depth + 1, step);
+        };
+        for (const root of group.roots) visit(root, 0, undefined);
+    });
+    return rows;
+}
+
+/** 按钮用折叠状态：key 是 `${traceId}#${spanId}`（跨 trace 也不会撞） */
+function toggled(current: ReadonlySet<string>, key: string): Set<string> {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+}
+
+/** 「debug」页签的本体：按 trace 分组、按 span 父子关系展开的树表 */
 export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(() => new Set<string>());
+    const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
 
     React.useEffect(() => {
         let alive = true;
@@ -296,16 +419,39 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
         };
     }, [chatId]);
 
-    const groups = React.useMemo(() => buildTraceForest(spans ?? []), [spans]);
-
-    const toggle = React.useCallback((spanId: string): void => {
-        setCollapsed((current) => {
-            const next = new Set(current);
-            if (next.has(spanId)) next.delete(spanId);
-            else next.add(spanId);
-            return next;
+    const forest = React.useMemo(() => buildTraceForest(spans ?? []), [spans]);
+    const rows = React.useMemo(() => buildTreeRows(forest, collapsed), [forest, collapsed]);
+    /** 抽屉里「上一步请求」的基线：与执行表同一套（同轮前一次；第 1 次退到上一轮最后一次） */
+    const turns = React.useMemo<LedgerTurn[]>(() => {
+        const allRows = buildTreeRows(forest, new Set<string>());
+        return forest.map((group) => {
+            const turnId = group.turnId ?? group.traceId;
+            return {
+                turnId,
+                at: group.at === 0 ? '' : new Date(group.at).toISOString(),
+                failed: false,
+                rows: allRows.filter((row) => row.entry.turnId === turnId).map((row) => row.entry.row),
+            };
         });
+    }, [forest]);
+    const active = React.useMemo(() => rows.find((row) => row.key === selectedKey), [rows, selectedKey]);
+    /** 上一步请求：复用「执行」那份 `previousRequestOf` 的口径 */
+    const previousRequest = React.useMemo(
+        () =>
+            active === undefined ? undefined : previousRequestOf(turns, active.entry.turnId, active.entry.row),
+        [turns, active],
+    );
+
+    const toggle = React.useCallback((key: string): void => {
+        setCollapsed((current) => toggled(current, key));
     }, []);
+
+    const open = (key: string): void => {
+        setSelectedKey((current) => (current === key ? null : key));
+    };
+    const close = (): void => {
+        setSelectedKey(null);
+    };
 
     if (failed !== undefined) {
         return <div className="p-6 text-sm text-destructive">{failed}</div>;
@@ -313,7 +459,7 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
     if (spans === undefined) {
         return <div className="p-6 text-sm text-muted-foreground">读取中…</div>;
     }
-    if (groups.length === 0) {
+    if (forest.length === 0) {
         return (
             <div className="mx-auto mt-16 max-w-md text-center text-sm text-muted-foreground">
                 这个房间没有 trace span（内存和落盘都查过了）。
@@ -321,32 +467,84 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
         );
     }
     return (
-        <div className="flex h-full min-h-0 flex-col">
-            <div className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-                <span>按 trace 的 span 树组织（{String(groups.length)} 条 trace · {String(spans.length)} 条 span）</span>
+        <div className="flex h-full min-h-0 flex-col gap-2 p-3">
+            <div className="text-xs text-muted-foreground">
+                按 trace 的 span 树组织（{String(forest.length)} 条 trace · {String(spans.length)} 条 span · 原顺序，不排序）
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-2">
-                {groups.map((group) => (
-                    <section key={group.traceId} className="mb-3">
-                        <header className="flex items-center gap-2 px-1 py-1 text-xs text-muted-foreground">
-                            <span className="font-mono">{group.turnId ?? group.traceId.slice(0, 12)}</span>
-                            <span>{group.at === 0 ? '' : new Date(group.at).toLocaleString()}</span>
-                            <span className="ml-auto tabular-nums">{String(group.spanCount)} span</span>
-                        </header>
-                        <div className="rounded-md border border-border">
-                            {group.roots.map((root) => (
-                                <Row
-                                    key={root.span.span_id}
-                                    node={root}
-                                    depth={0}
-                                    collapsed={collapsed}
-                                    onToggle={toggle}
-                                />
+            <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
+                <Table className="min-w-max">
+                    <TableHeader className="sticky top-0 z-10 bg-background">
+                        <TableRow>
+                            {COLUMNS.map((column) => (
+                                <TableHead
+                                    key={column.label}
+                                    className={`${column.align === 'left' ? 'text-left' : 'text-right'} text-xs`}
+                                    title={column.hint}
+                                >
+                                    {column.label}
+                                </TableHead>
                             ))}
-                        </div>
-                    </section>
-                ))}
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        {rows.map((row) => {
+                            const selected = row.key === selectedKey;
+                            const entry = row.entry;
+                            return (
+                                <TableRow
+                                    key={row.key}
+                                    data-state={selected ? 'selected' : undefined}
+                                    tabIndex={0}
+                                    onClick={() => {
+                                        open(row.key);
+                                    }}
+                                    onKeyDown={(event) => {
+                                        if (event.key !== 'Enter' && event.key !== ' ') return;
+                                        event.preventDefault();
+                                        open(row.key);
+                                    }}
+                                    className="cursor-pointer text-xs"
+                                    title={`${entry.row.title}${entry.row.subtitle === undefined ? '' : ` · ${entry.row.subtitle}`} · ${entry.turnId}`}
+                                >
+                                    <LedgerCells
+                                        entry={entry}
+                                        tree={{
+                                            depth: row.depth,
+                                            hasChildren: row.hasChildren,
+                                            collapsed: collapsed.has(row.spanId),
+                                            onToggle: () => {
+                                                toggle(row.key);
+                                            },
+                                        }}
+                                    />
+                                </TableRow>
+                            );
+                        })}
+                    </TableBody>
+                </Table>
             </div>
+            <Sheet
+                open={active !== undefined}
+                modal={false}
+                onOpenChange={(next) => {
+                    if (!next) close();
+                }}
+            >
+                <SheetContent
+                    side="right"
+                    hideOverlay
+                    className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+                >
+                    {active === undefined ? null : (
+                        <RowDetail
+                            key={active.key}
+                            row={active.entry.row}
+                            turnId={active.entry.turnId}
+                            previousRequest={previousRequest}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
         </div>
     );
 }
