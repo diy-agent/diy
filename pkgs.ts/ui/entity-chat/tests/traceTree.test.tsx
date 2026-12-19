@@ -12,8 +12,15 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { buildTraceForest, buildTreeRows, rowOfSpan, spanSummaryOf, spanTitleOf } from '../src/components/TraceTree';
-import type { RecentSpan } from '../src/components/TraceLedger';
+import {
+    buildTraceForest,
+    buildTreeRows,
+    injectDbVisionRequests,
+    rowOfSpan,
+    spanSummaryOf,
+    spanTitleOf,
+} from '../src/components/TraceTree';
+import type { RecentSpan, TurnRequestView } from '../src/components/TraceLedger';
 
 function span(
     partial: Partial<RecentSpan> & { name: string; span_id: string; seq: number },
@@ -227,5 +234,77 @@ describe('E 树表行（2026-12-19 第二版：把执行的字段放进 debug，
         const row = rowOfSpan(span({ name: 'diy2.mystery', span_id: 'x', seq: 9 }));
         expect(row.title).toBe('diy2.mystery');
         expect(row.kind).toBe('turn');
+    });
+});
+
+describe('F 旧数据的看图请求（没有 span，只存 DB 行）补进树', () => {
+    const visionRequest: TurnRequestView = {
+        id: 3,
+        chatId: 'chat-1',
+        botId: 'bot-1',
+        turn: 4,
+        turnId: 'turn-1',
+        step: 0,
+        kind: 'vision',
+        modelKey: 'v@m/vision',
+        inputTokens: 383,
+        outputTokens: 1145,
+        cacheReadTokens: null,
+        cacheWriteTokens: null,
+        cost: 0.00074445,
+        durationMs: null,
+        status: null,
+        finishReason: null,
+        at: Date.parse('2026-12-19T10:52:05.438+08:00'),
+    };
+    const baseSpans: RecentSpan[] = [
+        span({ name: 'diy2.turn', span_id: 't', seq: 1, attrs: { 'diy2.turn.id': 'turn-1' } }),
+        span({ name: 'diy2.step', span_id: 's0', parent_id: 't', seq: 2, attrs: { 'diy2.step.number': 0 } }),
+        span({
+            name: 'diy2.tool.read_image',
+            span_id: 'ri',
+            parent_id: 's0',
+            seq: 3,
+            at: '2026-12-19T10:52:01.000+08:00',
+            attrs: { 'gen_ai.tool.name': 'read_image' },
+        }),
+    ];
+
+    it('没有 diy2.vision.request span → 从 DB vision 行合成一行挂在 read_image 下', () => {
+        const forest = buildTraceForest(baseSpans);
+        const merged = injectDbVisionRequests(forest, [visionRequest]);
+        const rows = buildTreeRows(merged, new Set());
+        const vision = rows.find((r) => r.entry.row.kind === 'vision');
+        expect(vision).toBeDefined();
+        expect(vision!.entry.row.title).toBe('看图请求');
+        expect(vision!.entry.row.metrics.find((m) => m.key === 'tok')?.text).toBe('383→1145');
+        expect(vision!.entry.row.metrics.find((m) => m.key === 'cost')?.text).toBe('$0.00074');
+        // 挂在 read_image 工具下（depth = 3）
+        expect(vision!.depth).toBe(3);
+        expect(vision!.spanId).toBe('db-vision-3');
+        // 原 forest 不被改（纯函数）
+        expect(buildTreeRows(forest, new Set()).some((r) => r.entry.row.kind === 'vision')).toBe(false);
+    });
+
+    it('已有 diy2.vision.request span 的轮不再注入（不重复）', () => {
+        const withSpan = [
+            ...baseSpans,
+            span({ name: 'diy2.tool.read_image', span_id: 'ri', seq: 3 }),
+        ];
+        const spans = [
+            ...baseSpans,
+            span({
+                name: 'diy2.vision.request',
+                span_id: 'v',
+                parent_id: 'ri',
+                seq: 4,
+                attrs: { 'gen_ai.request.model': 'vision-1' },
+            }),
+        ];
+        void withSpan;
+        const merged = injectDbVisionRequests(buildTraceForest(spans), [visionRequest]);
+        const rows = buildTreeRows(merged, new Set());
+        expect(rows.filter((r) => r.entry.row.kind === 'vision')).toHaveLength(1);
+        expect(rows.find((r) => r.entry.row.kind === 'vision')!.spanId).toBe('v');
     });
 });

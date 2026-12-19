@@ -37,6 +37,7 @@ import {
     COLUMNS,
     deltaBadgeOf,
     LedgerCells,
+    nextSelection,
     previousRequestOf,
     requestRowOf,
     RowDetail,
@@ -46,6 +47,7 @@ import {
     type LedgerRow,
     type LedgerTurn,
     type RecentSpan,
+    type TurnRequestView,
 } from './TraceLedger';
 
 /** 树的节点：一条 span + 它的子节点（按发生时刻排序） */
@@ -139,6 +141,90 @@ export function buildTraceForest(spans: readonly RecentSpan[]): TraceTreeGroup[]
         });
     }
     return groups.sort((a, b) => b.at - a.at);
+}
+
+/** 深度克隆一棵树的节点（注入合成节点时不改原 forest） */
+function cloneNode(node: SpanNode): SpanNode {
+    return { span: node.span, children: node.children.map(cloneNode) };
+}
+
+function containsVisionSpan(nodes: readonly SpanNode[]): boolean {
+    for (const node of nodes) {
+        if (node.span.name === 'diy2.vision.request') return true;
+        if (containsVisionSpan(node.children)) return true;
+    }
+    return false;
+}
+
+function collectReadImageNodes(nodes: readonly SpanNode[], out: SpanNode[]): void {
+    for (const node of nodes) {
+        if (node.span.name === 'diy2.tool.read_image') out.push(node);
+        collectReadImageNodes(node.children, out);
+    }
+}
+
+/**
+ * 把 DB 里的看图请求（`agent_turn_requests.kind='vision'`）注进树里。
+ *
+ * 为什么要这一步（2026-12-19 真机，用户：「看图请求呢？」「没有span？」）：
+ *   · 看图请求的 span（`diy2.vision.request`）是 **2026-12-19 才加的** —— 当天早些时候的
+ *     read_image 调用（如 lab 里 `turn-mxttmkwa`）只有 DB 行，没有 span；
+ *   · 「执行」表从 DB 读请求行，所以能看到「看图请求」；debug 树只认 span，就漏了它。
+ * 新数据两条都有（span 挂在 `diy2.tool.read_image` 下）→ **已有的轮不注**，不画两行。
+ * 旧数据：注到同轮最近的 `diy2.tool.read_image` 节点下（没工具 span 就挂到根，不丢）。
+ */
+export function injectDbVisionRequests(
+    forest: readonly TraceTreeGroup[],
+    requests: readonly TurnRequestView[],
+): TraceTreeGroup[] {
+    const visionRows = requests.filter((request) => request.kind === 'vision');
+    if (visionRows.length === 0) return [...forest];
+    return forest.map((group) => {
+        if (group.turnId === undefined) return group;
+        const mine = visionRows.filter((request) => request.turnId === group.turnId);
+        if (mine.length === 0) return group;
+        if (containsVisionSpan(group.roots)) return group;
+        const roots = group.roots.map(cloneNode);
+        const readImages: SpanNode[] = [];
+        collectReadImageNodes(roots, readImages);
+        for (const request of mine) {
+            const at = new Date(request.at).toISOString();
+            const atMs = request.at;
+            // 同轮可能多次 read_image：按时刻最近的挂（同一时刻则先到先得）
+            const nearest = readImages.reduce<SpanNode | undefined>((best, candidate) => {
+                if (best === undefined) return candidate;
+                const bestDiff = Math.abs(Date.parse(best.span.at) - atMs);
+                const diff = Math.abs(Date.parse(candidate.span.at) - atMs);
+                return diff < bestDiff ? candidate : best;
+            }, undefined);
+            const parent = nearest ?? roots[0];
+            if (parent === undefined) continue;
+            const span: RecentSpan = {
+                name: 'diy2.vision.request',
+                trace_id: group.traceId,
+                span_id: `db-vision-${String(request.id)}`,
+                parent_id: parent.span.span_id,
+                at,
+                ...(request.durationMs === null ? {} : { duration_ms: request.durationMs }),
+                ...(request.status === 'error' ? { status: 'error' } : {}),
+                attrs: {
+                    'diy2.turn.id': group.turnId,
+                    ...(request.modelKey === null ? {} : { 'gen_ai.request.model': request.modelKey }),
+                    ...(request.modelKey === null ? {} : { 'diy2.model.key': request.modelKey }),
+                    'gen_ai.usage.input_tokens': request.inputTokens,
+                    'gen_ai.usage.output_tokens': request.outputTokens,
+                    ...(request.cost === null ? {} : { 'gen_ai.usage.cost': request.cost }),
+                    ...(request.finishReason === null ? {} : { 'diy2.llm.finish_reason': request.finishReason }),
+                },
+                seq: -request.id,
+            };
+            parent.children.push({ span, children: [] });
+            parent.children.sort((a, b) =>
+                a.span.at.localeCompare(b.span.at) || a.span.seq - b.span.seq,
+            );
+        }
+        return { ...group, roots, spanCount: group.spanCount + mine.length };
+    });
 }
 
 /** 一条 span 在树上的标题（树本身的名字，不是行上的「类型」标签） */
@@ -360,6 +446,8 @@ function toggled(current: ReadonlySet<string>, key: string): Set<string> {
 /** 「debug」页签的本体：按 trace 分组、按 span 父子关系展开的树表 */
 export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
     const [spans, setSpans] = React.useState<RecentSpan[] | undefined>(undefined);
+    /** DB 请求账：只用来给旧轮补「看图请求」（无 span 的那批） */
+    const [requests, setRequests] = React.useState<TurnRequestView[] | undefined>(undefined);
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(() => new Set<string>());
     const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
@@ -393,11 +481,28 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
                 if (alive) setFailed(error instanceof Error ? error.message : String(error));
             }
         };
+        const loadRequests = async (): Promise<void> => {
+            try {
+                const res = await fetch(`/api/traces/requests?chat=${encodeURIComponent(chatId)}&limit=500`, {
+                    headers: { accept: 'application/json' },
+                });
+                if (!res.ok) return;
+                const body = (await res.json()) as { requests?: TurnRequestView[] };
+                if (!alive) return;
+                setRequests(body.requests ?? []);
+            } catch {
+                /* 读不到就不注（新数据有 vision span 就够） */
+            }
+        };
         void load();
+        void loadRequests();
         let timer: ReturnType<typeof setInterval> | undefined;
         const watch = client.watch;
         if (watch === undefined) {
-            timer = setInterval(() => void load(), 2000);
+            timer = setInterval(() => {
+                void load();
+                void loadRequests();
+            }, 2000);
             return () => {
                 alive = false;
                 if (timer !== undefined) clearInterval(timer);
@@ -412,6 +517,10 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
                 bySeq.set(span.seq, span);
                 return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
             });
+            // 请求 / 轮收尾：DB 请求账可能刚写完（看图请求 / 主请求）—— 稍等一拍刷新
+            if (span.name === 'diy2.llm.request' || span.name === 'diy2.turn' || span.name === 'diy2.tool.read_image') {
+                setTimeout(() => void loadRequests(), 250);
+            }
         });
         return () => {
             alive = false;
@@ -419,7 +528,10 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
         };
     }, [chatId]);
 
-    const forest = React.useMemo(() => buildTraceForest(spans ?? []), [spans]);
+    const forest = React.useMemo(
+        () => injectDbVisionRequests(buildTraceForest(spans ?? []), requests ?? []),
+        [spans, requests],
+    );
     const rows = React.useMemo(() => buildTreeRows(forest, collapsed), [forest, collapsed]);
     /** 抽屉里「上一步请求」的基线：与执行表同一套（同轮前一次；第 1 次退到上一轮最后一次） */
     const turns = React.useMemo<LedgerTurn[]>(() => {
@@ -446,10 +558,23 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
         setCollapsed((current) => toggled(current, key));
     }, []);
 
+    /**
+     * 抽屉是非模态的（`modal={false}` + 无遮罩）：点面板外就收 —— 于是「点同一行」时
+     * pointerdown 先把抽屉关掉，紧接着行上的 click 又把它打开 —— 看上去就是「点两次没反应」。
+     * 把那一下吞掉（只吞同一个 key 且在 250ms 内的），换行 / 过一会再点照常开。
+     * 用户 2026-12-19：「行点击一下开启详情，再点一下收起详情」—— 与执行表同一个坑（#896）。
+     */
+    const dismissedRef = React.useRef<{ at: number; key: string | null }>({ at: 0, key: null });
     const open = (key: string): void => {
-        setSelectedKey((current) => (current === key ? null : key));
+        const dismissed = dismissedRef.current;
+        if (dismissed.key === key && Date.now() - dismissed.at < 250) {
+            dismissedRef.current = { at: 0, key: null };
+            return;
+        }
+        setSelectedKey((current) => nextSelection(current, key));
     };
     const close = (): void => {
+        dismissedRef.current = { at: Date.now(), key: selectedKey };
         setSelectedKey(null);
     };
 
