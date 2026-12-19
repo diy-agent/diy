@@ -67,6 +67,7 @@ export {
 export {
     clearFenceRenderers,
     getFenceRenderer,
+    normalizeFences,
     registerFenceRenderer,
     splitFences,
     type FenceAction,

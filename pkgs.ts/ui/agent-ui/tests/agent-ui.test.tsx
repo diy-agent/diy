@@ -18,6 +18,7 @@ import {
     clearFenceRenderers,
     emptyConversation,
     fromSnapshot,
+    normalizeFences,
     registerFenceRenderer,
     splitFences,
     stepsOf,
@@ -218,7 +219,14 @@ const MULTI: AgentSnapshot = {
     threadId: 'demo',
     seq: 5,
     items: [
-        { id: 'u-1', seq: 1, at: 1, type: 'chat', author: { id: 'human:me', name: '我', role: 'human' }, text: '查一下' },
+        {
+            id: 'u-1',
+            seq: 1,
+            at: 1,
+            type: 'chat',
+            author: { id: 'human:me', name: '我', role: 'human' },
+            text: '查一下',
+        },
         { id: 'reasoning-r1', seq: 2, at: 2, type: 'reasoning', status: 'done', text: '先想想' },
         {
             id: 'tool-c1',
@@ -237,7 +245,9 @@ const MULTI: AgentSnapshot = {
             data: {
                 ask: {
                     id: 'a1',
-                    questions: [{ id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] }],
+                    questions: [
+                        { id: 'q1', question: '选哪个？', kind: 'choice', options: [{ value: 'x', label: '选项X' }] },
+                    ],
                 },
             },
         },
@@ -335,6 +345,42 @@ describe('splitFences', () => {
         expect(splitFences('a\n```ts\nxx')).toEqual([{ kind: 'text', text: 'a\n```ts\nxx' }]);
         expect(splitFences('纯文本')).toEqual([{ kind: 'text', text: '纯文本' }]);
     });
+
+    it('normalizeFences：修补粘在正文末尾的开启围栏 / 粘在代码末尾的关闭围栏', () => {
+        expect(normalizeFences('a\n```ts\nconst x = 1\n```\nb')).toBe('a\n```ts\nconst x = 1\n```\nb');
+        expect(normalizeFences('批 1 等你验收。```mermaid\nA-->B\n```')).toBe(
+            '批 1 等你验收。\n```mermaid\nA-->B\n```',
+        );
+        expect(normalizeFences('```ts\nconst x = 1```后续正文')).toBe('```ts\nconst x = 1\n```\n后续正文');
+        // 行尾裸 ``` 不开围栏（防误伤正文）
+        expect(normalizeFences('围栏用 ```')).toBe('围栏用 ```');
+    });
+
+    it('splitFences：围栏粘连（缺换行）时三块 mermaid 都能拆出来', () => {
+        const text = [
+            '```mermaid',
+            'flowchart TB',
+            '  A --> B',
+            '```',
+            '',
+            '批 1 等你验收。```mermaid',
+            'sequenceDiagram',
+            '  U->>B: hi',
+            '```',
+            '',
+            '```mermaid',
+            'flowchart LR',
+            '  A --> B',
+            '```',
+        ].join('\n');
+        const blocks = splitFences(text);
+        const codes = blocks.filter(
+            (block): block is Extract<(typeof blocks)[number], { kind: 'code' }> => block.kind === 'code',
+        );
+        expect(codes).toHaveLength(3);
+        expect(codes[1]).toEqual({ kind: 'code', language: 'mermaid', code: 'sequenceDiagram\n  U->>B: hi' });
+        expect(blocks.some((block) => block.kind === 'text' && block.text.includes('批 1 等你验收。'))).toBe(true);
+    });
 });
 
 describe('stepsOf + step 条目默认渲染', () => {
@@ -358,7 +404,15 @@ describe('stepsOf + step 条目默认渲染', () => {
                     at: 1,
                     type: 'step',
                     status: 'done',
-                    data: { stepInfo: { step: 0, modelKey: 'm', usage: { inputTokens: 10, outputTokens: 5 }, durationMs: 12, status: 'ok' } },
+                    data: {
+                        stepInfo: {
+                            step: 0,
+                            modelKey: 'm',
+                            usage: { inputTokens: 10, outputTokens: 5 },
+                            durationMs: 12,
+                            status: 'ok',
+                        },
+                    },
                 },
             ],
         };
@@ -414,9 +468,7 @@ describe('context.usage 归约', () => {
 });
 
 describe('模型配置（model / model.changed / useAgent）', () => {
-    const OPTIONS = [
-        { modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', efforts: ['low', 'high'] },
-    ];
+    const OPTIONS = [{ modelKey: 'acc@p/m1', provider: 'p', account: 'acc', model: 'm1', efforts: ['low', 'high'] }];
 
     it('fromSnapshot 带出 model；model.changed 事件更新 model', () => {
         const state = fromSnapshot({
@@ -436,8 +488,7 @@ describe('模型配置（model / model.changed / useAgent）', () => {
             const { model, models, setModel } = useAgent();
             return (
                 <div>
-                    {model?.modelKey ?? 'none'}|{model?.reasoningEffort ?? 'default'}|{models.length}|
-                    {typeof setModel}
+                    {model?.modelKey ?? 'none'}|{model?.reasoningEffort ?? 'default'}|{models.length}|{typeof setModel}
                 </div>
             );
         }
@@ -467,7 +518,11 @@ describe('技能（skills / /skill 引用）', () => {
             return <div>{skills.map((skill) => skill.name).join(',')}</div>;
         }
         const html = renderToStaticMarkup(
-            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}>
+            <AgentProvider
+                client={createMockClient()}
+                threadId="demo"
+                initialSnapshot={{ ...SNAPSHOT, skills: SKILLS }}
+            >
                 <Probe />
             </AgentProvider>,
         );

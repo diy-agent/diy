@@ -14,6 +14,7 @@ import * as React from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import { normalizeFences } from '@diy-agent/agent-ui';
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { getFenceRenderer, type FenceAction } from '../extensions/fences';
@@ -86,7 +87,8 @@ export const Markdown = React.memo(function Markdown({
     // 渲染前先把「裹起来的地址」规范化：GFM 只认裸 URL，裹了 `**` / 反引号 / 中文括号就点不开
     // （2026-11-30 实测 about:blank#blocked）。提示词那边也在治（`OUTPUT_CONVENTIONS`），
     // 这一层是「就算模型违反也不让用户踩坑」的底线。
-    const safe = normalizeUrls(text);
+    // 先修围栏粘连（模型少换行把 ```lang 粘在正文末尾），再规范化行内地址
+    const safe = normalizeFences(normalizeUrls(text));
     return (
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown
