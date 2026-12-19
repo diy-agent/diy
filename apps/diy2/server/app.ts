@@ -75,7 +75,7 @@ import {
 } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
-import { appVersionOf, buildCommitOf } from './version';
+import { buildIdentityOf } from './version';
 import { openLog } from './log';
 
 import {
@@ -382,8 +382,8 @@ let bots = new Map<string, BotRuntime>();
  */
 let appBootAt = Date.now();
 /**
- * 当前运行的 app 版本与构建标识（createDiy2App 时读一次，见 server/version.ts；
- * version → 请求账 app_version + 花费分析告警收敛；commit → 显示 / 排障）
+ * 当前运行的 app 构建版本与 commit（createDiy2App 时读一次，见 server/version.ts；
+ * 构建版 version 每次构建不同 → 请求账 app_version + 花费分析告警收敛；commit → 显示 / 排障）
  */
 let currentAppVersion = '';
 let currentBuildCommit = '';
@@ -1910,9 +1910,10 @@ export async function createDiy2App(opts: {
     appBootAt = Date.now();
 
     config = opts.config;
-    // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-19 用户：不兜底）
-    currentAppVersion = await appVersionOf(config.appRoot);
-    currentBuildCommit = await buildCommitOf(config.appRoot);
+    // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
+    const identity = await buildIdentityOf(config.appRoot);
+    currentAppVersion = identity.version;
+    currentBuildCommit = identity.commit;
     tracing = opts.tracing;
     /*
      * span 一结束就推给它所属的会话（u32）——界面订阅那条房间流即可，**不必每 2 秒轮询**。
