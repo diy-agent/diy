@@ -15,13 +15,55 @@ import { AgentProvider } from '@diy-agent/agent-ui';
 import {
     AgentChatWorkspace,
     type AgentChatWorkspacePanel,
+    type AgentChatWorkspaceView,
     type AgentChatShadcnProps,
 } from '@diy-agent/agent-ui-shadcn';
 
 import { createDiy2AgentClient, type Diy2AgentDeps } from './agent-source';
 import { ChatStatusBar } from './components/ChatStatusBar';
+import { TraceLedger } from './components/TraceLedger';
 import { diy2ChatSlots } from './diy2-chat-kit';
 import { answerAsk, conversationOf } from './store';
+
+/**
+ * 执行视图（共享面 views 的「执行」面）：TraceLedger 要的 prompts / tools 从 diy2 的会话状态现算
+ * （与 ShadcnSurface 里 turnPrompts / toolItems 同一口径）。
+ */
+export function Diy2TraceView({ chatId }: { chatId: string }): ReactNode {
+    const conversation = React.useMemo(() => conversationOf(chatId), [chatId]);
+    const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
+    const turnPrompts = React.useMemo(() => {
+        const map: Record<string, string> = {};
+        for (const item of state.items) {
+            if (item.type !== 'chat') continue;
+            if (item.author?.role !== 'human') continue;
+            const text = item.data.text.trim();
+            if (text === '') continue;
+            if (map[item.turnId] === undefined) map[item.turnId] = text;
+        }
+        return map;
+    }, [state.items]);
+    const toolItems = React.useMemo(
+        () =>
+            state.items.flatMap((item) =>
+                item.type === 'tool'
+                    ? [
+                          {
+                              callId: item.id,
+                              turnId: item.turnId,
+                              name: item.data.name,
+                              ...(item.data.args === undefined ? {} : { args: item.data.args }),
+                              state: item.data.state,
+                              at: item.at,
+                              ...(item.data.error === undefined ? {} : { error: item.data.error.message }),
+                          },
+                      ]
+                    : [],
+            ),
+        [state.items],
+    );
+    return <TraceLedger chatId={chatId} prompts={turnPrompts} tools={toolItems} />;
+}
 
 /** HTTP 客户端（`/api/agent`，diy2 的 createAgentService 入口）：模块级缓存，避免每渲染新建 */
 let httpClient: AgentClient | undefined;
@@ -54,6 +96,8 @@ export interface Diy2AgentSurfaceProps {
     status?: ReactNode;
     /** 右侧栏面板（技能 / 上下文 / 步骤明细） */
     side?: readonly AgentChatWorkspacePanel[];
+    /** 视图（对话 / 执行）：`{id,label,content?}`，缺省 = 只有对话 */
+    views?: readonly AgentChatWorkspaceView[];
     /** 追加槽位（覆盖 diy2ChatSlots 同名项） */
     slots?: AgentChatShadcnProps['slots'];
     /** 客户端：缺省 = createDiy2AgentClient（diy2 ConversationStore 适配）；传则用（如 HTTP `/api/agent`） */

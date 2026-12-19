@@ -10,7 +10,7 @@ import { useSurfaceId } from './surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
 import { Button } from '@diy-agent/ui-shadcn';
-import { Diy2AgentSurface, diy2HttpAgentClient } from './agent-surface';
+import { Diy2AgentSurface, Diy2TraceView, diy2HttpAgentClient } from './agent-surface';
 
 /** 共享面用哪个客户端（批 18 / u57）：`?client=http` 走 `/api/agent`（createAgentService）；缺省 rpc 适配（mock 也走它） */
 function sharedAgentClientKind(): 'rpc' | 'http' {
@@ -234,6 +234,14 @@ export function App({
                                     <Diy2AgentSurface
                                         chatId={chat.id}
                                         {...(sharedAgentClientKind() === 'http' ? { client: diy2HttpAgentClient() } : {})}
+                                        views={[
+                                            { id: 'chat', label: '对话' },
+                                            {
+                                                id: 'trace',
+                                                label: '执行',
+                                                content: <Diy2TraceView chatId={chat.id} />,
+                                            },
+                                        ]}
                                         {...(composerExtras === undefined ? {} : { composerExtras })}
                                     />
                                 </div>
