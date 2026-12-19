@@ -67,7 +67,16 @@ export interface CostMonitorPanelProps {
 
 type Scope = 'chat' | 'all';
 
-type SortKey = 'at' | 'chatName' | 'provider' | 'step' | 'inputTokens' | 'hitRatio' | 'cost' | 'attr';
+type SortKey =
+    | 'at'
+    | 'chatName'
+    | 'provider'
+    | 'appVersion'
+    | 'step'
+    | 'inputTokens'
+    | 'hitRatio'
+    | 'cost'
+    | 'attr';
 
 type SortValue = number | string;
 
@@ -76,6 +85,7 @@ const SORT_COLUMNS: ReadonlyArray<{ readonly key: SortKey; readonly label: strin
     { key: 'at', label: '时间', align: 'left' },
     { key: 'chatName', label: '房间', align: 'left' },
     { key: 'provider', label: '供应商', align: 'left' },
+    { key: 'appVersion', label: '版本', align: 'left' },
     { key: 'step', label: 'step', align: 'right' },
     { key: 'inputTokens', label: 'input', align: 'right' },
     { key: 'hitRatio', label: '命中率', align: 'right' },
@@ -83,7 +93,7 @@ const SORT_COLUMNS: ReadonlyArray<{ readonly key: SortKey; readonly label: strin
     { key: 'attr', label: '归因', align: 'left' },
 ];
 /** 文本列首次点列头默认 A→Z；数值列默认大→小 */
-const SORT_TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(['chatName', 'provider', 'attr']);
+const SORT_TEXT_KEYS: ReadonlySet<SortKey> = new Set<SortKey>(['chatName', 'provider', 'appVersion', 'attr']);
 
 function sortValue(r: CostRow, key: SortKey): SortValue {
     switch (key) {
@@ -93,6 +103,8 @@ function sortValue(r: CostRow, key: SortKey): SortValue {
             return r.chatName;
         case 'provider':
             return r.provider;
+        case 'appVersion':
+            return versionKeyOf(r.appVersion);
         case 'step':
             return r.step;
         case 'inputTokens':
@@ -334,7 +346,9 @@ export function CostMonitorPanel({
                             size="xs"
                             className="border-destructive/40 text-destructive"
                             onClick={() => {
-                                void navigator.clipboard?.writeText(bugReportText(bugRows, chatId, scope));
+                                void navigator.clipboard?.writeText(
+                                    bugReportText(bugRows, chatId, scope, currentVersion, data?.currentCommit),
+                                );
                             }}
                         >
                             复制 bug 报告
@@ -574,6 +588,7 @@ export function CostMonitorPanel({
                                         <th className="px-1 py-1 text-right">命中率</th>
                                         <th className="px-1 py-1 text-right">花费</th>
                                         <th className="px-1 py-1 text-right">多付</th>
+                                        <th className="px-1 py-1 text-right">已知换段</th>
                                         <th className="px-1 py-1 text-right">服务商侧</th>
                                         <th className="px-1 py-1 text-right">我们破坏缓存</th>
                                         <th className="px-1 py-1 text-right">平均间隔</th>
@@ -596,6 +611,7 @@ export function CostMonitorPanel({
                                             </td>
                                             <td className="px-1 py-1 text-right tabular-nums">{money(s.cost)}</td>
                                             <td className="px-1 py-1 text-right tabular-nums">{money(s.wasted)}</td>
+                                            <td className="px-1 py-1 text-right tabular-nums">{num(s.knownResetN)}</td>
                                             <td className="px-1 py-1 text-right tabular-nums">{num(s.providerN)}</td>
                                             <td
                                                 className={cn(
@@ -754,6 +770,7 @@ export function CostMonitorPanel({
                                                 <td className="px-1 py-1 tabular-nums">{timeStr(r.at)}</td>
                                                 <td className="max-w-32 truncate px-1 py-1">{r.chatName}</td>
                                                 <td className="px-1 py-1">{r.provider}</td>
+                                                <td className="px-1 py-1 font-mono">{r.appVersion ?? '未记录'}</td>
                                                 <td className="px-1 py-1 text-right tabular-nums">{r.step}</td>
                                                 <td className="px-1 py-1 text-right tabular-nums">{num(r.inputTokens)}</td>
                                                 <td className="px-1 py-1 text-right tabular-nums">{pct(r.hitRatio)}</td>
@@ -761,7 +778,7 @@ export function CostMonitorPanel({
                                                     {money(r.cost)}
                                                 </td>
                                                 <td className="px-1 py-1">
-                                                    <AttrPill attr={r.attr} />
+                                                    <AttrPill attr={r.attr} resetKind={r.resetKind} />
                                                     {r.diffText !== '' ? (
                                                         <span className="ml-1 text-muted-foreground">{r.diffText}</span>
                                                     ) : null}
@@ -803,13 +820,20 @@ function kpiResetNote(byKind: Readonly<Record<string, number>>): string {
 }
 
 /** 「复制 bug 报告」的正文：开发拿去定位用的最小信息集（chatId + 请求 id / turnId + 模型 + 时间） */
-function bugReportText(rows: readonly CostRow[], chatId: string, scope: Scope): string {
+function bugReportText(
+    rows: readonly CostRow[],
+    chatId: string,
+    scope: Scope,
+    currentVersion?: string,
+    currentCommit?: string,
+): string {
     const sample = [...rows].sort((a, b) => b.cost - a.cost).slice(0, 20);
     const wasted = rows.reduce((a, r) => a + (r.wasted ?? 0), 0);
     const models = [...new Set(sample.map((r) => r.modelKey ?? '—'))].join(', ');
     return [
         '【diy2 花费分析 · bug 报告】',
         `chatId: ${chatId}（范围：${scope === 'chat' ? '本会话' : '全部花费'}）`,
+        `app 版本: ${currentVersion ?? '未知'}${currentCommit === undefined ? '' : `（构建 ${currentCommit}）`}`,
         `「我们破坏缓存」次数: ${String(rows.length)}，多付: $${wasted.toFixed(4)}`,
         `请求 id: ${sample.map((r) => String(r.id)).join(', ')}`,
         `turnId: ${[...new Set(sample.map((r) => r.turnId))].join(', ')}`,
@@ -855,7 +879,13 @@ function KpiCard({
     );
 }
 
-function AttrPill({ attr }: { attr: CostRow['attr'] }): React.ReactNode {
+function AttrPill({
+    attr,
+    resetKind,
+}: {
+    attr: CostRow['attr'];
+    resetKind?: CostRow['resetKind'];
+}): React.ReactNode {
     const cls =
         attr === 'hit'
             ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
@@ -866,9 +896,9 @@ function AttrPill({ attr }: { attr: CostRow['attr'] }): React.ReactNode {
               : attr === 'provider'
                 ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
                 : 'border-border bg-muted text-muted-foreground';
-    return (
-        <span className={cn('inline-block rounded-full border px-1.5 py-px text-xs', cls)}>{ATTR_LABEL[attr]}</span>
-    );
+    const label =
+        attr === 'known-reset' ? CLASS_LABEL[`known-reset:${resetKind ?? 'other'}`] : ATTR_LABEL[attr];
+    return <span className={cn('inline-block rounded-full border px-1.5 py-px text-xs', cls)}>{label}</span>;
 }
 
 function RequestDetail({
@@ -892,7 +922,7 @@ function RequestDetail({
         row.hitKind === 'hit'
             ? `正常：缓存命中率 ${pct(row.hitRatio)}。${money3(row.cost)}。`
             : row.attr === 'known-reset'
-              ? `已知换段（不算 bug）：本轮是压缩 / 检测到不可控变更 / help 变 / 策略切换导致的换段（${row.knownReset ?? ''}）→ 前缀合法地变了，新基线从这一步重算。第一处变化：${row.diffText || row.cmpState}。多付 ${money(row.wasted ?? 0)}。`
+              ? `已知换段（不算 bug）：本轮是 ${CLASS_LABEL[`known-reset:${row.resetKind ?? 'other'}`]} 导致的换段（${row.knownReset ?? ''}）→ 前缀合法地变了，新基线从这一步重算。第一处变化：${row.diffText || row.cmpState}。多付 ${money(row.wasted ?? 0)}。`
               : row.attr === 'self'
               ? `我们破坏了缓存前缀（bug）→ 整段按全价重算。第一处变化：${row.diffText || row.cmpState}（${row.cmpState}）。输入 ${num(row.inputTokens)} tokens；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
               : row.attr === 'provider'
@@ -931,6 +961,7 @@ function RequestDetail({
                 />
                 <DetailKv k="供应商 / 账号" v={`${row.provider} · ${row.account}`} />
                 <DetailKv k="模型" v={row.modelKey ?? '—'} mono />
+                <DetailKv k="app 版本" v={row.appVersion ?? '未记录'} mono />
                 <DetailKv
                     k="token"
                     v={`输入 ${num(row.inputTokens)}（缓存读 ${num(row.cacheReadTokens)}） / 输出 ${num(row.outputTokens)}`}
@@ -941,7 +972,7 @@ function RequestDetail({
                 />
                 <DetailKv
                     k="归因"
-                    v={`${ATTR_LABEL[row.attr]}${row.diffText === '' ? '' : ` · ${row.diffText}`}${
+                    v={`${row.attr === 'known-reset' ? CLASS_LABEL[`known-reset:${row.resetKind ?? 'other'}`] : ATTR_LABEL[row.attr]}${row.diffText === '' ? '' : ` · ${row.diffText}`}${
                         row.gapMin === null ? '' : ` · 距上条 ${durationWords(row.gapMin)}`
                     }${row.sameTurn ? ' · 同轮' : ' · 轮首'}`}
                 />
@@ -994,7 +1025,9 @@ function RequestDetail({
                                 <td className="px-1 py-1 text-right tabular-nums">{num(x.inputTokens)}</td>
                                 <td className="px-1 py-1 text-right tabular-nums">{pct(x.hitRatio)}</td>
                                 <td className="px-1 py-1 text-right tabular-nums">{money(x.cost)}</td>
-                                <td className="px-1 py-1">{x.hitKind === 'hit' ? '' : <AttrPill attr={x.attr} />}</td>
+                                <td className="px-1 py-1">
+                                    {x.hitKind === 'hit' ? '' : <AttrPill attr={x.attr} resetKind={x.resetKind} />}
+                                </td>
                             </tr>
                         ))}
                     </tbody>

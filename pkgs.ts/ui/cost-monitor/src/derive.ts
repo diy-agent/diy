@@ -303,6 +303,8 @@ export interface GapBucketStat {
     readonly wasted: number;
     readonly providerN: number;
     readonly selfN: number;
+    /** 已知换段（合法）次数：known-reset 细分总 ----------------------------------- */
+    readonly knownResetN: number;
     /** 该档平均间隔（分钟；同轮/unknown 不算） */
     readonly avgGapMin: number | null;
 }
@@ -314,7 +316,7 @@ export interface GapBucketStat {
 export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
     const acc = new Map<
         GapBucket,
-        { n: number; hitN: number; input: number; cacheRead: number; cost: number; wasted: number; providerN: number; selfN: number; gapSum: number; gapN: number }
+        { n: number; hitN: number; input: number; cacheRead: number; cost: number; wasted: number; providerN: number; selfN: number; knownResetN: number; gapSum: number; gapN: number }
     >();
     for (const b of GAP_BUCKET_ORDER) {
         acc.set(b, {
@@ -326,6 +328,7 @@ export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
             wasted: 0,
             providerN: 0,
             selfN: 0,
+            knownResetN: 0,
             gapSum: 0,
             gapN: 0,
         });
@@ -340,6 +343,7 @@ export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
         g.wasted += r.wasted ?? 0;
         if (r.attr === 'provider') g.providerN += 1;
         if (r.attr === 'self') g.selfN += 1;
+        if (r.attr === 'known-reset') g.knownResetN += 1;
         if (r.gapMin !== null && !r.sameTurn) {
             g.gapSum += r.gapMin;
             g.gapN += 1;
@@ -356,6 +360,7 @@ export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
             wasted: g.wasted,
             providerN: g.providerN,
             selfN: g.selfN,
+            knownResetN: g.knownResetN,
             avgGapMin: g.gapN > 0 ? g.gapSum / g.gapN : null,
         };
     });

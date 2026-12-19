@@ -335,6 +335,18 @@ describe('derive 纯口径', () => {
                     cost: 0.4,
                     wasted: 0.3,
                 }),
+                row({
+                    id: 5,
+                    hitRatio: 0.2,
+                    cacheReadTokens: 200,
+                    inputTokens: 1000,
+                    sameTurn: false,
+                    gapMin: 10,
+                    attr: 'known-reset',
+                    knownResetKind: 'compact',
+                    cost: 0.2,
+                    wasted: 0.1,
+                }),
             ]),
         );
         const stats = aggregateByGap(rows);
@@ -343,7 +355,9 @@ describe('derive 纯口径', () => {
         expect(by('under5').n).toBe(1);
         expect(by('under5').hitRate).toBeCloseTo(0.9);
         expect(by('under5').avgGapMin).toBe(2);
-        expect(by('under15').n).toBe(0);
+        expect(by('under15').n).toBe(1);
+        expect(by('under15').knownResetN).toBe(1);
+        expect(by('under15').avgGapMin).toBe(10);
         expect(by('under60').n).toBe(1);
         expect(by('under60').providerN).toBe(1);
         expect(by('under60').wasted).toBeCloseTo(0.5);
