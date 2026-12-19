@@ -344,6 +344,11 @@ export interface SessionDeps {
     stopWhen?: RunOptions['stopWhen'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
     systemContext?: string | (() => string);
+    /**
+     * 呈现策略要求的**段首首条 user 消息**（如 `help-in-system` / `all-in-first-user`）；
+     * null = 没有（缺省策略）。它不进 transcript，每次请求现读；段内不变、换段才变。
+     */
+    initialUserContext?: () => string | null;
     /** 可选的情境说明（自由文本）→ system YAML 的顶层 `context:` 块标量（如迁移态说明） */
     systemNote?: string;
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
@@ -639,6 +644,12 @@ export class TurnEngine {
         return text === '' ? undefined : text;
     }
 
+    /** 呈现策略的段首首条 user 消息（不进 transcript；空串 = 没有） */
+    private initialUserOf(): string | null {
+        const text = this.deps.initialUserContext?.() ?? null;
+        return text === null || text === '' ? null : text;
+    }
+
     setModelKey(modelKey: string): void {
         this.modelKey = modelKey;
     }
@@ -703,15 +714,24 @@ export class TurnEngine {
      * 所以「预估」与「实际」不会各拼一套。
      */
     async previewNextMessages(options: { deltaText?: string } = {}): Promise<ModelMessage[]> {
+        const initialUser = this.initialUserOf();
+        const initialEntries: TranscriptEntry[] =
+            initialUser === null ? [] : [{ message: { role: 'user', content: initialUser }, origin: 'note' }];
         const base =
             this.liveTurn !== null
                 ? dropRetriedUserDuplicates([
+                      ...initialEntries,
                       ...this.transcript,
                       ...this.liveTurn.postCompactEntries,
                       ...this.liveTurn.userEntries,
                       ...this.liveTurn.produced,
                   ])
-                : dropRetriedUserDuplicates([...this.transcript, ...this.pending, ...this.userEntriesOf(this.queue)]);
+                : dropRetriedUserDuplicates([
+                      ...initialEntries,
+                      ...this.transcript,
+                      ...this.pending,
+                      ...this.userEntriesOf(this.queue),
+                  ]);
         const repaired = repairDanglingToolCalls(base);
         const hasVision = this.deps.hasVision?.(this.modelKey) ?? false;
         const messages = await Promise.all(
@@ -1767,7 +1787,14 @@ export class TurnEngine {
                               },
                           ];
                 if (this.liveTurn !== null) this.liveTurn.postCompactEntries = postCompactEntries;
+                // 呈现策略的段首首条 user 消息（缺省策略下 null → 不产生）：每次请求放在最前
+                const initialUserNow = this.initialUserOf();
+                const initialEntries: TranscriptEntry[] =
+                    initialUserNow === null
+                        ? []
+                        : [{ message: { role: 'user', content: initialUserNow }, origin: 'note' }];
                 const pendingMessages = dropRetriedUserDuplicates([
+                    ...initialEntries,
                     ...this.transcript,
                     ...postCompactEntries,
                     ...userEntries,

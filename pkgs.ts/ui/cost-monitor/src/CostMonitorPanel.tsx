@@ -24,6 +24,7 @@ import {
 import { CompositionChart, FlowChart, ScatterChart, TimeChart } from './charts';
 import {
     ATTR_LABEL,
+    ATTR_ORDER,
     enrichRows,
     filterRows,
     fullTime,
@@ -334,7 +335,7 @@ export function CostMonitorPanel({
                         />
                     )}
                     <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        {(['hit', 'self', 'provider', 'unknown'] as const).map((a) => (
+                        {ATTR_ORDER.map((a) => (
                             <span key={a} className="inline-flex items-center gap-1">
                                 <i
                                     className="inline-block size-2 rounded-full"
@@ -465,6 +466,8 @@ function attrVarOf(attr: string): string {
     switch (attr) {
         case 'hit':
             return '--chart-2';
+        case 'known-reset':
+            return '--chart-3';
         case 'self':
             return '--chart-1';
         case 'provider':
@@ -498,7 +501,9 @@ function AttrPill({ attr }: { attr: CostRow['attr'] }): React.ReactNode {
     const cls =
         attr === 'hit'
             ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
-            : attr === 'self'
+            : attr === 'known-reset'
+              ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
+              : attr === 'self'
               ? 'border-destructive/30 bg-destructive/10 text-destructive'
               : attr === 'provider'
                 ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'
@@ -528,7 +533,9 @@ function RequestDetail({
     const reason =
         row.hitKind === 'hit'
             ? `正常：缓存命中率 ${pct(row.hitRatio)}。${money3(row.cost)}。`
-            : row.attr === 'self'
+            : row.attr === 'known-reset'
+              ? `已知换段（不算 bug）：本轮是压缩 / 检测到不可控变更 / help 变 / 策略切换导致的换段（${row.knownReset ?? ''}）→ 前缀合法地变了，新基线从这一步重算。第一处变化：${row.diffText || row.cmpState}。多付 ${money(row.wasted ?? 0)}。`
+              : row.attr === 'self'
               ? `我们破坏了缓存前缀（bug）→ 整段按全价重算。第一处变化：${row.diffText || row.cmpState}（${row.cmpState}）。输入 ${num(row.inputTokens)} tokens；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
               : row.attr === 'provider'
                 ? `服务商侧：本地前缀没变（messages 纯追加、tools 一致）却没给缓存。${row.sameTurn ? '同一轮内的下一步' : '跨轮（上一轮尾 → 这轮第一步）'}${row.gapMin === null ? '' : `，距上条请求 ${String(row.gapMin)} 分钟`}。${money3(row.cost)}；本该 ${money(row.hitCost ?? 0)}，多付 ${money(row.wasted ?? 0)}。`
@@ -541,7 +548,9 @@ function RequestDetail({
                     'rounded-md border px-2 py-1.5',
                     row.hitKind === 'hit'
                         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-500'
-                        : row.attr === 'self'
+                        : row.attr === 'known-reset'
+                          ? 'border-muted-foreground/30 bg-muted text-muted-foreground'
+                          : row.attr === 'self'
                           ? 'border-destructive/30 bg-destructive/10 text-destructive'
                           : row.attr === 'provider'
                             ? 'border-amber-500/30 bg-amber-500/10 text-amber-500'

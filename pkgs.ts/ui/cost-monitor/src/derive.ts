@@ -14,10 +14,11 @@ export interface CostRow extends CostRequest {
     readonly modelShort: string;
 }
 
-export const ATTR_ORDER: readonly CostAttr[] = ['hit', 'self', 'provider', 'unknown'];
+export const ATTR_ORDER: readonly CostAttr[] = ['hit', 'known-reset', 'self', 'provider', 'unknown'];
 
 export const ATTR_LABEL: Record<CostAttr, string> = {
     hit: '正常命中',
+    'known-reset': '已知换段（压缩/不可控变更）',
     self: '我们破坏缓存',
     provider: '服务商侧',
     unknown: '无 trace',
@@ -26,6 +27,7 @@ export const ATTR_LABEL: Record<CostAttr, string> = {
 /** 每类归因对应的 CSS 变量（真源在 shadcn 的 --chart-* / --muted-foreground） */
 export const ATTR_VAR: Record<CostAttr, string> = {
     hit: '--chart-2',
+    'known-reset': '--chart-3',
     self: '--chart-1',
     provider: '--chart-4',
     unknown: '--muted-foreground',

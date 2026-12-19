@@ -130,6 +130,10 @@ export function makeChat(
         hasVision?: (modelKey: string) => boolean;
         /** ref → 路径；用户附件描述里给 read_image 用 */
         attachmentPath?: (ref: import('@diy-agent/attachment/types').AttachmentRef) => string | undefined;
+        /** 呈现策略（默认 undefined = envelope-in-system） */
+        presentationStrategy?: () => import('@diy-agent/context').PresentationStrategy | undefined;
+        /** 上下文/缓存链路故障注入（混沌测试用） */
+        contextFaults?: import('../../src/context-faults').ContextFaultDigest;
         /**
          * 身份表来源（缺省 = 角色表派生）。测**实例 id**（`bot-<领域>`）时传
          * `bots` 表那套 —— 与 server 的 `botIdentities()` 同口径。
@@ -324,6 +328,10 @@ export function makeChat(
         ...(options.readAttachment === undefined ? {} : { readAttachment: options.readAttachment }),
         ...(options.hasVision === undefined ? {} : { hasVision: options.hasVision }),
         ...(options.attachmentPath === undefined ? {} : { attachmentPath: options.attachmentPath }),
+        ...(options.presentationStrategy === undefined
+            ? {}
+            : { presentationStrategy: options.presentationStrategy }),
+        ...(options.contextFaults === undefined ? {} : { contextFaults: options.contextFaults }),
     });
 
     return {

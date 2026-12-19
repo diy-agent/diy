@@ -3,7 +3,7 @@
 // 为什么在包内再写一份而不是从 server 引：UI 包不该依赖 app 的 server 源码；
 // 契约就这一份接口，字段名两边对齐（改一边必须改另一边）。
 
-export type CostAttr = 'hit' | 'self' | 'provider' | 'unknown';
+export type CostAttr = 'hit' | 'known-reset' | 'self' | 'provider' | 'unknown';
 
 export interface CostRequest {
     readonly id: number;
@@ -27,6 +27,8 @@ export interface CostRequest {
     readonly at: number;
     readonly hitRatio: number;
     readonly attr: CostAttr;
+    /** attr === 'known-reset' 时的换段语义（compact / uncontrolled-change / …） */
+    readonly knownReset?: string;
     readonly cmpState: string;
     readonly diffText: string;
     readonly gapMin: number | null;

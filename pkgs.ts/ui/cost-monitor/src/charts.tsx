@@ -34,6 +34,7 @@ const FALLBACK_COLORS: Record<string, string> = {
     partial: '#d97706',
     miss: '#dc2626',
     provider: '#d97706',
+    'known-reset': '#64748b',
     self: '#dc2626',
     unknown: '#94a3b8',
     text: '#94a3b8',
@@ -42,7 +43,7 @@ const FALLBACK_COLORS: Record<string, string> = {
 };
 
 /** 从 :root 读 CSS 变量（真源在 shadcn 的 --chart-*）；读不到用兜底色（测试 / 未挂样式） */
-export function paletteOf(): Record<'hit' | 'partial' | 'miss' | 'provider' | 'self' | 'unknown' | 'text' | 'grid' | 'muted', string> {
+export function paletteOf(): Record<CostAttr | 'partial' | 'miss' | 'text' | 'grid' | 'muted', string> {
     const read = (name: string, fallback: string): string => {
         if (typeof document === 'undefined') return fallback;
         const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -52,6 +53,7 @@ export function paletteOf(): Record<'hit' | 'partial' | 'miss' | 'provider' | 's
         read(varName, FALLBACK_COLORS[fallbackKey] ?? '#94a3b8');
     return {
         hit: varOf(ATTR_VAR.hit, 'hit'),
+        'known-reset': varOf(ATTR_VAR['known-reset'], 'known-reset'),
         self: varOf(ATTR_VAR.self, 'self'),
         provider: varOf(ATTR_VAR.provider, 'provider'),
         unknown: varOf(ATTR_VAR.unknown, 'unknown'),

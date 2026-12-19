@@ -13,7 +13,7 @@
 
 import { project as projectTree } from './projection.js';
 import { applyFacts, createTree, setPlaces } from './reducer.js';
-import { controlDeltaEnvelope, dataText, varsEnvelope } from './envelope.js';
+import { controlDeltaEnvelope, dataText, envelopeParts } from './envelope.js';
 import type { SchemaDoc } from './schema/schema-doc.js';
 import { hashValue } from './hash.js';
 import { WIRE_VERSION } from './wire.js';
@@ -147,6 +147,9 @@ export interface Delivery {
     tree: ContextTreeState;
     /** 信封全文（`help:` + `vars:`）→ 放 `streamText` 的 system 参数 */
     text: DeliveryPart;
+    /** 分节渲染（呈现策略用）：`help:` 段 / `vars:` 段 */
+    help: DeliveryPart;
+    vars: DeliveryPart;
     /** 变量树的**纯数据**部分（只有变量树、不带 help 段）—— golden 比对与调试用 */
     data: DeliveryPart;
     /** path → 子树值 hash（前 12 位）：步间比较"哪些变量变了" */
@@ -240,7 +243,7 @@ export function buildDelivery(
     // 行号键剥掉 `vars.` 前缀，与变量树 path 口径一致。
     // help 的描述取**候选全集**而不是本轮真出现的那些 —— 否则可选单元的出现/消失会改文本，
     // 把前缀缓存扭一次（见 `buildHelpDoc` 注释）。
-    const env = varsEnvelope(tree, places, candidates, helps);
+    const env = envelopeParts(tree, places, candidates, helps);
 
     const part = (p: ContextPath[], t: { text: string; lines: DeliveryPart['lines'] }): DeliveryPart => ({
         places: p,
@@ -250,7 +253,9 @@ export function buildDelivery(
     });
     return {
         tree,
-        text: part(places, env),
+        text: part(places, env.combined),
+        help: part(places, env.help),
+        vars: part(places, env.vars),
         data: part(places, { text: dataText(tree, places), lines: {} }),
         valueHashes: valueHashesOf(tree),
         wireVersion: WIRE_VERSION,

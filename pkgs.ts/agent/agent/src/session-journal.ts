@@ -41,22 +41,46 @@ import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { localISOString } from '@diy-agent/time';
-import type { DeltaSnapshot } from '@diy-agent/context';
+import type { DeltaSnapshot, PresentationStrategy } from '@diy-agent/context';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
+
+/** 一次换段（换段 = 前缀合法地变了）的语义记录 —— 成本归因据此区分「已发现的换段」与「未发现的破坏」 */
+export type SegmentResetKind =
+    | 'compact'
+    | 'uncontrolled-change'
+    | 'help-changed'
+    | 'strategy-changed'
+    | 'reset';
+
+export interface SegmentResetRecord {
+    readonly at: number;
+    readonly kind: SegmentResetKind;
+    /** 复述（如 tools / help 变 / 策略 from→to / 压缩 origin） */
+    readonly detail?: string;
+}
 
 /**
  * 会话级上下文快照（落 `agent_session_state.context_state`，重启后原样恢复）。
  *
- * · `system`：上次真发的 system 信封（`help:` + `vars:`）—— 段内逐字复用，重启不重渲染；
+ * · `system`：上次真发的 system 信封（按呈现策略渲染；可能为空串 —— 策略 `all-in-first-user`）；
+ * · `initialUser`：呈现策略要求的段首首条 user 消息（无 = null）；
  * · `snapshot`：模型上次看过的变量树（user 增量比较的 cursor；离开期间的变化靠它补成增量）；
  * · `toolsHash`：上次真发的 tools 定义指纹 —— tools 是 AI SDK 拼进请求前缀的**不可控内容**，
- *   变了必须识别并触发自动压缩换段。
+ *   变了必须识别并触发自动压缩换段；
+ * · `presentation` / `helpSig`：呈现策略 + help 指纹（重启复用判据）；
+ * · `resets`：最近的换段记录（成本归因 known-reset）。
  */
 export interface PersistedContextState {
     readonly system: string;
     readonly snapshot: DeltaSnapshot;
     readonly toolsHash?: string;
+    /** 呈现策略 + help 指纹 + 段首首条 user 消息（新策略 / 重启复用判据） */
+    readonly presentation?: PresentationStrategy;
+    readonly helpSig?: string;
+    readonly initialUser?: string | null;
+    /** 最近的换段记录（append-only，上限由写侧控；成本归因 known-reset 靠它） */
+    readonly resets?: readonly SegmentResetRecord[];
 }
 
 /** 日志里的一行。判别键 = `type`。 */

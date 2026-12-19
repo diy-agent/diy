@@ -36,6 +36,7 @@ import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './service
 import { liveMonitorConfig } from './monitor-config';
 import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
 import { createDevChaos } from './dev-chaos';
+import { createContextChaos } from './context-chaos';
 
 /** 看护循环约定的「请重启」退出码（`sysexits.h` 的 EX_TEMPFAIL） */
 export const RESTART_CODE = 75;
@@ -160,6 +161,8 @@ const portOf = (): number | null => {
  * 与自动测试共用同一份（见 ./dev-chaos 文件头）。
  */
 const chaos = createDevChaos({ log: (line) => boot.info(line) });
+/** 上下文 / 缓存混沌故障注入（与模型故障独立；同一块「故障注入」面板分流） */
+const contextChaos = createContextChaos();
 /** 命令行给的剧本（`--chaos status=500,epipe`）：逗号分隔，与面板上的 apply 同一套解析 */
 const chaosInput = (options.input.chaos ?? '')
     .split(',')
@@ -186,6 +189,7 @@ const buildApp = () =>
         port: portOf,
         decorateFetch: chaos.decorate,
         devChaos: chaos,
+        contextChaos,
     });
 
 // ── 启动闸门（与生产入口 server/index.ts 同一套，2026-11-27）───────────────

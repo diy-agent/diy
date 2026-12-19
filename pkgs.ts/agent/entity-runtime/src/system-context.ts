@@ -27,6 +27,7 @@ import {
     type ContextSession,
     type DeltaSnapshot,
     type MountLayer,
+    type PresentationStrategy,
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
@@ -76,6 +77,12 @@ export interface ChatContextOptions {
     readonly initialSnapshot?: DeltaSnapshot | null;
     /** 重启恢复：上次真发的 system 信封（help + vars）—— 同段直接逐字复用 */
     readonly initialSystem?: string;
+    /** 呈现策略（缺省 envelope-in-system）；切换策略 = 换段 */
+    readonly presentation?: PresentationStrategy;
+    /** 重启恢复：上次的呈现策略 / help 指纹 / 段首首条 user 消息 */
+    readonly initialPresentation?: PresentationStrategy;
+    readonly initialHelpSig?: string;
+    readonly initialUser?: string | null;
     /** 可挂载上下文资源（u15）：挂载层（不传 = 这个房间没有 mounts 节） */
     readonly mounts?: MountLayer;
     /** 任务日志（append-only）：由宿主给取数函数；不传 = 不投 journal 节 */
@@ -629,6 +636,10 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         units: chatRequirementsOf,
         ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
         ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
+        ...(opts.presentation === undefined ? {} : { presentation: opts.presentation }),
+        ...(opts.initialPresentation === undefined ? {} : { initialPresentation: opts.initialPresentation }),
+        ...(opts.initialHelpSig === undefined ? {} : { initialHelpSig: opts.initialHelpSig }),
+        ...(opts.initialUser === undefined ? {} : { initialUser: opts.initialUser }),
     });
 }
 
