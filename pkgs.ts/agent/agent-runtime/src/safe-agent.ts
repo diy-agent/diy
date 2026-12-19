@@ -14,9 +14,11 @@ import { z } from 'zod';
 import {
     identityContextOf,
     promptOf,
+    progressPolicyFromStall,
     ProgressBroadcast,
     ProgressWatch,
     runAgent,
+    stallTimeoutsFromEnv,
     type AgentEvent as CoreAgentEvent,
     type Author,
     type Bot,
@@ -193,9 +195,12 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const effectiveModelKey = effectiveModelKeyOf(modelKey) ?? modelKey;
                             // 轮内进展事实（与 diy2 同一套 ProgressWatch / ProgressBroadcast）：
                             // 只在事实变了时发（awaiting / alive / stage），UI 拿 idleMs 自走。
-                            const watch = new ProgressWatch();
+                            // 档位阈值与看门狗同一套 stallTimeouts（否则自定义超时下界面档位不匹配）。
+                            const stallTimeouts = options.stallTimeouts ?? stallTimeoutsFromEnv();
+                            const progressPolicy = progressPolicyFromStall(stallTimeouts);
+                            const watch = new ProgressWatch({ policy: progressPolicy });
                             watch.start(input.runId);
-                            const broadcast = new ProgressBroadcast();
+                            const broadcast = new ProgressBroadcast(progressPolicy);
                             const emitProgress = (): void => {
                                 const fact = watch.fact();
                                 if (fact === undefined) return;
@@ -235,7 +240,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 ...(options.toolsHint === undefined ? {} : { toolsHint: options.toolsHint }),
                                 ...(options.model === undefined ? {} : { model: options.model }),
                                 ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
-                                ...(options.stallTimeouts === undefined ? {} : { stallTimeouts: options.stallTimeouts }),
+                                stallTimeouts,
                                 onContextUsage: (usage) => {
                                     observer.next?.({
                                         type: 'context.usage',

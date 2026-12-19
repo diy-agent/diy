@@ -160,6 +160,36 @@ describe('createHttpClient（HTTP + NDJSON 缺省）', () => {
         expect(compactEvents.length).toBe(1);
     });
 
+    it('user.message 后台流中途报错 → 补发 run.failed（前端 running 能清掉）', async () => {
+        const encoder = new TextEncoder();
+        const fakeFetch = (async () => {
+            let pulls = 0;
+            const stream = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    pulls += 1;
+                    if (pulls === 1) {
+                        controller.enqueue(encoder.encode(encodeNdjson({ type: 'run.started', runId: 'r9', at: 1 })));
+                        return;
+                    }
+                    controller.error(new Error('连接断了'));
+                },
+            });
+            return new Response(stream, { status: 200, headers: { 'content-type': 'application/x-ndjson' } });
+        }) as typeof globalThis.fetch;
+        const client = createHttpClient({ baseUrl: 'http://localhost/api/agent', fetch: fakeFetch });
+        const events: AgentEvent[] = [];
+        let failed: () => void = () => {};
+        const done = new Promise<void>((resolve) => {
+            failed = resolve;
+        });
+        await client.post({ threadId: 't1', command: { type: 'user.message', text: '嘿' } }, (event) => {
+            events.push(event);
+            if (event.type === 'run.failed') failed();
+        });
+        await done;
+        const last = events.at(-1);
+        expect(last?.type === 'run.failed' && last.runId === 'r9' && last.message.includes('连接断了')).toBe(true);
+    });
 
     it('cancel 发 run.cancel 命令', async () => {
         const bodies: unknown[] = [];

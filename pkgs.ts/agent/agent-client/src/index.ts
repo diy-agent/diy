@@ -79,13 +79,19 @@ export function createHttpClient(options: HttpClientOptions): AgentClient {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        /** 最近一个带 runId 的事件（流中途断掉时拿来合成 run.failed，让前端清掉 running） */
+        let lastRunId = '';
+        const dispatch = (event: AgentEvent): void => {
+            if ('runId' in event && typeof event.runId === 'string' && event.runId !== '') lastRunId = event.runId;
+            onEvent(event);
+        };
         const flush = (): void => {
             let index = buffer.indexOf('\n');
             while (index >= 0) {
                 const line = buffer.slice(0, index);
                 buffer = buffer.slice(index + 1);
                 const event = decodeNdjson(line);
-                if (event !== undefined) onEvent(event);
+                if (event !== undefined) dispatch(event);
                 index = buffer.indexOf('\n');
             }
         };
@@ -100,7 +106,7 @@ export function createHttpClient(options: HttpClientOptions): AgentClient {
             flush();
             if (buffer.trim() !== '') {
                 const event = decodeNdjson(buffer);
-                if (event !== undefined) onEvent(event);
+                if (event !== undefined) dispatch(event);
             }
         };
         // `user.message` 起的是**一整轮 run**（HTTP 响应的 NDJSON 流要等轮结束才 close）：
@@ -108,7 +114,14 @@ export function createHttpClient(options: HttpClientOptions): AgentClient {
         // 否则调用方（输入框发送→清草稿）要等模型跑完才 resolve。
         if (input.command.type === 'user.message') {
             void pump().catch((error: unknown) => {
+                if (signal?.aborted === true) return;
+                // 流中途断了（连接断开 / 服务端崩）：补一条 run.failed，否则前端 running / 状态行永远清不掉
                 console.error('[agent-client] command stream failed:', error);
+                onEvent({
+                    type: 'run.failed',
+                    runId: lastRunId,
+                    message: error instanceof Error ? error.message : String(error),
+                });
             });
             return;
         }
