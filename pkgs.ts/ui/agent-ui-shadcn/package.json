@@ -18,6 +18,7 @@
     "dependencies": {
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-ui": "*",
+        "@diy-agent/chat-core": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",
         "lexical": "^0.54.0",

@@ -213,7 +213,7 @@ function ChatBubble({
 }
 
 /** markdown 渲染（react-markdown + gfm）：标题/列表/表格/链接/行内代码；``` 围栏已由 AgentChat 拆走 */
-function ShadcnMarkdown({ text }: { text: string }): ReactNode {
+export function ShadcnMarkdown({ text }: { text: string }): ReactNode {
     return (
         <div className="text-sm leading-relaxed break-words">
             <ReactMarkdown

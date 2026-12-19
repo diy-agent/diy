@@ -50,7 +50,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
-import { intentFromArgs, toolTargetFromArgs } from '../surfaces/shared';
+import { intentFromArgs, toolTargetFromArgs } from '@diy-agent/agent-ui-shadcn';
 import { reconcileSystem, shapeOfRawBody } from '../lib/raw-reconcile';
 import { yamlOfValue } from '../lib/raw-yaml';
 import { CodePane, SideBySideDiff } from './CodePane';

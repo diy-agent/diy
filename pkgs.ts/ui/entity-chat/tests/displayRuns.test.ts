@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { displayOf, runsOf } from '../src/surfaces/shared';
+import { displayOf, runsOf } from '@diy-agent/agent-ui-shadcn';
 import type { TimelinePart } from '@diy-agent/chat-core';
 
 function text(t: string): TimelinePart {
