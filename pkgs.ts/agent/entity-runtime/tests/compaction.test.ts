@@ -7,6 +7,7 @@ import {
     createSummaryCompactor,
     deriveCompactPosition,
     retainTokensForTurns,
+    selfcheckInstruction,
     simpleCompactor,
     type TranscriptEntry,
 } from '@diy-agent/agent';
@@ -480,5 +481,39 @@ describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
 
     it('窗口未知（0）⇒ 0，不猜', () => {
         expect(compactBudgetOf(0, 384_000)).toBe(0);
+    });
+});
+
+describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别再重读账本）', () => {
+    it('第一步硬性要求 history.overview → get，至少拿到最后用户消息 + bot 结论', () => {
+        const text = selfcheckInstruction(2, 12);
+        expect(text).toContain('压缩已完成');
+        expect(text).toContain("api.history.overview({ id, scope: 'turn'");
+        expect(text).toContain('api.history.get({ ref })');
+        expect(text).toContain('最后一条用户消息');
+        expect(text).toContain('最后一条 bot 结论');
+        // 第一步必须写在八个维度之前（顺序变了就不叫「第一步」）
+        expect(text.indexOf('第一步（必做')).toBeLessThan(text.indexOf('八个维度'));
+    });
+
+    it('不再叫 bot 重读需求 / 批次（账本与日志已在上下文动态挂载）', () => {
+        const text = selfcheckInstruction(2, 12);
+        expect(text).toContain('vars.batches');
+        expect(text).toContain('vars.requirements');
+        expect(text).toContain('vars.journal');
+        expect(text).toContain('不要调 `requirements.list` / `batch.list`');
+        expect(text).not.toContain('计划与任务树');
+    });
+
+    it('auto / manual 都带第一步；结尾措辞各自对应', () => {
+        const auto = selfcheckInstruction(2, 12, 'auto');
+        const manual = selfcheckInstruction(2, 12, 'manual');
+        expect(auto).toContain('第一步（必做');
+        expect(manual).toContain('第一步（必做');
+        expect(auto).toContain('不要就此收尾');
+        expect(manual).toContain('查完、记一笔、回一句就收尾');
+        // manual 要人把拉回来的内容写进正文；auto 不做状态汇报
+        expect(manual).toContain('没写 = 没拉');
+        expect(auto).toContain('不要写成状态汇报');
     });
 });
