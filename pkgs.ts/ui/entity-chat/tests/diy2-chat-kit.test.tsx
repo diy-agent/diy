@@ -131,4 +131,46 @@ describe('diy2ChatSlots：diy2 域字段 → AgentChatShadcn 槽位', () => {
         expect(diy2ChatSlots().ask).toBeUndefined();
         expect(diy2ChatSlots({ chatId: 'c1' }).ask).toBeTypeOf('function');
     });
+
+    it('turnFooter 槽：从 snapshot.state.turns 渲染结算行（完成 · 耗时 · tokens · cost · 步数）', () => {
+        const snapshot = toAgentSnapshot(
+            {
+                ...state,
+                turns: {
+                    't-1\u0000bot-id': {
+                        startedAt: 1000,
+                        endedAt: 5000,
+                        reason: { type: 'completed' },
+                        usage: { inputTokens: 3000, outputTokens: 500 },
+                        cost: 0.0032,
+                        toolCalls: 2,
+                    },
+                },
+                items: [
+                    {
+                        id: 'b-1',
+                        seq: 1,
+                        at: 1000,
+                        turnId: 't-1',
+                        status: 'done',
+                        author: { id: 'bot-id', name: 'bot', color: '#111', role: 'bot' },
+                        type: 'chat',
+                        data: { text: '回复' },
+                    },
+                ],
+            },
+            'c1',
+        );
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="c1" initialSnapshot={snapshot}>
+                <AgentChatShadcn grouping="turns" slots={diy2ChatSlots()} />
+            </AgentProvider>,
+        );
+        expect(html).toContain('data-turn-footer');
+        expect(html).toContain('完成');
+        expect(html).toContain('4.0s');
+        expect(html).toContain('3.5k tokens');
+        expect(html).toContain('$0.0032');
+        expect(html).toContain('2 步');
+    });
 });

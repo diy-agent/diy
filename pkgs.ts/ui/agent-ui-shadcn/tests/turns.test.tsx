@@ -80,6 +80,19 @@ describe('AgentChatShadcn grouping=turns', () => {
         expect(html).toContain('data-role="user"');
     });
 
+    it('turnFooter 槽：turns 模式每条轮次尾部渲染结算行', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="c1" initialSnapshot={SNAPSHOT}>
+                <AgentChatShadcn
+                    grouping="turns"
+                    slots={{ turnFooter: ({ entry }) => <span data-turn-footer>{`结算:${entry.turnId}`}</span> }}
+                />
+            </AgentProvider>,
+        );
+        expect(html).toContain('agent-turn-footer');
+        expect(html).toContain('结算:t1');
+    });
+
     it('缺省（flat）仍是逐 item 平铺：没有过程组', () => {
         const html = render();
         expect(html).toContain('data-grouping="flat"');

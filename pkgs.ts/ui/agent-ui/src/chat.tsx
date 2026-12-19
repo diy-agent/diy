@@ -55,6 +55,8 @@ export interface AgentChatSlots {
     skillCitation?(props: { skill: AgentSkillRef; label: string }): ReactNode;
     /** 「按轮分组」模式下每条轮次的外壳（`grouping: 'turns'` 时用；缺省包一层 div + 作者名） */
     turn?(props: { entry: AgentTimelineEntry; children: ReactNode }): ReactNode;
+    /** 「按轮分组」模式下每条轮次尾部的结算行（统计行/底行）；缺省不画 */
+    turnFooter?(props: { entry: AgentTimelineEntry }): ReactNode;
 }
 
 export interface AgentChatProps {
@@ -153,6 +155,7 @@ function renderTurns(
 ): ReactNode {
     const entries = buildAgentTimeline(items);
     return entries.map((entry) => {
+        const footer = slots?.turnFooter !== undefined ? slots.turnFooter({ entry }) : null;
         const children = entry.blocks.map((block, index) => {
             const key = `${entry.key}:${String(index)}`;
             if (block.kind === 'process') {
@@ -180,6 +183,13 @@ function renderTurns(
                 </div>
             );
         });
+        if (footer !== null && footer !== undefined && footer !== false) {
+            children.push(
+                <div key={`${entry.key}:footer`} className="agent-turn-footer">
+                    {footer}
+                </div>,
+            );
+        }
         return (
             <div
                 key={entry.key}
