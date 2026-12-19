@@ -22,27 +22,31 @@
 import * as React from 'react';
 
 import {
+    Button,
     Sheet,
     SheetContent,
     Table,
     TableBody,
-    TableHead,
-    TableHeader,
     TableRow,
 } from '@diy-agent/ui-shadcn';
 
 import { diy2 as client } from '../store';
 import {
+    compactColumnWidths,
     compactRowOf,
-    COLUMNS,
+    DEFAULT_COLUMN_WIDTHS,
     deltaBadgeOf,
     LedgerCells,
+    LedgerColgroup,
+    LedgerHead,
     nextSelection,
     previousRequestOf,
     requestRowOf,
     RowDetail,
     toolRowOf,
+    totalWidthOf,
     usd,
+    type ColumnWidths,
     type LedgerEntry,
     type LedgerRow,
     type LedgerTurn,
@@ -451,6 +455,11 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
     const [failed, setFailed] = React.useState<string | undefined>(undefined);
     const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(() => new Set<string>());
     const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
+    /** 列宽：表头拖拽改宽 / 「自动列宽」按内容最小需求收紧（与执行表同一套） */
+    const [widths, setWidths] = React.useState<ColumnWidths>(DEFAULT_COLUMN_WIDTHS);
+    const setColumnWidth = React.useCallback((id: string, width: number): void => {
+        setWidths((current) => ({ ...current, [id]: width }));
+    }, []);
 
     React.useEffect(() => {
         let alive = true;
@@ -593,24 +602,27 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
     }
     return (
         <div className="flex h-full min-h-0 flex-col gap-2 p-3">
-            <div className="text-xs text-muted-foreground">
-                按 trace 的 span 树组织（{String(forest.length)} 条 trace · {String(spans.length)} 条 span · 原顺序，不排序）
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>
+                    按 trace 的 span 树组织（{String(forest.length)} 条 trace · {String(spans.length)} 条 span · 原顺序，不排序）
+                </span>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-6 px-1.5 text-xs text-muted-foreground"
+                    onClick={() => {
+                        const maxDepth = rows.reduce((max, row) => Math.max(max, row.depth), 0);
+                        setWidths(compactColumnWidths(rows.map((row) => row.entry), { treeIndentPx: maxDepth * 14 }));
+                    }}
+                    title="按内容的最小需求自动收紧列宽（紧凑模式）"
+                >
+                    自动列宽
+                </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-auto rounded-md border border-border">
-                <Table className="min-w-max">
-                    <TableHeader className="sticky top-0 z-10 bg-background">
-                        <TableRow>
-                            {COLUMNS.map((column) => (
-                                <TableHead
-                                    key={column.label}
-                                    className={`${column.align === 'left' ? 'text-left' : 'text-right'} text-xs`}
-                                    title={column.hint}
-                                >
-                                    {column.label}
-                                </TableHead>
-                            ))}
-                        </TableRow>
-                    </TableHeader>
+                <Table className="table-fixed" style={{ width: `${String(totalWidthOf(widths))}px` }}>
+                    <LedgerColgroup widths={widths} />
+                    <LedgerHead widths={widths} onWidthChange={setColumnWidth} />
                     <TableBody>
                         {rows.map((row) => {
                             const selected = row.key === selectedKey;
