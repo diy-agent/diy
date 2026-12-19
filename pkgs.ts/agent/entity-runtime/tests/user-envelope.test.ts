@@ -398,4 +398,30 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         expect(deltaEntry === undefined ? '' : String((deltaEntry as { content?: unknown }).content ?? '')).toBe(delta);
         expect(JSON.stringify(context)).not.toContain('system:legacy');
     });
+
+    it('content 已是信封的条目（压缩说明 note / steering 用户消息）载入时不再套 system:legacy，字节不变', () => {
+        // 2026-12-19 真 bug：applyCollapsedNote / onStepTranscript 写出的条目没落 envelope，
+        // 重启后 legacy 升级把已是信封的 content 又包一层 chat: from system:legacy → 前缀断裂。
+        const h = makeChat({ reply: () => '好' });
+        const noteContent = 'notify:\n  - kind: compact\n    summary: 已折叠 3 条'; 
+        const steerContent = 'chat:\n  - from: human:我\n    text: 未验收的不要合main';
+        h.store.sessionJournal(FIXTURE_BOT.id).commit({
+            turn: 1,
+            collapsed: 3,
+            entries: [
+                { message: { role: 'user', content: noteContent }, origin: 'note', summary: '已折叠 3 条' },
+                { message: { role: 'user', content: steerContent }, origin: 'self' },
+            ],
+            logSeqs: {},
+        });
+        const restarted = h.rebuild();
+        const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
+        const texts = context.map((message) => {
+            const content = (message as { content?: unknown }).content;
+            return typeof content === 'string' ? content : '';
+        });
+        expect(texts).toContain(noteContent);
+        expect(texts).toContain(steerContent);
+        expect(JSON.stringify(context)).not.toContain('system:legacy');
+    });
 });
