@@ -1,4 +1,4 @@
-// media-zoom —— 媒体（图片 / mermaid 图）双击放大查看：半屏浮层 + 可拖高度 + 滚轮/按钮缩放 + 拖动平移。
+// media-zoom —— 媒体（图片 / mermaid 图）双击放大查看：贴顶全宽 drawer + 可拖高度 + 滚轮/按钮缩放 + 拖动平移。
 //
 // 为什么放在 ui-shadcn 的 components/（而不是 components/ui/）：
 //   · 聊天的两套表面（entity-chat / agent-ui-shadcn）和 a2ui 的 MermaidBlock 都要用，
@@ -6,8 +6,8 @@
 //   · components/ui/ 只放 shadcn registry 的原样组件（会被 CLI 重跑覆盖），所以另放一层。
 //
 // 交互（2026-12-19 用户提）：
-//   · 双击页内元素 → 打开浮层（默认宽 50vw、高 50vh，居中）；Esc / 点背景 / 关闭键收起；
-//   · 浮层底边可拖动调高度；滚轮缩放（0.2×–8×）；按住内容拖动平移；
+//   · 双击页内元素 → 打开 drawer（贴屏幕顶部、全宽、默认 3/4 视口高）；Esc / 点下方遮罩 / 关闭键收起；
+//   · drawer 底边可拖动调高度（顶固定在屏幕顶部）；滚轮缩放（0.2×–8×）；按住内容拖动平移；
 //   · 右侧一条竖向按钮条：放大 / 当前百分比 / 缩小 / 重置 / 关闭。
 
 import * as React from 'react';
@@ -21,7 +21,8 @@ const MIN_SCALE = 0.2;
 const MAX_SCALE = 8;
 const ZOOM_STEP = 1.25;
 const MIN_PANEL_HEIGHT = 160;
-const VIEWPORT_MARGIN = 8;
+/** 初始高度 = 3/4 视口高（用户 2026-12-19 纠正：不是居中 dialog，是贴顶全宽 drawer） */
+const INITIAL_HEIGHT_RATIO = 0.75;
 /** 滚轮灵敏度：每个像素乘 exp(-deltaY * k)；普通鼠标一格（±100）≈ ±16% */
 const WHEEL_ZOOM_SPEED = 0.0015;
 
@@ -39,27 +40,20 @@ export interface MediaZoomProps {
     className?: string;
 }
 
-interface PanelBox {
-    height: number;
-    top: number;
-}
-
 export function MediaZoom({ children, content, title, as = 'span', className }: MediaZoomProps): React.ReactElement {
     const [open, setOpen] = React.useState(false);
     const [scale, setScale] = React.useState(1);
     const [offset, setOffset] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
-    const [panel, setPanel] = React.useState<PanelBox>({ height: MIN_PANEL_HEIGHT, top: 0 });
+    const [panelHeight, setPanelHeight] = React.useState(MIN_PANEL_HEIGHT);
     const viewportRef = React.useRef<HTMLDivElement>(null);
     const panelRef = React.useRef<HTMLDivElement>(null);
 
     const openViewer = React.useCallback(() => {
-        // 初始就是半屏（50vh），宽度由面板 CSS 定（50vw）
+        // 贴顶全宽 drawer：默认 3/4 视口高，底边可拖
         const vh = window.innerHeight;
-        const height = clamp(Math.round(vh * 0.5), MIN_PANEL_HEIGHT, vh - VIEWPORT_MARGIN * 2);
-        const top = Math.max(VIEWPORT_MARGIN, Math.round((vh - height) / 2));
         setScale(1);
         setOffset({ x: 0, y: 0 });
-        setPanel({ height, top });
+        setPanelHeight(clamp(Math.round(vh * INITIAL_HEIGHT_RATIO), MIN_PANEL_HEIGHT, vh));
         setOpen(true);
     }, []);
 
@@ -115,16 +109,10 @@ export function MediaZoom({ children, content, title, as = 'span', className }: 
         event.preventDefault();
         event.stopPropagation();
         const startY = event.clientY;
-        const startHeight = panel.height;
-        const startTop = panel.top;
+        const startHeight = panelHeight;
         const onMove = (move: PointerEvent): void => {
             const vh = window.innerHeight;
-            const maxHeight = vh - VIEWPORT_MARGIN * 2;
-            const nextHeight = clamp(startHeight + (move.clientY - startY), MIN_PANEL_HEIGHT, maxHeight);
-            // 长高超过底边余量时把面板顶也往上提，保持底边不越界（往上拖不移动顶）
-            const overflow = startTop + nextHeight - (vh - VIEWPORT_MARGIN);
-            const nextTop = Math.max(VIEWPORT_MARGIN, startTop - Math.max(0, overflow));
-            setPanel({ height: nextHeight, top: nextTop });
+            setPanelHeight(clamp(startHeight + (move.clientY - startY), MIN_PANEL_HEIGHT, vh));
         };
         const onUp = (): void => {
             window.removeEventListener('pointermove', onMove);
@@ -152,13 +140,12 @@ export function MediaZoom({ children, content, title, as = 'span', className }: 
                           aria-label={title ?? '放大查看'}
                           tabIndex={-1}
                           data-slot="media-zoom-panel"
-                          className="fixed flex flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-lg outline-none"
+                          className="fixed flex flex-col overflow-hidden rounded-b-xl border-b border-border bg-card text-foreground shadow-lg outline-none"
                           style={{
-                              left: '50%',
-                              top: panel.top,
-                              transform: 'translateX(-50%)',
-                              width: 'clamp(20rem, 50vw, 94vw)',
-                              height: panel.height,
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              height: panelHeight,
                           }}
                           onPointerDown={(event) => event.stopPropagation()}
                       >
