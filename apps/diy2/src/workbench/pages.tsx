@@ -195,13 +195,16 @@ function openCompactSettings(): void {
  * 以前还给 `EntityChatApp` 传 `onManageRoles`（面板底「全部设置 →」去机器人页）：
  * #809 删掉了出生模板、`bots` 设置段随之不存在，那个 prop 的调用方全数去掉了。
  */
-/** 共享聊天面开关（批 18 / u56 阶段 1f）：`?surface=shared` 时聊天区挂共享组件（AgentChatWorkspace） */
+/**
+ * 聊天面默认用共享组件（批 18 / u56）：AgentChatWorkspace + Diy2AgentSurface；
+ * 回退开关：`?surface=legacy` 走旧的 ShadcnSurface（对比 / 保底）。
+ */
 function sharedSurfaceOn(): boolean {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return true;
     try {
-        return new URLSearchParams(window.location.search).get('surface') === 'shared';
+        return new URLSearchParams(window.location.search).get('surface') !== 'legacy';
     } catch {
-        return false;
+        return true;
     }
 }
 

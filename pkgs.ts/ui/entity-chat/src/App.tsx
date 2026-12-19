@@ -234,14 +234,18 @@ export function App({
                                     <Diy2AgentSurface
                                         chatId={chat.id}
                                         {...(sharedAgentClientKind() === 'http' ? { client: diy2HttpAgentClient() } : {})}
-                                        views={[
-                                            { id: 'chat', label: '对话' },
-                                            {
-                                                id: 'trace',
-                                                label: '执行',
-                                                content: <Diy2TraceView chatId={chat.id} />,
-                                            },
-                                        ]}
+                                        {...(bar === 'self'
+                                            ? {
+                                                  views: [
+                                                      { id: 'chat', label: '对话' },
+                                                      {
+                                                          id: 'trace',
+                                                          label: '执行',
+                                                          content: <Diy2TraceView chatId={chat.id} />,
+                                                      },
+                                                  ],
+                                              }
+                                            : {})}
                                         {...(composerExtras === undefined ? {} : { composerExtras })}
                                     />
                                 </div>
