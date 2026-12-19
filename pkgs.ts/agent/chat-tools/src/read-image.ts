@@ -28,7 +28,14 @@ import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } 
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
-import { modelOf, parseModelKey, reasoningEffortsOf, type RequestDigestSink } from '@diy-agent/model-runtime';
+import {
+    modelOf,
+    modelRatesOf,
+    parseModelKey,
+    reasoningEffortsOf,
+    type RequestDigestSink,
+} from '@diy-agent/model-runtime';
+import { costOf } from '@diy-agent/llm-provider/cost';
 import { endChildSpan, startChildSpan } from '@diy-agent/agent';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
@@ -304,8 +311,31 @@ async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResu
         }
         const durationMs = Date.now() - startedAt;
         span.setAttribute('diy2.llm.ms', durationMs);
-        endChildSpan(span);
         const usage0 = result.usage;
+        if (result.finishReason !== undefined) {
+            span.setAttribute('diy2.llm.finish_reason', String(result.finishReason));
+        }
+        // 花费：与主请求 / DB 请求账同一份价目与峰谷倍率（口径 A：外部 trace 也能看到金额）
+        const rates = modelRatesOf(input.modelKey);
+        const cost =
+            rates?.cost === undefined
+                ? undefined
+                : costOf(
+                      rates.cost,
+                      {
+                          inputTokens: usage0.inputTokens ?? 0,
+                          outputTokens: usage0.outputTokens ?? 0,
+                          ...(usage0.inputTokenDetails.cacheReadTokens === undefined
+                              ? {}
+                              : { cacheReadTokens: usage0.inputTokenDetails.cacheReadTokens }),
+                          ...(usage0.inputTokenDetails.cacheWriteTokens === undefined
+                              ? {}
+                              : { cacheWriteTokens: usage0.inputTokenDetails.cacheWriteTokens }),
+                      },
+                      { providerId: rates.providerId, modelId: rates.modelId, at: new Date() },
+                  );
+        if (cost !== undefined) span.setAttribute('gen_ai.usage.cost', cost);
+        endChildSpan(span);
         return {
             text: result.text,
             usage: {

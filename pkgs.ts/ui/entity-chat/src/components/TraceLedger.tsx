@@ -508,6 +508,37 @@ function toolRowOfItem(item: ToolItemView): LedgerRow {
     };
 }
 
+/**
+ * 视觉看图请求（`diy2.vision.request` span）→ 一行。
+ *
+ * 2026-12-19 口径 A（外部 trace 拥有数据）：看图请求也有自己的 span（挂在 `diy2.tool.read_image` 下，
+ * 带 model / tok / cost / 耗时 / 结束原因）—— 执行表也直接读它成行，不再依赖 DB 反向拼。
+ */
+export function visionRowOf(span: RecentSpan): LedgerRow {
+    const attrs = span.attrs ?? {};
+    const metrics: { key: string; text: string }[] = [];
+    const tokensIn = num(attrs['gen_ai.usage.input_tokens']);
+    const tokensOut = num(attrs['gen_ai.usage.output_tokens']);
+    if (tokensIn !== undefined) metrics.push({ key: 'tok', text: `${String(tokensIn)}→${String(tokensOut ?? 0)}` });
+    const cost = usd(attrs['gen_ai.usage.cost']);
+    if (cost !== undefined) metrics.push({ key: 'cost', text: cost });
+    const ttfb = num(attrs['diy2.llm.ttfb_ms']);
+    if (ttfb !== undefined) metrics.push({ key: 'ttfb', text: ms(ttfb) });
+    const finish = str(attrs['diy2.llm.finish_reason']);
+    if (finish !== undefined) metrics.push({ key: '结束', text: finish });
+    const model = str(attrs['gen_ai.request.model']) ?? str(attrs['diy2.llm.model']);
+    return {
+        kind: 'vision',
+        title: '看图请求',
+        ...(model === undefined ? {} : { subtitle: model }),
+        at: span.at,
+        ...(span.duration_ms === undefined ? {} : { durationMs: span.duration_ms }),
+        failed: span.status === 'error',
+        metrics,
+        attrs,
+    };
+}
+
 export function buildLedger(
     spans: readonly RecentSpan[],
     prompts?: Record<string, string>,
@@ -533,30 +564,36 @@ export function buildLedger(
     for (const turnId of turnIds) {
         const list = byTurn.get(turnId) ?? [];
         const dbRequests = [...(requestsByTurn.get(turnId) ?? [])].sort((a, b) => a.at - b.at || a.id - b.id);
-        const useDbRequests = dbRequests.length > 0;
         const turnSpan = list.find((span) => span.name === 'diy2.turn');
         const rows: LedgerRow[] = [];
         // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
         // 否则「点第 2 次请求」会拿到第 1 次的 system。
         const ordered = [...list].sort((a, b) => a.at.localeCompare(b.at));
+        // **口径 A（2026-12-19）**：结构/请求行主读 span（含 `diy2.vision.request`）；
+        // 只有这一轮根本没任何请求 span（trace 轮转 / 盘被清 / 历史旧轮）才回退 DB 请求账。
+        const hasRequestSpans = ordered.some(
+            (span) => span.name === 'diy2.llm.request' || span.name === 'diy2.vision.request',
+        );
+        const useDbRequests = !hasRequestSpans && dbRequests.length > 0;
         let requestIndex = 0;
         let previousRequest: RecentSpan | undefined;
         for (const span of ordered) {
             if (span.name === 'diy2.llm.request') {
-                // DB 请求账存在时请求行以它为主（下面统一加）；老轮次没有行才回退到 span
                 if (useDbRequests) continue;
                 const row = requestRowOf(span, ++requestIndex);
                 row.deltaBadge = deltaBadgeOf(previousRequest, span);
                 previousRequest = span;
                 rows.push(row);
+            } else if (span.name === 'diy2.vision.request') {
+                if (useDbRequests) continue;
+                rows.push(visionRowOf(span));
             } else if (span.name.startsWith('diy2.tool.')) rows.push(toolRowOf(span));
             else if (span.name === 'diy2.compact') {
                 if (!isNoopCompact(span)) rows.push(compactRowOf(span));
             }
         }
         if (useDbRequests) {
-            // trace span 只按发生顺序配对补「重详情 / 增量徽标」——请求行本身的
-            // tok / 花费 / 耗时 / 结束原因是 DB 真源（不依赖 trace 是否还在环里）。
+            // 无 span 请求的旧轮：光靠 DB 请求账画整轮（tok / 花费 / 耗时 / 结束原因是 DB 真源）。
             const llmSpans = ordered.filter((span) => span.name === 'diy2.llm.request');
             // 序号只给**主请求**（kind=main）：`vision`（看图）是辅助请求，不进模型请求序列 ——
             // 既没有 `diy2.llm.request` span，也没有内容仓正文（seq 是主请求的 1..N）。

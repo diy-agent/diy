@@ -842,19 +842,37 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // `gen_ai.usage.cost`（总额）/ `langfuse.observation.cost_details`（分项）。
             // 自己算的好处：与 diy2 界面上的数字**同一份价目、同一套峰谷倍率**，不会两个数。
             if (event.usage?.inputTokens !== undefined && event.usage.outputTokens !== undefined) {
-                const rates = modelRatesOf(effectiveModelKeyOf(currentModelKey))?.cost;
+                const rateInfo = modelRatesOf(effectiveModelKeyOf(currentModelKey));
+                const rates = rateInfo?.cost;
+                // pricing 上下文（provider/model + 时刻）：峰谷倍率跟 DB 请求账同一口径，不会两个数
+                const pricing =
+                    rateInfo === undefined
+                        ? undefined
+                        : { providerId: rateInfo.providerId, modelId: rateInfo.modelId, at: new Date() };
                 const cost =
                     rates === undefined
                         ? undefined
-                        : costOf(rates, {
-                              inputTokens: event.usage.inputTokens,
-                              outputTokens: event.usage.outputTokens,
-                          });
+                        : costOf(
+                              rates,
+                              {
+                                  inputTokens: event.usage.inputTokens,
+                                  outputTokens: event.usage.outputTokens,
+                              },
+                              pricing,
+                          );
                 if (cost !== undefined) {
                     // 拆成输入 / 输出两份（Langfuse 的 cost_details 是分项结构，写死 output:0
                     // 会让「输出贵」的模型看起来免费）。两次 `costOf` 共用同一个价目与倍率。
-                    const inputCost = costOf(rates!, { inputTokens: event.usage.inputTokens, outputTokens: 0 });
-                    const outputCost = costOf(rates!, { inputTokens: 0, outputTokens: event.usage.outputTokens });
+                    const inputCost = costOf(
+                        rates!,
+                        { inputTokens: event.usage.inputTokens, outputTokens: 0 },
+                        pricing,
+                    );
+                    const outputCost = costOf(
+                        rates!,
+                        { inputTokens: 0, outputTokens: event.usage.outputTokens },
+                        pricing,
+                    );
                     llmSpan.setAttribute('gen_ai.usage.cost', cost);
                     llmSpan.setAttribute(
                         'langfuse.observation.cost_details',
