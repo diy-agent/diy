@@ -16,6 +16,7 @@ import {
 
 import { AskCard } from './components/AskCard';
 import { ChatStatusBar } from './components/ChatStatusBar';
+import { LoopModeChip } from './components/LoopModeChip';
 
 import { ErrorBar } from './components/ErrorBar';
 import { ErrorCard, ORIGIN_LABEL } from './components/ErrorCard';
@@ -241,6 +242,15 @@ export function Diy2ChatView({
 
     const composer: Omit<ChatViewComposerProps, 'chatId' | 'above'> = {
         running: state.running,
+        // 底栏「对话模式」chip：状态真源在服务端（state.loop），这里只画状态、发切换意图
+        modeChip: (
+            <LoopModeChip
+                value={state.loop}
+                onChange={(mode) => {
+                    void conversation.setLoopMode(mode).catch(() => undefined);
+                }}
+            />
+        ),
         ...(composerExtras === undefined ? {} : { extras: composerExtras }),
         draft,
         skills,

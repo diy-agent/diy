@@ -42,6 +42,8 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type LoopMode,
+    type LoopState,
     type ProgressStage,
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
@@ -84,7 +86,6 @@ import type {
     CompressHost,
     LoopReportInput,
     LoopReportOutcome,
-    NextTurnOutcome,
     RunCodeHost,
 } from './tool-host';
 import { WhileOrchestrator, type LoopPolicy, type LoopResult } from '@diy-agent/orchestrator';
@@ -115,14 +116,6 @@ import type {
     ChatEvent,
     TurnEndReason,
 } from '@diy-agent/agent';
-
-/**
- * `step_next` 连续自动推进的轮数上限。
- *
- * 为什么要宿主硬卡（不靠 prompt）：模型自己会陷入「再查一条 → 再查一条」——一条条烧钱还不收口。
- * 到顶后 `step_next` 不受理（`ok:false`），模型还在本轮、看得到这句话，得自己汇报或 ask。
- */
-export const MAX_STEP_NEXT_TURNS = 12;
 
 /**
  * 一个 bot 此刻的「在干什么」——对外唯一的形状（2026-12-12，u262）。
@@ -492,15 +485,12 @@ export class BotRuntime {
      * 它们各开各的轮（各自的 `turnId`），只是消息条目 id 相同。
      */
     private readonly currentTurnOf = new Map<string, Turn>();
-    /**
-     * `step_next` 已为哪一轮排过下一轮（按 botId）：同一轮只受理一次
-     * （同一步里两个并发调用只会排一轮）。**按正在跑的轮的 turnId 判**，不是拿去替换的下一轮。
-     */
-    private readonly stepNextTurnOf = new Map<string, string>();
-    /** `step_next` 当前这条连续链已经排了几轮（按 botId）；某轮收尾时没排下一轮 ⇒ 链断了，清零 */
-    private readonly stepNextChain = new Map<string, number>();
     /** 当前 loop 轮（按 botId）：一轮 loop_report 受理即算决策 + 排下一轮（见 @diy-agent/orchestrator） */
     private readonly loops = new Map<string, ActiveLoopTurn>();
+    /** `loop_report` 已为哪一轮受理过（botId → 本轮 turnId）：同轮第二份报告拒掉（不靠 turnId 对快照） */
+    private readonly loopReportedTurn = new Map<string, string>();
+    /** 房间对话模式（普通 / Loop）：内存态，进程重启回普通（实验版） */
+    private loopMode: LoopMode = 'normal';
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -1325,6 +1315,7 @@ export class BotRuntime {
                         noticeId: delivery.messageId,
                         accepted: false,
                     });
+                    this.loopMode = 'loop';
                     const noticeText = (item.data as { text?: unknown }).text;
                     notify = { kind: 'loop', text: typeof noticeText === 'string' ? noticeText : delivery.text ?? '' };
                 }
@@ -2078,19 +2069,11 @@ export class BotRuntime {
                       onToolOutput: (info) => this.session?.engine.noteToolOutput(info),
                       // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
                       compress: this.compressHostFor(botId),
-                      // 下一轮（step_next）：受理判据 + notice + 投递都在宿主这边（同 bot、同会话、新 turnId）
-                      nextTurn: {
-                          schedule: (input: { instruction: string; note?: string }) =>
-                              this.scheduleNextTurn(botId, input.instruction, input.note),
+                      // 单 Agent loop 的能力工具：**常驻**在工具表里（不随模式增删，否则工具指纹一变
+                      // 就会触发自动换段压缩）；能不能调看 vars.loop.enabled 开关（acceptLoopReport 里把关）
+                      loopReport: {
+                          report: (input: LoopReportInput) => this.acceptLoopReport(botId, input),
                       },
-                      // 单 Agent loop：只在 loop 轮里挂 loop_report（普通对话不骚扰）
-                      ...(this.loops.has(botId)
-                          ? {
-                                loopReport: {
-                                    report: (input: LoopReportInput) => this.acceptLoopReport(botId, input),
-                                },
-                            }
-                          : {}),
                       // 投递层截断：单条工具输出超 2000 行 / 64KB ⇒ 头尾 + marker，原文落
                       // `<home>/toolout/`（模型不够自己 read 回取）。不接这一层 = 大输出的
                       // 原文直接进这一轮请求，压缩（只管轮首）拦不住。
@@ -2402,6 +2385,8 @@ export class BotRuntime {
                 const bot = this.bot();
                 return bot === undefined ? [] : [{ id: bot.id, name: bot.name, key: bot.name, main: true }];
             },
+            // 对话模式开关（vars.loop）：loop_report 的调用门控
+            loop: () => this.loopContextValue(bot.id),
             /**
              * 自量：取数在 `TurnEngine`（只有它同时知道「上一步多大」与「本轮花了多少」）。
              *
@@ -2771,15 +2756,11 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
-                // `step_next` 连续计数：这一轮排过下一轮 ⇒ 链继续；没排（人说了一句 / 正常收尾 / 失败）⇒ 清零。
-                // 同一处收尾里先记后删：判据看的是「刚才这一轮的 turnId 有没有排过」
-                const scheduledFromThisTurn = this.stepNextTurnOf.get(bot.id) === event.result.turnId;
-                this.stepNextTurnOf.delete(bot.id);
-                if (!scheduledFromThisTurn) this.stepNextChain.delete(bot.id);
-                // loop：这一轮没被受理的 loop_report 就结束了 → 阻塞（不盲续）
-                if (this.loops.get(bot.id)?.turnId === event.result.turnId) {
-                    this.settleLoopOnTurnEnd(bot.id, event.result);
-                }
+                // loop：这一轮（带 loop 指令的那一轮）没被受理的 loop_report 就结束了 → 阻塞 / 有限重试。
+                // 判据是「这一轮是不是 loop 轮」（`result.loop`），不再比 loop 快照的 turnId ——
+                // 预分配 turn 被并进别的轮时 turnId 对不上，正是 loop 悬空的根因。
+                if (event.result.loop === true) this.settleLoopOnTurnEnd(bot.id, event.result);
+                this.loopReportedTurn.delete(bot.id);
                 // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
                 // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
                 //
@@ -2994,95 +2975,79 @@ export class BotRuntime {
         return true;
     }
 
-    /**
-     * `step_next` 的宿主实现：把「下一轮做什么」排进这个成员自己的队列，当前轮结束后
-     * 自动再开一轮（同 bot、同 session、新 turnId）。
-     *
-     * 三件事按顺序做：
-     *   1. 受理判据（只在**正在跑**的轮里、同一轮一次、连续轮数上限）—— 不受理就返回 `{ok:false}`，
-     *      此时 agent 的 `stopWhen` 不成立，模型**还在本轮**、看得到错误可自己收尾；
-     *   2. 落一条 `scope:'self'` 的 notice（与压缩 / 作业收口同一形状：只有本 bot 读得到）；
-     *   3. 用 `kind:'system'` + `notify:{kind:'step-next'}` 投进会话 —— 进 `notify:` 段不进 `chat:`
-     *      （它是代理自己安排的交接，不是谁在说话），也不会走 steering（只有 human 会插当前步）。
-     *
-     * ⚠ 不能 await `session.post()`：它的 promise 要等**下一轮跑完**才 resolve，而下一轮得等当前轮
-     * 结束 —— 在那里等它就成了死锁（与 `notifyJobDone` 同一条纪律）。
-     *
-     * 崩溃恢复（2026-12-17）：这一条要落 `chat_deliveries`（pending）—— 进程若在下一轮起跑前
-     * 死掉/重启，启动恢复清单（`interruptedByChat`）靠它认出「这里断了一轮」，人点恢复后
-     * `recover()` 按 notice 原文还原 notify 重投（`stepNextNotifyOf`）。
-     */
-    private scheduleNextTurn(botId: string, instruction: string, note?: string): NextTurnOutcome {
-        const bot = this.botWithId(botId);
-        const engine = this.engineOf(botId);
-        // 正在跑的那一轮：用引擎的 activeTurn（不是 currentTurnOf —— 下面 newTurn 会把它换成下一轮）
-        const running = engine?.currentTurn;
-        if (bot === undefined || engine === undefined || running === undefined) {
-            return { ok: false, error: '当前没有正在跑的轮次：step_next 只能在自己这一轮里调用' };
+    // ── 单 Agent loop（宿主驱动 while：@diy-agent/orchestrator）───────────
+
+    // （`step_next` 工具与 scheduleNextTurn 已于 2026-12-19 退役：模型要排下一轮统一走
+    //   `loop_report` + 循环策略；旧库里的 step-next notice / 投递仍只读兼容（见 stepNextNotifyOf）。）
+
+    /** 房间此刻的 loop 模式状态（快照 / RPC 用） */
+    loopState(): LoopState {
+        const botId = this.bot()?.id;
+        const active = botId === undefined ? undefined : this.loops.get(botId);
+        if (active !== undefined) {
+            return { mode: this.loopMode, active: true, policyId: active.policyId, round: active.round };
         }
-        if (this.stepNextTurnOf.get(botId) === running.turnId) {
-            return { ok: false, error: '这一轮已经安排过下一轮了（每轮只受理一次）' };
-        }
-        const used = this.stepNextChain.get(botId) ?? 0;
-        if (used >= MAX_STEP_NEXT_TURNS) {
-            return {
-                ok: false,
-                error:
-                    `连续自动推进已达上限 ${String(MAX_STEP_NEXT_TURNS)} 轮，不再安排下一轮：` +
-                    '请直接向用户汇报进展 / 卡点（或改用 ask）',
-            };
-        }
-        const turn = this.newTurn(botId);
-        const n = used + 1;
-        const now = this.deps.now?.() ?? Date.now();
-        const notice: Item = {
-            id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
-            order: this.nextOrder(),
-            turn: turn.turn,
-            turnId: turn.turnId,
-            at: now,
-            status: 'done',
-            type: 'notice',
-            // 定向给它自己：别的成员不知道有这个交接（label 就是时间线分隔线上那句「系统: …」）
-            source: { kind: 'system', id: 'step-next', label: '已安排下一轮' },
-            scope: 'self',
-            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
-            // `note`（可选）= 调用方给的偏离 / 受阻 / 遗留备注：落 notice（界面拼在 instruction 后）也进下一轮 notify
-            data: { text: instruction, kind: 'step-next', botId, ...(note === undefined ? {} : { note }) },
-        };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-        // 投递落库（pending）：崩溃/重启后恢复清单靠 chat_deliveries 认出这条排好的下一轮；
-        // 随后引擎的 delivery 事件照常把它推到 working / delivered（setDelivery 按同一个键 upsert）。
-        const delivery = this.deps.store.setDelivery({
-            chatId: this.id,
-            messageId: notice.id,
-            botId,
-            state: 'pending',
-            text: instruction,
-            mode: 'system',
-            turn: turn.turn,
-            turnId: turn.turnId,
-        });
-        this.deps.emit({ kind: 'delivery', delivery });
-        this.stepNextTurnOf.set(botId, running.turnId);
-        this.stepNextChain.set(botId, n);
-        void this.sessionOf(bot)
-            .post({
-                messageId: notice.id,
-                turn,
-                kind: 'system',
-                text: instruction,
-                notify: { kind: 'step-next', text: instruction, ...(note === undefined ? {} : { note }) },
-            })
-            .catch((e: unknown) => {
-                console.warn(`[step-next] 下一轮投递失败 turn=${turn.turnId}:`, e);
-            });
-        // 回执带额度：模型据此自己收敛（left 到 0 时下一次调用会被拒）
-        return { ok: true, itemId: notice.id, n, left: MAX_STEP_NEXT_TURNS - n };
+        return { mode: this.loopMode, active: false };
     }
 
-    // ── 单 Agent loop（宿主驱动 while：@diy-agent/orchestrator）───────────
+    /** context vars `loop` 节的值：对话模式 + loop_report 开关（**本轮**带 loop 指令才为 true） */
+    private loopContextValue(botId: string): { mode: LoopMode; enabled: boolean } {
+        return { mode: this.loopMode, enabled: this.engineOf(botId)?.currentTurn?.loop === true };
+    }
+
+    private publishLoopState(): void {
+        this.deps.emit({ kind: 'loop.mode', state: this.loopState() });
+    }
+
+    /**
+     * 切换对话模式（普通 / Loop）。
+     *   · normal → loop：只切状态（armed）；下一条人消息按策略起循环
+     *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
+     */
+    setLoopMode(mode: LoopMode): { ok: true } | { ok: false; error: string } {
+        if (mode === 'loop') {
+            if (this.loopMode !== 'loop') {
+                this.loopMode = 'loop';
+                this.publishLoopState();
+            }
+            return { ok: true };
+        }
+        this.exitLoop('用户手动退出循环');
+        if (this.loopMode !== 'normal') {
+            this.loopMode = 'normal';
+            this.publishLoopState();
+        }
+        return { ok: true };
+    }
+
+    /** 退出当前 loop（手工切换 / 新任务接管 / 停止生成）：取消排队与在跑的轮，落 loop-end，模式回普通 */
+    exitLoop(reason: string): boolean {
+        const botId = this.bot()?.id;
+        const loop = botId === undefined ? undefined : this.loops.get(botId);
+        if (botId === undefined || loop === undefined) {
+            if (this.loopMode !== 'normal') {
+                this.loopMode = 'normal';
+                this.publishLoopState();
+            }
+            return false;
+        }
+        // 排好的下一轮投递还挂着 → 标已取消（否则它还会被投出去再跑一轮）
+        if (loop.noticeId !== undefined) {
+            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+                if (delivery.messageId !== loop.noticeId) continue;
+                this.deps.store.setDelivery({
+                    chatId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+            }
+        }
+        // 先删 loop 内存态（finishLoop 里）再 cancel：turn.end 钩子就不会把这次退出再判成 blocked
+        this.finishLoop(botId, 'exited', reason, loop.turnId);
+        this.cancel({ botId });
+        return true;
+    }
 
     /**
      * 启动一条单 Agent loop（按 policyId 取策略；首轮 = policy.initial）。
@@ -3096,9 +3061,13 @@ export class BotRuntime {
         instruction: string,
         /** 人发的命令原文（`/loop:<策略> <任务>`）：落时间线给人看，不叫醒任何人 */
         commandText?: string,
+        /** quiet 消息的回执文案（缺省按命令起循环的口径） */
+        quietReason?: string,
     ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
         const bot = this.botWithId(botId);
+        // 新起一条循环：旧报告标记作废（新循环的第 1 轮自己算新的一轮）
+        this.loopReportedTurn.delete(botId);
         /*
          * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
          * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 human chat：
@@ -3112,7 +3081,7 @@ export class BotRuntime {
                 text: commandText,
                 author: this.human,
                 quiet: true,
-                quietReason: '已起循环（由 /loop 接管，不叫醒普通轮）',
+                quietReason: quietReason ?? '已起循环（由 /loop 接管，不叫醒普通轮）',
                 turn,
             });
         }
@@ -3120,8 +3089,12 @@ export class BotRuntime {
         if (bot === undefined) return { ok: false, error: '成员不存在' };
         if (this.deps.store.chatStatusOf(this.id) !== 'active')
             return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
+        // 已有一条循环在跑：先把它收尾（落 loop-end exited + 取消排好的下一轮 + 停当前轮），
+        // 再起新循环 —— 不静默覆盖（设计 D）。旧轮 turn.end 到达时会因 turnId 对不上被跳过。
+        if (this.loops.has(bot.id)) this.exitLoop('被新循环接管');
         const orch = new WhileOrchestrator(policy);
         const step = orch.start({ instruction });
+        this.loopMode = 'loop';
         this.enqueueLoopTurn(
             bot,
             {
@@ -3182,6 +3155,7 @@ export class BotRuntime {
         });
         this.deps.emit({ kind: 'delivery', delivery });
         this.loops.set(botId, { ...snapshot, turnId: turn.turnId, noticeId: notice.id, accepted: false });
+        this.publishLoopState();
         void this.sessionOf(bot)
             .post({
                 messageId: notice.id,
@@ -3199,22 +3173,31 @@ export class BotRuntime {
     /**
      * `loop_report` 受理：按 Policy 算决策 + 硬约束 → 排下一轮 / complete / blocked。
      *
-     * 受理那一刻就把下一轮的 notice + pending delivery 落库（同 `scheduleNextTurn`）：
+     * 受理那一刻就把下一轮的 notice + pending delivery 落库（同上一轮投递的不变式）：
      * 下一轮投递早于本轮结束 → 崩溃/重启由 `recover()` 原路接住，不需要额外检查点表。
      */
     private acceptLoopReport(botId: string, input: LoopReportInput): LoopReportOutcome {
         const loop = this.loops.get(botId);
         const running = this.engineOf(botId)?.currentTurn;
-        if (loop === undefined || running === undefined || running.turnId !== loop.turnId) {
-            return { ok: false, error: '当前这轮不是循环轮：loop_report 只能在循环安排的轮次里调用' };
+        // 判据 = 正在跑的这一轮**带着 loop 指令**（队列项 loop:true），不比 turnId
+        if (running === undefined || running.loop !== true) {
+            return {
+                ok: false,
+                error: '对话模式开关未开启（vars.loop.enabled=false，当前不在循环轮）：loop_report 不可调用',
+            };
         }
-        if (loop.accepted) return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
+        if (loop === undefined || loop.turnId !== running.turnId)
+            return { ok: false, error: '这一轮不属于当前循环（已结束 / 被新循环接管）：loop_report 不可调用' };
+        if (loop.accepted || this.loopReportedTurn.get(botId) === running.turnId) {
+            return { ok: false, error: '这一轮已经提交过 loop_report 了（每轮只报一次）' };
+        }
         const policy = this.deps.loopPolicies?.[loop.policyId];
         if (policy === undefined) {
             this.finishLoop(botId, 'blocked', `循环策略不存在：${loop.policyId}`, running.turnId);
             return { ok: false, error: `未知循环策略：${loop.policyId}` };
         }
         loop.accepted = true;
+        this.loopReportedTurn.set(botId, running.turnId);
         const result: LoopResult = {
             status: input.status,
             summary: input.summary,
@@ -3266,10 +3249,25 @@ export class BotRuntime {
     /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
     private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
         const loop = this.loops.get(botId);
-        if (loop === undefined || loop.turnId !== result.turnId) return;
+        if (loop === undefined) return;
+        // 只结算「这一轮」（loop 快照登记的 turnId）：新循环接管后残留的旧轮 turn.end 不能误伤新循环
+        if (loop.turnId !== result.turnId) return;
+        // 本轮已受理 loop_report（受理即排了下一轮 / 已结束）→ 不需要在这里结算
+        if (this.loopReportedTurn.get(botId) === result.turnId) return;
         const type = result.endReason.type;
         if (type === 'completed') {
-            this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            const policy = this.deps.loopPolicies?.[loop.policyId];
+            if (policy?.silentEnd === 'exited') {
+                // 开放循环：没报 loop_report = 不想再续，自然结束并退出循环
+                this.finishLoop(botId, 'exited', '本轮正常结束、未请求继续循环（自动退出）', result.turnId);
+            } else {
+                this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+            }
+            return;
+        }
+        // 人按了停止（interrupted）= 手工退出循环（不是异常受阻，也不算重试）
+        if (type === 'interrupted') {
+            this.finishLoop(botId, 'exited', '人已停止本轮，循环退出', result.turnId);
             return;
         }
         // 异常结束（error / unknown / stalled / max-tokens / max-steps / tool-mismatch）：
@@ -3330,15 +3328,24 @@ export class BotRuntime {
     /** 结束 / 暂停当前 loop：删内存态 + 落一条自读 notice（时间线看得到「循环完成 / 受阻 / 暂停」） */
     private finishLoop(
         botId: string,
-        outcome: 'complete' | 'blocked' | 'handoff',
+        outcome: 'complete' | 'blocked' | 'handoff' | 'exited',
         reason: string,
         turnId: string,
     ): void {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
         this.loops.delete(botId);
+        // 循环结束 = 自动退出 loop 模式（回普通对话）
+        this.loopMode = 'normal';
         const now = this.deps.now?.() ?? Date.now();
-        const label = outcome === 'complete' ? '循环完成' : outcome === 'handoff' ? '循环暂停（交还人）' : '循环受阻';
+        const label =
+            outcome === 'complete'
+                ? '循环完成'
+                : outcome === 'handoff'
+                  ? '循环暂停（交还人）'
+                  : outcome === 'exited'
+                    ? '已退出循环'
+                    : '循环受阻';
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -3353,14 +3360,14 @@ export class BotRuntime {
             data: { text: reason, kind: 'loop-end', botId, outcome },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.publishLoopState();
     }
 
     /**
-     * 按 item id 还原 step_next 那条 notice 的 `notify` 形状（崩溃恢复重投用）。
+     * 按 item id 还原 step_next 那条 notice 的 `notify` 形状（**旧数据只读兼容**；step_next 已退役）。
      *
-     * 首投的 envelope 来自 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；重投走
-     * `recover()`，它只能从投递行拿正文。notice 不在公共日志（只认 chat），拿不到 entry ——
-     * 所以在这里从原始 item 还原，让重投的信封与首投逐字一致。
+     * 首投的 envelope 来自已删的 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；
+     * 重投走 `recover()` —— 旧库里还挂着 pending 的 step-next 投递仍按原样还原重投。
      */
     private stepNextNotifyOf(itemId: string): NotifyItem | undefined {
         const item = this.deps.store.itemOf(this.id, itemId);
