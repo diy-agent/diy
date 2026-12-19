@@ -16,6 +16,7 @@
 // 导航自己的收起按钮已停用（`showToggle={false}`）：标题栏左端那颗做的是同一件事。
 
 import {
+    ChaosDock,
     JobsPanel,
     DialogsProvider,
     Sidebar,
@@ -163,6 +164,18 @@ function PageTitle({ fallback }: { fallback: string | null }): React.ReactNode {
 }
 
 /**
+ * 当前页面/视图 → 混沌注入框的 `view` key（与服务端预设的 `views` 字段对齐）：
+ *   · 房间页：`room:` + 会话区当前 view id（chat / trace / next-request）
+ *   · 设置 / 所有房间 / 用量：`settings:<段>` / `status:<段>` / `usage:<段>`
+ */
+function chaosViewOf(pageType: string, id: string, conversationView: string | undefined): string {
+    if (pageType === SETTINGS_PAGE) return `settings:${id === '' ? 'model' : id}`;
+    if (pageType === STATUS_PAGE) return `status:${id === '' ? 'all' : id}`;
+    if (pageType === USAGE_PAGE) return `usage:${id === '' ? 'all' : id}`;
+    return `room:${conversationView ?? 'chat'}`;
+}
+
+/**
  * 一页 = 标题栏 + 导航 + 固定骨架。`key` 由外部按 page.type 给 —— 换页类型 = 换一份偏好。
  *
  * `global` / `chrome` 都由壳持有并向下一层传：标题栏的全局按钮不属于任何一页，
@@ -182,6 +195,8 @@ function PageShell({
     onChromeChange: (chrome: ReturnType<typeof useChrome>[0]) => void;
 }) {
     const api = usePageWorkbench(page, wbViews);
+    const address = useAddress();
+    const chaosView = chaosViewOf(page.type, address.id, api.activeOf('conversation'));
     // 正文里的 `#41` / `##23` 走 workbench 的定位能力（2026-12-12：替代 window 事件约定）
     useEffect(() => {
         setLocator((target) => api.locate(target));
@@ -190,18 +205,22 @@ function PageShell({
     // 标题栏中间那颗字是**业务**（当前房间名）：壳不认识它，由这里算好递进去
     const chat = useSelectedChat();
     return (
-        <Workbench
-            api={api}
-            views={wbViews}
-            navRail={<NavRail nav={nav} />}
-            global={global}
-            chrome={chrome}
-            onChromeChange={onChromeChange}
-            title={<PageTitle fallback={chat === undefined ? null : chatTitle(chat)} />}
-            areaSlots={AREA_SLOTS}
-            // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
-            notice={<RecoveryNotice />}
-        />
+        <>
+            <Workbench
+                api={api}
+                views={wbViews}
+                navRail={<NavRail nav={nav} />}
+                global={global}
+                chrome={chrome}
+                onChromeChange={onChromeChange}
+                title={<PageTitle fallback={chat === undefined ? null : chatTitle(chat)} />}
+                areaSlots={AREA_SLOTS}
+                // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
+                notice={<RecoveryNotice />}
+            />
+            {/* dev 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；生产摇掉） */}
+            {import.meta.env.DEV ? <ChaosDock view={chaosView} /> : null}
+        </>
     );
 }
 
@@ -362,6 +381,7 @@ function Host() {
                             {loaded ? '还没有房间 —— 用左边的「新建」开一个' : '正在连接 diy2 …'}
                         </div>
                     </div>
+                    {import.meta.env.DEV ? <ChaosDock view="other" /> : null}
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}

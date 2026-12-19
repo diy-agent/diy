@@ -35,47 +35,65 @@ export interface ContextChaosPreset {
     readonly label: string;
     readonly faults: readonly string[];
     readonly note: string;
+    /** 分类（面板过滤用）：strategy / reset / bug */
+    readonly category?: string;
+    /** 适用的页面视图 key */
+    readonly views?: readonly string[];
 }
 
 /** 面板预设（与模型故障预设拼在同一个列表里；`faults` 带 `ctx:` 前缀由 `dev.apply` 分流） */
 export const CONTEXT_CHAOS_PRESETS: readonly ContextChaosPreset[] = [
     {
+        category: 'strategy',
+        views: ['room:chat', 'room:next-request', 'settings:dev'],
         id: 'ctx-strategy-help',
         label: '策略切换：help 进 system（vars 初始进首条 user）',
         faults: ['ctx:strategy=help-in-system'],
         note: '验「切换呈现策略 = 换段（known reset: strategy-changed）」：下一轮自动压缩 0 轮 + 八维自查；成本归因不算 bug',
     },
     {
+        category: 'strategy',
+        views: ['room:chat', 'room:next-request', 'settings:dev'],
         id: 'ctx-strategy-user',
         label: '策略切换：全部进首条 user 消息（不用 system）',
         faults: ['ctx:strategy=all-in-first-user'],
         note: '验同一条语义的另一实现：内容全在首条 user 消息里，段内仍只追加增量',
     },
     {
+        category: 'strategy',
+        views: ['room:chat', 'room:next-request', 'settings:dev'],
         id: 'ctx-strategy-default',
         label: '策略切回：envelope-in-system（缺省）',
         faults: ['ctx:strategy=envelope-in-system'],
         note: '回到缺省策略（help+vars 合一份进 system）',
     },
     {
+        category: 'reset',
+        views: ['room:chat', 'room:next-request', 'room:trace', 'settings:dev'],
         id: 'ctx-uncontrolled',
         label: '不可控前缀变更（已发现）',
         faults: ['ctx:uncontrolled'],
         note: '验「我们发现了不可控变更 → 自动压缩 0 轮 + 八维自查」：下一轮有「已折叠 + 自查指令」，并记 known reset（不算 bug）',
     },
     {
+        category: 'reset',
+        views: ['room:chat', 'room:next-request', 'room:trace', 'settings:dev'],
         id: 'ctx-help-changed',
         label: 'help 段变了（已发现）',
         faults: ['ctx:help-changed'],
         note: '验 help 变化 → 换段 + known reset（help-changed）',
     },
     {
+        category: 'reset',
+        views: ['room:chat', 'room:next-request', 'room:trace', 'settings:dev'],
         id: 'ctx-compact',
         label: '压缩换段（known reset）',
         faults: ['ctx:compact'],
         note: '验普通压缩换段也会被归为 known-reset（不报 bug）',
     },
     {
+        category: 'bug',
+        views: ['room:chat', 'room:next-request', 'settings:dev'],
         id: 'ctx-undetected-break',
         label: '未检出的前缀破坏（真 bug 路径）',
         faults: ['ctx:undetected-break'],

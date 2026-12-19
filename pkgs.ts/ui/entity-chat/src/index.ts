@@ -138,7 +138,16 @@ export { modelConfig } from './modelConfig';
  * 生产实例上 `diy2.dev.*` 根本没绑 —— 两个面是同一件事。
  */
 export { ChaosPanel } from './components/ChaosPanel';
-export { devChaos, type ChaosPreset, type ChaosState } from './devChaos';
+export { ChaosDock } from './components/ChaosDock';
+export {
+    devChaos,
+    chaosViewLabel,
+    chaosCategoriesOf,
+    chaosCategoryLabelOf,
+    filterChaosPresets,
+    type ChaosPreset,
+    type ChaosState,
+} from './devChaos';
 
 /** 受管外部服务一行（设置页「外部服务」用；形状来自 RPC 客户端） */
 export type { ManagedExportRow, ManagedServiceRow } from '@diy-agent/chat-transport-rpc';

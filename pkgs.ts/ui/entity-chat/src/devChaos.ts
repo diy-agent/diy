@@ -19,6 +19,10 @@ export interface ChaosPreset {
     faults: readonly string[];
     /** 该观察什么（服务端文案，前端不另写一份） */
     note: string;
+    /** 分类（模型请求 / 呈现策略 / 换段 / 未检出破坏…） */
+    category?: string;
+    /** 适用的页面视图 key（如 `room:chat` / `room:next-request` / `settings:dev`） */
+    views?: readonly string[];
 }
 
 export interface ChaosState {
@@ -54,3 +58,46 @@ export const devChaos = {
         return payload.presets ?? [];
     },
 };
+
+
+/** 分类的中文标签（服务端给 category key，前端只管显示；缺省落「其他」） */
+export const CHAOS_CATEGORY_LABEL: Record<string, string> = {
+    model: '模型请求',
+    strategy: '呈现策略',
+    reset: '换段（known）',
+    bug: '未检出破坏',
+    other: '其他',
+};
+
+export function chaosCategoryLabelOf(category: string): string {
+    return CHAOS_CATEGORY_LABEL[category] ?? category;
+}
+
+/** 面板里出现过的分类（按固定顺序，没出现的跳过） */
+export function chaosCategoriesOf(presets: readonly ChaosPreset[]): string[] {
+    const seen = new Set(presets.map((p) => p.category ?? 'other'));
+    return Object.keys(CHAOS_CATEGORY_LABEL).filter((key) => seen.has(key));
+}
+
+/** 当前视图 key → 给人看的一句话 */
+export function chaosViewLabel(view: string): string {
+    if (view === 'room:chat') return '对话';
+    if (view === 'room:trace') return '执行';
+    if (view === 'room:next-request') return '下次请求';
+    if (view.startsWith('settings:')) return `设置 · ${view.slice('settings:'.length)}`;
+    if (view.startsWith('status:')) return '所有房间';
+    if (view.startsWith('usage:')) return '用量花费';
+    return view;
+}
+
+/** 按「当前视图 + 分类」筛预设；`includeAllViews` = 显示全部（不看视图适用性） */
+export function filterChaosPresets(
+    presets: readonly ChaosPreset[],
+    opts: { view: string; category: string; includeAllViews?: boolean },
+): ChaosPreset[] {
+    return presets.filter((preset) => {
+        if (opts.category !== 'all' && (preset.category ?? 'other') !== opts.category) return false;
+        if (opts.includeAllViews === true) return true;
+        return preset.views === undefined || preset.views.includes(opts.view);
+    });
+}
