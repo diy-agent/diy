@@ -55,8 +55,11 @@ describe('MediaZoom', () => {
         const panel = panelOf();
         expect(panel).not.toBeNull();
         expect(panel?.getAttribute('aria-label')).toBe('测试图');
-        // 默认半屏高度（50vh）
-        expect(Math.round(panel?.style.height.replace('px', '') ?? '0')).toBe(Math.round(window.innerHeight * 0.5));
+        // 贴顶全宽 drawer：默认 3/4 视口高
+        expect(Math.round(panel?.style.height.replace('px', '') ?? '0')).toBe(Math.round(window.innerHeight * 0.75));
+        expect(panel?.style.top).toBe('0px');
+        expect(panel?.style.left).toBe('0px');
+        expect(panel?.style.right).toBe('0px');
         act(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
         });
