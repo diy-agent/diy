@@ -42,6 +42,8 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type LoopMode,
+    type LoopState,
     type ProgressStage,
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
@@ -501,6 +503,8 @@ export class BotRuntime {
     private readonly stepNextChain = new Map<string, number>();
     /** 当前 loop 轮（按 botId）：一轮 loop_report 受理即算决策 + 排下一轮（见 @diy-agent/orchestrator） */
     private readonly loops = new Map<string, ActiveLoopTurn>();
+    /** 房间对话模式（普通 / Loop）：内存态，进程重启回普通（实验版） */
+    private loopMode: LoopMode = 'normal';
     private initialized = false;
     /** item.id → 展示顺序（同一 id 的流式更新不能换顺序） */
     private readonly orderOf = new Map<string, number>();
@@ -1325,6 +1329,7 @@ export class BotRuntime {
                         noticeId: delivery.messageId,
                         accepted: false,
                     });
+                    this.loopMode = 'loop';
                     const noticeText = (item.data as { text?: unknown }).text;
                     notify = { kind: 'loop', text: typeof noticeText === 'string' ? noticeText : delivery.text ?? '' };
                 }
@@ -3062,6 +3067,70 @@ export class BotRuntime {
 
     // ── 单 Agent loop（宿主驱动 while：@diy-agent/orchestrator）───────────
 
+    /** 房间此刻的 loop 模式状态（快照 / RPC 用） */
+    loopState(): LoopState {
+        const botId = this.bot()?.id;
+        const active = botId === undefined ? undefined : this.loops.get(botId);
+        if (active !== undefined) {
+            return { mode: this.loopMode, active: true, policyId: active.policyId, round: active.round };
+        }
+        return { mode: this.loopMode, active: false };
+    }
+
+    private publishLoopState(): void {
+        this.deps.emit({ kind: 'loop.mode', state: this.loopState() });
+    }
+
+    /**
+     * 切换对话模式（普通 / Loop）。
+     *   · normal → loop：只切状态（armed）；下一条人消息按策略起循环
+     *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
+     */
+    setLoopMode(mode: LoopMode): { ok: true } | { ok: false; error: string } {
+        if (mode === 'loop') {
+            if (this.loopMode !== 'loop') {
+                this.loopMode = 'loop';
+                this.publishLoopState();
+            }
+            return { ok: true };
+        }
+        this.exitLoop('用户手动退出循环');
+        if (this.loopMode !== 'normal') {
+            this.loopMode = 'normal';
+            this.publishLoopState();
+        }
+        return { ok: true };
+    }
+
+    /** 退出当前 loop（手工切换 / 新任务接管 / 停止生成）：取消排队与在跑的轮，落 loop-end，模式回普通 */
+    exitLoop(reason: string): boolean {
+        const botId = this.bot()?.id;
+        const loop = botId === undefined ? undefined : this.loops.get(botId);
+        if (botId === undefined || loop === undefined) {
+            if (this.loopMode !== 'normal') {
+                this.loopMode = 'normal';
+                this.publishLoopState();
+            }
+            return false;
+        }
+        // 排好的下一轮投递还挂着 → 标已取消（否则它还会被投出去再跑一轮）
+        if (loop.noticeId !== undefined) {
+            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+                if (delivery.messageId !== loop.noticeId) continue;
+                this.deps.store.setDelivery({
+                    chatId: this.id,
+                    messageId: delivery.messageId,
+                    botId: delivery.botId,
+                    state: 'cancelled',
+                });
+            }
+        }
+        // 先删 loop 内存态（finishLoop 里）再 cancel：turn.end 钩子就不会把这次退出再判成 blocked
+        this.finishLoop(botId, 'exited', reason, loop.turnId);
+        this.cancel({ botId });
+        return true;
+    }
+
     /**
      * 启动一条单 Agent loop（按 policyId 取策略；首轮 = policy.initial）。
      *
@@ -3074,6 +3143,8 @@ export class BotRuntime {
         instruction: string,
         /** 人发的命令原文（`/loop:<策略> <任务>`）：落时间线给人看，不叫醒任何人 */
         commandText?: string,
+        /** quiet 消息的回执文案（缺省按命令起循环的口径） */
+        quietReason?: string,
     ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
         const bot = this.botWithId(botId);
@@ -3090,7 +3161,7 @@ export class BotRuntime {
                 text: commandText,
                 author: this.human,
                 quiet: true,
-                quietReason: '已起循环（由 /loop 接管，不叫醒普通轮）',
+                quietReason: quietReason ?? '已起循环（由 /loop 接管，不叫醒普通轮）',
                 turn,
             });
         }
@@ -3100,6 +3171,7 @@ export class BotRuntime {
             return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
         const orch = new WhileOrchestrator(policy);
         const step = orch.start({ instruction });
+        this.loopMode = 'loop';
         this.enqueueLoopTurn(
             bot,
             {
@@ -3160,6 +3232,7 @@ export class BotRuntime {
         });
         this.deps.emit({ kind: 'delivery', delivery });
         this.loops.set(botId, { ...snapshot, turnId: turn.turnId, noticeId: notice.id, accepted: false });
+        this.publishLoopState();
         void this.sessionOf(bot)
             .post({
                 messageId: notice.id,
@@ -3250,6 +3323,11 @@ export class BotRuntime {
             this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
             return;
         }
+        // 人按了停止（interrupted）= 手工退出循环（不是异常受阻，也不算重试）
+        if (type === 'interrupted') {
+            this.finishLoop(botId, 'exited', '人已停止本轮，循环退出', result.turnId);
+            return;
+        }
         // 异常结束（error / unknown / stalled / max-tokens / max-steps / tool-mismatch）：
         // 有限重试同一轮（而不是一步失败就把整条 loop 判死）；interrupted / filtered 不重试。
         if (!LOOP_RETRYABLE_END.has(type)) {
@@ -3308,15 +3386,24 @@ export class BotRuntime {
     /** 结束 / 暂停当前 loop：删内存态 + 落一条自读 notice（时间线看得到「循环完成 / 受阻 / 暂停」） */
     private finishLoop(
         botId: string,
-        outcome: 'complete' | 'blocked' | 'handoff',
+        outcome: 'complete' | 'blocked' | 'handoff' | 'exited',
         reason: string,
         turnId: string,
     ): void {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
         this.loops.delete(botId);
+        // 循环结束 = 自动退出 loop 模式（回普通对话）
+        this.loopMode = 'normal';
         const now = this.deps.now?.() ?? Date.now();
-        const label = outcome === 'complete' ? '循环完成' : outcome === 'handoff' ? '循环暂停（交还人）' : '循环受阻';
+        const label =
+            outcome === 'complete'
+                ? '循环完成'
+                : outcome === 'handoff'
+                  ? '循环暂停（交还人）'
+                  : outcome === 'exited'
+                    ? '已退出循环'
+                    : '循环受阻';
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -3331,6 +3418,7 @@ export class BotRuntime {
             data: { text: reason, kind: 'loop-end', botId, outcome },
         };
         this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.publishLoopState();
     }
 
     /**

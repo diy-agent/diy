@@ -33,10 +33,8 @@ import {
 import * as React from 'react';
 
 import { skillCommand, useSkills, type SkillRow } from '../../skills';
-import { loopSlashItems } from '../../loopCommands';
 import { ComposerEditor, type ComposerEditorHandle } from '../../composer/composerEditor';
-import { WorkModeChip } from '../../components/WorkModeChip';
-import { applyWorkMode, loadWorkMode, saveWorkMode, type WorkModeState } from '../../workModes';
+import { LoopModeChip } from '../../components/LoopModeChip';
 import { slashTriggerOf } from '../../composer/slashTrigger';
 
 import {
@@ -62,6 +60,7 @@ import {
     sourceLabelOf,
     type ErrorFacts,
     type EventSource,
+    type LoopState,
 } from '@diy-agent/chat-core';
 
 import {
@@ -72,12 +71,6 @@ import {
     CodeBlockContent,
     CodeBlockHeader,
     CodeBlockTitle,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -101,7 +94,6 @@ import {
     useMessageScroller,
     Marker,
     MarkerContent,
-    Textarea,
 } from '@diy-agent/ui-shadcn';
 
 import { toYamlDisplay } from '../../lib/yaml';
@@ -1360,12 +1352,15 @@ function Composer({
     conversation,
     chatId,
     running,
+    loop,
     extras,
     above,
 }: {
     conversation: ReturnType<typeof conversationOf>;
     chatId: string;
     running: boolean;
+    /** 房间对话模式（服务端状态：普通 / Loop）—— 循环结束由服务端自动退回普通 */
+    loop: LoopState;
     /** 输入框底栏那一行（上下文 / 模型 / 作业）—— 壳层给，surface 只负责摆位置 */
     extras?: React.ReactNode;
     /** 输入框**上方**的块 —— 与待发附件同一区域，在这儿最近 */
@@ -1373,29 +1368,6 @@ function Composer({
 }) {
     const draft = useDraft(chatId, 'composer');
     const [submitting, setSubmitting] = React.useState(false);
-    /**
-     * 工作方式（本地状态，按房间持久化）：引擎只给 step_next，规范来自外部 —
-     * 选 skill（发 `/skill:<名>` 由服务端展开 SKILL.md）或自定义一段文本（贴文末）。
-     */
-    const [workMode, setWorkMode] = React.useState<WorkModeState>(() => loadWorkMode(chatId));
-    React.useEffect(() => {
-        setWorkMode(loadWorkMode(chatId));
-    }, [chatId]);
-    const updateWorkMode = (next: WorkModeState): void => {
-        setWorkMode(next);
-        saveWorkMode(chatId, next);
-    };
-    const [customOpen, setCustomOpen] = React.useState(false);
-    const [customDraft, setCustomDraft] = React.useState('');
-    const openCustomEditor = (): void => {
-        setCustomDraft(workMode.kind === 'custom' ? workMode.text : '');
-        setCustomOpen(true);
-    };
-    const saveCustomEditor = (): void => {
-        const rule = customDraft.trim();
-        updateWorkMode(rule === '' ? { kind: 'normal' } : { kind: 'custom', text: rule });
-        setCustomOpen(false);
-    };
     /**
      * 输入框的编程接口（ComposerEditor 暴露的 handle）：插入 chip / 纯文本、聚焦、取文本。
      *
@@ -1470,9 +1442,8 @@ function Composer({
             // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
             skill,
         }));
-        // `/loop:<策略>`：宿主驱动的 while 循环（敲 `/loo` 就命中）；命令是纯文本，不是技能 chip
-        const loopItems = loopSlashItems(slashQuery, fuzzyMatch);
-        return [...skillItems.filter((item) => fuzzyMatch(slashQuery, item.match)), ...loopItems];
+        // `/loop:` 命令候选已随「loop 是状态不是指令」的实验移除（切模式走底栏 LoopModeChip）
+        return skillItems.filter((item) => fuzzyMatch(slashQuery, item.match));
     }, [slashQuery, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     const slashListRef = React.useRef<HTMLUListElement | null>(null);
@@ -1514,14 +1485,6 @@ function Composer({
             } else draft.setText(text);
             return;
         }
-        // `/loop:<策略> ` 是普通文本命令（不是技能 chip）：删掉末尾查询后插文本，用户接着写任务
-        const loop = /^\/loop:([a-z0-9-]+)\s*$/.exec(text);
-        if (loop !== null) {
-            if (editor !== null) {
-                editor.insertText(text, options.replace === true ? slashTokenLength : 0);
-            } else draft.setText(text);
-            return;
-        }
         if (options.replace === true && editor !== null) editor.clear();
         if (editor !== null) editor.insertText(text);
         else draft.setText(text);
@@ -1553,11 +1516,9 @@ function Composer({
         // 空正文 + 有附件是合法的（贴一张图什么都不打）
         if (text === '' && attachments.refs === undefined) return;
         setSubmitting(true);
-        // 工作方式拼正文（普通原样 / 技能置顶 `/skill:` / 自定义贴文末）；草稿比对的仍是用户原文
-        const outgoing = applyWorkMode(workMode, text);
         // 发送成功才清草稿与附件；失败两者都留着（用户能重发，不用重新贴一遍）
         void conversation
-            .send(outgoing, attachments.refs)
+            .send(text, attachments.refs)
             .then(() => {
                 draft.clearIfMatches(text);
                 attachments.clear();
@@ -1805,45 +1766,17 @@ function Composer({
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
                     <InputGroupAddon align="block-end" className="gap-1 pr-1.5 pb-1">
                         <div className="flex w-full flex-wrap items-center gap-1">
-                            <WorkModeChip
-                                value={workMode}
-                                skills={skills}
-                                onChange={updateWorkMode}
-                                onEditCustom={openCustomEditor}
+                            <LoopModeChip
+                                value={loop}
+                                onChange={(mode) => {
+                                    void conversation.setLoopMode(mode).catch(() => undefined);
+                                }}
                             />
                             {extras}
                         </div>
                     </InputGroupAddon>
                 </InputGroup>
             </div>
-            <Dialog
-                open={customOpen}
-                onOpenChange={(open) => {
-                    if (!open) setCustomOpen(false);
-                }}
-            >
-                <DialogContent className="sm:max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>自定义工作规范</DialogTitle>
-                        <DialogDescription>
-                            这段文字会接在你发的消息后面交给模型当工作规范（分步、判据、退回规则……）。留空保存 = 普通对话。
-                        </DialogDescription>
-                    </DialogHeader>
-                    <Textarea
-                        value={customDraft}
-                        onChange={(event) => setCustomDraft(event.target.value)}
-                        rows={8}
-                        placeholder="例：每轮只做一步……"
-                        className="min-h-32 text-xs"
-                    />
-                    <DialogFooter>
-                        <Button variant="ghost" onClick={() => setCustomOpen(false)}>
-                            取消
-                        </Button>
-                        <Button onClick={saveCustomEditor}>保存</Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
         </div>
     );
 }
@@ -2208,6 +2141,7 @@ export function ShadcnSurface({
                 conversation={conversation}
                 chatId={targetId}
                 running={state.running}
+                loop={state.loop}
                 extras={composerExtras}
                 above={
                     <>

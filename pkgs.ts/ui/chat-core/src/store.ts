@@ -6,7 +6,7 @@ import type { AttachmentRef } from '@diy-agent/protocol';
 
 import type { ChatClient } from './client';
 import { applyEvent, emptyState, fromSnapshot, type ConversationState } from './reduce';
-import { DEFAULT_CAPABILITIES, type Capabilities, type Command } from './types';
+import { DEFAULT_CAPABILITIES, type Capabilities, type Command, type LoopMode } from './types';
 
 /** Error → 人能读的一句话（别把 "Error: ..." 前缀甩给用户） */
 function messageOf(error: unknown): string {
@@ -31,6 +31,8 @@ export interface ConversationModel {
         readonly source?: 'paste' | 'drop' | 'pick' | 'tool';
     }): Promise<AttachmentRef>;
     cancel(): void;
+    /** 切换房间对话模式（普通 / Loop）；切回普通 = 手工退出当前循环 */
+    setLoopMode(mode: LoopMode): Promise<void>;
     /** 只停某个成员（开会时用） */
     stop(botId?: string): void;
     /** 重拉快照（`limit` 缺省 = 服务端缺省的分页；`0` = 全量） */
@@ -196,6 +198,19 @@ export class ConversationStore implements ConversationModel {
 
     cancel = (): void => {
         void this.post({ kind: 'cancel' }).catch(() => undefined);
+    };
+
+    /** 切换对话模式：服务端改了会广播 `loop.mode` 事件（与快照同源），这里只发请求 */
+    setLoopMode = async (mode: LoopMode): Promise<void> => {
+        const client = this.client;
+        if (client.setLoopMode === undefined) throw new Error('当前后端不支持切换对话模式');
+        try {
+            await client.setLoopMode(this.entityId, mode);
+        } catch (error) {
+            const message = messageOf(error);
+            this.emit({ ...this.state, error: message });
+            throw new Error(message);
+        }
     };
 
     /** 只停某个成员（开会时用）；不传 = 停整个房间 */

@@ -340,4 +340,49 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(humanItems[0]!.target.recipients).toEqual([]);
         expect(humanItems[0]!.target.reason).toContain('已起循环');
     });
+
+    it('Loop 模式（房间状态）：切到 loop / 循环结束自动退回普通', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => loopReport({ status: 'blocked', summary: '完成' }),
+        });
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+
+        h.chat.setLoopMode('loop');
+        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false });
+        expect(h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'loop')).toBe(true);
+
+        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '任务');
+        expect(started.ok).toBe(true);
+        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, round: 1 });
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
+            15_000,
+        );
+        // 循环结束（blocked）= bot 自动退出 Loop 模式
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect(
+            h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'normal'),
+        ).toBe(true);
+    });
+
+    it('Loop 模式：手工切回普通 = 退出并停掉在跑的轮（loop-end exited）', async () => {
+        const h = makeChat({ hang: true });
+        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '任务');
+        expect(started.ok).toBe(true);
+        h.chat.setLoopMode('loop');
+        // 等这一轮真的开始跑再退（不然 cancel 打在空处）
+        await waitFor(() => h.chat.busy(), 5_000);
+        h.chat.setLoopMode('normal');
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        await waitFor(() => !h.chat.busy(), 10_000);
+        expect(notices(h, 'loop-end').some((item) => item.data.outcome === 'exited')).toBe(true);
+        // 已投出去的那一轮投递不会再挂着 pending；退出后不会再自己冒出新的一轮
+        const first = notices(h, 'loop')[0]!;
+        expect(
+            h.store.listDeliveries(h.spec.id).some((d) => d.state === 'pending' && d.messageId === first.id),
+        ).toBe(false);
+    });
 });

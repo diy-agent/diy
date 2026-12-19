@@ -5,7 +5,7 @@ import { normalizeAskRequest } from '@diy-agent/protocol';
 import type { BotProgress } from './progress';
 import type { ProgressStage } from './types';
 import type { TurnSettlement } from './timeline';
-import type { AnsweredAsk, AskRequest, Delivery, Item, StreamEvent } from './types';
+import type { AnsweredAsk, AskRequest, Delivery, Item, LoopState, StreamEvent } from './types';
 
 export interface ConversationState {
     items: Item[];
@@ -54,6 +54,8 @@ export interface ConversationState {
      * 否则「还在重试」会挂在一条已经失败的轮子下面，比不显示更误导。
      */
     retrying: Record<string, TurnRetryState>;
+    /** 房间对话模式（普通 / Loop）+ 当前循环轮次：输入框 chip 据此显示与切换 */
+    loop: LoopState;
 }
 
 /** 客户端版的重试事实（比协议事件多一个 `at` = 收到时刻，用来自走倒计时） */
@@ -79,6 +81,7 @@ export function emptyState(): ConversationState {
         turns: {},
         progress: {},
         retrying: {},
+        loop: { mode: 'normal', active: false },
     };
 }
 
@@ -135,6 +138,8 @@ export function applyEvent(state: ConversationState, event: StreamEvent): Conver
         }
         case 'running':
             return { ...state, speaking: event.botIds, running: event.botIds.length > 0 };
+        case 'loop.mode':
+            return { ...state, loop: event.state };
         case 'progress':
             return {
                 ...state,
@@ -326,6 +331,8 @@ export function fromSnapshot(snapshot: {
     totalItems?: number;
     /** 服务端只给了最近一截（`items` 不是从第一条开始） */
     truncated?: boolean;
+    /** 房间的 loop 模式状态（缺省 = 普通对话） */
+    loop?: LoopState;
 }): ConversationState {
     // 同 id 只留最新一条（append-only 更新：重跑的 item 会以新 seq 再写一遍）
     const latest = new Map<string, Item>();
@@ -409,5 +416,6 @@ export function fromSnapshot(snapshot: {
         ),
         // 重试更是一次性宣告：刷新后要么它还活着（下一次 retry 事件会到）、要么已经结束
         retrying: {},
+        loop: snapshot.loop ?? { mode: 'normal', active: false },
     };
 }

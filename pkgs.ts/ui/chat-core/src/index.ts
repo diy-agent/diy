@@ -91,6 +91,8 @@ export {
     type Chat,
     type Item,
     type JobNotice,
+    type LoopMode,
+    type LoopState,
     type ProgressStage,
     type Snapshot,
     type StreamEvent,

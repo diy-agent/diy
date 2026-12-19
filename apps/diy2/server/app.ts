@@ -2616,6 +2616,8 @@ export async function createDiy2App(opts: {
                         // 跑过的每一轮的结算事实（落盘那份）：刷新后结算行靠它。
                         // 与上面那个分工：`runningTurns` 只含在跑的，这个是历史全量。
                         turnSettlements: actor.turnSettlements(),
+                        // 房间的对话模式（普通 / Loop）：切换 / 刷新后输入框 chip 靠它恢复
+                        loop: actor.loopState(),
                     };
                 },
                 wait: async ({ input }) => {
@@ -2651,6 +2653,25 @@ export async function createDiy2App(opts: {
                             loopMatch[2]!.trim(),
                             // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
                             input.text.trim(),
+                        );
+                        if (!started.ok)
+                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                        return { ok: true };
+                    }
+                    // Loop 模式（房间状态，不是命令）：切到 loop 后，人发一条消息 = 按策略起循环。
+                    // 已有循环在跑时新任务接管（先手工退出旧的）；空正文（只发附件）仍走普通对话。
+                    if (actor.loopState().mode === 'loop' && input.text.trim() !== '') {
+                        const bot = actor.bot();
+                        if (bot === undefined)
+                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
+                        const task = input.text.trim();
+                        if (actor.loopState().active) actor.exitLoop('被新任务接管');
+                        const started = await actor.startLoop(
+                            bot.id,
+                            'dev-review',
+                            task,
+                            task,
+                            '已进入 Loop 模式（按任务起循环）',
                         );
                         if (!started.ok)
                             throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
@@ -2697,6 +2718,13 @@ export async function createDiy2App(opts: {
                         ...(input.botId === undefined ? {} : { botId: input.botId }),
                     });
                     return { ok: true };
+                },
+                /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
+                setLoopMode: async ({ input }) => {
+                    const actor = requireBot(input.id);
+                    const result = actor.setLoopMode(input.mode);
+                    if (!result.ok) throw new Error(result.error, { cause: { code: 'chat/loop-mode-failed' } });
+                    return { ok: true, loop: actor.loopState() };
                 },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
                 /**
