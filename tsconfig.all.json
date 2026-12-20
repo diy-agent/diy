@@ -56,6 +56,9 @@
       "path": "pkgs.ts/agent/agent-runtime"
     },
     {
+      "path": "pkgs.ts/agent/agui-compat"
+    },
+    {
       "path": "pkgs.ts/agent/agent-client"
     },
     {

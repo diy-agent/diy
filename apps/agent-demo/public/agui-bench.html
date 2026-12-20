@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>AG-UI 试验台 · agent-demo</title>
+        <style>
+            :root {
+                color-scheme: dark;
+                --bg: #0b0d12;
+                --panel: #141822;
+                --line: #232a38;
+                --text: #dbe3f0;
+                --muted: #7d8aa3;
+                --accent: #6366f1;
+                --ok: #34d399;
+                --warn: #fbbf24;
+                --err: #f87171;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: var(--bg);
+                color: var(--text);
+                font:
+                    14px/1.5 -apple-system,
+                    'PingFang SC',
+                    sans-serif;
+            }
+            header {
+                display: flex;
+                gap: 12px;
+                align-items: center;
+                padding: 10px 16px;
+                border-bottom: 1px solid var(--line);
+            }
+            header h1 {
+                font-size: 15px;
+                margin: 0;
+                font-weight: 600;
+            }
+            header input {
+                background: var(--panel);
+                color: var(--text);
+                border: 1px solid var(--line);
+                border-radius: 6px;
+                padding: 4px 8px;
+                width: 220px;
+            }
+            header .note {
+                color: var(--muted);
+                font-size: 12px;
+            }
+            main {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) 380px;
+                height: calc(100vh - 46px);
+            }
+            #chat {
+                display: flex;
+                flex-direction: column;
+                min-width: 0;
+            }
+            #timeline {
+                flex: 1;
+                overflow: auto;
+                padding: 16px;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            #composer {
+                display: flex;
+                gap: 8px;
+                padding: 12px 16px;
+                border-top: 1px solid var(--line);
+            }
+            #composer textarea {
+                flex: 1;
+                resize: none;
+                height: 60px;
+                background: var(--panel);
+                color: var(--text);
+                border: 1px solid var(--line);
+                border-radius: 8px;
+                padding: 8px;
+                font: inherit;
+            }
+            #composer button {
+                width: 96px;
+                background: var(--accent);
+                color: white;
+                border: 0;
+                border-radius: 8px;
+                cursor: pointer;
+                font: inherit;
+            }
+            #composer button:disabled {
+                opacity: 0.5;
+                cursor: default;
+            }
+            #raw {
+                border-left: 1px solid var(--line);
+                overflow: auto;
+                padding: 10px 12px;
+                font:
+                    12px/1.45 ui-monospace,
+                    SFMono-Regular,
+                    Menlo,
+                    monospace;
+                background: #0d1017;
+            }
+            #raw .ev {
+                border-bottom: 1px solid #161b26;
+                padding: 2px 0;
+                word-break: break-all;
+            }
+            #raw .t {
+                color: var(--muted);
+            }
+            .row {
+                padding: 8px 10px;
+                border: 1px solid var(--line);
+                border-radius: 8px;
+                background: var(--panel);
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            .row.user {
+                align-self: flex-end;
+                max-width: 80%;
+                background: #1c2440;
+                border-color: #2a3558;
+            }
+            .row.assistant {
+                max-width: 92%;
+            }
+            .row.status {
+                color: var(--muted);
+                font-size: 12px;
+                background: transparent;
+                border-style: dashed;
+            }
+            .row.error {
+                color: var(--err);
+                border-color: #5b2323;
+                background: #2a1414;
+            }
+            .row.tool {
+                border-color: #2f3a52;
+            }
+            .row.tool .name {
+                color: var(--accent);
+                font-weight: 600;
+            }
+            .row.tool pre {
+                margin: 4px 0 0;
+                white-space: pre-wrap;
+                word-break: break-all;
+                color: var(--muted);
+            }
+            .row.reasoning {
+                color: var(--muted);
+                border-style: dashed;
+            }
+            .row.activity {
+                border-color: #3b2f57;
+            }
+            .row.custom {
+                color: var(--warn);
+                border-color: #3d3524;
+            }
+            .row pre {
+                margin: 4px 0 0;
+                font:
+                    12px/1.4 ui-monospace,
+                    Menlo,
+                    monospace;
+                white-space: pre-wrap;
+                word-break: break-all;
+            }
+            .badge {
+                display: inline-block;
+                padding: 0 6px;
+                border-radius: 4px;
+                background: #22283a;
+                color: var(--muted);
+                font-size: 11px;
+                margin-bottom: 4px;
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <h1>AG-UI 试验台</h1>
+            <label class="note">threadId <input id="thread" value="default/agui-bench" /></label>
+            <span class="note"
+                >POST /agui（AG-UI 1.0 HTTP+SSE 标准 binding）· 与 /api/agent（diy 原协议）共用同一条 runtime</span
+            >
+        </header>
+        <main>
+            <section id="chat">
+                <div id="timeline"></div>
+                <div id="composer">
+                    <textarea id="input" placeholder="发一条消息（Enter 发送，Shift+Enter 换行）"></textarea>
+                    <button id="send">发送</button>
+                </div>
+            </section>
+            <aside id="raw"></aside>
+        </main>
+        <script type="module">
+            const $ = (sel) => document.querySelector(sel);
+            const timeline = $('#timeline');
+            const raw = $('#raw');
+            const input = $('#input');
+            const sendBtn = $('#send');
+            const threadInput = $('#thread');
+
+            /** AG-UI 会话历史（RunAgentInput.messages） */
+            const history = [];
+            let busy = false;
+            let t0 = 0;
+
+            const uid = (p) => p + '-' + Math.random().toString(36).slice(2, 10);
+            const el = (cls, html) => {
+                const div = document.createElement('div');
+                div.className = 'row ' + cls;
+                div.innerHTML = html;
+                timeline.appendChild(div);
+                timeline.scrollTop = timeline.scrollHeight;
+                return div;
+            };
+            const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+            const jsonBlock = (v) => '<pre>' + esc(JSON.stringify(v, null, 2)) + '</pre>';
+
+            /** messageId → { node, text }（TEXT_MESSAGE_START 建，CONTENT 追，END 收） */
+            const messages = new Map();
+            /** toolCallId → node */
+            const tools = new Map();
+
+            function onEvent(ev, latency) {
+                const line = document.createElement('div');
+                line.className = 'ev';
+                const payload = { ...ev };
+                delete payload.type;
+                delete payload.timestamp;
+                line.innerHTML =
+                    '<span class="t">+' +
+                    String(Math.round(latency)) +
+                    'ms</span> <b>' +
+                    esc(ev.type) +
+                    '</b> ' +
+                    esc(JSON.stringify(payload).slice(0, 400));
+                raw.appendChild(line);
+                raw.scrollTop = raw.scrollHeight;
+
+                switch (ev.type) {
+                    case 'RUN_STARTED':
+                        el('status', '▶ RUN_STARTED · runId=' + esc(ev.runId));
+                        break;
+                    case 'TEXT_MESSAGE_START': {
+                        const node = el('assistant', '');
+                        const badge = document.createElement('span');
+                        badge.className = 'badge';
+                        badge.textContent = 'assistant';
+                        node.appendChild(badge);
+                        const body = document.createElement('div');
+                        node.appendChild(body);
+                        messages.set(ev.messageId, { node, body, text: '' });
+                        break;
+                    }
+                    case 'TEXT_MESSAGE_CONTENT': {
+                        const m = messages.get(ev.messageId);
+                        if (m) {
+                            m.text += ev.delta;
+                            m.body.textContent = m.text;
+                        }
+                        break;
+                    }
+                    case 'TEXT_MESSAGE_END': {
+                        const m = messages.get(ev.messageId);
+                        if (m) history.push({ id: ev.messageId, role: 'assistant', content: m.text });
+                        break;
+                    }
+                    case 'REASONING_START':
+                        messages.set('reasoning:' + ev.messageId, {
+                            node: el('reasoning', '<span class="badge">reasoning</span>'),
+                            body: null,
+                            text: '',
+                        });
+                        break;
+                    case 'REASONING_MESSAGE_CONTENT': {
+                        const m = messages.get('reasoning:' + ev.messageId);
+                        if (m) {
+                            m.text += ev.delta;
+                            m.node.textContent = '思考：' + m.text.slice(0, 300);
+                        }
+                        break;
+                    }
+                    case 'TOOL_CALL_START': {
+                        const node = el('tool', '<div class="name">工具 ' + esc(ev.toolCallName) + '</div><pre></pre>');
+                        tools.set(ev.toolCallId, { node, pre: node.querySelector('pre'), args: '' });
+                        break;
+                    }
+                    case 'TOOL_CALL_ARGS': {
+                        const t = tools.get(ev.toolCallId);
+                        if (t) {
+                            t.args += ev.delta;
+                            t.pre.textContent = 'args: ' + t.args;
+                        }
+                        break;
+                    }
+                    case 'TOOL_CALL_RESULT': {
+                        const t = tools.get(ev.toolCallId);
+                        if (t) {
+                            t.pre.textContent += '\nresult: ' + String(ev.content).slice(0, 600);
+                        }
+                        break;
+                    }
+                    case 'STATE_SNAPSHOT':
+                        el('status', 'STATE_SNAPSHOT' + jsonBlock(ev.snapshot));
+                        break;
+                    case 'ACTIVITY_SNAPSHOT':
+                        el(
+                            'activity',
+                            '<span class="badge">activity · ' +
+                                esc(ev.activityType) +
+                                '</span>' +
+                                jsonBlock(ev.content),
+                        );
+                        break;
+                    case 'CUSTOM':
+                        el('custom', '<span class="badge">CUSTOM · ' + esc(ev.name) + '</span>' + jsonBlock(ev.value));
+                        break;
+                    case 'RUN_FINISHED':
+                        el(
+                            'status',
+                            '✔ RUN_FINISHED · ' +
+                                esc(JSON.stringify(ev.outcome ?? {})) +
+                                (ev.usage ? ' · usage=' + esc(JSON.stringify(ev.usage)) : ''),
+                        );
+                        break;
+                    case 'RUN_ERROR':
+                        el('error', '✘ RUN_ERROR · ' + esc(ev.message));
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            async function send(text) {
+                if (busy || text.trim() === '') return;
+                busy = true;
+                sendBtn.disabled = true;
+                const threadId = threadInput.value.trim() || 'default/agui-bench';
+                const runId = uid('run');
+                const userMsg = { id: uid('m'), role: 'user', content: text };
+                history.push(userMsg);
+                el('user', esc(text));
+
+                const body = { threadId, runId, protocolVersion: '1.0', messages: history };
+                t0 = performance.now();
+                try {
+                    const res = await fetch('/agui', {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(body),
+                    });
+                    if (!res.ok) {
+                        const payload = await res.json().catch(() => ({ error: res.statusText }));
+                        el('error', 'HTTP ' + res.status + ' · ' + esc(payload.error ?? ''));
+                        history.pop();
+                        return;
+                    }
+                    const reader = res.body.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = '';
+                    for (;;) {
+                        const { value, done } = await reader.read();
+                        if (done) break;
+                        buffer += decoder.decode(value, { stream: true });
+                        let cut;
+                        while ((cut = buffer.indexOf('\n\n')) !== -1) {
+                            const frame = buffer.slice(0, cut);
+                            buffer = buffer.slice(cut + 2);
+                            for (const line of frame.split('\n')) {
+                                if (!line.startsWith('data: ')) continue;
+                                try {
+                                    onEvent(JSON.parse(line.slice(6)), performance.now() - t0);
+                                } catch {
+                                    // 非 AG-UI 帧（不该出现）：忽略
+                                }
+                            }
+                        }
+                    }
+                } catch (error) {
+                    el('error', '请求失败 · ' + esc(error?.message ?? error));
+                } finally {
+                    busy = false;
+                    sendBtn.disabled = false;
+                }
+            }
+
+            sendBtn.addEventListener('click', () => {
+                const text = input.value;
+                input.value = '';
+                void send(text);
+            });
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendBtn.click();
+                }
+            });
+        </script>
+    </body>
+</html>
