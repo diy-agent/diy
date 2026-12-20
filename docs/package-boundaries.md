@@ -59,7 +59,7 @@ shared/run-view.ts（renderer 用）
 |---|---|---|---|
 | **规范** | 本文档 | 编码/评审 | 人会忘 |
 | **图分析** | `scripts/check-renderer-boundary.mjs` | `./sha.sh check`（秒级）| 动态 `import()` |
-| **构建拦截** | `apps/diy-app/vite.renderer.config.ts` 的 `browserSafe` 插件 | build | 几乎不能 |
+| **构建拦截** | （旧 `apps/diy-app/vite.renderer.config.ts` 的 `browserSafe` 插件已随 diy-app 清理） | build | — |
 
 **两层都要**：插件依赖 Vite 的解析行为（版本 / 插件顺序会变），脚本是纯静态、稳定。
 反过来说，脚本测不到的动态 import 由插件兜底。

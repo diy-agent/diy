@@ -5,7 +5,7 @@
 
 ## check — 提交前唯一检查
 
-`./sha.sh check` 串起：
+`./sha.sh check`（`all` 全量 / `std` 规范类 / `fast` 快速）串起：
 
 1. `tsc -b tsconfig.all.json --noEmit`
 2. oxlint
@@ -25,9 +25,8 @@
 
 ## test
 
-- `./sha.sh test` 全仓 · `./sha.sh test-unit` 快测（不起 Electron）。
-- 意图测试：`apps/diy-app/sha.sh test-intent [片段...]` —— 位置参数**过滤文件**（短名补 `tests/cli.intent.` 前缀，如 `test-intent ui-find`；带 `/` 或 `.test.ts` 原样传），无参才全量。
-- 需求契约 = 意图测试：`apps/diy-app/tests/cli.intent.*.test.ts` + `diy-template` / `diy-talk` / `diy-flow` 的 `tests/intent.*`。
+- `./sha.sh test all` 全仓 · `unit` 只跑单测（`test-unit` 别名）· `pkg <名>` 指定 workspace · `related [文件]` 受影响切片（不带组只打印用法）。
+- 旧 `apps/diy-app`（diy-app / diy-talk / diy-flow）已清理，相关 intent 测试不再跑；tests/ 下的 intent 用例以各包自行声明为准。
 
 ## sync — 新开 worktree 第一件事
 
@@ -36,7 +35,7 @@
 - **装依赖走 bun**（2026-11-28 起，##44）：本机实测清空 `node_modules` 重装 4.5s（npm 45s）、幂等重跑 0.34s（npm 5.9s），且 bun 的 hoisted 布局与 npm 一致，`scripts/check-sync.mjs` 那套读 `package-lock.json` 的判据不用改。没装 bun 的机器回落 `npm i --workspaces --include-workspace-root`。
 - 历史坑（npm 时代）：`--include-workspace-root` **不能省** —— 光 `npm i --workspaces` 只装 workspace、漏装根 `package.json` 依赖（`remark-gfm` 等），干净 worktree 上必现 build 解析失败。bun 按 workspaces 装且根依赖一起装，不存在这个问题。
 - 两份 lock 并存：`bun.lock`（主用）+ `package-lock.json`（npm 兜底）；stamp 哈希把两份都算进去，改哪份都会触发重装。
-- **不再投影真配置**（2026-11-23 起）：`~/.diy` 的 4 份（`model.yaml` / `context.yaml` / `personas.yaml` / `providers.custom.yaml`）是真源，各 app 直读。以前投影到 `build/<variant>/home/` 的副本已取消（N 份含 key 的副本 + 与产物树混住）。seed 只种示例数据。
+- **真配置投影**：`./sha.sh sync` 把 `~/.diy2` 的 `model.yaml` / `personas.yaml` / `providers.custom.yaml` / `data/models.dev.json` 投影进 `run/<app>/<label>/`（`scripts/seed-run-home.sh`；源缺省 `~/.diy2`，`DIY_SYNC_HOME_SRC` 可覆盖，`DIY_SYNC_HOME=0` 关）。seed 只种示例数据。
 
 ## sync-gate — 入口自动过闸（`scripts/check-sync.mjs`）
 
@@ -49,7 +48,7 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 - `require('electron')` 时二进制缺就在**当时进程里**下载、**无超时**：症状＝静默卡死数分钟、CPU 0%，日志看着像「在跑」。
 - `dist` 是**悬空软链**（store 被缓存清理工具删）时更糟：自带 `install.js` 直接失败 `failed to create destination …: File exists`，并误导「删掉 node_modules/electron」，**不会自己重下**。
 - 布局收口在 `scripts/ensure-electron.mjs`：全机一份 store + worktree 的 `dist` 只留软链 + 补 `path.txt`。
-- 跑点：`sync-deps` 末尾自动跑且**不联网**；`apps/diy-app/sha.sh` 的 `lab|test-intent|start` 起 Electron 前硬校验；**CLI 两条入口**（`diy.sh` / `bin/diy`）先过 `scripts/ensure-electron-if-needed.sh`（纯 bash 快检，就绪零 node 开销）—— CLI 顶层 `import electronPath from "electron"`，**每条命令**都经它。
+- 跑点：`sync-deps` 末尾自动跑且**不联网**；旧 `apps/diy-app` 的校验入口已随 diy1 清理。
 - **缓存里明明有 zip 却重下**：`@electron/get` 缓存键 = 下载 URL 目录的 sha256；`~/.npmrc` 的 `electron_mirror` 只在 npm 上下文生效（运行时直接 node 没有 `npm_config_electron_mirror`）⇒ 走 GitHub 键必 miss。`ensure-electron` 显式读 npmrc 把镜像传下去，键才与 npm 安装时一致。
 - **发行 CLI 不走惰性下载**（##478）：`diy2` 用 `scripts/electron-bootstrap.mjs` 自己收口 —— 每个阶段先打印、镜像**并发探测**（各 3s 超时，逐个 ✓/✗ + 毫秒）、选**最快**的源、下载带百分比/速度/ETA、sha256 校验、解压心跳（静默 ≤ 2s）。`scripts/ensure-electron.mjs` 与它共用同一份探测/下载实现。
 - 开关 / store 位置详见脚本头注。
@@ -67,18 +66,16 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
    （当前：`pkgs.ts/model/catalog` 的假日表）。
    生成物有更新会提示一起提交；离线可用 `--skip-gen`。
 2. **build-pkgs**：先编能力包 `dist/`（apps 的 build 读它）。
-3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`（diy-app = electron-builder，
-   产物在 `apps/diy-app/release/`）；没有 `dist()` 但声明了 `build()` 的至少 build（diy2 =
-   `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传（如 electron-builder `--mac`）。
+3. **app dist**：`apps/*` 里声明了 `dist()` 的跑 `sha.sh dist`；没有 `dist()` 但声明了 `build()` 的至少 build（diy2 = `build/prod/`）。`--app` 可只打一个；`--` 之后的参数原样透传。
 
 它只打包、不上传；上传仍走 `./sha.sh publish` / app 的 `npm-publish-app.mjs`。
 
 ## publish — npm（`@diy-agent` scope）
 
-- 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用）：`diy-rpc` / `diy-ui` / session / session-store-jsonl / workbench / workbench-ui / model-catalog / model-config-page / llm-provider / bot / workbench-plugin / dev-paths（应用不在这个清单里，见下面 app publish）。
+- 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
 - **改版本**：`./sha.sh release status`（本地 vs registry）/ `release bump patch|minor|major [--only a,b] [--set 包=版本]`（改包版本 + 同步内部依赖范围 + `package-lock.json` + sync 印记；**不提交、不发包**）——见 `scripts/release.mjs`。
 - 能力包 publish = `tsc -p tsconfig.build.json` + `scripts/npm-publish.mjs`：在 `dist/` 生成发行版 `package.json`（`exports` 指 `*.js` + `.d.ts`）→ `npm publish dist`。**产物目录只有 `build/` 与 `dist/` 两种**（2026-11-15 起老包的 `lib/` 也迁完了；`.gitignore` 不再拦 `lib/`，落错地方会以未跟踪文件露出来）。
-- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；`apps/chat` 已在 #478 删除，现在是 `apps/diy-app`）。
+- app publish = `node scripts/npm-publish-app.mjs apps/<app>`：把 `bin/` + `build/prod/` 组装到 `dist/` → `npm publish dist`（产物根固定 `build/prod`；现行 app 是 `apps/diy2` / `apps/agent-demo`，旧 `apps/diy-app` 已清理）。
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
 - **仓内依赖改写**：仓内写 `*` / `workspace:*`，发布时统一改成 `^${仓内版本}`（唯一实现在 `scripts/npm-publish-common.mjs`）。不改写就会装回旧版 —— ##478 之前出过事：chat-page（当时还存在）依赖 `ui: ^0.1.0` 而 ui 已是 0.2.0，用户装到的是旧 ui。
 - **可重复跑**：发布前 `npm view <name>@<version>` 探一下，已存在就跳过（npm 不允许重发同版本），部分失败后直接重跑整条即可。
@@ -87,10 +84,9 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 ## 单包动作
 
-`apps/diy-app/sha.sh lab|build|test|cli` —— 只动这一个包。
+`apps/diy2/sha.sh` 单包动作（dev / staging / build / test…）—— 只动这一个包。
 
 ## 其他
 
-- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（取值见 `diy getAppInfo`）。
-- 环境变量 → provider 导入候选（只列不写；UI 模型页提示条 / `diy llmConfig scanEnv|importEnv`）→ `apps/diy-app/src/main/core/model-import.ts`。
-- 破坏性操作的应用内二次确认走 `renderer_solid/components/ConfirmDialog.tsx`；**禁用原生 `window.confirm`**（窗口级模态：卡住整个渲染进程，且非 DOM 节点 —— 自动化点不到）。
+- 真实 UI 验证走 CDP：`playwright-cli attach --cdp=…`（端口/数据根看 `diy2 home` / `diy2 port`）。
+- 破坏性操作的应用内二次确认走 `@diy-agent/ui-shadcn` 的 Dialog 组合件（不再手写 / 不用原生 dialog）；**禁用原生 `window.confirm`**（窗口级模态：卡住整个渲染进程，且非 DOM 节点 —— 自动化点不到）。

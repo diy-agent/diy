@@ -123,7 +123,7 @@
 | `dev` 的 React UI（`pkgs/dev-ui`） | ✅ 已迁移并作为默认界面；老手写 DOM 入口已删 |
 | `dev` 的 `/ping` + 注册表回填 + CDP 端口 0 + 数据根级单实例 | ✅ 已落地 |
 | `dev` 的 h2c RPC 端口（`port` 字段） | ⏳ 未做；`page:invoke` 仍只走 Electron IPC，`diy remote` 还不能把 dev 当远端操作 |
-| `diy-app`（44k 行 SolidJS） | 🔒 **冻结**，不重写；等自然大改时再谈 |
+| 旧 `diy-app`（44k 行 SolidJS） | 🗑 已清理（2026-12，diy1 移除） |
 | `diy2`（`apps/chat`） | ✅ ##526 已换 React 19 + shadcn 组件（`chat-page/src/renderer-react.tsx`，CDP 判据 1–6 全过） |
 | diy2 的 renderer 版本冗余 | ✅ 已删裸 DOM / diyui 两版；`@diy-agent/ui` 依赖一并去掉，三个宿主（chat / minimal / web）都指向 `renderer-react` |
 | diy2 的 tailwind 构建 | ✅ 走 `@tailwindcss/vite`（`apps/diy2/vite.config.ts`），2026-11-28 删掉无调用点的 `@tailwindcss/cli` |

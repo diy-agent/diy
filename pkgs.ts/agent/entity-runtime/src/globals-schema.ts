@@ -210,7 +210,7 @@ export const AssembleGlobalsSchema = z.object({
      *
      * 为什么给**已解析值**而不是变体列表：让 agent 读到 `18888` 却不知道自己在哪个
      * 环境，就会把 production 的端口当成 lab 的。故条目带 `resolvedBy` / `variants`，
-     * 由它自己判断要不要追问（`diy facts get <claim> --in task:<uri>`）。
+     * 由它自己判断要不要追问（`diy2 facts get <路径>#<小节>`）。
      *
      * 为什么 claim 作 map 的 key 而不是数组里的 id 字段：`id` 可派生（= `subject#aspect`），
      * 数组形式每个元素都要重复一遍 subject 与 aspect，且引用起来要遍历。
@@ -230,14 +230,14 @@ export const AssembleGlobalsSchema = z.object({
             global: z
                 .record(z.string(), FactsCellSchema)
                 .optional()
-                .describe('设备级库（`~/.diy/knowledge/`）的已解析值；同名 claim 时项目库优先'),
+                .describe('设备级库（`~/.diy2/knowledge/`）的已解析值；同名 claim 时项目库优先'),
             project: z.record(z.string(), FactsCellSchema).optional().describe('项目级库的已解析值（跨任务共享）'),
             text: z.string().optional().describe('仅 `md-list` 算法：整份投影的 markdown 表（此时 task/project 缺席）'),
-            omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `diy facts status` 看还有哪些'),
+            omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `diy2 facts status` 看还有哪些'),
             omittedClaims: z
                 .array(z.string())
                 .optional()
-                .describe('被裁掉的 claim 采样（≤5 个）；用 `diy facts get <claim>` 取回全文'),
+                .describe('被裁掉的 claim 采样（≤5 个）；用 `diy2 facts get <路径>#<小节>` 取回全文'),
             overhead: z
                 .number()
                 .optional()

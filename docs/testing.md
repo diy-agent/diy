@@ -42,11 +42,11 @@
 |---|---|---|
 | 进程内 rpc（`createMemTransportPair` + `bindAppHandlers`） | 微秒级 | 默认。同进程直连生产实现 |
 | 长连 HTTP/2 rpc（`HttpClientBinding`） | ~1ms | 需要真 app 进程（`diy.ui.*` 要 renderer 在场） |
-| `./diy.sh` 子进程 | **0.68s**（冷启 2.7s） | 仅当被测对象**就是** CLI 进程（启动、退出码、stdio） |
+| `diy2` CLI 子进程 | **0.68s**（冷启 2.7s） | 仅当被测对象**就是** CLI 进程（启动、退出码、stdio） |
 | CDP `Input.dispatchMouseEvent` | 分钟级/文件 | 只留给 e2e（像素与命中测试） |
 
 同一批 34 条 persona 用例：CLI 子进程 137.7s → 进程内 rpc <1s。**慢的不是「意图测试」，是「每条断言起一个进程」。**
-按此表，旧的 `apps/diy-app/tests/cli.intent.*` 应逐步退役（当前 `./sha.sh test` 已不跑它们）。
+旧 `apps/diy-app/tests/cli.intent.*` 已随 diy-app 清理（不参与 `./sha.sh test`）。
 
 ---
 
@@ -111,8 +111,7 @@ apps/<app>/tests/
 ## 跑法
 
 ```bash
-./sha.sh test                        # 单元 + 意图（不含 e2e、不含旧 cli.intent）
-cd apps/diy-app && ./sha.sh test-e2e # E2E（需 DIY_VARIANT=test ./sha.sh build）
+./sha.sh test all                    # 全仓 vitest（unit / pkg / related 见 ./sha.sh test 用法）
 ```
 
 ## 别做的事

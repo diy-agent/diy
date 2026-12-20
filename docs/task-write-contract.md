@@ -1,7 +1,7 @@
 # 任务正文写入契约（`task edit` / `task create` / `task drafts set`）
 
 > 二次披露文档：`AGENTS.md::rule.task-write` 只留一行结论。
-> 契约原文以 `diy task edit --help` 为准（本文是索引与来由，不是权威）。
+> 契约原文以现行任务写入实现（`api.tasks.update` / `task.md` 写入契约）为准；旧 `diy task` 客户端已删（#73）——本文是索引与来由，不是权威。
 
 ## 一、任务文件头是权威（##322）
 
