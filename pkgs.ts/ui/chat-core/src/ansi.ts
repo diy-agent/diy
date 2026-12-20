@@ -124,9 +124,49 @@ function readExtended(parts: readonly number[], index: number): { color?: AnsiCo
     return { next: index + 2 };
 }
 
+/**
+ * SGR 参数串 → 数字序列。
+ *
+ * 支持分号形式（`1;31`）与冒号子参数形式（`38:2::255:0:0` / `38:5:196`，ITU T.416）：
+ * 冒号形式里 38/48 后的 color-space-id 位可能是空串，跳过它；其余带冒号的码只认首码。
+ */
+function sgrParts(params: string): number[] {
+    if (params === '') return [0];
+    const parts: number[] = [];
+    for (const token of params.split(';')) {
+        if (token === '') {
+            parts.push(0);
+            continue;
+        }
+        if (!token.includes(':')) {
+            parts.push(Number(token));
+            continue;
+        }
+        const subs = token.split(':');
+        const head = Number(subs[0]);
+        if (head !== 38 && head !== 48) {
+            parts.push(head);
+            continue;
+        }
+        parts.push(head);
+        const mode = subs[1];
+        if (mode === '5') {
+            parts.push(5, subs[2] === undefined || subs[2] === '' ? 0 : Number(subs[2]));
+        } else if (mode === '2') {
+            // `38:2::r:g:b`（含 color-space-id 空位）或 `38:2:0:r:g:b` → 取最后三个当 r/g/b
+            const rest = subs.slice(2).filter((sub) => sub !== '');
+            const rgb = rest.slice(-3).map((sub) => Number(sub));
+            parts.push(2, ...rgb);
+        } else {
+            parts.push(Number(mode ?? 0));
+        }
+    }
+    return parts;
+}
+
 /** 应用一条 SGR 参数串（`ESC[` 与 `m` 之间那段）到当前样式 */
 function applySgr(params: string, current: AnsiStyle): AnsiStyle {
-    const parts = params === '' ? [0] : params.split(';').map((p) => (p === '' ? 0 : Number(p)));
+    const parts = sgrParts(params);
     let style: AnsiStyle = { ...current };
     for (let i = 0; i < parts.length; i += 1) {
         const code = parts[i]!;

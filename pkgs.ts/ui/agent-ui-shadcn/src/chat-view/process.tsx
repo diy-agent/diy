@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
     Brain as BrainIcon,
+    CodeXml as CodeXmlIcon,
     ListTree as ListTreeIcon,
     Loader2,
     SquareTerminal as SquareTerminalIcon,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 
 import type { TimelinePart } from '@diy-agent/chat-core';
-import { factOf, fmtDuration, humanizeToolError, jobOf, parseBashHead, stripAnsi } from '@diy-agent/chat-core';
+import { factOf, fmtDuration, humanizeToolError, jobOf, parseBashHead } from '@diy-agent/chat-core';
 import {
     CodeBlock,
     CodeBlockContent,
@@ -29,11 +30,23 @@ import {
     TraceIcon,
     TraceLine,
     TraceTitle,
+    cn,
 } from '@diy-agent/ui-shadcn';
 
 import { CompactResultCard as SharedCompactResultCard } from '../compact-card';
 import { AnsiText } from './ansi';
-import { TOOL_STATUS, inputOf, intentOf, offloadedOf, outputOf, shortPath, stringify } from './format';
+import {
+    TOOL_STATUS,
+    bytesOfText,
+    inputOf,
+    intentOf,
+    linesOfText,
+    offloadedOf,
+    outputOf,
+    outputStatOf,
+    shortPath,
+    stringify,
+} from './format';
 import { useChatViewPorts } from './ports';
 import { toolTargetOf, type Run } from './shared';
 
@@ -180,8 +193,6 @@ export function ToolText({
     total,
     unit = '字',
     load,
-    live,
-    ansi,
 }: {
     label: string;
     text: string;
@@ -189,49 +200,13 @@ export function ToolText({
     total?: number;
     unit?: '字' | '行';
     load?: () => Promise<string>;
-    /** 工具还在跑：实时显示全文（不裁 120 字、不提供「取全文」），上限内滚动并跟底（u10） */
-    live?: boolean;
-    /** shell 输出：按 ANSI 控制序列渲染（u11） */
-    ansi?: boolean;
 }): ReactNode {
     const [full, setFull] = useState<string | undefined>(undefined);
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
     const [failedToLoad, setFailedToLoad] = useState(false);
-    const scrollRef = useRef<HTMLPreElement | null>(null);
-    /** 跟底：用户手动往上翻（不再贴底）时不强拉回底部 */
-    const stickRef = useRef(true);
-    useEffect(() => {
-        if (live !== true) return;
-        const el = scrollRef.current;
-        if (el === null || !stickRef.current) return;
-        el.scrollTop = el.scrollHeight;
-    }, [live, text]);
-    const body = (value: string): ReactNode => (ansi === true ? <AnsiText text={value} /> : value);
-    if (live === true) {
-        return (
-            <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
-                <CodeBlockHeader>
-                    <CodeBlockTitle>{label}</CodeBlockTitle>
-                </CodeBlockHeader>
-                <CodeBlockContent
-                    wrap
-                    className="max-h-64"
-                    ref={scrollRef}
-                    onScroll={(event) => {
-                        const el = event.currentTarget;
-                        stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-                    }}
-                >
-                    {body(text)}
-                </CodeBlockContent>
-            </CodeBlock>
-        );
-    }
-    // 预览用纯文本：ANSI 色码被切在 120 字中间会解析出残缺序列
-    const plain = ansi === true ? stripAnsi(text) : text;
-    const chars = total ?? plain.length;
-    const preview = plain.slice(0, PREVIEW_CHARS);
+    const chars = total ?? text.length;
+    const preview = text.slice(0, PREVIEW_CHARS);
     const more = chars > preview.length || load !== undefined;
     return (
         <CodeBlock size="sm" variant={failed === true ? 'destructive' : 'default'}>
@@ -239,7 +214,7 @@ export function ToolText({
                 <CodeBlockTitle>{label}</CodeBlockTitle>
             </CodeBlockHeader>
             <CodeBlockContent wrap className={open ? 'max-h-96' : undefined}>
-                {open ? body(full ?? text) : preview}
+                {open ? (full ?? text) : preview}
                 {more && (
                     <button
                         type="button"
@@ -269,9 +244,112 @@ export function ToolText({
     );
 }
 
-/** 工具行（图标 + 单行标题 + 展开 args/输出/附件/JobCard） */
+/**
+ * shell 输出正文：能拆 YAML 头就只留 body；历史裁过的（120 字 + 提示后缀）头拆不出闭合 → 先留空，
+ * 等点「加载全文」拿到原文再拆。否则终端里会直接吐出 `---\nok: true…` 那一堆头字段。
+ */
+function shellBodyOf(text: string): string {
+    const head = parseBashHead(text);
+    if (head !== undefined) return head.body;
+    if (text.startsWith('---\n') && text.includes('…（历史里只带前')) return '';
+    return text;
+}
+
+/**
+ * shell 卡片的终端式正文（u23）：`cwd$ 命令` + 输出（ANSI 渲染）+ 底部「输出 · 大小 / 行数」。
+ *
+ * 只在卡片展开后才挂载 —— 折叠态（只显示标题一行）不解析 ANSI（u21）。
+ */
+export function ShellTerm({
+    prompt,
+    command,
+    text,
+    live,
+    failed,
+    stat,
+    load,
+}: {
+    prompt: string;
+    command: string;
+    text: string;
+    live?: boolean;
+    failed?: boolean;
+    /** 底部统计（`输出 · 1KB / 17 行`）；失败时给错误标签 */
+    stat?: string;
+    /** 有 = 当前 text 只是预览，点「加载全文」按需取 */
+    load?: () => Promise<string>;
+}): ReactNode {
+    const [full, setFull] = useState<string | undefined>(undefined);
+    const [busy, setBusy] = useState(false);
+    const [failedToLoad, setFailedToLoad] = useState(false);
+    const scrollRef = useRef<HTMLPreElement | null>(null);
+    /** 跟底：用户手动往上翻（不再贴底）时不强拉回底部 */
+    const stickRef = useRef(true);
+    useEffect(() => {
+        if (live !== true) return;
+        const el = scrollRef.current;
+        if (el === null || !stickRef.current) return;
+        el.scrollTop = el.scrollHeight;
+    }, [live, text]);
+    return (
+        <div
+            data-slot="shell-term"
+            className={cn(
+                'my-1 min-w-0 overflow-hidden rounded-md border bg-muted/40 font-mono text-xs',
+                failed === true ? 'border-destructive/40' : 'border-border',
+            )}
+        >
+            <div className="px-2 pt-1.5 pb-1 whitespace-pre-wrap wrap-break-word">
+                <span className="select-none text-muted-foreground">{prompt}$ </span>
+                <span>{command}</span>
+            </div>
+            <pre
+                ref={scrollRef}
+                data-slot="shell-output"
+                onScroll={
+                    live === true
+                        ? (event) => {
+                              const el = event.currentTarget;
+                              stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+                          }
+                        : undefined
+                }
+                className={cn(
+                    'min-w-0 overflow-auto whitespace-pre-wrap wrap-break-word px-2 pb-1 text-foreground',
+                    live === true ? 'max-h-64' : 'max-h-96',
+                )}
+            >
+                <AnsiText text={shellBodyOf(full ?? text)} />
+            </pre>
+            <div className="flex items-center justify-between gap-2 border-t border-dashed border-border px-2 py-1 text-muted-foreground">
+                <span>{stat}</span>
+                {load !== undefined && full === undefined && (
+                    <button
+                        type="button"
+                        className="cursor-pointer underline-offset-2 hover:underline disabled:cursor-default"
+                        disabled={busy}
+                        onClick={() => {
+                            if (busy) return;
+                            setBusy(true);
+                            setFailedToLoad(false);
+                            void load()
+                                .then((loaded) => setFull(loaded))
+                                .catch(() => setFailedToLoad(true))
+                                .finally(() => setBusy(false));
+                        }}
+                    >
+                        {busy ? '加载中…' : failedToLoad ? '取全文失败，再点一次重试' : '加载全文'}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
+
+/** 工具行（统一卡片：工具名 + 分隔线 + 源码图标；点击展开内容，点源码图标看调用原文） */
 export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' }; live: boolean }): ReactNode {
     const ports = useChatViewPorts();
+    const [rawOpen, setRawOpen] = useState(false);
     const job = jobOf(tool);
     if (job !== undefined) {
         const JobCard = ports.JobCard;
@@ -284,10 +362,13 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
     const refs = tool.attachments;
     const hasAttachments = refs !== undefined && refs.length > 0;
     const readAttachment = ports.readAttachment;
-    const input = inputOf(tool.args);
     const isShell = tool.name === 'bash' || tool.name === 'pwsh';
     // 运行中（流式）的 shell 输出是命令原样 stdout，没有 YAML 头；此时别按「头 + 正文」去拆它
     const liveRunning = live && tool.state === 'running';
+    const argsRecord =
+        tool.args !== null && typeof tool.args === 'object' ? (tool.args as Record<string, unknown>) : undefined;
+    const command = typeof argsRecord?.command === 'string' ? argsRecord.command : undefined;
+    const input = isShell ? undefined : inputOf(tool.args);
     const shellText =
         typeof tool.result === 'string' ? tool.result : tool.output === undefined ? '' : tool.output.preview.head;
     const bash = isShell && !liveRunning ? parseBashHead(shellText) : undefined;
@@ -330,6 +411,14 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
         if (bash?.fields.killed === 'true') return '被杀';
         return undefined;
     })();
+    // 底部统计：offloaded 的 label 已是「输出 · 1KB / N 行」，其余当场数（u23）
+    const shellStat = (() => {
+        if (!isShell) return undefined;
+        if (output === undefined) return outputStatOf(0, 0);
+        if (output.failed) return output.label;
+        if (tool.output !== undefined) return output.label;
+        return outputStatOf(bytesOfText(output.text), linesOfText(output.text));
+    })();
     const shellHead = (
         <>
             {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
@@ -347,15 +436,64 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
             {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
-    if (input === undefined && output === undefined && !hasAttachments) {
-        return <Trace className="my-1">{head}</Trace>;
-    }
+    const sourceButton = (
+        <button
+            type="button"
+            aria-label="查看调用原文"
+            aria-expanded={rawOpen}
+            title="查看调用原文"
+            onClick={() => setRawOpen((open) => !open)}
+            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-expanded:text-foreground"
+        >
+            <CodeXmlIcon className="size-3.5" />
+        </button>
+    );
     const Attachments = ports.MessageAttachments;
     const loadToolOutput = ports.loadToolOutput;
+    const load = async (): Promise<string> => {
+        if (loadToolOutput === undefined) throw new Error('没有 loadToolOutput 端口');
+        return loadToolOutput({
+            id: tool.id,
+            ...(tool.output?.bytes === undefined ? {} : { bytes: tool.output.bytes }),
+        });
+    };
+    /** 当前显示的是否只是预览（历史裁过 / 外置的头尾预览）—— 只有这种才需要「加载全文」 */
+    const outputPartial = (() => {
+        if (output === undefined) return false;
+        if (output.text.includes('…（历史里只带前')) return true;
+        if (tool.output === undefined) return false;
+        return tool.output.preview.tail !== '' || tool.output.preview.head.endsWith('…');
+    })();
+    const shellPrompt = shellCwd ?? '~';
+    const shellBody =
+        isShell && (output !== undefined || command !== undefined) ? (
+            <ShellTerm
+                prompt={shellPrompt}
+                command={command ?? ''}
+                text={output?.text ?? ''}
+                live={liveRunning}
+                failed={failed || output?.failed === true}
+                {...(shellStat === undefined ? {} : { stat: shellStat })}
+                {...(outputPartial && !liveRunning ? { load } : {})}
+            />
+        ) : undefined;
     return (
         <Trace className="my-1">
-            <TraceCollapsible defaultOpen={failed || hasAttachments || liveRunning}>
-                <TraceCollapsibleTrigger>{head}</TraceCollapsibleTrigger>
+            <TraceCollapsible defaultOpen={failed || hasAttachments}>
+                <div className="flex w-full min-w-0 items-center gap-1">
+                    <TraceCollapsibleTrigger className="min-w-0 flex-1">{head}</TraceCollapsibleTrigger>
+                    {sourceButton}
+                </div>
+                {rawOpen && (
+                    <CodeBlock size="sm" className="mt-1">
+                        <CodeBlockHeader>
+                            <CodeBlockTitle>调用原文</CodeBlockTitle>
+                        </CodeBlockHeader>
+                        <CodeBlockContent wrap className="max-h-48">
+                            {tool.args === undefined ? '（无参数）' : stringify(tool.args)}
+                        </CodeBlockContent>
+                    </CodeBlock>
+                )}
                 <TraceCollapsibleContent>
                     {hasAttachments && Attachments !== undefined && (
                         <Attachments
@@ -363,41 +501,32 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
                             {...(readAttachment === undefined ? {} : { read: readAttachment })}
                         />
                     )}
-                    {input !== undefined && (
-                        <CodeBlock size="sm" className="mb-1.5">
-                            <CodeBlockHeader>
-                                <CodeBlockTitle>{input.label}</CodeBlockTitle>
-                            </CodeBlockHeader>
-                            <CodeBlockContent wrap className="max-h-48">
-                                {input.text}
-                            </CodeBlockContent>
-                        </CodeBlock>
-                    )}
-                    {output !== undefined && (
-                        <ToolText
-                            label={output.label}
-                            text={output.text}
-                            failed={failed || output.failed}
-                            live={liveRunning}
-                            ansi={isShell}
-                            {...(tool.output === undefined ? {} : { total: tool.output.lines, unit: '行' as const })}
-                            {...(tool.output === undefined && tool.result === undefined
-                                ? {}
-                                : liveRunning
-                                  ? {}
-                                  : {
-                                        load: async () => {
-                                            if (loadToolOutput === undefined)
-                                                throw new Error('没有 loadToolOutput 端口');
-                                            return loadToolOutput({
-                                                id: tool.id,
-                                                ...(tool.output?.bytes === undefined
-                                                    ? {}
-                                                    : { bytes: tool.output.bytes }),
-                                            });
-                                        },
-                                    })}
-                        />
+                    {isShell ? (
+                        shellBody
+                    ) : (
+                        <>
+                            {input !== undefined && (
+                                <CodeBlock size="sm" className="mb-1.5">
+                                    <CodeBlockHeader>
+                                        <CodeBlockTitle>{input.label}</CodeBlockTitle>
+                                    </CodeBlockHeader>
+                                    <CodeBlockContent wrap className="max-h-48">
+                                        {input.text}
+                                    </CodeBlockContent>
+                                </CodeBlock>
+                            )}
+                            {output !== undefined && (
+                                <ToolText
+                                    label={output.label}
+                                    text={output.text}
+                                    failed={failed || output.failed}
+                                    {...(tool.output === undefined
+                                        ? {}
+                                        : { total: tool.output.lines, unit: '行' as const })}
+                                    {...(outputPartial ? { load } : {})}
+                                />
+                            )}
+                        </>
                     )}
                 </TraceCollapsibleContent>
             </TraceCollapsible>

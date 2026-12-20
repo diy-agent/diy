@@ -57,6 +57,53 @@ const STREAM_FOLD_MARKER = '…（更早输出已折叠）\n';
 /** 思考条目的 id：与正文段落同段号，`closeSegment` 靠它一起收口 */
 const reasoningIdOf = (messageId: string, segment: number): string => `reason-${messageId}-${String(segment)}`;
 
+/**
+ * 从 `cut` 截掉头部时的起点：挪到安全边界（复审建议）。
+ *
+ * 两个坑：① UTF-16 代理对 —— 切在中间会让 emoji 变成孤代理；
+ * ② ANSI 转义序列 —— 切在 `ESC[31m` 中间，剩下的 `31m` 会被当成正文吐到界面上。
+ * 最近的一串序列跨越 cut 时往后挪到序列尾；其余情况只防代理对。
+ */
+function tailFromSafeCut(text: string, cut: number): string {
+    let start = Math.max(0, Math.min(text.length, cut));
+    const esc = text.lastIndexOf('\u001b', start);
+    if (esc !== -1) {
+        const end = ansiSeqEnd(text, esc);
+        if (end > start) start = end;
+    }
+    const code = text.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+    return text.slice(start);
+}
+
+/** 从 `esc` 处的 ESC 开始的一条转义序列的结束位置（其后）；不完整 / 不认识 → -1 */
+function ansiSeqEnd(text: string, esc: number): number {
+    const next = text[esc + 1];
+    if (next === '[') {
+        // CSI：参数 0x30–0x3f / 中间字节 0x20–0x2f，终止字节 0x40–0x7e
+        let j = esc + 2;
+        while (j < text.length) {
+            const code = text.charCodeAt(j);
+            if ((code >= 0x30 && code <= 0x3f) || (code >= 0x20 && code <= 0x2f)) j += 1;
+            else break;
+        }
+        if (j < text.length && text.charCodeAt(j) >= 0x40 && text.charCodeAt(j) <= 0x7e) return j + 1;
+        return -1;
+    }
+    if (next === ']') {
+        // OSC：到 BEL 或 ESC \
+        let j = esc + 2;
+        while (j < text.length) {
+            if (text[j] === '\u0007') return j + 1;
+            if (text[j] === '\u001b' && text[j + 1] === '\\') return j + 2;
+            j += 1;
+        }
+        return -1;
+    }
+    if (next !== undefined && '()*+-./'.includes(next)) return esc + 3 <= text.length ? esc + 3 : -1;
+    return esc + 2 <= text.length ? esc + 2 : -1;
+}
+
 export class Projector {
     private readonly items = new Map<string, Item>();
     /** `${messageId}#${segment}` → item.id */
@@ -171,8 +218,8 @@ export class Projector {
     private capText(text: string): string {
         if (text.length <= this.streamMaxChars) return text;
         const keep = this.streamMaxChars - STREAM_FOLD_MARKER.length;
-        if (keep <= 0) return text.slice(-this.streamMaxChars);
-        return STREAM_FOLD_MARKER + text.slice(-keep);
+        if (keep <= 0) return tailFromSafeCut(text, text.length - this.streamMaxChars);
+        return STREAM_FOLD_MARKER + tailFromSafeCut(text, text.length - keep);
     }
 
     private pushToolOutput(id: string, chunk: string): Item | undefined {

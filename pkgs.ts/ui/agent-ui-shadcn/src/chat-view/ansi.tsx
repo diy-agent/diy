@@ -4,7 +4,7 @@
 // class」的映射：颜色用 Tailwind 调色板色（终端色板本身是固定的 16 色，不是品牌色），
 // 粗体用 `font-semibold`（DESIGN.md §2 禁 font-bold），反显无颜色时走语义变量。
 
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { parseAnsi, type AnsiColor, type AnsiStyle } from '@diy-agent/chat-core';
 
@@ -52,6 +52,8 @@ export function ansiStyleClass(style: AnsiStyle): string {
     let fg = style.fg;
     let bg = style.bg;
     if (style.inverse === true) {
+        // 近似：终端反显是「实底 + 反色字」；这里走同一套调色板 class（半透明底），
+        // 只给了前景色加反显时得到 `bg-red-500/25` 而不是实底 —— 视觉近似，暂接受（复审结论）
         const swapped = fg;
         fg = bg;
         bg = swapped;
@@ -69,7 +71,8 @@ export function ansiStyleClass(style: AnsiStyle): string {
 
 /** 带 ANSI 样式的文本（放在 `<code>` / `<pre>` 里用；换行保留） */
 export function AnsiText({ text }: { text: string }): ReactNode {
-    const lines = parseAnsi(text);
+    // 只在展开 / 挂载时才走到这里（折叠态不解析，u21）；同一份 text 不重复解析
+    const lines = useMemo(() => parseAnsi(text), [text]);
     const nodes: ReactNode[] = [];
     for (let li = 0; li < lines.length; li += 1) {
         if (li > 0) nodes.push('\n');

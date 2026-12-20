@@ -42,6 +42,15 @@ describe('parseAnsi', () => {
         expect(bg?.[1]?.style.bg).toBeUndefined();
     });
 
+    it('冒号子参数（ITU T.416）：38:5:n / 38:2::r:g:b / 48:5:n 同样识别', () => {
+        expect(parseAnsi('\u001b[38:5:196mX')[0]?.[0]?.style.fg).toBe('bright-red');
+        // 空 color-space-id 位（`::`）跳过，取最后三个当 r/g/b
+        expect(parseAnsi('\u001b[38:2::0:205:0mX')[0]?.[0]?.style.fg).toBe('green');
+        // color-space-id 写成 0 也不影响
+        expect(parseAnsi('\u001b[38:2:0:0:0:238mX')[0]?.[0]?.style.fg).toBe('blue');
+        expect(parseAnsi('\u001b[48:5:196mX')[0]?.[0]?.style.bg).toBe('bright-red');
+    });
+
     it('光标控制符被剥掉，不会出现在文本里（CSI 非 m / OSC）', () => {
         const lines = parseAnsi('\u001b[2J\u001b[1;1H行首\u001b]0;窗口标题\u0007尾巴');
         expect(ansiPlainText(lines)).toBe('行首尾巴');

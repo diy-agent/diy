@@ -91,6 +91,28 @@ export function shortPath(path: string): string {
     return path.replace(/^\/(?:Users|home)\/[^/]+/, '~');
 }
 
+/** 输出统计文案：「输出 · 1KB / 17 行」（字节按 1024 进制，行数带千位分隔） */
+export function outputStatOf(bytes: number, lines: number): string {
+    const size =
+        bytes >= 1024 * 1024
+            ? `${(bytes / 1048576).toFixed(1)}MB`
+            : bytes >= 1024
+              ? `${Math.round(bytes / 1024)}KB`
+              : `${bytes}B`;
+    return `输出 · ${size} / ${lines.toLocaleString()} 行`;
+}
+
+/** UTF-8 字节数（界面 / Node 都有 TextEncoder） */
+export function bytesOfText(text: string): number {
+    return new TextEncoder().encode(text).length;
+}
+
+/** 行数（末尾换行不算多一行；空串 = 0 行） */
+export function linesOfText(text: string): number {
+    if (text === '') return 0;
+    return text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+}
+
 export function offloadedOf(
     output: ToolOutputRef | undefined,
     stripShellHead = false,
@@ -99,12 +121,8 @@ export function offloadedOf(
     const head = stripShellHead
         ? (parseBashHead(output.preview.head)?.body ?? output.preview.head)
         : output.preview.head;
-    const size =
-        output.bytes >= 1024 * 1024
-            ? `${(output.bytes / 1048576).toFixed(1)}MB`
-            : `${Math.max(1, Math.round(output.bytes / 1024))}KB`;
     const text = output.preview.tail === '' ? head : `${head}\n\n……（中间省略）……\n\n${output.preview.tail}`;
-    return { label: `输出 · ${size} / ${output.lines.toLocaleString()} 行`, text, failed: false };
+    return { label: outputStatOf(output.bytes, output.lines), text, failed: false };
 }
 
 export function stringify(value: unknown): string {
