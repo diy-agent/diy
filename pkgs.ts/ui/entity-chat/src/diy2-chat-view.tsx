@@ -288,6 +288,7 @@ export function Diy2ChatView({
         modeChip: (
             <LoopModeChip
                 value={state.loop}
+                running={state.running}
                 {...(loopModes === undefined ? {} : { modes: loopModes })}
                 onOpen={reloadLoopModes}
                 onChange={(mode, policyId) => {
