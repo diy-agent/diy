@@ -82,7 +82,7 @@
 | 编号 | 现象 | 证据 | 建议 |
 |---|---|---|---|
 | K1 | **知识库写入口缺位** | `diy kb write \| move \| index` 已随 `diy` 一起删；`@diy-agent/kb` 的 `writeEntry/writeIndex/moveEntry` 没有任何 CLI/RPC 调用方；`INDEX.md` 头注仍写「自动生成（`diy kb index`），勿手改」→ 现在只能手改 md 再手改 INDEX | 给 `diy2 facts` 加一个写/重建子命令（或 `diy2 kb index`），或改口径为「手改 md + 跑生成器」，并把 `INDEX.md` 头注改对 |
-| K2 | **旧 CLI 命令面残留** | kb 里另有多处 `diy facts`/`diy journal`/`diy kb`/`diy.sh`：`facts/cli.md`、`facts/rule.md`、`facts/find.md`、`find/find.md`、`entry/entry.md`、`app/rule.md`（已改的 where 除外）；设备库 `rule/rule.md` 的 `task-three-layers` / `knowledge-placement` 仍用 `diy facts` / `diy journal` / `任务级库`（yaml 已退役） | 做一轮「`diy ` 旧命令清点」；`diy2 facts find` / rg 扫 `[^2]diy ` 一次性修 |
+| K2 | **旧 CLI 命令面残留** | kb 里另有多处 `diy facts`/`diy journal`/`diy kb`/`diy.sh`：`facts/cli.md`、`facts/rule.md`、`facts/find.md`、`find/find.md`、`entry/entry.md`（原 `app/rule.md` 已随 9d5de8cad 删除；已改的 where 除外）；设备库 `rule/rule.md` 的 `task-three-layers` / `knowledge-placement` 仍用 `diy facts` / `diy journal` / `任务级库`（yaml 已退役） | 做一轮「`diy ` 旧命令清点」；`diy2 facts find` / rg 扫 `[^2]diy ` 一次性修 |
 | K3 | **出处标注大面积悬空** | 301 处 `（见 <sha>:<path>:<line>）`，**22 个目标文件已不存在**：`pkgs.ts/diy-app/AGENTS.md` 146 次、`diy-flow/AGENTS.md` 50 次、`diy-facts/AGENTS.md` 18 次、`diy-talk/...` 12、`diy-ui/...` 11、`diy-template/...` 11、`diy-dev/...` 10（`flow/*.md` 全篇）、`~/.diy2/docs-archive/plans/*` 26 次；另有 68 条仓内路径引用里 **46 条（39 个不同路径）不存在**（`scripts/electron-dev.mts`、`tests/core/*.test.ts`、`apps/diy-app/...` 等） | 老路径多为迁移前的包名（`diy-app`→`app`、`diy-flow`→`flow` 等）与已删测试；`facts/`、`plan/`、`flow/` 这些「历史档案」标清，主路径引用做一次替换；再考虑脚本兜底（见 §6 P11） |
 | K4 | `diy2 facts status` 只查结构不查内容 | `problems: []` 但上面 K2/K3 一堆；`diy2 facts status` 的判据不含「引用的路径不存在」「旧命令名」 | 把「stale 检查」做进 `scripts/check-kb.mjs` 并挂 `./sha.sh check` |
 
