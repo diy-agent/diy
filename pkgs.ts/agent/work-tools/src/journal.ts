@@ -7,9 +7,20 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { JOURNAL_KINDS, type JournalKind } from '@diy-agent/entity-runtime';
+import type { JournalKind } from '@diy-agent/entity-runtime';
 
-export function journalTool(onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void) {
+/**
+ * 日志种类清单（宿主注入：`@diy-agent/entity-runtime` 的 `JOURNAL_KINDS`）。
+ *
+ * 工具包不再从域包值导入枚举（审计 ②「4 个域值导入去值依赖」）：枚举的真源仍在
+ * entity-runtime/db.ts（落库校验也用它），这里只要宿主把同一份传进来。
+ */
+export type JournalKindList = readonly [JournalKind, ...JournalKind[]];
+
+export function journalTool(
+    onJournal: (input: { kind: JournalKind; text: string; requirement?: string }) => void,
+    kinds: JournalKindList,
+) {
     return tool({
         description:
             '**何时用**：要留下决策 / 踩坑 / 评审结论 / 进展 / 学到的东西时用。' +
@@ -18,7 +29,7 @@ export function journalTool(onJournal: (input: { kind: JournalKind; text: string
             '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `requirement` 挂上去 —— ' +
             '界面上它就出现在那条需求的「决策」里，不用另开一份决策清单。',
         inputSchema: z.object({
-            kind: z.enum(JOURNAL_KINDS).describe('日志种类'),
+            kind: z.enum(kinds).describe('日志种类'),
             text: z.string().min(1).describe('一句事件句（「选了什么 / 为什么 / 代价」）'),
             requirement: z.string().optional().describe('可选：这条日志属于哪条需求（账本条目的 id）'),
         }),

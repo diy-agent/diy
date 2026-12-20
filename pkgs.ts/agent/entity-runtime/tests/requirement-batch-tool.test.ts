@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildChatTools } from '../../chat-tools/src/index';
+import { buildWorkTools } from '../../work-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown>; description?: string };
 
@@ -46,7 +47,7 @@ function setup(taskId = 't1') {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildChatTools({ cwd: dir, shell: false, requirements: { store, taskId } });
+    const tools = buildWorkTools({ requirements: { store, taskId } });
     const add = async (requirements: readonly string[], batch?: string): Promise<string[]> => {
         const result = (await toolOf(tools, 'requirement_upsert').execute({
             ...(batch === undefined ? {} : { batch }),

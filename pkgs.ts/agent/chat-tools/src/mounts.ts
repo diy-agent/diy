@@ -10,7 +10,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import type { MountHost } from '@diy-agent/entity-runtime';
+import type { MountHost } from '@diy-agent/agent-tools-contracts';
 
 export function mountTools(host: MountHost) {
     const mount = tool({

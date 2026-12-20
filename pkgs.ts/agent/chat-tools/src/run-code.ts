@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { formatApiHelp, makeGlobals } from '@diy-agent/code-runtime';
 
-import type { RunCodeHost } from '@diy-agent/entity-runtime';
+import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
 
 /**
  * 一条代码的缺省预算：比 bash 短得多 —— 代码里不该出现「跑十分钟」的活（那该转后台作业）。

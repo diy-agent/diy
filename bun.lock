@@ -62,6 +62,7 @@
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
+        "@diy-agent/agent-tools-contracts": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/attachment": "*",
@@ -83,6 +84,7 @@
         "@diy-agent/skills": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/work": "*",
+        "@diy-agent/work-tools": "*",
         "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
@@ -180,6 +182,20 @@
         "vitest": "^4.1.10",
       },
     },
+    "pkgs.ts/agent/agent-tools-contracts": {
+      "name": "@diy-agent/agent-tools-contracts",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/attachment": "*",
+        "@diy-agent/code-runtime": "*",
+        "@diy-agent/jobs": "*",
+        "@diy-agent/model-runtime": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+      },
+    },
     "pkgs.ts/agent/agents-chain": {
       "name": "@diy-agent/agents-chain",
       "version": "0.1.0",
@@ -205,12 +221,15 @@
       "version": "0.1.0",
       "dependencies": {
         "@diy-agent/agent": "*",
-        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/agent-tools-contracts": "*",
+        "@diy-agent/attachment": "*",
+        "@diy-agent/code-runtime": "*",
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
+        "@diy-agent/model-runtime": "*",
         "@diy-agent/tools": "*",
-        "@diy-agent/work": "*",
         "ai": "^7.0.173",
+        "zod": "^4.4.3",
       },
       "devDependencies": {
         "typescript": "^7.0.2",
@@ -268,6 +287,7 @@
         "@diy-agent/agent": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
+        "@diy-agent/agent-tools-contracts": "*",
         "@diy-agent/agents-chain": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
@@ -369,6 +389,20 @@
       "dependencies": {
         "@diy-agent/context": "*",
         "@diy-agent/protocol": "*",
+      },
+      "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/work-tools": {
+      "name": "@diy-agent/work-tools",
+      "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/work": "*",
+        "ai": "^7.0.173",
+        "zod": "^4.4.3",
       },
       "devDependencies": {
         "typescript": "^7.0.2",
@@ -798,6 +832,8 @@
 
     "@diy-agent/agent-store": ["@diy-agent/agent-store@workspace:pkgs.ts/agent/agent-store"],
 
+    "@diy-agent/agent-tools-contracts": ["@diy-agent/agent-tools-contracts@workspace:pkgs.ts/agent/agent-tools-contracts"],
+
     "@diy-agent/agent-ui": ["@diy-agent/agent-ui@workspace:pkgs.ts/ui/agent-ui"],
 
     "@diy-agent/agent-ui-shadcn": ["@diy-agent/agent-ui-shadcn@workspace:pkgs.ts/ui/agent-ui-shadcn"],
@@ -871,6 +907,8 @@
     "@diy-agent/ui-shadcn": ["@diy-agent/ui-shadcn@workspace:pkgs.ts/ui/shadcn"],
 
     "@diy-agent/work": ["@diy-agent/work@workspace:pkgs.ts/agent/work"],
+
+    "@diy-agent/work-tools": ["@diy-agent/work-tools@workspace:pkgs.ts/agent/work-tools"],
 
     "@diy-agent/workbench-shell": ["@diy-agent/workbench-shell@workspace:pkgs.ts/ui/workbench-shell"],
 

@@ -16,8 +16,18 @@ import { z } from 'zod';
 
 import type { RequirementHost } from '@diy-agent/entity-runtime';
 import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store';
-import { requirementLabel } from '@diy-agent/work';
-import { toolReminder, type RemindMode } from '@diy-agent/entity-runtime';
+
+/**
+ * 需求短名：全文第一行、截到 `max` 字（超出加省略号）。
+ *
+ * 「`requirementLabel` 归调用方」（审计 ②）：字典式的截断归工具层自持，不再值导入 `@diy-agent/work`；
+ * 口径与 `@diy-agent/work` 的同名 helper 一致（不存第二份 title，按视图宽度现截）。
+ */
+function requirementLabel(requirement: string, max = 30): string {
+    const firstLine = requirement.trim().split('\n')[0] ?? '';
+    const text = firstLine.trim();
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
 
 function findBatchOfRequirement(host: RequirementHost, requirementId: string): string | undefined {
     for (const batch of host.store.listBatches(host.taskId)) {
@@ -82,9 +92,9 @@ export function requirementTools(host: RequirementHost): ToolSet {
          */
         requirement_upsert: tool({
             description: [
-                ...(toolReminder(host.remind ?? { prompt: false, envelope: false, tool: false }) === ''
-                    ? []
-                    : [toolReminder(host.remind as RemindMode)]),
+                // 「C 档提醒」文案由宿主算好注入（`RequirementHost.toolReminder`）：
+                // 工具层不 import 提醒函数（审计 ②「toolReminder 走 RequirementHost 注入」）。
+                ...(host.toolReminder === undefined || host.toolReminder === '' ? [] : [host.toolReminder]),
                 '**何时用**：用户给了新需求、需求变了、或要把一条需求标完成（`status: "done"`）时用。',
                 '**一次多条**：`items` 里每条给 `id`（改已有）或 `requirement`（新建）；新建的会自动分配 id（`u<n>`）。',
                 '**`batch` 参数**：新建落进哪一批（批号）；**不给就自动开一批准备批**（prep）。',

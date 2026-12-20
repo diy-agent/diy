@@ -78,7 +78,7 @@ import type { TurnUsageTotal } from '@diy-agent/agent';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
-import { envelopeHint, promptReminder, resolveRemindMode, type RemindMode, type RemindState } from './requirements-remind';
+import { envelopeHint, promptReminder, resolveRemindMode, toolReminder, type RemindMode, type RemindState } from './requirements-remind';
 import type {
     AdoptImage,
     ChatToolsOptions,
@@ -303,7 +303,7 @@ export interface BotRuntimeDeps {
      * 跨 bot 发消息（`post_message` 工具）：宿主给的目标 bot 目录 + 投递入口。
      * 不传 = 没这个工具（CLI / 单测自己 new 的会话不该能往别人的会话发东西）。
      */
-    postMessage?: import('@diy-agent/chat-tools').BotsHost;
+    postMessage?: import('./tool-host').BotsHost;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾） */
     maxSteps?: number;
     /**
@@ -2119,7 +2119,8 @@ export class BotRuntime {
                                 requirements: {
                                     store: this.deps.domainStore,
                                     taskId: this.id,
-                                    remind: this.remindMode,
+                                    // C 档提醒文案由宿主算好注入（work-tools 不再值导入 toolReminder，见 tool-host.ts 注释）
+                                    toolReminder: toolReminder(this.remindMode),
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
                                     /*

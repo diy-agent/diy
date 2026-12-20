@@ -18,6 +18,7 @@
     "dependencies": {
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-tools-contracts": "*",
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
@@ -42,6 +43,7 @@
         "@diy-agent/skills": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/work": "*",
+        "@diy-agent/work-tools": "*",
         "@diy-agent/workbench-shell": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",

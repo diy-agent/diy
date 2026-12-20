@@ -10,7 +10,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import type { SkillLookup } from '@diy-agent/entity-runtime';
+import type { SkillLookup } from '@diy-agent/agent-tools-contracts';
 
 export function skillTool(lookup: SkillLookup) {
     return tool({

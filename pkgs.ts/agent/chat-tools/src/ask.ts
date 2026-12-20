@@ -17,7 +17,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { RunStopWhen } from '@diy-agent/agent';
-import type { AskGate } from '@diy-agent/entity-runtime';
+import type { AskGate } from '@diy-agent/agent-tools-contracts';
 
 /** 提问工具名（与 buildChatTools 注册的键一致） */
 export const ASK_TOOL = 'ask';

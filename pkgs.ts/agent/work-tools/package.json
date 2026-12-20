@@ -1,0 +1,28 @@
+{
+    "name": "@diy-agent/work-tools",
+    "version": "0.1.0",
+    "private": true,
+    "description": "diy2 域工具集（任务日志 / 需求账本 / 批次 / 产物）：从 chat-tools 搬出来的域侧工具。通用工具（ask / run_code / read_image …）留在 @diy-agent/chat-tools；本包只放依赖任务域（Store / RequirementHost）的那 4 个工具",
+    "files": [
+        "src/"
+    ],
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "dependencies": {
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/work": "*",
+        "ai": "^7.0.173",
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

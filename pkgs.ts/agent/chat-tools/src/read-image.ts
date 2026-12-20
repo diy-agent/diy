@@ -24,7 +24,7 @@ import { promisify } from 'node:util';
 import { generateText, tool } from 'ai';
 import { z } from 'zod';
 
-import type { ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/entity-runtime';
+import type { ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/agent-tools-contracts';
 
 
 import {
