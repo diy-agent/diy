@@ -22,7 +22,7 @@ import type {
 
 import { compactItems } from './compact';
 import { createDefinitionAdapter, isAgentDefinition } from './definition';
-import { createMemoryStore } from './memory-store';
+import { createMemoryStore } from '@diy-agent/agent-store';
 import type {
     AgentAdapter,
     AgentCommandInput,

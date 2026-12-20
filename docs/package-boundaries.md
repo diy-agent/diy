@@ -103,67 +103,75 @@ node scripts/check-renderer-boundary.mjs --self-test
 
 第二条**不是可选项** —— 一个从不报警的检查等于没有检查。
 
-## 现状清单（2026-11-04 审计全仓 34 个包）
+## 现状清单（2026-12-20 重审计：43 个包）
 
-自动生成方式：从每个包的 `src/index.ts` 出发遍历 import 图，看能否到达 `node:*` / `electron`。
+自动生成：`node scripts/check-renderer-boundary.mjs --barrels`（从每个包的 `src/index.ts` 出发遍历值 import 图，看能否到达 `node:*` / `electron`）。
 
-### ⚠️ barrel 危险（index.ts 可达 Node）—— 11 个
+### ⚠️ barrel 危险（index.ts 可达 Node/electron）—— 20 个
 
-| 包 | 经由 | 说明 |
-|---|---|---|
-| `@diy-agent/workbench` | `electron` | 壳本身，只该 main 用 |
-| `@diy-agent/jobs` | `run-registry` → `node:child_process` | **本次事故源头** |
-| `@diy-agent/bot` | `store-fs` → `node:fs/promises` | renderer 该走 `bot/protocol` / `bot/persona` |
-| `@diy-agent/bot-config-page` | `catalog` → `node:fs` | 页面本身是 renderer 用的 ⇒ **该拆子路径** |
-| `@diy-agent/model-catalog` | `catalog` → `node:fs` | 同上 |
-| `@diy-agent/hub` | `keychain` → `node:child_process` | |
-| `@diy-agent/tools` | `file-edit` → `node:fs` | |
-| `@diy-agent/os` | `fs-lock` → `node:fs` | |
-| `@diy-agent/persistence` | `seek` → `node:crypto` | |
-| `@diy-agent/session-store-jsonl` | `store` → `node:fs/promises` | |
-| `@diy-agent/log` | `sanitize` → `node:buffer` | |
+| 包 | 经由 → node/electron |
+|---|---|
+| `@diy-agent/agent` | `output-store` → `node:fs` |
+| `@diy-agent/agent-runtime` | `model/runtime` → `node:dns` |
+| `@diy-agent/agent-store` | `file-store` → `node:fs` |
+| `@diy-agent/agents-chain` | `index` → `node:fs` |
+| `@diy-agent/attachment` | `mime` → `node:path` |
+| `@diy-agent/chat-tools` | `code-runtime/in-process` → `node:vm` |
+| `@diy-agent/code-runtime` | `in-process` → `node:vm` |
+| `@diy-agent/dev-paths` | `index` → `node:fs` |
+| `@diy-agent/entity-runtime` | `agent/output-store` → `node:fs` |
+| `@diy-agent/kb` | `index` → `node:fs` |
+| `@diy-agent/log` | `sanitize` → `node:buffer` |
+| `@diy-agent/migration` | `backup` → `node:crypto` |
+| `@diy-agent/model-catalog` | `catalog` → `node:fs` |
+| `@diy-agent/model-runtime` | `index` → `node:dns` |
+| `@diy-agent/models-dev-snapshot` | `index` → `node:fs` |
+| `@diy-agent/os` | `fs-lock` → `node:fs` |
+| `@diy-agent/service` | `index` → `node:child_process` |
+| `@diy-agent/skills` | `catalog` → `node:fs` |
+| `@diy-agent/tools` | `file-edit` → `node:fs` |
+| `@diy-agent/traffic` | `index` → `node:fs` |
 
 ### ✅ barrel 安全（纯数据 / 纯函数）—— 23 个
 
-`chat-page` `compaction` `context` `facts` `flow` `llm-provider` `model-config-page`
-`remote` `room` `rpc` `serial-queue` `session` `session-store-memory` `store-contract`
-`talk` `template` `test-llm` `time` `ui` `ui-kit` `ui-testing` `workbench-plugin` `workbench-ui`
+`a2ui` `agent-client` `agent-protocol` `agent-ui` `agent-ui-shadcn` `chat-core`
+`chat-transport-rpc` `compaction` `context` `cost-monitor` `entity-chat` `facts` `jobs`
+`llm-provider` `orchestrator` `protocol` `rpc` `template` `test-llm` `time` `ui-shadcn`
+`work` `workbench-shell`（均为 `@diy-agent/` 前缀）
 
 > `@diy-agent/rpc` 是安全的 —— 它虽然有 `./http` `./ws` `./electron` 子路径，
 > 但 `index.ts` **不导出它们**。这正是「子路径隔离」的正确示范。
+> `@diy-agent/jobs` 也已在 2026-11-05 拆成 `.`（纯判据）/ `./node`（账本）两入口。
+
+> 已删的旧包（2026-12-20 清死目录）：`store-contract` / `store-jsonl` / `store-memory` /
+> `session` / `talk` / `bot`（只剩未跟踪 `dist/`，`git ls-files` = 0）；旧清单里的
+> `*-page` / `hub` / `persistence` / `workbench-plugin` 等也已不在仓里。
 
 ### ⚠️ 这份清单的正确读法（别被"危险"吓到）
 
 `--barrels` 判的是**单入口**：`src/index.ts` 能否到达 Node。
-但对**双入口包**（`*-page`）来说，`.` 本来就是给主进程的，带 Node 是**应该的**。
-
-```
-@diy-agent/bot-config-page   .  ← main 侧方法表（读写 bot 存储，要 node:fs）✅
-                             ./renderer  ← 浏览器视图（纯 DOM）✅
-```
-
-**这类包的正确性由主检查（默认模式）保证** —— 它从 renderer 入口出发，
-看到的是 `./renderer` 而不是 `.`，所以报 ✓。
+双入口包（`.` 给主进程、子路径给浏览器）的正确性由主检查（默认模式）保证 ——
+它从 renderer 入口出发，看到的是子路径而不是 `.`。
 
 ### 真实的待办
 
-- [ ] **命名问题**：`*-page` 后缀让人以为是纯 UI 包，实际是「页面 = 主进程贡献 + renderer 视图」
-      的双入口包。三个都是这个模式：
-      `bot-config-page` / `chat-page` / `model-config-page`
-      ⇒ 建议在各自 `package.json` 的 description 里写清「.` = 主进程，`./renderer` = 浏览器」，
-      或改名成 `*-page-contribution`（代价大，先靠文档）
-- [ ] 其余 9 个包：确认 renderer 侧确实走了子路径（当前主检查 ✓，清单的作用是**防未来误用**）
+- [ ] 危险清单里**非本职带 Node** 的包（如 `@diy-agent/agent` 的 `output-store` /
+      `session-journal` / `timeline-log`）：拆子路径出口已在 `@diy-agent/agent` 的
+      `package.json` `exports` 里加上（`./output-store` 等）；`. ` 入口仍 re-export 给存量消费者，
+      彻底摘除要等 consumer（`entity-runtime` / `apps/diy2`）改走子路径
+- [ ] 其余包：确认 renderer 侧确实走了子路径（当前主检查 ✓，清单的作用是**防未来误用**）
 
 ### `model-catalog` 的情况
 
-只有 `.` 一个入口，且 renderer **没直接引它**（只有 `apps/chat/main.ts` 的注释提到）。
+只有 `.` 一个入口，且 renderer **没直接引它**。
 它带 `node:fs` 是因为要读 `models.dev.json` —— 这是它的本职，不是问题。
 
 ## 如何复现这份审计
 
 ```bash
-node scripts/check-renderer-boundary.mjs          # 只看 renderer 是否越界（会阻断）
-node scripts/check-renderer-boundary.mjs --list   # 看入口与统计
+node scripts/check-renderer-boundary.mjs            # 只看 renderer 是否越界（会阻断）
+node scripts/check-renderer-boundary.mjs --list     # 看入口与统计
+node scripts/check-renderer-boundary.mjs --barrels  # 重出上面的危险/安全清单
 ```
 
 ## 附：`@diy-agent/rpc` 的入口原则（2026-11-04 用户确认）
@@ -186,9 +194,9 @@ node scripts/check-renderer-boundary.mjs --list   # 看入口与统计
 
 `index.ts` 不 re-export 任何 transport ⇒ 它在浏览器里安全（审计里它是「✅ 安全」那一类）。
 
-**反例**：`@diy-agent/jobs` 的 index 导出了 `run-registry`（要 spawn）⇒ 用 barrel 的
-renderer 直接被拖下水。如果当初把「账本」（IO）和「呈现判据」（纯函数）分成两个入口，
-这次事故不会发生。
+**反例**：`@diy-agent/jobs` 的 index 曾导出 `run-registry`（要 spawn）⇒ 用 barrel 的
+renderer 直接被拖下水（2026-11-05 已拆成 `.` / `./node` 两入口，见上面安全清单）。
+如果当初把「账本」（IO）和「呈现判据」（纯函数）分成两个入口，这次事故不会发生。
 
 ## 包级组合根：`<Pkg>Module`（2026-11-04 用户定）
 
@@ -255,6 +263,8 @@ export function createBotModule(opts: { home: string; store?: BotStore }): BotSe
 - [ ] `bot-config-page` 的 `actions.ts`（313 行）瘦身成校验 + 转调（core 逻辑进 `BotService`）
 
 ## 落地记录：`@diy-agent/bot` 的组合根**已经是** `createBotChat`（2026-11-05）
+
+> 注：`@diy-agent/bot` 包已于 2026-12-20 清死目录时删除（只剩未跟踪 `dist/`）；本节留作历史记录。
 
 原计划加一个 `BotModule`。实际动手时发现没必要 —— **组合根已经存在**，只是被一堆
 同样导出的实现细节淹没了：

@@ -16,6 +16,8 @@ export * from './errors';
 export * from './llm-content';
 export * from './media-scrub';
 export * from './output-budget';
+// output-store / session-journal / timeline-log 另开了子路径入口（`@diy-agent/agent/output-store` 等，
+// 见 package.json exports）——新消费者走子路径；这里的 re-export 保留给存量消费者。
 export * from './output-store';
 export * from './progress';
 export * from './projection';

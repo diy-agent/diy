@@ -14,6 +14,7 @@ export default defineConfig({
         'pkgs.ts/core/template',
         'pkgs.ts/agent/protocol',
         'pkgs.ts/agent/agent-protocol',
+        'pkgs.ts/agent/agent-store',
         'pkgs.ts/agent/agent-runtime',
         'pkgs.ts/agent/agent-client',
         'pkgs.ts/agent/context',
