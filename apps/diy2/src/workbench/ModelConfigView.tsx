@@ -387,6 +387,31 @@ function ProviderDetail({
                 <div className="min-w-0 flex-1">
                     <h2 className="truncate text-sm font-semibold">{provider.name}</h2>
                 </div>
+                {/* 接口与写入位置：放标题行（原来在 tab 行里，展开会把 tab 栏撑开）；
+                    展开内容绝对定位浮在下面，不撑高标题行 */}
+                <details className="group relative">
+                    <summary
+                        title="接口规格与配置写入位置"
+                        className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                    >
+                        ? 接口与写入位置
+                    </summary>
+                    <div className="absolute right-0 top-full z-20 mt-1 w-96 max-w-full rounded-lg border border-border bg-card p-3 text-xs shadow-md">
+                        <SpecForm provider={provider} busy={busy} onRun={onRun} />
+                        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                            写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
+                            {provider.kind === 'custom' ? (
+                                <>
+                                    {' '}
+                                    · 这家的规格在{' '}
+                                    <code className="text-foreground">
+                                        {snapshot.home}/providers.custom.yaml
+                                    </code>
+                                </>
+                            ) : null}
+                        </p>
+                    </div>
+                </details>
                 {provider.configured ? (
                     <button
                         disabled={busy}
@@ -441,31 +466,6 @@ function ProviderDetail({
                 >
                     模型{accounts > 0 ? ` · 已启用 ${String(enabledCount)}/${String(provider.models.length)}` : ''}
                 </button>
-                <span className="ml-auto">
-                    <details className="group">
-                        <summary
-                            title="接口规格与配置写入位置"
-                            className="cursor-pointer rounded-md px-2 py-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                        >
-                            ? 接口与写入位置
-                        </summary>
-                        <div className="rounded-lg border border-border bg-card p-3 text-xs">
-                            <SpecForm provider={provider} busy={busy} onRun={onRun} />
-                            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                                写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
-                                {provider.kind === 'custom' ? (
-                                    <>
-                                        {' '}
-                                        · 这家的规格在{' '}
-                                        <code className="text-foreground">
-                                            {snapshot.home}/providers.custom.yaml
-                                        </code>
-                                    </>
-                                ) : null}
-                            </p>
-                        </div>
-                    </details>
-                </span>
             </div>
 
             {tab === 'accounts' ? (
