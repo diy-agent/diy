@@ -17,6 +17,15 @@ import { CodeIcon, EyeIcon } from 'lucide-react';
 
 import { Button, MediaZoom } from '@diy-agent/ui-shadcn';
 
+/**
+ * 惰性加载 mermaid（动态 import 放在组件外）：React Compiler 不编译模块级函数，
+ * 写在组件里会报「(BuildHIR::lowerExpression) Handle Import expressions」并跳过组件优化。
+ */
+async function loadMermaid() {
+    const mod = await import('mermaid');
+    return mod.default;
+}
+
 export function MermaidBlock({
     code,
     fallback,
@@ -53,7 +62,7 @@ export function MermaidBlock({
         setError(undefined);
         void (async () => {
             try {
-                const mermaid = (await import('mermaid')).default;
+                const mermaid = await loadMermaid();
                 mermaid.initialize({
                     startOnLoad: false,
                     securityLevel: 'strict',

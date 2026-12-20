@@ -115,11 +115,11 @@ export function ServicesView() {
             clearError(row.name);
         } catch (cause) {
             await failWith(row.name, cause);
-        } finally {
-            setBusy(null);
-            await load();
-            if (openLog === row.name) await showLog(row.name);
         }
+        // 不用 finally：React Compiler 不支持 try/finally（跳过优化）
+        setBusy(null);
+        await load();
+        if (openLog === row.name) await showLog(row.name);
     };
 
     const toggle = async (row: ManagedServiceRow, autoStart: boolean): Promise<void> => {
@@ -129,10 +129,9 @@ export function ServicesView() {
             clearError(row.name);
         } catch (cause) {
             await failWith(row.name, cause);
-        } finally {
-            setBusy(null);
-            await load();
         }
+        setBusy(null);
+        await load();
     };
 
     return (

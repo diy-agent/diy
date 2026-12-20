@@ -111,10 +111,10 @@ export function MaintenanceView() {
             clearError(task.id);
         } catch (cause) {
             failWith(task.id, cause);
-        } finally {
-            setBusy(null);
-            await load();
         }
+        // 不用 finally：React Compiler 不支持 try/finally（跳过优化）
+        setBusy(null);
+        await load();
     };
 
     const patch = async (
@@ -127,10 +127,9 @@ export function MaintenanceView() {
             clearError(task.id);
         } catch (cause) {
             failWith(task.id, cause);
-        } finally {
-            setBusy(null);
-            await load();
         }
+        setBusy(null);
+        await load();
     };
 
     const commitInterval = (task: MaintenanceTaskRow): void => {

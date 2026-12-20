@@ -1,6 +1,10 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
+
+/** 浏览器构建时 `fs` / `path` 的占位模块（见 src/shims/node-builtin-stub.ts 头注） */
+const NODE_BUILTIN_STUB = fileURLToPath(new URL('./src/shims/node-builtin-stub.ts', import.meta.url));
 
 // 端口与代理**都不在这里**（##dev-app 构建对齐）：
 // dev 是单端口 —— `server/dev.ts` 把 vite 以 middleware 挂进 diy2 自己的 HTTP server，
@@ -18,15 +22,24 @@ export default defineConfig({
         react({ compiler: { target: '19', logDiagnostics: true } }),
         tailwindcss(),
     ],
+    resolve: {
+        // @a2ui/agent 包根带着 Node-only 模块（fs / path）；浏览器里用不到 → 指到占位模块，
+        // 消掉 rolldown 的「Module "fs"/"path" has been externalized」warning。
+        alias: {
+            fs: NODE_BUILTIN_STUB,
+            path: NODE_BUILTIN_STUB,
+        },
+    },
     build: {
         // 和 server / cli 产物同一个根：build/prod/{web,server,cli}（全局命令 diy2 一起发）
         outDir: 'build/prod/web',
         emptyOutDir: true,
         // 500 kB 是「浏览器从网上下一个页面」的经验值；这里的主包是**本地盘上的 Electron 壳**
-        // 自己读的（1.6 MB，gzip 472 kB），既不过网也不阻塞首屏渲染 —— 那条阈值在本形态下不成立。
+        // 自己读的（4.6 MB，gzip 1.4 MB），既不过网也不阻塞首屏渲染 —— 那条阈值在本形态下不成立。
         // 真要按网络形态优化（拆 vendor / 动态 import）是另一件事；在此之前把阈值调到实测水位，
-        // 让 `build prod` 的输出里只剩**真问题**（2026-11-29 用户：构建 warning 要清干净）。
-        chunkSizeWarningLimit: 2000,
+        // 让 `build prod` 的输出里只剩**真问题**（2026-11-29 用户：构建 warning 要清干净；
+        // 2026-12-20 实测主包涨到 4.6 MB，阈值 2000 → 5000）。
+        chunkSizeWarningLimit: 5000,
         rollupOptions: {
             // 只有主应用（`/` → src/main.tsx → 工作台）。
             // 其余 lab 页（/stops.html、/perf.html、/astryx-lab.html）dev 下按文件直接可访问，

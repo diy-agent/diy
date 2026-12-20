@@ -139,16 +139,13 @@ export interface HoverInfo {
     readonly clientY: number;
 }
 
-/** 浮动 tooltip（图表内的点在 overlay 下，用 React 的 div 画） */
-function HoverTip({ info, host }: { info: HoverInfo | null; host: HTMLDivElement | null }): React.ReactNode {
+/** 浮动 tooltip（图表内的点在 overlay 下，用 React 的 div 画；fixed 定位跟视口坐标，不读容器 ref） */
+function HoverTip({ info }: { info: HoverInfo | null }): React.ReactNode {
     if (info === null) return null;
-    const rect = host?.getBoundingClientRect();
-    const left = rect === undefined ? info.clientX : info.clientX - rect.left + 12;
-    const top = rect === undefined ? info.clientY : info.clientY - rect.top - 12;
     return (
         <div
-            className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-            style={{ left, top }}
+            className="pointer-events-none fixed z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+            style={{ left: info.clientX + 12, top: info.clientY - 12 }}
             role="tooltip"
         >
             <div className="tabular-nums">
@@ -434,7 +431,7 @@ export function TimeChart({
                     )}
                 </div>
             )}
-            <HoverTip info={hover} host={wrapRef.current} />
+            <HoverTip info={hover} />
         </div>
     );
 }
@@ -646,7 +643,7 @@ export function ScatterChart({
                     )}
                 </div>
             )}
-            <HoverTip info={hover} host={wrapRef.current} />
+            <HoverTip info={hover} />
         </div>
     );
 }
@@ -850,11 +847,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
             </svg>
             {hover !== null && (
                 <div
-                    className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-                    style={{
-                        left: hover.clientX - (wrapRef.current?.getBoundingClientRect().left ?? 0) + 12,
-                        top: hover.clientY - (wrapRef.current?.getBoundingClientRect().top ?? 0) - 12,
-                    }}
+                    className="pointer-events-none fixed z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+                    style={{ left: hover.clientX + 12, top: hover.clientY - 12 }}
                 >
                     {hover.text}
                 </div>

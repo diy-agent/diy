@@ -82,9 +82,9 @@ export function SkillInlineCitation({
             if (body.ok !== true) setOpenError(body.reason ?? '打开目录失败');
         } catch (cause) {
             setOpenError(cause instanceof Error ? cause.message : String(cause));
-        } finally {
-            setOpening(false);
         }
+        // 不用 finally：React Compiler 不支持 try/finally（跳过优化）
+        setOpening(false);
     };
 
     const bodyStyle: React.CSSProperties = maximized

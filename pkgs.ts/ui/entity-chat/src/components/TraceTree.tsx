@@ -357,7 +357,10 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
                 const res = await fetch(`/api/traces/recent?limit=1000&chat=${encodeURIComponent(chatId)}`, {
                     headers: { accept: 'application/json' },
                 });
-                if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+                if (!res.ok) {
+                    if (alive) setFailed(`HTTP ${String(res.status)}`);
+                    return;
+                }
                 const body = (await res.json()) as {
                     enabled?: boolean;
                     spans?: RecentSpan[];
