@@ -115,8 +115,8 @@ describe('bindAguiWs（diy-rpc 的 WS 绑定）', () => {
             'CUSTOM',
             'TEXT_MESSAGE_START',
             'TEXT_MESSAGE_CONTENT',
-            'CUSTOM',
             'TEXT_MESSAGE_END',
+            'CUSTOM',
             'RUN_FINISHED',
         ]);
         expect(events[0]).toMatchObject({ type: 'RUN_STARTED', threadId: THREAD, runId: 'run-1', timestamp: NOW });
@@ -242,6 +242,45 @@ describe('bindAguiWs（diy-rpc 的 WS 绑定）', () => {
         h2.dispose();
     });
 
+    it('前置命令的事件不丢：state.patch 成了、user.message 被拒 → STATE_SNAPSHOT 在 RUN_ERROR 之前（不回退到「先 STARTED 就丢缓冲」）', async () => {
+        const slow = scriptedAdapter([{ type: 'text.delta', delta: '慢' }], { delayMs: 250 });
+        const h = memHarness(slow);
+        // ① 先起一轮慢轮占住线程
+        const ac = new AbortController();
+        const slowHandle = await h.client.serverStream(
+            'agui.run',
+            { input: { run: runInput({ runId: 'run-slow' }) }, meta: {} },
+            { signal: ac.signal },
+        );
+        const iteration = (async () => {
+            try {
+                for await (const _ of slowHandle) {
+                    // 只看它开着
+                }
+            } catch {
+                // 收尾时局部取消（CANCELLED）——正常
+            }
+        })();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        // ② 同线程第二条 run 带 state：state.patch 成功，user.message 撞「已有正在跑的轮」→ RUN_ERROR
+        const second = await h.client.serverStream('agui.run', {
+            input: {
+                run: runInput({ runId: 'run-second', messages: [{ id: 'm2', role: 'user', content: '再来一条' }], state: { k: 1 } }),
+            },
+            meta: {},
+        });
+        const events = await collect(second);
+        expect(events.map((event) => event.type)).toEqual(['RUN_STARTED', 'STATE_SNAPSHOT', 'RUN_ERROR']);
+        expect(events[1]).toMatchObject({ type: 'STATE_SNAPSHOT', snapshot: { k: 1 } });
+        expect(events[2]).toMatchObject({ type: 'RUN_ERROR' });
+
+        // 收尾：先取消慢流（否则客户端那条流还挂着），再 destroy
+        ac.abort();
+        await iteration;
+        h.dispose();
+    });
+
     it('agui.snapshot unary：返回线程快照（items / running）', async () => {
         const h = memHarness(scriptedAdapter([{ type: 'text.delta', delta: '你好' }]));
         // 先跑一轮，快照里应有 user + bot 两条 chat
@@ -296,8 +335,8 @@ describe('真实 WebSocket 往返（ws + WsTransport + ChannelServerBinding）',
             'CUSTOM',
             'TEXT_MESSAGE_START',
             'TEXT_MESSAGE_CONTENT',
-            'CUSTOM',
             'TEXT_MESSAGE_END',
+            'CUSTOM',
             'RUN_FINISHED',
         ]);
         const snap = (await client.invoke('agui.snapshot', { input: { threadId: THREAD }, meta: {} })) as {

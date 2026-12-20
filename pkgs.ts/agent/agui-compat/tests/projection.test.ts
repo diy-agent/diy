@@ -211,6 +211,27 @@ describe('createAguiProjector', () => {
         expect(out[3]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { id: 'c-1', type: 'chat' } });
     });
 
+    it('chat 条目落定前先闭合文本块：TEXT_MESSAGE_END 在 CUSTOM diy.item 之前；step 条目不拆文本块', () => {
+        const out = projectAll([
+            { type: 'run.started', runId: 'r1', at: NOW },
+            { type: 'text.delta', runId: 'r1', delta: '答' },
+            { type: 'item', item: { id: 's-1', at: 1, type: 'step', text: '第 1 步' } },
+            { type: 'item', item: { id: 'b1', at: 1, type: 'chat', text: '答' } },
+            { type: 'run.finished', runId: 'r1', reason: 'done' },
+        ]);
+        expect(out.map((event) => event.type)).toEqual([
+            'RUN_STARTED',
+            'TEXT_MESSAGE_START',
+            'TEXT_MESSAGE_CONTENT',
+            'CUSTOM', // step item：文本块仍然开着（后续 delta 继续同一个 TEXT_MESSAGE）
+            'TEXT_MESSAGE_END',
+            'CUSTOM', // chat item
+            'RUN_FINISHED',
+        ]);
+        expect(out[3]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'step' } });
+        expect(out[5]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'chat' } });
+    });
+
     it('命令流（没有 run.started）：begin() 用请求 runId 开流 + 冲出缓冲，finishCommand() 补 RUN_FINISHED(success, reason=command)', () => {
         const projector = createAguiProjector({ threadId: THREAD, runId: 'cmd-1', now: () => NOW });
         const out: AguiEvent[] = [];
@@ -362,6 +383,11 @@ describe('parseRunAgentInput + commandsOf', () => {
             parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'user.message', text: 'x' } } }).ok,
         ).toBe(false);
         expect(parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'skill.load' } } }).ok).toBe(false);
+        // 空 state 对象也算 state（= 一条空的 state.patch，不再被拒）
+        const emptyState = parseRunAgentInput({ ...base, state: {} });
+        expect(emptyState.ok).toBe(true);
+        if (emptyState.ok) expect(commandsOf(emptyState.input)).toEqual([{ type: 'state.patch', patch: {} }]);
+
         // 没有 user 消息也没有命令 → 仍然拒
         expect(parseRunAgentInput(base).ok).toBe(false);
     });

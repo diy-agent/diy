@@ -101,9 +101,9 @@ async function* projectCommand(options: {
     }
 
     if (failure !== undefined && !options.isStopped() && !projector.finished) {
-        // 流里已经出过错：还没 STARTED 就先补 RUN_STARTED（规范：第一条必须 STARTED），再补 RUN_ERROR
+        // 流里已经出过错：还没 STARTED 就先开流（begin 会把之前缓冲的事件一起冲出，不丢），再补 RUN_ERROR
         if (!projector.started) {
-            yield { type: 'RUN_STARTED', threadId: input.threadId, runId: input.runId, timestamp: now() };
+            for (const event of projector.begin()) yield event;
         }
         options.onFatal();
         yield {
@@ -133,6 +133,11 @@ export async function* runAgui(options: AguiRunOptions): AsyncGenerator<AguiEven
     const runsModel = commands.some((command) => command.type === 'user.message');
 
     try {
+        // 规范：流的第一条必须是 RUN_STARTED —— 流一开就发，不等 runtime.run.started（后端冷启动/落库都在它后面）。
+        // 客户端据此立刻看到「run 活着」；主要是对齐研究里 dev.to 的架构 gotcha（晚发拖慢首 token 体感）。
+        if (!stopped) {
+            for (const event of projector.begin()) yield event;
+        }
         for (const command of commands) {
             if (stopped || fatal || projector.finished) break;
             for await (const event of projectCommand({
@@ -156,11 +161,12 @@ export async function* runAgui(options: AguiRunOptions): AsyncGenerator<AguiEven
             }
         }
         if (stopped || fatal) return;
-        if (!projector.started && !runsModel) {
-            // 只有短命令（compact / model.set / skill.load / ask.answer …）：没有 run.started。
-            // 命令流也照「一条流 = 一条 run」的规矩收口：RUN_STARTED → （已被缓冲的命令事件）→ RUN_FINISHED(success)
-            for (const event of projector.begin()) yield event;
-            for (const event of projector.finishCommand()) yield event;
+        if (!runsModel) {
+            // 短命令流（compact / model.set / skill.load / ask.answer / run.cancel …）：没有 run.finished 事件
+            // → 合成 RUN_FINISHED(success, reason=command) 收口（一条流 = 一条 run）
+            if (!projector.finished) {
+                for (const event of projector.finishCommand()) yield event;
+            }
             return;
         }
         // 流正常结束但 run 没终态（不该发生）：只补未闭合块的 END，不伪造 RUN_FINISHED（截断语义）

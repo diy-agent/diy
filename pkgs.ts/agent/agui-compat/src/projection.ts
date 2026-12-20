@@ -234,8 +234,11 @@ export function createAguiProjector(options: AguiProjectorOptions): AguiProjecto
                 }
                 // tool / reasoning 条目是 tool.call / reasoning.delta 事件的落盘投影（重复）→ 不重发
                 if (item.type === 'tool' || item.type === 'reasoning') return [];
-                // 其余条目（chat / step / error / compact / ask …）AG-UI 没有槽位，但 diy 的 UI 靠它们落定
-                // 时间线（user 回显 / bot 消息体 / 执行步骤）→ CUSTOM diy.item 原样带走；标准客户端忽略即可
+                // chat 条目（user 回显 / bot 最终消息）落定前先闭合正在流的文本块（TEXT_MESSAGE_END 在条目之前，
+                // 否则标准客户端会先看到「消息条目」再看到它的 END，顺序反直觉）
+                if (item.type === 'chat') return [...closeOpen(), custom('item', item)];
+                // 其余条目（step / error / compact / ask …）AG-UI 没有槽位，但 diy 的 UI 靠它们落定时间线 → CUSTOM
+                // diy.item 原样带走；标准客户端忽略即可。注意 step 条目可能在流式文本中间到，不 closeOpen（不拆文本块）
                 return [custom('item', item)];
             }
             case 'run.finished': {

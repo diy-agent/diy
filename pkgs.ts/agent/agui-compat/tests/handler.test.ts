@@ -112,13 +112,16 @@ describe('createAguiHandler', () => {
             'CUSTOM',
             'TEXT_MESSAGE_START',
             'TEXT_MESSAGE_CONTENT',
-            'CUSTOM',
             'TEXT_MESSAGE_END',
+            'CUSTOM',
             'RUN_FINISHED',
         ]);
         expect(events[0]).toMatchObject({ type: 'RUN_STARTED', threadId: THREAD, runId: 'run-1', timestamp: NOW });
         expect(events[1]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'chat', text: '在吗' } });
         expect(events[3]).toMatchObject({ type: 'TEXT_MESSAGE_CONTENT', delta: '你好' });
+        // 文本 END 在 bot chat 条目之前（顺序不反）
+        expect(events[4]).toMatchObject({ type: 'TEXT_MESSAGE_END' });
+        expect(events[5]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'chat', text: '你好' } });
         expect(events.at(-1)).toMatchObject({
             type: 'RUN_FINISHED',
             threadId: THREAD,
@@ -205,8 +208,9 @@ describe('createAguiHandler', () => {
         );
         expect(res.status).toBe(200);
         const reader = res.body!.getReader();
-        // 读第一帧（RUN_STARTED）→ 断开
+        // 读第一帧（RUN_STARTED，流一开就会发）→ 稍等一会（让 runtime 的 adapter 订阅上）→ 断开
         await reader.read();
+        await new Promise((resolve) => setTimeout(resolve, 30));
         ac.abort();
         await reader.cancel().catch(() => undefined);
         await new Promise((resolve) => setTimeout(resolve, 50));

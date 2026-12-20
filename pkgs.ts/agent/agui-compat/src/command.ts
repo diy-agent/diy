@@ -139,7 +139,9 @@ export function parseRunAgentInput(value: unknown): ParseResult {
     const reasoningEffort =
         typeof forwarded?.['reasoningEffort'] === 'string' ? forwarded['reasoningEffort'] : undefined;
     const agentId = typeof forwarded?.['agentId'] === 'string' ? forwarded['agentId'] : undefined;
-    const state = isRecord(value['state']) && Object.keys(value['state']).length > 0 ? value['state'] : undefined;
+    // 空对象 `{}` 也算 state（= 一条空的 state.patch）：以前当「没 state」处理，会把 `state:{}` 单独送来的
+    // 命令帧误拒成 INVALID_ARGUMENT。非对象（null / 数组 / 标量）仍忽略。
+    const state = isRecord(value['state']) ? value['state'] : undefined;
 
     // 没有 user 消息时：必须带点「开场的东西」（命令通道 / state / modelKey），否则是空跑一条流
     const hasCommand =
