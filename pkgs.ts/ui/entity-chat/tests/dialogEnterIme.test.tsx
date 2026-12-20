@@ -22,13 +22,14 @@ declare global {
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const project: Chat = {
-    id: 'proj:diy',
-    type: 'project',
-    modelKey: 'm',
-    ...{ name: 'diy', dir: '~/git/diy/diy' },
-    botIds: [],
-};
+const project: Chat = ({
+	id: 'proj:diy',
+	type: 'project',
+	modelKey: 'm',
+	name: 'diy',
+	dir: '~/git/diy/diy',
+	botIds: []
+});
 
 let container: HTMLDivElement;
 let root: Root;

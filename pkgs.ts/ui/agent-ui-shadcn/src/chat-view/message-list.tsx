@@ -107,7 +107,6 @@ export function ThreadViewport({
     entries,
     chatId,
     onStopBot,
-    locate,
     olderHint,
 }: {
     entries: readonly TimelineEntry[];

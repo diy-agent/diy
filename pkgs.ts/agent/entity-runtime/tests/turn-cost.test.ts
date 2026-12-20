@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { openTestStore } from './test-store';
 
 const CHAT = 'task-cost';
 

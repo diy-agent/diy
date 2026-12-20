@@ -56,7 +56,6 @@ describe('技能清单一份真源（#25）', () => {
     });
 
     it('缺省根与自定义根互不串味：不传 skillsRoot 时看不到上面那两个技能', () => {
-        const spec = { id: 'proj:p-1', type: 'project', data: {} as Record<string, unknown> };
         const lookup = skillLookupOf(skillCatalogOf(cwd, join(home, 'empty-agents')));
         expect(lookup.names()).not.toContain('alpha');
     });

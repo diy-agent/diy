@@ -31,8 +31,19 @@ function installFakeEnv(): void {
     });
 }
 
-const taskChat = { id: 'task:t-001', type: 'task', ...{ title: '一个任务', status: 'open' }, botId: '' } as never;
-const newProject = { id: 'proj:demo', type: 'project', ...{ name: '刚建的项目' }, botId: '' } as never;
+const taskChat = ({
+	id: 'task:t-001',
+	type: 'task',
+	title: '一个任务',
+	status: 'open',
+	botId: ''
+}) as never;
+const newProject = ({
+	id: 'proj:demo',
+	type: 'project',
+	name: '刚建的项目',
+	botId: ''
+}) as never;
 
 /**
  * 服务端替身：`withNew` 之前是「任务还没建出来」的列表，之后才是「建出来了」。

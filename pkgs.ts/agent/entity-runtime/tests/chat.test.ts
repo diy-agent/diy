@@ -8,7 +8,6 @@
 // 等真做会议（多 bot 群聊）时按 `Bot` 的多实例编排重建；别直接删了当没发生过。
 
 import type { JobDoneEvent } from '@diy-agent/jobs/node';
-import { botOfInstance } from '@diy-agent/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, RunOptions } from '@diy-agent/agent';
@@ -193,7 +192,7 @@ describe('BotRuntime', () => {
         // 刀 2 的服务端那一半：以前 `deliveries` 的排队态在界面完全看不见，
         // 重启后的待续跑尤其 —— 房间看着没事，其实排着队
         const store = openTestStore(':memory:');
-        for (const [index, bot] of [BOT_A, BOT_B].entries()) {
+        for (const bot of [BOT_A, BOT_B]) {
             seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const item = (id: string, seq: number): Item => ({
@@ -276,7 +275,7 @@ describe('BotRuntime', () => {
 
     it('崩溃恢复：未送达的投递重新投一遍', async () => {
         const store = openTestStore(':memory:');
-        for (const [index, bot] of [BOT_A, BOT_B].entries()) {
+        for (const bot of [BOT_A, BOT_B]) {
             seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const userItem: Item = {
@@ -334,7 +333,7 @@ describe('BotRuntime', () => {
         // 判据只能靠「第一个卡着时第二个有没有开始」：一起排出去的话，第二轮的 run
         // 会在第一个还没收尾时就 push 进 started，这一条就红了（2026-11-25 的那次一屏 429）。
         const store = openTestStore(':memory:');
-        for (const [index, bot] of [BOT_A, BOT_B].entries()) {
+        for (const bot of [BOT_A, BOT_B]) {
             seedBot(store, { id: bot.id, type: 'project', color: bot.color, instructions: bot.persona, modelKey: bot.modelKey, reasoningEffort: null });
         }
         const item = (id: string, seq: number, text: string): Item => ({

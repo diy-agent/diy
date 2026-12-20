@@ -16,12 +16,8 @@ import { eventScopeOf } from '@diy-agent/protocol';
 const ASK_KEEP_SETTLED = 50;
 import { LEGACY_TASK_STATUS, TASK_STATUS_SET, createTaskStore, createRequirementStore } from '@diy-agent/work/store';
 import type {
-    BatchGit,
     BatchInput,
-    BatchNote,
-    BatchNoteState,
     BatchRecord,
-    BatchStatus,
     ProjectInput,
     ProjectRecord,
     TaskInput,
@@ -29,8 +25,6 @@ import type {
     TaskStatus,
     RequirementInput,
     RequirementRecord,
-    RequirementStatus,
-    RequirementTodo,
 } from '@diy-agent/work/store';
 
 // 需求账本（requirement / batch）的类型与常量真源在 @diy-agent/work/store；这里转手，老 import 不用改。
@@ -66,19 +60,14 @@ import { instrumentDb, type DbTracingOptions } from './db-tracing';
 import { dirname, join, resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 
-import type { TranscriptEntry, TokenUsage } from '@diy-agent/agent';
+import type { TokenUsage } from '@diy-agent/agent';
 import {
-    addOpenUsage,
-    beginTurnInState,
     createTableSessionJournal,
     LEGACY_SESSION_TABLES,
-    loadSnapshotFromTable,
     readBotSessionState,
-    retireToSnapshot,
-    syncRowsToSnapshot,
     writeBotSessionState,
 } from './session-journal-table';
-import type { JournalSnapshot, JournalTurn, JournalUsageRecord } from '@diy-agent/agent';
+import type { JournalSnapshot } from '@diy-agent/agent';
 import {
     attachArtifact as attachArtifactInDb,
     dropArtifact as dropArtifactInDb,
@@ -93,7 +82,6 @@ import { extractItemText, extractSessionText } from './history-text';
 import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent';
 import {
     cleanupLegacySnapshots,
-    createMemorySessionJournal,
     createSessionJournal,
     legacySessionCount,
     migrateLegacySessionState,
@@ -124,9 +112,7 @@ export type { MigrationReporter, MigrationStepEvent } from '@diy-agent/migration
 import type {
     AskAnswer,
     AskRequest,
-    Bot,
     Delivery,
-    InboxMode,
     Item,
     MessageKind,
     Chat,
@@ -1016,7 +1002,7 @@ function projectToChat(project: ProjectRecord, botId: string): Chat {
 export { PLACEHOLDER_MODEL_KEY };
 
 /** 读模型键：占位值 / null 都当「没选」（空串 = 继承） */
-function cleanModelKey(value: unknown): string {
+function _cleanModelKey(value: unknown): string {
     if (value === null || value === undefined) return '';
     const text = String(value);
     return text === PLACEHOLDER_MODEL_KEY ? '' : text;
@@ -1216,7 +1202,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 数据根 = 数据库所在目录（`<home>/diy2.db` → `<home>/tasks/...`）；内存库没有磁盘产物
     const dataRoot = file === ':memory:' ? undefined : dirname(resolve(file));
     // 2026-11-30：会话键从「房间 + bot」变成 **bot 一个**（跨房间连续），内存表也跟着单键
-    const journalKey = (botId: string): string => botId;
+    const _journalKey = (botId: string): string => botId;
     /**
      * 删房间：收拾**这个房间自己的那个 bot** 的会话。
      *
@@ -1942,7 +1928,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         projects: 'projects',
         counters: 'counters',
     });
-    const { allocateTaskNumber, readTask, readProject, writeTask, writeProject } = taskStore;
+    const { readTask, writeTask, writeProject } = taskStore;
 /**
  * 写 `bot_messages` 行（`out` / `note` 与 `in` 共用；`in` 靠 `(bot_id, source)` 幂等）。
  */
@@ -2238,8 +2224,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
             .all() as Array<Record<string, unknown>>;
         if (rows.length === 0) return;
 
-        const defaultName = (type: string): string =>
-            ({ project: '项目助手', task: '任务助手' })[type] ?? `${type} 助手`;
         const now = Date.now();
         interface Group {
             type: string;
@@ -3186,9 +3170,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
              * `mode`（human / system）、`turn` / `turn_id`（被哪一轮收下）、`text`（原文）。
              * 直接丢掉等于把「这条消息到底喂进了哪一轮」抹掉。
              */
-            const previous = db
-                .prepare('SELECT state FROM chat_deliveries WHERE chat_id = ? AND message_id = ? AND bot_id = ?')
-                .get(delivery.chatId, delivery.messageId, delivery.botId) as { state: string } | undefined;
             // 可靠引用：消息行在 chat_entries 里的 seq（item.id 可能重复；找不到就留旧行为 null）
             const entryRow = db
                 .prepare('SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1')

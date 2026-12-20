@@ -35,7 +35,6 @@ import { Button } from '@diy-agent/ui-shadcn';
 import { pendingAskHintOf } from '../pendingAsk';
 import {
     actions,
-    navigate,
     useIsCurrentChat,
     useLastActivityOf,
     usePendingAskOf,

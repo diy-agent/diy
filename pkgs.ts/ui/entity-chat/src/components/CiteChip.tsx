@@ -27,7 +27,7 @@ import {
 
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
-import { actions, diy2, useChats, useSelectedChat } from '../store';
+import { diy2, useChats, useSelectedChat } from '../store';
 import { locateTask, locateRequirement } from '../requirementLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */

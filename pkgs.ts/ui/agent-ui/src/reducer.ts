@@ -205,13 +205,13 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
             const existing = state.items.find((item) => item.id === id);
             const seq = existing === undefined ? state.seq + 1 : state.seq;
             const item: AgentItem = {
-                ...(existing ?? {}),
+                ...existing,
                 id,
                 seq: existing?.seq ?? seq,
                 at: existing?.at ?? Date.now(),
                 type: 'ask',
                 status: 'pending',
-                data: { ...(existing?.data ?? {}), ask: event.ask },
+                data: { ...existing?.data, ask: event.ask },
             };
             const asks = state.asks.some((ask) => ask.id === event.ask.id)
                 ? state.asks.map((ask) => (ask.id === event.ask.id ? event.ask : ask))

@@ -45,7 +45,6 @@ export function RunsView({
     chatId,
     live,
     streaming,
-    retryText,
 }: {
     runs: Run[];
     chatId: string;

@@ -139,7 +139,8 @@ describe('Projector', () => {
         expect(tool?.status).toBe('failed');
         expect(tool?.data).toMatchObject({ state: 'error' });
         expect(tool?.data).not.toHaveProperty('result');
-        const message = (tool?.data as { error?: { message: string } }).error?.message ?? '';
+        const data = tool?.data as { error?: { message: string } } | undefined;
+        const message = data?.error?.message ?? '';
         expect(message.startsWith('AI_JSONParseError: JSON parsing failed: x')).toBe(true);
         // 压成一行 + 截断（上限 600 码点，末尾 `…`）
         expect(message).not.toContain('\n');

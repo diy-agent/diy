@@ -166,8 +166,8 @@ describe('toAgentSnapshot：ConversationState → AgentSnapshot', () => {
         expect(snap.totalItems).toBe(100);
         // ask 也映射成条目（无 turnId → 追加末尾）
         expect(snap.items.map((item) => item.id)).toEqual(['i-1', 'ask-a1']);
-        expect((snap.state?.['deliveries'] as unknown[]).length).toBe(1);
-        expect((snap.state?.['asks'] as unknown[]).length).toBe(1);
+        expect((snap.state?.['deliveries'] as unknown[] | undefined) ?? []).toHaveLength(1);
+        expect((snap.state?.['asks'] as unknown[] | undefined) ?? []).toHaveLength(1);
     });
 });
 

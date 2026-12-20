@@ -28,7 +28,7 @@ function safeJson(value: unknown): string {
 }
 
 export function capSearchText(text: string): string {
-    const flat = text.replace(/\u0000/g, ' ').trim();
+    const flat = text.replaceAll('\u0000', ' ').trim();
     if (flat.length <= SEARCH_TEXT_CAP) return flat;
     return `${flat.slice(0, SEARCH_TEXT_CAP)}…`;
 }

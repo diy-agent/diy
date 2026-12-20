@@ -70,7 +70,7 @@ export function createFileStore(options: FileStoreOptions): AgentStore {
         },
         async saveState(threadId: string, state: Record<string, unknown>): Promise<void> {
             const thread = readThread(threadId) ?? { threadId, seq: 0, items: [] };
-            thread.state = { ...(thread.state ?? {}), ...state };
+            thread.state = { ...thread.state, ...state };
             writeThread(thread);
         },
         async replace(threadId: string, items: readonly AgentItem[]): Promise<void> {

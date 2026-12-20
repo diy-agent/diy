@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { decodeNdjson, type AgentCommand, type AgentEvent } from '@diy-agent/agent-protocol';
+import { decodeNdjson, type AgentEvent } from '@diy-agent/agent-protocol';
 
 import { createAgentRuntime, createAgentRuntimeHandler, createMemoryStore, type AgentAdapter } from '@diy-agent/agent-runtime';
 

@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { actions, bootstrapStore, setDiy2Client, shellSnapshot } from '../src/store';
+import { actions, setDiy2Client, shellSnapshot } from '../src/store';
 
 import { ChatStatusChips } from '../src/components/ChatStatusChips';
 
@@ -22,8 +22,21 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const chats: Chat[] = [
-    { id: 'task:a', type: 'task', modelKey: 'm', ...{ title: '甲任务', status: 'open' }, botIds: [] },
-    { id: 'proj:b', type: 'project', modelKey: 'm', ...{ name: '乙项目' }, botIds: [] },
+    ({
+	id: 'task:a',
+	type: 'task',
+	modelKey: 'm',
+	title: '甲任务',
+	status: 'open',
+	botIds: []
+}),
+    ({
+	id: 'proj:b',
+	type: 'project',
+	modelKey: 'm',
+	name: '乙项目',
+	botIds: []
+}),
 ];
 
 let container: HTMLDivElement;

@@ -88,7 +88,7 @@ export function toAgentItem(item: Item): AgentItem {
                 ...base,
                 text: item.data.text,
                 data: {
-                    ...(base.data ?? {}),
+                    ...base.data,
                     ...(item.data.attachments === undefined ? {} : { attachments: item.data.attachments }),
                     ...(item.data.skills === undefined ? {} : { skills: item.data.skills }),
                 },
@@ -97,26 +97,26 @@ export function toAgentItem(item: Item): AgentItem {
             return {
                 ...base,
                 text: item.data.text,
-                data: { ...(base.data ?? {}), chars: item.data.chars, ...(item.data.truncated === undefined ? {} : { truncated: item.data.truncated }) },
+                data: { ...base.data, chars: item.data.chars, ...(item.data.truncated === undefined ? {} : { truncated: item.data.truncated }) },
             };
         case 'notice': {
             const { text, ...rest } = item.data;
             return {
                 ...base,
                 text,
-                data: { ...(base.data ?? {}), ...rest },
+                data: { ...base.data, ...rest },
             };
         }
         case 'tool':
             return {
                 ...base,
-                data: { ...(base.data ?? {}), ...item.data },
+                data: { ...base.data, ...item.data },
             };
         case 'error':
             return {
                 ...base,
                 text: item.data.message,
-                data: { ...(base.data ?? {}), ...item.data },
+                data: { ...base.data, ...item.data },
             };
     }
 }

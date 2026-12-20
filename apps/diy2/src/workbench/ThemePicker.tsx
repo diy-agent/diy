@@ -104,8 +104,6 @@ export function ThemePicker({ inBar = false }: { inBar?: boolean } = {}) {
         }
     }, [choice]);
 
-    const current = THEMES.find((theme) => theme.id === choice.theme);
-
     return (
         <DropdownMenu>
             <DropdownMenuTrigger

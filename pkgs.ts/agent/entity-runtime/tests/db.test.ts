@@ -257,7 +257,7 @@ describe('删除容器', () => {
 });
 
 /** 角色 fixture：只写和断言有关的字段，别的一律缺省（时间戳给 0 = 最早） */
-function role(id: string, type: string, name: string) {
+function _role(id: string, type: string, name: string) {
     return {
         id,
         type,
@@ -1039,7 +1039,7 @@ describe('requirement（需求账本树的节点）', () => {
     it('deleteChat 连带清掉节点 / 发号游标（requirement 没有外键可跟，没人替它清）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
-        const a = add(store, chat.id, 'a').id;
+        add(store, chat.id, 'a');
         const b = add(store, chat.id, 'b').id;
         store.saveRequirement({ taskId: chat.id, id: b, requirement: 'b', status: 'open' });
 

@@ -16,7 +16,7 @@ import type { MockLanguageModelV3 } from 'ai/test';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
-import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
+import { HUMAN, makeChat, waitFor } from './support/harness';
 
 function promptMessages(call: MockLanguageModelV3): Array<{ role: string; content: unknown }> {
     return call.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;

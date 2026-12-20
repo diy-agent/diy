@@ -163,7 +163,7 @@ export const DIR_OWNERSHIP =
     '**不要断言「另一个 bot 正在写」** —— 这句话一旦写进回复或 journal，后面每一轮都会当事实引用。';
 
 /** 对外复述需求的写法（2026-12-01 用户：「这些英文 key 没有和树展示对应，看不懂」） */
-const REQUIREMENT_NARRATION =
+const _REQUIREMENT_NARRATION =
     '**对人复述需求时用「标题（#3）」**：`#3` 是给人看的号（创建时分配、永不复用），标题是中文句子；' +
     '`id`（`chaos-cases-drop` 这种 slug）只在工具参数里用，不要直接说给人听。' +
     '正文里要指向某条需求时写 `[标题](requirement:ID)`（宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';

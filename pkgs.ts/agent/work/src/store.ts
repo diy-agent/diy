@@ -304,7 +304,7 @@ export function createRequirementStore(db: DatabaseSync) {
         return Number(row.n);
     };
 
-    const allocateRequirementId = (taskId: string): string => {
+    const _allocateRequirementId = (taskId: string): string => {
         const row = db
             .prepare(
                 'INSERT INTO work_counters (scope, next) VALUES (?, 2) ' +
@@ -561,7 +561,7 @@ export function createRequirementStore(db: DatabaseSync) {
             todos: input.todos ?? previous?.todos ?? [],
             accept: input.accept ?? previous?.accept ?? '',
             invariant: input.invariant ?? previous?.invariant ?? '',
-            git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...(input.git ?? {}) },
+            git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...input.git },
             memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
             status,

@@ -82,7 +82,7 @@ import { outputBudgetOf } from './output-budget';
 import { buildSelfValue, type SelfValue } from './self-value';
 import { ProgressBroadcast, ProgressWatch, type ProgressFact, type ProgressPolicy } from './progress';
 import type { createOutputStore } from './output-store';
-import { nextId, Projector } from './projection';
+import { Projector } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';

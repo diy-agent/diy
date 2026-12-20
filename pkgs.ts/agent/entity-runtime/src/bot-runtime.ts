@@ -35,7 +35,6 @@ import {
 } from '@ai-sdk/openai-compatible/internal';
 
 import {
-    effectiveModelOf,
     mentionsOf,
     type ChatSkillRef,
     type CompactEstimate,
@@ -2676,9 +2675,7 @@ export class BotRuntime {
          */
         const activity = activitySourceOf(event);
         if (activity !== undefined) {
-            touchActivity(this.id, bot.id, activity.source, {
-                ...(activity.detail === undefined ? {} : { detail: activity.detail }),
-            });
+            touchActivity(this.id, bot.id, activity.source, (activity.detail === undefined ? {} : { detail: activity.detail }));
         }
         switch (event.type) {
             case 'item': {
@@ -2922,7 +2919,7 @@ export class BotRuntime {
         const at = this.deps.now?.() ?? Date.now();
         this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result, at));
 
-        const entry = this.appendEntry(
+        this.appendEntry(
             {
                 kind: 'conclusion',
                 botId: bot.id,

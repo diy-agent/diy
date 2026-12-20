@@ -16,7 +16,7 @@ import { checksumDrift, checksumOf, migrationPlan, migrationVersion, migrations,
 
 import { eventTargetOf } from '@diy-agent/protocol';
 import { openStore, type Store } from '../src/db';
-import { TEST_PROJECT_ID, openTestStore, seedBot } from './test-store';
+import { TEST_PROJECT_ID, openTestStore } from './test-store';
 
 let dir = '';
 let file = '';
@@ -1395,7 +1395,7 @@ describe('115-target-recipients：Item.target.members → recipients（2026-12-1
             const rows = store.db.prepare('SELECT item FROM chat_entries ORDER BY seq').all() as Array<{ item: string }>;
             const items = rows.map((row) => JSON.parse(row.item) as Record<string, any>);
             expect(items[0]?.target).toEqual({ how: 'mention', text: '@diy', recipients: ['bot-a', 'bot-b'] });
-            expect('members' in (items[0]?.target as object)).toBe(false);
+            expect(items[0]?.target).not.toHaveProperty('members');
             expect(items[1]?.target).toEqual({ how: 'explicit', recipients: ['new'] });
             expect(items[0]?.data.text).toContain('target.members');
             // 读端兼容：老数据（不跑迁移也）走 eventTargetOf 拿得到 recipients

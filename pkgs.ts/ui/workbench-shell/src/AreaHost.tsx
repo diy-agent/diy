@@ -720,7 +720,7 @@ function AreaContent({ areaId, list }: { areaId: string; list: ViewDef[] }) {
  * 顶部那条与区域头是**同一套手势**（`useBarGesture`）：双击还原，单击无效。
  * 不画单独的圆圈还原按钮 —— 条本身就是那颗按钮。
  */
-function MaximizedArea({ def, views }: { def: AreaDef; views: readonly ViewDef[] }) {
+function MaximizedArea({ def }: { def: AreaDef; views: readonly ViewDef[] }) {
     const api = useWb();
     const list = api.viewsOf(def.id);
     // 已最大化：单击无效、双击还原（`foldable` 对这条 bar 无意义，传 false = 不参与收起）
@@ -751,7 +751,6 @@ function MaximizedArea({ def, views }: { def: AreaDef; views: readonly ViewDef[]
  */
 function AreaView({
     def,
-    views,
     chrome,
 }: {
     def: AreaDef | undefined;

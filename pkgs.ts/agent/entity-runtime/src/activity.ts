@@ -138,7 +138,7 @@ export function forgetActivity(chatId: string, botId?: string): void {
         return;
     }
     const prefix = `${chatId}\u0000`;
-    for (const key of [...registry.keys()]) {
+    for (const key of registry.keys()) {
         if (key.startsWith(prefix)) registry.delete(key);
     }
 }

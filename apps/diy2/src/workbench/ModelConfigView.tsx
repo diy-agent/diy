@@ -18,7 +18,7 @@
 //     手搓就得自己管 touched / 提交时全量校验 / 失败后不清空输入，这些正是库白送的那部分。
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import { diy2, Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
+import { Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
 
@@ -34,7 +34,7 @@ function accountsConfigured(provider: ModelConfigProvider): number {
 }
 
 /** 能真发出去的那几个模型：勾选过、且这家至少有一个填了 key 的账号 */
-function usableModels(provider: ModelConfigProvider): ModelConfigProvider['models'] {
+function _usableModels(provider: ModelConfigProvider): ModelConfigProvider['models'] {
     if (accountsConfigured(provider) === 0) return [];
     return provider.models.filter((model) => model.enabled);
 }

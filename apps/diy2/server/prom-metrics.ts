@@ -17,7 +17,7 @@ import { statSync } from 'node:fs';
 
 import type { LoopLagCounters, LoopLagMonitor, LoopLagSnapshot } from './loop-lag';
 import type { Footprint } from './health';
-import { budgetsByKind, DATA_BUDGETS } from './health';
+import { budgetsByKind } from './health';
 import type { StormStats } from './boot-history';
 import type { MaintenanceJobStats } from './maintenance-stats';
 import { renderMetricsRegistry } from './metrics-registry';

@@ -26,7 +26,7 @@ import { type Chat } from '../model';
 import { useRequirementsSource } from '../requirementsSource';
 import { Markdown } from './Markdown';
 import { requirementStatusMeta } from './requirementStatus';
-import { locateRequirement, onLocateRequirement } from '../requirementLocate';
+import { onLocateRequirement } from '../requirementLocate';
 import { useRequirementBoard } from '../useRequirementBoard';
 import { useRequirementText } from '../useRequirementText';
 import { useRequirementBatches } from '../useRequirementBatches';

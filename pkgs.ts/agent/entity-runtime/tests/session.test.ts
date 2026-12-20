@@ -955,10 +955,10 @@ describe('TurnEngine', () => {
         expect(calls[0]?.kind).toBe('begin');
         // 用户消息先于模型产出落盘
         expect(calls[1]?.kind).toBe('append');
-        expect((calls[1]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('user');
+        expect((calls[1]?.payload as Array<{ message: { role: string } }> | undefined)?.[0]?.message.role).toBe('user');
         // 每步产出也落盘（assistant 原文）
         expect(calls[2]?.kind).toBe('append');
-        expect((calls[2]?.payload as Array<{ message: { role: string } }>)[0]?.message.role).toBe('assistant');
+        expect((calls[2]?.payload as Array<{ message: { role: string } }> | undefined)?.[0]?.message.role).toBe('assistant');
         // 轮末检查点包含最终 transcript（用户 + assistant）
         const commit = calls.at(-1)!;
         expect(commit.kind).toBe('commit');

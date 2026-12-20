@@ -16,7 +16,7 @@
 import type { ToolSet } from 'ai';
 
 import { buildTools, detectPreferredShell, makeShellTool, type ShellSpec } from '@diy-agent/tools';
-import { makeJobTool, type RunRegistry } from '@diy-agent/jobs/node';
+import { makeJobTool } from '@diy-agent/jobs/node';
 
 import { workArtifactTool } from './artifacts';
 import { askCancelTool, askStopWhen, askTool, ASK_CANCEL_TOOL } from './ask';
@@ -26,7 +26,6 @@ import { capEveryTool } from './delivery';
 import { journalTool } from './journal';
 import { skillTool } from './skills';
 import { mountTools } from './mounts';
-import type { SkillLookup } from '@diy-agent/entity-runtime';
 import { postMessageTool } from './post-message';
 import { loopReportTool, loopReportStopWhen, LOOP_REPORT_TOOL } from './loop-report';
 import type { RunStopWhen } from '@diy-agent/agent';

@@ -9,7 +9,7 @@ import {
     withTurnFact,
 } from '../src/bot-status';
 import { endItems } from '@diy-agent/agent';
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { openTestStore } from './test-store';
 import type { Item } from '@diy-agent/agent';
 
 let counter = 0;

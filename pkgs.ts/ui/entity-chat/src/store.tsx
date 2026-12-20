@@ -48,8 +48,8 @@ import {
 } from './address';
 import type { NavAddress } from './address';
 import { drafts, type DraftsTransport } from './drafts';
-import { isClosed, chatTitle, type Chat, type TaskStatus } from './model';
-import type { ModelCatalogPayload, ModelSetup, Provider } from './models';
+import { isClosed, type Chat, type TaskStatus } from './model';
+import type { ModelSetup, Provider } from './models';
 import { mergePendingAsks } from './pendingAsk';
 
 // ─── 会话（chat-core）─────────────────────────────────────────────

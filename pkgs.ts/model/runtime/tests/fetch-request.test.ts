@@ -138,9 +138,7 @@ describe('开关：recordRequests=false 时一个字节都不写', () => {
         // 与 providers.ts 的接线同构：onRequest 为空时**根本不包 fetch**
         const captured: Captured[] = [];
         const { fetch, seen } = fakeFetch();
-        const onRequest = false
-            ? (b: Captured) => captured.push(b)
-            : undefined;
+        const onRequest: undefined | ((b: Captured) => void) = undefined;
         const wrapped = onRequest === undefined ? fetch : wrapFetchWithRequest(fetch, onRequest);
 
         await wrapped(reqOf({ messages: [{ role: 'user', content: 'x' }] }));

@@ -146,7 +146,7 @@ export function isoLocal(ms: number): string {
 }
 
 /** 人打开「源码」先看什么：账本字段按关心程度排，内部 id / 时间垫底 */
-const FIELD_ORDER = [
+const _FIELD_ORDER = [
     'number',
     'status',
     'requirement',

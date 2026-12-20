@@ -9,7 +9,6 @@ import { actions, useError, useLoaded, useMarkChatRead, useSelectedChat } from '
 import { useSurfaceId } from './surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
-import { Button } from '@diy-agent/ui-shadcn';
 import { Diy2AgentSurface, Diy2TraceView } from './agent-surface';
 
 /**

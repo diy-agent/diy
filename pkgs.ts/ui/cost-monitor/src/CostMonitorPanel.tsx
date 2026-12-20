@@ -933,7 +933,7 @@ export function CostMonitorPanel({
     );
 }
 
-function attrVarOf(attr: string): string {
+function _attrVarOf(attr: string): string {
     return (ATTR_VAR as Record<string, string>)[attr] ?? '--muted-foreground';
 }
 

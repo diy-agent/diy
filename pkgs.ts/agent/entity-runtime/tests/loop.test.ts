@@ -57,7 +57,7 @@ function toolCalls(calls: Array<{ id: string; name: string; input: unknown }>): 
 }
 
 function loopReport(input: Record<string, unknown>): LanguageModelV3StreamResult {
-    return toolCalls([{ id: `r-${String(input['summary']) ?? ''}`, name: LOOP_REPORT_TOOL, input }]);
+    return toolCalls([{ id: `r-${String(input['summary'])}`, name: LOOP_REPORT_TOOL, input }]);
 }
 
 /** 一条模型调用收到的 user 消息里解析出的 yaml 信封（照 step-next.test 的写法） */

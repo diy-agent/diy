@@ -543,7 +543,7 @@ export function outputMessagesOf(
 }
 
 /** 逐条预览（给「这一步喂了什么」的人读摘要；不进 span，只给测试 / 将来复用） */
-function previewsOf(messages: readonly unknown[]): { role: string; preview: string; hash: string }[] {
+function _previewsOf(messages: readonly unknown[]): { role: string; preview: string; hash: string }[] {
     return messages.map((message) => {
         const m = message as { role?: unknown; content?: unknown } | null;
         const text = textOf(m?.content ?? message);

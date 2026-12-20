@@ -17,43 +17,51 @@ import { registerNavSource, unregisterNavSource } from '../src/nav';
 import { actions, setDiy2Client } from '../src/store';
 
 const chats: Chat[] = [
-    {
-        id: 'proj:diy',
-        type: 'project',
-        modelKey: 'm',
-        ...{ name: 'diy', dir: '~/git/diy/diy' },
-        botIds: [],
-    },
-    {
-        id: 'task:t-open',
-        type: 'task',
-        modelKey: 'm',
-        ...{ title: '在跑的任务', projectId: 'proj:diy', status: 'open' },
-        botIds: [],
-    },
-    {
-        id: 'task:t-closed',
-        type: 'task',
-        modelKey: 'm',
-        // 编号是任务的唯一身份（标题会重名 / 被改）：历史区也得显示它
-        ...{ title: '收工的任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 3 * 3600_000, number: 42 },
-        botIds: [],
-    },
-    {
-        // 老数据：没有 data.number（编号是后加的）—— 不该拿 0 或 id 顶替
-        id: 'task:t-closed-legacy',
-        type: 'task',
-        modelKey: 'm',
-        ...{ title: '老数据任务', projectId: 'proj:diy', status: 'closed', closedAt: Date.now() - 5 * 3600_000 },
-        botIds: [],
-    },
-    {
-        id: 'stock-1',
-        type: 'stock',
-        modelKey: 'm',
-        ...{ name: '孤儿容器' },
-        botIds: [],
-    },
+    ({
+	id: 'proj:diy',
+	type: 'project',
+	modelKey: 'm',
+	name: 'diy',
+	dir: '~/git/diy/diy',
+	botIds: []
+}),
+    ({
+	id: 'task:t-open',
+	type: 'task',
+	modelKey: 'm',
+	title: '在跑的任务',
+	projectId: 'proj:diy',
+	status: 'open',
+	botIds: []
+}),
+    ({
+	id: 'task:t-closed',
+	type: 'task',
+	modelKey: 'm',
+	title: '收工的任务',
+	projectId: 'proj:diy',
+	status: 'closed',
+	closedAt: Date.now() - 3 * 36e5,
+	number: 42,
+	botIds: []
+}),
+    ({
+	id: 'task:t-closed-legacy',
+	type: 'task',
+	modelKey: 'm',
+	title: '老数据任务',
+	projectId: 'proj:diy',
+	status: 'closed',
+	closedAt: Date.now() - 5 * 36e5,
+	botIds: []
+}),
+    ({
+	id: 'stock-1',
+	type: 'stock',
+	modelKey: 'm',
+	name: '孤儿容器',
+	botIds: []
+}),
 ];
 
 const HOST = {
@@ -392,13 +400,16 @@ describe('侧栏按注册表渲染', () => {
 // ── 置顶区（pin）────────────────────────────────────────────
 describe('侧栏顶部「置顶」区', () => {
     /** 一个被 pin 的任务：与项目树里的任务同项目，用来验「挪走」而不是「复制一份」 */
-    const pinnedTask: Chat = {
-        id: 'task:t-pin',
-        type: 'task',
-        modelKey: 'm',
-        ...{ title: '天天要看的任务', projectId: 'proj:diy', status: 'open', pinnedAt: 2000 },
-        botIds: [],
-    };
+    const pinnedTask: Chat = ({
+	id: 'task:t-pin',
+	type: 'task',
+	modelKey: 'm',
+	title: '天天要看的任务',
+	projectId: 'proj:diy',
+	status: 'open',
+	pinnedAt: 2e3,
+	botIds: []
+});
 
     /** 换一份房间列表再 bootstrap（beforeEach 那份没有 pin，两处都要能各自成立） */
     async function bootWith(list: Chat[]): Promise<void> {

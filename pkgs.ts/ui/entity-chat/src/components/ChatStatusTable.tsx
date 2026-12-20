@@ -34,7 +34,7 @@ import { retryRows, useBotRows } from '../bots';
 
 type Filter = 'all' | 'asking' | 'attention' | 'running' | 'unread';
 
-const KINDS: ReadonlyArray<{ key: Exclude<Filter, 'all'>; sym: string; label: string; on: string }> = [
+const _KINDS: ReadonlyArray<{ key: Exclude<Filter, 'all'>; sym: string; label: string; on: string }> = [
     { key: 'asking', sym: '?', label: '等你回答', on: 'text-sky-400' },
     { key: 'attention', sym: '!', label: '上一轮出错', on: 'text-destructive' },
     { key: 'running', sym: '▶', label: '在跑', on: 'text-emerald-400' },

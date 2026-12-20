@@ -7,7 +7,7 @@
 // 「按 itemId 滚动到消息」的通用能力（同房间的 askJump 已经有了，跨房间要先加载那边）。
 
 import { chatAddressOf } from '../address';
-import { takeLocate, expectLocate } from '../originLocate';
+import { expectLocate } from '../originLocate';
 import { actions } from '../store';
 
 export function OriginTag({ origin }: { origin: { chatId: string; roomId?: string; name?: string; itemId?: string } }) {

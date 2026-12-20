@@ -185,7 +185,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 baseTools === undefined && skillTool === undefined
                                     ? undefined
                                     : {
-                                          ...(baseTools ?? {}),
+                                          ...baseTools,
                                           ...(skillTool === undefined ? {} : { skill: skillTool }),
                                       };
                             const modelKey = input.model?.modelKey ?? options.modelKey ?? bot.modelKey;

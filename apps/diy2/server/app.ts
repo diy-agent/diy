@@ -13,7 +13,7 @@
 // 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/diy2`（全局命令）。
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
@@ -102,7 +102,7 @@ import {
 import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
 import { batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
-import type { BotRuntimeDeps, Store } from '@diy-agent/entity-runtime';
+import type { BotRuntimeDeps } from '@diy-agent/entity-runtime';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -126,7 +126,6 @@ import { botPhaseOf, needsAttentionOutcome } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
-    AskQuestionAnswer,
     AskRequest,
     Author,
     Bot,
@@ -264,7 +263,7 @@ function textArg(args: Record<string, unknown>, field: string): string {
 }
 
 /** 提问卡草稿：提问早就有了结局（或从时间线上消失）这么久，就不再算"未提交输入" */
-const ASK_DRAFT_TTL = 30 * 60 * 1000;
+const _ASK_DRAFT_TTL = 30 * 60 * 1000;
 /** 对话框草稿：synthetic owner 不随房间级联删，超过这么久没人再来就清掉 */
 const DIALOG_DRAFT_TTL = 7 * 24 * 60 * 60 * 1000;
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
@@ -276,7 +275,7 @@ const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'h
  * 去发出去的是同一句话，否则「它说让我说继续，我点重试，结果发了别的东西」。
  */
 const RETRY_TEXT = '继续';
-const COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8'];
+const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8'];
 
 /**
  * 装配期状态：原本是模块顶层的 const（import 即装配 → import 即 listen）。
@@ -1091,7 +1090,7 @@ const DELIVERY_ROW_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
  * 而「进程死了」的特征是**再也不会有产出**。2 分钟既不会把「正在跑一条慢命令」误判成孤儿，
  * 又能在真孤儿出现后很快提示人。宁可晚 2 分钟提示，也别在正常干活时一直弹。
  */
-const RECOVERY_STALE_MS = 2 * 60 * 1000;
+const _RECOVERY_STALE_MS = 2 * 60 * 1000;
 
 async function resume(): Promise<void> {
     // 先收拾已完结的投递（2026-11-28）：deliveries 现在自带正文，不清就是每句都按成员数
@@ -1188,7 +1187,7 @@ function chatBotIdOf(chatId: string, type: string): string {
  * 不这么做的话，新建的角色要等进程重启才出现在房间里（成员是启动时派生的），
  * 而用户刚在角色页上点了「保存」。
  */
-function refreshChatsOf(type: string): void {
+function _refreshChatsOf(type: string): void {
     /*
      * 不落库了（2026-12-10，u235 步 D）：对话的 bot 是 `chatBotIdOf` **现派生**的，`room_members` 已退役 ——
      * 没激活的房间下次打开时自己会算，不需要提前「盖一遍库」。
@@ -1204,7 +1203,7 @@ function refreshChatsOf(type: string): void {
     }
 }
 
-function sameMembers(left: string, right: string): boolean {
+function _sameMembers(left: string, right: string): boolean {
     return left === right;
 }
 
@@ -2439,11 +2438,9 @@ export async function createDiy2App(opts: {
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
                 input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
-            actor.update({
-                ...(input.name === undefined && input.data === undefined
+            actor.update((input.name === undefined && input.data === undefined
                     ? {}
-                    : { data: { ...namePatch, ...input.data } }),
-            });
+                    : { data: { ...namePatch, ...input.data } }));
             return domainRowOf(actor.spec);
         };
 
@@ -2549,7 +2546,7 @@ export async function createDiy2App(opts: {
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
-                            ...(input.data ?? {}),
+                            ...input.data,
                         },
                     }),
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
@@ -2831,9 +2828,7 @@ export async function createDiy2App(opts: {
                 },
                 cancel: async ({ input }) => {
                     // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
-                    requireBot(input.id).cancel({
-                        ...(input.botId === undefined ? {} : { botId: input.botId }),
-                    });
+                    requireBot(input.id).cancel((input.botId === undefined ? {} : { botId: input.botId }));
                     return { ok: true };
                 },
                 /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
@@ -2964,7 +2959,6 @@ export async function createDiy2App(opts: {
                      *  · 在跑：没有库侧真源（见 `chat.list` 的注释），未激活 ⇒ 不可能在跑；
                      *  · 待答 / 排队：**库里有**（`asks` / `deliveries`），所以走库查覆盖全部房间。
                      */
-                    const pendingAsks = store.pendingAsksByChat();
                     const queuedAll = store.queuedByChat();
                     const rows: BotRow[] = [];
                     for (const spec of store.listChats()) {
@@ -3744,9 +3738,7 @@ export async function createDiy2App(opts: {
                 }),
                 /** 重起：判据在 `restartService`（碰见「别人的进程」默认报错；`force` 才强杀） */
                 restart: async ({ input }) => ({
-                    service: await restartService(config.deviceHome, input.name, {
-                        ...(input.force === undefined ? {} : { force: input.force }),
-                    }),
+                    service: await restartService(config.deviceHome, input.name, (input.force === undefined ? {} : { force: input.force })),
                 }),
                 logs: async ({ input }) => ({
                     name: input.name,

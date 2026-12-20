@@ -13,7 +13,7 @@ import type { RequestDigestSink } from '@diy-agent/model-runtime';
 
 import type { AskGate } from './ask';
 import type { TokenUsage } from '@diy-agent/agent';
-import type { JournalKind, Store, RequirementRecord } from './db';
+import type { JournalKind, Store } from './db';
 import type { SkillLookup } from './skill-lookup';
 import type { RemindMode } from './requirements-remind';
 

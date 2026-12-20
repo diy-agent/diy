@@ -61,7 +61,7 @@ export interface GlobalChrome {
 
 /** 全局层向标题栏注册的贡献（导航开关 + 活动区） */
 export function globalContributions(input: GlobalChrome): WindowContribution[] {
-    const { nav, settings, status, usage, backToChatId, backToAddress, onOpenJobs } = input;
+    const { settings, status, usage, backToAddress, onOpenJobs } = input;
 
     /**
      * 「整页」按钮的共同行为：没在这一页 → 进去；已经在这一页 → 回到进来之前那间房。
