@@ -2473,7 +2473,6 @@ export async function createDiy2App(opts: {
         };
 
         const handlers: Diy2Handlers = {
-            info: async () => info(),
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
