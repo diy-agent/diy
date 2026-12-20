@@ -72,7 +72,10 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
         return <div className="p-3 text-xs text-muted-foreground">读取中…</div>;
     }
     return (
-        <div className="flex min-h-0 flex-1 flex-col p-2">
+        // 必须 `h-full`（不是 `flex-1`）：宿主 ChatViewSurface 的 content 包装是一块普通 div
+        // （`min-h-0 flex-1 overflow-hidden`，不是 flex 容器）—— 靠 flex-1 撑高会拿到内容高度
+        // （整份 YAML 两万多 px），编辑器看不到滚动视口，滚轮就滚不动（2026-12-20）。
+        <div className="flex h-full min-h-0 flex-col p-2">
             {/* 没有上一次可比的、或预估本身缺条件（如房间没有 cwd）：把原因说出来，别静默只给单栏 */}
             {data.note === undefined ? null : (
                 <div className="pb-1 text-xs text-muted-foreground">{data.note}</div>
