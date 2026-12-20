@@ -15,7 +15,7 @@ updated: 2026-12-20
 
 ## guard
 
-**规则要机检，不能只活在 README**：`scripts/check-os-boundary.mjs`（挂 `./sha.sh check`）扫 `src/main`，令牌 = `process.platform` / `wmic` / `tasklist` / `taskkill` / `powershell` / `pwsh` / `Get-CimInstance` / `osascript` / `system_profiler` / `/bin/bash` / `bash.exe` / `darwin` / `win32`，白名单只有 `src/main/os/**`；**整行注释**放行（防「注释开头 + 代码」混写绕过）。测试分层：平台实现（解析器/命令拼装/探测降级）放 `tests/os/**` 且**必须注入 deps**（真跑 PowerShell 一次 3.3s，CI 必爆）；OS 无关判据留 `tests/core/**`；`sha.sh` 另设 `test-os` 目标。
+**规则要机检，不能只活在 README**（历史口径：本条所述护栏 `scripts/check-os-boundary.mjs` 与 `test-os` 目标已随 diy-app 退役，2026-12-14 #73）：原护栏曾挂 `./sha.sh check`，扫 `src/main`，令牌 = `process.platform` / `wmic` / `tasklist` / `taskkill` / `powershell` / `pwsh` / `Get-CimInstance` / `osascript` / `system_profiler` / `/bin/bash` / `bash.exe` / `darwin` / `win32`，白名单只有 `src/main/os/**`；**整行注释**放行（防「注释开头 + 代码」混写绕过）。测试分层：平台实现（解析器/命令拼装/探测降级）放 `tests/os/**` 且**必须注入 deps**（真跑 PowerShell 一次 3.3s，CI 必爆）；OS 无关判据留 `tests/core/**`；`sha.sh` 另设 `test-os` 目标。
 
 ## intent-api
 
