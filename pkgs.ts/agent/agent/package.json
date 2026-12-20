@@ -36,6 +36,10 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
-        "@diy-agent/time": "*"
+        "@diy-agent/time": "*",
+        "@opentelemetry/api": "^1.10.0",
+        "@opentelemetry/api-logs": "^0.223.0",
+        "ai": "^7.0.173",
+        "zod": "^4.4.3"
     }
 }

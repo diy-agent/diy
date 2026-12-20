@@ -47,6 +47,7 @@
         "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
+        "@diy-agent/template": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/work": "*",

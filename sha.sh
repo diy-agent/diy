@@ -572,6 +572,12 @@ _check_full_body() {
   # 包可见性白名单：对外发布只有 @diy-agent/rpc 与 @diy-agent/ui（不许 private），其余必须 private；
   # 且对外包不许依赖 @diy-agent/* 内部包（否则使用时 registry 找不到）。实现见 scripts/check-pkg-visibility.mjs
     "node scripts/check-pkg-visibility.mjs"
+  # 包依赖声明 ⊆ 实际 import（T2）：生产源码 import 到的包必须在 package.json 里声明 ——
+  # 少声明一个本地 tsc 因 hoist 看不出来，干净环境里才炸。实现见 scripts/check-pkg-imports.mjs
+    "node scripts/check-pkg-imports.mjs"
+  # barrel 值闭包不含域包（T2）：`.` 入口的值 import 闭包命中域包即红（chat-tools 真事故：
+  # barrel 把 entity-runtime / node:sqlite 拖进通用工具入口）。实现见 scripts/check-barrel-closure.mjs
+    "node scripts/check-barrel-closure.mjs"
   # runtime 依赖闭包（##455 #5）随 Electron runtime/ 一起退役（2026-12-14 #73：diy-app 删除后无 runtime/ 可扫）
   # 跨 worktree 软链禁令（2026-12-11）：node_modules 里的软链只能指向本仓自己 ——
   # 指到别的 worktree 时，那边一删链接就悬空、tsc / vitest 静默读到另一份代码。
