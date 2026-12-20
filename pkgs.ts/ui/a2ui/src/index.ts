@@ -12,5 +12,6 @@ export { A2uiExpressBlock } from './A2uiExpressBlock';
 export { compileA2uiExpress, type ExpressCompileResult } from './a2uiExpress';
 export { A2uiJsonFence, A2uiExpressFence, MermaidFence } from './fences';
 export { MermaidBlock } from './MermaidBlock';
+export { normalizeMermaid } from './mermaidNormalize';
 export { RichA2uiView } from './A2uiRichView';
 export type { FenceAction, FenceProps } from './types';

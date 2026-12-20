@@ -17,6 +17,8 @@ import { CodeIcon, EyeIcon } from 'lucide-react';
 
 import { Button, MediaZoom } from '@diy-agent/ui-shadcn';
 
+import { normalizeMermaid } from './mermaidNormalize';
+
 /**
  * 惰性加载 mermaid（动态 import 放在组件外）：React Compiler 不编译模块级函数，
  * 写在组件里会报「(BuildHIR::lowerExpression) Handle Import expressions」并跳过组件优化。
@@ -24,6 +26,29 @@ import { Button, MediaZoom } from '@diy-agent/ui-shadcn';
 async function loadMermaid() {
     const mod = await import('mermaid');
     return mod.default;
+}
+
+/** 渲染 mermaid 源码；原样解析失败时用 normalizeMermaid 的修补再试一次（React Compiler 不编译模块级函数）。 */
+async function renderMermaid(code: string, runId: string, dark: boolean): Promise<string> {
+    const mermaid = await loadMermaid();
+    mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: dark ? 'dark' : 'neutral',
+        fontFamily: 'inherit',
+        // 渲染失败时不要把错误图插进 document.body（会在页面底部堆一堆
+        // 「Syntax error in text / mermaid version …」把布局撑坏）；失败由我们自己展示
+        suppressErrorRendering: true,
+    });
+    try {
+        const rendered = await mermaid.render(runId, code);
+        return rendered.svg;
+    } catch (first) {
+        const fixed = normalizeMermaid(code);
+        if (fixed === code) throw first;
+        const rendered = await mermaid.render(`${runId}-fixed`, fixed);
+        return rendered.svg;
+    }
 }
 
 export function MermaidBlock({
@@ -62,15 +87,8 @@ export function MermaidBlock({
         setError(undefined);
         void (async () => {
             try {
-                const mermaid = await loadMermaid();
-                mermaid.initialize({
-                    startOnLoad: false,
-                    securityLevel: 'strict',
-                    theme: dark ? 'dark' : 'neutral',
-                    fontFamily: 'inherit',
-                });
-                const rendered = await mermaid.render(runId, code);
-                if (!cancelled) setSvg(rendered.svg);
+                const svgText = await renderMermaid(code, runId, dark);
+                if (!cancelled) setSvg(svgText);
             } catch (cause) {
                 if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
             }
@@ -112,7 +130,7 @@ export function MermaidBlock({
     } else if (error !== undefined) {
         body = (
             <div className="space-y-2 p-3">
-                <div className="rounded-md border border-destructive/50 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
+                <div className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-destructive/50 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
                     Mermaid 渲染失败：{error}
                 </div>
                 {fallback}
