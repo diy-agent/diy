@@ -230,14 +230,36 @@ export function applyAgentEvent(state: ConversationState, event: AgentEvent): Co
             };
             return { ...state, seq, items: [...state.items, item] };
         }
-        case 'run.finished':
-        case 'run.failed': {
+        case 'run.finished': {
             const { streaming: _streaming, progress: _progress, liveTurn: _liveTurn, ...rest } = state;
             const reasoningId = `reasoning-${event.runId}`;
             const items = state.items.map((item) =>
                 item.id === reasoningId && item.status === 'streaming' ? { ...item, status: 'done' as const } : item,
             );
             return { ...rest, items, running: false };
+        }
+        case 'run.failed': {
+            // 失败要看得见：runtime 落 error 条目时 id 就是 error-<runId>（走 item 事件先知）；
+            // 没有那条（旧 runtime / 传输层报错）就由归约补一条 —— 同一 id 幂等，不重复。
+            const { streaming: _streaming, progress: _progress, liveTurn: _liveTurn, ...rest } = state;
+            const reasoningId = `reasoning-${event.runId}`;
+            const items = state.items.map((item) =>
+                item.id === reasoningId && item.status === 'streaming' ? { ...item, status: 'done' as const } : item,
+            );
+            const errorId = `error-${event.runId === '' ? 'stream' : event.runId}`;
+            const exists = items.some((item) => item.id === errorId);
+            if (exists || event.message.trim() === '') return { ...rest, items, running: false };
+            const seq = state.seq + 1;
+            const errorItem: AgentItem = {
+                id: errorId,
+                seq,
+                at: Date.now(),
+                type: 'error',
+                status: 'failed',
+                text: event.message,
+                data: { runId: event.runId },
+            };
+            return { ...rest, seq, items: [...items, errorItem], running: false };
         }
         case 'progress': {
             const step = event.step;

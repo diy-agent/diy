@@ -16,6 +16,7 @@ import type {
     AgentSkillInfo,
     AgentStepInfo,
 } from '@diy-agent/agent-protocol';
+import type { ErrorFacts } from '@diy-agent/chat-core';
 import {
     AgentChat,
     normalizeFences,
@@ -33,6 +34,7 @@ import { BotAvatar, ChatTime } from './bot-avatar';
 import { CompactCard } from './compact-card';
 import { AgentComposerShadcn } from './composer';
 import { CopyButton } from './copy-button';
+import { ErrorCard } from './error-card';
 import { SkillCitation } from './skills';
 import { StepCard } from './trace';
 
@@ -82,6 +84,12 @@ export function AgentChatShadcn(props: AgentChatShadcnProps = {}): ReactNode {
         tool: ({ item }) => <ToolCard item={item} />,
         ask: ({ item, answer }) => <AskCard item={item} answer={answer} />,
         notice: ({ item }) => <NoticeLine item={item} />,
+        error: ({ item }) => {
+            const data = item.data ?? {};
+            const message = item.text ?? (typeof data['message'] === 'string' ? data['message'] : '');
+            const facts = data['facts'] as ErrorFacts | undefined;
+            return <ErrorCard message={message} {...(facts === undefined ? {} : { facts })} />;
+        },
         step: ({ item }) => {
             const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
             return info === undefined ? null : <StepCard info={info} />;

@@ -392,6 +392,17 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                     if (pendingItems.length > 0) await store.append(input.threadId, pendingItems);
 
                     if (failed !== undefined) {
+                        // 失败也要落一条 error 条目（刷新后还在）：以前只发 run.failed，前端一刷新就什么都不剩
+                        const errorItem: AgentItem = {
+                            id: `error-${runId}`,
+                            at: Date.now(),
+                            type: 'error',
+                            status: 'failed',
+                            text: failed,
+                            data: { runId },
+                        };
+                        await store.append(input.threadId, [errorItem]);
+                        emit({ type: 'item', item: errorItem });
                         emit({ type: 'run.failed', runId, message: failed });
                         release();
                         finish();

@@ -122,6 +122,41 @@ describe('AgentChatShadcn：皮肤槽位补齐', () => {
         expect(html).toContain('后台任务完成');
     });
 
+    it('错误条目：共享 ErrorCard（role=alert + 人话 + 机器码）；失败工具标「失败」', () => {
+        const snap: AgentSnapshot = {
+            threadId: 'demo',
+            seq: 2,
+            items: [
+                {
+                    id: 'error-1',
+                    seq: 1,
+                    at: 1,
+                    type: 'error',
+                    status: 'failed',
+                    text: '模型挂了',
+                    data: { facts: { code: 'provider/500', origin: 'provider', retryable: true } },
+                },
+                {
+                    id: 'tool-c1',
+                    seq: 2,
+                    at: 2,
+                    type: 'tool',
+                    status: 'failed',
+                    data: { callId: 'c1', name: 'bash', input: { command: 'x' }, output: 'boom', isError: true },
+                },
+            ],
+        };
+        const html = renderToStaticMarkup(
+            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={snap}>
+                <AgentChatShadcn />
+            </AgentProvider>,
+        );
+        expect(html).toContain('data-error-card="card"');
+        expect(html).toContain('模型挂了');
+        expect(html).toContain('provider/500');
+        expect(html).toContain('失败');
+    });
+
     it('markdown：**粗体** / 标题渲染成 HTML', () => {
         const snap: AgentSnapshot = {
             threadId: 'demo',

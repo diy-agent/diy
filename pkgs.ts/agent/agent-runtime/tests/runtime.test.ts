@@ -84,6 +84,31 @@ describe('createAgentRuntime + createMemoryStore', () => {
         expect(snapshot.running).toBe(false);
     });
 
+    it('adapter 失败：落一条 error 条目进 store + emit item + run.failed（刷新后失败不丢）', async () => {
+        const failing: AgentAdapter = {
+            id: 'demo',
+            run() {
+                return {
+                    subscribe(observer) {
+                        queueMicrotask(() => observer.error?.(new Error('模型挂了')));
+                        return { unsubscribe() {} };
+                    },
+                };
+            },
+        };
+        const runtime = createAgentRuntime({ agents: { default: failing } });
+        const events = await collect(
+            runtime.command({ threadId: 't1', command: { type: 'user.message', text: 'hi' } }),
+        );
+        const failed = events.find((event) => event.type === 'run.failed');
+        expect(failed?.type === 'run.failed' && failed.message).toContain('模型挂了');
+        const errorItem = events.find((event) => event.type === 'item' && event.item.type === 'error');
+        expect(errorItem?.type === 'item' && errorItem.item.text).toBe('模型挂了');
+        const snapshot = await runtime.snapshot('t1');
+        expect(snapshot.items.some((item) => item.type === 'error' && item.text === '模型挂了')).toBe(true);
+        expect(snapshot.running).toBe(false);
+    });
+
     it('state.patch 写进 store 并回 state 事件；snapshot 读得到', async () => {
         const runtime = createAgentRuntime({ agents: { default: textAdapter('ok') } });
         const events = await collect(

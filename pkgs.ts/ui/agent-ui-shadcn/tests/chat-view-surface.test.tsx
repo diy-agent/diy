@@ -155,6 +155,76 @@ describe('agentSnapshotToTimeline（AgentSnapshot → TimelineEntry[]）', () =>
         const ask = entries[1]!.parts.find((part) => part.kind === 'ask');
         expect(ask !== undefined && ask.kind === 'ask' && ask.request.askId === 'a1' && ask.request.at === 1001).toBe(true);
     });
+
+    it('流式文本（streaming）并入本轮 assistant 正文并标 streaming；chat-view 末尾画光标', () => {
+        const entries = agentSnapshotToTimeline(
+            {
+                running: true,
+                streaming: '正在回',
+                items: [
+                    { id: 'u-1', seq: 1, at: 1000, type: 'chat', author: { id: 'human', name: '我', role: 'human' }, text: '你好' },
+                ],
+            },
+            { startedAt: 1000, author: { id: 'demo-bot', name: '演示助手', color: '#000', role: 'bot' } },
+        );
+        const assistant = entries.find((entry) => entry.kind === 'assistant');
+        expect(assistant?.streaming).toBe(true);
+        expect(assistant?.parts.some((part) => part.kind === 'text' && part.text === '正在回')).toBe(true);
+        const html = render(
+            <ChatViewSurface
+                chatId="demo"
+                entries={entries}
+                composer={{
+                    draft: { text: '', setText: () => {}, clearIfMatches: () => {} },
+                    skills: [],
+                    mentionCandidates: [],
+                    attachments: ATTACHMENTS,
+                    placeholder: '问点什么…',
+                    send: async () => {},
+                    cancel: () => {},
+                }}
+            />,
+        );
+        expect(html).toContain('正在回');
+        expect(html).toContain('agent-streaming-cursor');
+    });
+
+    it('错误条目：没提供 ErrorCard 端口时用共享错误卡（人话 + 机器码/归因），不是只剩一行文本', () => {
+        const entries = agentSnapshotToTimeline({
+            running: false,
+            items: [
+                {
+                    id: 'error-1',
+                    seq: 1,
+                    at: 1000,
+                    type: 'error',
+                    status: 'failed',
+                    text: '模型挂了',
+                    data: { facts: { code: 'provider/500', origin: 'provider', retryable: true } },
+                },
+            ],
+        });
+        expect(entries[0]?.kind).toBe('error');
+        const html = render(
+            <ChatViewSurface
+                chatId="demo"
+                entries={entries}
+                composer={{
+                    draft: { text: '', setText: () => {}, clearIfMatches: () => {} },
+                    skills: [],
+                    mentionCandidates: [],
+                    attachments: ATTACHMENTS,
+                    placeholder: '问点什么…',
+                    send: async () => {},
+                    cancel: () => {},
+                }}
+            />,
+        );
+        expect(html).toContain('data-error-card="card"');
+        expect(html).toContain('模型挂了');
+        expect(html).toContain('provider/500');
+        expect(html).toContain('上游');
+    });
 });
 
 describe('ChatViewSurface（同一棵渲染树）', () => {

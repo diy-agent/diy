@@ -13,6 +13,7 @@ import type { AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
 import {
     AgentChat,
     AgentProvider,
+    displayItemsWithStreaming,
     applyAgentEvent,
     applyLocalAskAnswer,
     clearFenceRenderers,
@@ -75,6 +76,41 @@ describe('reducer：AgentEvent → ConversationState', () => {
         expect(state.streaming).toBeUndefined();
     });
 
+    it('run.failed 补一条 error 条目（同 id 幂等：runtime 已经发 item 时不重复）', () => {
+        let state = emptyConversation('demo');
+        state = applyAgentEvent(state, { type: 'run.started', runId: 'r1', at: 1 });
+        state = applyAgentEvent(state, { type: 'text.delta', runId: 'r1', delta: '半句' });
+        state = applyAgentEvent(state, { type: 'run.failed', runId: 'r1', message: '模型挂了' });
+        const error = state.items.find((item) => item.id === 'error-r1');
+        expect(error?.type).toBe('error');
+        expect(error?.status).toBe('failed');
+        expect(error?.text).toBe('模型挂了');
+        expect(state.running).toBe(false);
+        expect(state.streaming).toBeUndefined();
+
+        // runtime 先发 error 条目再发 run.failed：同 id 不重复
+        let withItem = emptyConversation('demo');
+        withItem = applyAgentEvent(withItem, {
+            type: 'item',
+            item: { id: 'error-r2', at: 2, type: 'error', status: 'failed', text: '模型挂了' },
+        });
+        withItem = applyAgentEvent(withItem, { type: 'run.failed', runId: 'r2', message: '模型挂了' });
+        expect(withItem.items.filter((item) => item.id === 'error-r2')).toHaveLength(1);
+    });
+
+    it('displayItemsWithStreaming：运行中把 streaming 合一条 streaming chat 条目（落定 / 未运行不合成）', () => {
+        const items: AgentSnapshot['items'] = [SNAPSHOT.items[0]!, SNAPSHOT.items[1]!];
+        const live = displayItemsWithStreaming(items, true, '正在想');
+        expect(live).toHaveLength(3);
+        const last = live[2]!;
+        expect(last.type).toBe('chat');
+        expect(last.status).toBe('streaming');
+        expect(last.text).toBe('正在想');
+        expect(last.author?.id).toBe('demo');
+        expect(displayItemsWithStreaming(items, true, undefined)).toBe(items);
+        expect(displayItemsWithStreaming(items, false, 'x')).toBe(items);
+    });
+
     it('state 事件更新共享状态；未知事件原样返回（向前兼容）', () => {
         let state = emptyConversation('demo');
         state = applyAgentEvent(state, { type: 'state', state: { city: 'NYC' } });
@@ -115,6 +151,31 @@ describe('AgentProvider + AgentChat（静态渲染）', () => {
         expect(html).toContain('自定义:u-1');
         expect(html).toContain('自定义:b-1');
         expect(html).not.toContain('我：在吗');
+    });
+
+    it('错误条目默认渲染 role=alert；streaming 条目带光标', () => {
+        const html = renderToStaticMarkup(
+            <AgentProvider
+                client={createMockClient()}
+                threadId="demo"
+                initialSnapshot={{
+                    threadId: 'demo',
+                    seq: 4,
+                    running: true,
+                    items: [
+                        SNAPSHOT.items[0]!,
+                        { id: 'b-2', seq: 3, at: 1002, type: 'chat', status: 'streaming', author: { id: 'demo', name: '演示助手', role: 'bot' }, text: '正在说' },
+                        { id: 'error-r1', seq: 4, at: 1003, type: 'error', status: 'failed', text: '模型挂了' },
+                    ],
+                }}
+            >
+                <AgentChat />
+            </AgentProvider>,
+        );
+        expect(html).toContain('role="alert"');
+        expect(html).toContain('模型挂了');
+        expect(html).toContain('data-streaming="true"');
+        expect(html).toContain('agent-streaming-cursor');
     });
 
     it('useAgent 在 Provider 外使用会报错（说清怎么用）', () => {

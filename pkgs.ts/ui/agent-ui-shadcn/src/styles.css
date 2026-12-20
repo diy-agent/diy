@@ -7,6 +7,23 @@
  */
 
 /*
+ * 流式光标（批 16 / u81）：AgentChat 与 chat-view 的流式文本末尾都挂 .agent-streaming-cursor
+ * （元素里是字面块 ▍，无样式时也能看见；这里加闪烁动画和与正文一致的颜色）。
+ */
+.agent-streaming-cursor {
+    display: inline-block;
+    margin-left: 1px;
+    color: var(--muted-foreground, currentColor);
+    animation: agent-streaming-cursor-blink 1s steps(2, start) infinite;
+}
+
+@keyframes agent-streaming-cursor-blink {
+    to {
+        visibility: hidden;
+    }
+}
+
+/*
  * 技能命令的 chip（2026-12-12）：Lexical 的 token 节点会被渲染成
  * `<span class="cn-skill-chip">/skill:xxx</span>`（见 composer-editor.tsx）。
  *

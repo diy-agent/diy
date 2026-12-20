@@ -163,7 +163,11 @@ export interface AgentLiveTurn {
 
 /** 一条快照 → 时间线条目（同一份渲染喂给 ChatViewSurface） */
 export function agentSnapshotToTimeline(
-    snapshot: Pick<AgentSnapshot, 'items'> & Partial<Pick<AgentSnapshot, 'running' | 'state'>>,
+    snapshot: Pick<AgentSnapshot, 'items'> &
+        Partial<Pick<AgentSnapshot, 'running' | 'state'>> & {
+            /** 流式中的文本（text.delta 累积；ephemeral，不在快照里 —— demo 从 useAgent().streaming 传进来） */
+            streaming?: string;
+        },
     live?: AgentLiveTurn,
 ): TimelineEntry[] {
     const items = snapshot.items;
@@ -317,11 +321,20 @@ export function agentSnapshotToTimeline(
         if (isNotice && item.type !== 'chat') {
             const text = item.text ?? (typeof data['text'] === 'string' ? data['text'] : '');
             const compact = data['compact'] as CompactNotice | undefined;
+            const errorFacts = item.type === 'error' ? (data['facts'] as ErrorFacts | undefined) : undefined;
             entries.push({
                 key: item.id,
                 kind: item.type === 'error' ? 'error' : 'notice',
                 turnId,
-                parts: [{ kind: 'text', text }],
+                parts:
+                    item.type === 'error'
+                        ? [
+                              { kind: 'text' as const, text },
+                              ...(errorFacts === undefined
+                                  ? []
+                                  : [{ kind: 'error' as const, message: text, facts: errorFacts }]),
+                          ]
+                        : [{ kind: 'text', text }],
                 streaming: false,
                 deliveries: [],
                 visibility: DEFAULT_VISIBILITY,
@@ -375,6 +388,38 @@ export function agentSnapshotToTimeline(
 
     if (snapshot.running === true && lastAssistant !== undefined) {
         lastAssistant.waiting = true;
+    }
+    // 流式文本（批 16 / u81）：边流边渲染 —— 并入本轮 assistant 的最后一段正文并标 streaming（光标）；
+    // 不等整段结束的 bot 条目（落定后才落 store）。同 turn 还没有 assistant 条目时新建一条。
+    const streamingText = snapshot.running === true && typeof snapshot.streaming === 'string' ? snapshot.streaming : '';
+    if (streamingText !== '') {
+        const streamTurnId = turnIds.at(-1) ?? 'turn-0';
+        const streamAuthor =
+            botAuthorByTurn.get(streamTurnId) ?? [...botAuthorByTurn.values()].at(-1) ?? live?.author ?? BOT_FALLBACK;
+        const key = `${streamTurnId}:${streamAuthor.id}`;
+        let target = assistants.get(key);
+        if (target === undefined) {
+            const facts = turnFacts.get(streamTurnId);
+            const startedAt = facts?.startedAt ?? live?.startedAt ?? items.at(-1)?.at ?? Date.now();
+            target = {
+                key,
+                kind: 'assistant',
+                turnId: streamTurnId,
+                author: streamAuthor,
+                parts: [],
+                streaming: false,
+                deliveries: [],
+                visibility: DEFAULT_VISIBILITY,
+                at: 0,
+                turn: { startedAt },
+            };
+            assistants.set(key, target);
+            entries.push(target);
+        }
+        if (target.at === 0) target.at = items.at(-1)?.at ?? Date.now();
+        target.parts.push({ kind: 'text', text: streamingText });
+        target.streaming = true;
+        lastAssistant = target;
     }
     // 运行中补一条末尾 typing 条目（与 chat-core buildTimeline 同口径）：它是 LiveStatusLine 的宿主
     // —— 从开跑到收轮位置固定在列表末尾，不会因为新内容换了宿主在上下跳（2026-12-09 的教训）。

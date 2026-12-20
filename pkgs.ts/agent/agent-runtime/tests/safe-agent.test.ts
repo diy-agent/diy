@@ -189,7 +189,10 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         const failed = events.find((event) => event.type === 'run.failed');
         expect(failed?.type === 'run.failed' && failed.message).toContain('500');
         const snapshot = await runtime.snapshot('demo');
-        expect(snapshot.items).toHaveLength(1); // 只有 user 条目；失败没有 assistant 条目
+        // user + error 条目（失败没有 assistant 条目，但 error 条目落 store：刷新后失败仍可见）
+        expect(snapshot.items).toHaveLength(2);
+        expect(snapshot.items[1]?.type).toBe('error');
+        expect(snapshot.items[1]?.text).toContain('500');
     });
 
     it('每步明细：step 条目（step 序号 / usage / status）落进 store，snapshot 读得到', async () => {
