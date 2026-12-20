@@ -1,32 +1,20 @@
 # 知识索引
 
-> 自动生成（`diy kb index`），**勿手改**。一行一条，点开就是正文。
+> 自动生成（`@diy-agent/kb` 的 `writeIndex`），**勿手改**。一行一条，点开就是正文。
 >
-> 项目 diy —— 「现在是什么」（改代码就该改它）；「为什么这么设计」在 docs/
+> 项目 diy
 
 ## app/
 
-- `cli.md` — CLI 与 RPC 契约（option 形状 / zod 补丁顺序 / 读文件语义）（8 节 · 2026-10-22）
-- `dev.md` — 实例与进程（单例锁 / 自毁 / CDP / 外壳 / 异常出口）（18 节 · 2026-10-23）
 - `diy2-workflow.md` — diy2 的工作流（模板 / 运行 / 工作项 / 推进 / 两个启动入口）（4 节 · 2026-12-04）
-- `entry.md` — 入口注入的环境变量（DIY_HOME / DIY_CLI / DIY_ENV / DIY_VARIANT…）（16 节 · 2026-10-23）
-- `find.md` — 包内定位：各目录与关键文件在哪（@diy-agent/app 源码地图）（36 节 · 2026-10-25）
-- `flow.md` — 工作流：状态权威 / 两段式插件 / 讨论线程 / 驱动环（9 节 · 2026-10-22）
-- `history.md` — 会话历史与压缩：折叠 / 分页 / 广播 / 装配管道 / 聊天渲染（18 节 · 2026-10-22）
-- `model.md` — 模型 provider / 价目 / 用量口径（8 节 · 2026-10-22）
 - `observability.md` — 健康与观测怎么查（/api/health · diy2 ops health · /metrics · 前端 RUM）（8 节 · 2026-12-15）
-- `port.md` — 应用实例的监听端口（2 节 · 2026-10-21）
-- `rule.md` — @diy-agent/app 包内硬约束（测试纪律 / 原子写 / 提示词 / 联动契约）（27 节 · 2026-10-26）
 - `services.md` — 受管外部服务（Bugsink 这类后台进程）怎么登记 / 起停 / 看状态（diy2 service）（6 节 · 2026-12-15）
-- `tool.md` — 验证与调试打法（UI 改动顺序 / 喊人 / 叫醒机制缺口）（13 节 · 2026-10-22）
-- `traffic.md` — 出站流量观测（覆盖范围 / 步归属 / 落盘与清理）（4 节 · 2026-10-22）
-- `ui.md` — UI 与前端坑（Solid / 主题 / 虚拟化 / 本地存储）（10 节 · 2026-10-22）
 
 ## chat/
 
 - `a2ui.md` — A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验（8 节 · 2026-12-15）
-- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（7 节 · 2026-12-13）
-- `recent.md` — 为什么 diy2 不投 room.recent（会话已经 ingest 房间公共日志）（2 节 · 2026-12-13）
+- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（7 节 · 2026-12-16）
+- `recent.md` — 为什么 diy2 不投 chat.recent（会话已经 ingest 对话公共日志）（2 节 · 2026-12-16）
 - `state.md` — 五个状态机各自的真源：投递 / 轮 / 相位 / 生命周期 / 提问 / 结局，谁权威、谁兜底、读端只走哪一条（4 节 · 2026-12-12）
 - `transport.md` — diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态（4 节 · 2026-11-22）
 
@@ -42,12 +30,6 @@
 - `migration.md` — 数据迁移（@diy-agent/migration）：版本表语义 / 加表规矩 / 旧库验证（6 节 · 2026-11-28）
 - `setup.md` — 开工前的环境准备（worktree / 依赖 / 任务文件写入规矩）（4 节 · 2026-11-29）
 - `turn-interrupt.md` — 本机 agent 轮次「未完成」的成因与可辨识度（3 节 · 2026-10-24）
-
-## diydev/
-
-- `find.md` — @diy-agent/dev 包内定位：进程内 RPC 入口 / ref 子模块 / runtime / 两条跑法（dev 命令 CLI）（4 节 · 2026-10-23）
-- `rule.md` — @diy-agent/dev 硬约束：cwd 即作用域 / ref.lock v1 唯一写入方 / 镜像路径 / 版本钉法（4 节 · 2026-10-23）
-- `tool.md` — @diy-agent/dev 的命令入口与自检方式（2 节 · 2026-10-23）
 
 ## entry/
 
@@ -68,15 +50,6 @@
 ## find/
 
 - `find.md` — 去哪找（19 节 · 2026-11-21）
-
-## flow/
-
-- `define.md` — 工作流定义 DSL 的结构约束：节点/边/泳道/打回/边界（4 节 · 2026-11-07）
-- `domain.md` — 领域态一等（##333）：FlowState 真源、advance 正路、落盘读回、审计适配（10 节 · 2026-11-07）
-- `exec.md` — 转移执行器：guard 求值/选边/宣布/终态/次序铁律/报错不降级（14 节 · 2026-11-07）
-- `find.md` — diy-flow 包内定位：哪个文件管什么（工作流内核 @diy-agent/flow）（12 节 · 2026-11-07）
-- `params.md` — 参数层（L2）：节点上声明、类型/取值/插值/快照导出（8 节 · 2026-11-07）
-- `plugin.md` — 插件槽与注册表：五个槽位、组合期校验、notify 旁路（2 节 · 2026-11-07）
 
 ## kb/
 
@@ -111,26 +84,16 @@
 ## rule/
 
 - `dev.md` — 本地开发环境与验证：sha.sh check 唯一入口 / 并发禁令 / 实例起停权限 / 新包检查单（worktree 规则的真源在 ~/git/AGENTS.md）（6 节 · 2026-11-22）
-- `requirements.md` — 需求与批次用法：需求必属某批（prep → active → closed）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录（7 节 · 2026-12-17）
+- `requirements.md` — 需求与批次用法：需求必属某批（prep → active → closed）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录（7 节 · 2026-12-16）
 
 ## sha/
 
 - `sha.md` — 项目构建脚本 sha.sh 的机制、改法与 vendor/sha 同步（8 节 · 2026-11-29）
 
-## talk/
-
-- `find.md` — diy-talk 包内定位：锚点 / 事件 / 反应 / role / 序列化 / 装配器（@diy-agent/talk 对话容器内核）（8 节 · 2026-10-23）
-- `rule.md` — diy-talk 硬约束：零依赖零取时间 / 只做纯数据 / 非法输入必抛 / 判别联合落地（5 节 · 2026-10-23）
-
 ## template/
 
 - `find.md` — diy-template 包内定位：parser / render / scope / analyze / 宿主装配入口（@diy-agent/template 提示词模版引擎）（7 节 · 2026-10-23）
 - `rule.md` — diy-template 硬约束：不做表达式语言 / 逐字节保真 / 意图测试优先 / IO 归宿主（4 节 · 2026-10-23）
-
-## ui/
-
-- `find.md` — diy-ui 包内定位：核心树形运行时 / 浏览器入口 / HostAdapter / providers / demo 站（@diy-agent/ui 声明式 UI 层）（6 节 · 2026-10-23）
-- `rule.md` — diy-ui 硬约束：DOM 类型自取 / 浏览器入口不许走根 / 控件层交给 Web Awesome / 发布与 lock（6 节 · 2026-10-23）
 
 ## where/
 
