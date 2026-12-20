@@ -47,6 +47,8 @@
 | `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
 | `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
+| `pkg-imports` | 少声明一个依赖，装完 npm 后类型 / 在干净环境里直接炸（tsc 因 hoist 看不出来） | `build-and-deps.md#pkg-imports` | 机器强判 | `scripts/check-pkg-imports.mjs` |
+| `barrel-closure` | barrel 值闭包拖进域包（如 `node:sqlite`），通用入口就没法独立使用 | `build-and-deps.md#barrel-closure` | 机器强判 | `scripts/check-barrel-closure.mjs` |
 | `no-foreign-link` | node_modules 里的软链只能指向本仓自己；指到别的 worktree ⇒ 那边一删就悬空、tsc/vitest 静默读到另一份代码 | `build-and-deps.md#no-foreign-link` | 机器强判 | `scripts/check-sync.mjs --links-only` |
 | `atomic-write` | 整文件覆盖写被打断 = 半份配置，下次启动读不出来 | `build-and-deps.md#atomic-write` | 机器强判 | `scripts/check-atomic-write.sh` |
 | `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |

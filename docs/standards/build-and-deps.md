@@ -49,6 +49,37 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 **怎么查**：`node scripts/check-pkg-visibility.mjs`（`--list` 看现状）。
 
+## pkg-imports：实际 import ⊆ package.json 声明的依赖
+
+**判据**：每个 workspace 包的**生产源码**（跳过 tests/、`*.test.*` / `*.spec.*` / `*.config.*`）
+静态 `import` / `export … from` / 字面量动态 `import()` 到的包名（`import type` 也算），
+必须 ⊆ 自己 package.json 的 `dependencies ∪ devDependencies ∪ peerDependencies ∪ optionalDependencies`。
+node 内置、相对 / 绝对路径、自身包名不算；只看直接 import，不追传递依赖。
+
+**为什么**：少声明一个依赖，本地 `tsc` 因为 hoist 看不出来，装完 npm 到干净环境里才炸（真审计：
+chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
+
+**正例**：源码 `import { z } from 'zod'` ⇒ `dependencies` 里有 `zod`。
+**反例**：生产源码 `import { z } from 'zod'` 但 `package.json` 没声明 `zod`。
+
+**怎么查**：`node scripts/check-pkg-imports.mjs`（`--list` 看现状，`--self-test` 自检）。
+
+## barrel-closure：`.` 入口的值 import 闭包不许含域包
+
+**判据**：从每个包的 `exports["."]` 源码入口做值 import 闭包 BFS（跳过 `import type` / `export type`
+与动态 `import()`；跨包按 exports 解析；外部包 / node 内置止步），
+闭包里命中域包集合（`entity-runtime` / `work` / `kb` / `orchestrator` / `agents-chain`）即违反。
+域包自身跳过；没有 `.` 源码入口的包（如 `apps/*`）跳过。
+
+**为什么**：真事故 —— `@diy-agent/chat-tools` 的 barrel 经 `./requirements` 值 import
+`@diy-agent/entity-runtime`，把 `node:sqlite` 拖进通用工具入口（第三方没法只拿一个工具而不拖整套域运行时）。
+`tsc` / `oxlint` 都看不出「经由哪个包拉进来的」，只有遍历 import 图才行。
+
+**正例**：barrel 只导出工具本体与纯判据，域相关能力留在域包或子路径。
+**反例**：`index.ts` 里 `export * from './requirements'`，而后者值 import 了域包的类型/函数（非 `import type`）。
+
+**怎么查**：`node scripts/check-barrel-closure.mjs`（`--list` 看现状，`--self-test` 自检）。
+
 ## runtime-closure：runtime 里的依赖闭包必须完整
 
 > ⚠️ 已退役（2026-12-14 随 diy-app 删除）：判据对象与检查脚本均已移除，本节仅存档。
