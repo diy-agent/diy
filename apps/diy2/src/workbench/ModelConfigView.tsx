@@ -135,7 +135,8 @@ export function ModelConfigView() {
     const [query, setQuery] = React.useState('');
     const [selected, setSelected] = React.useState('');
     // 详情区的 tab 放顶层：切供应商时 ProviderDetail 会重挂载，tab 状态要留住
-    const [detailTab, setDetailTab] = React.useState<'accounts' | 'models'>('models');
+    // 默认落「账号」：进配置页最常见的两件事是填 key / 换 key（2026-12-20 用户裁）
+    const [detailTab, setDetailTab] = React.useState<'accounts' | 'models'>('accounts');
 
     const load = React.useCallback(() => {
         modelConfig
