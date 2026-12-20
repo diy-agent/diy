@@ -91,10 +91,63 @@ export function $createSkillChipNode(text: string): SkillChipNode {
     return new SkillChipNode(text).setMode('token');
 }
 
+/** 任务 chip 的附加类名（排版跟 `.cn-skill-chip` 复用，只换个底色） */
+const TASK_CHIP_CLASS = 'cn-task-chip';
+
+/** 从任务 chip 文本（`@23`）里把任务号解回来（hover / 导航都按它查候选表） */
+export function taskNumberOfChipText(text: string): number | undefined {
+    const matched = /^@(\d+)(?:\s|$)/.exec(text);
+    return matched === null ? undefined : Number(matched[1]);
+}
+
+/**
+ * 一个任务提及，同样作为**原子文本节点**（2026-12-20 用户：`@23` 选中后形成 chip）。
+ *
+ * 序列化的文本就是 `@23`（消息发出去时模型看到的就是这个，与人在输入框敲的写法一致）。
+ * 悬停卡片 / 点击导航由宿主（ChatViewComposer）通过 `[data-task-number]` 代理事件。
+ */
+export class TaskChipNode extends TextNode {
+    static getType(): string {
+        return 'task-chip';
+    }
+
+    static clone(node: TaskChipNode): TaskChipNode {
+        const copy = new TaskChipNode(node.__text, node.__key);
+        copy.setMode('token');
+        return copy;
+    }
+
+    createDOM(config: EditorConfig): HTMLElement {
+        const dom = super.createDOM(config);
+        dom.classList.add(CHIP_CLASS, TASK_CHIP_CLASS);
+        const number = taskNumberOfChipText(this.getTextContent());
+        if (number !== undefined) {
+            dom.setAttribute('data-task-number', String(number));
+            dom.setAttribute('title', `任务 #${number}`);
+        }
+        return dom;
+    }
+
+    exportJSON(): SerializedTextNode {
+        return { ...super.exportJSON(), type: 'task-chip', version: 1 };
+    }
+
+    static importJSON(json: SerializedTextNode): TaskChipNode {
+        return new TaskChipNode(json.text).setMode('token');
+    }
+}
+
+/** 建一个任务 chip（`@<任务号>`，不带尾空格） */
+export function $createTaskChipNode(number: number): TaskChipNode {
+    return new TaskChipNode(`@${number}`).setMode('token');
+}
+
 /** 输入框对外暴露的编程接口（斜杠补全 / `+` 菜单 / 发送后清空都走它） */
 export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
     insertSkill: (name: string, replaceTail?: number) => void;
+    /** 插一个任务标签（`@<任务号>`，整块）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `@…` 查询长度 */
+    insertTask: (number: number, replaceTail?: number) => void;
     /** 插纯文本（不是 chip 的命令；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度） */
     insertText: (text: string, replaceTail?: number) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
@@ -119,7 +172,7 @@ function $stripTail(replaceTail: number): void {
         const node = nodes[index];
         if (node === undefined) continue;
         // 查询不会跨过已有 chip 往前吃字；碰到 chip 就停，避免把前文啃掉
-        if (node instanceof SkillChipNode) break;
+        if (node instanceof SkillChipNode || node instanceof TaskChipNode) break;
         const text = node.getTextContent();
         const take = Math.min(remaining, text.length);
         if (take <= 0) continue;
@@ -151,6 +204,16 @@ function HandlePlugin({
                     // 补全总是**追加在末尾**（输入框语义：人接着往下写）
                     root.selectEnd();
                     $insertNodes([$createSkillChipNode(`/skill:${name}`), $createTextNode(' ')]);
+                    root.selectEnd();
+                });
+                editor.focus();
+            },
+            insertTask: (number: number, replaceTail = 0) => {
+                editor.update(() => {
+                    const root = $getRoot();
+                    $stripTail(replaceTail);
+                    root.selectEnd();
+                    $insertNodes([$createTaskChipNode(number), $createTextNode(' ')]);
                     root.selectEnd();
                 });
                 editor.focus();
@@ -262,7 +325,7 @@ export interface ComposerEditorProps {
 const INITIAL_CONFIG = {
     namespace: 'diy-composer',
     // 只放自定义节点；段落用默认的（PlainTextPlugin 会保证只有一个顶层段落也无妨）
-    nodes: [SkillChipNode],
+    nodes: [SkillChipNode, TaskChipNode],
     theme: {
         paragraph: 'm-0',
         text: {},

@@ -44,4 +44,14 @@
     white-space: nowrap;
     /* 点一下选中整个 chip（特选一个词，而不是像打字那样选半个）—— 与“整体删除”同一个直觉 */
     user-select: all;
+    cursor: pointer;
+}
+
+/*
+ * 任务提及 chip（2026-12-20）：与技能 chip 同一套排版，只换语义底色区分。
+ * `<span class="cn-skill-chip cn-task-chip" data-task-number="23">@23</span>`
+ */
+.cn-task-chip {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
 }

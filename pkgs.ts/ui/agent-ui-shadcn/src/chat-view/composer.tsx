@@ -17,6 +17,7 @@ import {
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
+    Button,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -86,7 +87,7 @@ export function MentionMenu({
 }: {
     candidates: readonly MentionCandidate[];
     activeIndex: number;
-    onPick: (name: string) => void;
+    onPick: (candidate: MentionCandidate) => void;
     onHover: (index: number) => void;
 }) {
     // 高亮跟着滚（与 / 命令那个列表同一个毛病：选到下面几行时不会自动滚）
@@ -99,7 +100,7 @@ export function MentionMenu({
     if (candidates.length === 0) {
         return (
             <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
-                没有匹配的成员
+                没有匹配的任务或成员
             </div>
         );
     }
@@ -121,15 +122,33 @@ export function MentionMenu({
                         // mousedown 而不是 click：click 之前 textarea 会先失焦，光标位置就丢了
                         onMouseDown={(event) => {
                             event.preventDefault();
-                            onPick(candidate.name);
+                            onPick(candidate);
                         }}
                         className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs ${
                             index === activeIndex ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
                         }`}
                     >
-                        <span className="size-1.5 rounded-full" style={{ background: candidate.color }} />
-                        <span className="truncate">{candidate.name}</span>
-                        {candidate.isOwner && <span className="ml-auto text-xs text-muted-foreground">owner</span>}
+                        {candidate.kind === 'task' ? (
+                            <>
+                                <span className="shrink-0 font-mono text-muted-foreground">
+                                    @{candidate.number ?? candidate.name}
+                                </span>
+                                <span className="min-w-0 truncate">{candidate.title ?? ''}</span>
+                                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                                    {candidate.status === 'closed' ? 'closed' : 'open'}
+                                </span>
+                            </>
+                        ) : (
+                            <>
+                                {candidate.color !== undefined && (
+                                    <span className="size-1.5 rounded-full" style={{ background: candidate.color }} />
+                                )}
+                                <span className="truncate">{candidate.name}</span>
+                                {candidate.isOwner && (
+                                    <span className="ml-auto text-xs text-muted-foreground">owner</span>
+                                )}
+                            </>
+                        )}
                     </button>
                 </li>
             ))}
@@ -176,6 +195,11 @@ export interface ChatViewComposerProps {
     cancel(): void;
     /** 输入草稿变化时上报当前 @ 了谁（宿主接线到 diy2 composerMentions） */
     reportMentions?: (text: string) => void;
+    /**
+     * 任务提及 chip 的导航动作（`taskId` = 任务 chat id）—— 偏移：host 用 store 导航。
+     * 不传 = chip 不可点（共享演示面没有任务域）。
+     */
+    openTask?: (taskId: string) => void;
 }
 
 /** 输入区（批 19 / u63-c：从 legacy Surface 原样提取；域能力经 props 注入） */
@@ -194,6 +218,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         send: sendMessage,
         cancel,
         reportMentions,
+        openTask,
     } = props;
     const [submitting, setSubmitting] = React.useState(false);
     /**
@@ -216,6 +241,8 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         () => (query === null ? [] : filterMentionCandidates(candidates, query)),
         [candidates, query],
     );
+    /** 正在敲的 `@…` 整段长度（选中任务后 insertTask 要把它先删掉） */
+    const mentionTokenLength = query === null ? 0 : query.length + 1;
     const [active, setActive] = React.useState(0);
     const [dismissed, setDismissed] = React.useState(false);
     const menuOpen = query !== null && !dismissed;
@@ -300,13 +327,84 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         insertCommand(value, { replace: true });
     };
 
-    const pick = (name: string) => {
-        const next = completeMention(draft.text, name);
+    const pick = (candidate: MentionCandidate) => {
+        // 任务候选 ⇒ 形成 chip（与技能命令同一类原子节点：退格一次整个没掉）
+        if (candidate.kind === 'task' && candidate.number !== undefined) {
+            const editor = editorRef.current;
+            if (editor !== null) {
+                editor.insertTask(candidate.number, mentionTokenLength);
+            } else {
+                draft.setText(draft.text.replace(/@([^\s@]*)$/, `@${candidate.number} `));
+            }
+            setDismissed(false);
+            setActive(0);
+            requestAnimationFrame(() => editorRef.current?.focus());
+            return;
+        }
+        const next = completeMention(draft.text, candidate.name);
         draft.setText(next);
         setDismissed(false);
         setActive(0);
         // 补全插在末尾，光标跟过去（Editor 的 value 同步会把光标放到末尾）
         requestAnimationFrame(() => editorRef.current?.focus());
+    };
+
+    /**
+     * 任务 chip 的悬停卡片 + 点击导航（2026-12-20 用户）。
+     *
+     * chip 是 Lexical 自己 createDOM 出来的 span（带 `data-task-number`），不归 React 管；
+     * 这里在外层做事件委托：mouseover 读属性 → 查候选表 → 用 `position: fixed` 画卡片。
+     */
+    const [taskHover, setTaskHover] = React.useState<{
+        candidate: MentionCandidate;
+        left: number;
+        bottom: number;
+    } | null>(null);
+    const hideTimer = React.useRef<number | null>(null);
+    const cancelHide = React.useCallback(() => {
+        if (hideTimer.current !== null) {
+            window.clearTimeout(hideTimer.current);
+            hideTimer.current = null;
+        }
+    }, []);
+    const scheduleHide = React.useCallback(() => {
+        cancelHide();
+        hideTimer.current = window.setTimeout(() => setTaskHover(null), 220);
+    }, [cancelHide]);
+    React.useEffect(() => () => cancelHide(), [cancelHide]);
+
+    const taskChipAt = (
+        target: EventTarget | null,
+    ): { candidate: MentionCandidate; element: HTMLElement } | undefined => {
+        if (!(target instanceof Element)) return undefined;
+        const element = target.closest<HTMLElement>('[data-task-number]');
+        if (element === null) return undefined;
+        const number = element.dataset.taskNumber;
+        const candidate = candidates.find((item) => item.kind === 'task' && String(item.number) === number);
+        return candidate === undefined ? undefined : { candidate, element };
+    };
+
+    const onComposerMouseOver = (event: React.MouseEvent): void => {
+        const found = taskChipAt(event.target);
+        if (found === undefined) return;
+        cancelHide();
+        const rect = found.element.getBoundingClientRect();
+        setTaskHover({
+            candidate: found.candidate,
+            left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 320)),
+            bottom: window.innerHeight - rect.top + 6,
+        });
+    };
+    const onComposerMouseOut = (event: React.MouseEvent): void => {
+        if (taskChipAt(event.target) !== undefined) scheduleHide();
+    };
+    const onComposerClick = (event: React.MouseEvent): void => {
+        const found = taskChipAt(event.target);
+        if (found === undefined || openTask === undefined) return;
+        event.preventDefault();
+        cancelHide();
+        setTaskHover(null);
+        openTask(found.candidate.id);
     };
 
     const send = () => {
@@ -395,7 +493,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     const picked = matches[active];
                     if (picked !== undefined) {
                         event.preventDefault();
-                        pick(picked.name);
+                        pick(picked);
                         return;
                     }
                 }
@@ -439,6 +537,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             )}
             <div
                 className="relative"
+                onMouseOver={onComposerMouseOver}
+                onMouseOut={onComposerMouseOut}
+                onClick={onComposerClick}
                 /*
                  * 粘贴：只有**带文件**的那一种才拦（图片走附件上传，正文不进输入框）。
                  * 拦掉纯文字粘贴会让人没法往输入框里粘链接，所以二选一，不合并。
@@ -510,6 +611,39 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         ))}
                     </ul>
                         {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
+                    </div>
+                )}
+                {taskHover !== null && (
+                    <div
+                        role="tooltip"
+                        data-task-hover-card
+                        className="fixed z-50 w-72 rounded-md border border-border bg-popover p-3 text-xs shadow-md"
+                        style={{ left: taskHover.left, bottom: taskHover.bottom }}
+                        onMouseEnter={cancelHide}
+                        onMouseLeave={scheduleHide}
+                        onMouseDown={(event) => event.preventDefault()}
+                    >
+                        <div className="flex items-baseline gap-2">
+                            <span className="shrink-0 font-mono text-muted-foreground">
+                                #{taskHover.candidate.number ?? taskHover.candidate.name}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                {taskHover.candidate.title ?? taskHover.candidate.name}
+                            </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
+                            <span>{taskHover.candidate.status === 'closed' ? 'closed' : 'open'}</span>
+                            {openTask !== undefined ? (
+                                <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    className="ml-auto"
+                                    onClick={() => openTask(taskHover.candidate.id)}
+                                >
+                                    打开任务
+                                </Button>
+                            ) : null}
+                        </div>
                     </div>
                 )}
                 {/* 结构：第一行 = 文本域 + 右侧「+ / 发送」；第二行 = 底栏 chips。

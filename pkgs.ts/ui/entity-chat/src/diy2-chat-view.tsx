@@ -43,8 +43,9 @@ import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
 import { useSkills } from './skills';
 import { mentionIdsOf, setComposerMentions } from './composerMentions';
-import { useMentionCandidates } from './mentions';
+import { useMentionCandidates, useTaskMentionCandidates } from './mentions';
 import {
+    actions,
     conversationOf,
     diy2,
     useBotProfiles,
@@ -189,7 +190,13 @@ export function Diy2ChatView({
 
     const draft = useDraft(chatId, 'composer');
     const skills = useSkills(chatId);
-    const mentionCandidates = useMentionCandidates(chatId);
+    const botMentionCandidates = useMentionCandidates(chatId);
+    const taskMentionCandidates = useTaskMentionCandidates();
+    // 任务候选在前（`@23` 首选），会话成员（bot）在后
+    const mentionCandidates = React.useMemo(
+        () => [...taskMentionCandidates, ...botMentionCandidates],
+        [taskMentionCandidates, botMentionCandidates],
+    );
     const attachments = useComposerAttachments(conversation, chatId);
     const chats = useChats();
     const visionModelKey = useVisionModelKey();
@@ -198,10 +205,15 @@ export function Diy2ChatView({
     const modelKeyOfChat = botProfiles.find((profile) => profile.id === chat?.botId)?.modelKey ?? '';
     const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfChat;
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, visionKey);
+    // 底栏「发给谁」只认 bot 名字（任务号不是收件人）
     const reportMentions = React.useCallback(
-        (text: string) => setComposerMentions(chatId, mentionIdsOf(text, mentionCandidates)),
-        [chatId, mentionCandidates],
+        (text: string) => setComposerMentions(chatId, mentionIdsOf(text, botMentionCandidates)),
+        [chatId, botMentionCandidates],
     );
+    /** 任务 chip 点击 / 悬停卡片里的「打开任务」：跳去那个任务的页 */
+    const openTask = React.useCallback((taskId: string) => {
+        actions.select(taskId);
+    }, []);
 
     // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）
     const stopBot = React.useCallback((botId: string) => conversation.stop(botId), [conversation]);
@@ -299,6 +311,7 @@ export function Diy2ChatView({
         draft,
         skills,
         mentionCandidates,
+        openTask,
         attachments,
         noVision,
         placeholder,

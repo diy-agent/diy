@@ -10,6 +10,7 @@ import {
     mentionQuery,
     moveActive,
 } from '../src/mention';
+import type { MentionCandidate } from '../src/mention';
 import type { Bot } from '../src/types';
 
 const bots: Record<string, Bot> = {
@@ -43,6 +44,45 @@ describe('filterMentionCandidates', () => {
         expect(filterMentionCandidates(candidates, 'DI').map((c) => c.id)).toEqual(['a']);
         expect(filterMentionCandidates(candidates, '满').map((c) => c.id)).toEqual(['b']);
         expect(filterMentionCandidates(candidates, 'zzz')).toEqual([]);
+    });
+});
+
+describe('filterMentionCandidates：任务候选（2026-12-20）', () => {
+    const tasks: MentionCandidate[] = [
+        {
+            id: 'task-23',
+            name: '23',
+            isOwner: false,
+            kind: 'task',
+            number: 23,
+            title: 'chat UI 重构',
+            status: 'open',
+        },
+        {
+            id: 'task-7',
+            name: '7',
+            isOwner: false,
+            kind: 'task',
+            number: 7,
+            title: '修复 mermaid 渲染',
+            status: 'closed',
+        },
+    ];
+
+    it('空查询返回全部任务', () => {
+        expect(filterMentionCandidates(tasks, '').map((c) => c.id)).toEqual(['task-23', 'task-7']);
+    });
+
+    it('按任务号搜（支持 `#23` 写法，也匹配子串）', () => {
+        expect(filterMentionCandidates(tasks, '23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(tasks, '#23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(tasks, '#').map((c) => c.id)).toEqual(['task-23', 'task-7']);
+    });
+
+    it('按任务名搜（大小写无关），保持原顺序', () => {
+        expect(filterMentionCandidates(tasks, 'CHAT ui').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(tasks, 'MERMAID').map((c) => c.id)).toEqual(['task-7']);
+        expect(filterMentionCandidates(tasks, '修复').map((c) => c.id)).toEqual(['task-7']);
     });
 });
 

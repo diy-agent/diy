@@ -7,9 +7,21 @@ import type { Bot } from './types';
 
 export interface MentionCandidate {
     id: string;
+    /** 显示 / 补全用的名字（bot：名字；task：任务号字符串） */
     name: string;
-    color: string;
+    color?: string;
     isOwner: boolean;
+    /**
+     * 候选类别：缺省 = bot（老调用方不用改）。
+     * task = 任务候选（2026-12-20 用户：输入框按 `@23` 也能弹任务列表并形成 chip）。
+     */
+    kind?: 'bot' | 'task';
+    /** 任务候选：编号（`chat.data.number`） */
+    number?: number;
+    /** 任务候选：标题 */
+    title?: string;
+    /** 任务候选：状态（open / closed） */
+    status?: string;
 }
 
 /** 当前正在输入的 @ 查询；不在 mention 状态返回 null。规则：行首或空白后的 @，且其后无空白 */
@@ -18,10 +30,23 @@ export function mentionQuery(text: string): string | null {
     return match === null ? null : (match[2] ?? '');
 }
 
-/** 候选过滤：名字子串匹配（不区分大小写），空查询返回全部 */
+/**
+ * 候选过滤：空查询返回全部。
+ *   · bot  —— 名字子串匹配（不区分大小写）
+ *   · task —— 任务号或标题子串匹配（允许写成 `#23`，比较前剥掉前导 #）
+ */
 export function filterMentionCandidates(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
     const lower = query.toLowerCase();
-    return candidates.filter((candidate) => candidate.name.toLowerCase().includes(lower));
+    if (lower === '') return [...candidates];
+    const bare = lower.replace(/^#/, '');
+    return candidates.filter((candidate) => {
+        if (candidate.kind === 'task') {
+            const number = candidate.number === undefined ? '' : String(candidate.number);
+            const title = (candidate.title ?? '').toLowerCase();
+            return number.includes(bare) || title.includes(lower) || (bare !== '' && title.includes(bare));
+        }
+        return candidate.name.toLowerCase().includes(lower);
+    });
 }
 
 /** 把末尾的 @query 替换成 @name （补一个空格） */
@@ -43,7 +68,7 @@ export function moveActive(active: number, delta: number, length: number): numbe
 /** 实体参与者 → 候选（第一个是 owner） */
 export function mentionCandidatesOf(botIds: readonly string[], bots: Record<string, Bot>): MentionCandidate[] {
     const list = botIds
-        .map((id, index) => {
+        .map((id, index): MentionCandidate | undefined => {
             const bot = bots[id];
             return bot === undefined
                 ? undefined
