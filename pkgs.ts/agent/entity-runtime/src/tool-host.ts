@@ -79,7 +79,7 @@ export interface BotsHost {
         fromBotId: string;
         toBotId: string;
         text: string;
-    }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
+    }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
 
 // ── 产物清单（work_artifact）────────────────────────────────────

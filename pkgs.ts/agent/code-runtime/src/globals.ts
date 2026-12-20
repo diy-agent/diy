@@ -36,7 +36,7 @@ export interface ApiHelpItem {
      * 为什么必须有：模型只能翻这份清单知道「要传什么」—— 从前只有 path+desc，
      * 实测 52 个方法 10 道题只有 5/20 写对，错的全是「缺 id」。
      * 为什么必须带花括号：写成参数列表会被模型当**位置参数**调
-     * （`api.chat.post('chat-x','hello','bot-abc')` → zod `expected object`）。
+     * （`api.chat.send('chat-x','hello')` → zod `expected object`）。
      */
     readonly sig?: string;
     /** 返回形状摘要（`any（无约束）` 或类型）；`unknown` 不得落成 `object` */
@@ -129,7 +129,7 @@ function groupOf(path: string): string {
 
 /** 清单按域分组渲染：`域名:` + `name(签名)  — 说明` */
 function renderLines(items: readonly ApiHelpItem[]): string {
-    // 按域分组：52 条逐行写全路径会把域名重复 52 遍，模型扫一遍全是 `chat.chat`、`chat.cancel`、
+    // 按域分组：52 条逐行写全路径会把域名重复 52 遍，模型扫一遍全是 `chat.send`、`chat.cancel`、
     // `chat.wait` 开头的噪声；分组后「这个域有什么」一眼看得清，一行也短了。
     const groups = new Map<string, ApiHelpItem[]>();
     for (const item of items) {

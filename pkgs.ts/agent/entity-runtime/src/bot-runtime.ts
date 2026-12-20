@@ -303,8 +303,11 @@ export interface BotRuntimeDeps {
      * 「进程内 RPC client」就绪（`seed()` 重读存量房间时，`bindDiy2Api` 还没跑）——
      * 传值的话，重启前就存在的房间永远拿不到 `run_code`（实测：bot 手里根本没这个工具）。
      * 取值的时机跟着 `toolsFor` 走（第一次跑 turn），那时 client 已经在了。
+     *
+     * **入参是 botId**：`api` 按 bot 封装（如 `chat.send` 自动注入 `source`）——
+     * 每个成员拿到的 api 带着自己的身份（不能再是一份全进程共享的裸 client）。
      */
-    code?: () => RunCodeHost | undefined;
+    code?: (botId: string) => RunCodeHost | undefined;
     /** 是否开放 shell（缺省开放） */
     shell?: boolean;
     /**
@@ -931,6 +934,11 @@ export class BotRuntime {
          */
         awaitRecipients?: boolean;
         /**
+         * `awaitRecipients:false` 时投递失败的收口（缺省只 console.warn）。
+         * `chat.send` 用它照旧广播 UI 的 error 事件（与 awaitRecipients 缺省路径的 catch 等价）。
+         */
+        onDeliveryError?: (error: unknown) => void;
+        /**
          * 谁读得到（事件信封，2026-11-30）：缺省按消息类型推导（`sourceOf` 那边的兼容表）。
          * 工作流要显式给：给 bot 的指令是 `chat`（它自己读得到），系统状态是 `ui`（只给人看）。
          */
@@ -1131,6 +1139,7 @@ export class BotRuntime {
             // unhandled rejection），但也不能把失败当成「消息没送到」——条目已经落库了。
             void posts.catch((error: unknown) => {
                 console.warn('[say] 不等收件人时投递出错（条目已落库）:', error);
+                input.onDeliveryError?.(error);
             });
             return saved;
         }
@@ -2178,7 +2187,7 @@ export class BotRuntime {
                             }
                           : {}),
                       ...(() => {
-                          const host = this.deps.code?.();
+                          const host = this.deps.code?.(botId);
                           return host === undefined ? {} : { code: host };
                       })(),
                       // 视觉模型：全局 visionModel 优先，否则当前 image-capable 模型。
@@ -2412,7 +2421,7 @@ export class BotRuntime {
             dirs: dirsOfChat({ spec: this.deps.spec }),
             // code API 清单（api 单元）：来自 codeHost 的契约清单（`apiHelpOf(diy2Api)`）——
             // 与 run_code 里的 `apiHelp()` 同一份，契约一变自动跟（不写死方法名）
-            ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.()?.apiHelp }),
+            ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.(bot.id)?.apiHelp }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
@@ -3124,7 +3133,7 @@ export class BotRuntime {
         // 新起一条循环：旧报告标记作废（新循环的第 1 轮自己算新的一轮）
         this.loopReportedTurn.delete(botId);
         /*
-         * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
+         * 人发的 `/loop:` 命令在 chat.send 入口就被拦下起循环，不经过普通 say —— 于是房间
          * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 chat：
          * `quiet` 只留痕不叫醒；挂进第 1 轮同一个 turn，界面把命令和第 1 轮并成一轮。
          * 先落这条再判策略 / 房间状态：起不来时原话也照样看得见。

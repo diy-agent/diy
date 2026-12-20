@@ -146,7 +146,7 @@ export interface BotBrief {
 /** 工具看到的门面（会话已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
 export interface BotPoster {
     list(): readonly BotBrief[];
-    post(input: { toBotId: string; text: string }): Promise<{ ok: true; itemId: string } | { ok: false; error: string }>;
+    post(input: { toBotId: string; text: string }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
 
 // ── 压缩（compress）──────────────────────────────────────────
