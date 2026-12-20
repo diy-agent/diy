@@ -33,6 +33,14 @@ export interface AguiProjectorOptions {
 export interface AguiProjector {
     /** 一条 diy 事件 → 0..n 条 AG-UI 事件 */
     project(event: AgentEvent): AguiEvent[];
+    /**
+     * 强制开流（没有 `run.started` 的命令流：compact / model.set / skill.load …）：
+     * 用请求的 runId 发 RUN_STARTED，并冲出之前缓冲的事件。
+     * 规范：一条流的第一条必须是 RUN_STARTED —— 命令流也照这条走（命令 = 一条没有正文的短 run）。
+     */
+    begin(): AguiEvent[];
+    /** 命令流收尾（没有 `run.finished` 事件）：补未闭合块的 END + 合成一条 RUN_FINISHED(success) */
+    finishCommand(): AguiEvent[];
     /** 流被截断（没有收到 run.finished 就断了）：只补未闭合块的 END —— **不伪造 RUN_FINISHED**（spec：截断的 run 无 outcome） */
     close(): AguiEvent[];
     /** 是否已经发过 RUN_STARTED */
@@ -224,8 +232,10 @@ export function createAguiProjector(options: AguiProjectorOptions): AguiProjecto
                     };
                     return [activity];
                 }
-                // chat / tool / reasoning 条目是已有事件的落盘投影（重复）→ 不重发
-                if (item.type === 'chat' || item.type === 'tool' || item.type === 'reasoning') return [];
+                // tool / reasoning 条目是 tool.call / reasoning.delta 事件的落盘投影（重复）→ 不重发
+                if (item.type === 'tool' || item.type === 'reasoning') return [];
+                // 其余条目（chat / step / error / compact / ask …）AG-UI 没有槽位，但 diy 的 UI 靠它们落定
+                // 时间线（user 回显 / bot 消息体 / 执行步骤）→ CUSTOM diy.item 原样带走；标准客户端忽略即可
                 return [custom('item', item)];
             }
             case 'run.finished': {
@@ -269,6 +279,16 @@ export function createAguiProjector(options: AguiProjectorOptions): AguiProjecto
         }
     };
 
+    const startRun = (withRunId: string | undefined): AguiEvent[] => {
+        started = true;
+        runId = options.runId ?? withRunId;
+        const out: AguiEvent[] = [
+            { type: 'RUN_STARTED', threadId, runId: runId ?? '', timestamp: now() },
+        ];
+        for (const buffered of pending.splice(0)) out.push(...projectOne(buffered));
+        return out;
+    };
+
     return {
         project(event) {
             if (finished || closed) return [];
@@ -277,13 +297,28 @@ export function createAguiProjector(options: AguiProjectorOptions): AguiProjecto
                     pending.push(event);
                     return [];
                 }
-                started = true;
-                runId = options.runId ?? event.runId;
-                const out: AguiEvent[] = [{ type: 'RUN_STARTED', threadId, runId, timestamp: now() }];
-                for (const buffered of pending.splice(0)) out.push(...projectOne(buffered));
-                return out;
+                return startRun(event.runId);
             }
             return projectOne(event);
+        },
+        begin() {
+            if (started || finished || closed) return [];
+            return startRun(undefined);
+        },
+        finishCommand() {
+            if (finished || closed) return [];
+            finished = true;
+            return [
+                ...closeOpen(),
+                {
+                    type: 'RUN_FINISHED',
+                    threadId,
+                    runId: runId ?? options.runId ?? '',
+                    outcome: { type: 'success' },
+                    timestamp: now(),
+                    metadata: { diy: { reason: 'command' } },
+                },
+            ];
         },
         close() {
             if (finished || closed) return [];

@@ -9,12 +9,13 @@
 //   · 坏输入在 RUN_STARTED 之前用 HTTP 错误状态拒掉（不开流）；
 //   · 开了流之后的失败走流内 `RUN_ERROR`；
 //   · 收到终态事件（RUN_FINISHED / RUN_ERROR）或流结束 → 关流；客户端断开 → 退订 → abort run。
+//
+// 「RunAgentInput → 事件流」的语义在 `./run` 里（与 WS 绑定共用），这里只管 SSE 外壳。
 
-import type { AgentCommand } from '@diy-agent/agent-protocol';
 import type { AgentRequestContext, AgentRuntime } from '@diy-agent/agent-runtime';
 
-import { commandsOf, parseRunAgentInput } from './command';
-import { createAguiProjector } from './projection';
+import { parseRunAgentInput } from './command';
+import { runAgui } from './run';
 
 import type { AguiEvent } from './agui-types';
 
@@ -70,18 +71,19 @@ export function createAguiHandler(options: AguiHandlerOptions): (req: Request) =
         const parsed = parseRunAgentInput(body);
         if (!parsed.ok) return json({ error: parsed.error }, 400);
         const input = parsed.input;
-        const commands = commandsOf(input);
 
         const encoder = new TextEncoder();
-        let subscription: { unsubscribe(): void } | undefined;
-        let cancelled = false;
+        const abort = new AbortController();
+        const onReqAbort = (): void => abort.abort();
+        req.signal.addEventListener('abort', onReqAbort, { once: true });
+        if (req.signal.aborted) abort.abort();
 
         const stream = new ReadableStream<Uint8Array>({
             start(controller) {
                 let closed = false;
-                const write = (events: readonly AguiEvent[]): void => {
+                const write = (event: AguiEvent): void => {
                     if (closed) return;
-                    for (const event of events) controller.enqueue(encoder.encode(encodeAguiSse(event)));
+                    controller.enqueue(encoder.encode(encodeAguiSse(event)));
                 };
                 const close = (): void => {
                     if (closed) return;
@@ -93,76 +95,35 @@ export function createAguiHandler(options: AguiHandlerOptions): (req: Request) =
                     }
                 };
 
-                const projector = createAguiProjector({
-                    threadId: input.threadId,
-                    runId: input.runId,
-                    now,
-                });
-
-                /** 流已开（200 已发出）之后失败 → 走流内 RUN_ERROR；还没 STARTED 就先补一个 RUN_STARTED */
-                const writeRunError = (message: string): void => {
-                    if (projector.finished || closed) {
-                        close();
-                        return;
-                    }
-                    if (!projector.started) {
-                        write([
-                            { type: 'RUN_STARTED', threadId: input.threadId, runId: input.runId, timestamp: now() },
-                        ]);
-                    }
-                    write([
-                        {
-                            type: 'RUN_ERROR',
-                            message,
-                            timestamp: now(),
-                            metadata: { diy: { runId: input.runId } },
-                        },
-                    ]);
-                    close();
-                };
-
-                const runCommand = (command: AgentCommand): Promise<void> =>
-                    new Promise((resolve) => {
-                        subscription = runtime
-                            .command({
-                                threadId: input.threadId,
-                                ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-                                command,
-                                ...(context === undefined ? {} : { context }),
-                            })
-                            .subscribe({
-                                next: (event) => {
-                                    if (closed || cancelled) return;
-                                    write(projector.project(event));
-                                },
-                                error: (error) => {
-                                    if (!cancelled) writeRunError(messageOf(error));
-                                    resolve();
-                                },
-                                complete: () => resolve(),
-                            });
-                    });
-
-                req.signal.addEventListener('abort', () => {
-                    cancelled = true;
-                    subscription?.unsubscribe();
-                    close();
-                });
-
                 void (async () => {
-                    for (const command of commands) {
-                        if (closed || cancelled) return;
-                        await runCommand(command);
+                    try {
+                        for await (const event of runAgui({
+                            runtime,
+                            input,
+                            ...(context === undefined ? {} : { context }),
+                            now,
+                            signal: abort.signal,
+                        })) {
+                            write(event);
+                        }
+                    } catch (error) {
+                        // 不该发生（runAgui 自己把失败翻成 RUN_ERROR）：兜底成流内 RUN_ERROR
+                        if (!abort.signal.aborted) {
+                            write({
+                                type: 'RUN_ERROR',
+                                message: messageOf(error),
+                                timestamp: now(),
+                                metadata: { diy: { runId: input.runId } },
+                            });
+                        }
+                    } finally {
+                        req.signal.removeEventListener('abort', onReqAbort);
+                        close();
                     }
-                    if (closed || cancelled) return;
-                    // 流正常结束但 run 没终态（不该发生）：只补未闭合块的 END，不伪造 RUN_FINISHED
-                    if (!projector.finished) write(projector.close());
-                    close();
                 })();
             },
             cancel() {
-                cancelled = true;
-                subscription?.unsubscribe();
+                abort.abort();
             },
         });
 

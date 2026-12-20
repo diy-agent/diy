@@ -106,15 +106,19 @@ describe('createAguiHandler', () => {
         expect(res.headers.get('content-type')).toContain('text/event-stream');
 
         const events = await readSse(res);
+        // user / bot 的 chat 条目走 CUSTOM diy.item（diy UI 靠它们落定时间线；标准客户端忽略）
         expect(events.map((event) => event.type)).toEqual([
             'RUN_STARTED',
+            'CUSTOM',
             'TEXT_MESSAGE_START',
             'TEXT_MESSAGE_CONTENT',
+            'CUSTOM',
             'TEXT_MESSAGE_END',
             'RUN_FINISHED',
         ]);
         expect(events[0]).toMatchObject({ type: 'RUN_STARTED', threadId: THREAD, runId: 'run-1', timestamp: NOW });
-        expect(events[2]).toMatchObject({ type: 'TEXT_MESSAGE_CONTENT', delta: '你好' });
+        expect(events[1]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'chat', text: '在吗' } });
+        expect(events[3]).toMatchObject({ type: 'TEXT_MESSAGE_CONTENT', delta: '你好' });
         expect(events.at(-1)).toMatchObject({
             type: 'RUN_FINISHED',
             threadId: THREAD,
@@ -179,8 +183,9 @@ describe('createAguiHandler', () => {
         const res = await post(handler, runInput());
         expect(res.status).toBe(200);
         const events = await readSse(res);
-        // runtime 先落一条 error 条目（item → CUSTOM diy.item），再发 run.failed（→ RUN_ERROR）
-        expect(events.map((event) => event.type)).toEqual(['RUN_STARTED', 'CUSTOM', 'RUN_ERROR']);
+        // user item + 落盘的 error 条目各一条 CUSTOM diy.item；run.failed 翻成 RUN_ERROR
+        expect(events.map((event) => event.type)).toEqual(['RUN_STARTED', 'CUSTOM', 'CUSTOM', 'RUN_ERROR']);
+        expect(events[2]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'error' } });
         expect(events.at(-1)).toMatchObject({ type: 'RUN_ERROR', message: '模型挂了' });
     });
 

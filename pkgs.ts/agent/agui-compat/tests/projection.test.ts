@@ -4,7 +4,7 @@
 //   ① 流的第一条永远是 RUN_STARTED（run.started 之前的 item 先缓冲，RUN_STARTED 之后再出）；
 //   ② 文本 / 推理 / 工具 的 START → CONTENT → END 配对，块切换前自动补 END；
 //   ③ diy 特有事件（progress / turn.usage / context.changed …）走 CUSTOM（name 前缀 diy.）；
-//   ④ 重复的 item（chat / tool / reasoning）不重发；a2ui item → ACTIVITY_SNAPSHOT；
+//   ④ tool / reasoning item 是重复物不重发；a2ui → ACTIVITY_SNAPSHOT；chat / step … → CUSTOM diy.item；
 //   ⑤ run.finished → RUN_FINISHED（outcome / usage / metadata.diy）、run.failed → RUN_ERROR；
 //   ⑥ 截断的流 close() 只补 END，不伪造 RUN_FINISHED；
 //   ⑦ RunAgentInput → diy 命令：state → state.patch、forwardedProps.modelKey → model.set、末条 user → user.message。
@@ -43,7 +43,7 @@ const USER_ITEM: AgentEvent = {
 };
 
 describe('createAguiProjector', () => {
-    it('文本一轮：RUN_STARTED 首发（user item 被缓冲并丢掉）→ 文本 START/CONTENT*/END → RUN_FINISHED', () => {
+    it('文本一轮：RUN_STARTED 首发（被缓冲的 user item 以 CUSTOM diy.item 带出）→ 文本 START/CONTENT*/END → RUN_FINISHED', () => {
         const out = projectAll([
             USER_ITEM,
             { type: 'run.started', runId: 'diy-run-1', at: NOW },
@@ -60,12 +60,15 @@ describe('createAguiProjector', () => {
 
         expect(out.map((event) => event.type)).toEqual([
             'RUN_STARTED',
+            'CUSTOM',
             'TEXT_MESSAGE_START',
             'TEXT_MESSAGE_CONTENT',
             'TEXT_MESSAGE_CONTENT',
             'TEXT_MESSAGE_END',
             'RUN_FINISHED',
         ]);
+        // chat 条目走 CUSTOM diy.item（diy 的 UI 靠它落定时间线；标准客户端忽略即可）
+        expect(out[1]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { type: 'chat', text: '在吗' } });
 
         const started = out[0] as AguiRunStartedEvent;
         expect(started.threadId).toBe(THREAD);
@@ -180,23 +183,52 @@ describe('createAguiProjector', () => {
         ]);
     });
 
-    it('item 映射：chat/tool/reasoning 重复物丢弃；a2ui → ACTIVITY_SNAPSHOT；其它 → CUSTOM diy.item', () => {
+    it('item 映射：tool / reasoning 重复物丢弃；a2ui → ACTIVITY_SNAPSHOT；chat / step … → CUSTOM diy.item', () => {
         const out = projectAll([
             { type: 'run.started', runId: 'r1', at: NOW },
             { type: 'item', item: { id: 't-1', at: 1, type: 'tool', data: { callId: 'c1' } } },
+            { type: 'item', item: { id: 'r-1', at: 1, type: 'reasoning', text: '想' } },
             { type: 'item', item: { id: 'a-1', at: 1, type: 'a2ui', text: '{"version":"1.0"}' } },
             { type: 'item', item: { id: 's-1', at: 1, type: 'step', text: '第 1 步' } },
+            { type: 'item', item: { id: 'c-1', at: 1, type: 'chat', text: '答' } },
             { type: 'run.finished', runId: 'r1', reason: 'done' },
         ]);
 
-        expect(out.map((event) => event.type)).toEqual(['RUN_STARTED', 'ACTIVITY_SNAPSHOT', 'CUSTOM', 'RUN_FINISHED']);
+        expect(out.map((event) => event.type)).toEqual([
+            'RUN_STARTED',
+            'ACTIVITY_SNAPSHOT',
+            'CUSTOM',
+            'CUSTOM',
+            'RUN_FINISHED',
+        ]);
         expect(out[1]).toMatchObject({
             type: 'ACTIVITY_SNAPSHOT',
             messageId: 'a-1',
             activityType: 'a2ui',
             content: { text: '{"version":"1.0"}' },
         });
-        expect(out[2]).toMatchObject({ type: 'CUSTOM', name: 'diy.item' });
+        expect(out[2]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { id: 's-1', type: 'step' } });
+        expect(out[3]).toMatchObject({ type: 'CUSTOM', name: 'diy.item', value: { id: 'c-1', type: 'chat' } });
+    });
+
+    it('命令流（没有 run.started）：begin() 用请求 runId 开流 + 冲出缓冲，finishCommand() 补 RUN_FINISHED(success, reason=command)', () => {
+        const projector = createAguiProjector({ threadId: THREAD, runId: 'cmd-1', now: () => NOW });
+        const out: AguiEvent[] = [];
+        out.push(...projector.project({ type: 'model.changed', model: { modelKey: 'm2' } }));
+        out.push(...projector.project({ type: 'notice', kind: 'cancelled', text: '已请求取消当前轮' }));
+        out.push(...projector.begin());
+        out.push(...projector.finishCommand());
+        expect(out.map((event) => event.type)).toEqual(['RUN_STARTED', 'CUSTOM', 'CUSTOM', 'RUN_FINISHED']);
+        expect(out[0]).toMatchObject({ type: 'RUN_STARTED', runId: 'cmd-1' });
+        expect(out[1]).toMatchObject({ type: 'CUSTOM', name: 'diy.model.changed' });
+        expect(out.at(-1)).toMatchObject({
+            type: 'RUN_FINISHED',
+            runId: 'cmd-1',
+            outcome: { type: 'success' },
+            metadata: { diy: { reason: 'command' } },
+        });
+        expect(projector.begin()).toEqual([]);
+        expect(projector.finishCommand()).toEqual([]);
     });
 
     it('state → STATE_SNAPSHOT；run.failed → RUN_ERROR；cancelled → outcome cancelled', () => {
@@ -289,6 +321,49 @@ describe('parseRunAgentInput + commandsOf', () => {
             { type: 'model.set', modelKey: 'm2', reasoningEffort: 'high' },
             { type: 'user.message', text: 'hi' },
         ]);
+    });
+
+    it('forwardedProps.command → diy 命令通道（无 user 消息也可；state/modelKey 仍先走）', () => {
+        const base = { threadId: THREAD, runId: 'run-1', messages: [] };
+        const cancel = parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'run.cancel' } } });
+        expect(cancel.ok).toBe(true);
+        if (cancel.ok) expect(commandsOf(cancel.input)).toEqual([{ type: 'run.cancel' }]);
+
+        const compact = parseRunAgentInput({
+            ...base,
+            forwardedProps: { command: { type: 'compact', keepTurns: 2, summarize: true } },
+        });
+        expect(compact.ok).toBe(true);
+        if (compact.ok) {
+            expect(compact.input.text).toBeUndefined();
+            expect(commandsOf(compact.input)).toEqual([{ type: 'compact', keepTurns: 2, summarize: true }]);
+        }
+
+        const withUser = parseRunAgentInput({
+            ...base,
+            messages: [{ id: 'm1', role: 'user', content: 'hi' }],
+            state: { k: 1 },
+            forwardedProps: { command: { type: 'skill.load', name: 'demo' }, modelKey: 'm2' },
+        });
+        expect(withUser.ok).toBe(true);
+        if (withUser.ok) {
+            expect(commandsOf(withUser.input)).toEqual([
+                { type: 'state.patch', patch: { k: 1 } },
+                { type: 'model.set', modelKey: 'm2' },
+                { type: 'skill.load', name: 'demo' },
+                { type: 'user.message', text: 'hi' },
+            ]);
+        }
+
+        // 命令通道的坏输入
+        expect(parseRunAgentInput({ ...base, forwardedProps: { command: 'run.cancel' } }).ok).toBe(false);
+        expect(parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'nope' } } }).ok).toBe(false);
+        expect(
+            parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'user.message', text: 'x' } } }).ok,
+        ).toBe(false);
+        expect(parseRunAgentInput({ ...base, forwardedProps: { command: { type: 'skill.load' } } }).ok).toBe(false);
+        // 没有 user 消息也没有命令 → 仍然拒
+        expect(parseRunAgentInput(base).ok).toBe(false);
     });
 
     it('坏输入被拒（400 之前就拦下）：非对象 / 缺 threadId / 缺 runId / 缺 messages / 无 user / 无文本', () => {

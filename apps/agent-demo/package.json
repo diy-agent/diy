@@ -13,14 +13,16 @@
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
-        "@diy-agent/agui-compat": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/agent-ui-shadcn": "*",
+        "@diy-agent/agui-compat": "*",
+        "@diy-agent/rpc": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/ui-shadcn": "*",
         "ai": "^7.0.173",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
+        "ws": "^8.21.0",
         "zod": "^4.4.3"
     },
     "devDependencies": {
@@ -29,6 +31,7 @@
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.0.1",
-        "vite": "^8.0.0"
+        "vite": "^8.0.0",
+        "@types/ws": "^8.18.1"
     }
 }
