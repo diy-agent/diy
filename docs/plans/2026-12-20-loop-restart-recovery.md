@@ -39,7 +39,9 @@
 
 ## 设计：把 loop 状态落成权威账
 
-### 1. 新表 `chat_loops`（SQLite，迁移新增，一房一行）
+### 1. 新表 `agent_loops`（SQLite，迁移新增，一房一行）
+
+> 命名：按迁移 116 定的 `<pkggroup>_<name>` 约定 —— loop 是**运行时**状态（在 `BotRuntime` / entity-runtime，与 `agent_bots` / `agent_turns` / `agent_turn_requests` 同组）→ `agent_` 前缀；不是 `chat_`（对话可见层：时间线 / 投递 / 已读 / 草稿 / 提问）。
 
 ```
 chat_id      TEXT PRIMARY KEY
@@ -67,12 +69,12 @@ updated_at   INTEGER NOT NULL
 
 ### 2. 启动还原（`BotRuntime` 构造 / 懒创建 actor 时）
 
-- 读到 `chat_loops`：`mode='loop'` → `this.loopMode='loop'`、`loopPolicyId`、`status='active'` 时把快照装回 `this.loops`（`accepted=false`、`turnId` 先记旧值，等新轮建立时替换）。
+- 读到 `agent_loops`：`mode='loop'` → `this.loopMode='loop'`、`loopPolicyId`、`status='active'` 时把快照装回 `this.loops`（`accepted=false`、`turnId` 先记旧值，等新轮建立时替换）。
 - **不改任何投递状态、不发指令**（恢复清单仍只读）。是否真正续跑由 `recovery.run` 决定。
 
 ### 3. 恢复清单（`diy2.recovery.list`）扩展
 
-- 房间入清单的判据 = 现有 `interruptedByChat` 的并集 **加上** `chat_loops.status='active'`（覆盖「没有 pending delivery 但循环 active」的崩溃窗口，例如 loop_report 受理后还没落下一轮投递、或轮已 delivered 但 turn.end 未落盘）。
+- 房间入清单的判据 = 现有 `interruptedByChat` 的并集 **加上** `agent_loops.status='active'`（覆盖「没有 pending delivery 但循环 active」的崩溃窗口，例如 loop_report 受理后还没落下一轮投递、或轮已 delivered 但 turn.end 未落盘）。
 - 每条聊天加字段（additive，旧客户端忽略即可）：
 
 ```ts
@@ -96,12 +98,12 @@ recovery.run({ chats: string[], choices?: Record<string, 'resume-loop' | 'resume
 - `'resume-loop'`（续跑循环）：
   1. `settleOpenTurn` 收口旧轮（现有逻辑，落 interrupted 事实，**不**新增「没跑完」以外的东西）。
   2. 若有 pending/working 的 loop notice 投递 → 照现有 `recover()` 重投（`notify.kind='loop'`，loop 标记给引擎）。
-  3. 若没有在途投递但有 `chat_loops.status='active'`（崩在轮结束后 / 受理后窗口）→ 视为「第 N 轮（或下一轮）未开始」，按 `round/state/instruction/retries` **重新 enqueue 该轮**（带「进程重启中断，继续本轮目标」的重试说明，`retries+1`，受 `MAX_LOOP_RETRIES` 限制；超限 → `finishLoop(blocked)`）。
+  3. 若没有在途投递但有 `agent_loops.status='active'`（崩在轮结束后 / 受理后窗口）→ 视为「第 N 轮（或下一轮）未开始」，按 `round/state/instruction/retries` **重新 enqueue 该轮**（带「进程重启中断，继续本轮目标」的重试说明，`retries+1`，受 `MAX_LOOP_RETRIES` 限制；超限 → `finishLoop(blocked)`）。
   4. 恢复前先过原硬约束：`lastHumanChatAt > human_watermark` → `finishLoop(handoff)`；待答 ask → `handoff`；房间非 active → `blocked`。
   5. 策略已不存在（自定义模式被删）→ `finishLoop(blocked, '循环策略不存在')`，不猜默认策略。
-- `'resume-normal'`（转为普通对话）：取消 pending 的 loop notice 投递；`finishLoop(exited, '重启后转为普通对话')`；`loopMode='normal'`；`chat_loops` 记 `mode='normal', status='ended'`。普通积压投递照常重投。
-- `'skip'`（不恢复）：不动投递（保持 interrupted 状态）；`chat_loops.status='interrupted'`；内存不装 loop；时间线落一条**给人看**的 notice「循环未恢复（进程重启后跳过）」；用户以后可手动再过一遍或在底栏重新选 Loop 模式。
-- 幂等：`recover()` 现有 `recovering` 守卫；`recovery.run` 同一 room 重复点只生效一次；`chat_loops` 状态机 `active → ended/interrupted` 单向。
+- `'resume-normal'`（转为普通对话）：取消 pending 的 loop notice 投递；`finishLoop(exited, '重启后转为普通对话')`；`loopMode='normal'`；`agent_loops` 记 `mode='normal', status='ended'`。普通积压投递照常重投。
+- `'skip'`（不恢复）：不动投递（保持 interrupted 状态）；`agent_loops.status='interrupted'`；内存不装 loop；时间线落一条**给人看**的 notice「循环未恢复（进程重启后跳过）」；用户以后可手动再过一遍或在底栏重新选 Loop 模式。
+- 幂等：`recover()` 现有 `recovering` 守卫；`recovery.run` 同一 room 重复点只生效一次；`agent_loops` 状态机 `active → ended/interrupted` 单向。
 
 ### 5. 时间线与 UI 口径
 
@@ -110,24 +112,24 @@ recovery.run({ chats: string[], choices?: Record<string, 'resume-loop' | 'resume
   - 收起态文案区分：「上次还有 N 项没跑完（其中 M 个循环会话）」。
   - 展开态每行：`[复选框] 标题 [Loop · 第 N 轮 · 策略名] [N 条] [静了多久]` + 右侧处置下拉（续跑循环 / 转普通 / 不恢复）。
   - 提交文案：`恢复已选的 N 项` 不变。
-- 旧数据：无 `chat_loops` 行的房间完全走现有路径；`recovery.list` 不给 `loop` 字段。
+- 旧数据：无 `agent_loops` 行的房间完全走现有路径；`recovery.list` 不给 `loop` 字段。
 
 ### 6. 崩溃窗口清点（设计验收用）
 
 | 崩溃时刻 | 盘上事实 | 重启后 `list` | 选「续跑循环」 |
 |---|---|---|---|
-| armed（选了 Loop 未发消息） | `chat_loops mode=loop status=armed` | 列入（loop armed） | 只恢复模式（不跑轮） |
-| 第 N 轮运行中（LLM/工具在跑） | delivery working + open turn + `chat_loops active N` | 列入 | 收口旧轮 → 重投第 N 轮 notice |
-| `loop_report` 受理、下一轮已入队 | delivery pending + `chat_loops active N+1` | 列入 | 重投第 N+1 轮 |
-| `loop_report` 受理、下一轮尚未入队（极小窗口） | `chat_loops active N` + 已受理标记（需把 `accepted` 也写入快照或依 `turn.end` 结算） | 列入 | 按 policy 用已存 result 推进 / 重跑第 N 轮（实现时在 `chat_loops` 加 `pending_report` JSON 或先写 next 再落 loop 收口） |
-| 轮结束未报 loop_report（`settleLoopOnTurnEnd` 前） | `chat_loops active N`，无 pending | 列入 | 重试第 N 轮（retries+1） |
-| `finishLoop` 已落 | `chat_loops ended`，无 pending | 不列入 | — |
+| armed（选了 Loop 未发消息） | `agent_loops mode=loop status=armed` | 列入（loop armed） | 只恢复模式（不跑轮） |
+| 第 N 轮运行中（LLM/工具在跑） | delivery working + open turn + `agent_loops active N` | 列入 | 收口旧轮 → 重投第 N 轮 notice |
+| `loop_report` 受理、下一轮已入队 | delivery pending + `agent_loops active N+1` | 列入 | 重投第 N+1 轮 |
+| `loop_report` 受理、下一轮尚未入队（极小窗口） | `agent_loops active N` + 已受理标记（需把 `accepted` 也写入快照或依 `turn.end` 结算） | 列入 | 按 policy 用已存 result 推进 / 重跑第 N 轮（实现时在 `agent_loops` 加 `pending_report` JSON 或先写 next 再落 loop 收口） |
+| 轮结束未报 loop_report（`settleLoopOnTurnEnd` 前） | `agent_loops active N`，无 pending | 列入 | 重试第 N 轮（retries+1） |
+| `finishLoop` 已落 | `agent_loops ended`，无 pending | 不列入 | — |
 
-> 第 4 行的实现约束：`acceptLoopReport` 里「先 enqueue 下一轮（写 notice/delivery/chat_loops），再返回受理」——把窗口缩到「写完 notice 前崩溃」，此时仍是第 N 轮 working + open turn，落在第 2 行路径（重跑第 N 轮，不丢）。不引入额外 `pending_report` 状态。
+> 第 4 行的实现约束：`acceptLoopReport` 里「先 enqueue 下一轮（写 notice/delivery/agent_loops），再返回受理」——把窗口缩到「写完 notice 前崩溃」，此时仍是第 N 轮 working + open turn，落在第 2 行路径（重跑第 N 轮，不丢）。不引入额外 `pending_report` 状态。
 
 ### 7. 测试
 
-- `entity-runtime`：`chat_loops` 落库/还原（armed / active / 重启后 `loopState()` 与 `vars.loop`）；各崩溃窗口恢复（上面表格 2–5 场景，mock 模型）；硬约束（人插话 / ask / paused）在 resume-loop 下仍停；策略被删 → blocked。
+- `entity-runtime`：`agent_loops` 落库/还原（armed / active / 重启后 `loopState()` 与 `vars.loop`）；各崩溃窗口恢复（上面表格 2–5 场景，mock 模型）；硬约束（人插话 / ask / paused）在 resume-loop 下仍停；策略被删 → blocked。
 - `apps/diy2/tests/recovery.test.ts`：`list` 返回 `loop` 字段（active/armed 均列、ended 不列）；`run` 三种 choice 的效果与幂等。
 - `migration`：新增建表迁移的 up/down。
 
