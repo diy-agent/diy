@@ -436,30 +436,38 @@ _check_changed() {
     [[ -n "$skip" ]] && echo "${secondary}  · 跳过 ${skip}${reset}"
   done
 
+  local -a _check_main_cmds=()
   if [[ "$plan_mode" != data ]]; then
     # 编能力包：tsc 要靠 dist/*.js 的类型（#365 前置）。data 分支不跑 tsc ⇒ 不编
     build-pkgs
     # 类型检查：**全图**（不收窄）。理由实测（##452）：tsc -b 自己有增量（.tsbuildinfo
     # 命中就跳过该 project）—— 改一个包内文件后全图 1.9s、只跑受影响包 1.6~4.6s，没差；
     # 而自己维护「受影响包 + 反向闭包」漏一个依赖方就是漏报。故「只跑该跑的」交给 TS 自己。
+    # tsc -b 独占先跑：它吃满 CPU，和护栏并行时冷态反而变慢（实测 19.5s → 21.8s）——
+    # 其余主检查与护栏再进下一个并行池。
     run npx tsc -b tsconfig.all.json --noEmit
     # rpc 浏览器安全用的是非 composite 的独立 config（不写 buildinfo、每次全量 ~2s），
     # 而它只读 diy-rpc ⇒ 只在 diy-rpc 受影响时跑
     if ((plan_browser)); then
-      run npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json
+      _check_main_cmds+=("npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json")
     fi
     # lint：逐文件判据，只需受影响包的目录
     if (( ${#plan_lint[@]} > 0 )); then
-      run npx oxlint "${plan_lint[@]}"
+      local _lint_cmd
+      printf -v _lint_cmd '%q ' npx oxlint "${plan_lint[@]}"
+      _check_main_cmds+=("${_lint_cmd% }")
     fi
   fi
-  # 护栏：只跑扫描根与改动集相交的（每条跳过都带 why，上面的 · 行）
-  local -a argv=()
+  # 护栏：只跑扫描根与改动集相交的（每条跳过都带 why，上面的 · 行）；
+  # 和上面的主检查同池并行（`_check_guards` 从局部 `_check_main_cmds` 读它们）。
+  local -a plan_guards=()
+  local g
   for g in "${plan_guard_cmds[@]:-}"; do
     [[ -n "$g" ]] || continue
-    read -r -a argv <<<"$g"
-    run "${argv[@]}"
+    plan_guards+=("$g")
   done
+  if (( ${#_check_main_cmds[@]} + ${#plan_guards[@]} == 0 )); then return 0; fi
+  _check_guards "${plan_guards[@]}" || return 1
 }
 
 # 全量检查（`check` 不带参数 = 这条：CI / 提交前 / 拿不准时用；判据**不得**为提速而缩小）
@@ -469,20 +477,29 @@ _check_full() {
 }
 
 # 全量检查的本体（不含 ensure-sync：给已经做过前置检查的调用方复用，避免重复付 0.5~0.9s）
-# ── 护栏组并行执行 ─────────────────────────────────────────────────────────────
+# ── check 并行执行（主检查 + 护栏同池）──────────────────────────────────────────
 #
-# 十五条护栏全是**互相独立**的判据（谁也不读谁的结果），串行跑 = 纯相加：实测热态合计 ~9s
-# （长的 check-exec-bit ~2s、check-specs ~1.9s、sync-io ~1.5s，短的 0.2s）。并行后总时间 ≈ 最慢
-# 的那条。**判据一条没减、也没放宽** —— 只是不再排队。
-# 输出先落各自的临时文件：成功不冒泡（保持一行一条的安静），失败才把该条完整输出贴出来。
-_check_guards() {
-  local -a cmds=( "$@" )
-  local tmp i=0 c idx r rc=0
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/diy-guards.XXXXXX") || return 1
-  local -a pids=()
-  for c in "${cmds[@]}"; do
+# 主检查（tsc -b / oxlint / rpc 浏览器 tsc）与 17 条护栏**互相独立**（谁也不读谁的结果），
+# 串行跑 = 纯相加。2026-12-20（u3）把它们放进同一个并行池：总时间 ≈ 最慢的那条（冷态是
+# tsc -b，热态是护栏里最慢的 check-exec-bit / check-specs）。**判据一条没减、也没放宽**。
+# 输出先落各自的临时文件：V（verbose 主检查）成功也回放（保留 run 命令行 + oxlint 的
+# `Found … warnings` 摘要），G（护栏）成功不冒泡、失败才贴 `✗ 护栏失败：<cmd>` + 完整输出。
+_check_parallel() {
+  local -a entries=( "$@" )
+  local tmp i=0 entry kind cmd idx r rc=0
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/diy-check.XXXXXX") || return 1
+  local -a pids=() cmds=() kinds=()
+  for entry in "${entries[@]}"; do
     i=$((i+1))
-    ( eval "$c" >"$tmp/$i.log" 2>&1; printf '%s' "$?" >"$tmp/$i.rc" ) &
+    kind="${entry:0:1}"
+    cmd="${entry:2}"
+    cmds+=("$cmd")
+    kinds+=("$kind")
+    if [[ "$kind" == V ]]; then
+      ( eval "run $cmd" >"$tmp/$i.log" 2>&1; printf '%s' "$?" >"$tmp/$i.rc" ) &
+    else
+      ( eval "$cmd" >"$tmp/$i.log" 2>&1; printf '%s' "$?" >"$tmp/$i.rc" ) &
+    fi
     pids+=("$!")
   done
   for idx in "${!pids[@]}"; do
@@ -490,21 +507,41 @@ _check_guards() {
     r=$(cat "$tmp/$((idx+1)).rc" 2>/dev/null || echo 1)
     if [[ "$r" != "0" ]]; then
       rc=1
-      echo "${error}✗ 护栏失败：${cmds[$idx]}${reset}" >&2
-      sed 's/^/    /' "$tmp/$((idx+1)).log" >&2
+      if [[ "${kinds[$idx]}" == G ]]; then
+        echo "${error}✗ 护栏失败：${cmds[$idx]}${reset}" >&2
+        sed 's/^/    /' "$tmp/$((idx+1)).log" >&2
+      else
+        cat "$tmp/$((idx+1)).log" >&2
+      fi
+    elif [[ "${kinds[$idx]}" == V ]]; then
+      cat "$tmp/$((idx+1)).log" >&2
     fi
   done
   rm -rf "$tmp"
   return "$rc"
 }
 
+# 跑护栏（调用方可用局部数组 `_check_main_cmds` 塞主检查，一起进并行池）
+_check_guards() {
+  local -a entries=() c
+  if [[ "${_check_main_cmds+x}" == "x" ]]; then
+    for c in "${_check_main_cmds[@]}"; do entries+=("V $c"); done
+  fi
+  for c in "$@"; do entries+=("G $c"); done
+  _check_parallel "${entries[@]}"
+}
+
 # $1 = all | fast（fast 跳过两条慢护栏：迁移产物 e2e 与规范总表）
 _check_full_body() {
   local mode="${1:-all}"
+  # 类型检查独占先跑（吃满 CPU；与护栏并行时冷态会变慢：实测 19.5s → 21.8s）。
   run npx tsc -b tsconfig.all.json --noEmit
-  # 2026-12-14（#73）：diy-app 已删，lint 回到 pkgs.ts + apps 全量（不再有 ignore-pattern）。
-  run npx oxlint pkgs.ts/ apps/
-  run npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json
+  # 剩下两条主检查互不依赖，和护栏一起进并行池（`_check_main_cmds` 是局部变量，`_check_guards` 动态作用域读它）
+  local -a _check_main_cmds=(
+    # 2026-12-14（#73）：diy-app 已删，lint 回到 pkgs.ts + apps 全量（不再有 ignore-pattern）。
+    "npx oxlint pkgs.ts/ apps/"
+    "npx tsc --noEmit -p pkgs.ts/core/rpc/tsconfig.browser.json"
+  )
   # 产物护栏：TS 包源码目录旁不得出现编译产物（实现见 scripts/check-no-emit.sh）
   local -a guards=(
     "bash scripts/check-no-emit.sh"
