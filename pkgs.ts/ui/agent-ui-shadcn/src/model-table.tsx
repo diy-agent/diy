@@ -27,6 +27,7 @@ import {
     DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
+    Switch,
 } from '@diy-agent/ui-shadcn';
 
 type SortKey = 'model' | 'account' | 'context' | 'input' | 'output' | 'cacheRead' | 'cacheWrite';
@@ -169,6 +170,44 @@ const COST_SOURCE_LABEL: Record<'spec' | 'override', string> = {
     spec: '快照',
     override: '覆盖',
 };
+
+/** 筛选表单的一行：标签在左列（对齐），控件在右列自由换行（2026-12-20 用户：查询条件要 form 对齐） */
+function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {
+    return (
+        <div className="flex items-start gap-2">
+            <span className={`${SIZE_11} w-20 shrink-0 pt-0.5 text-right text-muted-foreground`}>{label}</span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</div>
+        </div>
+    );
+}
+
+/** 筛选表单里的切换片子（圆角钮）：aria-pressed 表示选没选 */
+function FilterChip({
+    active,
+    mono = false,
+    onClick,
+    children,
+}: {
+    active: boolean;
+    mono?: boolean;
+    onClick: () => void;
+    children: React.ReactNode;
+}) {
+    return (
+        <button
+            type="button"
+            aria-pressed={active}
+            onClick={onClick}
+            className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${mono ? 'font-mono' : ''} ${
+                active
+                    ? 'border-ring bg-muted font-medium'
+                    : 'border-border text-muted-foreground hover:bg-muted/60'
+            }`}
+        >
+            {children}
+        </button>
+    );
+}
 
 function accountKeyOf(option: ModelSelectOption): string {
     return option.account === '' ? option.providerId : `${option.account}@${option.providerId}`;
@@ -502,110 +541,77 @@ export function ModelTable({
                 </DropdownMenu>
                 {extraActions}
             </div>
-            {showAccount ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`${SIZE_11} text-muted-foreground`}>账号</span>
-                    <button
-                        type="button"
-                        aria-pressed={account === ''}
-                        onClick={() => setAccount('')}
-                        className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
-                            account === ''
-                                ? 'border-ring bg-muted font-medium'
-                                : 'border-border text-muted-foreground hover:bg-muted/60'
-                        }`}
-                    >
-                        全部
-                    </button>
-                    {accounts.map((key) => (
-                        <button
-                            key={key}
-                            type="button"
-                            aria-pressed={account === key}
-                            onClick={() => setAccount(key)}
-                            className={`rounded-full border px-2 py-0.5 font-mono ${SIZE_11} ${
-                                account === key
-                                    ? 'border-ring bg-muted font-medium'
-                                    : 'border-border text-muted-foreground hover:bg-muted/60'
-                            }`}
+            <form
+                aria-label="模型筛选"
+                onSubmit={(event) => event.preventDefault()}
+                className="flex flex-col gap-1.5"
+            >
+                {showAccount ? (
+                    <FilterRow label="账号">
+                        <FilterChip active={account === ''} onClick={() => setAccount('')}>
+                            全部
+                        </FilterChip>
+                        {accounts.map((key) => (
+                            <FilterChip key={key} active={account === key} mono onClick={() => setAccount(key)}>
+                                {key}
+                            </FilterChip>
+                        ))}
+                    </FilterRow>
+                ) : null}
+                {modalOptions.length === 0 ? null : (
+                    <FilterRow label="输入模态">
+                        {modalOptions.map((modal) => (
+                            <FilterChip
+                                key={modal}
+                                active={modals.has(modal)}
+                                onClick={() => toggleModal(modal)}
+                            >
+                                {modal}
+                            </FilterChip>
+                        ))}
+                        {modals.size === 0 ? null : (
+                            <FilterChip active={false} onClick={() => setModals(new Set())}>
+                                清除
+                            </FilterChip>
+                        )}
+                    </FilterRow>
+                )}
+                <FilterRow label="能力">
+                    {CAP_OPTIONS.map((cap) => (
+                        <FilterChip
+                            key={cap.key}
+                            active={caps.has(cap.key)}
+                            onClick={() => toggleCap(cap.key)}
                         >
-                            {key}
-                        </button>
+                            {cap.label}
+                        </FilterChip>
                     ))}
-                </div>
-            ) : null}
-            {modalOptions.length === 0 ? null : (
-                <div className="flex flex-wrap items-center gap-1.5">
-                    <span className={`${SIZE_11} text-muted-foreground`}>输入模态</span>
-                    {modalOptions.map((modal) => (
-                        <button
-                            key={modal}
-                            type="button"
-                            aria-pressed={modals.has(modal)}
-                            onClick={() => toggleModal(modal)}
-                            className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
-                                modals.has(modal)
-                                    ? 'border-ring bg-muted font-medium'
-                                    : 'border-border text-muted-foreground hover:bg-muted/60'
-                            }`}
-                        >
-                            {modal}
-                        </button>
-                    ))}
-                    {modals.size === 0 ? null : (
-                        <button
-                            type="button"
-                            onClick={() => setModals(new Set())}
-                            className={`rounded-full border border-border px-2 py-0.5 ${SIZE_11} text-muted-foreground hover:bg-muted/60`}
-                        >
+                    {caps.size === 0 ? null : (
+                        <FilterChip active={false} onClick={() => setCaps(new Set())}>
                             清除
-                        </button>
+                        </FilterChip>
                     )}
+                </FilterRow>
+                {/* 查询选项：禁用的模型默认不显示（2026-12-20 用户），单独一行开关 */}
+                <div className="flex items-start gap-2">
+                    <span className={`${SIZE_11} w-20 shrink-0 pt-0.5 text-right text-muted-foreground`}>
+                        显示禁用模型
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                        <Switch
+                            size="sm"
+                            aria-label="显示禁用模型"
+                            checked={showDisabled}
+                            onCheckedChange={(next) => setShowDisabled(next === true)}
+                        />
+                        {showDisabled || disabledCount === 0 ? null : (
+                            <span className={`${SIZE_11} text-muted-foreground`}>
+                                已隐藏 {disabledCount} 个未启用模型
+                            </span>
+                        )}
+                    </div>
                 </div>
-            )}
-            <div className="flex flex-wrap items-center gap-1.5">
-                <span className={`${SIZE_11} text-muted-foreground`}>能力</span>
-                {CAP_OPTIONS.map((cap) => (
-                    <button
-                        key={cap.key}
-                        type="button"
-                        aria-pressed={caps.has(cap.key)}
-                        onClick={() => toggleCap(cap.key)}
-                        className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
-                            caps.has(cap.key)
-                                ? 'border-ring bg-muted font-medium'
-                                : 'border-border text-muted-foreground hover:bg-muted/60'
-                        }`}
-                    >
-                        {cap.label}
-                    </button>
-                ))}
-                {caps.size === 0 ? null : (
-                    <button
-                        type="button"
-                        onClick={() => setCaps(new Set())}
-                        className={`rounded-full border border-border px-2 py-0.5 ${SIZE_11} text-muted-foreground hover:bg-muted/60`}
-                    >
-                        清除
-                    </button>
-                )}
-                {/* 查询选项：禁用的模型默认不显示（2026-12-20 用户），要看时点这个开关 */}
-                <button
-                    type="button"
-                    aria-pressed={showDisabled}
-                    onClick={() => setShowDisabled((value) => !value)}
-                    className={`rounded-full border px-2 py-0.5 ${SIZE_11} ${
-                        showDisabled
-                            ? 'border-ring bg-muted font-medium'
-                            : 'border-border text-muted-foreground hover:bg-muted/60'
-                    }`}
-                >
-                    显示禁用模型
-                </button>
-                {showDisabled || disabledCount === 0 ? null : (
-                    <span className={`${SIZE_11} text-muted-foreground`}>已隐藏 {disabledCount} 个未启用模型</span>
-                )}
-            </div>
+            </form>
             <div className={`flex flex-wrap items-center gap-2 ${SIZE_11}`}>
                 <span className="text-muted-foreground">
                     共 {rows.length} 行 · 启用 {rows.filter((row) => row.enabled).length}
