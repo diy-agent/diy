@@ -132,7 +132,7 @@ describe('批次（work_batches）', () => {
         expect(() => store.dropBatchRequirement(taskId, u1!)).toThrow(/不在批/);
     });
 
-    it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）', () => {
+    it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）；留档表也已被 132 删除', () => {
         const store = setup();
         const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
             (row) => row.name,
@@ -142,6 +142,6 @@ describe('批次（work_batches）', () => {
         }
         expect(
             store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='task_requirements_legacy'").get(),
-        ).toBeDefined();
+        ).toBeUndefined();
     });
 });

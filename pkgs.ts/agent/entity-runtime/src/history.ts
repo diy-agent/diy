@@ -315,8 +315,8 @@ const ALL_SOURCES = ['chat', 'session', 'journal', 'work', 'artifact'] as const;
 function indexStateOf(db: DatabaseSync): { indexStatus: Record<string, string>; searchedThrough: Record<string, number | null> } {
     const indexStatus: Record<string, string> = {};
     const searchedThrough: Record<string, number | null> = {};
-    if (tableExists(db, 'history_index_state')) {
-        for (const row of db.prepare('SELECT source, state FROM history_index_state').all() as Array<{ source: string; state: string }>) {
+    if (tableExists(db, 'agent_history_index_state')) {
+        for (const row of db.prepare('SELECT source, state FROM agent_history_index_state').all() as Array<{ source: string; state: string }>) {
             indexStatus[row.source] = row.state;
         }
     }
@@ -1256,9 +1256,9 @@ function searchJournal(
         // 权威状态（RFC §9）：旧决策不装当前决策 —— supersededBy 指向取代它的那条
         let supersededBy: string | undefined;
         if (str(row['kind']) === 'decision') {
-            if (tableExists(db, 'history_relations')) {
+            if (tableExists(db, 'agent_history_relations')) {
                 const rel = db
-                    .prepare("SELECT from_ref FROM history_relations WHERE to_ref = ? AND relation = 'supersedes' LIMIT 1")
+                    .prepare("SELECT from_ref FROM agent_history_relations WHERE to_ref = ? AND relation = 'supersedes' LIMIT 1")
                     .get(ref) as { from_ref?: string } | undefined;
                 if (typeof rel?.from_ref === 'string') supersededBy = rel.from_ref;
             }
@@ -1641,9 +1641,9 @@ export interface HistorySourceAdapter {
 }
 
 function adapterStatusOf(db: DatabaseSync, source: HistorySource): HistoryAdapterStatus {
-    if (!tableExists(db, 'history_index_state')) return { state: 'indexed', indexedThrough: null, indexedAt: null };
+    if (!tableExists(db, 'agent_history_index_state')) return { state: 'indexed', indexedThrough: null, indexedAt: null };
     const row = db
-        .prepare('SELECT state, indexed_through, indexed_at FROM history_index_state WHERE source = ?')
+        .prepare('SELECT state, indexed_through, indexed_at FROM agent_history_index_state WHERE source = ?')
         .get(source) as { state?: string; indexed_through?: string | null; indexed_at?: number | null } | undefined;
     if (row === undefined) return { state: 'indexed', indexedThrough: null, indexedAt: null };
     return {
@@ -2144,9 +2144,9 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
     };
 
     // 1) 显式 / 迁移种下的关系图
-    if (tableExists(db, 'history_relations')) {
+    if (tableExists(db, 'agent_history_relations')) {
         const rows = db
-            .prepare('SELECT from_ref, relation, to_ref FROM history_relations WHERE from_ref = ? OR to_ref = ? LIMIT ?')
+            .prepare('SELECT from_ref, relation, to_ref FROM agent_history_relations WHERE from_ref = ? OR to_ref = ? LIMIT ?')
             .all(input.ref, input.ref, limit * 2) as Array<{ from_ref: string; relation: string; to_ref: string }>;
         for (const row of rows) {
             if (row.from_ref === input.ref) {

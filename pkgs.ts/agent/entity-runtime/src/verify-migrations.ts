@@ -240,9 +240,9 @@ const CHECKS: Check[] = [
     {
         id: 'history-index-state-stale',
         level: 'error',
-        table: 'history_index_state',
-        sql: "SELECT COUNT(*) AS n FROM history_index_state WHERE state <> 'indexed'",
-        detail: 'history_index_state 还有 pending / partial / failed 行（回填已删（130），状态该全为 indexed）',
+        table: 'agent_history_index_state',
+        sql: "SELECT COUNT(*) AS n FROM agent_history_index_state WHERE state <> 'indexed'",
+        detail: 'agent_history_index_state 还有 pending / partial / failed 行（回填已删（130），状态该全为 indexed）',
     },
 ];
 

@@ -766,6 +766,8 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
     }
     db.exec('DROP TABLE IF EXISTS history_index_state');
     db.exec('DROP TABLE IF EXISTS history_relations');
+    db.exec('DROP TABLE IF EXISTS agent_history_index_state');
+    db.exec('DROP TABLE IF EXISTS agent_history_relations');
 }
 
 /** 116 表名迁移的逆操作（测试专用）：把库摆回「116 之前」（老表名 + 老索引名），并抹掉 table-prefix 记账 */
@@ -817,7 +819,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')").run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
         db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO unit_id');
@@ -1443,6 +1445,96 @@ describe('115-target-recipients：Item.target.members → recipients（2026-12-1
             // 再开不重做（done() 已为 true）
             const migration115 = migrations.find((item) => item.id === 'target-recipients');
             expect(migration115?.done(runtimeOf(store))).toBe(true);
+        } finally {
+            store.db.close();
+        }
+    });
+});
+
+describe('131 agent-history-rename / 132 drop-requirements-legacy（批 15 u42/u43）', () => {
+    it('新库：历史检索表与索引是 agent_history_*、旧名不在；留档表 task_requirements_legacy 已删', () => {
+        const store = openTestStore(file);
+        try {
+            const names = tableNames(store);
+            expect(names).toContain('agent_history_relations');
+            expect(names).toContain('agent_history_index_state');
+            expect(names).not.toContain('history_relations');
+            expect(names).not.toContain('history_index_state');
+            expect(names).not.toContain('task_requirements_legacy');
+            expect(names).not.toContain('task_units_legacy');
+            const indexes = new Set(
+                (
+                    store.db
+                        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+                        .all() as Array<{ name: string }>
+                ).map((row) => row.name),
+            );
+            expect(indexes.has('agent_history_relations_from')).toBe(true);
+            expect(indexes.has('agent_history_relations_to')).toBe(true);
+            expect(indexes.has('history_relations_from')).toBe(false);
+            expect(indexes.has('history_relations_to')).toBe(false);
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('老库重放：带数据改名（关系行保留）、旧索引名换新；留档表 DROP 掉', () => {
+        const first = openTestStore(file);
+        try {
+            // 种一条关系行（改名后要还在）
+            first.db
+                .prepare(
+                    "INSERT INTO agent_history_relations (from_ref, relation, to_ref, created_at) VALUES ('a','supersedes','b',1)",
+                )
+                .run();
+            // 摆回 131/132 之前：表改回旧名 + 索引换回旧名 + 留档表回来 + 抹掉这两条记账
+            first.db.exec('ALTER TABLE agent_history_relations RENAME TO history_relations');
+            first.db.exec('ALTER TABLE agent_history_index_state RENAME TO history_index_state');
+            for (const [from, to] of [
+                ['agent_history_relations_from', 'history_relations_from'],
+                ['agent_history_relations_to', 'history_relations_to'],
+            ] as Array<[string, string]>) {
+                const row = first.db
+                    .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?")
+                    .get(from) as { sql?: string } | undefined;
+                if (row?.sql === undefined) continue;
+                first.db.exec(`DROP INDEX "${from}"`);
+                first.db.exec(row.sql.replace(from, to));
+            }
+            first.db.exec('CREATE TABLE task_requirements_legacy (id TEXT PRIMARY KEY, plan TEXT)');
+            first.db.prepare('INSERT INTO task_requirements_legacy (id, plan) VALUES (?,?)').run('u-old', '老做法');
+            first.db
+                .prepare("DELETE FROM migration_history WHERE id IN ('agent-history-rename','drop-requirements-legacy')")
+                .run();
+        } finally {
+            first.db.close();
+        }
+
+        const store = openTestStore(file);
+        try {
+            const names = tableNames(store);
+            expect(names).toContain('agent_history_relations');
+            expect(names).toContain('agent_history_index_state');
+            expect(names).not.toContain('history_relations');
+            expect(names).not.toContain('history_index_state');
+            expect(names).not.toContain('task_requirements_legacy');
+            const row = store.db
+                .prepare("SELECT from_ref, relation, to_ref FROM agent_history_relations WHERE relation = 'supersedes'")
+                .get() as { from_ref: string; relation: string; to_ref: string } | undefined;
+            expect(row).toEqual({ from_ref: 'a', relation: 'supersedes', to_ref: 'b' });
+            const indexes = new Set(
+                (
+                    store.db
+                        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")
+                        .all() as Array<{ name: string }>
+                ).map((item) => item.name),
+            );
+            expect(indexes.has('agent_history_relations_from')).toBe(true);
+            expect(indexes.has('history_relations_from')).toBe(false);
+            // 再开不重做
+            for (const id of ['agent-history-rename', 'drop-requirements-legacy']) {
+                expect(migrations.find((item) => item.id === id)?.done(runtimeOf(store))).toBe(true);
+            }
         } finally {
             store.db.close();
         }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { describe, expect, it } from 'vitest';
+import { migrations } from '@diy-agent/migration';
 import { type TaskInput, openStore } from '../src/db';
 import { TEST_PROJECT_ID, eventsRowCount, openTestStore, seedBot } from './test-store';
 import type { Item, Chat } from '@diy-agent/agent';
@@ -101,6 +102,8 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
     }
     db.exec('DROP TABLE IF EXISTS history_index_state');
     db.exec('DROP TABLE IF EXISTS history_relations');
+    db.exec('DROP TABLE IF EXISTS agent_history_index_state');
+    db.exec('DROP TABLE IF EXISTS agent_history_relations');
 }
 
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
@@ -131,7 +134,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')").run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
         db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO unit_id');
@@ -915,7 +918,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(store.requirementOf('t1', 'u1')?.status).toBe('closed');
     });
 
-    it('老库里的退役列：开库时迁移把它们留档到 task_requirements_legacy，再从 task_requirements 删掉（u14）', () => {
+    it('老库里的退役列：迁移 108 先把它们留档再删列（u14）；留档表后来由 132 删除', () => {
         /*
          * 2026-12-13：`task_units` 的 plan / todos / accept / review_notes / owner / batch /
          * parent_id / kind 八列退役 —— 但里面有真数据（lab plan 639 行、生产 706 行），
@@ -943,9 +946,32 @@ describe('requirement（需求账本树的节点）', () => {
         // 抹掉 108 的记账，重开时才会真的执行（然后 116 再把表名改回来）
         rollbackTablePrefix(first.db);
         first.db.prepare("DELETE FROM schema_migrations WHERE id = 'drop-unit-dead-columns'").run();
+        // 重开 ⇒ 迁移 108：留档 + 删列（108 的 up 直接在这里跑，因为重开走到 132 时留档表会被 DROP）
+        const firstMigration = migrations.find((item) => item.id === 'drop-unit-dead-columns');
+        expect(firstMigration).toBeDefined();
+        firstMigration?.up({
+            db: first.db,
+            transaction: <T>(fn: () => T): T => fn(),
+            hasTable: (name: string): boolean =>
+                first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,
+            columns: (table: string): Set<string> =>
+                new Set(
+                    (first.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((r) => r.name),
+                ),
+            log: () => undefined,
+        } as never);
+        // 108 留下的是旧表名留档 task_units_legacy（125 才改名为 task_requirements_legacy）
+        const kept = first.db
+            .prepare('SELECT requirement, plan, accept, todos, owner, batch FROM task_units_legacy WHERE id = ?')
+            .get(saved.id) as Record<string, unknown> | undefined;
+        expect(kept?.requirement).toBe('导出可用');
+        expect(kept?.plan).toBe('先读再写');
+        expect(kept?.accept).toBe('点一下落文件');
+        expect(String(kept?.todos)).toContain('跑一遍');
+        expect(kept?.owner).toBe('bot:a');
+        expect(kept?.batch).toBe('旧标签');
         first.db.close();
 
-        // 重开 ⇒ 迁移 108：留档 + 删列
         const store = openTestStore(file);
         try {
             const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
@@ -954,16 +980,12 @@ describe('requirement（需求账本树的节点）', () => {
             for (const dead of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
                 expect(columns).not.toContain(dead);
             }
-            // 内容没丢：留档表里能查到那一行的做法 / 勾 / 验收 / 老标签
-            const kept = store.db
-                .prepare('SELECT requirement, plan, accept, todos, owner, batch FROM task_requirements_legacy WHERE id = ?')
-                .get(saved.id) as Record<string, unknown> | undefined;
-            expect(kept?.requirement).toBe('导出可用');
-            expect(kept?.plan).toBe('先读再写');
-            expect(kept?.accept).toBe('点一下落文件');
-            expect(String(kept?.todos)).toContain('跑一遍');
-            expect(kept?.owner).toBe('bot:a');
-            expect(kept?.batch).toBe('旧标签');
+            // 132 删掉留档表（留档使命结束）
+            expect(
+                store.db
+                    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%requirements_legacy'")
+                    .get(),
+            ).toBeUndefined();
             // 删列之后照常写
             const again = store.saveRequirement({ taskId: chat.id, id: saved.id, requirement: '换了说法', status: 'open' });
             expect(again.requirement).toBe('换了说法');

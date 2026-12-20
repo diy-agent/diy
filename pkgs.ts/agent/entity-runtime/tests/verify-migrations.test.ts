@@ -278,7 +278,7 @@ describe('迁移后自检（verify-migrations）', () => {
             expect(findings.find((item) => item.check === 'history-fts-count-mismatch-chat')?.count).toBe(1);
 
             // ③ 索引状态停在 pending（回填已删，标签该全为 indexed）
-            store.db.prepare("UPDATE history_index_state SET state = 'pending' WHERE source = 'chat'").run();
+            store.db.prepare("UPDATE agent_history_index_state SET state = 'pending' WHERE source = 'chat'").run();
             findings = verifyDatabase(runtimeOf(store));
             expect(findings.find((item) => item.check === 'history-index-state-stale')?.level).toBe('error');
             expect(findings.find((item) => item.check === 'history-index-state-stale')?.count).toBe(1);

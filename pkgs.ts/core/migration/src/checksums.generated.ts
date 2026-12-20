@@ -5,6 +5,7 @@
 //       因为已跑过的迁移**不会被重放**，改它等于没改。判据见 scripts/lib/migration-checksums.mjs。
 
 export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
+    'agent-history-rename': 'f4dd126939ed264c', /* 131-agent-history-rename.ts */
     'artifact-title': '9c86f97d50b0c762', /* 036-artifact-title.ts */
     'artifacts-table': 'c97c25c853cbccfe', /* 027-artifacts-table.ts */
     'asks-into-events': '3ae73b50cf054720', /* 070-asks-into-events.ts */
@@ -52,6 +53,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-orphan-items': '29f6978ce5cb5a1c', /* 106-drop-orphan-items.ts */
     'drop-primary-and-persona-ref': 'c4346d505be65721', /* 034-drop-primary-and-persona-ref.ts */
     'drop-profile-domain': 'b51d39c46a03ac0b', /* 030-drop-profile-domain.ts */
+    'drop-requirements-legacy': '912069ca645b4b7e', /* 132-drop-requirements-legacy.ts */
     'drop-room-entries-v0': 'fed0c708aa3db8c5', /* 096-drop-room-entries-v0.ts */
     'drop-room-members': '2260aefdae80dfc7', /* 076-drop-room-members.ts */
     'drop-task-focus': '3dc92e6d1565b8a1', /* 104-drop-task-focus.ts */
