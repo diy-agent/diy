@@ -4,7 +4,8 @@
 // 三条判据（只扫仓内项目库 `.diy/knowledge`；设备库可 `--root ~/.diy2/knowledge` 手动跑）：
 //
 //   G1 INDEX 对齐：`INDEX.md` 的条目行 = 实际 md 文件（缺行 / 幽灵行 = 漂）；
-//   G2 出处悬空：整行的「（见 <sha>:<path>:<line>）」里 path 必须存在（~ 展开）；
+//   G2 出处悬空：整行的「（见 <sha>:<path>:<line>）」里 path 必须存在
+//      （只判仓内相对路径；`~/` 与绝对路径属机器本地状态，CI 上没有 ⇒ 跳过）；
 //   G3 旧命令词：非历史行里出现 `./diy.sh` 或旧 `diy <子命令>`（facts/kb/journal/…）
 //      —— `diy` 客户端已删（#73）；若文件头部标了「历史」或该行明说「旧/已删/不再」则放行。
 //
@@ -12,7 +13,6 @@
 // 退出码：0 通过 / 1 有违规。
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -66,7 +66,9 @@ export function check(root) {
             if (m !== null && !m[1].includes(' ') && !m[1].includes('#')) {
                 const ref = m[1].replace(/^[0-9a-f]{8}:/, '');
                 const path = /:\d+$/.test(ref) ? ref.replace(/:\d+$/, '') : ref;
-                if (!existsSync(path.replace(/^~(?=\/|$)/, homedir()))) {
+                // 家目录 / 绝对路径是机器本地状态（CI 上不存在），不判；只判仓内路径
+                const local = /^(~|\/|[A-Za-z]:[\\/])/.test(path);
+                if (!local && !existsSync(resolve(ROOT, path))) {
                     errors.push(`G2 ${rel}:${i + 1} 出处指向不存在的路径：${path}`);
                 }
             }
