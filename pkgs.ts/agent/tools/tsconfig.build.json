@@ -21,6 +21,7 @@
     "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
 ,
   "references": [
+    { "path": "../compaction/tsconfig.build.json" },
     { "path": "../context/tsconfig.build.json" }
   ]
 }
