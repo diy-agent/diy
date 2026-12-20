@@ -142,6 +142,7 @@ import { migration as m129 } from './129-history-backfill-index.js';
 import { migration as m130 } from './130-history-backfill-cleanup.js';
 import { migration as m131 } from './131-agent-history-rename.js';
 import { migration as m132 } from './132-drop-requirements-legacy.js';
+import { migration as m133 } from './133-batch-derived-status.js';
 import type { Migration } from './types.js';
 
 /**
@@ -284,6 +285,7 @@ export const migrations: readonly Migration[] = [
     m130,
     m131,
     m132,
+    m133,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

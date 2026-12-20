@@ -2,7 +2,8 @@
 //
 // 用户 2026-12-16 裁（批次为中心 + 多值操作）：
 //   · `requirement_*` 改名为 `requirement_*`；**一次能操作多条 item**（`requirement_upsert` 取代逐条 add/update）；
-//   · **每条需求必属某一批**：`requirement_upsert` 带 `batch` 参数；**没给批 id 就自动开一批**；
+//   · **每条需求必属某一批**：`requirement_upsert` 的 `batch` 必填（2026-12-20 用户裁：**不再自动建批**，
+//     建批与需求分开 —— 新批由 `batch({ action: "create" })` 显式建）；
 //   · 查询也能一次多条（`requirement_get({ ids })` / 按批取）。
 //
 // 需求只有 `requirement`（需求全文）+ `status`：`open` → `done`（**bot 标注完成**）→ `closed`（**人验收**）。
@@ -46,14 +47,14 @@ function batchIdOfRequirement(host: RequirementHost, requirementId: string): str
  */
 export const ACCOUNT_FLOW = [
     '**账本怎么用（批次为中心）**',
-    '1. `requirement_upsert({ items, batch? })` —— 先落「要做成哪些东西」：一条 = 一件能被验收的产出；',
-    '   没给 `batch` 就自动开一批（准备批 prep）；',
-    '2. `batch({ action: "start", batch })` —— 把准备批改成进行中（同一任务同时只能一批 active）；',
+    '1. `batch({ action: "create", title })` —— 先显式建一批（**不会自动建批**）；',
+    '2. `requirement_upsert({ batch, items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出，**batch 必填**；',
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
     '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写意见（notes）和点验收**；没标 done = 人无法验收；',
     '   批的 `plan` / `todos` / `memo` 是你自己的内部记录（`batch update`）；',
     '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写批注；',
     '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
+    '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收）：没有手工「开始」动作，多条批可同时进行中。',
 ].join('\n');
 
 function requireRequirement(host: RequirementHost, id: string): RequirementRecord {
@@ -87,8 +88,8 @@ function itemOf(host: RequirementHost, requirement: RequirementRecord): {
 export function requirementTools(host: RequirementHost): ToolSet {
     return {
         /**
-         * 需求新建 / 修改（多值一次）。2026-12-16 用户裁：`requirement_upsert` / `requirement_upsert` 合并成这一条，
-         * `items` 一次处理多条；`batch` 参数没给就自动开一批（准备批）。
+         * 需求新建 / 修改（多值一次）。2026-12-16 用户裁：合并成这一条，`items` 一次处理多条；
+         * 2026-12-20 用户裁：`batch` 不再自动建批 —— 新建需求必须指明已有的批（先 batch create）。
          */
         requirement_upsert: tool({
             description: [
@@ -97,7 +98,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 ...(host.toolReminder === undefined || host.toolReminder === '' ? [] : [host.toolReminder]),
                 '**何时用**：用户给了新需求、需求变了、或要把一条需求标完成（`status: "done"`）时用。',
                 '**一次多条**：`items` 里每条给 `id`（改已有）或 `requirement`（新建）；新建的会自动分配 id（`u<n>`）。',
-                '**`batch` 参数**：新建落进哪一批（批号）；**不给就自动开一批准备批**（prep）。',
+                '**`batch` 参数**：新建需求**必须**给批号（批先由 `batch create` 显式建好）；改已有需求（给了 id）时给了 = 把它挪进这一批。',
                 '做完一条把它的 `status` 标 `"done"`（人看它就是打勾）—— **不要试图标 `closed`**（关闭 / 验收归人）。',
                 '',
                 ACCOUNT_FLOW,
@@ -111,7 +112,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 batch: z
                     .string()
                     .optional()
-                    .describe('批号：新建的需求落进这一批；**不给就自动开一批**（准备批）。改已有需求时给了 = 把它挪进这一批'),
+                    .describe('批号：新建需求**必填**（先 batch create 建批）；改已有需求时给了 = 把它挪进这一批'),
                 items: z
                     .array(
                         z.object({
@@ -139,23 +140,17 @@ export function requirementTools(host: RequirementHost): ToolSet {
                     }
                 }
                 const newItems = items.filter((item) => item.id === undefined);
-                // 目标批：给了 batch 就用它（校验存在且未收）；没给且要新建 → 自动开一批准备批
-                let targetBatchId = batch;
-                let createdBatch: { id: string; title: string; status: string } | undefined;
+                // 不再自动建批（2026-12-20 用户裁：建批与需求分开）：新建需求必须指明批
+                if (newItems.length > 0 && batch === undefined) {
+                    throw new Error(
+                        '新建需求要给 batch：先 batch({ action: "create", title }) 显式建一批，再 requirement_upsert({ batch, items })',
+                    );
+                }
+                const targetBatchId = batch;
                 if (targetBatchId !== undefined) {
                     const target = host.store.batchOf(host.taskId, targetBatchId);
                     if (target === undefined) throw new Error(`批次不存在：${targetBatchId}`);
                     if (target.status === 'closed') throw new Error(`批 ${targetBatchId} 已经收了，不能再往里加需求`);
-                } else if (newItems.length > 0) {
-                    const first = newItems[0]!.requirement ?? '';
-                    const autoTitle = requirementLabel(first, 20) || '新需求';
-                    const created = host.store.saveBatch({
-                        taskId: host.taskId,
-                        title: autoTitle,
-                        status: 'prep',
-                    });
-                    targetBatchId = created.id;
-                    createdBatch = { id: created.id, title: created.title, status: created.status };
                 }
 
                 const touched: RequirementRecord[] = [];
@@ -213,7 +208,6 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 return {
                     ok: true,
                     items: touched.map((requirement) => itemOf(host, requirement)),
-                    ...(createdBatch === undefined ? {} : { batch: createdBatch }),
                     ...(targetBatchId === undefined ? {} : { batchId: targetBatchId }),
                 };
             },

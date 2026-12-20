@@ -2204,39 +2204,23 @@ export class BotRuntime {
         const batches = this.deps.store.listBatches(this.id);
         const unfinished = batches.filter((batch) => batch.status !== 'closed');
         if (requirements.length === 0 && unfinished.length === 0) {
-            return {
-                empty: true,
-                humanSince: true,
-                noActive: false,
-                batchWaiting: false,
-                activeId: null,
-                activeOpen: 0,
-            };
+            return { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 };
         }
-        const active = batches.find((batch) => batch.status === 'active');
+        // 2026-12-20 用户裁：状态按内容派生（可多条同时待验收 / 同时进行中）
+        const waiting = unfinished.filter((batch) => batch.status === 'awaiting_accept').map((batch) => batch.id);
+        const inProgress = unfinished.filter((batch) => batch.status === 'in_progress').map((batch) => batch.id);
         const statusOf = new Map(requirements.map((requirement) => [requirement.id, requirement.status] as const));
-        // active 批里还 open 的需求数（>0 时 B 档提醒「勾选只有 bot 能做，做完立刻标 done」）
-        const activeOpen =
-            active === undefined
-                ? 0
-                : active.requirements.filter((id) => statusOf.get(id) === 'open').length;
-        const allDone = (batch: { requirements: string[] }): boolean =>
-            batch.requirements.length > 0 && batch.requirements.every((id) => statusOf.get(id) !== 'open');
-        // 「这批复等验收」= active 批或者（没有 active 时）已全 done 的 prep 批；
-        // 2026-12-17 用户：未激活的 prep 批也能直接验收，不该逼人先 start
-        const prepWaiting = active === undefined ? batches.find((batch) => batch.status === 'prep' && allDone(batch)) : undefined;
-        const batchWaiting = (active !== undefined && allDone(active)) || prepWaiting !== undefined;
-        // 「有准备批但还没有进行中的批」→ 该 start 一批了
-        const noActive = active === undefined && unfinished.some((batch) => batch.status === 'prep');
+        const openCount = unfinished
+            .filter((batch) => batch.status === 'in_progress')
+            .reduce((count, batch) => count + batch.requirements.filter((id) => statusOf.get(id) === 'open').length, 0);
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
         const lastRequirementAt = requirements.reduce((max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max), 0);
         return {
             empty: false,
             humanSince: lastHuman > lastRequirementAt,
-            noActive,
-            batchWaiting,
-            activeId: active?.id ?? prepWaiting?.id ?? null,
-            activeOpen,
+            waiting,
+            inProgress,
+            openCount,
         };
     }
 

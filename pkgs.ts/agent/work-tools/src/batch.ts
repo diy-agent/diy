@@ -1,10 +1,14 @@
 // tools/batch.ts —— 批次（需求批）的**唯一写入口**（2026-12-16：以批次为中心）。
 //
 // 用户 2026-12-16 裁：
-//   · 批次是唯一容器：所有需求都在某批里（含还没开始的准备批 prep）；
-//   · 批次三态：`prep`（准备，可多条）→ `active`（进行中，同时只能一条）→ `closed`（已收）；
+//   · 批次是唯一容器：所有需求都在某批里；
 //   · **验收是人点的**：bot 只标需求 `done`；`accept` 不在这里（人在界面上点 / `requirements.acceptBatch`）。
 //   · 批的 `plan` / `todos` / `memo` 是 bot 的内部记录（人只看批次与需求完成状态）。
+//
+// 2026-12-20 用户裁（批 10 / u33、u34）：
+//   · 批状态**按内容派生**（未开始 / 进行中 / 待验收 / 已收）—— 删 prep / active 手工二态与「唯一 active」；
+//     没有 start 动作，多条批可同时进行中；
+//   · 建批与需求分开：`requirement_upsert` 不再自动建批，新批由这里的 `create` 显式建。
 //
 // 为什么不拆成多个工具：参数几乎相同（batch + 字段），一个工具 + `action` 判别式就能把
 // 「改批却给了批号外的参数」挡在 schema 外，模型也只用记一个名字。
@@ -53,15 +57,8 @@ function summarize(batch: BatchRecord, statusOf: (id: string) => string) {
 
 export function batchTools(host: RequirementHost): ToolSet {
     const statusOf = (requirementId: string): string => host.store.requirementOf(host.taskId, requirementId)?.status ?? 'missing';
-    const activeOf = (): BatchRecord => {
-        const batch = host.store.activeBatchOf(host.taskId);
-        if (batch === undefined) {
-            throw new Error('这个任务现在没有进行中的批（active）：建一批（start）或把准备批 start 再动手');
-        }
-        return batch;
-    };
     const batchOr = (batchId: string | undefined): BatchRecord => {
-        if (batchId === undefined) return activeOf();
+        if (batchId === undefined) throw new Error('要给 batch：哪一批（现在可以有多批同时进行，没有「当前批」了）');
         const batch = host.store.batchOf(host.taskId, batchId);
         if (batch === undefined) throw new Error(`批次不存在：${batchId}`);
         return batch;
@@ -80,24 +77,23 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '',
                 ACCOUNT_FLOW,
                 '',
-                '**批三态**：`prep`（准备，可多条，bot 可先写 plan / memo）→ `active`（进行中，同时只能一条）→ `closed`（已收 / 放弃）。',
+                '**批状态是派生的**（按内容算：未开始 / 进行中 / 待验收 / 已收）—— 没有「开始」动作，也没有单独的状态字段。',
                 '**你的内部记录（人只看批次）**：`plan`（怎么做）/ `todos`（步骤勾，不挡验收）/ `memo`（**记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写）。',
                 '**人的意见（notes）**：人写在批上的批注 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
-                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；默认 `prep`（可传 `status: "active"`）。',
-                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo` / `status`）；',
-                '· `start`  —— 把准备批改成进行中（`prep → active`；同一任务同时只能一条 active）；',
+                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
+                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo`）；',
                 '· `reply`  —— 回应人写的批注：`noteId` + 一句「改在哪」；',
-                '· `close`  —— 取消这批（prep / active 都能取消；成员留在批上不动）。',
-                '· `restore`—— 恢复取消的批（`closed → prep`；要 `batch`，成员原样还在）。',
+                '· `close`  —— 取消这批（成员留在批上不动）。',
+                '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'start', 'reply', 'close', 'restore']),
+                action: z.enum(['create', 'update', 'reply', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
-                    .describe('批号；不给 = 当前 active 批（create 时不用）'),
+                    .describe('批号（必填：没有「当前批」了；create 时不用）'),
                 title: z.string().optional().describe('这批的一句话'),
                 requirements: z
                     .array(z.string())
@@ -125,10 +121,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                     .optional()
                     .describe('这批活落在哪个 git 现场（缺省的部分沿用旧值）'),
                 memo: z.string().optional().describe('bot 的记事本：关键结论 / 卡点 / 下一步（防压缩忘事）'),
-                status: z
-                    .enum(['prep', 'active'])
-                    .optional()
-                    .describe('只用于 create（默认 prep）/ update（prep ↔ active）；收口只能人验收或 close'),
                 noteId: z.string().optional().describe('`reply` 用：要回应的批注 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),
             }),
@@ -140,7 +132,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                     const created = host.store.saveBatch({
                         taskId: host.taskId,
                         title,
-                        status: input.status ?? 'prep',
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
@@ -165,15 +156,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                         ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                         ...(input.memo === undefined ? {} : { memo: input.memo }),
-                        ...(input.status === undefined ? {} : { status: input.status }),
                     });
-                    return after(updated);
-                }
-
-                if (action === 'start') {
-                    const current = batchOr(input.batch);
-                    if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收了，不能再 start`);
-                    const updated = host.store.saveBatch({ taskId: host.taskId, id: current.id, status: 'active' });
                     return after(updated);
                 }
 
@@ -188,8 +171,8 @@ export function batchTools(host: RequirementHost): ToolSet {
                     if (input.batch === undefined || input.batch === '') throw new Error('restore 要给 batch：恢复哪一批');
                     const current = batchOr(input.batch);
                     if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
-                    const restored = host.store.saveBatch({ taskId: host.taskId, id: current.id, status: 'prep' });
-                    return after(restored, '已恢复为准备批');
+                    const restored = host.store.saveBatch({ taskId: host.taskId, id: current.id, closedAt: null });
+                    return after(restored, '已恢复（未关闭）');
                 }
 
                 // close：取消这批（prep / active 都能取消）—— 成员留在批上不动（可恢复）
@@ -198,7 +181,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                 const closed = host.store.saveBatch({
                     taskId: host.taskId,
                     id: current.id,
-                    status: 'closed',
                     closedAt: Date.now(),
                 });
                 return after(closed, '这批已取消');

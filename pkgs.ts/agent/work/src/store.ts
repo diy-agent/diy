@@ -150,21 +150,17 @@ export type RequirementInput = Omit<
 };
 
 /**
- * 批次的两态（2026-12-12）：`active` = 当前工作包（一任务最多一条）；`closed` = 收过的批。
- * 不造 planning / queued 这些排队态 —— 用户定了「只保留现在这一批」，多态只会变成会烂的目录。
+ * 批次的**派生状态**（2026-12-20 用户裁：状态按内容派生，删 prep / active 手工二态）：
+ *   · `closed`          —— 已收（落库：`closed_at` 非空）
+ *   · `awaiting_accept` —— 未关闭 + 批内需求全 done（等人点验收）
+ *   · `in_progress`     —— 未关闭 + 还有需求是 open
+ *   · `not_started`     —— 未关闭 + 批里还没有需求
+ *
+ * 多条批可以同时 `in_progress` / `awaiting_accept`（不再有「唯一进行中」槽位）。
+ * 「最近在做」不是状态 —— 由 `updatedAt` 派生（UI 置顶显示），不排他。
  */
-/**
- * 批次三态（2026-12-16 用户裁：以批次为中心）：
- *   · `prep`   —— 准备（未开始）：可多条，bot 可以先在上面写做法 / 记录
- *   · `active` —— 进行中：同一任务最多一条（部分唯一索引兜底）
- *   · `closed` —— 已收（验收结束或放弃）
- */
-const BATCH_STATUSES = ['prep', 'active', 'closed'] as const;
+const BATCH_STATUSES = ['not_started', 'in_progress', 'awaiting_accept', 'closed'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];
-
-function isBatchStatus(value: string): value is BatchStatus {
-    return (BATCH_STATUSES as readonly string[]).includes(value);
-}
 
 /** 这批活落在哪个 git 现场（可空：开批时还不知道，边做边填） */
 export interface BatchGit {
@@ -180,7 +176,7 @@ export interface BatchGit {
  * 跨条不变量 / worktree 与 PR」只写在这里一份。改一处就改到位 —— 不再往某一条 requirement 里塞。
  *
  * 地基（逐条见下面的字段注释；用法与判据见 `.diy/knowledge/rule/requirements.md`）：
- *   · 同一任务最多一条 `active`（部分唯一索引兜底）。
+ *   · 状态按内容派生（2026-12-20）：closed 落库，其余由批内需求算 —— 不再有「唯一 active」。
  *   · 引用**单向**：批次持有 `requirements`（requirement id，有序 = 做的顺序），requirement 不存 batch。
  *   · 批次不是父节点，requirement 不升级成容器（账本仍然只有一级）。
  */
@@ -222,6 +218,8 @@ export interface BatchRecord {
     notes: BatchNote[];
     status: BatchStatus;
     createdAt: number;
+    /** 最后一次活动（写批 / 批内需求变更）—— 「最近在做」的排序依据（u35） */
+    updatedAt: number;
     /** 收批时刻；`null` = 还开着 */
     closedAt: number | null;
 }
@@ -243,7 +241,6 @@ export interface BatchInput {
     invariant?: string;
     git?: Partial<BatchGit>;
     memo?: string;
-    status?: BatchStatus;
     closedAt?: number | null;
     createdAt?: number;
 }
@@ -402,6 +399,15 @@ export function createRequirementStore(db: DatabaseSync) {
             record.status,
             record.updatedAt,
         );
+        // 「最近活动」自动派生（u35）：需求一写，包含它的批 updated_at 跟着走（「最近在做」置顶用）
+        const batchRows = db.prepare('SELECT id, requirements FROM work_batches WHERE task_id = ?').all(input.taskId) as Array<{
+            id: string;
+            requirements: string;
+        }>;
+        for (const batch of batchRows) {
+            if (!parseBatchRequirements(batch.requirements).includes(record.id)) continue;
+            db.prepare('UPDATE work_batches SET updated_at = ? WHERE task_id = ? AND id = ?').run(now, input.taskId, batch.id);
+        }
         return record;
     };
 
@@ -470,36 +476,60 @@ export function createRequirementStore(db: DatabaseSync) {
         return out.filter((note) => note.id !== '');
     };
 
-    const readBatchRow = (row: Record<string, unknown>): BatchRecord => ({
-        taskId: String(row['task_id']),
-        id: String(row['id']),
-        title: String(row['title'] ?? ''),
-        requirements: parseBatchRequirements(row['requirements']),
-        plan: String(row['plan'] ?? ''),
-        todos: parseRequirementTodos(row['todos']),
-        accept: String(row['accept'] ?? ''),
-        invariant: String(row['invariant'] ?? ''),
-        git: parseBatchGit(row['git']),
-        memo: String(row['memo'] ?? ''),
-        notes: readBatchNotes(row['notes']),
-        status: String(row['status'] ?? 'prep') as BatchStatus,
-        createdAt: Number(row['created_at']),
-        closedAt: row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']),
-    });
+    /** 任务里需求的状态表（派生批状态 / 触碰批 updated_at 用） */
+    const requirementStatusMap = (taskId: string): Map<string, RequirementStatus> =>
+        new Map(
+            (
+                db.prepare('SELECT id, status FROM work_requirements WHERE task_id = ?').all(taskId) as Array<{
+                    id: string;
+                    status: string;
+                }>
+            ).map((row) => [row.id, row.status as RequirementStatus] as const),
+        );
+
+    /**
+     * 批状态的**唯一算法**（2026-12-20 用户裁：按内容派生）。落库只有 open / closed，
+     * 展示态从「是不是已收 + 批内需求有没有 open」算出来。
+     */
+    const deriveBatchStatus = (
+        closedAt: number | null,
+        requirements: readonly string[],
+        statusOf: ReadonlyMap<string, RequirementStatus>,
+    ): BatchStatus => {
+        if (closedAt !== null) return 'closed';
+        const present = requirements.filter((id) => statusOf.has(id));
+        if (present.length === 0) return 'not_started';
+        return present.some((id) => statusOf.get(id) === 'open') ? 'in_progress' : 'awaiting_accept';
+    };
+
+    const readBatchRow = (row: Record<string, unknown>, statusOf: ReadonlyMap<string, RequirementStatus>): BatchRecord => {
+        const requirements = parseBatchRequirements(row['requirements']);
+        const closedAt = row['closed_at'] === null || row['closed_at'] === undefined ? null : Number(row['closed_at']);
+        const createdAt = Number(row['created_at']);
+        return {
+            taskId: String(row['task_id']),
+            id: String(row['id']),
+            title: String(row['title'] ?? ''),
+            requirements,
+            plan: String(row['plan'] ?? ''),
+            todos: parseRequirementTodos(row['todos']),
+            accept: String(row['accept'] ?? ''),
+            invariant: String(row['invariant'] ?? ''),
+            git: parseBatchGit(row['git']),
+            memo: String(row['memo'] ?? ''),
+            notes: readBatchNotes(row['notes']),
+            status: deriveBatchStatus(closedAt, requirements, statusOf),
+            createdAt,
+            updatedAt: Number(row['updated_at'] ?? createdAt),
+            closedAt,
+        };
+    };
 
     const readBatch = (taskId: string, batchId: string): BatchRecord | undefined => {
         const row = db.prepare('SELECT * FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
             | Record<string, unknown>
             | undefined;
-        return row === undefined ? undefined : readBatchRow(row);
-    };
-
-    /** 当前批（`status='active'`）：部分唯一索引保证最多一条 */
-    const readActiveBatch = (taskId: string): BatchRecord | undefined => {
-        const row = db
-            .prepare("SELECT * FROM work_batches WHERE task_id = ? AND status = 'active' LIMIT 1")
-            .get(taskId) as Record<string, unknown> | undefined;
-        return row === undefined ? undefined : readBatchRow(row);
+        return row === undefined ? undefined : readBatchRow(row, requirementStatusMap(taskId));
     };
 
     /** 批号（`1` / `2`…）：按任务递增，已关的号不回收（和 `#号` 同一个道理） */
@@ -535,28 +565,19 @@ export function createRequirementStore(db: DatabaseSync) {
         if (input.id !== undefined && previous === undefined) {
             throw new Error(`批次不存在：${input.id}（开新的一批不要传 id）`);
         }
-        const status = input.status ?? previous?.status ?? 'prep';
-        if (!isBatchStatus(status)) throw new Error(`批次状态不合法：${status}（只有 ${BATCH_STATUSES.join(' / ')}）`);
-        // 一个任务同时只有一批：先给友好报错（索引是最后一道闸）
-        if (status === 'active') {
-            const other = readActiveBatch(input.taskId);
-            if (other !== undefined && other.id !== previous?.id) {
-                throw new Error(
-                    `这个任务已经有当前批次「批 ${other.id} · ${other.title === '' ? other.requirements.length + ' 条' : other.title}」——` +
-                        '先收批或关掉它，再开新的（同一任务不同时存在两批）',
-                );
-            }
-        }
         const now = Date.now();
         const id = previous?.id ?? allocateBatchId(input.taskId);
+        const requirements =
+            input.requirements === undefined
+                ? previous?.requirements ?? []
+                : normalizeRequirements(input.taskId, input.requirements);
+        // 落库只记 closed_at（null = 开着）；展示态在读出时派生。改 closedAt = 收 / 恢复。
+        const closedAt = input.closedAt !== undefined ? input.closedAt : previous?.closedAt ?? null;
         const record: BatchRecord = {
             taskId: input.taskId,
             id,
             title: input.title ?? previous?.title ?? '',
-            requirements:
-                input.requirements === undefined
-                    ? previous?.requirements ?? []
-                    : normalizeRequirements(input.taskId, input.requirements),
+            requirements,
             plan: input.plan ?? previous?.plan ?? '',
             todos: input.todos ?? previous?.todos ?? [],
             accept: input.accept ?? previous?.accept ?? '',
@@ -564,16 +585,16 @@ export function createRequirementStore(db: DatabaseSync) {
             git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...input.git },
             memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
-            status,
+            status: deriveBatchStatus(closedAt, requirements, requirementStatusMap(input.taskId)),
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
-            closedAt:
-                status === 'closed' ? input.closedAt ?? previous?.closedAt ?? now : null,
+            updatedAt: now,
+            closedAt,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, memo, notes, status, created_at, closed_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, memo, notes, status, created_at, closed_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
-                'invariant=?, git=?, memo=?, notes=?, status=?, closed_at=?',
+                'invariant=?, git=?, memo=?, notes=?, status=?, closed_at=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -586,9 +607,10 @@ export function createRequirementStore(db: DatabaseSync) {
             JSON.stringify(record.git),
             record.memo,
             JSON.stringify(record.notes),
-            record.status,
+            record.closedAt === null ? 'open' : 'closed',
             record.createdAt,
             record.closedAt,
+            record.updatedAt,
             record.title,
             JSON.stringify(record.requirements),
             record.plan,
@@ -598,18 +620,18 @@ export function createRequirementStore(db: DatabaseSync) {
             JSON.stringify(record.git),
             record.memo,
             JSON.stringify(record.notes),
-            record.status,
+            record.closedAt === null ? 'open' : 'closed',
             record.closedAt,
+            record.updatedAt,
         );
         return record;
     };
 
-    /** 找要操作的那一批：给了 id 用 id，没给就是当前批 */
+    /** 找要操作的那一批：batchId 必填（2026-12-20：没有「当前批」了 —— 可以有多批同时进行中） */
     const batchOrThrow = (taskId: string, batchId?: string): BatchRecord => {
-        const batch = batchId === undefined ? readActiveBatch(taskId) : readBatch(taskId, batchId);
-        if (batch === undefined) {
-            throw new Error(batchId === undefined ? '这个任务现在没有当前批次' : `批次不存在：${batchId}`);
-        }
+        if (batchId === undefined) throw new Error('要给 batch：哪一批（现在可以有多批同时进行，没有「当前批」了）');
+        const batch = readBatch(taskId, batchId);
+        if (batch === undefined) throw new Error(`批次不存在：${batchId}`);
         return batch;
     };
 
@@ -622,8 +644,7 @@ export function createRequirementStore(db: DatabaseSync) {
     const acceptBatchRequirements = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        // prep 也能直接验收（2026-12-17 用户：未激活的批次无法审批导致卡壳）——
-        // 只按需求是否全 done + 批注是否收掉两道闸判，不要求先 start。
+        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按需求是否全 done + 批注是否收掉两道闸判。
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         if (pendingNotes.length > 0) {
             throw new Error(
@@ -649,7 +670,7 @@ export function createRequirementStore(db: DatabaseSync) {
             writeRequirement({ ...requirement, status: 'closed' });
             closed.push(requirementId);
         }
-        const next = writeBatch({ taskId, id: batch.id, status: 'closed', closedAt: Date.now() });
+        const next = writeBatch({ taskId, id: batch.id, closedAt: Date.now() });
         return { batch: next, closed };
     };
 
@@ -727,7 +748,8 @@ export function createRequirementStore(db: DatabaseSync) {
         const rows = db.prepare('SELECT * FROM work_batches WHERE task_id = ? ORDER BY created_at ASC, rowid ASC').all(taskId) as Array<
             Record<string, unknown>
         >;
-        return rows.map(readBatchRow);
+        const statusOf = requirementStatusMap(taskId);
+        return rows.map((row) => readBatchRow(row, statusOf));
     };
 
     return {
@@ -737,7 +759,6 @@ export function createRequirementStore(db: DatabaseSync) {
         writeRequirement,
         dropRequirement,
         readBatch,
-        readActiveBatch,
         writeBatch,
         acceptBatch: acceptBatchRequirements,
         annotateBatchNote: annotateBatchNoteRow,

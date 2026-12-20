@@ -88,62 +88,61 @@ describe('三档措辞', () => {
         const off: RemindMode = { prompt: false, envelope: false, tool: false };
         expect(promptReminder(off)).toBe('');
         expect(toolReminder(off)).toBe('');
-        expect(envelopeHint(off, { empty: true, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 })).toBeUndefined();
+        expect(envelopeHint(off, { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 })).toBeUndefined();
     });
 });
 
 describe('B 档的触发条件', () => {
     it('账本空 ⇒ 给一条「先落一条需求」', () => {
-        expect(envelopeHint(ALL, { empty: true, humanSince: false, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 })).toContain(
+        expect(envelopeHint(ALL, { empty: true, humanSince: false, waiting: [], inProgress: [], openCount: 0 })).toContain(
             '账本还是空的',
         );
     });
 
     it('上次账本变更之后有人发言 ⇒ 提醒判新需求', () => {
         expect(
-            envelopeHint(ALL, { empty: false, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 }),
+            envelopeHint(ALL, { empty: false, humanSince: true, waiting: [], inProgress: [], openCount: 0 }),
         ).toContain('有人发言');
     });
 
-    it('当前批需求全标 done ⇒ 提醒去喊一句「等你验收」（验收是人点一下）', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: true, activeId: null, activeOpen: 0 });
+    it('有批需求全标 done ⇒ 提醒去喊一句「等你验收」（验收是人点一下）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['2'], inProgress: [], openCount: 0 });
+        expect(hint).toContain('批 2');
         expect(hint).toContain('等你验收');
         expect(hint).toContain('验收是人点一下');
     });
 
-    it('active 批还有 open 需求 ⇒ 每轮提醒「勾选只有你能做人界面没有打勾按钮」并立刻标 done', () => {
+    it('多条批可同时待验收 / 同时进行中 ⇒ 批号都点出来（没有唯一 active）', () => {
+        const hint = envelopeHint(ALL, { empty: false, humanSince: false, waiting: ['3', '5'], inProgress: [], openCount: 0 });
+        expect(hint).toContain('批 3、5');
+    });
+
+    it('进行中的批还有 open 需求 ⇒ 每轮提醒「勾选只有你能做人界面没有打勾按钮」并立刻标 done', () => {
         const hint = envelopeHint(ALL, {
             empty: false,
             humanSince: true,
-            noActive: false,
-            batchWaiting: false,
-            activeId: '2',
-            activeOpen: 3,
+            waiting: [],
+            inProgress: ['2'],
+            openCount: 3,
         });
-        expect(hint).toContain('批 2');
+        expect(hint).toContain('2');
         expect(hint).toContain('3 条需求是 open');
         expect(hint).toContain('人的界面没有打勾按钮');
         expect(hint).toContain('requirement_upsert');
         expect(hint).toContain('status: "done"');
-        // 不能又跑回「有人发言就先拆新需求」而漏掉当前批标 done
+        // 不能又跑回「有人发言就先拆新需求」而漏掉进行中批标 done
         expect(hint).not.toContain('有人发言');
     });
 
-    it('有准备批但没有进行中的批 ⇒ 提醒先 start 再动手', () => {
-        const hint = envelopeHint(ALL, { empty: false, humanSince: false, noActive: true, batchWaiting: false, activeId: null, activeOpen: 0 });
-        expect(hint).toContain('batch');
-        expect(hint).toContain('active');
-    });
-
     it('空账本优先说「先拆」—— 不叠加别的提醒', () => {
-        const hint = envelopeHint(ALL, { empty: true, humanSince: true, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 });
+        const hint = envelopeHint(ALL, { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 });
         expect(hint).toContain('账本还是空的');
         expect(hint).not.toContain('requirement_focus');
     });
 
     it('账本非空、也没有新发言 ⇒ 不出 hint（不常驻噪音）', () => {
         expect(
-            envelopeHint(ALL, { empty: false, humanSince: false, noActive: false, batchWaiting: false, activeId: null, activeOpen: 0 }),
+            envelopeHint(ALL, { empty: false, humanSince: false, waiting: [], inProgress: [], openCount: 0 }),
         ).toBeUndefined();
     });
 });
@@ -170,14 +169,14 @@ describe('上下文两节对 hint 的处理', () => {
         expect(value?.counts).toEqual({ open: 1, done: 0, closed: 0 });
     });
 
-    it('batches 节：只列未完成批（prep / active），已收的批不进上下文', () => {
+    it('batches 节：只列未关闭批（状态派生），已收的批不进上下文', () => {
         const src: RequirementsContextSource = {
             requirements: [{ id: 'u1', requirement: '需求一', status: 'done', seq: 1 }],
             batches: [
                 {
                     id: '1',
                     title: '进行中',
-                    status: 'active',
+                    status: 'in_progress',
                     requirements: ['u1'],
                     plan: '',
                     todos: [],

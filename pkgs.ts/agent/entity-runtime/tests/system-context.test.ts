@@ -317,7 +317,7 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
             {
                 id: '1',
                 title: '当前批',
-                status: 'active',
+                status: 'in_progress',
                 requirements: ['u1', 'u2'],
                 plan: '先改数据层',
                 todos: [{ id: 'c1', text: '表建好', done: false }],
@@ -330,7 +330,7 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
             {
                 id: '2',
                 title: '准备批',
-                status: 'prep',
+                status: 'not_started',
                 requirements: [],
                 plan: '',
                 todos: [],
@@ -395,7 +395,7 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
             {
                 id: '1',
                 title: '一批',
-                status: 'active',
+                status: 'in_progress',
                 requirements: ['u1', 'u2'],
                 plan: '',
                 todos: [],

@@ -279,14 +279,13 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
 
-            // 开批（batches.upsert，直接 active）：两条（有序）+ plan / todos / memo
-            const opened = await binding.invoke<unknown, { batch: { id: string; requirements: string[] } }>(
+            // 开批（batches.upsert）：两条（有序）+ plan / todos / memo；状态按内容派生（有 open 需求 → in_progress）
+            const opened = await binding.invoke<unknown, { batch: { id: string; status: string; requirements: string[] } }>(
                 'diy2.batches.upsert',
                 {
                     input: {
                         id: 'task:t-001',
                         title: '表格重做',
-                        status: 'active',
                         requirements: [id.a2, id.a1],
                         plan: '改 TraceLedger.tsx',
                         todos: [{ text: '列做完' }],
@@ -299,16 +298,20 @@ describe('/rpc 房间事件流', () => {
             );
             expect(opened.batch.id).toBe('1');
             expect(opened.batch.requirements).toEqual([id.a2, id.a1]);
+            expect(opened.batch.status).toBe('in_progress');
 
-            // 同一任务第二批 active 被拒
-            await expect(
-                binding.invoke('diy2.batches.upsert', { input: { id: 'task:t-001', title: '第二批', status: 'active' } }),
-            ).rejects.toThrow();
+            // 2026-12-20：不再有唯一 active —— 第二批照样能开，多条批可同时进行中
+            const second = await binding.invoke<unknown, { batch: { id: string; status: string } }>(
+                'diy2.batches.upsert',
+                { input: { id: 'task:t-001', title: '第二批', requirements: [id.a3] } },
+            );
+            expect(second.batch.id).toBe('2');
+            expect(second.batch.status).toBe('in_progress');
 
             // 踢出：那条从批里移走，不关
             const kicked = await binding.invoke<unknown, { batch: { requirements: string[] } }>(
                 'diy2.requirements.batch.remove',
-                { input: { id: 'task:t-001', requirementId: id.a2 } },
+                { input: { id: 'task:t-001', batchId: '1', requirementId: id.a2 } },
             );
             expect(kicked.batch.requirements).toEqual([id.a1]);
 
@@ -357,7 +360,7 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
             await binding.invoke('diy2.batches.upsert', {
-                input: { id: 'task:t-001', title: '这批', status: 'active', requirements: [requirementId] },
+                input: { id: 'task:t-001', title: '这批', requirements: [requirementId] },
             });
 
             // ① 人写一条批注（RPC：写库、回批次）
@@ -375,7 +378,7 @@ describe('/rpc 房间事件流', () => {
             // ③ bot 盖章（工具那条路，这里直接改库模拟）→ 人收掉，从 check 变 done
             const seed2 = openStore(join(home, 'diy2.db'));
             try {
-                seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv');
+                seed2.replyBatchNote('task:t-001', 'n1', '改成 export.csv', '1');
                 seed2.saveRequirement({ taskId: 'task:t-001', id: requirementId, requirement: '批内·甲', status: 'done' });
             } finally {
                 seed2.db.close();

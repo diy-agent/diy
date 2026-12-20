@@ -1,7 +1,7 @@
 // requirementBoardList.test.tsx —— 账本页「批次中心」渲染（2026-12-16 u18 / u19）。
 //
 // 要钉住的（都是真渲一遍才看得见的）：
-//   1. 批次来自 `batches.list`（prep / active / closed 都算），不靠旧的 `board.batch`
+//   1. 批次来自 `batches.list`（状态派生：未开始 / 进行中 / 待验收 / 已收），不靠旧的 `board.batch`
 //   2. 头部计数是「未完成批次 N」（不是「工作 N」）
 //   3. 内部记录（待办 / 做法 / 验收场景 / 不变量 / 记事本 / 现场）默认折叠
 //   4. 需求全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
@@ -63,8 +63,9 @@ function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchV
         memo: '',
         git: { worktree: '', branch: '', pr: '' },
         notes: [],
-        status: 'active',
+        status: 'in_progress',
         createdAt: 0,
+        updatedAt: 0,
         closedAt: null,
         ...extra,
     };
@@ -80,8 +81,8 @@ describe('批次中心（2026-12-16）', () => {
     it('顶部条去掉（任务名 / 未完成批次 N）；进度「已完成 x / y」也不画', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' }), requirement('b', { number: 2 })]);
         batches.value = [
-            batchFull({ id: '1', requirements: ['a'], status: 'active' }),
-            batchFull({ id: '2', requirements: ['b'], status: 'prep' }),
+            batchFull({ id: '1', requirements: ['a'], status: 'in_progress' }),
+            batchFull({ id: '2', requirements: ['b'], status: 'not_started' }),
             batchFull({ id: '3', status: 'closed' }),
         ];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
@@ -90,19 +91,24 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('工作 ');
     });
 
-    it('prep 与 active 批次都画出来（不再只认 active）；进行中与准备各自标明', () => {
+    it('未关闭批次都画出来（状态派生）；按最近活动排（最近在做置顶）', () => {
         board.value = boardOf([requirement('a', { number: 1 }), requirement('b', { number: 2 })]);
         batches.value = [
-            batchFull({ id: '1', title: '批次一', requirements: ['a'], status: 'prep' }),
-            batchFull({ id: '2', title: '批次二', requirements: ['b'], status: 'active' }),
+            batchFull({ id: '1', title: '批次一', requirements: ['a'], status: 'not_started', updatedAt: 100 }),
+            batchFull({ id: '2', title: '批次二', requirements: ['b'], status: 'in_progress', updatedAt: 200 }),
+            batchFull({ id: '3', title: '批次三', requirements: ['b'], status: 'awaiting_accept', updatedAt: 150 }),
         ];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('批 1');
         expect(html).toContain('批 2');
-        expect(html).toContain('准备');
+        expect(html).toContain('批 3');
+        expect(html).toContain('未开始');
         expect(html).toContain('进行中');
-        // active 排在最上面
-        expect(html.indexOf('批 2')).toBeLessThan(html.indexOf('批 1'));
+        expect(html).toContain('待验收');
+        expect(html).toContain('最近在做');
+        // 最近活动（updatedAt 最大）排在最上面
+        expect(html.indexOf('批 2')).toBeLessThan(html.indexOf('批 3'));
+        expect(html.indexOf('批 3')).toBeLessThan(html.indexOf('批 1'));
         expect(html).not.toContain('已完成 0 / 1');
         expect(html).toContain('需求 a');
         expect(html).toContain('需求 b');
@@ -135,7 +141,7 @@ describe('批次中心（2026-12-16）', () => {
 
     it('验收按钮在标题行（不另占一行）：全打勾可点；未打完禁用（不画横幅）', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress' })];
         const ready = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(ready).toContain('验收');
         expect(ready).toContain('验收整批：需求全关闭、这批收口');
@@ -144,7 +150,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(ready).not.toContain('等你验收');
 
         board.value = boardOf([requirement('a', { number: 1, status: 'open' })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress' })];
         const pending = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(pending).toContain('disabled');
         expect(pending).toContain('还差 1 条需求没打勾');
@@ -156,7 +162,7 @@ describe('批次中心（2026-12-16）', () => {
             batchFull({
                 id: '1',
                 requirements: ['a'],
-                status: 'active',
+                status: 'in_progress',
                 notes: [{ id: 'n1', text: '这里不对', state: 'todo', reply: '', at: 0 }],
             }),
         ];
@@ -175,12 +181,12 @@ describe('批次中心（2026-12-16）', () => {
         expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
     });
 
-    it('未激活的准备批也能验收（不再卡在无法审批）：验收按钮在 prep 卡上也有', () => {
+    it('待验收批也能验收：验收按钮在任何未关闭的批上都有', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'prep' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'awaiting_accept' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('验收整批：需求全关闭、这批收口');
-        expect(html).toContain('准备');
+        expect(html).toContain('待验收');
         expect(html).not.toContain('>恢复<');
         // 需求没打完时按钮在但禁用
         board.value = boardOf([requirement('a', { number: 1, status: 'open' })]);
@@ -190,7 +196,7 @@ describe('批次中心（2026-12-16）', () => {
 
     it('放弃改叫取消；需求编辑按钮悬浮（opacity-0 + hover 显示），不占一整行', () => {
         board.value = boardOf([requirement('a', { number: 1 })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('取消');
         expect(html).not.toContain('放弃');
@@ -250,11 +256,11 @@ describe('批次中心（2026-12-16）', () => {
         batches.value = [];
     });
 
-    it('没激活的准备批也可以取消（取消按钮在 prep / active 上都有）', () => {
+    it('未开始的批也可以取消（取消按钮在任何未关闭的批上都有）', () => {
         board.value = boardOf([requirement('a', { number: 1 })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'prep' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'not_started' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
-        expect(html).toContain('准备');
+        expect(html).toContain('未开始');
         expect(html).toContain('取消');
         expect(html).not.toContain('>恢复<');
         // prep 卡也有验收按钮（需求未打完时禁用）
@@ -264,7 +270,7 @@ describe('批次中心（2026-12-16）', () => {
 
     it('没进任何批的 open 需求折在「未入批需求 N」里（迁移兜底，不该把它们藏没）', () => {
         board.value = boardOf([requirement('a', { number: 1 }), requirement('b', { number: 2 })]);
-        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'active' })];
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('需求 a');
         expect(html).toContain('未入批需求 1');
@@ -274,7 +280,7 @@ describe('批次中心（2026-12-16）', () => {
 
     it('卡片行显示 `#N`（与任务 `#52` 同一套写法）', () => {
         board.value = boardOf([requirement('g', { number: 1, requirement: '导出能用' }), requirement('n', { number: 2 })]);
-        batches.value = [batchFull({ id: '1', requirements: ['g', 'n'], status: 'prep' })];
+        batches.value = [batchFull({ id: '1', requirements: ['g', 'n'], status: 'not_started' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('#1');
         expect(html).toContain('#2');
@@ -283,7 +289,7 @@ describe('批次中心（2026-12-16）', () => {
 
     it('卡片正文按 markdown 渲染（`## 标题` / `- 条目` 出真结构）', () => {
         board.value = boardOf([requirement('md', { requirement: '## 小节\n\n- 第一条\n- 第二条' })]);
-        batches.value = [batchFull({ id: '1', requirements: ['md'], status: 'prep' })];
+        batches.value = [batchFull({ id: '1', requirements: ['md'], status: 'not_started' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('<h2');
         expect(html).toContain('<li');

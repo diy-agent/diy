@@ -371,7 +371,6 @@ export interface BotRow {
  */
 export type CoreStore = Pick<
     Store,
-    | 'activeBatchOf'
     | 'appendItem'
     | 'appendJournal'
     | 'asksOf'
@@ -497,18 +496,13 @@ export interface Store {
     //
     // 与 requirement 的分工：requirement 只回答「要什么」；「这批怎么做 / 一起勾的 todo / 一次验完的场景 /
     // 跨条不变量 / worktree 与 PR」只落在批上。引用单向：批持有 requirements，requirement 不存 batch。
-    /**
-     * 这个任务**当前的批**（`status='active'`）；`undefined` = 现在没有批。
-     * 一个任务同时最多一条 —— 部分唯一索引兜底，写入口也会先给友好报错。
-     */
-    activeBatchOf(taskId: string): BatchRecord | undefined;
-    /** 某任务的全部批（含已关，按开批时间正序）；界面日常只显示 active 那条 */
+    /** 某任务的全部批（含已关，按开批时间正序）；状态按内容派生（2026-12-20） */
     listBatches(taskId: string): BatchRecord[];
     batchOf(taskId: string, batchId: string): BatchRecord | undefined;
     /**
      * 开批 / 改批。`id` 不给 = 开新的一批（发下一个批号）；给了 = 改已有的。
-     * 校验：状态合法；`requirements` 的每条都必须**是这个任务里存在的 requirement**；
-     * 同一任务已有别的 active 批 → 报错（先收掉/关掉上一批）。
+     * 校验：`requirements` 的每条都必须**是这个任务里存在的 requirement**。
+     * 状态不再手工写（派生）；`closedAt` 改 = 收 / 恢复。
      */
     saveBatch(input: BatchInput): BatchRecord;
     /**
@@ -1117,7 +1111,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         writeRequirement,
         dropRequirement,
         readBatch,
-        readActiveBatch,
         writeBatch,
         acceptBatch: acceptBatchRequirements,
         annotateBatchNote: annotateBatchNoteRow,
@@ -3064,9 +3057,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         removeRequirement(taskId: string, requirementId: string): boolean {
             return dropRequirement(taskId, requirementId);
-        },
-        activeBatchOf(taskId: string): BatchRecord | undefined {
-            return readActiveBatch(taskId);
         },
         listBatches(taskId: string): BatchRecord[] {
             return requirementStore.listBatches(taskId);

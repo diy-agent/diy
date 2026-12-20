@@ -2089,7 +2089,7 @@ export async function createDiy2App(opts: {
      * 各传一处会在「批内成员算不算候选」这类事上分叉，而人看界面时恰恰在核对
      * 「模型读到的和我看到的是不是同一份」（2026-12-09 / 2026-12-13）。
      */
-    const boardOf = (taskId: string) => requirementBoard(store.listRequirements(taskId), store.activeBatchOf(taskId));
+    const boardOf = (taskId: string) => requirementBoard(store.listRequirements(taskId), store.listBatches(taskId));
 
     /**
      * 「某个成员上一轮的结局」查询器 —— **全进程一份、带 5s 缓存**（2026-11-26）。
@@ -3425,7 +3425,6 @@ export async function createDiy2App(opts: {
                 batch: {
                     list: async ({ input }) => ({
                         batches: store.listBatches(input.id),
-                        active: store.activeBatchOf(input.id) ?? null,
                     }),
                     save: async ({ input }) => {
                         const batch = store.saveBatch({
@@ -3455,10 +3454,8 @@ export async function createDiy2App(opts: {
                         batch: store.dropBatchRequirement(input.id, input.requirementId, input.batchId),
                     }),
                     close: async ({ input }) => {
-                        const id = input.batchId ?? store.activeBatchOf(input.id)?.id;
-                        if (id === undefined) throw new Error('这个任务没有当前批次');
-                        // 只关批、不动条目：条目回待选池（是「不做了」而不是「都做完了」）
-                        return { ok: true, batch: store.saveBatch({ taskId: input.id, id, status: 'closed' }) };
+                        // 只关批、不动条目（是「不做了」而不是「都做完了」）
+                        return { ok: true, batch: store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }) };
                     },
                     /**
                      * 人写一条批注（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
@@ -3515,7 +3512,6 @@ export async function createDiy2App(opts: {
                         taskId: input.id,
                         ...(input.batch === undefined ? {} : { id: input.batch }),
                         ...(input.title === undefined ? {} : { title: input.title }),
-                        ...(input.status === undefined ? {} : { status: input.status }),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined
@@ -3535,10 +3531,6 @@ export async function createDiy2App(opts: {
                     });
                     return { ok: true, batch };
                 },
-                start: async ({ input }) => {
-                    const batch = store.saveBatch({ taskId: input.id, id: input.batch, status: 'active' });
-                    return { ok: true, batch };
-                },
                 accept: async ({ input }) => {
                     const result = store.acceptBatch(input.id, input.batch);
                     return { ok: true, batch: result.batch, closed: result.closed };
@@ -3555,7 +3547,6 @@ export async function createDiy2App(opts: {
                     const batch = store.saveBatch({
                         taskId: input.id,
                         id: current.id,
-                        status: 'closed',
                         closedAt: Date.now(),
                     });
                     return { ok: true, batch };
@@ -3569,7 +3560,7 @@ export async function createDiy2App(opts: {
                             cause: { code: 'agent/batch-not-closed' },
                         });
                     }
-                    const batch = store.saveBatch({ taskId: input.id, id: current.id, status: 'prep' });
+                    const batch = store.saveBatch({ taskId: input.id, id: current.id, closedAt: null });
                     return { ok: true, batch };
                 },
                 annotate: async ({ input }) => ({
