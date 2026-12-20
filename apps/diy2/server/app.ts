@@ -2728,27 +2728,8 @@ export async function createDiy2App(opts: {
                             throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
                         return { ok: true };
                     }
-                    // Loop 模式（房间状态，不是命令）：切到 loop 后，人发一条消息 = 按策略起循环。
-                    // 已有循环在跑时新任务接管（先手工退出旧的）；空正文（只发附件）仍走普通对话。
-                    if (actor.loopState().mode === 'loop' && input.text.trim() !== '') {
-                        const bot = actor.bot();
-                        if (bot === undefined)
-                            throw new Error('聊天房没有 bot，不能起循环', { cause: { code: 'chat/loop-no-bot' } });
-                        const task = input.text.trim();
-                        // 先取选中的模式：exitLoop 会把 room 切回 normal，之后再读就拿不到 policyId 了
-                        const policyId = actor.loopState().policyId ?? 'open';
-                        if (actor.loopState().active) actor.exitLoop('被新任务接管');
-                        const started = await actor.startLoop(
-                            bot.id,
-                            policyId,
-                            task,
-                            task,
-                            '已进入 Loop 模式（按任务起循环）',
-                        );
-                        if (!started.ok)
-                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
-                        return { ok: true };
-                    }
+                    // Loop 模式（房间状态 setLoopMode）不在这里拦：任何叫醒成员的消息都由
+                    // BotRuntime 统一按选中的策略起循环（输入框 / 回答 ask / post_message 同一条路）。
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());

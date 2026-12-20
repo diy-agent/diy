@@ -545,4 +545,118 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         // 下一轮模型真的收到了这句指令
         expect(JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {})).toContain('第二轮请做 B 并验证');
     });
+
+    it('Loop 模式 armed：普通 say（人发消息）按选中的策略起循环，结束后回普通', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => {
+                const n = h.modelCalls.length;
+                if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
+                if (n === 2) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 3) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        // 消息本身还是普通消息（不是命令、不带 loop 参数）
+        await h.chat.say({ text: '任务：实现 X', author: HUMAN });
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        expect(notices(h, 'loop')).toHaveLength(3);
+        expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'dev-review', round: 1 });
+        const promptText = JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {});
+        expect(promptText).toContain('mode: loop');
+        expect(promptText).toContain('enabled: true');
+        expect(promptText).toContain('任务：实现 X');
+        // 循环结束自动退回普通模式
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+    }, 20_000);
+
+    it('Loop 模式 armed：回答 ask（settleAsk 入口）也起循环，不再落普通轮', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => {
+                const n = h.modelCalls.length;
+                if (n === 1) {
+                    return toolCalls([
+                        {
+                            id: 'c-ask',
+                            name: 'ask',
+                            input: {
+                                question: '选哪个？',
+                                kind: 'choice',
+                                options: [{ value: 'a', label: 'A' }],
+                            },
+                        },
+                    ]);
+                }
+                if (n === 2) return loopReport({ status: 'continue', summary: '开发完成' });
+                if (n === 3) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 4) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        void h.chat.say({ text: '先问我', author: HUMAN });
+        await waitFor(() => h.chat.pendingAsks() === 1 && !h.chat.busy(), 15_000);
+        const askId = h.chat.pendingAskRequests()[0]!.askId;
+        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        expect(h.chat.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'], text: '就 A' }] })).toEqual({
+            ok: true,
+        });
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        // 回答之后起的是循环轮（vars.loop.enabled=true），不是普通轮
+        expect(notices(h, 'loop')).toHaveLength(3);
+        expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'dev-review', round: 1 });
+        const promptText = JSON.stringify(h.modelCalls[1]!.doStreamCalls[0] ?? {});
+        expect(promptText).toContain('mode: loop');
+        expect(promptText).toContain('enabled: true');
+        expect(promptText).toContain('就 A');
+    }, 20_000);
+
+    it('Loop 模式 armed：bot 发来的消息（post_message 形状）也起循环，作者 / 来源照原样留痕；quiet 事件不触发', async () => {
+        let h!: Harness;
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: () => {
+                const n = h.modelCalls.length;
+                if (n === 1) return loopReport({ status: 'complete', summary: '委派做完了' });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
+        // 系统事件（quiet）不触发循环
+        await h.chat.sayEvent({ text: '账本变了一条', kind: 'event' });
+        await sleep(50);
+        expect(notices(h, 'loop')).toHaveLength(0);
+
+        const delegator = { id: BOT_A.id, name: BOT_A.name, color: BOT_A.color, role: 'bot' as const };
+        await h.chat.say({
+            text: '委派任务：实现 Y',
+            author: delegator,
+            kind: 'bot',
+            origin: { chatId: 'chat-parent', botId: 'bot-parent', name: '上级房间' },
+            awaitRecipients: false,
+        });
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        expect(notices(h, 'loop')).toHaveLength(1);
+        // 原消息留痕：作者是那个 bot（不是冒充人）、跨房间来源还在
+        const command = h
+            .items()
+            .find((item) => item.type === 'chat' && String(item.data.text) === '委派任务：实现 Y');
+        expect(command?.author?.role).toBe('bot');
+        expect(command?.origin).toMatchObject({ chatId: 'chat-parent', name: '上级房间' });
+    });
 });

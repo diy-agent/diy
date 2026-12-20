@@ -190,6 +190,17 @@ function defaultAttachmentPath(home: string | undefined): AttachmentPathOf | und
     return (ref) => (ref.type === 'linked' ? ref.path : join(home, 'blobs', ref.relPath));
 }
 
+/** 起循环时要落在时间线上的那条 chat 消息（`/loop:` 命令原文 / armed 房间收到的消息） */
+interface LoopCommandEntry {
+    text: string;
+    author?: Author;
+    attachments?: readonly AttachmentRef[];
+    skills?: readonly ChatSkillRef[];
+    origin?: EventOrigin;
+    kind?: MessageKind;
+    quietReason?: string;
+}
+
 /** 一轮 loop 的持久化快照（写进 notice.data.loop；恢复时从它还原） */
 interface LoopTurnSnapshot {
     policyId: string;
@@ -952,6 +963,35 @@ export class BotRuntime {
         // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
         // 而条目上的 `target.recipients` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
         const recipients = input.quiet === true ? [] : this.route(text, participants, input.recipients);
+        /*
+         * Loop 模式 armed（setLoopMode 切到 loop、当前没有循环在跑）：任何**叫醒成员**的消息
+         * 都按选中的策略起一条循环 —— 入口无关（输入框发消息 / 回答 ask / bot post_message
+         * 走的是同一条 say 路）。消息本身仍是普通消息（调用方不需要知道 loop、更不传 loop
+         * 参数）；已在跑的循环不在这里拦：消息照常投递（人插话走 steering，由 loop 硬约束
+         * 把循环交还人）。
+         */
+        if (
+            recipients.length > 0 &&
+            text !== '' &&
+            input.quiet !== true &&
+            input.notify === undefined &&
+            input.kind !== 'system' &&
+            this.loopMode === 'loop' &&
+            !this.loops.has(own.id) &&
+            this.deps.loopPolicies?.[this.loopPolicyId] !== undefined &&
+            this.deps.store.chatStatusOf(this.id) === 'active'
+        ) {
+            const started = await this.startLoop(own.id, this.loopPolicyId, text, {
+                text,
+                author: input.author,
+                ...(attachments.length === 0 ? {} : { attachments }),
+                ...(skills.length === 0 ? {} : { skills }),
+                ...(input.origin === undefined ? {} : { origin: input.origin }),
+                ...(input.kind === undefined ? {} : { kind: input.kind }),
+                quietReason: '已进入 Loop 模式（按消息起循环）',
+            });
+            if (started.ok && started.item !== undefined) return started.item;
+        }
         /*
          * 每个收件人的这一轮 —— **在这里一次算好，后面只读**（2026-12-05 修）。
          *
@@ -3084,29 +3124,46 @@ export class BotRuntime {
         botId: string,
         policyId: string,
         instruction: string,
-        /** 人发的命令原文（`/loop:<策略> <任务>`）：落时间线给人看，不叫醒任何人 */
-        commandText?: string,
+        /** 人发的命令原文（`/loop:<策略> <任务>`）或 armed 房间收到的消息：落时间线给人看，不叫醒任何人 */
+        command?: string | LoopCommandEntry,
         /** quiet 消息的回执文案（缺省按命令起循环的口径） */
         quietReason?: string,
-    ): Promise<{ ok: true; round: number } | { ok: false; error: string }> {
+    ): Promise<{ ok: true; round: number; item?: Item } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
         const bot = this.botWithId(botId);
         // 新起一条循环：旧报告标记作废（新循环的第 1 轮自己算新的一轮）
         this.loopReportedTurn.delete(botId);
         /*
          * 人发的 `/loop:` 命令在 chat.chat 入口就被拦下起循环，不经过普通 say —— 于是房间
-         * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 human chat：
+         * 时间线上看不到人说了什么（2026-12-18 用户反馈）。这里把原文补落成一条 chat：
          * `quiet` 只留痕不叫醒；挂进第 1 轮同一个 turn，界面把命令和第 1 轮并成一轮。
          * 先落这条再判策略 / 房间状态：起不来时原话也照样看得见。
+         * armed 房间收到的消息（LoopCommandEntry）沿用这条路：作者 / 附件 / 来源照原样留痕。
          */
         let turn: Turn | undefined;
-        if (bot !== undefined && commandText !== undefined && commandText.trim() !== '') {
+        let commandItem: Item | undefined;
+        const entry: LoopCommandEntry | undefined =
+            command === undefined
+                ? undefined
+                : typeof command === 'string'
+                  ? command.trim() === ''
+                      ? undefined
+                      : {
+                            text: command,
+                            ...(quietReason === undefined ? {} : { quietReason }),
+                        }
+                  : command;
+        if (bot !== undefined && entry !== undefined && entry.text.trim() !== '') {
             turn = this.newTurn(bot.id);
-            await this.say({
-                text: commandText,
-                author: this.human,
+            commandItem = await this.say({
+                text: entry.text,
+                author: entry.author ?? this.human,
+                ...(entry.attachments === undefined ? {} : { attachments: entry.attachments }),
+                ...(entry.skills === undefined ? {} : { skills: entry.skills }),
+                ...(entry.origin === undefined ? {} : { origin: entry.origin }),
+                ...(entry.kind === undefined ? {} : { kind: entry.kind }),
                 quiet: true,
-                quietReason: quietReason ?? '已起循环（由 /loop 接管，不叫醒普通轮）',
+                quietReason: entry.quietReason ?? '已起循环（由 /loop 接管，不叫醒普通轮）',
                 turn,
             });
         }
@@ -3131,7 +3188,7 @@ export class BotRuntime {
             step.instruction,
             turn,
         );
-        return { ok: true, round: 1 };
+        return { ok: true, round: 1, ...(commandItem === undefined ? {} : { item: commandItem }) };
     }
 
     /** 把 loop 的一轮排进这个 bot 的队列（公告 notice + pending delivery + session.post notify） */
