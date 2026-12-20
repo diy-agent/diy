@@ -231,4 +231,37 @@ describe('createAguiWsClient（AG-UI/WS 的 AgentClient）', () => {
         expect(adapter.aborted.some(Boolean)).toBe(true);
         h.dispose();
     });
+
+    it('断线补洞：snapshot().aguiSeq 对账 → replay(fromSeq) 把后半段事件反向成 AgentEvent 续回（含终态）', async () => {
+        const adapter = scriptedAdapter([
+            { type: 'reasoning.delta', delta: '想' },
+            { type: 'text.delta', delta: '你好' },
+        ]);
+        const h = harness(adapter);
+        const events: AgentEvent[] = [];
+        let finished = false;
+        await h.client.post({ threadId: THREAD, command: { type: 'user.message', text: '在吗' } }, (event) => {
+            events.push(event);
+            if (event.type === 'run.finished' || event.type === 'run.failed') finished = true;
+        });
+        await waitUntil(() => finished);
+
+        const snap = await h.client.snapshot(THREAD);
+        expect(typeof snap.aguiSeq).toBe('number');
+        expect(snap.aguiSeq).toBeGreaterThan(0);
+
+        // 假装客户端断线前只看到前 3 条 AG-UI 事件 → 从 seq 3 之后重放
+        const replayed: AgentEvent[] = [];
+        const result = await h.client.replay(THREAD, 3, (event) => replayed.push(event));
+        expect(result.lastSeq).toBe(snap.aguiSeq);
+        expect(result.finished).toBe(true);
+        expect(replayed.at(-1)).toMatchObject({ type: 'run.finished', reason: 'done' });
+
+        // 从 0 重放 = 整轮（reverse 后第一条是 run.started）
+        const whole: AgentEvent[] = [];
+        const all = await h.client.replay(THREAD, 0, (event) => whole.push(event));
+        expect(all.finished).toBe(true);
+        expect(whole[0]).toMatchObject({ type: 'run.started' });
+        h.dispose();
+    });
 });

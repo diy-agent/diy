@@ -14,7 +14,14 @@
 //
 // 方法（挂载前缀由宿主给，demo 是 `agui`）：
 //   `agui.run`      serverStream：input `{ run: RunAgentInput }` → 0..n 条 AG-UI 事件（每 data 帧一条）
-//   `agui.snapshot` unary：`{ threadId }` → AgentSnapshot（**diy 扩展**：AG-UI 1.0 不定义历史/快照）
+//   `agui.snapshot` unary：`{ threadId }` → AgentSnapshot + `aguiSeq`（**diy 扩展**：AG-UI 1.0 不定义历史/快照）
+//   `agui.replay`   serverStream：`{ threadId, fromSeq? }` → 重放 seq > fromSeq 的事件（**diy 扩展**：断线补洞）
+//
+// seq / 重放（u17）：每条 `agui.run` 输出的事件都带**按线程递增的 `metadata.diy.seq`**，最近事件留在
+// 进程内账本里（`./log`，有界 LRU）——协议本身不保证重连/重放（dev.to 踩坑 #1），补洞靠
+// `agui.snapshot.aguiSeq` 对账 + `agui.replay` 续。
+// 注意：`agui.replay` **不是一条 run 流**（diy 扩展）：它可能从消息中间开始（第一条不保证是 RUN_STARTED）；
+// 账本被 LRU 淘汰掉时 `agui.snapshot.aguiSeq` 会归 0（此时以快照的全量 items 为准）。
 //
 // 与 /agui（HTTP+SSE）共用 `./run` 的同一份命令映射与投影（见 `./run.ts`）。
 
@@ -23,6 +30,7 @@ import type { AgentRequestContext, AgentRuntime } from '@diy-agent/agent-runtime
 import { z } from 'zod';
 
 import { parseRunAgentInput } from './command';
+import { createAguiEventLog, type AguiEventLog } from './log';
 import { runAgui } from './run';
 
 import type { AguiEvent } from './agui-types';
@@ -42,8 +50,13 @@ export const aguiWsApi = RpcSchema.group({
             output: z.unknown(),
         }),
         snapshot: RpcSchema.unary({
-            desc: '线程快照（diy 扩展：AG-UI 1.0 不定义历史/持久化；首屏 / 重连补洞用）',
+            desc: '线程快照（diy 扩展：AG-UI 1.0 不定义历史/持久化；首屏 / 重连补洞用；带 aguiSeq 对账）',
             input: { threadId: z.string().min(1) },
+            output: z.unknown(),
+        }),
+        replay: RpcSchema.serverStream({
+            desc: '重放某线程的 AG-UI 事件（diy 扩展：seq > fromSeq；断线后补洞用）',
+            input: { threadId: z.string().min(1), fromSeq: z.number().int().nonnegative().optional() },
             output: z.unknown(),
         }),
     },
@@ -55,6 +68,8 @@ export interface AguiWsOptions {
     now?: () => number;
     /** 每条命令附带的宿主上下文（鉴权由宿主在挂载前做；这里透传给 runtime） */
     contextOf?: (connectionContext?: AgentRequestContext) => AgentRequestContext | undefined;
+    /** 事件账本（seq + 重放；缺省每个 handlers 实例一份新的内存账本；测试/多实例可注入） */
+    log?: AguiEventLog;
 }
 
 export interface AguiWsRunHandlerOptions {
@@ -68,23 +83,35 @@ export interface AguiWsRunHandlerOptions {
 export function createAguiWsHandlers(options: AguiWsOptions): {
     run: (opts: AguiWsRunHandlerOptions) => AsyncGenerator<AguiEvent>;
     snapshot: (opts: { input: { threadId: string } }) => Promise<unknown>;
+    replay: (opts: { input: { threadId: string; fromSeq?: number } }) => AsyncGenerator<AguiEvent>;
 } {
     const now = options.now ?? (() => Date.now());
+    const log = options.log ?? createAguiEventLog();
     return {
         run: async function* ({ input, signal, context }) {
             // 入站坏输入：在 RUN_STARTED 之前拒掉（error 帧带 INVALID_ARGUMENT；不开事件流）
             const parsed = parseRunAgentInput(input.run);
             if (!parsed.ok) throw new RpcError('INVALID_ARGUMENT', parsed.error);
             const ctx = options.contextOf === undefined ? context : options.contextOf(context);
-            yield* runAgui({
+            // 每个输出事件过账本：编 seq（metadata.diy.seq）并留一份给重放
+            for await (const event of runAgui({
                 runtime: options.runtime,
                 input: parsed.input,
                 now,
                 signal,
                 ...(ctx === undefined ? {} : { context: ctx }),
-            });
+            })) {
+                yield log.append(parsed.input.threadId, event);
+            }
         },
-        snapshot: async ({ input }) => options.runtime.snapshot(input.threadId),
+        snapshot: async ({ input }) => {
+            const snapshot = await options.runtime.snapshot(input.threadId);
+            // aguiSeq：该线程最新事件 seq（客户端拿它对账：先 snapshot 修全量，再从 aguiSeq 之后 replay）
+            return { ...snapshot, aguiSeq: log.lastSeq(input.threadId) };
+        },
+        replay: async function* ({ input }) {
+            for (const event of log.since(input.threadId, input.fromSeq ?? 0)) yield event;
+        },
     };
 }
 

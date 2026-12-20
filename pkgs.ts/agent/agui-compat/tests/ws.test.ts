@@ -295,6 +295,41 @@ describe('bindAguiWs（diy-rpc 的 WS 绑定）', () => {
         expect(snap.running).toBe(false);
         h.dispose();
     });
+
+    it('seq + 重放 + aguiSeq：每条事件带 metadata.diy.seq（跨 run 连续）；agui.replay 从 fromSeq 续；agui.snapshot 带 aguiSeq', async () => {
+        const h = memHarness(scriptedAdapter([{ type: 'text.delta', delta: '你好' }]));
+        const run1 = await h.client.serverStream('agui.run', { input: { run: runInput() }, meta: {} });
+        const ev1 = await collect(run1);
+        const seqs1 = ev1.map((event) => (event as { metadata?: { diy?: { seq?: number } } }).metadata?.diy?.seq);
+        expect(seqs1).toEqual(seqs1.map((_, index) => index + 1)); // 1..n 单调
+
+        const snap = (await h.client.invoke('agui.snapshot', {
+            input: { threadId: THREAD },
+            meta: {},
+        })) as { aguiSeq?: number };
+        expect(snap.aguiSeq).toBe(ev1.length);
+
+        // 从 fromSeq=2 重放：拿到 seq 3..n（= 原流后缀）
+        const replay = await h.client.serverStream('agui.replay', {
+            input: { threadId: THREAD, fromSeq: 2 },
+            meta: {},
+        });
+        const replayed = await collect(replay);
+        expect(replayed.map((event) => (event as { metadata?: { diy?: { seq?: number } } }).metadata?.diy?.seq)).toEqual(
+            seqs1.slice(2),
+        );
+        // fromSeq 缺省 = 账本里全部
+        const all = await collect(
+            await h.client.serverStream('agui.replay', { input: { threadId: THREAD }, meta: {} }),
+        );
+        expect(all).toHaveLength(ev1.length);
+
+        // 同线程第二条 run 接着编号（按线程单调，不重置）
+        const run2 = await h.client.serverStream('agui.run', { input: { run: runInput({ runId: 'run-2' }) }, meta: {} });
+        const ev2 = await collect(run2);
+        expect((ev2[0] as { metadata?: { diy?: { seq?: number } } }).metadata?.diy?.seq).toBe(ev1.length + 1);
+        h.dispose();
+    });
 });
 
 describe('真实 WebSocket 往返（ws + WsTransport + ChannelServerBinding）', () => {

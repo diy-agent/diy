@@ -20,7 +20,29 @@ import type { AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
 import type { ClientBinding } from '@diy-agent/rpc';
 
 import { AGUI_PROTOCOL_VERSION, type AguiEvent, type AguiMessage, type AguiRunAgentInput } from './agui-types';
+import { aguiSeqOf } from './log';
 import { createAguiReverseProjector } from './reverse';
+
+/** `agui.snapshot` 的返回：AgentSnapshot + `aguiSeq`（该线程最新 AG-UI 事件 seq，对账/续流用） */
+export interface AguiSnapshot extends AgentSnapshot {
+    aguiSeq?: number;
+}
+
+/** `createAguiWsClient` 的返回：AgentClient + 断线补洞用 `replay` */
+export interface AguiWsClient extends AgentClient {
+    snapshot(threadId: string): Promise<AguiSnapshot>;
+    /**
+     * 断线补洞：从 `fromSeq`（不含）之后重放该线程的 AG-UI 事件 → 反向成 AgentEvent 喂 `onEvent`。
+     * 返回是否见到终态事件与重放到的最新 seq（账本有界，太旧的要先用 `snapshot()` 修全量）。
+     * 注：`fromSeq > 0` 时重放流没有前置 RUN_STARTED，反向出的 `text.delta`/`reasoning.delta` 等
+     * 在 RUN_FINISHED/RUN_ERROR 之前 `runId` 可能是 `''`（终态事件自己带 runId）。
+     */
+    replay(
+        threadId: string,
+        fromSeq: number,
+        onEvent: (event: AgentEvent) => void,
+    ): Promise<{ finished: boolean; lastSeq: number }>;
+}
 
 export interface AguiWsClientOptions {
     /** 底层连接（已建好的 diy-rpc ClientBinding）：浏览器 = ChannelClientBinding(new WsTransport(await connectWs(...))) */
@@ -74,7 +96,7 @@ export function runInputOf(input: AgentPostInput, runId: string): AguiRunAgentIn
     };
 }
 
-export function createAguiWsClient(options: AguiWsClientOptions): AgentClient {
+export function createAguiWsClient(options: AguiWsClientOptions): AguiWsClient {
     const { client } = options;
     const prefix = options.prefix ?? 'agui';
     const newRunId = options.newRunId ?? defaultRunId;
@@ -146,16 +168,31 @@ export function createAguiWsClient(options: AguiWsClientOptions): AgentClient {
     };
 
     return {
-        async snapshot(threadId: string): Promise<AgentSnapshot> {
+        async snapshot(threadId: string): Promise<AguiSnapshot> {
             const snapshot = await client.invoke(method('snapshot'), {
                 input: { threadId },
                 meta: {},
             });
-            return snapshot as AgentSnapshot;
+            return snapshot as AguiSnapshot;
         },
         post,
         async cancel(threadId: string): Promise<void> {
             await post({ threadId, command: { type: 'run.cancel' } }, () => {});
+        },
+        async replay(threadId, fromSeq, onEvent) {
+            const handle = await client.serverStream(method('replay'), {
+                input: { threadId, fromSeq },
+                meta: {},
+            });
+            const reverse = createAguiReverseProjector();
+            let lastSeq = fromSeq;
+            for await (const raw of handle) {
+                const event = raw as AguiEvent;
+                const seq = aguiSeqOf(event);
+                if (seq !== undefined) lastSeq = seq;
+                for (const back of reverse.project(event)) onEvent(back);
+            }
+            return { finished: reverse.finished, lastSeq };
         },
     };
 }
