@@ -41,12 +41,15 @@ export interface MigrationRunResult {
     ran: string[];
     /** 首次引入版本表时按体检判据认定为已完成的 */
     baselined: string[];
+    /** `converge` 类本次复查后**真的重跑了一遍**的（不重复记账，但确实写过库） */
+    converged: string[];
 }
 
 export function applyMigrations(runtime: MigrationRuntime, report: MigrationReporter): MigrationRunResult {
     const { db } = runtime;
     const ran: string[] = [];
     const baselined: string[] = [];
+    const converged: string[] = [];
     const hasTable = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     if (!hasTable(TABLE) && !hasTable(LEGACY_TABLE)) {
@@ -112,6 +115,7 @@ export function applyMigrations(runtime: MigrationRuntime, report: MigrationRepo
             try {
                 runtime.transaction(() => migration.up(runtime));
                 report({ id: migration.id, title: migration.title, state: 'done', durationMs: Date.now() - startedAt });
+                converged.push(migration.id);
             } catch (error) {
                 report({
                     id: migration.id,
@@ -166,7 +170,7 @@ export function applyMigrations(runtime: MigrationRuntime, report: MigrationRepo
             throw error;
         }
     }
-    return { total: migrations.length, ran, baselined };
+    return { total: migrations.length, ran, baselined, converged };
 }
 
 /**

@@ -43,6 +43,16 @@ interface Check {
      * （`count()` 会把「表不存在」报成 error×0）—— 都不对。
      */
     table?: string;
+    /**
+     * 全表扫描级（成本随历史表体积线性增长，不是 O(1) 索引查询）。
+     *
+     * 2026-12-20 实测（生产库 2.1GB：`chat_entries` 674MB / `agent_session_messages` 425MB /
+     * 两套 FTS 影子表 ~890MB）：FTS 行数对齐两条 COUNT 全扫 ~570ms（热缓存），`orphan-entity-items`
+     * 全扫 `chat_entries` ~90ms；冷缓存 + IO 争抢时整组自检把启动拖到 12.3s（`openStore` = 12.3s，
+     * 见 `~/.diy2/log/app/2026-12-20.log`）。所以没跑迁移的普通启动只跑廉价项，
+     * 这类标了 `expensive` 的留给「真有迁移跑过」的那次启动（见 `verifyDatabase` 的 `fullScan`）。
+     */
+    expensive?: boolean;
 }
 
 const CHECKS: Check[] = [
@@ -103,6 +113,7 @@ const CHECKS: Check[] = [
     {
         id: 'orphan-entity-items',
         level: 'warn',
+        expensive: true,
         /*
          * 「这个房存在吗」由**域表**回答（2026-12-11，u249：`entities` 身份表已删）：
          * 任务 / 项目 / 工作流 run 三处都认不出 ⇒ 这批 items 挂在一个已经没有入口的房上。
@@ -219,6 +230,7 @@ const CHECKS: Check[] = [
         /* FTS 虚表 ↔ 源表对齐：触发器同步（INSERT / UPDATE search_text / DELETE）失步时行数对不上 */
         id: 'history-fts-count-mismatch-chat',
         level: 'error',
+        expensive: true,
         table: 'chat_entries_fts',
         sql: 'SELECT ABS((SELECT COUNT(*) FROM chat_entries) - (SELECT COUNT(*) FROM chat_entries_fts)) AS n',
         detail: 'chat_entries 与 chat_entries_fts 行数不一致（FTS 触发器没同步：缺行或孤儿行）',
@@ -226,6 +238,7 @@ const CHECKS: Check[] = [
     {
         id: 'history-fts-count-mismatch-session',
         level: 'error',
+        expensive: true,
         table: 'agent_session_messages_fts',
         sql: 'SELECT ABS((SELECT COUNT(*) FROM agent_session_messages) - (SELECT COUNT(*) FROM agent_session_messages_fts)) AS n',
         detail: 'agent_session_messages 与 agent_session_messages_fts 行数不一致（FTS 触发器没同步）',
@@ -233,6 +246,7 @@ const CHECKS: Check[] = [
     {
         id: 'history-fts-count-mismatch-journal',
         level: 'error',
+        expensive: true,
         table: 'work_journal_fts',
         sql: 'SELECT ABS((SELECT COUNT(*) FROM work_journal) - (SELECT COUNT(*) FROM work_journal_fts)) AS n',
         detail: 'work_journal 与 work_journal_fts 行数不一致（FTS 触发器没同步）',
@@ -264,17 +278,26 @@ function count(db: MigrationRuntime['db'], sql: string): number | { failed: stri
     }
 }
 
+/** 自检的口径：`fullScan` 缺省 true（迁移后自检要全量）；普通启动可传 false 跳过 `expensive` 项 */
+export interface VerifyOptions {
+    /** false = 只跑走索引的廉价项，跳过全表扫描项（2026-12-20：大库普通启动 12s 的根因） */
+    fullScan?: boolean;
+}
+
 /**
  * 跑一遍自检，返回**没通过**的项（通过的不返回）。
  *
  * 只读：不修、不清、不加锁。调用方决定是「报错停下」还是「只记一条警告」。
  */
-export function verifyDatabase(runtime: MigrationRuntime): VerifyFinding[] {
+export function verifyDatabase(runtime: MigrationRuntime, options: VerifyOptions = {}): VerifyFinding[] {
     const findings: VerifyFinding[] = [];
+    const fullScan = options.fullScan !== false;
     /** 表在不在 —— 直接问 sqlite_master，不依赖 `runtime.hasTable`（自检只要求有 db） */
     const tableExists = (name: string): boolean =>
         runtime.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
     for (const check of CHECKS) {
+        // 全表扫描项：只在全量口径（迁移后）跑 —— 普通启动读 1~2GB 不值当
+        if (check.expensive === true && !fullScan) continue;
         // 表已退役（后来的迁移删了它）⇒ 这条检查不再有意义，跳过而不是报错
         if (check.table !== undefined && !tableExists(check.table)) continue;
         const n = check.id === 'version-table' ? missingMigrations(runtime.db).length : count(runtime.db, check.sql);

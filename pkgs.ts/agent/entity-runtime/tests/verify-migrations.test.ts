@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { type Store } from '../src/db';
+import { openStore, type Store } from '../src/db';
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { verifyDatabase } from '../src/verify-migrations';
 
@@ -284,6 +284,61 @@ describe('迁移后自检（verify-migrations）', () => {
             expect(findings.find((item) => item.check === 'history-index-state-stale')?.count).toBe(1);
         } finally {
             store.db.close();
+        }
+    });
+
+    it('fullScan=false（普通启动）：跳过全表扫描项，廉价项照查', () => {
+        /*
+         * 2026-12-20：生产库 2.1GB，FTS 行数对齐 / orphan-entity-items 两条全表扫描把普通启动
+         * 拖到 12.3s；openStore 在「本次没跑迁移」时传 fullScan=false。这里锁口径：
+         *   · 廉价项（search_text IS NULL，走部分索引）照查；
+         *   · 昂贵项（FTS 失步、orphan-entity-items）只在全量口径里出现。
+         */
+        const store = openTestStore(file);
+        try {
+            // 廉价项：绕过写入路径直插一行（search_text NULL）
+            store.db
+                .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
+                .run(TEST_PROJECT_ID, JSON.stringify({ type: 'chat', data: { text: '漏填的行' } }), 1);
+            // 昂贵项：orphan-entity-items（挂在不存在房上）+ FTS 虚表被删（行数对不上）
+            store.db
+                .prepare('INSERT INTO chat_entries (chat_id, seq, at, item, search_text) VALUES (?,?,?,?,?)')
+                .run('proj:nowhere', 99, 1, JSON.stringify({ type: 'chat' }), '一条历史记录');
+            store.db.exec('DELETE FROM chat_entries_fts');
+
+            const full = verifyDatabase(runtimeOf(store)).map((item) => item.check);
+            expect(full).toEqual(
+                expect.arrayContaining([
+                    'history-search-text-missing-chat',
+                    'history-fts-count-mismatch-chat',
+                    'orphan-entity-items',
+                ]),
+            );
+
+            const quick = verifyDatabase(runtimeOf(store), { fullScan: false }).map((item) => item.check);
+            expect(quick).toContain('history-search-text-missing-chat');
+            expect(quick).not.toContain('history-fts-count-mismatch-chat');
+            expect(quick).not.toContain('orphan-entity-items');
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('普通重开（无待跑迁移）：openStore 走 quick 口径，FTS 行数失步不拦启动', () => {
+        const first = openTestStore(file);
+        first.db
+            .prepare('INSERT INTO chat_entries (chat_id, seq, at, item, search_text) VALUES (?,?,?,?,?)')
+            .run('proj:test', 1, 1, JSON.stringify({ type: 'chat' }), '一条历史记录');
+        first.db.exec('DELETE FROM chat_entries_fts');
+        first.db.close();
+
+        // 没有任何待跑迁移：全表扫描项跳过 → 不抛（以前会 throw migration/verify-failed，启动就蝶）
+        const second = openStore(file);
+        try {
+            const full = verifyDatabase(runtimeOf(second)).find((item) => item.check === 'history-fts-count-mismatch-chat');
+            expect(full?.level).toBe('error');
+        } finally {
+            second.db.close();
         }
     });
 });

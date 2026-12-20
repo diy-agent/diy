@@ -2575,7 +2575,15 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
     }
     // 迁移跑完**自检**（2026-11-27）：步骤 done ≠ 库是对的。孤儿引用 / 行数对不上在这里爆，
     // 而不是等某个读路径撞上变成 500。判据见 ./verify-migrations.ts（error 拦启动，warn 只报）。
-    const findings = verifyDatabase(runtime);
+    //
+    // 2026-12-20：自检口径按「本次启动是否真动过库」分两档 —— 没跑迁移的普通启动只跑走索引的
+    // 廉价项；全表扫描项（FTS 行数对齐、orphan-entity-items，生产库 2.1GB 上扫 1~2GB）只在
+    // `ran / baselined / converged` 非空时跑。根据：当天两次启动 `openStore` 12.3s / 13.2s（日志
+    // `[diy2:boot] 装配完成 total=12353ms … openStore=12298ms`、`[diy2:lag] … 12181ms`，
+    // `cpuRatio=23%` 说明在等 IO）—— 刚加的 FTS 行数自检冷缓存全扫把磁盘打满。
+    const migrated =
+        migrationRun.ran.length > 0 || migrationRun.baselined.length > 0 || migrationRun.converged.length > 0;
+    const findings = verifyDatabase(runtime, { fullScan: migrated });
     if (findings.length > 0) {
         const hard = findings.filter((item) => item.level === 'error');
         const detail = describeFindings(findings);
