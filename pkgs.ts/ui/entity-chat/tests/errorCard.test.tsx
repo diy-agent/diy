@@ -51,6 +51,40 @@ describe('ErrorCard', () => {
         expect(html).not.toContain('原始');
     });
 
+    it('模型未启用：错卡上有「启用」按钮 + 「模型设置」链接（facts.model）', () => {
+        const html = renderToStaticMarkup(
+            <ErrorCard
+                message="模型 opencode/deepseek-v4-flash 未启用，禁止使用（model.yaml 的 filter.exclude 把它关了）。"
+                facts={{
+                    code: 'model/disabled',
+                    origin: 'app',
+                    retryable: false,
+                    model: { providerId: 'opencode', modelId: 'deepseek-v4-flash', reason: 'disabled' },
+                }}
+            />,
+        );
+        expect(html).toContain('未启用，禁止使用');
+        expect(html).toContain('启用');
+        expect(html).toContain('模型设置');
+        expect(html).toContain('href="/settings/model"');
+    });
+
+    it('模型目录里没有（missing）：只给配置链接，不给「启用」按钮', () => {
+        const html = renderToStaticMarkup(
+            <ErrorCard
+                message="模型目录里没有 acme/nope"
+                facts={{
+                    code: 'model/not-found',
+                    origin: 'app',
+                    retryable: false,
+                    model: { providerId: 'acme', modelId: 'nope', reason: 'missing' },
+                }}
+            />,
+        );
+        expect(html).toContain('模型设置');
+        expect(html).not.toMatch(/>\s*启用\s*</);
+    });
+
     it('不值得重试的错误要明说（401 那种）', () => {
         const html = renderToStaticMarkup(
             <ErrorCard message="模型网关拒绝了请求：API key 无效或过期。" facts={{ ...FACTS, code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 }} />,

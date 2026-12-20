@@ -16,6 +16,8 @@ export interface ChatSurfaceProps {
     targetId: string;
     composerExtras?: ReactNode;
     view?: ConversationView;
+    /** 打开宿主的「设置 → 模型」页（错卡的「模型设置」链接用） */
+    onOpenModelSettings?: () => void;
 }
 
 export interface ChatSurface {

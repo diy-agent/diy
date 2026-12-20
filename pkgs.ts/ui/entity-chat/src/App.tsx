@@ -235,6 +235,7 @@ export function App({
                                               }
                                             : {})}
                                         {...(composerExtras === undefined ? {} : { composerExtras })}
+                                        {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                                     />
                                 </div>
                             ) : (
@@ -243,6 +244,7 @@ export function App({
                                     targetId={chat.id}
                                     composerExtras={composerExtras}
                                     {...(view === undefined ? {} : { view })}
+                                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                                 />
                             )}
                         </>
@@ -273,16 +275,28 @@ const SurfaceHost = React.memo(function SurfaceHost({
     targetId,
     composerExtras,
     view,
+    onOpenModelSettings,
 }: {
     visible: boolean;
-    Component: React.FC<{ targetId: string; composerExtras?: React.ReactNode; view?: ConversationView }>;
+    Component: React.FC<{
+        targetId: string;
+        composerExtras?: React.ReactNode;
+        view?: ConversationView;
+        onOpenModelSettings?: () => void;
+    }>;
     targetId: string;
     composerExtras?: React.ReactNode;
     view?: ConversationView;
+    onOpenModelSettings?: () => void;
 }) {
     return (
         <div className={visible ? 'contents' : 'hidden'}>
-            <Component targetId={targetId} composerExtras={composerExtras} {...(view === undefined ? {} : { view })} />
+            <Component
+                targetId={targetId}
+                composerExtras={composerExtras}
+                {...(view === undefined ? {} : { view })}
+                {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
+            />
         </div>
     );
 });
@@ -292,11 +306,13 @@ function SurfaceViews({
     targetId,
     composerExtras,
     view,
+    onOpenModelSettings,
 }: {
     surfaceId: string;
     targetId: string;
     composerExtras?: React.ReactNode;
     view?: ConversationView;
+    onOpenModelSettings?: () => void;
 }) {
     const [visited, setVisited] = React.useState<ReadonlySet<string>>(() => new Set([surfaceId]));
     React.useEffect(() => {
@@ -313,6 +329,7 @@ function SurfaceViews({
                     targetId={targetId}
                     composerExtras={composerExtras}
                     {...(view === undefined ? {} : { view })}
+                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                 />
             ))}
         </>

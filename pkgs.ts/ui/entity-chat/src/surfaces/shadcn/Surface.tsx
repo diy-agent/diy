@@ -15,10 +15,13 @@ export function ShadcnSurface({
     composerAbove,
     locate,
     view,
+    onOpenModelSettings,
 }: {
     targetId: string;
     /** 会话区看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给，理由见 `../../view.ts` */
     view?: ConversationView;
+    /** 打开宿主的「设置 → 模型」页（错卡的「模型设置」链接用） */
+    onOpenModelSettings?: () => void;
     composerExtras?: React.ReactNode;
     /** 输入框**上方**的块（工作流：bot 参数卡） */
     composerAbove?: React.ReactNode;
@@ -32,6 +35,7 @@ export function ShadcnSurface({
             {...(composerAbove === undefined ? {} : { composerAbove })}
             {...(locate === undefined ? {} : { locate })}
             {...(view === undefined ? {} : { view })}
+            {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
         />
     );
 }

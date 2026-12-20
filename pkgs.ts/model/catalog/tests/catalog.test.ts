@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { availableProviders, canSeeImages, CatalogError, listAccounts, loadCatalog, readAccountValue } from "../src/index.js";
+import { availableProviders, canSeeImages, CatalogError, listAccounts, loadCatalog, lookupCatalogModel, readAccountValue } from "../src/index.js";
 import type { ModelCatalogEntry } from "../src/index.js";
 
 /** 造一个临时 home：model.yaml / providers.custom.yaml / data/models.dev.json 按需写 */
@@ -492,5 +492,45 @@ describe('readAccountValue', () => {
 
     it('不指定账号 ⇒ 取第一个展开后非空的', () => {
         expect(readAccountValue(home, 'acme', undefined, { env: { ACME_KEY: 'sk-x' } })).toBe('sk-literal');
+    });
+});
+
+describe('lookupCatalogModel', () => {
+    const optionsOf = (home: string) => ({ snapshotPath: join(home, 'data', 'models.dev.json') });
+
+    it('过了 filter 的 = enabled，拿得到条目', () => {
+        const home = makeHome({ model: MODEL_YAML, snapshot: SNAPSHOT });
+        const hit = lookupCatalogModel(home, 'acme', 'small-1', optionsOf(home));
+        expect(hit.state).toBe('enabled');
+        if (hit.state === 'enabled') expect(hit.entry.modelId).toBe('small-1');
+    });
+
+    it('不在 include 白名单里 = disabled（reason not-included），不是 missing', () => {
+        const home = makeHome({ model: MODEL_YAML, snapshot: SNAPSHOT });
+        expect(lookupCatalogModel(home, 'acme', 'big-1', optionsOf(home))).toEqual({
+            state: 'disabled',
+            providerId: 'acme',
+            modelId: 'big-1',
+            reason: 'not-included',
+        });
+    });
+
+    it('在 exclude 黑名单里 = disabled（reason excluded）', () => {
+        const home = makeHome({
+            model: `stdProviders:\n  acme:\n    filter:\n      exclude: [big-1]\n`,
+            snapshot: SNAPSHOT,
+        });
+        expect(lookupCatalogModel(home, 'acme', 'big-1', optionsOf(home))).toEqual({
+            state: 'disabled',
+            providerId: 'acme',
+            modelId: 'big-1',
+            reason: 'excluded',
+        });
+    });
+
+    it('目录里压根没有 = missing（模型不存在 / provider 不存在）', () => {
+        const home = makeHome({ model: MODEL_YAML, snapshot: SNAPSHOT });
+        expect(lookupCatalogModel(home, 'acme', 'nope', optionsOf(home))).toEqual({ state: 'missing' });
+        expect(lookupCatalogModel(home, 'ghost', 'small-1', optionsOf(home))).toEqual({ state: 'missing' });
     });
 });

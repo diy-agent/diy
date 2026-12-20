@@ -85,6 +85,8 @@ export interface Diy2ChatViewProps {
     locate?: { itemId: string; seq: number } | undefined;
     /** 「对话 / 执行 / 下一步请求」看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给 */
     view?: ConversationView;
+    /** 打开宿主的「设置 → 模型」页（错卡的「模型设置」链接用） */
+    onOpenModelSettings?: () => void;
 }
 
 /**
@@ -115,6 +117,7 @@ export function Diy2ChatView({
     placeholder = '和这个实体对话…（@ 选 bot、粘贴/拖入图片）',
     locate,
     view,
+    onOpenModelSettings,
 }: Diy2ChatViewProps) {
     const shell = useStore();
     const conversationView = view ?? DEFAULT_CONVERSATION_VIEW;
@@ -170,7 +173,10 @@ export function Diy2ChatView({
             MessageAttachments: Diy2MessageAttachmentsPort,
             JobCard,
             CompactResultCard,
-            ErrorCard,
+            // 错卡上的「模型设置」——宿主给了回调就接上（SPA 导航），没给就让它退化成裸链接
+            ErrorCard: (props) => (
+                <ErrorCard {...props} {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })} />
+            ),
             AskCard,
             UserMessageText,
             BotAvatar,
@@ -179,7 +185,7 @@ export function Diy2ChatView({
             RetryButton,
             LiveStatusLine,
         };
-    }, [chatId, providers, bots, conversation]);
+    }, [chatId, providers, bots, conversation, onOpenModelSettings]);
 
     const draft = useDraft(chatId, 'composer');
     const skills = useSkills(chatId);

@@ -18,6 +18,7 @@
 //     手搓就得自己管 touched / 提交时全量校验 / 失败后不清空输入，这些正是库白送的那部分。
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
+import { ModelTable, type ModelSelectOption } from '@diy-agent/agent-ui-shadcn';
 import { Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
@@ -37,33 +38,6 @@ function accountsConfigured(provider: ModelConfigProvider): number {
 function _usableModels(provider: ModelConfigProvider): ModelConfigProvider['models'] {
     if (accountsConfigured(provider) === 0) return [];
     return provider.models.filter((model) => model.enabled);
-}
-
-function contextLabel(contextWindow: number | undefined): string {
-    if (contextWindow === undefined) return '—';
-    if (contextWindow >= 1_000_000) return `${(contextWindow / 1_000_000).toFixed(contextWindow % 1_000_000 === 0 ? 0 : 1)}M`;
-    return `${String(Math.round(contextWindow / 1000))}K`;
-}
-
-/**
- * 价目一行：`$in / $out`，有缓存价就追加 `R $x`（读）/ `W $x`（写入）。
- *
- * 无价目写「未定价」而不是「—」：四个桶都没价跟「这个模型不收钱」是两件事，
- * 后者不存在（没有 provider 会免费），前者要靠人去补。
- */
-function costLabel(cost: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined): string {
-    if (cost === undefined) return '未定价';
-    const parts = [`$${cost.input}`, `$${cost.output}`];
-    if (cost.cacheRead !== undefined) parts.push(`R $${cost.cacheRead}`);
-    if (cost.cacheWrite !== undefined) parts.push(`W $${cost.cacheWrite}`);
-    return parts.join(' / ');
-}
-
-/** 价目来源（界面用来区分「快照给的」与「我改过的」） */
-function costSourceLabel(source: 'spec' | 'override' | undefined): string | undefined {
-    if (source === 'override') return 'model.yaml 覆盖';
-    if (source === 'spec') return 'models.dev';
-    return undefined;
 }
 
 // ── 校验 ────────────────────────────────────────────────────────────────────
@@ -161,7 +135,8 @@ export function ModelConfigView() {
     const [query, setQuery] = React.useState('');
     const [selected, setSelected] = React.useState('');
     // 详情区的 tab 放顶层：切供应商时 ProviderDetail 会重挂载，tab 状态要留住
-    const [detailTab, setDetailTab] = React.useState<'accounts' | 'models'>('models');
+    // 默认落「账号」：进配置页最常见的两件事是填 key / 换 key（2026-12-20 用户裁）
+    const [detailTab, setDetailTab] = React.useState<'accounts' | 'models'>('accounts');
 
     const load = React.useCallback(() => {
         modelConfig
@@ -407,21 +382,50 @@ function ProviderDetail({
     const [removing, setRemoving] = React.useState(false);
 
     return (
-        <div className="mx-auto max-w-3xl px-5 py-4">
-            <header className="flex items-start gap-3 border-b border-border pb-3">
-                <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-semibold">{provider.name}</h2>
-                </div>
-                {provider.configured ? (
-                    <button
-                        disabled={busy}
-                        onClick={() => setRemoving(true)}
-                        className="rounded-md border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+        <div className="w-full px-5 py-4">
+            {/* 接口与写入位置：展开区就在标题下面顺排（不浮层、不变形标题）——
+                2026-12-20 用户：要「展开」，不是弹出框 */}
+            <details className="group border-b border-border">
+                <summary className="flex cursor-pointer list-none items-start gap-3 pb-3">
+                    <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{provider.name}</h2>
+                    <span
+                        title="接口规格与配置写入位置"
+                        className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground group-open:bg-muted/60 group-open:text-foreground"
                     >
-                        移除
-                    </button>
-                ) : null}
-            </header>
+                        ? 接口与写入位置
+                    </span>
+                    {provider.configured ? (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={(event) => {
+                                // summary 里的按钮：不让它冒泡到 summary 去切展开 / 收起
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setRemoving(true);
+                            }}
+                            className="shrink-0 rounded-md border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                        >
+                            移除
+                        </button>
+                    ) : null}
+                </summary>
+                <div className="mb-3 rounded-lg border border-border bg-card p-3 text-xs">
+                    <SpecForm provider={provider} busy={busy} onRun={onRun} />
+                    <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                        写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
+                        {provider.kind === 'custom' ? (
+                            <>
+                                {' '}
+                                · 这家的规格在{' '}
+                                <code className="text-foreground">
+                                    {snapshot.home}/providers.custom.yaml
+                                </code>
+                            </>
+                        ) : null}
+                    </p>
+                </div>
+            </details>
 
             {removing ? (
                 <Modal title={`移除「${provider.name}」`} onClose={() => setRemoving(false)}>
@@ -466,31 +470,6 @@ function ProviderDetail({
                 >
                     模型{accounts > 0 ? ` · 已启用 ${String(enabledCount)}/${String(provider.models.length)}` : ''}
                 </button>
-                <span className="ml-auto">
-                    <details className="group">
-                        <summary
-                            title="接口规格与配置写入位置"
-                            className="cursor-pointer rounded-md px-2 py-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                        >
-                            ? 接口与写入位置
-                        </summary>
-                        <div className="rounded-lg border border-border bg-card p-3 text-xs">
-                            <SpecForm provider={provider} busy={busy} onRun={onRun} />
-                            <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                                写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
-                                {provider.kind === 'custom' ? (
-                                    <>
-                                        {' '}
-                                        · 这家的规格在{' '}
-                                        <code className="text-foreground">
-                                            {snapshot.home}/providers.custom.yaml
-                                        </code>
-                                    </>
-                                ) : null}
-                            </p>
-                        </div>
-                    </details>
-                </span>
             </div>
 
             {tab === 'accounts' ? (
@@ -538,8 +517,6 @@ function Accounts({
     const [renaming, setRenaming] = React.useState('');
     /** 待确认删除的账号名（空 = 没在问）—— 删 key 不可撤销，问一句 */
     const [removing, setRemoving] = React.useState('');
-    /** 测试账号的提示（本轮只占位：真探测要服务端加 RPC，见下方按钮 title） */
-    const [testHint, setTestHint] = React.useState('');
     const taken = provider.accounts.map((account) => account.name);
 
     return (
@@ -586,14 +563,6 @@ function Accounts({
                                     : '没填 key'}
                             </div>
                         </div>
-                        <button
-                            disabled={busy || !account.configured}
-                            title={account.configured ? '验证这个 key 能不能发出请求（探测 RPC 待接入）' : '先填 key 才能测试'}
-                            onClick={() => setTestHint(`账号「${account.name}」：自动探测尚未接入，先用它发一条消息验证。`)}
-                            className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
-                        >
-                            测试
-                        </button>
                         <button
                             disabled={busy}
                             onClick={() => setRotating(rotating === account.name ? '' : account.name)}
@@ -686,11 +655,6 @@ function Accounts({
                 </Modal>
             )}
 
-            {testHint === '' ? null : (
-                <p className="rounded border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
-                    {testHint}
-                </p>
-            )}
         </div>
     );
 }
@@ -891,91 +855,42 @@ function Models({
     busy: boolean;
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
-    const [query, setQuery] = React.useState('');
     const [adding, setAdding] = React.useState(false);
-    const keyword = query.trim().toLowerCase();
-    const rows = provider.models.filter(
-        (model) =>
-            keyword === '' ||
-            model.id.toLowerCase().includes(keyword) ||
-            model.name.toLowerCase().includes(keyword),
-    );
-    const enabled = provider.models.filter((model) => model.enabled).length;
+    const accountName = provider.accounts.find((account) => account.configured)?.name ?? provider.accounts[0]?.name ?? '';
+    const options: ModelSelectOption[] = provider.models.map((model) => ({
+        key: `${accountName}@${provider.id}/${model.id}`,
+        providerId: provider.id,
+        providerName: provider.name,
+        account: accountName,
+        modelId: model.id,
+        modelName: model.name,
+        enabled: model.enabled,
+        ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+        ...(model.cost === undefined ? {} : { cost: model.cost }),
+        ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
+        ...(model.capabilities === undefined ? {} : { capabilities: model.capabilities }),
+    }));
 
     /** 勾选 / 取消一个模型 = 重写 exclude 列表（`include` 一律清空：白名单与黑名单不混着用） */
-    const toggle = (modelId: string): void => {
+    const onToggleEnabled = async (targets: readonly ModelSelectOption[], on: boolean): Promise<void> => {
         const nextEnabled = new Set(provider.models.filter((model) => model.enabled).map((model) => model.id));
-        if (nextEnabled.has(modelId)) nextEnabled.delete(modelId);
-        else nextEnabled.add(modelId);
-        const excluded = provider.models.filter((model) => !nextEnabled.has(model.id)).map((model) => model.id);
-        void onRun(() =>
+        for (const target of targets) {
+            if (on) nextEnabled.add(target.modelId);
+            else nextEnabled.delete(target.modelId);
+        }
+        const excluded = provider.models.map((model) => model.id).filter((id) => !nextEnabled.has(id));
+        const ok = await onRun(() =>
             modelConfig.saveProvider({
                 providerId: provider.id,
                 ...(provider.configured ? {} : { kind: provider.kind }),
                 filter: { include: null, exclude: excluded.length === 0 ? null : excluded },
             }),
         );
+        if (!ok) throw new Error('保存失败（错误见页面上方）');
     };
 
     return (
         <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-                <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="筛选模型"
-                    className="min-w-0 flex-1 rounded border border-border bg-card px-2 py-1 text-xs outline-none"
-                />
-                <span className="text-[11px] tabular-nums text-muted-foreground">
-                    {enabled} / {provider.models.length}
-                </span>
-                {enabled < provider.models.length ? (
-                    <button
-                        disabled={busy}
-                        onClick={() =>
-                            void onRun(() =>
-                                modelConfig.saveProvider({
-                                    providerId: provider.id,
-                                    ...(provider.configured ? {} : { kind: provider.kind }),
-                                    filter: { include: null, exclude: null },
-                                }),
-                            )
-                        }
-                        className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50"
-                    >
-                        全部启用
-                    </button>
-                ) : null}
-                {enabled > 0 ? (
-                    <button
-                        disabled={busy}
-                        onClick={() =>
-                            void onRun(() =>
-                                modelConfig.saveProvider({
-                                    providerId: provider.id,
-                                    ...(provider.configured ? {} : { kind: provider.kind }),
-                                    filter: {
-                                        include: null,
-                                        exclude: provider.models.map((model) => model.id),
-                                    },
-                                }),
-                            )
-                        }
-                        className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50"
-                    >
-                        全部不选
-                    </button>
-                ) : null}
-                {provider.kind === 'custom' ? (
-                    <button
-                        onClick={() => setAdding((value) => !value)}
-                        className="rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-ring hover:text-foreground"
-                    >
-                        ＋ 添加模型
-                    </button>
-                ) : null}
-            </div>
-
             {adding && provider.kind === 'custom' ? (
                 <AddModelForm
                     providerId={provider.id}
@@ -985,55 +900,32 @@ function Models({
                     onRun={onRun}
                 />
             ) : null}
-
-            {rows.length === 0 ? (
-                <p className="py-2 text-xs text-muted-foreground">
-                    {provider.models.length === 0
+            {/* 与聊天页的模型选择表共用一张（列 / 排序 / 过滤 / 列选择对齐），只是这里要看全部模型（含禁用的） */}
+            <ModelTable
+                options={options}
+                defaultShowDisabled
+                showAccount={false}
+                maxHeightClass="max-h-[46vh]"
+                onToggleEnabled={onToggleEnabled}
+                {...(provider.kind === 'custom'
+                    ? {
+                          extraActions: (
+                              <button
+                                  type="button"
+                                  onClick={() => setAdding((value) => !value)}
+                                  className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-ring hover:text-foreground"
+                              >
+                                  ＋ 添加模型
+                              </button>
+                          ),
+                      }
+                    : {})}
+                emptyText={
+                    provider.models.length === 0
                         ? '这家还没有模型 —— 自定义服务商要自己加模型（id / 名字 / 上下文 / 价目）。'
-                        : '没有匹配的模型'}
-                </p>
-            ) : (
-                <div className="max-h-[46vh] overflow-auto rounded-lg border border-border">
-                    <table className="w-full text-left text-xs">
-                        <thead className="sticky top-0 bg-muted/80 text-[11px] text-muted-foreground backdrop-blur">
-                            <tr>
-                                <th className="w-8 py-1.5 pl-2" />
-                                <th className="py-1.5">模型</th>
-                                <th className="w-16 py-1.5 text-right">上下文</th>
-                                <th className="w-28 py-1.5 pr-2 text-right">价目 (in/out)</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((model) => (
-                                <tr key={model.id} className="border-t border-border/60 hover:bg-muted/40">
-                                    <td className="py-1 pl-2">
-                                        <input
-                                            type="checkbox"
-                                            checked={model.enabled}
-                                            disabled={busy}
-                                            onChange={() => toggle(model.id)}
-                                            className="size-3 accent-current"
-                                        />
-                                    </td>
-                                    <td className="py-1 pr-2">
-                                        <div className="truncate font-medium">{model.name}</div>
-                                        <code className="text-[10.5px] text-muted-foreground">{model.id}</code>
-                                    </td>
-                                    <td className="py-1 text-right tabular-nums text-muted-foreground">
-                                        {contextLabel(model.contextWindow)}
-                                    </td>
-                                    <td className="py-1 pr-2 text-right tabular-nums text-muted-foreground">
-                                        <div>{costLabel(model.cost)}</div>
-                                        {costSourceLabel(model.costSource) !== undefined && (
-                                            <div className="text-[10px] opacity-60">{costSourceLabel(model.costSource)}</div>
-                                        )}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
+                        : '没有匹配的模型'
+                }
+            />
         </div>
     );
 }

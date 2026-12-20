@@ -41,6 +41,54 @@ describe('模型接入只看目录', () => {
         expect(() => modelOf('main@ghost/fast')).toThrow(/模型目录里没有 ghost\/fast/);
     });
 
+    it('模型在目录里但被 filter.exclude 关了 ⇒ 说「未启用、禁止使用」，不是「目录里没有」', () => {
+        modelHomeDir.restore();
+        modelHomeDir = useModelHome({
+            modelYaml: `defaultModel: main@acme/fast
+customProviders:
+  acme:
+    accounts:
+      - type: apiKey
+        name: main
+        data:
+          value: sk-acme-1234
+    filter:
+      exclude: [fast]
+`,
+        });
+        expect(() => modelOf('main@acme/fast')).toThrow(/acme\/fast 未启用，禁止使用/);
+        expect(() => modelOf('main@acme/fast')).not.toThrow(/模型目录里没有/);
+        // 机器可读事实给错卡画「启用」按钮用
+        try {
+            modelOf('main@acme/fast');
+        } catch (error) {
+            expect(error).toMatchObject({
+                code: 'model/disabled',
+                providerId: 'acme',
+                modelId: 'fast',
+                reason: 'disabled',
+            });
+        }
+    });
+
+    it('不在 filter.include 白名单里 ⇒ 同样是「未启用」（原因不同）', () => {
+        modelHomeDir.restore();
+        modelHomeDir = useModelHome({
+            modelYaml: `defaultModel: main@acme/fast
+customProviders:
+  acme:
+    accounts:
+      - type: apiKey
+        name: main
+        data:
+          value: sk-acme-1234
+    filter:
+      include: [other]
+`,
+        });
+        expect(() => modelOf('main@acme/fast')).toThrow(/不在 model\.yaml 的 filter\.include 白名单里/);
+    });
+
     it('provider 有、账号没有 ⇒ 报错并带数据根（不静默退回第一个账号）', () => {
         expect(() => modelOf('nobody@acme/fast')).toThrow(/取不到 acme\/nobody 的 key/);
     });

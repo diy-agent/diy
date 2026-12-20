@@ -33,6 +33,7 @@ export {
     listAccounts,
     listProviders,
     loadCatalog,
+    lookupCatalogModel,
     readAccountValue,
     snapshotAvailable,
     snapshotPath,
@@ -52,6 +53,7 @@ export type {
     AccountState,
     AvailableModel,
     AvailableProvider,
+    CatalogModelLookup,
     ProviderAccountStates,
     ProviderSummary,
 } from "./catalog.js";
