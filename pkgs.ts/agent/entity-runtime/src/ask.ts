@@ -26,7 +26,16 @@
 // 推论：**每个成员同时最多一张未结**，房间层面仍可以有 N 张（N 个成员各一张）——
 // 多 bot 会议本来就该有几个人在等你回话。
 
-import type { AnsweredAsk, AskAnswer, AskField, AskOption, AskQuestion, AskRequest } from '@diy-agent/agent';
+import type { AnsweredAsk, AskAnswer, AskQuestion, AskRequest } from '@diy-agent/agent';
+
+// 契约（接口 + 工具侧入参类型）在中立契约包；实现类 AskGate 留在本包（2026-12-20 审计 ①）。
+import type {
+    AskGate as AskGateContract,
+    AskInput,
+    AskQuestionInput,
+} from '@diy-agent/agent-tools-contracts';
+
+export type { AskInput, AskQuestionInput };
 
 // 答案表述与旧快照归一化搬去了 protocol（前端也要用同一份），这里再导出保持调用方路径不变
 export {
@@ -36,35 +45,6 @@ export {
     describeQuestionAnswer,
     normalizeAskRequest,
 } from '@diy-agent/protocol';
-
-/** 工具侧的一题（不含 id，缺省由闸门分配 q1/q2…） */
-export interface AskQuestionInput {
-    id?: string;
-    question: string;
-    kind?: 'choice' | 'form' | 'text';
-    options?: AskOption[];
-    fields?: AskField[];
-    multiple?: boolean;
-    allowFreeform?: boolean;
-    note?: string;
-    /** 这题是否必须作答，缺省 true */
-    required?: boolean;
-}
-
-/**
- * 工具侧的提问入参（不含 askId，由闸门分配）。
- *
- * 两种形式都收：批量用 `questions`；只问一件事时可以直接给 `question`（模型少写一层数组，
- * 测试也不必改一圈）。**协议里只有一种形状**（`AskRequest.questions`），这里只是入口的简写。
- */
-export type AskInput =
-    | {
-          questions: AskQuestionInput[];
-          /** 整批的背景说明 */
-          note?: string;
-          toolCallId?: string;
-      }
-    | (AskQuestionInput & { toolCallId?: string });
 
 /** 一次提问的结局：被回答，或被取消（容器关闭 / 超时 / 被新提问挤掉 / 过期） */
 export interface AskResult {
@@ -188,7 +168,7 @@ function questionsOfInput(input: AskInput): { questions: AskQuestion[]; note?: s
     return { questions, ...(note === undefined ? {} : { note }) };
 }
 
-export class AskGate {
+export class AskGate implements AskGateContract {
     private readonly pending = new Map<
         string,
         {

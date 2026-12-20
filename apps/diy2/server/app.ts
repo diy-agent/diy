@@ -28,10 +28,11 @@ import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
+import { buildWorkTools } from '@diy-agent/work-tools';
+import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
 import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
 import type { LoopPolicy } from '@diy-agent/orchestrator';
 import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from './loop-modes';
-import type { RunCodeHost } from '@diy-agent/chat-tools';
 import { createRpcSocket, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
@@ -92,6 +93,7 @@ import {
     historyRelated,
     historySearch,
     historySessionHistory,
+    JOURNAL_KINDS,
     newEntityId,
     openStore,
     readTurnRequests,
@@ -100,8 +102,9 @@ import {
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
-import { batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
-import type { BotRuntimeDeps } from '@diy-agent/entity-runtime';
+import { ARTIFACT_KINDS, batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
+import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
+import type { ToolSet } from 'ai';
 import {
     ChannelClientBinding,
     ChannelServerBinding,
@@ -708,6 +711,28 @@ function adoptDerived(spec: Chat): void {
     if (dir !== undefined && spec.data['taskDir'] !== dir) spec.data['taskDir'] = dir;
 }
 
+/**
+ * 房间工具集 = 通用工具（`@diy-agent/chat-tools`）+ 域工具（`@diy-agent/work-tools`）。
+ *
+ * 通用包不依赖域包（2026-12-20 审计 ①②）：域端口（onJournal / requirements / artifacts）
+ * 拆给 work-tools，并把域枚举（`JOURNAL_KINDS` / `ARTIFACT_KINDS`）在这里注入。
+ *
+ * 两半加起来与搬出前的 `buildChatTools` 一样：diy2 房间的工具表不变。
+ */
+function buildDiy2Tools(options: ChatToolsOptions): ToolSet {
+    const { onJournal, requirements, artifacts, ...generic } = options;
+    return {
+        ...buildChatTools(generic),
+        ...buildWorkTools({
+            ...(onJournal === undefined ? {} : { onJournal }),
+            journalKinds: JOURNAL_KINDS,
+            ...(requirements === undefined ? {} : { requirements }),
+            ...(artifacts === undefined ? {} : { artifacts }),
+            artifactKinds: ARTIFACT_KINDS,
+        }),
+    };
+}
+
 function botOf(spec: Chat): BotRuntime {
     let actor = bots.get(spec.id);
     if (actor === undefined) {
@@ -717,8 +742,9 @@ function botOf(spec: Chat): BotRuntime {
             store,
             // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
             domainStore: store,
-            // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）
-            buildTools: buildChatTools,
+            // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）：
+            // 通用工具（chat-tools）+ 域工具（work-tools）在下面拼成一个 ToolSet
+            buildTools: buildDiy2Tools,
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步

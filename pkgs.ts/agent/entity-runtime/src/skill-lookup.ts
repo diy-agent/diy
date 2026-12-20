@@ -8,18 +8,10 @@ import { readFileSync } from 'node:fs';
 
 import { readBody, type SkillCatalog } from '@diy-agent/skills';
 
-export interface SkillHit {
-    readonly name: string;
-    readonly desc: string;
-    readonly location: string;
-    readonly content: string;
-}
+// 接口（端口）住中立契约包（2026-12-20 审计 ①：通用工具的端口不再住域运行时）；实现留在这里。
+import type { SkillHit, SkillLookup } from '@diy-agent/agent-tools-contracts';
 
-export interface SkillLookup {
-    /** 没这个技能返回 null（调用方给候选清单） */
-    find(name: string): SkillHit | null;
-    names(): readonly string[];
-}
+export type { SkillHit, SkillLookup };
 
 /** 用现成的 catalog 造查找器（三源 + 同名优先级去重已在 catalog 里） */
 export function skillLookupOf(catalog: SkillCatalog): SkillLookup {

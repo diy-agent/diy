@@ -68,7 +68,16 @@
       "path": "pkgs.ts/agent/entity-runtime"
     },
     {
+      "path": "pkgs.ts/agent/chat-tools"
+    },
+    {
+      "path": "pkgs.ts/agent/work-tools"
+    },
+    {
       "path": "pkgs.ts/agent/agent"
+    },
+    {
+      "path": "pkgs.ts/agent/agent-tools-contracts"
     },
     {
       "path": "pkgs.ts/ui/chat-core"

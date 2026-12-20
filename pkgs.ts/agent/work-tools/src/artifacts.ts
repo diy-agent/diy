@@ -17,18 +17,21 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import { ARTIFACT_KINDS, type ArtifactKind } from '@diy-agent/work';
-import type { Store } from '@diy-agent/entity-runtime';
+import type { ArtifactKind } from '@diy-agent/work';
+import type { ArtifactHost } from '@diy-agent/entity-runtime';
 
-export interface ArtifactHost {
-    store: Store;
-    /** 产物住在哪个房（任务/项目） */
-    chatId: string;
-}
+// 宿主端口（ArtifactHost）仍是域概念，归 entity-runtime 的 tool-host；这里只 re-export 方便调用方
+export type { ArtifactHost };
+
+/**
+ * 产物种类清单（宿主注入：`@diy-agent/work` 的 `ARTIFACT_KINDS`）——
+ * 工具包不再从域包值导入枚举（审计 ②「4 个域值导入去值依赖」）。
+ */
+export type ArtifactKindList = readonly [ArtifactKind, ...ArtifactKind[]];
 
 const ACTIONS = ['attach', 'update', 'drop'] as const;
 
-export function workArtifactTool(host: ArtifactHost) {
+export function workArtifactTool(host: ArtifactHost, kinds: ArtifactKindList) {
     return tool({
         description:
             '**何时用**：用户说「这条是 X 的产物」「地址换了」「更新一下产物链接」，或你要挂 / 改产物时用。' +
@@ -43,7 +46,7 @@ export function workArtifactTool(host: ArtifactHost) {
             url: z.string().min(1).describe('产物地址（update / drop 时是**现在**账本里的那个地址）'),
             newUrl: z.string().optional().describe('update 用：换成这个新地址（旧地址作废）'),
             kind: z
-                .enum(ARTIFACT_KINDS)
+                .enum(kinds)
                 .optional()
                 .describe('产物种类：service=lab/staging 地址、doc=阶段文档、evidence=PR/commit、image、report、link'),
             label: z.string().optional().describe('文件名类的短标签（不给就从地址里取）'),

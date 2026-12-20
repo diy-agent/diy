@@ -11,6 +11,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { askStopWhen, buildChatTools, chatToolsStopWhen, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
+import { buildWorkTools } from '../../work-tools/src/index';
+import { JOURNAL_KINDS } from '../src/db';
 
 /** ToolSet 里的 execute 签名带 SDK 参数，测试只喂输入 */
 type Executable = { execute: (input: unknown) => Promise<unknown> };
@@ -280,12 +282,12 @@ describe('房间工具', () => {
 
     it('journal：写一条走回调（不落文件、不进 cwd）', async () => {
         const seen: Array<{ kind: string; text: string }> = [];
-        const tools = buildChatTools({
-            cwd: dir,
-            shell: false,
+        const tools = buildWorkTools({
+            // 日志种类枚举由宿主注入（JOURNAL_KINDS 的真源仍在 entity-runtime/db.ts）
             onJournal: (input) => {
                 seen.push(input);
             },
+            journalKinds: JOURNAL_KINDS,
         });
         await toolOf(tools, 'journal').execute({ kind: 'decision', text: '选了 A' });
         expect(seen).toEqual([{ kind: 'decision', text: '选了 A' }]);

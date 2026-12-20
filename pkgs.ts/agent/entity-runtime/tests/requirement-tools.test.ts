@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
 import { buildChatTools } from '../../chat-tools/src/index';
+import { buildWorkTools } from '../../work-tools/src/index';
 
 type Executable = { execute: (input: unknown) => Promise<unknown>; description?: string };
 
@@ -46,7 +47,7 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
         closedAt: null,
         modelKey: 'm',
     });
-    const tools = buildChatTools({ cwd: dir, shell: false, requirements: { store, taskId, ...extra } });
+    const tools = buildWorkTools({ requirements: { store, taskId, ...extra } });
     return { store, tools };
 }
 

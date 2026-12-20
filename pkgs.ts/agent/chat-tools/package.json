@@ -2,7 +2,7 @@
     "name": "@diy-agent/chat-tools",
     "version": "0.1.0",
     "private": true,
-    "description": "房间工具集（bash / read / write / unit / ask / journal / artifact …）：从 entity-runtime 的 src/tools 切出来。它依赖核心的公开面（AskGate / db 类型 / TokenUsage），核心不依赖它 —— 装配方把 buildChatTools 注入 BotRuntimeDeps.buildTools",
+    "description": "房间通用工具集（read / write / edit / bash / ask / compress / mount / post_message / loop_report / run_code / read_image / skill …）：宿主契约在中立包 @diy-agent/agent-tools-contracts；域工具（journal / requirement_* / batch / work_artifact）在 @diy-agent/work-tools。每个工具都有子路径 exports，消费者只拿一个时不拉起整棵依赖",
     "files": [
         "src/"
     ],
@@ -13,16 +13,55 @@
         ".": {
             "types": "./src/index.ts",
             "default": "./src/index.ts"
+        },
+        "./ask": {
+            "types": "./src/ask.ts",
+            "default": "./src/ask.ts"
+        },
+        "./run-code": {
+            "types": "./src/run-code.ts",
+            "default": "./src/run-code.ts"
+        },
+        "./read-image": {
+            "types": "./src/read-image.ts",
+            "default": "./src/read-image.ts"
+        },
+        "./compress": {
+            "types": "./src/compress.ts",
+            "default": "./src/compress.ts"
+        },
+        "./mounts": {
+            "types": "./src/mounts.ts",
+            "default": "./src/mounts.ts"
+        },
+        "./post-message": {
+            "types": "./src/post-message.ts",
+            "default": "./src/post-message.ts"
+        },
+        "./loop-report": {
+            "types": "./src/loop-report.ts",
+            "default": "./src/loop-report.ts"
+        },
+        "./skills": {
+            "types": "./src/skills.ts",
+            "default": "./src/skills.ts"
+        },
+        "./delivery": {
+            "types": "./src/delivery.ts",
+            "default": "./src/delivery.ts"
         }
     },
     "dependencies": {
         "@diy-agent/agent": "*",
-        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/agent-tools-contracts": "*",
+        "@diy-agent/attachment": "*",
+        "@diy-agent/code-runtime": "*",
         "@diy-agent/jobs": "*",
         "@diy-agent/llm-provider": "*",
+        "@diy-agent/model-runtime": "*",
         "@diy-agent/tools": "*",
-        "@diy-agent/work": "*",
-        "ai": "^7.0.173"
+        "ai": "^7.0.173",
+        "zod": "^4.4.3"
     },
     "devDependencies": {
         "typescript": "^7.0.2",

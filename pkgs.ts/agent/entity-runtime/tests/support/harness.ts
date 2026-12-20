@@ -9,10 +9,14 @@ import { MockLanguageModelV3 } from 'ai/test';
 
 import { runAgent, type RunOptions } from '@diy-agent/agent';
 import type { Compactor } from '@diy-agent/agent';
-import type { Store } from '../../src/db';
+import type { ToolSet } from 'ai';
+import { JOURNAL_KINDS, type Store } from '../../src/db';
+import type { ChatToolsOptions } from '../../src/tool-host';
 import { openTestStore } from '../test-store';
 import { BotRuntime } from '../../src/bot-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
+import { buildWorkTools } from '../../../work-tools/src/index';
+import { ARTIFACT_KINDS } from '@diy-agent/work';
 import { devReviewPolicy, openLoopPolicy } from '@diy-agent/orchestrator';
 import type { AttachmentReader } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, Chat, ChatEvent } from '@diy-agent/agent';
@@ -78,6 +82,21 @@ export interface Harness {
     subscribe(listener: (event: ChatEvent) => void): () => void;
     /** 用同一个 sqlite 重建房间（等价于重启进程） */
     rebuild(): Harness;
+}
+
+/** 与 apps/diy2 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
+function buildHarnessTools(options: ChatToolsOptions): ToolSet {
+    const { onJournal, requirements, artifacts, ...generic } = options;
+    return {
+        ...buildChatTools(generic),
+        ...buildWorkTools({
+            ...(onJournal === undefined ? {} : { onJournal }),
+            journalKinds: JOURNAL_KINDS,
+            ...(requirements === undefined ? {} : { requirements }),
+            ...(artifacts === undefined ? {} : { artifacts }),
+            artifactKinds: ARTIFACT_KINDS,
+        }),
+    };
 }
 
 /** 夹具任务的编号：`tasks.number` 有 UNIQUE，多个房间要各占一个 */
@@ -289,7 +308,8 @@ export function makeChat(
         store,
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,
-        buildTools: buildChatTools,
+        // 通用工具（chat-tools）+ 域工具（work-tools）组装成一个 ToolSet（与 apps/diy2 一致）
+        buildTools: buildHarnessTools,
         // 与 apps/diy2 装配一致：工具与其停止条件一起注入（核心引擎不认 ask / loop_report 这些具体工具）
         stopWhen: chatToolsStopWhen,
         loopPolicies: { 'dev-review': devReviewPolicy, open: openLoopPolicy },

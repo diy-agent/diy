@@ -14,7 +14,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import type { BotPoster } from '@diy-agent/entity-runtime';
+import type { BotPoster } from '@diy-agent/agent-tools-contracts';
 
 /** 一个可投的目标 bot（工具描述里要列出来，模型才知道能发给谁） */
 /**

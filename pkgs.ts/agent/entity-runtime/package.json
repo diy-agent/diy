@@ -30,6 +30,7 @@
     "dependencies": {
         "@ai-sdk/openai-compatible": "^3.0.92",
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-tools-contracts": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/agent-runtime": "*",
         "@diy-agent/agents-chain": "*",

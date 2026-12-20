@@ -11,7 +11,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { CompressHost } from '@diy-agent/entity-runtime';
+import type { CompressHost } from '@diy-agent/agent-tools-contracts';
 
 /** 工具执行结果（宿主包过一层，把「没得压」也变成不报错的回执） */
 export function compressTool(host: CompressHost | undefined): ToolSet[string] | undefined {

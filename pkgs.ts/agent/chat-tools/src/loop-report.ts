@@ -10,7 +10,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import type { RunStopWhen } from '@diy-agent/agent';
-import type { LoopReportHost } from '@diy-agent/entity-runtime';
+import type { LoopReportHost } from '@diy-agent/agent-tools-contracts';
 
 /** 「本轮结果」的控制工具名 */
 export const LOOP_REPORT_TOOL = 'loop_report';
