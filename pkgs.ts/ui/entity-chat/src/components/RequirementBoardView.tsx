@@ -97,17 +97,28 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const editRequirement = (id: string): void => setEditingRequirement(id);
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
-    const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, saveBatch, saveRequirement } =
+    const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, removeNote, saveBatch, saveRequirement } =
         useRequirementBoard(chat.id);
-    const { batches } = useRequirementBatches(chat.id);
+    const { batches, reload: reloadBatches } = useRequirementBatches(chat.id);
+    /**
+     * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/意见完只 load() 了 board，
+     * 卡片读的 batches 要等 5 秒轮询（后台还会被节流）才变 —— 点了验收半天没反应。
+     */
+    const withReload = <T,>(action: Promise<T>): Promise<T> => {
+        void action.then(
+            () => reloadBatches(),
+            () => reloadBatches(),
+        );
+        return action;
+    };
     // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
     const { view: textView, error: textError } = useRequirementText(chat.id, source);
-    // 「源码」面板分两段：默认给库里那几行原样，切到「上下文」才看注入 system 的 requirements 节。
-    const [sourceTab, setSourceTab] = React.useState<'storage' | 'context'>('storage');
+    // 「源码」面板分三段：存储（库里几行原样）/ 任务（task.md 原文）/ 上下文（注入 system 的 YAML）
+    const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
     const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
     React.useEffect(() => {
-        if (!source || sourceTab !== 'storage') return;
+        if (!source || sourceTab === 'context') return;
         let alive = true;
         const load = (): void => {
             void diy2.requirements
@@ -186,6 +197,16 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                 </button>
                                 <button
                                     type="button"
+                                    onClick={() => setSourceTab('task')}
+                                    aria-current={sourceTab === 'task' ? 'true' : undefined}
+                                    className={`rounded-sm px-1.5 py-0.5 ${
+                                        sourceTab === 'task' ? 'bg-foreground/10 text-foreground' : 'hover:bg-muted'
+                                    }`}
+                                >
+                                    任务
+                                </button>
+                                <button
+                                    type="button"
                                     onClick={() => setSourceTab('context')}
                                     aria-current={sourceTab === 'context' ? 'true' : undefined}
                                     className={`rounded-sm px-1.5 py-0.5 ${
@@ -197,6 +218,8 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                             </span>
                             {sourceTab === 'storage' ? (
                                 <span>库里 work_requirements / work_batches 原样（不补缺省、不做投影）</span>
+                            ) : sourceTab === 'task' ? (
+                                <span>task.md 原文（YAML frontmatter + 正文，与任务目录里的导出文件同源）</span>
                             ) : (
                                 <span>注入 system 的 vars.batches / requirements 原文</span>
                             )}
@@ -205,8 +228,8 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     {textView.chars} 字 · ≈{tokens} tok
                                 </span>
                             )}
-                            {(sourceTab === 'storage' ? storageError : textError) !== null && (
-                                <span className="text-destructive">{sourceTab === 'storage' ? storageError : textError}</span>
+                            {(sourceTab === 'context' ? textError : storageError) !== null && (
+                                <span className="text-destructive">{sourceTab === 'context' ? textError : storageError}</span>
                             )}
                         </div>
                         {sourceTab === 'storage' ? (
@@ -222,6 +245,16 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                         2,
                                     )}
                                     empty="库里没有这两张表的行。"
+                                    height="min-h-0 flex-1"
+                                />
+                            )
+                        ) : sourceTab === 'task' ? (
+                            storage === null ? (
+                                <div className="text-muted-foreground">读取中…</div>
+                            ) : (
+                                <CodePane
+                                    text={storage.taskDoc ?? ''}
+                                    empty="还没有任务数据（task.md 未生成）。"
                                     height="min-h-0 flex-1"
                                 />
                             )
@@ -261,12 +294,13 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onEditRequirement={editRequirement}
                                     onEndEdit={() => setEditingRequirement(null)}
                                     onSaveRequirement={saveRequirement}
-                                    onAccept={() => void acceptBatch(batch.id)}
-                                    onClose={() => void closeBatch(batch.id)}
-                                    onRestore={() => void restoreBatch(batch.id)}
-                                    onAnnotate={(text) => annotate(batch.id, text)}
-                                    onResolveNote={(noteId) => resolveNote(batch.id, noteId)}
-                                    onSaveGit={(git) => saveBatch({ batch: batch.id, git })}
+                                    onAccept={() => void withReload(acceptBatch(batch.id))}
+                                    onClose={() => void withReload(closeBatch(batch.id))}
+                                    onRestore={() => void withReload(restoreBatch(batch.id))}
+                                    onAnnotate={(text) => withReload(annotate(batch.id, text))}
+                                    onResolveNote={(noteId) => withReload(resolveNote(batch.id, noteId))}
+                                    onRemoveNote={(noteId) => withReload(removeNote(batch.id, noteId))}
+                                    onSaveGit={(git) => withReload(saveBatch({ batch: batch.id, git }))}
                                 />
                             ))}
                         </div>
@@ -311,12 +345,13 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onEditRequirement={editRequirement}
                                                 onEndEdit={() => setEditingRequirement(null)}
                                                 onSaveRequirement={saveRequirement}
-                                                onAccept={() => void acceptBatch(item.id)}
-                                                onClose={() => void closeBatch(item.id)}
-                                                onRestore={() => void restoreBatch(item.id)}
-                                                onAnnotate={(text) => annotate(item.id, text)}
-                                                onResolveNote={(noteId) => resolveNote(item.id, noteId)}
-                                                onSaveGit={(git) => saveBatch({ batch: item.id, git })}
+                                                onAccept={() => void withReload(acceptBatch(item.id))}
+                                                onClose={() => void withReload(closeBatch(item.id))}
+                                                onRestore={() => void withReload(restoreBatch(item.id))}
+                                                onAnnotate={(text) => withReload(annotate(item.id, text))}
+                                                onResolveNote={(noteId) => withReload(resolveNote(item.id, noteId))}
+                                                onRemoveNote={(noteId) => withReload(removeNote(item.id, noteId))}
+                                                onSaveGit={(git) => withReload(saveBatch({ batch: item.id, git }))}
                                             />
                                         ))}
                                     </div>

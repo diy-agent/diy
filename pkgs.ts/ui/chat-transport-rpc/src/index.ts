@@ -319,12 +319,16 @@ export interface RequirementTextView {
     treeLines: number;
 }
 
-/** 库里那两张表的原始行（`requirements.storage`）—— 不加工，界面「存储」段直接摊开给人看 */
+/** 库里那几张表的原始行 + 任务文档（`requirements.storage`）—— 不加工，界面「存储 / 任务」段直接摊开给人看 */
 export interface RequirementStorageView {
     /** `work_requirements` 的行（每条需求一行，原样字段） */
     requirements: Array<Record<string, unknown>>;
     /** `work_batches` 的行（含已关闭的批） */
     batches: Array<Record<string, unknown>>;
+    /** `work_tasks` 的行（任务数据；没有 = null） */
+    task?: Record<string, unknown> | null;
+    /** `task.md` 原文（YAML frontmatter + 正文，与导出文件同源；空串 = 没有任务） */
+    taskDoc?: string;
 }
 
 /** 一条草稿（服务端 chats/drafts 的返回项） */
@@ -800,6 +804,9 @@ export class RpcChatClient implements ChatClient {
             this.call('batches.annotate', { id, batch, text }),
         resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.resolveNote', { id, batch, noteId }),
+        /** 删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+        removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
+            this.call('batches.removeNote', { id, batch, noteId }),
     };
 
     /**

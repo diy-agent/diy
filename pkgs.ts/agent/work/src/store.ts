@@ -726,6 +726,21 @@ export function createRequirementStore(db: DatabaseSync) {
         });
     };
 
+    /**
+     * 人删掉一条批注（2026-12-20 用户裁）：自己提的意见作废了（写错 / 不需要了）就删掉，
+     * 不再挡验收。只删这一条，批里其他内容不动。
+     */
+    const removeBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
+        const batch = batchOrThrow(taskId, batchId);
+        const note = batch.notes.find((item) => item.id === noteId);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        return writeBatch({
+            taskId,
+            id: batch.id,
+            notes: batch.notes.filter((item) => item.id !== noteId),
+        });
+    };
+
     const dropBatchRequirementRow = (taskId: string, requirementId: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
         if (!batch.requirements.includes(requirementId)) throw new Error(`${requirementId} 不在批 ${batch.id} 里`);
@@ -764,6 +779,7 @@ export function createRequirementStore(db: DatabaseSync) {
         annotateBatchNote: annotateBatchNoteRow,
         replyBatchNote: replyBatchNoteRow,
         resolveBatchNote: resolveBatchNoteRow,
+        removeBatchNote: removeBatchNoteRow,
         dropBatchRequirement: dropBatchRequirementRow,
     };
 }

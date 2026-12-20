@@ -147,6 +147,19 @@ describe('批次（work_batches）', () => {
         expect(result.closed).toEqual([u1]);
     });
 
+    it('批注可删：人删掉自己写的批注后不再挡验收；删不存在的报错', () => {
+        const store = setup();
+        const taskId = 'task:1';
+        const [u1] = seedRequirements(store, taskId, 1, 'done');
+        const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
+        store.annotateBatchNote(taskId, '写错了', batch.id);
+        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/批注/);
+        const after = store.removeBatchNote(taskId, 'n1', batch.id);
+        expect(after.notes).toEqual([]);
+        expect(store.acceptBatch(taskId, batch.id).batch.status).toBe('closed');
+        expect(() => store.removeBatchNote(taskId, 'n99', batch.id)).toThrow(/没有这条批注/);
+    });
+
     it('踢出：从 requirements 移走，那条自己没被关', () => {
         const store = setup();
         const taskId = 'task:1';

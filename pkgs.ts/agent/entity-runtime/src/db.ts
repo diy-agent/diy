@@ -521,6 +521,8 @@ export interface Store {
     replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord;
     /** 人收掉：`check → done`（收掉是人的动作） */
     resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
+    /** 人删掉一条批注（作废）：写错了 / 不需要了；删掉后不再挡验收 */
+    removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
     /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
     dropBatchRequirement(taskId: string, requirementId: string, batchId?: string): BatchRecord;
 
@@ -1116,6 +1118,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         annotateBatchNote: annotateBatchNoteRow,
         replyBatchNote: replyBatchNoteRow,
         resolveBatchNote: resolveBatchNoteRow,
+        removeBatchNote: removeBatchNoteRow,
         dropBatchRequirement: dropBatchRequirementRow,
     } = requirementStore;
     /**
@@ -3086,6 +3089,9 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         },
         resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
             return resolveBatchNoteRow(taskId, noteId, batchId);
+        },
+        removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord {
+            return removeBatchNoteRow(taskId, noteId, batchId);
         },
         dropBatchRequirement(taskId: string, requirementId: string, batchId?: string): BatchRecord {
             return dropBatchRequirementRow(taskId, requirementId, batchId);

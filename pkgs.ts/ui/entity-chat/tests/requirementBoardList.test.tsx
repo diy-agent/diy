@@ -27,6 +27,7 @@ vi.mock('../src/useRequirementBoard', () => ({
         restoreBatch: async () => true,
         annotate: async () => true,
         resolveNote: async () => true,
+        removeNote: async () => true,
         saveBatch: async () => true,
         saveRequirement: async () => true,
     }),
@@ -35,7 +36,7 @@ vi.mock('../src/useRequirementText', () => ({
     useRequirementText: () => ({ view: null, error: null }),
 }));
 vi.mock('../src/useRequirementBatches', () => ({
-    useRequirementBatches: () => ({ batches: batches.value, error: null }),
+    useRequirementBatches: () => ({ batches: batches.value, error: null, reload: () => undefined }),
 }));
 const { RequirementBoardView } = await import('../src/components/RequirementBoardView');
 
@@ -176,6 +177,8 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('意见没收');
         // 输入框默认收起（没有 textarea）
         expect(html).not.toContain('<textarea');
+        // 2026-12-20：未收掉的批注有删除按钮（作废了能自己删掉，不再挡验收）
+        expect(html).toContain('aria-label="删除意见"');
         // 意见区域在内部记录之前（内部记录放卡片最下面）
         expect(html).not.toContain('我的意见');
         expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
@@ -239,6 +242,7 @@ describe('批次中心（2026-12-16）', () => {
                 onRestore={noop}
                 onAnnotate={async () => true}
                 onResolveNote={async () => true}
+                onRemoveNote={async () => true}
                 onSaveGit={async () => true}
             />,
         );

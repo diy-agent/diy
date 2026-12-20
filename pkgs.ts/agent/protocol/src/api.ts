@@ -558,7 +558,8 @@ export const requirementsApi = RpcSchema.group({
          */
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
-         * 库里那几行**原样**：`work_requirements` + `work_batches`（含已关闭的批）。
+         * 库里那几行**原样**：`work_requirements` + `work_batches`（含已关闭的批）
+         * + 任务数据（`work_tasks` 行 + `task.md` 原文；界面「任务」tab 显示的就是它）。
          *
          * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
          * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
@@ -708,6 +709,15 @@ export const batchesApi = RpcSchema.group({
         }),
         /** 人收掉一条批注：`check → done` */
         resolveNote: RpcSchema.unary({
+            input: {
+                id: Id.describe('任务房间 id'),
+                batch: Id.describe('批号'),
+                noteId: Id.describe('批注 id'),
+            },
+            output: Any,
+        }),
+        /** 人删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+        removeNote: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
@@ -1080,9 +1090,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.restore': '恢复取消的批（重新打开）',
     'batches.annotate': '人写一条批注（对整批）：没收掉会挡住验收',
     'batches.resolveNote': '人收掉一条批注（复查通过）',
+    'batches.removeNote': '人删掉一条批注（作废：写错了 / 不需要了）：删掉后不再挡验收',
     'requirements.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'requirements.text': '账本的纯文本渲染（进提示词用）',
-    'requirements.storage': '库里那几行原样（work_requirements / work_batches），给人核对存储用',
+    'requirements.storage': '库里那几行原样（work_requirements / work_batches）+ task.md 原文，给人核对存储用',
     'requirements.setRequirement': '人改需求正文（只动 requirement 一格）',
     'requirements.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
     'requirements.batch.resolveNote': '人收掉一条批注（复查通过）',

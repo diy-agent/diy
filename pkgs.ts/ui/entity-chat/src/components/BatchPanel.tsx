@@ -21,7 +21,7 @@ import {
     CollapsibleTrigger,
     Textarea,
 } from '@diy-agent/ui-shadcn';
-import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil } from 'lucide-react';
+import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2 } from 'lucide-react';
 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
 
@@ -173,10 +173,12 @@ function BatchNotes({
     notes,
     onAnnotate,
     onResolveNote,
+    onRemoveNote,
 }: {
     notes: NonNullable<RequirementBatchView['notes']>;
     onAnnotate: (text: string) => Promise<boolean>;
     onResolveNote: (noteId: string) => Promise<boolean>;
+    onRemoveNote: (noteId: string) => Promise<boolean>;
 }): React.JSX.Element {
     // 2026-12-16 用户批注：输入框默认不显示 —— 只列已有意见；点「提意见」再开输入
     const [draftOpen, setDraftOpen] = React.useState(false);
@@ -253,6 +255,19 @@ function BatchNotes({
                                 className="shrink-0 text-muted-foreground"
                             >
                                 收掉
+                            </Button>
+                        )}
+                        {/* 2026-12-20 用户：自己提的意见作废了（写错 / 不需要）就删掉，不再挡验收 */}
+                        {!done && (
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => void onRemoveNote(note.id)}
+                                aria-label="删除意见"
+                                title="删除这条意见（作废；删掉后不再挡验收）"
+                                className="shrink-0 px-1 text-muted-foreground"
+                            >
+                                <Trash2 className="size-3.5" aria-hidden />
                             </Button>
                         )}
                     </div>
@@ -364,6 +379,8 @@ export interface BatchCardProps {
     onAnnotate: (text: string) => Promise<boolean>;
     /** 收掉一条批注（复查通过） */
     onResolveNote: (noteId: string) => Promise<boolean>;
+    /** 删掉一条批注（作废；删掉后不再挡验收） */
+    onRemoveNote: (noteId: string) => Promise<boolean>;
     /** 人改 git 现场（worktree / 分支 / PR） */
     onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
 }
@@ -391,6 +408,7 @@ export function BatchCard({
     onRestore,
     onAnnotate,
     onResolveNote,
+    onRemoveNote,
     onSaveGit,
 }: BatchCardProps): React.JSX.Element {
     const members = membersOf(batch, requirements);
@@ -594,7 +612,7 @@ export function BatchCard({
             )}
 
             {/* 人的意见（独立区域）：默认只列已有意见，点「提意见」才开输入框 */}
-            <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} />
+            <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} onRemoveNote={onRemoveNote} />
 
             {/* 内部记录：步骤 / 待办 / 做法 / 验收场景全折叠在这里（默认收起，放在卡片最下面） */}
             <div className="border-t border-border pt-2">

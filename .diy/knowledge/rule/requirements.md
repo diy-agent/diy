@@ -33,6 +33,7 @@ updated: 2026-12-20
 ## 勾选与验收（2026-12-17 用户：全 AI 负责）
 
 - **需求勾选只有 bot / AI 能做**：人界面**没有打勾 / 勾选按钮**；人只写意见（`notes`）和点「验收」。
+- 人写错的意见 / 作废的批注可以**删掉**（批注行上的删除按钮 / RPC `batches.removeNote`）：删掉后不再挡验收（2026-12-20）。
 - bot 没标 `done` = 人无法验收 = 活没交付；不要没标 `done` 就说「等你验收」。
 - 任何未关闭的批都能直接验收：需求全 done + 批注全收掉即可。
 
@@ -52,6 +53,11 @@ updated: 2026-12-20
 
 - `vars.batches`：**未关闭批次**的 **map**（key = 批号；`status` 是派生三态 `not_started` / `in_progress` / `awaiting_accept`）—— 每个批是一个动态单元（`batches['1']`），改哪批发哪一条增量。
 - `vars.requirements`：只剩 `counts`（open / done / closed）+ `hint`；全量需求在 `batches` 里。
+
+## 任务数据在哪看（2026-12-20）
+
+- 任务数据有两份：库里 `work_tasks` 行（真源） + 导出物 `<数据根>/tasks/<创建日>/<id>/task.md`（YAML frontmatter + 正文，每次保存重写；**改它会被覆盖**）。
+- 界面：需求视图的「源码」面板有三个 tab —— `存储`（work_requirements / work_batches 原样）/ `任务`（task.md 原文）/ `上下文`（注入 system 的 YAML）。
 
 ## 反例（写错格子）
 
