@@ -382,7 +382,7 @@ function ProviderDetail({
     const [removing, setRemoving] = React.useState(false);
 
     return (
-        <div className="mx-auto max-w-3xl px-5 py-4">
+        <div className="w-full px-5 py-4">
             <header className="flex items-start gap-3 border-b border-border pb-3">
                 <div className="min-w-0 flex-1">
                     <h2 className="truncate text-sm font-semibold">{provider.name}</h2>

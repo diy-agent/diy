@@ -2,7 +2,7 @@
 //
 // 当前聊天页（entity-chat）与 demo（agent-demo）共用这一份：
 //   · 点一下 → 弹出搜索表格 → 选一个 account@provider/model 写回；
-//   · 每行启用开关 / 全选全不选（可选 onToggleEnabled）；
+//   · 每行启用开关 / 全部启用·全部禁用（可选 onToggleEnabled）；
 //   · 列选择器 / 模态与能力切片过滤 / 排序 / 「显示禁用模型」开关。
 //
 // 表格本体 2026-12-20 抽到 `model-table.tsx`：工作台的「设置 → 模型」页用同一张表，

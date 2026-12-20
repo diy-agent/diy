@@ -618,7 +618,7 @@ export function ModelTable({
                             onClick={() => void applyEnabled(rows, true)}
                             className="rounded border border-border px-2 py-0.5 hover:bg-muted/60 disabled:opacity-40"
                         >
-                            全选
+                            全部启用
                         </button>
                         <button
                             type="button"
@@ -626,7 +626,7 @@ export function ModelTable({
                             onClick={() => void applyEnabled(rows, false)}
                             className="rounded border border-border px-2 py-0.5 hover:bg-muted/60 disabled:opacity-40"
                         >
-                            全不选
+                            全部禁用
                         </button>
                     </>
                 ) : null}
