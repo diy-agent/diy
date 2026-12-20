@@ -50,6 +50,9 @@
       "path": "pkgs.ts/agent/agent-protocol"
     },
     {
+      "path": "pkgs.ts/agent/agent-store"
+    },
+    {
       "path": "pkgs.ts/agent/agent-runtime"
     },
     {

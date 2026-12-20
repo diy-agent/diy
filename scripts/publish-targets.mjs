@@ -8,12 +8,8 @@
 // dist 发行形态），其余包只 `private: true` 留在仓内。
 export const PUBLISH_TARGETS = [
     'pkgs.ts/core/rpc',
-    'pkgs.ts/agent/session',
-    'pkgs.ts/agent/store-jsonl',
-    'pkgs.ts/ui/workbench',
     'pkgs.ts/model/catalog',
     'pkgs.ts/model/provider',
-    'pkgs.ts/agent/bot',
     'pkgs.ts/core/dev-paths',
 ];
 

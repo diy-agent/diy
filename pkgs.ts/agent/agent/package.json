@@ -10,6 +10,18 @@
         ".": {
             "types": "./src/index.ts",
             "default": "./src/index.ts"
+        },
+        "./output-store": {
+            "types": "./src/output-store.ts",
+            "default": "./src/output-store.ts"
+        },
+        "./session-journal": {
+            "types": "./src/session-journal.ts",
+            "default": "./src/session-journal.ts"
+        },
+        "./timeline-log": {
+            "types": "./src/timeline-log.ts",
+            "default": "./src/timeline-log.ts"
         }
     },
     "scripts": {

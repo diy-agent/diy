@@ -3,11 +3,13 @@
 // 对外四样：`createAgentRuntime`（装配）/ `createAgentRuntimeHandler`（HTTP + NDJSON，框架无关）/
 // `createSafeAgent`（安全模式 adapter）/ `createMemoryStore`（内存存储端口）。
 // 不依赖 React / apps / diy2 域（task/unit/artifact…）；wire 类型在 @diy-agent/agent-protocol。
+//
+// store 三件（AgentStore / createMemoryStore / createFileStore）已搬到 @diy-agent/agent-store；
+// 这里原样 re-export，quant 与 agent-demo 的 import 不用改。
 
 export * from './types';
 export * from './compact';
-export * from './memory-store';
-export * from './file-store';
+export * from '@diy-agent/agent-store';
 export * from './model-store';
 export * from './models';
 export * from './context';

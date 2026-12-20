@@ -17,6 +17,7 @@
     },
     "dependencies": {
         "@diy-agent/agent": "*",
+        "@diy-agent/agent-store": "*",
         "@diy-agent/agent-protocol": "*",
         "@diy-agent/context": "*",
         "@diy-agent/llm-provider": "*",

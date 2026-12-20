@@ -7,6 +7,7 @@
 import type { ToolSet } from 'ai';
 
 import type { ToolsHint } from '@diy-agent/agent';
+import type { AgentStore } from '@diy-agent/agent-store';
 import type { AgentContextSession } from './context';
 import type {
     AgentAuthor,
@@ -106,16 +107,6 @@ export interface AgentDefinition {
     contextSession?: (threadId: string) => AgentContextSession | undefined;
     /** 每轮现算的情境说明（自由文本） */
     note?: (ctx: AgentRequestContext) => string;
-}
-
-/** 存储端口（可选）：不传 = `createMemoryStore()`（进程内、退即失） */
-export interface AgentStore {
-    load(threadId: string): Promise<AgentSnapshot>;
-    append(threadId: string, items: readonly AgentItem[]): Promise<void>;
-    saveState?(threadId: string, state: Record<string, unknown>): Promise<void>;
-    /** 整列替换该线程的 items（压缩折叠后写回；不实现 = 不支持压缩） */
-    replace?(threadId: string, items: readonly AgentItem[]): Promise<void>;
-    delete?(threadId: string): Promise<void>;
 }
 
 export interface AgentRuntimeOptions {

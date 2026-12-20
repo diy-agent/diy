@@ -1,0 +1,24 @@
+{
+    "name": "@diy-agent/agent-store",
+    "version": "0.0.1",
+    "private": true,
+    "description": "agent 存储端口与策略：AgentStore 接口 + memory / file 实现（不依赖 runtime / 域 / 工具）",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "scripts": {
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/agent-protocol": "*"
+    },
+    "devDependencies": {
+        "vitest": "^4.1.10"
+    }
+}
