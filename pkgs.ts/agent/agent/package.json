@@ -22,6 +22,10 @@
         "./timeline-log": {
             "types": "./src/timeline-log.ts",
             "default": "./src/timeline-log.ts"
+        },
+        "./case-capture": {
+            "types": "./src/case-capture.ts",
+            "default": "./src/case-capture.ts"
         }
     },
     "scripts": {

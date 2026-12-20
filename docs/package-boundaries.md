@@ -111,7 +111,7 @@ node scripts/check-renderer-boundary.mjs --self-test
 
 | 包 | 经由 → node/electron |
 |---|---|
-| `@diy-agent/agent` | `output-store` → `node:fs` |
+| `@diy-agent/agent` | `model/runtime` → `node:dns`（IO 已拆子路径，`.` 不再连带 `node:fs`） |
 | `@diy-agent/agent-runtime` | `model/runtime` → `node:dns` |
 | `@diy-agent/agent-store` | `file-store` → `node:fs` |
 | `@diy-agent/agents-chain` | `index` → `node:fs` |
@@ -132,12 +132,12 @@ node scripts/check-renderer-boundary.mjs --self-test
 | `@diy-agent/tools` | `file-edit` → `node:fs` |
 | `@diy-agent/traffic` | `index` → `node:fs` |
 
-### ✅ barrel 安全（纯数据 / 纯函数）—— 23 个
+### ✅ barrel 安全（纯数据 / 纯函数）—— 25 个
 
-`a2ui` `agent-client` `agent-protocol` `agent-ui` `agent-ui-shadcn` `chat-core`
-`chat-transport-rpc` `compaction` `context` `cost-monitor` `entity-chat` `facts` `jobs`
-`llm-provider` `orchestrator` `protocol` `rpc` `template` `test-llm` `time` `ui-shadcn`
-`work` `workbench-shell`（均为 `@diy-agent/` 前缀）
+`a2ui` `agent-client` `agent-protocol` `agent-tools-contracts` `agent-ui` `agent-ui-shadcn`
+`chat-core` `chat-transport-rpc` `compaction` `context` `cost-monitor` `entity-chat` `facts`
+`jobs` `llm-provider` `orchestrator` `protocol` `rpc` `template` `test-llm` `time` `ui-shadcn`
+`work` `work-tools` `workbench-shell`（均为 `@diy-agent/` 前缀）
 
 > `@diy-agent/rpc` 是安全的 —— 它虽然有 `./http` `./ws` `./electron` 子路径，
 > 但 `index.ts` **不导出它们**。这正是「子路径隔离」的正确示范。
@@ -155,10 +155,12 @@ node scripts/check-renderer-boundary.mjs --self-test
 
 ### 真实的待办
 
-- [ ] 危险清单里**非本职带 Node** 的包（如 `@diy-agent/agent` 的 `output-store` /
-      `session-journal` / `timeline-log`）：拆子路径出口已在 `@diy-agent/agent` 的
-      `package.json` `exports` 里加上（`./output-store` 等）；`. ` 入口仍 re-export 给存量消费者，
-      彻底摘除要等 consumer（`entity-runtime` / `apps/diy2`）改走子路径
+- [x] `@diy-agent/agent` 的 IO 模块已拆子路径（2026-12-20 u2 后半）：`./output-store` /
+      `./session-journal` / `./timeline-log` / `./case-capture`，`. ` 入口不再导出它们，
+      consumer（`entity-runtime` / `apps/diy2`）已迁走；`case-capture` 改由
+      `RunOptions.onFailureCase` 注入（agent.ts 不静态引它）；`llm-content` 去 node（纯 JS sha256 +
+      TextEncoder）。`. ` 入口现在**不再连带 `node:fs`**——它仍在危险清单只因为引
+      `@diy-agent/model-runtime`（`node:dns`），不在本批范围
 - [ ] 其余包：确认 renderer 侧确实走了子路径（当前主检查 ✓，清单的作用是**防未来误用**）
 
 ### `model-catalog` 的情况

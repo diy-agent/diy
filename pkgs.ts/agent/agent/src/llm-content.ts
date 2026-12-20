@@ -10,7 +10,7 @@
 //   那套算法（三段切分 / 指纹 / system 按小节切 / 每条 80 字预览）是他们的，本文件**复用思路**
 //   但修了他们两个已知缺陷：
 //     1. 他们的 `bytes` 是 `.length`（UTF-16 code unit），中文会低估约 3 倍 —— 这里一律
-//        `Buffer.byteLength(text, 'utf8')`，键名保留 `*_bytes` 就是真字节；
+//        utf8 真字节（`TextEncoder` 编码长度），键名保留 `*_bytes` 就是真字节；
 //     2. 他们的 `tools[].name` 取 `tool.name` 恒空（ai-sdk 请求体是数组，名字在
 //        `tools[i].function.name`）—— 这里按 schema 挖。
 //   落点也不同：他们落会话日志（`diy2.chat.requests`，2026-12-11 已下线），这里落 span 属性 ——
@@ -21,8 +21,20 @@
 //   · **开关关 = 完全不抓**（连 JSON 都不解析）：production 缺省关，不开就不该有开销；
 //   · 属性值只能是 JSON **字符串**（OTel 的属性不支持对象数组），这是 semconv 的规定形状。
 
-import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from './sha256';
+
+/** UTF-8 真字节数（不依赖 node:buffer —— 本模块在 `@diy-agent/agent` 的 `.` 入口里可达） */
+const UTF8 = new TextEncoder();
+function byteLengthOf(text: string): number {
+    return UTF8.encode(text).length;
+}
+function byteLengthOfJson(value: unknown): number {
+    try {
+        return byteLengthOf(JSON.stringify(value) ?? '');
+    } catch {
+        return 0;
+    }
+}
 
 /** 每条消息正文最多带多少字；可用 `DIY2_OTEL_CONTENT_MAX_CHARS` 覆盖 */
 const DEFAULT_MAX_CHARS = 4000;
@@ -155,7 +167,7 @@ export interface RequestDigest {
 
 /** UTF-8 真字节 + 字符数（两个数一起给，免得再有人把 `.length` 当字节用） */
 function measure(text: string): SegmentFacts {
-    return { bytes: Buffer.byteLength(text, 'utf8'), chars: text.length };
+    return { bytes: byteLengthOf(text), chars: text.length };
 }
 
 /** 任意值 → 文本（字符串原样，其余 JSON）；序列化不了就给空串（观测不许抛） */
@@ -176,7 +188,7 @@ function previewOf(value: unknown): string {
 
 /** 短指纹（12 位）：判「这段变没变」比存两份全文便宜两个数量级 */
 export function fingerprint(text: string): string {
-    return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 12);
+    return sha256Hex(text).slice(0, 12);
 }
 
 /**
@@ -328,7 +340,7 @@ export function digestRequest(input: RequestDigestInput, plan: ContentCapturePla
     const systemText = input.system ?? '';
     const messagesText = textOf(input.messages);
     const tools = toolsFactsOf(input.tools);
-    const totalBytes = Buffer.byteLength(systemText, 'utf8') + Buffer.byteLength(messagesText, 'utf8') + tools.bytes;
+    const totalBytes = byteLengthOf(systemText) + byteLengthOf(messagesText) + tools.bytes;
 
     const composition: RequestComposition = {
         system: { ...measure(systemText), chunks: chunkCountOfSystem(systemText), hash: fingerprint(systemText) },
@@ -370,7 +382,7 @@ export function digestRequest(input: RequestDigestInput, plan: ContentCapturePla
 function fittedSystemOf(systemText: string, plan: ContentCapturePlan): string | undefined {
     if (systemText.trim() === '') return undefined;
     const budget = Math.max(1024, Math.floor(plan.maxBytes / 2));
-    const bytes = Buffer.byteLength(systemText, 'utf8');
+    const bytes = byteLengthOf(systemText);
     if (bytes <= budget) return systemText;
     // 按字节比例粗切，再用 clipToBytes 复验（它保证严格收敛，见函数头）
     const cut = Math.max(1, Math.floor((systemText.length * budget) / bytes));
@@ -458,7 +470,7 @@ function shrinkOne(message: Record<string, unknown>, budget: number): Record<str
 
 function bytesOfJson(value: unknown): number {
     try {
-        return Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
+        return byteLengthOfJson(value);
     } catch {
         return 0;
     }
@@ -498,11 +510,11 @@ function clipToBytes(text: string, budget: number): string {
     let kept = text.length;
     for (;;) {
         const suffix = truncSuffix(text.length - kept);
-        const available = budget - Buffer.byteLength(suffix, 'utf8');
+        const available = budget - byteLengthOf(suffix);
         // 连后缀都放不下 ⇒ 一个字也不带（宁缺勿超：span 属性超预算是要花钱的）
         if (available <= 0) return '';
         const head = text.slice(0, kept);
-        const headBytes = Buffer.byteLength(head, 'utf8');
+        const headBytes = byteLengthOf(head);
         if (headBytes <= available) return kept === text.length ? text : `${head}${suffix}`;
         // 按字节比例缩，但**至少减 1 个字** ⇒ `kept` 严格递减 ⇒ 循环一定退出
         // （原来的 bug 就是没有这条不变量：缩完长度不变，于是永远在原地转）

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { TimelineLog, toMessage } from '@diy-agent/agent';
+import { TimelineLog, toMessage } from '@diy-agent/agent/timeline-log';
 import type { Author } from '@diy-agent/agent';
 
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#999', role: 'human' };

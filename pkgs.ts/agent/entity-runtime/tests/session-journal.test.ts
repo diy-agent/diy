@@ -20,7 +20,7 @@ import {
     repairDanglingToolCalls,
     replayJournal,
     sessionJournalPath,
-} from '@diy-agent/agent';
+} from '@diy-agent/agent/session-journal';
 
 const dirs: string[] = [];
 

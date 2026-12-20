@@ -18,7 +18,7 @@ import path from 'node:path';
 
 import { capToolOutput, markBashTruncated, TOOL_OUTPUT_POLICY, TOOL_OUTPUT_POLICY_KEEP_LINES } from '@diy-agent/tools';
 
-import { safeName, toolOutputRelPath } from '@diy-agent/agent';
+import { safeName, toolOutputRelPath } from '@diy-agent/agent/output-store';
 
 /** 旧目录（`<home>/toolout`）：没有房间上下文时的兜底；新落位统一走 `runs/tool/…` */
 export function toolOutDir(home: string | undefined): string | undefined {

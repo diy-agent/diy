@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Item } from '@diy-agent/protocol';
 
 import { openTestStore } from './test-store';
-import { OUTPUT_OFFLOAD_BYTES } from '@diy-agent/agent';
+import { OUTPUT_OFFLOAD_BYTES } from '@diy-agent/agent/output-store';
 import { offloadExistingToolOutputs, toolOutputOffloadPlan } from '../src/offload-existing';
 
 let roots: string[] = [];

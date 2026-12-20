@@ -71,10 +71,11 @@ import {
 } from '@diy-agent/agent';
 import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
 import { sourceOf } from '@diy-agent/agent';
-import { effectiveModelKeyOf, effectiveVisionModelKeyOf, parseModelKey } from '@diy-agent/model-runtime';
-import { TimelineLog, type TimelineEntry } from '@diy-agent/agent';
+import { effectiveModelKeyOf, effectiveVisionModelKeyOf, modelHome, parseModelKey } from '@diy-agent/model-runtime';
+import { captureCase } from '@diy-agent/agent/case-capture';
+import { TimelineLog, type TimelineEntry } from '@diy-agent/agent/timeline-log';
 import type { AttachmentPathOf, AttachmentReader } from '@diy-agent/agent';
-import type { TurnUsageTotal } from '@diy-agent/agent';
+import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
@@ -91,9 +92,10 @@ import { WhileOrchestrator, type LoopPolicy, type LoopResult } from '@diy-agent/
 import { createToolOutputCapper } from './tool-output';
 import { type RequirementsContextSource } from '@diy-agent/work';
 import { jobNoticeOf, jobOwnerOf, type JobOwner } from './jobs';
-import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent';
+import { createOutputStore, TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import type { JobDoneEvent, RunRegistry } from '@diy-agent/jobs/node';
-import type { CompactEvent, SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent';
+import type { CompactEvent } from '@diy-agent/agent';
+import type { SegmentResetKind, SegmentResetRecord } from '@diy-agent/agent/session-journal';
 import {
     TurnEngine,
     type CompactOptions,
@@ -2624,6 +2626,10 @@ export class BotRuntime {
             allocateTurn: () => this.newTurn(bot.id),
             ...(saved === undefined ? {} : { seed: () => saved }),
             journal,
+            // 失败轮留 case（`agent.ts` 不再静态引 case-capture，由宿主注入）；写点在这里
+            onFailureCase: (captured) => {
+                captureCase(modelHome(), captured);
+            },
             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
             // 续跑：同一个 turnId 崩溃前已经花掉的量（journal 里那些 `usage` 记录还在）。
             // 不叠加的话，recover 重投会把结算行 upsert 成「只剩续跑这次」，旧钱只活在 journal 里。

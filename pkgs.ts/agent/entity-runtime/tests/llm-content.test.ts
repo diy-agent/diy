@@ -290,6 +290,8 @@ describe('辅助：指纹与小节切分', () => {
         expect(fingerprint('abc')).toBe(fingerprint('abc'));
         expect(fingerprint('abc')).not.toBe(fingerprint('abd'));
         expect(fingerprint('abc')).toHaveLength(12);
+        // 锁算法：与旧 node:crypto 的 sha256('abc') 前缀一致（纯 JS 替身不许换口径）
+        expect(fingerprint('abc')).toBe('ba7816bf8f01');
     });
 
     it('system 按 markdown 标题 / 加粗行切小节', () => {

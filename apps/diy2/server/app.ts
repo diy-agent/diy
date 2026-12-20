@@ -100,7 +100,8 @@ import {
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
-import { DEFAULT_BUDGET, TOOL_RESULT_OFFLOAD_CHARS, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
+import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
+import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
 import { ARTIFACT_KINDS, batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
 import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';

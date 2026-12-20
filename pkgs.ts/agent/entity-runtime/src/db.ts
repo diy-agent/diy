@@ -46,13 +46,13 @@ export type {
     RequirementTodo,
 } from '@diy-agent/work/store';
 export { REQUIREMENT_STATUSES } from '@diy-agent/work/store';
+import { safeName } from '@diy-agent/agent/output-store';
 import {
     collapseChatPrefixedJournal,
     forEachSessionSnapshot,
-    safeName,
     renameSessionJournalFile,
     renameSessionJournalInChat,
-} from '@diy-agent/agent';
+} from '@diy-agent/agent/session-journal';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 import { instrumentDb, type DbTracingOptions } from './db-tracing';
@@ -67,7 +67,7 @@ import {
     readBotSessionState,
     writeBotSessionState,
 } from './session-journal-table';
-import type { JournalSnapshot } from '@diy-agent/agent';
+import type { JournalSnapshot } from '@diy-agent/agent/session-journal';
 import {
     attachArtifact as attachArtifactInDb,
     dropArtifact as dropArtifactInDb,
@@ -80,7 +80,7 @@ import {
 import { isLinkKind, newEntityId } from './id';
 import { extractItemText, extractSessionText } from './history-text';
 import { reindexHistorySearch } from './history';
-import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent';
+import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent/timeline-log';
 import {
     cleanupLegacySnapshots,
     createSessionJournal,
@@ -91,7 +91,7 @@ import {
     sessionJournalPath,
     verifySessionStorage,
     type SessionLog,
-} from '@diy-agent/agent';
+} from '@diy-agent/agent/session-journal';
 import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
 import {
     PLACEHOLDER_MODEL_KEY,
@@ -103,7 +103,7 @@ import {
 } from '@diy-agent/migration';
 
 import { offloadExistingToolOutputs } from './offload-existing';
-import { removeChatOutputs } from '@diy-agent/agent';
+import { removeChatOutputs } from '@diy-agent/agent/output-store';
 import { describeFindings, verifyDatabase } from './verify-migrations';
 import type { MigrationReporter, MigrationRuntime } from '@diy-agent/migration';
 

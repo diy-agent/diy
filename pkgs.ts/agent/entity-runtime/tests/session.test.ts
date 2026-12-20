@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '@diy-agent/agent';
-import type { TimelineEntry } from '@diy-agent/agent';
+import type { TimelineEntry } from '@diy-agent/agent/timeline-log';
 import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '@diy-agent/agent';
 

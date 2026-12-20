@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { renameSessionJournals } from '@diy-agent/agent';
+import { renameSessionJournals } from '@diy-agent/agent/session-journal';
 
 let root: string | undefined;
 afterEach(() => {

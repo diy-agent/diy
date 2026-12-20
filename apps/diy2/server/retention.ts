@@ -25,7 +25,7 @@ import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
-import { safeName } from '@diy-agent/agent';
+import { safeName } from '@diy-agent/agent/output-store';
 import { pruneExecutionContentChunked, type ExecutionRetentionResult } from '@diy-agent/entity-runtime';
 
 /** 缺省保留 7 天（与投递正文同一个量级：排查窗口通常就是「这几天」） */
