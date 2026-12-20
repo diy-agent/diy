@@ -43,6 +43,15 @@ export interface MigrationRuntime {
      */
     importSessionsState(): { bots: number };
     log(message: string): void;
+    /**
+     * 历史检索索引的**迁移期重算**（2026-12-20，批 21 / 130）：把三张源表里 `search_text IS NULL` 的行
+     * 用抽取器算一遍（抽取器真源在 entity-runtime，迁移包不复制一份）。
+     *
+     * 为什么放 runtime：这是数据移植 —— 128 建 schema、130 在迁移里一次填完（不再靠启动后台回填，
+     * 那条路曾把事件循环卡到 800–1200ms 并让 diy 整体卡顿，见 #卡了 报告）。
+     * 实现在 entity-runtime/db.ts：复用 history-text.ts 的 extractItemText / extractSessionText。
+     */
+    reindexHistorySearch?(): { chat: number; session: number; journal: number };
     /** 长步骤上报子进度（迁移器在每次 up 前挂上，跑完摘掉） */
     progress?(done: number, total: number): void;
     /**

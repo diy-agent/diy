@@ -185,6 +185,65 @@ const CHECKS: Check[] = [
         sql: "SELECT COUNT(*) AS n FROM work_tasks WHERE status NOT IN ('open','closed')",
         detail: "任务状态不是 open / closed（历史三态见 040-task-status-two-states）",
     },
+    {
+        /*
+         * 2026-12-20（批 21 u37）：历史检索索引（128/129）的迁移后自检 —— 「步骤 done」不等于数据填了。
+         *
+         * 128 当年只建 schema，`search_text` 的回填被推给启动后台（自检没有对应项 —— 这就是
+         * 「schema 到了、数据没填，照样记 done」的假 done 漏网模式）；后台回填已删（130），
+         * 写入路径自带 `search_text`。这三条挡住 NULL 行（漏填 / 绕过写入路径直插）。
+         *
+         * 查询走 129 的 `WHERE search_text IS NULL` 部分索引（空索引）—— O(1)，不会变成全表扫。
+         */
+        id: 'history-search-text-missing-chat',
+        level: 'error',
+        table: 'chat_entries',
+        sql: 'SELECT COUNT(*) AS n FROM chat_entries WHERE search_text IS NULL',
+        detail: 'chat_entries.search_text 有 NULL 行（历史检索索引没填：回填已删，写入路径该现算）',
+    },
+    {
+        id: 'history-search-text-missing-session',
+        level: 'error',
+        table: 'agent_session_messages',
+        sql: 'SELECT COUNT(*) AS n FROM agent_session_messages WHERE search_text IS NULL',
+        detail: 'agent_session_messages.search_text 有 NULL 行（历史检索索引没填）',
+    },
+    {
+        id: 'history-search-text-missing-journal',
+        level: 'error',
+        table: 'work_journal',
+        sql: 'SELECT COUNT(*) AS n FROM work_journal WHERE search_text IS NULL',
+        detail: 'work_journal.search_text 有 NULL 行（历史检索索引没填）',
+    },
+    {
+        /* FTS 虚表 ↔ 源表对齐：触发器同步（INSERT / UPDATE search_text / DELETE）失步时行数对不上 */
+        id: 'history-fts-count-mismatch-chat',
+        level: 'error',
+        table: 'chat_entries_fts',
+        sql: 'SELECT ABS((SELECT COUNT(*) FROM chat_entries) - (SELECT COUNT(*) FROM chat_entries_fts)) AS n',
+        detail: 'chat_entries 与 chat_entries_fts 行数不一致（FTS 触发器没同步：缺行或孤儿行）',
+    },
+    {
+        id: 'history-fts-count-mismatch-session',
+        level: 'error',
+        table: 'agent_session_messages_fts',
+        sql: 'SELECT ABS((SELECT COUNT(*) FROM agent_session_messages) - (SELECT COUNT(*) FROM agent_session_messages_fts)) AS n',
+        detail: 'agent_session_messages 与 agent_session_messages_fts 行数不一致（FTS 触发器没同步）',
+    },
+    {
+        id: 'history-fts-count-mismatch-journal',
+        level: 'error',
+        table: 'work_journal_fts',
+        sql: 'SELECT ABS((SELECT COUNT(*) FROM work_journal) - (SELECT COUNT(*) FROM work_journal_fts)) AS n',
+        detail: 'work_journal 与 work_journal_fts 行数不一致（FTS 触发器没同步）',
+    },
+    {
+        id: 'history-index-state-stale',
+        level: 'error',
+        table: 'history_index_state',
+        sql: "SELECT COUNT(*) AS n FROM history_index_state WHERE state <> 'indexed'",
+        detail: 'history_index_state 还有 pending / partial / failed 行（回填已删（130），状态该全为 indexed）',
+    },
 ];
 
 /**

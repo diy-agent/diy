@@ -38,7 +38,13 @@ function rollbackChatEntriesColumns(db: DatabaseSync): void {
     for (const name of [
         'chat_entries_chat_seq', 'chat_entries_chat_at', 'chat_entries_author_seq', 'chat_entries_chat_role',
         'chat_entries_fact_owner_seq', 'chat_entries_interrupted', 'chat_entries_item_id',
+        // 128 / 129 后加的（建在 type / turn / search_text 上；不先删就 DROP COLUMN 不了）
+        'chat_entries_chat_type_seq', 'chat_entries_chat_turn_seq', 'chat_entries_search_null',
     ]) db.exec(`DROP INDEX IF EXISTS ${name}`);
+    // 128 的 FTS 触发器引用 new.type / new.turn —— 不先拆掉，DROP COLUMN 会被它们卡住
+    for (const name of ['chat_entries_fts_ai', 'chat_entries_fts_au', 'chat_entries_fts_ad']) {
+        db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+    }
     for (const col of ['item_id', 'type', 'scope', 'status', 'turn', 'turn_id', 'author_id', 'author_role']) {
         db.exec(`ALTER TABLE chat_entries DROP COLUMN ${col}`);
     }
@@ -66,6 +72,35 @@ function rollbackChatColumnNames(db: DatabaseSync): void {
     if (has('work_journal') && colsOf('work_journal').has('chat_id')) {
         db.exec('ALTER TABLE work_journal RENAME COLUMN chat_id TO bot_id');
     }
+}
+
+/** 128/129/130 的逆操作（测试专用）：把历史检索索引摆回 128 之前（同 migration.test.ts） */
+function rollbackHistoryIndex(db: DatabaseSync): void {
+    const hasTable = (name: string): boolean =>
+        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+    const colsOf = (table: string): Set<string> =>
+        new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    for (const name of [
+        'chat_entries_fts_ai', 'chat_entries_fts_au', 'chat_entries_fts_ad',
+        'agent_session_messages_fts_ai', 'agent_session_messages_fts_au', 'agent_session_messages_fts_ad',
+        'work_journal_fts_ai', 'work_journal_fts_au', 'work_journal_fts_ad',
+    ]) {
+        db.exec(`DROP TRIGGER IF EXISTS ${name}`);
+    }
+    for (const name of ['chat_entries_fts', 'agent_session_messages_fts', 'work_journal_fts']) {
+        db.exec(`DROP TABLE IF EXISTS ${name}`);
+    }
+    for (const name of [
+        'chat_entries_search_null', 'agent_session_messages_search_null', 'work_journal_search_null',
+        'chat_entries_chat_type_seq', 'chat_entries_chat_turn_seq', 'agent_session_messages_bot_turn',
+    ]) {
+        db.exec(`DROP INDEX IF EXISTS ${name}`);
+    }
+    for (const table of ['chat_entries', 'agent_session_messages', 'work_journal']) {
+        if (hasTable(table) && colsOf(table).has('search_text')) db.exec(`ALTER TABLE ${table} DROP COLUMN search_text`);
+    }
+    db.exec('DROP TABLE IF EXISTS history_index_state');
+    db.exec('DROP TABLE IF EXISTS history_relations');
 }
 
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
@@ -96,7 +131,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename')").run();
+    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup')").run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
         db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO unit_id');
@@ -113,6 +148,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
     }
     rollbackChatEntriesColumns(db);
     rollbackChatColumnNames(db);
+    rollbackHistoryIndex(db);
     if (has('agent_session_state')) {
         const cols = new Set(
             (db.prepare('PRAGMA table_info(agent_session_state)').all() as Array<{ name: string }>).map((c) => c.name),

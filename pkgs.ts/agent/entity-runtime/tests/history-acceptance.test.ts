@@ -5,7 +5,6 @@
 // 量化口径（RFC §14）：普通查询 ≤2 次工具调用、复杂还原 ≤5 次、首屏 ≤6 KB、分页/截断不丢内容。
 import { describe, expect, it } from 'vitest';
 import {
-    backfillHistorySearch,
     buildRef,
     historyGet,
     historyOverview,
@@ -49,7 +48,6 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史检索入口', status: 'open' });
         store.appendItem(chatId, chatItem('u-1', 1000, '我们讨论一下历史查找用什么接口', { turn: 1 }) as never);
         store.appendJournal(chatId, { kind: 'decision', text: '定了：用 history 域统一入口，先 search 再 get', requirement: req.id });
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         let calls = 0;
         const found = historySearch(store.db, { q: 'history 域统一入口', filters: { chatId } });
@@ -177,32 +175,13 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑧ 索引未完成：无结果时 coverage 说清「没找着还是没覆盖」，不静默说没有', () => {
+    it('⑧ coverage 如实报：查了哪些源 / 索引状态 / 是否完整（无结果不等于不存在）', () => {
         const store = openTestStore(':memory:');
-        store.db
-            .prepare(
-                'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, author_role, at, item) VALUES (?,?,?,?,?,?,?,?,?)',
-            )
-            .run(
-                'task-a8',
-                'old-1',
-                'chat',
-                'chat',
-                'done',
-                1,
-                'human',
-                1000,
-                JSON.stringify(chatItem('old-1', 1000, '没回填的老行 关键词甲乙')),
-            );
-        const res = historySearch(store.db, { q: '关键词甲乙', filters: { chatId: 'task-a8' } });
+        const res = historySearch(store.db, { q: '根本没有的词', filters: { chatId: 'task-a8' } });
         expect(res.results).toEqual([]);
-        expect(res.coverage.complete).toBe(false);
-        expect(res.coverage.indexStatus['chat']).not.toBe('indexed');
-
-        backfillHistorySearch(store.db, { maxRows: 100 });
-        const after = historySearch(store.db, { q: '关键词甲乙', filters: { chatId: 'task-a8' } });
-        expect(after.results).toHaveLength(1);
-        expect(after.coverage.complete).toBe(true);
+        expect(res.coverage.indexStatus['chat']).toBe('indexed');
+        expect(res.coverage.complete).toBe(true);
+        expect(res.coverage.sourcesQueried.length).toBeGreaterThan(0);
         store.db.close();
     });
 
@@ -219,7 +198,6 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db
             .prepare('UPDATE agent_session_messages SET retired_at = ? WHERE bot_id = ? AND turn <= 2')
             .run(5000, botId);
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         const noteRows = historySearch(store.db, { scope: ['memory'], filters: { agentId: botId } }).results;
         const note = noteRows.find((r) => r.type === 'summary')!;
@@ -238,7 +216,6 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         const req = store.saveRequirement({ taskId: chatId, requirement: '路由口径', status: 'open' });
         store.appendJournal(chatId, { kind: 'decision', text: '旧口径：一律先查账本', requirement: req.id });
         store.appendJournal(chatId, { kind: 'decision', text: '新口径：按问题类型选域', requirement: req.id });
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, requirementId: req.id } }).results;
         const oldOne = rows.find((r) => r.snippet.includes('旧口径'))!;

@@ -109,8 +109,6 @@ export {
     type TurnRequestsQuery,
 } from './turn-requests';
 export {
-    backfillHistorySearch,
-    backfillHistorySearchAll,
     buildRef,
     describeRef,
     HISTORY_REF_PREFIX,
@@ -122,8 +120,6 @@ export {
     historySearch,
     historySessionHistory,
     parseRef,
-    type BackfillOptions,
-    type BackfillResult,
     type HistoryAdapterQuery,
     type HistoryAdapterStatus,
     type HistoryBudget,

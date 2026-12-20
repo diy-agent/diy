@@ -81,7 +81,6 @@ import { buildIdentityOf } from './version';
 import { openLog } from './log';
 
 import {
-    backfillHistorySearch,
     BotRuntime,
     createBotRuntimeAgentAdapter,
     createBotRuntimeAgentStore,
@@ -347,70 +346,6 @@ let maintenanceScheduler: MaintenanceScheduler | undefined;
 const WORKER_MAINTENANCE_JOB_IDS = ['retention-content-sweep'] as const;
 /** 目录快照定时刷新（./models-dev）：关服时停 */
 let stopSnapshotRefresh: (() => void) | undefined;
-/** 历史索引回填（批 8 / u36）：老行 `search_text IS NULL` 后台分批补齐；关服时停 */
-let stopHistoryBackfill: (() => void) | undefined;
-
-/**
- * 历史索引回填（批 8 / u36；过载修复 u48）：迁移加的是派生列 + FTS；老行的 `search_text` 还是 NULL，
- * 这里后台分批补（每次 `maxRows` 行/源表、跨三张源表），`done` 就停，期间让出事件循环。
- *
- * 为什么不在迁移里填：抽取器的真源在 entity-runtime（`history-text.ts`），迁移包不该复制一份；
- * 为什么后台：超大库（实测 1.4 万条 chat_entries）一次性做会卡启动。
- *
- * 过载修复（2026-12-20 #卡了 报告）：
- *   · 每 tick 限时 10ms（`timeBudgetMs`）—— 到点就收手，不再一 tick 卡 900ms
- *     （实测每行 UPDATE + FTS 触发器 ~0.3–0.8ms，加上一次事务 COMMIT 的 fsync ~5–10ms，整 tick 典型 ~20ms）；
- *   · tick 间隔 150ms（之前 60ms，事件循环 90% 被占）；
- *   · 撞写锁等失败**带退避重试**（150ms → ×2 → 上限 30s，成功一次复位），不再一失败就永久停。
- */
-function startHistoryBackfill(db: Parameters<typeof backfillHistorySearch>[0]): () => void {
-    const BASE_DELAY_MS = 150;
-    const MAX_BACKOFF_MS = 30_000;
-    const TICK_BUDGET_MS = 10;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let delay = BASE_DELAY_MS;
-    let failures = 0;
-    const totals = { chat: 0, session: 0, journal: 0 };
-    const schedule = (ms: number): void => {
-        if (stopped) return;
-        timer = setTimeout(tick, ms);
-        timer.unref?.();
-    };
-    const tick = (): void => {
-        if (stopped) return;
-        try {
-            const result = backfillHistorySearch(db, { maxRows: 500, timeBudgetMs: TICK_BUDGET_MS });
-            totals.chat += result.chatProcessed;
-            totals.session += result.sessionProcessed;
-            totals.journal += result.journalProcessed;
-            failures = 0;
-            delay = BASE_DELAY_MS;
-            if (result.done) {
-                if (totals.chat + totals.session + totals.journal > 0) {
-                    log.info('历史索引回填完成', totals);
-                }
-                return;
-            }
-            schedule(delay);
-        } catch (error) {
-            failures += 1;
-            delay = Math.min(delay * 2, MAX_BACKOFF_MS);
-            log.warn('历史索引回填失败，退避后重试（不影响启动）', {
-                error: (error as Error).message,
-                failures,
-                retryInMs: delay,
-            });
-            schedule(delay);
-        }
-    };
-    schedule(1500);
-    return () => {
-        stopped = true;
-        if (timer !== undefined) clearTimeout(timer);
-    };
-}
-
 // ─── 房间装配 ─────────────────────────────────────────────────────
 
 /** chatId → 聚合根（房间的领域对象） */
@@ -2120,9 +2055,6 @@ export async function createDiy2App(opts: {
     // 模型粘性（2026-12-15）：升级前建的会话没有自己的模型快照，用当时的缺省补上（只补 NULL 行）
     const filledModels = bootStage('backfillBotModels', backfillBotModels);
     if (filledModels > 0) log.info(`[model] 给 ${String(filledModels)} 个老会话补写了当前缺省模型`);
-    // 历史索引回填（批 8 / u36）：后台分批补 search_text（不挡启动；关服时停）
-    stopHistoryBackfill?.();
-    stopHistoryBackfill = startHistoryBackfill(store.db);
 
     /**
      * 任务的需求账本视图：`requirementBoard` + 当前批次。
@@ -3924,8 +3856,6 @@ export async function createDiy2App(opts: {
         maintenance.stop();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
-        stopHistoryBackfill?.();
-        stopHistoryBackfill = undefined;
         lagMonitor?.stop();
         lagMonitor = undefined;
         void cpuProfileWatch?.stop();

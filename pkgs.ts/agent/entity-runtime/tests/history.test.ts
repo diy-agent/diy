@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-    backfillHistorySearch,
     buildRef,
     describeRef,
     HISTORY_SOURCE_ADAPTERS,
@@ -159,115 +158,18 @@ describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', ()
         ).toThrow(/cursor-mismatch/);
         store.db.close();
     });
-
-    it('老行 search_text 为 NULL：回填前搜不到且 coverage 报 partial；回填后搜得到并变 indexed', () => {
-        const store = openTestStore(':memory:');
-        // 直接插一行「迁移前的老行」：search_text 为 NULL
-        store.db
-            .prepare(
-                'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, author_role, at, item) ' +
-                    'VALUES (?,?,?,?,?,?,?,?,?)',
-            )
-            .run(
-                'task-h3',
-                'old-1',
-                'chat',
-                'chat',
-                'done',
-                1,
-                'human',
-                1000,
-                JSON.stringify(chatItem('old-1', 1000, '老记录里的独特词 银河折叠')),
-            );
-
-        const before = historySearch(store.db, { q: '银河折叠', filters: { chatId: 'task-h3' } });
-        expect(before.results).toEqual([]);
-        expect(before.coverage.indexStatus['chat']).not.toBe('indexed');
-        expect(before.coverage.complete).toBe(false);
-
-        const filled = backfillHistorySearch(store.db, { maxRows: 100 });
-        expect(filled.chatProcessed).toBe(1);
-        expect(filled.done).toBe(true);
-
-        const after = historySearch(store.db, { q: '银河折叠', filters: { chatId: 'task-h3' } });
-        expect(after.results).toHaveLength(1);
-        expect(after.coverage.indexStatus['chat']).toBe('indexed');
-        expect(after.coverage.complete).toBe(true);
-        store.db.close();
-    });
 });
 
-describe('历史索引回填过载修复（u48 / #卡了 报告）', () => {
-    const insertNullChat = (store: Store, chatId: string, n: number): void => {
-        const insert = store.db.prepare(
-            'INSERT INTO chat_entries (chat_id, item_id, type, scope, status, turn, author_role, at, item) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?)',
-        );
-        for (let i = 0; i < n; i++) {
-            insert.run(
-                chatId,
-                `old-${String(i)}`,
-                'chat',
-                'chat',
-                'done',
-                1,
-                'human',
-                1000 + i,
-                JSON.stringify(chatItem(`old-${String(i)}`, 1000 + i, `聊天老行 ${String(i)}`)),
-            );
-        }
-    };
-    const insertNullSession = (store: Store, botId: string, n: number): void => {
-        const insert = store.db.prepare(
-            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message, meta) VALUES (?,?,?,?,?,?)',
-        );
-        for (let i = 0; i < n; i++) {
-            insert.run(botId, 1000 + i, 1, 'out', JSON.stringify({ role: 'user', content: `会话老行 ${String(i)}` }), null);
-        }
-    };
-
-    it('每张源表各有预算：session 行再多也不会把 journal 饿死', () => {
+describe('历史索引回填清理（批 21 u36 / 迁移 130）', () => {
+    it('history_index_state 全归 indexed（新库不再有待回填状态）；129 的 NULL 部分索引保留给自检用', () => {
         const store = openTestStore(':memory:');
-        const chatId = 'task-b1';
-        insertNullChat(store, chatId, 5);
-        insertNullSession(store, 'bot-b1', 5);
-        for (let i = 0; i < 2; i++) store.appendJournal(chatId, { kind: 'decision', text: `日志老行 ${String(i)}` });
-        store.db.prepare('UPDATE work_journal SET search_text = NULL WHERE chat_id = ?').run(chatId);
-
-        const res = backfillHistorySearch(store.db, { maxRows: 2 });
-        // 旧实现：session 会把 2 行预算吃满 → journal 永远是 0
-        expect(res.chatProcessed).toBe(2);
-        expect(res.sessionProcessed).toBe(2);
-        expect(res.journalProcessed).toBe(2);
-        expect(res.done).toBe(false);
-
-        const rest = backfillHistorySearch(store.db, { maxRows: 100 });
-        expect(rest.chatProcessed).toBe(3);
-        expect(rest.sessionProcessed).toBe(3);
-        expect(rest.journalProcessed).toBe(0);
-        expect(rest.done).toBe(true);
-        store.db.close();
-    });
-
-    it('timeBudgetMs 到点就收手（budgetHit），剩下的留给下一 tick', () => {
-        const store = openTestStore(':memory:');
-        const chatId = 'task-b2';
-        insertNullChat(store, chatId, 10);
-
-        const stopped = backfillHistorySearch(store.db, { maxRows: 500, timeBudgetMs: 0 });
-        expect(stopped.chatProcessed).toBe(0);
-        expect(stopped.done).toBe(false);
-        expect(stopped.budgetHit).toBe(true);
-
-        const after = backfillHistorySearch(store.db, { maxRows: 500 });
-        expect(after.chatProcessed).toBe(10);
-        expect(after.done).toBe(true);
-        expect(after.budgetHit).toBe(false);
-        store.db.close();
-    });
-
-    it('迁移 129 给三张源表加了 search_text IS NULL 部分索引', () => {
-        const store = openTestStore(':memory:');
+        const states = store.db.prepare('SELECT source, state, note FROM history_index_state').all() as Array<{
+            source: string;
+            state: string;
+            note: string | null;
+        }>;
+        expect(states.length).toBeGreaterThan(0);
+        expect(states.every((row) => row.state === 'indexed' && row.note === null)).toBe(true);
         const names = (store.db
             .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE '%_search_null'")
             .all() as Array<{ name: string }>).map((r) => r.name);
@@ -326,7 +228,6 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         const batch = store.saveBatch({ taskId: chatId, title: '历史查找批', requirements: [req.id], status: 'active' });
         const journal = store.appendJournal(chatId, { kind: 'decision', text: '定了：先做统一入口', requirement: req.id });
         addArtifact(store, 'art-1', chatId, req.id, { title: '历史查找 RFC' });
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         const jRef = buildRef('decision', 'journal', chatId, journal.seq);
         const fromJournal = historyRelated(store.db, { ref: jRef });
@@ -496,7 +397,6 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
         const req = store.saveRequirement({ taskId: chatId, requirement: '规则', status: 'open' });
         const j1 = store.appendJournal(chatId, { kind: 'decision', text: '先按甲方案', requirement: req.id });
         const j2 = store.appendJournal(chatId, { kind: 'decision', text: '改成乙方案', requirement: req.id });
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         const rows = historySearch(store.db, { scope: ['decision'], filters: { chatId, requirementId: req.id } }).results;
         const r1 = rows.find((r) => r.location.seq === j1.seq)!;
@@ -637,7 +537,6 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         const chatId = 'task-k1';
         store.appendItem(chatId, chatItem('u-1', 1000, '普通对话 关键词甲乙', { turn: 1 }) as never);
         store.appendJournal(chatId, { kind: 'decision', text: '决定：统一走新入口' });
-        backfillHistorySearch(store.db, { maxRows: 100 });
 
         const res = historySearch(store.db, { filters: { kinds: ['decision'] } });
         expect(res.results.length).toBeGreaterThan(0);
