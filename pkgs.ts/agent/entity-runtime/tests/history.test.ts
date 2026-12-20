@@ -161,9 +161,9 @@ describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', ()
 });
 
 describe('历史索引回填清理（批 21 u36 / 迁移 130）', () => {
-    it('history_index_state 全归 indexed（新库不再有待回填状态）；129 的 NULL 部分索引保留给自检用', () => {
+    it('agent_history_index_state 全归 indexed（新库不再有待回填状态）；129 的 NULL 部分索引保留给自检用', () => {
         const store = openTestStore(':memory:');
-        const states = store.db.prepare('SELECT source, state, note FROM history_index_state').all() as Array<{
+        const states = store.db.prepare('SELECT source, state, note FROM agent_history_index_state').all() as Array<{
             source: string;
             state: string;
             note: string | null;

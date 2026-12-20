@@ -65,8 +65,8 @@ interface HistorySourceAdapter {
 
 **不采纳「每条消息一行 `history_resources` 镜像表」**（见 §12）：消息体不复制，Resolver 直接按 locator 读源表；只持久化三样派生数据：
 - `history_units`（工作单元目录：一轮 / 一个任务 / 一个批次 —— overview 的行）；
-- `history_relations`（`from_ref, relation, to_ref`，关系图）；
-- `history_index_state`（每源索引状态 / 回填水位）+ 各源 FTS 表。
+- `agent_history_relations`（`from_ref, relation, to_ref`，关系图）；
+- `agent_history_index_state`（每源索引状态 / 回填水位）+ 各源 FTS 表。
 
 ## 5. Resource Ref 规范（最先定稿的三件事之一）
 
@@ -149,7 +149,7 @@ output: `{ ref, totalChars, offset, returnedChars, nextOffset, hasMore, content,
 input: `{ ref, relations?: ['discussed_in','implemented_by','verified_by','belongs_to','produced','supersedes','summarized_from'], limit? (≤20) }`
 output: `items: [{ ref, relation, title, evidenceLevel, status?, at }] + hasMore`
 - 从一条决策出发能直接找到：讨论它的对话 → 实现它的批次/需求 → 产出的文件/PR → 验收记录；从摘要找到其覆盖的原文。
-- 关系来源：现有外键（journal.requirement、artifact.requirement、`agent_turns.turn_id` ↔ `chat_entries.turn_id`、`link` 表）+ 显式 `history_relations`；关系是派生索引，可重建。
+- 关系来源：现有外键（journal.requirement、artifact.requirement、`agent_turns.turn_id` ↔ `chat_entries.turn_id`、`link` 表）+ 显式 `agent_history_relations`；关系是派生索引，可重建。
 
 ### 7.5 `history.find`（可选编排器，**暂缓到批次 D**）
 
@@ -218,9 +218,9 @@ output: `items: [{ ref, relation, title, evidenceLevel, status?, at }] + hasMore
 - **派生 `search_text`**（写入时生成 + 后台分批回填）：`chat_entries`（chat 正文 / notice 文本 / tool 名+参数摘要+输出预览 / reasoning / assistant 文本）、`agent_session_messages`（user 信封提取 text+chat / assistant / tool-call 名 / tool-result 文本 / reasoning）、`work_journal`（text）。
 - **FTS5 trigram**：`chat_entries_fts`、`agent_session_messages_fts`、`work_journal_fts`；短词（<3 字）回退 LIKE on `search_text`；精确索引给路径/ID/函数名。
 - **游标/分页**：服务端 opaque cursor（按 seq/time + 各源水位），不用 offset；`snapshot` 默认。
-- **索引状态**：`history_index_state(source, status: pending|indexed|partial|failed|retired, indexedThrough, indexedAt)`，回填增量（每批 1000 行）；search 的 `coverage` 如实反映（**不静默漏**）。
+- **索引状态**：`agent_history_index_state(source, status: pending|indexed|partial|failed|retired, indexedThrough, indexedAt)`，回填增量（每批 1000 行）；search 的 `coverage` 如实反映（**不静默漏**）。
 - **清理同步**：retention 删 reasoning/tool 行时 FTS 同步删；命中可带 `expired?`。
-- **不做的**：不把每个消息行复制进 `history_resources`（双份存储、易失步）；只落 `history_units`（工作单元）+ `history_relations`（关系）+ 索引状态 + FTS。Ref 由 (source, locator) 现算/校验。
+- **不做的**：不把每个消息行复制进 `history_resources`（双份存储、易失步）；只落 `history_units`（工作单元）+ `agent_history_relations`（关系）+ 索引状态 + FTS。Ref 由 (source, locator) 现算/校验。
 - 旧 JSONL / 文件：实现一个 file adapter 就能被 index/ref 覆盖，不改 schema、不批量转换格式。
 
 ## 13. 兼容与收窄
@@ -244,7 +244,7 @@ output: `items: [{ ref, relation, title, evidenceLevel, status?, at }] + hasMore
 
 - **A 统一入口与原语**（最高优先）：Ref 规范、Adapter 接口、`overview / search / get`、统一 cursor、token budget、coverage。验收：bot 不再需要知道底表名/文件路径/Seq 规则。
 - **B 索引与回填**：接 chat / session / journal / work；FTS5 + search_text 回填、index_status、重建；旧文件源 adapter。
-- **C 关系与还原**：`history_relations` + `history.related`；requirement/batch/journal/artifact/turn 关联；decision 证据级别 / superseded。
+- **C 关系与还原**：`agent_history_relations` + `history.related`；requirement/batch/journal/artifact/turn 关联；decision 证据级别 / superseded。
 - **D bot 检索优化**：注入指南（system help + apiHelp + 压缩提示）、可选 `history.find`、复杂历史还原测试集 + 指标看板；后续再接 Context Builder 按需回忆（不在本批）。
 
 ## 16. 对 ChatGPT 建议的取舍（v1 → v2 变更）
