@@ -1,7 +1,7 @@
 // 「所有房间」这一页的**可寻址性**（##43，2026-11-29）。
 //
 // 为什么单测这条：它的验收标准不是"长得好看"，而是用户那句话 ——
-// 「ChatStatusTable 做成 page」。page 的判据（DESIGN.md §6.5）里第一条就是
+// 「ChatStatusTable 做成 page」。page 的判据（docs/standards/design.md §6.5）里第一条就是
 // **贴得出去、刷新得回来**，而这在代码里等价于：地址能 format 成字符串、再 parse 回来
 // 还是同一个地址。这条链断了，`/status/all` 就会被判成坏地址、静默落回第一个房间。
 //

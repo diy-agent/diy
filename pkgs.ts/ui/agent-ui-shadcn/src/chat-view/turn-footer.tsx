@@ -25,7 +25,7 @@ import { useChatViewPorts } from './ports';
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
     muted: 'text-muted-foreground',
     warn: 'text-amber-500',
-    // 自定义色板（red-400）在暗底上偏糊且不是 DESIGN.md 的状态色 —— 用语义变量
+    // 自定义色板（red-400）在暗底上偏糊且不是 docs/standards/design.md 的状态色 —— 用语义变量
     bad: 'text-destructive',
 };
 

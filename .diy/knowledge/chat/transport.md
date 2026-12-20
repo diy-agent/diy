@@ -38,6 +38,5 @@ updated: 2026-11-22
 - 服务端：`Diy2App.rpcStreams()` / RPC 方法 `streams` → `[{ conn, rooms, since }]`。
 - 客户端：DevTools → Network → WS → `/rpc`（应当只有一条）；先 `ready`，之后才该有
   `item` / `delivery` 帧。没有 `ready` = 连接没建起来，先查端口与 `/rpc` 路由。
-- dev app「实例」页展开 diy2 行也能看到同一份订阅快照（`diy.instances.streams`）。
 
 设计记录：`~/.diy2/docs-archive/plans/2026-11-22-rpc-stream.md`。

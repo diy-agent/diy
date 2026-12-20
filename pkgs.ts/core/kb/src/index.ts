@@ -232,7 +232,7 @@ export function renderIndex(entries: readonly KbEntry[], rootLabel = ''): string
     const lines: string[] = [];
     lines.push('# 知识索引');
     lines.push('');
-    lines.push('> 自动生成（`diy kb index`），**勿手改**。一行一条，点开就是正文。');
+    lines.push('> 自动生成（`@diy-agent/kb` 的 `writeIndex`），**勿手改**。一行一条，点开就是正文。');
     if (rootLabel !== '') {
         lines.push('>');
         lines.push(`> ${rootLabel}`);
@@ -277,7 +277,7 @@ export function writeEntry(root: string, relPath: string, content: string): { pa
         throw new Error(`kb: 路径必须以 .md 结尾（拿到的是 "${relPath}"）`);
     }
     if (norm === INDEX_NAME) {
-        throw new Error(`kb: INDEX.md 由工具生成，不要手写（用 \`diy kb index\`）`);
+        throw new Error(`kb: INDEX.md 由工具生成，不要手写（用 \`@diy-agent/kb\` 的 writeIndex）`);
     }
     if (!norm.includes('/')) {
         throw new Error(`kb: 根目录不许放知识文件（"${norm}"）—— 放进子目录，例如 \`rules/${norm}\`、\`app/${norm}\``);
@@ -304,7 +304,7 @@ export function writeIndex(
     const scan = scanKb(root);
     const abs = join(resolve(root), INDEX_NAME);
     // label 为空的调用（`write` / `move` 写完自动刷索引）不能把原有的抬头冲掉 ——
-    // 抬头是**人写的**（`diy kb index --label "项目 diy"`），自动刷新只该改条目部分。
+    // 抬头是**人写的**（label 参数，如 "项目 diy"），自动刷新只该改条目部分。
     const label = rootLabel !== '' ? rootLabel : existingLabelOf(abs);
     const text = renderIndex(scan.entries, label);
     mkdirSync(dirname(abs), { recursive: true });

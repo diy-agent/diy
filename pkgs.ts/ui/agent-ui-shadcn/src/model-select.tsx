@@ -460,7 +460,7 @@ export function ModelSelectPanel({
                             }
                         />
                         <DropdownMenuContent align="end" className="w-40">
-                            {/* `DropdownMenuLabel` 必须在 `DropdownMenuGroup` 里（DESIGN.md §9：不在就白屏） */}
+                            {/* `DropdownMenuLabel` 必须在 `DropdownMenuGroup` 里（docs/standards/design.md §9：不在就白屏） */}
                             <DropdownMenuGroup>
                                 <DropdownMenuLabel>显示的列</DropdownMenuLabel>
                             </DropdownMenuGroup>

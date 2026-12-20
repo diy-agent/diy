@@ -1,14 +1,14 @@
 # UI 规范（ui-tokens）
 
 > 主题：界面代码里什么能写、什么只能从组件层与语义变量里取。
-> **「该长什么样」的真源是 [`DESIGN.md`](../../DESIGN.md)**，这里只写**判据与自查动作**。
+> **「该长什么样」的真源是 [`design.md`](./design.md)**，这里只写**判据与自查动作**。
 > 总纲见 [`README.md`](./README.md)。
 
 ## ui-tokens：只用语义变量与 Tailwind 刻度，不写任意值
 
 **判据**：组件代码里出现**任意值** `xxx-[…]` 即违反：
 
-- 任意颜色：`bg-[#888]` / `text-[#…]` / `border-[#…]` / `bg-white/5` / `bg-slate-800`（调色板名只许 DESIGN.md 规定的四档状态色）
+- 任意颜色：`bg-[#888]` / `text-[#…]` / `border-[#…]` / `bg-white/5` / `bg-slate-800`（调色板名只许 design.md 规定的四档状态色）
 - 任意尺寸：`text-[13px]` / `h-[38px]` / `w-[420px]` / `gap-[7px]` / `p-[10px]`
 - 任意圆角：`rounded-[7px]`（只用 `rounded-sm|md|lg|xl|2xl|full`）
 
@@ -65,7 +65,7 @@ node scripts/check-ui-tokens.mjs --self-test
 2. **控件高度 32px 一族**：`h-8` / `size-8`（图标）/ `size-7`（小）/ `size-9`（大）。要改就一起改 ——
    `button.tsx` / `input.tsx` / `select.tsx` / `tabs.tsx` 是同一个数，只改一处会让表单错位。
 
-**为什么**：这两条是 DESIGN.md §4 / §6 的机器视角。控件高度散落在多个组件文件里，靠人记必然漏。
+**为什么**：这两条是 design.md §4 / §6 的机器视角。控件高度散落在多个组件文件里，靠人记必然漏。
 
 **正例**：`<Button size="sm">`；行内辅助动作 `size-5`（20px 热区）。
 **反例**：`<div onClick={…} className="h-9 px-3 rounded border">`（手写按钮，没有 focus-visible 环、没有 aria）。

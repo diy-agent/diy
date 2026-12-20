@@ -40,7 +40,7 @@ interface Kind {
     key: ChatStatusKind;
     icon: LucideIcon;
     label: string;
-    /** 有数时的高亮色（语义四档，见 DESIGN.md §1） */
+    /** 有数时的高亮色（语义四档，见 docs/standards/design.md §1） */
     on: string;
     /** 一行说明：这一类在这个房间里「是什么」 */
     hint: string;

@@ -1,5 +1,6 @@
-# diy 的设计规范（DESIGN.md）
+# diy 的设计规范（docs/standards/design.md）
 
+> 状态：定稿（2026-12-20 由仓根 `DESIGN.md` 迁入本目录，作为 UI 开发标准）· 只看「该长什么样」；判据与自查在 [`ui-tokens.md`](./ui-tokens.md)。
 > **这份文件是给写 UI 的人和 agent 读的**：它说「该长什么样」，不说「怎么实现」。
 > 值的真源永远是代码 —— 色彩/圆角的真源是 `pkgs.ts/ui/shadcn/src/styles.css`，
 > 组件的真源是 `pkgs.ts/ui/shadcn/src/components/ui/*`。**本文与代码冲突时以代码为准，并把本文改对。**

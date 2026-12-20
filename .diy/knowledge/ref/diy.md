@@ -21,7 +21,7 @@ git 调用防御：统一 `GIT_TERMINAL_PROMPT=0`（不卡在交互）；**clone
 
 ## url-shape
 
-`diy ref` 认的 source 形状：`<url>@<branch|tag>`（精确形式，SSH 也用它）· `<url>/tree/<ref>`（浏览页，后段整体即 ref 名）· `<url>/commit/<40 位 sha>` · `<url>/releases/tag/<t>`。**不认的页面形态**（issues/pulls 等）直接报错并提示改用仓库根或 `@版本`。
+ref 认的 source 形状（原 `diy ref`，旧客户端已删）：`<url>@<branch|tag>`（精确形式，SSH 也用它）· `<url>/tree/<ref>`（浏览页，后段整体即 ref 名）· `<url>/commit/<40 位 sha>` · `<url>/releases/tag/<t>`。**不认的页面形态**（issues/pulls 等）直接报错并提示改用仓库根或 `@版本`。
 
 ## version-semantics
 

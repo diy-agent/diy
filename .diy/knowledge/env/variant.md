@@ -1,10 +1,9 @@
 ---
-desc: 产物/数据分根用的变体（决定 build/<v> 与 build/<v>/home）
-updated: 2026-10-23
+desc: 产物/数据分根用的变体（决定 build/<v> 与 run/<app>/<label>）
+updated: 2026-12-20
 ---
 
 ## values
 
-prod | test | lab | preview（preview = 编译后运行、无 watch 的稳定实例；`scripts/electron-dev.mts` / `src/serve` 遇到它仍显式报错，因为它们不是这条路径）
+prod | test | lab | preview —— `lab`（开发实例，`./sha.sh lab --app diy2`）· `preview`（编译后无 watch 的稳定实例，`./sha.sh preview`）· `test`（自动化测试隔离数据根）· 生产 `prod` = `~/.diy2`。
 
-（见 apps/diy-app/sha.sh:113）

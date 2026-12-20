@@ -8,13 +8,15 @@
 
 | 主题 | 是什么 | 文件 · 小节 |
 |---|---|---|
-| `find` | 去哪找（各包的职责与路径） | `find/find.md` · 19 |
-| `entry` | 实例三态 / 端口身份 / 数据根风险 | `entry/entry.md` · 13 |
-| `tool` | 命令（check / test / cli / publish / sync / dev 启动器 `run`·`app` 与各自的坑） | `tool/tool.md` · 31 |
-| `sha` | sha.sh 机制：入口链路 / `#:` 注释即帮助 / `sha.def`·`sha.parse` 声明参数 / 父子命令 / `vendor/sha` 同步 | `sha/sha.md` · 5 |
-| `rule` | 硬约束（类型检查入口、探针、并发、任务写入契约、worktree、提交） | `rule/*.md` · 38（6 文件） |
+| `find` | 去哪找（各包的职责与路径） | `find/find.md` · 12 |
+| `entry` | 实例三态 / 端口身份 / 数据根风险 | `entry/entry.md` · 7 |
+| `tool` | 命令（check / test / cli / publish / sync / dev 启动器 `run`·`app` 与各自的坑） | `tool/*.md` · 36（2 文件） |
+| `sha` | sha.sh 机制：入口链路 / `#:` 注释即帮助 / `sha.def`·`sha.parse` 声明参数 / 父子命令 / `vendor/sha` 同步 | `sha/sha.md` · 8 |
+| `rule` | 硬约束（类型检查入口、探针、并发、任务写入契约、worktree、提交） | `rule/*.md` · 46（8 文件） |
 | `model` | 本地 agent 测试用什么模型 | `model/*.md` · 7（2 文件） |
-| `observability` | **实例慢/卡/前端崩了怎么查**（`diy2 ops health` · `/api/health` · `/metrics` · 前端 RUM 与 DSN · 数据预算 · 「观测不许进业务存储」判据） | `app/observability.md` · 7 |
+| `observability` | **实例慢/卡/前端崩了怎么查**（`diy2 ops health` · `/api/health` · `/metrics` · 前端 RUM 与 DSN · 数据预算 · 「观测不许进业务存储」判据） | `app/observability.md` · 8 |
+
+> 数字会漂：以 `diy2 facts status`（总数）与 `diy2 facts brief <目录>` 实测为准；全量索引在 `.diy/knowledge/INDEX.md`。
 
 **取法**（在仓内任意目录跑 —— `diy2 facts` 按 **cwd 找库**，仓外只看到设备库）：
 
@@ -26,14 +28,14 @@
 
 ## 开发规范总纲（动代码前先看）
 
-`docs/standards/README.md` —— 全部代码规范一张表（22 条）：判据 / 正文 / 检查命令 / 判定强度
+`docs/standards/README.md` —— 全部代码规范一张表（28 条；以 `./sha.sh standards` 实测为准）：判据 / 正文 / 检查命令 / 判定强度
 （机器强判 · 棘轮存量 · 靠 review）。`./sha.sh standards [规范名]` 按规范跑核查（缺省全跑）；
 `./sha.sh check all` 已把它作为一条 guard。新增规范照 README 的「新增一条规范」流程走 ——
 **不许只写文档不写判据**（能机器判的别只靠 review）。
 
 ## UI（硬规则，写任何界面代码前先看）
 
-1. **先读仓根 `DESIGN.md`** —— 色彩角色 / 字号 / 圆角 / 控件高度 / 组件选择 / Do&Don't / 已知坑全在那里。
+1. **先读 `docs/standards/design.md`（UI 开发标准）** —— 色彩角色 / 字号 / 圆角 / 控件高度 / 组件选择 / Do&Don't / 已知坑全在那里。
 2. **组件优先 `@diy-agent/ui-shadcn`**：`button` / `input` / `textarea` / `select` / 弹窗 / 菜单 / tab 一律用它，不手写（手写 = 一份要单独维护的焦点管理与 aria）。
 3. **禁任意值**：不写 `bg-[#...]` / `text-[13px]` / `h-[38px]` / `rounded-[7px]`；只用语义变量与 Tailwind 刻度。
 4. **改完 UI 必验**：`./sha.sh lab --app diy2`（**单端口无 Electron**，浏览器直开 `app.port`）+ 无横向溢出（主壳验 1200/1280，组件级在 std-lab 验 375）+ console 零错误。

@@ -6,7 +6,7 @@
 // 同日删掉 `BotGlyph`（方头机器人 + 计数角标）：它是 bot-overview 那颗按钮的图标，
 // 那套 2026-11-25 已随建模决定（BotRole：bot 是类型级席位）移除，图标成了唯一残留 ——
 // 留着只会让下一个人以为「原来还有一颗 Bot 按钮，是不是被谁关了」。另外它用
-// `text-[9px]` 手搓角标，也不符合 DESIGN.md 的「禁任意值」。
+// `text-[9px]` 手搓角标，也不符合 docs/standards/design.md 的「禁任意值」。
 //
 // 其余图标都用 lucide：区域按钮 → `PanelLeft/Right/Top/Bottom`（window.tsx）、
 // 导航 → `Menu`、设置 → `Settings`、Bot 活动 → `MessageSquare`、后台任务 → `SquareTerminal`。

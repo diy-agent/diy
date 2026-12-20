@@ -566,6 +566,9 @@ _check_full_body() {
   # 「唯一口径」这类权威话术只许出现在定稿、stats 块要与库一致、手抄库表数字不许新增。
   # 实现见 scripts/check-docs.mjs；状态写 `> 状态：草稿 | 候选 | 定稿`
     "node scripts/check-docs.mjs"
+  # 知识库不陈旧护栏（#144 批 2）：INDEX 对齐 / 出处悬空 / 旧 diy CLI 命令词（非历史行）。
+  # 实现见 scripts/check-kb.mjs；规范见 docs/standards/docs.md#kb-fresh
+    "node scripts/check-kb.mjs"
   # 包可见性白名单：对外发布只有 @diy-agent/rpc 与 @diy-agent/ui（不许 private），其余必须 private；
   # 且对外包不许依赖 @diy-agent/* 内部包（否则使用时 registry 找不到）。实现见 scripts/check-pkg-visibility.mjs
     "node scripts/check-pkg-visibility.mjs"

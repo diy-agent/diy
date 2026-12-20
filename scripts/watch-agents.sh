@@ -11,7 +11,7 @@
 #
 # 判据（三者同时满足才唤醒）：
 #   ① 任务 state = active
-#   ② `diy agent local running` 里没有这个 taskUri（真停了）
+#   ② `run_code` 的 `api.chat.list({})` 里这个房间 `running` 不为真（真停了）
 #   ③ 距上次唤醒 > 冷却时间（缺省 600s，避免风暴）
 #
 # 唤醒消息里带上「怎么回报主控」—— 这是本脚本存在的第二个理由。

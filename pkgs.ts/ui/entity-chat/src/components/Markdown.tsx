@@ -86,7 +86,7 @@ function MarkdownCode({
     const inBlock = React.useContext(InBlockCode);
     if (!inBlock) {
         // 官方行内 code 是 `rounded-sm bg-muted px-1 py-0.5 font-mono`；
-        // 字号按 DESIGN.md §2 用 text-xs（官方那个 text-[0.9em] 是任意值）。
+        // 字号按 docs/standards/design.md §2 用 text-xs（官方那个 text-[0.9em] 是任意值）。
         return <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>;
     }
     const language = languageOf(className);
@@ -141,7 +141,7 @@ export const Markdown = React.memo(function Markdown({
                 }
                 components={{
                     p: ({ children }) => <p className="my-1.5">{children}</p>,
-                    // 字号只用 DESIGN.md §2 的刻度（不写 text-[17px] 这类任意值）：级差靠字重与间距拉。
+                    // 字号只用 docs/standards/design.md §2 的刻度（不写 text-[17px] 这类任意值）：级差靠字重与间距拉。
                     h1: ({ children }) => <h1 className="mt-3 mb-1.5 text-base font-semibold">{children}</h1>,
                     h2: ({ children }) => <h2 className="mt-3 mb-1.5 text-sm font-semibold">{children}</h2>,
                     h3: ({ children }) => <h3 className="mt-2 mb-1 text-sm font-medium">{children}</h3>,
@@ -159,7 +159,7 @@ export const Markdown = React.memo(function Markdown({
                         if (target !== undefined) {
                             return <CiteChip target={target} label={children} />;
                         }
-                        // 颜色用语义变量（DESIGN.md §1），不写 sky-400 这类固定值。
+                        // 颜色用语义变量（docs/standards/design.md §1），不写 sky-400 这类固定值。
                         return (
                             <a
                                 href={href}

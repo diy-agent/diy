@@ -3,19 +3,19 @@ desc: 事实库硬约束（历史档案：yaml 库已退役，仅内核维护参
 updated: 2026-11-21
 ---
 
-> **历史档案（2026-11-19 起）**：本文件描述的是 yaml 事实库内核 `@diy-agent/facts` 的机制。yaml 库已退役 —— 知识真源是 `.diy/knowledge/**/*.md`，读写入口 `diy2 facts`（读）/ `diy kb`（写），见 `facts/cli.md`。以下条目只在维护该内核时参考，**不是**取知识 / 写知识的规则。
+> **历史档案（2026-11-19 起）**：本文件描述的是 yaml 事实库内核 `@diy-agent/facts` 的机制。yaml 库已退役 —— 知识真源是 `.diy/knowledge/**/*.md`，读写入口 `diy2 facts`（读）/ 直接改 md + `writeIndex`（写），见 `facts/cli.md`。以下条目只在维护该内核时参考，**不是**取知识 / 写知识的规则；正文里的 `diy facts` / `diy.sh` 是已删的旧 CLI 名（#73），仅作历史描述。
 
 ## claim
 
 边指向 **claim**（`subject#aspect`），`supersedes` 指向 **fact id**；claim 可派生、fact id 不可派生（审计锚点 —— `supersedes.to` 指着它，改了就是断边）
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:21）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:21）
 
 ## env-axis
 
 `scope.env` 对齐 **`DIY_ENV`**（production / development / test），**不是** `DIY_VARIANT`（prod / test / lab）：`lab` 只是 development 的一种实例形态，混用两套轴会在 lab 与 development 之间打架
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:20）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:20）
 
 ## evidence-drift-undecidable
 
@@ -33,7 +33,7 @@ updated: 2026-11-21
 
 `expose` **必须显式写**，不能吃缺省：任务级库的缺省档是 `full`（`DEFAULT_EXPOSE_BY_KIND.task`，只有 project / global 才是 `index`）—— 不写就把任务库整份值塞进**每轮**信封；外面还叠一层兼容窗口：三库**谁都没写** `expose.yaml` 时一律回落 full（旧行为：全进正文 + 按预算裁）。实证（##408）：任务级库没声明 expose ⇒ 本任务结论按 full 常驻，`full` 字节和超过 4 KB 预算 ⇒ 触发 `facts/expose-budget`（正文 `omitted: 12`），把项目库唯一声明的 full 主题 `where` 整块挤出正文 ⇒ 模型那一轮看不到信息地图（`where#*` 就是「什么信息去哪查」的入口）。判据：**任务级库一律 `expose: index`**（信封里只留 `runtime.kb` 一行索引），要值时 `diy facts brief <主题> --in task:<uri>` / `diy facts get <claim> --in task:<uri>`；项目库按主题逐个定档，`full` 只给「每轮都要知道」的，新增主题吃不准就 `index`。⚠️ 被 index 或被裁掉的主题**不计入 `omitted`**（`omitted: 0` ≠ 装得下），所以别拿 `omitted` 当预算够的证据。改档位走 `diy facts submit` 的 `expose` 载荷，别手改 `expose.yaml`。与 `facts.rule#expose-cross-lib` 末尾「task=full」的提案相反，**以本条为准**。
 
-（见 f6f1a264:pkgs.ts/diy-facts/src/expose.ts:35）
+（见 f6f1a264:pkgs.ts/core/facts/src/expose.ts:35）
 
 ## expose-cross-lib
 
@@ -43,13 +43,13 @@ expose 表的适用域必须**按库**判，不能按合并后的一张表：实
 
 真源是**生成物式**：条目排序 / 字段顺序 / 头注（`note` 或文件开头注释块）全由 `renderDoc` 决定 ⇒ 手工改格式会被下一次 submit 冲掉；改内容只能走 `diy facts submit`
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:25）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:25）
 
 ## intersect
 
 匹配是**相交**不是包含：`env: ['development','test']` 在 `{env:'test'}` 下命中（数组语义是析取，不是合取）
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:22）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:22）
 
 ## lazy-create
 
@@ -71,19 +71,19 @@ expose 表的适用域必须**按库**判，不能按合并后的一张表：实
 
 冲突 / 冗余只在 `review=accepted && lifecycle=active` 之间判；`superseded` 留档不算问题
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:23）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:23）
 
 ## no-throw
 
 读取侧一律返回 `Result`（`facts/scope-no-match` / `facts/scope-conflict` 是可预期结果）；只有构造非法输入才 throw 带 code 的错误
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:29）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:29）
 
 ## single-impl
 
 **判据只写一份**：CLI 与 check 脚本都调 `@diy-agent/facts/node`，任一侧自己再实现一遍校验 = 分叉，正是本任务要治的病
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:24）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:24）
 
 ## subject-split
 
@@ -93,19 +93,19 @@ subject 级 expose 的前提是**单主题体量 ≤ 预算/4**：实测 `rule` 
 
 任务级库**继承**仓库词表，且**写回只写本地的**：`loadRepo` 把「全量词表」与「本地声明的词表」分成两份（`subjects` / `localSubjects`），写回用后者 —— 混用会让第一次 `submit` 就把继承的整份词表复制成本地快照。⚠️ **继承只持续到本地文件诞生**：任务库首次写入就建出本地 `subjects.yaml`，继承当场断掉、此后**不再合并**仓库词表 ⇒ 任务库词表不是「仓库 ∪ 本地」的持续快照，别按那个前提设计
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:28）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:28）
 
 ## tasklib-root
 
-任务级库的 `root`（证据 / `scope.paths` 的解析根）**是仓库根**，不是任务目录：任务写的事实讲的是代码仓的事（`apps/diy-app/src/x.ts:10`），按任务目录解析会让每条证据都悬空
+任务级库的 `root`（证据 / `scope.paths` 的解析根）**是仓库根**，不是任务目录：任务写的事实讲的是代码仓的事（如 `docs/standards/README.md:1`），按任务目录解析会让每条证据都悬空
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:27）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:27）
 
 ## workspace-dep
 
-@diy-agent/app 新增 workspace 依赖**必须**同步 `apps/diy-app/vite.pkg-deps.ts::WORKSPACE_TS_DEPS`，否则 main 产物留裸 `import "@diy-agent/x"`、运行时加载 `.ts` 源码直接炸（本任务实测踩中一次）
+（历史口径，因 diy-app 已移除不适用于现状）`@diy-agent/app` 新增 workspace 依赖**必须**同步 `apps/diy-app/vite.pkg-deps.ts::WORKSPACE_TS_DEPS`，否则 main 产物留裸 `import "@diy-agent/x"`、运行时加载 `.ts` 源码直接炸（本任务实测踩中一次）
 
-（见 cf38b8ab:pkgs.ts/diy-facts/AGENTS.md:26）
+（见 cf38b8ab:pkgs.ts/core/facts/AGENTS.md:26）
 
 ## retired
 
