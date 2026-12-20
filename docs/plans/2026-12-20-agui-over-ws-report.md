@@ -106,7 +106,7 @@ AG-UI 1.0 的 `Event` 联合有 **31 种事件**（`spec/1.0/schema.json`）；d
 | 快照 / 历史（首屏、重连、压缩后重拉） | ❌ AG-UI 不定义历史 | `agui.snapshot` unary（**diy 扩展**） |
 | 房间 / 多成员 / 投递 / 账本 / 工件 / 作业 | ❌ 无槽位 | 留在 diy 自己的领域协议里（不改） |
 
-**覆盖结论**：交互主路径（发消息 / 流式 / 思考 / 工具 / 状态 / a2ui / 终态 + 用量）≈ **10/17 个 diy 事件有标准槽位**；其余 8 类 + 时间线条目靠 `CUSTOM`（语义无损，但不是标准化部分）。命令面几乎全靠扩展：**7 条命令里只有 2 条（`user.message` / `state.patch`）是标准槽位**，`model.set` 半标准，其余 4 条只能靠 `forwardedProps.command`。
+**覆盖结论**：17 个 diy 事件里 **8 类是纯标准槽位**（`run.started`/`text.delta`/`reasoning.delta`/`tool.call`/`tool.result`/`state`/`run.finished`/`run.failed`）+ **1 类混合**（`item`：a2ui→`ACTIVITY_SNAPSHOT`，其余→`CUSTOM diy.item`）+ **8 类走 `CUSTOM diy.*`**（语义无损，但不是标准化部分）。命令面几乎全靠扩展：**7 条命令里只有 2 条（`user.message` / `state.patch`）是标准槽位**，`model.set` 半标准，其余 4 条只能靠 `forwardedProps.command`。
 
 ## 4. 可删减的自研协议代码量
 
