@@ -11,7 +11,7 @@
 |---|---|---|
 | 根 `sha.sh` 的 15 条 guard 注释 | 全部机器判据 | 要看 500 行 bash 才知道有哪些规范 |
 | 各 `scripts/check-*.mjs` 头注 | 单条判据的实现细节 | 一条一个文件，没有横向视图 |
-| `DESIGN.md` | UI 长什么样 | 只管「长什么样」，不管「怎么判」 |
+| 仓根 `DESIGN.md`（2026-12-20 已迁入本目录 [`design.md`](./design.md)） | UI 长什么样 | 只管「长什么样」，不管「怎么判」 |
 | `.diy/knowledge/`、`~/SPECS.md` | 跨领域事实与流程 | 索引在家目录 / 讲的是流程，不是代码规范 |
 
 这里把「有哪些规范」变成一张可被机器核对的表（`scripts/check-standards.mjs` 会查这张表和正文、脚本三者是否自洽）。
@@ -87,8 +87,8 @@ node scripts/check-standards.mjs --list   # 只看索引自洽，不跑判据
 
 | 文档 | 管什么 | 与这里的关系 |
 |---|---|---|
-| `DESIGN.md` | UI **该长什么样**（色彩角色、字号、圆角、控件高度、Do&Don't） | 本目录 `ui-tokens.md` 只写**判据与自查**，具体取值以 DESIGN.md 为准 |
+| [`design.md`](./design.md) | UI **该长什么样**（色彩角色、字号、圆角、控件高度、Do&Don't） | 本目录 `ui-tokens.md` 只写**判据与自查**，具体取值以 `design.md` 为准 |
 | `docs/ui-inputs.md` | 输入框的键盘提交经验与全仓盘点（Enter / Esc / IME 组合态、公共 hook 用法） | 判据在 `ui-tokens.md#ui-enter-ime`，这里只留操作手册与盘点表 |
 | `.diy/knowledge/`、`AGENTS.md` 链 | 流程与跨领域事实（开工前取哪份、会话怎么开、提交怎么签） | 本目录不重复流程，只留代码规范 |
 | `~/SPECS.md` | 跨领域规范的**索引视图**（人 review 用，住家目录） | 那份是「有哪些规范散在链上」；本目录是「仓内、可被机器查的规范性」。两者不互相复制 |
-| `docs/plans/`（2026-12-16 已全部迁出 → `~/.diy2/docs-archive/plans/`） | 一次任务的方案与结论（带状态、会过期） | 新方案写任务自己的会话目录（`dirs.home` 的 artifacts）；规范定稿才进本目录 |
+| `docs/plans/` | 一次任务的方案与结论（开篇 `> 状态：草稿|候选|定稿`，会过期） | 2026-12-16 迁出过 → `~/.diy2/docs-archive/plans/`，之后新方案又写回本目录（2026-12-20 时点 9 篇）；`check-docs` 判据照常生效；规范定稿才进本目录 |

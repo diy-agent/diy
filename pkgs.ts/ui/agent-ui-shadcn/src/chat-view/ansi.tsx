@@ -2,7 +2,7 @@
 //
 // 解析归 `@diy-agent/chat-core` 的 `parseAnsi`（纯函数、可单测）；这里只做「样式 → Tailwind
 // class」的映射：颜色用 Tailwind 调色板色（终端色板本身是固定的 16 色，不是品牌色），
-// 粗体用 `font-semibold`（DESIGN.md §2 禁 font-bold），反显无颜色时走语义变量。
+// 粗体用 `font-semibold`（docs/standards/design.md §2 禁 font-bold），反显无颜色时走语义变量。
 
 import { useMemo, type ReactNode } from 'react';
 

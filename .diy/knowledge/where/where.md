@@ -1,15 +1,15 @@
 ---
 desc: 总入口：什么信息去哪里查（问路，不答值）
-updated: 2026-12-10
+updated: 2026-12-20
 ---
 
 ## agent
 
-「谁在跑 / 跟别的 agent 说话 / 中止别人」→ `diy agent local running`（活体表）· `chat <taskUri> "<消息>"`（消息是**位置参数**，没有 `--message`；`-` 不读 stdin，多行用 `"$(cat 文件)"`）· 加 `--mode next-turn` 入队到对方下一轮开场、**不打断**它当前轮（对方没在跑则入队即开一轮）· `history <taskUri>` · `cancel <taskUri>`
+「谁在跑 / 跟别的 agent 说话 / 中止别人」→ `run_code` 里 `api.chat.list({})`（看 `running`）· `api.chat.chat({ id, text })` · `api.chat.history({ id, limit })` · `api.chat.cancel({ id, botId? })`。**别找 CLI**：`diy` 客户端已删（#73），`bin` 里的 `diy` 是悬空软链。
 
 ## cmd
 
-「这命令怎么用 / 有什么能力」→ `diy --help` 与 `diy <域> --help`（真源，别猜）；提示词骨架 `diy template`。
+「这命令怎么用 / 有什么能力」→ `apiHelp()`（`run_code` 里后台 RPC 的全量签名，唯一真源）· 运维命令行看 `diy2 --help`（list / stop / port / home / web / facts / runs / usage / sessions / traces / ops / service）。
 
 ## code
 
@@ -17,7 +17,7 @@ updated: 2026-12-10
 
 ## config
 
-「X 怎么配」三处：模型/价格 `diy llmConfig read`（`$DIY_HOME/model.yaml` + `providers.custom.yaml`）· 人物 `personas.yaml` · 上下文组装 `context.yaml`。代码内缺省值走 `where#code`。
+「X 怎么配」三处：模型/价格 `$DIY_HOME/model.yaml`（读值走 `api.models.list({})` / `api.models.config({})`）· 人物 `$DIY_HOME/personas.yaml` · 上下文组装 `$DIY_HOME/context.yaml`。代码内缺省值走 `where#code`。
 
 ## data
 
@@ -25,7 +25,7 @@ updated: 2026-12-10
 
 ## doc
 
-「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）；旧方案归档在 `~/.diy2/docs-archive/plans/`（2026-12-16 从 `docs/plans/` 全部迁出）。`docs/` 里只剩现行说明与 `docs/standards/`；信封的 `docs` 单元 = `docs` 根下一级目录 / 文件（目录 → 篇数与最新、文件 → 标题），逐篇去看 `fd docs/<目录>` / `read`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
+「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）或 `docs/plans/`（开篇 `> 状态：草稿|候选|定稿`，`scripts/check-docs.mjs` 查）；2026-12-16 迁出的旧稿在 `~/.diy2/docs-archive/plans/`。`docs/standards/` 是代码规范真源、`docs/standards/design.md` 是 UI 设计标准；信封的 `docs` 单元 = `docs` 根下一级目录 / 文件（目录 → 篇数与最新、文件 → 标题），逐篇去看 `fd docs/<目录>` / `read`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
 
 ## fact
 
@@ -33,11 +33,11 @@ updated: 2026-12-10
 
 ## history
 
-「当时为什么这么定 / 做过什么」→ `diy journal find <taskUri>`（append-only 事件流）。
+「当时为什么这么定 / 做过什么」→ `api.history.overview` → `api.history.search` → `api.history.get` · `api.history.messages({ id, turns })`（最近几轮原文）· `api.journal.list({ id })`（append-only 事件流）。
 
 ## job
 
-「那条后台长活跑完了吗 / 停了没」→ `diy job ps` · `tail <runId>` · `job kill <runId>`（只管 background；前台命令不登记）
+「那条后台长活跑完了吗 / 停了没」→ `api.jobs.list({})` · `api.jobs.tail({ id })` · `api.jobs.kill({ id })`（只管 background；前台命令不登记）
 
 ## locate-first
 
@@ -53,7 +53,7 @@ updated: 2026-12-10
 
 ## task
 
-「谁在做什么 / 任务树 / 某任务目标」→ `diy task list` · `diy task show <uri>`；body 只留结论，过程走 `where#history`。
+「谁在做什么 / 任务树 / 某任务目标」→ `api.chat.list({})`（编号 / 标题 / 状态 / running；任务 id = 房间 id）· 改体走 `api.tasks.update`；body 只留结论，过程走 `where#history`。
 
 ## traffic
 

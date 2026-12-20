@@ -1,6 +1,6 @@
 # 输入框：键盘提交经验与组件化盘点
 
-> 状态：定稿（2026-12-17）· 写任何带 `Enter` 提交的输入框前先看这一篇；视觉规范在 `DESIGN.md`，规范总表在 `docs/standards/README.md`（`ui-enter-ime`）。
+> 状态：定稿（2026-12-17）· 写任何带 `Enter` 提交的输入框前先看这一篇；视觉规范在 `docs/standards/design.md`，规范总表在 `docs/standards/README.md`（`ui-enter-ime`）。
 
 ## 硬约定：Enter 提交必须排除输入法组合态
 
@@ -58,7 +58,7 @@ rg -n "isComposing|useEnterSubmit" pkgs.ts apps -g '*.tsx' -g '*.ts'
 
 ## 抽象结论（能抽什么、不放哪）
 
-1. **已抽好（普通输入框）**：`@diy-agent/agent-ui` 的 `useEnterSubmit` + `isImeComposing`（`src/enter.ts`）—— 收「Enter 提交 / Esc 取消 / IME 组合态不提交」；`ChatName` / `Dialogs` / `BatchPanel`×2 / `ModelConfigView::RenameInput` 都改用它，单行 / 多行 / `modifierOnly` 三种口径由参数区分。**不放 `@diy-agent/ui-shadcn`** —— 那个包只收原样 registry 组件（`DESIGN.md` §6），带键盘约定的组合件不属于它。
+1. **已抽好（普通输入框）**：`@diy-agent/agent-ui` 的 `useEnterSubmit` + `isImeComposing`（`src/enter.ts`）—— 收「Enter 提交 / Esc 取消 / IME 组合态不提交」；`ChatName` / `Dialogs` / `BatchPanel`×2 / `ModelConfigView::RenameInput` 都改用它，单行 / 多行 / `modifierOnly` 三种口径由参数区分。**不放 `@diy-agent/ui-shadcn`** —— 那个包只收原样 registry 组件（`docs/standards/design.md` §6），带键盘约定的组合件不属于它。
 2. **已抽好（对话输入区）**：`useComposer` + `isSubmitKey`，shadcn 皮肤 `AgentComposerShadcn` 复用同一 hook。新写对话输入区直接用它，别再手写 Enter/IME 判定。
 3. **不建议抽整个输入框组件**：各处行为差异是真实的（单行改名 Enter/Esc/blur、弹窗 Enter only、多行意见 Enter 提交 + Shift 换行、需求编辑 Esc + Cmd/Ctrl+Enter、Lexical 富文本带 slash 菜单），硬抽一种只会到处传布尔开关。
-4. **遗留（不属输入框键盘范围）**：手写原生 `<input>` / `<textarea>` 仍有多处（`CompactConfigView`、`ModelConfigView`、`ModelSelectPanel:446`、`Surface:1932`、`BatchPanel:316`、`A2uiRichView`），与 `DESIGN.md` §8「不手写 input」不符；留给后续清理。
+4. **遗留（不属输入框键盘范围）**：手写原生 `<input>` / `<textarea>` 仍有多处（`CompactConfigView`、`ModelConfigView`、`ModelSelectPanel:446`、`Surface:1932`、`BatchPanel:316`、`A2uiRichView`），与 `docs/standards/design.md` §8「不手写 input」不符；留给后续清理。

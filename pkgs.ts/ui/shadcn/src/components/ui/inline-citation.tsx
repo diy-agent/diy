@@ -6,7 +6,7 @@
 //
 // 与官方的差异只有两处，都是我们的约束：
 //   · 文案中文（sr-only 的「新窗口打开」）
-//   · 圆角 / 边框走语义变量与 Tailwind 刻度（DESIGN.md §2 / §3，禁任意值）
+//   · 圆角 / 边框走语义变量与 Tailwind 刻度（docs/standards/design.md §2 / §3，禁任意值）
 //
 // 纯展示：不知道「引用」从哪来（remark 插件 / 手写都行），props 进 DOM 出。
 

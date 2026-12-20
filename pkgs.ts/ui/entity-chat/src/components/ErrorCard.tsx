@@ -83,7 +83,7 @@ export function ErrorCard({
                 人不用自己回去把上一条重打一遍 */}
             {action !== undefined && <AlertAction>{action}</AlertAction>}
             {/* 描述区用**满色**（以前 /90 在暗底上偏糊）；次要信息（可重试 / HTTP / 模型）走
-                muted-foreground —— 这不是自己发明颜色，是 DESIGN.md §1 的两个语义角色 */}
+                muted-foreground —— 这不是自己发明颜色，是 docs/standards/design.md §1 的两个语义角色 */}
             {facts !== undefined && (
                 <AlertDescription className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
                     <span className="rounded border border-destructive/50 bg-destructive/15 px-1.5 py-px font-mono">

@@ -104,7 +104,7 @@ export function globalContributions(input: GlobalChrome): WindowContribution[] {
                 },
                 {
                     // 「用量花费」页入口（##49）：能寻址（/usage/all）、能刷新回来、能开第二个 ——
-                    // 判据与「所有房间」页相同（DESIGN.md §6.5），所以也是独立一页、不塞 Sheet。
+                    // 判据与「所有房间」页相同（docs/standards/design.md §6.5），所以也是独立一页、不塞 Sheet。
                     id: 'usage',
                     label: usage.on ? '返回刚才浏览的页面' : '用量花费：按天 / 模型 / 房间 / bot 看花了多少',
                     glyph: <CircleDollarSign className="wb-glyph" />,

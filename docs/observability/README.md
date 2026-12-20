@@ -81,7 +81,7 @@ RPC p95 按方法、同步重活 p95 按 op、RSS/库体积、卡顿次数（sel
 | **Perses**（CNCF，Apache-2.0） | React 组件库，Prometheus 原生面板 | 可真嵌进 app，面板可复用 | 项目较新，生态与文档不如 Grafana |
 | **@grafana/scenes** | React 库，Grafana 官方自建面板的底座 | 用 Grafana 的查询/面板能力自拼页面 | 依赖重（data/ui 包一大坨），升级跟 Grafana 节奏 |
 | **uPlot**（Grafana 同款时序内核） | ~40KB 图表库 | 配现有 shadcn/Tailwind 布局，最轻 | 布局、图例、交互要自己写 |
-| **Tremor**（Tailwind 系组件） | 现成 KPI/折线/条形组件 | 与我们 Tailwind 栈一致 | 组件是复制式，样式需对齐 DESIGN.md |
+| **Tremor**（Tailwind 系组件） | 现成 KPI/折线/条形组件 | 与我们 Tailwind 栈一致 | 组件是复制式，样式需对齐 docs/standards/design.md |
 | **shadcn charts（Recharts）** | 现有栈里的 charts | 生态一致、代码少 | 数据点多了会卡（时序慎用） |
 
 **建议**：先 Grafana 外部看（零开发）；只有当「健康面板必须出现在 app 里」时才考虑
