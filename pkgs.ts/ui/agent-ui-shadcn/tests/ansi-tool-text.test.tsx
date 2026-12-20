@@ -1,9 +1,19 @@
-// ansi-tool-text.test.tsx —— shell 工具输出渲染（u10 流式 live / u11 ANSI 色码）。
+// @vitest-environment happy-dom
+// ansi-tool-text.test.tsx —— 工具卡片：默认折叠 + 惰性解析（u21）、源码图标看调用原文（u22）、
+// shell 终端式正文（u23）、ANSI 样式映射（u11）。
 
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ChatViewProvider, ToolText, ToolRow, ansiStyleClass } from '@diy-agent/agent-ui-shadcn';
+import { ChatViewProvider, ShellTerm, ToolRow, ansiStyleClass } from '@diy-agent/agent-ui-shadcn';
+
+declare global {
+    // eslint-disable-next-line no-var
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('AnsiText 样式映射', () => {
     it('前景色 / 粗体 / 下划线 / 反显无颜色时走语义变量', () => {
@@ -13,37 +23,33 @@ describe('AnsiText 样式映射', () => {
         expect(ansiStyleClass({ inverse: true })).toBe('bg-foreground text-background');
         expect(ansiStyleClass({})).toBe('');
     });
+});
 
-    it('ToolText ansi：色码变成 span class，控制符不出现在输出里', () => {
+describe('ShellTerm：终端式正文（u23）', () => {
+    it('cwd$ 命令 + 输出（ANSI 渲染）+ 底部「输出 · 大小 / 行数」', () => {
         const html = renderToStaticMarkup(
             <ChatViewProvider ports={{}}>
-                <ToolText label="输出" text={'\u001b[31m红字\u001b[0m 普通\u001b[39m'} live ansi />
+                <ShellTerm
+                    prompt="~/git/diy/diy"
+                    command="for i in 1 2 3 4; do echo 第 ${i} 步; done"
+                    description="四步循环"
+                    text={'\u001b[31m第 1 步\u001b[0m\n第 2 步\n'}
+                    stat="输出 · 1KB / 17 行"
+                />
             </ChatViewProvider>,
         );
-        expect(html).toContain('红字');
+        expect(html).toContain('~/git/diy/diy$');
+        expect(html).toContain('for i in 1 2 3 4');
+        expect(html).toContain('# 四步循环');
+        expect(html).toContain('第 1 步');
         expect(html).toContain('text-red-500');
-        expect(html).toContain('普通');
+        expect(html).toContain('输出 · 1KB / 17 行');
         expect(html).not.toContain('\u001b');
-        // live：上限内滚动（max-h-64），不裁 120 字、不出现「历史里只带前 120 字」
-        expect(html).toContain('max-h-64');
-        expect(html).not.toContain('只带前');
-    });
-
-    it('ToolText 非 live + ansi：折叠态是纯文本预览，展开后才渲染色码', () => {
-        const html = renderToStaticMarkup(
-            <ChatViewProvider ports={{}}>
-                <ToolText label="输出" text={'\u001b[32m绿色\u001b[0m'} ansi />
-            </ChatViewProvider>,
-        );
-        expect(html).toContain('绿色');
-        expect(html).not.toContain('\u001b');
-        // 未展开时是纯文本预览（不出现 color class）
-        expect(html).not.toContain('text-green-500');
     });
 });
 
-describe('ToolRow：运行中的 shell 工具', () => {
-    it('运行中展开 + 输出流式框 live（ansi 渲染）', () => {
+describe('ToolRow：默认折叠 + 源码图标（u21 / u22）', () => {
+    it('运行中的 shell 默认折叠：只显示标题一行，不渲染输出、不解析 ANSI', () => {
         const html = renderToStaticMarkup(
             <ChatViewProvider ports={{}}>
                 <ToolRow
@@ -59,31 +65,93 @@ describe('ToolRow：运行中的 shell 工具', () => {
                 />
             </ChatViewProvider>,
         );
-        expect(html).toContain('列目录');
-        expect(html).toContain('正在跑');
-        expect(html).toContain('text-yellow-500');
-        expect(html).not.toContain('\u001b');
-        // 运行中默认展开（不然看不到实时输出）；流式输出框有滚动上限
-        expect(html).toContain('max-h-64');
+        expect(html).toContain('bash');
+        // 源码图标：所有工具卡片都有
+        expect(html).toContain('查看调用原文');
+        // 折叠态不挂正文：既没有终端正文，也没有解析出来的色码
+        expect(html).not.toContain('shell-term');
+        expect(html).not.toContain('text-yellow-500');
+        expect(html).not.toContain('正在跑');
+        expect(html).not.toContain('列目录');
     });
 
-    it('运行中的 shell 输出若以 --- 开头，不被当成 bash 头拆走（只有完成后的结果才有头）', () => {
+    it('非 shell 工具同样带源码图标（统一卡片）', () => {
         const html = renderToStaticMarkup(
             <ChatViewProvider ports={{}}>
                 <ToolRow
-                    live
+                    live={false}
                     tool={{
                         kind: 'tool',
                         id: 'tool-2',
-                        name: 'bash',
-                        args: { command: 'cat note.md', cwd: '/tmp', description: '读笔记' },
-                        result: '---\nkey: value\n---\n正文行',
-                        state: 'running',
+                        name: 'read_file',
+                        args: { path: '/tmp/a.txt' },
+                        result: 'hello',
+                        state: 'ok',
                     }}
                 />
             </ChatViewProvider>,
         );
-        expect(html).toContain('key: value');
-        expect(html).toContain('正文行');
+        expect(html).toContain('read_file');
+        expect(html).toContain('查看调用原文');
+    });
+});
+
+describe('ToolRow 交互：点击展开才解析（u21）；源码图标看调用原文（u22）', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+    });
+
+    afterEach(() => {
+        act(() => root.unmount());
+        container.remove();
+    });
+
+    const click = async (element: Element): Promise<void> => {
+        await act(async () => {
+            element.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+    };
+
+    it('折叠态无输出 → 点标题展开看到终端正文（含 ANSI）→ 点源码图标看调用原文', async () => {
+        await act(async () => {
+            root.render(
+                <ChatViewProvider ports={{}}>
+                    <ToolRow
+                        live={false}
+                        tool={{
+                            kind: 'tool',
+                            id: 'tool-1',
+                            name: 'bash',
+                            args: { command: 'printf hi', cwd: '/tmp', description: '试一下' },
+                            result: '\u001b[32mok\u001b[0m\n',
+                            state: 'ok',
+                        }}
+                    />
+                </ChatViewProvider>,
+            );
+        });
+        expect(container.querySelector('[data-slot="shell-term"]')).toBeNull();
+        expect(container.textContent).not.toContain('ok');
+
+        const trigger = container.querySelector('[data-slot="trace-collapsible-trigger"]');
+        expect(trigger).not.toBeNull();
+        await click(trigger!);
+        expect(container.querySelector('[data-slot="shell-term"]')).not.toBeNull();
+        expect(container.textContent).toContain('/tmp$');
+        expect(container.textContent).toContain('printf hi');
+        expect(container.textContent).toContain('ok');
+        expect(container.textContent).toContain('输出 ·');
+        expect(container.querySelector('[data-slot="shell-output"] .text-green-500')).not.toBeNull();
+
+        const source = container.querySelector('button[aria-label="查看调用原文"]');
+        expect(source).not.toBeNull();
+        await click(source!);
+        expect(container.textContent).toContain('调用原文');
+        expect(container.textContent).toContain('printf hi');
     });
 });

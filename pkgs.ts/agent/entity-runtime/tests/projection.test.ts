@@ -314,4 +314,42 @@ describe('Projector', () => {
         if (small?.type !== 'tool') throw new Error('没有工具条目');
         expect(small.data.result).toBe('defgh');
     });
+
+    it('appendToolOutput：截尾不切代理对、也不切在 ANSI 转义中间（复审建议）', () => {
+        const hasLoneSurrogate = (s: string): boolean => {
+            for (let i = 0; i < s.length; i += 1) {
+                const c = s.charCodeAt(i);
+                if (c >= 0xd800 && c <= 0xdbff) {
+                    const n = s.charCodeAt(i + 1);
+                    if (!(n >= 0xdc00 && n <= 0xdfff)) return true;
+                    i += 1;
+                } else if (c >= 0xdc00 && c <= 0xdfff) return true;
+            }
+            return false;
+        };
+
+        // 代理对：'a' + 10 个 emoji（共 21 code units），上限 20 → 保留 9 units 的尾巴
+        const emoji = new Projector(AUTHOR, 1, { streamOutputMaxChars: 20 });
+        emoji.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        emoji.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        emoji.appendToolOutput('c1', 'a');
+        for (let i = 0; i < 10; i += 1) emoji.appendToolOutput('c1', '\u{1F600}');
+        const emojiItem = emoji.all().find((each) => each.type === 'tool');
+        if (emojiItem?.type !== 'tool') throw new Error('没有工具条目');
+        const emojiText = typeof emojiItem.data.result === 'string' ? emojiItem.data.result : '';
+        expect(emojiText.length).toBeLessThanOrEqual(20);
+        expect(hasLoneSurrogate(emojiText)).toBe(false);
+        expect(emojiText.endsWith('\u{1F600}')).toBe(true);
+
+        // ANSI：`10 个 X + ESC[31m + 10 个 R`（25 字符），上限 24 → keep 13 → cut=12 落在 ESC[31m 里
+        const ansi = new Projector(AUTHOR, 1, { streamOutputMaxChars: 24 });
+        ansi.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        ansi.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        ansi.appendToolOutput('c1', `${'X'.repeat(10)}\u001b[31m${'R'.repeat(10)}`);
+        const ansiItem = ansi.all().find((each) => each.type === 'tool');
+        if (ansiItem?.type !== 'tool') throw new Error('没有工具条目');
+        const ansiText = typeof ansiItem.data.result === 'string' ? ansiItem.data.result : '';
+        // 起点挪到序列尾之后：折叠标记后面只有 R，不残留 `31m` 之类的转义尾巴
+        expect(ansiText.slice(ansiText.indexOf('\n') + 1)).toBe('R'.repeat(10));
+    });
 });
