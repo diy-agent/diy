@@ -92,6 +92,9 @@
       "path": "apps/diy2"
     },
     {
+      "path": "apps/agent-demo"
+    },
+    {
       "path": "pkgs.ts/core/migration"
     }
   ]

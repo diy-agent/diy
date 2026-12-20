@@ -6,7 +6,8 @@
 
 import * as React from 'react';
 
-import { botDisplayName, buildTimeline, type LoopModeView } from '@diy-agent/chat-core';
+import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
+import { botDisplayName, buildTimeline, type AttachmentRef, type LoopModeView } from '@diy-agent/chat-core';
 import {
     ChatViewProvider,
     ChatViewSurface,
@@ -87,6 +88,23 @@ export interface Diy2ChatViewProps {
 }
 
 /**
+ * 共享端口（`AgentAttachmentRef` 最小形状）→ diy2 legacy MessageAttachments（完整 AttachmentRef）：
+ * diy2 时间线里的附件本来就是 chat-core 的 AttachmentRef，这里在边界收窄一次（ref 类型是子集关系）。
+ */
+function Diy2MessageAttachmentsPort(
+    props: React.ComponentProps<NonNullable<ChatViewPorts['MessageAttachments']>>,
+): React.ReactElement | null {
+    const { refs, read, onOpenImage } = props;
+    return (
+        <MessageAttachments
+            {...(refs === undefined ? {} : { refs: refs as readonly AttachmentRef[] })}
+            {...(read === undefined ? {} : { read })}
+            {...(onOpenImage === undefined ? {} : { onOpenImage })}
+        />
+    );
+}
+
+/**
  * diy2 会话视图（单一实现）：数据 = conversationOf(chatId) 的 ConversationState → buildTimeline，
  * 渲染 = 共享 ChatViewSurface，域组件 = ChatViewPorts。
  */
@@ -138,8 +156,9 @@ export function Diy2ChatView({
                 }
                 return (await fetch(url)).text();
             },
-            readAttachment: (ref) =>
-                conversation.readAttachment?.(ref) ?? Promise.reject(new Error('当前后端不支持附件')),
+            // 共享端口只契约到最小形状；diy2 运行时 ref 是完整 AttachmentRef（时间线产出）
+            readAttachment: (ref: AgentAttachmentRef) =>
+                conversation.readAttachment?.(ref as AttachmentRef) ?? Promise.reject(new Error('当前后端不支持附件')),
             ...(fenceAction === undefined ? {} : { fenceAction }),
             takeLocate,
             registerAskJumper: (jumper) => {
@@ -148,7 +167,7 @@ export function Diy2ChatView({
             },
             flashAskCard: flashAskCardWhenRendered,
             Markdown: ChatViewMarkdown,
-            MessageAttachments,
+            MessageAttachments: Diy2MessageAttachmentsPort,
             JobCard,
             CompactResultCard,
             ErrorCard,
@@ -275,7 +294,8 @@ export function Diy2ChatView({
         attachments,
         noVision,
         placeholder,
-        send: (text, refs) => conversation.send(text, refs),
+        // 共享 composer 的 ref 是 AgentAttachmentRef 最小形状；diy2 运行时它就是完整 AttachmentRef（上传口产出）
+        send: (text, refs) => conversation.send(text, refs as readonly AttachmentRef[] | undefined),
         cancel: () => conversation.cancel(),
         reportMentions,
     };

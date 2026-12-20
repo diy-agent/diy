@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 
+import { staticFileOf } from './static';
+
 import type { ToolSet } from 'ai';
 import { tool } from 'ai';
 import { z } from 'zod';
@@ -341,12 +343,14 @@ const server = createServer((req, res) => {
             return;
         }
         const rel = url.pathname === '/' ? '/index.html' : url.pathname;
-        let file = join(DIST, rel);
-        if (!file.startsWith(DIST)) {
+        // 用 relative() 判「在 dist 内」（不用 startsWith：共同前缀的兄弟目录会误判）
+        const resolved = staticFileOf(DIST, rel);
+        if (resolved === undefined) {
             res.writeHead(403);
             res.end();
             return;
         }
+        let file = resolved;
         if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
         if (!existsSync(file)) {
             res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });

@@ -49,8 +49,9 @@ export interface AgentDefinition {
 
 ## 4. session（thread）语义
 
-1. **thread 是会话地址，且属于一个 agent**：约定 `threadId = <agentId>/<会话名>`（无前缀 = `default`）。
-   宿主 / handler 必须保证「执行用的 agentId」与「thread 归属的 agent」一致，不一致 → 400
+1. **thread 是会话地址，且属于一个 agent**：demo 现行约定 `threadId = <agentId>/<会话名>`（无前缀 = `default`）——
+   这只是 **demo 自己的约定，不是组件 API 契约**（`AgentProvider` / 共享 chat-view 把 `threadId` 当不透明会话键，
+   `agentId` 是独立参数）。宿主 / handler 必须保证「执行用的 agentId」与「thread 归属的 agent」一致，不一致 → 400
    （demo 已在 bridge 里做，u66 修复）。
 2. **单写者**：同一 thread 同时只允许一条 `user.message` 轮在跑；并发请求被拒绝（不是排队）；
    `run.cancel` 停当前轮。**不同 thread 完全隔离**（items / state / model / context / cancel 互不影响）。
@@ -130,6 +131,9 @@ createAgentService({
 
 1. store 键要不要含 tenant / user：现在只按 `threadId` 键（同 threadId 跨用户会共会话）。
 2. `modelOverrides`（model.set）与压缩水位：落 store（重启保留）还是明示 runtime 内存（重启即失）。
-3. thread→agent 绑定：`threadId` 前缀约定（demo 现行）还是 store 里记录 `agentId` 并在首次写入时钉死。
+3. thread→agent 绑定：**拍板点（P2 前定）**——A) 继续用 `threadId` 前缀约定（demo 现行，前缀只是 demo 约定、非组件 API 契约）；
+   B) store 记录 `agentId` 并在首次写入时钉死，`threadId` 只是不透明会话键。
+   选 B 才能支持「一个会话切 agent / 多 agent 协作同一会话」；选 A 需把「一个 thread 专属一个 agent」写进契约。
+   另外 `contextSessions`（demo）是进程内运行时缓存、不随 `DEMO_STORE=file` 持久化（重启重建）——若宿主有可变 section，需决定是否落 store。
 4. 同线程并发：拒绝（现行）还是排队；若排队，超时与取消语义。
 5. `AgentFailed` / 中止事件在协议层的细化（run.failed 现在只有 message）。

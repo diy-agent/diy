@@ -9,6 +9,7 @@ export default defineConfig({
         'pkgs.ts/core/time',
         'pkgs.ts/core/log',
         'apps/diy2',
+        'apps/agent-demo',
         'pkgs.ts/core/rpc',
         'pkgs.ts/core/template',
         'pkgs.ts/agent/protocol',

@@ -12,11 +12,11 @@ import {
     type ReactNode,
 } from 'react';
 
+import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import type { FenceAction } from '@diy-agent/agent-ui';
 import type {
     AskAnswer,
     AskRequest,
-    AttachmentRef,
     Author,
     ErrorFacts,
     EventSource,
@@ -37,8 +37,8 @@ export interface ChatViewPorts {
     loadReasoning?: (botId: string, turn: number) => Promise<string>;
     /** 外置工具输出取全文（legacy 走 `GET /api/tool-output`；> 2MB 交给浏览器新窗口） */
     loadToolOutput?: (input: { id: string; bytes?: number }) => Promise<string>;
-    /** 拉附件内容（图按需 data URL） */
-    readAttachment?: (ref: AttachmentRef) => Promise<{ base64: string; mime: string }>;
+    /** 拉附件内容（图按需 data URL）；契约取通用最小形状 `AgentAttachmentRef`（diy2 的完整 AttachmentRef 是其子类型） */
+    readAttachment?: (ref: AgentAttachmentRef) => Promise<{ base64: string; mime: string }>;
     /** 过程组里文本块的围栏动作回调（A2UI 按钮 → 发回人消息） */
     fenceAction?: (action: FenceAction) => void;
     /** 跨房间定位动作：取走并清掉待定位 itemId（legacy originLocate.takeLocate） */
@@ -57,8 +57,8 @@ export interface ChatViewPorts {
     }>;
     /** 气泡里的附件区（legacy 的 MessageAttachments） */
     MessageAttachments?: ComponentType<{
-        refs?: readonly AttachmentRef[];
-        read?: (ref: AttachmentRef) => Promise<{ base64: string; mime: string }>;
+        refs?: readonly AgentAttachmentRef[];
+        read?: (ref: AgentAttachmentRef) => Promise<{ base64: string; mime: string }>;
         onOpenImage?: (url: string) => void;
     }>;
     /** 后台作业卡（legacy JobCard） */
