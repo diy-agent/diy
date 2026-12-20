@@ -71,6 +71,8 @@ export interface Diy2AgentSurfaceProps {
     status?: ReactNode;
     /** 右侧栏面板（技能 / 上下文 / 步骤明细） */
     side?: readonly AgentChatWorkspacePanel[];
+    /** 打开宿主的「设置 → 模型」页（错卡的「模型设置」链接用） */
+    onOpenModelSettings?: () => void;
     /** 视图（对话 / 执行）：`{id,label,content?}`，缺省 = 只有对话 */
     views?: readonly AgentChatWorkspaceView[];
     className?: string;
@@ -82,7 +84,7 @@ export interface Diy2AgentSurfaceProps {
  * 数据与域能力由 Diy2ChatView 走 diy2 store（与 legacy 面完全同一份）；`deps` 不再需要。
  */
 export function Diy2AgentSurface(props: Diy2AgentSurfaceProps): ReactNode {
-    const { chatId, placeholder, status, ...rest } = props;
+    const { chatId, placeholder, status, onOpenModelSettings, ...rest } = props;
     return (
         <AgentChatWorkspace
             chat={
@@ -91,6 +93,7 @@ export function Diy2AgentSurface(props: Diy2AgentSurfaceProps): ReactNode {
                     {...(placeholder === undefined ? {} : { placeholder })}
                     {...(rest.composerExtras === undefined ? {} : { composerExtras: rest.composerExtras })}
                     {...(rest.composerAbove === undefined ? {} : { composerAbove: rest.composerAbove })}
+                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                 />
             }
             {...rest}

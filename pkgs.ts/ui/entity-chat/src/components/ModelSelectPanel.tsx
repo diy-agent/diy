@@ -36,6 +36,7 @@ export function modelSelectOptionsOf(providers: ReturnType<typeof useProviders>)
                     enabled: model.enabled ?? true,
                     ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
                     ...(model.cost === undefined ? {} : { cost: model.cost }),
+                    ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
                     ...(model.capabilities === undefined
                         ? {}
                         : { capabilities: model.capabilities as ModelInfo['capabilities'] }),

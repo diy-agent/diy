@@ -1537,6 +1537,16 @@ export interface ErrorFacts {
         /** 上游错误体（截断到 2KB，避免把整页塞进条目） */
         readonly responseBody?: string;
     };
+    /** 模型不可用时的事实（`code` = `model/disabled` / `model/not-found`）—— 错卡据此给「启用」/「模型设置」 */
+    readonly model?: ModelUnavailableFacts;
+}
+
+/** 模型不可用的事实：哪个 provider × 哪个 model、为什么不可用（未启用 / 不存在） */
+export interface ModelUnavailableFacts {
+    readonly providerId: string;
+    readonly modelId: string;
+    /** disabled = 在目录里但被 `model.yaml` 的 filter 关了；missing = 目录里根本没有 */
+    readonly reason: 'disabled' | 'missing';
 }
 
 // ── 模型目录的视图（`diy2.models.list` 的回包）────────────────────
@@ -1658,6 +1668,8 @@ export interface ModelConfigModel {
     /** 价目来自哪层：`spec` = models.dev 快照；`override` = model.yaml 覆盖；无价目时缺省 */
     costSource?: 'spec' | 'override';
     reasoning?: ModelReasoningView;
+    /** 能力标记（目录透传；缺省 = 上游没声明）—— 配置页的模型表与 chat 的选模型表共用同一列 */
+    capabilities?: ModelCapabilitiesView;
     /** 过了 filter 就会进目录；false = 在目录里但被关掉了 */
     enabled: boolean;
 }

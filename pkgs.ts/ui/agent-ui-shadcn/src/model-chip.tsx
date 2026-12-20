@@ -11,7 +11,8 @@ import type { ReactNode } from 'react';
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle } from '@diy-agent/ui-shadcn';
 
 import { EffortButtons } from './model';
-import { ModelSelectPanel, type ModelSelectOption } from './model-select';
+import { ModelSelectPanel } from './model-select';
+import type { ModelSelectOption } from './model-table';
 
 // ui-token-ok: 与 entity-chat 原 BotConfigChip 字号一致（10px 小 chip）
 const CHIP_TEXT = 'text-[10px]';

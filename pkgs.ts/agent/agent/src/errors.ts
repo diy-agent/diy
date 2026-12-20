@@ -1,7 +1,7 @@
 // errors.ts —— 把 SDK / 网络错误翻译成人能读的一句话（别把堆栈甩给用户），
 // 同时给出**机器可读的事实**（`errorFactsOf`）—— 界面靠它决定错误卡长什么样。
 
-import type { ErrorFacts } from '@diy-agent/protocol';
+import type { ErrorFacts, ModelUnavailableFacts } from '@diy-agent/protocol';
 
 /** 从任意错误里抖出「属于这条错误的全部文本」（含 cause / lastError 链） */
 function errorTextOf(error: unknown): string {
@@ -61,6 +61,42 @@ export function isTransportFailure(error: unknown): boolean {
 }
 
 /**
+ * 错误链上的「模型不可用」事实（`@diy-agent/model-runtime` 的 `ModelUnavailableError`）。
+ *
+ * 不 import 那个包（agent 不依赖 model-runtime）：按属性认 —— `code` + providerId/modelId/reason。
+ */
+function modelUnavailableOf(
+    error: unknown,
+): { readonly code: 'model/disabled' | 'model/not-found'; readonly model: ModelUnavailableFacts } | undefined {
+    const seen = new Set<unknown>();
+    let cur: unknown = error;
+    while (cur !== null && typeof cur === 'object' && !seen.has(cur)) {
+        seen.add(cur);
+        const node = cur as {
+            code?: unknown;
+            providerId?: unknown;
+            modelId?: unknown;
+            reason?: unknown;
+            lastError?: unknown;
+            cause?: unknown;
+        };
+        if (
+            (node.code === 'model/disabled' || node.code === 'model/not-found') &&
+            typeof node.providerId === 'string' &&
+            typeof node.modelId === 'string' &&
+            (node.reason === 'disabled' || node.reason === 'missing')
+        ) {
+            return {
+                code: node.code,
+                model: { providerId: node.providerId, modelId: node.modelId, reason: node.reason },
+            };
+        }
+        cur = node.lastError ?? node.cause;
+    }
+    return undefined;
+}
+
+/**
  * 一次失败 → **机器可读的事实**（给界面渲染错误卡、给日志聚合用）。
  *
  * 判据顺序刻意是「先确定的、后模糊的」：超窗 → 传输 → HTTP 状态 → 兜底 unknown。
@@ -74,6 +110,17 @@ export function isTransportFailure(error: unknown): boolean {
 export function errorFactsOf(error: unknown): ErrorFacts {
     const raw = rawOf(error);
     const status = statusCodeOf(error);
+    const unavailable = modelUnavailableOf(error);
+    if (unavailable !== undefined) {
+        return {
+            code: unavailable.code,
+            origin: 'app',
+            retryable: false,
+            ...(status === undefined ? {} : { httpStatus: status }),
+            model: unavailable.model,
+            raw,
+        };
+    }
     if (isContextOverflow(error)) {
         return { code: 'context/overflow', origin: 'context', retryable: false, ...(status === undefined ? {} : { httpStatus: status }), raw };
     }
@@ -140,6 +187,9 @@ function rawOf(error: unknown): NonNullable<ErrorFacts['raw']> {
 export function friendlyError(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
     const cause = (error as { cause?: { message?: string } } | undefined)?.cause?.message ?? '';
+    // 模型不可用（未启用 / 目录里没有）：抛出层已经把原因写成可控的人话，原样用
+    // （后面的 401/429/5xx 正则是在猜上游响应，这里根本没发请求）
+    if (modelUnavailableOf(error) !== undefined) return raw.split('\n')[0] ?? raw;
 
     if (/Connect Timeout|connect timeout/i.test(raw) || /ConnectTimeout/i.test(cause)) {
         const host = /\(attempted address: ([^,\s)]+)/.exec(raw)?.[1] ?? '模型网关';

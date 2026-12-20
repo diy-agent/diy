@@ -21,6 +21,7 @@ import {
     SessionModelHead,
     ModelSelectButton,
     ModelSelectPanel,
+    ModelTable,
     SkillCitation,
     SkillList,
     StepCard,
@@ -423,6 +424,29 @@ describe('模型搜索表格（共享 ModelSelectPanel / ModelSelectButton）', 
             <ModelSelectPanel options={OPTIONS} current="acc@p/m1" onPick={() => {}} onClose={() => {}} />,
         );
         expect(typeof html).toBe('string');
+    });
+
+    it('ModelSelectPanel：默认隐藏禁用的模型，有「显示禁用模型」开关（配置页默认显示）', () => {
+        const withDisabled = [
+            ...OPTIONS,
+            {
+                key: 'acc@p/m3',
+                providerId: 'p',
+                providerName: 'Provider P',
+                account: 'acc',
+                modelId: 'm3',
+                modelName: '禁用模型',
+                enabled: false,
+            },
+        ];
+        // 弹窗本体是 Base UI portal（SSR 渲不出内容），直接测里面的表
+        const hidden = renderToStaticMarkup(<ModelTable options={withDisabled} onToggleEnabled={() => {}} />);
+        expect(hidden).not.toContain('m3');
+        expect(hidden).toContain('显示禁用模型');
+        expect(hidden).toContain('已隐藏 1 个未启用模型');
+        // 配置页（默认显示禁用）同一张表能看到它们
+        const config = renderToStaticMarkup(<ModelTable options={withDisabled} defaultShowDisabled />);
+        expect(config).toContain('m3');
     });
 });
 

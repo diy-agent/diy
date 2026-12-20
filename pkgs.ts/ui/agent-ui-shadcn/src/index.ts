@@ -13,6 +13,7 @@ export * from './slash-trigger';
 export * from './model';
 export * from './model-chip';
 export * from './model-select';
+export * from './model-table';
 export * from './skills';
 export * from './trace';
 export * from './workspace';

@@ -18,6 +18,7 @@
 //     手搓就得自己管 touched / 提交时全量校验 / 失败后不清空输入，这些正是库白送的那部分。
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
+import { ModelTable, type ModelSelectOption } from '@diy-agent/agent-ui-shadcn';
 import { Modal, modelConfig, type ModelConfigProvider, type ModelConfigSnapshot } from '@diy-agent/entity-chat';
 import { useForm } from '@tanstack/react-form';
 import * as React from 'react';
@@ -37,33 +38,6 @@ function accountsConfigured(provider: ModelConfigProvider): number {
 function _usableModels(provider: ModelConfigProvider): ModelConfigProvider['models'] {
     if (accountsConfigured(provider) === 0) return [];
     return provider.models.filter((model) => model.enabled);
-}
-
-function contextLabel(contextWindow: number | undefined): string {
-    if (contextWindow === undefined) return '—';
-    if (contextWindow >= 1_000_000) return `${(contextWindow / 1_000_000).toFixed(contextWindow % 1_000_000 === 0 ? 0 : 1)}M`;
-    return `${String(Math.round(contextWindow / 1000))}K`;
-}
-
-/**
- * 价目一行：`$in / $out`，有缓存价就追加 `R $x`（读）/ `W $x`（写入）。
- *
- * 无价目写「未定价」而不是「—」：四个桶都没价跟「这个模型不收钱」是两件事，
- * 后者不存在（没有 provider 会免费），前者要靠人去补。
- */
-function costLabel(cost: { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined): string {
-    if (cost === undefined) return '未定价';
-    const parts = [`$${cost.input}`, `$${cost.output}`];
-    if (cost.cacheRead !== undefined) parts.push(`R $${cost.cacheRead}`);
-    if (cost.cacheWrite !== undefined) parts.push(`W $${cost.cacheWrite}`);
-    return parts.join(' / ');
-}
-
-/** 价目来源（界面用来区分「快照给的」与「我改过的」） */
-function costSourceLabel(source: 'spec' | 'override' | undefined): string | undefined {
-    if (source === 'override') return 'model.yaml 覆盖';
-    if (source === 'spec') return 'models.dev';
-    return undefined;
 }
 
 // ── 校验 ────────────────────────────────────────────────────────────────────
@@ -891,91 +865,42 @@ function Models({
     busy: boolean;
     onRun: (action: () => Promise<ModelConfigSnapshot>) => Promise<boolean>;
 }) {
-    const [query, setQuery] = React.useState('');
     const [adding, setAdding] = React.useState(false);
-    const keyword = query.trim().toLowerCase();
-    const rows = provider.models.filter(
-        (model) =>
-            keyword === '' ||
-            model.id.toLowerCase().includes(keyword) ||
-            model.name.toLowerCase().includes(keyword),
-    );
-    const enabled = provider.models.filter((model) => model.enabled).length;
+    const accountName = provider.accounts.find((account) => account.configured)?.name ?? provider.accounts[0]?.name ?? '';
+    const options: ModelSelectOption[] = provider.models.map((model) => ({
+        key: `${accountName}@${provider.id}/${model.id}`,
+        providerId: provider.id,
+        providerName: provider.name,
+        account: accountName,
+        modelId: model.id,
+        modelName: model.name,
+        enabled: model.enabled,
+        ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+        ...(model.cost === undefined ? {} : { cost: model.cost }),
+        ...(model.costSource === undefined ? {} : { costSource: model.costSource }),
+        ...(model.capabilities === undefined ? {} : { capabilities: model.capabilities }),
+    }));
 
     /** 勾选 / 取消一个模型 = 重写 exclude 列表（`include` 一律清空：白名单与黑名单不混着用） */
-    const toggle = (modelId: string): void => {
+    const onToggleEnabled = async (targets: readonly ModelSelectOption[], on: boolean): Promise<void> => {
         const nextEnabled = new Set(provider.models.filter((model) => model.enabled).map((model) => model.id));
-        if (nextEnabled.has(modelId)) nextEnabled.delete(modelId);
-        else nextEnabled.add(modelId);
-        const excluded = provider.models.filter((model) => !nextEnabled.has(model.id)).map((model) => model.id);
-        void onRun(() =>
+        for (const target of targets) {
+            if (on) nextEnabled.add(target.modelId);
+            else nextEnabled.delete(target.modelId);
+        }
+        const excluded = provider.models.map((model) => model.id).filter((id) => !nextEnabled.has(id));
+        const ok = await onRun(() =>
             modelConfig.saveProvider({
                 providerId: provider.id,
                 ...(provider.configured ? {} : { kind: provider.kind }),
                 filter: { include: null, exclude: excluded.length === 0 ? null : excluded },
             }),
         );
+        if (!ok) throw new Error('保存失败（错误见页面上方）');
     };
 
     return (
         <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-                <input
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="筛选模型"
-                    className="min-w-0 flex-1 rounded border border-border bg-card px-2 py-1 text-xs outline-none"
-                />
-                <span className="text-[11px] tabular-nums text-muted-foreground">
-                    {enabled} / {provider.models.length}
-                </span>
-                {enabled < provider.models.length ? (
-                    <button
-                        disabled={busy}
-                        onClick={() =>
-                            void onRun(() =>
-                                modelConfig.saveProvider({
-                                    providerId: provider.id,
-                                    ...(provider.configured ? {} : { kind: provider.kind }),
-                                    filter: { include: null, exclude: null },
-                                }),
-                            )
-                        }
-                        className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50"
-                    >
-                        全部启用
-                    </button>
-                ) : null}
-                {enabled > 0 ? (
-                    <button
-                        disabled={busy}
-                        onClick={() =>
-                            void onRun(() =>
-                                modelConfig.saveProvider({
-                                    providerId: provider.id,
-                                    ...(provider.configured ? {} : { kind: provider.kind }),
-                                    filter: {
-                                        include: null,
-                                        exclude: provider.models.map((model) => model.id),
-                                    },
-                                }),
-                            )
-                        }
-                        className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50"
-                    >
-                        全部不选
-                    </button>
-                ) : null}
-                {provider.kind === 'custom' ? (
-                    <button
-                        onClick={() => setAdding((value) => !value)}
-                        className="rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-ring hover:text-foreground"
-                    >
-                        ＋ 添加模型
-                    </button>
-                ) : null}
-            </div>
-
             {adding && provider.kind === 'custom' ? (
                 <AddModelForm
                     providerId={provider.id}
@@ -985,55 +910,32 @@ function Models({
                     onRun={onRun}
                 />
             ) : null}
-
-            {rows.length === 0 ? (
-                <p className="py-2 text-xs text-muted-foreground">
-                    {provider.models.length === 0
+            {/* 与聊天页的模型选择表共用一张（列 / 排序 / 过滤 / 列选择对齐），只是这里要看全部模型（含禁用的） */}
+            <ModelTable
+                options={options}
+                defaultShowDisabled
+                showAccount={false}
+                maxHeightClass="max-h-[46vh]"
+                onToggleEnabled={onToggleEnabled}
+                {...(provider.kind === 'custom'
+                    ? {
+                          extraActions: (
+                              <button
+                                  type="button"
+                                  onClick={() => setAdding((value) => !value)}
+                                  className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-ring hover:text-foreground"
+                              >
+                                  ＋ 添加模型
+                              </button>
+                          ),
+                      }
+                    : {})}
+                emptyText={
+                    provider.models.length === 0
                         ? '这家还没有模型 —— 自定义服务商要自己加模型（id / 名字 / 上下文 / 价目）。'
-                        : '没有匹配的模型'}
-                </p>
-            ) : (
-                <div className="max-h-[46vh] overflow-auto rounded-lg border border-border">
-                    <table className="w-full text-left text-xs">
-                        <thead className="sticky top-0 bg-muted/80 text-[11px] text-muted-foreground backdrop-blur">
-                            <tr>
-                                <th className="w-8 py-1.5 pl-2" />
-                                <th className="py-1.5">模型</th>
-                                <th className="w-16 py-1.5 text-right">上下文</th>
-                                <th className="w-28 py-1.5 pr-2 text-right">价目 (in/out)</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {rows.map((model) => (
-                                <tr key={model.id} className="border-t border-border/60 hover:bg-muted/40">
-                                    <td className="py-1 pl-2">
-                                        <input
-                                            type="checkbox"
-                                            checked={model.enabled}
-                                            disabled={busy}
-                                            onChange={() => toggle(model.id)}
-                                            className="size-3 accent-current"
-                                        />
-                                    </td>
-                                    <td className="py-1 pr-2">
-                                        <div className="truncate font-medium">{model.name}</div>
-                                        <code className="text-[10.5px] text-muted-foreground">{model.id}</code>
-                                    </td>
-                                    <td className="py-1 text-right tabular-nums text-muted-foreground">
-                                        {contextLabel(model.contextWindow)}
-                                    </td>
-                                    <td className="py-1 pr-2 text-right tabular-nums text-muted-foreground">
-                                        <div>{costLabel(model.cost)}</div>
-                                        {costSourceLabel(model.costSource) !== undefined && (
-                                            <div className="text-[10px] opacity-60">{costSourceLabel(model.costSource)}</div>
-                                        )}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
+                        : '没有匹配的模型'
+                }
+            />
         </div>
     );
 }

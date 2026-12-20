@@ -360,6 +360,59 @@ function availableOf(
 }
 
 /**
+ * 一个 `provider × model` 在目录里的三种状态。
+ *
+ * 为什么单独一张表：`loadCatalog` 只给「启用且能发请求」的条目，拿不到就被说成「目录里没有」——
+ * 而被 `model.yaml` 的 `filter` 关掉的模型明明配置里就有（2026-12-20 用户实测：报错被当成缺 provider）。
+ */
+export type CatalogModelLookup =
+    | { readonly state: 'enabled'; readonly entry: ModelCatalogEntry }
+    | {
+          readonly state: 'disabled';
+          readonly providerId: string;
+          readonly modelId: string;
+          /** 怎么被关掉的：黑名单里（exclude）/ 不在白名单里（include） */
+          readonly reason: 'excluded' | 'not-included';
+      }
+    | { readonly state: 'missing' };
+
+/**
+ * 查某个 `provider × model` 在目录里的状态（enabled / 被 filter 关掉 / 根本没有）。
+ *
+ * 与 `loadCatalog` 同一套 spec ⊕ 覆盖 ＋ filter 口径：能进目录的返回能用的条目，
+ * 在 spec/覆盖里但被 filter 挡住的返回 `disabled`（带原因），其余一律 `missing`。
+ */
+export function lookupCatalogModel(
+    home: string,
+    providerId: string,
+    modelId: string,
+    options?: CatalogOptions,
+): CatalogModelLookup {
+    const snapshot = loadSnapshot(home, options);
+    const inputs = providerInputs(home, options, snapshot);
+    const input = inputs.find((item) => item.providerId === providerId);
+    if (input === undefined) return { state: 'missing' };
+    const baseURL = input.spec?.api;
+    // 没有 baseURL 就发不出请求 ⇒ 与「目录里没有」同一个结果（见 loadCatalog）
+    if (typeof baseURL !== 'string' || baseURL.trim() === '') return { state: 'missing' };
+    const pair = modelPairs(input.spec, input.config).find((item) => item.modelId === modelId);
+    if (pair === undefined) return { state: 'missing' };
+    const filter = filterOf(input.config);
+    if (!isEnabled(modelId, filter)) {
+        return {
+            state: 'disabled',
+            providerId,
+            modelId,
+            reason: filter.exclude.has(modelId) ? 'excluded' : 'not-included',
+        };
+    }
+    const npm = typeof input.spec?.npm === 'string' ? input.spec.npm : undefined;
+    const entry = modelsOf(input, baseURL, npm, sameNameSpecs(snapshot)).find((item) => item.modelId === modelId);
+    if (entry === undefined) return { state: 'missing' };
+    return { state: 'enabled', entry };
+}
+
+/**
  * 取某个账号的 key（`$VAR` / `${VAR}` 按环境展开）。
  *
  * - `accountName` 缺省 ⇒ 挑**第一个展开后非空**的账号；都空就用第一个（会因空值报错）。

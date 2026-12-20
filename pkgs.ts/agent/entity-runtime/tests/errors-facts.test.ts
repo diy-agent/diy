@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { errorFactsOf } from '@diy-agent/agent';
+import { errorFactsOf, friendlyError } from '@diy-agent/agent';
 
 /** 造一个 ai-sdk 形状的错误（`statusCode` + `responseBody` 都在顶层） */
 function apiError(statusCode: number, message: string, body?: string): Error {
@@ -75,6 +75,39 @@ describe('errorFactsOf', () => {
         const facts = errorFactsOf(new Error('something odd'));
         expect(facts.code).toBe('app/unknown');
         expect(facts.retryable).toBe(false);
+    });
+
+    it('模型未启用（ModelUnavailableError）：码是 model/disabled、不可重试、带 model 事实', () => {
+        const error = Object.assign(new Error('模型 opencode/deepseek-v4-flash 未启用，禁止使用（model.yaml 的 filter.exclude 把它关了）。'), {
+            name: 'ModelUnavailableError',
+            code: 'model/disabled',
+            providerId: 'opencode',
+            modelId: 'deepseek-v4-flash',
+            reason: 'disabled',
+        });
+        const facts = errorFactsOf(error);
+        expect(facts.code).toBe('model/disabled');
+        expect(facts.origin).toBe('app');
+        expect(facts.retryable).toBe(false);
+        expect(facts.model).toEqual({ providerId: 'opencode', modelId: 'deepseek-v4-flash', reason: 'disabled' });
+        // 话术原样用抛出层的人话（不能被 401/429 那些正则再猜一遍）
+        expect(friendlyError(error)).toContain('未启用，禁止使用');
+    });
+
+    it('模型目录里没有（model/not-found）：码与 reason 分开', () => {
+        const error = Object.assign(new Error('模型目录里没有 acme/nope'), {
+            name: 'ModelUnavailableError',
+            code: 'model/not-found',
+            providerId: 'acme',
+            modelId: 'nope',
+            reason: 'missing',
+        });
+        expect(errorFactsOf(error)).toMatchObject({
+            code: 'model/not-found',
+            origin: 'app',
+            retryable: false,
+            model: { providerId: 'acme', modelId: 'nope', reason: 'missing' },
+        });
     });
 
     it('上游错误体截断到 2KB（别把整页塞进条目）', () => {

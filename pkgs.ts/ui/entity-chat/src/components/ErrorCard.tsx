@@ -24,6 +24,9 @@ import { AlertTriangle } from 'lucide-react';
 import type { ErrorFacts } from '@diy-agent/chat-core';
 import { Alert, AlertAction, AlertDescription, AlertTitle, Button } from '@diy-agent/ui-shadcn';
 
+import { modelConfig } from '../modelConfig';
+import { useProviders } from '../store';
+
 /** 归因 → 人话（和机器码并排显示，扫一眼就知道该找谁） */
 /** 归因的中文标签（系统行摘要也要用：「系统: 网关」比「系统: bot」有信息量） */
 export const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
@@ -42,12 +45,80 @@ export const ORIGIN_LABEL: Record<ErrorFacts['origin'], string> = {
  */
 export type ErrorDensity = 'card' | 'inline';
 
+/**
+ * 模型不可用（未启用 / 目录里没有）时的动作：去模型设置页 + 一键启用。
+ *
+ * 启用 = 重写这家 provider 的 `filter.exclude`（与模型面板的开关同一套写面）：把目标从排除名单里拿掉、
+ * 其余保持原状。写成功后 `modelConfig.saveProvider` 会刷新目录，错卡上的按钮变成「已启用」。
+ */
+function ModelUnavailableActions({
+    model,
+    onOpenModelSettings,
+}: {
+    model: NonNullable<ErrorFacts['model']>;
+    onOpenModelSettings?: () => void;
+}) {
+    const providers = useProviders();
+    const [saving, setSaving] = React.useState(false);
+    const [done, setDone] = React.useState(false);
+    const [error, setError] = React.useState<string>();
+    const provider = providers.find((item) => item.id === model.providerId);
+    const enabled = provider?.models.find((item) => item.id === model.modelId)?.enabled ?? false;
+
+    const enable = async (): Promise<void> => {
+        if (provider === undefined || saving) return;
+        setSaving(true);
+        setError(undefined);
+        try {
+            const nextEnabled = new Set(provider.models.filter((item) => item.enabled ?? true).map((item) => item.id));
+            nextEnabled.add(model.modelId);
+            const excluded = provider.models.map((item) => item.id).filter((id) => !nextEnabled.has(id));
+            await modelConfig.saveProvider({
+                providerId: provider.id,
+                filter: { include: null, exclude: excluded.length === 0 ? null : excluded },
+            });
+            setDone(true);
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+        }
+        setSaving(false);
+    };
+
+    const linkClass = 'text-xs underline underline-offset-2 text-muted-foreground hover:text-foreground';
+    return (
+        <div className="col-span-full mt-1 flex flex-wrap items-center gap-2">
+            {model.reason === 'disabled' ? (
+                <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={saving || done || enabled || provider === undefined}
+                    onClick={() => void enable()}
+                >
+                    {done || enabled ? '已启用' : saving ? '启用中…' : '启用'}
+                </Button>
+            ) : null}
+            {onOpenModelSettings === undefined ? (
+                <a href="/settings/model" className={linkClass}>
+                    模型设置
+                </a>
+            ) : (
+                <button type="button" onClick={onOpenModelSettings} className={linkClass}>
+                    模型设置
+                </button>
+            )}
+            {error === undefined ? null : <span className="truncate text-xs text-destructive">{error}</span>}
+        </div>
+    );
+}
+
 export function ErrorCard({
     message,
     facts,
     modelKey,
     density = 'card',
     action,
+    onOpenModelSettings,
 }: {
     message: string;
     facts?: ErrorFacts;
@@ -56,6 +127,8 @@ export function ErrorCard({
     density?: ErrorDensity;
     /** 右侧动作（inline 密度的「重试」之类） */
     action?: React.ReactNode;
+    /** 打开宿主的「设置 → 模型」页（不给则错卡上的「模型设置」退化成裸链接） */
+    onOpenModelSettings?: () => void;
 }) {
     const [open, setOpen] = React.useState(false);
     const raw = facts?.raw;
@@ -108,6 +181,12 @@ export function ErrorCard({
                         </Button>
                     )}
                 </AlertDescription>
+            )}
+            {facts?.model !== undefined && (
+                <ModelUnavailableActions
+                    model={facts.model}
+                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
+                />
             )}
             {rawText !== undefined && open && (
                 <pre className="col-span-full mt-1 max-h-56 overflow-auto rounded border border-destructive/25 bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">

@@ -26,6 +26,8 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 
 import { wrapFetchWithRequest, wrapFetchWithTiming, type TimingSink } from './timing';
 
+export { ModelUnavailableError, type ModelUnavailableReason } from './errors';
+
 // 四时刻观测（原 `entity-runtime/src/llm-timing.ts`）也属这个包：它就是挂在 fetch 那一层的请求观测，
 // 与「怎么拿到一个 provider 实例」是同一件事。
 export { wrapFetchWithRequest, wrapFetchWithTiming, type LlmTiming, type TimingSink } from './timing';
@@ -37,12 +39,14 @@ import {
     effectiveMaxOutputTokens,
     listAccountStates,
     loadCatalog,
+    lookupCatalogModel,
     readAccountValue,
     readDefaultModel,
     readVisionModel,
     type ModelCatalogCost,
     type ModelCatalogEntry,
 } from '@diy-agent/model-catalog';
+import { ModelUnavailableError } from './errors';
 import type { ModelCatalogModel, ModelCatalogProvider, ModelCostView } from '@diy-agent/protocol';
 import type { LanguageModel } from 'ai';
 
@@ -313,13 +317,30 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
         );
     }
     const key = parseModelKey(resolved);
-    const entry = catalogEntry(key, env);
-    if (entry === undefined) {
-        throw new Error(
-            `模型目录里没有 ${key.provider}/${key.model}（数据根 ${home}：` +
+    const lookup = lookupCatalogModel(home, key.provider, key.model, { env });
+    if (lookup.state === 'missing') {
+        throw new ModelUnavailableError({
+            providerId: key.provider,
+            modelId: key.model,
+            reason: 'missing',
+            message:
+                `模型目录里没有 ${key.provider}/${key.model}（数据根 ${home}：` +
                 'model.yaml 没配这个 provider，或 providers.custom.yaml / models.dev 快照里没有这个模型）',
-        );
+        });
     }
+    if (lookup.state === 'disabled') {
+        const why =
+            lookup.reason === 'excluded'
+                ? 'model.yaml 的 filter.exclude 把它关了'
+                : '不在 model.yaml 的 filter.include 白名单里';
+        throw new ModelUnavailableError({
+            providerId: key.provider,
+            modelId: key.model,
+            reason: 'disabled',
+            message: `模型 ${key.provider}/${key.model} 未启用，禁止使用（${why}）。在「模型设置」里启用后重试。`,
+        });
+    }
+    const entry = lookup.entry;
     const apiKey = accountKey(home, key, env);
     // 只有网关**强制**的 header 走 provider strategy（目前只有 opencode 的
     // `x-opencode-session`）。按 provider id 查表，未知 provider = 标准 OpenAI-compatible。
