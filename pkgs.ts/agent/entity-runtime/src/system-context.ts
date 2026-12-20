@@ -406,7 +406,7 @@ function dirsProvider(opts: ChatContextOptions): ContextProvider {
  *
  * 为什么动态：手写「动词 → 入口」配方会在方法改名时烂掉（`api.tasks.create` → `api.chat.create`）；
  * 这份清单来自 `apiHelpOf(diy2Api)` —— 契约一变它自动跟（与 tools / skills 同类）。
- * 形状 = 域 →「域用途摘要 — 方法路径」（`chat: "房间对话与运维… — chat.chat · chat.wait · …"`），
+ * 形状 = 域 →「域用途摘要 — 方法路径」（`chat: "房间对话与运维… — chat.send · chat.wait · …"`），
  * 一域一行（域摘要是 `apiHelpOf({ groupDescOf })` 挂在清单项上的 `groupDesc`，随契约走）；
  * 方法参数与签名不在此展开，用 `apiHelp("域")` / `apiHelp("域.方法")` 按需取。
  */

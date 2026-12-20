@@ -19,7 +19,7 @@ function makeHost() {
         ],
         post: async (input: { toBotId: string; text: string }) => {
             posted.push(input);
-            return { ok: true as const, itemId: `u-${String(posted.length)}` };
+            return { ok: true as const, messageId: `u-${String(posted.length)}` };
         },
     };
 }
@@ -27,7 +27,7 @@ function makeHost() {
 /** 直接调 execute（工具在测试里没有 SDK 运行环境） */
 async function run(tool: unknown, input: { to: string; text: string }) {
     const execute = (tool as { execute: (input: { to: string; text: string }) => Promise<unknown> }).execute;
-    return (await execute(input)) as { ok: boolean; itemId?: string; error?: string };
+    return (await execute(input)) as { ok: boolean; messageId?: string; error?: string };
 }
 
 describe('post_message', () => {
@@ -35,8 +35,8 @@ describe('post_message', () => {
         const host = makeHost();
         const tool = postMessageTool(host);
 
-        expect(await run(tool, { to: '重构信封', text: '这边合完了' })).toEqual({ ok: true, itemId: 'u-1' });
-        expect(await run(tool, { to: 'proj:diy', text: '第二句' })).toEqual({ ok: true, itemId: 'u-2' });
+        expect(await run(tool, { to: '重构信封', text: '这边合完了' })).toEqual({ ok: true, messageId: 'u-1' });
+        expect(await run(tool, { to: 'proj:diy', text: '第二句' })).toEqual({ ok: true, messageId: 'u-2' });
         expect(host.posted.map((one) => one.toBotId)).toEqual(['task-a', 'proj:diy']);
     });
 

@@ -116,7 +116,7 @@ import {
     type HandlersOf,
 } from '@diy-agent/rpc';
 import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
-import { apiHelpOf, defaultCodeRuntime } from '@diy-agent/code-runtime';
+import { apiHelpOf, defaultCodeRuntime, type ApiHelpItem } from '@diy-agent/code-runtime';
 import { API_DOMAIN_DESC, METHOD_DESC, diy2Api } from '@diy-agent/protocol';
 import { createCompactUiRpc } from '@diy-agent/compaction';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
@@ -273,6 +273,59 @@ const DIALOG_DRAFT_TTL = 7 * 24 * 60 * 60 * 1000;
 const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
 
 /**
+ * bot 环境里的 `api`：**按 bot 身份封装**。
+ *
+ * 今天只有 `chat.send` 需要 —— 它的 `source` 必传（没有缺省值），bot 侧由这里自动注入
+ * `{kind:'bot', botId}`：模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
+ * 以后要有「带身份的 bot API」，就在这里包一层（宿主契约的字段不动）。
+ */
+function botScopedApi(baseApi: unknown, botId: string): unknown {
+    const wrapChat = (chat: object): object =>
+        new Proxy(chat, {
+            get(target, prop, receiver) {
+                if (prop !== 'send') return Reflect.get(target, prop, receiver);
+                const send = Reflect.get(target, prop, receiver) as (
+                    input: object,
+                    ...rest: unknown[]
+                ) => Promise<unknown>;
+                return (input: object, ...rest: unknown[]) =>
+                    send({ ...input, source: { kind: 'bot', botId } }, ...rest);
+            },
+        });
+    return new Proxy(baseApi as object, {
+        get(target, prop, receiver) {
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return prop === 'chat' && typeof value === 'object' && value !== null
+                ? wrapChat(value as object)
+                : value;
+        },
+    });
+}
+
+/**
+ * bot 看到的 `apiHelp`：`chat.send` 只列 bot 实际能填的 `chatId` / `text`。
+ * `source` 由环境注入（必传但模型不用填，也不能填）；`attachments` 只给 human 发可带。
+ *
+ * 契约里 `source` 仍是必传（无缺省）；人 / UI 那边在参数表里看得见它。
+ */
+function botApiHelpOf(items: readonly ApiHelpItem[]): ApiHelpItem[] {
+    return items.map((item) => {
+        if (item.path !== 'chat.send') return item;
+        const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
+        const sig =
+            params.length === 0
+                ? '{}'
+                : `{ ${params.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')} }`;
+        return {
+            ...item,
+            desc: '发一条消息到 chatId 房间（以你自己这个 bot 的身份发：作者 / 来源由环境自动带上）',
+            sig,
+            params,
+        };
+    });
+}
+
+/**
  * 批量重试发的那句话。
  *
  * 跟 `endItems` 里给的 advice 同一措辞（「说「继续」接上」）—— 用户看到的建议和真的按下
@@ -381,7 +434,7 @@ let jobs: ReturnType<typeof createJobRegistry>;
  * 房间的工具集是惰性装配的（第一次 turn 才 `toolsFor`），所以这里只要在首个 turn 之前
  * 赋值就够——赋值点在建完 handlers 之后（那时才拿得到 `bindDiy2Api`）。
  */
-let codeHost: RunCodeHost | undefined;
+let codeHostFor: ((botId: string) => RunCodeHost) | undefined;
 /**
  * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
  *
@@ -783,8 +836,8 @@ function botOf(spec: Chat): BotRuntime {
             home: config.home,
             // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
             deviceHome: config.deviceHome,
-            // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHost` 还没赋值（见 `BotRuntimeDeps.code`）
-            code: () => codeHost,
+            // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
+            code: (botId) => codeHostFor?.(botId),
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
             // 跨 bot 发消息（`post_message` 工具）：一个 bot 只知道自己的会话，世界地图在这里
@@ -800,41 +853,10 @@ function botOf(spec: Chat): BotRuntime {
                         .listChats()
                         .filter((chat) => chat.id !== excludeBotId)
                         .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) })),
-                post: async ({ fromBotId, toBotId, text }) => {
-                    /*
-                     * 目标 **按需激活**：发消息这件事本身就要 actor 去投递，
-                     * 所以这里该 `chatOf`（它会懒建）而不是只查 `bots.get`。
-                     * 对话真不存在时 `chatOf` 返回 undefined —— 那时才报错。
-                     * (`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，
-                     *  老名字是成员时代的遗留。)
-                     */
-                    const target = chatOf(toBotId);
-                    if (target === undefined) return { ok: false as const, error: `对话 ${toBotId} 不存在` };
-                    // 2026-12-16：#11 起 `fromBotId` 是 bot 的独立 id（≠ 对话 id）——先反查它在哪个对话
-                    const fromChatId = store.listBots().find((item) => item.id === fromBotId)?.domainId;
-                    const source = fromChatId === undefined ? undefined : chatOf(fromChatId);
-                    const bot = source?.bot();
-                    if (fromChatId === undefined || source === undefined || bot === undefined || bot.id !== fromBotId) {
-                        return { ok: false as const, error: '这条消息的来源 bot 已不在' };
-                    }
-                    // 以**那个 bot**的身份发（不冒充人）：作者落库成 bot，对面看得出是谁。
-                    // 来源存字段（`origin`）而不是正文前缀：前缀会被模型当正文复述，界面也没法拆。
-                    // 不等对方跑完：那是「那一轮结束」才返回的，等它等于把发消息的预算耗在
-                    // 等对方干活上，而且等到的只是「跑完了」—— 对方的结论并不在这里。
-                    const item = await target.say({
-                        text,
-                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                        // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
-                        kind: 'bot',
-                        origin: {
-                            chatId: fromChatId,
-                            botId: bot.id,
-                            name: chatTitleOf(source.spec),
-                        },
-                        awaitRecipients: false,
-                    });
-                    return { ok: true as const, itemId: item.id };
-                },
+                post: async ({ fromBotId, toBotId, text }) =>
+                    // 与 `chat.send` 的 bot 分支同一实现（`sendAsBot`）。
+                    // （`toBotId` 其实是对方对话的 id —— post-message 工具从 `chat.list` 拿的，老名字是成员时代的遗留。）
+                    sendAsBot({ chatId: toBotId, text, sourceBotId: fromBotId }),
             },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
             ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
@@ -960,6 +982,50 @@ function chatTitleOf(chat: Chat): string {
     if (typeof title === 'string' && title !== '') return title;
     const name = chat.data['name'];
     return typeof name === 'string' && name !== '' ? name : chat.id;
+}
+
+/** `chat.send` 的 human 来源 → `Author`（身份 / 颜色与 `HUMAN` 对齐；label 缺省用 id） */
+function humanAuthorOf(source: { id: string; label?: string | undefined }): Author {
+    return {
+        id: source.id,
+        name: source.label ?? (source.id === HUMAN.id ? HUMAN.name : source.id),
+        color: HUMAN.color,
+        role: 'human',
+    };
+}
+
+/**
+ * 以某个 bot 的身份往房间发一条（`chat.send` 的 bot 分支 + `post_message` 工具的唯一实现）。
+ *
+ * 来源用 `EventOrigin` 落字段（`chatId` + `botId` + `name`），不写正文前缀；作者落库成来源 bot
+ * （不冒充人）；`kind:'bot'` 不许 steer 进对方当前轮；`awaitRecipients:false` 不等对方跑完
+ * （等到的只是「跑完了」，对方的结论并不在这里）。
+ */
+async function sendAsBot(input: {
+    chatId: string;
+    text: string;
+    sourceBotId: string;
+}): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+    // 目标 **按需激活**：发消息本身就要 actor 去投递，所以 chatOf 会懒建
+    const target = chatOf(input.chatId);
+    if (target === undefined) return { ok: false, error: `对话 ${input.chatId} 不存在` };
+    if (input.text.trim() === '') return { ok: false, error: 'bot 发的消息正文不能为空' };
+    // sourceBotId 是 bot 的独立 id（≠ 对话 id）——先反查它在哪个对话、身份是什么
+    const fromChatId = store.listBots().find((item) => item.id === input.sourceBotId)?.domainId;
+    const source = fromChatId === undefined ? undefined : chatOf(fromChatId);
+    const bot = source?.bot();
+    if (fromChatId === undefined || source === undefined || bot === undefined || bot.id !== input.sourceBotId) {
+        return { ok: false, error: '这条消息的来源 bot 已不在' };
+    }
+    const item = await target.say({
+        text: input.text,
+        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+        // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
+        kind: 'bot',
+        origin: { chatId: fromChatId, botId: bot.id, name: chatTitleOf(source.spec) },
+        awaitRecipients: false,
+    });
+    return { ok: true, messageId: item.id };
 }
 
 // ─── 启动装配：角色兜底 + 把库里的房间实例化 ────────────────────
@@ -2527,21 +2593,6 @@ export async function createDiy2App(opts: {
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
             },
             chat: {
-                // 跨 bot 通信：author 必传，查不到就报错（不兜底成人类，也不静默忽略）
-                post: async ({ input }) => {
-                    const actor = requireBot(input.id);
-                    // author 接受两种 id：实例 id（`bot-<领域>`，新口径）或 profile id（老调用方）。
-                    // 落库的 author.id 统一用**这个房间自己的实例 id** —— 历史消息才追得回是谁。
-                    if (input.author !== actor.spec.botId)
-                        throw new Error(`chats/post-unknown-author: ${input.author}`);
-                    const bot = botIdentitiesOf(store).find((item) => item.id === actor.spec.botId);
-                    if (bot === undefined) throw new Error(`chats/post-unknown-author: ${input.author}`);
-                    await actor.say({
-                        text: input.text,
-                        author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
-                    });
-                    return { ok: true };
-                },
                 /*
                  * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
                  * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
@@ -2710,8 +2761,23 @@ export async function createDiy2App(opts: {
                         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
                     }
                 },
-                chat: async ({ input }) => {
-                    const actor = requireBot(input.id);
+                send: async ({ input }) => {
+                    const actor = requireBot(input.chatId);
+                    // ── bot 发的：以来源 bot 身份投递（不解析人的命令、不收附件）──
+                    if (input.source.kind === 'bot') {
+                        if ((input.attachments ?? []).length > 0) {
+                            throw new Error('bot 发的消息不能带附件', { cause: { code: 'chat/send-bot-attachments' } });
+                        }
+                        const sent = await sendAsBot({
+                            chatId: input.chatId,
+                            text: input.text,
+                            sourceBotId: input.source.botId,
+                        });
+                        if (!sent.ok) throw new Error(sent.error, { cause: { code: 'chat/send-unknown-bot' } });
+                        return { ok: true, messageId: sent.messageId };
+                    }
+                    // ── 人发的：走人类命令解析 + 附件 / skill 挂载 ──
+                    const author = humanAuthorOf(input.source);
                     // `/loop:<策略> <任务>`：宿主驱动的 while 循环（第一版只有 dev-review）；
                     // 不按普通消息投：直接由 LoopHost 起第 1 轮（后续每轮由策略决定）
                     const loopMatch = /^\/loop(?::([a-z0-9-]+))?\s+([\s\S]+)$/.exec(input.text.trim());
@@ -2723,12 +2789,12 @@ export async function createDiy2App(opts: {
                             bot.id,
                             loopMatch[1] ?? 'open',
                             loopMatch[2]!.trim(),
-                            // 命令原文要落时间线：拦截了 chat.chat 的普通 say，界面得看得见人说了什么
+                            // 命令原文要落时间线：拦截了 chat.send 的普通 say，界面得看得见人说了什么
                             input.text.trim(),
                         );
                         if (!started.ok)
                             throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
-                        return { ok: true };
+                        return { ok: true, ...(started.item === undefined ? {} : { messageId: started.item.id }) };
                     }
                     // Loop 模式（房间状态 setLoopMode）不在这里拦：任何叫醒成员的消息都由
                     // BotRuntime 统一按选中的策略起循环（输入框 / 回答 ask / post_message 同一条路）。
@@ -2740,7 +2806,7 @@ export async function createDiy2App(opts: {
                     const attachments =
                         input.attachments === undefined
                             ? []
-                            : parseAttachmentRefs(input.attachments, 'chat.attachments');
+                            : parseAttachmentRefs(input.attachments, 'chat.send.attachments');
                     if (parsed.text === '' && attachments.length === 0 && parsed.skills.length === 0) {
                         throw new Error('text or attachments required');
                     }
@@ -2752,20 +2818,21 @@ export async function createDiy2App(opts: {
                                 cause: { code: 'chat/skill-mount-failed' },
                             });
                     }
-                    void actor
-                        .say({
-                            text: parsed.text,
-                            author: HUMAN,
-                            attachments,
-                            ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
-                        })
-                        .catch((error: unknown) => {
-                            broadcast(input.id, {
+                    // 受理即返：不等收件人把这一轮跑完（awaitRecipients:false）；投递失败照旧广播 error
+                    const item = await actor.say({
+                        text: parsed.text,
+                        author,
+                        attachments,
+                        ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
+                        awaitRecipients: false,
+                        onDeliveryError: (error: unknown) => {
+                            broadcast(input.chatId, {
                                 kind: 'error',
                                 message: error instanceof Error ? error.message : String(error),
                             });
-                        });
-                    return { ok: true };
+                        },
+                    });
+                    return { ok: true, messageId: item.id };
                 },
                 cancel: async ({ input }) => {
                     // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
@@ -3818,19 +3885,23 @@ export async function createDiy2App(opts: {
     {
         const mem = createMemTransportPair();
         bindDiy2Api(new ChannelServerBinding(mem.serverTx));
-        codeHost = {
+        const baseApi = createTypedClient(new ChannelClientBinding(mem.clientTx), fullApi, { prefix: 'diy2' });
+        // 前缀 `diy2` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
+        // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
+        // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
+        const baseApiHelp = apiHelpOf(fullApi, {
+            prefix: 'diy2',
+            descOf: (path) => METHOD_DESC[path],
+            // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
+            groupDescOf: (group) => API_DOMAIN_DESC[group],
+        });
+        // api 按 bot 封装（身份 / 来源）；apiHelp 也换成 bot 视角的（chat.send 不列 source）
+        const apiHelp = botApiHelpOf(baseApiHelp);
+        codeHostFor = (botId: string) => ({
             runtime: defaultCodeRuntime,
-            api: createTypedClient(new ChannelClientBinding(mem.clientTx), fullApi, { prefix: 'diy2' }),
-            // 前缀 `diy2` 会从 path 里剥掉：模型看到的是 `api.bots.list`，照抄才对得上
-            // descOf：每个方法的用途在 protocol 包那张表里（38 条并排才看得出撞车/可合并），
-            // 不写在各处 `RpcSchema.unary({desc})` —— 模型读 apiHelp 是为了判断该不该用
-            apiHelp: apiHelpOf(fullApi, {
-                prefix: 'diy2',
-                descOf: (path) => METHOD_DESC[path],
-                // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
-                groupDescOf: (group) => API_DOMAIN_DESC[group],
-            }),
-        };
+            api: botScopedApi(baseApi, botId),
+            apiHelp,
+        });
     }
 
     // RPC 面：事件流（WS）+ 命令面。与 SSE 并存一段时间 —— 客户端切过去、验证稳定后再删 SSE。

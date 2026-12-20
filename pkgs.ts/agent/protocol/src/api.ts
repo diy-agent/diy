@@ -66,6 +66,26 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 
 const Attachments = z.array(AttachmentRefInput).max(MAX_ATTACHMENTS_PER_MESSAGE).optional();
 
+/**
+ * `chat.send` 的**来源**（`source` 必传、没有缺省值）：谁说的必须明确写出来。
+ *
+ * 形状对齐 `EventSource`（`types.ts`），但只放真·发言者两种：human / bot。
+ * system / job / plugin 不是「谁往房间里说了句话」的来源，传进来直接拒。
+ */
+const MessageSource = z.discriminatedUnion('kind', [
+    z.object({
+        kind: z.literal('human'),
+        id: Id,
+        label: z.string().optional(),
+        via: z.enum(['ui', 'api', 'cli']).optional(),
+    }),
+    z.object({
+        kind: z.literal('bot'),
+        botId: Id,
+        label: z.string().optional(),
+    }),
+]);
+
 
 /**
  * 任务（2026-12-11，u248）：**域自己回答「建 / 改 / 删」**，不再走 `chats.*`。
@@ -145,20 +165,6 @@ export const chatApi = RpcSchema.group({
     children: {
         /** 列表 + 侧栏投影（hasDraft / pendingAsks / lastActivityAt / unread / broken / failed） */
         list: RpcSchema.unary({ input: {}, output: Any }),
-        /**
-         * 以**指定 bot** 的身份往房间里发一条 —— 跨 bot 通信的唯一入口。
-         *
-         * `author` **没有默认值**：不给就报错。谁说的话必须由调用方显式写清楚，
-         * 绝不能悄悄变成「人说的」（2026-11-29 用户裁）。
-         */
-        post: RpcSchema.unary({
-            input: {
-                id: Id.describe('房间 id'),
-                text: z.string().min(1).describe('消息正文（纯文本，不可空）'),
-                author: Id.describe('以哪个 bot 身份发 —— 跨 bot 通信必填，不会默认成人说的'),
-            },
-            output: Any,
-        }),
         /*
          * `create` / `update` / `remove` **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 它们做的是域写入（建任务 / 建项目 / 改名 / 删容器连带子任务），不是「房间」的动作。
@@ -238,17 +244,27 @@ export const chatApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 发一条消息（受理即返；事件从 /rpc 的 chat 流进来）。
+         * 发一条消息到 `chatId` 房间（受理即返；事件从 /rpc 的 chat 流进来）。
+         *
+         * `source` **必传、没有缺省值**：谁说的话必须由调用方明确写出来，绝不悄悄变成「人说的」。
+         * · human → 走人类命令解析（`/loop:` / `/skill:` / 附件），可燃起 loop；
+         * · bot   → 以来源 bot 身份投递（`kind:'bot'` 不 steer + `origin` 记来源房间），不解析命令、不收附件。
+         *   bot 的 `api` 环境由封装自动注入 `source`，模型只填 `chatId` / `text`。
          *
          * `text` 允许为空**仅当带了附件**（只贴一张图、一个字不打是最常见的用法）——
          * 这条判据在服务端（handler）和后端 chat.say 两处都验：zod 只能看到「空串」，
          * 看不出「有没有附件能顶上」。
          */
-        chat: RpcSchema.unary({
+        send: RpcSchema.unary({
             input: {
-                id: Id.describe('房间 id'),
+                chatId: Id.describe('目标房间 id'),
                 text: z.string().describe('消息正文（可空，仅当带附件）'),
-                attachments: Attachments.describe('附件 ref 数组（最多 8 个；先用 attachment.put 拿到 ref）'),
+                attachments: Attachments.describe(
+                    '附件引用数组（图片 / 文件 / 目录；最多 8 个，先用 attachment.put 拿到 ref）；只有 human 发可带',
+                ),
+                source: MessageSource.describe(
+                    '谁发的（必传、没有缺省值）：human = { kind:"human", id:"human:我", via:"ui" }；bot 环境的 api 自动注入 { kind:"bot", botId, label }（模型不用填）',
+                ),
             },
             output: Any,
         }),
@@ -1045,7 +1061,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
-    'chat.post': '以指定 bot 身份往房间发一条（author 必传，跨 bot 通信）',
     'chat.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
     // —— 角色（原 bot）——
     'bots.rows': '每个席位一行状态：在跑 / 等回答 / 上一轮出错 / 空闲',
@@ -1060,7 +1075,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
     'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
-    'chat.chat': '发一条消息（受理即返，事件从 chat 流回来）；text 可空仅当带附件',
+    'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',

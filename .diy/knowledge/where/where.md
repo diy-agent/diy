@@ -5,7 +5,7 @@ updated: 2026-12-20
 
 ## agent
 
-「谁在跑 / 跟别的 agent 说话 / 中止别人」→ `run_code` 里 `api.chat.list({})`（看 `running`）· `api.chat.chat({ id, text })` · `api.chat.history({ id, limit })` · `api.chat.cancel({ id, botId? })`。**别找 CLI**：`diy` 客户端已删（#73），`bin` 里的 `diy` 是悬空软链。
+「谁在跑 / 跟别的 agent 说话 / 中止别人」→ `run_code` 里 `api.chat.list({})`（看 `running`）· `api.chat.send({ chatId, text })`（以你自己 bot 的身份发；source 由环境自动带）· `api.chat.history({ id, limit })` · `api.chat.cancel({ id, botId? })`。**别找 CLI**：`diy` 客户端已删（#73），`bin` 里的 `diy` 是悬空软链。
 
 ## cmd
 

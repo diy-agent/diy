@@ -169,7 +169,7 @@ function unwrapForFields(schema: z.ZodType, depth = 0): z.ZodType {
  * 一行签名，**对象字面量形式**：`{ id: string, text?: string }`（无参数 → `{}`）。
  *
  * ⚠️ 必须带花括号。写成参数列表 `post(id: string, text: string)` 实测会被模型当成**位置参数**调
- * （`api.chat.post('chat-x','hello','bot-abc')` → zod 报 "expected object, received string"）——
+ * （`api.chat.send('chat-x','hello')` → zod 报 "expected object, received string"）——
  * RPC 永远是**一个对象入参**，签名就得长得像对象。
  */
 export function signatureOf(schema: z.ZodType | undefined): string {

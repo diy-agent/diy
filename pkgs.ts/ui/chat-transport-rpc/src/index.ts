@@ -4,7 +4,7 @@
 // （只留 `/api/info` 给探活）。包名暂时保留，避免一次跨包重命名掩盖真正的改动。
 //
 // 一条连接两用：
-//   · 命令：`diy2.chat.list` / `diy2.chat.chat` …（unary，受理即返）
+//   · 命令：`diy2.chat.list` / `diy2.chat.send` …（unary，受理即返）
 //   · 事件：`chat({ chat })` 的 server-stream（见 ./hub）
 // 断线重连、等待首次连接、取消都在 StreamHub 里；这里只做「方法名 + 类型」。
 
@@ -436,9 +436,6 @@ export class RpcChatClient implements ChatClient {
 
     readonly chat = {
         list: (): Promise<ChatRow[]> => this.call('chat.list', {}),
-        /** 以指定 bot 身份往房间发一条（author 必传，没有默认值） */
-        post: (input: { id: string; text: string; author: string }): Promise<{ ok: boolean }> =>
-            this.call('chat.post', input),
         /*
          * 建 / 改 / 删 **已移到 `tasks.*` / `projects.*`**（2026-12-11，u248）：
          * 那是域写入，不是「房间」的动作。这里只留会话级的三件事（列 / 发言 / 未读水位）。
@@ -935,10 +932,12 @@ export class RpcChatClient implements ChatClient {
         // 先确保这个房间的流已经开着再发：否则「受理即返」之后的第一条事件可能没人接。
         // 失败也无所谓 —— 消息必须送到，事件由重连后的 ready + 补拉快照兜。
         await this.hub.ensure(topicOf(entityId));
-        await this.call('chat.chat', {
-            id: entityId,
+        await this.call('chat.send', {
+            chatId: entityId,
             text: command.text,
             ...(command.attachments === undefined ? {} : { attachments: command.attachments }),
+            // 人发的命令：来源显式传（`chat.send` 没有缺省值，不传就报错）
+            source: { kind: 'human', id: 'human:我', label: '我', via: 'ui' },
         });
     }
 
