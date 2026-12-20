@@ -12,7 +12,7 @@ const bot = { id: 'bot', name: '助手', role: 'bot' as const };
 const item = (patch: Partial<AgentItem> & { id: string; type: string; at: number }): AgentItem => ({
     seq: 1,
     ...patch,
-    data: { turnId: 't1', ...(patch.data ?? {}) },
+    data: { turnId: 't1', ...patch.data },
 });
 
 describe('buildAgentTimeline：按轮分组', () => {

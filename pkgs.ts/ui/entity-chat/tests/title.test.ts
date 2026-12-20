@@ -23,37 +23,56 @@ function chat(over: Partial<Chat>): Chat {
 
 describe('chatTitle', () => {
     it('task 用 data.title（编号只做句柄，不进名字）', () => {
-        expect(chatTitle(chat({ ...{ title: '接工作台进 diy2', number: 14 } }))).toBe('接工作台进 diy2');
+        expect(chatTitle(chat(({
+	title: '接工作台进 diy2',
+	number: 14
+})))).toBe('接工作台进 diy2');
     });
 
     it('project 用 data.name', () => {
-        expect(chatTitle(chat({ type: 'project', ...{ name: 'diy', dir: '~/git/diy/diy' } }))).toBe('diy');
+        expect(chatTitle(chat(({
+	type: 'project',
+	name: 'diy',
+	dir: '~/git/diy/diy'
+})))).toBe('diy');
     });
 
     it('老任务只有 desc 时用它兜底（合并前的那一句话描述）', () => {
-        expect(chatTitle(chat({ ...{ status: 'open', desc: '旧的一句话描述' } }))).toBe('旧的一句话描述');
+        expect(chatTitle(chat(({
+	status: 'open',
+	desc: '旧的一句话描述'
+})))).toBe('旧的一句话描述');
     });
 
     it('title 优先于 desc：合并后两者可能短暂共存', () => {
-        expect(chatTitle(chat({ ...{ title: '新标题', desc: '旧的描述' } }))).toBe('新标题');
+        expect(chatTitle(chat(({
+	title: '新标题',
+	desc: '旧的描述'
+})))).toBe('新标题');
     });
 
     it('通用容器（stock 之类）没有名字键时退到主成员 bot 名', () => {
-        const stock = chat({
-            type: 'stock',
-            ...{ symbol: '600519' },
-            botId: 'bot-1',
-        });
+        const stock = chat(({
+	type: 'stock',
+	symbol: '600519',
+	botId: 'bot-1'
+}));
         expect(chatTitle(stock, { 'bot-1': bot('茅台观察员') })).toBe('茅台观察员');
     });
 
     it('没传 bots 或没主成员时退 id（插件容器可能不取名）', () => {
-        const stock = chat({ type: 'stock', ...{ symbol: '600519' } });
+        const stock = chat(({
+	type: 'stock',
+	symbol: '600519'
+}));
         expect(chatTitle(stock)).toBe('chat-1');
         expect(chatTitle(stock, { 'bot-1': bot('没人认领') })).toBe('chat-1');
     });
 
     it('空白名字不算名字（空串 / 纯空格都跳过）', () => {
-        expect(chatTitle(chat({ ...{ title: '   ', name: 'diy' } }))).toBe('diy');
+        expect(chatTitle(chat(({
+	title: '   ',
+	name: 'diy'
+})))).toBe('diy');
     });
 });

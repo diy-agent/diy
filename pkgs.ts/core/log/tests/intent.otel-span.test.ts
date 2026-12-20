@@ -134,7 +134,8 @@ describe('S2 attrs 预算可配置', () => {
         const entries = await exportAndRead(exporter, [spanOf({ attrs: { 'gen_ai.input.messages': body } })]);
         await exporter.shutdown();
 
-        const kept = String((entries[0]?.['attrs'] as Record<string, unknown>)['gen_ai.input.messages']);
+        const attrs = (entries[0]?.['attrs'] ?? {}) as Record<string, unknown>;
+        const kept = String(attrs['gen_ai.input.messages']);
         expect(kept.length).toBeLessThan(body.length);
         // 砍了就要说出来（不能让人以为是全文）
         expect(kept).toContain('chars)');

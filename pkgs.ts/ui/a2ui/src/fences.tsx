@@ -6,7 +6,7 @@ import * as React from 'react';
 import { A2uiBlock, parseA2uiMessages } from './A2uiBlock';
 import { A2uiExpressBlock } from './A2uiExpressBlock';
 import { MermaidBlock } from './MermaidBlock';
-import type { FenceAction, FenceProps } from './types';
+import type { FenceProps } from './types';
 
 export type { FenceAction, FenceProps } from './types';
 

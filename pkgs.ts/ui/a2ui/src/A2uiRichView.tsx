@@ -63,12 +63,12 @@ function setPath(data: any, path: string, value: any): any {
         return value !== null && typeof value === 'object' && !Array.isArray(value) ? { ...data, ...value } : value;
     }
     const segs = path.split('/').filter(Boolean);
-    const root = Array.isArray(data) ? [...data] : { ...(data ?? {}) };
+    const root = Array.isArray(data) ? [...data] : { ...data };
     let cur: any = root;
     for (let i = 0; i < segs.length - 1; i++) {
         const key = segs[i]!;
         const child = cur[key];
-        cur[key] = Array.isArray(child) ? [...child] : { ...(child ?? {}) };
+        cur[key] = Array.isArray(child) ? [...child] : { ...child };
         cur = cur[key];
     }
     cur[segs[segs.length - 1]!] = value;

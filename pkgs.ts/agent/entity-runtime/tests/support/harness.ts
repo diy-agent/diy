@@ -6,7 +6,6 @@
 import { botOf } from '@diy-agent/protocol';
 import type { LanguageModelV3StreamPart, LanguageModelV3StreamResult, LanguageModelV3Usage } from '@ai-sdk/provider';
 import { MockLanguageModelV3 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
 
 import { runAgent, type RunOptions } from '@diy-agent/agent';
 import type { Compactor } from '@diy-agent/agent';

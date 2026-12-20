@@ -9,7 +9,7 @@
 // entity-chat 的地址体系了。反过来，**忘了引**的后果是 `navigate('/settings/…')` 被判成
 // 坏地址、静默落到第一个房间 —— 所以别把这行挪进函数里。
 
-import { addressOf, registerPage, type NavAddress } from '@diy-agent/entity-chat';
+import { addressOf, registerPage } from '@diy-agent/entity-chat';
 
 /** 页类型。地址第一段就是它：`/settings/<段>` */
 export const SETTINGS_PAGE = 'settings';

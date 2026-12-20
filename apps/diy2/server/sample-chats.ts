@@ -15,7 +15,7 @@
 //   · 缺角色时补一个默认角色：房间成员是「类型级角色派生」的（`membersOfType`），
 //     没有该类型的角色 = 零成员 = 发消息没人应答
 
-import { newEntityId, type Store } from '@diy-agent/entity-runtime';
+import { type Store } from '@diy-agent/entity-runtime';
 import type { Chat } from '@diy-agent/protocol';
 
 /** 三个示例容器：与删掉之前 `seed()` 里那三个常量逐字相同（id 固定，幂等靠它） */

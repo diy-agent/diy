@@ -20,7 +20,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { runAgent } from '@diy-agent/agent';
 import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
-import { modelOf } from '@diy-agent/model-runtime';
 import type { Bot } from '@diy-agent/agent';
 import { useModelHome, type ModelHome } from './support/model-home';
 

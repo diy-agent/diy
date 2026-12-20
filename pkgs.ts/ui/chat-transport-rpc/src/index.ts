@@ -36,8 +36,6 @@ import type {
     Bot,
     BotRow,
     JobRunRow,
-    ModelCatalogModel,
-    ModelCatalogProvider,
     ModelCatalogSnapshot,
     ModelConfigSnapshot,
     ModelCostView,

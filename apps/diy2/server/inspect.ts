@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { contextTreeOf, parseJournal, type ContextTree, type TranscriptEntry } from '@diy-agent/agent';
+import type { ContextTree } from '@diy-agent/agent';
 
 import { dayOfEntry, listSteps, readBlob, readManifest } from './content-store';
 import { systemTextOf } from './system-chunks';
@@ -268,9 +268,9 @@ interface JournalRequest {
  * 等老会话被 `commit()` 重写清空之后，这个函数与它对 `JournalRequest` 的依赖可以整段删掉。
  */
 function journalRequestsOf(
-    dir: string,
-    turnId: string,
-    botId: string | undefined,
+    _dir: string,
+    _turnId: string,
+    _botId: string | undefined,
 ): { records: JournalRequest[]; file?: string } {
     /*
      * **没有了**（2026-12-12，u258）：`request` 记录 2026-12-11 就移出了会话日志（卡顿根因），

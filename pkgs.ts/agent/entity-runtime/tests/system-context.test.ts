@@ -526,7 +526,6 @@ describe('instructionsOf', () => {
 
 describe('dirs 节：目录三层（##213/214）', () => {
     it('任务房：项目目录 / 专属目录 / 工作目录三项都投', () => {
-        const repo = tmp();
         const ctx = createChatContext({
             spec: { id: 'task:t-dirs', type: 'task', data: { title: '带目录的任务' } },
             cwd: '/repo/worktrees/46-dirs',

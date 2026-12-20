@@ -22,7 +22,6 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
-import type { AgentEvent } from '@diy-agent/agent';
 import { BOT_A, BOT_B, HUMAN, makeChat, sleep, waitFor, type Harness } from './support/harness';
 
 /** 每次 run 收到的上下文（按轮次追加） */

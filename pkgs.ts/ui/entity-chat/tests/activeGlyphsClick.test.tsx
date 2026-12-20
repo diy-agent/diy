@@ -26,7 +26,14 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const chats: Chat[] = [
-    { id: 'task:one', type: 'task', modelKey: 'm', ...{ title: '一号', status: 'open' }, botIds: [] },
+    ({
+	id: 'task:one',
+	type: 'task',
+	modelKey: 'm',
+	title: '一号',
+	status: 'open',
+	botIds: []
+}),
 ];
 
 let container: HTMLDivElement;

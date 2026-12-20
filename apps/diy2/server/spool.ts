@@ -141,7 +141,7 @@ export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
             if (inFlight.size === 0) return;
             // 等一个上限：`SHUTDOWN_WAIT_MS` 到点就放手（后端不在时不能把退出卡死）
             await Promise.race([
-                Promise.allSettled([...inFlight]),
+                Promise.allSettled(inFlight),
                 new Promise<void>((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS).unref()),
             ]);
         },

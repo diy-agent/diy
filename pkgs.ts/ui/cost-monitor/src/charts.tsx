@@ -9,13 +9,10 @@ import * as Plot from '@observablehq/plot';
 import * as React from 'react';
 
 import {
-    ATTR_LABEL,
-    ATTR_ORDER,
     ATTR_VAR,
     CLASS_LABEL,
     CLASS_ORDER,
     CLASS_VAR,
-    KIND_LABEL,
     KIND_VAR,
     aggregateByClass,
     aggregateFlowByClass,
@@ -30,7 +27,6 @@ import {
     type CostClass,
     type HighlightTarget,
     type CostRow,
-    type HitKind,
     type ScatterRegion,
 } from './derive';
 import type { CostAttr } from './types';
@@ -72,10 +68,6 @@ export function paletteOf(): Record<CostAttr | 'partial' | 'miss' | 'text' | 'gr
         grid: read('--border', FALLBACK_COLORS.grid ?? '#3f3f46'),
         muted: read('--muted', FALLBACK_COLORS.muted ?? '#27272a'),
     };
-}
-
-function attrColor(pal: ReturnType<typeof paletteOf>, attr: CostAttr): string {
-    return pal[attr];
 }
 
 /** 归因细分（新能力分类）的颜色：从 `CLASS_VAR` 读 CSS 变量（读不到用灰） */
@@ -689,7 +681,6 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
     const TOP = 10;
     const BOTTOM = 10;
     const NODE_W = 12;
-    const pal = paletteOf();
     const total = agg.links.reduce((a, l) => a + l.cost, 0);
 
     if (agg.links.length === 0) {
@@ -955,7 +946,6 @@ export function CompositionChart({
         if (xs === undefined || ys === undefined) return;
         const r = mainSvg.getBoundingClientRect();
         const svgW = Number(mainSvg.getAttribute('width')) || width;
-        const svgH = Number(mainSvg.getAttribute('height')) || H;
         setGeom({
             xs,
             ys,

@@ -38,7 +38,7 @@ export function createMemoryStore(): AgentStore {
                 thread = { items: [], seq: 0 };
                 threads.set(threadId, thread);
             }
-            thread.state = { ...(thread.state ?? {}), ...state };
+            thread.state = { ...thread.state, ...state };
         },
         async replace(threadId: string, items: readonly AgentItem[]): Promise<void> {
             const thread = threads.get(threadId) ?? { items: [], seq: 0 };

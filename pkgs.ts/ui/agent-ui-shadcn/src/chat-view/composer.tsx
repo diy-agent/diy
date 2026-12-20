@@ -17,7 +17,6 @@ import {
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
-    Button,
     InputGroup,
     InputGroupAddon,
     InputGroupButton,
@@ -182,7 +181,6 @@ export interface ChatViewComposerProps {
 /** 输入区（批 19 / u63-c：从 legacy Surface 原样提取；域能力经 props 注入） */
 export function ChatViewComposer(props: ChatViewComposerProps): React.ReactElement {
     const {
-        chatId,
         running,
         extras,
         above,

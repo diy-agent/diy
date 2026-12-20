@@ -24,16 +24,14 @@ import { promisify } from 'node:util';
 import { generateText, tool } from 'ai';
 import { z } from 'zod';
 
-import type { AdoptImage, ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/entity-runtime';
+import type { ReadImageOptions, VisionReadInput, VisionReadResult } from '@diy-agent/entity-runtime';
 
-import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import {
     modelOf,
     modelRatesOf,
     parseModelKey,
     reasoningEffortsOf,
-    type RequestDigestSink,
 } from '@diy-agent/model-runtime';
 import { costOf } from '@diy-agent/llm-provider/cost';
 import { endChildSpan, startChildSpan } from '@diy-agent/agent';

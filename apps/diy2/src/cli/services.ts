@@ -116,9 +116,7 @@ export function servicesHandlers(): {
             list: async ({ input }) => ({ services: await listServices(deviceHomeOf(input.home)) }),
             status: async ({ input }) => ({ service: await serviceStatus(deviceHomeOf(input.home), input.name) }),
             start: async ({ input }) => ({
-                service: await startService(deviceHomeOf(input.home), input.name, {
-                    ...(input.wait === undefined ? {} : { waitMs: input.wait }),
-                }),
+                service: await startService(deviceHomeOf(input.home), input.name, (input.wait === undefined ? {} : { waitMs: input.wait })),
             }),
             stop: async ({ input }) => ({
                 service: await stopService(deviceHomeOf(input.home), input.name, { force: input.force }),

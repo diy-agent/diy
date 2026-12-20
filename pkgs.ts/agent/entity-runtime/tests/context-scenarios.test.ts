@@ -20,7 +20,7 @@ import { PRESENTATION_STRATEGIES } from '@diy-agent/context';
 import { assertWireContinuity, type WireStep } from '@diy-agent/context/testing';
 
 import type { ContextFaultAction, ContextFaultDigest } from '../src/context-faults';
-import { BOT_A, HUMAN, makeChat, waitFor, type Harness } from './support/harness';
+import { BOT_A, HUMAN, makeChat, waitFor } from './support/harness';
 
 // ── 可读请求视图（结构化，不只是字符串）─────────────────────────────
 

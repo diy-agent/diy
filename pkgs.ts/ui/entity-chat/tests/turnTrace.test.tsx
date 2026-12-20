@@ -21,12 +21,12 @@ import type { Chat } from '@diy-agent/chat-core';
 import { ComposerBar } from '../src/components/ComposerBar';
 import { mergeSpans, SPAN_WINDOW } from '../src/components/TraceLedger';
 
-const chat = {
-    id: 'task:t-1',
-    type: 'task',
-    ...{ title: '测试' },
-    members: [],
-} as unknown as Chat;
+const chat = ({
+	id: 'task:t-1',
+	type: 'task',
+	title: '测试',
+	members: []
+}) as unknown as Chat;
 
 describe('T1 「执行链」按钮已经删掉（2026-12-11）', () => {
     it('底栏不再渲染「执行链」', () => {

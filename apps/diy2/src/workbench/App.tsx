@@ -38,7 +38,6 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
-    setActivePreference,
     ShellFrame,
     useChrome,
     usePageWorkbench,

@@ -14,7 +14,7 @@ const span = (overrides: Partial<RecentSpan> & { name: string; at: string }): Re
     span_id: 's-1',
     seq: 1,
     ...overrides,
-    attrs: { 'diy2.turn.id': 't1', ...(overrides.attrs ?? {}) },
+    attrs: { 'diy2.turn.id': 't1', ...overrides.attrs },
 });
 
 const request = (overrides: Partial<TurnRequestView> = {}): TurnRequestView => ({

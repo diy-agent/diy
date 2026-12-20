@@ -213,7 +213,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
      * 崩溃后若水位停在上一次 commit，回放会把同一句再塞一遍。所以「transcript 里出现过的、
      * 该房间的最大序号」也算进去 —— 按房间分组，别让一个房的大序号把别的房判成读过。
      */
-    const logSeqs: Record<string, number> = { ...(state?.logSeqs ?? {}) };
+    const logSeqs: Record<string, number> = { ...state?.logSeqs };
     for (const entry of entries) {
         if (entry.seq === undefined) continue;
         const key = entry.chat ?? entry.room ?? '';
@@ -264,7 +264,7 @@ export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: Jour
 }
 
 /** 轮开始：记下「这一轮还没闭合」（崩溃后靠它补一条结算行） */
-export function beginTurnInState(db: DatabaseSync, botId: string, turn: JournalTurn): void {
+export function beginTurnInState(db: DatabaseSync, botId: string, _turn: JournalTurn): void {
     const state = readBotSessionState(db, botId);
     if (state === undefined) return;
     const { openUsage: _cleared, ...rest } = state;

@@ -8,7 +8,7 @@
 //     （真库 9.6 万行 / 96MB，且**不会报错**，只是慢回启动期）
 import { describe, expect, it } from 'vitest';
 
-import { TEST_PROJECT_ID, openTestStore } from './test-store';
+import { openTestStore } from './test-store';
 import type { Item } from '@diy-agent/agent';
 
 const CHAT = 'task-abc';
