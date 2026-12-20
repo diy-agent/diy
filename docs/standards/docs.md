@@ -55,5 +55,21 @@
 
 **怎么查**：`npx tsx scripts/check-specs.mts`。总表缺失（CI / 新机器）⇒ 跳过并提示，不算失败。
 
+## kb-fresh：知识库不陈旧
+
+**判据**（`scripts/check-kb.mjs`，扫仓内 `.diy/knowledge`）：
+
+1. **INDEX 对齐**：`INDEX.md` 的条目行 = 实际 md 文件（缺行 / 幽灵行 = 漂）——改完 kb 要用 `@diy-agent/kb` 的 `writeIndex` 重生成；
+2. **出处不悬空**：整行的「（见 <sha>:<path>:<line>）」里 path 必须真存在（`~` 展开）；
+3. **无旧命令词**：非历史行里不许出现 `./diy.sh` 或旧 `diy <子命令>`（facts/kb/journal/task/agent/…）—— `diy` 客户端已删（#73）。**历史档案**头部明写「历史」或该行明说「旧/已删/不再」的放行。
+
+**为什么**：`diy` 客户端 / diy-app / 多个包已清理，kb 里整片条目还以旧命令、旧路径为「现行」——引用悬空与旧命令会直接误导后来者（本轮清掉 25 篇 + 90 多处旧引用）。
+`diy2 facts status` 只查结构（条数/字节/重叠），不查这些；所以另设本条。
+
+**正例**：`diy2 facts brief rule`；旧命名只在历史档案里出现。
+**反例**：kb 正文写 `./diy.sh create …`（客户端已删）；删掉条目后不重生成 `INDEX.md`；「（见 pkgs.ts/foo.ts:10）」而文件已改。
+
+**怎么查**：`node scripts/check-kb.mjs`（`--list` 逐条列违规；`--root ~/.diy2/knowledge` 可手动查设备库）。
+
 > 与 `docs/standards/` 的分工：那份是**跨领域流程/事实**的索引（住家目录、给人 review）；
 > 本目录是**代码规范**的真源（住仓里、给机器查）。两者不互相复制 —— 一条代码规范只在 `docs/standards/` 写正文。
