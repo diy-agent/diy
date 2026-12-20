@@ -5,15 +5,14 @@
 //   · 取消批：`batches.close`（未关闭的批都能取消，成员留在批上）；恢复：`batches.restore`；
 //   · 意见：`batches.annotate` / `batches.resolveNote`（只挂批次）。
 //
-// 为什么轮询而不是订阅事件：账本只有 agent 写，改图频率是「分钟级」，
-// 不值得为它新开一种事件类型。写完之后**立刻重拉一次**而不是本地猜状态 ——
-// 校验（能不能验收 / 批注收没收）由服务端说了算。
+// 2026-12-20（u39）：改为**订阅房间事件** `ledger.changed`（服务端在 store 写钩子上广播），
+// 不再 5 秒轮询。写完仍立刻重拉一次而不是本地猜状态 —— 校验（能不能验收 / 批注收没收）由服务端说了算；
+// 收到事件 / 重连 ready 也再拉一次。
 import * as React from 'react';
 
 import { diy2 } from './store';
 import type { RequirementBoardView } from '@diy-agent/chat-transport-rpc';
-
-const POLL_MS = 5000;
+import { useLedgerChange } from './useLedgerChange';
 
 /** 改批入参（与 `batches.upsert` 同形；不给 `batch` = 开新的一批） */
 export interface BatchSaveInput {
@@ -66,26 +65,10 @@ export function useRequirementBoard(chatId: string): {
     }, [chatId]);
 
     React.useEffect(() => {
-        let alive = true;
-        const tick = (): void => {
-            void diy2.requirements
-                .list(chatId)
-                .then((body) => {
-                    if (!alive) return;
-                    setBoard(body);
-                    setError(null);
-                })
-                .catch((cause: unknown) => {
-                    if (alive) setError(cause instanceof Error ? cause.message : String(cause));
-                });
-        };
-        tick();
-        const timer = setInterval(tick, POLL_MS);
-        return () => {
-            alive = false;
-            clearInterval(timer);
-        };
-    }, [chatId]);
+        load();
+    }, [load]);
+    // 2026-12-20（u39）：账本变更走房间事件订阅 —— 收到 ledger.changed / 重连 ready 就重拉
+    useLedgerChange(chatId, load);
 
     const setClosed = React.useCallback(
         (requirement: string, closed: boolean): void => {

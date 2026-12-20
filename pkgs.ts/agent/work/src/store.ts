@@ -246,7 +246,16 @@ export interface BatchInput {
 }
 
 
-export function createRequirementStore(db: DatabaseSync) {
+/** 需求 / 批次写入的旁路钩子（2026-12-20：账本变更改走房间事件订阅，不再轮询） */
+export interface RequirementStoreHooks {
+    /** 需求 / 批次真的写入了（任何路径：工具 / RPC / 测试）—— 宿主拿它广播 `ledger.changed` */
+    onLedgerChange?: (taskId: string) => void;
+}
+
+export function createRequirementStore(db: DatabaseSync, hooks: RequirementStoreHooks = {}) {
+    const notifyLedger = (taskId: string): void => {
+        hooks.onLedgerChange?.(taskId);
+    };
     // ── requirement（任务私有的需求账本树）──────────────────────────
     //
     // 与 entity_links 是**两套结构**：实体关系图（task ↔ task，有外键）和任务内部的父子树。
@@ -408,13 +417,16 @@ export function createRequirementStore(db: DatabaseSync) {
             if (!parseBatchRequirements(batch.requirements).includes(record.id)) continue;
             db.prepare('UPDATE work_batches SET updated_at = ? WHERE task_id = ? AND id = ?').run(now, input.taskId, batch.id);
         }
+        notifyLedger(input.taskId);
         return record;
     };
 
     /** 删一条 requirement（2026-12-09 起账本只有一级：没有子项要处理，删就是删这一条） */
     const dropRequirement = (taskId: string, requirementId: string): boolean => {
         const result = db.prepare('DELETE FROM work_requirements WHERE task_id = ? AND id = ?').run(taskId, requirementId);
-        return Number(result.changes) > 0;
+        const removed = Number(result.changes) > 0;
+        if (removed) notifyLedger(taskId);
+        return removed;
     };
 
     // ── 当前工作包（task_batches）──────────────────────────────
@@ -624,6 +636,7 @@ export function createRequirementStore(db: DatabaseSync) {
             record.closedAt,
             record.updatedAt,
         );
+        notifyLedger(input.taskId);
         return record;
     };
 
