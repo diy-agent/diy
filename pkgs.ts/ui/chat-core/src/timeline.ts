@@ -33,6 +33,7 @@ import {
     orderKeyOf as positionKeyOf,
     orderedByAppearance,
     type ChatSkillRef,
+    type ChatTaskMentionRef,
     type EventScope,
 } from '@diy-agent/protocol';
 
@@ -258,6 +259,10 @@ export interface TimelineEntry {
      * 正文走挂载进 vars，不在这条消息里。
      */
     skills?: readonly ChatSkillRef[];
+    /**
+     * 仅 user 条目：正文里 `@<n>` 的结构化任务提及（u35）—— UI 据此画任务 chip（悬停卡片 + 跳转）。
+     */
+    mentions?: readonly ChatTaskMentionRef[];
     /**
      * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
      *
@@ -633,6 +638,9 @@ export function buildTimeline(
                     : {}),
                 ...(item.type === 'chat' && item.data.skills !== undefined && item.data.skills.length > 0
                     ? { skills: item.data.skills }
+                    : {}),
+                ...(item.type === 'chat' && item.data.mentions !== undefined && item.data.mentions.length > 0
+                    ? { mentions: item.data.mentions }
                     : {}),
                 at: item.at,
             };

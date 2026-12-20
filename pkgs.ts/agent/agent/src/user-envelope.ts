@@ -17,6 +17,8 @@
 
 import { userEnvelope, type ChatItem, type NotifyItem } from '@diy-agent/context/envelope';
 
+import type { ChatTaskMentionRef } from '@diy-agent/protocol';
+
 import type { Author, EventOrigin } from './types';
 
 /**
@@ -37,12 +39,19 @@ export function memberIdOf(author: Author): string {
 }
 
 /** 一条发言 → `chat` 数组的元素（跨房间时带上来源房间，模型才知道这句属于哪边） */
-export function chatItemOf(input: { author: Author; text: string; origin?: EventOrigin | undefined }): ChatItem {
+export function chatItemOf(input: {
+    author: Author;
+    text: string;
+    origin?: EventOrigin | undefined;
+    /** 正文里 `@<n>` 的结构化任务提及（u35）：进信封让模型直接读结构，不用猜符号 */
+    mentions?: readonly ChatTaskMentionRef[] | undefined;
+}): ChatItem {
     const chat = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
     return {
         from: memberIdOf(input.author),
         text: input.text,
         ...(chat === undefined || chat === '' ? {} : { chat }),
+        ...(input.mentions === undefined || input.mentions.length === 0 ? {} : { mentions: [...input.mentions] }),
     };
 }
 
@@ -62,10 +71,11 @@ export function promptOf(input: {
     author: Author;
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
+    mentions?: readonly ChatTaskMentionRef[] | undefined;
 }): string {
     if (input.notify !== undefined) return userEnvelope({ notify: [input.notify] });
     return userEnvelope({
-        chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin })],
+        chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin, mentions: input.mentions })],
     });
 }
 
@@ -75,9 +85,12 @@ export function envelopeOf(input: {
     author: Author;
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
+    mentions?: readonly ChatTaskMentionRef[] | undefined;
 }): EnvelopeParts {
     if (input.notify !== undefined) return { notify: [input.notify] };
-    return { chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin })] };
+    return {
+        chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin, mentions: input.mentions })],
+    };
 }
 
 /**

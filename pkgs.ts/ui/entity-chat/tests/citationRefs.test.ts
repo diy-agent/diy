@@ -47,6 +47,26 @@ describe('splitCitations：任务号（t 前缀）', () => {
     });
 });
 
+describe('splitCitations：任务提及（@ 号，2026-12-20）', () => {
+    it('`@1` 是任务提及记号', () => {
+        expect(splitCitations('@1 发消息给他')).toEqual([
+            { type: 'cite', token: { kind: 'mention', value: '1', text: '@1' } },
+            { type: 'text', value: ' 发消息给他' },
+        ]);
+        expect(splitCitations('看下 @23 那条')).toEqual([
+            { type: 'text', value: '看下 ' },
+            { type: 'cite', token: { kind: 'mention', value: '23', text: '@23' } },
+            { type: 'text', value: ' 那条' },
+        ]);
+    });
+
+    it('邮箱 / 紧贴字母数字的 `@1` 不认', () => {
+        for (const text of ['foo@1.com', 'x@1', '@1a']) {
+            expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
+        }
+    });
+});
+
 describe('splitCitations：裸 #n 交还 GitHub', () => {
     it('`#962` 是 PR/issue', () => {
         expect(splitCitations('见 #962')).toEqual([

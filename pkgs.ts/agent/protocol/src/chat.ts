@@ -93,6 +93,32 @@ export function effectiveModelOf(bot: Bot): string {
 // ── @ 解析（唯一实现）──────────────────────────────────────────
 
 /**
+ * 任务提及记号 `@<n>`（2026-12-20 u35）：扫描用的唯一口径（服务端解析 / 前端展示同一套）。
+ *
+ * 边界：`@` 前面不能紧贴字母数字（避免 `foo@1` / 邮箱），后面必须是 1~6 位数字且
+ * 不紧跟字母数字下划线（`@1a` 不算）。`文本 @1 看下` / 行首 `@1` 都算。
+ */
+export interface TaskMentionToken {
+    readonly number: number;
+    /** 整段记号文本（`@1`） */
+    readonly text: string;
+    /** 在原文里的起始下标 */
+    readonly index: number;
+}
+
+export function taskMentionTokensOf(text: string): TaskMentionToken[] {
+    const out: TaskMentionToken[] = [];
+    for (const match of text.matchAll(/(^|[^A-Za-z0-9_.@])@(\d{1,6})(?![0-9A-Za-z_])/g)) {
+        const raw = match[2] ?? '';
+        const number = Number(raw);
+        if (!Number.isFinite(number)) continue;
+        const index = (match.index ?? 0) + (match[1] ?? '').length;
+        out.push({ number, text: `@${raw}`, index });
+    }
+    return out;
+}
+
+/**
  * 找出文本里被 @ 的名字。
  *   · `@all` 原样返回，由调用方决定怎么解释（人 → 全员；bot → 忽略）
  *   · 只取一段不含空白和 @ 的连续字符；两端常见标点自动剥掉

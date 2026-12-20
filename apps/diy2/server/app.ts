@@ -123,7 +123,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botPhaseOf, needsAttentionOutcome } from '@diy-agent/protocol';
+import { botPhaseOf, needsAttentionOutcome, taskMentionTokensOf } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -133,6 +133,7 @@ import type {
     BotRow,
     BotPhase,
     ChatSkillRef,
+    ChatTaskMentionRef,
     Item,
     JobRunRow,
     ModelConfigSnapshot,
@@ -658,6 +659,29 @@ export async function parseSkillCommand(cwd: string, text: string): Promise<Pars
         };
     }
     return { text, skills };
+}
+
+/**
+ * `@<n>` → 结构化任务提及（2026-12-20 u35）。
+ *
+ * 只收**库里认得的**任务号（其它 `@1` / 邮箱样式 / 不存在的号码一律不进 mentions ——
+ * 正文照旧，模型当普通文本看）；同一条消息里同一个号的多次出现去重一次。
+ */
+export function parseTaskMentions(
+    text: string,
+    tasks: readonly { id: string; number: number; title: string; status: string }[],
+): readonly ChatTaskMentionRef[] {
+    const byNumber = new Map(tasks.map((task) => [task.number, task]));
+    const out: ChatTaskMentionRef[] = [];
+    const seen = new Set<number>();
+    for (const token of taskMentionTokensOf(text)) {
+        if (seen.has(token.number)) continue;
+        const task = byNumber.get(token.number);
+        if (task === undefined) continue;
+        seen.add(token.number);
+        out.push({ kind: 'task', number: token.number, id: task.id, title: task.title, status: task.status });
+    }
+    return out;
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -2783,6 +2807,8 @@ export async function createDiy2App(opts: {
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
+                    // 正文里 `@<n>` → 结构化任务提及（u35）：存储 + 模型信封都带，免模型猜符号
+                    const taskMentions = parseTaskMentions(parsed.text, store.listTasks());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
@@ -2806,6 +2832,7 @@ export async function createDiy2App(opts: {
                         author,
                         attachments,
                         ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
+                        ...(taskMentions.length === 0 ? {} : { mentions: taskMentions }),
                         awaitRecipients: false,
                         onDeliveryError: (error: unknown) => {
                             broadcast(input.chatId, {

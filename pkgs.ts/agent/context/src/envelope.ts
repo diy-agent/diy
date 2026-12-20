@@ -131,6 +131,20 @@ export const ChatItemSchema = z
             .string()
             .optional()
             .describe('这条是从**别的房间**转过来的：来源房间名（缺省 = 本房间）—— 据此才分得清这句话属于哪边'),
+        mentions: z
+            .array(
+                z.object({
+                    kind: z.string().describe('提及类型（目前只有 task）'),
+                    number: z.number().describe('任务号（正文里的 @<n> 的 n）'),
+                    id: z.string().describe('任务 chat id（task:<id>）'),
+                    title: z.string().optional().describe('任务标题（发送时的快照）'),
+                    status: z.string().optional().describe('任务状态（发送时的快照：open / closed）'),
+                }),
+            )
+            .optional()
+            .describe(
+                '正文里 `@<n>` 的结构化任务提及（kind=task）—— 直接知道指哪个任务，不用猜符号；没带 = 这条消息没有任务提及',
+            ),
     })
     .describe('一条可见发言');
 

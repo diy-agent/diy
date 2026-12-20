@@ -434,6 +434,26 @@ export interface ChatSkillRef {
     readonly source?: string;
 }
 
+/**
+ * 结构化任务提及（`@<n>`，2026-12-20 u35）。
+ *
+ * 用户在正文里写 `@1`（输入框选任务会形成 chip）时，服务端发消息时把 `@<n>` 解析成这条：
+ * 带任务号 / 任务 chat id / 标题与状态快照。存进 `item.data.mentions`（UI 画 chip），
+ * 同时进模型的 user 信封 `chat[].mentions` —— 模型直接读到结构，不用猜 `@1` 是什么符号。
+ * 认不出的编号**不进** mentions（原文不动，模型当普通文本看）。
+ */
+export interface ChatTaskMentionRef {
+    readonly kind: 'task';
+    /** 任务号（正文里 `@1` 的 1） */
+    readonly number: number;
+    /** 任务 chat id（`task:xxx`）—— 导航 / 查当前标题用 */
+    readonly id: string;
+    /** 标题（发送那一刻的快照；任务后来改名以 chats 现查为准） */
+    readonly title?: string;
+    /** 状态（发送那一刻的快照：open / closed） */
+    readonly status?: string;
+}
+
 export type Item =
     | (ItemBase & {
           type: 'chat';
@@ -446,11 +466,15 @@ export type Item =
            *
            * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
            * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
+           *
+           * `mentions` = 正文里 `@<n>` 的结构化任务提及（u35）：UI 据此画任务 chip，
+           * 模型信封里同样带上（不用猜 `@1` 是什么符号）。
            */
           data: {
               text: string;
               attachments?: readonly AttachmentRef[];
               skills?: readonly ChatSkillRef[];
+              mentions?: readonly ChatTaskMentionRef[];
           };
       })
     /**

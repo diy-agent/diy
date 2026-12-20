@@ -21,8 +21,8 @@
 
 /** 一个引用记号（`kind` 决定 chip 怎么画、往哪跳） */
 export interface CitationToken {
-    kind: 'goal' | 'task' | 'gh' | 'path';
-    /** task: 号码（数字串）；gh: PR 号；path: 仓库相对路径 */
+    kind: 'goal' | 'task' | 'mention' | 'gh' | 'path';
+    /** task/mention: 号码（数字串）；gh: PR 号；path: 仓库相对路径 */
     value: string;
     /** 原始写法的整段文本（`PR #787` / `#23` / `docs/x.md`）—— chip 上的显示文本 */
     text: string;
@@ -64,6 +64,12 @@ function matchAt(text: string, pos: number): { token: CitationToken; length: num
     const task = /^t(\d{1,6})(?![\w])/.exec(rest);
     if (task !== null && !/[A-Za-z0-9_]/.test(text[pos - 1] ?? '')) {
         return { token: { kind: 'task', value: task[1]!, text: task[0] }, length: task[0].length };
+    }
+
+    // ④b 任务提及 `@1`（2026-12-20 u34）：与输入框里的任务 chip 同一写法
+    const mention = /^@(\d{1,6})(?![0-9A-Za-z_])/.exec(rest);
+    if (mention !== null && !/[A-Za-z0-9_.@]/.test(text[pos - 1] ?? '')) {
+        return { token: { kind: 'mention', value: mention[1]!, text: mention[0] }, length: mention[0].length };
     }
 
     // ⑤ 裸 `#962` → GitHub PR / issue（2026-12-12 用户裁：`#` 留给 GitHub 惯例）
@@ -113,11 +119,11 @@ interface MdNode {
 /** link 里不再往下拆（否则 chip 里套 chip）；代码节点本就没有 text 子节点 */
 const OPAQUE = new Set(['link', 'image', 'code', 'inlineCode', 'html', 'yaml', 'math']);
 
-/** 把 `task:` / `gh:` / `path:` 拼成 link 节点（url 就是 scheme 本身，渲染层认得） */
+/** 把 `task:` / `mention:` / `gh:` / `path:` 拼成 link 节点（url 就是 scheme 本身，渲染层认得） */
 function linkOf(token: CitationToken): MdNode {
     return {
         type: 'link',
-        url: `${token.kind}:${token.value}`,
+        url: `${token.kind === 'mention' ? 'mention' : token.kind}:${token.value}`,
         children: [{ type: 'text', value: token.text }],
     };
 }

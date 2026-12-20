@@ -84,8 +84,12 @@ export interface ChatViewPorts {
             reason?: string;
         };
     }>;
-    /** 用户消息里 `/skill:<名>` 的内联引用块（legacy UserMessageText） */
-    UserMessageText?: ComponentType<{ text: string; skills?: TimelineEntry['skills'] }>;
+    /** 用户消息里 `/skill:<名>` / `@<n>` 的内联引用块（legacy UserMessageText） */
+    UserMessageText?: ComponentType<{
+        text: string;
+        skills?: TimelineEntry['skills'];
+        mentions?: TimelineEntry['mentions'];
+    }>;
     /** 发言人头像（legacy 会按房间类型取图标） */
     BotAvatar?: ComponentType<{ author?: Author; chatId?: string; size?: number }>;
     /** 可见性徽标（legacy ScopeBadge） */

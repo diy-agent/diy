@@ -281,7 +281,11 @@ export function EntryView({
                         <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
                             <BubbleContent className="whitespace-pre-wrap break-words">
                                 {UserMessageText !== undefined ? (
-                                    <UserMessageText text={text} skills={entry.skills} />
+                                    <UserMessageText
+                                        text={text}
+                                        skills={entry.skills}
+                                        mentions={entry.mentions}
+                                    />
                                 ) : (
                                     text
                                 )}

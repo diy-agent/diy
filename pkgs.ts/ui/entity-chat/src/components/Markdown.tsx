@@ -19,6 +19,7 @@ import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { getFenceRenderer, type FenceAction } from '../extensions/fences';
 import { CiteChip, refTargetOf } from './CiteChip';
+import { TaskMentionChip } from './TaskMentionChip';
 import {
     CodeBlock,
     CodeBlockActions,
@@ -135,7 +136,12 @@ export const Markdown = React.memo(function Markdown({
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
-                    url.startsWith('requirement:') || url.startsWith('goal:') || url.startsWith('task:') || url.startsWith('gh:') || url.startsWith('path:')
+                    url.startsWith('requirement:') ||
+                    url.startsWith('goal:') ||
+                    url.startsWith('task:') ||
+                    url.startsWith('mention:') ||
+                    url.startsWith('gh:') ||
+                    url.startsWith('path:')
                         ? url
                         : defaultUrlTransform(url)
                 }
@@ -153,6 +159,11 @@ export const Markdown = React.memo(function Markdown({
                         // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/RequirementRefChip.tsx 头注）。
                         if (href !== undefined && href.startsWith('requirement:')) {
                             return <RequirementRefChip requirementId={href.slice('requirement:'.length)} label={children} />;
+                        }
+                        // `@1` —— 任务提及（remarkCitations 拆出来的，2026-12-20 u34）
+                        if (href !== undefined && href.startsWith('mention:')) {
+                            const number = Number(href.slice('mention:'.length));
+                            if (Number.isFinite(number)) return <TaskMentionChip number={number} label={children} />;
                         }
                         // `#23` / `PR #787` / `docs/x.md` —— 引用记号（remarkCitations 拆出来的）
                         const target = refTargetOf(href);
