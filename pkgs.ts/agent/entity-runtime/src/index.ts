@@ -89,7 +89,7 @@ export type {
 export { createJobRegistry } from './jobs';
 export { verifyDatabase } from './verify-migrations';
 export { factsOf, replay, STOP_SCENARIOS, type StopReplay } from './stop-scenarios';
-export { dayOf, taskDirOf } from './task-dir';
+export { dayOf, taskDirOf, renderTaskDoc } from './task-dir';
 export { offloadExistingToolOutputs, toolOutputOffloadPlan, type OffloadStats } from './offload-existing';
 export {
     usageSummary,

@@ -389,6 +389,17 @@ describe('/rpc 房间事件流', () => {
             );
             expect(resolved.batch.notes?.[0]?.state).toBe('done');
 
+            // 2026-12-20：人写的意见可删（作废）—— 删后不再挡验收
+            const added = await binding.invoke<unknown, { batch: { notes?: Array<{ id: string }> } }>('diy2.batches.annotate', {
+                input: { id: 'task:t-001', batch: '1', text: '写错了' },
+            });
+            expect(added.batch.notes?.some((note) => note.id === 'n2')).toBe(true);
+            const removed = await binding.invoke<unknown, { batch: { notes?: Array<{ id: string }> } }>(
+                'diy2.batches.removeNote',
+                { input: { id: 'task:t-001', batch: '1', noteId: 'n2' } },
+            );
+            expect(removed.batch.notes?.some((note) => note.id === 'n2')).toBe(false);
+
             // ④ 收掉之后：批注清空 + 需求全 done ⇒ 验收通过
             const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
                 input: { id: 'task:t-001', batch: '1' },

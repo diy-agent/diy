@@ -97,6 +97,7 @@ import {
     newEntityId,
     openStore,
     readTurnRequests,
+    renderTaskDoc,
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
@@ -3343,10 +3344,15 @@ export async function createDiy2App(opts: {
                  * 模型读的 YAML），人核对时既想知道「库里到底存了什么」，也想看「模型读到什么」——
                  * 两者混成一个面板，就会把投影当成原文。
                  */
-                storage: async ({ input }) => ({
-                    requirements: store.listRequirements(input.id),
-                    batches: store.listBatches(input.id),
-                }),
+                storage: async ({ input }) => {
+                    const task = store.taskOf(input.id) ?? null;
+                    return {
+                        requirements: store.listRequirements(input.id),
+                        batches: store.listBatches(input.id),
+                        task,
+                        taskDoc: task === null ? '' : renderTaskDoc(task),
+                    };
+                },
                 /**
                  * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
                  *
@@ -3552,6 +3558,11 @@ export async function createDiy2App(opts: {
                 resolveNote: async ({ input }) => ({
                     ok: true,
                     batch: store.resolveBatchNote(input.id, input.noteId, input.batch),
+                }),
+                /** 人删掉一条批注（作废）：删掉后不再挡验收 */
+                removeNote: async ({ input }) => ({
+                    ok: true,
+                    batch: store.removeBatchNote(input.id, input.noteId, input.batch),
                 }),
             },
             links: {

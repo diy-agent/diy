@@ -43,6 +43,8 @@ export function useRequirementBoard(chatId: string): {
     annotate: (batchId: string, text: string) => Promise<boolean>;
     /** 收掉一条批注（复查通过：`check → done`） */
     resolveNote: (batchId: string, noteId: string) => Promise<boolean>;
+    /** 删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+    removeNote: (batchId: string, noteId: string) => Promise<boolean>;
     /** 改批（git 现场等） */
     saveBatch: (input: BatchSaveInput) => Promise<boolean>;
     /** 现场改需求正文（只动 requirement 一格；人在需求行内编辑） */
@@ -181,6 +183,20 @@ export function useRequirementBoard(chatId: string): {
         [chatId, load],
     );
 
+    const removeNote = React.useCallback(
+        async (batchId: string, noteId: string): Promise<boolean> => {
+            try {
+                await diy2.batches.removeNote(chatId, batchId, noteId);
+                load();
+                return true;
+            } catch (cause: unknown) {
+                setError(cause instanceof Error ? cause.message : String(cause));
+                return false;
+            }
+        },
+        [chatId, load],
+    );
+
     const saveRequirement = React.useCallback(
         async (requirementId: string, requirement: string): Promise<boolean> => {
             try {
@@ -204,6 +220,7 @@ export function useRequirementBoard(chatId: string): {
         restoreBatch,
         annotate,
         resolveNote,
+        removeNote,
         saveBatch,
         saveRequirement,
     };
