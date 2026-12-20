@@ -624,6 +624,20 @@ export class TurnEngine {
     }
 
     /**
+     * 把正在跑的这一轮标成 loop 轮（运行中切到 Loop 模式：不等下一条消息、不取消当前轮）。
+     *
+     * 循环轮的身份判据是 `activeTurn.loop`（`vars.loop.enabled` / `loop_report` 受理 /
+     * `turn.end` 的 loop 标记都看它）。正常轮一开始没带 loop 指令，但运行中可以用
+     * 「插话（steering）」把策略首轮指令从下一个 step 起投进来 —— 那就要把本轮翻成 loop 轮。
+     * 没有在跑的轮 → false。
+     */
+    markCurrentTurnLoop(): boolean {
+        if (this.activeTurn === null) return false;
+        this.activeTurn.loop = true;
+        return true;
+    }
+
+    /**
      * 此刻这一轮「在干什么」（第几步 / 在等什么 / 等了多久 / 档位）。
      *
      * 给**新订阅的房间流与首屏快照**用：`progress` 事件只在事实变化时发，
@@ -2255,7 +2269,7 @@ export class TurnEngine {
                     text: text.trim(),
                     failed: endReason.type === 'error' || endReason.type === 'unknown',
                     endReason,
-                    ...(loopTurn ? { loop: true } : {}),
+                    ...(loopTurn || this.activeTurn?.loop === true ? { loop: true } : {}),
                     startedAt,
                     endedAt,
                     // **实际生效**的模型键 —— 必须走 `effectiveModelKey()`，不能直接写 `this.modelKey`：
