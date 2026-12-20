@@ -17,6 +17,7 @@ import { Bubble, BubbleContent } from '@diy-agent/ui-shadcn';
 
 import { CompactRequestCard, CompactResultCard } from '../compact-card';
 import { CopyButton } from '../copy-button';
+import { MessageSourceButton } from '../message-source-button';
 import { ErrorCard as SharedErrorCard } from '../error-card';
 import { Time } from './format';
 import { useChatViewPorts } from './ports';
@@ -259,6 +260,7 @@ export function EntryView({
 
     if (entry.kind === 'user') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        const messageSource = ports.userMessageSource?.(entry);
         const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
         const readAttachment = ports.readAttachment;
         return (
@@ -306,6 +308,7 @@ export function EntryView({
                             </span>
                         )}
                         <Time at={entry.at} />
+                        {messageSource !== undefined && <MessageSourceButton source={messageSource} />}
                         {text !== '' && <CopyButton text={text} title="复制这条消息" />}
                     </div>
                 </MessageContent>

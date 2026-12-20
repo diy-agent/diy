@@ -32,6 +32,7 @@ import { ScopeBadge } from './components/ScopeBadge';
 import { OriginTag } from './components/OriginTag';
 import { UserMessageText } from './components/SkillCitation';
 import { NextRequestView } from './components/NextRequestView';
+import { SessionMessagesView } from './components/SessionMessagesView';
 import { TraceLedger } from './components/TraceLedger';
 import { TraceTree } from './components/TraceTree';
 import { useComposerAttachments } from './components/useComposerAttachments';
@@ -41,6 +42,7 @@ import { takeLocate } from './originLocate';
 import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
 import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
+import { userMessageSourceOf } from './messageSource';
 import { useSkills } from './skills';
 import { mentionIdsOf, setComposerMentions } from './composerMentions';
 import { useMentionCandidates, useTaskMentionCandidates } from './mentions';
@@ -180,6 +182,7 @@ export function Diy2ChatView({
             ),
             AskCard,
             UserMessageText,
+            userMessageSource: userMessageSourceOf,
             BotAvatar,
             ScopeBadge,
             OriginTag,
@@ -343,7 +346,9 @@ export function Diy2ChatView({
                         }
                       : conversationView === 'next'
                         ? { content: <NextRequestView chatId={chatId} /> }
-                        : {})}
+                        : conversationView === 'messages'
+                          ? { content: <SessionMessagesView chatId={chatId} /> }
+                          : {})}
                 {...(state.error !== undefined && state.error !== ''
                     ? { top: <ErrorBar error={state.error} onRetry={conversation.reload} /> }
                     : {})}

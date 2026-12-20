@@ -465,6 +465,15 @@ export class RpcChatClient implements ChatClient {
         /** 预估下一次请求（system / tools / messages + 变量增量）与相对上一次实际请求的 diff */
         nextRequest: (id: string, draft?: string): Promise<NextRequestPreview> =>
             this.call('chat.nextRequest', { id, ...(draft === undefined || draft === '' ? {} : { draft }) }),
+        /** 会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning） */
+        sessionMessages: (input: {
+            id: string;
+            botId?: string;
+            turns?: number;
+            turnFrom?: number;
+            turnTo?: number;
+            includeRetired?: boolean;
+        }): Promise<unknown> => this.call('chat.sessionMessages', input),
     };
 
     /** 任务的增删改（2026-12-11，u248：从 `chats.*` 分出来） */

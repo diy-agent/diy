@@ -88,6 +88,7 @@ import {
     historyGet,
     historyMessages,
     historyOverview,
+    historyRawMessages,
     historyRelated,
     historySearch,
     historySessionHistory,
@@ -2856,6 +2857,8 @@ export async function createDiy2App(opts: {
                     return { ok: true, loop: actor.loopState() };
                 },
                 sessions: async ({ input }) => ({ sessions: requireBot(input.id).sessionsInfo() }),
+                /** 会话消息原文（2026-12-20 u37）：按轮看模型实际读到的每条 message（原始 YAML / JSON） */
+                sessionMessages: async ({ input }) => historyRawMessages(store.db, input),
                 /**
                  * 找回被压缩掉的旧对话（只读）：按关键词 / 轮号 / seq 查 `agent_session_messages`，
                  * **含 retired 行**。缺省查这个房间自己的 bot；一房多 bot 时显式传 `botId`。

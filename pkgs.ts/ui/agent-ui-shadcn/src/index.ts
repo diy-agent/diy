@@ -9,6 +9,7 @@ export * from './error-card';
 export * from './compact';
 export * from './composer';
 export * from './composer-editor';
+export * from './message-source-button';
 export * from './slash-trigger';
 export * from './model';
 export * from './model-chip';

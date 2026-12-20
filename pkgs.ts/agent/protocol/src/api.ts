@@ -309,6 +309,22 @@ export const chatApi = RpcSchema.group({
             output: Any,
         }),
         /**
+         * 会话消息原文（2026-12-20 u37）：直读 `agent_session_messages` 的原始 message ——
+         * 模型真正读到的那一条条消息（含 vars 增量 / notify / chat / 工具 / reasoning）。
+         * 与 `sessionHistory`（关键词搜片段）分工：这个是「按轮看全量原文」，给「原始消息」页签。
+         */
+        sessionMessages: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id'),
+                botId: z.string().optional().describe('哪个 bot 的会话（缺省 = 这个房间的 bot）'),
+                turns: z.number().int().min(1).max(20).optional().describe('最近几轮（缺省 3，封顶 20）'),
+                turnFrom: z.number().int().optional().describe('起始轮号（含）'),
+                turnTo: z.number().int().optional().describe('结束轮号（含）'),
+                includeRetired: z.boolean().optional().describe('含已折叠（retired）的旧行（缺省 false）'),
+            },
+            output: Any,
+        }),
+        /**
          * 预估「下一次请求」：当前状态下的 system / tools / messages + 下一步变量增量，
          * 以及相对上一次实际请求的 diff（只读、无副作用、不发送）。预览 tab 与 bot 校验共用。
          */
@@ -1079,6 +1095,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
     'chat.sessions': '房间内每个 bot 的会话摘要（轮次 / 用量 / 压缩状态）',
     'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
+    'chat.sessionMessages': '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
     'chat.compact':
         '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
