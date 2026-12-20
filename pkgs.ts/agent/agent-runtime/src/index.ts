@@ -8,7 +8,6 @@ export * from './types';
 export * from './compact';
 export * from './memory-store';
 export * from './file-store';
-export * from './store-strategy';
 export * from './model-store';
 export * from './models';
 export * from './context';

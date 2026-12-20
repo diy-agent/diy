@@ -16,7 +16,7 @@ Instance / Session 新核心对象——现有 `agentId`（执行者）与 `thre
 | 层 | 状态 | 现在住哪 | 生命周期 / 归属 | 契约 |
 |---|---|---|---|---|
 | **Definition**（声明） | agent 身份（bot id/name/color/persona）、工具清单、技能源、toolsHint、情境说明、工作目录策略 | 宿主代码（`createSafeAgent(...)` / `AgentDefinition`） | 进程级、只读；不随会话变 | 宿主声明一次；agent 级隔离（两个 agent 不共用 workdir / tools） |
-| **Model**（模型配置） | 模型目录（models.dev 快照 / 宿主注入）、账号 / provider、`model.yaml` 路径 | `modelStoreConfig` / `models` / `modelStore` | 进程级；SDK 只接受**宿主给的路径/实例**，不内置数据根 fallback | 与 SDK 解耦：`run/diy2/lab` 这类 fallback 留在宿主（demo / diy2） |
+| **Model**（模型配置） | 模型目录（models.dev 快照 / 宿主注入）、账号 / provider、`model.yaml` 路径 | `models` / `modelStore` | 进程级；SDK 只接受**宿主给的路径/实例**，不内置数据根 fallback | 与 SDK 解耦：`run/diy2/lab` 这类 fallback 留在宿主（demo / diy2） |
 | **Conversation**（会话） | 线程时间线 `items` / `seq`、`state`、上下文快照（vars / mounts）与步间增量（contextSession）、**线程级模型覆盖**（model.set）与压缩水位 | `AgentStore`（memory / file）+ 宿主 context 工厂 | **按 threadId**；memory = 进程退即失，file = 落盘 | 两种 store 同契约；contextSession 必须是 thread 级（不能模块级共享） |
 | **Runtime**（运行态） | 正在跑的轮（runId / AbortController）、订阅者、流式缓冲、并发占位 | runtime 进程内 `active` Map | 进程内存，不持久 | 进程级、按 threadId 单写者；`run.cancel` 只停本线程当前轮 |
 
@@ -93,8 +93,8 @@ export interface AgentRequestContext {
 createAgentService({
     basePath?: string, // 缺省 '/api/agent'
     auth?: (req: Request) => AgentRequestContext | void | Promise<AgentRequestContext | void>,
-    storeConfig?: AgentStoreConfig | AgentStore, // memory / file / 自定义注册策略
-    modelStoreConfig?: AgentModelStoreConfig | AgentModelStore,
+    store?: AgentStore, // 不传 = 内存；宿主传 createMemoryStore() / createFileStore({ dir })
+    modelStore?: AgentModelStore, // 宿主传 createFileModelStore() / createStaticModelStore(options)
     models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]),
     agents: Record<string, AgentDefinition | AgentAdapter> | ((id: string) => AgentAdapter | undefined),
     skills?: AgentSkillProvider,
@@ -108,8 +108,10 @@ createAgentService({
   ↔ WHATWG `Request/Response`）应抽成 `agent-runtime` 的 `createNodeHandler`（或 `@diy-agent/agent-node`），
   宿主一行挂载；补 abort / 断连 / 背压语义（client 断开 → unsubscribe → abort run）。
   Express / Hono 按需再加，不预造。
-- **模型路径与 SDK 分离**：SDK 只接受 `modelStoreConfig` / 注入的目录；`DEMO_MODEL_STORE=file`、
+- **模型路径与 SDK 分离**：SDK 只接受注入的 `modelStore` 实例 / `models` 目录；`DEMO_MODEL_STORE=file`、
   `run/diy2/lab/model.yaml` fallback 留在宿主。
+- **2026-12-20 起注册表 / 配置入口已删**：不再有 `storeConfig` / `modelStoreConfig` / `registerAgentStoreStrategy` /
+  `registerAgentModelStoreStrategy` —— 装配层直接传 `store` / `modelStore` 实例。
 
 ## 7. 高层门面与 UI 契约（P2；本批不做）
 

@@ -123,7 +123,7 @@ export interface AgentRuntimeOptions {
     agents:
         | Record<string, AgentDefinition | AgentAdapter>
         | ((id: string) => AgentDefinition | AgentAdapter | undefined);
-    /** 存储端口；缺省 = 内存（安全模式） */
+    /** 存储端口；不传 = 内存（安全模式） */
     store?: AgentStore;
     /** 宿主工具（传给每个 adapter 的 `run()`；adapter 可用自己的覆盖） */
     tools?: ToolSet;
@@ -135,12 +135,8 @@ export interface AgentRuntimeOptions {
     compact?: { triggerTokens?: number; keepTurns?: number };
     /** 可选模型目录（宿主注入；数组或函数）。快照里的 model.options 来自它 */
     models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]);
-    /** 可选模型存储（策略实例）；优先于 models / modelStoreConfig */
+    /** 可选模型存储实例（宿主注入）；优先于 models */
     modelStore?: import('./model-store').AgentModelStore;
-    /** 可选模型存储配置（策略名 + 选项；内置 file / static） */
-    modelStoreConfig?: import('./model-store').AgentModelStoreConfig;
-    /** 可选线程存储配置（策略名 + 选项；内置 memory / file）。store 传了实例时忽略 */
-    storeConfig?: import('./store-strategy').AgentStoreConfig;
     /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */
     skills?: AgentSkillProvider;
     /** 可选结构化上下文快照（vars / mounts）：进快照并在每轮结束后发 context.changed；按 threadId 现算（线程级隔离） */
