@@ -11,10 +11,11 @@
 //   3. 并排 diff 高亮变化行，未变长段折叠（点开）—— 由 MergeView 自带。
 
 import { yaml } from '@codemirror/lang-yaml';
-import { defaultHighlightStyle, foldEffect, foldGutter, foldService, foldedRanges, syntaxHighlighting, unfoldEffect } from '@codemirror/language';
+import { HighlightStyle, foldEffect, foldGutter, foldService, foldedRanges, syntaxHighlighting, unfoldEffect } from '@codemirror/language';
 import { Chunk, MergeView, unifiedMergeView } from '@codemirror/merge';
-import { EditorState, Text, type Extension, type StateEffect } from '@codemirror/state';
+import { Compartment, EditorState, Text, type Extension, type StateEffect } from '@codemirror/state';
 import { EditorView, lineNumbers } from '@codemirror/view';
+import { tags } from '@lezer/highlight';
 import * as React from 'react';
 
 import { lineDepthOf, topFoldStopsOfLines } from '../lib/code-lines';
@@ -53,6 +54,38 @@ const cmPhrases = EditorState.phrases.of({
     unfold: '展开',
 });
 
+/**
+ * 语法配色走语义变量（`--cm-*`，见 entity-chat/styles.css 的 :root / :root.dark 两套），
+ * **不用** CodeMirror 的 `defaultHighlightStyle`：那套颜色是按白底调的固定色值
+ * （键 #00f / 数字 #116644 …），暗色主题下压在深底上几乎看不清（2026-12-20 用户报
+ * 「模型请求编辑器颜色对比度太差」）。变量跟着主题换，不用重建编辑器。
+ */
+const cmHighlightStyle = HighlightStyle.define([
+    { tag: [tags.definition(tags.propertyName), tags.propertyName], color: 'var(--cm-key)' },
+    { tag: [tags.string, tags.attributeValue], color: 'var(--cm-string)' },
+    { tag: [tags.number, tags.integer, tags.float], color: 'var(--cm-number)' },
+    { tag: [tags.bool, tags.null, tags.keyword, tags.atom], color: 'var(--cm-bool)' },
+    { tag: [tags.comment, tags.meta], color: 'var(--cm-comment)', fontStyle: 'italic' },
+    { tag: [tags.content, tags.literal], color: 'var(--foreground)' },
+]);
+
+/** 主题明暗（ThemePicker 改 `<html class="dark">`）：基础主题的 &light / &dark 分支要跟着换 */
+const themeLightDark = new Compartment();
+
+function darkNow(): boolean {
+    return typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+}
+
+/** 跟着 `<html class="dark">` 切换当前视图的明暗 facet（不重建编辑器） */
+function followDarkClass(view: EditorView): () => void {
+    if (typeof MutationObserver === 'undefined') return () => undefined;
+    const observer = new MutationObserver(() => {
+        view.dispatch({ effects: themeLightDark.reconfigure(EditorView.darkTheme.of(darkNow())) });
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+}
+
 const cmTheme = EditorView.theme({
     '&': {
         height: '100%',
@@ -81,6 +114,17 @@ const cmTheme = EditorView.theme({
         color: 'var(--muted-foreground)',
         backgroundColor: 'var(--muted)',
         padding: '0 4px',
+    },
+    // diff 配色（MergeView 默认是白底低饱和 rgba，暗色底上看不出哪行变了）：同样走变量
+    '&.cm-merge-a .cm-changedLine, .cm-deletedChunk': { backgroundColor: 'var(--cm-diff-del-bg)' },
+    '&.cm-merge-b .cm-changedLine, .cm-inlineChangedLine': { backgroundColor: 'var(--cm-diff-add-bg)' },
+    '&.cm-merge-a .cm-changedLineGutter, .cm-deletedLineGutter': { backgroundColor: 'var(--cm-diff-del-gutter)' },
+    '&.cm-merge-b .cm-changedLineGutter': { backgroundColor: 'var(--cm-diff-add-gutter)' },
+    '&.cm-merge-a .cm-changedText, .cm-deletedChunk .cm-deletedText': {
+        backgroundImage: 'linear-gradient(var(--cm-diff-del-inline), var(--cm-diff-del-inline))',
+    },
+    '&.cm-merge-b .cm-changedText': {
+        backgroundImage: 'linear-gradient(var(--cm-diff-add-inline), var(--cm-diff-add-inline))',
     },
 });
 
@@ -175,7 +219,8 @@ function baseExtensions(yamlMode: boolean): Extension[] {
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
         ...(yamlMode ? [yaml()] : []),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        syntaxHighlighting(cmHighlightStyle, { fallback: true }),
+        themeLightDark.of(EditorView.darkTheme.of(darkNow())),
         cmPhrases,
         cmTheme,
     ];
@@ -237,7 +282,9 @@ export function CodePane({
             parent,
         });
         viewRef.current = view;
+        const stopDark = followDarkClass(view);
         return () => {
+            stopDark();
             viewRef.current = null;
             view.destroy();
         };
@@ -282,6 +329,7 @@ export function SideBySideDiff({
     foldLevel,
     yaml: yamlMode = false,
     rightOnly = false,
+    collapseUnchanged = true,
 }: {
     before: string;
     after: string;
@@ -291,6 +339,12 @@ export function SideBySideDiff({
     yaml?: boolean;
     /** 只看右侧新内容（全宽，保留 diff 高亮），不显示左栏 */
     rightOnly?: boolean;
+    /**
+     * 折叠未变长段（缺省 true）。**下次请求**这类「看下一次请求的上下文全文」的视图要关掉：
+     * 折叠只剩那几行新增时，人看到的是一段没头没尾的片段（2026-12-20 用户：
+     * 「只露出一段 git 输出，应该显示的是上下文 yaml」）。
+     */
+    collapseUnchanged?: boolean;
 }): React.JSX.Element {
     const host = React.useRef<HTMLDivElement | null>(null);
     const mergeRef = React.useRef<MergeView | null>(null);
@@ -317,7 +371,7 @@ export function SideBySideDiff({
                             highlightChanges: true,
                             gutter: true,
                             mergeControls: false,
-                            collapseUnchanged: { margin: 3, minSize: 4 },
+                            ...(collapseUnchanged ? { collapseUnchanged: { margin: 3, minSize: 4 } } : {}),
                             diffConfig: { timeout: 300, scanLimit: 500 },
                         }),
                     ],
@@ -325,7 +379,9 @@ export function SideBySideDiff({
                 parent,
             });
             viewRef.current = view;
+            const stopDark = followDarkClass(view);
             return () => {
+                stopDark();
                 viewRef.current = null;
                 view.destroy();
             };
@@ -336,19 +392,23 @@ export function SideBySideDiff({
             parent,
             highlightChanges: true,
             gutter: true,
-            collapseUnchanged: { margin: 3, minSize: 4 },
+            ...(collapseUnchanged ? { collapseUnchanged: { margin: 3, minSize: 4 } } : {}),
             diffConfig: { timeout: 300, scanLimit: 500 },
         });
         merge.dom.style.height = '100%';
         merge.dom.style.width = '100%';
         mergeRef.current = merge;
         viewRef.current = merge.b;
+        const stopDarkA = followDarkClass(merge.a);
+        const stopDarkB = followDarkClass(merge.b);
         return () => {
+            stopDarkA();
+            stopDarkB();
             mergeRef.current = null;
             viewRef.current = null;
             merge.destroy();
         };
-    }, [before, after, yamlMode, same, rightOnly]);
+    }, [before, after, yamlMode, same, rightOnly, collapseUnchanged]);
 
     React.useEffect(() => {
         const view = viewRef.current;

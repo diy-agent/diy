@@ -53,6 +53,8 @@ export interface EditorDiffProps {
     height?: string;
     /** 没有正文可显示时的空态文案 */
     empty?: string;
+    /** 折叠未变长段（缺省 true；「下次请求」要看上下文全文，传 false） */
+    collapseUnchanged?: boolean;
 }
 
 export function EditorDiff({
@@ -61,6 +63,7 @@ export function EditorDiff({
     format = IDENTITY_FORMAT,
     height = 'min-h-0 flex-1',
     empty = '（没有正文）',
+    collapseUnchanged = true,
 }: EditorDiffProps): React.JSX.Element {
     const texts = React.useMemo(
         () => ({
@@ -140,6 +143,7 @@ export function EditorDiff({
                     foldLevel={foldLevel}
                     yaml={yamlMode}
                     rightOnly={rightOnly}
+                    collapseUnchanged={collapseUnchanged}
                 />
             )}
         </div>
