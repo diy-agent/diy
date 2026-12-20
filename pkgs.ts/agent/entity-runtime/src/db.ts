@@ -79,6 +79,7 @@ import {
 } from '@diy-agent/work';
 import { isLinkKind, newEntityId } from './id';
 import { extractItemText, extractSessionText } from './history-text';
+import { reindexHistorySearch } from './history';
 import { entriesFromItems, type TimelineEntry } from '@diy-agent/agent';
 import {
     cleanupLegacySnapshots,
@@ -2031,7 +2032,7 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 entry.seq ?? null,
                 metaOf(entry),
                 JSON.stringify(entry.message ?? null),
-                // 写路径现抽 search_text（FTS 触发器会同步）；老行由后台回填补
+                // 写路径现抽 search_text（FTS 触发器会同步）；老行由迁移 130 一次性重算
                 ...(columns.searchText ? [extractSessionText(entry.message ?? null, true)] : []),
             );
         }
@@ -2402,6 +2403,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
         legacyRooms: (): void => migrateLegacyChats(),
         foldBots: (): void => migrateBots(),
         legacyJournal: (): void => migrateJournal(),
+        // 历史检索索引的迁移期重算（130 / 批 21 u36）：只在迁移事务里补 `search_text IS NULL` 的行（老库升级用；新库零行零成本）
+        reindexHistorySearch: (): { chat: number; session: number; journal: number } => reindexHistorySearch(db),
         importSessionsState: () => {
             if (dataRoot === undefined) return { bots: 0 };
             const { bots } = importSessionFiles();

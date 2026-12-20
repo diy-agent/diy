@@ -139,6 +139,7 @@ import { migration as m126 } from './126-context-state.js';
 import { migration as m127 } from './127-turn-request-app-version.js';
 import { migration as m128 } from './128-history-index.js';
 import { migration as m129 } from './129-history-backfill-index.js';
+import { migration as m130 } from './130-history-backfill-cleanup.js';
 import type { Migration } from './types.js';
 
 /**
@@ -278,6 +279,7 @@ export const migrations: readonly Migration[] = [
     m127,
     m128,
     m129,
+    m130,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

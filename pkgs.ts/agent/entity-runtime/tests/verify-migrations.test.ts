@@ -102,8 +102,8 @@ describe('迁移后自检（verify-migrations）', () => {
     it('记录表孤儿行只报 warn，不拦启动', () => {
         const first = openTestStore(file);
         first.db
-            .prepare('INSERT INTO chat_entries (chat_id, seq, at, item) VALUES (?,?,?,?)')
-            .run('proj:nowhere', 1, 1, JSON.stringify({ type: 'chat' }));
+            .prepare('INSERT INTO chat_entries (chat_id, seq, at, item, search_text) VALUES (?,?,?,?,?)')
+            .run('proj:nowhere', 1, 1, JSON.stringify({ type: 'chat' }), '一条历史记录');
         first.db.close();
 
         // 重开：error 级为空 → 不抛
@@ -254,6 +254,34 @@ describe('迁移后自检（verify-migrations）', () => {
             store.db.prepare("DELETE FROM migration_history WHERE id = 'create-tables'").run();
             const findings = verifyDatabase(runtimeOf(store));
             expect(findings.map((item) => item.check)).toContain('version-table');
+        } finally {
+            store.db.close();
+        }
+    });
+
+    it('历史检索索引自检：search_text NULL / FTS 失步 / state 非 indexed 都是 error（假 done 不漏网）', () => {
+        const store = openTestStore(file);
+        try {
+            // ① 绕过写入路径直插一行（search_text NULL）—— 128 那种「schema 到了数据没填」的形状
+            store.db
+                .prepare('INSERT INTO chat_entries (chat_id, item, at) VALUES (?,?,?)')
+                .run(TEST_PROJECT_ID, JSON.stringify({ type: 'chat', data: { text: '漏填的行' } }), 1);
+            let findings = verifyDatabase(runtimeOf(store));
+            const missing = findings.find((item) => item.check === 'history-search-text-missing-chat');
+            expect(missing?.level).toBe('error');
+            expect(missing?.count).toBe(1);
+
+            // ② FTS 虚表行被删掉（触发器没同步）：行数对不上
+            store.db.exec('DELETE FROM chat_entries_fts');
+            findings = verifyDatabase(runtimeOf(store));
+            expect(findings.find((item) => item.check === 'history-fts-count-mismatch-chat')?.level).toBe('error');
+            expect(findings.find((item) => item.check === 'history-fts-count-mismatch-chat')?.count).toBe(1);
+
+            // ③ 索引状态停在 pending（回填已删，标签该全为 indexed）
+            store.db.prepare("UPDATE history_index_state SET state = 'pending' WHERE source = 'chat'").run();
+            findings = verifyDatabase(runtimeOf(store));
+            expect(findings.find((item) => item.check === 'history-index-state-stale')?.level).toBe('error');
+            expect(findings.find((item) => item.check === 'history-index-state-stale')?.count).toBe(1);
         } finally {
             store.db.close();
         }
