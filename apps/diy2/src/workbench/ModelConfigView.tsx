@@ -383,45 +383,49 @@ function ProviderDetail({
 
     return (
         <div className="w-full px-5 py-4">
-            <header className="flex items-start gap-3 border-b border-border pb-3">
-                <div className="min-w-0 flex-1">
-                    <h2 className="truncate text-sm font-semibold">{provider.name}</h2>
-                </div>
-                {/* 接口与写入位置：放标题行（原来在 tab 行里，展开会把 tab 栏撑开）；
-                    展开内容绝对定位浮在下面，不撑高标题行 */}
-                <details className="group relative">
-                    <summary
+            {/* 接口与写入位置：展开区就在标题下面顺排（不浮层、不变形标题）——
+                2026-12-20 用户：要「展开」，不是弹出框 */}
+            <details className="group border-b border-border">
+                <summary className="flex cursor-pointer list-none items-start gap-3 pb-3">
+                    <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{provider.name}</h2>
+                    <span
                         title="接口规格与配置写入位置"
-                        className="cursor-pointer rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        className="shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground group-open:bg-muted/60 group-open:text-foreground"
                     >
                         ? 接口与写入位置
-                    </summary>
-                    <div className="absolute right-0 top-full z-20 mt-1 w-96 max-w-full rounded-lg border border-border bg-card p-3 text-xs shadow-md">
-                        <SpecForm provider={provider} busy={busy} onRun={onRun} />
-                        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-                            写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
-                            {provider.kind === 'custom' ? (
-                                <>
-                                    {' '}
-                                    · 这家的规格在{' '}
-                                    <code className="text-foreground">
-                                        {snapshot.home}/providers.custom.yaml
-                                    </code>
-                                </>
-                            ) : null}
-                        </p>
-                    </div>
-                </details>
-                {provider.configured ? (
-                    <button
-                        disabled={busy}
-                        onClick={() => setRemoving(true)}
-                        className="rounded-md border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 disabled:opacity-50"
-                    >
-                        移除
-                    </button>
-                ) : null}
-            </header>
+                    </span>
+                    {provider.configured ? (
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={(event) => {
+                                // summary 里的按钮：不让它冒泡到 summary 去切展开 / 收起
+                                event.preventDefault();
+                                event.stopPropagation();
+                                setRemoving(true);
+                            }}
+                            className="shrink-0 rounded-md border border-red-500/40 px-2 py-1 text-[11px] text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+                        >
+                            移除
+                        </button>
+                    ) : null}
+                </summary>
+                <div className="mb-3 rounded-lg border border-border bg-card p-3 text-xs">
+                    <SpecForm provider={provider} busy={busy} onRun={onRun} />
+                    <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                        写在哪：<code className="text-foreground">{snapshot.modelConfigPath}</code>
+                        {provider.kind === 'custom' ? (
+                            <>
+                                {' '}
+                                · 这家的规格在{' '}
+                                <code className="text-foreground">
+                                    {snapshot.home}/providers.custom.yaml
+                                </code>
+                            </>
+                        ) : null}
+                    </p>
+                </div>
+            </details>
 
             {removing ? (
                 <Modal title={`移除「${provider.name}」`} onClose={() => setRemoving(false)}>
