@@ -16,6 +16,7 @@
 //   `agui.run`      serverStream：input `{ run: RunAgentInput }` → 0..n 条 AG-UI 事件（每 data 帧一条）
 //   `agui.snapshot` unary：`{ threadId }` → AgentSnapshot + `aguiSeq`（**diy 扩展**：AG-UI 1.0 不定义历史/快照）
 //   `agui.replay`   serverStream：`{ threadId, fromSeq? }` → 重放 seq > fromSeq 的事件（**diy 扩展**：断线补洞）
+//   `agui.capabilities` unary：`{}` → 能力声明（diy 扩展目录：方法 / forwardedProps 键 / CUSTOM diy.* / 命令 / 未支持项）
 //
 // seq / 重放（u17）：每条 `agui.run` 输出的事件都带**按线程递增的 `metadata.diy.seq`**，最近事件留在
 // 进程内账本里（`./log`，有界 LRU）——协议本身不保证重连/重放（dev.to 踩坑 #1），补洞靠
@@ -29,6 +30,7 @@ import { RpcError, RpcSchema, type ServerBinding } from '@diy-agent/rpc';
 import type { AgentRequestContext, AgentRuntime } from '@diy-agent/agent-runtime';
 import { z } from 'zod';
 
+import { AGUI_CAPABILITIES } from './capabilities';
 import { parseRunAgentInput } from './command';
 import { createAguiEventLog, type AguiEventLog } from './log';
 import { runAgui } from './run';
@@ -59,6 +61,11 @@ export const aguiWsApi = RpcSchema.group({
             input: { threadId: z.string().min(1), fromSeq: z.number().int().nonnegative().optional() },
             output: z.unknown(),
         }),
+        capabilities: RpcSchema.unary({
+            desc: 'AG-UI 能力声明（diy 扩展目录：方法 / forwardedProps 键 / CUSTOM diy.* / 命令通道 / 未支持项）',
+            input: {},
+            output: z.unknown(),
+        }),
     },
 });
 
@@ -84,6 +91,7 @@ export function createAguiWsHandlers(options: AguiWsOptions): {
     run: (opts: AguiWsRunHandlerOptions) => AsyncGenerator<AguiEvent>;
     snapshot: (opts: { input: { threadId: string } }) => Promise<unknown>;
     replay: (opts: { input: { threadId: string; fromSeq?: number } }) => AsyncGenerator<AguiEvent>;
+    capabilities: () => Promise<unknown>;
 } {
     const now = options.now ?? (() => Date.now());
     const log = options.log ?? createAguiEventLog();
@@ -112,6 +120,7 @@ export function createAguiWsHandlers(options: AguiWsOptions): {
         replay: async function* ({ input }) {
             for (const event of log.since(input.threadId, input.fromSeq ?? 0)) yield event;
         },
+        capabilities: async () => AGUI_CAPABILITIES,
     };
 }
 

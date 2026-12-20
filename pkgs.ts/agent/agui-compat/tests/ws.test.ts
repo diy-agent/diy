@@ -296,6 +296,23 @@ describe('bindAguiWs（diy-rpc 的 WS 绑定）', () => {
         h.dispose();
     });
 
+    it('agui.capabilities：unary 返回能力声明（protocolVersion 1.0 / 4 方法 / commands / custom 表 / 未支持项）', async () => {
+        const h = memHarness(scriptedAdapter([]));
+        const caps = (await h.client.invoke('agui.capabilities', { input: {}, meta: {} })) as {
+            protocolVersion: string;
+            methods: Array<{ name: string }>;
+            commands: string[];
+            events: { custom: string[] };
+            unsupported: string[];
+        };
+        expect(caps.protocolVersion).toBe('1.0');
+        expect(caps.methods.map((method) => method.name)).toEqual(['run', 'snapshot', 'replay', 'capabilities']);
+        expect(caps.commands).toContain('run.cancel');
+        expect(caps.events.custom).toContain('diy.item');
+        expect(caps.unsupported).toContain('resume');
+        h.dispose();
+    });
+
     it('seq + 重放 + aguiSeq：每条事件带 metadata.diy.seq（跨 run 连续）；agui.replay 从 fromSeq 续；agui.snapshot 带 aguiSeq', async () => {
         const h = memHarness(scriptedAdapter([{ type: 'text.delta', delta: '你好' }]));
         const run1 = await h.client.serverStream('agui.run', { input: { run: runInput() }, meta: {} });
