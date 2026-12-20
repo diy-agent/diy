@@ -3,7 +3,7 @@ desc: diy-facts 包内定位：哪个文件管什么（内核 @diy-agent/facts�
 updated: 2026-11-21
 ---
 
-> 内核 `pkgs.ts/core/facts/` 仍在仓里且仍被 `pkgs.ts/agent/bot` 引用摺叠函数，但 **yaml 事实库（`knowledge/facts/*.yaml`）已退役** —— 日常取知识用 `diy2 facts`（真源 `.diy/knowledge/**/*.md`，见 `facts/cli.md`）。本文件只在内核维护时参考。
+> 内核 `pkgs.ts/core/facts/` 仍在仓里，但 **yaml 事实库（`knowledge/facts/*.yaml`）已退役** —— 日常取知识用 `diy2 facts`（真源 `.diy/knowledge/**/*.md`，见 `facts/cli.md`）。本文件只在内核维护时参考；正文里的 `diy facts …` 是已删的旧 CLI 名（#73），仅作历史描述。
 
 ## atomic-write
 
@@ -73,4 +73,4 @@ updated: 2026-11-21
 
 ## retired
 
-**yaml 事实库已退役（2026-11）**：本文件讲的是 `@diy-agent/facts` 的 yaml 落盘引擎（代码暂留，无数据消费者）。知识读写入口见 `facts/cli.md`（读 `diy2 facts`，写 `diy kb`）。
+**yaml 事实库已退役（2026-11）**：本文件讲的是 `@diy-agent/facts` 的 yaml 落盘引擎（代码暂留，无数据消费者）。知识读写入口见 `facts/cli.md`（读 `diy2 facts`；写 = 直接改 md + `writeIndex`）。

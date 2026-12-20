@@ -1,80 +1,52 @@
 ---
-desc: 去哪找
-updated: 2026-11-21
+desc: 去哪找（各包的职责与路径）
+updated: 2026-12-20
 ---
-
-## app
-
-`apps/diy-app/` Electron 管控台：`src/main` 主进程 · `src/cli` CLI · `src/preload` · `src/renderer_solid` UI（Solid，主线）· `src/serve` Web 模式 · `src/shared` 跨层契约。包内细节见 `apps/diy-app/AGENTS.md`
-
-## archived
-
-`diy/pkgs/` **Python 包已归档**：代码保留，能力已放弃。不要参考、不要迁移其行为；一切以 TS 实现为准
-
-## cfg
-
-`apps/diy-app/src/runtime.ts` —— **`DIY_*` 环境变量契约的唯一源**
-
-## dev
-
-`~/git/diy/dev/` —— 独立仓（`@diy-agent/dev`，main）里的 `dev` 命令：ref 仓库引用 / vendor 镜像，cwd 即作用域；细节见其 `AGENTS.md` 与 `diy2 facts brief diydev`
-
-## docs
-
-`docs/` 架构与方案 + **本文件细节的二次披露**（`instance-modes` · `toolchain` · `task-write-contract` · `model-testing`）· `scripts/` 辅助脚本与冒烟脚本 · `pkgs/` Python 归档（不演进）
-
-## facts
-
-知识库真源 `.diy/knowledge/**/*.md`（读 `diy2 facts`，写 `diy kb`）· **yaml 事实库已退役**（`knowledge/facts/*.yaml` + `knowledge/subjects.yaml` + `scripts/facts-index.mts` 均不再存在；2026-11-19 迁移）· 内核 `pkgs.ts/core/facts/` 仅作归档保留
-
-## flow
-
-`pkgs.ts/flow/` 工作流内核（定义 DSL + 泳道容器 + 插件槽 + 参数层 L2 + guard 求值 + 转移执行器 + 轨迹投影；零 IDE 依赖，唯一依赖 `@diy-agent/talk` 的 `Event` 原语；接 ##319）
-
-## intent
-
-**需求契约 = 意图测试**：`apps/diy-app/tests/cli.intent.*.test.ts` + `pkgs.ts/core/template/tests/intent.*` + `pkgs.ts/agent/talk/tests/intent.*` + `pkgs.ts/flow/tests/intent.*`
 
 ## main
 
-`diy/` **主 monorepo**（TypeScript + Electron 主线）→ 细节见 `diy/AGENTS.md`
+`diy/` **主 monorepo**（TypeScript 主线）：`pkgs.ts/`（能力包）+ `apps/`（应用）+ `docs/` + `scripts/`；`pkgs/` 是已归档的 Python 包（不演进）。全仓契约见 `AGENTS.md`。
 
-## prompt
+## app
 
-内置提示词 `apps/diy-app/src/main/prompts/defaults.ts`（唯一真源）· 装配 `apps/diy-app/src/main/services/prompt-registry.ts`
+`apps/diy2/` —— diy2 应用本体（包名 `@diy-agent/app-diy2`）：`server/`（RPC 面与聚合）· `src/`（前端，`workbench/` 等）· `tests/` · `sha.sh`。起 lab：`./sha.sh lab --app diy2`；入口与数据根见 `entry/entry.md`。`apps/agent-demo/` 是演示 app。
 
-## quant
+## core
 
-`diyq/` 金融预测（xtquant）
+`pkgs.ts/core/*`：`facts`（yaml 事实库内核，已退役、仅维护参考）· `kb`（知识库：`scanKb` / `writeIndex` / query）· `rpc`（RPC 协议内核）· `template`（提示词模版引擎）· `time` · `migration` · `os` · `log` · `traffic` · `service` · `dev-paths`
 
-## research
+## agent
 
-`diy-research/` 研究仓（子目录混乱，不承诺准确）
+`pkgs.ts/agent/*`：`agent` · `agent-runtime` · `agent-client` · `agent-protocol` · `protocol` · `context` · `compaction` · `tools` · `chat-tools` · `work` · `jobs` · `orchestrator` · `entity-runtime` · `agents-chain` · `attachment` · `code-runtime` · `skills`
 
-## rpc
+## model
 
-`pkgs.ts/core/rpc/` RPC 协议 + 传输（纯内核，零 Node/Electron 依赖）；**npm 发布名 `@diy-agent/rpc`**（见 `tool.publish`）
-
-## sandbox
-
-`_dev-testbed/` 实验沙箱（无约束）
-
-## talk
-
-`pkgs.ts/agent/talk/` 对话容器内核（事件 / 锚点 / 反应原语 + role 铁律，零依赖；消费者 `@diy-agent/flow`（`Event` 原语）；接 ##319 存储/装配）
-
-## template
-
-`pkgs.ts/core/template/` 提示词模版引擎（零依赖）
-
-## test
-
-`_diy/` 开发测试项目
+`pkgs.ts/model/*`：`catalog`（模型目录，不含 key）· `provider`（`@diy-agent/llm-provider`）· `runtime` · `models-dev-snapshot`
 
 ## ui
 
-`pkgs.ts/ui/core/`（包名 `diyui`）纯 TS / 零框架的**声明式 DOM 层**（原语 `Signal`/`Scope`/`Component`/`Cell`/`Scheduler` + provider `pi-tui`）；`web/`（Vite）是它的 demo 站
+`pkgs.ts/ui/*`：`shadcn`（`@diy-agent/ui-shadcn`，组件唯一真源）· `agent-ui` · `agent-ui-shadcn` · `entity-chat` · `chat-core` · `chat-transport-rpc` · `a2ui` · `cost-monitor` · `workbench-shell`；UI 规范见 `docs/standards/design.md` 与 `docs/standards/ui-tokens.md`。
 
-## work
+## test
 
-`_diy-work/` 临时工作区（Hermes agent 用，gitignore 排除）
+`pkgs.ts/test/llm`（`@diy-agent/test-llm`）：测试用 llm fixture；根 `tests/` 放少量跨包 / 守卫测试。
+
+## kb
+
+知识库：项目 `.diy/knowledge/**/*.md`（读 `diy2 facts`）· 设备 `~/.diy2/knowledge`（兜底）。yaml 事实库已退役，`facts/` 只作历史档案。
+
+## docs
+
+`docs/standards/`（代码规范真源：`README.md` + `design.md` UI 设计标准）· `docs/plans/`（方案稿，带 `> 状态：`）· `docs/observability/` · `docs/*.md`（toolchain / testing / ui-architecture / task-write-contract …）
+
+## scripts
+
+`scripts/`：`check-*`（`./sha.sh check` 的护栏，清单见 `docs/standards/README.md`）· `gen-*` 生成器 · `check-docs.mjs` / `doc-stats.mjs`。命令入口 = `./sha.sh -h`。
+
+## archived
+
+`pkgs/` **Python 包已归档**（旧 diy1 的 diy-app / diy-cli / diy-clirpc / diy-core / diy-test / diy-ui）：代码保留、能力放弃、不装不测不改；`sha-py.sh` 旧入口废弃。旧 diy1 应用（`apps/diy-app`、`diy` 客户端、`~/.diy` 数据根）已清理（2026-12）。
+
+## ecosystem
+
+邻仓（`~/git/diy/`）：`cloud/`（diy-cloud）· `dev/`（dev 工具链）· `diy-research/` · `quant/` · `diyq/` · `_dev-testbed/`；总览见 `~/git/AGENTS.md` / `~/git/diy/AGENTS.md`。

@@ -17,7 +17,7 @@ updated: 2026-10-23
 
 ## host
 
-宿主侧接入：`apps/diy-app/src/main/services/prompt-registry.ts`（唯一装配入口）
+宿主侧接入：现行消费方在 `pkgs.ts/agent/context`（`@diy-agent/template` 渲染）；旧 `apps/diy-app` 的装配入口已随 diy1 清理
 
 （见 818d342a:pkgs.ts/diy-template/AGENTS.md:13）
 

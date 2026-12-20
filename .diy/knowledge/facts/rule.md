@@ -3,7 +3,7 @@ desc: 事实库硬约束（历史档案：yaml 库已退役，仅内核维护参
 updated: 2026-11-21
 ---
 
-> **历史档案（2026-11-19 起）**：本文件描述的是 yaml 事实库内核 `@diy-agent/facts` 的机制。yaml 库已退役 —— 知识真源是 `.diy/knowledge/**/*.md`，读写入口 `diy2 facts`（读）/ `diy kb`（写），见 `facts/cli.md`。以下条目只在维护该内核时参考，**不是**取知识 / 写知识的规则。
+> **历史档案（2026-11-19 起）**：本文件描述的是 yaml 事实库内核 `@diy-agent/facts` 的机制。yaml 库已退役 —— 知识真源是 `.diy/knowledge/**/*.md`，读写入口 `diy2 facts`（读）/ 直接改 md + `writeIndex`（写），见 `facts/cli.md`。以下条目只在维护该内核时参考，**不是**取知识 / 写知识的规则；正文里的 `diy facts` / `diy.sh` 是已删的旧 CLI 名（#73），仅作历史描述。
 
 ## claim
 

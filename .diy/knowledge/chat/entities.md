@@ -17,7 +17,7 @@ updated: 2026-12-16
 - **记录表**（`chat_entries` / `chat_asks` / `chat_deliveries` / `work_journal` / `agent_turns`）：
   属于某个房 / bot、无独立身份、不参与引用。**都没有外键** —— 删房时逐张点名清（`deleteChat`）。
 
-插件实体：payload 在 `~/.diy/plugins/<plugin_id>/` —— 宿主不碰。
+插件实体：payload 在 `<数据根>/plugins/<plugin_id>/` —— 宿主不碰。
 **插件注册表不是 DB 表**：启动时加载 manifest（`package.json` 的 `diy` 段）得到内存模型
 （`@diy-agent/workbench-plugin` 的 `createPluginRegistry`），装了什么来自加载结果；
 将来记安装来源用 `<数据根>/plugins.json`，仍不是表。清单身份 = 包名，实体类型全名 `<包名>/<局部名>`。

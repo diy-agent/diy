@@ -9,7 +9,7 @@ updated: 2026-11-22
 
 ## big-dirs
 
-仓内大目录（`du -d 1 -h` 实测 2026-10-22，主仓 3.0G）：`.venv` 1.5G · `_diy.worktrees` 873M（历史遗留）+ `diy.worktrees`（2026-10-29 前的旧 worktree 家，现已停用、只剩存量）· `node_modules` 386M · `build` 148M（各 worktree 可达 1G）。全部在 `.gitignore` 内 ⇒ `rg` / `fd` 自动跳过；扫仓外或新仓先看 `du` 再 `-g` 排除。
+仓内大目录（`node_modules` / `build` / `run` / `.venv` 等）全在 `.gitignore` 内 ⇒ `rg` / `fd` 自动跳过；扫仓外或新仓先看 `du -d 1 -h` 再 `-g` 排除。旧 `_diy.worktrees` / `diy.worktrees` 已停用。
 
 **新 worktree 不在这里** —— 放 `<仓库父目录>/<仓库目录名>.worktrees/<标识>`（`~/git/diy/diy.worktrees/`），真源见 `~/git/AGENTS.md#rule.worktree-path`
 
@@ -35,11 +35,11 @@ updated: 2026-11-22
 
 ## state
 
-`state.yaml` 核心状态，**运行中的应用独占写入，禁止手改**（改任务/项目走 CLI）
+`state.yaml` 核心状态，**运行中的应用独占写入，禁止手改**（改任务/项目走 `api.*`）
 
 ## tasks
 
-`projects/<pid>/tasks/<tid>/AGENTS.md` = **任务本体唯一权威**（frontmatter state/title/updated + body）；任务目录内只有它和 `gen/`（长期产物）、`.diy/`（运行时暂存）
+`<数据根>/tasks/<创建日>/<id>/`（id 里的 `:` 换 `-`）——`task.md`（DB 才是真源，手改会被覆盖）・ `journal.jsonl`(append-only) ・ `artifacts/`（产物）；删任务整目录挪 `tasks/_trash/`。细节见 `chat/entities.md`。
 
 ## workspace
 
