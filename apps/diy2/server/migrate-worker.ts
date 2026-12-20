@@ -34,7 +34,7 @@ import {
     toolOutputOffloadPlan,
     type MigrationStepEvent,
 } from '@diy-agent/entity-runtime';
-import { verifySessionStorage } from '@diy-agent/agent';
+import { verifySessionStorage } from '@diy-agent/agent/session-journal';
 
 const MARK = '@@';
 

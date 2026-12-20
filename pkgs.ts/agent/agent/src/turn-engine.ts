@@ -86,7 +86,7 @@ import { Projector } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
-import { repairDanglingToolCalls } from './session-journal';
+import { repairDanglingToolCalls } from './journal-repair';
 import type { SessionLog, TurnUsageTotal } from './session-journal';
 import type {
     AgentEvent,
@@ -346,6 +346,8 @@ export interface SessionDeps {
     toolsHint?: RunOptions['toolsHint'];
     /** 额外停止条件（装配方注入；原样透传给 runAgent —— 何时算本轮收尾由工具方定，引擎不认工具） */
     stopWhen?: RunOptions['stopWhen'];
+    /** 失败轮留 case（宿主注入；原样透传给 runAgent，见 `RunOptions.onFailureCase`） */
+    onFailureCase?: RunOptions['onFailureCase'];
     /** 上下文信封的 YAML 片段（`help:` + `vars:`，由 ContextSession 渲染）；整份 system 拼成一份合法 YAML */
     /**
      * 系统上下文（含 help / vars 信封）。传函数时**每次用都重算**（换段后 system 会变）。
@@ -1844,7 +1846,7 @@ export class TurnEngine {
                 /**
                  * 发请求前补一次悬空 tool-call（**第二道防线**，2026-12-08）。
                  *
-                 * 第一道在 `session-journal::repairDanglingToolCalls`（load 时全量扫）。但如果
+                 * 第一道在 `journal-repair::repairDanglingToolCalls`（load 时全量扫）。但如果
                  * 悬空调用是在**同一次进程存活期间**产生的（工具执行中抛错 / 被 abort，而
                  * `onStepTranscript` 没来得及带上结果），journal 那条路要等下次重启才生效 ——
                  * 这一轮就已经发不出去了：`convertToLanguageModelPrompt` 抛
@@ -1917,6 +1919,7 @@ export class TurnEngine {
                     ...(this.deps.tools === undefined ? {} : { tools: this.deps.tools }),
                     ...(this.deps.toolsHint === undefined ? {} : { toolsHint: this.deps.toolsHint }),
                     ...(this.deps.stopWhen === undefined ? {} : { stopWhen: this.deps.stopWhen }),
+                    ...(this.deps.onFailureCase === undefined ? {} : { onFailureCase: this.deps.onFailureCase }),
                     ...(systemContextNow === undefined ? {} : { systemContext: systemContextNow }),
                     ...(this.deps.systemNote === undefined ? {} : { systemNote: this.deps.systemNote }),
                     ...(this.deps.takeDelta === undefined ? {} : { takeDelta: this.deps.takeDelta }),

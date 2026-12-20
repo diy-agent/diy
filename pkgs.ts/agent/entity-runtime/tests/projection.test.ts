@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildTimeline } from '@diy-agent/chat-core';
 
-import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '@diy-agent/agent';
+import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '@diy-agent/agent/output-store';
 import { Projector } from '@diy-agent/agent';
 import type { AgentEvent, Author, Item } from '@diy-agent/agent';
 

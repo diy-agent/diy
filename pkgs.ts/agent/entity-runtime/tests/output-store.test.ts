@@ -17,7 +17,7 @@ import {
     createOutputStore,
     removeChatOutputs,
     toolOutputRelPath,
-} from '@diy-agent/agent';
+} from '@diy-agent/agent/output-store';
 
 let roots: string[] = [];
 

@@ -23,7 +23,7 @@ import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { toYaml } from '@diy-agent/context';
 import { costOf } from '@diy-agent/llm-provider/cost';
-import { captureCase } from './case-capture';
+import type { CapturedCase } from './case-capture';
 import {
     capturePlanOf,
     digestRequest as contentDigestOf,
@@ -36,7 +36,6 @@ import { withRawCapture, type RawRequestSink } from './raw-capture';
 import {
     effectiveModelKeyOf,
     maxOutputTokensOf,
-    modelHome,
     modelOf,
     modelRatesOf,
     parseModelKey,
@@ -241,6 +240,13 @@ export interface RunOptions {
      * 一轮最多叫一次。
      */
     onWatermark?: () => Promise<void> | void;
+    /**
+     * 失败轮留一份 case（`CapturedCase`，永不抛）：**由宿主注入**（entity-runtime 接
+     * `captureCase(modelHome(), c)`）。不进这个文件静态 import：`case-capture.ts` 是
+     * node:fs，而本文件在 `@diy-agent/agent` 的 `.` 入口里可达（2026-12-20 u2 后半）。
+     * 不传 = 不留 case（安全模式 / 直接调 runAgent 的测试本来就不该碰文件）。
+     */
+    onFailureCase?: (captured: CapturedCase) => void;
 }
 
 /** 缺省步数上限（与 diy1 缺省同值：200）；到顶不算失败，按 `max-steps` 收尾 */
@@ -1144,12 +1150,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 }
                 case 'error': {
                     const failure = (part as { error?: unknown }).error;
-                    captureFailedTurn({
-                        turnId,
-                        modelKey: effectiveModelKeyOf(currentModelKey),
-                        facts: errorFactsOf(failure),
-                        ...(lastTiming === undefined ? {} : { timing: lastTiming }),
-                    });
+                    captureFailedTurn(
+                        {
+                            turnId,
+                            modelKey: effectiveModelKeyOf(currentModelKey),
+                            facts: errorFactsOf(failure),
+                            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+                        },
+                        options.onFailureCase,
+                    );
                     yield {
                         seq: ++seq,
                         type: 'run.failed',
@@ -1177,12 +1186,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         if (stallInfo !== undefined && !options.signal.aborted) {
             // `stall` 把「卡在哪个时段 / 等了多久」带给上层：收尾判据靠它把这一轮落成
             // `stalled` 而不是一般 `error`（杀它的这一层不说是哪个，上层就只剩猜测）
-            captureFailedTurn({
-                turnId,
-                modelKey: effectiveModelKeyOf(currentModelKey),
-                facts: stallFactsOf(stallInfo),
-                ...(lastTiming === undefined ? {} : { timing: lastTiming }),
-            });
+            captureFailedTurn(
+                {
+                    turnId,
+                    modelKey: effectiveModelKeyOf(currentModelKey),
+                    facts: stallFactsOf(stallInfo),
+                    ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+                },
+                options.onFailureCase,
+            );
             yield {
                 seq: ++seq,
                 type: 'run.failed',
@@ -1194,12 +1206,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             };
             return;
         }
-        captureFailedTurn({
-            turnId,
-            modelKey: effectiveModelKeyOf(currentModelKey),
-            facts: errorFactsOf(error),
-            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
-        });
+        captureFailedTurn(
+            {
+                turnId,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+                facts: errorFactsOf(error),
+                ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+            },
+            options.onFailureCase,
+        );
         yield {
             seq: ++seq,
             type: 'run.failed',
@@ -1220,12 +1235,15 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
     // 停摆仍要算失败 —— 不能因为“循环退出了”就把它当正常收尾
     if (stallInfo !== undefined && !options.signal.aborted) {
-        captureFailedTurn({
-            turnId,
-            modelKey: effectiveModelKeyOf(currentModelKey),
-            facts: stallFactsOf(stallInfo),
-            ...(lastTiming === undefined ? {} : { timing: lastTiming }),
-        });
+        captureFailedTurn(
+            {
+                turnId,
+                modelKey: effectiveModelKeyOf(currentModelKey),
+                facts: stallFactsOf(stallInfo),
+                ...(lastTiming === undefined ? {} : { timing: lastTiming }),
+            },
+            options.onFailureCase,
+        );
         yield {
             seq: ++seq,
             type: 'run.failed',
@@ -1308,14 +1326,18 @@ function tokenUsageOf(usage: LanguageModelUsage): {
  * （`captureCase` 永不抛）。为什么要它：线上撞到的长尾/断流事后拿不回响应字节 ——
  * 产品以前只有日志一行四时刻和错误卡一句话。
  */
-function captureFailedTurn(input: {
-    turnId: string;
-    modelKey: string;
-    facts: ErrorFacts;
-    timing?: LlmTiming;
-    producedChars?: number;
-}): void {
-    captureCase(modelHome(), {
+function captureFailedTurn(
+    input: {
+        turnId: string;
+        modelKey: string;
+        facts: ErrorFacts;
+        timing?: LlmTiming;
+        producedChars?: number;
+    },
+    onFailureCase: RunOptions['onFailureCase'],
+): void {
+    if (onFailureCase === undefined) return;
+    onFailureCase({
         at: Date.now(),
         turnId: input.turnId,
         modelKey: input.modelKey,

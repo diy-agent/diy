@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { captureCase, casePath, pruneCases } from '@diy-agent/agent';
+import { captureCase, casePath, pruneCases } from '@diy-agent/agent/case-capture';
 
 const dirs: string[] = [];
 function home(): string {

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { entriesFromItems } from '@diy-agent/agent';
+import { entriesFromItems } from '@diy-agent/agent/timeline-log';
 
 type ChatItem = {
     id: string;

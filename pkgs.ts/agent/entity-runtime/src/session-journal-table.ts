@@ -20,7 +20,7 @@ import type {
     PersistedContextState,
     SessionLog,
     TurnUsageTotal,
-} from '@diy-agent/agent';
+} from '@diy-agent/agent/session-journal';
 
 /**
  * 表名（2026-12-16 表名前缀改名）：运行时用新名 `agent_*`；
