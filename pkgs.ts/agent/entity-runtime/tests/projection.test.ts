@@ -294,4 +294,24 @@ describe('Projector', () => {
         // 最近一块（'9'.repeat(5)）一定还在尾部
         expect(text.endsWith('9'.repeat(5))).toBe(true);
     });
+
+    it('appendToolOutput：先到的待补输出也受上限约束；上限小于折叠标记时退化成纯截断', () => {
+        const tiny = new Projector(AUTHOR, 1, { streamOutputMaxChars: 30 });
+        tiny.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        for (let i = 0; i < 10; i += 1) tiny.appendToolOutput('c1', `${String(i).repeat(5)}`);
+        tiny.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        const item = tiny.all().find((each) => each.type === 'tool');
+        if (item?.type !== 'tool') throw new Error('没有工具条目');
+        const text = typeof item.data.result === 'string' ? item.data.result : '';
+        expect(text.length).toBeLessThanOrEqual(30);
+        expect(text.endsWith('9'.repeat(5))).toBe(true);
+
+        const belowMarker = new Projector(AUTHOR, 1, { streamOutputMaxChars: 5 });
+        belowMarker.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
+        belowMarker.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        belowMarker.appendToolOutput('c1', 'abcdefgh');
+        const small = belowMarker.all().find((each) => each.type === 'tool');
+        if (small?.type !== 'tool') throw new Error('没有工具条目');
+        expect(small.data.result).toBe('defgh');
+    });
 });

@@ -159,20 +159,27 @@ export class Projector {
         if (chunk === '') return undefined;
         const id = this.toolIds.get(toolCallId);
         if (id === undefined) {
-            this.pendingOutput.set(toolCallId, (this.pendingOutput.get(toolCallId) ?? '') + chunk);
+            // 先到的输出同样受上限约束：tool.started 迟迟不来时这里不能无限攒
+            const buffered = (this.pendingOutput.get(toolCallId) ?? '') + chunk;
+            this.pendingOutput.set(toolCallId, this.capText(buffered));
             return undefined;
         }
         return this.pushToolOutput(id, chunk);
+    }
+
+    /** 超上限只留尾部 + 前置折叠标记；上限比标记还小时退化成纯尾部截断（不撑破上限） */
+    private capText(text: string): string {
+        if (text.length <= this.streamMaxChars) return text;
+        const keep = this.streamMaxChars - STREAM_FOLD_MARKER.length;
+        if (keep <= 0) return text.slice(-this.streamMaxChars);
+        return STREAM_FOLD_MARKER + text.slice(-keep);
     }
 
     private pushToolOutput(id: string, chunk: string): Item | undefined {
         const current = this.items.get(id);
         if (current === undefined || current.type !== 'tool' || current.status !== 'streaming') return undefined;
         const prev = typeof current.data.result === 'string' ? current.data.result : '';
-        let next = prev + chunk;
-        if (next.length > this.streamMaxChars) {
-            next = STREAM_FOLD_MARKER + next.slice(-(this.streamMaxChars - STREAM_FOLD_MARKER.length));
-        }
+        const next = this.capText(prev + chunk);
         const updated: Item = { ...current, data: { ...current.data, result: next } };
         this.items.set(id, updated);
         return updated;

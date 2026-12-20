@@ -66,4 +66,24 @@ describe('ToolRow：运行中的 shell 工具', () => {
         // 运行中默认展开（不然看不到实时输出）；流式输出框有滚动上限
         expect(html).toContain('max-h-64');
     });
+
+    it('运行中的 shell 输出若以 --- 开头，不被当成 bash 头拆走（只有完成后的结果才有头）', () => {
+        const html = renderToStaticMarkup(
+            <ChatViewProvider ports={{}}>
+                <ToolRow
+                    live
+                    tool={{
+                        kind: 'tool',
+                        id: 'tool-2',
+                        name: 'bash',
+                        args: { command: 'cat note.md', cwd: '/tmp', description: '读笔记' },
+                        result: '---\nkey: value\n---\n正文行',
+                        state: 'running',
+                    }}
+                />
+            </ChatViewProvider>,
+        );
+        expect(html).toContain('key: value');
+        expect(html).toContain('正文行');
+    });
 });

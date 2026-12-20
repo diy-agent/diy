@@ -286,9 +286,11 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
     const readAttachment = ports.readAttachment;
     const input = inputOf(tool.args);
     const isShell = tool.name === 'bash' || tool.name === 'pwsh';
+    // 运行中（流式）的 shell 输出是命令原样 stdout，没有 YAML 头；此时别按「头 + 正文」去拆它
+    const liveRunning = live && tool.state === 'running';
     const shellText =
         typeof tool.result === 'string' ? tool.result : tool.output === undefined ? '' : tool.output.preview.head;
-    const bash = isShell ? parseBashHead(shellText) : undefined;
+    const bash = isShell && !liveRunning ? parseBashHead(shellText) : undefined;
     const humanized = tool.error === undefined ? undefined : humanizeToolError(tool.error.message);
     const failure =
         tool.error === undefined
@@ -350,7 +352,6 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
     }
     const Attachments = ports.MessageAttachments;
     const loadToolOutput = ports.loadToolOutput;
-    const liveRunning = live && tool.state === 'running';
     return (
         <Trace className="my-1">
             <TraceCollapsible defaultOpen={failed || hasAttachments || liveRunning}>
