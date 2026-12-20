@@ -32,7 +32,6 @@ describe('ShellTerm：终端式正文（u23）', () => {
                 <ShellTerm
                     prompt="~/git/diy/diy"
                     command="for i in 1 2 3 4; do echo 第 ${i} 步; done"
-                    description="四步循环"
                     text={'\u001b[31m第 1 步\u001b[0m\n第 2 步\n'}
                     stat="输出 · 1KB / 17 行"
                 />
@@ -40,11 +39,33 @@ describe('ShellTerm：终端式正文（u23）', () => {
         );
         expect(html).toContain('~/git/diy/diy$');
         expect(html).toContain('for i in 1 2 3 4');
-        expect(html).toContain('# 四步循环');
         expect(html).toContain('第 1 步');
         expect(html).toContain('text-red-500');
         expect(html).toContain('输出 · 1KB / 17 行');
         expect(html).not.toContain('\u001b');
+    });
+
+    it('带 YAML 头的结果只渲染正文；历史裁过的头（无闭合 ---）不把头字段吐到终端', () => {
+        const head = '---\nok: true\nexit_code: 0\n---\n';
+        const full = renderToStaticMarkup(
+            <ChatViewProvider ports={{}}>
+                <ShellTerm prompt="~" command="echo hi" text={`${head}hello\n`} />
+            </ChatViewProvider>,
+        );
+        expect(full).toContain('hello');
+        expect(full).not.toContain('exit_code');
+
+        const trimmed = renderToStaticMarkup(
+            <ChatViewProvider ports={{}}>
+                <ShellTerm
+                    prompt="~"
+                    command="ls"
+                    text={'---\nok: true\nexit_code: 0\n…（历史里只带前 120 字）'}
+                />
+            </ChatViewProvider>,
+        );
+        expect(trimmed).not.toContain('exit_code');
+        expect(trimmed).not.toContain('ok: true');
     });
 });
 
@@ -65,14 +86,16 @@ describe('ToolRow：默认折叠 + 源码图标（u21 / u22）', () => {
                 />
             </ChatViewProvider>,
         );
+        // 标题行保持原来的模式：图标 + cwd + description（取消分隔线）
         expect(html).toContain('bash');
+        expect(html).toContain('列目录');
+        expect(html).toContain('/tmp:');
         // 源码图标：所有工具卡片都有
         expect(html).toContain('查看调用原文');
         // 折叠态不挂正文：既没有终端正文，也没有解析出来的色码
         expect(html).not.toContain('shell-term');
         expect(html).not.toContain('text-yellow-500');
         expect(html).not.toContain('正在跑');
-        expect(html).not.toContain('列目录');
     });
 
     it('非 shell 工具同样带源码图标（统一卡片）', () => {

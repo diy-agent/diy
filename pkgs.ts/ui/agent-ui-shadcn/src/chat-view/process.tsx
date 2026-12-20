@@ -11,6 +11,9 @@ import {
     CodeXml as CodeXmlIcon,
     ListTree as ListTreeIcon,
     Loader2,
+    SquareTerminal as SquareTerminalIcon,
+    Terminal as TerminalIcon,
+    X as XIcon,
 } from 'lucide-react';
 
 import type { TimelinePart } from '@diy-agent/chat-core';
@@ -242,6 +245,17 @@ export function ToolText({
 }
 
 /**
+ * shell 输出正文：能拆 YAML 头就只留 body；历史裁过的（120 字 + 提示后缀）头拆不出闭合 → 先留空，
+ * 等点「加载全文」拿到原文再拆。否则终端里会直接吐出 `---\nok: true…` 那一堆头字段。
+ */
+function shellBodyOf(text: string): string {
+    const head = parseBashHead(text);
+    if (head !== undefined) return head.body;
+    if (text.startsWith('---\n') && text.includes('…（历史里只带前')) return '';
+    return text;
+}
+
+/**
  * shell 卡片的终端式正文（u23）：`cwd$ 命令` + 输出（ANSI 渲染）+ 底部「输出 · 大小 / 行数」。
  *
  * 只在卡片展开后才挂载 —— 折叠态（只显示标题一行）不解析 ANSI（u21）。
@@ -249,7 +263,6 @@ export function ToolText({
 export function ShellTerm({
     prompt,
     command,
-    description,
     text,
     live,
     failed,
@@ -258,7 +271,6 @@ export function ShellTerm({
 }: {
     prompt: string;
     command: string;
-    description?: string;
     text: string;
     live?: boolean;
     failed?: boolean;
@@ -287,14 +299,9 @@ export function ShellTerm({
                 failed === true ? 'border-destructive/40' : 'border-border',
             )}
         >
-            <div className="flex flex-col gap-0.5 px-2 pt-1.5 pb-1">
-                {description !== undefined && (
-                    <div className="select-none text-muted-foreground"># {description}</div>
-                )}
-                <div className="whitespace-pre-wrap wrap-break-word">
-                    <span className="select-none text-muted-foreground">{prompt}$ </span>
-                    <span>{command}</span>
-                </div>
+            <div className="px-2 pt-1.5 pb-1 whitespace-pre-wrap wrap-break-word">
+                <span className="select-none text-muted-foreground">{prompt}$ </span>
+                <span>{command}</span>
             </div>
             <pre
                 ref={scrollRef}
@@ -312,7 +319,7 @@ export function ShellTerm({
                     live === true ? 'max-h-64' : 'max-h-96',
                 )}
             >
-                <AnsiText text={full ?? text} />
+                <AnsiText text={shellBodyOf(full ?? text)} />
             </pre>
             <div className="flex items-center justify-between gap-2 border-t border-dashed border-border px-2 py-1 text-muted-foreground">
                 <span>{stat}</span>
@@ -412,23 +419,21 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
         if (tool.output !== undefined) return output.label;
         return outputStatOf(bytesOfText(output.text), linesOfText(output.text));
     })();
+    const shellHead = (
+        <>
+            {shellCwd !== undefined && <span className="shrink-0">{shellCwd}:</span>}
+            <span className="min-w-0 truncate">{intent ?? target ?? ''}</span>
+            {shellMs !== undefined && <span className="shrink-0 tabular-nums">{shellMs}</span>}
+            {shellBadge !== undefined && <span className="shrink-0 text-destructive">{shellBadge}</span>}
+        </>
+    );
     const head = (
-        <TraceLine status={failed ? 'error' : undefined} title={tool.name} className="w-full">
-            {isShell ? (
-                <>
-                    <TraceTitle className="shrink-0">{tool.name}</TraceTitle>
-                    {shellMs !== undefined && <span className="ml-2 shrink-0 tabular-nums">{shellMs}</span>}
-                    {shellBadge !== undefined && (
-                        <span className="ml-2 shrink-0 text-destructive">{shellBadge}</span>
-                    )}
-                </>
-            ) : (
-                <TraceTitle className="truncate">{title}</TraceTitle>
-            )}
-            {live && status === 'running' && (
-                <Loader2 className="ml-2 size-3 shrink-0 animate-spin text-muted-foreground" />
-            )}
-            <span aria-hidden className="mx-2 h-px min-w-4 flex-1 bg-border" />
+        <TraceLine status={failed ? 'error' : undefined} title={tool.name}>
+            <TraceIcon>
+                {failed ? <XIcon /> : isShell ? <SquareTerminalIcon /> : <TerminalIcon />}
+            </TraceIcon>
+            {isShell ? shellHead : <TraceTitle className="truncate">{title}</TraceTitle>}
+            {live && status === 'running' && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
         </TraceLine>
     );
     const sourceButton = (
@@ -458,7 +463,6 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
             <ShellTerm
                 prompt={shellPrompt}
                 command={command ?? ''}
-                {...(intent === undefined ? {} : { description: intent })}
                 text={output?.text ?? ''}
                 live={liveRunning}
                 failed={failed || output?.failed === true}
