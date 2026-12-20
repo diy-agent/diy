@@ -185,14 +185,15 @@ describe('房间工具', () => {
         expect(String(await toolOf(tools, 'ask_cancel').execute({}))).toContain('当前没有未结的提问');
     });
 
-    it('askStopWhen：ask 发出提问 → 本轮停在这一步；ask 失败（没问成）→ 不停', () => {
+    it('askStopWhen：ask 发出提问 → 本轮停在这一步；ask 失败（没问成）→ 不停', async () => {
         const step = (toolName: string, output: unknown) => ({
             steps: [{ toolResults: [{ toolName, output }] }],
         });
         expect(askStopWhen(step('ask', '提问已展示给用户：「选哪个？」') as never)).toBe(true);
         expect(askStopWhen(step('ask', '没问成：一题都没给') as never)).toBe(false);
         expect(askStopWhen(step('bash', 'ok') as never)).toBe(false);
-        expect(chatToolsStopWhen(step('ask', '提问已展示给用户：「选哪个？」') as never)).toBe(true);
+        // chatToolsStopWhen 是 RunStopWhen，允许异步（引擎 await 它）——2026-12-18 测试写下时还是同步的
+        await expect(chatToolsStopWhen(step('ask', '提问已展示给用户：「选哪个？」') as never)).resolves.toBe(true);
     });
 
     it('describeAnswer：只填自由输入、什么都没勾，那段文字必须带上（不能变成"没有选任何选项"）', async () => {
