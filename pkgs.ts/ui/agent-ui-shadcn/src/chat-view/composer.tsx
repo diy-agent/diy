@@ -408,7 +408,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 send();
             }
         },
-        [menuOpen, dismissed, slashItems, slashActive, matches, active, pickSlash, pick, send, draft],
+        [menuOpen, dismissed, slashItems, slashActive, matches, active, pickSlash, pick, send],
     );
 
     return (

@@ -221,7 +221,10 @@ export function CodePane({
     const viewRef = React.useRef<EditorView | null>(null);
     const value = text ?? '';
     const valueRef = React.useRef(value);
-    valueRef.current = value;
+    // 渲染期不写 ref（React Compiler 规则）：effect 在下面的建视图 effect 之前跑
+    React.useEffect(() => {
+        valueRef.current = value;
+    }, [value]);
     const hasText = text !== undefined && text !== '';
 
     // 视图只建一次（文本 / 层级变化走 dispatch，避免每次重渲染重建编辑器）

@@ -138,6 +138,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
             window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
         });
     }, []);
+    // hook 必须在早退之前（Chat 不是 task 时也会走到这里，条件调用会破 hooks 顺序）
+    const [historyOpen, setHistoryOpen] = React.useState(false);
+    const [orphansOpen, setOrphansOpen] = React.useState(false);
 
     if (chat.type !== 'task') {
         return <div className="p-3 text-xs text-muted-foreground">只有任务有内部拆分。</div>;
@@ -154,8 +157,6 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
     const orphans = requirements.filter((requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id));
-    const [historyOpen, setHistoryOpen] = React.useState(false);
-    const [orphansOpen, setOrphansOpen] = React.useState(false);
 
     return (
         <TooltipProvider>

@@ -2,7 +2,7 @@
 //
 // 只认通用 wire（agent-protocol）与 AgentClient 接口：不认识 diy2 域，也不认识传输（HTTP / rpc / mock）。
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import type { AgentClient } from '@diy-agent/agent-client';
 import type { AgentAskAnswer, AgentAttachmentRef, AgentEvent, AgentSnapshot } from '@diy-agent/agent-protocol';
@@ -67,7 +67,8 @@ export function AgentProvider(props: AgentProviderProps): ReactNode {
     const [conversation, setConversation] = useState<ConversationState>(() =>
         initialSnapshot === undefined ? emptyConversation(threadId) : fromSnapshot(initialSnapshot),
     );
-    const actions = useRef(new Map<string, AgentAction>()).current;
+    // useState 的惰性初始化器：只建一次、恒稳定，且不在渲染期读写 ref（React Compiler 规则）
+    const [actions] = useState(() => new Map<string, AgentAction>());
 
     // threadId 变了（或首屏）：拉一次快照
     useEffect(() => {

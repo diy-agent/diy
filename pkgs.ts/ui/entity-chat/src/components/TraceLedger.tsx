@@ -730,8 +730,9 @@ function useTurnInspect(turnId: string, enabled: boolean): { data?: TurnInspect;
                     headers: { accept: 'application/json' },
                 });
                 if (!res.ok) {
-                    const body = (await res.json().catch(() => ({}))) as { error?: string };
-                    throw new Error(body.error ?? `HTTP ${String(res.status)}`);
+                    const failBody = (await res.json().catch(() => ({}))) as { error?: string };
+                    if (alive) setError(failBody.error ?? `HTTP ${String(res.status)}`);
+                    return;
                 }
                 const body = (await res.json()) as TurnInspect;
                 if (alive) {
@@ -2173,7 +2174,10 @@ export function TraceLedger({
                 const res = await fetch(`/api/traces/recent?limit=500&chat=${encodeURIComponent(chatId)}`, {
                     headers: { accept: 'application/json' },
                 });
-                if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+                if (!res.ok) {
+                    if (alive) setFailed(`HTTP ${String(res.status)}`);
+                    return undefined;
+                }
                 const body = (await res.json()) as {
                     enabled?: boolean;
                     spans?: RecentSpan[];

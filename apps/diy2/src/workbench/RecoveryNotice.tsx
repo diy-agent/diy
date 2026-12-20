@@ -187,9 +187,9 @@ export function RecoveryNotice() {
                 applyList(list);
             } catch {
                 // 拉不到就当没有可恢复的（这条不该为它挡住工作台）；连上后的回调会再试
-            } finally {
-                if (!cancelled) setPhase('idle');
             }
+            // 不用 finally：React Compiler 不支持 try/finally（跳过优化）
+            if (!cancelled) setPhase('idle');
         };
         void pull(true);
         /*
@@ -224,13 +224,13 @@ export function RecoveryNotice() {
             });
         } catch {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
-        } finally {
-            view.dismissed = true;
-            // 恢复完这批就清掉跳过记录：下次真有新东西时才该提示
-            writeDismissed(null);
-            setPhase('done');
-            redraw();
         }
+        // 不用 finally：React Compiler 不支持 try/finally；redraw 是 useCallback([])（恒稳定）
+        view.dismissed = true;
+        // 恢复完这批就清掉跳过记录：下次真有新东西时才该提示
+        writeDismissed(null);
+        setPhase('done');
+        redraw();
     }, [redraw]);
 
     const toggle = (checked: Set<string>, id: string): Set<string> => {

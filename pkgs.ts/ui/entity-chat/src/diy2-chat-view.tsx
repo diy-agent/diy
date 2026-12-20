@@ -219,6 +219,8 @@ export function Diy2ChatView({
             state.answered,
             // 轮次时刻 / 结算随 turns 变化：漏了它，收尾时底部行不会从「已用」换成结算
             state.turns,
+            // chatId 参与 buildTimeline（本房间 bot 显示名）：切换房间必须重建时间线
+            chatId,
         ],
     );
 

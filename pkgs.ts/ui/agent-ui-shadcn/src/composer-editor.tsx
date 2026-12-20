@@ -234,7 +234,10 @@ function KeyDownPlugin({ onKey }: { onKey: (event: KeyboardEvent) => void }): nu
 function ChangePlugin({ onChange }: { onChange: (text: string) => void }): React.JSX.Element {
     const [editor] = useLexicalComposerContext();
     const latest = React.useRef(onChange);
-    latest.current = onChange;
+    // 渲染期不写 ref（React Compiler 规则）：effect 里同步最新回调
+    React.useEffect(() => {
+        latest.current = onChange;
+    }, [onChange]);
     const handle = React.useCallback((state: EditorState) => {
         latest.current(state.read(() => $getRoot().getTextContent()));
     }, []);

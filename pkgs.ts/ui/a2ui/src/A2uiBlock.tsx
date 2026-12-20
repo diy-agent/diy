@@ -117,7 +117,10 @@ export function A2uiBlock({
     const [surfaces, setSurfaces] = React.useState<SurfaceModel<ReactCatalogComponent>[]>([]);
     const [error, setError] = React.useState<string | undefined>(undefined);
     const onActionRef = React.useRef(onAction);
-    onActionRef.current = onAction;
+    // 渲染期不写 ref（React Compiler 判为 ref 渲染期访问）；effect 里同步最新回调
+    React.useEffect(() => {
+        onActionRef.current = onAction;
+    }, [onAction]);
 
     React.useEffect(() => {
         // 含 Basic Catalog 之外组件 / 图表的消息用自己的渲染器（不走官方 Basic Catalog 的 MessageProcessor）。

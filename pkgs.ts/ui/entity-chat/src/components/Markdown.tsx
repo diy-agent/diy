@@ -73,6 +73,43 @@ function MarkdownCodeBlock({ code, language }: { code: string; language: string 
     );
 }
 
+/** 代码节点：行内 code / 块级围栏（按 InBlockCode 上下文分），hook 在本组件顶层调用 */
+function MarkdownCode({
+    className,
+    children,
+    onFenceAction,
+}: {
+    className?: string | undefined;
+    children?: React.ReactNode;
+    onFenceAction?: ((action: FenceAction) => void) | undefined;
+}): React.ReactNode {
+    const inBlock = React.useContext(InBlockCode);
+    if (!inBlock) {
+        // 官方行内 code 是 `rounded-sm bg-muted px-1 py-0.5 font-mono`；
+        // 字号按 DESIGN.md §2 用 text-xs（官方那个 text-[0.9em] 是任意值）。
+        return <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>;
+    }
+    const language = languageOf(className);
+    const code = String(children ?? '').replace(/\n$/, '');
+    // 注册表驱动的围栏渲染：语言 → renderer（A2UI / Mermaid 等由组合根注册），
+    // 没注册的语言走默认代码块。渲染器解析失败时把 fallback 原样画回来。
+    const renderer = getFenceRenderer(language);
+    if (renderer !== undefined) {
+        return (
+            <>
+                {renderer({
+                    code,
+                    language,
+                    fallback: <MarkdownCodeBlock code={code} language={language} />,
+                    ...(onFenceAction === undefined ? {} : { onAction: onFenceAction }),
+                })}
+            </>
+        );
+    }
+    // 块级：没写语言也要当代码块画（不写语言 ≠ 行内）
+    return <MarkdownCodeBlock code={code} language={language} />;
+}
+
 export const Markdown = React.memo(function Markdown({
     text,
     onLinkClick,
@@ -141,35 +178,12 @@ export const Markdown = React.memo(function Markdown({
                             </a>
                         );
                     },
-                    code: ({ className, children }) => {
-                        const inBlock = React.useContext(InBlockCode);
-                        if (!inBlock) {
-                            // 官方行内 code 是 `rounded-sm bg-muted px-1 py-0.5 font-mono`；
-                            // 字号按 DESIGN.md §2 用 text-xs（官方那个 text-[0.9em] 是任意值）。
-                            return (
-                                <code className="rounded-sm bg-muted px-1 py-0.5 font-mono text-xs">{children}</code>
-                            );
-                        }
-                        const language = languageOf(className);
-                        const code = String(children ?? '').replace(/\n$/, '');
-                        // 注册表驱动的围栏渲染：语言 → renderer（A2UI / Mermaid 等由组合根注册），
-                        // 没注册的语言走默认代码块。渲染器解析失败时把 fallback 原样画回来。
-                        const renderer = getFenceRenderer(language);
-                        if (renderer !== undefined) {
-                            return (
-                                <>
-                                    {renderer({
-                                        code,
-                                        language,
-                                        fallback: <MarkdownCodeBlock code={code} language={language} />,
-                                        ...(onFenceAction === undefined ? {} : { onAction: onFenceAction }),
-                                    })}
-                                </>
-                            );
-                        }
-                        // 块级：没写语言也要当代码块画（不写语言 ≠ 行内）
-                        return <MarkdownCodeBlock code={code} language={language} />;
-                    },
+                    // 抽成组件再调 useContext：在渲染回调里直接调 hook 会被 React Compiler 判成嵌套函数调 hook。
+                    code: ({ className, children }) => (
+                        <MarkdownCode className={className} onFenceAction={onFenceAction}>
+                            {children}
+                        </MarkdownCode>
+                    ),
                     // 这里刻意**不产生 DOM**：块级代码的容器由 CodeBlock 组件画。
                     // 它的唯一职责是把「我在块级」传下去（见文件头的 InBlockCode）。
                     pre: ({ children }) => <InBlockCode.Provider value>{children}</InBlockCode.Provider>,
