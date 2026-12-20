@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import { WorkbenchApp } from './workbench/App';
 import { MigrationScreen } from './workbench/MigrationScreen';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
+import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
 
 // 地址同步**开着**（缺省值）：主入口是唯一的路由宿主，URL 就是「在看哪个房间」。
 //   首屏 `/`               → replaceState 到 /chat/<第一个房间>
@@ -56,18 +57,34 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
  * （历史上就是「一开主界面就糊屏」）。
  */
 function Root(): React.JSX.Element | null {
-    const [mode, setMode] = useState<'loading' | 'migrate' | 'ready'>('loading');
+    const mock = import.meta.env.DEV && new URLSearchParams(location.search).has('mock');
+    const [mode, setMode] = useState<GateMode>('loading');
 
     useEffect(() => {
-        if (import.meta.env.DEV && new URLSearchParams(location.search).has('mock')) {
+        if (mock) {
             setMode('ready');
             return;
         }
-        void fetch('/api/migrate/state')
-            .then((response) => (response.ok ? (response.json() as Promise<{ mode?: string }>) : { mode: 'ready' }))
-            .then((state) => setMode(state.mode === 'migrate' ? 'migrate' : 'ready'))
-            .catch(() => setMode('ready'));
-    }, []);
+        let stopped = false;
+        void probeGateMode().then((next) => {
+            if (!stopped) setMode(next ?? 'ready');
+        });
+        return () => {
+            stopped = true;
+        };
+    }, [mock]);
+
+    /*
+     * 不手动刷新也要跟上服务端换态（2026-12-20）：diy2 重启后若有待跑迁移，服务端装配的是
+     * 「迁移态」app——已经开着的页面（WorkbenchApp 已挂）不会自己变；靠定时探 `/api/migrate/state`
+     * 自动切到迁移屏。反过来迁完换成真 app 也一样（不等用户刷）。
+     */
+    useEffect(() => {
+        if (mock) return;
+        return watchGateMode((next) => {
+            setMode((current) => (current === next ? current : next));
+        });
+    }, [mock]);
 
     if (mode === 'loading') return null;
     if (mode === 'migrate') return <MigrationScreen />;
