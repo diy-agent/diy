@@ -684,10 +684,32 @@ _ws_report() {
     return 1
 }
 
+# 每包内并行几个 worker（默认 min(4, CPU 核数)；`DIY_TEST_WORKERS=1` 回到全串行）
+# 2026-12-20（批 139 u5）：包内改**有界并行**（隔离保持；包与包之间仍串行）。
+#   · 没加 --no-isolate：entity-runtime 的 trace 全局态、diy2 的集成用例会跨文件串台
+#     （2026-12-20 实测 --no-isolate 分别红 29 条 / 14 条）。
+#   · 2026-12-09 记的「并发跑偶发超时」是无界并发；有界 4 + 隔离实测（8 核 macOS）：
+#     entity-runtime 346→146s、apps/diy2 176→72s、entity-chat 197→40s；
+#   · 时序敏感的固定 sleep 用例已改轮询（entity-runtime watch-cache.test.ts）。
+_test_workers() {
+    local n="${DIY_TEST_WORKERS:-}"
+    if [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 )); then
+        echo "$n"
+        return
+    fi
+    n=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+    [[ "$n" =~ ^[0-9]+$ ]] || n=4
+    (( n > 4 )) && n=4
+    (( n < 1 )) && n=1
+    echo "$n"
+}
+
 # $1 = fail_fast（1 = 遇到第一个红就收工）
 _ws_vitest() {
     local fail_fast="${1:-0}" ws rc=0
     local failed=()
+    local workers
+    workers=$(_test_workers)
     for ws in "${_workspaces[@]}"; do
         [[ -f "$ws/vitest.config.ts" ]] || continue
         # 有 config 不等于有测试（diy-compact / diy-context / workbench-plugin …）：vitest 在
@@ -695,7 +717,7 @@ _ws_vitest() {
         # `<ws>/sha.sh test-unit` 也是直接退 1，只是那时被包一层看着像“跑过了”）。
         [[ -d "$ws/tests" ]] || continue
         echo "${inverse_surface}info: workspace: test '$ws'${reset}"
-        if run node_modules/.bin/vitest run --root "$ws" --maxWorkers=1 --no-file-parallelism; then
+        if run node_modules/.bin/vitest run --root "$ws" --maxWorkers="$workers"; then
             :
         else
             failed+=("$ws")
@@ -717,18 +739,19 @@ _ws_vitest() {
 sha.def "test" --desc "跑测试：按组跑（all / unit / pkg / related）；不带参数列出组
 **只认这里列出的组，不接 vitest 自己的参数**：本命令按包逐个起 vitest，
 要传 --reporter / -t / --coverage 这类，直接跑 node_modules/.bin/vitest run --root <包>。
-（直接跑 vitest 时记得带 --maxWorkers=1 --no-file-parallelism，否则会偶发超时，见下。）"
+（直接跑 vitest 时也建议 --maxWorkers<=4（隔离保持）；别无界并发，见下。）"
 sha.def "test.all" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
   --desc "全仓：pkgs.ts + apps/diy2 全部 vitest
-**串行跑**（每包 --maxWorkers=1 --no-file-parallelism）：这些测试里有真实 IO 与定时器时序，
-并发会把它们挤成偶发超时 —— 2026-12-09 实测同一份代码连跑三次、每次红在别的文件上。"
+**每包有界并行、包之间串行**：每包 --maxWorkers=min(4, CPU 核)（隔离保持），
+包与包仍逐个跑。无界并发曾把真实 IO / 定时器时序挤成偶发超时（2026-12-09 实测）；
+要回到全串行：DIY_TEST_WORKERS=1 ./sha.sh test unit。"
 sha.def "test.unit" \
   --opt "--fail-fast:bool:第一个包失败就停（不再跑后面的）" \
   --desc "只跑单测（同 all 口径；test-unit 是它的别名）"
 sha.def "test.pkg" \
   --arg "NAME:workspace 路径片段（如 diy2 / entity-chat / rpc）" \
-  --desc "只跑匹配的 workspace 的 vitest（同样串行）
+  --desc "只跑匹配的 workspace 的 vitest（同样有界并行）
 比 test all 快，用于盯一个包；口径与 all 一致，不会得出「单跑绿、all 红」的错觉。"
 sha.def "test.related" \
   --opt "--dry-run:bool:只列选中哪些，不跑（排查「怎么没选我这条」）" \
@@ -745,9 +768,9 @@ _test_usage() {
 
 ⚠️ 两条容易踩的：
   · 本命令**不接 vitest 自己的参数**（--reporter / -t / --coverage 都会被当成未知选项）。
-    要传就直接跑：node_modules/.bin/vitest run --root <包> --maxWorkers=1 --no-file-parallelism
-  · **串行是刻意的**（每包 --maxWorkers=1）：这些测试含真实 IO 与定时器时序，并发跑会偶发
-    超时（同一份代码连跑三次、每次红在别的文件上）。别为了跑得快把它调成并发。
+    要传就直接跑：node_modules/.bin/vitest run --root <包> --maxWorkers=4
+  · **每包有界并行**（默认 --maxWorkers=min(4, CPU 核)，隔离保持）：别开无界并发 / --no-isolate ——
+    真实 IO 与定时器时序会被挤兑成偶发超时，全局模块态也会串台。要全串行：DIY_TEST_WORKERS=1。
 
 单组帮助：./sha.sh test all -h
 EOF
@@ -781,9 +804,8 @@ test.pkg() {
     [[ -f "$ws/vitest.config.ts" && -d "$ws/tests" ]] || continue
     matched=1
     echo "${inverse_surface}info: workspace: test '$ws'${reset}"
-    # ⚠️ 必须串行（同根 vitest.config.ts 的 maxWorkers:1）：包内文件并发跑会偶发超时
-    # （2026-12-09 实测同一份代码连跑三次、每次红在别的文件上）。见 `test.all` 里的说明。
-    run node_modules/.bin/vitest run --root "$ws" --maxWorkers=1 --no-file-parallelism || rc=1
+    # 每包有界并行（默认 ≤4 个 worker、隔离保持）；见 `_test_workers` 与 `test.all` 的说明。
+    run node_modules/.bin/vitest run --root "$ws" --maxWorkers="$(_test_workers)" || rc=1
   done
   if (( matched == 0 )); then
     echo "${error}没有匹配的 workspace：${name}（./sha.sh test 看用法）${reset}" >&2

@@ -56,7 +56,9 @@ describe('watchedValue：provider 自己的缓存', () => {
         );
         expect(value()).toBe(1);
         writeFileSync(join(dir, 'a.md'), 'two');
-        await sleep(120);
+        // 轮询等 fs 事件（macOS 上通常 <100ms）：不写死 sleep，避免高负载并发时假红
+        const deadline = Date.now() + 2000;
+        while (value() < 2 && Date.now() < deadline) await sleep(20);
         expect(value()).toBeGreaterThanOrEqual(2);
     });
 
