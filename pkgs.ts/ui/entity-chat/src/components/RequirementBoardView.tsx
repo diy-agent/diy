@@ -30,6 +30,7 @@ import { onLocateRequirement } from '../requirementLocate';
 import { useRequirementBoard } from '../useRequirementBoard';
 import { useRequirementText } from '../useRequirementText';
 import { useRequirementBatches } from '../useRequirementBatches';
+import { useLedgerChange } from '../useLedgerChange';
 import { diy2 } from '../store';
 
 /** 与服务端同一口径的粗略估算（中文 + 结构下约 0.78 tok / 字符，见 ContextPanel） */
@@ -111,34 +112,33 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         );
         return action;
     };
-    // 源码只在切过去时才拉：列表每 5 秒轮询一次已经够，没必要每次多打一个 RPC
+    // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
     const { view: textView, error: textError } = useRequirementText(chat.id, source);
     // 「源码」面板分三段：存储（库里几行原样）/ 任务（task.md 原文）/ 上下文（注入 system 的 YAML）
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
     const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
+    const [storageRev, setStorageRev] = React.useState(0);
+    const storageEnabled = source && sourceTab !== 'context';
     React.useEffect(() => {
-        if (!source || sourceTab === 'context') return;
+        if (!storageEnabled) return;
         let alive = true;
-        const load = (): void => {
-            void diy2.requirements
-                .storage(chat.id)
-                .then((body) => {
-                    if (!alive) return;
-                    setStorage(body);
-                    setStorageError(null);
-                })
-                .catch((cause: unknown) => {
-                    if (alive) setStorageError(cause instanceof Error ? cause.message : String(cause));
-                });
-        };
-        load();
-        const timer = setInterval(load, 5000);
+        void diy2.requirements
+            .storage(chat.id)
+            .then((body) => {
+                if (!alive) return;
+                setStorage(body);
+                setStorageError(null);
+            })
+            .catch((cause: unknown) => {
+                if (alive) setStorageError(cause instanceof Error ? cause.message : String(cause));
+            });
         return () => {
             alive = false;
-            clearInterval(timer);
         };
-    }, [chat.id, source, sourceTab]);
+    }, [chat.id, storageEnabled, storageRev]);
+    // 2026-12-20（u39）：账本变更走房间事件订阅（原来 5 秒轮询）
+    useLedgerChange(chat.id, () => setStorageRev((n) => n + 1), storageEnabled);
     // 正文里的 `#41` 点一下就定位到这里（不改状态，只把 UI 指到那条）
     React.useEffect(() => {
         return onLocateRequirement((requirementId) => {

@@ -59,6 +59,11 @@ updated: 2026-12-20
 - 任务数据有两份：库里 `work_tasks` 行（真源） + 导出物 `<数据根>/tasks/<创建日>/<id>/task.md`（YAML frontmatter + 正文，每次保存重写；**改它会被覆盖**）。
 - 界面：需求视图的「源码」面板有三个 tab —— `存储`（work_requirements / work_batches 原样）/ `任务`（task.md 原文）/ `上下文`（注入 system 的 YAML）。
 
+## 界面刷新（2026-12-20）
+
+- 账本界面**不轮询**：服务端在 store 写钩子上广播房间事件 `ledger.changed`（30ms 合并同一 tick 的多次写），
+  界面 `useLedgerChange` 收到（或重连 `ready`）就重拉 `requirements.list` / `batches.list`；本机写操作也立刻重拉一次。
+
 ## 反例（写错格子）
 
 - 把步骤拆成多条 requirement —— 步骤进批次的 `plan`，需求只放「做完能被验收的产出」。

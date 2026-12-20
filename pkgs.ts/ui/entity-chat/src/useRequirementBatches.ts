@@ -4,14 +4,14 @@
 // —— 界面上「未关闭批」就是这里不在 closed 的那些。
 // 历史是「按需看一眼」的量，但折叠行上要显示条数，所以默认就拉一次、跟着 5 秒轮询走。
 //
-// 2026-12-20（u36）：写操作（验收 / 取消 / 恢复 / 意见…）之后要**立刻**重拉一次 —— 以前只能等
-// 5 秒轮询（后台还会被节流），点了验收卡片半天不变，看着像"反应极慢"。返回的 `reload` 给那个用。
+// 2026-12-20：不再 5 秒轮询 —— u39 改订阅房间事件 `ledger.changed`（重连 ready 也补拉）；
+// 写操作（验收 / 取消 / 恢复 / 意见…）之后仍**立刻**重拉一次（`reload` 返回给页面用，
+// 本机点了一下不该等网络推送绕一圈）。
 import * as React from 'react';
 
 import { diy2 } from './store';
 import type { RequirementBatchView } from '@diy-agent/chat-transport-rpc';
-
-const POLL_MS = 5000;
+import { useLedgerChange } from './useLedgerChange';
 
 export function useRequirementBatches(
     chatId: string,
@@ -45,9 +45,9 @@ export function useRequirementBatches(
     React.useEffect(() => {
         if (!enabled) return;
         load();
-        const timer = setInterval(load, POLL_MS);
-        return () => clearInterval(timer);
     }, [enabled, load]);
+    // 2026-12-20（u39）：账本变更走房间事件订阅（原来 5 秒轮询）
+    useLedgerChange(chatId, load, enabled);
 
     return { batches, error, reload: load };
 }

@@ -1015,6 +1015,11 @@ export interface OpenStoreOptions {
      */
     dbTracing?: DbTracingOptions;
     /**
+     * 账本（需求 / 批次）写入后的回调（2026-12-20，u39）：宿主拿它往房间流广播 `ledger.changed`，
+     * 界面改订阅、不再 5 秒轮询。任何写入路径（工具 / RPC / 测试）都走 store，所以挂在这一层。
+     */
+    onLedgerChange?: (taskId: string) => void;
+    /**
      * 跑迁移前要不要先备份（缺省要）。
      *
      * 关掉只有一种场合：调用方**自己已经备份过**（`migrate-worker` 那条路：它按批次备份、
@@ -1107,7 +1112,10 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // （类型仍是 `DatabaseSync`），只有「慢查询多一根 `diy2.db` span」这一个行为差异。
     const db = instrumentDb(new DatabaseSync(file === ':memory:' ? ':memory:' : file), options.dbTracing);
     // 需求账本（requirement / batch）的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
-    const requirementStore = createRequirementStore(db);
+    const requirementStore = createRequirementStore(
+        db,
+        options.onLedgerChange === undefined ? {} : { onLedgerChange: options.onLedgerChange },
+    );
     const {
         readRequirement,
         writeRequirement,

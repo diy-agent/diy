@@ -35,6 +35,7 @@ vi.mock('../src/useRequirementBoard', () => ({
         restoreBatch: async () => true,
         annotate,
         resolveNote: async () => true,
+        removeNote: async () => true,
         saveBatch: async () => true,
         saveRequirement: async () => true,
     }),
@@ -43,7 +44,7 @@ vi.mock('../src/useRequirementText', () => ({
     useRequirementText: () => ({ view: null, error: null }),
 }));
 vi.mock('../src/useRequirementBatches', () => ({
-    useRequirementBatches: () => ({ batches: batches.value, error: null }),
+    useRequirementBatches: () => ({ batches: batches.value, error: null, reload: () => undefined }),
 }));
 
 const { RequirementBoardView } = await import('../src/components/RequirementBoardView');

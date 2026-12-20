@@ -410,6 +410,24 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
+    it('账本变化走房间事件：写批后广播 ledger.changed（2026-12-20，u39）', async () => {
+        const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
+        const events: Array<{ kind?: string }> = [];
+        const off = hub.subscribe('chat:task:t-001', (event) => events.push(event as { kind?: string }));
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            await waitFor(() => events.some((event) => event.kind === 'ready'));
+            await binding.invoke('diy2.batches.upsert', { input: { id: 'task:t-001', title: '事件测试' } });
+            await waitFor(() => events.some((event) => event.kind === 'ledger.changed'));
+            expect(events.some((event) => event.kind === 'ledger.changed')).toBe(true);
+        } finally {
+            off();
+            transport.close();
+            hub.close();
+        }
+    });
+
     it('客户端 StreamHub：subscribe 能收到 ready 与房间事件，close 后停', async () => {
         const hub = new StreamHub({ rpcUrl, timeoutMs: 2_000 });
         const events: Array<{ kind?: string }> = [];

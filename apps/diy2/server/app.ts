@@ -493,6 +493,27 @@ function broadcast(chatId: string, payload: ChatFrame): void {
     for (const sink of subscribers.get(chatId) ?? []) sink(payload);
 }
 
+/**
+ * 账本 / 批次变化 → 房间事件 `ledger.changed`（2026-12-20，u39）。
+ *
+ * 挂在 store 写钩子上（工具 / RPC 都经过它），30ms 合并同一 tick 的多次写 ——
+ * 验收一批会写 N 条需求 + 1 条批，不合并就是 N 条事件、界面重拉 N 遍。
+ */
+const ledgerChangedPending = new Set<string>();
+let ledgerChangedTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleLedgerChange(taskId: string): void {
+    if (taskId === '') return;
+    ledgerChangedPending.add(taskId);
+    if (ledgerChangedTimer !== undefined) return;
+    ledgerChangedTimer = setTimeout(() => {
+        ledgerChangedTimer = undefined;
+        const ids = [...ledgerChangedPending];
+        ledgerChangedPending.clear();
+        for (const id of ids) broadcast(id, { kind: 'ledger.changed' });
+    }, 30);
+    (ledgerChangedTimer as { unref?: () => void }).unref?.();
+}
+
 // ─── 通用 agent 服务（批 18 / u57）────────────────────────────────
 //
 // diy2 聊天与 demo 共用同一条 `createAgentService` 入口（agent-protocol / agent-runtime）：这里只把
@@ -2109,7 +2130,10 @@ export async function createDiy2App(opts: {
     const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
     try {
         store = bootStage('openStore', () =>
-            openStore(config.dbPath, Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+            openStore(config.dbPath, {
+                ...(Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
+                onLedgerChange: scheduleLedgerChange,
+            }),
         );
     } catch (error) {
         // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁

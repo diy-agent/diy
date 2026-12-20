@@ -894,6 +894,14 @@ export type StreamEvent =
     | { kind: 'item'; item: Item }
     | { kind: 'delivery'; delivery: Delivery }
     | { kind: 'error'; message: string }
+    /**
+     * 账本 / 批次有变化（需求增删改、批状态 / 批注 / 验收等）—— 房间级事实广播。
+     *
+     * 2026-12-20：账本界面以前靠 5 秒轮询刷新（浏览器还会节流后台定时器）；改成这条推送，
+     * 收到就重拉 requirements.list / batches.list。**不带内容** —— 拉一次只要几毫秒，
+     * 事件里再造一份口径只会跟真源漂。
+     */
+    | { kind: 'ledger.changed' }
     /** 模型在等用户回答 */
     | { kind: 'ask'; request: AskRequest }
     /** 已回答（或被取消 / 超时 / 过期） */

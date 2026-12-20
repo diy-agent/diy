@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { TEST_PROJECT_ID, openTestStore } from './test-store';
-import type { Store } from '../src/db';
+import { openStore, type Store } from '../src/db';
 
 function setup(taskId = 'task:1'): Store {
     const store = openTestStore(':memory:');
@@ -170,6 +170,32 @@ describe('批次（work_batches）', () => {
         expect(store.requirementOf(taskId, u1!)?.status).toBe('open');
         expect(store.batchOf(taskId, batch.id)?.requirements).toEqual([u2]);
         expect(() => store.dropBatchRequirement(taskId, u1!, batch.id)).toThrow(/不在批/);
+    });
+
+    it('写钩子 onLedgerChange：写需求 / 删需求 / 写批都会回调 taskId（用来广播 ledger.changed）', () => {
+        const seen: string[] = [];
+        const store = openStore(':memory:', { onLedgerChange: (taskId) => seen.push(taskId) });
+        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', workspace: null, createdAt: 0 });
+        store.saveTask({
+            id: 'task:1',
+            title: '任务',
+            summary: '',
+            body: '',
+            projectId: TEST_PROJECT_ID,
+            workspace: null,
+            status: 'open',
+            closedAt: null,
+            modelKey: 'm',
+        });
+        const [u1] = seedRequirements(store, 'task:1', 1);
+        const before = seen.length;
+        store.saveBatch({ taskId: 'task:1', title: '一批', requirements: [u1!] });
+        expect(seen.length).toBe(before + 1);
+        store.saveRequirement({ taskId: 'task:1', id: u1!, requirement: '需求 1', status: 'done' });
+        expect(seen.length).toBe(before + 2);
+        store.removeRequirement('task:1', u1!);
+        expect(seen.length).toBe(before + 3);
+        expect(seen.every((id) => id === 'task:1')).toBe(true);
     });
 
     it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）；留档表也已被 132 删除', () => {
