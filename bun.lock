@@ -666,6 +666,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lexical/react": "^0.54.0",
+        "@lezer/highlight": "^1.2.5",
         "lexical": "^0.54.0",
         "lucide-react": "^0.545.0",
         "react": "^19.3.1",

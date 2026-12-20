@@ -1,9 +1,12 @@
 // NextRequestView —— 聊天页「下次请求」预览 tab：**一个编辑器文本比较**。
 //
 // 「请求本质是一个 JSON/YAML 数据结构」：这里不再拆 system / tools / messages 指标，
-// 只把两份请求全文（上一次实际请求 ↔ 下一次预估）按同一种序列化排出来，用公共组件
-// `EditorDiff`（行级 LCS + 折叠未变区域 + 行号 + ± 底色 + 层次折叠）直接比 ——
-// VS Code 并排 diff 的形态。
+// 只把两份请求全文（当前上下文基线 ↔ 下一次预估）按同一种序列化排出来，用公共组件
+// `EditorDiff`（行级 LCS + 行号 + ± 底色 + 层次折叠）直接比 —— VS Code 并排 diff 的形态。
+//
+// **未变长段不折叠**（`collapseUnchanged={false}`，2026-12-20 用户）：这个 tab 要回答的是
+// 「下一次请求的上下文长什么样」，变了哪几行用高亮 + 右侧概览色块看；把未变部分成折叠
+// 一行时，面板上只剩那几行新增（比如一段 git 输出）——没头没尾，用户认不出是上下文 yaml。
 //
 // 显示成 YAML（`YAML_DIFF_FORMAT`：多行 system 接成子节点、键序不变）而不是紧凑 JSON 单行：
 // 每个字段 / 每条消息一行，diff 才看得出「改了哪几行」（`system` 里的多行不再是一整行转义串）。
@@ -79,6 +82,7 @@ export function NextRequestView({ chatId }: { chatId: string }): React.JSX.Eleme
                 after={data.next.text}
                 format={YAML_DIFF_FORMAT}
                 height="min-h-0 flex-1"
+                collapseUnchanged={false}
                 empty="（没有请求正文）"
             />
         </div>

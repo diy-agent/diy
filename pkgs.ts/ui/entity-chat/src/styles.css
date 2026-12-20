@@ -14,6 +14,42 @@
 /* 共享渲染件（composer 的 skill chip 等）自己的普通 CSS 随组件包走（批 22 / u75 从本文件搬过去） */
 @import '@diy-agent/agent-ui-shadcn/styles.css';
 
+/*
+ * CodeMirror 请求编辑器（CodePane / EditorDiff）的配色（2026-12-20）。
+ *
+ * 语法高亮和 diff 背景都走这两组变量，别再回去用 CodeMirror 的 defaultHighlightStyle：
+ * 那套颜色是按白底调的固定色值（键 #00f / 数字 #116644 …），暗色主题下压在深底上
+ * 几乎看不清（用户报「模型请求编辑器颜色对比度太差」）。
+ * 切主题时 ThemePicker 只换 `<html class="dark">`，变量自动跟着换。
+ */
+:root {
+    --cm-key: #0451a5;
+    --cm-string: #a31515;
+    --cm-number: #098658;
+    --cm-bool: #0000ff;
+    --cm-comment: #6a737d;
+    --cm-diff-add-bg: rgba(34, 197, 94, 0.14);
+    --cm-diff-add-gutter: #16a34a;
+    --cm-diff-add-inline: rgba(34, 197, 94, 0.45);
+    --cm-diff-del-bg: rgba(239, 68, 68, 0.12);
+    --cm-diff-del-gutter: #dc2626;
+    --cm-diff-del-inline: rgba(239, 68, 68, 0.42);
+}
+
+:root.dark {
+    --cm-key: #9cdcfe;
+    --cm-string: #ce9178;
+    --cm-number: #b5cea8;
+    --cm-bool: #569cd6;
+    --cm-comment: #6a9955;
+    --cm-diff-add-bg: rgba(63, 185, 80, 0.18);
+    --cm-diff-add-gutter: #3fb950;
+    --cm-diff-add-inline: rgba(63, 185, 80, 0.48);
+    --cm-diff-del-bg: rgba(248, 81, 73, 0.16);
+    --cm-diff-del-gutter: #f85149;
+    --cm-diff-del-inline: rgba(248, 81, 73, 0.45);
+}
+
 @layer base {
     /*
      * 链接：宿主不引 preflight 时 <a> 会回到 UA 默认（蓝字 + 下划线）。

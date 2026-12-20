@@ -3,6 +3,9 @@
 //
 // SSR 测试只能验外壳；这里钉「挂载后出现 .cm-editor / .cm-mergeView，正文进 DOM」。
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
@@ -84,6 +87,34 @@ describe('CodeMirror 6 挂载', () => {
         act(() => back!.click());
         expect(container.querySelector('.cm-mergeView')).not.toBeNull();
         expect(container.querySelector('[data-cm-pane="diff"]')).not.toBeNull();
+        cleanup();
+    });
+
+    it('collapseUnchanged=false：长段未变行不折叠（下次请求要看到上下文全文）', () => {
+        const lines = Array.from({ length: 14 }, (_, i) => `k${i}: ${i}`);
+        const before = lines.join('\n');
+        const after = [...lines.slice(0, 7), 'k7: changed', ...lines.slice(8)].join('\n');
+        const collapsed = mount(<SideBySideDiff before={before} after={after} yaml />);
+        expect(collapsed.container.querySelectorAll('.cm-collapsedLines').length).toBeGreaterThan(0);
+        collapsed.cleanup();
+        const full = mount(
+            <SideBySideDiff before={before} after={after} yaml collapseUnchanged={false} />,
+        );
+        expect(full.container.querySelectorAll('.cm-collapsedLines').length).toBe(0);
+        expect(full.container.textContent).toContain('k0: 0');
+        full.cleanup();
+    });
+
+    it('语法高亮走 CSS 变量（--cm-*，明暗两套都能看清），不用 defaultHighlightStyle 的固定色值', () => {
+        const { cleanup } = mount(<CodePane text={YAML} empty="" yaml />);
+        const styles = [...document.head.querySelectorAll('style')]
+            .map((node) => node.textContent ?? '')
+            .join('\n');
+        expect(styles).toContain('var(--cm-key)');
+        // 明暗两套变量都在样式表里（:root 与 :root.dark）
+        const css = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf-8');
+        expect(css).toMatch(/:root\s*\{[^}]*--cm-key/);
+        expect(css).toMatch(/:root\.dark\s*\{[^}]*--cm-key/);
         cleanup();
     });
 
