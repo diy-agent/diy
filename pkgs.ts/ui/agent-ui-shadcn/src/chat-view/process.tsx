@@ -457,6 +457,13 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
             ...(tool.output?.bytes === undefined ? {} : { bytes: tool.output.bytes }),
         });
     };
+    /** 当前显示的是否只是预览（历史裁过 / 外置的头尾预览）—— 只有这种才需要「加载全文」 */
+    const outputPartial = (() => {
+        if (output === undefined) return false;
+        if (output.text.includes('…（历史里只带前')) return true;
+        if (tool.output === undefined) return false;
+        return tool.output.preview.tail !== '' || tool.output.preview.head.endsWith('…');
+    })();
     const shellPrompt = shellCwd ?? '~';
     const shellBody =
         isShell && (output !== undefined || command !== undefined) ? (
@@ -467,7 +474,7 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
                 live={liveRunning}
                 failed={failed || output?.failed === true}
                 {...(shellStat === undefined ? {} : { stat: shellStat })}
-                {...(tool.output === undefined || liveRunning ? {} : { load })}
+                {...(outputPartial && !liveRunning ? { load } : {})}
             />
         ) : undefined;
     return (
@@ -516,7 +523,7 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
                                     {...(tool.output === undefined
                                         ? {}
                                         : { total: tool.output.lines, unit: '行' as const })}
-                                    {...(tool.output === undefined && tool.result === undefined ? {} : { load })}
+                                    {...(outputPartial ? { load } : {})}
                                 />
                             )}
                         </>

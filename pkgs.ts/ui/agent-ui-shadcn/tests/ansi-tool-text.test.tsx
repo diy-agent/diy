@@ -177,4 +177,45 @@ describe('ToolRow 交互：点击展开才解析（u21）；源码图标看调�
         expect(container.textContent).toContain('调用原文');
         expect(container.textContent).toContain('printf hi');
     });
+
+    it('历史裁过的内联结果（无 output ref）：不吐 YAML 头，且能点「加载全文」拿正文', async () => {
+        let loaded = 0;
+        await act(async () => {
+            root.render(
+                <ChatViewProvider
+                    ports={{
+                        loadToolOutput: async () => {
+                            loaded += 1;
+                            return '---\nok: true\nexit_code: 0\n---\n真正的正文\n';
+                        },
+                    }}
+                >
+                    <ToolRow
+                        live={false}
+                        tool={{
+                            kind: 'tool',
+                            id: 'tool-9',
+                            name: 'bash',
+                            args: { command: 'ls', cwd: '/tmp' },
+                            result: '---\nok: true\nexit_code: 0\n…（历史里只带前 120 字）',
+                            state: 'ok',
+                        }}
+                    />
+                </ChatViewProvider>,
+            );
+        });
+        const trigger = container.querySelector('[data-slot="trace-collapsible-trigger"]');
+        await click(trigger!);
+        const term = container.querySelector('[data-slot="shell-term"]');
+        expect(term).not.toBeNull();
+        expect(term!.textContent).not.toContain('exit_code');
+        const loadButton = Array.from(term!.querySelectorAll('button')).find((b) =>
+            (b.textContent ?? '').includes('加载全文'),
+        );
+        expect(loadButton).toBeDefined();
+        await click(loadButton!);
+        expect(loaded).toBe(1);
+        expect(term!.textContent).toContain('真正的正文');
+        expect(term!.textContent).not.toContain('exit_code');
+    });
 });
