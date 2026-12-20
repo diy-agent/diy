@@ -513,8 +513,6 @@ function Accounts({
     const [renaming, setRenaming] = React.useState('');
     /** 待确认删除的账号名（空 = 没在问）—— 删 key 不可撤销，问一句 */
     const [removing, setRemoving] = React.useState('');
-    /** 测试账号的提示（本轮只占位：真探测要服务端加 RPC，见下方按钮 title） */
-    const [testHint, setTestHint] = React.useState('');
     const taken = provider.accounts.map((account) => account.name);
 
     return (
@@ -561,14 +559,6 @@ function Accounts({
                                     : '没填 key'}
                             </div>
                         </div>
-                        <button
-                            disabled={busy || !account.configured}
-                            title={account.configured ? '验证这个 key 能不能发出请求（探测 RPC 待接入）' : '先填 key 才能测试'}
-                            onClick={() => setTestHint(`账号「${account.name}」：自动探测尚未接入，先用它发一条消息验证。`)}
-                            className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-50"
-                        >
-                            测试
-                        </button>
                         <button
                             disabled={busy}
                             onClick={() => setRotating(rotating === account.name ? '' : account.name)}
@@ -661,11 +651,6 @@ function Accounts({
                 </Modal>
             )}
 
-            {testHint === '' ? null : (
-                <p className="rounded border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
-                    {testHint}
-                </p>
-            )}
         </div>
     );
 }
