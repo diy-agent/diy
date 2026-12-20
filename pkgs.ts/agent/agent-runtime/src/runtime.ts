@@ -22,8 +22,7 @@ import type {
 
 import { compactItems } from './compact';
 import { createDefinitionAdapter, isAgentDefinition } from './definition';
-import { createAgentModelStore } from './model-store';
-import { createAgentStore } from './store-strategy';
+import { createMemoryStore } from './memory-store';
 import type {
     AgentAdapter,
     AgentCommandInput,
@@ -36,8 +35,8 @@ import type {
 const HUMAN_AUTHOR = { id: 'human:me', name: '我', role: 'human' as const };
 
 export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
-    const store = options.store ?? createAgentStore(options.storeConfig ?? { kind: 'memory' });
-    const modelStore = options.modelStore ?? (options.modelStoreConfig === undefined ? undefined : createAgentModelStore(options.modelStoreConfig));
+    const store = options.store ?? createMemoryStore();
+    const modelStore = options.modelStore;
     /** 正在跑的轮：threadId → abort 控制器（run.cancel / unsubscribe 都停它） */
     const active = new Map<string, { abort: AbortController }>();
     /** 每条线程上一步的 context tokens（context.usage 事件）—— 自动压缩水位用 */

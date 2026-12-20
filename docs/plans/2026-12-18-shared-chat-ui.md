@@ -97,7 +97,7 @@ ComposerEditor / slashTrigger / ModelConfigChip / ContextPanel(CompactPanel)` �
 
 | | 现在 | 目标 |
 |---|---|---|
-| demo | `apps/agent-demo/server.ts` 手写 `createAgentRuntime({storeConfig, modelStoreConfig, skills, context, agents:{default: createSafeAgent(...)}})` + `createAgentRuntimeHandler` | 调共用 `createAgentService(config)`；agent=createSafeAgent，tools=buildTools/shell/echo/now |
+| demo | `apps/agent-demo/server.ts` 手写 `createAgentRuntime({store, modelStore, skills, context, agents:{default: createSafeAgent(...)}})` + `createAgentRuntimeHandler` | 调共用 `createAgentService(config)`；agent=createSafeAgent，tools=buildTools/shell/echo/now |
 | diy2 聊天 | `entity-runtime` 的 `BotRuntime`（TurnEngine，3056 行）+ diy-rpc `chat.*`（`chat-transport-rpc`） | `entity-runtime` 实现 `AgentAdapter`（`run(input)` Observable<AgentEvent>，把 BotRuntime 的 SessionEvent/ChatEvent 翻成 text.delta/reasoning.delta/tool.call/tool.result/ask/notice/item；取消→BotRuntime.cancel）+ `AgentStore`（读 entity_items / 落 items）；**域表与域行为不动** |
 
 - **公共入口**：`@diy-agent/agent-runtime` 的 `createAgentService(config)` = `createAgentRuntime` + `createAgentRuntimeHandler` 一把给（本 PR 先落这层 + demo server 改用它，行为不变）。

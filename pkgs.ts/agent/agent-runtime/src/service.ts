@@ -8,7 +8,7 @@
 // 用法（demo / diy2 各自只传配置；配置结构即 RFC §6 的 createAgentService 最终配置类型）：
 //   const { handler } = createAgentService({
 //       basePath: '/api/agent',
-//       storeConfig, modelStoreConfig, skills, context,
+//       store, modelStore, skills, context,
 //       agents: { default: createSafeAgent({ bot, tools }) },   // AgentAdapter 或 AgentDefinition 均可
 //       tools: ...,                                              // 唯一的差别
 //   });
