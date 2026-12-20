@@ -3059,7 +3059,12 @@ export class BotRuntime {
 
     /**
      * 切换对话模式（普通 / Loop）。
-     *   · normal → loop：只切状态（armed）；下一条人消息按策略起循环
+     *   · normal → loop：
+     *       · 当前有普通轮在跑 → **不取消不重启**：把这一轮标成 loop 轮 + 策略首轮指令像插话
+     *         （steering）一样从下一个 step 起投进去
+     *       · 没在跑 → 只切状态（armed）；下一条叫醒成员的消息按策略起循环
+     *   · loop → loop（换工作模式）：循环轮在跑 → 同样按插话切入新循环（旧循环先落 loop-end
+     *     exited 被接管，只取消它排好的下一轮、不停当前轮）；没在跑 → 换选中模式
      *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
      */
     setLoopMode(mode: LoopMode, policyId?: string): { ok: true } | { ok: false; error: string } {
@@ -3069,6 +3074,40 @@ export class BotRuntime {
                     return { ok: false, error: `未知循环模式：${policyId}` };
                 }
                 this.loopPolicyId = policyId;
+            }
+            const bot = this.bot();
+            const prev = bot === undefined ? undefined : this.loops.get(bot.id);
+            // 没给 policyId = 「已在循环里就不换模式」（别把在跑的循环改成缺省 open）
+            const targetPolicyId = policyId ?? prev?.policyId ?? this.loopPolicyId;
+            const engine = bot === undefined ? undefined : this.engineOf(bot.id);
+            const running = engine?.currentTurn;
+            if (
+                bot !== undefined &&
+                engine !== undefined &&
+                running !== undefined &&
+                this.deps.store.chatStatusOf(this.id) === 'active'
+            ) {
+                // 循环轮在跑、模式也没换 → 幂等
+                if (running.loop === true && prev !== undefined && prev.policyId === targetPolicyId) {
+                    if (this.loopMode !== 'loop') {
+                        this.loopMode = 'loop';
+                        this.publishLoopState();
+                    }
+                    return { ok: true };
+                }
+                return this.enterLoopOnRunningTurn(bot, running.turnId, targetPolicyId);
+            }
+            if (prev !== undefined) {
+                if (prev.policyId === targetPolicyId) {
+                    // 同一个模式已经在循环里（只是下一轮挂着）→ 幂等，别把它退掉
+                    if (this.loopMode !== 'loop') {
+                        this.loopMode = 'loop';
+                        this.publishLoopState();
+                    }
+                    return { ok: true };
+                }
+                // 换模式：旧循环先收尾（取消挂着的下一轮），再按下一条消息 armed 新模式
+                this.exitLoop('被新循环接管');
             }
             if (this.loopMode !== 'loop' || policyId !== undefined) {
                 this.loopMode = 'loop';
@@ -3084,6 +3123,123 @@ export class BotRuntime {
         return { ok: true };
     }
 
+    /**
+     * 运行中切到 Loop（不取消当前轮）：本轮标成 loop 轮 + 策略首轮指令像插话一样从下一个 step 起投。
+     *
+     * 旧循环（如果有）先按「被新循环接管」收尾（只取消它排好的下一轮投递，不停当前轮）；
+     * 任务原文取自开这一轮的那条消息（真源 `turnSources`）。
+     */
+    private enterLoopOnRunningTurn(
+        bot: Bot,
+        turnId: string,
+        policyId: string,
+    ): { ok: true } | { ok: false; error: string } {
+        const policy = this.deps.loopPolicies?.[policyId];
+        if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
+        const engine = this.engineOf(bot.id);
+        if (engine === undefined || engine.currentTurn?.turnId !== turnId) {
+            return { ok: false, error: '当前没有在跑的轮' };
+        }
+        const prev = this.loops.get(bot.id);
+        if (prev !== undefined) {
+            this.cancelNextLoopDelivery(prev);
+            this.finishLoop(bot.id, 'exited', '被新循环接管', turnId);
+        }
+        this.loopReportedTurn.delete(bot.id);
+        const step = new WhileOrchestrator(policy).start({ instruction: this.currentTurnTaskText(bot.id) });
+        if (!engine.markCurrentTurnLoop()) return { ok: false, error: '当前没有在跑的轮' };
+        const snapshot: LoopTurnSnapshot = {
+            policyId,
+            round: 1,
+            state: step.state,
+            humanWatermark: this.deps.store.lastHumanChatAt(this.id),
+        };
+        this.loopMode = 'loop';
+        this.steerLoopRound(bot, snapshot, step.instruction, turnId);
+        return { ok: true };
+    }
+
+    /** 开这一轮的那条消息正文（运行中切 loop 时给策略当「原始任务」）；没有就给人话占位 */
+    private currentTurnTaskText(botId: string): string {
+        const sourceId = this.turnSources.get(botId);
+        if (sourceId !== undefined) {
+            const item = this.deps.store.itemOf(this.id, sourceId);
+            if (item?.type === 'chat' && item.data.text.trim() !== '') return item.data.text;
+        }
+        return '（沿用当前这一轮的任务）';
+    }
+
+    /** 把 loop 排好的下一轮投递标已取消（只取消那一条，不碰当前轮） */
+    private cancelNextLoopDelivery(loop: ActiveLoopTurn): void {
+        if (loop.noticeId === undefined) return;
+        for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+            if (delivery.messageId !== loop.noticeId) continue;
+            this.deps.store.setDelivery({
+                chatId: this.id,
+                messageId: delivery.messageId,
+                botId: delivery.botId,
+                state: 'cancelled',
+            });
+        }
+    }
+
+    /**
+     * 把一轮 loop 指令当「插话」投给正在跑的这一轮：本轮的 activeTurn.loop 已为 true，
+     * 所以下一个 step 起 vars.loop.enabled=true / loop_report 可调。
+     * 与 enqueueLoopTurn（预分配下一轮）的区别：不新开轮，走 steering（kind='human'）。
+     */
+    private steerLoopRound(bot: Bot, loop: LoopTurnSnapshot, instruction: string, turnId: string): void {
+        const botId = bot.id;
+        const now = this.deps.now?.() ?? Date.now();
+        const snapshot: LoopTurnSnapshot = {
+            ...loop,
+            ...(loop.instruction === undefined ? { instruction } : {}),
+        };
+        const turnOf = this.currentTurnOf.get(botId);
+        const turn = turnOf?.turnId === turnId ? turnOf : undefined;
+        const label = `循环 · 第 ${snapshot.round} 轮`;
+        const notice: Item = {
+            id: `n-${now.toString(36)}-${this.order + 1}`,
+            seq: this.deps.store.seqOf(this.id) + 1,
+            order: this.nextOrder(),
+            ...(turn === undefined ? {} : { turn: turn.turn }),
+            turnId,
+            at: now,
+            status: 'done',
+            type: 'notice',
+            source: { kind: 'system', id: 'loop', label },
+            scope: 'self',
+            target: { how: 'explicit', recipients: [botId], reason: 'owner' },
+            data: { text: instruction, kind: 'loop', botId, loop: snapshot },
+        };
+        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        const delivery = this.deps.store.setDelivery({
+            chatId: this.id,
+            messageId: notice.id,
+            botId,
+            state: 'pending',
+            text: instruction,
+            mode: 'system',
+            ...(turn === undefined ? {} : { turn: turn.turn }),
+            turnId,
+        });
+        this.deps.emit({ kind: 'delivery', delivery });
+        this.loops.set(botId, { ...snapshot, turnId, noticeId: notice.id, accepted: false });
+        this.publishLoopState();
+        void this.sessionOf(bot)
+            .post({
+                messageId: notice.id,
+                ...(turn === undefined ? {} : { turn }),
+                // kind='human' → 运行中走 steering（下一个 step 边界插入，像插话一样）
+                kind: 'human',
+                text: instruction,
+                notify: { kind: 'loop', text: instruction },
+            })
+            .catch((e: unknown) => {
+                console.warn(`[loop] 运行中切入投递失败 turn=${turnId}:`, e);
+            });
+    }
+
     /** 退出当前 loop（手工切换 / 新任务接管 / 停止生成）：取消排队与在跑的轮，落 loop-end，模式回普通 */
     exitLoop(reason: string): boolean {
         const botId = this.bot()?.id;
@@ -3096,17 +3252,7 @@ export class BotRuntime {
             return false;
         }
         // 排好的下一轮投递还挂着 → 标已取消（否则它还会被投出去再跑一轮）
-        if (loop.noticeId !== undefined) {
-            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
-                if (delivery.messageId !== loop.noticeId) continue;
-                this.deps.store.setDelivery({
-                    chatId: this.id,
-                    messageId: delivery.messageId,
-                    botId: delivery.botId,
-                    state: 'cancelled',
-                });
-            }
-        }
+        this.cancelNextLoopDelivery(loop);
         // 先删 loop 内存态（finishLoop 里）再 cancel：turn.end 钩子就不会把这次退出再判成 blocked
         this.finishLoop(botId, 'exited', reason, loop.turnId);
         this.cancel({ botId });

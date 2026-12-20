@@ -96,47 +96,6 @@ describe('LoopModeChip：底栏状态切换（只剩 Loop 与普通）', () => {
         expect(onChange).toHaveBeenCalledWith('loop', 'mode-research');
     });
 
-    it('普通对话运转中（running）：chip 禁用，不能选 Loop（避免以为已切换）', async () => {
-        const onChange = vi.fn();
-        await act(async () => {
-            root.render(<LoopModeChip value={{ mode: 'normal', active: false }} running onChange={onChange} />);
-        });
-        const trigger = container.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement | null;
-        expect(trigger?.disabled).toBe(true);
-        expect(trigger?.getAttribute('title')).toContain('等这一轮结束');
-        await click(trigger!);
-        expect(document.querySelectorAll('[role="menuitem"]').length).toBe(0);
-        expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it('循环在跑（running）：仍可点普通对话退出；换模式项被禁用', async () => {
-        const onChange = vi.fn();
-        await act(async () => {
-            root.render(
-                <LoopModeChip
-                    value={{ mode: 'loop', active: true, policyId: 'dev-review', round: 2 }}
-                    running
-                    modes={[
-                        { id: 'open', name: 'Loop 模式', text: '', builtin: true },
-                        { id: 'dev-review', name: '开发复审（dev-review）', text: '', builtin: true },
-                    ]}
-                    onChange={onChange}
-                />,
-            );
-        });
-        const trigger = container.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
-        expect(trigger.disabled).toBe(false);
-        await click(trigger);
-        const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
-        // 普通对话（可退出）/ open（禁用）/ dev-review（禁用）
-        expect(items).toHaveLength(3);
-        expect(document.body.textContent ?? '').toContain('等这一轮结束');
-        await click(items[1]!);
-        expect(onChange).not.toHaveBeenCalledWith('loop', 'open');
-        await click(items[0]!);
-        expect(onChange).toHaveBeenCalledWith('normal');
-    });
-
     it('循环在跑：显示第 N 轮；选普通对话 = 手工退出 ⇒ onChange(normal)', async () => {
         const onChange = vi.fn();
         await act(async () => {

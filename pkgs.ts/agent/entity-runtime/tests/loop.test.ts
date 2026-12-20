@@ -60,6 +60,34 @@ function loopReport(input: Record<string, unknown>): LanguageModelV3StreamResult
     return toolCalls([{ id: `r-${String(input['summary'])}`, name: LOOP_REPORT_TOOL, input }]);
 }
 
+/** 一个「卡在 gate 上的 tool call」流：先开流、等 gate 放行再吐工具调用（测运行中操作） */
+function gatedToolCall(
+    gate: Promise<void>,
+    calls: Array<{ id: string; name: string; input: unknown }>,
+): LanguageModelV3StreamResult {
+    return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+            async start(controller) {
+                controller.enqueue({ type: 'stream-start', warnings: [] });
+                await gate;
+                for (const call of calls) {
+                    const input = JSON.stringify(call.input);
+                    controller.enqueue({ type: 'tool-input-start', id: call.id, toolName: call.name });
+                    controller.enqueue({ type: 'tool-input-delta', id: call.id, delta: input });
+                    controller.enqueue({ type: 'tool-input-end', id: call.id });
+                    controller.enqueue({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input });
+                }
+                controller.enqueue({
+                    type: 'finish',
+                    finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+                    usage,
+                });
+                controller.close();
+            },
+        }),
+    };
+}
+
 /** 一条模型调用收到的 user 消息里解析出的 yaml 信封（照 step-next.test 的写法） */
 function envelopesOf(call: MockLanguageModelV3): Array<Record<string, unknown>> {
     const prompt =
@@ -659,4 +687,102 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(command?.author?.role).toBe('bot');
         expect(command?.origin).toMatchObject({ chatId: 'chat-parent', name: '上级房间' });
     });
+
+    it('运行中切到 Loop（普通轮在跑）：不取消不重启，策略首轮指令像插话从下一 step 起投', async () => {
+        let h!: Harness;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (step) => {
+                if (step === 0) {
+                    return gatedToolCall(gate, [
+                        {
+                            id: 'c-1',
+                            name: 'bash',
+                            input: { description: 'noop', command: 'true', cwd: '/tmp' },
+                        },
+                    ]);
+                }
+                return loopReport({ status: 'complete', summary: '完了' });
+            },
+        });
+        void h.chat.say({ text: '帮我做个事', author: HUMAN });
+        await waitFor(() => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
+        // 轮正在跑时切到 Loop：不取消、不新开轮
+        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
+        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, policyId: 'open', round: 1 });
+        release();
+        await waitFor(
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            15_000,
+        );
+        // 同一轮跑完（一次 model、两步；没被 cancel 重开）
+        expect(h.modelCalls).toHaveLength(1);
+        expect(h.modelCalls[0]!.doStreamCalls.length).toBe(2);
+        // 下一 step 模型看到 vars.loop.enabled=true + 策略首轮指令（带上了开这一轮的任务原文）
+        const step1Prompt = JSON.stringify(h.modelCalls[0]!.doStreamCalls[1] ?? {});
+        expect(step1Prompt).toContain('mode: loop');
+        expect(step1Prompt).toContain('enabled: true');
+        expect(step1Prompt).toContain('帮我做个事');
+        // 第 1 轮 loop notice 与这轮同一个 turn；循环结束回普通
+        const userItem = h.items().find((item) => item.type === 'chat' && item.data.text === '帮我做个事');
+        expect(notices(h, 'loop')).toHaveLength(1);
+        expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'open', round: 1 });
+        expect(notices(h, 'loop')[0]!.turnId).toBe(userItem!.turnId);
+        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+    }, 25_000);
+
+    it('运行中换 Loop 工作模式（open → dev-review）：旧循环按接管收尾，新策略首轮指令从下一 step 起投', async () => {
+        let h!: Harness;
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        h = makeChat({
+            realAgent: true,
+            cwd: tmpdir(),
+            mockStream: (step) => {
+                const n = h.modelCalls.length;
+                if (n === 1) {
+                    if (step === 0) {
+                        return gatedToolCall(gate, [
+                            {
+                                id: 'c-1',
+                                name: 'bash',
+                                input: { description: 'noop', command: 'true', cwd: '/tmp' },
+                            },
+                        ]);
+                    }
+                    return loopReport({ status: 'continue', summary: '开发完成' });
+                }
+                if (n === 2) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 3) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                return sayAndStop('不该多跑');
+            },
+        });
+        expect((await h.chat.startLoop(BOT_A.id, 'open', '原任务')).ok).toBe(true);
+        await waitFor(() => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
+        // 循环轮正在跑时换到 dev-review
+        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        release();
+        await waitFor(
+            () =>
+                notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') &&
+                !h.chat.busy(),
+            20_000,
+        );
+        // 旧循环被接管（exited），新循环 dev-review 跑完 3 轮（同一轮先当成第 1 轮）
+        expect(notices(h, 'loop-end').some((item) => item.data.outcome === 'exited')).toBe(true);
+        const rounds = notices(h, 'loop').map((item) => (item.data.loop as { policyId?: string; round?: number }) ?? {});
+        expect(rounds.filter((r) => r.policyId === 'dev-review').map((r) => r.round)).toEqual([1, 2, 3]);
+        expect(h.modelCalls).toHaveLength(3);
+        const step1Prompt = JSON.stringify(h.modelCalls[0]!.doStreamCalls[1] ?? {});
+        expect(step1Prompt).toContain('mode: loop');
+        expect(step1Prompt).toContain('enabled: true');
+        expect(step1Prompt).toContain('第 1 轮 · 开发');
+    }, 30_000);
 });
