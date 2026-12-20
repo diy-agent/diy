@@ -2082,6 +2082,8 @@ export class BotRuntime {
                       askOwner: botId,
                       // 工具在吐输出 = 活的证据（已节流）：进度账本据此说「bash 运行中 · 有进展 3s前」
                       onToolOutput: (info) => this.session?.engine.noteToolOutput(info),
+                      // 工具输出的实时正文（u10）：拼进运行中 tool 条目的 `data.result`，界面实时看
+                      onToolOutputChunk: (info) => this.session?.engine.appendToolOutput(info),
                       // 压缩：摘要模型自己写，这里只给「落盘 + 落结论卡」的执行口
                       compress: this.compressHostFor(botId),
                       // 单 Agent loop 的能力工具：**常驻**在工具表里（不随模式增删，否则工具指纹一变

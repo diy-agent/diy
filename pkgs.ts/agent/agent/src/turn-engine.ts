@@ -491,6 +491,8 @@ export class TurnEngine {
      * （实测：新开页面拿不到当前值，退化成「本轮跑了 ≥180s 就报疑似卡住」，2026-12-13）。
      */
     private liveProgress: { turnId: string; watch: ProgressWatch } | null = null;
+    /** 当前轮的投影器（工具输出流式追加用；轮首建、轮末清） */
+    private liveProjector: Projector | null = null;
     private steering: Experimental_Steering | null = null;
     private abort: AbortController | null = null;
     /** 已被压缩掉的早期消息条数 */
@@ -644,6 +646,19 @@ export class TurnEngine {
         const live = this.liveProgress;
         if (live === null) return;
         live.watch.beat(`tool:${info.tool}`, 'tool-output', info.toolCallId);
+    }
+
+    /**
+     * 工具吐出一块输出正文（u10）：拼进运行中工具条目的 `data.result`，立即作为 item 事件送给界面。
+     *
+     * 只在流式（status: streaming）条目上追加；工具完成时 Projector 用完整结果覆盖它。
+     * 没有活跃轮次 / 没有 toolCallId（老调用方）就忽略 —— 不能记到别的条目上。
+     */
+    appendToolOutput(info: { tool: string; toolCallId?: string; chunk: string }): void {
+        const projector = this.liveProjector;
+        if (projector === null || info.toolCallId === undefined || info.chunk === '') return;
+        const item = projector.appendToolOutput(info.toolCallId, info.chunk);
+        if (item !== undefined) this.emitItem(item);
     }
 
     /** 房间换模型：下一轮生效（已建好的 session 不会重建） */
@@ -1608,6 +1623,7 @@ export class TurnEngine {
             ...(this.deps.chatId === undefined ? {} : { chatId: this.deps.chatId }),
             ...(this.deps.output === undefined ? {} : { output: this.deps.output }),
         });
+        this.liveProjector = projector;
         const abort = new AbortController();
         this.abort = abort;
 
@@ -2271,6 +2287,7 @@ export class TurnEngine {
             this.activeTurn = null;
             this.liveTurn = null;
             this.liveProgress = null;
+            this.liveProjector = null;
             // 插话的 post() 到这一轮收尾才算处理完（不是“整个队列清空”）
             const steerResolvers = this.pendingResolvers.splice(0, this.pendingResolvers.length);
             for (const resolve of steerResolvers) resolve();

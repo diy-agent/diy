@@ -419,7 +419,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             host.onSpawn?.(pid, call);
                         },
                         ...(host.onControl ? { onControl: (ctl: BashControl) => host.onControl?.(ctl, call) } : {}),
-                        // 只报「吐了一块」，不把内容往外传（心跳不需要内容）
+                        // 每吐一块调一次：宿主拿它做心血心跳 + 实时正文流（u10）
                         ...(host.onOutput === undefined
                             ? {}
                             : { onChunk: (chunk: Buffer) => host.onOutput?.(chunk, call) }),

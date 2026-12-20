@@ -44,6 +44,16 @@ function bashNumberField(result: unknown, key: 'duration_ms' | 'exit_code'): num
  */
 const REASONING_PREVIEW_CHARS = 400;
 
+/**
+ * 流式工具输出（u10）在条目里最多留这么多字符（**保留尾部**，前面折叠）。
+ *
+ * 为什么要有上限：`tail -f` / `yes` 能吐无限长 —— 每块都发给界面就是无限涨的 item，
+ * 前端和事件流都扛不住。上限之外的只保留最近一段，并带一行折叠标记。
+ */
+export const TOOL_STREAM_MAX_CHARS = 64 * 1024;
+/** 超过上限时前置的折叠提示（占上限内，不另算） */
+const STREAM_FOLD_MARKER = '…（更早输出已折叠）\n';
+
 /** 思考条目的 id：与正文段落同段号，`closeSegment` 靠它一起收口 */
 const reasoningIdOf = (messageId: string, segment: number): string => `reason-${messageId}-${String(segment)}`;
 
@@ -74,8 +84,16 @@ export class Projector {
             chatId?: string;
             /** 不传 = 一切留在条目里（测试 / 无数据根的宿主） */
             output?: ReturnType<typeof createOutputStore>;
+            /** 流式工具输出的上限（字符数）；缺省 `TOOL_STREAM_MAX_CHARS` */
+            streamOutputMaxChars?: number;
         } = {},
-    ) {}
+    ) {
+        this.streamMaxChars = meta.streamOutputMaxChars ?? TOOL_STREAM_MAX_CHARS;
+    }
+
+    private readonly streamMaxChars: number;
+    /** 工具输出先到、`tool.started` 还没投影时的缓存（按 toolCallId） */
+    private readonly pendingOutput = new Map<string, string>();
 
     /**
      * 目前没有调用方（UI 读的是落库的那份），留着是给重放/调试用的。
@@ -120,6 +138,7 @@ export class Projector {
             ops.push(closed);
         }
         this.pending = null;
+        this.pendingOutput.clear();
         return ops;
     }
 
@@ -127,6 +146,43 @@ export class Projector {
         this.items.set(item.id, item);
         this.seq = Math.max(this.seq, item.seq);
         return item;
+    }
+
+    /**
+     * 工具输出的实时正文（u10）：追加到运行中 tool 条目的 `data.result`，返回更新后的条目。
+     *
+     * 只有 streaming 的工具条目能追加（完成时 `tool.completed` 会把整个结果换成完整那份）；
+     * 找不到条目（`tool.started` 还没投影过来）就先攒着，等 tool.started 时再补。
+     * 超过 `streamMaxChars` 保留尾部 + 前置折叠标记（否则无限长输出会把事件流撑爆）。
+     */
+    appendToolOutput(toolCallId: string, chunk: string): Item | undefined {
+        if (chunk === '') return undefined;
+        const id = this.toolIds.get(toolCallId);
+        if (id === undefined) {
+            // 先到的输出同样受上限约束：tool.started 迟迟不来时这里不能无限攒
+            const buffered = (this.pendingOutput.get(toolCallId) ?? '') + chunk;
+            this.pendingOutput.set(toolCallId, this.capText(buffered));
+            return undefined;
+        }
+        return this.pushToolOutput(id, chunk);
+    }
+
+    /** 超上限只留尾部 + 前置折叠标记；上限比标记还小时退化成纯尾部截断（不撑破上限） */
+    private capText(text: string): string {
+        if (text.length <= this.streamMaxChars) return text;
+        const keep = this.streamMaxChars - STREAM_FOLD_MARKER.length;
+        if (keep <= 0) return text.slice(-this.streamMaxChars);
+        return STREAM_FOLD_MARKER + text.slice(-keep);
+    }
+
+    private pushToolOutput(id: string, chunk: string): Item | undefined {
+        const current = this.items.get(id);
+        if (current === undefined || current.type !== 'tool' || current.status !== 'streaming') return undefined;
+        const prev = typeof current.data.result === 'string' ? current.data.result : '';
+        const next = this.capText(prev + chunk);
+        const updated: Item = { ...current, data: { ...current.data, result: next } };
+        this.items.set(id, updated);
+        return updated;
     }
 
     /**
@@ -272,6 +328,13 @@ export class Projector {
                 this.items.set(id, item);
                 this.toolIds.set(event.toolCallId, id);
                 ops.push(item);
+                // 输出先于 tool.started 到达（工具已经开吐了）：现在补上
+                const buffered = this.pendingOutput.get(event.toolCallId);
+                if (buffered !== undefined) {
+                    this.pendingOutput.delete(event.toolCallId);
+                    const updated = this.pushToolOutput(id, buffered);
+                    if (updated !== undefined) ops.push(updated);
+                }
 
                 // 之后的文本属于新的一段
                 this.segment += 1;
@@ -279,6 +342,7 @@ export class Projector {
             }
 
             case 'tool.completed': {
+                this.pendingOutput.delete(event.toolCallId);
                 const id = this.toolIds.get(event.toolCallId);
                 if (id === undefined) return [];
                 const current = this.items.get(id);
