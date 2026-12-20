@@ -25,12 +25,14 @@ describe('真实数据：本机 ~/.agents/skills', () => {
         expect(skills.some((s) => s.name === 'diy-cli')).toBe(true);
     });
 
-    it.skipIf(!existsSync(join(root, 'skills')))('description 里带「触发词」，这是模型判断要不要打开的判据', () => {
+    it.skipIf(!existsSync(join(root, 'skills')))('description 触发句前置且 ≤120 字（2026-12-16 约定；不再要求字面「触发词」）', () => {
         const skills = skillsOf({ cwd: homedir(), globalRoot: root, stopAt: homedir() });
         const diyCli = skills.find((s) => s.name === 'diy-cli');
         expect(diyCli).toBeDefined();
-        expect(diyCli!.desc).toContain('触发词');
+        // 自研 skill 的 desc 以「…时用」触发句开头；bbb1a31 已把字面「触发词：…」改成触发句前置
+        expect(diyCli!.desc).toContain('时用');
         expect(diyCli!.desc.length).toBeGreaterThan(50);
+        expect(diyCli!.desc.length).toBeLessThanOrEqual(120);
     });
 });
 

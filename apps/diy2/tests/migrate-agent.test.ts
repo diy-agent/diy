@@ -116,10 +116,17 @@ describe('migrate-mode 的 /api/migrate/agent（agent-runtime handler）', () =>
                 .split('\n')
                 .map(decodeNdjson)
                 .filter((event): event is AgentEvent => event !== undefined);
-            expect(events.map((event) => event.type)).toEqual([
+            // progress / turn.usage 是轮内节流遥测（与 safe-agent.test 同口径过滤），内容事件按固定顺序；
+            // 执行视图新增的 step 条目让末尾有两个 item（step 明细 + assistant 条目）
+            const contentTypes = events
+                .map((event) => event.type)
+                .filter((type) => type !== 'progress' && type !== 'turn.usage');
+            expect(contentTypes).toEqual([
                 'item',
                 'run.started',
                 'text.delta',
+                'context.usage',
+                'item',
                 'item',
                 'run.finished',
             ]);
@@ -128,9 +135,11 @@ describe('migrate-mode 的 /api/migrate/agent（agent-runtime handler）', () =>
 
             // 刷新页面拿得到同一份对话（服务端内存 store）
             const after = (await (await fetch(`${base}/api/migrate/agent/snapshot?threadId=migrate`)).json()) as {
-                items: Array<{ text?: string }>;
+                items: Array<{ type?: string; text?: string }>;
             };
-            expect(after.items.map((item) => item.text)).toEqual(['现在什么状态？', '还有 2 项要迁：demo-step-a / demo-step-b']);
+            // 快照现在还会带执行视图的 step 条目（无 text）——只看对话条目（与 safe-agent.test 同口径）
+            const chatItems = after.items.filter((item) => item.type === 'chat');
+            expect(chatItems.map((item) => item.text)).toEqual(['现在什么状态？', '还有 2 项要迁：demo-step-a / demo-step-b']);
 
             // 硬边界：没开过 sqlite（dbPath 根本不存在）
             expect(existsSync(dbPath)).toBe(false);
