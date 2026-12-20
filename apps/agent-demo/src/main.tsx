@@ -90,7 +90,8 @@ const DEMO_PORTS: ChatViewPorts = {
 };
 
 function ChatWorkspace(): React.JSX.Element {
-    const { items, running, liveTurn, contextUsage, compact, model, models, skills, context, state } = useAgent();
+    const { items, running, streaming, liveTurn, contextUsage, compact, model, models, skills, context, state } =
+        useAgent();
     const agentContext = useAgentContext();
     const [compacting, setCompacting] = useState(false);
     const [compactError, setCompactError] = useState<string | undefined>(undefined);
@@ -136,13 +137,14 @@ function ChatWorkspace(): React.JSX.Element {
     const entries = useMemo(
         () =>
             agentSnapshotToTimeline(
-                { items, running },
+                // streaming 是 text.delta 累积（ephemeral）：流式期间就能画出来 + 光标
+                { items, running, ...(streaming === undefined ? {} : { streaming }) },
                 {
                     ...liveTurn,
                     author: { id: currentAgent.botId, name: currentAgent.name, color: currentAgent.color, role: 'bot' },
                 },
             ),
-        [items, running, liveTurn, currentAgent],
+        [items, running, streaming, liveTurn, currentAgent],
     );
     const upload = useMemo(() => {
         const put = agentContext.client.putAttachment;

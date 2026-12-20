@@ -15,6 +15,7 @@ import type {
     AgentAskAnswer,
     AgentAskRequest,
     AgentAttachmentRef,
+    AgentAuthor,
     AgentItem,
     AgentSkillRef,
     AgentStepInfo,
@@ -79,28 +80,55 @@ export interface AgentChatProps {
     grouping?: 'flat' | 'turns';
 }
 
+/**
+ * 把流式中的文本（text.delta 累积）合一条 streaming chat 条目：和落定的 chat 走同一套渲染
+ * （markdown / 围栏 / 按轮分组），末尾带光标；流式期间内容持续增长，不等整段结束。
+ * 导出纯函数供测试。
+ */
+export function displayItemsWithStreaming(
+    items: readonly AgentItem[],
+    running: boolean,
+    streaming: string | undefined,
+): readonly AgentItem[] {
+    if (!running || streaming === undefined || streaming === '') return items;
+    const lastBot = [...items].reverse().find((item) => item.author?.role === 'bot')?.author;
+    const author: AgentAuthor = lastBot ?? { id: 'bot', name: 'bot', role: 'bot' };
+    const turnId = typeof items.at(-1)?.data?.['turnId'] === 'string' ? (items.at(-1)?.data?.['turnId'] as string) : undefined;
+    return [
+        ...items,
+        {
+            id: 'streaming',
+            at: Date.now(),
+            type: 'chat',
+            status: 'streaming',
+            author,
+            text: streaming,
+            ...(turnId === undefined ? {} : { data: { turnId } }),
+        },
+    ];
+}
+
 export function AgentChat(props: AgentChatProps = {}): ReactNode {
     const { items, running, streaming, send, stop, answerAsk } = useAgent();
     const slots = props.slots;
+    const displayItems = displayItemsWithStreaming(items, running, streaming);
 
     return (
         <div className="agent-chat" data-running={running ? 'true' : 'false'}>
             <div className="agent-chat-items" data-grouping={props.grouping ?? 'flat'}>
                 {props.grouping === 'turns'
-                    ? renderTurns(items, slots, answerAsk, props.showAuthorPrefix !== false)
-                    : items.map((item) => (
+                    ? renderTurns(displayItems, slots, answerAsk, props.showAuthorPrefix !== false)
+                    : displayItems.map((item) => (
                           <div
                               key={item.id}
                               className="agent-chat-item"
                               data-role={item.author?.role ?? 'unknown'}
                               data-type={item.type}
+                              {...(item.status === 'streaming' ? { 'data-streaming': 'true' } : {})}
                           >
                               {renderItem(item, slots, answerAsk, props.showAuthorPrefix !== false)}
                           </div>
                       ))}
-                {streaming !== undefined && streaming !== '' ? (
-                    <div className="agent-chat-streaming">{streaming}</div>
-                ) : null}
             </div>
             {slots?.composer !== undefined ? (
                 slots.composer({ send, stop, running })
@@ -141,7 +169,7 @@ function renderItem(
         case 'notice':
             return slots?.notice !== undefined ? slots.notice({ item }) : <NoticeDefault item={item} />;
         case 'error':
-            return slots?.error !== undefined ? slots.error({ item }) : null;
+            return slots?.error !== undefined ? slots.error({ item }) : <ErrorDefault item={item} />;
         case 'step':
             return slots?.step !== undefined ? slots.step({ item }) : <StepDefault item={item} />;
         case 'compact':
@@ -228,6 +256,15 @@ function answerAskFor(
 }
 
 /** chat 条目：作者 + 文本（``` 围栏交给注册的渲染器 / 缺省 pre code；非围栏文本交给 slots.markdown） */
+/** 流式光标：流式条目末尾那颗闪烁块（CSS 在 agent-ui-shadcn/styles.css；无皮肤时也有字面块） */
+function StreamingCursor(): ReactNode {
+    return (
+        <span className="agent-streaming-cursor" data-cursor="true" aria-hidden="true">
+            ▍
+        </span>
+    );
+}
+
 function ChatBody({
     item,
     slots,
@@ -243,11 +280,13 @@ function ChatBody({
     const blocks = splitFences(text);
     const single = blocks.length === 0 ? text : blocks.length === 1 && blocks[0]!.kind === 'text' ? blocks[0]!.text : undefined;
     const skills = (item.data?.['skills'] as readonly AgentSkillRef[] | undefined) ?? [];
+    const cursor = item.status === 'streaming' ? <StreamingCursor /> : null;
     if (single !== undefined) {
         return (
             <span>
                 {prefix}
                 <ChatText text={single} skills={skills} slots={slots} />
+                {cursor}
             </span>
         );
     }
@@ -263,6 +302,7 @@ function ChatBody({
                     <FenceBlock key={index} language={block.language} code={block.code} />
                 ),
             )}
+            {cursor}
         </>
     );
 }
@@ -351,6 +391,17 @@ function ToolDefault({ item }: { item: AgentItem }): ReactNode {
 
 function NoticeDefault({ item }: { item: AgentItem }): ReactNode {
     return <div className="agent-notice">{item.text ?? ''}</div>;
+}
+
+/** 无皮肤错误展示：role=alert（失败不能无声）；文字取 text / data.message */
+function ErrorDefault({ item }: { item: AgentItem }): ReactNode {
+    const data = item.data ?? {};
+    const text = item.text ?? (typeof data['message'] === 'string' ? data['message'] : '');
+    return (
+        <div className="agent-error" role="alert" data-error="true">
+            {text === '' ? '运行失败' : text}
+        </div>
+    );
 }
 
 /** 无皮肤步骤明细：<details> 摘要（步骤序号 / 模型 / 用量 / 耗时 / 状态）+ JSON 详情 */

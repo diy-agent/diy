@@ -5,6 +5,7 @@ export * from './chat-view';
 export * from './bot-avatar';
 export * from './compact-card';
 export * from './copy-button';
+export * from './error-card';
 export * from './compact';
 export * from './composer';
 export * from './composer-editor';

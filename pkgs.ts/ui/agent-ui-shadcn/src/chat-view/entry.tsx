@@ -17,16 +17,25 @@ import { Bubble, BubbleContent } from '@diy-agent/ui-shadcn';
 
 import { CompactRequestCard, CompactResultCard } from '../compact-card';
 import { CopyButton } from '../copy-button';
+import { ErrorCard as SharedErrorCard } from '../error-card';
 import { Time } from './format';
 import { useChatViewPorts } from './ports';
 import { ProcessGroup } from './process';
 import { displayOf, plainTextOf, runsOf, type Run } from './shared';
 import { TurnFooter } from './turn-footer';
 
+/** 流式光标（批 16 / u81）：流式中的文本末尾闪动块（CSS 在 agent-ui-shadcn/styles.css） */
+function StreamingCursor(): React.JSX.Element {
+    return (
+        <span className="agent-streaming-cursor" data-cursor="true" aria-hidden="true">
+            ▍
+        </span>
+    );
+}
+
 function ErrorBox({ text, facts }: { text: string; facts?: ErrorFacts }) {
     const ports = useChatViewPorts();
-    const ErrorCard = ports.ErrorCard;
-    if (ErrorCard === undefined) return <pre className="text-xs">{text}</pre>;
+    const ErrorCard = ports.ErrorCard ?? SharedErrorCard;
     return <ErrorCard message={text} {...(facts === undefined ? {} : { facts })} />;
 }
 
@@ -35,20 +44,24 @@ export function RunsView({
     runs,
     chatId,
     live,
+    streaming,
     retryText,
 }: {
     runs: Run[];
     chatId: string;
     live?: boolean;
+    /** 这一条正在流式输出（最后一块文本末尾画光标） */
+    streaming?: boolean;
     retryText?: string;
 }) {
     const ports = useChatViewPorts();
     const sendFenceAction = ports.fenceAction;
     const Markdown = ports.Markdown;
     const AskCard = ports.AskCard;
+    const blocks = displayOf(runs);
     return (
         <>
-            {displayOf(runs).map((block, index) => {
+            {blocks.map((block, index) => {
                 if (block.kind === 'error')
                     return <ErrorBox key={`e${index}`} text={block.message} facts={block.facts} />;
                 if (block.kind === 'ask')
@@ -71,18 +84,22 @@ export function RunsView({
                                   })}
                         />
                     );
-                if (block.kind === 'text')
-                    return Markdown === undefined ? (
-                        <pre key={`t${index}`} className="text-sm whitespace-pre-wrap">
-                            {block.text}
-                        </pre>
-                    ) : (
-                        <Markdown
-                            key={`t${index}`}
-                            text={block.text}
-                            {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
-                        />
+                if (block.kind === 'text') {
+                    const cursor = streaming === true && index === blocks.length - 1 ? <StreamingCursor /> : null;
+                    return (
+                        <React.Fragment key={`t${index}`}>
+                            {Markdown === undefined ? (
+                                <pre className="text-sm whitespace-pre-wrap">{block.text}</pre>
+                            ) : (
+                                <Markdown
+                                    text={block.text}
+                                    {...(sendFenceAction === undefined ? {} : { onFenceAction: sendFenceAction })}
+                                />
+                            )}
+                            {cursor}
+                        </React.Fragment>
                     );
+                }
                 return <ProcessGroup key={`p${index}`} runs={block.runs} live={live === true} />;
             })}
         </>
@@ -198,7 +215,7 @@ export function EntryView({
     void onStopBot;
     const ports = useChatViewPorts();
     const JobCard = ports.JobCard;
-    const ErrorCard = ports.ErrorCard;
+    const ErrorCard = ports.ErrorCard ?? SharedErrorCard;
     const MessageAttachments = ports.MessageAttachments;
     const UserMessageText = ports.UserMessageText;
     const BotAvatar = ports.BotAvatar;
@@ -234,9 +251,7 @@ export function EntryView({
                     {...(entry.source === undefined ? {} : { source: entry.source })}
                     {...(origin === undefined ? {} : { origin })}
                 />
-                {ErrorCard !== undefined ? (
-                    <ErrorCard message={text} {...(facts === undefined ? {} : { facts })} />
-                ) : null}
+                <ErrorCard message={text} {...(facts === undefined ? {} : { facts })} />
             </>
         );
     }
@@ -344,6 +359,7 @@ export function EntryView({
                     runs={runs}
                     chatId={chatId}
                     live={entry.waiting === true}
+                    streaming={entry.streaming === true}
                     {...(retryText === undefined ? {} : { retryText })}
                 />
                 {entry.stopNote !== undefined && (

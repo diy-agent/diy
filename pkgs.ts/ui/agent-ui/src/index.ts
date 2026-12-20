@@ -31,7 +31,7 @@ export {
     type AgentProviderProps,
 } from './provider';
 export { useAgent, useAgentAction, useAgentState, type UseAgentResult } from './hooks';
-export { AgentChat, type AgentChatProps, type AgentChatSlots } from './chat';
+export { AgentChat, displayItemsWithStreaming, type AgentChatProps, type AgentChatSlots } from './chat';
 export {
     buildAgentTimeline,
     processSummaryOf,
