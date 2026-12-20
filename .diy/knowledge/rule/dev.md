@@ -13,7 +13,7 @@ updated: 2026-11-22
 
 ## instance-lifecycle
 
-**实例起停权限与数据定性**：`test` / `lab` 由 agent **自由起停**（随便折腾，不用问；`lab` 同时是人机沟通·验证 UI 的入口 —— 原 `preview` 的职责已并入它）。二者数据皆**临时非生产**（`<worktree>/run/<app>/<label>`，坏了就清，必要时可重置）。**唯全局 `diy2`（prod / `~/.diy2`）是日常实跑的生产 app** —— 不动其数据根、不杀其进程，重启留给用户手动。**禁止 agent 自动重启 / 停止生产实例**：`diy2 web`（含 `--restart` / `--after`）与 `diy2 stop` 打生产根会被 CLI 直接拒（判据：从 diy2 实例进程继承下来的 `DIY_AGENT_HOSTED=1` + `isProdHome`；2026-12-16 #119 —— 一个 bot 为了让新 UI 生效连跑 7 次 `diy2 web --restart`，把页面 WS 和自己的轮一起掐断）。要换产物 / 改配置请用户来重启；agent 只能起停 lab / test 数据根（`--home <沙箱>`）。**diy1（旧 `diy` / `~/.diy` / `apps/diy-app`）已清理（2026-11-29 停、2026-12 删）**，不用再为它留任何兼容。
+**实例起停权限与数据定性**：`test` / `lab` 由 agent **自由起停**（随便折腾，不用问；`lab` 同时是人机沟通·验证 UI 的入口 —— 原 `preview` 的职责已并入它）。二者数据皆**临时非生产**（`<worktree>/run/<app>/<label>`，坏了就清，必要时可重置）。**唯全局 `diy2`（prod / `~/.diy2`）是日常实跑的生产 app** —— 不动其数据根、不杀其进程，重启留给用户手动。**禁止 agent 自动重启 / 停止生产实例**：`diy2 web`（含 `--restart` / `--after`）与 `diy2 stop` 打生产根会被 CLI 直接拒（判据：从 diy2 实例进程继承下来的 `DIY_AGENT_HOSTED=1` + `isProdHome`；2026-12-16 #119 —— 一个 bot 为了让新 UI 生效连跑 7 次 `diy2 web --restart`，把页面 WS 和自己的轮一起掐断）。要换产物 / 改配置请用户来重启；agent 只能起停 lab / test 数据根（`--home <沙箱>`）。**diy1（旧 `diy` / `./diy.sh` / `apps/diy-app`）代码已删（2026-11-29 停、2026-12 清理）**；旧数据根 `~/.diy` 目录可能仍在（历史，不再使用），不用再为它留任何兼容。
 
 ## lab-owner
 

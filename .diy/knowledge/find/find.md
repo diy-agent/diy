@@ -45,7 +45,7 @@ updated: 2026-12-20
 
 ## archived
 
-`pkgs/` **Python 包已归档**（旧 diy1 的 diy-app / diy-cli / diy-clirpc / diy-core / diy-test / diy-ui）：代码保留、能力放弃、不装不测不改；`sha-py.sh` 旧入口废弃。旧 diy1 应用（`apps/diy-app`、`diy` 客户端、`~/.diy` 数据根）已清理（2026-12）。
+`pkgs/` **Python 包已归档**（旧 diy1 的 diy-app / diy-cli / diy-clirpc / diy-core / diy-test / diy-ui）：代码保留、能力放弃、不装不测不改；`sha-py.sh` 旧入口废弃。旧 diy1 应用（`apps/diy-app`、`diy` 客户端、`./diy.sh`）代码已删（2026-12）；旧数据根 `~/.diy` 目录可能仍在（历史数据，不再使用）。
 
 ## ecosystem
 

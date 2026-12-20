@@ -8,8 +8,8 @@
 
 | 主题 | 是什么 | 文件 · 小节 |
 |---|---|---|
-| `find` | 去哪找（各包的职责与路径） | `find/find.md` · 19 |
-| `entry` | 实例三态 / 端口身份 / 数据根风险 | `entry/entry.md` · 13 |
+| `find` | 去哪找（各包的职责与路径） | `find/find.md` · 12 |
+| `entry` | 实例三态 / 端口身份 / 数据根风险 | `entry/entry.md` · 7 |
 | `tool` | 命令（check / test / cli / publish / sync / dev 启动器 `run`·`app` 与各自的坑） | `tool/*.md` · 36（2 文件） |
 | `sha` | sha.sh 机制：入口链路 / `#:` 注释即帮助 / `sha.def`·`sha.parse` 声明参数 / 父子命令 / `vendor/sha` 同步 | `sha/sha.md` · 8 |
 | `rule` | 硬约束（类型检查入口、探针、并发、任务写入契约、worktree、提交） | `rule/*.md` · 46（8 文件） |
