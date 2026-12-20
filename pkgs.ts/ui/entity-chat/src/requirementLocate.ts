@@ -7,7 +7,7 @@
 // 接收方（`RequirementBoardView`）负责滚动 + 短暂高亮；没人接时什么也不发生（不报错）。
 
 /** 可定位的目标（与 workbench-shell 的 `LocateTarget` 同构；不 import 它避免包依赖倒挂） */
-export type LocateTarget = { kind: 'requirement' | 'task'; id: string };
+export type LocateTarget = { kind: 'requirement' | 'task' | 'batch'; id: string };
 
 /**
  * 宿主注入的定位器（2026-12-12 用户：`window` 事件对插件太粗糙）。
@@ -43,12 +43,31 @@ export function onLocateRequirement(handler: (requirementId: string) => void): (
 }
 
 export const LOCATE_TASK_EVENT = 'diy2:locate-task';
+export const LOCATE_BATCH_EVENT = 'diy2:locate-batch';
 
 /** 请侧栏把某个任务号的那一行滚到可见处并闪一下（不改当前页面） */
 export function locateTask(number: string): void {
     if (locator?.({ kind: 'task', id: number }) === true) return;
     if (typeof window === 'undefined') return;
     window.dispatchEvent(new CustomEvent(LOCATE_TASK_EVENT, { detail: number }));
+}
+
+/** 请侧栏把某个批号的那张卡片滚到可见处并闪一下（不改当前页面） */
+export function locateBatch(batchId: string): void {
+    if (locator?.({ kind: 'batch', id: batchId }) === true) return;
+    if (typeof window === 'undefined') return;
+    window.dispatchEvent(new CustomEvent(LOCATE_BATCH_EVENT, { detail: batchId }));
+}
+
+/** 订阅批定位请求；返回取消订阅 */
+export function onLocateBatch(handler: (batchId: string) => void): () => void {
+    if (typeof window === 'undefined') return () => {};
+    const listener = (event: Event): void => {
+        const detail = (event as CustomEvent<string>).detail;
+        if (typeof detail === 'string' && detail !== '') handler(detail);
+    };
+    window.addEventListener(LOCATE_BATCH_EVENT, listener);
+    return () => window.removeEventListener(LOCATE_BATCH_EVENT, listener);
 }
 
 /** 订阅任务定位请求；返回取消订阅 */

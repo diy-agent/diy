@@ -138,6 +138,7 @@ export const Markdown = React.memo(function Markdown({
                 urlTransform={(url) =>
                     url.startsWith('requirement:') ||
                     url.startsWith('goal:') ||
+                    url.startsWith('batch:') ||
                     url.startsWith('task:') ||
                     url.startsWith('mention:') ||
                     url.startsWith('gh:') ||
