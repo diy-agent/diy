@@ -266,9 +266,14 @@ export interface RequirementBatchView {
      * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
      */
     notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
-    /** 批次三态：prep 准备（可多条）/ active 进行中（同时一条）/ closed 已收 */
-    status: 'prep' | 'active' | 'closed';
+    /**
+     * 派生状态（2026-12-20）：`not_started` 未开始 / `in_progress` 进行中（还有 open 需求）/
+     * `awaiting_accept` 待验收（需求全 done）/ `closed` 已收。多条批可同时进行中 / 待验收。
+     */
+    status: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
     createdAt: number;
+    /** 最后一次活动（写批 / 批内需求变更）—— 「最近在做」的排序依据 */
+    updatedAt: number;
     closedAt: number | null;
 }
 
@@ -282,13 +287,11 @@ export interface RequirementBoardView {
     /** 全部条目，按书写顺序（seq） */
     rows: RequirementItem[];
     /**
-     * 这个任务**当前的批**（`status='active'`）；`null` / 缺省 = 现在没有批。
-     *
-     * 跟着 board 一起回（2026-12-12）：批级内容只在批上，界面不用再打一个 RPC
-     * 才能画出顶部那张「当前批次」卡。
+     * 只给了一条批时它就在这里（兼容老调用）；多条批时不给这个键。
+     * 2026-12-20 起不再有「当前批」—— 看 `batches.list`。
      */
     batch?: RequirementBatchView | null;
-    /** 现在能挑的：open 且**不在当前批里**（批内成员在 `batch.requirements` 里） */
+    /** 现在能挑的：open 且**不在任何批里**（新模型下需求都进批，通常为空） */
     ready: string[];
     /** 待改（人提了意见、bot 还没说自己改完） */
     /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
@@ -766,7 +769,10 @@ export class RpcChatClient implements ChatClient {
      * 查询 / 修改一次可操作同一批次的多个 item（requirements / todos 整列）。
      */
     readonly batches = {
-        list: (id: string, status?: 'prep' | 'active' | 'closed'): Promise<{ batches: RequirementBatchView[] }> =>
+        list: (
+            id: string,
+            status?: 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed',
+        ): Promise<{ batches: RequirementBatchView[] }> =>
             this.call('batches.list', { id, ...(status === undefined ? {} : { status }) }),
         get: (id: string, batch: string): Promise<{ batch: RequirementBatchView }> => this.call('batches.get', { id, batch }),
         upsert: (
@@ -774,7 +780,6 @@ export class RpcChatClient implements ChatClient {
             input: {
                 batch?: string;
                 title?: string;
-                status?: 'prep' | 'active';
                 requirements?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
@@ -784,13 +789,11 @@ export class RpcChatClient implements ChatClient {
                 git?: { worktree?: string; branch?: string; pr?: string };
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
-        start: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
-            this.call('batches.start', { id, batch }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>
             this.call('batches.accept', { id, batch }),
         close: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.close', { id, batch }),
-        /** 恢复取消的批（closed → prep；成员还在） */
+        /** 恢复取消的批（重新打开；成员还在） */
         restore: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.restore', { id, batch }),
         annotate: (id: string, batch: string, text: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>

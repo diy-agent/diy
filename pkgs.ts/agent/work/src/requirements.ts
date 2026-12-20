@@ -66,13 +66,13 @@ export interface BatchNoteFacts {
     readonly reply: string;
 }
 
-/** 算上下文那一节要用到的批次字段 */
-export type BatchStatus = 'prep' | 'active' | 'closed';
+/** 算上下文那一节要用到的批次字段（状态按内容派生，2026-12-20） */
+export type BatchStatus = 'not_started' | 'in_progress' | 'awaiting_accept' | 'closed';
 
 export interface BatchFacts {
     readonly id: string;
     readonly title: string;
-    /** 批状态（缺省 `active` = 老测试 / 老调用只给旧字段） */
+    /** 批状态（派生：closed / awaiting_accept / in_progress / not_started）；缺省当 `in_progress` */
     readonly status?: BatchStatus;
     readonly requirements: readonly string[];
     readonly plan: string;
@@ -148,7 +148,7 @@ export interface RequirementBoard {
      */
     ready: string[];
     /**
-     * **当前工作包**（`task_batches` 的 active 那一条）；没有 = 没开批。
+     * 只给了一条批时它就在这里（兼容老调用）；多条批时不给这个键（看 `batches` RPC）。
      *
      * 批级内容（做法 / 统一的勾 / 验收 / 不变量）只在这里一份 —— requirement 行上已经没有它们。
      */
@@ -166,10 +166,14 @@ export interface RequirementBoard {
 /**
  * 算一张 board。输入顺序不敏感；输出顺序稳定（书写顺序 → id）。
  *
- * `batch` 由调用方（store / 工具宿主）给：同一任务最多一条 active。
- * 工作范围就是它 —— 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_requirement` 删列）。
+ * `batches` 由调用方（store / 工具宿主）给：2026-12-20 起可以有**多条批同时进行**（状态按内容派生，
+ * 不再有唯一 active）—— 传数组时 `ready` 就是「open 且不在任何批里」；单条 / 缺省保持兼容。
+ * 单条需求上的「焦点」已于 2026-12-13 退役（`tasks.focus_requirement` 删列）。
  */
-export function requirementBoard(allRequirements: readonly RequirementFacts[], batch?: BatchFacts | null): RequirementBoard {
+export function requirementBoard(
+    allRequirements: readonly RequirementFacts[],
+    batches?: BatchFacts | readonly BatchFacts[] | null,
+): RequirementBoard {
     // 一级账本：排序只看 seq（书写顺序），同 seq 用 id 兜底保证稳定
     const sorted = [...allRequirements].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
 
@@ -187,15 +191,21 @@ export function requirementBoard(allRequirements: readonly RequirementFacts[], b
     }));
 
     /*
-     * 批内成员只从**这一个任务、这一批**里取；`batch` 里引用了已删的 requirement 时自然就过滤掉了。
+     * 批内成员取给定批的并集；批里引用了已删的 requirement 时自然就过滤掉了。
      */
-    const members = new Set(batch?.requirements ?? []);
+    const batchList: readonly BatchFacts[] =
+        batches === undefined || batches === null
+            ? []
+            : Array.isArray(batches)
+              ? (batches as readonly BatchFacts[])
+              : [batches as BatchFacts];
+    const members = new Set(batchList.flatMap((batch) => batch.requirements));
     return {
         rows,
         ready: rows
             .filter((row) => row.status === 'open' && !members.has(row.id))
             .map((row) => row.id),
-        ...(batch === undefined || batch === null ? {} : { batch }),
+        ...(batchList.length === 1 ? { batch: batchList[0] } : {}),
         // 意见归批次：按单条算的两档恒空（字段留一版给老前端）
         toFix: [],
         toCheck: [],
@@ -467,7 +477,7 @@ export function requirementsContextText(board: RequirementBoard): RequirementsCo
 // ── 批次为中心的上下文（2026-12-16，u21）──────────────────────────────────
 //
 // 用户裁：**当前未完成的批次进入 vars，以 map 形式更新批次信息**。
-//   · `vars.batches`：map（key = 批号）→ 只含未收的批（prep / active）；每个批是一个原子单元
+//   · `vars.batches`：map（key = 批号）→ 只含未收的批；每个批是一个原子单元
 //     （`batches['1']`）—— 改哪一批只发哪一条增量，不会把整张账本重发一遍。
 //   · `vars.requirements`：只剩汇总（counts）与提醒 hint，不再是全量树。
 //
@@ -484,7 +494,7 @@ export interface BatchContextRequirement {
 /** `vars.batches[批号]` 的值：模型读这一批要读的全在里 */
 export interface BatchContextValue {
     title: string;
-    status: 'prep' | 'active';
+    status: BatchStatus;
     requirements: BatchContextRequirement[];
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
@@ -511,7 +521,7 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
     }
     return {
         title: batch.title,
-        status: batch.status === 'prep' ? 'prep' : 'active',
+        status: batch.status ?? 'in_progress',
         requirements,
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
         ...(batch.todos.length === 0
@@ -535,7 +545,7 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
     };
 }
 
-/** `vars.batches`：未完成批次（prep / active）按批号成 map；一条未完成批都没有 = 整节缺席 */
+/** `vars.batches`：未收批次按批号成 map（状态派生）；一条未收批都没有 = 整节缺席 */
 export function batchesContextValue(src: RequirementsContextSource): Record<string, BatchContextValue> | undefined {
     const sorted = [...src.requirements].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
     const rowOf = new Map<string, RequirementBoardRow>(
@@ -553,7 +563,7 @@ export function batchesContextValue(src: RequirementsContextSource): Record<stri
     );
     const out: Record<string, BatchContextValue> = {};
     for (const batch of src.batches) {
-        if ((batch.status ?? 'active') === 'closed') continue;
+        if (batch.status === 'closed') continue;
         out[batch.id] = batchContextValue(batch, rowOf);
     }
     return Object.keys(out).length === 0 ? undefined : out;

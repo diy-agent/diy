@@ -100,8 +100,9 @@ const DECOMPOSE =
  * 153 条 requirement 里 step **一条都没被用过** —— 那一层事实上不存在，改成直接告诉它「步骤不进账本」。
  */
 export const LEDGER_SHAPE =
-    '**账本以批次为中心**（2026-12-16 用户裁）：未完成批次在 `vars.batches`（map，key = 批号，含准备批 prep / 进行中 active），' +
-    '每个批有 `title` / `status` / `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`。' +
+    '**账本以批次为中心**（2026-12-16 用户裁）：未关闭批次在 `vars.batches`（map，key = 批号），' +
+    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`。' +
+    '**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）。' +
     '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
     '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**人验收后自动关**）。' +
     '**需求勾选只有 AI（你）能做——人界面没有打勾 / 勾选按钮**：以前把人的角色当勾选者，现已改为全 AI 负责；' +
@@ -185,9 +186,9 @@ export function promptReminder(mode: RemindMode): string {
         ARTIFACT_REPORT +
         '\n' +
         DIR_OWNERSHIP +
-        '\n**每轮从账本里挑活**：`vars.batches` 是未完成批次（map）—— 按 active 批的 `requirements` 顺序做，' +
-        '**一次做一条**：做完把该条 `status` 标 `done`（`requirement_upsert`）、在批的 `todos` 勾上、要记的写进 `memo`；' +
-        '没有 active 批就从准备批挑一批用 `batch` 开始（status → active）；全部标 done 后在正文里说「批 N 等你验收」。' +
+        '\n**每轮从账本里挑活**：`vars.batches` 是未关闭批次（map）—— 先挑 `status` 是 `in_progress`（还有 open 需求）的批，' +
+        '按它的 `requirements` 顺序做，**一次做一条**：做完把该条 `status` 标 `done`（`requirement_upsert`）、在批的 `todos` 勾上、要记的写进 `memo`；' +
+        '要开新批就先 `batch({ action: "create" })` 再 `requirement_upsert({ batch, items })`；全部标 done 后在正文里说「批 N 等你验收」。' +
         '需求变了就让账本跟着变（`requirement_upsert` / `requirement_drop`）。'
     );
 }
@@ -209,18 +210,14 @@ export interface RemindState {
     /** 上一次账本变更之后，有人类发过言（= 这条人话可能带来新需求） */
     humanSince: boolean;
     /**
-     * **当前 active 批的需求全标了 done、但还没验收**（「我干完了，等人点验收」）。
-     * 2026-12-16 起看的是需求的 done 状态（todos 只是内部记录）。
+     * **待验收的批号**（未关闭 + 批内需求全标 done；2026-12-20 起可多条同时待验收）。
+     * 看的是需求的 done 状态（todos 只是内部记录）。
      */
-    batchWaiting: boolean;
-    /**
-     * **有准备批但还没有 active 批**：有活要干时先 `batch` 把一批改成 active。
-     */
-    noActive: boolean;
-    /** 当前 active 批的批号（无 active = null） */
-    activeId: string | null;
-    /** active 批里还 open 的需求数（全 done / 无 active = 0） */
-    activeOpen: number;
+    waiting: string[];
+    /** **进行中的批号**（未关闭 + 还有 open 需求；多条可同时进行中） */
+    inProgress: string[];
+    /** 进行中批里还 open 的需求总数（全 done / 无进行中 = 0） */
+    openCount: number;
 }
 
 /**
@@ -236,21 +233,16 @@ export function envelopeHint(mode: RemindMode, state: RemindState): string | und
             '账本还是空的：这句话里要做的事，先拆成 **2~5 条可验收的需求**（`requirement_upsert`，每件产出一条）再动手' +
             '（只有一步的小改就落一条；别记实现步骤）'
         );
-    if (state.batchWaiting)
+    if (state.waiting.length > 0)
         return (
-            `当前批${state.activeId === null ? '' : `（批 ${state.activeId}）`}的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；` +
-            '还有没收的批注就先按它改完（`batch({ action: "reply" })` 盖章）。没有 active 批才能开下一批'
+            `批 ${state.waiting.join('、')} 的需求都标成 done 了 —— 在正文里跟人说一句「批 N 等你验收」（验收是人点一下）；` +
+            '还有没收的批注就先按它改完（`batch({ action: "reply" })` 盖章）'
         );
-    if (state.activeOpen > 0)
+    if (state.openCount > 0)
         return (
-            `当前进行中的批${state.activeId === null ? '' : ` ${state.activeId}`} 还有 ${String(state.activeOpen)} 条需求是 open：` +
+            `进行中的批（${state.inProgress.join('、')}）还有 ${String(state.openCount)} 条需求是 open：` +
             '**需求勾选只有你能做（人的界面没有打勾按钮，人只写意见 + 点验收）** —— ' +
             '每做完一条立刻 `requirement_upsert` 标 `status: "done"`（可一次多条）；全批都标 done 才说「批 N 等你验收」'
-        );
-    if (state.noActive)
-        return (
-            '有准备批（prep）但**没有进行中的批**：挑一批用 `batch` 把状态改成 active 再动手；' +
-            '需求都在批里（见 `vars.batches`），别自己另起一份'
         );
     if (state.humanSince)
         return (

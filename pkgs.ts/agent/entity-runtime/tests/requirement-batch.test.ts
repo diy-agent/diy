@@ -37,22 +37,48 @@ function seedRequirements(store: Store, taskId: string, count: number, status: '
 }
 
 describe('批次（work_batches）', () => {
-    it('开批默认 prep（准备批可多条）；显式 active 才成为当前批；同一任务第二条 active 被拒', () => {
+    it('开批：状态按内容派生（无需求 = not_started / 有 open 需求 = in_progress）；多条批可同时进行中（不再唯一）', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
-        const prep = store.saveBatch({ taskId, title: '准备批', requirements: [u1!] });
-        expect(prep.status).toBe('prep');
-        expect(store.activeBatchOf(taskId)).toBeUndefined();
-        const prep2 = store.saveBatch({ taskId, title: '准备批二', requirements: [u2!] });
-        expect(prep2.status).toBe('prep');
-        expect(prep2.id).toBe('2');
+        const empty = store.saveBatch({ taskId, title: '空批' });
+        expect(empty.status).toBe('not_started');
+        const first = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
+        expect(first.status).toBe('in_progress');
+        const second = store.saveBatch({ taskId, title: '二批', requirements: [u2!, u1!] });
+        expect(second.id).toBe('3');
+        expect(second.status).toBe('in_progress');
+        expect(second.requirements).toEqual([u2, u1]);
+        // 两条批同时 in_progress：没有「唯一 active」的索引 / 校验
+        expect(store.listBatches(taskId).filter((b) => b.status === 'in_progress')).toHaveLength(2);
+    });
 
-        const active = store.saveBatch({ taskId, title: '开始做', requirements: [u2!, u1!], status: 'active' });
-        expect(active.id).toBe('3');
-        expect(active.requirements).toEqual([u2, u1]);
-        expect(store.activeBatchOf(taskId)?.id).toBe('3');
-        expect(() => store.saveBatch({ taskId, title: '第二批', status: 'active' })).toThrow(/已经有当前批次/);
+    it('派生状态：需求全 done → awaiting_accept；改回 open → in_progress；验收后 closed', () => {
+        const store = setup();
+        const taskId = 'task:1';
+        const [u1] = seedRequirements(store, taskId, 1);
+        const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
+        expect(batch.status).toBe('in_progress');
+        store.saveRequirement({ taskId, id: u1!, requirement: '需求 1', status: 'done' });
+        expect(store.batchOf(taskId, batch.id)?.status).toBe('awaiting_accept');
+        store.saveRequirement({ taskId, id: u1!, requirement: '需求 1', status: 'open' });
+        expect(store.batchOf(taskId, batch.id)?.status).toBe('in_progress');
+        store.saveRequirement({ taskId, id: u1!, requirement: '需求 1', status: 'done' });
+        const accepted = store.acceptBatch(taskId, batch.id);
+        expect(accepted.batch.status).toBe('closed');
+    });
+
+    it('updatedAt：写批 / 批内需求变更都往前走（「最近在做」的排序依据）', async () => {
+        const store = setup();
+        const taskId = 'task:1';
+        const [u1] = seedRequirements(store, taskId, 1);
+        const before = Date.now();
+        const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
+        expect(batch.updatedAt).toBeGreaterThanOrEqual(before);
+        const stamp = batch.updatedAt;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        store.saveRequirement({ taskId, id: u1!, requirement: '需求 1', status: 'done' });
+        expect(store.batchOf(taskId, batch.id)?.updatedAt).toBeGreaterThan(stamp);
     });
 
     it('requirements 引用不存在的 requirement 直接报错（不落一条脏引用）', () => {
@@ -98,12 +124,13 @@ describe('批次（work_batches）', () => {
         expect(result.batch.closedAt).not.toBeNull();
     });
 
-    it('验收：active 批也走同一道闸（无 active 时可传 batch id）', () => {
+    it('验收：任何未关闭的批都走同一道闸；没有 batchId 直接报错（没有「当前批」了）', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
-        store.saveBatch({ taskId, title: '进行中', requirements: [u1!], status: 'active' });
-        const result = store.acceptBatch(taskId);
+        const batch = store.saveBatch({ taskId, title: '进行中', requirements: [u1!] });
+        expect(() => store.acceptBatch(taskId)).toThrow(/要给 batch/);
+        const result = store.acceptBatch(taskId, batch.id);
         expect(result.closed).toEqual([u1]);
         expect(result.batch.status).toBe('closed');
     });
@@ -112,11 +139,11 @@ describe('批次（work_batches）', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
-        store.saveBatch({ taskId, title: '一批', requirements: [u1!], status: 'active' });
-        store.annotateBatchNote(taskId, '文件名不对');
-        expect(() => store.acceptBatch(taskId)).toThrow(/批注/);
-        store.resolveBatchNote(taskId, 'n1');
-        const result = store.acceptBatch(taskId);
+        const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
+        store.annotateBatchNote(taskId, '文件名不对', batch.id);
+        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/批注/);
+        store.resolveBatchNote(taskId, 'n1', batch.id);
+        const result = store.acceptBatch(taskId, batch.id);
         expect(result.closed).toEqual([u1]);
     });
 
@@ -124,12 +151,12 @@ describe('批次（work_batches）', () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
-        store.saveBatch({ taskId, title: '一批', requirements: [u1!, u2!], status: 'active' });
-        const after = store.dropBatchRequirement(taskId, u1!);
+        const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!, u2!] });
+        const after = store.dropBatchRequirement(taskId, u1!, batch.id);
         expect(after.requirements).toEqual([u2]);
         expect(store.requirementOf(taskId, u1!)?.status).toBe('open');
-        expect(store.activeBatchOf(taskId)?.requirements).toEqual([u2]);
-        expect(() => store.dropBatchRequirement(taskId, u1!)).toThrow(/不在批/);
+        expect(store.batchOf(taskId, batch.id)?.requirements).toEqual([u2]);
+        expect(() => store.dropBatchRequirement(taskId, u1!, batch.id)).toThrow(/不在批/);
     });
 
     it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）；留档表也已被 132 删除', () => {

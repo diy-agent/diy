@@ -76,12 +76,15 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
             spec: taskChat(),
             store,
             cwd: tmpdir(),
-            // 三次模型调用：建一条需求 → 记一条日志 → 收尾
+            // 四次模型调用：建批 → 建一条需求（2026-12-20 起建批与需求分开）→ 记一条日志 → 收尾
             mockStream: (call) => {
                 if (call === 0) {
-                    return toolCall('c1', 'requirement_upsert', { items: [{ requirement: '把投递关掉' }] });
+                    return toolCall('c0', 'batch', { action: 'create', title: '投递' });
                 }
                 if (call === 1) {
+                    return toolCall('c1', 'requirement_upsert', { batch: '1', items: [{ requirement: '把投递关掉' }] });
+                }
+                if (call === 2) {
                     return toolCall('c2', 'journal', { kind: 'decision', text: '定了：账本不再投递' });
                 }
                 return sayAndStop('收到');

@@ -2,7 +2,7 @@
 //
 // 用户 2026-12-16 裁（批次为中心）：
 //   · `requirement_*` → `requirement_*`（`requirement_upsert` 合并 add/update，一次多条）；
-//   · 需求必属某一批：没给 batch 就自动开一批（准备批 prep）；
+//   · 需求必属某一批；2026-12-20 用户裁：**不再自动建批** —— 新建需求必须给 `batch`（先 batch create）；
 //   · 状态三态：open（没做完）/ done（**bot 标注完成**）/ closed（**人验收**，bot 不能标）。
 //
 // 只测工具层契约：id 分配、字段边界、状态推进、事件落点。board 推导在 `requirements.test.ts`。
@@ -48,7 +48,12 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
         modelKey: 'm',
     });
     const tools = buildWorkTools({ requirements: { store, taskId, ...extra } });
-    return { store, tools };
+    /** 建一批（2026-12-20 起建批与需求分开）并返回批号 */
+    const createBatch = async (title = '一批'): Promise<string> => {
+        const out = (await toolOf(tools, 'batch').execute({ action: 'create', title })) as { id: string };
+        return out.id;
+    };
+    return { store, tools, createBatch };
 }
 
 describe('requirement 工具面', () => {
@@ -65,46 +70,50 @@ describe('requirement 工具面', () => {
         expect(names.sort()).toEqual(['batch', 'requirement_drop', 'requirement_get', 'requirement_list', 'requirement_upsert']);
     });
 
-    it('requirement_upsert：一次落多条；**没给批 id 就自动开一批准备批**', async () => {
-        const { store, tools } = setup();
+    it('requirement_upsert：一次落多条进指定批；**不给 batch 新建直接报错**（不再自动建批）', async () => {
+        const { store, tools, createBatch } = setup();
+        await expect(toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: '没批' }] })).rejects.toThrow(
+            /新建需求要给 batch/,
+        );
+        expect(store.listBatches('t1')).toHaveLength(0);
+
+        const batchId = await createBatch('同批');
         const out = (await toolOf(tools, 'requirement_upsert').execute({
-            items: [
-                { requirement: '同批第一条' },
-                { requirement: '同批第二条' },
-            ],
+            batch: batchId,
+            items: [{ requirement: '同批第一条' }, { requirement: '同批第二条' }],
         })) as {
             items: Array<{ id: string; number: number; status: string; batch: string | null }>;
-            batch?: { id: string; status: string };
             batchId?: string;
         };
         expect(out.items.map((item) => [item.id, item.number, item.status])).toEqual([
             ['u1', 1, 'open'],
             ['u2', 2, 'open'],
         ]);
-        expect(out.batch).toMatchObject({ id: '1', status: 'prep' });
-        expect(out.batchId).toBe('1');
+        expect(out.batchId).toBe(batchId);
         // 所有需求都进了这一批
-        expect(out.items.every((item) => item.batch === '1')).toBe(true);
-        expect(store.batchOf('t1', '1')?.requirements).toEqual(['u1', 'u2']);
+        expect(out.items.every((item) => item.batch === batchId)).toBe(true);
+        expect(store.batchOf('t1', batchId)?.requirements).toEqual(['u1', 'u2']);
     });
 
     it('requirement_upsert 带 batch：把新需求加进那一批；不存在的批报错', async () => {
-        const { store, tools } = setup();
-        await toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: 'A' }] });
+        const { store, tools, createBatch } = setup();
+        const batchId = await createBatch('一批');
+        await toolOf(tools, 'requirement_upsert').execute({ batch: batchId, items: [{ requirement: 'A' }] });
         const out = (await toolOf(tools, 'requirement_upsert').execute({
-            batch: '1',
+            batch: batchId,
             items: [{ requirement: 'B' }],
         })) as { items: Array<{ id: string; batch: string | null }> };
-        expect(out.items[0]).toMatchObject({ id: 'u2', batch: '1' });
-        expect(store.batchOf('t1', '1')?.requirements).toEqual(['u1', 'u2']);
+        expect(out.items[0]).toMatchObject({ id: 'u2', batch: batchId });
+        expect(store.batchOf('t1', batchId)?.requirements).toEqual(['u1', 'u2']);
         await expect(
             toolOf(tools, 'requirement_upsert').execute({ batch: '99', items: [{ requirement: 'C' }] }),
         ).rejects.toThrow(/批次不存在/);
     });
 
-    it('requirement_upsert 改已有：requirement 改口径 / status 标 done；不能标 closed', async () => {
-        const { store, tools } = setup();
-        await toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: '旧口径' }] });
+    it('requirement_upsert 改已有：requirement 改口径 / status 标 done（可省 batch）；不能标 closed', async () => {
+        const { store, tools, createBatch } = setup();
+        const batchId = await createBatch('一批');
+        await toolOf(tools, 'requirement_upsert').execute({ batch: batchId, items: [{ requirement: '旧口径' }] });
         const changed = (await toolOf(tools, 'requirement_upsert').execute({
             items: [{ id: 'u1', requirement: '新口径' }],
         })) as { items: Array<{ id: string; requirement: string; status: string }> };
@@ -115,6 +124,8 @@ describe('requirement 工具面', () => {
         })) as { items: Array<{ id: string; status: string }> };
         expect(done.items[0]?.status).toBe('done');
         expect(store.requirementOf('t1', 'u1')?.status).toBe('done');
+        // 标 done 之后批的派生状态变成待验收
+        expect(store.batchOf('t1', batchId)?.status).toBe('awaiting_accept');
 
         await expect(
             toolOf(tools, 'requirement_upsert').execute({ items: [{ id: 'u1', status: 'closed' }] }),
@@ -134,8 +145,9 @@ describe('requirement 工具面', () => {
     });
 
     it('自动盖「来自哪句话」（宿主给的触发消息），模型不用也不能填', async () => {
-        const { tools } = setup('t1', { sourceOf: () => 'u-mwwtvgiy-7' });
-        await toolOf(tools, 'requirement_upsert').execute({ items: [{ requirement: '导出可用' }] });
+        const { tools, createBatch } = setup('t1', { sourceOf: () => 'u-mwwtvgiy-7' });
+        const batchId = await createBatch('一批');
+        await toolOf(tools, 'requirement_upsert').execute({ batch: batchId, items: [{ requirement: '导出可用' }] });
         const got = (await toolOf(tools, 'requirement_get').execute({ ids: ['u1'] })) as {
             items: Array<{ source?: string }>;
         };
@@ -143,30 +155,34 @@ describe('requirement 工具面', () => {
     });
 
     it('requirement_get：一次多条 / 按批取整批（带批摘要）', async () => {
-        const { tools } = setup();
+        const { tools, createBatch } = setup();
+        const batchId = await createBatch('一批');
         await toolOf(tools, 'requirement_upsert').execute({
+            batch: batchId,
             items: [{ requirement: 'A' }, { requirement: 'B' }],
         });
         const byIds = (await toolOf(tools, 'requirement_get').execute({ ids: ['u1', 'u2'] })) as {
             items: Array<{ id: string; batch: string | null }>;
         };
         expect(byIds.items.map((item) => item.id)).toEqual(['u1', 'u2']);
-        expect(byIds.items[0]?.batch).toBe('1');
+        expect(byIds.items[0]?.batch).toBe(batchId);
 
-        const byBatch = (await toolOf(tools, 'requirement_get').execute({ batch: '1' })) as {
+        const byBatch = (await toolOf(tools, 'requirement_get').execute({ batch: batchId })) as {
             items: Array<{ id: string }>;
             batch: { id: string; status: string };
         };
         expect(byBatch.items.map((item) => item.id)).toEqual(['u1', 'u2']);
-        expect(byBatch.batch).toMatchObject({ id: '1', status: 'prep' });
+        expect(byBatch.batch).toMatchObject({ id: batchId, status: 'in_progress' });
 
         await expect(toolOf(tools, 'requirement_get').execute({})).rejects.toThrow(/ids 或 batch/);
         await expect(toolOf(tools, 'requirement_get').execute({ ids: ['nope'] })).rejects.toThrow(/需求不存在/);
     });
 
     it('requirement_list：全账本 / 按批 / 按状态，带 counts', async () => {
-        const { tools } = setup();
+        const { tools, createBatch } = setup();
+        const batchId = await createBatch('一批');
         await toolOf(tools, 'requirement_upsert').execute({
+            batch: batchId,
             items: [{ requirement: 'A' }, { requirement: 'B' }],
         });
         await toolOf(tools, 'requirement_upsert').execute({ items: [{ id: 'u1', status: 'done' }] });
@@ -183,8 +199,10 @@ describe('requirement 工具面', () => {
     });
 
     it('requirement_drop：一次多条真删、从所在批移走，并落 journal（原因留痕）', async () => {
-        const { store, tools } = setup();
+        const { store, tools, createBatch } = setup();
+        const batchId = await createBatch('一批');
         await toolOf(tools, 'requirement_upsert').execute({
+            batch: batchId,
             items: [{ requirement: 'A' }, { requirement: 'B' }, { requirement: 'C' }],
         });
         const dropped = (await toolOf(tools, 'requirement_drop').execute({
@@ -193,7 +211,7 @@ describe('requirement 工具面', () => {
         })) as { dropped: string[] };
         expect(dropped.dropped).toEqual(['u1', 'u3']);
         expect(store.listRequirements('t1').map((requirement) => requirement.id)).toEqual(['u2']);
-        expect(store.batchOf('t1', '1')?.requirements).toEqual(['u2']);
+        expect(store.batchOf('t1', batchId)?.requirements).toEqual(['u2']);
         const entry = store.journalOf('t1').find((line) => line.text.includes('取消需求'));
         expect(entry?.text).toContain('这两条不需要了');
     });
@@ -207,7 +225,7 @@ describe('帮助文字', () => {
         for (const text of [upsert, batch]) {
             expect(text).toContain('账本怎么用（批次为中心）');
             expect(text).toContain('requirement_upsert');
-            expect(text).toContain('batch({ action: "start"');
+            expect(text).toContain('batch({ action: "create"');
         }
     });
 

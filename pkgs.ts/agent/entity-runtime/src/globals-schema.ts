@@ -311,15 +311,18 @@ export const AssembleGlobalsSchema = z.object({
     /**
      * **未完成批次**（2026-12-16 用户裁：以批次为中心）：map，key = 批号。
      *
-     * 只列未收的批（prep / active）—— 每个批是一个动态单元（`batches['1']`），
-     * 改哪批发哪一条增量。全量（含已收）用批次 API 查。
+     * 只列未收的批（状态按内容派生：not_started / in_progress / awaiting_accept）——
+     * 每个批是一个动态单元（`batches['1']`），改哪批发哪一条增量。全量（含已收）用批次 API 查；
+     * 2026-12-20 起可多条批同时进行中（没有唯一 active）。
      */
     batches: z
         .record(
             z.string().describe('批号（`1` / `2`…，人话里叫「批 2」）'),
             z.object({
                 title: z.string().describe('这批的一句话'),
-                status: z.enum(['prep', 'active']).describe('准备（未开始）/ 进行中'),
+                status: z
+                    .enum(['not_started', 'in_progress', 'awaiting_accept'])
+                    .describe('派生：未开始 / 进行中（还有 open 需求）/ 待验收（需求全 done）'),
                 requirements: z
                     .array(
                         z.object({
@@ -365,7 +368,7 @@ export const AssembleGlobalsSchema = z.object({
             }),
         )
         .optional()
-        .describe('未完成批次（prep / active）按批号成 map —— 需求都在批里；已收的批不在上下文里'),
+        .describe('未关闭批次按批号成 map（状态派生）—— 需求都在批里；已收的批不在上下文里'),
     /** 账本汇总（2026-12-16）：条数 + 提醒 hint（全量需求在 `batches` 里） */
     requirements: z
         .object({

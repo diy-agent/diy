@@ -333,9 +333,19 @@ function NeedEditor({
     );
 }
 
+/** 派生状态的文案（2026-12-20：状态按内容派生，不再有 prep / active 手工二态） */
+const STATUS_LABEL: Record<RequirementBatchView['status'], string> = {
+    not_started: '未开始',
+    in_progress: '进行中',
+    awaiting_accept: '待验收',
+    closed: '已收',
+};
+
 export interface BatchCardProps {
     batch: RequirementBatchView;
     requirements: readonly RequirementItem[];
+    /** 最近活动的批（「最近在做」焦点标记；自动派生，不排他） */
+    recent?: boolean;
     /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
     expanded: ReadonlySet<string>;
     onToggleRequirement: (id: string) => void;
@@ -346,9 +356,9 @@ export interface BatchCardProps {
     onSaveRequirement: (requirementId: string, text: string) => Promise<boolean>;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
-    /** 取消这批（prep / active 都能取消；成员不动） */
+    /** 取消这批（未关闭的批都能取消；成员不动） */
     onClose: () => void;
-    /** 恢复取消的批（closed → prep） */
+    /** 恢复取消的批（重新打开） */
     onRestore: () => void;
     /** 写一条批注（对整批） */
     onAnnotate: (text: string) => Promise<boolean>;
@@ -362,13 +372,14 @@ export interface BatchCardProps {
  * 一张批次卡（准备 / 进行中）。
  *
  * 层次：画布 `background` + 列表底 `muted` → 卡片 `card` + 描边。
- * 「当前批（active）」用更强的描边与底（`border-foreground/25`）强调；准备批是普通描边。
+ * 「待验收」的批用更强的描边与底（`border-foreground/25`）强调（它等人点验收）；其他是普通描边。
  * 「验收」按钮是这一批唯一一顆需要被看见的动作 —— 用 outline + 更重的层级（`border-foreground/30 bg-foreground/10`），
  * **不上任何颜色**（DESIGN §1.5：列表里不许填色）。
  */
 export function BatchCard({
     batch,
     requirements,
+    recent = false,
     expanded,
     onToggleRequirement,
     editingRequirement,
@@ -387,9 +398,11 @@ export function BatchCard({
     const notes = batch.notes ?? [];
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
-    const active = batch.status === 'active';
     const isClosed = batch.status === 'closed';
-    // prep / active 都能验收（未激活的批也能审）；closed 不显示验收
+    // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
+    const emphasized = batch.status === 'awaiting_accept';
+    const active = batch.status === 'in_progress' || emphasized;
+    // 未关闭的批都能验收（看需求是否全 done + 批注收没收）；closed 不显示验收
     const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
     const [recordsOpen, setRecordsOpen] = React.useState(false);
@@ -400,7 +413,7 @@ export function BatchCard({
             data-batch-id={batch.id}
             data-batch-status={batch.status}
             className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-2 py-2 ${
-                active ? 'border-foreground/25 shadow-sm' : 'border-border'
+                emphasized ? 'border-foreground/25 shadow-sm' : 'border-border'
             }`}
         >
             {/* 标题行：批号 + 状态 + （历史）收于时间 + 动作；历史批用同一张卡（2026-12-16 用户：同构） */}
@@ -414,8 +427,13 @@ export function BatchCard({
                         active ? 'bg-foreground/10 text-foreground' : 'bg-muted text-muted-foreground'
                     }`}
                 >
-                    {active ? '进行中' : isClosed ? '已收' : '准备'}
+                    {STATUS_LABEL[batch.status]}
                 </span>
+                {recent && (
+                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground" title="最近有活动（需求更新 / 写盘）的批">
+                        最近在做
+                    </span>
+                )}
                 {isClosed && closedAt !== '' && (
                     <span className="shrink-0 text-muted-foreground">{`收于 ${closedAt}`}</span>
                 )}
@@ -447,7 +465,7 @@ export function BatchCard({
                             variant="outline"
                             size="xs"
                             onClick={onRestore}
-                            title="恢复这批（回到准备批；成员原样还在）"
+                            title="恢复这批（重新打开；成员原样还在）"
                             className="shrink-0 text-muted-foreground"
                         >
                             恢复

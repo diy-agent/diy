@@ -82,7 +82,7 @@ function fixture(): Env {
             {
                 id: '1',
                 title: '一批',
-                status: 'active',
+                status: 'in_progress',
                 requirements: ['u1'],
                 plan: '',
                 todos: [],

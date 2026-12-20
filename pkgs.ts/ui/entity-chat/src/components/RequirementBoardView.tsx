@@ -150,10 +150,18 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const requirements = board?.rows ?? [];
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
-    // 批次分三组：active 在最上（当前批）、准备批 prep 其次、已收的折叠在底部历史
-    const activeBatches = batches.filter((batch) => batch.status === 'active');
-    const prepBatches = batches.filter((batch) => batch.status === 'prep');
-    const closedBatches = batches.filter((batch) => batch.status === 'closed').slice().reverse();
+    // 2026-12-20：状态按内容派生 —— 未关闭的批按「最近活动」（updatedAt）倒序排，
+    // 第一条标「最近在做」（自动派生的焦点，不排他）；待验收 / 进行中可多条并行；
+    // 已收的按收批时间倒序、折叠在底部历史。
+    const openBatches = batches
+        .filter((batch) => batch.status !== 'closed')
+        .slice()
+        .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const recentId = openBatches.length > 0 ? openBatches[0]!.id : undefined;
+    const closedBatches = batches
+        .filter((batch) => batch.status === 'closed')
+        .slice()
+        .sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
     const orphans = requirements.filter((requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id));
@@ -239,12 +247,13 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
-                        {/* 当前批（active） → 准备批（prep）；验收/意见都在各自的批次卡上（不再另画横幅） */}
+                        {/* 未关闭的批（按最近活动倒序、最近在做置顶）；验收/意见都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
-                            {[...activeBatches, ...prepBatches].map((batch) => (
+                            {openBatches.map((batch) => (
                                 <BatchCard
                                     key={batch.id}
                                     batch={batch}
+                                    recent={batch.id === recentId}
                                     requirements={requirements}
                                     expanded={expanded}
                                     onToggleRequirement={toggleExpanded}
