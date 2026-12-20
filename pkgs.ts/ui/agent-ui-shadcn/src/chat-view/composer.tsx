@@ -8,12 +8,12 @@ import * as React from 'react';
 
 import { Paperclip, Plus, Send, Sparkles, Square } from 'lucide-react';
 
+import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import {
     completeMention,
     filterMentionCandidates,
     mentionQuery,
     moveActive,
-    type AttachmentRef,
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
@@ -23,7 +23,7 @@ import {
     InputGroupButton,
 } from '@diy-agent/ui-shadcn';
 
-import { AttachmentsRow as SharedAttachmentsRow } from '../attachments';
+import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '../attachments';
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
 import { slashTriggerOf } from '../slash-trigger';
@@ -139,14 +139,14 @@ export function MentionMenu({
 }
 
 export interface ChatComposerAttachments {
-    readonly items: readonly { readonly ref: AttachmentRef; readonly preview?: string; readonly name: string }[];
+    readonly items: readonly PendingAttachment[];
     readonly supported: boolean;
     readonly busy: boolean;
     readonly error: string | undefined;
     addFiles(files: readonly File[]): void;
-    remove(ref: AttachmentRef): void;
+    remove(ref: AgentAttachmentRef): void;
     clear(): void;
-    refs: readonly AttachmentRef[] | undefined;
+    refs: readonly AgentAttachmentRef[] | undefined;
     warn(message: string): void;
 }
 
@@ -173,7 +173,7 @@ export interface ChatViewComposerProps {
     attachments: ChatComposerAttachments;
     noVision?: boolean;
     placeholder: string;
-    send(text: string, attachments?: readonly AttachmentRef[]): Promise<void>;
+    send(text: string, attachments?: readonly AgentAttachmentRef[]): Promise<void>;
     cancel(): void;
     /** 输入草稿变化时上报当前 @ 了谁（宿主接线到 diy2 composerMentions） */
     reportMentions?: (text: string) => void;
@@ -427,8 +427,8 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             {above}
             {/* 待发附件与提示：放在输入框**上方** —— 与「刚贴进来」的动作最近 */}
             <SharedAttachmentsRow
-                items={attachments.items as unknown as Parameters<typeof SharedAttachmentsRow>[0]['items']}
-                onRemove={(ref) => attachments.remove(ref as unknown as AttachmentRef)}
+                items={attachments.items}
+                onRemove={(ref) => attachments.remove(ref)}
                 busy={attachments.busy}
             />
             {noVision && (

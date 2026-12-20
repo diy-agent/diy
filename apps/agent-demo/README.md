@@ -14,9 +14,13 @@
   - 工作目录（按 agent 隔离）：`DEMO_WORKDIR`（缺省 `run/agent-demo/workspace`）/
     `DEMO_WORKDIR_REVIEWER`（缺省 `run/agent-demo/workspace-reviewer`）
   - 线程级上下文：`contextSession` 按（agent, threadId）各一份（不再是模块级全局共享）；每线程独立的
-    YAML 信封与步间增量
+    YAML 信封与步间增量。`contextSessions` 是**进程内运行时缓存**（不是持久化状态）：不随 `DEMO_STORE=file`
+    落盘，重启后按线程重建（demo 的 section `value()` 全现算，重建值相同，丢的只是步间 diff 基准）；
+    宿主有可变 section 时才需要自行持久化
   - threadId 约定 `<agentId>/<会话名>`（无前缀 = `default`）：前缀决定 agent 归属（不认识的前缀 → 400），
-    请求里的 `agentId` 必须与之一致（缺省补齐，不一致 400）
+    请求里的 `agentId` 必须与之一致（缺省补齐，不一致 400）。**这个前缀只是 demo 自己的约定，不是组件 API 契约**：
+    `AgentProvider` / 共享 chat-view 把 `threadId` 当作不透明的会话键，`agentId` 是独立参数；前缀解析与校验
+    （`agentDefOfThread`）只在 server.ts 的 demo 域里，接入方可以自己定 threadId 规则
   - 同一 threadId 单写者：已有轮在跑时再发 `user.message` 会被拒绝（等它结束或先 `run.cancel`）
   - 工具：`read` / `write` / `edit`（`@diy-agent/tools` 的 `buildTools`）+ `bash`/`pwsh`（`makeShellTool`）+ `now` / `echo`
   - 系统提示带 A2UI 1.0 围栏说明（`a2ui` / `a2ui-express` / `mermaid`）

@@ -1,13 +1,10 @@
 // AttachmentsRow —— 薄适配层：缩略图行已搬到 `@diy-agent/agent-ui-shadcn`（批 18 / u58）。
-// 保留原有 props 形状（ref 是 diy2 的 AttachmentRef）给旧面用。
+// 批 23 / u77：类型直接沿用共享层（`AgentAttachmentRef`），不再用 `as unknown as` 搬来搬去。
 
 import type { ReactElement } from 'react';
 
-import {
-    AttachmentsRow as SharedAttachmentsRow,
-    type PendingAttachment as SharedPendingAttachment,
-} from '@diy-agent/agent-ui-shadcn';
-import type { AttachmentRef } from '@diy-agent/chat-core';
+import { AttachmentsRow as SharedAttachmentsRow } from '@diy-agent/agent-ui-shadcn';
+import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 
 import type { PendingAttachment } from './useComposerAttachments';
 
@@ -17,13 +14,13 @@ export function AttachmentsRow({
     busy,
 }: {
     items: readonly PendingAttachment[];
-    onRemove: (ref: AttachmentRef) => void;
+    onRemove: (ref: AgentAttachmentRef) => void;
     busy?: boolean;
 }): ReactElement | null {
     return (
         <SharedAttachmentsRow
-            items={items as unknown as readonly SharedPendingAttachment[]}
-            onRemove={(ref) => onRemove(ref as unknown as AttachmentRef)}
+            items={items}
+            onRemove={onRemove}
             {...(busy === undefined ? {} : { busy })}
         />
     );

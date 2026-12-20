@@ -27,7 +27,6 @@ import {
     SkillList,
     agentSnapshotToTimeline,
     useComposerAttachments,
-    type ChatComposerAttachments,
     type ChatViewPorts,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
@@ -55,18 +54,14 @@ const DEMO_MENTIONS = [
 ] as const;
 
 /** 运行中状态行：共享组件 + demo 会话状态的 progress 事实（retry 事件 runtime 暂不发） */
-function DemoLiveStatusLine(props: {
-    entry: Parameters<NonNullable<ChatViewPorts['LiveStatusLine']>>[0]['entry'];
-    chatId: string;
-    name?: string;
-    onStopBot?: (botId: string) => void;
-}): React.JSX.Element {
+type LiveStatusLineProps = React.ComponentProps<NonNullable<ChatViewPorts['LiveStatusLine']>>;
+function DemoLiveStatusLine(props: LiveStatusLineProps): React.JSX.Element {
     const { conversation } = useAgentContext();
     const progress = conversation.progress;
     return (
         <SharedLiveStatusLine
             {...props}
-            {...(progress === undefined ? {} : { progress: progress as never })}
+            {...(progress === undefined ? {} : { progress })}
         />
     );
 }
@@ -79,8 +74,8 @@ const DEMO_PORTS: ChatViewPorts = {
     ),
     MessageAttachments: ({ refs, read, onOpenImage }) => (
         <ShadcnMessageAttachments
-            refs={refs as never}
-            {...(read === undefined ? {} : { read: read as never })}
+            {...(refs === undefined ? {} : { refs })}
+            {...(read === undefined ? {} : { read })}
             {...(onOpenImage === undefined ? {} : { onOpenImage })}
         />
     ),
@@ -98,6 +93,7 @@ function ChatWorkspace(): React.JSX.Element {
     const { items, running, liveTurn, contextUsage, compact, model, models, skills, context, state } = useAgent();
     const agentContext = useAgentContext();
     const [compacting, setCompacting] = useState(false);
+    const [compactError, setCompactError] = useState<string | undefined>(undefined);
     const [keepTurns, setKeepTurns] = useState(2);
     const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
     const [mentioned, setMentioned] = useState<readonly string[]>([]);
@@ -121,12 +117,16 @@ function ChatWorkspace(): React.JSX.Element {
     const efforts = selectedModel?.efforts ?? [];
     const onRunCompact = async (): Promise<void> => {
         setCompacting(true);
+        setCompactError(undefined);
         try {
             if (ctxTab === 'reset') {
                 await compact({ reset: true });
             } else {
                 await compact({ keepTurns, ...(ctxTab === 'summary' ? { summarize: true } : {}) });
             }
+        } catch (error) {
+            // 压缩失败不能变成 unhandled rejection：界面可见地报出来，compacting 照样复位
+            setCompactError(error instanceof Error ? error.message : String(error));
         } finally {
             setCompacting(false);
         }
@@ -175,6 +175,11 @@ function ChatWorkspace(): React.JSX.Element {
                     className="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                 >
                     发给：{mentioned.join('、')}
+                </span>
+            ) : null}
+            {compactError !== undefined ? (
+                <span className="text-xs text-destructive" data-compact-error>
+                    压缩失败：{compactError}
                 </span>
             ) : null}
             <CompactPanel
@@ -267,9 +272,9 @@ function ChatWorkspace(): React.JSX.Element {
                     draft,
                     skills,
                     mentionCandidates: DEMO_MENTIONS,
-                    attachments: attachments as unknown as ChatComposerAttachments,
+                    attachments,
                     placeholder: '问点什么…（试试「现在几点」/「echo 你好」/「/skill:demo 介绍一下」/「画个卡片」）',
-                    send: (text, refs) => agentContext.send(text, refs as never),
+                    send: (text, refs) => agentContext.send(text, refs),
                     cancel: () => {
                         void agentContext.stop();
                     },
