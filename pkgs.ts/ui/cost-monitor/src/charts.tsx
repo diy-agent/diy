@@ -135,17 +135,30 @@ function nearestRow(
 
 export interface HoverInfo {
     readonly row: CostRow;
-    readonly clientX: number;
-    readonly clientY: number;
+    /** 相对图表容器左上角的坐标（含 tooltip 偏移）；在 pointer 事件里预计算，渲染期不读 DOM / ref */
+    readonly left: number;
+    readonly top: number;
 }
 
-/** 浮动 tooltip（图表内的点在 overlay 下，用 React 的 div 画；fixed 定位跟视口坐标，不读容器 ref） */
+/** pointer 事件里把视口坐标换算成容器内坐标（+ 12 / - 12 避开指针） */
+function hoverPosOf(
+    host: HTMLDivElement | null,
+    clientX: number,
+    clientY: number,
+): { left: number; top: number } {
+    const rect = host?.getBoundingClientRect();
+    return rect === undefined
+        ? { left: clientX, top: clientY }
+        : { left: clientX - rect.left + 12, top: clientY - rect.top - 12 };
+}
+
+/** 浮动 tooltip（图表内的点在 overlay 下，用 React 的 div 画；容器内 absolute 定位，不受祖先 translate 影响） */
 function HoverTip({ info }: { info: HoverInfo | null }): React.ReactNode {
     if (info === null) return null;
     return (
         <div
-            className="pointer-events-none fixed z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-            style={{ left: info.clientX + 12, top: info.clientY - 12 }}
+            className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+            style={{ left: info.left, top: info.top }}
             role="tooltip"
         >
             <div className="tabular-nums">
@@ -318,7 +331,8 @@ export function TimeChart({
         if (drag === null) {
             // hover 最近点
             const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.at);
-            setHover(hit === null ? null : { row: hit, clientX: e.clientX, clientY: e.clientY });
+            const pos = hoverPosOf(wrapRef.current, e.clientX, e.clientY);
+            setHover(hit === null ? null : { row: hit, ...pos });
             return;
         }
         if (Math.abs(px - drag.startPx) > 3) drag.moved = true;
@@ -567,7 +581,8 @@ export function ScatterChart({
         const drag = dragRef.current;
         if (drag === null) {
             const hit = nearestRow(rows, geom.xs, geom.ys, px / geom.k + ML, py / geom.k + MT, (r) => r.hitRatio);
-            setHover(hit === null ? null : { row: hit, clientX: e.clientX, clientY: e.clientY });
+            const pos = hoverPosOf(wrapRef.current, e.clientX, e.clientY);
+            setHover(hit === null ? null : { row: hit, ...pos });
             return;
         }
         if (Math.abs(px - drag.x0) > 3 || Math.abs(py - drag.y0) > 3) drag.moved = true;
@@ -663,8 +678,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
     const width = useWidth(wrapRef, 380);
     const [hover, setHover] = React.useState<{
         text: string;
-        clientX: number;
-        clientY: number;
+        left: number;
+        top: number;
     } | null>(null);
     // 右轴 = **归因细分**（新能力分类；2026-12-19 用户）：已知换段按语义拆开
     const agg = React.useMemo(() => aggregateFlowByClass(rows), [rows]);
@@ -766,8 +781,7 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
                         onPointerMove={(e) =>
                             setHover({
                                 text: `${r.l.provider} → ${CLASS_LABEL[r.l.cls]} · ${money(r.l.cost)} · ${String(r.l.n)} 次`,
-                                clientX: e.clientX,
-                                clientY: e.clientY,
+                                ...hoverPosOf(wrapRef.current, e.clientX, e.clientY),
                             })
                         }
                         onPointerLeave={() => setHover(null)}
@@ -847,8 +861,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
             </svg>
             {hover !== null && (
                 <div
-                    className="pointer-events-none fixed z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-                    style={{ left: hover.clientX + 12, top: hover.clientY - 12 }}
+                    className="pointer-events-none absolute z-30 max-w-64 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
+                    style={{ left: hover.left, top: hover.top }}
                 >
                     {hover.text}
                 </div>
