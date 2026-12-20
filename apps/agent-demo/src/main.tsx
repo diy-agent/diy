@@ -11,7 +11,10 @@ import { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { A2uiExpressFence, A2uiJsonFence, MermaidFence } from '@diy-agent/a2ui';
-import { createHttpClient } from '@diy-agent/agent-client';
+import { ChannelClientBinding } from '@diy-agent/rpc';
+import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
+import { createAguiWsClient } from '@diy-agent/agui-compat';
+import { createHttpClient, type AgentClient } from '@diy-agent/agent-client';
 import { AgentProvider, registerFenceRenderer, useAgent, useAgentContext } from '@diy-agent/agent-ui';
 import {
     AgentChatWorkspace,
@@ -315,8 +318,47 @@ function ChatWorkspace(): React.JSX.Element {
     );
 }
 
+/**
+ * `?agui=1`：把 demo 的传输从 HTTP+NDJSON 换成 **AG-UI over WS**（/agui-ws）。
+ *
+ * 惰性建连（第一次 snapshot 才拨号）：AgentProvider 需要一个立即可用的 AgentClient；
+ * 拿到连接后所有调用走 createAguiWsClient（AG-UI/WS），agent-ui 这层代码一行不改。
+ */
+function createAguiClientLazy(path = '/agui-ws'): AgentClient {
+    let pending: Promise<AgentClient> | undefined;
+    const get = (): Promise<AgentClient> => {
+        pending ??= (async () => {
+            const ws = await connectWs(path, { timeoutMs: 10_000 });
+            const binding = new ChannelClientBinding(new WsTransport(ws));
+            return createAguiWsClient({ client: binding });
+        })();
+        return pending;
+    };
+    return {
+        async snapshot(threadId) {
+            return (await get()).snapshot(threadId);
+        },
+        async post(input, onEvent, signal) {
+            return (await get()).post(input, onEvent, signal);
+        },
+        async cancel(threadId) {
+            const ready = await get();
+            if (ready.cancel === undefined) return;
+            await ready.cancel(threadId);
+        },
+    };
+}
+
 function Demo(): React.JSX.Element {
-    const client = useMemo(() => createHttpClient({ baseUrl: '/api/agent' }), []);
+    /** 传输开关：缺省 HTTP+NDJSON；`?agui=1` 切 AG-UI over WS（见 README） */
+    const aguiMode = useMemo(
+        () => new URLSearchParams(window.location.search).get('agui') === '1',
+        [],
+    );
+    const client = useMemo(
+        () => (aguiMode ? createAguiClientLazy() : createHttpClient({ baseUrl: '/api/agent' })),
+        [aguiMode],
+    );
     const [agentId, setAgentId] = useState<string>('default');
     const [threadName, setThreadName] = useState<string>('demo-a');
     /** threadId 约定 `<agentId>/<会话名>`：thread 是会话地址，agent 是执行者 */
@@ -327,7 +369,12 @@ function Demo(): React.JSX.Element {
         // 把内容区越撑越大（实测发送后 3s 就 6 万 px）→ 历史消息被刷到屏幕外。
         <div className="mx-auto flex h-screen max-w-4xl flex-col gap-3 overflow-hidden p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <h1 className="text-lg font-medium">agent 轻量化组件 demo</h1>
+                <h1 className="text-lg font-medium">
+                    agent 轻量化组件 demo
+                    <span className="ml-2 align-middle text-xs font-normal text-muted-foreground" data-transport>
+                        传输：{aguiMode ? 'AG-UI over WS（/agui-ws）' : 'HTTP + NDJSON（/api/agent）'}
+                    </span>
+                </h1>
                 <div className="flex items-center gap-2">
                     <Select
                         items={DEMO_AGENTS.map((agent) => ({ value: agent.id, label: agent.name }))}

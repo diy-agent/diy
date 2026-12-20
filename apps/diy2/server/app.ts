@@ -60,8 +60,6 @@ import { readRawRequest } from './raw-request-log';
 import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { readCostAnalysis } from './cost-analysis';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
-import { createAgentService } from '@diy-agent/agent-runtime';
-import { bridgeAgentRequest } from './agent-bridge';
 import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
 import { maintenanceStatsFromTasks } from './maintenance-stats';
@@ -83,8 +81,6 @@ import { openLog } from './log';
 
 import {
     BotRuntime,
-    createBotRuntimeAgentAdapter,
-    createBotRuntimeAgentStore,
     createJobRegistry,
     createCachedTurnLookup,
     historyGet,
@@ -513,44 +509,6 @@ function scheduleLedgerChange(taskId: string): void {
     }, 30);
     (ledgerChangedTimer as { unref?: () => void }).unref?.();
 }
-
-// ─── 通用 agent 服务（批 18 / u57）────────────────────────────────
-//
-// diy2 聊天与 demo 共用同一条 `createAgentService` 入口（agent-protocol / agent-runtime）：这里只把
-// adapter 换成「按 threadId 找房间的 BotRuntime」（threadId = chatId），tools / 模型 / 域表仍是 diy2
-// 自己的；旧 rpc 通道原样并存。
-const diy2AgentService = createAgentService({
-    basePath: '/api/agent',
-    // 历史快照读 diy2 自己的 chat_entries；append 是 no-op（BotRuntime.say 已经落库）
-    store: createBotRuntimeAgentStore({ resolve: (threadId) => chatOf(threadId) }),
-    agents: {
-        default: {
-            id: 'diy2',
-            author: { id: 'diy2', name: 'diy2', role: 'bot' },
-            run(input) {
-                const actor = chatOf(input.threadId);
-                if (actor === undefined) {
-                    return {
-                        subscribe(observer) {
-                            observer.error?.(new Error(`chat 不存在：${input.threadId}`));
-                            return { unsubscribe: () => {} };
-                        },
-                    };
-                }
-                const subscribe = (listener: (event: ChatEvent) => void): (() => void) =>
-                    attach(input.threadId, (frame) => {
-                        if (frame.kind === 'done' || frame.kind === 'trace') return;
-                        listener(frame);
-                    });
-                return createBotRuntimeAgentAdapter({
-                    runtime: actor,
-                    subscribe,
-                    botId: actor.spec.botId,
-                }).run(input);
-            },
-        },
-    },
-});
 
 // ─── 全局活动（实例级，不属于任何房间）───────────────────────────
 
@@ -1358,12 +1316,6 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
     );
 
     try {
-        // 通用 agent 服务（批 18 / u57）：threadId = chatId；旧 rpc 通道并存
-        if (url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
-            await bridgeAgentRequest(req, res, diy2AgentService.handler);
-            return;
-        }
-
         // GET /api/info —— 实例自报身份（探活判据：`app` + `home`）。端口/pid 都是缓存，
         // 「谁在监听这个端口、用哪个数据根」只有监听者自己答得准（仓库 ##328 同一现场）。
         if (req.method === 'GET' && url.pathname === '/api/info') {
@@ -2521,7 +2473,6 @@ export async function createDiy2App(opts: {
         };
 
         const handlers: Diy2Handlers = {
-            info: async () => info(),
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),

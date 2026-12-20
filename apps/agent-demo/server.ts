@@ -18,8 +18,12 @@ import { staticFileOf } from './static';
 
 import type { ToolSet } from 'ai';
 import { tool } from 'ai';
+import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 
+import { bindAguiWs, createAguiHandler } from '@diy-agent/agui-compat';
+import { ChannelServerBinding } from '@diy-agent/rpc';
+import { WsTransport } from '@diy-agent/rpc/ws';
 import {
     createAgentContext,
     createAgentService,
@@ -163,10 +167,12 @@ function contextSessionOf(def: DemoAgentDef, threadId: string): AgentContextSess
                     help: { type: 'object', desc: '可挂载资源（技能正文等）' },
                     value: () =>
                         Object.fromEntries(
-                            skills.list().map((item) => [
-                                `skill:${item.name}`,
-                                { desc: item.desc, path: item.path ?? '', source: item.source ?? 'custom' },
-                            ]),
+                            skills
+                                .list()
+                                .map((item) => [
+                                    `skill:${item.name}`,
+                                    { desc: item.desc, path: item.path ?? '', source: item.source ?? 'custom' },
+                                ]),
                         ),
                 },
             ],
@@ -230,7 +236,7 @@ const agents = Object.fromEntries(
 
 // 统一服务入口（批 18 / u57）：runtime + handler 用 @diy-agent/agent-runtime 的 createAgentService 一把给；
 // 主 app 聊天将来走同一入口，只换 tools / adapter 配置。
-const { handler: agentHandler } = createAgentService({
+const { handler: agentHandler, runtime: agentRuntime } = createAgentService({
     basePath: '/api/agent',
     store: STORE_KIND === 'file' ? createFileStore({ dir: STORE_DIR }) : createMemoryStore(),
     modelStore: MODEL_STORE_KIND === 'static' ? createStaticModelStore([]) : createFileModelStore(),
@@ -331,6 +337,21 @@ const nodeHandler = createNodeHandler(async (req) => {
     return guarded instanceof Response ? guarded : agentHandler(guarded);
 });
 
+/** AG-UI 1.0 兼容出口（探针）：POST /agui（HTTP+SSE 标准 binding）—— 同一条 runtime，只是多开一条出口 */
+const aguiHandler = createAguiHandler({ runtime: agentRuntime });
+const aguiNodeHandler = createNodeHandler(aguiHandler);
+
+/**
+ * AG-UI over WS 出口（/agui-ws）：在 diy-rpc 的 WS 通道上跑 AG-UI 自定义传输绑定
+ * （`agui.run` serverStream + `agui.snapshot` unary）—— 同一条 runtime，与 /agui、/api/agent 并存。
+ */
+const AGUI_WS_PATH = '/agui-ws';
+const aguiWss = new WebSocketServer({ noServer: true });
+aguiWss.on('connection', (socket: WebSocket) => {
+    const binding = new ChannelServerBinding(new WsTransport(socket));
+    bindAguiWs(binding, { runtime: agentRuntime });
+});
+
 const MIME: Record<string, string> = {
     '.html': 'text/html; charset=utf-8',
     '.js': 'text/javascript; charset=utf-8',
@@ -342,6 +363,10 @@ const MIME: Record<string, string> = {
 const server = createServer((req, res) => {
     void (async () => {
         const url = new URL(req.url ?? '/', 'http://localhost');
+        if (url.pathname === '/agui') {
+            await aguiNodeHandler(req, res);
+            return;
+        }
         if (url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
             await nodeHandler(req, res);
             return;
@@ -369,8 +394,18 @@ const server = createServer((req, res) => {
     });
 });
 
+// WebSocket upgrade：只接 /agui-ws（别的 upgrade 一律断开，不抢别人的连接）
+server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname !== AGUI_WS_PATH) {
+        socket.destroy();
+        return;
+    }
+    aguiWss.handleUpgrade(req, socket, head, (ws) => aguiWss.emit('connection', ws, req));
+});
+
 server.listen(PORT, '127.0.0.1', () => {
     console.log(
-        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；store=${STORE_KIND}${STORE_KIND === 'file' ? `@${STORE_DIR}` : ''}；modelStore=${MODEL_STORE_KIND}；agents=${DEMO_AGENTS.map((def) => `${def.id}@${def.workdir}`).join(' / ')}）`,
+        `[agent-demo] http://127.0.0.1:${String(PORT)}（只依赖 agent-* api 包；store=${STORE_KIND}${STORE_KIND === 'file' ? `@${STORE_DIR}` : ''}；modelStore=${MODEL_STORE_KIND}；agents=${DEMO_AGENTS.map((def) => `${def.id}@${def.workdir}`).join(' / ')}；agui ws=ws://127.0.0.1:${String(PORT)}${AGUI_WS_PATH}）`,
     );
 });

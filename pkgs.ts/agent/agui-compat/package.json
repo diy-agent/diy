@@ -1,0 +1,30 @@
+{
+    "name": "@diy-agent/agui-compat",
+    "version": "0.0.1",
+    "private": true,
+    "description": "AG-UI 1.0 兼容层（探针）：AgentEvent ⇄ AG-UI 事件投影 + RunAgentInput → diy 命令 + HTTP+SSE 标准 binding + AG-UI over WS（diy-rpc）绑定与 AgentClient 适配。核心协议不改",
+    "type": "module",
+    "main": "./src/index.ts",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        }
+    },
+    "scripts": {
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
+        "@diy-agent/rpc": "*",
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "@types/ws": "^8.18.1",
+        "vitest": "^4.1.10",
+        "ws": "^8.21.0"
+    }
+}

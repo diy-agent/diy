@@ -16,6 +16,7 @@ export default defineConfig({
         'pkgs.ts/agent/agent-protocol',
         'pkgs.ts/agent/agent-store',
         'pkgs.ts/agent/agent-runtime',
+        'pkgs.ts/agent/agui-compat',
         'pkgs.ts/agent/agent-client',
         'pkgs.ts/agent/context',
         'pkgs.ts/agent/agents-chain',

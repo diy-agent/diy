@@ -34,11 +34,14 @@
         "@diy-agent/agent-runtime": "*",
         "@diy-agent/agent-ui": "*",
         "@diy-agent/agent-ui-shadcn": "*",
+        "@diy-agent/agui-compat": "*",
+        "@diy-agent/rpc": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/ui-shadcn": "*",
         "ai": "^7.0.173",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
+        "ws": "^8.21.0",
         "zod": "^4.4.3",
       },
       "devDependencies": {
@@ -46,6 +49,7 @@
         "@types/node": "^26.1.0",
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
+        "@types/ws": "^8.18.1",
         "@vitejs/plugin-react": "^6.0.1",
         "vite": "^8.0.0",
       },
@@ -214,6 +218,22 @@
         "oxlint": "^1.72.0",
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/agent/agui-compat": {
+      "name": "@diy-agent/agui-compat",
+      "version": "0.0.1",
+      "dependencies": {
+        "@diy-agent/agent-client": "*",
+        "@diy-agent/agent-protocol": "*",
+        "@diy-agent/agent-runtime": "*",
+        "@diy-agent/rpc": "*",
+        "zod": "^4.4.3",
+      },
+      "devDependencies": {
+        "@types/ws": "^8.18.1",
+        "vitest": "^4.1.10",
+        "ws": "^8.21.0",
       },
     },
     "pkgs.ts/agent/attachment": {
@@ -852,6 +872,8 @@
     "@diy-agent/agent-ui-shadcn": ["@diy-agent/agent-ui-shadcn@workspace:pkgs.ts/ui/agent-ui-shadcn"],
 
     "@diy-agent/agents-chain": ["@diy-agent/agents-chain@workspace:pkgs.ts/agent/agents-chain"],
+
+    "@diy-agent/agui-compat": ["@diy-agent/agui-compat@workspace:pkgs.ts/agent/agui-compat"],
 
     "@diy-agent/app-diy2": ["@diy-agent/app-diy2@workspace:apps/diy2"],
 

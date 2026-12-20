@@ -1156,7 +1156,6 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
     'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
-    info: '这个实例是谁：端口 / 数据根 / 版本',
 };
 
 /**
@@ -1175,7 +1174,6 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
-    info: '这个实例是谁：端口 / 数据根 / 版本',
     jobs: '后台作业账本：列 / 输出尾巴 / 杀',
     journal: '房间日志：决策 / 踩坑 / 评审 / 进度',
     links: '引用关系：加 / 列 / 删',
@@ -1649,7 +1647,6 @@ export const historyApi = RpcSchema.group({
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
-        info: RpcSchema.unary({ input: {}, output: Any }),
         tasks: tasksApi,
         projects: projectsApi,
         chat: chatApi,
