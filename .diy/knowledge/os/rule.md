@@ -1,13 +1,13 @@
 ---
-desc: OS 依赖的三层边界与判据：什么该归一、什么必须说不会、成本怎么算（唯一允许假设系统的地方是 src/main/os/**）
-updated: 2026-10-31
+desc: OS 依赖的三层边界与判据：什么该归一、什么必须说不会、成本怎么算（历史口径：原 diy-app 的 OS 层）
+updated: 2026-12-20
 ---
+
+> 历史口径：OS 边界护栏已随 diy-app 退役（2026-12-14 #73，`sha.sh:551`）；`scripts/check-os-boundary.mjs` 与 `apps/diy-app/src/main/os/**` 已不存在。以下条目仅在维护 `pkgs.ts/core/os` 时参考。
 
 ## cap-shape
 
 **caps 与数据形状必须一致**：cap 只用于真能力/事实（GPU、能否读别人环境变量、有没有 bash），不用于实现差异；且「说没有」必须体现在类型上 —— 反例：`ProcessRow.pgid` 曾是 `number`、Win32 拿 `pid` 冒充，于是 `caps.processGroups=false` 成摆设；正解 `pgid: number | null`（posix 真 pgid / win32 `null`）。**保证不等价的动作不许折叠成 bool**（杀进程组 vs 杀进程树）：动作可以归一、事实不许归一 —— `killOwned` 只代表「结束请求已发出」，做不到的（Windows 作业寿命跟根进程、脱组孤儿、无信号语义）由 `facts()` 出人话给 UI。
-
-（见 297e5e36:pkgs.ts/diy-app/src/main/os/types.ts:1）
 
 ## cost
 
@@ -16,8 +16,6 @@ updated: 2026-10-31
 ## guard
 
 **规则要机检，不能只活在 README**：`scripts/check-os-boundary.mjs`（挂 `./sha.sh check`）扫 `src/main`，令牌 = `process.platform` / `wmic` / `tasklist` / `taskkill` / `powershell` / `pwsh` / `Get-CimInstance` / `osascript` / `system_profiler` / `/bin/bash` / `bash.exe` / `darwin` / `win32`，白名单只有 `src/main/os/**`；**整行注释**放行（防「注释开头 + 代码」混写绕过）。测试分层：平台实现（解析器/命令拼装/探测降级）放 `tests/os/**` 且**必须注入 deps**（真跑 PowerShell 一次 3.3s，CI 必爆）；OS 无关判据留 `tests/core/**`；`sha.sh` 另设 `test-os` 目标。
-
-（见 297e5e36:scripts/check-os-boundary.mjs:1）
 
 ## intent-api
 
@@ -30,8 +28,6 @@ updated: 2026-10-31
 ## proc-claim
 
 **归我们管的进程怎么认**：① pgid ∈ 我们发过的组（POSIX，抓 reparent 的孤儿）② 祖先是 app 本身（没 detached 的漏网）③ **lineage**（Windows 无进程组：PPID 链命中登记过的根 pid，锚点本身可以已退 —— Windows 不 reparent，孤儿的 PPID 仍指向死掉的根）。lineage 的防误认靠**身份判据不是年龄**：锚点 pid 若在快照里，其 `createdAt` 与登记时刻偏差 >5s ⇒ pid 已被复用 ⇒ 立刻退休；号空着 ⇒ 有效；拿不到创建时刻才用 7 天保险丝。名册回收的 `live` = 「登记号 ∩ 快照」∪「仍有后代被认领的锚点」（前半让老组退休，后半让 `nohup` 孤儿不失联）。
-
-（见 297e5e36:pkgs.ts/diy-app/src/shared/proc-scan.ts:1）
 
 ## scope-out
 

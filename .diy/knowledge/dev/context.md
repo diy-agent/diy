@@ -38,8 +38,6 @@ AGENTS.md 链瘦身前 28.3 KB 占 system 81%（~/AGENTS.md 17.0 · 仓库 9.5 �
 
 量上下文别用 reqlog：请求体默认截断（head 8 KB / tail 16 KB），量出来偏小且缺中段。走与真发同一个组装函数 `assembleSystem` + `buildHelpDoc` 才算准（脚本见 evidence.probe）
 
-（见 apps/diy-app/src/main/services/prompt-registry.ts:503）
-
 ## prefix-cost
 
 每轮都付的固定前缀实测 46 KB 量级：system 34.9 KB + 信封 help 7.4 KB + facts 投影 ≤4 KB（runtime 首步）。基线日期 2026-10-22（lab，tasks/5）

@@ -7,7 +7,7 @@ updated: 2026-11-22
 
 `src/cli/` CLI 桥：`_parser.ts` 在**调用方**进程读 stdin / `*-file` 选项（handler 跑在被调的 app 进程，fd 0 与 cwd 都不是调用方的）
 
-（见 e05fa9c3:pkgs.ts/diy-rpc/AGENTS.md:10）
+（见 e05fa9c3:pkgs.ts/core/rpc/AGENTS.md:10）
 
 ## core
 
@@ -25,13 +25,13 @@ updated: 2026-11-22
 
 `src/index.ts` 根入口（副作用加载 `core/_cli-meta` 的 zod 补丁，再全量 re-export `core`）；子路径入口见 `package.json` 的 `exports`：`./http` `./ws` `./ws/browser` `./electron/main` `./electron/renderer` `./cli`
 
-（见 e05fa9c3:pkgs.ts/diy-rpc/AGENTS.md:7）
+（见 e05fa9c3:pkgs.ts/core/rpc/AGENTS.md:7）
 
 ## publish
 
 发布形态：`tsconfig.build.json`（NodeNext + emit 到 `dist/`）· 分发脚本 `scripts/npm-publish.mjs`
 
-（见 e05fa9c3:pkgs.ts/diy-rpc/AGENTS.md:11）
+（见 e05fa9c3:pkgs.ts/core/rpc/AGENTS.md:11）
 
 ## transport
 
