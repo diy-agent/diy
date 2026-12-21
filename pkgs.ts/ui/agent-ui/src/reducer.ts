@@ -87,7 +87,7 @@ function contextUsageFromSnapshot(snapshot: AgentSnapshot): ContextUsage | undef
         const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
         const tokens = info?.usage?.inputTokens;
         if (typeof tokens !== 'number') continue;
-        const modelKey = info?.modelKey ?? snapshot.model?.modelKey;
+        const modelKey = info?.modelKey || snapshot.model?.modelKey || snapshot.model?.defaultModelKey;
         const windowTokens = snapshot.model?.options?.find((option) => option.modelKey === modelKey)?.contextWindow;
         return { tokens, ...(windowTokens === undefined ? {} : { windowTokens }) };
     }

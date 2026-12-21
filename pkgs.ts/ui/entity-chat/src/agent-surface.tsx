@@ -2,7 +2,7 @@
 //
 // 渲染树 = agent-ui-shadcn 的 ChatViewSurface（与 legacy ShadcnSurface 同一份，Diy2ChatView 装配
 // diy2 的数据与域端口）；外层壳 = AgentChatWorkspace（顶栏 / 视图 tab / 右侧栏面板）。
-// 不再走摘抄版的 AgentChatShadcn 简化渲染。
+// 简化版 AgentChatShadcn 已删 —— 全仓只留这一份聊天渲染。
 
 import * as React from 'react';
 import type { ReactNode } from 'react';
@@ -84,15 +84,15 @@ export interface Diy2AgentSurfaceProps {
  * 数据与域能力由 Diy2ChatView 走 diy2 store（与 legacy 面完全同一份）；`deps` 不再需要。
  */
 export function Diy2AgentSurface(props: Diy2AgentSurfaceProps): ReactNode {
-    const { chatId, placeholder, status, onOpenModelSettings, ...rest } = props;
+    const { chatId, placeholder, composerExtras, composerAbove, status, onOpenModelSettings, ...rest } = props;
     return (
         <AgentChatWorkspace
             chat={
                 <Diy2ChatView
                     chatId={chatId}
                     {...(placeholder === undefined ? {} : { placeholder })}
-                    {...(rest.composerExtras === undefined ? {} : { composerExtras: rest.composerExtras })}
-                    {...(rest.composerAbove === undefined ? {} : { composerAbove: rest.composerAbove })}
+                    {...(composerExtras === undefined ? {} : { composerExtras })}
+                    {...(composerAbove === undefined ? {} : { composerAbove })}
                     {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
                 />
             }

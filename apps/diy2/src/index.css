@@ -88,3 +88,16 @@
         cursor: pointer;
     }
 }
+
+/* 迁移页悬浮助手：固定高度面板里装 ChatViewSurface（与主 app 同一份聊天渲染）——
+   flex 栏 + min-h-0 链条靠这两条撑开，消息区才能在面板内滚动、输入区贴底。 */
+.migrate-assistant {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.migrate-assistant > * {
+    flex: 1;
+    min-height: 0;
+}

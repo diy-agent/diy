@@ -1,7 +1,7 @@
 // chat-view-surface.test.tsx —— 提取后的共享聊天渲染（批 19 / u64）：
 //   · agentSnapshotToTimeline：AgentSnapshot/AgentItem → TimelineEntry[]（demo 数据适配）
 //   · ChatViewSurface：用同一棵渲染树画 entries + composer（域组件经 ChatViewPorts 注入）
-//   · AgentChatWorkspace 的 chat 槽位：共享面 / demo 用 chat-view 替掉简化版 AgentChatShadcn
+//   · AgentChatWorkspace 的 chat 槽位：共享面 / demo / 迁移页都用 chat-view（ChatViewSurface）
 
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -320,12 +320,11 @@ describe('ChatViewSurface（同一棵渲染树）', () => {
 });
 
 describe('AgentChatWorkspace 的 chat 槽位', () => {
-    it('传 chat 时用调用方的 chat-view，不再走 AgentChatShadcn', () => {
+    it('消息区走调用方传入的 chat-view（全仓唯一一份聊天渲染，没有简化版）', () => {
         const html = renderToStaticMarkup(
             <AgentChatWorkspace chat={<div data-custom-chat>共享渲染</div>} side={[{ id: 's', title: '技能', content: 'x' }]} />,
         );
         expect(html).toContain('data-custom-chat');
-        expect(html).not.toContain('agent-chat-shadcn');
         expect(html).toContain('data-workspace-side');
         // u65：chat 槽位容器必须是 flex（否则 ChatViewSurface 的 flex-1 失效，长历史把输入框挤出窗口）
         expect(html).toContain('flex min-h-0 flex-1 flex-col overflow-hidden');

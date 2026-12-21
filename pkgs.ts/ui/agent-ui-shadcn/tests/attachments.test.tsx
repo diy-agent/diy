@@ -3,11 +3,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { createMockClient } from '@diy-agent/agent-client';
-import type { AgentAttachmentRef, AgentSnapshot } from '@diy-agent/agent-protocol';
-import { AgentProvider } from '@diy-agent/agent-ui';
+import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import {
-    AgentChatShadcn,
     AgentComposerShadcn,
     MessageAttachments,
     attachmentKindOf,
@@ -52,45 +49,6 @@ describe('MessageAttachments（气泡里的附件区）', () => {
 
         expect(renderToStaticMarkup(<MessageAttachments refs={[]} />)).toBe('');
         expect(renderToStaticMarkup(<MessageAttachments />)).toBe('');
-    });
-});
-
-describe('AgentChatShadcn 渲染消息附件', () => {
-    const SNAPSHOT: AgentSnapshot = {
-        threadId: 'demo',
-        seq: 2,
-        items: [
-            {
-                id: 'u-1',
-                seq: 1,
-                at: 1000,
-                type: 'chat',
-                author: { id: 'human:me', name: '我', role: 'human' },
-                text: '看看这张图',
-                data: { attachments: [REF] },
-            },
-            {
-                id: 'b-1',
-                seq: 2,
-                at: 1001,
-                type: 'chat',
-                author: { id: 'demo', name: '演示助手', role: 'bot' },
-                text: '收到',
-                data: { attachments: [{ id: 'f2', displayName: '日志.txt', mime: 'text/plain', bytes: 10 }] },
-            },
-        ],
-        running: false,
-    };
-
-    it('人类与 bot 气泡里的 data.attachments 都渲染出附件区', () => {
-        const html = renderToStaticMarkup(
-            <AgentProvider client={createMockClient()} threadId="demo" initialSnapshot={SNAPSHOT}>
-                <AgentChatShadcn />
-            </AgentProvider>,
-        );
-        expect(html).toContain('data-message-attachments');
-        expect(html).toContain('截图.png');
-        expect(html).toContain('日志.txt');
     });
 });
 

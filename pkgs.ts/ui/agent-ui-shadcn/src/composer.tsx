@@ -1,7 +1,7 @@
 // composer.tsx —— shadcn 皮肤的输入区：用 entity-chat 原 ComposerEditor（Lexical 富文本 + skill chip）
 // + slash 补全（原 slashTriggerOf 规则），只换外层外观（发送/停止/禁用/extras）。
 //
-// 迁移页与 demo 的 AgentChatShadcn 都用这一份；entity-chat 的 composer 也复用同一份 ComposerEditor。
+// 共享聊天面（ChatViewSurface / ChatViewComposer）与 entity-chat 的 composer 都复用同一份 ComposerEditor。
 
 import { Paperclip, Plus, Send, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';

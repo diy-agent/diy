@@ -41,6 +41,8 @@ export interface AgentStepInfo {
     /** 一步的总耗时（毫秒） */
     durationMs?: number;
     usage?: AgentUsage;
+    /** 这一步的花费（USD）；缺失 = 模型无价目 / 没报用量（不写 0） */
+    cost?: number;
 }
 
 export interface AgentAttachmentRef {
@@ -120,6 +122,8 @@ export interface AgentModelOption {
 export interface AgentModelState {
     /** 当前模型键（空串 = 跟随宿主/数据根默认模型） */
     modelKey?: string;
+    /** 宿主/数据根默认模型键（没有 = 未知）；modelKey 为空时显示与 effort 档位用它 */
+    defaultModelKey?: string;
     /** 推理强度（缺省/空 = 不传 reasoningEffort，交给模型/服务商） */
     reasoningEffort?: string;
     /** 宿主提供的可选模型目录（没有 = 不可切换） */

@@ -17,6 +17,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { tool, type LanguageModel } from 'ai';
@@ -34,12 +35,25 @@ import {
 import {
     createAgentRuntime,
     createAgentRuntimeHandler,
+    createFileModelStore,
     createSafeAgent,
     DEFAULT_HUMAN,
+    type AgentContextSession,
+    type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
+import {
+    DEFAULT_BASH_TIMEOUT_MS,
+    DEFAULT_RUN_CODE_TIMEOUT_MS,
+    buildChatTools,
+} from '@diy-agent/chat-tools';
+import { defaultCodeRuntime } from '@diy-agent/code-runtime';
+import { defaultModelKeyOf } from '@diy-agent/model-runtime';
+import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
+import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
+import { createPageA11yBridge } from './page-bridge';
 
 import type { Diy2Config } from './config';
 import { MIGRATE_BOT, MIGRATE_BOT_TOOLS_HINT, createMigrateBot, migrateBotAvailability } from './migrate-bot';
@@ -118,6 +132,10 @@ function cheapStateOf(probe: MigrationProbe): Record<string, unknown> {
         plan: null,
         planPending: probe.missing.length > 0,
     };
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+    return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -357,6 +375,8 @@ export async function createMigrateModeApp(opts: {
     // 注意它的状态来自**本闭包**（snapshot / running / finished），不是现查库。
     const botAvailability: { available: boolean; reason?: string } =
         opts.botModel === undefined ? migrateBotAvailability() : { available: true };
+    /** 页面可访问性桥：浏览器侧 usePageBridge 长轮询，按需取当前页面 aria 快照（给 read_page / run_code） */
+    const pageBridge = createPageA11yBridge();
     const migrateTools = {
         migrate_state: tool({
             description: '读当前迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 进度',
@@ -383,6 +403,105 @@ export async function createMigrateModeApp(opts: {
                 return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
             },
         }),
+        read_page: tool({
+            description:
+                '读当前页面（浏览器里打开的迁移屏）的可访问性快照：playwright-cli 风格的 aria 树文本' +
+                '（role / 可读名 / 状态）。回答「页面上现在显示什么 / 某个按钮在不在 / 进度到哪」时先调它，别凭空猜。',
+            inputSchema: z.object({}),
+            execute: async () => {
+                try {
+                    return { snapshot: await pageBridge.snapshot(8000) };
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-unreachable' },
+                    });
+                }
+            },
+        }),
+        guide_page: tool({
+            description:
+                '在用户页面上指路（支持长页面多步 + 反馈式）：按可见文字 / aria-label / placeholder 找目标元素 → ' +
+                '滚到视野中央 → 高亮框 + 大号 1/2/3 序号 + 悬浮箭头气泡提示。' +
+                '· 单步：{text, note?}；· 多步：{steps:[{text, note?}], focus?}（一次标出多个焦点，页面滚动时标注跟着走）；' +
+                '· 反馈式：先只标第 1 步，等用户做完 / 回话后，用 read_page 看新状态再给下一步。' +
+                '找不到的步骤会跳过并回报 found:false。',
+            inputSchema: z.object({
+                text: z
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe('单步：目标元素的可见文字 / aria-label / placeholder（可写一部分）'),
+                note: z.string().optional().describe('单步气泡提示（缺省「点这里」）'),
+                steps: z
+                    .array(
+                        z.object({
+                            text: z.string().min(1).describe('该步目标的可见文字 / aria-label / placeholder'),
+                            note: z.string().optional().describe('该步气泡提示（缺省「第 N 步」）'),
+                            badge: z.string().optional().describe('自定义徽标文字（缺省按顺序 1、2、3…）'),
+                        }),
+                    )
+                    .optional()
+                    .describe('多步：按顺序标出多个焦点（大号 1/2/3 序号 + 各自气泡）'),
+                focus: z.number().int().min(0).optional().describe('多步时先滚到第几步（0 起，缺省 0）'),
+            }),
+            execute: async ({ text, note, steps, focus }) => {
+                if ((steps === undefined || steps.length === 0) && (text === undefined || text.trim() === '')) {
+                    throw new Error('guide_page 需要 text 或非空 steps', {
+                        cause: { code: 'migrate/page-guide-input' },
+                    });
+                }
+                try {
+                    return await pageBridge.guide(
+                        {
+                            ...(text === undefined ? {} : { text }),
+                            ...(note === undefined ? {} : { note }),
+                            ...(steps === undefined ? {} : { steps }),
+                            ...(focus === undefined ? {} : { focus }),
+                        },
+                        8000,
+                    );
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-guide-failed' },
+                    });
+                }
+            },
+        }),
+        act_page: tool({
+            description:
+                '在用户页面上真执行操作（和 guide_page 只高亮不同）：' +
+                '· click：按可见文字 / aria-label 点击元素（如展开「已迁移 132 项」）；' +
+                '· scroll：按文字滚到视野中央；不传 text 时按 to 滚到页顶 / 页底。' +
+                '可多次调用组合（先 click「已迁移」展开 → 再 scroll 到具体项或页底 → read_page 核对）。找不到返回 ok:false。',
+            inputSchema: z.object({
+                action: z.enum(['click', 'scroll']).describe('动作'),
+                text: z.string().optional().describe('click 必填；scroll 可选：目标元素文字（可写一部分）'),
+                to: z.enum(['top', 'bottom']).optional().describe('scroll 且不传 text 时：滚到页顶 / 页底（缺省 bottom）'),
+            }),
+            execute: async ({ action, text, to }) => {
+                if (action === 'click' && (text === undefined || text.trim() === '')) {
+                    throw new Error('act_page click 需要 text', {
+                        cause: { code: 'migrate/page-act-input' },
+                    });
+                }
+                try {
+                    return await pageBridge.act(
+                        action === 'click'
+                            ? { action: 'click', text: text ?? '' }
+                            : {
+                                  action: 'scroll',
+                                  ...(text === undefined ? {} : { text }),
+                                  ...(to === undefined ? {} : { to }),
+                              },
+                        8000,
+                    );
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-act-failed' },
+                    });
+                }
+            },
+        }),
     };
     const migrateContext = (): string => {
         const version = snapshot['version'] as { applied: number; total: number } | undefined;
@@ -407,6 +526,109 @@ export async function createMigrateModeApp(opts: {
         tools: migrateTools,
         context: migrateContext,
     });
+    // ── 迁移页助手（agent-runtime，安全模式 + 内存 store）────────────────────
+    // 用户口径（2026-12-21，##162）：**内存版本即可** —— 除模型配置读文件（model.yaml）外，
+    // 会话 / 上下文 / 技能 / 工具一律内存，不落盘、不开 sqlite（不碰任何 file / db repo）。
+    // 「尽量和主 app 一致」＝ 同一份模型配置（defaultModel + 模型目录）、同一套规则上下文
+    // （createChatContext：AGENTS.md 链 / 知识库索引 / skills 索引 / identity / dirs）、
+    // 同一套通用工具（buildChatTools：read / write / edit / bash + skill）。
+    // 不装依赖 DB 的工具（journal / requirement_* / batch / run_code / post_message / ask）——
+    // 迁移态主程序没起、库还没迁完，那些工具一个都不可用。
+    const migrateCwd = nonEmpty(opts.config.workDir) ?? nonEmpty(opts.config.home) ?? dirname(opts.config.dbPath);
+    const migrateAppHome = nonEmpty(opts.config.home) ?? migrateCwd;
+    const skillsRoot = join(homedir(), '.agents');
+    const skillCatalog = skillCatalogOf(migrateCwd, skillsRoot);
+    const skillLookup = skillLookupOf(skillCatalog);
+    const skillProvider: AgentSkillProvider = {
+        list: () =>
+            skillCatalog
+                .list()
+                .filter((item) => item.invocation.modelInvocable)
+                .map((item) => ({
+                    name: item.name,
+                    desc: item.desc,
+                    source: item.source,
+                    path: item.path,
+                    userInvocable: item.invocation.userInvocable,
+                })),
+        load: (name) => {
+            const hit = skillLookup.find(name);
+            if (hit === null) return undefined;
+            return { name: hit.name, desc: hit.desc, path: hit.location, content: hit.content };
+        },
+    };
+    /** 主 app 同款通用工具（read / write / edit / bash）；`skill` 工具由 safe-agent 的 skills 给 */
+    const migrateFileTools = buildChatTools({
+        cwd: migrateCwd,
+        ...(opts.config.tools === 'files' ? { shell: false } : {}),
+        bashTimeoutMs: opts.config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
+        // 代码工具（同主 app 的 run_code，但迁移态没有 DB / RPC 面）：只挂一个迷你 API：
+        //   api.migrate.state()  —— 迁移状态（内存闭包里的那一份）
+        //   api.page.snapshot()  —— 当前页面可访问性快照（同 read_page 的来源）
+        code: {
+            runtime: defaultCodeRuntime,
+            timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
+            api: {
+                migrate: {
+                    state: async () => ({
+                        version: snapshot['version'] ?? null,
+                        missing:
+                            (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [],
+                        running,
+                        finished,
+                    }),
+                },
+                page: { snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }) },
+            },
+            apiHelp: [
+                {
+                    path: 'migrate.state',
+                    desc: '读迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 是否跑完',
+                    mode: 'unary',
+                    sig: '{}',
+                    ret: '{ version, missing, running, finished }',
+                },
+                {
+                    path: 'page.snapshot',
+                    desc: '读当前页面可访问性快照（playwright-cli 风格 aria 树文本）',
+                    mode: 'unary',
+                    sig: '{}',
+                    ret: '{ snapshot: string }',
+                },
+            ],
+        },
+    });
+    const runtimeTools = { ...migrateFileTools, ...migrateTools };
+    /** 结构化上下文会话：与主 app 的 createChatContext 同一实现（按 threadId 一份，全内存） */
+    const migrateContextSessions = new Map<string, AgentContextSession>();
+    const migrateContextOf = (threadId: string): AgentContextSession => {
+        let session = migrateContextSessions.get(threadId);
+        if (session === undefined) {
+            const chat = createChatContext({
+                spec: { id: 'migrate', type: 'migrate', data: { title: MIGRATE_BOT.name } },
+                cwd: migrateCwd,
+                home: migrateAppHome,
+                skillsRoot,
+                ...(opts.config.deviceHome === undefined ? {} : { deviceHome: opts.config.deviceHome }),
+                ...(opts.config.repoRoot === undefined || opts.config.repoRoot === null
+                    ? {}
+                    : { dirs: { project: opts.config.repoRoot } }),
+                identity: () => ({ name: MIGRATE_BOT.name, persona: MIGRATE_BOT.persona }),
+            });
+            session = {
+                system: () => chat.open().system,
+                step: () => chat.step().user,
+                commit: () => chat.commit(),
+                reset: () => chat.reset(),
+                snapshot: () => {
+                    const snap = chat.snapshot;
+                    return snap === null ? undefined : { ...snap.tree.values };
+                },
+            };
+            migrateContextSessions.set(threadId, session);
+        }
+        return session;
+    };
     // 迁移页的助手也走公开的 @diy-agent/agent-runtime（安全模式 + 内存 store）：
     //   GET  /api/migrate/agent/snapshot?threadId=…   POST /api/migrate/agent/command → NDJSON 流
     const agentRuntime = createAgentRuntime({
@@ -417,10 +639,21 @@ export async function createMigrateModeApp(opts: {
                 pricing,
                 providerStrategies,
                 ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
-                tools: migrateTools,
+                tools: runtimeTools,
                 toolsHint: MIGRATE_BOT_TOOLS_HINT,
                 context: migrateContext,
+                skills: skillProvider,
+                contextSession: migrateContextOf,
             }),
+        },
+        // 模型目录走主 app 同一份文件（model.yaml / DIY_MODEL_CONFIG）；只读
+        modelStore: createFileModelStore(),
+        // 缺省模型键进快照：客户端在 modelKey 为空时据此显示缺省模型名与 effort 档位
+        ...(defaultModelKeyOf() === undefined ? {} : { defaultModelKey: defaultModelKeyOf() }),
+        skills: skillProvider,
+        context: (threadId) => {
+            const vars = migrateContextOf(threadId).snapshot();
+            return vars === undefined ? {} : { vars };
         },
     });
     const agentHandler = createAgentRuntimeHandler({ runtime: agentRuntime, basePath: '/api/migrate/agent' });
@@ -478,6 +711,40 @@ export async function createMigrateModeApp(opts: {
             if (url.pathname === '/api/migrate/start' && req.method === 'POST') {
                 start();
                 json(res, 202, { ok: true });
+                return;
+            }
+            // ── 页面桥（服务端 ↔ 迁移屏浏览器）：长轮询领命令 / 回传结果 ────
+            if (url.pathname === '/api/migrate/page/poll' && req.method === 'GET') {
+                const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
+                const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
+                // caps：页面自报能处理的命令（snapshot / guide / act）——没报的旧页面不领任何命令，不会抢走不认识的
+                const caps = (url.searchParams.get('caps') ?? '')
+                    .split(',')
+                    .map((item) => item.trim())
+                    .filter((item) => item !== '');
+                const command = await pageBridge.poll(timeoutMs, caps);
+                if (command === null) {
+                    res.writeHead(204, { 'cache-control': 'no-store' });
+                    res.end();
+                    return;
+                }
+                json(res, 200, { requestId: command.id, method: command.method, params: command.params });
+                return;
+            }
+            if (url.pathname === '/api/migrate/page/reply' && req.method === 'POST') {
+                const body = (await readJson(req)) as Record<string, unknown>;
+                const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+                if (requestId === '') {
+                    json(res, 400, { error: '缺 requestId' });
+                    return;
+                }
+                const error = typeof body['error'] === 'string' ? body['error'] : undefined;
+                const accepted = pageBridge.reply({
+                    requestId,
+                    ...(body['result'] === undefined ? {} : { result: body['result'] }),
+                    ...(error === undefined ? {} : { error }),
+                });
+                json(res, accepted ? 200 : 404, { ok: accepted });
                 return;
             }
             // ── 迁移页助手（@diy-agent/agent-runtime 的 handler，桥接 node http）────

@@ -1,15 +1,13 @@
 // workspace.tsx —— 整页聊天工作区（可配置的公共聊天组件，批 18 / u56）。
 //
-// 聊天页的**固定拼装**收在这一份里：顶栏 + 视图 tab + 视图内容（缺省 = 消息区 AgentChatShadcn）
+// 聊天页的**固定拼装**收在这一份里：顶栏 + 视图 tab + 视图内容（缺省 = 传入的消息区 `chat`）
 // + 状态条 + 右侧栏面板。域能力（技能列表、结构化上下文、步骤明细、执行视图、压缩/模型控件…）
-// 全部是 props 传入的节点或 `slots` —— 组件本身不认识任何域概念。主 app（entity-chat）与 demo
-// 都挂这一份，只传各自的配置；不再各写一份聊天室再逐项对齐。
+// 全部是 props 传入的节点或 `slots` —— 组件本身不认识任何域概念。主 app（entity-chat）、demo
+// 与迁移页都挂这一份，只传各自的配置；聊天渲染只有一份：chat-view 的 ChatViewSurface。
 //
 // 用法（demo）：
 //   <AgentChatWorkspace
-//       placeholder="说点什么…"
-//       skills={skills}
-//       composerExtras={<CompactPanel … />}
+//       chat={<ChatViewProvider ports={…}><ChatViewSurface … /></ChatViewProvider>}
 //       side={[{ id: 'skills', title: '技能', content: <SkillList skills={skills} /> }]}
 //   />
 //
@@ -29,8 +27,6 @@ import { useState, type ReactNode } from 'react';
 
 import { cn } from '@diy-agent/ui-shadcn';
 
-import { AgentChatShadcn, type AgentChatShadcnProps } from './agent-chat';
-
 /** 右侧栏的一块面板 */
 export interface AgentChatWorkspacePanel {
     /** 面板 id（React key / 测试锚点） */
@@ -47,16 +43,16 @@ export interface AgentChatWorkspaceView {
     id: string;
     /** tab 文案 */
     label: ReactNode;
-    /** 这一面的内容；缺省 = 消息区（AgentChatShadcn） */
+    /** 这一面的内容；缺省 = 消息区（`chat` 槽位） */
     content?: ReactNode;
     /** 懒渲染版 content（两处都给时 content 优先） */
     render?: () => ReactNode;
 }
 
-export interface AgentChatWorkspaceProps extends Omit<AgentChatShadcnProps, 'className'> {
+export interface AgentChatWorkspaceProps {
     className?: string;
-    /** 消息区（缺省 = AgentChatShadcn；共享面 / demo 可传 chat-view 的 ChatViewSurface） */
-    chat?: ReactNode;
+    /** 消息区（必填：chat-view 的 ChatViewSurface —— 全仓唯一一份聊天渲染） */
+    chat: ReactNode;
     /** 顶栏（房间名 / 表面切换 / 房间菜单）：不传就不占一行 */
     header?: ReactNode;
     /** 消息区下方的状态条（排队提示 / 房间状态）：不传就不画 */
@@ -73,7 +69,7 @@ export interface AgentChatWorkspaceProps extends Omit<AgentChatShadcnProps, 'cla
 
 /** 整页聊天工作区：一份组件，两边同一套结构（主 app 传域配置，demo 传最小配置） */
 export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
-    const { className, header, status, side, views, activeView, onViewChange, chat: chatSlot, ...chat } = props;
+    const { className, chat, header, status, side, views, activeView, onViewChange } = props;
     const [internalView, setInternalView] = useState<string | undefined>(undefined);
     const currentId = activeView ?? internalView ?? views?.[0]?.id;
     const current = views?.find((view) => view.id === currentId);
@@ -117,12 +113,10 @@ export function AgentChatWorkspace(props: AgentChatWorkspaceProps): ReactNode {
                 <div className="min-h-0 flex-1 overflow-hidden" data-workspace-view={current?.id}>
                     {viewContent}
                 </div>
-            ) : chatSlot !== undefined ? (
-                // 必须是 flex 容器：chatSlot（ChatViewSurface）自己带 flex-1，放进 block 里 flex-1 失效
-                // ⇒ 长历史会把它撑到内容高度、把输入框挤出窗口外（u65）。
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chatSlot}</div>
             ) : (
-                <AgentChatShadcn {...chat} className="min-h-0 flex-1" />
+                // 必须是 flex 容器：chat（ChatViewSurface）自己带 flex-1，放进 block 里 flex-1 失效
+                // ⇒ 长历史会把它撑到内容高度、把输入框挤出窗口外（u65）。
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chat}</div>
             )}
             {status !== undefined ? (
                 <div className="shrink-0 px-4 pb-2" data-workspace-status>

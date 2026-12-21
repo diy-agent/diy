@@ -51,6 +51,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         const state: AgentModelState = {
             ...(override.modelKey === undefined ? {} : { modelKey: override.modelKey }),
             ...(override.reasoningEffort === undefined ? {} : { reasoningEffort: override.reasoningEffort }),
+            ...(options.defaultModelKey === undefined ? {} : { defaultModelKey: options.defaultModelKey }),
             ...(catalog.length === 0 ? {} : { options: catalog }),
         };
         return Object.keys(state).length === 0 ? undefined : state;

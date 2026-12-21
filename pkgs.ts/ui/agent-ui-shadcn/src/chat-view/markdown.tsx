@@ -8,7 +8,7 @@ import * as React from 'react';
 import { getFenceRenderer, splitFences, type FenceAction } from '@diy-agent/agent-ui';
 import type { MouseEvent } from 'react';
 
-import { ShadcnMarkdown } from '../agent-chat';
+import { ShadcnMarkdown } from '../shadcn-markdown';
 
 export interface ChatViewMarkdownProps {
     text: string;

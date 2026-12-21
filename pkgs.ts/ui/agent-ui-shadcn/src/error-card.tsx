@@ -1,7 +1,7 @@
 // error-card.tsx —— 共享错误卡（批 16 / u39）：运行失败 / 错误条目在界面上的可见展示。
 //
 // 以前 chat-view 的 ErrorCard 是宿主端口，demo 没提供 → 错误条目只剩一行系统横线；
-// AgentChatShadcn 的 error 槽位也没铺 → 无皮肤版直接 null（无声）。
+// 宿主没提供 ErrorCard 端口时错误条目只剩一行系统文本（无声）。
 // 这里给一份 shadcn 皮肤的缺省卡：Alert destructive + 人话 + 机器码 / 归因 / 可重试。
 //
 // 纪律：「已自愈 / 进行中」不走这里（那是 notice / 状态行），失败卡只在真失败时出现。

@@ -1,6 +1,6 @@
 // CopyButton.tsx —— 「复制这段正文」+ 1.5 秒的「已复制」反馈（从 entity-chat 抽到共享层）。
 //
-// 为什么抽成共用件：聊天界面最常被点的一次操作；AgentChatShadcn 与 entity-chat 共用同一份。
+// 为什么抽成共用件：聊天界面最常被点的一次操作；chat-view 与 entity-chat 共用同一份。
 
 import { Check, Copy } from 'lucide-react';
 import * as React from 'react';
