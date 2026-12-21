@@ -67,6 +67,11 @@ node scripts/check-ui-tokens.mjs --self-test
 
 **为什么**：这两条是 design.md §4 / §6 的机器视角。控件高度散落在多个组件文件里，靠人记必然漏。
 
+**按钮层级**（review，口径见 design.md §1.5）：`default` 主行动只给「一屏/一行唯一的那颗」
+（对话框确认、批注行的「收掉」）；列表项一般动作走 `outline`；放弃类（取消/收起）走 `ghost`。
+**不要给 `outline` / `ghost` 按钮叠 `text-muted-foreground`** —— 叠了字被压灰，看起来像禁用；
+低权重靠 variant 本身表达（ghost 已带 hover 变深）。
+
 **正例**：`<Button size="sm">`；行内辅助动作 `size-5`（20px 热区）。
 **反例**：`<div onClick={…} className="h-9 px-3 rounded border">`（手写按钮，没有 focus-visible 环、没有 aria）。
 

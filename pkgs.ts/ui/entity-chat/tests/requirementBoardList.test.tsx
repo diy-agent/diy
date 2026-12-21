@@ -185,6 +185,31 @@ describe('批次中心（2026-12-16）', () => {
         expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
     });
 
+    it('意见区：空态提示与「提意见」同行；待复查的「收掉」是主行动档（实心 primary）', () => {
+        board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
+        batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', notes: [] })];
+        const empty = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        const from = empty.indexOf('还没有意见');
+        expect(from).toBeGreaterThan(-1);
+        // 两者之间没有关掉容器 → 同一个 flex 行（2026-12-21 用户：之前分两行）
+        expect(empty.slice(from, empty.indexOf('提意见', from))).not.toContain('</div>');
+
+        batches.value = [
+            batchFull({
+                id: '1',
+                requirements: ['a'],
+                status: 'in_progress',
+                notes: [{ id: 'n1', text: '这里不对', state: 'check', reply: '改好了', at: 0 }],
+            }),
+        ];
+        const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
+        const at = html.indexOf('复查通过');
+        expect(at).toBeGreaterThan(-1);
+        const button = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at));
+        expect(button).toContain('bg-primary'); // 主行动档（variant="default"）
+        expect(button).not.toContain('text-muted-foreground');
+    });
+
     it('待验收批也能验收：验收按钮在任何未关闭的批上都有', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'awaiting_accept' })];

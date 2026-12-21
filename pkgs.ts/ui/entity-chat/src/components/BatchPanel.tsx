@@ -197,6 +197,10 @@ function BatchNotes({
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
+                {/* 2026-12-21 用户：空态提示与「提意见」同一行（之前分两行） */}
+                {notes.length === 0 && !draftOpen && (
+                    <span className="text-muted-foreground/70">还没有意见</span>
+                )}
                 <Button
                     variant="ghost"
                     size="xs"
@@ -208,7 +212,6 @@ function BatchNotes({
                     {draftOpen ? '收起' : '提意见'}
                 </Button>
             </div>
-            {notes.length === 0 && !draftOpen && <span className="text-muted-foreground/70">还没有意见</span>}
             {/* 2026-12-16 用户批注：意见就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
                 去掉「已收」「等 bot 改」文字（只有待复查那条还留一颗「收掉」动作） */}
             {notes.map((note) => {
@@ -241,12 +244,14 @@ function BatchNotes({
                             )}
                         </div>
                         {note.state === 'check' && (
+                            // 2026-12-21 用户：主行动档（一级，实心 primary）—— 它是这一行的唯一动作，
+                            // 也是解除验收阻塞的那一步；不要叠 text-muted-foreground（那会把字压灰）
                             <Button
-                                variant="outline"
+                                variant="default"
                                 size="xs"
                                 onClick={() => void onResolveNote(note.id)}
                                 title="复查通过：收掉这条意见"
-                                className="shrink-0 text-muted-foreground"
+                                className="shrink-0"
                             >
                                 收掉
                             </Button>
