@@ -35,8 +35,7 @@ describe('installTracing → 403 ⇒ 挂起', () => {
             home,
             launch: 'test',
             env: 'test',
-            sampleAll: true,
-            envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}` },
+            envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}`, OTEL_TRACES_SAMPLER_ARG: '1' },
             log: (level, message) => logs.push(`${level}:${message}`),
         });
 

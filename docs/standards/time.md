@@ -22,8 +22,17 @@
 字段名带 `utc` 后缀 + 注释写明原因，该行写 `// time-caliber-ok: <非空理由>`。
 
 **数据库**：所有时间列统一**整数 epoch 毫秒**（SQLite `INTEGER`，如 `agent_session_messages.at`、
-`chat_entries.at`、`agent_turn_requests.at`）—— 与时区无关，读出时再按本地时区格式化；
-**不要**在库里写本地时间串或 ISO 串（混两种形态就没法比较）。
+`chat_entries.at`、`agent_turn_requests.at`）—— 它是绝对时刻、不是 UTC 串；读出显示按当前本地时区
+换算、按天分桶用 `localDateKey`、范围查询直接比整数。**不要**在库里写本地时间串或 ISO 串
+（混两种偏移就没法比较）。
+
+**用户时区口径（2026-12-21 用户裁）**：个人软件就用**用户本地时区**，不搞 UTC：
+- **落盘记录（log / trace / journal / json）**：写入时就按**当时**的用户时区拼上偏移
+  （`localISOString()`）—— 用户改了时区，**新写入**用新偏移，**老记录保留原偏移**、不迁移；
+- **显示 / 查询**：一律按**时刻**换算（`Date.parse` / `compareInstant`；别拿两个不同偏移的串比字典序），
+  按天/按段时间范围用 `localDateKey` 或把边界转成 epoch 毫秒再比；
+- 唯一保留 UTC 的地方：`buildStampOf`（semver 预发布号）与 deepseek 峰谷表（官方就是 UTC），
+  行内 `// time-caliber-ok:` 声明。
 
 **为什么**（2026-12-21 现场，同日两处）：
 - 执行表 `TraceLedger` 的「模型请求 / 工具」行是 `new Date(x).toISOString()`（UTC），

@@ -74,6 +74,8 @@ origin/reason/source）；② 手动压缩的 span 因为是根 span 被生产 1
    生产 `TraceIdRatioBasedSampler(10%)` 把它采样掉。今日 trace 文件里 50 个 `diy2.compact` span
    只有 6 个带 `dropped`（真的压成了），其余 44 个是 `outcome: skipped`；
    **10 次手动压缩里只有 1 次（10:31:08）留下了成功 span**。
+   （同上分支已改：**本地全采**，provider 侧恒 AlwaysOn；抽稀只留外送 OTLP 出口的 `sample-gate`，
+   缺省 10% —— `config.traceSampleAll` 随之删掉，`apps/diy2/server/trace.ts`。）
 3. **「工具定义变了」触发 5 连发**：08:16–08:37 跨 4 个聊天、5 次强制换段（keepTurns=0，整段历史清零）。
    本来机制要求「不可控前缀变了才换段」，但一天里 5 次说明 tools 定义在漂（同日多次改 tools /
    reload）。→ 建议查「工具定义变化」的根因（是否 `canonicalToolsOf` 对顺序/属性有非确定性），

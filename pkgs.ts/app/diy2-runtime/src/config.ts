@@ -144,13 +144,6 @@ export interface Diy2Config {
      */
     portDrift: boolean;
     /**
-     * 观测是否**全采**（不抽稀）。
-     *
-     * 依据是**观测**：本地 / lab 验埋点时要看全，不希望「恰好被抽掉」；
-     * 只有生产按比例抽。读这个布尔，trace 层不再自己比 env 字符串。
-     */
-    traceSampleAll: boolean;
-    /**
      * model.yaml 的路径 —— **恒等于** `<home>/model.yaml`（本实例自己的数据根）。
      *
      * 为什么是「恒给」而不是「找到才算」：entity-runtime 的解析链是
@@ -496,7 +489,6 @@ export async function resolveConfig(opts?: {
         retention: { ...DEFAULT_CONTENT_RETENTION, ...(await retentionOverridesOf(home)) },
         homeIsProd: isProdHome(home),
         portDrift: mode !== 'production',
-        traceSampleAll: mode !== 'production',
         modelConfigPath,
         name: overrides.name?.trim() || null,
         compact: { ...DEFAULT_BUDGET, ...(await compactOverridesOf(home)) },

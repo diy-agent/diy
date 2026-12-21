@@ -178,8 +178,6 @@ const tracing = installTracing({
     home: config.home,
     launch: config.launch,
     env: config.env,
-    // 采不抽稀由 config 一处给（依据：观测）—— 不在 trace 里比 env 字符串
-    sampleAll: config.traceSampleAll,
     // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
     log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });

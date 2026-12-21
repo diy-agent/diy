@@ -668,7 +668,7 @@ export function buildLedger(
         });
     }
     // 新的轮在上面（与对话视图一致：滚到底看最新）
-    turns.sort((a, b) => b.at.localeCompare(a.at));
+    turns.sort((a, b) => compareInstant(b.at, a.at));
     return turns;
 }
 
