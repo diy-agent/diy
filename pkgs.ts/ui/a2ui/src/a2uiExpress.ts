@@ -41,6 +41,111 @@ function processorFor(surfaceId: string): A2uiRequestProcessor {
 
 export type ExpressCompileResult = { messages: AgentToRendererMessage[] } | { error: string };
 
+type UnknownRecord = Record<string, unknown>;
+
+/** 一处指向组件 id 的引用（owner = 引用方组件 id，field = 字段路径） */
+interface ComponentRef {
+    owner: string;
+    field: string;
+}
+
+/** 收集一个组件里所有「指向别的组件 id」的字段（Basic Catalog：children / child / tabs[].child / trigger / content） */
+function collectComponentRefs(component: UnknownRecord): { field: string; id: string }[] {
+    const refs: { field: string; id: string }[] = [];
+    const addValue = (field: string, value: unknown): void => {
+        if (typeof value === 'string') {
+            if (value !== '') refs.push({ field, id: value });
+            return;
+        }
+        // 动态列表模板：{ path, componentId }
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+            const componentId = (value as UnknownRecord).componentId;
+            if (typeof componentId === 'string' && componentId !== '') {
+                refs.push({ field: `${field}.componentId`, id: componentId });
+            }
+        }
+    };
+    if (Array.isArray(component.children)) {
+        component.children.forEach((child, index) => addValue(`children[${index}]`, child));
+    } else {
+        addValue('children', component.children);
+    }
+    addValue('child', component.child);
+    if (Array.isArray(component.tabs)) {
+        component.tabs.forEach((tab, index) => {
+            if (tab !== null && typeof tab === 'object') {
+                addValue(`tabs[${index}].child`, (tab as UnknownRecord).child);
+            }
+        });
+    }
+    addValue('trigger', component.trigger);
+    addValue('content', component.content);
+    return refs;
+}
+
+/** 按 surfaceId 收集组件定义（createSurface / updateComponents 都可能带 components） */
+function collectComponentsBySurface(messages: AgentToRendererMessage[]): Map<string, Map<string, UnknownRecord>> {
+    const surfaces = new Map<string, Map<string, UnknownRecord>>();
+    for (const message of messages) {
+        const record = message as unknown as UnknownRecord;
+        for (const key of ['createSurface', 'updateComponents'] as const) {
+            const holder = record[key];
+            if (holder === null || typeof holder !== 'object') continue;
+            const { surfaceId, components } = holder as UnknownRecord;
+            if (typeof surfaceId !== 'string' || !Array.isArray(components)) continue;
+            let map = surfaces.get(surfaceId);
+            if (map === undefined) {
+                map = new Map();
+                surfaces.set(surfaceId, map);
+            }
+            for (const item of components) {
+                if (item === null || typeof item !== 'object') continue;
+                const component = item as UnknownRecord;
+                if (typeof component.id === 'string') map.set(component.id, component);
+            }
+        }
+    }
+    return surfaces;
+}
+
+/**
+ * 校验组件树唯一引用：同一组件 id 只能被一个父组件引用（如 c1 = Card(t1) 后 Column 又列了 t1，
+ * 前端会把 t1 渲染两遍）。顺手报引用了不存在的 id、以及从 root 连不上的孤立组件。
+ */
+function validateComponentTree(messages: AgentToRendererMessage[]): string | undefined {
+    const surfaces = collectComponentsBySurface(messages);
+    if (surfaces.size === 0) return undefined;
+    const problems: string[] = [];
+    for (const [surfaceId, components] of surfaces) {
+        const surfaceProblems: string[] = [];
+        const refsByTarget = new Map<string, ComponentRef[]>();
+        for (const [owner, component] of components) {
+            for (const ref of collectComponentRefs(component)) {
+                const list = refsByTarget.get(ref.id) ?? [];
+                list.push({ owner, field: ref.field });
+                refsByTarget.set(ref.id, list);
+            }
+        }
+        for (const [target, refs] of refsByTarget) {
+            const where = refs.map((ref) => `${ref.owner}.${ref.field}`).join('、');
+            if (!components.has(target)) {
+                surfaceProblems.push(`引用了不存在的组件 "${target}"（${where}）`);
+            } else if (refs.length > 1) {
+                surfaceProblems.push(
+                    `组件 "${target}" 被重复引用 ${refs.length} 次（${where}）—— 每个组件只能被一个父组件引用（Column 只列顶层块）`,
+                );
+            }
+        }
+        const orphans = [...components.keys()].filter((id) => id !== 'root' && !refsByTarget.has(id));
+        if (orphans.length > 0) {
+            surfaceProblems.push(`组件定义了但没人引用（从 root 连不上）：${orphans.join('、')}`);
+        }
+        const prefix = surfaces.size > 1 ? `surface "${surfaceId}"：` : '';
+        for (const problem of surfaceProblems) problems.push(`${prefix}${problem}`);
+    }
+    return problems.length > 0 ? problems.join('；') : undefined;
+}
+
 /**
  * 编译一段 Express 正文（不含 `<a2ui>` 标签，围栏内容就是正文）。
  *
@@ -55,6 +160,8 @@ export function compileA2uiExpress(source: string, surfaceId: string): ExpressCo
         if (messages.length === 0) {
             return { error: 'Express 没有编译出任何消息（需要一行 `root = …`）' };
         }
+        const treeError = validateComponentTree(messages);
+        if (treeError !== undefined) return { error: treeError };
         return { messages };
     } catch (cause) {
         return { error: cause instanceof Error ? cause.message : String(cause) };
