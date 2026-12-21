@@ -21,8 +21,6 @@ function taskInput(id: string, extra: Partial<TaskInput> = {}): TaskInput {
     return {
         id,
         title: id,
-        summary: '',
-        body: '',
         projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',

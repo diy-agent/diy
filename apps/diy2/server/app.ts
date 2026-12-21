@@ -93,7 +93,6 @@ import {
     newEntityId,
     openStore,
     readTurnRequests,
-    renderTaskDoc,
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
@@ -733,7 +732,7 @@ function adoptRepo(spec: Chat): void {
  * 不抄回来的话，`chat.list` 给出的任务就一直缺这两个键 —— 侧栏没有 `#号`（UI 读
  * `data.number`，见 entity-chat 的 `taskNumberOf`）、详情面板的「任务目录」显示「—」；
  * 重启时 `bootstrapBots()` 从库里重读才补上。用户报的「新任务没有 number」就是这个窗口
- * （库与磁盘上的 `task.md` 一直是对的，所以只有界面上看得见）。
+ * （库一直是对的，所以只有界面上看得见）。
  */
 function adoptDerived(spec: Chat): void {
     adoptRepo(spec);
@@ -2538,7 +2537,6 @@ export async function createDiy2App(opts: {
                         data: {
                             projectId: input.projectId,
                             ...(input.dir === undefined ? {} : { dir: input.dir }),
-                            ...(input.body === undefined ? {} : { body: input.body }),
                         },
                     }),
                 update: async ({ input }) =>
@@ -3392,7 +3390,6 @@ export async function createDiy2App(opts: {
                         requirements: store.listRequirements(input.id),
                         batches: store.listBatches(input.id),
                         task,
-                        taskDoc: task === null ? '' : renderTaskDoc(task),
                     };
                 },
                 /**

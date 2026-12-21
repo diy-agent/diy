@@ -800,14 +800,12 @@ export function createRequirementStore(db: DatabaseSync, hooks: RequirementStore
 // ── 任务 / 项目域（tasks / projects / counters）──────────────────────────────
 //
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 搬来。写入口带两个宿主依赖：
-// `transaction`（可重入事务）与 `writeLegacyIdentity`（老库搬家期补身份行，新库里是空操作）；
-// task.md 的导出物由宿主通过 `onTaskSaved` 接手 —— 本包不碰文件系统。
+// `transaction`（可重入事务）与 `writeLegacyIdentity`（老库搬家期补身份行，新库里是空操作）。
+// 本包不碰文件系统（任务行不再导 `task.md`，2026-12-21）。
 
 export interface TaskStoreDeps {
     transaction<T>(fn: () => T): T;
     writeLegacyIdentity(id: string, type: string, createdAt: number): void;
-    /** 任务内容真的变了之后（宿主写 task.md 等导出物；失败不该让写入失败） */
-    onTaskSaved?(record: TaskRecord, changed: boolean): void;
 }
 
 const TASK_STATUSES = ['open', 'closed'] as const;
@@ -828,10 +826,6 @@ export interface TaskRecord {
     /** 实例内的显示号：不回收、不重分配（换项目 / 换目录都不变） */
     number: number;
     title: string;
-    /** 一句话描述（任务简报） */
-    summary: string;
-    /** 正文（方案 / 边界 / 验收口径） */
-    body: string;
     /**
      * 所属项目。**必填**（2026-12-02 起）：没有项目就不成一个任务。
      *
@@ -911,8 +905,6 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: T
         id: String(row['id']),
         number: Number(row['number']),
         title: String(row['title']),
-        summary: String(row['summary']),
-        body: String(row['body']),
         projectId: String(row['project_id']),
         workspace: row['workspace'] === null ? null : String(row['workspace']),
         status: String(row['status']),
@@ -935,11 +927,9 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: T
         return row === undefined ? undefined : readTaskRow(row);
     };
 
-    /** 内容是否真的变了（changed 才盖 updated_at、才重写 task.md） */
+    /** 内容是否真的变了（changed 才盖 updated_at） */
     const sameTaskContent = (a: TaskRecord, b: TaskRecord): boolean =>
         a.title === b.title &&
-        a.summary === b.summary &&
-        a.body === b.body &&
         a.projectId === b.projectId &&
         a.workspace === b.workspace &&
         a.status === b.status &&
@@ -991,17 +981,15 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: T
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
             db.prepare(
-                `INSERT INTO ${tables.tasks} (id, number, title, summary, body, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ` +
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                    'title=excluded.title, summary=excluded.summary, body=excluded.body, project_id=excluded.project_id, ' +
+                `INSERT INTO ${tables.tasks} (id, number, title, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ` +
+                    'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
+                    'title=excluded.title, project_id=excluded.project_id, ' +
                     'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
                     'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
             ).run(
                 task.id,
                 number,
                 task.title,
-                task.summary,
-                task.body,
                 projectId,
                 task.workspace ?? null,
                 task.status,
@@ -1011,8 +999,6 @@ export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: T
                 updatedAt,
             );
         });
-        // 导出物（task.md）交给宿主：本包不碰文件系统（DB 仍是真源，文件失败只记日志）
-        deps.onTaskSaved?.(record, changed);
         return record;
     };
 

@@ -580,8 +580,6 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         const input = (id: string, extra: Record<string, unknown> = {}) => ({
             id,
             title: id,
-            summary: '',
-            body: '',
             projectId: TEST_PROJECT_ID,
             workspace: null,
             status: 'open',
@@ -590,7 +588,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
             ...extra,
         });
         store.saveTask(input('t-a', { title: '甲 找接口', createdAt: 1000 }) as never);
-        store.saveTask(input('t-b', { body: '涉及 找接口', createdAt: 2000 }) as never);
+        store.saveTask(input('t-b', { title: '乙 找接口', createdAt: 2000 }) as never);
         // saveTask 会把 updated_at 写成现在 —— 直接钉成想测的时间
         store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(1000, 't-a');
         store.db.prepare('UPDATE work_tasks SET updated_at = ? WHERE id = ?').run(2000, 't-b');

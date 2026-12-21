@@ -1465,7 +1465,7 @@ export const actions = {
      * 失败会 rethrow（同时也写 state.error）：对话框要靠这个信号决定「描述草稿清不清」——
      * 建任务失败还清掉草稿，等于把用户写的一大段话丢了一次。
      */
-    createTask(projectId: string, name: string, extra: Record<string, unknown> = {}): Promise<void> {
+    createTask(projectId: string, name: string): Promise<void> {
         const project = chatOf(projectId);
         const trimmed = name.trim();
         if (trimmed === '') return Promise.resolve();
@@ -1474,7 +1474,6 @@ export const actions = {
                 projectId,
                 title: trimmed,
                 ...(typeof project?.dir === 'string' ? { dir: project.dir } : {}),
-                ...(typeof extra['body'] === 'string' ? { body: extra['body'] as string } : {}),
             })
             .then((chat) => actions.openEntity(entityAddressOf(chat)))
             .catch((error: unknown) => {

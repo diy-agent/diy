@@ -4,15 +4,15 @@ import { z } from 'zod';
 import { createContextSession } from '../src/session';
 import { assertWireContinuity, volatileHits, type WireStep } from '../src/testing/wire';
 
-/** 最小契约：两个原子单元（task.state / task.body / self） */
+/** 最小契约：两个原子单元（task.state / task.title / self） */
 const schema = z.object({
-    task: z.object({ state: z.string(), body: z.string() }),
+    task: z.object({ state: z.string(), title: z.string() }),
     self: z.object({ tokens: z.number() }),
 });
 
-function make(initial?: { state: string; body: string; tokens: number }) {
-    const values = initial ?? { state: 'open', body: '任务正文', tokens: 1 };
-    const state = { task: { state: values.state, body: values.body }, self: { tokens: values.tokens } };
+function make(initial?: { state: string; title: string; tokens: number }) {
+    const values = initial ?? { state: 'open', title: '任务正文', tokens: 1 };
+    const state = { task: { state: values.state, title: values.title }, self: { tokens: values.tokens } };
     const providers = [
         { key: 'task', provide: () => ({ ...state.task }) },
         { key: 'self', provide: () => ({ ...state.self }) },
@@ -92,7 +92,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
     it('reset 后 open 重建 system（换段的入口：压缩 / help 变 / 不可控变更都走它）', () => {
         const { ctx, state } = make();
         const first = ctx.open();
-        state.task.body = '新正文';
+        state.task.title = '新正文';
         ctx.reset();
         const second = ctx.open();
         expect(second.system).not.toBe(first.system);
@@ -125,7 +125,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         const snap = ctx.step().snapshot;
         ctx.commit();
 
-        state.task.body = '重启期间改的正文';
+        state.task.title = '重启期间改的正文';
         const resumed = createContextSession({
             providers: [
                 { key: 'task', provide: () => ({ ...state.task }) },
@@ -146,7 +146,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
         const opened = ctx.open();
         const snap = ctx.step().snapshot;
         const changedSchema = z.object({
-            task: z.object({ state: z.string().describe('状态（改过说明）'), body: z.string() }),
+            task: z.object({ state: z.string().describe('状态（改过说明）'), title: z.string() }),
             self: z.object({ tokens: z.number() }),
         });
         const resumed = createContextSession({
@@ -170,7 +170,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
         task: z
             .object({
                 state: z.string().describe('任务状态：open / done'),
-                body: z.string().describe('任务正文（frontmatter 之后的部分）'),
+                title: z.string().describe('任务正文（frontmatter 之后的部分）'),
             })
             .describe('当前任务'),
         self: z.object({ tokens: z.number().describe('上一步的 token 数') }).describe('自量'),
@@ -178,13 +178,13 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
         facts: z.object({ claim: z.string().describe('事实库的 claim') }).optional().describe('事实库'),
     });
 
-    const providersOf = (state: { state: string; body: string }) => [
+    const providersOf = (state: { state: string; title: string }) => [
         { key: 'task', provide: () => ({ ...state }) },
         { key: 'self', provide: () => ({ tokens: 1 }) },
     ];
 
     it('provider 没声明 help ⇒ 按 schema 补出字段说明（不再只剩一句 vars.desc）', () => {
-        const ctx = createContextSession({ providers: providersOf({ state: 'open', body: '正文' }), schema: described });
+        const ctx = createContextSession({ providers: providersOf({ state: 'open', title: '正文' }), schema: described });
         const { system } = ctx.open();
         const help = system.slice(0, system.indexOf('\nvars:'));
         expect(help).toContain('任务状态：open / done');
@@ -193,7 +193,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     });
 
     it('只补本宿主真有的 provider：契约里有一节、provider 名单没有 ⇒ help 里也不该有', () => {
-        const ctx = createContextSession({ providers: providersOf({ state: 'open', body: '正文' }), schema: described });
+        const ctx = createContextSession({ providers: providersOf({ state: 'open', title: '正文' }), schema: described });
         const help = ctx.open().system;
         expect(help).not.toContain('事实库的 claim');
     });
@@ -204,7 +204,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
                 {
                     key: 'task',
                     help: { desc: '我自己写的说明', type: 'object' },
-                    provide: () => ({ state: 'open', body: '正文' }),
+                    provide: () => ({ state: 'open', title: '正文' }),
                 },
                 // schema 里有 self，缺它会 parse 失败（契约校验不是可选项）
                 { key: 'self', provide: () => ({ tokens: 1 }) },
@@ -217,10 +217,10 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     });
 
     it('★ help 是段首快照的一部分：vars 怎么变都不许重算它（换一次 = 缓存全废）', () => {
-        const values = { state: 'open', body: '正文', tokens: 1 };
+        const values = { state: 'open', title: '正文', tokens: 1 };
         const ctx = createContextSession({
             providers: [
-                { key: 'task', provide: () => ({ state: values.state, body: values.body }) },
+                { key: 'task', provide: () => ({ state: values.state, title: values.title }) },
                 { key: 'self', provide: () => ({ tokens: values.tokens }) },
             ],
             schema: described,
@@ -232,7 +232,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
         ctx.commit();
         // 三个单元挨个改一遍（含最高频的 self）
         values.state = 'closed';
-        values.body = '新正文';
+        values.title = '新正文';
         values.tokens = 999;
         const step = ctx.step();
         expect(step.user).not.toBe('');
@@ -244,7 +244,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
 describe('help 段：system 静态段的字段说明（context / tools / conventions）', () => {
     it('help 由 zod 派生、各键自己有一条 desc', () => {
         const providers = [
-            { key: 'task', provide: () => ({ state: 'open', body: 'b' }) },
+            { key: 'task', provide: () => ({ state: 'open', title: 'b' }) },
             { key: 'self', provide: () => ({ tokens: 1 }) },
         ];
         const system = createContextSession({ providers, schema }).open().system;

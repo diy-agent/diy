@@ -422,7 +422,7 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
                 status: 'open',
                 // 039 起任务必须有归属：缺 projectId 会在 saveChat 里直接抛
                 projectId: 'proj:test',
-                body: '第一版正文',
+                module: '第一版模块',
             } as Record<string, unknown>,
             botId: BOT_A.id,
         };
@@ -437,17 +437,17 @@ describe('a1/a3 最外层：判据取在拼好的请求（mock model，不发真
         await waitFor(() => h.modelCalls.length > 0, 5000);
         await waitFor(() => !h.chat.busy(), 5000);
 
-        // 改库里的值（任务正文）→ 下一轮该 step 的请求体里要有 vars.task.body 新值
-        h.chat.update({ data: { body: '第二版正文' } });
+        // 改库里的值（任务模块）→ 下一轮该 step 的请求体里要有 vars.task.module 新值
+        h.chat.update({ data: { module: '第二版模块' } });
         await h.chat.say({ text: '继续', author: HUMAN });
         await waitFor(() => h.modelCalls.length >= 2, 5000);
 
         const texts = promptUserTexts(h.modelCalls.at(-1)!);
-        const delta = texts.find((text) => text.includes('第二版正文'));
+        const delta = texts.find((text) => text.includes('第二版模块'));
         expect(delta).toBeDefined();
-        const parsed = asEnvelope(delta!) as { vars?: { task?: { body?: string } } };
-        expect(parsed.vars?.task?.body).toBe('第二版正文');
-        expect(delta).not.toContain('第一版正文');
+        const parsed = asEnvelope(delta!) as { vars?: { task?: { module?: string } } };
+        expect(parsed.vars?.task?.module).toBe('第二版模块');
+        expect(delta).not.toContain('第一版模块');
     });
 
 });

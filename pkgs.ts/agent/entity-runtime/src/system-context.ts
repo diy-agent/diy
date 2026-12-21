@@ -475,13 +475,11 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
             if (spec.type !== 'task') return undefined;
             const data = spec.data;
             const str = (key: string): string => (typeof data[key] === 'string' ? (data[key] as string) : '');
-            const desc = str('desc');
-            const body = str('body');
             return {
                 uri: spec.id,
                 // 标题与描述合并前的任务只落了 `desc`：标题取不到时用它兜底，
                 // 否则模型看到的任务没有名字（老数据不迁，读的地方兜住）
-                title: str('title') || desc,
+                title: str('title') || str('desc'),
                 state: str('status') || 'open',
                 parent: str('parent'),
                 created: str('created'),
@@ -490,8 +488,6 @@ function taskProvider(spec: ChatContextSpec, cwd: string): ContextProvider {
                 module: str('module'),
                 priority: str('priority'),
                 persona: str('persona'),
-                // 描述是任务简报；正文是任务本体。两者都有就分行拼，模型读到的是一段完整简报
-                body: [desc, body].filter((part) => part.trim() !== '').join('\n\n'),
                 dir: str('dir') || cwd,
             };
         },

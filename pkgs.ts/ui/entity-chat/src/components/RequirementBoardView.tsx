@@ -114,7 +114,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     };
     // 源码只在切过去时才拉（常量开关：不轮询浪费 RPC）
     const { view: textView, error: textError } = useRequirementText(chat.id, source);
-    // 「源码」面板分三段：存储（库里几行原样）/ 任务（task.md 原文）/ 上下文（注入 system 的 YAML）
+    // 「源码」面板分三段：存储（库里几行原样）/ 任务（work_tasks 那一行）/ 上下文（注入 system 的 YAML）
     const [sourceTab, setSourceTab] = React.useState<'storage' | 'task' | 'context'>('storage');
     const [storage, setStorage] = React.useState<RequirementStorageView | null>(null);
     const [storageError, setStorageError] = React.useState<string | null>(null);
@@ -161,14 +161,13 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const requirements = board?.rows ?? [];
     const tokens = textView === null ? 0 : Math.round(textView.chars * TOKENS_PER_CHAR);
 
-    // 2026-12-20：状态按内容派生 —— 未关闭的批按「最近活动」（updatedAt）倒序排，
-    // 第一条标「最近在做」（自动派生的焦点，不排他）；待验收 / 进行中可多条并行；
-    // 已收的按收批时间倒序、折叠在底部历史。
+    // 2026-12-20：状态按内容派生 —— 未关闭的批按「最近活动」（updatedAt）倒序排
+    //（卡片上直接写最后更新相对时间；2026-12-21 去掉「最近在做」焦点标签）；
+    // 待验收 / 进行中可多条并行；已收的按收批时间倒序、折叠在底部历史。
     const openBatches = batches
         .filter((batch) => batch.status !== 'closed')
         .slice()
         .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
-    const recentId = openBatches.length > 0 ? openBatches[0]!.id : undefined;
     const closedBatches = batches
         .filter((batch) => batch.status === 'closed')
         .slice()
@@ -219,7 +218,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                             {sourceTab === 'storage' ? (
                                 <span>库里 work_requirements / work_batches 原样（不补缺省、不做投影）</span>
                             ) : sourceTab === 'task' ? (
-                                <span>task.md 原文（YAML frontmatter + 正文，与任务目录里的导出文件同源）</span>
+                                <span>work_tasks 那一行（任务数据的原始行）</span>
                             ) : (
                                 <span>注入 system 的 vars.batches / requirements 原文</span>
                             )}
@@ -253,8 +252,8 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
                                 <CodePane
-                                    text={storage.taskDoc ?? ''}
-                                    empty="还没有任务数据（task.md 未生成）。"
+                                    text={storage.task === undefined || storage.task === null ? '' : JSON.stringify(storage.task, null, 2)}
+                                    empty="还没有任务行。"
                                     height="min-h-0 flex-1"
                                 />
                             )
@@ -280,13 +279,12 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
-                        {/* 未关闭的批（按最近活动倒序、最近在做置顶）；验收/意见都在各自的批次卡上（不再另画横幅） */}
+                        {/* 未关闭的批（按最近活动倒序）；验收/意见都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
                             {openBatches.map((batch) => (
                                 <BatchCard
                                     key={batch.id}
                                     batch={batch}
-                                    recent={batch.id === recentId}
                                     requirements={requirements}
                                     expanded={expanded}
                                     onToggleRequirement={toggleExpanded}

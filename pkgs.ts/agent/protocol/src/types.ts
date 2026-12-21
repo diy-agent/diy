@@ -57,7 +57,7 @@ export interface Chat {
     /**
      * 类型特有数据，**容器的名字也在这里**（2026-11-22 裁）：
      *   project → { name, dir }
-     *   task    → { title, number, status, desc, body, dir, projectId? }
+     *   task    → { title, number, status, dir, projectId? }
      *   stock   → { symbol }
      *
      * 为什么 Chat 不再有 `name`：房间是**虚拟概念**，本身没有身份 —— 它的显示名

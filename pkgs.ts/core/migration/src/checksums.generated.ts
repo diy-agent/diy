@@ -57,6 +57,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'drop-requirements-legacy': '912069ca645b4b7e', /* 132-drop-requirements-legacy.ts */
     'drop-room-entries-v0': 'fed0c708aa3db8c5', /* 096-drop-room-entries-v0.ts */
     'drop-room-members': '2260aefdae80dfc7', /* 076-drop-room-members.ts */
+    'drop-task-fields': '26995f405d261105', /* 134-drop-task-fields.ts */
     'drop-task-focus': '3dc92e6d1565b8a1', /* 104-drop-task-focus.ts */
     'drop-unit-dead-columns': 'e0557d616b518414', /* 108-drop-unit-dead-columns.ts */
     'drop-unit-deps': 'a97cc4421d67ad3e', /* 012-drop-unit-deps.ts */

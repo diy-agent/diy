@@ -18,7 +18,7 @@ updated: 2026-12-20
 - `awaiting_accept`（待验收）—— 未关闭 + 批内需求全 `done`；
 - `closed`（已收）—— `closed_at` 非空（验收结束，或取消；取消的批可以 `restore` 恢复）。
 
-落库只有 `closed` / `open`（`closed_at` 决定）；没有 `start` 动作、没有 `status` 写字段。**「最近在做」的焦点**由 `updatedAt`（写批 / 批内需求变更都会触碰）派生 —— UI 按它倒序置顶，不是状态、不排他。
+落库只有 `closed` / `open`（`closed_at` 决定）；没有 `start` 动作、没有 `status` 写字段。未关闭的批按 `updatedAt`（写批 / 批内需求变更都会触碰）倒序排 —— 卡片上直接写「最后更新」相对时间（1m / 1d 那种，与任务列表同一个格式器）；2026-12-21 去掉了「最近在做」焦点标签。
 
 ## 工具面（`requirement_*`，多值）
 
@@ -56,8 +56,8 @@ updated: 2026-12-20
 
 ## 任务数据在哪看（2026-12-20）
 
-- 任务数据有两份：库里 `work_tasks` 行（真源） + 导出物 `<数据根>/tasks/<创建日>/<id>/task.md`（YAML frontmatter + 正文，每次保存重写；**改它会被覆盖**）。
-- 界面：需求视图的「源码」面板有三个 tab —— `存储`（work_requirements / work_batches 原样）/ `任务`（task.md 原文）/ `上下文`（注入 system 的 YAML）。
+- 任务数据只有一份：库里 `work_tasks` 行（2026-12-21 删了 `task.md` 导出物 + `summary` / `body` 两列；存量 `task.md` 首次启动时清掉）。
+- 界面：需求视图的「源码」面板有三个 tab —— `存储`（work_requirements / work_batches 原样）/ `任务`（work_tasks 那一行）/ `上下文`（注入 system 的 YAML）。
 
 ## 界面刷新（2026-12-20）
 

@@ -102,7 +102,6 @@ export const tasksApi = RpcSchema.group({
                 title: z.string().min(1).describe('任务标题'),
                 modelKey: z.string().min(1).optional().describe('这个任务用的模型（缺省继承）'),
                 dir: z.string().min(1).optional().describe('工作目录（缺省继承项目）'),
-                body: z.string().optional().describe('任务正文'),
             },
             output: Any,
         }),
@@ -112,7 +111,7 @@ export const tasksApi = RpcSchema.group({
                 title: z.string().optional().describe('新标题'),
                 status: z.enum(['open', 'closed']).optional().describe('打开 / 关闭'),
                 modelKey: z.string().min(1).optional().describe('换模型'),
-                data: Data.optional().describe('其余要写的键（与现有合并；pin / body 等走这里）'),
+                data: Data.optional().describe('其余要写的键（与现有合并；pin 等走这里）'),
             },
             output: Any,
         }),
@@ -575,7 +574,7 @@ export const requirementsApi = RpcSchema.group({
         text: RpcSchema.unary({ input: { id: Id.describe('任务房间 id') }, output: Any }),
         /**
          * 库里那几行**原样**：`work_requirements` + `work_batches`（含已关闭的批）
-         * + 任务数据（`work_tasks` 行 + `task.md` 原文；界面「任务」tab 显示的就是它）。
+         * + 任务行（`work_tasks` 一行；界面「任务」tab 显示的就是它）。
          *
          * 与 `text` 分开：`text` 是装配产物（模型读的 YAML），这个是存储本身 ——
          * 人要看「到底存了什么」时不该只能看到为界面 / 模型拼出来的那份。
@@ -1108,7 +1107,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'batches.removeNote': '人删掉一条批注（作废：写错了 / 不需要了）：删掉后不再挡验收',
     'requirements.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'requirements.text': '账本的纯文本渲染（进提示词用）',
-    'requirements.storage': '库里那几行原样（work_requirements / work_batches）+ task.md 原文，给人核对存储用',
+    'requirements.storage': '库里那几行原样（work_requirements / work_batches / work_tasks），给人核对存储用',
     'requirements.setRequirement': '人改需求正文（只动 requirement 一格）',
     'requirements.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
     'requirements.batch.resolveNote': '人收掉一条批注（复查通过）',
