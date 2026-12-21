@@ -280,6 +280,21 @@ function NextRequestBody() {
     );
 }
 
+/** 原始消息（u37）：模型真正读到的每条 message（含 vars 增量 / notify / 工具 / reasoning） */
+function MessagesBody() {
+    return (
+        <div className="wb-chat">
+            <EntityChatApp
+                sidebar={false}
+                bar="host"
+                view="messages"
+                onOpenModelSettings={openModelSettings}
+                onOpenCompactSettings={openCompactSettings}
+            />
+        </div>
+    );
+}
+
 /**
  * 设置页的内容：按地址第二段换（`/settings/model` ↔ `/settings/bots`）。
  *
@@ -539,6 +554,17 @@ export const wbViews = [
             generic: { area: 'conversation' },
         },
         render: () => <NextRequestBody />,
+    }),
+    // 原始消息（u37）：模型真正读到的每条 message 原文（含 vars 增量 / notify / 工具 / reasoning）
+    defineView({
+        id: 'messages',
+        title: '原始消息',
+        placement: {
+            task: { area: 'conversation' },
+            project: { area: 'conversation' },
+            generic: { area: 'conversation' },
+        },
+        render: () => <MessagesBody />,
     }),
     defineView({
         id: 'diag',

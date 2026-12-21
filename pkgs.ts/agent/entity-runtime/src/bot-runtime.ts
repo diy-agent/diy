@@ -36,7 +36,9 @@ import {
 
 import {
     mentionsOf,
+    stripMentionLinks,
     type ChatSkillRef,
+    type ChatMentionRef,
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
@@ -201,6 +203,8 @@ interface LoopCommandEntry {
     author?: Author;
     attachments?: readonly AttachmentRef[];
     skills?: readonly ChatSkillRef[];
+    /** 结构化任务提及（`@<n>`，u35）：起始命令原文里带的引用也照原样留痕 */
+    mentions?: readonly ChatMentionRef[];
     origin?: EventOrigin;
     kind?: MessageKind;
     quietReason?: string;
@@ -928,6 +932,11 @@ export class BotRuntime {
          */
         skills?: readonly ChatSkillRef[];
         /**
+         * 正文里 `@<n>` 的结构化任务提及（u35）：存进 `item.data.mentions`（UI 画 chip），
+         * 并进模型 user 信封的 `chat[].mentions`。
+         */
+        mentions?: readonly ChatMentionRef[];
+        /**
          * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
@@ -964,6 +973,7 @@ export class BotRuntime {
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
         const skills = input.skills ?? [];
+        const mentions = input.mentions ?? [];
         if (text === '' && attachments.length === 0 && skills.length === 0) {
             throw new Error('text or attachments required');
         }
@@ -1003,6 +1013,7 @@ export class BotRuntime {
                 author: input.author,
                 ...(attachments.length === 0 ? {} : { attachments }),
                 ...(skills.length === 0 ? {} : { skills }),
+                ...(mentions.length === 0 ? {} : { mentions }),
                 ...(input.origin === undefined ? {} : { origin: input.origin }),
                 ...(input.kind === undefined ? {} : { kind: input.kind }),
                 quietReason: '已进入 Loop 模式（按消息起循环）',
@@ -1052,6 +1063,7 @@ export class BotRuntime {
                 text,
                 ...(attachments.length === 0 ? {} : { attachments }),
                 ...(skills.length === 0 ? {} : { skills }),
+                ...(mentions.length === 0 ? {} : { mentions }),
             },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
@@ -1071,6 +1083,8 @@ export class BotRuntime {
                 ...(attachments.length === 0 ? {} : { attachments }),
                 // 技能引用跟着条目走（u16）：正文在挂载层（vars.mounts），这里只留 name/desc
                 ...(skills.length === 0 ? {} : { skills }),
+                // 任务提及跟着条目走（u35）：模型信封 + UI 芯片都靠它
+                ...(mentions.length === 0 ? {} : { mentions }),
                 // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
                 messageId: saved.id,
                 turn: turn.turn,
@@ -2317,13 +2331,16 @@ export class BotRuntime {
         if (explicit !== undefined && explicit.length > 0) {
             return participants.filter((bot) => explicit.includes(bot.id));
         }
-        const names = mentionsOf(text);
+        // 提及 chip（`[@12](mention:task:xxx)`）只当引用，**不唤醒对方**（u40）：
+        // 先剥掉整段记号再匹配 `@名字`，否则 chip 的显示文本 `@diy` 可能撞上同名 bot。
+        const routing = stripMentionLinks(text);
+        const names = mentionsOf(routing);
         if (names.includes('all')) return participants;
         // 名字**可以带空格**（2026-12-02 起 bot 名从归属派生：任务名 / 「<工作流> · dev」），
         // 而 `mentionsOf` 只取 @ 后第一段 —— 于是 `@工作流 demo` 会变成 `工作流`，点名落空。
         // 先按完整名字做包含匹配（最长优先），再退回分词口径。
         const whole = participants
-            .filter((bot) => bot.name !== '' && text.includes(`@${bot.name}`))
+            .filter((bot) => bot.name !== '' && routing.includes(`@${bot.name}`))
             .sort((left, right) => right.name.length - left.name.length);
         if (whole.length > 0) return whole;
         const picked = participants.filter((bot) => names.includes(bot.name));
@@ -3318,6 +3335,7 @@ export class BotRuntime {
                 author: entry.author ?? this.human,
                 ...(entry.attachments === undefined ? {} : { attachments: entry.attachments }),
                 ...(entry.skills === undefined ? {} : { skills: entry.skills }),
+                ...(entry.mentions === undefined ? {} : { mentions: entry.mentions }),
                 ...(entry.origin === undefined ? {} : { origin: entry.origin }),
                 ...(entry.kind === undefined ? {} : { kind: entry.kind }),
                 quiet: true,

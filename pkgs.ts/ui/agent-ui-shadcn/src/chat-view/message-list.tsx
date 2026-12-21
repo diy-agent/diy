@@ -21,12 +21,15 @@ export const MessageList = React.memo(function MessageList({
     chatId,
     onStopBot,
     locate,
+    olderHint,
 }: {
     entries: readonly TimelineEntry[];
     chatId: string;
     onStopBot?: (botId: string) => void;
     /** 外部要求「滚到某条 + 高亮」：seq 变了就执行一次 */
     locate?: { itemId: string; seq: number } | undefined;
+    /** 「上面还有 N 条更早的消息」提示：必须画在第一条 MessageScrollerItem 里面，不能当 Content 的直接子节点（见下） */
+    olderHint?: React.ReactNode;
 }) {
     const ports = useChatViewPorts();
     const takeLocate = ports.takeLocate;
@@ -83,9 +86,16 @@ export const MessageList = React.memo(function MessageList({
 
     return (
         <>
-            {entries.map((entry) => (
+            {/*
+             * olderHint 必须放在第一条 Item **里面**：MessageScroller 把 Content 的直接子节点都当消息条目数
+             * （`itemCount` / 自身第一项身份判 prepend）。它当直接子节点时永远是第一项（index 0），
+             * 新条目 prepend 后判不出「前面多了东西」→ 落到「append」分支滚到最后一个人说的话题（底部）
+             * （批 17 / u46：点「再加载一倍」跳到底部）。
+             */}
+            {entries.map((entry, index) => (
                 <MessageScrollerItem key={entry.key} messageId={entry.key} scrollAnchor={entry.key === lastUserKey}>
                     <div data-message-id={entry.key}>
+                        {index === 0 && olderHint}
                         {entry.origin !== undefined && OriginTag !== undefined && <OriginTag origin={entry.origin} />}
                         <EntryView
                             entry={entry}
@@ -140,15 +150,28 @@ export function ThreadViewport({
             aria-relevant="additions text"
             preserveScrollOnPrepend
             className="px-4 py-4"
+            onClickCapture={(event) => {
+                // 源码/结论这类内联展开按钮：点了后内容会在下方撑高。滚动器在 following-bottom 时
+                // 会因为高度变化自动滚到底 → 刚点的按钮被挤走（批 18 / u47）。这里借一个零位移的
+                // wheel 事件调它的 userScrollIntent，先退出 following-bottom；展开内容向下延伸、按钮不动。
+                const target = event.target;
+                if (!(target instanceof Element) || target.closest('[data-scroll-hold]') === null) return;
+                if (typeof WheelEvent !== 'function') return;
+                event.currentTarget.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+            }}
         >
             <MessageScrollerContent>
-                {entries.length === 0 ? null : olderHint}
                 {entries.length === 0 ? (
                     <div className="mt-16 text-center text-sm text-muted-foreground">
                         还没有消息。发一句，或 @ 一个 bot。
                     </div>
                 ) : (
-                    <MessageList entries={entries} chatId={chatId} onStopBot={onStopBot} />
+                    <MessageList
+                        entries={entries}
+                        chatId={chatId}
+                        onStopBot={onStopBot}
+                        {...(olderHint === undefined ? {} : { olderHint })}
+                    />
                 )}
             </MessageScrollerContent>
         </MessageScrollerViewport>

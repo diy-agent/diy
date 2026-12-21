@@ -17,6 +17,7 @@ import { Bubble, BubbleContent } from '@diy-agent/ui-shadcn';
 
 import { CompactRequestCard, CompactResultCard } from '../compact-card';
 import { CopyButton } from '../copy-button';
+import { MessageSourceButton, MessageSourcePanel } from '../message-source-button';
 import { ErrorCard as SharedErrorCard } from '../error-card';
 import { Time } from './format';
 import { useChatViewPorts } from './ports';
@@ -213,6 +214,8 @@ export function EntryView({
 }) {
     void onStopBot;
     const ports = useChatViewPorts();
+    // 「看源码」内联展开态（u43：不再弹层，文本块挂在消息下方）
+    const [sourceOpen, setSourceOpen] = React.useState(false);
     const JobCard = ports.JobCard;
     const ErrorCard = ports.ErrorCard ?? SharedErrorCard;
     const MessageAttachments = ports.MessageAttachments;
@@ -259,6 +262,7 @@ export function EntryView({
 
     if (entry.kind === 'user') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
+        const messageSource = ports.userMessageSource?.(entry);
         const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
         const readAttachment = ports.readAttachment;
         return (
@@ -281,7 +285,11 @@ export function EntryView({
                         <Bubble align="end" variant={failed.length > 0 ? 'destructive' : 'muted'}>
                             <BubbleContent className="whitespace-pre-wrap break-words">
                                 {UserMessageText !== undefined ? (
-                                    <UserMessageText text={text} skills={entry.skills} />
+                                    <UserMessageText
+                                        text={text}
+                                        skills={entry.skills}
+                                        mentions={entry.mentions}
+                                    />
                                 ) : (
                                     text
                                 )}
@@ -302,8 +310,12 @@ export function EntryView({
                             </span>
                         )}
                         <Time at={entry.at} />
+                        {messageSource !== undefined && (
+                            <MessageSourceButton open={sourceOpen} onToggle={() => setSourceOpen((open) => !open)} />
+                        )}
                         {text !== '' && <CopyButton text={text} title="复制这条消息" />}
                     </div>
+                    {sourceOpen && messageSource !== undefined && <MessageSourcePanel source={messageSource} />}
                 </MessageContent>
             </Message>
         );

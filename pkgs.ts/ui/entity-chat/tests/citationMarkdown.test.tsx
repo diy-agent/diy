@@ -23,6 +23,15 @@ describe('Markdown 里的引用记号', () => {
         expect(out).toContain('docs/plans/2026-12-10-x.md');
     });
 
+    it('`#B2` 批号 / `#R3` 需求号也是 chip，`#2` 仍是 GitHub', () => {
+        const out = html('看 #B2、#R3 和 #2');
+        const chips = out.match(/data-slot="inline-citation-card-trigger"/g) ?? [];
+        expect(chips).toHaveLength(3);
+        expect(out).toContain('#B2');
+        expect(out).toContain('#R3');
+        expect(out).toContain('#2');
+    });
+
     it('行内代码里的记号不动（不把代码画成引用）', () => {
         const out = html('跑 `#23` 这条命令');
         expect(out).toContain('<code');

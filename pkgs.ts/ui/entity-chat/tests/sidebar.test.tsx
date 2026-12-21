@@ -8,7 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Sidebar } from '../src/components/Sidebar';
+import { Sidebar, nextNavMode, type NavMode } from '../src/components/Sidebar';
 import type { Chat } from '../src/model';
 import { actions, setDiy2Client } from '../src/store';
 
@@ -447,5 +447,46 @@ describe('侧栏顶部「置顶」区', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
         expect(html).toContain('data-sidebar-pinned');
         expect(html).toContain('href="/chat/task/t-pin"');
+    });
+});
+
+// 批 20 / u49–u50：左侧导航的 pin 两态（固定 / 悬浮）；状态只在 tooltip，不画文字
+// （u50：「动态收缩」效果不好去掉；pin 按钮旁的「悬浮」文字不要了，改为 tooltip）
+describe('导航态 pin 按钮', () => {
+    it('固定 ↔ 悬浮两态互换（动态收缩已去掉）', () => {
+        const order: NavMode[] = ['pinned', 'hover-float'];
+        expect(order.map(nextNavMode)).toEqual(['hover-float', 'pinned']);
+        expect(['pinned', 'hover-float']).toEqual(expect.not.arrayContaining(['hover-push']));
+    });
+
+    it('不传 onCycleNavMode 不画 pin（整页 App 保持原样）', () => {
+        expect(render()).not.toContain('导航态：');
+    });
+
+    it('两态各自画出 pin 按钮与标记，悬浮态在未 hover 时按 rail 宽占位；状态只在 title（无文字）', () => {
+        const modes: readonly NavMode[] = ['pinned', 'hover-float'];
+        for (const mode of modes) {
+            const html = renderToStaticMarkup(
+                <Sidebar {...HOST} navMode={mode} onCycleNavMode={() => undefined} />,
+            );
+            expect(html).toContain(`data-sidebar-nav-mode="${mode}"`);
+            expect(html).toContain('title="导航态：');
+            // u50：pin 按钮里不再画「固定 / 悬浮」文字（状态看 tooltip）
+            expect(html).not.toContain('>固定</span>');
+            expect(html).not.toContain('>悬浮</span>');
+        }
+        const pinned = renderToStaticMarkup(
+            <Sidebar {...HOST} navMode="pinned" onCycleNavMode={() => undefined} />,
+        );
+        expect(pinned).toContain('title="导航态：固定（点击切到悬浮态）"');
+        // 固定态保留原本的收起/展开按钮；悬浮态不画它（展开归 hover 管）
+        expect(pinned).toContain('收起侧栏（⌘B）');
+        const float = renderToStaticMarkup(
+            <Sidebar {...HOST} navMode="hover-float" onCycleNavMode={() => undefined} />,
+        );
+        expect(float).toContain('title="导航态：悬浮（点击切到固定态）"');
+        expect(float).not.toContain('收起侧栏（⌘B）');
+        expect(float).toContain('data-sidebar-width="56"');
+        expect(float).toContain('class="absolute inset-y-0 left-0 z-30');
     });
 });

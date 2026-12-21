@@ -77,6 +77,21 @@ updated: 2026-12-16
 （2026-12-16 #11 起 bot id 是独立 UUIDv7，与领域 id 脱钩）。没有「成员」这一层。
 `saveChat` 只接受 project / task。
 
+## 正文引用记号（chip）
+
+Markdown 正文里的引用记号由 `pkgs.ts/ui/entity-chat/src/markdown/citationRefs.ts` 识别 → `CiteChip` 画成可悬停 chip（2026-12-20 统一口径）：
+
+| 写法 | 指向 | 备注 |
+| --- | --- | --- |
+| `#B2` | 批 2 | 批号（`#批2` 的缩写）；悬停看标题 / 状态，点击在左栏定位那张批卡片 |
+| `#R3` | 需求 3 | 需求编号（`#需求3` 的缩写；旧写法 `u3` 仍兼容）；点击在左栏定位 |
+| `t23` | 任务 23 | 侧栏任务行（点击定位） |
+| `#2` / `PR #787` / `gh#787` | GitHub PR / issue | 裸 `#` 留给 GitHub |
+| `docs/x.md` | 仓库文件 | 悬停看路径，点击交给宿主 |
+| `[显示](mention:<type>:<id>)` | 任务 / 项目提及 | 输入框 `@` 选中形成的富文本 chip（`type` = task / project，`id` = 实体 id；稳定记号，可全文替换重构）；旧 `@1` 仍兼容；`mentions` 结构化 |
+
+系统输出约定（`@diy-agent/agent` 的 `OUTPUT_CONVENTIONS`）与测试（`citationRefs.test.ts` / `citationMarkdown.test.tsx`）同口径；改语法时三处一起改。
+
 ## 迁移
 
 老库 `rooms` 逐行搬进域表（幂等、编号沿用）。当年留档的 `rooms_v0` / `bots_v0` /

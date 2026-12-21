@@ -1,14 +1,38 @@
 // citationRefs —— 正文引用记号的识别（2026-12-10）
 //
-// 用户最终拍板的语法（2026-12-12）：「`#` 留给 GitHub」—— 裸 `#962` = PR/issue，
-// 我们自己的词表带前缀：`u41` = 需求、`t23` = 任务。
+// 语法（2026-12-20 统一）：「`#` 留给 GitHub」—— 裸 `#2` = GitHub PR/issue；
+// 我们自己的带字母前缀：`#B2` = 批 2、`#R3` = 需求 3（旧 `u3` 兼容）、`t23` = 任务。
 // 这里只测**纯函数**（splitCitations + 插件对 mdast 的改写），不渲染 React。
 
 import { describe, expect, it } from 'vitest';
 
 import { remarkCitations, splitCitations } from '../src/markdown/citationRefs';
 
-describe('splitCitations：需求号（u 前缀）', () => {
+describe('splitCitations：批号（#B 前缀）与需求号（#R 前缀，2026-12-20）', () => {
+    it('`#B2` 是批号、`#R3` 是需求号', () => {
+        expect(splitCitations('看 #B2 和 #R3')).toEqual([
+            { type: 'text', value: '看 ' },
+            { type: 'cite', token: { kind: 'batch', value: '2', text: '#B2' } },
+            { type: 'text', value: ' 和 ' },
+            { type: 'cite', token: { kind: 'goal', value: '3', text: '#R3' } },
+        ]);
+    });
+
+    it('不带字母前缀的 `#2` 仍归 GitHub PR/issue', () => {
+        expect(splitCitations('见 #2')).toEqual([
+            { type: 'text', value: '见 ' },
+            { type: 'cite', token: { kind: 'gh', value: '2', text: '#2' } },
+        ]);
+    });
+
+    it('紧贴字母数字的不认（`x#B2` / `x#R3` / `#B2x`）', () => {
+        for (const text of ['x#B2', 'x#R3', '#B2x', '#R3x']) {
+            expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
+        }
+    });
+});
+
+describe('splitCitations：需求号（u 前缀，兼容旧写法）', () => {
     it('`u23` 是需求号', () => {
         expect(splitCitations('看 u23 那条')).toEqual([
             { type: 'text', value: '看 ' },
@@ -42,6 +66,26 @@ describe('splitCitations：任务号（t 前缀）', () => {
 
     it('`t76x` / `xt76` 不认', () => {
         for (const text of ['t76x', 'xt76']) {
+            expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
+        }
+    });
+});
+
+describe('splitCitations：任务提及（@ 号，2026-12-20）', () => {
+    it('`@1` 是任务提及记号', () => {
+        expect(splitCitations('@1 发消息给他')).toEqual([
+            { type: 'cite', token: { kind: 'mention', value: '1', text: '@1' } },
+            { type: 'text', value: ' 发消息给他' },
+        ]);
+        expect(splitCitations('看下 @23 那条')).toEqual([
+            { type: 'text', value: '看下 ' },
+            { type: 'cite', token: { kind: 'mention', value: '23', text: '@23' } },
+            { type: 'text', value: ' 那条' },
+        ]);
+    });
+
+    it('邮箱 / 紧贴字母数字的 `@1` 不认', () => {
+        for (const text of ['foo@1.com', 'x@1', '@1a']) {
             expect(splitCitations(text)).toEqual([{ type: 'text', value: text }]);
         }
     });

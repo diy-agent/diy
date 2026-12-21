@@ -16,12 +16,12 @@ import { createContextSession } from '../src/session';
 import { assertWireContinuity, type WireStep } from '../src/testing/wire';
 
 const schema = z.object({
-    task: z.object({ state: z.string(), body: z.string() }),
+    task: z.object({ state: z.string(), title: z.string() }),
     self: z.object({ tokens: z.number() }),
 });
 
 function openFor(strategy: PresentationStrategy, overrides: { initial?: Record<string, never> } = {}) {
-    const state = { task: { state: 'open', body: '任务正文' }, self: { tokens: 1 } };
+    const state = { task: { state: 'open', title: '标题样例甲' }, self: { tokens: 1 } };
     const ctx = createContextSession({
         providers: [
             { key: 'task', provide: () => ({ ...state.task }) },
@@ -49,7 +49,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         const all = `${open.system}\n${open.initialUser ?? ''}`;
         expect(all).toContain('help:');
         expect(all).toContain('vars:');
-        expect(all).toContain('任务正文');
+        expect(all).toContain('标题样例甲');
         if (strategy === 'envelope-in-system') {
             expect(open.system).toContain('help:');
             expect(open.system).toContain('vars:');
@@ -57,9 +57,9 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         } else if (strategy === 'help-in-system') {
             // system 只拿到 help 段（变量树的值不在 system 里）；变量树全量在首条 user
             expect(open.system).toContain('help:');
-            expect(open.system).not.toContain('任务正文');
+            expect(open.system).not.toContain('标题样例甲');
             expect(open.initialUser).toContain('vars:');
-            expect(open.initialUser).toContain('任务正文');
+            expect(open.initialUser).toContain('标题样例甲');
             expect(open.initialUser).not.toContain('help:');
         } else {
             expect(open.system).toBe('');
@@ -81,7 +81,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         const delta = ctx.step();
         expect(delta.delta?.paths).toEqual(['task.state']);
         expect(delta.user).toContain('closed');
-        expect(delta.user).not.toContain('任务正文');
+        expect(delta.user).not.toContain('标题样例甲');
         ctx.commit();
 
         // system / 首条 user 都没动
@@ -103,7 +103,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
     });
 
     it('重启恢复：同策略 + 同 help 指纹 → system / 首条 user / cursor 逐字复用；离开期间只补增量', () => {
-        const state = { task: { state: 'open', body: '任务正文' }, self: { tokens: 1 } };
+        const state = { task: { state: 'open', title: '标题样例甲' }, self: { tokens: 1 } };
         const providers = [
             { key: 'task', provide: () => ({ ...state.task }) },
             { key: 'self', provide: () => ({ ...state.self }) },
@@ -142,9 +142,9 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
     });
 
     it('换策略 / help 变了 = 换段（不复用旧布局）', () => {
-        const state = { task: { state: 'open', body: '任务正文' }, self: { tokens: 1 } };
+        const state = { task: { state: 'open', title: '标题样例甲' }, self: { tokens: 1 } };
         const providers = [{ key: 'task', provide: () => ({ ...state.task }) }];
-        const schemaOne = z.object({ task: z.object({ state: z.string(), body: z.string() }) });
+        const schemaOne = z.object({ task: z.object({ state: z.string(), title: z.string() }) });
         const first = createContextSession({
             providers,
             schema: schemaOne,
@@ -170,20 +170,20 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         const reopened = switched.open();
         expect(reopened.system).not.toBe(opened.system);
         // help-in-system：system 里只有 help（没有变量树的值）；变量树在 initialUser
-        expect(reopened.system).not.toContain('任务正文');
+        expect(reopened.system).not.toContain('标题样例甲');
         expect(reopened.initialUser).toContain('vars:');
-        expect(reopened.initialUser).toContain('任务正文');
+        expect(reopened.initialUser).toContain('标题样例甲');
     });
 
     it('reset 后才重建：段内旧值被打包成新全量快照', () => {
         const { ctx, state, open } = openFor(strategy);
         ctx.step();
         ctx.commit();
-        state.task.body = '新正文';
+        state.task.title = '标题样例乙';
         ctx.reset();
         const next = ctx.open();
         const all = `${next.system}\n${next.initialUser ?? ''}`;
-        expect(all).toContain('新正文');
+        expect(all).toContain('标题样例乙');
         expect(all).not.toBe(`${open.system}\n${open.initialUser ?? ''}`);
         // reset 后新段首 step 没有「旧值 vs 新值」的差值（cursor 已取当前全量）
         expect(ctx.step().user).toBe('');

@@ -20,6 +20,7 @@ import { Button } from '@diy-agent/ui-shadcn';
 import { Code } from 'lucide-react';
 import { formatAtAbsolute, formatClock } from '../bot-avatar';
 import { CopyButton } from '../copy-button';
+import { MessageSourcePanel } from '../message-source-button';
 import { useChatViewPorts } from './ports';
 
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
@@ -61,6 +62,9 @@ export function TurnFooter({
         [entry],
     );
     const [showConclusion, setShowConclusion] = React.useState(false);
+    // 跨 bot 消息（u45）：不另加头部源码图标，底部这一颗改成看结构化源码（发给模型的信封）
+    const source = entry.kind === 'assistant' ? ports.userMessageSource?.(entry) : undefined;
+    const [showSource, setShowSource] = React.useState(false);
 
     // 还在跑、或者既没在跑也没有结算事实（老数据 / 快照重放）：这一行不出现 ——
     // 空行比假数据更吵
@@ -99,18 +103,34 @@ export function TurnFooter({
                             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                         />
                     )}
-                    {conclusion !== '' && (
+                    {source !== undefined ? (
                         <Button
                             variant="ghost"
                             size="icon-xs"
-                            onClick={() => setShowConclusion((value) => !value)}
-                            title={showConclusion ? '收起结论' : '看这一轮的结论正文'}
-                            aria-label="看这一轮的结论正文"
-                            aria-expanded={showConclusion}
+                            data-scroll-hold=""
+                            onClick={() => setShowSource((value) => !value)}
+                            title={showSource ? '看源码（发给模型的消息）（收起）' : '看源码（发给模型的消息）'}
+                            aria-label="看源码（发给模型的消息）"
+                            aria-expanded={showSource}
                             className="text-muted-foreground"
                         >
                             <Code className="size-3" />
                         </Button>
+                    ) : (
+                        conclusion !== '' && (
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                data-scroll-hold=""
+                                onClick={() => setShowConclusion((value) => !value)}
+                                title={showConclusion ? '收起结论' : '看这一轮的结论正文'}
+                                aria-label="看这一轮的结论正文"
+                                aria-expanded={showConclusion}
+                                className="text-muted-foreground"
+                            >
+                                <Code className="size-3" />
+                            </Button>
+                        )
                     )}
                 </div>
                 <div
@@ -133,6 +153,7 @@ export function TurnFooter({
                     {conclusion}
                 </div>
             )}
+            {showSource && source !== undefined && <MessageSourcePanel source={source} />}
         </>
     );
 }

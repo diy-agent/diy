@@ -15,9 +15,15 @@ export {
     dismissMention,
     filterMentionCandidates,
     mentionCandidatesOf,
+    mentionLabelOf,
+    mentionLinkOf,
+    mentionLinkTokensOf,
     mentionQuery,
     moveActive,
+    stripMentionLinks,
     type MentionCandidate,
+    type MentionKind,
+    type MentionLinkToken,
 } from './mention';
 export { MockChatClient, type MockOptions, type MockStep } from './mock';
 export { applyEvent, emptyState, fromSnapshot, type ConversationState, type TurnRetryState } from './reduce';

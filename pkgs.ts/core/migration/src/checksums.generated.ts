@@ -91,6 +91,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'notify-into-items': 'e1a84ef0deafccd8', /* 063-notify-into-items.ts */
     'offload-tool-outputs': 'bac3ebf8591593a9', /* 021-offload-tool-outputs.ts */
     'origin-roomid-to-chatid': '7efad8f582b790c5', /* 110-origin-roomid-to-chatid.ts */
+    'project-id-uuid': 'dd502d004069304f', /* 135-project-id-uuid.ts */
     'prune-room-members': 'f970af56931a4946', /* 017-prune-room-members.ts */
     'read-rename': 'abef02c0c390e97e', /* 082-read-rename.ts */
     'rename-bot-roles': '679c2b0890f189a3', /* 001-rename-bot-roles.ts */

@@ -62,10 +62,8 @@ export const devChaos = {
 
 /** 分类的中文标签（服务端给 category key，前端只管显示；缺省落「其他」） */
 export const CHAOS_CATEGORY_LABEL: Record<string, string> = {
-    model: '模型请求',
-    strategy: '呈现策略',
-    reset: '换段（known）',
-    bug: '未检出破坏',
+    network: '网络 / 上游',
+    context: '上下文 / 缓存',
     other: '其他',
 };
 

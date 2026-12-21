@@ -174,9 +174,12 @@ export function ChaosDock({ view }: { view: string }) {
         if (!dev || layout.pos === null) return;
         const clampNow = (): void => {
             if (dockRef.current === null) return;
+            // 用**当前实际尺寸**夹（折叠态是那颗小按钮，不是面板的 384×384）：
+            // 否则折叠时 y 被夹在 innerHeight-384，向下拖不动（批 21 / u51）
+            const rect = dockRef.current.getBoundingClientRect();
             setLayout((prev) => {
                 if (prev.pos === null) return prev;
-                const next = clampPos(prev.pos.x, prev.pos.y, prev.size.w, prev.size.h);
+                const next = clampPos(prev.pos.x, prev.pos.y, rect.width, rect.height);
                 return next.x === prev.pos.x && next.y === prev.pos.y ? prev : { ...prev, pos: next };
             });
         };
@@ -198,6 +201,9 @@ export function ChaosDock({ view }: { view: string }) {
         if (el === null) return;
         suppressClickRef.current = false;
         const rect = el.getBoundingClientRect();
+        // 当前渲染尺寸（折叠按钮 ≈ 100×32 / 展开面板 = layout.size）—— 拖拽边界与贴边都按它算，
+        // 不能拿 layout.size 代替：折叠态用面板尺寸会把按钮夹在上半屏（批 21 / u51 向下拖不动）
+        const size = { w: rect.width, h: rect.height };
         const drag = {
             dx: event.clientX - rect.left,
             dy: event.clientY - rect.top,
@@ -207,14 +213,13 @@ export function ChaosDock({ view }: { view: string }) {
         };
         dragRef.current = drag;
         setDragging(true);
-        const { w, h } = layout.size;
         const onMove = (e: PointerEvent): void => {
             if (!dragRef.current || dragRef.current !== drag) return;
             if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - drag.startY) > 4)) {
                 drag.moved = true;
             }
             if (!drag.moved) return;
-            const next = clampPos(e.clientX - drag.dx, e.clientY - drag.dy, w, h);
+            const next = clampPos(e.clientX - drag.dx, e.clientY - drag.dy, size.w, size.h);
             setLayout((prev) => ({ ...prev, pos: next }));
         };
         const finish = (): void => {
@@ -226,8 +231,10 @@ export function ChaosDock({ view }: { view: string }) {
             setDragging(false);
             if (drag.moved) {
                 suppressClickRef.current = true;
-                // 松手贴边：只改位置（仍是同一块悬浮框，宽高不变）
-                setLayout((prev) => (prev.pos === null ? prev : { ...prev, pos: snapPos(prev.pos, prev.size) }));
+                // 松手贴边：只改位置（仍是同一块悬浮框，宽高不变）；贴边阙值按当前实际尺寸算
+                setLayout((prev) =>
+                    prev.pos === null ? prev : { ...prev, pos: snapPos(prev.pos, { w: size.w, h: size.h }) },
+                );
             }
         };
         endDragRef.current = finish;

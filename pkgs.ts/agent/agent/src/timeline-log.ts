@@ -13,7 +13,7 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
-import type { ChatSkillRef, Item } from '@diy-agent/protocol';
+import type { ChatSkillRef, ChatMentionRef, Item } from '@diy-agent/protocol';
 import { orderedByAppearance } from '@diy-agent/protocol';
 
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -50,6 +50,11 @@ export type TimelineEntry =
            */
           skills?: readonly ChatSkillRef[];
           /**
+           * 随这句进来的结构化任务提及（`@<n>`，u35）：进模型信封的 `chat[].mentions`，
+           * 也过给 UI 画 chip。
+           */
+          mentions?: readonly ChatMentionRef[];
+          /**
            * 这条“发言”其实是一件**机器事件**（账本变更 / 写日志 / 压缩完成…）。
            *
            * 给了它就**不进 chat 段**，而是落进 `notify:`（与 diy-app 同一口径：
@@ -75,6 +80,7 @@ export type TimelineEntryInput =
           messageId?: string;
           attachments?: readonly AttachmentRef[];
           skills?: readonly ChatSkillRef[];
+          mentions?: readonly ChatMentionRef[];
           notify?: NotifyItem;
           origin?: EventOrigin;
           turn?: number;
@@ -140,6 +146,9 @@ export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
             ...(item.data.skills === undefined || item.data.skills.length === 0
                 ? {}
                 : { skills: item.data.skills }),
+            ...(item.data.mentions === undefined || item.data.mentions.length === 0
+                ? {}
+                : { mentions: item.data.mentions }),
             ...(item.notify === undefined ? {} : { notify: item.notify }),
             ...(item.origin === undefined ? {} : { origin: item.origin }),
         } satisfies TimelineEntry;
@@ -195,6 +204,7 @@ export function envelopePartsOf(entry: TimelineEntry, selfId: string): EnvelopeP
                 author: entry.author,
                 notify: entry.notify,
                 origin: entry.origin,
+                mentions: entry.mentions,
             });
         case 'conclusion':
             // 自己的结论已经在 assistant 产出里，再塞一次就重复了

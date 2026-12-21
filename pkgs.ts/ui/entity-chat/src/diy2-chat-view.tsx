@@ -32,6 +32,7 @@ import { ScopeBadge } from './components/ScopeBadge';
 import { OriginTag } from './components/OriginTag';
 import { UserMessageText } from './components/SkillCitation';
 import { NextRequestView } from './components/NextRequestView';
+import { SessionMessagesView } from './components/SessionMessagesView';
 import { TraceLedger } from './components/TraceLedger';
 import { TraceTree } from './components/TraceTree';
 import { useComposerAttachments } from './components/useComposerAttachments';
@@ -41,10 +42,12 @@ import { takeLocate } from './originLocate';
 import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
 import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
+import { userMessageSourceOf } from './messageSource';
 import { useSkills } from './skills';
 import { mentionIdsOf, setComposerMentions } from './composerMentions';
-import { useMentionCandidates } from './mentions';
+import { useMentionCandidates, useRoomBotMentionCandidates } from './mentions';
 import {
+    actions,
     conversationOf,
     diy2,
     useBotProfiles,
@@ -179,6 +182,7 @@ export function Diy2ChatView({
             ),
             AskCard,
             UserMessageText,
+            userMessageSource: userMessageSourceOf,
             BotAvatar,
             ScopeBadge,
             OriginTag,
@@ -189,7 +193,10 @@ export function Diy2ChatView({
 
     const draft = useDraft(chatId, 'composer');
     const skills = useSkills(chatId);
-    const mentionCandidates = useMentionCandidates(chatId);
+    // u40：输入框 `@` 候选覆盖全部任务 / 项目 bot（不只当前房间的）；本房间 bot 另算一份
+    // 给底栏「发给谁」指示器（reportMentions 只认纯文本 `@名字`）
+    const mentionCandidates = useMentionCandidates();
+    const botMentionCandidates = useRoomBotMentionCandidates(chatId);
     const attachments = useComposerAttachments(conversation, chatId);
     const chats = useChats();
     const visionModelKey = useVisionModelKey();
@@ -198,10 +205,15 @@ export function Diy2ChatView({
     const modelKeyOfChat = botProfiles.find((profile) => profile.id === chat?.botId)?.modelKey ?? '';
     const visionKey = visionModelKey !== '' ? visionModelKey : modelKeyOfChat;
     const noVision = attachments.items.length > 0 && !acceptsImages(providers, visionKey);
+    // 底栏「发给谁」只认 bot 名字（任务号不是收件人）
     const reportMentions = React.useCallback(
-        (text: string) => setComposerMentions(chatId, mentionIdsOf(text, mentionCandidates)),
-        [chatId, mentionCandidates],
+        (text: string) => setComposerMentions(chatId, mentionIdsOf(text, botMentionCandidates)),
+        [chatId, botMentionCandidates],
     );
+    /** 任务 chip 点击 / 悬停卡片里的「打开任务」：跳去那个任务的页 */
+    const openTask = React.useCallback((taskId: string) => {
+        actions.select(taskId);
+    }, []);
 
     // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）
     const stopBot = React.useCallback((botId: string) => conversation.stop(botId), [conversation]);
@@ -299,6 +311,7 @@ export function Diy2ChatView({
         draft,
         skills,
         mentionCandidates,
+        openTask,
         attachments,
         noVision,
         placeholder,
@@ -330,7 +343,9 @@ export function Diy2ChatView({
                         }
                       : conversationView === 'next'
                         ? { content: <NextRequestView chatId={chatId} /> }
-                        : {})}
+                        : conversationView === 'messages'
+                          ? { content: <SessionMessagesView chatId={chatId} /> }
+                          : {})}
                 {...(state.error !== undefined && state.error !== ''
                     ? { top: <ErrorBar error={state.error} onRetry={conversation.reload} /> }
                     : {})}

@@ -68,7 +68,7 @@ export { EffortButtons, useEffortOptions } from './components/EffortButtons';
 // 模型窗口 / 收图这两件「参数事实」也放出来：宿主（工作流配置抽屉）要按 bot 列参数，
 // 不该自己再写一份 catalog 读法。
 export { acceptsImages, contextWindowLabel, contextWindowOf, modelLabel, modelOfKey } from './models';
-export { Sidebar } from './components/Sidebar';
+export { Sidebar, nextNavMode, type NavMode } from './components/Sidebar';
 // 对话区那一条的房间菜单：宿主可以把它摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
 export { ChatMenu, chatMenuItems } from './components/ConversationBar';
@@ -94,7 +94,7 @@ export { CompactRequestCard, CompactResultCard } from './components/CompactCard'
 export { ListRow, LIST_ROW_BASE, LIST_ROW_META, LIST_ROW_TITLE } from './components/ListRow';
 export { RequirementBoardView } from './components/RequirementBoardView';
 export { RequirementSourceToggle } from './components/RequirementSourceToggle';
-export { setLocator, locateRequirement, locateTask } from './requirementLocate';
+export { setLocator, locateBatch, locateRequirement, locateTask, onLocateBatch } from './requirementLocate';
 // 标题栏右端的两颗活动图标（会话 N / 作业 M）：壳只负责把它们摆进 tools，
 // 数字由组件自己订阅（全实例活动流）—— 宿主不会为「有人开跑」重渲一遍。
 export { ActiveJobsGlyph, ActiveSessionsGlyph } from './components/ActiveGlyphs';

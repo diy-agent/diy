@@ -2538,6 +2538,123 @@ export function historyMessages(db: DatabaseSync, input: HistoryMessagesInput): 
     return result;
 }
 
+// ─── 会话消息原文（2026-12-20 u37）────────────────────────────
+
+/**
+ * 会话消息原文（`chat.sessionMessages`）：**按轮取模型真正读到的每条 message**。
+ *
+ * 与 `historyMessages` 的分工：那个把消息抽成「可读摘要」（丢掉 envelope 结构 /
+ * 只留正文）；这个是给「原始消息」页签看**原文** —— `content` 是字符串就原样
+ * （封起来的 YAML 一字不改），是数组（assistant / tool）就 pretty JSON。
+ */
+export interface HistoryRawMessagesInput {
+    id: string;
+    botId?: string;
+    /** 最近几轮（缺省 3，封顶 20）；给了 turnFrom / turnTo 就用区间 */
+    turns?: number;
+    turnFrom?: number;
+    turnTo?: number;
+    includeRetired?: boolean;
+}
+
+export interface HistoryRawMessageRow {
+    seq: number;
+    turn: number | null;
+    at: number;
+    kind: string;
+    role: string;
+    /** 已折叠（retired）的旧行 */
+    retired?: boolean;
+    /** 模型读到的正文：字符串 content 原样（YAML / 文本）；数组 content → pretty JSON */
+    content: string;
+    /** 原始 message JSON 字符串 */
+    raw: string;
+    /** meta.envelope（chat / notify 信封；有就带） */
+    envelope?: unknown;
+    /** meta.origin（public / self / note）—— 外部消息 / 自己产出的过程与通知 */
+    origin?: string;
+}
+
+export interface HistoryRawMessagesResult {
+    id: string;
+    botId?: string;
+    turns: number[];
+    rows: HistoryRawMessageRow[];
+}
+
+export function historyRawMessages(db: DatabaseSync, input: HistoryRawMessagesInput): HistoryRawMessagesResult {
+    const result: HistoryRawMessagesResult = { id: input.id, turns: [], rows: [] };
+    if (!tableExists(db, 'agent_session_messages')) return result;
+    const botId = input.botId ?? resolveBotIdOfChat(db, input.id);
+    if (botId === undefined) return result;
+    result.botId = botId;
+    let turns: number[];
+    if (input.turnFrom !== undefined || input.turnTo !== undefined) {
+        const conds = ['bot_id = ?', 'turn IS NOT NULL'];
+        const params: SQLInputValue[] = [botId];
+        if (input.turnFrom !== undefined) {
+            conds.push('turn >= ?');
+            params.push(input.turnFrom);
+        }
+        if (input.turnTo !== undefined) {
+            conds.push('turn <= ?');
+            params.push(input.turnTo);
+        }
+        const rows = db
+            .prepare(`SELECT DISTINCT turn FROM agent_session_messages WHERE ${conds.join(' AND ')} ORDER BY turn ASC LIMIT 20`)
+            .all(...params) as Array<{ turn?: number }>;
+        turns = rows.map((r) => num(r['turn'])).filter((n): n is number => n !== undefined);
+    } else {
+        const n = ceilLimit(input.turns, 3, 20);
+        const rows = db
+            .prepare(
+                'SELECT DISTINCT turn FROM agent_session_messages WHERE bot_id = ? AND turn IS NOT NULL ORDER BY turn DESC LIMIT ?',
+            )
+            .all(botId, n) as Array<{ turn?: number }>;
+        turns = rows
+            .map((r) => num(r['turn']))
+            .filter((n): n is number => n !== undefined)
+            .sort((a, b) => a - b);
+    }
+    result.turns = turns;
+    if (turns.length === 0) return result;
+    const placeholders = turns.map(() => '?').join(',');
+    const rows = db
+        .prepare(
+            `SELECT seq, at, turn, kind, retired_at, meta, message FROM agent_session_messages ` +
+                `WHERE bot_id = ? AND turn IN (${placeholders})` +
+                `${input.includeRetired === true ? '' : ' AND retired_at IS NULL'} ORDER BY seq ASC`,
+        )
+        .all(botId, ...turns) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+        const raw = typeof row['message'] === 'string' ? (row['message'] as string) : JSON.stringify(row['message']);
+        const parsed = asRecord(parseJson(raw) ?? row['message']);
+        const role = str(parsed['role']) || 'unknown';
+        const content = parsed['content'];
+        let text: string;
+        if (typeof content === 'string') text = content;
+        else if (content === undefined) text = raw;
+        else text = JSON.stringify(content, null, 2);
+        const meta = asRecord(parseJson(row['meta']));
+        const retired = num(row['retired_at']) !== undefined;
+        const envelope = meta['envelope'];
+        const origin = str(meta['origin']);
+        result.rows.push({
+            seq: num(row['seq']) ?? 0,
+            turn: num(row['turn']) ?? null,
+            at: num(row['at']) ?? 0,
+            kind: str(row['kind']) || 'out',
+            role,
+            ...(retired ? { retired: true } : {}),
+            content: text,
+            raw,
+            ...(envelope === undefined ? {} : { envelope }),
+            ...(origin === '' ? {} : { origin }),
+        });
+    }
+    return result;
+}
+
 // ─── 兼容薄壳：chat.sessionHistory → history.search ────────
 
 export interface HistorySessionHistoryInput {

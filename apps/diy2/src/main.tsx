@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client';
 import { WorkbenchApp } from './workbench/App';
 import { MigrationScreen } from './workbench/MigrationScreen';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
+import { installPinchPan } from './lib/pinch-pan';
 import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
 
 // 地址同步**开着**（缺省值）：主入口是唯一的路由宿主，URL 就是「在看哪个房间」。
@@ -22,6 +23,8 @@ import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate'
 //   点侧栏 / 页内跳转       → pushState
 //   刷新 / 贴链接 / 前进后退 → 落到地址里那个房间（store 的 pickAddress 负责）
 bootstrapStore();
+// 触控板 pinch 放大后用滚轮/双指滑动平移放大画面（否则滚轮被内层滚动容器吃掉、卡在放大焦点）
+installPinchPan();
 
 /**
  * 前端监控（u58）：配置由服务端 `/api/info` 下发（`DIY_SENTRY_DSN` 配了才启用）。

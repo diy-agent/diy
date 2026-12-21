@@ -434,6 +434,30 @@ export interface ChatSkillRef {
     readonly source?: string;
 }
 
+/**
+ * 结构化提及（2026-12-20 u35 任务 → u41 泛化为实体提及）。
+ *
+ * 正文里存稳定富文本记号 `[显示](mention:<type>:<id>)`（旧 `@<n>` 仍兼容），服务端解析成这条：
+ * `kind` = 实体类型（`task` / `project`，用户 2026-12-20 裁），`id` = 实体 id（不是名字 / 号，
+ * 以后改 id / 改类型可全文替换重构）。带名称 / 状态快照。存进 `item.data.mentions`（UI 画 chip），
+ * 同时进模型的 user 信封 `chat[].mentions` —— 模型直接读到结构，不用猜符号。
+ * 认不出的 id **不进** mentions（原文不动，模型当普通文本看）。
+ */
+export interface ChatMentionRef {
+    readonly kind: 'task' | 'project';
+    /** 实体 id（task:xxx / 项目 UUID 或旧 proj:xxx）—— 导航 / 查当前名字用 */
+    readonly id: string;
+    /** 任务号（kind = task 时的快照，正文里的 `@<n>` 的 n） */
+    readonly number?: number;
+    /** 名称快照（任务标题 / 项目名；任务后来改名以 chats 现查为准） */
+    readonly title?: string;
+    /** 状态快照（kind = task：open / closed） */
+    readonly status?: string;
+}
+
+/** 旧名字（u35 只有任务提及）；保持导出名兼容，新代码用 `ChatMentionRef` */
+export type ChatTaskMentionRef = ChatMentionRef;
+
 export type Item =
     | (ItemBase & {
           type: 'chat';
@@ -446,11 +470,15 @@ export type Item =
            *
            * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
            * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
+           *
+           * `mentions` = 正文里提及记号的结构化引用（u35 → u41 泛化）：UI 据此画 chip，
+           * 模型信封里同样带上（不用猜符号）。
            */
           data: {
               text: string;
               attachments?: readonly AttachmentRef[];
               skills?: readonly ChatSkillRef[];
+              mentions?: readonly ChatMentionRef[];
           };
       })
     /**

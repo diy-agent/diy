@@ -17,7 +17,12 @@ import * as React from 'react';
 
 import { Code2, FolderOpen, Maximize2, Minimize2 } from 'lucide-react';
 
-import type { ChatSkillRef } from '@diy-agent/protocol';
+import {
+    mentionLinkTokensOf,
+    taskMentionTokensOf,
+    type ChatMentionRef,
+    type ChatSkillRef,
+} from '@diy-agent/protocol';
 import {
     Button,
     InlineCitation,
@@ -29,6 +34,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { CodePane } from './CodePane';
+import { MentionChip, TaskMentionChip } from './TaskMentionChip';
 
 const CARD_MIN_HEIGHT = 160;
 const CARD_DEFAULT_HEIGHT = 320;
@@ -181,32 +187,89 @@ export function SkillInlineCitation({
 
 const SKILL_TOKEN_SOURCE = '(^|[^A-Za-z0-9_/:.-])(\\/skills?:([A-Za-z0-9_.-]+))';
 
-/** 正文里的 `/skill:<名>` → inline 技能块（匹配到的技能才换；没匹配的保持原文） */
+/** 正文里的 `/skill:<名>` → inline 技能块；`@<n>` → 任务 chip（u34）。两者可同句混用 */
 export function UserMessageText({
     text,
     skills,
+    mentions,
 }: {
     text: string;
     skills?: readonly ChatSkillRef[];
+    mentions?: readonly ChatMentionRef[];
 }): React.JSX.Element {
-    if (skills === undefined || skills.length === 0) return <>{text}</>;
-    const byName = new Map(skills.map((skill) => [skill.name, skill]));
+    const tokens: Array<{ index: number; length: number; node: React.ReactNode }> = [];
+    // ① `/skill:<名>`（匹配到的技能才换；没匹配的保持原文）
+    if (skills !== undefined && skills.length > 0) {
+        const byName = new Map(skills.map((skill) => [skill.name, skill]));
+        for (const match of text.matchAll(new RegExp(SKILL_TOKEN_SOURCE, 'g'))) {
+            const prefix = match[1] ?? '';
+            const label = match[2] ?? '';
+            const name = match[3] ?? '';
+            const skill = byName.get(name);
+            if (skill === undefined) continue;
+            const index = (match.index ?? 0) + prefix.length;
+            tokens.push({
+                index,
+                length: label.length,
+                node: <SkillInlineCitation key={`skill-${name}-${String(index)}`} skill={skill} label={label} />,
+            });
+        }
+    }
+    // ② 提及：新富文本记号 `[显示](mention:<type>:<id>)`（u41）→ chip（按 kind+id 现查 / 快照）
+    const mentionList = mentions ?? [];
+    const linkTokens = mentionLinkTokensOf(text);
+    const byKey = new Map(mentionList.map((mention) => [`${mention.kind}:${mention.id}`, mention]));
+    for (const token of linkTokens) {
+        const mention = byKey.get(`${token.kind}:${token.id}`);
+        tokens.push({
+            index: token.index,
+            length: token.text.length,
+            node: (
+                <MentionChip
+                    key={`mention-${String(token.index)}`}
+                    kind={token.kind}
+                    id={token.id}
+                    label={token.label}
+                    {...(mention === undefined ? {} : { mention })}
+                />
+            ),
+        });
+    }
+    // ③ 旧 `@<n>` 任务提及（2026-12-20 u34，保留兼容）：认得的任务才画 chip
+    // （落在 mention link 内部的 `@12` 已由上面覆盖，不重复切）
+    const insideLink = (index: number): boolean =>
+        linkTokens.some((token) => index >= token.index && index < token.index + token.text.length);
+    const taskByNumber = new Map(
+        mentionList
+            .filter((mention) => mention.kind === 'task' && mention.number !== undefined)
+            .map((mention) => [mention.number as number, mention] as const),
+    );
+    for (const token of taskMentionTokensOf(text)) {
+        if (insideLink(token.index)) continue;
+        const mention = taskByNumber.get(token.number);
+        tokens.push({
+            index: token.index,
+            length: token.text.length,
+            node: (
+                <TaskMentionChip
+                    key={`mention-${String(token.index)}`}
+                    number={token.number}
+                    label={token.text}
+                    {...(mention === undefined ? {} : { mention })}
+                />
+            ),
+        });
+    }
+    if (tokens.length === 0) return <>{text}</>;
+    tokens.sort((left, right) => left.index - right.index);
     const nodes: React.ReactNode[] = [];
     let last = 0;
-    let key = 0;
-    for (const match of text.matchAll(new RegExp(SKILL_TOKEN_SOURCE, 'g'))) {
-        const prefix = match[1] ?? '';
-        const label = match[2] ?? '';
-        const name = match[3] ?? '';
-        const skill = byName.get(name);
-        if (skill === undefined) continue;
-        const index = (match.index ?? 0) + prefix.length;
-        if (index > last) nodes.push(text.slice(last, index));
-        nodes.push(<SkillInlineCitation key={`${name}-${String(key)}`} skill={skill} label={label} />);
-        key += 1;
-        last = index + label.length;
+    for (const token of tokens) {
+        if (token.index < last) continue;
+        if (token.index > last) nodes.push(text.slice(last, token.index));
+        nodes.push(token.node);
+        last = token.index + token.length;
     }
-    if (nodes.length === 0) return <>{text}</>;
     if (last < text.length) nodes.push(text.slice(last));
     return <>{nodes}</>;
 }

@@ -33,6 +33,7 @@ import {
     orderKeyOf as positionKeyOf,
     orderedByAppearance,
     type ChatSkillRef,
+    type ChatMentionRef,
     type EventScope,
 } from '@diy-agent/protocol';
 
@@ -258,6 +259,10 @@ export interface TimelineEntry {
      * 正文走挂载进 vars，不在这条消息里。
      */
     skills?: readonly ChatSkillRef[];
+    /**
+     * 仅 user 条目：正文里提及记号的结构化引用（u35 → u41 泛化）—— UI 据此画 chip（悬停卡片 + 跳转）。
+     */
+    mentions?: readonly ChatMentionRef[];
     /**
      * 「这一轮被人按了停止」的附属信息：**挂在发言下方**，不单独成条。
      *
@@ -634,6 +639,9 @@ export function buildTimeline(
                 ...(item.type === 'chat' && item.data.skills !== undefined && item.data.skills.length > 0
                     ? { skills: item.data.skills }
                     : {}),
+                ...(item.type === 'chat' && item.data.mentions !== undefined && item.data.mentions.length > 0
+                    ? { mentions: item.data.mentions }
+                    : {}),
                 at: item.at,
             };
             anchors.set(entry, at);
@@ -674,6 +682,16 @@ export function buildTimeline(
             entries.push(entry);
         }
         botSeen.add(item.turnId);
+        // 跨 bot 消息（origin）也有结构化提及：源码信封 / chip 都要用（与 user 条目一致）
+        if (item.type === 'chat' && item.data.mentions !== undefined && item.data.mentions.length > 0) {
+            const merged = [...(entry.mentions ?? [])];
+            for (const mention of item.data.mentions) {
+                if (!merged.some((existing) => existing.kind === mention.kind && existing.id === mention.id)) {
+                    merged.push(mention);
+                }
+            }
+            entry.mentions = merged;
+        }
         // 这条 item 属于这条回复：跨房间跳转要靠它把「来源条目 id」反查回这条时间线
         entry.itemIds?.push(item.id);
         if (item.type === 'error') {

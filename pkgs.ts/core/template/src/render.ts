@@ -118,7 +118,9 @@ function clip(s: string, max: number): string {
 
 /** UTF-8 字节数（Node 与浏览器通用） */
 export function byteLength(text: string): number {
-    if (typeof Buffer !== 'undefined') return Buffer.byteLength(text, 'utf-8');
+    // 不直接引用全局 `Buffer`（浏览器构建无 @types/node；经 globalThis 取可两边编译）
+    const nodeBuffer = (globalThis as { Buffer?: { byteLength(value: string, encoding: string): number } }).Buffer;
+    if (nodeBuffer !== undefined) return nodeBuffer.byteLength(text, 'utf-8');
     return new TextEncoder().encode(text).length;
 }
 

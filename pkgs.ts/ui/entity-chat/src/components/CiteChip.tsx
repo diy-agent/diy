@@ -28,7 +28,7 @@ import {
 import { artifactHref } from '../artifactLink';
 import { taskNumberOf, type Chat } from '../model';
 import { diy2, useChats, useSelectedChat } from '../store';
-import { locateTask, locateRequirement } from '../requirementLocate';
+import { locateBatch, locateTask, locateRequirement } from '../requirementLocate';
 
 /** 路径引用的宿主动作：桌面端可以开编辑器；没注册时退成复制（见头注） */
 export type PathRefOpener = (path: string) => boolean;
@@ -41,7 +41,7 @@ export function setPathRefOpener(fn: PathRefOpener | undefined): void {
 }
 
 /** 引用的一部分：`kind` 由 url 的 scheme 决定 */
-type RefTarget = { kind: 'goal' | 'task' | 'gh' | 'path'; value: string };
+type RefTarget = { kind: 'goal' | 'batch' | 'task' | 'gh' | 'path'; value: string };
 
 /** 从 `task:23` / `gh:787` / `path:docs/x.md` 解出目标（不是这三种就返回 undefined） */
 export function refTargetOf(url: string | undefined): RefTarget | undefined {
@@ -49,7 +49,7 @@ export function refTargetOf(url: string | undefined): RefTarget | undefined {
     const colon = url.indexOf(':');
     if (colon <= 0) return undefined;
     const kind = url.slice(0, colon);
-    if (kind !== 'goal' && kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
+    if (kind !== 'goal' && kind !== 'batch' && kind !== 'task' && kind !== 'gh' && kind !== 'path') return undefined;
     return { kind, value: url.slice(colon + 1) };
 }
 
@@ -114,6 +114,55 @@ function shortLine(text: string, max = 26): string {
     return first.length > max ? `${first.slice(0, max)}…` : first;
 }
 
+/** 批状态（派生四态）→ 人话 */
+const BATCH_STATUS_LABEL: Record<string, string> = {
+    not_started: '未开始',
+    in_progress: '进行中',
+    awaiting_accept: '待验收',
+    closed: '已收',
+};
+
+/** 批卡数据（`batches.list` 的 rows；一房拉一次，所有 `#B` chip 共用） */
+interface BatchDetail {
+    id: string;
+    title: string;
+    status: string;
+}
+
+const batchCache = new Map<string, Map<string, BatchDetail>>();
+const batchLoading = new Map<string, Promise<void>>();
+/** 加载中 / 同批多个 `#B` chip 一齐等：完成后逐个重渲 */
+const batchWaiters = new Map<string, Array<() => void>>();
+
+function batchOf(chatId: string, batchId: string): BatchDetail | undefined {
+    return batchCache.get(chatId)?.get(batchId);
+}
+
+function ensureBatches(chatId: string, onLoaded: () => void): void {
+    if (batchCache.has(chatId)) return;
+    const waiters = batchWaiters.get(chatId) ?? [];
+    waiters.push(onLoaded);
+    batchWaiters.set(chatId, waiters);
+    if (batchLoading.has(chatId)) return;
+    const loading = diy2.batches
+        .list(chatId)
+        .then((body) => {
+            const map = new Map<string, BatchDetail>();
+            for (const batch of body.batches ?? []) {
+                map.set(batch.id, { id: batch.id, title: batch.title, status: batch.status });
+            }
+            batchCache.set(chatId, map);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+            batchLoading.delete(chatId);
+            const done = batchWaiters.get(chatId) ?? [];
+            batchWaiters.delete(chatId);
+            for (const cb of done) cb();
+        });
+    batchLoading.set(chatId, loading);
+}
+
 /**
  * 需求号 chip：`#41` → 渲染时就把标题写出来（不用悬停），悬停看状态。
  *
@@ -139,6 +188,7 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
             : detail.status === 'closed'
               ? '已完成'
               : '进行中';
+    const shown = typeof label === 'string' ? label : `u${number}`;
 
     return (
         <InlineCitation>
@@ -146,14 +196,52 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
                 <InlineCitationCardTrigger
                     className="mx-0.5 font-normal"
                     onClick={onOpen}
-                    title={`需求 u${number}`}
+                    title={`需求 ${shown}`}
                 >
-                    {detail === undefined ? label : `u${detail.number} ${shortLine(detail.requirement)}`}
+                    {detail === undefined ? label : `${shown} ${shortLine(detail.requirement)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
-                        title={detail === undefined ? `需求 u${number}` : `u${detail.number} ${shortLine(detail.requirement, 60)}`}
+                        title={detail === undefined ? `需求 ${shown}` : `${shown} ${shortLine(detail.requirement, 60)}`}
                         description={detail === undefined ? subtitle : `${subtitle} · 点击在左栏定位这条`}
+                    />
+                </InlineCitationCardBody>
+            </InlineCitationCard>
+        </InlineCitation>
+    );
+}
+
+/** 批号 chip：`#B2` → 渲染时把批标题写出来，悬停看状态；点击在左栏定位到那张批卡片 */
+function BatchChip({ number, label }: { number: string; label: React.ReactNode }): React.JSX.Element {
+    const chat = useSelectedChat();
+    const [, force] = React.useState(0);
+    React.useEffect(() => {
+        if (chat === undefined) return;
+        ensureBatches(chat.id, () => force((value) => value + 1));
+    }, [chat?.id]);
+    const detail = chat === undefined ? undefined : batchOf(chat.id, number);
+    const statusLabel = detail === undefined ? undefined : (BATCH_STATUS_LABEL[detail.status] ?? detail.status);
+    const onOpen = (): void => {
+        if (detail !== undefined) locateBatch(number);
+    };
+    return (
+        <InlineCitation>
+            <InlineCitationCard>
+                <InlineCitationCardTrigger
+                    className="mx-0.5 font-normal"
+                    onClick={detail === undefined ? undefined : onOpen}
+                    title={detail === undefined ? `批 ${number}` : `批 ${number} ${detail.title}`}
+                >
+                    {detail === undefined ? label : `${String(label)} ${shortLine(detail.title)}`}
+                </InlineCitationCardTrigger>
+                <InlineCitationCardBody>
+                    <InlineCitationSource
+                        title={detail === undefined ? `批 ${number}` : `批 ${number} ${shortLine(detail.title, 60)}`}
+                        description={
+                            detail === undefined
+                                ? '账本里的批号'
+                                : `${statusLabel ?? ''} · 点击在左栏定位这批`
+                        }
                     />
                 </InlineCitationCardBody>
             </InlineCitationCard>
@@ -173,8 +261,9 @@ export function CiteChip({ target, label }: { target: RefTarget; label: React.Re
     const [copied, setCopied] = React.useState(false);
     const [hover, setHover] = React.useState(false);
 
-    // ── goal：需求号（workitem number，账本里的 #41）→ 按需拉真实数据 ──
+    // ── goal：需求号（`#R3` / 旧 `u3`）→ 按需拉真实数据 ──
     if (target.kind === 'goal') return <GoalChip number={target.value} label={label} />;
+    if (target.kind === 'batch') return <BatchChip number={target.value} label={label} />;
 
     // ── task：按号找房间（2026-12-12 起正文写作 `##76`）──────────────────
     if (target.kind === 'task') {

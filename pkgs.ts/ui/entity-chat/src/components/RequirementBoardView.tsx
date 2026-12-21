@@ -26,7 +26,7 @@ import { type Chat } from '../model';
 import { useRequirementsSource } from '../requirementsSource';
 import { Markdown } from './Markdown';
 import { requirementStatusMeta } from './requirementStatus';
-import { onLocateRequirement } from '../requirementLocate';
+import { onLocateBatch, onLocateRequirement } from '../requirementLocate';
 import { useRequirementBoard } from '../useRequirementBoard';
 import { useRequirementText } from '../useRequirementText';
 import { useRequirementBatches } from '../useRequirementBatches';
@@ -143,6 +143,16 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     React.useEffect(() => {
         return onLocateRequirement((requirementId) => {
             const card = document.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(requirementId)}"]`);
+            if (card === null) return;
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('ring-2', 'ring-amber-400');
+            window.setTimeout(() => card.classList.remove('ring-2', 'ring-amber-400'), 1600);
+        });
+    }, []);
+    // `#B2` 批号 chip 点一下 → 左栏那张批卡片滚到可见并闪边
+    React.useEffect(() => {
+        return onLocateBatch((batchId) => {
+            const card = document.querySelector<HTMLElement>(`[data-batch-id="${CSS.escape(batchId)}"]`);
             if (card === null) return;
             card.scrollIntoView({ block: 'center', behavior: 'smooth' });
             card.classList.add('ring-2', 'ring-amber-400');
