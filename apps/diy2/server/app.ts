@@ -124,7 +124,7 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botPhaseOf, needsAttentionOutcome, taskMentionTokensOf } from '@diy-agent/protocol';
+import { botPhaseOf, mentionLinkTokensOf, needsAttentionOutcome, taskMentionTokensOf } from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -133,8 +133,8 @@ import type {
     Bot,
     BotRow,
     BotPhase,
+    ChatMentionRef,
     ChatSkillRef,
-    ChatTaskMentionRef,
     Item,
     JobRunRow,
     ModelConfigSnapshot,
@@ -662,27 +662,73 @@ export async function parseSkillCommand(cwd: string, text: string): Promise<Pars
     return { text, skills };
 }
 
+/** 解析提及时可用的实体快照（库里认得的） */
+export interface MentionTargets {
+    readonly tasks: readonly { id: string; number: number; title: string; status: string }[];
+    readonly projects: readonly { id: string; name: string }[];
+}
+
 /**
- * `@<n>` → 结构化任务提及（2026-12-20 u35）。
+ * 正文里的提及记号 → 结构化的实体引用（u35 → u41 泛化）。
  *
- * 只收**库里认得的**任务号（其它 `@1` / 邮箱样式 / 不存在的号码一律不进 mentions ——
- * 正文照旧，模型当普通文本看）；同一条消息里同一个号的多次出现去重一次。
+ * 两种写法都认（按出现顺序，同一实体去重一次）：
+ *   · 富文本记号 `[显示](mention:<type>:<id>)`（u41）—— 按 type+id 查；
+ *   · 旧 `@<n>`（u35，保留兼容）—— 按任务号查。
+ *
+ * 只收**库里认得的**实体（不存在的 id / 号码一律不进 mentions —— 正文照旧，
+ * 模型当普通文本看）。
  */
-export function parseTaskMentions(
-    text: string,
-    tasks: readonly { id: string; number: number; title: string; status: string }[],
-): readonly ChatTaskMentionRef[] {
-    const byNumber = new Map(tasks.map((task) => [task.number, task]));
-    const out: ChatTaskMentionRef[] = [];
-    const seen = new Set<number>();
+export function parseMentions(text: string, targets: MentionTargets): readonly ChatMentionRef[] {
+    const taskById = new Map(targets.tasks.map((task) => [task.id, task] as const));
+    const taskByNumber = new Map(targets.tasks.map((task) => [task.number, task] as const));
+    const projectById = new Map(targets.projects.map((project) => [project.id, project] as const));
+    const occurrences: Array<{
+        readonly index: number;
+        readonly resolve: () => ChatMentionRef | undefined;
+    }> = [];
+    for (const token of mentionLinkTokensOf(text)) {
+        occurrences.push({
+            index: token.index,
+            resolve: () => {
+                if (token.kind === 'task') {
+                    const task = taskById.get(token.id);
+                    return task === undefined
+                        ? undefined
+                        : { kind: 'task', id: task.id, number: task.number, title: task.title, status: task.status };
+                }
+                const project = projectById.get(token.id);
+                return project === undefined ? undefined : { kind: 'project', id: project.id, title: project.name };
+            },
+        });
+    }
     for (const token of taskMentionTokensOf(text)) {
-        if (seen.has(token.number)) continue;
-        const task = byNumber.get(token.number);
-        if (task === undefined) continue;
-        seen.add(token.number);
-        out.push({ kind: 'task', number: token.number, id: task.id, title: task.title, status: task.status });
+        occurrences.push({
+            index: token.index,
+            resolve: () => {
+                const task = taskByNumber.get(token.number);
+                return task === undefined
+                    ? undefined
+                    : { kind: 'task', id: task.id, number: token.number, title: task.title, status: task.status };
+            },
+        });
+    }
+    occurrences.sort((left, right) => left.index - right.index);
+    const out: ChatMentionRef[] = [];
+    const seen = new Set<string>();
+    for (const occurrence of occurrences) {
+        const resolved = occurrence.resolve();
+        if (resolved === undefined) continue;
+        const key = `${resolved.kind}:${resolved.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(resolved);
     }
     return out;
+}
+
+/** 从 store 取当前实体快照（parseMentions 的输入） */
+function mentionTargetsOf(): MentionTargets {
+    return { tasks: store.listTasks(), projects: store.listProjects() };
 }
 
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
@@ -1028,9 +1074,11 @@ async function sendAsBot(input: {
     if (fromChatId === undefined || source === undefined || bot === undefined || bot.id !== input.sourceBotId) {
         return { ok: false, error: '这条消息的来源 bot 已不在' };
     }
+    const mentions = parseMentions(input.text, mentionTargetsOf());
     const item = await target.say({
         text: input.text,
         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
+        ...(mentions.length === 0 ? {} : { mentions }),
         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
         kind: 'bot',
         origin: { chatId: fromChatId, botId: bot.id, name: chatTitleOf(source.spec) },
@@ -2808,8 +2856,8 @@ export async function createDiy2App(opts: {
                     // `/skill:<名> …`：剥掉命令 → 人写的话 + 结构化 skills 字段；技能正文走挂载
                     // （u16：不再拼进用户消息；挂载随 vars 增量投递、可卸载、跨轮持久）
                     const parsed = await parseSkillCommand(cwdOf(actor.spec) ?? config.workDir, input.text.trim());
-                    // 正文里 `@<n>` → 结构化任务提及（u35）：存储 + 模型信封都带，免模型猜符号
-                    const taskMentions = parseTaskMentions(parsed.text, store.listTasks());
+                    // 正文里提及记号 → 结构化实体引用（u41；旧 `@<n>` 仍兼容）：存储 + 模型信封都带
+                    const taskMentions = parseMentions(parsed.text, mentionTargetsOf());
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =

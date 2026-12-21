@@ -32,6 +32,7 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
+import { mentionLinkOf, mentionLinkTokensOf, type MentionKind } from '@diy-agent/chat-core';
 import {
     $createParagraphNode,
     $createTextNode,
@@ -39,10 +40,12 @@ import {
     // 0.54 起 $insertNodes 在 lexical 根上（不在 @lexical/utils 里）
     $insertNodes,
     COMMAND_PRIORITY_HIGH,
+    DecoratorNode,
     KEY_DOWN_COMMAND,
     TextNode,
     type EditorConfig,
     type EditorState,
+    type SerializedLexicalNode,
     type SerializedTextNode,
 } from 'lexical';
 
@@ -91,63 +94,123 @@ export function $createSkillChipNode(text: string): SkillChipNode {
     return new SkillChipNode(text).setMode('token');
 }
 
-/** 任务 chip 的附加类名（排版跟 `.cn-skill-chip` 复用，只换个底色） */
-const TASK_CHIP_CLASS = 'cn-task-chip';
+/** 提及 chip（任务 / 项目）的附加类名（排版跟 `.cn-skill-chip` 复用，只换个底色） */
+const MENTION_CHIP_CLASS = 'cn-mention-chip';
 
-/** 从任务 chip 文本（`@23`）里把任务号解回来（hover / 导航都按它查候选表） */
-export function taskNumberOfChipText(text: string): number | undefined {
-    const matched = /^@(\d+)(?:\s|$)/.exec(text);
-    return matched === null ? undefined : Number(matched[1]);
-}
+/** DecoratorNode 序列化形状（文档状态存 kind/id/label；正文序列化由 getTextContent 给） */
+export type SerializedMentionChipNode = SerializedLexicalNode & {
+    kind: MentionKind;
+    id: string;
+    label: string;
+};
 
 /**
- * 一个任务提及，同样作为**原子文本节点**（2026-12-20 用户：`@23` 选中后形成 chip）。
+ * 一条提及（任务 / 项目），作为**富文本原子节点**（u41，2026-12-20 用户）。
  *
- * 序列化的文本就是 `@23`（消息发出去时模型看到的就是这个，与人在输入框敲的写法一致）。
- * 悬停卡片 / 点击导航由宿主（ChatViewComposer）通过 `[data-task-number]` 代理事件。
+ * 为什么不再用 TextNode（u32 的 TaskChipNode）：用户明确说「选中菜单确定下来的不是纯文本，
+ * 应该是一个富文本符号：类型+id …… 以后改 id / 改类型可以全文替换重构」。TextNode 的文本
+ * 既用来显示又用来序列化，变不成「显示 @12、存 `[显示](mention:task:id)`」两回事；
+ * DecoratorNode 天然分开：DOM 只画 chip，`getTextContent()` 给出 markdown 记号。
+ *
+ * 悬停卡片 / 点击导航由宿主（ChatViewComposer）通过 `[data-mention-kind]` 代理事件。
  */
-export class TaskChipNode extends TextNode {
+export class MentionChipNode extends DecoratorNode<React.ReactElement> {
+    __kind: MentionKind;
+    __id: string;
+    __label: string;
+
+    constructor(kind: MentionKind, id: string, label: string, key?: string) {
+        super(key);
+        this.__kind = kind;
+        this.__id = id;
+        this.__label = label;
+    }
+
     static getType(): string {
-        return 'task-chip';
+        return 'mention-chip';
     }
 
-    static clone(node: TaskChipNode): TaskChipNode {
-        const copy = new TaskChipNode(node.__text, node.__key);
-        copy.setMode('token');
-        return copy;
+    static clone(node: MentionChipNode): MentionChipNode {
+        return new MentionChipNode(node.__kind, node.__id, node.__label, node.__key);
     }
 
-    createDOM(config: EditorConfig): HTMLElement {
-        const dom = super.createDOM(config);
-        dom.classList.add(CHIP_CLASS, TASK_CHIP_CLASS);
-        const number = taskNumberOfChipText(this.getTextContent());
-        if (number !== undefined) {
-            dom.setAttribute('data-task-number', String(number));
-            dom.setAttribute('title', `任务 #${number}`);
-        }
-        return dom;
+    getKind(): MentionKind {
+        return this.getLatest().__kind;
     }
 
-    exportJSON(): SerializedTextNode {
-        return { ...super.exportJSON(), type: 'task-chip', version: 1 };
+    getId(): string {
+        return this.getLatest().__id;
     }
 
-    static importJSON(json: SerializedTextNode): TaskChipNode {
-        return new TaskChipNode(json.text).setMode('token');
+    getLabel(): string {
+        return this.getLatest().__label;
+    }
+
+    createDOM(): HTMLElement {
+        return document.createElement('span');
+    }
+
+    updateDOM(): boolean {
+        // 节点内容不可变（改 kind/id/label = 新的节点）—— 不需要重建 DOM
+        return false;
+    }
+
+    isInline(): boolean {
+        return true;
+    }
+
+    /** 整段序列化 = markdown 提及记号（发出去存进消息正文的就是它） */
+    getTextContent(): string {
+        return mentionLinkOf(this.getKind(), this.getId(), this.getLabel());
+    }
+
+    getTextContentSize(): number {
+        return this.getTextContent().length;
+    }
+
+    decorate(): React.ReactElement {
+        const label = this.getLabel();
+        return (
+            <span
+                className={`${CHIP_CLASS} ${MENTION_CHIP_CLASS}`}
+                data-mention-kind={this.getKind()}
+                data-mention-id={this.getId()}
+                title={label}
+            >
+                {label}
+            </span>
+        );
+    }
+
+    exportJSON(): SerializedMentionChipNode {
+        return {
+            type: 'mention-chip',
+            version: 1,
+            kind: this.getKind(),
+            id: this.getId(),
+            label: this.getLabel(),
+        };
+    }
+
+    static importJSON(json: SerializedLexicalNode & { kind?: unknown; id?: unknown; label?: unknown }): MentionChipNode {
+        const kind: MentionKind = json.kind === 'project' ? 'project' : 'task';
+        const id = typeof json.id === 'string' ? json.id : '';
+        const label = typeof json.label === 'string' ? json.label : id;
+        return new MentionChipNode(kind, id, label);
     }
 }
 
-/** 建一个任务 chip（`@<任务号>`，不带尾空格） */
-export function $createTaskChipNode(number: number): TaskChipNode {
-    return new TaskChipNode(`@${number}`).setMode('token');
+/** 建一个提及 chip（不带尾空格） */
+export function $createMentionChipNode(kind: MentionKind, id: string, label: string): MentionChipNode {
+    return new MentionChipNode(kind, id, label);
 }
 
 /** 输入框对外暴露的编程接口（斜杠补全 / `+` 菜单 / 发送后清空都走它） */
 export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
     insertSkill: (name: string, replaceTail?: number) => void;
-    /** 插一个任务标签（`@<任务号>`，整块）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `@…` 查询长度 */
-    insertTask: (number: number, replaceTail?: number) => void;
+    /** 插一个提及 chip（`[显示](mention:<type>:<id>)`，整块）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `@…` 查询长度 */
+    insertMention: (kind: MentionKind, id: string, label: string, replaceTail?: number) => void;
     /** 插纯文本（不是 chip 的命令；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度） */
     insertText: (text: string, replaceTail?: number) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
@@ -172,7 +235,7 @@ function $stripTail(replaceTail: number): void {
         const node = nodes[index];
         if (node === undefined) continue;
         // 查询不会跨过已有 chip 往前吃字；碰到 chip 就停，避免把前文啃掉
-        if (node instanceof SkillChipNode || node instanceof TaskChipNode) break;
+        if (node instanceof SkillChipNode || node instanceof MentionChipNode) break;
         const text = node.getTextContent();
         const take = Math.min(remaining, text.length);
         if (take <= 0) continue;
@@ -208,12 +271,12 @@ function HandlePlugin({
                 });
                 editor.focus();
             },
-            insertTask: (number: number, replaceTail = 0) => {
+            insertMention: (kind: MentionKind, id: string, label: string, replaceTail = 0) => {
                 editor.update(() => {
                     const root = $getRoot();
                     $stripTail(replaceTail);
                     root.selectEnd();
-                    $insertNodes([$createTaskChipNode(number), $createTextNode(' ')]);
+                    $insertNodes([$createMentionChipNode(kind, id, label), $createTextNode(' ')]);
                     root.selectEnd();
                 });
                 editor.focus();
@@ -259,7 +322,15 @@ function ValueSyncPlugin({ value }: { value: string }): null {
             const root = $getRoot();
             root.clear();
             const paragraph = $createParagraphNode();
-            if (value !== '') paragraph.append($createTextNode(value));
+            // 恢复草稿时把 `[显示](mention:<type>:<id>)` 重建回 chip（不是整段当纯文本）
+            const tokens = mentionLinkTokensOf(value);
+            let cursor = 0;
+            for (const token of tokens) {
+                if (token.index > cursor) paragraph.append($createTextNode(value.slice(cursor, token.index)));
+                paragraph.append($createMentionChipNode(token.kind, token.id, token.label));
+                cursor = token.index + token.text.length;
+            }
+            if (cursor < value.length) paragraph.append($createTextNode(value.slice(cursor)));
             root.append(paragraph);
             root.selectEnd();
         });
@@ -325,7 +396,7 @@ export interface ComposerEditorProps {
 const INITIAL_CONFIG = {
     namespace: 'diy-composer',
     // 只放自定义节点；段落用默认的（PlainTextPlugin 会保证只有一个顶层段落也无妨）
-    nodes: [SkillChipNode, TaskChipNode],
+    nodes: [SkillChipNode, MentionChipNode],
     theme: {
         paragraph: 'm-0',
         text: {},

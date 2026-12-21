@@ -17,7 +17,7 @@
 
 import { userEnvelope, type ChatItem, type NotifyItem } from '@diy-agent/context/envelope';
 
-import type { ChatTaskMentionRef } from '@diy-agent/protocol';
+import type { ChatMentionRef } from '@diy-agent/protocol';
 
 import type { Author, EventOrigin } from './types';
 
@@ -43,8 +43,8 @@ export function chatItemOf(input: {
     author: Author;
     text: string;
     origin?: EventOrigin | undefined;
-    /** 正文里 `@<n>` 的结构化任务提及（u35）：进信封让模型直接读结构，不用猜符号 */
-    mentions?: readonly ChatTaskMentionRef[] | undefined;
+    /** 正文里提及记号的结构化引用（u35 → u41 泛化）：进信封让模型直接读结构，不用猜符号 */
+    mentions?: readonly ChatMentionRef[] | undefined;
 }): ChatItem {
     const chat = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
     return {
@@ -71,7 +71,7 @@ export function promptOf(input: {
     author: Author;
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
-    mentions?: readonly ChatTaskMentionRef[] | undefined;
+    mentions?: readonly ChatMentionRef[] | undefined;
 }): string {
     if (input.notify !== undefined) return userEnvelope({ notify: [input.notify] });
     return userEnvelope({
@@ -85,7 +85,7 @@ export function envelopeOf(input: {
     author: Author;
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
-    mentions?: readonly ChatTaskMentionRef[] | undefined;
+    mentions?: readonly ChatMentionRef[] | undefined;
 }): EnvelopeParts {
     if (input.notify !== undefined) return { notify: [input.notify] };
     return {

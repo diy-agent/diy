@@ -19,7 +19,7 @@ import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { getFenceRenderer, type FenceAction } from '../extensions/fences';
 import { CiteChip, refTargetOf } from './CiteChip';
-import { TaskMentionChip } from './TaskMentionChip';
+import { MentionChip, TaskMentionChip } from './TaskMentionChip';
 import {
     CodeBlock,
     CodeBlockActions,
@@ -161,10 +161,26 @@ export const Markdown = React.memo(function Markdown({
                         if (href !== undefined && href.startsWith('requirement:')) {
                             return <RequirementRefChip requirementId={href.slice('requirement:'.length)} label={children} />;
                         }
-                        // `@1` —— 任务提及（remarkCitations 拆出来的，2026-12-20 u34）
+                        // 提及记号：新 `[显示](mention:<type>:<id>)`（u41）或旧 `@1`（remarkCitations
+                        // 拆成 `mention:1`，2026-12-20 u34）
                         if (href !== undefined && href.startsWith('mention:')) {
-                            const number = Number(href.slice('mention:'.length));
-                            if (Number.isFinite(number)) return <TaskMentionChip number={number} label={children} />;
+                            const rest = href.slice('mention:'.length);
+                            const legacy = /^(\d+)$/.exec(rest);
+                            if (legacy !== null) return <TaskMentionChip number={Number(legacy[1])} label={children} />;
+                            const sep = rest.indexOf(':');
+                            if (sep > 0) {
+                                const kind = rest.slice(0, sep);
+                                if (kind === 'task' || kind === 'project') {
+                                    const raw = rest.slice(sep + 1);
+                                    let id = raw;
+                                    try {
+                                        id = decodeURIComponent(raw);
+                                    } catch {
+                                        /* 坏的编码：按原文当 id。 */
+                                    }
+                                    return <MentionChip kind={kind} id={id} label={children} />;
+                                }
+                            }
                         }
                         // `#23` / `PR #787` / `docs/x.md` —— 引用记号（remarkCitations 拆出来的）
                         const target = refTargetOf(href);

@@ -88,7 +88,7 @@ Markdown 正文里的引用记号由 `pkgs.ts/ui/entity-chat/src/markdown/citati
 | `t23` | 任务 23 | 侧栏任务行（点击定位） |
 | `#2` / `PR #787` / `gh#787` | GitHub PR / issue | 裸 `#` 留给 GitHub |
 | `docs/x.md` | 仓库文件 | 悬停看路径，点击交给宿主 |
-| `@1` | 任务提及 | 输入框选任务形成的 chip；已有 `mentions` 结构化 |
+| `[显示](mention:<type>:<id>)` | 任务 / 项目提及 | 输入框 `@` 选中形成的富文本 chip（`type` = task / project，`id` = 实体 id；稳定记号，可全文替换重构）；旧 `@1` 仍兼容；`mentions` 结构化 |
 
 系统输出约定（`@diy-agent/agent` 的 `OUTPUT_CONVENTIONS`）与测试（`citationRefs.test.ts` / `citationMarkdown.test.tsx`）同口径；改语法时三处一起改。
 

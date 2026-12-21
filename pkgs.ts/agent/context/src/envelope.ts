@@ -134,16 +134,18 @@ export const ChatItemSchema = z
         mentions: z
             .array(
                 z.object({
-                    kind: z.string().describe('提及类型（目前只有 task）'),
-                    number: z.number().describe('任务号（正文里的 @<n> 的 n）'),
-                    id: z.string().describe('任务 chat id（task:<id>）'),
-                    title: z.string().optional().describe('任务标题（发送时的快照）'),
-                    status: z.string().optional().describe('任务状态（发送时的快照：open / closed）'),
+                    kind: z.string().describe('提及类型：task（任务）/ project（项目）'),
+                    id: z
+                        .string()
+                        .describe('实体 id（任务 task:xxx / 项目 UUID 或旧 proj:xxx）——正文里 mention:<type>:<id> 的 id'),
+                    number: z.number().optional().describe('任务号（kind=task 时的快照）'),
+                    title: z.string().optional().describe('名称快照（任务标题 / 项目名）'),
+                    status: z.string().optional().describe('状态快照（kind=task：open / closed）'),
                 }),
             )
             .optional()
             .describe(
-                '正文里 `@<n>` 的结构化任务提及（kind=task）—— 直接知道指哪个任务，不用猜符号；没带 = 这条消息没有任务提及',
+                '正文里提及记号（`[显示](mention:<type>:<id>)`，旧 `@<n>` 仍兼容）的结构化引用——直接知道指哪个实体，不用猜符号；没带 = 这条消息没有提及',
             ),
     })
     .describe('一条可见发言');

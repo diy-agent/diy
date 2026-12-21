@@ -12,6 +12,8 @@ import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import {
     completeMention,
     filterMentionCandidates,
+    mentionLabelOf,
+    mentionLinkOf,
     mentionQuery,
     moveActive,
     type MentionCandidate,
@@ -100,7 +102,7 @@ export function MentionMenu({
     if (candidates.length === 0) {
         return (
             <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
-                没有匹配的任务或成员
+                没有匹配的任务、项目或成员
             </div>
         );
     }
@@ -137,6 +139,12 @@ export function MentionMenu({
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                                     {candidate.status === 'closed' ? 'closed' : 'open'}
                                 </span>
+                            </>
+                        ) : candidate.kind === 'project' ? (
+                            <>
+                                <span className="shrink-0 font-mono text-muted-foreground">@{candidate.name}</span>
+                                <span className="min-w-0 truncate">{candidate.title ?? candidate.name}</span>
+                                <span className="ml-auto shrink-0 text-xs text-muted-foreground">项目</span>
                             </>
                         ) : (
                             <>
@@ -328,13 +336,15 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     };
 
     const pick = (candidate: MentionCandidate) => {
-        // 任务候选 ⇒ 形成 chip（与技能命令同一类原子节点：退格一次整个没掉）
-        if (candidate.kind === 'task' && candidate.number !== undefined) {
+        // 任务 / 项目候选 ⇒ 形成富文本 chip（u41：序列化成 `[显示](mention:<type>:<id>)`）
+        if ((candidate.kind === 'task' || candidate.kind === 'project') && candidate.id !== '') {
             const editor = editorRef.current;
+            const label = mentionLabelOf(candidate);
             if (editor !== null) {
-                editor.insertTask(candidate.number, mentionTokenLength);
+                editor.insertMention(candidate.kind, candidate.id, label, mentionTokenLength);
             } else {
-                draft.setText(draft.text.replace(/@([^\s@]*)$/, `@${candidate.number} `));
+                const link = mentionLinkOf(candidate.kind, candidate.id, label);
+                draft.setText(draft.text.replace(/@([^\s@]*)$/, `${link} `));
             }
             setDismissed(false);
             setActive(0);
@@ -377,10 +387,13 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         target: EventTarget | null,
     ): { candidate: MentionCandidate; element: HTMLElement } | undefined => {
         if (!(target instanceof Element)) return undefined;
-        const element = target.closest<HTMLElement>('[data-task-number]');
+        const element = target.closest<HTMLElement>('[data-mention-kind]');
         if (element === null) return undefined;
-        const number = element.dataset.taskNumber;
-        const candidate = candidates.find((item) => item.kind === 'task' && String(item.number) === number);
+        const kind = element.dataset.mentionKind;
+        const id = element.dataset.mentionId;
+        const candidate = candidates.find(
+            (item) => (item.kind === 'task' || item.kind === 'project') && item.kind === kind && item.id === id,
+        );
         return candidate === undefined ? undefined : { candidate, element };
     };
 
@@ -625,14 +638,22 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     >
                         <div className="flex items-baseline gap-2">
                             <span className="shrink-0 font-mono text-muted-foreground">
-                                #{taskHover.candidate.number ?? taskHover.candidate.name}
+                                {taskHover.candidate.kind === 'task'
+                                    ? `#${String(taskHover.candidate.number ?? taskHover.candidate.name)}`
+                                    : `@${taskHover.candidate.name}`}
                             </span>
                             <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                                 {taskHover.candidate.title ?? taskHover.candidate.name}
                             </span>
                         </div>
                         <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
-                            <span>{taskHover.candidate.status === 'closed' ? 'closed' : 'open'}</span>
+                            <span>
+                                {taskHover.candidate.kind === 'project'
+                                    ? '项目'
+                                    : taskHover.candidate.status === 'closed'
+                                      ? 'closed'
+                                      : 'open'}
+                            </span>
                             {openTask !== undefined ? (
                                 <Button
                                     variant="ghost"
@@ -640,7 +661,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                     className="ml-auto"
                                     onClick={() => openTask(taskHover.candidate.id)}
                                 >
-                                    打开任务
+                                    {taskHover.candidate.kind === 'project' ? '打开项目' : '打开任务'}
                                 </Button>
                             ) : null}
                         </div>

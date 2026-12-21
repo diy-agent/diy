@@ -5,6 +5,15 @@
 
 import type { Bot } from './types';
 
+/** 提及富文本记号的编解码（`[显示](mention:<type>:<id>)`）—— 唯一实现在 protocol，这里转手给 UI 包 */
+export {
+    mentionLinkOf,
+    mentionLinkTokensOf,
+    stripMentionLinks,
+    type MentionKind,
+    type MentionLinkToken,
+} from '@diy-agent/protocol';
+
 export interface MentionCandidate {
     id: string;
     /** 显示 / 补全用的名字（bot：名字；task：任务号字符串） */
@@ -13,9 +22,9 @@ export interface MentionCandidate {
     isOwner: boolean;
     /**
      * 候选类别：缺省 = bot（老调用方不用改）。
-     * task = 任务候选（2026-12-20 用户：输入框按 `@23` 也能弹任务列表并形成 chip）。
+     * task = 任务候选（2026-12-20 u32）；project = 项目候选（u40：@ 候选覆盖全部任务 / 项目 bot）。
      */
-    kind?: 'bot' | 'task';
+    kind?: 'bot' | 'task' | 'project';
     /** 任务候选：编号（`chat.data.number`） */
     number?: number;
     /** 任务候选：标题 */
@@ -32,7 +41,7 @@ export function mentionQuery(text: string): string | null {
 
 /**
  * 候选过滤：空查询返回全部。
- *   · bot  —— 名字子串匹配（不区分大小写）
+ *   · bot / project —— 名字子串匹配（不区分大小写）
  *   · task —— 任务号或标题子串匹配（允许写成 `#23`，比较前剥掉前导 #）
  */
 export function filterMentionCandidates(candidates: readonly MentionCandidate[], query: string): MentionCandidate[] {
@@ -45,7 +54,9 @@ export function filterMentionCandidates(candidates: readonly MentionCandidate[],
             const title = (candidate.title ?? '').toLowerCase();
             return number.includes(bare) || title.includes(lower) || (bare !== '' && title.includes(bare));
         }
-        return candidate.name.toLowerCase().includes(lower);
+        const name = candidate.name.toLowerCase();
+        const title = (candidate.title ?? '').toLowerCase();
+        return name.includes(lower) || title.includes(lower) || (bare !== '' && title.includes(bare));
     });
 }
 
@@ -57,6 +68,12 @@ export function completeMention(text: string, name: string): string {
 /** 取消 mention（删掉末尾的 @query） */
 export function dismissMention(text: string): string {
     return text.replace(/@([^\s@]*)$/, '');
+}
+
+/** 候选在输入框 / 正文里显示的文本：任务 `@12`、项目 / bot `@名字` */
+export function mentionLabelOf(candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number'>): string {
+    if (candidate.kind === 'task' && candidate.number !== undefined) return `@${candidate.number}`;
+    return `@${candidate.name}`;
 }
 
 /** ↑↓ 循环移动选中项 */

@@ -93,6 +93,65 @@ export function effectiveModelOf(bot: Bot): string {
 // ── @ 解析（唯一实现）──────────────────────────────────────────
 
 /**
+ * 提及的实体类型（2026-12-20 用户裁：`<type>` 用实体口径 `task` / `project`）。
+ */
+export type MentionKind = 'task' | 'project';
+
+/**
+ * 稳定的富文本提及记号（u41，2026-12-20 用户）：`[显示](mention:<type>:<id>)`。
+ *
+ * 为什么不是纯文本 `@1`（用户原话）：「通过 @ 后选择的是一个菜单选项确定下来的，所以
+ * 插入的并不是纯文本，应该是一个富文本符号 …… 以后做数据重构、改 id、改类型，都可以从
+ * 这个符号里全文替换重构」。所以 id 用**实体 id**（不是名字 / 号），显示文本只是快照。
+ *
+ * URL 部分对 id 做 encodeURIComponent（旧 id 带 `:` 如 `task:t-001` / `proj:diy`）；
+ * 解析时还原。`[]` 里的显示文本只供人阅读，渲染 / 悬停 / 导航 / 结构化都以 type+id 现查。
+ */
+export interface MentionLinkToken {
+    readonly kind: MentionKind;
+    /** 实体 id（已解码：`task:xxx` / `proj:diy` / UUIDv7） */
+    readonly id: string;
+    /** `[]` 里的显示文本（`@12` / `@diy`） */
+    readonly label: string;
+    /** 整段记号文本（`[@12](mention:task:task%3At-001)`） */
+    readonly text: string;
+    /** 在原文里的起始下标 */
+    readonly index: number;
+}
+
+/** 构造一条提及记号（显示文本里的 `]` / 换行剥掉，避免把 markdown 链接破坏掉） */
+export function mentionLinkOf(kind: MentionKind, id: string, label: string): string {
+    const safeLabel = label.replace(/[\]\n]/g, ' ').trim() || id;
+    return `[${safeLabel}](mention:${kind}:${encodeURIComponent(id)})`;
+}
+
+const MENTION_LINK_RE = /\[([^\]\n]*)\]\(mention:(task|project):([^)\s]+)\)/g;
+
+/** 扫出正文里的 `[显示](mention:<type>:<id>)` 记号（按出现顺序） */
+export function mentionLinkTokensOf(text: string): MentionLinkToken[] {
+    const out: MentionLinkToken[] = [];
+    for (const match of text.matchAll(MENTION_LINK_RE)) {
+        const label = match[1] ?? '';
+        const kind = match[2];
+        const rawId = match[3] ?? '';
+        if (kind !== 'task' && kind !== 'project') continue;
+        let id = rawId;
+        try {
+            id = decodeURIComponent(rawId);
+        } catch {
+            /* 坏的百分号编码：按原文当 id（查不到自然退回纯文本） */
+        }
+        out.push({ kind, id, label, text: match[0], index: match.index ?? 0 });
+    }
+    return out;
+}
+
+/** 把提及记号整段换成显示文本（给只认纯文本的旧逻辑用，如 @ 路由：chip 不唤醒对方） */
+export function stripMentionLinks(text: string): string {
+    return text.replace(MENTION_LINK_RE, (_full, label: string) => label);
+}
+
+/**
  * 任务提及记号 `@<n>`（2026-12-20 u35）：扫描用的唯一口径（服务端解析 / 前端展示同一套）。
  *
  * 边界：`@` 前面不能紧贴字母数字（避免 `foo@1` / 邮箱），后面必须是 1~6 位数字且

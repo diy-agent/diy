@@ -48,10 +48,10 @@
 }
 
 /*
- * 任务提及 chip（2026-12-20）：与技能 chip 同一套排版，只换语义底色区分。
- * `<span class="cn-skill-chip cn-task-chip" data-task-number="23">@23</span>`
+ * 提及 chip（2026-12-20 u41）：与技能 chip 同一套排版，只换语义底色区分。
+ * `<span class="cn-skill-chip cn-mention-chip" data-mention-kind="task" data-mention-id="task:…">@23</span>`
  */
-.cn-task-chip {
+.cn-mention-chip {
     background: var(--secondary);
     color: var(--secondary-foreground);
 }

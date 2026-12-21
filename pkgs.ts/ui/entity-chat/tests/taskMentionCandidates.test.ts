@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { taskMentionCandidatesOf } from '../src/taskMentions';
+import { entityMentionCandidatesOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from '../src/taskMentions';
 
 function task(input: { id: string; number?: number; title?: string; status?: string; type?: string }): Chat {
     return {
@@ -55,5 +55,32 @@ describe('taskMentionCandidatesOf', () => {
             task({ id: 'task:1', number: 1, title: '一', status: 'closed' }),
         ];
         expect(taskMentionCandidatesOf(chats).map((c) => c.number)).toEqual([5, 3, 9, 1]);
+    });
+});
+
+describe('projectMentionCandidatesOf / entityMentionCandidatesOf', () => {
+    it('项目候选收全部 project 容器，name = 项目名，按名字排', () => {
+        const chats = [
+            task({ id: 'proj:cops', type: 'project', title: 'cops' }),
+            task({ id: 'proj:diy', type: 'project', title: 'diy' }),
+            task({ id: 'task:7', number: 7, title: '任务' }),
+        ];
+        expect(projectMentionCandidatesOf(chats)).toEqual([
+            { id: 'proj:cops', name: 'cops', isOwner: false, kind: 'project', title: 'cops' },
+            { id: 'proj:diy', name: 'diy', isOwner: false, kind: 'project', title: 'diy' },
+        ]);
+    });
+
+    it('全部候选 = 任务在前 + 项目在后（覆盖全部任务 / 项目 bot，不只当前房）', () => {
+        const chats = [
+            task({ id: 'task:7', number: 7, title: '任务', status: 'open' }),
+            task({ id: 'proj:diy', type: 'project', title: 'diy' }),
+            task({ id: 'proj:cops', type: 'project', title: 'cops' }),
+        ];
+        expect(entityMentionCandidatesOf(chats).map((c) => `${c.kind}:${c.id}`)).toEqual([
+            'task:task:7',
+            'project:proj:cops',
+            'project:proj:diy',
+        ]);
     });
 });

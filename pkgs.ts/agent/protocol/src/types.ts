@@ -435,24 +435,28 @@ export interface ChatSkillRef {
 }
 
 /**
- * 结构化任务提及（`@<n>`，2026-12-20 u35）。
+ * 结构化提及（2026-12-20 u35 任务 → u41 泛化为实体提及）。
  *
- * 用户在正文里写 `@1`（输入框选任务会形成 chip）时，服务端发消息时把 `@<n>` 解析成这条：
- * 带任务号 / 任务 chat id / 标题与状态快照。存进 `item.data.mentions`（UI 画 chip），
- * 同时进模型的 user 信封 `chat[].mentions` —— 模型直接读到结构，不用猜 `@1` 是什么符号。
- * 认不出的编号**不进** mentions（原文不动，模型当普通文本看）。
+ * 正文里存稳定富文本记号 `[显示](mention:<type>:<id>)`（旧 `@<n>` 仍兼容），服务端解析成这条：
+ * `kind` = 实体类型（`task` / `project`，用户 2026-12-20 裁），`id` = 实体 id（不是名字 / 号，
+ * 以后改 id / 改类型可全文替换重构）。带名称 / 状态快照。存进 `item.data.mentions`（UI 画 chip），
+ * 同时进模型的 user 信封 `chat[].mentions` —— 模型直接读到结构，不用猜符号。
+ * 认不出的 id **不进** mentions（原文不动，模型当普通文本看）。
  */
-export interface ChatTaskMentionRef {
-    readonly kind: 'task';
-    /** 任务号（正文里 `@1` 的 1） */
-    readonly number: number;
-    /** 任务 chat id（`task:xxx`）—— 导航 / 查当前标题用 */
+export interface ChatMentionRef {
+    readonly kind: 'task' | 'project';
+    /** 实体 id（task:xxx / 项目 UUID 或旧 proj:xxx）—— 导航 / 查当前名字用 */
     readonly id: string;
-    /** 标题（发送那一刻的快照；任务后来改名以 chats 现查为准） */
+    /** 任务号（kind = task 时的快照，正文里的 `@<n>` 的 n） */
+    readonly number?: number;
+    /** 名称快照（任务标题 / 项目名；任务后来改名以 chats 现查为准） */
     readonly title?: string;
-    /** 状态（发送那一刻的快照：open / closed） */
+    /** 状态快照（kind = task：open / closed） */
     readonly status?: string;
 }
+
+/** 旧名字（u35 只有任务提及）；保持导出名兼容，新代码用 `ChatMentionRef` */
+export type ChatTaskMentionRef = ChatMentionRef;
 
 export type Item =
     | (ItemBase & {
@@ -467,14 +471,14 @@ export type Item =
            * `skills` = 用户显式调用的技能引用（`/skill:<名>`，u16）：正文走挂载进 vars，
            * 这里只留 name / desc 给 UI 画 chip；用户文本 `text` 只留人写的那句话。
            *
-           * `mentions` = 正文里 `@<n>` 的结构化任务提及（u35）：UI 据此画任务 chip，
-           * 模型信封里同样带上（不用猜 `@1` 是什么符号）。
+           * `mentions` = 正文里提及记号的结构化引用（u35 → u41 泛化）：UI 据此画 chip，
+           * 模型信封里同样带上（不用猜符号）。
            */
           data: {
               text: string;
               attachments?: readonly AttachmentRef[];
               skills?: readonly ChatSkillRef[];
-              mentions?: readonly ChatTaskMentionRef[];
+              mentions?: readonly ChatMentionRef[];
           };
       })
     /**
