@@ -21,7 +21,6 @@ import type {
 } from '@diy-agent/agent-protocol';
 
 import { compactItems } from './compact';
-import { createDefinitionAdapter, isAgentDefinition } from './definition';
 import { createMemoryStore } from '@diy-agent/agent-store';
 import type {
     AgentAdapter,
@@ -44,11 +43,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     /** 每条线程的模型覆盖（model.set 设置；没设过 = 用 adapter/宿主默认） */
     const modelOverrides = new Map<string, { modelKey?: string; reasoningEffort?: string }>();
 
-    const modelOptionsOf = () => {
-        const value = typeof options.models === 'function' ? options.models() : options.models;
-        if (value !== undefined) return value;
-        return modelStore === undefined ? [] : modelStore.list();
-    };
+    const modelOptionsOf = () => options.models ?? modelStore?.list() ?? [];
     /** 当前线程的模型状态（含可选目录）；没设过也没目录 = undefined */
     const modelStateOf = (threadId: string): AgentModelState | undefined => {
         const override = modelOverrides.get(threadId) ?? {};
@@ -63,9 +58,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
     const adapterOf = (agentId: string | undefined): AgentAdapter => {
         const key = agentId ?? 'default';
-        const value = typeof options.agents === 'function' ? options.agents(key) : options.agents[key];
+        const value = options.agents[key];
         if (value === undefined) throw new Error(`没有注册的 agent：${key}`);
-        return isAgentDefinition(value) ? createDefinitionAdapter(value) : value;
+        return value;
     };
 
     const contextState = (threadId: string): AgentContextState | undefined => {

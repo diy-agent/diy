@@ -69,11 +69,11 @@ export const DEFAULT_HEADTAIL: HeadTailPolicy = {
     maxKeepBytes: 100 * 1024,
 };
 
-// ─── 策略：带**归属**的结构（用户 2026-10-06 定稿）───────────────────
+// ─── 策略（用户 2026-10-06 定稿；2026-12-21 去 disposed/预留字段）───────────────────
 //
-// 现役**只有 budget 一种算法**（`reset` / `keep` 已在 ##271 删除，未发布无需兼容）。
-// 结构约定：与 `mode` 同级 = 所有算法共有（`summary`）；`modeData` 内 = 该 mode **私有**
-// （换 mode 就换一整包）—— 私有参数收进分支，读结构即知归属（D5「结构即语义」）。
+// 现役只有一种工具结果策略（`toolResult`）。
+// 2026-12-21：已废弃的 `mode: 'budget'` 字面量与「暂未启用」的 `summary` 预留字段已删
+// （零消费者；旧配置里的这两框读时忽略）。
 
 /**
  * ④ 工具**结果**轴：判别式联合，参数收进分支（看 JSON 即知关系）。
@@ -100,18 +100,8 @@ export const ToolResultPolicySchema = z.discriminatedUnion('render', [
     z.object({ render: z.literal('callpath').describe('只留调用 + 原文路径') }),
 ]);
 
-/** 「是否额外算一份历史摘要」——与 `mode` 同级（所有算法共有），不进 `modeData` */
-const SummaryField = z.boolean().describe('是否额外算一份历史摘要（暂未启用；预留字段）');
-
-/** 策略真源：**只有 budget 一种算法**（`reset` / `keep` 已删除 —— 用户 2026-10-07，未发布无需兼容）。
- *
- * 结构约定：与 `mode` 同级 = 所有算法共有（`summary`）；`modeData` 内 = 该 mode **私有**
- * （换 mode 就换一整包）。命名用 `<判别键>Data`（非 `data`）以避多判别键撞车。
- */
+/** 策略真源：工具结果呈现（`toolResult`）。 */
 export const CompactPolicySchema = z.object({
-    mode: z
-        .literal('budget')
-        .describe('⚠️ 已废弃（不决定投递）：保留只是为了旧配置与旧调用点仍能解析。投递选择只看 `history.limit`'),
     // ##432 清理（用户 2026-10-25）：`modeData.budgetBytes` **整体删除** —— 名字本身也不留。
     // 历史上限只剩 `history.limit.limitTokens`（token）；旧配置里的 `budgetBytes` 由读侧
     // 一次性映射成 token 上限 + 出声（见 `auto-compact.ts::normalizeAutoCompact`），写回即新形状。
@@ -119,13 +109,11 @@ export const CompactPolicySchema = z.object({
         .object({
             toolResult: ToolResultPolicySchema.describe('工具结果在配置的呈现'),
         })
-        .describe('budget 算法私有参数（只此支有）'),
-    summary: SummaryField,
+        .describe('工具结果策略容器'),
 });
 export type ToolResultPolicy = z.infer<typeof ToolResultPolicySchema>;
 export type BudgetPolicy = z.infer<typeof CompactPolicySchema>;
 export type CompactPolicy = z.infer<typeof CompactPolicySchema>;
-export type CompactMode = CompactPolicy['mode'];
 
 /** 预算缺省的工具结果呈现（头尾裁剪：长输出留头尾、中间省略，原文可回取） */
 export const DEFAULT_TOOL_RESULT_POLICY: ToolResultPolicy = {
@@ -138,11 +126,9 @@ export const DEFAULT_TOOL_RESULT_POLICY: ToolResultPolicy = {
     },
 };
 
-/** 策略真源（UI/CLI 的缺省）：工具结果头尾裁剪 + 不算摘要 */
+/** 策略真源（UI/CLI 的缺省）：工具结果头尾裁剪 */
 export const DEFAULT_COMPACT_POLICY: BudgetPolicy = {
-    mode: 'budget',
     modeData: { toolResult: DEFAULT_TOOL_RESULT_POLICY },
-    summary: false,
 };
 
 // ── 下游只认这两个收口函数（不再有内容轴 / 模式判别）──
@@ -297,7 +283,6 @@ export function clipReasoningText(text: string, clip: ReasoningClipSpec | null |
 export interface FlatCompactPolicy {
     toolResult: ToolResultMode;
     headtail: HeadTailPolicy;
-    summary: boolean;
 }
 
 /** 策略 → 扁平 */
@@ -313,7 +298,7 @@ export function flatPolicyOf(p: CompactPolicy): FlatCompactPolicy {
               maxKeepBytes: d.maxKeepBytes,
           }
         : { ...DEFAULT_HEADTAIL };
-    return { toolResult: tr.render, headtail: ht, summary: p.summary };
+    return { toolResult: tr.render, headtail: ht };
 }
 
 const posNum = (v: unknown, d: number, min = 0): number =>
@@ -351,14 +336,12 @@ export function normalizePolicy(p: unknown): CompactPolicy {
     const ht = (src['headtail'] ?? {}) as Partial<HeadTailPolicy>;
     const trRaw = md['toolResult'] ?? src['toolResult'];
     return {
-        mode: 'budget',
         modeData: {
             toolResult:
                 trRaw !== undefined || ht.headLines !== undefined
                     ? readToolResult(trRaw, ht)
                     : DEFAULT_TOOL_RESULT_POLICY,
         },
-        summary: src['summary'] === true,
     };
 }
 

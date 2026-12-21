@@ -9,7 +9,7 @@
 //   const { handler } = createAgentService({
 //       basePath: '/api/agent',
 //       store, modelStore, skills, context,
-//       agents: { default: createSafeAgent({ bot, tools }) },   // AgentAdapter 或 AgentDefinition 均可
+//       agents: { default: createSafeAgent({ bot, tools }) },
 //       tools: ...,                                              // 唯一的差别
 //   });
 

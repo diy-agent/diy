@@ -1,23 +1,16 @@
-// Sidebar.tsx —— 侧栏的**壳**：宽度、收起、拖拽、头尾，以及「把注册来源铺出来」。
+// Sidebar.tsx —— 侧栏的**壳**：宽度、收起、拖拽、头尾，以及「把 `NAV_SOURCES` 铺出来」。
 //
-// 这里不再认识「置顶 / 项目 / 历史 / 未归属」：它们是 NavSource（`src/nav/`，现在四块），
-// 和内建之外注册进来的来源走同一条路。壳里只有一条规则 —— 按 order 铺开 `render(context)`。
-//
-// 为什么值得这么分：以前三块写死在这个文件里（607 行），想加「股票」「文档」这类容器
-// 分区就只能继续改壳；而壳每改一次，宽度拖拽、收起态这些和内容无关的东西都要重测一遍。
+// 置顶 / 项目 / 历史 / 未归属 四块在 `src/nav/` 里，各自是一个 `NavSource`；壳只负责
+// 按数组顺序铺开 `render(context)`（2026-12-21：公开注册插槽已删，只剩这个普通常量数组）。
 
 import { PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
-import { useNavSources, type NavContext, type NavHost } from '../nav';
-import { registerBuiltinNav } from '../nav/index';
+import type { NavContext, NavHost } from '../nav';
+import { NAV_SOURCES } from '../nav/index';
 import { useAddress } from '../store';
 import { Button } from '@diy-agent/ui-shadcn';
-
-// 模块加载时注册内建来源（幂等）。放在这里而不是 App：侧栏是它们唯一的宿主，
-// 谁渲染侧栏谁就该保证来源在 —— 少了这一步，侧栏会安静地空白，没有任何报错。
-registerBuiltinNav();
 
 // ── 侧栏宽度（用户：项目导航和聊天之间要能拖）───────────────────────────────
 //
@@ -89,7 +82,6 @@ export function Sidebar({
     // 壳只关心「当前地址」（来源们拿它判高亮）。chats / 错误 / 会话这些不归它管：
     // 整份快照会让每次 emit（包含别的房间来了一条消息）都把整张侧栏重铺一遍。
     const address = useAddress();
-    const sources = useNavSources();
 
     const [width, setWidth] = React.useState(loadWidth);
     /** 拖拽中：宽度跟着指针实时变，这时必须**摘掉 width 过渡**，否则宽度在鼠标后面追 */
@@ -184,7 +176,7 @@ export function Sidebar({
             )}
 
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-                {sources.map((source) => (
+                {NAV_SOURCES.map((source) => (
                     <React.Fragment key={source.id}>{source.render(navContext)}</React.Fragment>
                 ))}
             </div>

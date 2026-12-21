@@ -103,7 +103,7 @@ export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps
  *
  * `live` 仍然要算（只是不再渲染）：它是「脱钩」的判据，取自 speaking 与 progress 两处事实。
  */
-export function ChatStatusBar({ chatId, surfaceId }: { chatId: string; surfaceId: string }) {
+export function ChatStatusBar({ chatId }: { chatId: string }) {
     const shell = useStore();
     const conversation = React.useMemo(() => conversationOf(chatId), [chatId]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
@@ -116,7 +116,7 @@ export function ChatStatusBar({ chatId, surfaceId }: { chatId: string; surfaceId
     const active = state.asks.length > 0 || stuck.length > 0;
     const now = useNow(active);
 
-    const onJump = React.useCallback((askId: string) => jumpToAsk(surfaceId, askId), [surfaceId]);
+    const onJump = React.useCallback((askId: string) => jumpToAsk(askId), []);
 
     return <StatusChips bots={shell.bots} asks={state.asks} stuck={stuck} now={now} onJump={onJump} />;
 }

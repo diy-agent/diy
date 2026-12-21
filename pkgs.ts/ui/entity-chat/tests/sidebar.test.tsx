@@ -1,19 +1,15 @@
-// sidebar.test.tsx —— 侧栏真的按注册表渲染吗？（SSR 到字符串，不需要 DOM）
+// sidebar.test.tsx —— 侧栏四块真的被铺出来了吗？（SSR 到字符串，不需要 DOM）
 //
-// 为什么值得一个「渲染冒烟」：插槽这种改动，类型检查和纯函数测试都盖不到「来源到底
-// 有没有被铺出来」—— 忘了 registerBuiltinNav 也能通过 tsc，表现只是侧栏安静地空着。
-// 这里用 renderToStaticMarkup 断言三类事实：
-//   1. 有数据时内建三块都在（项目 / 历史 / 未归属）；
-//   2. 外部注册一个来源，它的输出真的出现在侧栏里（插槽是通的）；
-//   3. 反注册之后它消失（热更新 / 插件卸载的路径）。
-//   4. 底部设置入口是可选的（宿主自己已有入口时不传，如工作台的标题栏）。
+// 为什么值得一个「渲染冒烟」：类型检查和纯函数测试盖不到「来源到底有没有被铺出来」——
+// 表现只是侧栏安静地空着。这里用 renderToStaticMarkup 断言：
+//   1. 有数据时内建四块都在（置顶 / 项目 / 历史 / 未归属）；
+//   2. 底部设置入口是可选的（宿主自己已有入口时不传，如工作台的标题栏）。
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
 import type { Chat } from '../src/model';
-import { registerNavSource, unregisterNavSource } from '../src/nav';
 import { actions, setDiy2Client } from '../src/store';
 
 const chats: Chat[] = [
@@ -382,18 +378,6 @@ describe('侧栏按注册表渲染', () => {
         expect(render()).toContain('模型设置');
         const { onOpenSettings: _omit, ...rest } = HOST;
         expect(renderToStaticMarkup(<Sidebar {...rest} />)).not.toContain('模型设置');
-    });
-
-    it('外部注册的来源出现在侧栏里，反注册后消失', () => {
-        expect(render()).not.toContain('插件贡献的分区');
-        registerNavSource({
-            id: 'test:plugin',
-            order: 5,
-            render: () => <div>插件贡献的分区</div>,
-        });
-        expect(render()).toContain('插件贡献的分区');
-        unregisterNavSource('test:plugin');
-        expect(render()).not.toContain('插件贡献的分区');
     });
 });
 

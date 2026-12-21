@@ -1,10 +1,10 @@
 // @diy-agent/entity-chat —— 实体即对话的 UI 包（项目/任务/bot）
 //
-// 导出面就三样，其余（store / model / models 的内部）实验期不对外：
+// 导出面就两样，其余（store / model / models 的内部）实验期不对外：
 //   1. 页面组件 —— 直接挂；
 //   2. 导航 —— 「去某个位置」是视图与插件唯一需要的能力，所以单独给 `navigate` +
-//      `NavAddress`，而不是把整个 `actions`（改名、删房、压上下文…）露出去；
-//   3. 侧栏插槽 —— `registerNavSource` 让外部贡献一个导航分区，契约见 `NavSource`。
+//      `NavAddress`，而不是把整个 `actions`（改名、删房、压上下文…）露出去。
+//      （侧栏插槽 `registerNavSource` 2026-12-21 已删：零外部贡献者。）
 //
 // 位置相关的纯函数也一并导出：`<a href={formatAddress(...)}>` 要能自己拼地址，
 // 否则调用方只能猜格式，格式一变就全错。
@@ -52,10 +52,6 @@ export { Diy2AgentSurface } from './agent-surface';
 export type { Diy2AgentSurfaceProps } from './agent-surface';
 export { Diy2ChatView } from './diy2-chat-view';
 
-// ── 侧栏插槽 ──────────────────────────────────────────────────
-export { registerNavSource, unregisterNavSource, useNavSources } from './nav';
-export type { NavContext, NavHost, NavSource } from './nav';
-
 // ── 宿主装配用的部件 ──────────────────────────────────────
 //
 // 工作台把「外壳」拆给各个区域：左边是侧栏、详情区是任务面板、center 只留对话。
@@ -73,9 +69,9 @@ export { EffortButtons, useEffortOptions } from './components/EffortButtons';
 // 不该自己再写一份 catalog 读法。
 export { acceptsImages, contextWindowLabel, contextWindowOf, modelLabel, modelOfKey } from './models';
 export { Sidebar } from './components/Sidebar';
-// 对话区那一条的两样（表面切换 / 房间菜单）：宿主可以把它们摆进自己的区域标题栏
+// 对话区那一条的房间菜单：宿主可以把它摆进自己的区域标题栏
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
-export { ChatMenu, chatMenuItems, SurfaceTabs } from './components/ConversationBar';
+export { ChatMenu, chatMenuItems } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
 export { CostAlertBanner } from './components/CostAlertBanner';
 export { TraceLedger } from './components/TraceLedger';
@@ -201,4 +197,3 @@ export {
     type FenceRenderer,
     type FenceRendererProps,
 } from './extensions/fences';
-export type { ChatSurfaceProps } from './surfaces/registry';

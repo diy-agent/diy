@@ -9,23 +9,23 @@ import { jumpToAsk, registerAskJumper } from '../src/askJump';
 
 afterEach(() => {
     vi.unstubAllGlobals();
-    registerAskJumper('s1', undefined);
+    registerAskJumper(undefined);
 });
 
 describe('askJump', () => {
     it('注册的那一份接到调用', () => {
         const calls: string[] = [];
-        registerAskJumper('s1', (askId) => calls.push(askId));
-        jumpToAsk('s1', 'ask-7');
+        registerAskJumper((askId) => calls.push(askId));
+        jumpToAsk('ask-7');
         expect(calls).toEqual(['ask-7']);
     });
 
     it('注销之后不再派发，走兜底（找不到元素也不抛）', () => {
         const calls: string[] = [];
-        registerAskJumper('s1', (askId) => calls.push(askId));
-        registerAskJumper('s1', undefined);
+        registerAskJumper((askId) => calls.push(askId));
+        registerAskJumper(undefined);
         vi.stubGlobal('document', { querySelectorAll: () => [] });
-        expect(() => jumpToAsk('s1', 'ask-7')).not.toThrow();
+        expect(() => jumpToAsk('ask-7')).not.toThrow();
         expect(calls).toEqual([]);
     });
 
@@ -38,7 +38,7 @@ describe('askJump', () => {
         };
         vi.stubGlobal('document', { querySelectorAll: () => [element] });
         vi.stubGlobal('window', { setTimeout: () => 0, clearTimeout: () => undefined });
-        jumpToAsk('nobody', 'ask-9');
+        jumpToAsk('ask-9');
         expect(classes.has('ring-2')).toBe(true);
     });
 });

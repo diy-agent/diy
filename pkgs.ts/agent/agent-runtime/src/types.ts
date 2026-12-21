@@ -6,9 +6,7 @@
 
 import type { ToolSet } from 'ai';
 
-import type { ToolsHint } from '@diy-agent/agent';
 import type { AgentStore } from '@diy-agent/agent-store';
-import type { AgentContextSession } from './context';
 import type {
     AgentAuthor,
     AgentCommand,
@@ -64,8 +62,6 @@ export interface AgentRequestContext {
     tenantId?: string;
     agentId: string;
     threadId: string;
-    permissions?: readonly string[];
-    workspaceRoot?: string;
 }
 
 /**
@@ -90,30 +86,9 @@ export interface AgentSkillProvider {
     load(name: string): AgentSkillContent | undefined;
 }
 
-/**
- * 声明式 agent 定义（RFC §3）：宿主只给配置 + 工具 + 扩展，runtime 把它包成 AgentAdapter。
- * id = 注册表 key（缺省 `default`）；进程级只读声明，不随会话变。
- */
-export interface AgentDefinition {
-    id: string;
-    bot: { id: string; name: string; color?: string; persona: string; modelKey: string };
-    /** 工具集，或按请求上下文现算（workspaceRoot 在 ctx 里） */
-    tools?: ToolSet | ((ctx: AgentRequestContext) => ToolSet);
-    toolsHint?: ToolsHint;
-    skills?: AgentSkillProvider;
-    /** agent 级工作目录策略（workspace root）：read/write/edit/shell 都从它起算 */
-    workspace?: { root: string } | ((ctx: AgentRequestContext) => { root: string });
-    /** 线程级结构化上下文（contextSession 工厂）—— 每 thread 一份 */
-    contextSession?: (threadId: string) => AgentContextSession | undefined;
-    /** 每轮现算的情境说明（自由文本） */
-    note?: (ctx: AgentRequestContext) => string;
-}
-
 export interface AgentRuntimeOptions {
-    /** 注册的 agent：按 `agentId` 取（缺省 `'default'`）；声明式 AgentDefinition 由 runtime 包成 adapter */
-    agents:
-        | Record<string, AgentDefinition | AgentAdapter>
-        | ((id: string) => AgentDefinition | AgentAdapter | undefined);
+    /** 注册的 agent：按 `agentId` 取（缺省 `'default'`） */
+    agents: Record<string, AgentAdapter>;
     /** 存储端口；不传 = 内存（安全模式） */
     store?: AgentStore;
     /** 宿主工具（传给每个 adapter 的 `run()`；adapter 可用自己的覆盖） */
@@ -124,8 +99,8 @@ export interface AgentRuntimeOptions {
     auth?: (req: Request) => Promise<AgentRequestContext | void> | AgentRequestContext | void;
     /** 压缩选项（可选）：triggerTokens = 上一步 context tokens 达到水位时，在 user.message 前自动折叠 */
     compact?: { triggerTokens?: number; keepTurns?: number };
-    /** 可选模型目录（宿主注入；数组或函数）。快照里的 model.options 来自它 */
-    models?: readonly AgentModelOption[] | (() => readonly AgentModelOption[]);
+    /** 可选模型目录（宿主注入）。快照里的 model.options 来自它 */
+    models?: readonly AgentModelOption[];
     /** 可选模型存储实例（宿主注入）；优先于 models */
     modelStore?: import('./model-store').AgentModelStore;
     /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */

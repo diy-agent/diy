@@ -1,26 +1,21 @@
 // askJump —— 「跳到某张提问卡」的**壳层通道**。
 //
-// 为什么要有这一层：待答条属于壳层（一个房间一条、两个表面共用），但「怎么把一张卡滚进
-// 视口」只有表面自己知道 —— shadcn 面是窗口化（卡片可能还没渲染，要先 reveal），
-// astryx 是 ChatVirtualizer（只有 anchorToKey）。壳层直接 querySelector 在窗口化表面上会落空。
-//
-// 第一版把条加在某个表面自己的组件里，lab 实机一看：默认表面是 **astryx**，
-// 条根本不出现 —— 表面私有的入口 = 用户看不到的入口（见 ~/.diy2/docs-archive/plans/2026-11-22-ask-lifecycle.md）。
+// 为什么要有这一层：待答条属于壳层（一个房间一条），但「怎么把一张卡滚进视口」只有
+// 聊天面自己知道 —— chat-view 是窗口化（卡片可能还没渲染，要先 reveal），壳层直接
+// querySelector 在窗口化面上会落空。
 
 export type AskJumper = (askId: string) => void;
 
-const jumpers = new Map<string, AskJumper>();
+let jumper: AskJumper | undefined;
 const flashTimers = new WeakMap<HTMLElement, number>();
 
-/** 表面 mount 时注册；卸载传 undefined 注销（换房间会重挂，必须成对） */
-export function registerAskJumper(surfaceId: string, jumper: AskJumper | undefined): void {
-    if (jumper === undefined) jumpers.delete(surfaceId);
-    else jumpers.set(surfaceId, jumper);
+/** 聊天面 mount 时注册；卸载传 undefined 注销（换房间会重挂，必须成对） */
+export function registerAskJumper(next: AskJumper | undefined): void {
+    jumper = next;
 }
 
-/** 壳层的待答条点了某问：交给当前表面的 jumper；没注册就按 DOM 兜底 */
-export function jumpToAsk(surfaceId: string, askId: string): void {
-    const jumper = jumpers.get(surfaceId);
+/** 壳层的待答条点了某问：交给当前聊天面的 jumper；没注册就按 DOM 兜底 */
+export function jumpToAsk(askId: string): void {
     if (jumper !== undefined) {
         jumper(askId);
         return;
@@ -35,8 +30,8 @@ export function jumpToAsk(surfaceId: string, askId: string): void {
  * 隔着一次提交。
  */
 export function flashAskCard(askId: string, opts: { scroll?: boolean } = {}): boolean {
-    // 表面切换后**三个表面同时挂在 DOM 里**（App.tsx 的 SurfaceHost 用 `hidden` 保持挂载），
-    // 同一个 askId 会出现两三次 —— 只认可见的那一份，否则会闪在看不见的表面上（用户看不到反馈）
+    // 同一个 askId 可能同时存在多份（隐藏的旧视图里也留着 DOM）——只认可见的那一份，
+    // 否则会闪在看不见的地方（用户看不到反馈）
     const element = [...document.querySelectorAll<HTMLElement>(`[data-ask-id="${askId}"]`)].find(
         (candidate) => candidate.getClientRects().length > 0,
     );

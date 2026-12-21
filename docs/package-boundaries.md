@@ -130,7 +130,6 @@ node scripts/check-renderer-boundary.mjs --self-test
 | `@diy-agent/service` | `index` → `node:child_process` |
 | `@diy-agent/skills` | `catalog` → `node:fs` |
 | `@diy-agent/tools` | `file-edit` → `node:fs` |
-| `@diy-agent/traffic` | `index` → `node:fs` |
 
 ### ✅ barrel 安全（纯数据 / 纯函数）—— 25 个
 

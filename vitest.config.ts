@@ -22,7 +22,6 @@ export default defineConfig({
         'pkgs.ts/agent/agents-chain',
         'pkgs.ts/agent/skills',
         'pkgs.ts/core/kb',
-        'pkgs.ts/core/traffic',
         'pkgs.ts/agent/attachment',
         'pkgs.ts/agent/tools',
         'pkgs.ts/ui/chat-core',

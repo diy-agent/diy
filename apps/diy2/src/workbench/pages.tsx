@@ -30,7 +30,7 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { useWb } from '@diy-agent/workbench-shell';
-import { ConversationAreaBar, ConversationMenuItems } from './ConversationAreaBar';
+import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { LoopModesView } from './LoopModesView';
 import { ServicesView } from './ServicesView';
@@ -61,10 +61,7 @@ const conversation = () =>
         title: '对话',
         size: 'fr',
         min: 420,
-        // 表面切换（Astryx / shadcn）+ 房间菜单：用户要它们「上移为 view 级别」——
-        // 长在区域标题栏右端，而不是在对话内容顶上再占一行（见 ConversationAreaBar 注释）。
-        bar: <ConversationAreaBar />,
-        // 房间操作并进区域菜单（用户 2026-12-09：两个 `⋯` 合成一个）
+        // 房间操作并进区域菜单（用户 2026-12-09：两个 `⋯` 合成一个）——长在区域标题栏右端
         menuItems: <ConversationMenuItems />,
     });
 

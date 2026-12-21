@@ -38,7 +38,6 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     // 补齐：这些包以前不在单测导入链上，RPC 切换后链路经 agent/protocol 走到它们；不在表里就只能按
     // package.json 的 exports 解析到 lib/*.js（未构建）→ 加载期 `Failed to resolve entry`。
     '@diy-agent/os': { dir: 'pkgs.ts/core/os', entry: 'src/index.ts' },
-    '@diy-agent/traffic': { dir: 'pkgs.ts/core/traffic', entry: 'src/index.ts' },
     '@diy-agent/kb': { dir: 'pkgs.ts/core/kb', entry: 'src/index.ts' },
     '@diy-agent/dev-paths': { dir: 'pkgs.ts/core/dev-paths', entry: 'src/index.ts' },
     '@diy-agent/protocol': { dir: 'pkgs.ts/agent/protocol', entry: 'src/index.ts' },

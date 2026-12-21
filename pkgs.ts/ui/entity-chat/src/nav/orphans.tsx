@@ -33,6 +33,5 @@ function OrphansBlock({ context }: { context: NavContext }) {
 
 export const orphansSource: NavSource = {
     id: 'core:orphans',
-    order: 30,
     render: (context) => <OrphansBlock context={context} />,
 };

@@ -133,7 +133,6 @@ const ProjectRow = React.memo(function ProjectRow({
 
 export const projectsSource: NavSource = {
     id: 'core:projects',
-    order: 10,
     render: (context) => <ProjectsBlock context={context} />,
 };
 
