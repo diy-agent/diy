@@ -16,7 +16,7 @@ import { useSelectedChat } from '../store';
 import { requirementStatusMeta } from './requirementStatus';
 
 /** 需求首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
-function shortRequirement(text: string, max = 24): string {
+function shortRequirement(text: string, max: number): string {
     const firstLine = (text.trim().split('\n')[0] ?? '').trim();
     return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
 }
@@ -27,7 +27,13 @@ interface Detail {
     status: 'open' | 'done' | 'closed';
 }
 
-export function RequirementRefChip({ requirementId, label }: { requirementId: string; label: React.ReactNode }): React.JSX.Element {
+export function RequirementRefChip({
+    requirementId,
+    label,
+}: {
+    requirementId: string;
+    label: React.ReactNode;
+}): React.JSX.Element {
     const chat = useSelectedChat();
     const [detail, setDetail] = React.useState<Detail | null>(null);
     const [failed, setFailed] = React.useState(false);
@@ -44,7 +50,7 @@ export function RequirementRefChip({ requirementId, label }: { requirementId: st
             .catch(() => setFailed(true));
     };
 
-    const shown = detail === null ? label : `#${detail.number} ${shortRequirement(detail.requirement)}`;
+    const shown = detail === null ? label : `#${detail.number} ${shortRequirement(detail.requirement, 40)}`;
 
     // 悬停卡片自己画（不引 HoverCard：这版的 shadcn 面接的是 Base UI 的 PreviewCard，
     // 它的 Trigger 不接受 asChild —— 为一个 chip 去迁就那套 API 不值）。卡片是纯读数，不可点。
@@ -68,21 +74,25 @@ export function RequirementRefChip({ requirementId, label }: { requirementId: st
                 className="inline-flex cursor-help items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
             >
                 {detail !== null && (
-                    <span className={`size-1.5 shrink-0 rounded-full ${requirementStatusMeta(detail.status).dot}`} />
+                    <span
+                        className={`size-1.5 shrink-0 rounded-full ${requirementStatusMeta(detail.status, false).dot}`}
+                    />
                 )}
                 <span className="min-w-0 truncate">{shown}</span>
             </span>
             {hover && (
                 <span className="absolute left-0 top-full z-50 mt-1 block w-72 rounded-lg border border-border bg-popover p-2.5 text-left text-xs shadow-lg">
                     {detail === null ? (
-                        <span className="text-muted-foreground">{failed ? `没有这条需求：${requirementId}` : '读取中…'}</span>
+                        <span className="text-muted-foreground">
+                            {failed ? `没有这条需求：${requirementId}` : '读取中…'}
+                        </span>
                     ) : (
                         <span className="flex flex-col gap-1.5">
                             <span className="font-medium">
                                 {`#${detail.number} ${shortRequirement(detail.requirement, 40)}`}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                                {requirementStatusMeta(detail.status).label} · {requirementId}
+                                {requirementStatusMeta(detail.status, false).label} · {requirementId}
                             </span>
                         </span>
                     )}

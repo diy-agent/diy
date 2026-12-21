@@ -241,8 +241,8 @@ function turnOfFact(chatId: string, botId: string, fact: Item): BotLastTurn {
  */
 export function createCachedTurnLookup(
     source: TurnFactSource,
-    ttlMs = 5000,
-    now: () => number = Date.now,
+    ttlMs: number,
+    now: () => number,
 ): (chatId: string, botId: string) => BotLastTurn | undefined {
     const lookup = createTurnLookup(source);
     const cache = new Map<string, { at: number; value: BotLastTurn | undefined }>();

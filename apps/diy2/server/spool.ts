@@ -56,16 +56,16 @@ export interface SpoolOptions {
      * 永久拒绝（4xx）时连这一批也不留 —— 重试一百次还是 403，留着只是占盘。
      */
     readonly guard?: ExportGuard;
-    /** 最多留多少批（缺省 200）；超了删最老的 */
-    readonly maxBatches?: number;
-    /** 最多占多少字节（缺省 64MB）；超了删最老的 */
-    readonly maxBytes?: number;
+    /** 最多留多少批（组合根传 200）；超了删最老的 */
+    readonly maxBatches: number;
+    /** 最多占多少字节（组合根传 64MB）；超了删最老的 */
+    readonly maxBytes: number;
     /** 说一句人话（缺省走 `process.stderr`，装配层会换成正式日志） */
     readonly log?: (message: string, detail?: Record<string, unknown>) => void;
 }
 
-const DEFAULT_MAX_BATCHES = 200;
-const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_MAX_BATCHES = 200;
+export const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 /** 文件名：`<毫秒时间戳>-<随机>.otlp.json`（按名字排序 = 按产生顺序） */
 const NAME_PATTERN = /^(\d{13})-([a-z0-9]+)\.otlp\.json$/;
 
@@ -81,9 +81,11 @@ function nameOf(at: number, salt: string): string {
  * 于是「补发」不会绕过脱敏（这一点很容易写反，会在磁盘上留一份原始正文）。
  */
 export function spoolingSpanExporter(options: SpoolOptions): SpanExporter {
-    const log = options.log ?? ((message, detail) => process.stderr.write(`[spool] ${message} ${JSON.stringify(detail ?? {})}\n`));
-    const maxBatches = options.maxBatches ?? DEFAULT_MAX_BATCHES;
-    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    const log =
+        options.log ??
+        ((message, detail) => process.stderr.write(`[spool] ${message} ${JSON.stringify(detail ?? {})}\n`));
+    const maxBatches = options.maxBatches;
+    const maxBytes = options.maxBytes;
 
     /**
      * 在途的发送：`shutdown()` 要等它们（有上限）。
@@ -363,7 +365,8 @@ export async function probeOtlpEndpoint(opts: {
     }
     const text = await res.text().catch(() => '');
     const detail = text === '' ? undefined : text.slice(0, 300);
-    if (res.status === 200 || res.status === 202) return { ...base, status: res.status, verdict: '通了（后端接受了这一批）' };
+    if (res.status === 200 || res.status === 202)
+        return { ...base, status: res.status, verdict: '通了（后端接受了这一批）' };
     if (res.status === 401 || res.status === 403) {
         return {
             ...base,
@@ -373,9 +376,19 @@ export async function probeOtlpEndpoint(opts: {
         };
     }
     if (res.status === 404) {
-        return { ...base, status: res.status, verdict: '端点路径不存在 —— base 或 `/api/public/otel` 拼错了', ...(detail === undefined ? {} : { detail }) };
+        return {
+            ...base,
+            status: res.status,
+            verdict: '端点路径不存在 —— base 或 `/api/public/otel` 拼错了',
+            ...(detail === undefined ? {} : { detail }),
+        };
     }
-    return { ...base, status: res.status, verdict: `后端回了 ${String(res.status)}`, ...(detail === undefined ? {} : { detail }) };
+    return {
+        ...base,
+        status: res.status,
+        verdict: `后端回了 ${String(res.status)}`,
+        ...(detail === undefined ? {} : { detail }),
+    };
 }
 
 export interface ModelSyncResult {

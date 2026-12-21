@@ -52,7 +52,7 @@ describe('条目读取只碰该碰的行（u248）', () => {
         store.appendItem(chatId, tool('tool-1', 1, 9, 4) as never);
         store.appendItem(chatId, chat('u-2', 2, 5, 2, 'b') as never);
 
-        const all = store.itemsOf(chatId);
+        const all = store.itemsOf(chatId, 0);
         const expected = all.reduce(
             (acc, item) => ({
                 order: Math.max(acc.order, item.order ?? 0),

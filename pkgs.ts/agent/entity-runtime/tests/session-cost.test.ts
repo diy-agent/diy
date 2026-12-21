@@ -12,7 +12,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { TurnEngine } from '@diy-agent/agent';
+import { BASE_BACKOFF_MS, DEFAULT_MAX_STEPS, MAX_RETRIES, TurnEngine } from '@diy-agent/agent';
 import type { AgentEvent } from '@diy-agent/agent';
 import type { RunOptions } from '@diy-agent/agent';
 import type { Turn } from '@diy-agent/agent';
@@ -93,6 +93,9 @@ async function runTurn(
             // 三段式：account@provider/model（少一段 = 解析不出，价目永远查不到）
             modelKey: 'main@acme/small-1',
             allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+            maxSteps: DEFAULT_MAX_STEPS,
+            maxRetries: MAX_RETRIES,
+            stallRetryBackoffMs: BASE_BACKOFF_MS,
             run,
         });
         session.subscribe((event) => {
@@ -161,6 +164,9 @@ describe('压缩对比预测（compactEstimate）', () => {
                 bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeChatId: 'chat-1' },
                 modelKey: 'main@acme/small-1',
                 allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+                maxSteps: DEFAULT_MAX_STEPS,
+                maxRetries: MAX_RETRIES,
+                stallRetryBackoffMs: BASE_BACKOFF_MS,
                 run,
             });
             let done = false;

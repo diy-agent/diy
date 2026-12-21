@@ -301,7 +301,7 @@ export function flatPolicyOf(p: CompactPolicy): FlatCompactPolicy {
     return { toolResult: tr.render, headtail: ht };
 }
 
-const posNum = (v: unknown, d: number, min = 0): number =>
+const posNum = (v: unknown, d: number, min: number): number =>
     typeof v === 'number' && Number.isFinite(v) && v >= min ? Math.floor(v) : d;
 
 /** 工具结果策略的宽松读（`{render:"headtail", renderData:{…}}` 或扁平 `{render:"headtail", head,…}`） */

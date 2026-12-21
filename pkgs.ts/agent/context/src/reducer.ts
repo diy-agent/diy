@@ -19,11 +19,10 @@ import {
     validatePlaces,
     valueHashOf,
 } from './tree.js';
-import { WIRE_VERSION } from './wire.js';
 import type { ContextApplyResult, ContextFact, ContextPath, ContextStepDelta, ContextTreeState } from './types.js';
 
 /** 新树（空） */
-export function createTree(wireVersion: string = WIRE_VERSION): ContextTreeState {
+export function createTree(wireVersion: string): ContextTreeState {
     return emptyState(wireVersion);
 }
 

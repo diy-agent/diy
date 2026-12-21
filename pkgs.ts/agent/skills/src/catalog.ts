@@ -224,7 +224,9 @@ function truthy(value: string | undefined): boolean {
 function invocationOf(meta: Record<string, string>): SkillInvocation {
     return {
         // 照 pi 的 `disable-model-invocation` 与 dsh 的 `user-invocable`：缺省都可调
-        modelInvocable: truthy(meta['disable-model-invocation'] === undefined ? 'true' : invert(meta['disable-model-invocation'])),
+        modelInvocable: truthy(
+            meta['disable-model-invocation'] === undefined ? 'true' : invert(meta['disable-model-invocation']),
+        ),
         userInvocable: truthy(meta['user-invocable']),
     };
 }
@@ -254,7 +256,7 @@ function scanRoot(root: SkillRoot, diagnostics: SkillDiagnostic[]): SkillItem[] 
 
     const out: SkillItem[] = [];
     /** `needsDeclaredName` = flat 形态：没有 yaml `name` 就不算技能 */
-    const read = (file: string, fallbackName: string, needsDeclaredName = false): void => {
+    const read = (file: string, fallbackName: string, needsDeclaredName: boolean): void => {
         let text: string;
         try {
             text = readFileSync(file, 'utf-8');
@@ -284,12 +286,7 @@ function scanRoot(root: SkillRoot, diagnostics: SkillDiagnostic[]): SkillItem[] 
                 message: '缺 description —— 模型没有判据判断什么时候该用它',
             });
         }
-        if (
-            !needsDeclaredName &&
-            declared !== undefined &&
-            declared !== '' &&
-            declared !== basename(dirname(file))
-        ) {
+        if (!needsDeclaredName && declared !== undefined && declared !== '' && declared !== basename(dirname(file))) {
             diagnostics.push({
                 kind: 'name-mismatch',
                 path: file,
@@ -322,7 +319,7 @@ function scanRoot(root: SkillRoot, diagnostics: SkillDiagnostic[]): SkillItem[] 
             if (isDirectory) {
                 if (entry.name.startsWith('.')) continue;
                 const file = join(full, 'SKILL.md');
-                if (existsSync(file)) read(file, entry.name);
+                if (existsSync(file)) read(file, entry.name, false);
                 continue;
             }
             if (!isFile) continue;

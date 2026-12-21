@@ -5,7 +5,6 @@
 // 不给全局单例：装配层建一次，把句柄传给各模块；测试也能传自己的 provider 独立验证。
 
 import {
-    logs,
     SeverityNumber,
     type AnyValue,
     type LogAttributes,
@@ -78,9 +77,9 @@ function asException(err: unknown): Error {
  *   log.info('窗口已创建', { variant });
  *   log.error('LLM 失败', { provider, status: 400 }, cause);
  */
-export function child(source: string, provider: LoggerProvider = logs): ChildLogger {
+export function child(source: string, provider: LoggerProvider): ChildLogger {
     if (typeof source !== 'string' || source.trim() === '') {
-        throw new LogError('log/invalid-source', 'child(source) 的来源标识不能为空');
+        throw new LogError('log/invalid-source', 'child(source) 的来源标识不能为空', '');
     }
     const logger = provider.getLogger(source);
 

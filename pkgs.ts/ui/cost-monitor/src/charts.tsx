@@ -78,7 +78,7 @@ function classColorOf(cls: CostClass): string {
 }
 
 /** 容器宽度（ResizeObserver；首帧回退 720） */
-function useWidth(ref: React.RefObject<HTMLDivElement | null>, fallback = 720): number {
+function useWidth(ref: React.RefObject<HTMLDivElement | null>, fallback: number): number {
     const [width, setWidth] = React.useState(fallback);
     React.useEffect(() => {
         const el = ref.current;
@@ -133,11 +133,7 @@ export interface HoverInfo {
 }
 
 /** pointer 事件里把视口坐标换算成容器内坐标（+ 12 / - 12 避开指针） */
-function hoverPosOf(
-    host: HTMLDivElement | null,
-    clientX: number,
-    clientY: number,
-): { left: number; top: number } {
+function hoverPosOf(host: HTMLDivElement | null, clientX: number, clientY: number): { left: number; top: number } {
     const rect = host?.getBoundingClientRect();
     return rect === undefined
         ? { left: clientX, top: clientY }
@@ -278,8 +274,7 @@ export function TimeChart({
 
     const showRange = preview ?? range;
     // overlay 坐标（CSS px，原点 = plot 区左上角）↔ svg 坐标（含 margin，可能被 CSS 缩放 k 倍）
-    const tOfPx = (px: number): number =>
-        geom === null ? 0 : Number(geom.xs.invert(px / (geom.k || 1) + ML));
+    const tOfPx = (px: number): number => (geom === null ? 0 : Number(geom.xs.invert(px / (geom.k || 1) + ML)));
     const pxOfT = (t: number): number => (geom === null ? 0 : (geom.xs.apply(new Date(t)) - ML) * (geom.k || 1));
 
     const plotW = Math.max(10, width - ML - MR);
@@ -407,28 +402,29 @@ export function TimeChart({
                     onPointerUp={onPointerUp}
                     onPointerLeave={() => setHover(null)}
                 >
-                    {showRange !== null && (() => {
-                        const l = Math.max(0, Math.min(plotW, pxOfT(showRange[0])));
-                        const r = Math.max(0, Math.min(plotW, pxOfT(showRange[1])));
-                        return (
-                            <div
-                                className="absolute inset-y-0 border-x-2 border-primary bg-primary/10"
-                                style={{ left: l, width: Math.max(1, r - l) }}
-                                data-range-band
-                            >
+                    {showRange !== null &&
+                        (() => {
+                            const l = Math.max(0, Math.min(plotW, pxOfT(showRange[0])));
+                            const r = Math.max(0, Math.min(plotW, pxOfT(showRange[1])));
+                            return (
                                 <div
-                                    className="absolute inset-y-0 -left-1 w-2 cursor-ew-resize bg-primary/40"
-                                    data-handle="left"
-                                    aria-label="拖动时间窗左边缘"
-                                />
-                                <div
-                                    className="absolute inset-y-0 -right-1 w-2 cursor-ew-resize bg-primary/40"
-                                    data-handle="right"
-                                    aria-label="拖动时间窗右边缘"
-                                />
-                            </div>
-                        );
-                    })()}
+                                    className="absolute inset-y-0 border-x-2 border-primary bg-primary/10"
+                                    style={{ left: l, width: Math.max(1, r - l) }}
+                                    data-range-band
+                                >
+                                    <div
+                                        className="absolute inset-y-0 -left-1 w-2 cursor-ew-resize bg-primary/40"
+                                        data-handle="left"
+                                        aria-label="拖动时间窗左边缘"
+                                    />
+                                    <div
+                                        className="absolute inset-y-0 -right-1 w-2 cursor-ew-resize bg-primary/40"
+                                        data-handle="right"
+                                        aria-label="拖动时间窗右边缘"
+                                    />
+                                </div>
+                            );
+                        })()}
                     {ghost !== null && (
                         <div
                             className="pointer-events-none absolute inset-y-0 border-x border-primary bg-primary/10"
@@ -687,7 +683,10 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
         return <p className="py-10 text-center text-xs text-muted-foreground">当前范围 / 过滤下没有请求</p>;
     }
 
-    const layoutColumn = <T extends { cost: number }>(items: readonly T[], gap: number): Array<T & { y0: number; y1: number }> => {
+    const layoutColumn = <T extends { cost: number }>(
+        items: readonly T[],
+        gap: number,
+    ): Array<T & { y0: number; y1: number }> => {
         const avail = H - TOP - BOTTOM - gap * Math.max(0, items.length - 1);
         const sum = items.reduce((a, i) => a + i.cost, 0) || 1;
         let y = TOP;
@@ -703,7 +702,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
     const classNodes = layoutColumn(agg.classes, 8);
     // 按「供应商顺序 → 归因细分顺序」排带子：分流/合流时各段不交叉错位
     const orderedLinks = [...agg.links].sort((a, b) => {
-        const pa = provNodes.findIndex((n) => n.name === a.provider) - provNodes.findIndex((n) => n.name === b.provider);
+        const pa =
+            provNodes.findIndex((n) => n.name === a.provider) - provNodes.findIndex((n) => n.name === b.provider);
         if (pa !== 0) return pa;
         return classNodes.findIndex((n) => n.cls === a.cls) - classNodes.findIndex((n) => n.cls === b.cls);
     });
@@ -778,7 +778,8 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
                         onPointerLeave={() => setHover(null)}
                     >
                         <title>
-                            {r.l.provider} → {CLASS_LABEL[r.l.cls]}：{money(r.l.cost)}（多付 {money(r.l.wasted)} · {r.l.n} 次）
+                            {r.l.provider} → {CLASS_LABEL[r.l.cls]}：{money(r.l.cost)}（多付 {money(r.l.wasted)} ·{' '}
+                            {r.l.n} 次）
                         </title>
                     </path>
                 ))}
@@ -794,9 +795,7 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
                                 style={{ fill: 'var(--muted-foreground)' }}
                                 opacity={active ? 1 : 0.55}
                                 className="cursor-pointer"
-                                onClick={() =>
-                                    onCatChange(active ? null : { field: 'provider', value: p.name })
-                                }
+                                onClick={() => onCatChange(active ? null : { field: 'provider', value: p.name })}
                             >
                                 <title>
                                     {p.name}：{money(p.cost)} · 点击按供应商过滤
@@ -836,7 +835,9 @@ export function FlowChart({ rows, cat, onCatChange, highlight = null }: FlowChar
                                 className="cursor-pointer"
                                 onClick={() => onCatChange(active ? null : { field: 'class', value: a.cls })}
                             >
-                                <title>{CLASS_LABEL[a.cls]}：{money(a.cost)} · 点击按归因细分过滤</title>
+                                <title>
+                                    {CLASS_LABEL[a.cls]}：{money(a.cost)} · 点击按归因细分过滤
+                                </title>
                             </rect>
                             <text
                                 x={x2 + NODE_W + 4}

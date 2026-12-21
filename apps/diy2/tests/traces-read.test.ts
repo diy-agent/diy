@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { listSteps, recordRequest } from '../server/content-store';
-import { resolveTurn, seriesOf, stepOf, turnOf, turnsOf, turnsOfChat } from '../server/traces-read';
+import { DEFAULT_TURNS, resolveTurn, seriesOf, stepOf, turnOf, turnsOf, turnsOfChat } from '../server/traces-read';
 
 let home = '';
 
@@ -69,7 +69,7 @@ describe('traces-read', () => {
         await writeTrace('chat-a', 'turn-new', '2026-12-12T10:00:00.000+0800');
         await writeTrace('chat-b', 'turn-other', '2026-12-12T11:00:00.000+0800');
 
-        expect(turnsOfChat(home, 'chat-a').map((turn) => turn.turnId)).toEqual(['turn-new', 'turn-old']);
+        expect(turnsOfChat(home, 'chat-a', DEFAULT_TURNS).map((turn) => turn.turnId)).toEqual(['turn-new', 'turn-old']);
         expect(resolveTurn({ home, chatId: 'chat-a' })).toEqual({ turnId: 'turn-new' });
         // 什么都没给 → 说清为什么，不返回空 id
         expect(resolveTurn({ home }).note).toContain('turnId');
@@ -78,8 +78,22 @@ describe('traces-read', () => {
 
     it('一轮的分段与字节：system 三节、段数与 diff 都在', async () => {
         await writeTrace('chat-a', 'turn-1', '2026-12-12T10:00:00.000+0800');
-        recordRequest(home, { at: Date.parse('2026-12-12T10:00:00.000+0800'), turnId: 'turn-1', seq: 1, url: 'u', method: 'POST', body: bodyOf('hi') });
-        recordRequest(home, { at: Date.parse('2026-12-12T10:00:05.000+0800'), turnId: 'turn-1', seq: 2, url: 'u', method: 'POST', body: bodyOf('hi again') });
+        recordRequest(home, {
+            at: Date.parse('2026-12-12T10:00:00.000+0800'),
+            turnId: 'turn-1',
+            seq: 1,
+            url: 'u',
+            method: 'POST',
+            body: bodyOf('hi'),
+        });
+        recordRequest(home, {
+            at: Date.parse('2026-12-12T10:00:05.000+0800'),
+            turnId: 'turn-1',
+            seq: 2,
+            url: 'u',
+            method: 'POST',
+            body: bodyOf('hi again'),
+        });
         await flush('turn-1');
         await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -127,7 +141,14 @@ describe('traces-read', () => {
 
     it('一轮一行：series 的数字与 turn/step 同一份', async () => {
         await writeTrace('chat-a', 'turn-3', '2026-12-12T10:00:00.000+0800');
-        recordRequest(home, { at: Date.parse('2026-12-12T10:00:00.000+0800'), turnId: 'turn-3', seq: 1, url: 'u', method: 'POST', body: bodyOf('hi') });
+        recordRequest(home, {
+            at: Date.parse('2026-12-12T10:00:00.000+0800'),
+            turnId: 'turn-3',
+            seq: 1,
+            url: 'u',
+            method: 'POST',
+            body: bodyOf('hi'),
+        });
         await flush('turn-3');
         await new Promise((resolve) => setTimeout(resolve, 30));
 

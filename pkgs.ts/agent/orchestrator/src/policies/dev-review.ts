@@ -140,7 +140,7 @@ function stepTo(state: DevReviewState, stage: DevReviewStage, body: string): Loo
 }
 
 /** 造一份 dev-review 策略；`maxRounds` 缺省 12 */
-export function createDevReviewPolicy(maxRounds = DEV_REVIEW_MAX_ROUNDS): LoopPolicy<DevReviewState> {
+export function createDevReviewPolicy(maxRounds: number): LoopPolicy<DevReviewState> {
     return {
         id: 'dev-review',
         maxRounds,
@@ -187,7 +187,7 @@ export function createDevReviewPolicy(maxRounds = DEV_REVIEW_MAX_ROUNDS): LoopPo
 }
 
 /** 缺省实例（id: dev-review，12 轮） */
-export const devReviewPolicy: LoopPolicy<DevReviewState> = createDevReviewPolicy();
+export const devReviewPolicy: LoopPolicy<DevReviewState> = createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS);
 
 /** 循环结束时（complete）的中间结果类型，方便 Host 记结果 */
 export type DevReviewDecision = LoopDecision<DevReviewState>;

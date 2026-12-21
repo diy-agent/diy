@@ -28,6 +28,7 @@ import {
     analyze,
     byteLength,
     previewValue,
+    DEFAULT_MAX_DEPTH,
     render,
     renderWithTrace,
     type IncludeResolver,
@@ -108,6 +109,7 @@ describe('R1 逐字节原样（不转义 / 不 trim / 不删行）', () => {
             用 bash 处理 a\\<b && c>d；说 "中文" 与 '单引号'
         `),
             {},
+            { maxDepth: DEFAULT_MAX_DEPTH },
         );
         expect(out).toBe('用 bash 处理 a<b && c>d；说 "中文" 与 \'单引号\'');
         expect(out).not.toContain('&lt;');
@@ -116,47 +118,61 @@ describe('R1 逐字节原样（不转义 / 不 trim / 不删行）', () => {
 
     it('行尾换行与空行原样保留（不 trim、不删行）', () => {
         const src = '第一行\n\n第二行\n';
-        expect(render(src, {})).toBe(src);
+        expect(render(src, {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(src);
     });
 
     it('控制节点不产出任何字符（<template> 只做条件/循环）', () => {
-        const out = render('<template :if={{diy.on}}>A</template>B', { globals: { diy: { on: true } } });
+        const out = render(
+            '<template :if={{diy.on}}>A</template>B',
+            { globals: { diy: { on: true } } },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         expect(out).toBe('AB');
     });
 
     it('逃生舱 \\{{ ：只吞掉紧随其后的 {{ ，后面的插值照常生效', () => {
-        expect(render('说明：\\{{diy.cli}} 是占位符写法', {})).toBe('说明：{{diy.cli}} 是占位符写法');
+        expect(render('说明：\\{{diy.cli}} 是占位符写法', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '说明：{{diy.cli}} 是占位符写法',
+        );
         // 吃掉的是开头的两个大括号；后面的 }} 本来就不是语法
-        expect(render('\\{{ x }}{{diy.cli}}', { globals: { diy: { cli: 'V' } } })).toBe('{{ x }}V');
+        expect(
+            render('\\{{ x }}{{diy.cli}}', { globals: { diy: { cli: 'V' } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        ).toBe('{{ x }}V');
         // 属性值里同样可用（否则属性里写不出字面量 {{）
-        expect(render('<pi path="\\{{a}}" />', {})).toBe('<pi path="{{a}}" />');
+        expect(render('<pi path="\\{{a}}" />', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('<pi path="{{a}}" />');
     });
 
     it('写法一：< 完全不需要转义（输出标签、非良构文本、泛型、比较符都是文本）', () => {
-        expect(render('<pid> 是任务号；a<b；vector<T> 与 Map<K,V>', {})).toBe(
+        expect(render('<pid> 是任务号；a<b；vector<T> 与 Map<K,V>', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
             '<pid> 是任务号；a<b；vector<T> 与 Map<K,V>',
         );
         // 输出标签也不解析：属性引号、空白都原样
-        expect(render("<pi path='x'  flag>y</pi>", {})).toBe("<pi path='x'  flag>y</pi>");
+        expect(render("<pi path='x'  flag>y</pi>", {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            "<pi path='x'  flag>y</pi>",
+        );
         // 只有 <template 是控制标记：想写字面量时用 \<，整段用 <raw>，讲格式用代码围栏
-        expect(render('讲格式：\\<template :if="x">A\\</template>', {})).toBe('讲格式：<template :if="x">A</template>');
-        expect(render('<raw><template :if={{x}}>A</template></raw>', {})).toBe('<template :if={{x}}>A</template>');
+        expect(render('讲格式：\\<template :if="x">A\\</template>', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '讲格式：<template :if="x">A</template>',
+        );
+        expect(render('<raw><template :if={{x}}>A</template></raw>', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '<template :if={{x}}>A</template>',
+        );
     });
 
     it('反斜杠只在 {{ 或 < 前特殊；其它位置原样（Windows 路径不受影响）', () => {
-        expect(render('C:\\repo\\src', {})).toBe('C:\\repo\\src');
+        expect(render('C:\\repo\\src', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('C:\\repo\\src');
         // 要输出字面量 \< ：写两个反斜杠（前一个原样输出，后一个触发转义）
-        expect(render('\\\\<', {})).toBe('\\<');
+        expect(render('\\\\<', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('\\<');
         // 反斜杠 + 非 {{ / < ：原样
-        expect(render('regex: \\d+', {})).toBe('regex: \\d+');
+        expect(render('regex: \\d+', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('regex: \\d+');
     });
 
     it('代码围栏 ``` 内一律不解析（R1 逐字节的另一逃生舱，讲格式/贴样例零转义）', () => {
         const src = ['```md', '把 {{diy.cli}} 写进 <template :if={{x}}>…</template>', '```'].join('\n');
-        expect(render(src, { globals: { diy: { cli: 'V' } } })).toBe(src);
+        expect(render(src, { globals: { diy: { cli: 'V' } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(src);
         // 围栏内含插值与控制标记也原样（与 <raw> 互补：围栏是 Markdown 原生，<raw> 是行内）
         const src2 = ['正文', '```', '{{diy.cli}} 与 <raw>A</raw>', '```', '结束'].join('\n');
-        expect(render(src2, { globals: { diy: { cli: 'V' } } })).toBe(src2);
+        expect(render(src2, { globals: { diy: { cli: 'V' } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(src2);
     });
 });
 
@@ -164,9 +180,13 @@ describe('R1 逐字节原样（不转义 / 不 trim / 不删行）', () => {
 
 describe('R2/R3 插值：globals 与动态作用域真分离', () => {
     it('globals 点路径取值（{{diy.cli}} / {{task.title}}）', () => {
-        const out = render('入口 {{diy.cli}}，任务 {{task.title}}', {
-            globals: { diy: { cli: '/repo/diy.sh' }, task: { title: '评审任务' } },
-        });
+        const out = render(
+            '入口 {{diy.cli}}，任务 {{task.title}}',
+            {
+                globals: { diy: { cli: '/repo/diy.sh' }, task: { title: '评审任务' } },
+            },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         expect(out).toBe('入口 /repo/diy.sh，任务 评审任务');
     });
 
@@ -174,13 +194,15 @@ describe('R2/R3 插值：globals 与动态作用域真分离', () => {
         const out = render(
             include('./_chain.md', ' path={{diy.home}} content={{diy.note}} scope={{diy.scope}}'),
             { globals: { diy: { home: '/home/u/AGENTS.md', scope: '/home/u', note: '根规则' } } },
-            { resolver: resolverOf({ './_chain.md': CHAIN_FRAGMENT }) },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './_chain.md': CHAIN_FRAGMENT }) },
         );
         expect(out).toBe(chainItem('/home/u/AGENTS.md', '/home/u', '根规则'));
     });
 
     it('属性里的插值解析期就校验（写表达式直接报错，而不是发出一个坏属性）', () => {
-        const err = caught(() => render('<pi path="{{a == b}}">x</pi>', { globals: { a: 1, b: 1 } }));
+        const err = caught(() =>
+            render('<pi path="{{a == b}}">x</pi>', { globals: { a: 1, b: 1 } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        );
         expect(err.code).toBe('syntax');
         expect(err.message).toContain('只支持路径');
     });
@@ -196,8 +218,8 @@ describe('R4 条件：:if / :if-not 与固定真假值表', () => {
             </skills>
             </template>
         `);
-        expect(render(tpl, { globals: { diy: { skills: [] } } })).toBe('');
-        expect(render(tpl, { globals: { diy: { skills: ['a'] } } })).toBe(
+        expect(render(tpl, { globals: { diy: { skills: [] } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('');
+        expect(render(tpl, { globals: { diy: { skills: ['a'] } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
             '' +
                 block(`
             <skills>
@@ -213,19 +235,21 @@ describe('R4 条件：:if / :if-not 与固定真假值表', () => {
             工作目录：{{diy.cwd}}<template :if-not={{diy.cwdIsProject}}>
             注意：项目目录不存在，工具实际在任务目录下执行</template>
         `);
-        expect(render(tpl, { globals: { diy: { cwd: '/repo', cwdIsProject: false } } })).toBe(
-            '工作目录：/repo\n注意：项目目录不存在，工具实际在任务目录下执行',
-        );
-        expect(render(tpl, { globals: { diy: { cwd: '/repo', cwdIsProject: true } } })).toBe('工作目录：/repo');
+        expect(
+            render(tpl, { globals: { diy: { cwd: '/repo', cwdIsProject: false } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        ).toBe('工作目录：/repo\n注意：项目目录不存在，工具实际在任务目录下执行');
+        expect(
+            render(tpl, { globals: { diy: { cwd: '/repo', cwdIsProject: true } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        ).toBe('工作目录：/repo');
     });
 
     it('真假值表：false/0/""/[]/null/NaN 为假；"false"/"0"/" "/{} 为真', () => {
         const tpl = '<template :if={{x}}>真</template><template :if-not={{x}}>假</template>';
         for (const falsy of [false, 0, '', [], null, NaN] as const) {
-            expect(render(tpl, { globals: { x: falsy } })).toBe('假');
+            expect(render(tpl, { globals: { x: falsy } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('假');
         }
         for (const truthy of ['false', '0', ' ', {}]) {
-            expect(render(tpl, { globals: { x: truthy } })).toBe('真');
+            expect(render(tpl, { globals: { x: truthy } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('真');
         }
     });
 
@@ -235,7 +259,7 @@ describe('R4 条件：:if / :if-not 与固定真假值表', () => {
             <item :if={{diy.strict}}>严格</item>
             </rules>
         `);
-        expect(render(tpl, { globals: { diy: { strict: true } } })).toBe(
+        expect(render(tpl, { globals: { diy: { strict: true } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
             block(`
             <rules>
             <item>严格</item>
@@ -243,7 +267,7 @@ describe('R4 条件：:if / :if-not 与固定真假值表', () => {
         `),
         );
         // 条件为假：连标签一起不输出（只留布局自身的换行）
-        expect(render(tpl, { globals: { diy: { strict: false } } })).toBe(
+        expect(render(tpl, { globals: { diy: { strict: false } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
             block(`
             <rules>
 
@@ -256,14 +280,18 @@ describe('R4 条件：:if / :if-not 与固定真假值表', () => {
             <template :if={{diy.strict}}><item>严格</item></template>
             </rules>
         `);
-        expect(render(wrapped, { globals: { diy: { strict: true } } })).toBe(
-            render(tpl, { globals: { diy: { strict: true } } }),
+        expect(render(wrapped, { globals: { diy: { strict: true } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            render(tpl, { globals: { diy: { strict: true } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
         );
         // 循环也一样：<skill :for={{list}} :as="s">
         expect(
-            render('<skill :for={{diy.skills}} :as="s">{{.s.value}}</skill>', {
-                globals: { diy: { skills: ['a', 'b'] } },
-            }),
+            render(
+                '<skill :for={{diy.skills}} :as="s">{{.s.value}}</skill>',
+                {
+                    globals: { diy: { skills: ['a', 'b'] } },
+                },
+                { maxDepth: DEFAULT_MAX_DEPTH },
+            ),
         ).toBe('<skill>a</skill><skill>b</skill>');
     });
 });
@@ -280,7 +308,7 @@ describe('R5 循环：:for={{集合}} :as + 项/序号/首末（嵌套各自可�
         const out = render(
             tpl,
             { globals: { diy: { chain: CHAIN } } },
-            { resolver: resolverOf({ './_chain.md': CHAIN_FRAGMENT }) },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './_chain.md': CHAIN_FRAGMENT }) },
         );
         expect(out).toBe(
             '以下按 scope 生效：\n' +
@@ -291,8 +319,10 @@ describe('R5 循环：:for={{集合}} :as + 项/序号/首末（嵌套各自可�
 
     it('下标用 .x.index，字符串数组用 .x.value，空数组不产出任何字符', () => {
         const tpl = '<template :for={{diy.list}} :as="s">{{.s.index}}:{{.s.value}}|</template>';
-        expect(render(tpl, { globals: { diy: { list: ['a', 'b'] } } })).toBe('0:a|1:b|');
-        expect(render(tpl, { globals: { diy: { list: [] } } })).toBe('');
+        expect(render(tpl, { globals: { diy: { list: ['a', 'b'] } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '0:a|1:b|',
+        );
+        expect(render(tpl, { globals: { diy: { list: [] } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('');
     });
 
     it('分隔符不需要表达式：信封自带 .isFirst / .isLast / .index', () => {
@@ -302,13 +332,16 @@ describe('R5 循环：:for={{集合}} :as + 项/序号/首末（嵌套各自可�
 
             </template>[{{.f.value}}]</template>
         `);
-        expect(render(tpl, { globals: { diy: { list: ['a', 'b', 'c'] } } })).toBe('[a]\n\n[b]\n\n[c]');
+        expect(render(tpl, { globals: { diy: { list: ['a', 'b', 'c'] } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '[a]\n\n[b]\n\n[c]',
+        );
         expect(
             render(
                 '<template :for={{diy.list}} :as="f">{{.f.index}}:{{.f.value}} first={{.f.isFirst}} last={{.f.isLast}}|</template>',
                 {
                     globals: { diy: { list: ['a', 'b'] } },
                 },
+                { maxDepth: DEFAULT_MAX_DEPTH },
             ),
         ).toBe('0:a first=true last=false|1:b first=false last=true|');
     });
@@ -317,16 +350,20 @@ describe('R5 循环：:for={{集合}} :as + 项/序号/首末（嵌套各自可�
         const tpl = block(`
             <template :for={{diy.groups}} :as="g"><template :for={{.g.value.items}} :as="it">{{.g.value.name}}#{{.g.index}}.{{.it.index}}={{.it.value}}|</template></template>
         `);
-        const out = render(tpl, {
-            globals: {
-                diy: {
-                    groups: [
-                        { name: 'A', items: ['x', 'y'] },
-                        { name: 'B', items: ['z'] },
-                    ],
+        const out = render(
+            tpl,
+            {
+                globals: {
+                    diy: {
+                        groups: [
+                            { name: 'A', items: ['x', 'y'] },
+                            { name: 'B', items: ['z'] },
+                        ],
+                    },
                 },
             },
-        });
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         expect(out).toBe('A#0.0=x|A#0.1=y|B#1.0=z|');
     });
 });
@@ -344,7 +381,7 @@ describe('R6 include：参数显式传递，动态作用域不继承', () => {
         const out = render(
             '<template :include="./a.md" task={{diy.task}} />',
             { globals: { diy: { task: { title: 'T', item: 'I' } } } },
-            { resolver: resolverOf(files) },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) },
         );
         expect(out).toBe('<A task="T"><B><C item="I" /></B></A>');
     });
@@ -354,7 +391,7 @@ describe('R6 include：参数显式传递，动态作用域不继承', () => {
             render(
                 '<template :for={{diy.list}} :as="t"><template :include="./child.md" /></template>',
                 { globals: { diy: { list: [1] } } },
-                { resolver: resolverOf({ './child.md': '{{.t.value}}' }) },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './child.md': '{{.t.value}}' }) },
             ),
         );
         // 先被「少传参数」静态预检拦下
@@ -366,7 +403,7 @@ describe('R6 include：参数显式传递，动态作用域不继承', () => {
         const out = render(
             include('./child.md'),
             { globals: { diy: { cli: '/repo/diy.sh' } } },
-            { resolver: resolverOf({ './child.md': 'CLI={{diy.cli}}' }) },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './child.md': 'CLI={{diy.cli}}' }) },
         );
         expect(out).toBe('CLI=/repo/diy.sh');
     });
@@ -376,14 +413,20 @@ describe('R6 include：参数显式传递，动态作用域不继承', () => {
 
 describe('R7/R8 include 解析：注册表白名单 + 循环 + 深度 + 锁定', () => {
     it('不在白名单（resolver 返回 null）→ 报错，而不是静默空', () => {
-        const err = caught(() => render(include('./nope.md'), {}, { resolver: resolverOf({}) }));
+        const err = caught(() =>
+            render(include('./nope.md'), {}, { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({}) }),
+        );
         expect(err.code).toBe('include');
         expect(err.message).toContain('不在白名单');
     });
 
     it('路径必须是 ./ 开头且不含 ..（穿越尝试直接拒绝）', () => {
-        expect(caught(() => render(include('../secret.md'), {})).message).toContain('include');
-        expect(caught(() => render(include('/etc/passwd'), {})).message).toContain('include');
+        expect(caught(() => render(include('../secret.md'), {}, { maxDepth: DEFAULT_MAX_DEPTH })).message).toContain(
+            'include',
+        );
+        expect(caught(() => render(include('/etc/passwd'), {}, { maxDepth: DEFAULT_MAX_DEPTH })).message).toContain(
+            'include',
+        );
     });
 
     it('循环引用 → 报错并给出完整链', () => {
@@ -392,6 +435,7 @@ describe('R7/R8 include 解析：注册表白名单 + 循环 + 深度 + 锁定',
                 include('./a.md'),
                 {},
                 {
+                    maxDepth: DEFAULT_MAX_DEPTH,
                     resolver: resolverOf({ './a.md': include('./b.md'), './b.md': include('./a.md') }),
                 },
             ),
@@ -404,16 +448,26 @@ describe('R7/R8 include 解析：注册表白名单 + 循环 + 深度 + 锁定',
         const files: Record<string, string> = {};
         for (let i = 0; i < 12; i++) files[`./l${i}.md`] = include(`./l${i + 1}.md`);
         files['./l12.md'] = 'end';
-        const err = caught(() => render(include('./l0.md'), {}, { resolver: resolverOf(files) }));
+        const err = caught(() =>
+            render(include('./l0.md'), {}, { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) }),
+        );
         expect(err.code).toBe('depth');
     });
 
     it('锁定模版不可被可覆盖模版 include，但锁定入口可以 include 它', () => {
         const files = { './_guard.md': { source: '禁止杀宿主进程', locked: true } };
-        expect(caught(() => render(include('./_guard.md'), {}, { resolver: resolverOf(files) })).code).toBe('locked');
-        expect(render(include('./_guard.md'), {}, { resolver: resolverOf(files), locked: true })).toBe(
-            '禁止杀宿主进程',
-        );
+        expect(
+            caught(() =>
+                render(include('./_guard.md'), {}, { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) }),
+            ).code,
+        ).toBe('locked');
+        expect(
+            render(
+                include('./_guard.md'),
+                {},
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files), locked: true },
+            ),
+        ).toBe('禁止杀宿主进程');
     });
 });
 
@@ -421,7 +475,9 @@ describe('R7/R8 include 解析：注册表白名单 + 循环 + 深度 + 锁定',
 
 describe('R9 错误不静默：全部带行列与原因', () => {
     it('globals 名字写错 → 报错（不是输出空串）', () => {
-        const err = caught(() => render('入口 {{diy.clii}}\n', { globals: { diy: { cli: 'x' } } }));
+        const err = caught(() =>
+            render('入口 {{diy.clii}}\n', { globals: { diy: { cli: 'x' } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        );
         expect(err.code).toBe('missing-value');
         expect(err.file).toBe('<entry>');
         // 报错信息里带上写错的那个路径（区别于「未声明」）
@@ -429,7 +485,9 @@ describe('R9 错误不静默：全部带行列与原因', () => {
     });
 
     it('首段未声明 → unresolved-path，detail 列出可用 namespace', () => {
-        const err = caught(() => render('{{diyx.cli}}', { globals: { diy: { cli: 'x' } } }));
+        const err = caught(() =>
+            render('{{diyx.cli}}', { globals: { diy: { cli: 'x' } } }, { maxDepth: DEFAULT_MAX_DEPTH }),
+        );
         expect(err.code).toBe('unresolved-path');
         expect(err.detail).toContain('diy');
     });
@@ -439,7 +497,7 @@ describe('R9 错误不静默：全部带行列与原因', () => {
             render(
                 '<template :include="./c.md" task={{diy.task}} />',
                 { globals: { diy: { task: 1 } } },
-                { resolver: resolverOf({ './c.md': '<C>{{.taskx}}</C>' }) },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './c.md': '<C>{{.taskx}}</C>' }) },
             ),
         );
         expect(err.code).toBe('missing-arg');
@@ -455,9 +513,7 @@ describe('R9 错误不静默：全部带行列与原因', () => {
             render(
                 '<template :include="./x.md" iff="diy.on" note="diy.note" />',
                 { globals: { diy: { on: 1, note: 'n' } } },
-                {
-                    resolver: resolverOf({ './x.md': '{{.note}}' }),
-                },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './x.md': '{{.note}}' }) },
             ),
         );
         expect(err2.code).toBe('unknown-arg');
@@ -466,20 +522,30 @@ describe('R9 错误不静默：全部带行列与原因', () => {
 
     it('条件里写表达式 → 语法错并指出位置（阶段 1 明确不支持表达式）', () => {
         // 含空格的表达式必须用引号包起来（裸值在空格处结束）
-        const err = caught(() => render('<template :if="{{diy.a == 1}}">x</template>', { globals: { diy: { a: 1 } } }));
+        const err = caught(() =>
+            render(
+                '<template :if="{{diy.a == 1}}">x</template>',
+                { globals: { diy: { a: 1 } } },
+                { maxDepth: DEFAULT_MAX_DEPTH },
+            ),
+        );
         expect(err.code).toBe('syntax');
         expect(err.line).toBe(1);
         expect(err.message).toContain('不支持表达式');
     });
 
     it('插值取到 undefined → missing-value（可选值必须用 :if 守住）', () => {
-        const err = caught(() => render('{{diy.optional}}', { globals: { diy: {} } }));
+        const err = caught(() => render('{{diy.optional}}', { globals: { diy: {} } }, { maxDepth: DEFAULT_MAX_DEPTH }));
         expect(err.code).toBe('missing-value');
     });
 
     it(':for 的数据源既不是数组也不是对象 → not-iterable', () => {
         const err = caught(() =>
-            render('<template :for={{diy.n}} :as="x">{{.x.value}}</template>', { globals: { diy: { n: 1 } } }),
+            render(
+                '<template :for={{diy.n}} :as="x">{{.x.value}}</template>',
+                { globals: { diy: { n: 1 } } },
+                { maxDepth: DEFAULT_MAX_DEPTH },
+            ),
         );
         expect(err.code).toBe('not-iterable');
         expect(err.message).toContain('不是数组也不是对象');
@@ -488,18 +554,26 @@ describe('R9 错误不静默：全部带行列与原因', () => {
     it('对象也按 key 迭代（map 型数据）：.key / .value / .index', () => {
         // 为什么需要（#18）：AGENTS.md 链这种 map 型数据的**键本身就是寻址 id** ——
         // 用下标迭代时插一个键后面全部位移，也说不清「哪个键变了」
-        const out = render('<template :for={{diy.chain}} :as="f">{{.f.key}}={{.f.value.content}}@{{.f.index}}</template>', {
-            globals: {
-                diy: { chain: { '/a/AGENTS.md': { content: 'A' }, '/b/AGENTS.md': { content: 'B' } } },
+        const out = render(
+            '<template :for={{diy.chain}} :as="f">{{.f.key}}={{.f.value.content}}@{{.f.index}}</template>',
+            {
+                globals: {
+                    diy: { chain: { '/a/AGENTS.md': { content: 'A' }, '/b/AGENTS.md': { content: 'B' } } },
+                },
             },
-        });
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         expect(out).toBe('/a/AGENTS.md=A@0/b/AGENTS.md=B@1');
     });
 
     it('对象迭代进 trace：值列写「对象 · N 键」，不是「数组」', () => {
-        const { text, trace } = renderWithTrace('<template :for={{diy.chain}} :as="f">{{.f.key}}</template>', {
-            globals: { diy: { chain: { a: 1, b: 2 } } },
-        });
+        const { text, trace } = renderWithTrace(
+            '<template :for={{diy.chain}} :as="f">{{.f.key}}</template>',
+            {
+                globals: { diy: { chain: { a: 1, b: 2 } } },
+            },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         const forNode = trace.find((n) => n.kind === 'for')!;
         expect(forNode.value).toBe('对象 · 2 键');
         const items = (forNode.children ?? []).filter((n) => n.kind === 'for-item');
@@ -570,9 +644,13 @@ describe('R11b 区间：每个 trace 节点都能回指源码与产出（双向�
             '<template :for={{diy.list}} :as="f">{{.f.value}}-</template>',
             'Z',
         ].join('\n');
-        const { text, trace } = renderWithTrace(tmpl, {
-            globals: { diy: { cli: '/c', home: '/h', on: true, list: ['p', 'q'] } },
-        });
+        const { text, trace } = renderWithTrace(
+            tmpl,
+            {
+                globals: { diy: { cli: '/c', home: '/h', on: true, list: ['p', 'q'] } },
+            },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         const all = flatten(trace);
 
         // ① 根覆盖整个产出
@@ -612,15 +690,23 @@ describe('R11b 区间：每个 trace 节点都能回指源码与产出（双向�
     });
 
     it('循环：每个迭代项各自一段产出（同一段源码）；被跳过的分支产出为空区间', () => {
-        const { text, trace } = renderWithTrace('<template :for={{diy.list}} :as="f">{{.f.value}}</template>', {
-            globals: { diy: { list: ['aa', 'b'] } },
-        });
+        const { text, trace } = renderWithTrace(
+            '<template :for={{diy.list}} :as="f">{{.f.value}}</template>',
+            {
+                globals: { diy: { list: ['aa', 'b'] } },
+            },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         const items = flatten(trace).filter((n) => n.kind === 'for-item');
         expect(items.map((n) => text.slice(n.out!.from, n.out!.to))).toEqual(['aa', 'b']);
         // 两次迭代的源码区间相同（都在循环体里）
         expect(items[0]!.src).toEqual(items[1]!.src);
 
-        const skipped = renderWithTrace('<template :if={{diy.off}}>X</template>', { globals: { diy: { off: false } } });
+        const skipped = renderWithTrace(
+            '<template :if={{diy.off}}>X</template>',
+            { globals: { diy: { off: false } } },
+            { maxDepth: DEFAULT_MAX_DEPTH },
+        );
         const ifNode = flatten(skipped.trace).find((n) => n.kind === 'if')!;
         expect(ifNode.out).toEqual({ from: 0, to: 0 }); // 没产出 → 空区间
         expect(ifNode.src!.to).toBeGreaterThan(ifNode.src!.from); // 但源码还在
@@ -631,9 +717,7 @@ describe('R11b 区间：每个 trace 节点都能回指源码与产出（双向�
         const { text, trace } = renderWithTrace(
             '前<template :include="./i.md"/>后',
             { globals: { diy: { cli: '/c' } } },
-            {
-                resolver: resolverOf({ './i.md': inner }),
-            },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './i.md': inner }) },
         );
         const inc = flatten(trace).find((n) => n.kind === 'include')!;
         expect(text.slice(inc.out!.from, inc.out!.to)).toBe('内层 /c\n'); // 产出是渲染后的文本
@@ -655,7 +739,7 @@ describe('R11 结构 trace：节点字节数 + 参数/值 + 每个 :if 的真假
         const { text, trace } = renderWithTrace(
             include('./_chain.md', ' path={{diy.p}} content={{diy.c}}'),
             { globals: { diy: { p: '/a/AGENTS.md', c: '规则' } } },
-            { resolver: resolverOf({ './_chain.md': fragment }), file: 'system.md' },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf({ './_chain.md': fragment }), file: 'system.md' },
         );
         expect(text).toBe('<project_instructions path="/a/AGENTS.md">规则</project_instructions>');
         const inc = trace.find((t) => t.kind === 'include')!;
@@ -674,6 +758,7 @@ describe('R11 结构 trace：节点字节数 + 参数/值 + 每个 :if 的真假
                 '<template :for={{diy.list}} :as="f">{{.f.value}}</template>',
             ].join('\n'),
             { globals: { diy: { off: false, cli: '/repo/diy.sh', list: ['x', 'y'] } } },
+            { maxDepth: DEFAULT_MAX_DEPTH },
         );
         const flat: TraceNode[] = [];
         const walk = (ns: TraceNode[]): void => {
@@ -701,17 +786,18 @@ describe('R11 结构 trace：节点字节数 + 参数/值 + 每个 :if 的真假
     });
 
     it('值列是单行紧凑文本：多行折叠、长文本截断、集合只给摘要', () => {
-        expect(previewValue('a\nb\tc')).toBe('a⏎b c');
+        expect(previewValue('a\nb\tc', 60)).toBe('a⏎b c');
         expect(previewValue('x'.repeat(80), 10)).toBe('xxxxxxxxxx…');
-        expect(previewValue([])).toBe('空数组');
-        expect(previewValue({ a: 1, b: 2 })).toBe('对象 · a, b');
-        expect(previewValue(undefined)).toBe('未定义');
+        expect(previewValue([], 60)).toBe('空数组');
+        expect(previewValue({ a: 1, b: 2 }, 60)).toBe('对象 · a, b');
+        expect(previewValue(undefined, 60)).toBe('未定义');
     });
 
     it('回答「这个 :if 为什么没进」：空数组 / 空串 / false 各有原因', () => {
         const { trace } = renderWithTrace(
             '<template :if={{diy.skills}}>技能</template><template :if={{diy.note}}>说明</template>',
             { globals: { diy: { skills: [], note: 'x' } } },
+            { maxDepth: DEFAULT_MAX_DEPTH },
         );
         const ifs = trace.filter((t) => t.kind === 'if');
         expect(ifs[0]!.result).toBe(false);
@@ -761,7 +847,7 @@ describe('R12 装配形态：节的标签/顺序/分隔都在模版里（代码�
         const empty = render(
             system,
             { globals: { diy: { cli: '/repo/diy.sh', skills: [] } } },
-            { resolver: resolverOf(files), file: 'system.md', locked: true },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files), file: 'system.md', locked: true },
         );
         const diyRendered = block(`
             <diy>
@@ -773,7 +859,7 @@ describe('R12 装配形态：节的标签/顺序/分隔都在模版里（代码�
         const withSkills = render(
             system,
             { globals: { diy: { cli: '/repo/diy.sh', skills: ['a', 'b'] } } },
-            { resolver: resolverOf(files), file: 'system.md', locked: true },
+            { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files), file: 'system.md', locked: true },
         );
         const skillsRendered = block(`
             <skills>
@@ -788,15 +874,13 @@ describe('R12 装配形态：节的标签/顺序/分隔都在模版里（代码�
     it('片段模版（只被引用的模版）不参与自动拼接：只有被 include 才渲染', () => {
         const resolver = resolverOf({ './_chain.md': { source: '<pi path="{{.path}}">{{.content}}</pi>' } });
         // 直接渲染入口时，fragment 不会自己出现
-        expect(render('正文\n', {}, { resolver, file: 'system.md' })).toBe('正文\n');
+        expect(render('正文\n', {}, { maxDepth: DEFAULT_MAX_DEPTH, resolver, file: 'system.md' })).toBe('正文\n');
         // include 才出现
         expect(
             render(
                 include('./_chain.md', ' path={{diy.p}} content={{diy.c}}'),
                 { globals: { diy: { p: 'p', c: 'c' } } },
-                {
-                    resolver,
-                },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver },
             ),
         ).toBe('<pi path="p">c</pi>');
     });
@@ -807,22 +891,22 @@ describe('R12 装配形态：节的标签/顺序/分隔都在模版里（代码�
 describe('R13 控制标记不占空间（standalone 默认开，无开关）', () => {
     it('内联：条件为假时，标记自身不留下任何字符（a<if>…</if>b → ab）', () => {
         const G = { globals: { diy: { off: false, on: true } } };
-        expect(render('a<template :if={{diy.off}}></template>b', G)).toBe('ab');
-        expect(render('a<template :if={{diy.off}}>X</template>b', G)).toBe('ab');
-        expect(render('a<template :if={{diy.on}}>X</template>b', G)).toBe('aXb');
+        expect(render('a<template :if={{diy.off}}></template>b', G, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('ab');
+        expect(render('a<template :if={{diy.off}}>X</template>b', G, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('ab');
+        expect(render('a<template :if={{diy.on}}>X</template>b', G, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('aXb');
     });
 
     it('行级：独占一行的控制标记，连同它那一行的缩进与换行都不产出', () => {
         const src = ['A', '    <template :if={{diy.off}}>', '</template>', 'B'].join('\n');
-        expect(render(src, { globals: { diy: { off: false } } })).toBe('A\nB');
+        expect(render(src, { globals: { diy: { off: false } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('A\nB');
         // 条件成立时也一样（标记本身不产出内容）
-        expect(render(src, { globals: { diy: { off: true } } })).toBe('A\nB');
+        expect(render(src, { globals: { diy: { off: true } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('A\nB');
     });
 
     it('include 独占一行 → 该行不产出，所以布局可以"每行一个 include"地写', () => {
         const files = { './a.md': 'X\n' };
         const src = ['A', '<template :include="./a.md"/>', 'B'].join('\n');
-        expect(render(src, {}, { resolver: resolverOf(files) })).toBe('A\nX\nB');
+        expect(render(src, {}, { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) })).toBe('A\nX\nB');
     });
 
     it('被跳过的节零残留：节自带末尾空行 + 每行一个 include（对比：不开 standalone 会多空行）', () => {
@@ -836,28 +920,42 @@ describe('R13 控制标记不占空间（standalone 默认开，无开关）', (
             '<template :include="./c.md" :if={{diy.skills}}/>',
             '<template :include="./d.md"/>',
         ].join('\n');
-        expect(render(layout, { globals: { diy: { skills: [] } } }, { resolver: resolverOf(files) })).toBe(
-            'A\n\n<guard>\nD\n</guard>\n',
-        );
-        expect(render(layout, { globals: { diy: { skills: ['x'] } } }, { resolver: resolverOf(files) })).toBe(
-            'A\n\n<skills>\nC\n</skills>\n\n<guard>\nD\n</guard>\n',
-        );
+        expect(
+            render(
+                layout,
+                { globals: { diy: { skills: [] } } },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) },
+            ),
+        ).toBe('A\n\n<guard>\nD\n</guard>\n');
+        expect(
+            render(
+                layout,
+                { globals: { diy: { skills: ['x'] } } },
+                { maxDepth: DEFAULT_MAX_DEPTH, resolver: resolverOf(files) },
+            ),
+        ).toBe('A\n\n<skills>\nC\n</skills>\n\n<guard>\nD\n</guard>\n');
     });
 
     it('注释 {{/* … */}} 不产出字符；独占一行时该行不产出；未闭合报错', () => {
-        expect(render('a{{/* 说明 */}}b', {})).toBe('ab');
-        expect(render(['A', '{{/* 为什么这么排 */}}', 'B'].join('\n'), {})).toBe('A\nB');
-        expect(caught(() => render('a{{/* 没关', {})).code).toBe('syntax');
+        expect(render('a{{/* 说明 */}}b', {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('ab');
+        expect(render(['A', '{{/* 为什么这么排 */}}', 'B'].join('\n'), {}, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            'A\nB',
+        );
+        expect(caught(() => render('a{{/* 没关', {}, { maxDepth: DEFAULT_MAX_DEPTH })).code).toBe('syntax');
     });
 
     it('边界：带控制属性的"标签容器"会输出自身标签 → 它那一行照常保留（要整行消失就用 <template>）', () => {
         const src = '<item :if={{diy.on}}>x</item>\n';
-        expect(render(src, { globals: { diy: { on: true } } })).toBe('<item>x</item>\n');
-        expect(render(src, { globals: { diy: { on: false } } })).toBe('\n'); // 标签没了，行还在
+        expect(render(src, { globals: { diy: { on: true } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '<item>x</item>\n',
+        );
+        expect(render(src, { globals: { diy: { on: false } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('\n'); // 标签没了，行还在
         // 想让它整行消失 → 用纯标记包裹（<template> 不产出字符）
         const pure = '<template :if={{diy.on}}><item>x</item>\n</template>';
-        expect(render(pure, { globals: { diy: { on: false } } })).toBe('');
-        expect(render(pure, { globals: { diy: { on: true } } })).toBe('<item>x</item>\n');
+        expect(render(pure, { globals: { diy: { on: false } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('');
+        expect(render(pure, { globals: { diy: { on: true } } }, { maxDepth: DEFAULT_MAX_DEPTH })).toBe(
+            '<item>x</item>\n',
+        );
     });
 });
 
@@ -874,25 +972,31 @@ describe('R14 属性值只有两种形态（引号不是语法，{{}} 才是求�
 
     it('整值单个插值 = 表达式：集合**不被字符串化**，原样传进 include', () => {
         const files = { './list.md': '<template :for={{.items}} :as="s">- {{.s.value.name}}\n</template>' };
-        const out = render('<template :include="./list.md" items={{skills}}/>', G, { resolver: resolverOf(files) });
+        const out = render('<template :include="./list.md" items={{skills}}/>', G, {
+            maxDepth: DEFAULT_MAX_DEPTH,
+            resolver: resolverOf(files),
+        });
         expect(out).toBe('- a\n- b\n');
     });
 
     it('字符串字面量 vs 混合文本 vs 数字（文本一律字符串化，单插值保留类型）', () => {
         const files = { './t.md': '[{{.title}}][{{.count}}]' };
         const r = (attrs: string, ctx: typeof G = G) =>
-            render(`<template :include="./t.md" ${attrs}/>`, ctx, { resolver: resolverOf(files) });
+            render(`<template :include="./t.md" ${attrs}/>`, ctx, {
+                resolver: resolverOf(files),
+                maxDepth: DEFAULT_MAX_DEPTH,
+            });
         expect(r('title="技能清单" count={{n}}')).toBe('[技能清单][2]');
         expect(r('title="共 {{n}} 项" count={{n}}')).toBe('[共 2 项][2]');
     });
 
     it('引号与裸值语义等价（引号只是边界）', () => {
-        expect(render('<x :if={{n}}>y</x>', G)).toBe('<x>y</x>');
-        expect(render('<x :if="{{n}}">y</x>', G)).toBe('<x>y</x>');
+        expect(render('<x :if={{n}}>y</x>', G, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('<x>y</x>');
+        expect(render('<x :if="{{n}}">y</x>', G, { maxDepth: DEFAULT_MAX_DEPTH })).toBe('<x>y</x>');
     });
 
     it('裸值里插值后跟内容 → 报错（要求引号），不静默截断', () => {
-        const e = caught(() => render('<x :if={{n}}b>y</x>', G));
+        const e = caught(() => render('<x :if={{n}}b>y</x>', G, { maxDepth: DEFAULT_MAX_DEPTH }));
         expect(e.code).toBe('syntax');
         expect(e.message).toContain('引号');
     });

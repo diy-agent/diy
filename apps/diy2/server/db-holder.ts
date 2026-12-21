@@ -19,7 +19,7 @@ export interface DbHolder {
  *
  * @param selfPid 自己的 pid：本进程当然也开着它，列出来只会误导
  */
-export function parseLsofHolders(output: string, selfPid = process.pid): DbHolder[] {
+export function parseLsofHolders(output: string, selfPid: number): DbHolder[] {
     const holders: DbHolder[] = [];
     let pid: number | undefined;
     let command: string | undefined;
@@ -36,7 +36,7 @@ export function parseLsofHolders(output: string, selfPid = process.pid): DbHolde
     return holders;
 }
 
-export function dbHoldersOf(dbPath: string, selfPid = process.pid): DbHolder[] {
+export function dbHoldersOf(dbPath: string, selfPid: number): DbHolder[] {
     let output: string;
     try {
         // `-F pcn` = 只输出 pid / command / name 的机器可读格式，解析比默认表格稳

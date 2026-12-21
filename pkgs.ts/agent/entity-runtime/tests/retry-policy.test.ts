@@ -38,7 +38,9 @@ describe('判据：认识的重试，不认识的不重试', () => {
     });
 
     it('429 ⇒ rate-limit；408 / 5xx ⇒ gateway', () => {
-        expect(retryCauseOf(facts({ code: 'gateway/429', retryable: true, httpStatus: 429 }))?.cause).toBe('rate-limit');
+        expect(retryCauseOf(facts({ code: 'gateway/429', retryable: true, httpStatus: 429 }))?.cause).toBe(
+            'rate-limit',
+        );
         expect(retryCauseOf(facts({ code: 'gateway/408', retryable: true, httpStatus: 408 }))?.cause).toBe('gateway');
         expect(retryCauseOf(facts({ code: 'gateway/500', retryable: true, httpStatus: 500 }))?.cause).toBe('gateway');
         expect(retryCauseOf(facts({ code: 'gateway/503', retryable: true, httpStatus: 503 }))?.cause).toBe('gateway');
@@ -57,8 +59,12 @@ describe('判据：认识的重试，不认识的不重试', () => {
     });
 
     it('401 / 403 不重试（重试一百次也不会成功，只是白等 62 秒再报同一个错）', () => {
-        expect(retryCauseOf(facts({ code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 }))).toBeUndefined();
-        expect(retryCauseOf(facts({ code: 'provider/403', origin: 'provider', retryable: false, httpStatus: 403 }))).toBeUndefined();
+        expect(
+            retryCauseOf(facts({ code: 'provider/401', origin: 'provider', retryable: false, httpStatus: 401 })),
+        ).toBeUndefined();
+        expect(
+            retryCauseOf(facts({ code: 'provider/403', origin: 'provider', retryable: false, httpStatus: 403 })),
+        ).toBeUndefined();
     });
 
     it('没有事实（老服务端 / 没带 facts）⇒ 不重试（宁可少试，也别乱试）', () => {
@@ -89,14 +95,14 @@ describe('预算与退避（5 次 / 2s 起翻倍 / 单次封顶 30s）', () => {
     it('预算是 5 次（用户原话「重试 5 次」）', () => {
         expect(MAX_RETRIES).toBe(5);
         expect(BASE_BACKOFF_MS).toBe(2_000);
-        expect(canRetry(0)).toBe(true);
-        expect(canRetry(4)).toBe(true);
-        expect(canRetry(5)).toBe(false);
-        expect(canRetry(9)).toBe(false);
+        expect(canRetry(0, MAX_RETRIES)).toBe(true);
+        expect(canRetry(4, MAX_RETRIES)).toBe(true);
+        expect(canRetry(5, MAX_RETRIES)).toBe(false);
+        expect(canRetry(9, MAX_RETRIES)).toBe(false);
     });
 
     it('退避序列 = 2 / 4 / 8 / 16 / 32s，总等待 62s（与用户拍板的数字逐个对上）', () => {
-        const delays = [1, 2, 3, 4, 5].map((attempt) => backoffMsOf(attempt));
+        const delays = [1, 2, 3, 4, 5].map((attempt) => backoffMsOf(attempt, BASE_BACKOFF_MS));
         expect(delays).toEqual([2_000, 4_000, 8_000, 16_000, 32_000]);
         // 用户 2026-12-06 选的是「5 次，2s 起翻倍（2,4,8,16,32 ≈ 62s）」——
         // 这个总数不能被「单次封顶」悄悄改小（曾经是 30s ⇒ 总数变 60s，与裁定不符）
@@ -107,12 +113,12 @@ describe('预算与退避（5 次 / 2s 起翻倍 / 单次封顶 30s）', () => {
 
     it('封顶仍然生效（只是不去改当前这套预算的实际值）', () => {
         // 以后若调大 MAX_RETRIES，等待不会无限翻倍 —— 封顶挡住上限
-        expect(backoffMsOf(9)).toBe(MAX_BACKOFF_MS);
+        expect(backoffMsOf(9, BASE_BACKOFF_MS)).toBe(MAX_BACKOFF_MS);
     });
 
     it('第 0 / 负数次也返回基数（不返回 0 或 NaN）—— 调用方少算一个边界不该炸', () => {
-        expect(backoffMsOf(0)).toBe(BASE_BACKOFF_MS);
-        expect(backoffMsOf(-3)).toBe(BASE_BACKOFF_MS);
+        expect(backoffMsOf(0, BASE_BACKOFF_MS)).toBe(BASE_BACKOFF_MS);
+        expect(backoffMsOf(-3, BASE_BACKOFF_MS)).toBe(BASE_BACKOFF_MS);
     });
 
     it('测试可把基数压到 0（不真等），封顶逻辑仍然成立', () => {

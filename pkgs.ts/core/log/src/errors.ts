@@ -16,7 +16,7 @@ export class LogError extends Error {
     readonly code: LogErrorCode;
     readonly detail: string;
 
-    constructor(code: LogErrorCode, message: string, detail = '') {
+    constructor(code: LogErrorCode, message: string, detail: string) {
         super(detail === '' ? `${code}: ${message}` : `${code} @ ${detail}: ${message}`);
         this.name = 'LogError';
         this.code = code;

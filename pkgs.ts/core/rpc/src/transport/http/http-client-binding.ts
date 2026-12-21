@@ -102,7 +102,7 @@ export class HttpClientBinding implements ClientBinding {
    * 等待 http2 会话就绪（用于探测端口可达性，连接失败回退本地客户端）。
    * 已连接立即 resolve，超时/出错 reject。
    */
-  ready(timeout = 3000): Promise<void> {
+  ready(timeout: number): Promise<void> {
     const session = this.session;
     return new Promise<void>((resolve, reject) => {
       if (session.closed || session.destroyed) {

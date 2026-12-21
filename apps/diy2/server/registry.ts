@@ -240,7 +240,7 @@ export async function updateRecord(dir: string, pid: number, patch: Partial<Inst
 }
 
 /** 删记录；不存在不算错 */
-export async function removeRecord(dir: string, pid: number = process.pid): Promise<void> {
+export async function removeRecord(dir: string, pid: number): Promise<void> {
     try {
         await unlink(recordPath(dir, pid));
     } catch {
@@ -279,7 +279,7 @@ export async function readRecords(
 }
 
 /** 只留本 app 的记录（注册表是跨 app 共享的，`app` 字段是唯一判据） */
-export async function readAppRecords(dir: string, app: string = APP_ID): Promise<InstanceRecord[]> {
+export async function readAppRecords(dir: string, app: string): Promise<InstanceRecord[]> {
     return (await readRecords(dir)).filter(
         (rec) => rec.app === app || (rec.app === null && rec.argv.some((a) => a.includes('diy2'))),
     );
@@ -367,7 +367,7 @@ export async function announce(
 /** 撤销自报（退出时）；失败无声 —— 读侧本来就按 pid 存活过滤 */
 export async function retract(): Promise<void> {
     try {
-        await removeRecord(registryDir());
+        await removeRecord(registryDir(), process.pid);
     } catch {
         /* 忽略 */
     }

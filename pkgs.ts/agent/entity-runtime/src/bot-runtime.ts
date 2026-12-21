@@ -48,7 +48,7 @@ import {
     type ProgressStage,
 } from '@diy-agent/protocol';
 import type { ProgressFact } from '@diy-agent/agent';
-import { createBlobStore } from '@diy-agent/attachment';
+import { createBlobStore, DEFAULT_HASH_LIMIT, DEFAULT_MAX_BYTES } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
@@ -66,9 +66,12 @@ import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
 import {
+    BASE_BACKOFF_MS,
     canonicalToolsOf,
     compactInstruction,
     DEFAULT_BUDGET,
+    DEFAULT_MAX_STEPS,
+    MAX_RETRIES,
     instructionsOf,
     selfcheckInstruction,
     toolsFingerprintOf,
@@ -84,7 +87,14 @@ import type { TurnUsageTotal } from '@diy-agent/agent/session-journal';
 import { loadMountedIds, saveMountedIds } from './mount-store';
 import { registerSkillNamespace } from './skill-mount';
 import { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
-import { envelopeHint, promptReminder, resolveRemindMode, toolReminder, type RemindMode, type RemindState } from './requirements-remind';
+import {
+    envelopeHint,
+    promptReminder,
+    resolveRemindMode,
+    toolReminder,
+    type RemindMode,
+    type RemindState,
+} from './requirements-remind';
 import type {
     AdoptImage,
     ChatToolsOptions,
@@ -186,7 +196,11 @@ export interface SessionInfo {
  */
 function defaultAttachmentReader(home: string | undefined): AttachmentReader | undefined {
     if (home === undefined) return undefined;
-    const blobs = createBlobStore({ root: join(home, 'blobs') });
+    const blobs = createBlobStore({
+        maxBytes: DEFAULT_MAX_BYTES,
+        hashLimit: DEFAULT_HASH_LIMIT,
+        root: join(home, 'blobs'),
+    });
     return async (ref: AttachmentRef) =>
         ref.type === 'linked' ? new Uint8Array(await readFile(ref.path)) : blobs.read(ref);
 }
@@ -343,8 +357,8 @@ export interface BotRuntimeDeps {
      * 策略是纯逻辑（@diy-agent/orchestrator），宿主只为它提供执行 / 持久化 / 硬约束。
      */
     loopPolicies?: Readonly<Record<string, LoopPolicy<any>>>;
-    /** shell 缺省超时 */
-    bashTimeoutMs?: number;
+    /** shell 超时（组合根传 DEFAULT_BASH_TIMEOUT_MS） */
+    bashTimeoutMs: number;
 
     /** 压缩事件（日志 / 监控） */
     onCompact?: (bot: Bot, event: CompactEvent) => void;
@@ -587,7 +601,14 @@ export class BotRuntime {
                 ? undefined
                 : createOutputStore({ dataRoot: deps.home, minChars: TOOL_RESULT_OFFLOAD_CHARS });
         this.readAttachment = deps.readAttachment ?? defaultAttachmentReader(deps.home);
-        const blobs = deps.home === undefined ? undefined : createBlobStore({ root: join(deps.home, 'blobs') });
+        const blobs =
+            deps.home === undefined
+                ? undefined
+                : createBlobStore({
+                      maxBytes: DEFAULT_MAX_BYTES,
+                      hashLimit: DEFAULT_HASH_LIMIT,
+                      root: join(deps.home, 'blobs'),
+                  });
         this.adoptImage =
             blobs === undefined
                 ? undefined
@@ -603,9 +624,7 @@ export class BotRuntime {
         // 可挂载上下文资源（u15）：挂载集从磁盘恢复；变化时写回（home 不传 = 只活内存）
         this.mounts = createMountLayer({
             initial: loadMountedIds(deps.home, this.id),
-            ...(deps.home === undefined
-                ? {}
-                : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
+            ...(deps.home === undefined ? {} : { onChange: (ids) => saveMountedIds(deps.home, this.id, ids) }),
         });
         // 技能命名空间（u16）：`/skill:<名>` 与 bot 工具挂的就是这里的 `skill:<名>` 条目
         if (deps.cwd !== undefined) {
@@ -878,7 +897,7 @@ export class BotRuntime {
 
     // ── 时间线 ─────────────────────────────────────────────────
 
-    items(afterSeq = 0): Item[] {
+    items(afterSeq: number): Item[] {
         return this.deps.store.itemsOf(this.id, afterSeq);
     }
 
@@ -1035,10 +1054,7 @@ export class BotRuntime {
         const turnOfRecipient = new Map<string, Turn>();
         for (const bot of recipients) turnOfRecipient.set(bot.id, this.turnFor(bot.id));
         // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）；调用方给了 turn 就用它
-        const turn =
-            input.turn ??
-            turnOfRecipient.get(recipients[0]?.id ?? '') ??
-            this.newTurn(participants[0]!.id);
+        const turn = input.turn ?? turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
         const now = this.deps.now?.() ?? Date.now();
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
@@ -1381,7 +1397,12 @@ export class BotRuntime {
             if (entry === undefined && notify === undefined) {
                 const item = this.deps.store.itemOf(this.id, delivery.messageId);
                 const snap = item?.type === 'notice' && item.data.kind === 'loop' ? item.data.loop : undefined;
-                if (item?.type === 'notice' && item.data.kind === 'loop' && snap !== undefined && typeof snap === 'object') {
+                if (
+                    item?.type === 'notice' &&
+                    item.data.kind === 'loop' &&
+                    snap !== undefined &&
+                    typeof snap === 'object'
+                ) {
                     const loop = snap as LoopTurnSnapshot;
                     // 把 loop 轮的内存态从 notice 快照里恢复：重跑的这轮才能拿到 loop_report、
                     // 受理后才能按 round/state 继续 Policy（不注入就会退成普通一轮）。
@@ -1398,7 +1419,10 @@ export class BotRuntime {
                     });
                     this.loopMode = 'loop';
                     const noticeText = (item.data as { text?: unknown }).text;
-                    notify = { kind: 'loop', text: typeof noticeText === 'string' ? noticeText : delivery.text ?? '' };
+                    notify = {
+                        kind: 'loop',
+                        text: typeof noticeText === 'string' ? noticeText : (delivery.text ?? ''),
+                    };
                 }
             }
             await this.postOrWarn(bot, delivery, text, entry, turn, notify);
@@ -1567,7 +1591,7 @@ export class BotRuntime {
      * 点「停止」时那一轮早就跑完了）。也不叫醒任何人：只给提问的成员留一句系统说明，
      * 它下次真正被叫起来时才读到（见 `notifyAskDropped`）。
      */
-    cancelAsk(askId: string, reason = '提问已被撤回'): boolean {
+    cancelAsk(askId: string, reason: string): boolean {
         return this.gate.cancel(askId, reason);
     }
 
@@ -1909,7 +1933,10 @@ export class BotRuntime {
                 const bot = this.botWithId(botId);
                 if (bot === undefined) return { ok: false, reason: '你已经不在这个房间里了' };
                 const keep =
-                    keepTurns ?? this.compressKeep.get(botId) ?? this.deps.budget?.keepTurns ?? DEFAULT_BUDGET.keepTurns;
+                    keepTurns ??
+                    this.compressKeep.get(botId) ??
+                    this.deps.budget?.keepTurns ??
+                    DEFAULT_BUDGET.keepTurns;
                 let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
                 try {
                     event = await this.sessionOf(bot).forceCompact({
@@ -2101,7 +2128,7 @@ export class BotRuntime {
      * 派生拿不到「写条目的那一刻」—— 只有 item 的 `at`。两条各调一次 `now()`
      * 会留下几十毫秒的差（生产 6456 条里 4178 条差 1~12ms），派生就对不齐了。
      */
-    private appendEntry(input: Parameters<TimelineLog['append']>[0], at?: number): TimelineEntry {
+    private appendEntry(input: Parameters<TimelineLog['append']>[0], at: number): TimelineEntry {
         /*
          * **不再落 `room_entries`**（2026-12-11，u240）：公共日志是 item 的派生视图，
          * 写两份必然漂。这里只维护内存里的那份（`since()` 供回放、`lastSeq()` 给水位），
@@ -2131,7 +2158,7 @@ export class BotRuntime {
                       // 可挂载上下文资源（u17）：mount / unmount / mount_list 直接操作挂载层
                       mounts: this.mounts,
                       ...(this.deps.shell === undefined ? {} : { shell: this.deps.shell }),
-                      ...(this.deps.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: this.deps.bashTimeoutMs }),
+                      bashTimeoutMs: this.deps.bashTimeoutMs,
                       ...(this.deps.jobs === undefined
                           ? {}
                           : { jobs: { registry: this.deps.jobs.registry, owner: jobOwnerOf(this.id, botId) } }),
@@ -2288,7 +2315,10 @@ export class BotRuntime {
             .filter((batch) => batch.status === 'in_progress')
             .reduce((count, batch) => count + batch.requirements.filter((id) => statusOf.get(id) === 'open').length, 0);
         const lastHuman = this.deps.store.lastHumanChatAt(this.id);
-        const lastRequirementAt = requirements.reduce((max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max), 0);
+        const lastRequirementAt = requirements.reduce(
+            (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
+            0,
+        );
         return {
             empty: false,
             humanSince: lastHuman > lastRequirementAt,
@@ -2309,8 +2339,7 @@ export class BotRuntime {
             chatType: this.deps.spec.type,
             remindMode: this.remindMode,
             jobsEnabled: this.deps.jobs !== undefined,
-            visionAvailable:
-                effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
+            visionAvailable: effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? '')) !== undefined,
         });
         out['mounts'] =
             '可挂载上下文资源：要把现成的资源（如 `skill:<名>`）挂进上下文时，先 `mount_list` 看可挂什么（**别猜 id**），' +
@@ -2397,7 +2426,10 @@ export class BotRuntime {
      * 工具与上下文走同一个入口（不另算一份）。
      */
     private requirementsContextSource(): RequirementsContextSource {
-        return { requirements: this.deps.store.listRequirements(this.id), batches: this.deps.store.listBatches(this.id) };
+        return {
+            requirements: this.deps.store.listRequirements(this.id),
+            batches: this.deps.store.listBatches(this.id),
+        };
     }
 
     /**
@@ -2432,9 +2464,7 @@ export class BotRuntime {
                 : {
                       initialSnapshot: persisted.snapshot,
                       initialSystem: persisted.system,
-                      ...(persisted.presentation === undefined
-                          ? {}
-                          : { initialPresentation: persisted.presentation }),
+                      ...(persisted.presentation === undefined ? {} : { initialPresentation: persisted.presentation }),
                       ...(persisted.helpSig === undefined ? {} : { initialHelpSig: persisted.helpSig }),
                       ...(persisted.initialUser === undefined ? {} : { initialUser: persisted.initialUser }),
                   }),
@@ -2452,7 +2482,7 @@ export class BotRuntime {
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             mounts: this.mounts,
-            journal: () => this.deps.store.journalOf(this.id),
+            journal: () => this.deps.store.journalOf(this.id, 24),
             ...(this.deps.spec.type === 'task'
                 ? {
                       requirements: () => this.requirementsContextSource(),
@@ -2498,21 +2528,19 @@ export class BotRuntime {
                 this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
             }
         }
-        this.persistContextState(bot.id, ctx);
+        this.persistContextState(bot.id, ctx, false);
         return ctx;
     }
 
     /** 当前想要用的呈现策略（混沌注入优先；否则配置；缺省 envelope-in-system） */
     private desiredPresentation(): PresentationStrategy {
         return (
-            this.deps.contextFaults?.strategy() ??
-            this.deps.presentationStrategy?.() ??
-            DEFAULT_PRESENTATION_STRATEGY
+            this.deps.contextFaults?.strategy() ?? this.deps.presentationStrategy?.() ?? DEFAULT_PRESENTATION_STRATEGY
         );
     }
 
     /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹 + 呈现/换段语义）；`updateToolsHash` = 刚真发过一轮 */
-    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash = false): void {
+    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash: boolean): void {
         const snapshot = ctx.snapshot;
         if (snapshot === null) return;
         // 策略 all-in-first-user 下 system 为空，但 initialUser 有内容 —— 不应因此跳过落盘
@@ -2572,7 +2600,7 @@ export class BotRuntime {
         if (list.some((r) => r.detail === 'legacy-unwrap')) return;
         this.pushSegmentReset(botId, { kind: 'reset', detail: 'legacy-unwrap' });
         const ctx = this.contexts.get(botId);
-        if (ctx !== undefined) this.persistContextState(botId, ctx);
+        if (ctx !== undefined) this.persistContextState(botId, ctx, false);
     }
 
     /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
@@ -2640,6 +2668,9 @@ export class BotRuntime {
         const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
         const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
+            stallRetryBackoffMs: BASE_BACKOFF_MS,
+            maxRetries: MAX_RETRIES,
+            maxSteps: DEFAULT_MAX_STEPS,
             bot,
             pricing: this.deps.pricing,
             providerStrategies: this.deps.providerStrategies,
@@ -2686,8 +2717,7 @@ export class BotRuntime {
                           // 只在本真发请求（'request'）时消费一次性注入；估算（compactEstimate / 面板刷新）纯读
                           // —— 否则打开 ContextPanel 就把 undetected-break 吃掉了，下一次真请求啥也看不到。
                           const brk =
-                              purpose === 'request' &&
-                              this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
+                              purpose === 'request' && this.deps.contextFaults?.takeUndetectedBreak(bot.id) === true;
                           return brk ? `${base}\n# chaos: undetected-prefix-break` : base;
                       },
                       initialUserContext: () => (this.contexts.get(bot.id) ?? context).initialUser,
@@ -2745,7 +2775,12 @@ export class BotRuntime {
          */
         const activity = activitySourceOf(event);
         if (activity !== undefined) {
-            touchActivity(this.id, bot.id, activity.source, (activity.detail === undefined ? {} : { detail: activity.detail }));
+            touchActivity(
+                this.id,
+                bot.id,
+                activity.source,
+                activity.detail === undefined ? {} : { detail: activity.detail },
+            );
         }
         switch (event.type) {
             case 'item': {
@@ -3001,7 +3036,6 @@ export class BotRuntime {
             },
             at,
         );
-
     }
 
     /**
@@ -3384,7 +3418,8 @@ export class BotRuntime {
             ...(loop.instruction === undefined ? { instruction } : {}),
         };
         const retries = snapshot.retries ?? 0;
-        const label = retries > 0 ? `循环 · 第 ${snapshot.round} 轮（重试 ${retries}）` : `循环 · 第 ${snapshot.round} 轮`;
+        const label =
+            retries > 0 ? `循环 · 第 ${snapshot.round} 轮（重试 ${retries}）` : `循环 · 第 ${snapshot.round} 轮`;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
             seq: this.deps.store.seqOf(this.id) + 1,
@@ -3506,7 +3541,10 @@ export class BotRuntime {
     }
 
     /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
-    private settleLoopOnTurnEnd(botId: string, result: { turnId: string; turn: number; endReason: TurnEndReason }): void {
+    private settleLoopOnTurnEnd(
+        botId: string,
+        result: { turnId: string; turn: number; endReason: TurnEndReason },
+    ): void {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
         // 只结算「这一轮」（loop 快照登记的 turnId）：新循环接管后残留的旧轮 turn.end 不能误伤新循环
@@ -3564,8 +3602,7 @@ export class BotRuntime {
             return;
         }
         // 重试要重发本轮**基础指令**：快照没有就翻这一轮的 notice 原文兜底
-        const notice =
-            loop.noticeId === undefined ? undefined : this.deps.store.itemOf(this.id, loop.noticeId);
+        const notice = loop.noticeId === undefined ? undefined : this.deps.store.itemOf(this.id, loop.noticeId);
         const baseInstruction =
             loop.instruction ??
             (notice?.type === 'notice' && typeof notice.data.text === 'string' ? notice.data.text : undefined) ??
@@ -3667,4 +3704,3 @@ export class BotRuntime {
 function compactNotifyOf(instruction: string): { kind: string; summary: string } {
     return { kind: 'compact', summary: instruction };
 }
-

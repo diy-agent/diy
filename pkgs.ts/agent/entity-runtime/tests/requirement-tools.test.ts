@@ -65,7 +65,13 @@ describe('requirement 工具面', () => {
     it('工具面：requirement_upsert / get / list / drop + batch（没有 link / 排期这类工具）', () => {
         const { tools } = setup();
         const names = Object.keys(tools).filter((name) => name.startsWith('requirement_') || name === 'batch');
-        expect(names.sort()).toEqual(['batch', 'requirement_drop', 'requirement_get', 'requirement_list', 'requirement_upsert']);
+        expect(names.sort()).toEqual([
+            'batch',
+            'requirement_drop',
+            'requirement_get',
+            'requirement_list',
+            'requirement_upsert',
+        ]);
     });
 
     it('requirement_upsert：一次落多条进指定批；**不给 batch 新建直接报错**（不再自动建批）', async () => {
@@ -136,7 +142,11 @@ describe('requirement 工具面', () => {
             inputSchema: { shape: { items: { element: { shape: Record<string, unknown> } }; batch: unknown } };
         };
         expect(Object.keys(upsert.inputSchema.shape)).toEqual(['batch', 'items']);
-        expect(Object.keys(upsert.inputSchema.shape.items.element.shape).sort()).toEqual(['id', 'requirement', 'status']);
+        expect(Object.keys(upsert.inputSchema.shape.items.element.shape).sort()).toEqual([
+            'id',
+            'requirement',
+            'status',
+        ]);
         for (const dead of ['plan', 'todos', 'owner', 'accept', 'parent', 'note', 'progress']) {
             expect(Object.keys(upsert.inputSchema.shape.items.element.shape)).not.toContain(dead);
         }
@@ -210,7 +220,7 @@ describe('requirement 工具面', () => {
         expect(dropped.dropped).toEqual(['u1', 'u3']);
         expect(store.listRequirements('t1').map((requirement) => requirement.id)).toEqual(['u2']);
         expect(store.batchOf('t1', batchId)?.requirements).toEqual(['u2']);
-        const entry = store.journalOf('t1').find((line) => line.text.includes('取消需求'));
+        const entry = store.journalOf('t1', 24).find((line) => line.text.includes('取消需求'));
         expect(entry?.text).toContain('这两条不需要了');
     });
 });
@@ -232,7 +242,14 @@ describe('帮助文字', () => {
         const all = Object.values(tools)
             .map((item) => (item as unknown as { description?: string }).description ?? '')
             .join('\n');
-        for (const gone of ['requirement_focus', 'requirement_history', 'requirements.raw', '单条焦点', 'requirement_update', 'requirement_add']) {
+        for (const gone of [
+            'requirement_focus',
+            'requirement_history',
+            'requirements.raw',
+            '单条焦点',
+            'requirement_update',
+            'requirement_add',
+        ]) {
             expect(all).not.toContain(gone);
         }
     });
@@ -247,7 +264,9 @@ describe('requirement 号分配要对齐库里已有的号（防覆盖）', () =
                 'INSERT INTO work_requirements (task_id, id, number, requirement, status, seq, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
             )
             .run('t-align', 'u25', 25, '老需求', 'open', 1, 1, 1);
-        expect(store.db.prepare('SELECT next FROM work_counters WHERE scope = ?').get('requirementnum:t-align')).toBeUndefined();
+        expect(
+            store.db.prepare('SELECT next FROM work_counters WHERE scope = ?').get('requirementnum:t-align'),
+        ).toBeUndefined();
 
         const created = store.saveRequirement({ taskId: 't-align', requirement: '新需求', status: 'open' });
         expect(created.number).toBe(26);

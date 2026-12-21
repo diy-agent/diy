@@ -12,7 +12,7 @@ export class TimeError extends Error {
     readonly code: TimeErrorCode;
     readonly detail: string;
 
-    constructor(code: TimeErrorCode, message: string, detail = '') {
+    constructor(code: TimeErrorCode, message: string, detail: string) {
         super(detail === '' ? `${code}: ${message}` : `${code} @ ${detail}: ${message}`);
         this.name = 'TimeError';
         this.code = code;

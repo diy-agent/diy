@@ -49,7 +49,7 @@ export interface CpuProfileWatch {
      * `cpuRatio`（0~1）低于阈值时不落盘：那说明本进程整段时间没在算（被系统饿死），
      * profile 里只会是空闲栈，留着只是几 MB 垃圾。缺省按「自己在算」处理。
      */
-    markLag(lagMs: number, cpuRatio?: number): void;
+    markLag(lagMs: number, cpuRatio: number): void;
     /** 停止采样并做最后一次落盘（关进程 / 重建前调） */
     stop(): Promise<void>;
 }
@@ -187,7 +187,7 @@ export function startCpuProfileWatch(options: CpuProfileWatchOptions): CpuProfil
     timer.unref?.();
 
     return {
-        markLag: (lagMs, cpuRatio = 1) => {
+        markLag: (lagMs, cpuRatio: number) => {
             if (lagMs > pendingLag) {
                 pendingLag = lagMs;
                 pendingCpuRatio = cpuRatio;

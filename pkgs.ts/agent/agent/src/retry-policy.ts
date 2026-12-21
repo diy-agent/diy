@@ -77,11 +77,7 @@ export function retryCauseOf(facts: ErrorFacts | undefined): RetryDecision | und
     }
     if (facts.retryable !== true) return undefined;
     const cause: RetryCause =
-        facts.origin === 'network'
-            ? 'network'
-            : facts.httpStatus === 429
-              ? 'rate-limit'
-              : 'gateway';
+        facts.origin === 'network' ? 'network' : facts.httpStatus === 429 ? 'rate-limit' : 'gateway';
     return { cause, code: facts.code };
 }
 
@@ -91,7 +87,9 @@ export function retryCauseOf(facts: ErrorFacts | undefined): RetryDecision | und
  * 与上面分开是因为它没有 `ErrorFacts`（停摆不是「上游回了个错」，是「上游什么都没回」，
  * 事实只有时长与时段）。安全性判据仍是那条：**这次尝试一个字都没发出去**。
  */
-export function stallRetryCauseOf(stall: { phase: string; emittedInCall?: boolean } | undefined): RetryDecision | undefined {
+export function stallRetryCauseOf(
+    stall: { phase: string; emittedInCall?: boolean } | undefined,
+): RetryDecision | undefined {
     if (stall === undefined) return undefined;
     // 工具时段重跑会重复副作用；已经吐过字重发会出现两遍话 —— 两者都不重试
     if (stall.phase === 'tool') return undefined;
@@ -105,13 +103,13 @@ export function stallRetryCauseOf(stall: { phase: string; emittedInCall?: boolea
  * 2s → 4s → 8s → 16s → 32s（封顶 30s 时第 5 次是 30s）。指数退避是标准做法：
  * 上游过载时，所有客户端同时重试会把恢复中的服务再打崩一次（thundering herd）。
  */
-export function backoffMsOf(attempt: number, baseMs: number = BASE_BACKOFF_MS): number {
+export function backoffMsOf(attempt: number, baseMs: number): number {
     const ms = baseMs * 2 ** Math.max(0, attempt - 1);
     return Math.min(ms, MAX_BACKOFF_MS);
 }
 
 /** 现在还能不能再来一次（`used` = 已经重试过几次） */
-export function canRetry(used: number, max: number = MAX_RETRIES): boolean {
+export function canRetry(used: number, max: number): boolean {
     return used < max;
 }
 

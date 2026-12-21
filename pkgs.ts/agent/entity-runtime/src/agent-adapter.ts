@@ -121,13 +121,11 @@ export function botAskToAgentAsk(request: AskRequest): AgentAskRequest {
  *   append = no-op（BotRuntime.say 已经落库，这里再写就重复）。
  * 用途：diy2 的 `createAgentService` 传上它，`/api/agent/snapshot` 就能看到房间历史。
  */
-export function createBotRuntimeAgentStore(options: {
-    resolve(threadId: string): BotRuntime | undefined;
-}): AgentStore {
+export function createBotRuntimeAgentStore(options: { resolve(threadId: string): BotRuntime | undefined }): AgentStore {
     return {
         async load(threadId: string): Promise<AgentSnapshot> {
             const actor = options.resolve(threadId);
-            const items = actor === undefined ? [] : actor.items().map(botItemToAgentItem);
+            const items = actor === undefined ? [] : actor.items(0).map(botItemToAgentItem);
             const seq = items.reduce((max, item) => Math.max(max, item.seq ?? 0), 0);
             return { threadId, seq, items };
         },

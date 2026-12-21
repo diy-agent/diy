@@ -47,7 +47,7 @@ function describe(host: RunCodeHost): string {
         '失败（抛异常 / 超时）会把错误正文 + console 日志作为失败结果返回（与 bash 一样标错）。',
         '**分工**：要数东西 / 筛数据 / 一次改多条 → 用它（比 bash 拼 CLI 再解析文本可靠）；只是看一眼文件 / 改几行 → `read` / `edit`。',
         '返回值必须可序列化：函数、循环引用会得到 `[unserializable: …]` 占位串。',
-        `超时缺省 ${String(host.timeoutMs ?? DEFAULT_RUN_CODE_TIMEOUT_MS)}ms（可用 timeoutMs 调）。`,
+        `超时缺省 ${String(host.timeoutMs)}ms（可用 timeoutMs 调）。`,
         '同步死循环会被杀掉；`await` 之后卡住的长任务只能等超时 —— 长时间活请用 bash 的 background。',
     ];
     return lines.join('\n');
@@ -71,7 +71,7 @@ export function runCodeTool(host: RunCodeHost) {
             timeoutMs: z.number().int().min(0).optional().describe('本次超时（毫秒；0 = 不设，排障用）'),
         }),
         execute: async ({ code, timeoutMs }) => {
-            const budget = timeoutMs ?? host.timeoutMs ?? DEFAULT_RUN_CODE_TIMEOUT_MS;
+            const budget = timeoutMs ?? host.timeoutMs;
             const result = await host.runtime.run(code, {
                 timeoutMs: budget,
                 ...(host.signal === undefined ? {} : { signal: host.signal }),
@@ -97,9 +97,7 @@ export function runCodeTool(host: RunCodeHost) {
                             ? '[已中止] 代码执行被中止'
                             : '[错误] 代码执行失败';
                 const tail =
-                    result.logs.length === 0
-                        ? ''
-                        : '\n' + result.logs.map((l) => `[${l.level}] ${l.text}`).join('\n');
+                    result.logs.length === 0 ? '' : '\n' + result.logs.map((l) => `[${l.level}] ${l.text}`).join('\n');
                 throw new Error(`${head}${tail}`);
             }
             return {

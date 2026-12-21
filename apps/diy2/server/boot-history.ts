@@ -154,7 +154,7 @@ export async function recordBoot(home: string, entry: BootEntry): Promise<boolea
  * `avgUptimeMs` 的口径是**相邻两次启动的间隔**：进程从启动到下一条启动之间的时间，
  * 也就是「上一任活了多久」。只有窗口内至少两次启动时才有意义。
  */
-export function stormOf(boots: readonly BootEntry[], now: number, windowMs: number = STORM_WINDOW_MS): StormStats {
+export function stormOf(boots: readonly BootEntry[], now: number, windowMs: number): StormStats {
     const since = now - windowMs;
     const recent = boots.filter((entry) => entry.at >= since && entry.at <= now + 60_000).sort((a, b) => a.at - b.at);
     if (recent.length === 0) return { count: 0, windowMs };
@@ -175,6 +175,6 @@ export function stormOf(boots: readonly BootEntry[], now: number, windowMs: numb
 }
 
 /** `recordBoot` 之后的快捷读法：读文件 + 算窗口统计 */
-export async function restartStats(home: string, now: number = Date.now()): Promise<StormStats> {
-    return stormOf(await readBoots(home), now);
+export async function restartStats(home: string, now: number): Promise<StormStats> {
+    return stormOf(await readBoots(home), now, STORM_WINDOW_MS);
 }

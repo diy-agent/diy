@@ -28,11 +28,7 @@ import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
 import { hasTopLevelVars } from './snapshot.js';
-import {
-    DEFAULT_PRESENTATION_STRATEGY,
-    presentOpen,
-    type PresentationStrategy,
-} from './presentation.js';
+import { presentOpen, type PresentationStrategy } from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
 
@@ -92,7 +88,7 @@ export interface ContextSessionOptions<T extends z.ZodObject<z.ZodRawShape>> {
      */
     readonly initialSystem?: string;
     /** 呈现策略（缺省 `envelope-in-system`）；切换策略 = 换段 */
-    readonly presentation?: PresentationStrategy;
+    readonly presentation: PresentationStrategy;
     /** 重启恢复：上次落盘的策略 / help 指纹 / 段首首条 user 消息（新策略下 system 可能为空） */
     readonly initialPresentation?: PresentationStrategy;
     readonly initialHelpSig?: string;
@@ -156,7 +152,7 @@ export interface ContextSession {
 export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
     opts: ContextSessionOptions<T>,
 ): ContextSession {
-    let strategy: PresentationStrategy = opts.presentation ?? DEFAULT_PRESENTATION_STRATEGY;
+    let strategy: PresentationStrategy = opts.presentation;
     let system = '';
     let initialUser: string | null = null;
     let helpSig = '';

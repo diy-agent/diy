@@ -15,7 +15,15 @@
 //   · 谁没动   —— 投递还挂着但那个 bot 没有任何在动的证据（进程重启 / 队列丢了）
 // 两件都没有 → 返回 null（不占位、不起时钟）。
 
-import { deliveryNoteOf, waitTextOf, type AskRequest, type Bot, type Delivery } from '@diy-agent/chat-core';
+import {
+    DELIVERY_QUIET_MS,
+    WAIT_QUIET_MS,
+    deliveryNoteOf,
+    waitTextOf,
+    type AskRequest,
+    type Bot,
+    type Delivery,
+} from '@diy-agent/chat-core';
 import { AlertTriangle, HelpCircle } from 'lucide-react';
 import * as React from 'react';
 
@@ -44,7 +52,13 @@ export interface StatusChipsProps {
 /** 纯渲染：不碰 store（SSR 就能测）。数据壳见下面的 `ChatStatusBar` */
 export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps) {
     const stuckLines = stuck.flatMap((delivery) => {
-        const note = deliveryNoteOf({ state: delivery.state, updatedAt: delivery.updatedAt, live: false, now });
+        const note = deliveryNoteOf({
+            quietMs: DELIVERY_QUIET_MS,
+            state: delivery.state,
+            updatedAt: delivery.updatedAt,
+            live: false,
+            now,
+        });
         return note === undefined ? [] : [{ delivery, note }];
     });
     if (asks.length === 0 && stuckLines.length === 0) return null;
@@ -53,7 +67,7 @@ export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps
         <div className="flex flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs text-muted-foreground">
             {asks.map((request) => {
                 const owner = request.owner === undefined ? undefined : bots[request.owner];
-                const waited = waitTextOf(request.at, now);
+                const waited = waitTextOf(request.at, now, WAIT_QUIET_MS);
                 return (
                     <span
                         key={request.askId}
@@ -62,7 +76,7 @@ export function StatusChips({ bots, asks, stuck, now, onJump }: StatusChipsProps
                     >
                         <HelpCircle className="size-3" />
                         <span className="shrink-0">{owner?.name ?? '有成员'} 等你回答</span>
-                        <span className="max-w-[18rem] truncate">{askChipOf(request.questions)}</span>
+                        <span className="max-w-[18rem] truncate">{askChipOf(request.questions, 24)}</span>
                         {waited !== '' && <span className="shrink-0 opacity-80">· {waited}</span>}
                         <Button
                             variant="ghost"

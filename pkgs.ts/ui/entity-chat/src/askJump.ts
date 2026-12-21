@@ -55,7 +55,7 @@ export function flashAskCard(askId: string, opts: { scroll?: boolean } = {}): bo
  *
  * 用在「已经让表面扩了窗口」之后：扩窗是状态更新，DOM 要下一次提交才有。
  */
-export function flashAskCardWhenRendered(askId: string, tries = 20): void {
+export function flashAskCardWhenRendered(askId: string, tries: number): void {
     const attempt = (left: number): void => {
         if (flashAskCard(askId, { scroll: true })) return;
         if (left <= 0) return;

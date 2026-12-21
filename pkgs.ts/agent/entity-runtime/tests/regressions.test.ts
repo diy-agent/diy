@@ -67,8 +67,7 @@ describe('P0 回归', () => {
         expect(restarted.runs).toHaveLength(0);
         expect(restarted.store.openTurns(restarted.spec.id)).toHaveLength(0);
         expect(
-            restarted.store.listDeliveries(restarted.spec.id).find((item) => item.messageId === done.messageId)
-                ?.state,
+            restarted.store.listDeliveries(restarted.spec.id).find((item) => item.messageId === done.messageId)?.state,
         ).toBe('delivered');
         // 原回答仍在上下文里，且只有一份
         expect(countIn(restarted.chat.contextOf(BOT_A.id) ?? [], '只回答一次')).toBe(1);
@@ -472,7 +471,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         const runsBefore = h.runs.length;
 
         const askId = h.chat.pendingAskRequests()[0]!.askId;
-        expect(h.chat.cancelAsk(askId)).toBe(true);
+        expect(h.chat.cancelAsk(askId, '提问已被撤回')).toBe(true);
 
         // 1) 计数减一（待办列表里不能留一条永远做不完的）
         expect(h.chat.pendingAsks()).toBe(0);
@@ -498,7 +497,7 @@ describe('D/E. ask 不阻塞 / 回答另起一轮 / 改名同步', () => {
         h.store.putDraft(h.spec.id, `ask:${askId}`, { selected: ['a'], fields: {}, text: '' });
         h.store.putDraft(h.spec.id, 'composer', { text: '还没发的一句' });
 
-        expect(h.chat.cancelAsk(askId)).toBe(true);
+        expect(h.chat.cancelAsk(askId, '提问已被撤回')).toBe(true);
 
         expect(h.store.listDrafts(h.spec.id).map((draft) => draft.field)).toEqual(['composer']);
     });

@@ -52,7 +52,7 @@ export class ProcessSampler {
 }
 
 /** 采样失败时的兜底样本（判据会走 R6:insufficient-evidence，不会误判成 stuck）。 */
-export function emptySample(command: string, historicalP50Ms: number | null = null): ProcessSample {
+export function emptySample(command: string, historicalP50Ms: number | null): ProcessSample {
     return {
         command,
         runMs: 0,

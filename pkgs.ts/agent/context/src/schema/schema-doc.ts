@@ -44,7 +44,7 @@ export function fieldDocs(schema: ZodObject): FieldDoc[] {
  * 把字段说明渲染成**注释行**（YAML 的 `#` 行）—— 直接贴在被说明的结构上方即可。
  * 必填字段不加标记，可选字段尾部标 `（可选）`：默认情形不该被标记噪音淹没。
  */
-export function renderFieldDocs(schema: ZodObject, indent = '#   '): string[] {
+export function renderFieldDocs(schema: ZodObject, indent: string): string[] {
     const docs = fieldDocs(schema);
     const width = Math.max(...docs.map((d) => d.name.length), 1);
     return docs.map((d) => {
@@ -110,7 +110,7 @@ interface JsonSchemaBit {
  * 而"元素里有什么"正是最该告诉模型的那部分（help 存在的理由）。
  * `$defs` / `$schema` 这类机器字段一并丢掉（它们对模型没有意义）。
  */
-function deref(node: unknown, root: JsonSchemaBit, depth = 0): unknown {
+function deref(node: unknown, root: JsonSchemaBit, depth: number): unknown {
     if (depth > 16 || node === null || typeof node !== 'object') return node;
     if (Array.isArray(node)) return node.map((n) => deref(n, root, depth + 1));
     const obj = node as Record<string, unknown>;
@@ -214,7 +214,7 @@ export function describeSchema(schema: ZodType, opts: { maxDepth?: number; descM
         unrepresentable: 'any',
         reused: 'inline',
     }) as unknown as JsonSchemaBit;
-    return simplifyBit(deref(json, json) as JsonSchemaBit, 0, maxDepth, descMaxDepth);
+    return simplifyBit(deref(json, json, 0) as JsonSchemaBit, 0, maxDepth, descMaxDepth);
 }
 
 /**

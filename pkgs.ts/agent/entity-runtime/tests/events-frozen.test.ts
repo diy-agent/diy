@@ -31,11 +31,13 @@ describe('事件流停写（u254）', () => {
         store.setDelivery({ chatId: chat.id, messageId: 'm-1', botId: 'b1', state: 'cancelled' });
 
         // 各自的真源都在
-        expect(store.journalOf(chat.id)).toHaveLength(1);
+        expect(store.journalOf(chat.id, 24)).toHaveLength(1);
         expect(store.listDeliveries(chat.id)).toHaveLength(1);
         // 账本档案（unit_events）已于 2026-12-13 退役：表都不该存在
         expect(
-            store.db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'unit_events'").get(),
+            store.db
+                .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'unit_events'")
+                .get(),
         ).toEqual({ n: 0 });
         // 事件流：一条都没有（u271 起表也没了）
         expect(eventsRowCount(store)).toBe(0);

@@ -15,7 +15,14 @@ import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
 import { runAgent } from '@diy-agent/agent';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import {
+    DEFAULT_MAX_STEPS,
+    MAX_RETRIES,
+    TurnEngine,
+    type SessionDeps,
+    type SessionEvent,
+    type Turn,
+} from '@diy-agent/agent';
 import type { Bot, Item } from '@diy-agent/agent';
 import { testPricing, testProviderStrategies } from './support/inject';
 
@@ -82,6 +89,8 @@ function makeSession(scenarios: readonly Scenario[]): Harness {
         windowTokens: 1_000_000,
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         stallRetryBackoffMs: 0,
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
         run: run as SessionDeps['run'],
     };
     const session = new TurnEngine(deps);
@@ -98,9 +107,7 @@ function noticeKind(item: Item): string | undefined {
 
 describe('同一份场景驱动真链路', () => {
     it('① 请求没送达（第 1 次）⇒ 传输重试救回来，时间线上有重试事件', async () => {
-        const h = makeSession([
-            { name: '偶发 EPIPE', action: { kind: 'epipe' }, budget: { maxHits: 1 } },
-        ]);
+        const h = makeSession([{ name: '偶发 EPIPE', action: { kind: 'epipe' }, budget: { maxHits: 1 } }]);
         await h.session.post({ messageId: 'm1', text: '干活' });
 
         // 注入确实命中了 1 次，且这一轮最终是成功的（不是失败）

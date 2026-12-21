@@ -56,7 +56,7 @@ export function dataOf(state: ContextTreeState): string {
  * `prev` 为 null = 首次（发全量建立 baseline，不算 rebaseline）。
  * wire 版本变化 → 强制全量 + needRebaseline。
  */
-export function project(state: ContextTreeState, prev: DeliveryCursor | null = null): ProjectionResult {
+export function project(state: ContextTreeState, prev: DeliveryCursor | null): ProjectionResult {
     const text = envelopeText(state);
     const data = dataOf(state);
     const next = renderedHashes(state);

@@ -17,7 +17,8 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RunRegistry, defaultHome, runRoot, type JobDoneEvent, type JobOsCaps } from '../src/node.js';
+import { MAX_RUNS, RunRegistry, defaultHome, runRoot, type JobDoneEvent, type JobOsCaps } from '../src/node.js';
+import { MAX_TAIL_BYTES } from '../src/run-status.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -28,7 +29,7 @@ function tmpRoot(tag: string): string {
 describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     it('① 起一条真命令：running → exited，输出落盘，meta.json 自述完整', async () => {
         const rootDir = tmpRoot('ok');
-        const reg = new RunRegistry({ rootDir });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             const info = await reg.spawn({ command: 'echo hello-job', cwd: process.cwd(), origin: { taskUri: 't/1' } });
             expect(info.state).toBe('running');
@@ -51,11 +52,11 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('①b tail 取尾部若干行；list 活着的在前', async () => {
         const rootDir = tmpRoot('tail');
-        const reg = new RunRegistry({ rootDir });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             const a = await reg.spawn({ command: "printf 'l1\\nl2\\nl3\\n'", cwd: process.cwd() });
             await reg.wait(a.id, 10_000);
-            const tail = await reg.tail(a.id, 2);
+            const tail = await reg.tail(a.id, 2, MAX_TAIL_BYTES);
             expect(tail?.text).toContain('l2');
             expect(tail?.text).toContain('l3');
             expect(tail?.text).not.toContain('l1');
@@ -68,7 +69,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('② 显式 deadlineMs 到点 ⇒ killed（不是命令失败）', async () => {
         const rootDir = tmpRoot('deadline');
-        const reg = new RunRegistry({ rootDir });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             const info = await reg.spawn({ command: 'sleep 30', cwd: process.cwd(), deadlineMs: 150 });
             const done = await reg.wait(info.id, 10_000);
@@ -84,7 +85,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     it('③ kill ⇒ killed，且自己杀的不发结束通知', async () => {
         const rootDir = tmpRoot('kill');
         const events: JobDoneEvent[] = [];
-        const reg = new RunRegistry({ rootDir, notifier: (e) => events.push(e) });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, notifier: (e) => events.push(e) });
         try {
             const info = await reg.spawn({ command: 'sleep 30', cwd: process.cwd(), origin: { taskUri: 't/3' } });
             expect(reg.kill(info.id)).toBe(true);
@@ -100,7 +101,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('④ silent 模式：只落账，不通知任何人；`notifyMode` 说得出口', async () => {
         const rootDir = tmpRoot('silent');
-        const reg = new RunRegistry({ rootDir }); // 不传 notifier
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS }); // 不传 notifier
         try {
             expect(reg.notifyMode).toBe('silent');
             const info = await reg.spawn({ command: 'echo done', cwd: process.cwd(), origin: { taskUri: 't/4' } });
@@ -117,7 +118,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     it('⑤ callback 模式：事件带 taskUri/text/notify/run，且只投一次', async () => {
         const rootDir = tmpRoot('cb');
         const events: JobDoneEvent[] = [];
-        const reg = new RunRegistry({ rootDir, notifier: (e) => events.push(e) });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, notifier: (e) => events.push(e) });
         try {
             expect(reg.notifyMode).toBe('callback');
             const info = await reg.spawn({
@@ -143,7 +144,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     it('⑥ 没有 origin 的 run 即使有 notifier 也不通知（不知道叫醒谁）', async () => {
         const rootDir = tmpRoot('noorigin');
         const events: JobDoneEvent[] = [];
-        const reg = new RunRegistry({ rootDir, notifier: (e) => events.push(e) });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, notifier: (e) => events.push(e) });
         try {
             const info = await reg.spawn({ command: 'echo x', cwd: process.cwd() });
             await reg.wait(info.id, 10_000);
@@ -159,6 +160,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
         const rootDir = tmpRoot('throw');
         const reg = new RunRegistry({
             rootDir,
+            maxRuns: MAX_RUNS,
             notifier: () => {
                 throw new Error('boom');
             },
@@ -187,7 +189,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
             },
             jobAlive: () => false,
         };
-        const reg = new RunRegistry({ rootDir, caps });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, caps });
         try {
             const info = await reg.spawn({ command: 'sleep 30', cwd: process.cwd() });
             reg.kill(info.id);
@@ -206,6 +208,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
         const rootDir = tmpRoot('noshell');
         const reg = new RunRegistry({
             rootDir,
+            maxRuns: MAX_RUNS,
             shells: () => [
                 { kind: 'bash', file: '/bin/bash', label: '/bin/bash', missing: true, tried: ['/bin/bash'] },
             ],
@@ -224,7 +227,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('⑨ shutdown：在跑的 run 全部收掉（返回条数）', async () => {
         const rootDir = tmpRoot('shutdown');
-        const reg = new RunRegistry({ rootDir });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             await reg.spawn({ command: 'sleep 30', cwd: process.cwd() });
             await reg.spawn({ command: 'sleep 30', cwd: process.cwd() });
@@ -241,7 +244,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     //    盘上 done.json 写 notified:false —— 否则这条活跑完就静默消失在没人认领的产物里。
     it('⑪ 宿主回报 false（无人接）⇒ delivered:false + done.json 的 notified:false', async () => {
         const rootDir = tmpRoot('undelivered');
-        const reg = new RunRegistry({ rootDir, notifier: () => false });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, notifier: () => false });
         try {
             const info = await reg.spawn({ command: 'echo orphan', cwd: process.cwd(), origin: { taskUri: 't/11' } });
             const done = await reg.wait(info.id, 10_000);
@@ -264,7 +267,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     //     2026-11-28 用户就看着这个 true 去查「为什么没激发 bot」（而真问题是投递静默失败）。
     it('⑪c 没有 notifier ⇒ done.json 不写 notified:true（未通知 ≠ 有人收）', async () => {
         const rootDir = tmpRoot('silent');
-        const reg = new RunRegistry({ rootDir });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             const info = await reg.spawn({ command: 'echo quiet', cwd: process.cwd(), origin: { taskUri: 't/11c' } });
             const done = await reg.wait(info.id, 10_000);
@@ -280,7 +283,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('⑪b 正常投递 ⇒ delivered:true，done.json 的 notified:true', async () => {
         const rootDir = tmpRoot('delivered');
-        const reg = new RunRegistry({ rootDir, notifier: () => true });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, notifier: () => true });
         try {
             const info = await reg.spawn({ command: 'echo ok', cwd: process.cwd(), origin: { taskUri: 't/11b' } });
             const done = await reg.wait(info.id, 10_000);
@@ -298,7 +301,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
     it('⑫ onChange 在起与收口时各叫一次（不轮询）', async () => {
         const rootDir = tmpRoot('onchange');
         let changes = 0;
-        const reg = new RunRegistry({ rootDir, onChange: () => (changes += 1) });
+        const reg = new RunRegistry({ rootDir, maxRuns: MAX_RUNS, onChange: () => (changes += 1) });
         try {
             const info = await reg.spawn({ command: 'echo x', cwd: process.cwd() });
             await reg.wait(info.id, 10_000);
@@ -328,7 +331,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
 
     it('⑪ 宿主重启后：磁盘上没收尾的 run 仍能列出（lost），已收尾的不列', async () => {
         const rootDir = tmpRoot('persisted');
-        const host = new RunRegistry({ rootDir });
+        const host = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             // 一条还活着的（没有 done.json）+ 一条正常结束的（有 done.json）
             const alive = await host.spawn({ command: 'sleep 30', cwd: process.cwd(), origin: { taskUri: 't/9' } });
@@ -336,7 +339,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
             await host.wait(finished.id, 10_000);
 
             // 「重启」= 同 rootDir 新建一个空内存表的 registry
-            const restarted = new RunRegistry({ rootDir });
+            const restarted = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
             const listed = await restarted.listPersisted();
             expect(listed.map((run) => run.id)).toContain(alive.id);
             expect(listed.map((run) => run.id)).not.toContain(finished.id);
@@ -346,7 +349,7 @@ describe('RunRegistry（抽包后的行为，##515 3a）', () => {
             // 没有进程句柄，但仍然能按 id 读回；输出可读
             const fetched = await restarted.getPersisted(alive.id);
             expect(fetched?.state).toBe('lost');
-            expect(await restarted.tailAny(alive.id, 5)).toBeDefined();
+            expect(await restarted.tailAny(alive.id, 5, MAX_TAIL_BYTES)).toBeDefined();
             expect(restarted.kill(alive.id)).toBe(false);
             restarted.clear();
         } finally {

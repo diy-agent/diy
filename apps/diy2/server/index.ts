@@ -30,7 +30,7 @@ import { listenWithStickyPort } from './listen';
 import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from './services';
 import { liveMonitorConfig } from './monitor-config';
 import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
-import { STORM_BAD_COUNT, STORM_WARN_COUNT, readBoots, recordBoot, stormOf } from './boot-history';
+import { STORM_BAD_COUNT, STORM_WARN_COUNT, STORM_WINDOW_MS, readBoots, recordBoot, stormOf } from './boot-history';
 import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
@@ -161,7 +161,7 @@ if (!recorded) {
     // 抗静默事故的机制自己静默失效是最坏的一种：写不进去要说一句（只有一个 warn，不挡启动）
     boot.warn('启动史写不进去（<home>/log/boot.jsonl）—— 启动风暴检测会失效', { home: config.home });
 }
-const storm = stormOf(await readBoots(config.home), Date.now());
+const storm = stormOf(await readBoots(config.home), Date.now(), STORM_WINDOW_MS);
 if (storm.count >= STORM_WARN_COUNT) {
     const minutes = Math.round(storm.windowMs / 60_000);
     const uptime = storm.avgUptimeMs === undefined ? '' : `，平均存活 ${(storm.avgUptimeMs / 1000).toFixed(1)}s`;
@@ -330,7 +330,7 @@ async function alreadyRunning(): Promise<number | null> {
         (port): port is number => port !== null && port !== 0,
     );
     for (const port of candidates) {
-        const result = await probe(port, config.home);
+        const result = await probe(port, config.home, 1500);
         if (result.kind === 'mine') return port;
         if (result.kind === 'other') {
             boot.error(`端口 ${port} 被**另一个数据根**的实例占着`, { port, otherHome: result.info?.home ?? null });

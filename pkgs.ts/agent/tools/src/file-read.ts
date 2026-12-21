@@ -52,9 +52,9 @@ export interface ReadWindowOptions {
     /** 1-based 起始行（缺省 1） */
     offset?: number;
     /** 最大返回行数（缺省 READ_MAX_LINES） */
-    limit?: number;
-    /** 输出字节上限（缺省 READ_MAX_BYTES） */
-    maxBytes?: number;
+    limit: number;
+    /** 输出字节上限（组合根传 READ_MAX_BYTES） */
+    maxBytes: number;
 }
 
 export interface ReadLine {
@@ -107,11 +107,11 @@ function stripCr(line: string): string {
 export async function readFileWindow(
     absPath: string,
     displayPath: string,
-    opts: ReadWindowOptions = {},
+    opts: ReadWindowOptions,
 ): Promise<ReadWindow> {
     const offset = opts.offset ?? 1;
-    const limit = opts.limit ?? READ_MAX_LINES;
-    const maxBytes = opts.maxBytes ?? READ_MAX_BYTES;
+    const limit = opts.limit;
+    const maxBytes = opts.maxBytes;
     /**
      * 累积预算 = 整份预算 − 渲染尾巴 − 首行路径。
      *
@@ -149,8 +149,7 @@ export async function readFileWindow(
         // 预算按**渲染后**算：投递层看到的是 `${number}: ${text}`，前缀不数进去，读满必超。
         // 起始行例外（不数前缀、按整份预算）：「一条 jsonl 记录刚好吃满预算」应该能看见前一段，
         // 为几个字节的行号前缀让它变成「无法整行显示」不值。
-        const size =
-            Buffer.byteLength(text, 'utf-8') + (lines.length === 0 ? 0 : `${totalLines}: `.length + 1); // +1 = 换行
+        const size = Buffer.byteLength(text, 'utf-8') + (lines.length === 0 ? 0 : `${totalLines}: `.length + 1); // +1 = 换行
         const cap = lines.length === 0 ? maxBytes : budget;
         if (bytes + size > cap) {
             truncatedByBytes = true;
@@ -208,8 +207,8 @@ export async function readFileWindow(
 }
 
 export interface FormatOptions {
-    /** 输出字节上限（用于提示里的数字，缺省 READ_MAX_BYTES） */
-    maxBytes?: number;
+    /** 输出字节上限（用于提示里的数字，组合根传 READ_MAX_BYTES） */
+    maxBytes: number;
     /**
      * 续读提示的写法。两种消费方的「下一段怎么取」语法不同，提示必须跟着变，
      * 否则模型会照抄 `--offset` 去调工具参数（工具参数是 `offset`，没有 `--`）：
@@ -225,8 +224,8 @@ export interface FormatOptions {
  * 尾部提示是这块设计的重点：它把「下一步取哪一段」写进输出 ——
  * 读者不必自己推算 offset（推错就会重复读或跳读）。
  */
-export function formatReadOutput(w: ReadWindow, opts: FormatOptions = {}): string {
-    const maxBytes = opts.maxBytes ?? READ_MAX_BYTES;
+export function formatReadOutput(w: ReadWindow, opts: FormatOptions): string {
+    const maxBytes = opts.maxBytes;
     const kb = Math.round(maxBytes / 1024);
 
     if (w.totalLines === 0) return `${w.path}\n[文件为空]`;

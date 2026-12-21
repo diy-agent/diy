@@ -38,7 +38,7 @@ import {
 } from '@diy-agent/log';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { redactingLogExporter } from './redact';
-import { ExportGuard, registerExportGuard } from './export-guard';
+import { DEFAULT_COOLDOWN_MS, DEFAULT_MAX_FAILURES, ExportGuard, registerExportGuard } from './export-guard';
 
 export type { ChildLogger };
 
@@ -81,7 +81,9 @@ function clip(value: unknown): string {
 /** 外送出口状态的日志（只在挂起 / 恢复时喊；缺省写 stderr —— 这时 boot 日志句柄还没造好） */
 function exportLogOf(): (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void {
     return (level, message, detail) => {
-        process.stderr.write(`[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`);
+        process.stderr.write(
+            `[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`,
+        );
     };
 }
 
@@ -115,7 +117,11 @@ export interface AppLog {
     /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
     readonly authSource: OtlpAuthSource;
     /** **全部**外部日志出口（多后端同时推时用它；`otlp` 只是第一条，留给老调用方） */
-    readonly exports: readonly { readonly name: string; readonly endpoint: string; readonly authSource: OtlpAuthSource }[];
+    readonly exports: readonly {
+        readonly name: string;
+        readonly endpoint: string;
+        readonly authSource: OtlpAuthSource;
+    }[];
     /** 把缓冲里的记录立刻落盘（测试 / 「崩溃前先保存现场」用；正常退出用 shutdown） */
     flush(): Promise<void>;
     /** 退出前 flush（BatchLogRecordProcessor 有缓冲） */
@@ -163,6 +169,8 @@ export function installAppLog(opts: {
         // 熔断（##110）：与 trace 侧同一套（见 ./export-guard）—— 后端拒收（403）时
         // 挂起，不再每批把日志往一个已经不收的后端推（SDK 那边会一直重试 / 刷 diag）
         const guard = new ExportGuard({
+            maxFailures: DEFAULT_MAX_FAILURES,
+            cooldownMs: DEFAULT_COOLDOWN_MS,
             home: opts.home,
             signal: 'logs',
             name: item.name,
@@ -217,7 +225,7 @@ export function installAppLog(opts: {
 
 /** 未装配时（单测 / dev 直接 import app）也能拿到 noop 句柄 —— OTel 默认 provider 就是 noop */
 export function openLog(source: string): ChildLogger {
-    return child(`diy2:${source}`);
+    return child(`diy2:${source}`, logs);
 }
 
 export type { LogRecord };

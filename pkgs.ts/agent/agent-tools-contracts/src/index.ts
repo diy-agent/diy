@@ -85,8 +85,8 @@ export interface RunCodeHost {
     readonly api?: unknown;
     /** `api` 的物化清单（`api` 是 Proxy，模型无法枚举，只能靠这份） */
     readonly apiHelp?: readonly ApiHelpItem[];
-    /** 本工具的缺省超时；不传 = `DEFAULT_RUN_CODE_TIMEOUT_MS` */
-    readonly timeoutMs?: number;
+    /** 本工具的缺省超时；组合根传 `DEFAULT_RUN_CODE_TIMEOUT_MS` */
+    readonly timeoutMs: number;
     /** 取消（用户点停 / 本轮被中止） */
     readonly signal?: AbortSignal;
 }
@@ -152,7 +152,10 @@ export interface BotBrief {
 /** 工具看到的门面（会话已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
 export interface BotPoster {
     list(): readonly BotBrief[];
-    post(input: { toBotId: string; text: string }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
+    post(input: {
+        toBotId: string;
+        text: string;
+    }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
 }
 
 // ── 压缩（compress）──────────────────────────────────────────
@@ -199,9 +202,7 @@ export interface LoopReportInput {
  * `ok:false` = 「本轮不停」（同一轮已经报过 / 当前不在 loop 轮里）：模型还在这一轮、
  * 看得到错误可自己收尾；`ok:true` 时 agent 的 stopWhen 让本轮停在报告这一步。
  */
-export type LoopReportOutcome =
-    | { ok: true; round: number; left: number }
-    | { ok: false; error: string };
+export type LoopReportOutcome = { ok: true; round: number; left: number } | { ok: false; error: string };
 
 /** 宿主回调：loop_report 受理（在工具 execute 里同步算 policy.next + 落下一轮投递） */
 export interface LoopReportHost {
@@ -261,8 +262,8 @@ export interface ChatToolsOptions {
      * 不传 = 没这三个工具。
      */
     mounts?: MountHost;
-    /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。不传 = `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
-    bashTimeoutMs?: number;
+    /** bash 的执行预算：单条命令超时（毫秒；0 = 不设超时）。组合根传 `DEFAULT_BASH_TIMEOUT_MS`（300s，与 diy1 同值） */
+    bashTimeoutMs: number;
     /** 提问闸门；不传 = 没有 ask 工具 */
     ask?: AskGate;
     /** 提问的归属成员（按成员停止时只取消他家的提问） */

@@ -63,10 +63,10 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
     if (broken > 0) detail.push(`${broken} 个成员上一轮出错`);
     if (closedAt !== undefined) {
         const absolute = formatClosedAtAbsolute(closedAt);
-        const ago = formatClosedAgo(closedAt);
+        const ago = formatClosedAgo(closedAt, Date.now());
         detail.push(`关闭于 ${absolute ?? ''}${ago === undefined ? '' : `（${ago}）`}`);
     }
-    if (activityAt !== undefined) detail.push(`最后活动 ${formatCompactAgo(activityAt)}`);
+    if (activityAt !== undefined) detail.push(`最后活动 ${formatCompactAgo(activityAt, Date.now())}`);
     /*
      * 正文里的 `##23` 点一下 → 侧栏这一行滚到可见并闪一圈（2026-12-12 用户：
      * 「导航树导航到任务，和需求一样框选即可，不需要改变当前页面」）。
@@ -84,7 +84,9 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
         <div
             data-task-number={number === undefined ? undefined : String(number)}
             className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
-                active ? 'bg-sidebar-accent text-sidebar-accent-foreground' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
+                active
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}
         >
             <StatusGlyph chat={chat} iconClass="size-3.5" running={running} broken={broken > 0} />
@@ -137,7 +139,7 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
                 title={detail.length === 0 ? '没有关闭时刻（老数据）' : detail.join('\n')}
                 className="shrink-0 text-xs tabular-nums text-sidebar-foreground/60"
             >
-                {formatClock(closedAt) ?? '—'}
+                {formatClock(closedAt, Date.now()) ?? '—'}
             </span>
         </div>
     );

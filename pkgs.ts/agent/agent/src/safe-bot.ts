@@ -26,7 +26,7 @@ import { defaultModelKeyOf, modelHome } from '@diy-agent/model-runtime';
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
-import { runAgent, type ToolsHint } from './agent';
+import { DEFAULT_MAX_STEPS, runAgent, type ToolsHint } from './agent';
 import { promptOf } from './user-envelope';
 import type { AgentEvent, Author, Bot } from './types';
 
@@ -60,7 +60,7 @@ export interface SafeBotOptions {
     /** 给模型看的工具用法说明（结构化 map 或单字符串） */
     toolsHint?: ToolsHint;
     /** 人在信封里的发言人；缺省 `DEFAULT_SAFE_HUMAN`（human:me / 我） */
-    human?: Author;
+    human: Author;
     /** 测试注入模型实例（缺省按 `bot.modelKey` 走 model-runtime 的模型配置） */
     model?: LanguageModel;
     /** 单轮步数上限；缺省跟随 runAgent（200） */
@@ -80,7 +80,7 @@ export interface SafeBot {
     /** 模型看的原生对话（内存） */
     readonly history: readonly ModelMessage[];
     /** 人说一句话 → 跑一轮。失败不 poison 历史（回滚到这一轮之前） */
-    say(text: string, signal?: AbortSignal): Promise<SafeBotReply>;
+    say(text: string, signal: AbortSignal): Promise<SafeBotReply>;
     /** 清空对话（换个人 / 重来） */
     reset(): void;
 }
@@ -95,7 +95,7 @@ export function identityContextOf(bot: Bot): string | undefined {
     if (name === '' && persona === '') return undefined;
     const head = name === '' ? '' : `你是「${name}」，这个实体的专属 bot。`;
     const identity = [head, persona].filter((part) => part !== '').join('\n');
-    return toYaml({ vars: { identity } });
+    return toYaml({ vars: { identity } }, 0);
 }
 
 /**
@@ -122,11 +122,11 @@ export function safeBotAvailability(env: NodeJS.ProcessEnv = process.env): { ava
  */
 export function createSafeBot(options: SafeBotOptions): SafeBot {
     const bot = options.bot;
-    const human = options.human ?? DEFAULT_SAFE_HUMAN;
+    const human = options.human;
     const history: ModelMessage[] = [...(options.history ?? [])];
     const turns: SafeBotTurn[] = [...(options.turns ?? [])];
 
-    const say = async (text: string, signal: AbortSignal = new AbortController().signal): Promise<SafeBotReply> => {
+    const say = async (text: string, signal: AbortSignal): Promise<SafeBotReply> => {
         const trimmed = text.trim();
         if (trimmed === '') return { text: '' };
 
@@ -141,6 +141,7 @@ export function createSafeBot(options: SafeBotOptions): SafeBot {
             const events: AsyncIterable<AgentEvent> = runAgent({
                 bot,
                 modelKey: bot.modelKey,
+                maxSteps: DEFAULT_MAX_STEPS,
                 pricing: options.pricing,
                 providerStrategies: options.providerStrategies,
                 messages: [...history],

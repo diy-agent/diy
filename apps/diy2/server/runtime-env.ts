@@ -14,8 +14,6 @@
 //   2. **`DIY_HOME` 用 `??=`**：调用方显式给的（如测试）优先；没给才用算出来的。
 //   3. 只写这三个：多写一个就多一处「谁说了算」的冲突面。
 
-import { homedir } from 'node:os';
-
 /** 下游包认的三个信号（与 `Diy2Config` 的字段同源，但不是同一个东西） */
 export interface RuntimeEnvDecl {
     /** 本进程的数据根（下游读 `DIY_HOME`） */
@@ -45,6 +43,6 @@ export function declareRuntimeEnv(
 }
 
 /** 供启动行展示：把数据根里的家目录换成 `~`（日志里不写死用户名，与观测脱敏同一口径） */
-export function tildify(path: string, home: string = homedir()): string {
+export function tildify(path: string, home: string): string {
     return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }

@@ -14,13 +14,7 @@
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
-import {
-    Button,
-    Collapsible,
-    CollapsibleContent,
-    CollapsibleTrigger,
-    Textarea,
-} from '@diy-agent/ui-shadcn';
+import { Button, Collapsible, CollapsibleContent, CollapsibleTrigger, Textarea } from '@diy-agent/ui-shadcn';
 import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2 } from 'lucide-react';
 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
@@ -38,7 +32,8 @@ function statsOf(members: readonly RequirementItem[]): { total: number; checked:
     return {
         total: members.length,
         // done + closed 都算「打勾了」（closed 是人验收收口后的终态）
-        checked: members.filter((requirement) => requirement.status === 'done' || requirement.status === 'closed').length,
+        checked: members.filter((requirement) => requirement.status === 'done' || requirement.status === 'closed')
+            .length,
         closed: members.filter((requirement) => requirement.status === 'closed').length,
     };
 }
@@ -213,9 +208,7 @@ function BatchNotes({
                     {draftOpen ? '收起' : '提意见'}
                 </Button>
             </div>
-            {notes.length === 0 && !draftOpen && (
-                <span className="text-muted-foreground/70">还没有意见</span>
-            )}
+            {notes.length === 0 && !draftOpen && <span className="text-muted-foreground/70">还没有意见</span>}
             {/* 2026-12-16 用户批注：意见就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
                 去掉「已收」「等 bot 改」文字（只有待复查那条还留一颗「收掉」动作） */}
             {notes.map((note) => {
@@ -422,7 +415,7 @@ export function BatchCard({
     const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
     // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
-    const updatedAgo = formatActivityAgo(batch.updatedAt);
+    const updatedAgo = formatActivityAgo(batch.updatedAt, Date.now());
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
 
@@ -436,8 +429,13 @@ export function BatchCard({
         >
             {/* 标题行：批号 + 状态 + （历史）收于时间 + 动作；历史批用同一张卡（2026-12-16 用户：同构） */}
             <div className="flex min-w-0 items-center gap-2 text-xs">
-                <Package className={`size-3.5 shrink-0 ${active ? 'text-foreground/80' : 'text-muted-foreground'}`} aria-hidden />
-                <span className={`shrink-0 font-medium ${active ? 'text-sm text-foreground' : 'text-sm text-foreground/80'}`}>
+                <Package
+                    className={`size-3.5 shrink-0 ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
+                    aria-hidden
+                />
+                <span
+                    className={`shrink-0 font-medium ${active ? 'text-sm text-foreground' : 'text-sm text-foreground/80'}`}
+                >
                     {`批 ${batch.id}`}
                 </span>
                 <span
@@ -507,7 +505,9 @@ export function BatchCard({
 
             {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
             {batch.title !== '' && (
-                <div className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}>
+                <div
+                    className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
+                >
                     {batch.title}
                 </div>
             )}
@@ -615,7 +615,12 @@ export function BatchCard({
             )}
 
             {/* 人的意见（独立区域）：默认只列已有意见，点「提意见」才开输入框 */}
-            <BatchNotes notes={notes} onAnnotate={onAnnotate} onResolveNote={onResolveNote} onRemoveNote={onRemoveNote} />
+            <BatchNotes
+                notes={notes}
+                onAnnotate={onAnnotate}
+                onResolveNote={onResolveNote}
+                onRemoveNote={onRemoveNote}
+            />
 
             {/* 内部记录：步骤 / 待办 / 做法 / 验收场景全折叠在这里（默认收起，放在卡片最下面） */}
             <div className="border-t border-border pt-2">
@@ -654,4 +659,3 @@ export function BatchCard({
         </section>
     );
 }
-

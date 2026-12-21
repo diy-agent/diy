@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createContextSession } from '../src/session';
+import { DEFAULT_PRESENTATION_STRATEGY } from '../src/presentation';
 import { assertWireContinuity, volatileHits, type WireStep } from '../src/testing/wire';
 
 /** 最小契约：两个原子单元（task.state / task.title / self） */
@@ -17,7 +18,7 @@ function make(initial?: { state: string; title: string; tokens: number }) {
         { key: 'task', provide: () => ({ ...state.task }) },
         { key: 'self', provide: () => ({ ...state.self }) },
     ];
-    return { state, ctx: createContextSession({ providers, schema }) };
+    return { state, ctx: createContextSession({ presentation: DEFAULT_PRESENTATION_STRATEGY, providers, schema }) };
 }
 
 /** 模拟「宿主真正发出去的请求」：system + 已追加的消息 */
@@ -107,6 +108,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
 
         // 新进程：只有快照，没有 system；第一个 step 以快照为基准
         const resumed = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 { key: 'task', provide: () => ({ ...state.task }) },
                 { key: 'self', provide: () => ({ tokens: 1 }) },
@@ -127,6 +129,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
 
         state.task.title = '重启期间改的正文';
         const resumed = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 { key: 'task', provide: () => ({ ...state.task }) },
                 { key: 'self', provide: () => ({ tokens: 1 }) },
@@ -150,6 +153,7 @@ describe('createContextSession：段内 system 逐字不变，变化只走 user 
             self: z.object({ tokens: z.number() }),
         });
         const resumed = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 { key: 'task', provide: () => ({ ...state.task }) },
                 { key: 'self', provide: () => ({ tokens: 1 }) },
@@ -175,7 +179,10 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
             .describe('当前任务'),
         self: z.object({ tokens: z.number().describe('上一步的 token 数') }).describe('自量'),
         // provider 名单里**没有**这一节：写成契约也不该出现在 help 里（对模型说谎）
-        facts: z.object({ claim: z.string().describe('事实库的 claim') }).optional().describe('事实库'),
+        facts: z
+            .object({ claim: z.string().describe('事实库的 claim') })
+            .optional()
+            .describe('事实库'),
     });
 
     const providersOf = (state: { state: string; title: string }) => [
@@ -184,7 +191,11 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     ];
 
     it('provider 没声明 help ⇒ 按 schema 补出字段说明（不再只剩一句 vars.desc）', () => {
-        const ctx = createContextSession({ providers: providersOf({ state: 'open', title: '正文' }), schema: described });
+        const ctx = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
+            providers: providersOf({ state: 'open', title: '正文' }),
+            schema: described,
+        });
         const { system } = ctx.open();
         const help = system.slice(0, system.indexOf('\nvars:'));
         expect(help).toContain('任务状态：open / done');
@@ -193,13 +204,18 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     });
 
     it('只补本宿主真有的 provider：契约里有一节、provider 名单没有 ⇒ help 里也不该有', () => {
-        const ctx = createContextSession({ providers: providersOf({ state: 'open', title: '正文' }), schema: described });
+        const ctx = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
+            providers: providersOf({ state: 'open', title: '正文' }),
+            schema: described,
+        });
         const help = ctx.open().system;
         expect(help).not.toContain('事实库的 claim');
     });
 
     it('声明优先：provider 自己给的 help 不被 zod 覆盖', () => {
         const ctx = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 {
                     key: 'task',
@@ -219,6 +235,7 @@ describe('信封 help 段：结构说明不空壳（2026-12-09 ##74）', () => {
     it('★ help 是段首快照的一部分：vars 怎么变都不许重算它（换一次 = 缓存全废）', () => {
         const values = { state: 'open', title: '正文', tokens: 1 };
         const ctx = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [
                 { key: 'task', provide: () => ({ state: values.state, title: values.title }) },
                 { key: 'self', provide: () => ({ tokens: values.tokens }) },
@@ -247,10 +264,10 @@ describe('help 段：system 静态段的字段说明（context / tools / convent
             { key: 'task', provide: () => ({ state: 'open', title: 'b' }) },
             { key: 'self', provide: () => ({ tokens: 1 }) },
         ];
-        const system = createContextSession({ providers, schema }).open().system;
+        const system = createContextSession({ presentation: DEFAULT_PRESENTATION_STRATEGY, providers, schema }).open()
+            .system;
         for (const key of ['context', 'tools', 'conventions']) {
             expect(system).toContain(`\n  ${key}:`);
         }
     });
 });
-

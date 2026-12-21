@@ -78,6 +78,7 @@
         "@diy-agent/context": "*",
         "@diy-agent/entity-chat": "*",
         "@diy-agent/entity-runtime": "*",
+        "@diy-agent/jobs": "*",
         "@diy-agent/kb": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/log": "*",

@@ -68,7 +68,7 @@ export interface CappedToolOutput {
 
 export interface CapToolOutputOptions {
     /** 策略（缺省 TOOL_OUTPUT_POLICY）；历史投递 / 测试可传自己的 */
-    policy?: ToolResultPolicy;
+    policy: ToolResultPolicy;
     /**
      * 落盘原文，返回它所在位置（写进 marker 的 `resume`，模型可 `read` 回取）。
      *
@@ -85,8 +85,8 @@ export interface CapToolOutputOptions {
  * 超限（> 2000 行 / > 64KB / 有超长行）时：头尾保留 + marker；原文落盘（位置进 marker 的
  * `resume`）。落盘失败不假装成功：退化成不带 `resume` 的 marker。
  */
-export function capToolOutput(text: string, options: CapToolOutputOptions = {}): CappedToolOutput {
-    const policy = options.policy ?? TOOL_OUTPUT_POLICY;
+export function capToolOutput(text: string, options: CapToolOutputOptions): CappedToolOutput {
+    const policy = options.policy;
     const probe = clipToolResult(text, policy);
     if (!probe.clipped) return { text, clipped: false };
 

@@ -44,7 +44,7 @@ describe('bot_messages（u256）', () => {
         store.appendBotMessages('b1', 'out', [{ message: { role: 'assistant', content: '收到' }, turn: 2 }]);
         store.appendBotMessages('b1', 'note', [{ message: { role: 'user', content: '折叠说明' } }]);
 
-        const rows = store.botMessagesOf('b1');
+        const rows = store.botMessagesOf('b1', Number.MAX_SAFE_INTEGER);
         expect(rows.map((row) => row.kind)).toEqual(['note', 'out', 'in']); // 新→旧
         expect(rows.at(-1)?.source).toBe('r:7'); // `in` 的幂等键 = 上游 id
         expect(rows[1]?.turn).toBe(2);
@@ -60,7 +60,7 @@ describe('bot_messages（u256）', () => {
         store.appendBotMessages('b1', 'in', [{ ...entry, seq: 10, messageId: 'u-42' }]);
         store.appendBotMessages('b1', 'in', [{ ...entry, seq: 10, messageId: 'u-42' }]);
 
-        const rows = store.botMessagesOf('b1');
+        const rows = store.botMessagesOf('b1', Number.MAX_SAFE_INTEGER);
         expect(rows).toHaveLength(2);
         expect(rows.map((row) => row.source).sort()).toEqual(['r:9', 'u-42']);
     });
@@ -72,7 +72,7 @@ describe('bot_messages（u256）', () => {
         journal.recordIn?.([inbound('r1', 3, '我收到的')]);
         journal.recordNote?.(note);
 
-        const rows = store.botMessagesOf('bot-x');
+        const rows = store.botMessagesOf('bot-x', Number.MAX_SAFE_INTEGER);
         expect(rows.map((row) => row.kind)).toEqual(['note', 'in', 'out']);
     });
 
@@ -81,10 +81,10 @@ describe('bot_messages（u256）', () => {
         store.saveChat(chat);
         const botId = store.ensureBot('task', chat.id);
         store.appendBotMessages(botId, 'out', [{ message: { role: 'assistant', content: 'x' } }]);
-        expect(store.botMessagesOf(botId)).toHaveLength(1);
+        expect(store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)).toHaveLength(1);
 
         store.deleteChat(chat.id);
-        expect(store.botMessagesOf(botId)).toEqual([]);
+        expect(store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)).toEqual([]);
     });
 });
 
@@ -192,11 +192,14 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
                 ],
             },
         ];
-        writeFileSync(join(dir, 'sessions', 'bot-1.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
+        writeFileSync(
+            join(dir, 'sessions', 'bot-1.jsonl'),
+            lines.map((line) => JSON.stringify(line)).join('\n') + '\n',
+        );
 
         const store = openStore(file);
         try {
-            const rows = store.botMessagesOf('bot-1');
+            const rows = store.botMessagesOf('bot-1', Number.MAX_SAFE_INTEGER);
             expect(rows.map((row) => row.kind)).toEqual(['out', 'note', 'in']); // 新→旧
             const inRow = rows.find((row) => row.kind === 'in');
             expect(inRow?.source).toBe('r:5');
@@ -245,9 +248,13 @@ describe('load 只读表（u257）', () => {
             const db = store.db as unknown as {
                 prepare: (sql: string) => { all: (...a: unknown[]) => unknown[]; get: (...a: unknown[]) => unknown };
             };
-            const live = db.prepare('SELECT kind FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq').all('bot-c') as Array<{ kind: string }>;
+            const live = db
+                .prepare('SELECT kind FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq')
+                .all('bot-c') as Array<{ kind: string }>;
             expect(live.map((row) => row.kind)).toEqual(['note', 'out']); // 压缩后摘要行在**开头**
-            const retired = db.prepare('SELECT COUNT(*) AS n FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NOT NULL').get('bot-c') as { n: number };
+            const retired = db
+                .prepare('SELECT COUNT(*) AS n FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NOT NULL')
+                .get('bot-c') as { n: number };
             expect(retired.n).toBe(6); // 压缩是整份重写：6 条老行全部作废但**还在**（不定期删，不设 TTL）
         } finally {
             store.db.close();

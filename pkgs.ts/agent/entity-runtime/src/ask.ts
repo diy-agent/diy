@@ -29,11 +29,7 @@
 import type { AnsweredAsk, AskAnswer, AskQuestion, AskRequest } from '@diy-agent/agent';
 
 // 契约（接口 + 工具侧入参类型）在中立契约包；实现类 AskGate 留在本包（2026-12-20 审计 ①）。
-import type {
-    AskGate as AskGateContract,
-    AskInput,
-    AskQuestionInput,
-} from '@diy-agent/agent-tools-contracts';
+import type { AskGate as AskGateContract, AskInput, AskQuestionInput } from '@diy-agent/agent-tools-contracts';
 
 export type { AskInput, AskQuestionInput };
 
@@ -302,7 +298,7 @@ export class AskGate implements AskGateContract {
      * 也**不是**「停止本轮」：ask 不阻塞，这一轮早就跑完了，停运行跟这张卡无关
      * （见 `cancelAll` 的注释与 `chat.cancel`）。
      */
-    cancel(askId: string, reason = '提问已被撤回'): boolean {
+    cancel(askId: string, reason: string): boolean {
         return this.settle(askId, { cancelled: true, reason, notifyOwner: true });
     }
 
@@ -310,7 +306,7 @@ export class AskGate implements AskGateContract {
      * 清掉所有待回答的提问（容器关闭 / 成员被移除）。
      * 用户点「停止」不该走这里：那一轮早就跑完了，提问还得留着等他回答。
      */
-    cancelAll(reason = '提问已失效'): void {
+    cancelAll(reason: string): void {
         // 边遍历边删：先快照 id，不依赖迭代器的删除语义
         const ids = Array.from(this.pending.keys());
         for (const askId of ids) this.settle(askId, { cancelled: true, reason });
@@ -323,7 +319,7 @@ export class AskGate implements AskGateContract {
      * 与用户点撤回（`cancel`）的区别：用户撤要 `notifyOwner`（让模型知道不用再等）；
      * agent 自己撤是无通知的。
      */
-    withdraw(owner: string, reason = '提问已被撤回'): number {
+    withdraw(owner: string, reason: string): number {
         let count = 0;
         for (const askId of Array.from(this.pending.keys())) {
             if (this.pending.get(askId)?.owner !== owner) continue;
@@ -333,7 +329,7 @@ export class AskGate implements AskGateContract {
     }
 
     /** 只清某个成员的提问；返回清掉了几个 */
-    cancelFor(owner: string, reason = '提问已失效'): number {
+    cancelFor(owner: string, reason: string): number {
         let count = 0;
         const ids = Array.from(this.pending.keys());
         for (const askId of ids) {

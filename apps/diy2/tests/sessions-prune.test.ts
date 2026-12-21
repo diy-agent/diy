@@ -53,7 +53,7 @@ describe('会话数据的不定期清理', () => {
         expect(result.retiredRows).toBe(1);
         const store = openStore(file);
         try {
-            expect(store.botMessagesOf('bot-1')).toHaveLength(0);
+            expect(store.botMessagesOf('bot-1', Number.MAX_SAFE_INTEGER)).toHaveLength(0);
         } finally {
             store.db.close();
         }
@@ -64,7 +64,7 @@ describe('会话数据的不定期清理', () => {
         expect(prune().retiredRows).toBe(0);
         const store = openStore(file);
         try {
-            expect(store.botMessagesOf('bot-1')).toHaveLength(1);
+            expect(store.botMessagesOf('bot-1', Number.MAX_SAFE_INTEGER)).toHaveLength(1);
         } finally {
             store.db.close();
         }
@@ -78,7 +78,7 @@ describe('会话数据的不定期清理', () => {
         expect(result.retiredRows).toBe(1);
         const store = openStore(file);
         try {
-            expect(store.botMessagesOf('bot-1')).toHaveLength(1); // 还在
+            expect(store.botMessagesOf('bot-1', Number.MAX_SAFE_INTEGER)).toHaveLength(1); // 还在
         } finally {
             store.db.close();
         }

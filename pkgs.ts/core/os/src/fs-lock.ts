@@ -13,7 +13,7 @@ import { writeFileAtomic } from '@diy-agent/tools';
  * 尝试获取文件锁（基于 pid 文件）。
  * 获取成功返回 release 函数，失败返回 null。
  */
-export async function tryLock(lockPath: string, timeout = 3000): Promise<{ release(): Promise<void> } | null> {
+export async function tryLock(lockPath: string, timeout: number): Promise<{ release(): Promise<void> } | null> {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         try {

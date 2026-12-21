@@ -19,6 +19,7 @@ import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 import {
+    DEFAULT_SAFE_HUMAN,
     createSafeBot,
     safeBotAvailability,
     type Bot,
@@ -82,6 +83,7 @@ export function migrateBotAvailability(env: NodeJS.ProcessEnv = process.env): { 
 export function createMigrateBot(options: MigrateBotOptions): MigrateBot {
     const bot: Bot = { ...MIGRATE_BOT, ...(options.modelKey === undefined ? {} : { modelKey: options.modelKey }) };
     return createSafeBot({
+        human: DEFAULT_SAFE_HUMAN,
         bot,
         pricing: options.pricing,
         providerStrategies: options.providerStrategies,

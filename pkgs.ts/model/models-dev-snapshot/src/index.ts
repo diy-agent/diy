@@ -10,8 +10,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SOURCE_URL = process.env['MODELS_DEV_URL'] ?? 'https://models.dev/api.json';
-const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const SOURCE_URL = process.env['MODELS_DEV_URL'] ?? 'https://models.dev/api.json';
+export const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /** 包内快照路径。源码态与 dist 态都指向 <包根>/dist。 */
 export function bundledSnapshotPath(): string {
@@ -48,7 +48,7 @@ export function runtimeSnapshotPath(home: string): string {
  * 拉一次快照写到数据根。带 If-None-Match：接口回 304 就什么都不写（几十字节）。
  * 失败不抛 —— UI 要把失败原因显示出来，不能让一次网络抖动变成整页报错。
  */
-export async function refreshSnapshot(home: string, url: string = SOURCE_URL): Promise<SnapshotRefreshResult> {
+export async function refreshSnapshot(home: string, url: string): Promise<SnapshotRefreshResult> {
     const target = runtimeSnapshotPath(home);
     const etagPath = join(dirname(target), 'models.dev.etag');
     const headers: Record<string, string> = {};
@@ -70,7 +70,11 @@ export async function refreshSnapshot(home: string, url: string = SOURCE_URL): P
         lastRefresh = { at: Date.now(), state: 'updated', providers: Object.keys(parsed).length };
         return lastRefresh;
     } catch (cause) {
-        lastRefresh = { at: Date.now(), state: 'failed', error: cause instanceof Error ? cause.message : String(cause) };
+        lastRefresh = {
+            at: Date.now(),
+            state: 'failed',
+            error: cause instanceof Error ? cause.message : String(cause),
+        };
         return lastRefresh;
     }
 }
@@ -79,9 +83,9 @@ export async function refreshSnapshot(home: string, url: string = SOURCE_URL): P
  * 定时拉取。启动先拉一次（ETag 命中很便宜），之后默认每 6 小时一次。
  * 返回停止函数，供关服时清理。
  */
-export function startSnapshotRefresh(home: string, intervalMs = DEFAULT_INTERVAL_MS): () => void {
-    void refreshSnapshot(home);
-    const timer = setInterval(() => void refreshSnapshot(home), intervalMs);
+export function startSnapshotRefresh(home: string, intervalMs: number): () => void {
+    void refreshSnapshot(home, SOURCE_URL);
+    const timer = setInterval(() => void refreshSnapshot(home, SOURCE_URL), intervalMs);
     timer.unref?.();
     return () => clearInterval(timer);
 }

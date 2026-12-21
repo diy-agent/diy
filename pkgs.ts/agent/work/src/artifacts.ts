@@ -156,9 +156,7 @@ export function recordArtifacts(
             if (input.messageId === undefined || input.messageId === '') return undefined;
             try {
                 const row = db
-                    .prepare(
-                        'SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1',
-                    )
+                    .prepare('SELECT seq FROM chat_entries WHERE chat_id = ? AND item_id = ? ORDER BY seq DESC LIMIT 1')
                     .get(input.entityId, input.messageId) as { seq?: number } | undefined;
                 return row?.seq === undefined ? undefined : Number(row.seq);
             } catch {
@@ -217,13 +215,13 @@ function toArtifact(row: Record<string, unknown>): Artifact {
         createdAt: Number(row['created_at']),
         checkedAt: row['checked_at'] === null || row['checked_at'] === undefined ? null : Number(row['checked_at']),
         // 归属的「名字」= 需求首行短形态（2026-12-09 起没有 title 字段）
-        requirementTitle: shortRequirement(String(row['requirement_title'] ?? '')),
+        requirementTitle: shortRequirement(String(row['requirement_title'] ?? ''), 40),
         requirementStatus: String(row['requirement_status'] ?? ''),
     };
 }
 
 /** 归属的短名字：需求首行、截到 40 字（2026-12-09 起没有 title 字段，现截） */
-function shortRequirement(text: string, max = 40): string {
+function shortRequirement(text: string, max: number): string {
     const firstLine = (text.trim().split('\n')[0] ?? '').trim();
     return firstLine.length > max ? `${firstLine.slice(0, max)}…` : firstLine;
 }
@@ -314,10 +312,9 @@ export function attachArtifact(
         at,
     );
     return toArtifact(
-        db.prepare('SELECT * FROM work_artifacts WHERE chat_id = ? AND url = ?').get(input.entityId, input.url) as Record<
-            string,
-            unknown
-        >,
+        db
+            .prepare('SELECT * FROM work_artifacts WHERE chat_id = ? AND url = ?')
+            .get(input.entityId, input.url) as Record<string, unknown>,
     );
 }
 

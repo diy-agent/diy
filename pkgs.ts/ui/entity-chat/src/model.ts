@@ -155,7 +155,7 @@ export function isPinned(chat: Chat): boolean {
  *
  * `now` 可注入：测试不能依赖真实时钟。
  */
-export function formatClosedAgo(closedAt: number | undefined, now: number = Date.now()): string | undefined {
+export function formatClosedAgo(closedAt: number | undefined, now: number): string | undefined {
     if (closedAt === undefined) return undefined;
     const diff = now - closedAt;
     // 将来时间（时钟回拨 / 手工改库）：别说「-3 分钟前」，退化成「刚刚」
@@ -194,7 +194,7 @@ export function formatAtAbsolute(at: number | undefined): string | undefined {
  * 与 `formatAtAbsolute` 的分工：那个是「完整、永不该歧义」的悬停版；这个是「能省则省」的
  * 显示版。两者同源，只差省略策略 —— **别各写一份日期拼装**。
  */
-export function formatClock(at: number | undefined, now: number = Date.now()): string | undefined {
+export function formatClock(at: number | undefined, now: number): string | undefined {
     if (at === undefined) return undefined;
     const date = new Date(at);
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -222,7 +222,7 @@ export function formatClosedAtAbsolute(closedAt: number | undefined): string | u
  *
  * `now` 可注入：测试不能依赖真实时钟。
  */
-export function formatActivityAgo(at: number | undefined, now: number = Date.now()): string | undefined {
+export function formatActivityAgo(at: number | undefined, now: number): string | undefined {
     if (at === undefined) return undefined;
     const diff = now - at;
     // 将来时间（时钟回拨 / 手工改库）：不说「-3m」

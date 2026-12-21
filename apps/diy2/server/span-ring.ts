@@ -19,9 +19,9 @@ import { spanEntryOf, type ExportedSpan, type FileSpanEntry } from '@diy-agent/l
 import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace';
 
 /** 缺省容量：500 条。够看「最近几轮」，又远小于任何进程的内存预算。 */
-const DEFAULT_CAPACITY = 500;
+export const DEFAULT_CAPACITY = 500;
 /** 单条属性预算：4 KB —— 与落盘的 16 KB 有意不同（内存要紧，正文走 inspect / 外部后端） */
-const DEFAULT_MAX_ATTRS_BYTES = 4 * 1024;
+export const DEFAULT_MAX_ATTRS_BYTES = 4 * 1024;
 
 export interface RecentSpanEntry extends FileSpanEntry {
     /** 单调递增的序号：同一毫秒内的两条也能排定先后（`at` 只到毫秒） */
@@ -77,9 +77,7 @@ function shrinkAttributesOf(
     // 大的先压：每压一个减到「只剩一句摘要」，腾出的空间留给小键
     const shrunk: Record<string, unknown> = { ...attributes };
     const touched: string[] = [];
-    const bySize = keys
-        .map((key) => ({ key, bytes: sizeOf(attributes[key]) }))
-        .sort((a, b) => b.bytes - a.bytes);
+    const bySize = keys.map((key) => ({ key, bytes: sizeOf(attributes[key]) })).sort((a, b) => b.bytes - a.bytes);
     for (const { key, bytes } of bySize) {
         if (total <= maxBytes) break;
         // 小属性不动：它们是「一眼看发生了什么」的主体（模型 / token / 状态 / 耗时）
@@ -138,17 +136,15 @@ export class SpanRing {
     /** 被 `keep` 拒掉的条数（与 `dropped` 分开：那是不归它管，不是「丢了」） */
     private skipped = 0;
 
-    constructor(
-        options: {
-            capacity?: number;
-            maxAttrsBytes?: number;
-            keep?: (span: ExportedSpan) => boolean;
-            /** 进环前剔掉的键（正文类；见 `content-policy.ts` 的 `CONTENT_ATTRIBUTE_KEYS`） */
-            stripKeys?: readonly string[];
-        } = {},
-    ) {
-        this.capacity = Math.max(1, options.capacity ?? DEFAULT_CAPACITY);
-        this.maxAttrsBytes = Math.max(256, options.maxAttrsBytes ?? DEFAULT_MAX_ATTRS_BYTES);
+    constructor(options: {
+        capacity: number;
+        maxAttrsBytes: number;
+        keep?: (span: ExportedSpan) => boolean;
+        /** 进环前剔掉的键（正文类；见 `content-policy.ts` 的 `CONTENT_ATTRIBUTE_KEYS`） */
+        stripKeys?: readonly string[];
+    }) {
+        this.capacity = Math.max(1, options.capacity);
+        this.maxAttrsBytes = Math.max(256, options.maxAttrsBytes);
         this.keep = options.keep;
         this.stripKeys = options.stripKeys;
         this.items = Array.from<RecentSpanEntry | undefined>({ length: this.capacity });
@@ -176,8 +172,7 @@ export class SpanRing {
         // 正文（`gen_ai.input.messages` 这类）**进环前就剔掉**（u77）：环是「刚才这一轮跑了什么」
         // 的索引，不是正文仓 —— 正文在 `content/` 里按 sha 存着，读的人按 turnId/seq 去取。
         // 不剔的话它在环里只会被压成 `<省略 8192 字节>`：既看不到、又白占预算。
-        const stripped =
-            this.stripKeys === undefined ? undefined : withoutKeys(span.attributes, this.stripKeys);
+        const stripped = this.stripKeys === undefined ? undefined : withoutKeys(span.attributes, this.stripKeys);
         const entry: FileSpanEntry = spanEntryOf(
             span as ExportedSpan,
             this.maxAttrsBytes,

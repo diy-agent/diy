@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+    DIFF_MAX_BEFORE_BYTES,
     FileWriteError,
     WRITE_MAX_BYTES,
     formatWriteResult,
@@ -57,7 +58,10 @@ describe('路径解析（cwd 越界护栏已移除：不拦）', () => {
 
     it('`..notes.md` 是合法文件名，不是越界（##266 review1）', () => {
         expect(resolveWritePath(root, '..notes.md')).toBe(join(realpathSync(root), '..notes.md'));
-        const r = writeFileWhole(root, '..notes.md', 'x\n');
+        const r = writeFileWhole(root, '..notes.md', 'x\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(readFileSync(join(root, '..notes.md'), 'utf-8')).toBe('x\n');
         expect(r.isNew).toBe(true);
     });
@@ -79,7 +83,10 @@ describe('路径解析（cwd 越界护栏已移除：不拦）', () => {
 
 describe('writeFileWhole', () => {
     it('新文件：自动建父目录，+N/-0，diff 是新文件头', () => {
-        const r = writeFileWhole(root, 'deep/dir/new.txt', 'x\ny\nz\n');
+        const r = writeFileWhole(root, 'deep/dir/new.txt', 'x\ny\nz\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(r.isNew).toBe(true);
         expect(r.added).toBe(3);
         expect(r.removed).toBe(0);
@@ -90,7 +97,10 @@ describe('writeFileWhole', () => {
 
     it('覆盖：diff 摘要形如 +3/-1，回执带 +N/-M', () => {
         writeFileSync(join(root, 'f.txt'), 'a\nb\n');
-        const r = writeFileWhole(root, 'f.txt', 'a\nB\nc\nd\n');
+        const r = writeFileWhole(root, 'f.txt', 'a\nB\nc\nd\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(r.isNew).toBe(false);
         expect(r.added).toBe(3);
         expect(r.removed).toBe(1);
@@ -101,14 +111,20 @@ describe('writeFileWhole', () => {
     });
 
     it('回执带解析后的绝对路径（## E2：相对回显看不出写到哪个仓）', () => {
-        const r = writeFileWhole(root, 'where.txt', 'x\n');
+        const r = writeFileWhole(root, 'where.txt', 'x\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         // absPath 一定是绝对的，且落在 realpath 后的 cwd 下（macOS tmpdir 有 /var → /private/var）
         expect(r.absPath.startsWith('/')).toBe(true);
         expect(r.absPath).toBe(realpathSync(join(root, 'where.txt')));
         const text = formatWriteResult(r);
         expect(text).toContain(`写入 where.txt → ${r.absPath}`);
         // 传绝对路径时不重复回显（`path === absPath` ⇒ 只写一遍）
-        const abs = writeFileWhole(root, r.absPath, 'y\n');
+        const abs = writeFileWhole(root, r.absPath, 'y\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(abs.path).toBe(abs.absPath);
         expect(formatWriteResult(abs)).toContain(`写入 ${abs.absPath}（`);
         expect(formatWriteResult(abs)).not.toContain('→');
@@ -117,7 +133,10 @@ describe('writeFileWhole', () => {
     it('内容超上限 → fs/content-too-large，文案含实际字节与上限', () => {
         const big = 'a'.repeat(WRITE_MAX_BYTES + 1);
         try {
-            writeFileWhole(root, 'big.txt', big);
+            writeFileWhole(root, 'big.txt', big, {
+                maxBytes: WRITE_MAX_BYTES,
+                diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+            });
             throw new Error('期望抛错');
         } catch (e) {
             expect(e).toBeInstanceOf(FileWriteError);
@@ -129,20 +148,40 @@ describe('writeFileWhole', () => {
 
     it('目标是目录 → fs/is-directory', () => {
         mkdirSync(join(root, 'dir'));
-        expect(codeOf(() => writeFileWhole(root, 'dir', 'x'))).toBe('fs/is-directory');
-        expect(codeOf(() => writeFileWhole(root, '.', 'x'))).toBe('fs/is-directory');
+        expect(
+            codeOf(() =>
+                writeFileWhole(root, 'dir', 'x', {
+                    maxBytes: WRITE_MAX_BYTES,
+                    diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+                }),
+            ),
+        ).toBe('fs/is-directory');
+        expect(
+            codeOf(() =>
+                writeFileWhole(root, '.', 'x', {
+                    maxBytes: WRITE_MAX_BYTES,
+                    diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+                }),
+            ),
+        ).toBe('fs/is-directory');
     });
 
     it('原文件有 BOM、新内容没有 → 保留 BOM', () => {
         writeFileSync(join(root, 'bom.txt'), '\uFEFFold\n');
-        const r = writeFileWhole(root, 'bom.txt', 'new\n');
+        const r = writeFileWhole(root, 'bom.txt', 'new\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(r.bomKept).toBe(true);
         expect(readFileSync(join(root, 'bom.txt'), 'utf-8')).toBe('\uFEFFnew\n');
     });
 
     it('原文件没有 BOM、content 自带 → 剥掉（不新增 BOM）', () => {
         writeFileSync(join(root, 'plain.txt'), 'old\n');
-        const r = writeFileWhole(root, 'plain.txt', '\uFEFFnew\n');
+        const r = writeFileWhole(root, 'plain.txt', '\uFEFFnew\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(r.bomStripped).toBe(true);
         expect(r.bomKept).toBe(false);
         expect(readFileSync(join(root, 'plain.txt'), 'utf-8')).toBe('new\n');
@@ -150,7 +189,7 @@ describe('writeFileWhole', () => {
 
     it('原文件超 diff 上限：不读不算 diff，回执说明「diff 略」，isNew 仍真实', () => {
         writeFileSync(join(root, 'big.log'), 'a\nb\nc\n');
-        const r = writeFileWhole(root, 'big.log', 'a\nb\nc\nd\n', { diffMaxBeforeBytes: 4 });
+        const r = writeFileWhole(root, 'big.log', 'a\nb\nc\nd\n', { maxBytes: WRITE_MAX_BYTES, diffMaxBeforeBytes: 4 });
         expect(r.diffSkipped).toBe(true);
         expect(r.isNew).toBe(false);
         expect(r.added).toBeNull();
@@ -162,7 +201,10 @@ describe('writeFileWhole', () => {
     });
 
     it('行尾原样：CRLF 不被转成 LF，LF 也不被转成 CRLF', () => {
-        const r = writeFileWhole(root, 'crlf.txt', 'a\r\nb\r\n');
+        const r = writeFileWhole(root, 'crlf.txt', 'a\r\nb\r\n', {
+            maxBytes: WRITE_MAX_BYTES,
+            diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+        });
         expect(r.isNew).toBe(true);
         expect(readFileSync(join(root, 'crlf.txt'), 'utf-8')).toBe('a\r\nb\r\n');
     });

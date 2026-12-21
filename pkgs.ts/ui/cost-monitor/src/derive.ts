@@ -166,15 +166,17 @@ export function enrichRows(data: CostAnalysisData | null): CostRow[] {
     if (data === null) return [];
     const nameById = new Map(data.chats.map((c) => [c.id, c.name]));
     return data.requests
-        .map((r): CostRow => ({
-            ...r,
-            date: new Date(r.at),
-            hitKind: hitKindOf(r.hitRatio),
-            chatName: nameById.get(r.chatId) ?? r.chatId,
-            modelShort: r.model.includes('/') ? (r.model.split('/').pop() ?? r.model) : r.model,
-            cls: classOf(r),
-            ...(r.attr === 'known-reset' ? { resetKind: resetKindOf(r) } : {}),
-        }))
+        .map(
+            (r): CostRow => ({
+                ...r,
+                date: new Date(r.at),
+                hitKind: hitKindOf(r.hitRatio),
+                chatName: nameById.get(r.chatId) ?? r.chatId,
+                modelShort: r.model.includes('/') ? (r.model.split('/').pop() ?? r.model) : r.model,
+                cls: classOf(r),
+                ...(r.attr === 'known-reset' ? { resetKind: resetKindOf(r) } : {}),
+            }),
+        )
         .sort((a, b) => a.at - b.at || a.id - b.id);
 }
 
@@ -316,7 +318,19 @@ export interface GapBucketStat {
 export function aggregateByGap(rows: readonly CostRow[]): GapBucketStat[] {
     const acc = new Map<
         GapBucket,
-        { n: number; hitN: number; input: number; cacheRead: number; cost: number; wasted: number; providerN: number; selfN: number; knownResetN: number; gapSum: number; gapN: number }
+        {
+            n: number;
+            hitN: number;
+            input: number;
+            cacheRead: number;
+            cost: number;
+            wasted: number;
+            providerN: number;
+            selfN: number;
+            knownResetN: number;
+            gapSum: number;
+            gapN: number;
+        }
     >();
     for (const b of GAP_BUCKET_ORDER) {
         acc.set(b, {
@@ -375,10 +389,7 @@ export interface HighlightTarget {
 }
 
 /** 某一行是否命中高亮目标（无高亮时全部命中） */
-export function isHighlighted(
-    row: Pick<CostRow, 'attr' | 'cls'>,
-    highlight: HighlightTarget | null,
-): boolean {
+export function isHighlighted(row: Pick<CostRow, 'attr' | 'cls'>, highlight: HighlightTarget | null): boolean {
     if (highlight === null) return true;
     return highlight.field === 'attr' ? row.attr === highlight.value : row.cls === highlight.value;
 }
@@ -394,7 +405,7 @@ export function classHighlighted(cls: CostClass, highlight: HighlightTarget | nu
 /**
  * 图上不透明度：高亮时命中项用 base、其余淡化到 base 的 15%（**仍画出来**，不清除数据）。
  */
-export function highlightAlpha(matched: boolean, highlight: HighlightTarget | null, base = 1): number {
+export function highlightAlpha(matched: boolean, highlight: HighlightTarget | null, base: number): number {
     if (highlight === null) return base;
     return matched ? base : Math.round(base * 0.15 * 100) / 100;
 }

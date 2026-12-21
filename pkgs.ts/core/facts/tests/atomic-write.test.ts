@@ -2,6 +2,7 @@
 //
 // 压的是「失败时到底发生了什么」，所以每条都在**真盘**上跑（mkdtemp），只用 `FsLike`
 // 注入单点故障（第一次 rename 抛 ENOSPC）—— mock 全局 fs 的写法在 isolate:false 下会失效。
+import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,8 +92,8 @@ describe('writeFilesAtomic', () => {
     });
 
     it('tmp 名带 pid + rand 且后缀不是 .yaml（加载侧不会当成一章事实）', () => {
-        const t1 = tempPathOf('/x/knowledge/facts/app.yaml');
-        const t2 = tempPathOf('/x/knowledge/facts/app.yaml');
+        const t1 = tempPathOf('/x/knowledge/facts/app.yaml', randomBytes(4).toString('hex'));
+        const t2 = tempPathOf('/x/knowledge/facts/app.yaml', randomBytes(4).toString('hex'));
         expect(t1).not.toBe(t2);
         expect(t1).toContain(`.tmp-${process.pid}-`);
         expect(t1.endsWith('.yaml')).toBe(false);

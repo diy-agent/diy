@@ -23,6 +23,7 @@ import { writeFilesAtomic } from './atomic-write.js';
 import { withLibraryLock } from './lock.js';
 import { claimOf, derivedFactId } from '../claim.js';
 import {
+    DEFAULT_EXPOSE,
     DEFAULT_FULL_BUDGET,
     checkExposeLeveled,
     defaultExposeOf,
@@ -1075,7 +1076,7 @@ function submitUnlocked(
     // （未给不动文件 —— 空提交不该把档位洗成默认）
     if (input.expose !== undefined || prunedExpose.length > 0) {
         const merged: Record<string, string> = {};
-        for (const k of Object.keys(exposeMap).sort()) merged[k] = exposeOf(exposeMap, k);
+        for (const k of Object.keys(exposeMap).sort()) merged[k] = exposeOf(exposeMap, k, DEFAULT_EXPOSE);
         writes.push({
             file: exposeFile,
             text: `${EXPOSE_HEAD}\n${dumpSource({ expose: merged }, { noRefs: true, lineWidth: -1, quoteStyle: 'single' })}`,

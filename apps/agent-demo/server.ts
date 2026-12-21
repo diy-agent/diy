@@ -35,6 +35,7 @@ import {
     createNodeHandler,
     createSafeAgent,
     createStaticModelStore,
+    DEFAULT_HUMAN,
     skillProviderOf,
     type AgentContextSession,
 } from '@diy-agent/agent-runtime';
@@ -220,6 +221,7 @@ const agents = Object.fromEntries(
     DEMO_AGENTS.map((def) => [
         def.id,
         createSafeAgent({
+            human: DEFAULT_HUMAN,
             skills,
             pricing: builtinModelPricing(),
             providerStrategies: builtinProviderStrategies(),

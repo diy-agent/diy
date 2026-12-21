@@ -59,20 +59,24 @@ function FoldHeader({
         >
             <span className={`text-xs transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
             {title}
-            {meta !== undefined && meta !== '' && <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>}
+            {meta !== undefined && meta !== '' && (
+                <span className="ml-1 truncate text-muted-foreground/70">{meta}</span>
+            )}
         </button>
     );
 }
 
 /** 没进任何批的遗留需求（正常不会有：迁移 119/120 把未入批需求全归进「待处理」/「已完成未分批次」批） */
 function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX.Element {
-    const meta = requirementStatusMeta(requirement.status);
+    const meta = requirementStatusMeta(requirement.status, false);
     return (
         <div
             data-requirement-id={requirement.id}
             className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
-            {requirement.number > 0 && <span className="shrink-0 font-mono text-muted-foreground">{`#${String(requirement.number)}`}</span>}
+            {requirement.number > 0 && (
+                <span className="shrink-0 font-mono text-muted-foreground">{`#${String(requirement.number)}`}</span>
+            )}
             <div className="min-w-0 flex-1 overflow-hidden">
                 <Markdown text={requirement.requirement} />
             </div>
@@ -98,8 +102,18 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     const editRequirement = (id: string): void => setEditingRequirement(id);
     // 2026-12-16 u24：产物 view 已整个去掉（人也不看、存量 4787 条太多）——
     // 这一页不再拉产物清单。
-    const { board, error, acceptBatch, closeBatch, restoreBatch, annotate, resolveNote, removeNote, saveBatch, saveRequirement } =
-        useRequirementBoard(chat.id);
+    const {
+        board,
+        error,
+        acceptBatch,
+        closeBatch,
+        restoreBatch,
+        annotate,
+        resolveNote,
+        removeNote,
+        saveBatch,
+        saveRequirement,
+    } = useRequirementBoard(chat.id);
     const { batches, reload: reloadBatches } = useRequirementBatches(chat.id);
     /**
      * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/意见完只 load() 了 board，
@@ -184,7 +198,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         .sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
     // 没有任何批引用的 open 需求（迁移兜底）：不该有，但别把它们藏没
     const claimed = new Set(batches.flatMap((batch) => batch.requirements));
-    const orphans = requirements.filter((requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id));
+    const orphans = requirements.filter(
+        (requirement) => requirement.status !== 'closed' && !claimed.has(requirement.id),
+    );
 
     return (
         <TooltipProvider>
@@ -238,7 +254,9 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                 </span>
                             )}
                             {(sourceTab === 'context' ? textError : storageError) !== null && (
-                                <span className="text-destructive">{sourceTab === 'context' ? textError : storageError}</span>
+                                <span className="text-destructive">
+                                    {sourceTab === 'context' ? textError : storageError}
+                                </span>
                             )}
                         </div>
                         {sourceTab === 'storage' ? (
@@ -262,7 +280,11 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                 <div className="text-muted-foreground">读取中…</div>
                             ) : (
                                 <CodePane
-                                    text={storage.task === undefined || storage.task === null ? '' : JSON.stringify(storage.task, null, 2)}
+                                    text={
+                                        storage.task === undefined || storage.task === null
+                                            ? ''
+                                            : JSON.stringify(storage.task, null, 2)
+                                    }
                                     empty="还没有任务行。"
                                     height="min-h-0 flex-1"
                                 />
@@ -283,8 +305,8 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                     <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
-                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡；
-                            需求打勾由 AI 完成，全部打勾后你点一下「验收」（人只写意见和验收）。
+                            跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡； 需求打勾由 AI
+                            完成，全部打勾后你点一下「验收」（人只写意见和验收）。
                         </p>
                     </div>
                 ) : (

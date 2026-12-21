@@ -12,6 +12,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 
 import {
+    DEFAULT_MAX_STEPS,
     identityContextOf,
     promptOf,
     progressPolicyFromStall,
@@ -53,7 +54,7 @@ export interface SafeAgentOptions {
     /** 每轮现算的情境说明（自由文本 → system 的 `context:` 块） */
     context?: () => string;
     /** 人在信封里的发言人；缺省 human:me / 我 */
-    human?: Author;
+    human: Author;
     /** 单轮步数上限；缺省跟随 runAgent（200） */
     maxSteps?: number;
     /** 测试用：把停摆判定压短 */
@@ -64,7 +65,7 @@ export interface SafeAgentOptions {
     contextSession?: AgentContextSession | ((threadId: string) => AgentContextSession | undefined);
 }
 
-const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
+export const DEFAULT_HUMAN: Author = { id: 'human:me', name: '我', color: '#999', role: 'human' };
 
 function authorOf(author: AgentAuthor): Author {
     // wire 的 role 有 'tool'，diy 的 Author 只有 human/bot/system —— 归到 system（只给信封用）
@@ -113,7 +114,7 @@ function mapCoreEvent(event: CoreAgentEvent, runId: string): AgentEvent | undefi
 
 export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
     const bot = options.bot;
-    const human = options.human ?? DEFAULT_HUMAN;
+    const human = options.human;
     return {
         id: options.id ?? bot.id,
         author: { id: bot.id, name: bot.name, ...(bot.color === '' ? {} : { color: bot.color }), role: 'bot' },
@@ -156,7 +157,9 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 .join('\n\n');
                             const systemNote = [
                                 options.context?.(),
-                                skillIndex === '' ? undefined : `可用技能（用 skill 工具取全文，或用 /skill:<名> 引用）：\n${skillIndex}`,
+                                skillIndex === ''
+                                    ? undefined
+                                    : `可用技能（用 skill 工具取全文，或用 /skill:<名> 引用）：\n${skillIndex}`,
                                 skillBodies === '' ? undefined : `本轮引用的技能正文：\n${skillBodies}`,
                             ]
                                 .filter((part): part is string => part !== undefined && part !== '')
@@ -178,7 +181,8 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                                   return {
                                                       ok: false as const,
                                                       error: `没有这个技能：${name}`,
-                                                      candidates: options.skills!.list()
+                                                      candidates: options
+                                                          .skills!.list()
                                                           .map((item) => item.name)
                                                           .slice(0, 40),
                                                   };
@@ -209,7 +213,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const emitProgress = (): void => {
                                 const fact = watch.fact();
                                 if (fact === undefined) return;
-                                const stage = broadcast.shouldSend(fact);
+                                const stage = broadcast.shouldSend(fact, Date.now());
                                 if (stage === null) return;
                                 observer.next?.({
                                     type: 'progress',
@@ -224,12 +228,18 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                 });
                             };
                             // 轮内每步用量 + 金额（与 diy2 的 turn.usage 同形：usage = 本步，running = 累计）
-                            const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+                            const turnUsage = {
+                                inputTokens: 0,
+                                outputTokens: 0,
+                                cacheReadTokens: 0,
+                                cacheWriteTokens: 0,
+                            };
                             let turnRequests = 0;
                             let turnCost: number | undefined;
                             const events = runAgent({
                                 bot,
                                 modelKey,
+                                maxSteps: DEFAULT_MAX_STEPS,
                                 pricing: options.pricing,
                                 providerStrategies: options.providerStrategies,
                                 messages,

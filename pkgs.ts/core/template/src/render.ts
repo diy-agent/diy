@@ -39,7 +39,7 @@ export interface RenderOptions {
     locked?: boolean;
     resolver?: IncludeResolver;
     /** include 嵌套上限（入口算 1 层），默认 8 */
-    maxDepth?: number;
+    maxDepth: number;
 }
 
 export type TraceKind = 'text' | 'interp' | 'element' | 'if' | 'for' | 'for-item' | 'include';
@@ -79,7 +79,7 @@ export interface RenderResult {
     trace: TraceNode[];
 }
 
-const DEFAULT_MAX_DEPTH = 8;
+export const DEFAULT_MAX_DEPTH = 8;
 
 /** 节点的源码区间：`:if`/`:for` 的 loc 指着控制属性，整段起点在 `from` 上 */
 function srcSpan(n: Node): Span {
@@ -93,7 +93,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** 值 → 单行紧凑文本（模版结构树「值」列；换行折成 ⏎，长文本截断） */
-export function previewValue(v: unknown, max = 60): string {
+export function previewValue(v: unknown, max: number): string {
     if (v === undefined) return '未定义';
     if (v === null) return 'null';
     if (typeof v === 'string') return clip(previewText(v), max);
@@ -125,12 +125,12 @@ export function byteLength(text: string): number {
 }
 
 /** 渲染为字符串（不需要诊断信息时用这个） */
-export function render(source: string, ctx: RenderContext = {}, opts: RenderOptions = {}): string {
+export function render(source: string, ctx: RenderContext, opts: RenderOptions): string {
     return new Renderer(opts).renderEntry(source, ctx).text;
 }
 
 /** 渲染 + 结构 trace（试验场「模版结构树」用） */
-export function renderWithTrace(source: string, ctx: RenderContext = {}, opts: RenderOptions = {}): RenderResult {
+export function renderWithTrace(source: string, ctx: RenderContext, opts: RenderOptions): RenderResult {
     return new Renderer(opts).renderEntry(source, ctx);
 }
 
@@ -144,7 +144,7 @@ class Renderer {
     private readonly maxDepth: number;
 
     constructor(private readonly opts: RenderOptions) {
-        this.maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
+        this.maxDepth = opts.maxDepth;
         this.includeStack.push(opts.file ?? '<entry>');
         this.lockedStack.push(Boolean(opts.locked));
     }
@@ -195,7 +195,7 @@ class Renderer {
                     kind: 'interp',
                     name: '插值',
                     arg: n.path,
-                    value: previewValue(text),
+                    value: previewValue(text, 60),
                     bytes: byteLength(text),
                     src: srcSpan(n),
                     out: { from: outFrom, to: this.cursor },
@@ -230,7 +230,7 @@ class Renderer {
                     kind: 'if',
                     name: n.negate ? ':if-not' : ':if',
                     arg: n.path,
-                    value: previewValue(value),
+                    value: previewValue(value, 60),
                     bytes: 0,
                     src: srcSpan(n),
                     result,
@@ -300,7 +300,7 @@ class Renderer {
                         kind: 'for-item',
                         name: '迭代项',
                         arg: item.key === null ? `${n.as}[${i}]` : `${n.as}['${item.key}']`,
-                        value: previewValue(item.value),
+                        value: previewValue(item.value, 60),
                         bytes: byteLength(text),
                         // 合成节点：源码区间取循环体（与 :for 同段），产出区间是**这一次**迭代
                         src: srcSpan(n),

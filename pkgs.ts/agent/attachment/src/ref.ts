@@ -113,7 +113,7 @@ function parseOrigin(value: unknown, path: string): AttachmentOrigin {
  * @param value 待验的原始值
  * @param path  出错时点路径的根（缺省 `attachment`）
  */
-export function parseAttachmentRef(value: unknown, path = 'attachment'): AttachmentRef {
+export function parseAttachmentRef(value: unknown, path: string): AttachmentRef {
     const obj = takeObject(value, path);
     const type = takeString(obj.type, `${path}.type`);
     if (type !== 'stored' && type !== 'linked') {
@@ -175,7 +175,7 @@ export function parseAttachmentRef(value: unknown, path = 'attachment'): Attachm
 }
 
 /** 一批 ref（消息里的 `data.attachments`） */
-export function parseAttachmentRefs(value: unknown, path = 'attachments'): AttachmentRef[] {
+export function parseAttachmentRefs(value: unknown, path: string): AttachmentRef[] {
     if (!Array.isArray(value)) fail(`期望数组，拿到 ${typeof value}`, path);
     return value.map((item, index) => parseAttachmentRef(item, `${path}[${index}]`));
 }

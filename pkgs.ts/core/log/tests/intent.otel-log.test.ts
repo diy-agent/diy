@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { context, SeverityNumber as ApiSeverityNumber, TraceFlags, trace, type Span } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
+import { logs } from '@opentelemetry/api-logs';
 import { LoggerProvider, SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { child, FileLogRecordExporter, LogError, type ExportedLogRecord, type FileLogEntry } from '../src/index.js';
@@ -267,7 +268,7 @@ describe('@diy-agent/log（OTel + 文件导出器）', () => {
     it('T9 配置错误带 code；shutdown 之后 export 回调 FAILED', async () => {
         expect(() => new FileLogRecordExporter({ dir: '' })).toThrow(LogError);
         expect(() => new FileLogRecordExporter({ dir, maxDataBytes: 0 })).toThrow(/log\/invalid-options/);
-        expect(() => child('')).toThrow(/log\/invalid-source/);
+        expect(() => child('', logs)).toThrow(/log\/invalid-source/);
 
         const exporter = new FileLogRecordExporter({ dir });
         await exporter.shutdown();

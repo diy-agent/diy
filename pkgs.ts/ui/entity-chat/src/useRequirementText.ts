@@ -13,7 +13,10 @@ import { useLedgerChange } from './useLedgerChange';
  * `enabled=false` 时不拉取（保留上次结果）：源码形态是「按需看一眼」，
  * 没切到源码就不该跟着账本事件白花 RPC 与 DOM 重排。
  */
-export function useRequirementText(chatId: string, enabled = true): { view: RequirementTextView | null; error: string | null } {
+export function useRequirementText(
+    chatId: string,
+    enabled: boolean,
+): { view: RequirementTextView | null; error: string | null } {
     const [view, setView] = React.useState<RequirementTextView | null>(null);
     const [error, setError] = React.useState<string | null>(null);
     const aliveRef = React.useRef(true);

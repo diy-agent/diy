@@ -51,12 +51,7 @@ import { repairDanglingToolCalls, toolCallsOf } from './journal-repair';
 export { repairDanglingToolCalls } from './journal-repair';
 
 /** 一次换段（换段 = 前缀合法地变了）的语义记录 —— 成本归因据此区分「已发现的换段」与「未发现的破坏」 */
-export type SegmentResetKind =
-    | 'compact'
-    | 'uncontrolled-change'
-    | 'help-changed'
-    | 'strategy-changed'
-    | 'reset';
+export type SegmentResetKind = 'compact' | 'uncontrolled-change' | 'help-changed' | 'strategy-changed' | 'reset';
 
 export interface SegmentResetRecord {
     readonly at: number;
@@ -371,7 +366,6 @@ export function safeName(value: string): string {
     return value.replace(/[^\w.-]+/g, '_');
 }
 
-
 /**
  * 重写日志时**保留** append-only 的旁证记录：压缩账（`compact`）与过程事件（`step`）。
  *
@@ -441,7 +435,7 @@ function sidecarLinesOf(records: readonly JournalRecord[], dropUsageTurnId?: str
 function tailRecordsOf(records: readonly JournalRecord[], openTurn: JournalTurn | undefined): JournalRecord[] {
     if (openTurn === undefined) return [];
     return [
-        { type: 'turn.start', at: localISOString(), turn: openTurn.turn, turnId: openTurn.turnId },
+        { type: 'turn.start', at: localISOString(new Date()), turn: openTurn.turn, turnId: openTurn.turnId },
         ...records.filter((record) => record.type === 'usage' && record.turnId === openTurn.turnId),
     ];
 }
@@ -642,10 +636,7 @@ export function replayJournal(records: readonly JournalRecord[]): {
 }
 
 /** 把一条请求的用量累加进「未闭合轮」的账（纯函数） */
-function addUsage(
-    total: TurnUsageTotal | undefined,
-    record: JournalUsageRecord,
-): TurnUsageTotal {
+function addUsage(total: TurnUsageTotal | undefined, record: JournalUsageRecord): TurnUsageTotal {
     const base: TurnUsageTotal = total ?? {
         turnId: record.turnId,
         turn: record.turn,
@@ -900,20 +891,20 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
             return { ...fixed, entries: [...fixed.entries] };
         },
         begin(turn) {
-            write({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
+            write({ type: 'turn.start', at: localISOString(new Date()), turn: turn.turn, turnId: turn.turnId });
         },
         append(entries) {
             if (entries.length === 0) return;
-            write({ type: 'append', at: localISOString(), entries: [...entries] });
+            write({ type: 'append', at: localISOString(new Date()), entries: [...entries] });
         },
         usage(record) {
             // 同步 append：写完才算「这一步的钱已经记下了」—— 正是进程被杀也不丢的前提
-            write({ type: 'usage', at: localISOString(), ...record });
+            write({ type: 'usage', at: localISOString(new Date()), ...record });
         },
         toolStart(call) {
             write({
                 type: 'tool.start',
-                at: localISOString(),
+                at: localISOString(new Date()),
                 turn: call.turn,
                 toolCallId: call.toolCallId,
                 toolName: call.toolName,
@@ -921,7 +912,14 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
             });
         },
         step(record) {
-            write({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
+            write({
+                type: 'step',
+                at: localISOString(new Date()),
+                turn: record.turn,
+                turnId: record.turnId,
+                step: record.step,
+                text: record.text,
+            });
         },
         commit(snapshot) {
             /*
@@ -964,7 +962,7 @@ export function createSessionJournal(file: string, options: { readOnly?: boolean
 function checkpointOf(snapshot: JournalSnapshot): JournalRecord {
     return {
         type: 'checkpoint',
-        at: localISOString(),
+        at: localISOString(new Date()),
         turn: snapshot.turn,
         collapsed: snapshot.collapsed,
         logSeqs: snapshot.logSeqs,
@@ -1005,19 +1003,19 @@ export function createMemorySessionJournal(): SessionLog {
             return fixed;
         },
         begin(turn) {
-            records.push({ type: 'turn.start', at: localISOString(), turn: turn.turn, turnId: turn.turnId });
+            records.push({ type: 'turn.start', at: localISOString(new Date()), turn: turn.turn, turnId: turn.turnId });
         },
         append(entries) {
             if (entries.length === 0) return;
-            records.push({ type: 'append', at: localISOString(), entries: [...entries] });
+            records.push({ type: 'append', at: localISOString(new Date()), entries: [...entries] });
         },
         usage(record) {
-            records.push({ type: 'usage', at: localISOString(), ...record });
+            records.push({ type: 'usage', at: localISOString(new Date()), ...record });
         },
         toolStart(call) {
             records.push({
                 type: 'tool.start',
-                at: localISOString(),
+                at: localISOString(new Date()),
                 turn: call.turn,
                 toolCallId: call.toolCallId,
                 toolName: call.toolName,
@@ -1025,7 +1023,14 @@ export function createMemorySessionJournal(): SessionLog {
             });
         },
         step(record) {
-            records.push({ type: 'step', at: localISOString(), turn: record.turn, turnId: record.turnId, step: record.step, text: record.text });
+            records.push({
+                type: 'step',
+                at: localISOString(new Date()),
+                turn: record.turn,
+                turnId: record.turnId,
+                step: record.step,
+                text: record.text,
+            });
         },
         recordCompact(detail) {
             records.push({ type: 'compact', ...detail });
@@ -1295,15 +1300,10 @@ export function removeSessionJournalsOfBot(dataRoot: string, botId: string): num
  * 旧会话计数（迁移计划的「还有多少」）：表行 + `.json` 文件。
  * 只读，允许在迁移前调用。
  */
-export function legacySessionCount(
-    db: DatabaseSync,
-    dataRoot: string,
-): { rows: number; files: number } {
+export function legacySessionCount(db: DatabaseSync, dataRoot: string): { rows: number; files: number } {
     let rows = 0;
     try {
-        const has = db
-            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
-            .get();
+        const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'").get();
         if (has !== undefined) {
             rows = Number((db.prepare('SELECT COUNT(*) AS n FROM session_state').get() as { n: number }).n);
         }
@@ -1323,15 +1323,10 @@ export function legacySessionCount(
  * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
  * 旧 `.json` 不允许残留。
  */
-export function verifySessionStorage(
-    db: DatabaseSync,
-    dataRoot: string,
-): { ok: string; problems: string[] } {
+export function verifySessionStorage(db: DatabaseSync, dataRoot: string): { ok: string; problems: string[] } {
     const problems: string[] = [];
     try {
-        const has = db
-            .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'")
-            .get();
+        const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'").get();
         if (has !== undefined) problems.push('session_state 仍然存在（迁移没有删除旧表）');
     } catch {
         /* 查不到 = 已没了 */
@@ -1489,21 +1484,30 @@ export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): L
             } catch (writeError) {
                 throw journalMigrationFailed(`坏会话原文也写不出：${chatId} / ${botId}`, writeError);
             }
-            console.warn(`[session-journal] 会话 JSON 已损坏，原文留在 .broken：${chatId} / ${botId}（${(error as Error).message}）`);
+            console.warn(
+                `[session-journal] 会话 JSON 已损坏，原文留在 .broken：${chatId} / ${botId}（${(error as Error).message}）`,
+            );
             skipped += 1;
             continue;
         }
 
         try {
-            writeAtomic(file, line(checkpointOf({
-                turn: Number(row.turn),
-                collapsed: Number(row.collapsed),
-                entries,
-                // 这里是**旧表迁移**：chatId 就在手上，所以能直接落成「按房间」的水位
-                // （老语义 `log_seq` 本来就是「这个房间读到哪」）
-                logSeqs: { [chatId]: Number(row.log_seq ?? 0) },
-                ...(row.usage === null || row.usage === undefined ? {} : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
-            })));
+            writeAtomic(
+                file,
+                line(
+                    checkpointOf({
+                        turn: Number(row.turn),
+                        collapsed: Number(row.collapsed),
+                        entries,
+                        // 这里是**旧表迁移**：chatId 就在手上，所以能直接落成「按房间」的水位
+                        // （老语义 `log_seq` 本来就是「这个房间读到哪」）
+                        logSeqs: { [chatId]: Number(row.log_seq ?? 0) },
+                        ...(row.usage === null || row.usage === undefined
+                            ? {}
+                            : { usage: JSON.parse(String(row.usage)) as TokenUsage }),
+                    }),
+                ),
+            );
             const legacy = legacySnapshotPath(dataRoot, chatId, botId);
             if (existsSync(legacy)) rmSync(legacy, { force: true });
             migrated += 1;
@@ -1537,11 +1541,7 @@ function journalMigrationFailed(message: string, cause: unknown): Error {
  * 是当年的原话，不改写。目标名已存在时保留 turn 大的那份、另一份删掉 ——
  * 撞名只会在「同一个领域曾经有两个 bot 行」时发生。
  */
-export function renameSessionJournalFile(
-    dataRoot: string,
-    fromBotId: string,
-    toBotId: string,
-): { renamed: number } {
+export function renameSessionJournalFile(dataRoot: string, fromBotId: string, toBotId: string): { renamed: number } {
     const from = sessionJournalPath(dataRoot, fromBotId);
     const to = sessionJournalPath(dataRoot, toBotId);
     if (from === to || !existsSync(from)) return { renamed: 0 };

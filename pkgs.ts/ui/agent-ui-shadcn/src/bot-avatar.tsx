@@ -56,7 +56,7 @@ export function formatAtAbsolute(at: number | undefined): string | undefined {
 }
 
 /** 列表 / 消息头上的时刻：今天 HH:mm / 同年 MM-DD HH:mm / 跨年 YYYY-MM-DD HH:mm */
-export function formatClock(at: number | undefined, now: number = Date.now()): string | undefined {
+export function formatClock(at: number | undefined, now: number): string | undefined {
     if (at === undefined) return undefined;
     const date = new Date(at);
     const pad = (n: number): string => String(n).padStart(2, '0');
@@ -74,7 +74,7 @@ export function ChatTime({ at }: { at: number | undefined }): ReactNode {
     if (at === undefined) return null;
     return (
         <span title={formatAtAbsolute(at)} className="tabular-nums">
-            {formatClock(at)}
+            {formatClock(at, Date.now())}
         </span>
     );
 }

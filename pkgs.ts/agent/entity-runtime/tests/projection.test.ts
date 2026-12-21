@@ -12,13 +12,13 @@ import { describe, expect, it } from 'vitest';
 import { buildTimeline } from '@diy-agent/chat-core';
 
 import { TOOL_RESULT_OFFLOAD_CHARS, createOutputStore } from '@diy-agent/agent/output-store';
-import { Projector } from '@diy-agent/agent';
+import { Projector, TOOL_STREAM_MAX_CHARS } from '@diy-agent/agent';
 import type { AgentEvent, Author, Item } from '@diy-agent/agent';
 
 const AUTHOR: Author = { id: 'chat:1', name: 'diy', color: '#111', role: 'bot' };
 
 function run(events: AgentEvent[]): Item[] {
-    const projector = new Projector(AUTHOR, 1);
+    const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
     const out: Item[] = [];
     for (const event of events) out.push(...projector.apply(event, 1000));
     // 最后状态（apply 返回的是增量，测试要全量）
@@ -43,7 +43,6 @@ describe('Projector', () => {
         expect(items.filter((item) => item.type === 'chat')).toHaveLength(1);
         expect(reasoning?.status).toBe('done');
     });
-
 
     it('工具前后两段文本各自成一条 item（text → tool → text）', () => {
         const items = run([
@@ -132,7 +131,14 @@ describe('Projector', () => {
         const long = 'AI_JSONParseError: JSON parsing failed:\n' + 'x'.repeat(2000);
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
-            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'requirement_upsert', args: { id: 'u1' } },
+            {
+                seq: 2,
+                type: 'tool.started',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'requirement_upsert',
+                args: { id: 'u1' },
+            },
             { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'requirement_upsert', error: long },
         ]);
         const tool = items.find((item) => item.type === 'tool');
@@ -179,7 +185,11 @@ describe('Projector', () => {
         const root = mkdtempSync(join(tmpdir(), 'diy-proj-'));
         try {
             const output = createOutputStore({ dataRoot: root, minChars: TOOL_RESULT_OFFLOAD_CHARS });
-            const projector = new Projector(AUTHOR, 1, { chatId: 'chat-a', output });
+            const projector = new Projector(AUTHOR, 1, {
+                chatId: 'chat-a',
+                output,
+                streamOutputMaxChars: TOOL_STREAM_MAX_CHARS,
+            });
             const text = '中'.repeat(300);
             const events: AgentEvent[] = [
                 { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
@@ -202,7 +212,7 @@ describe('Projector', () => {
     // all() 零生产调用方，但它是「产出序 ≠ seq 序」这条不变量的唯一可执行处：
     // 让这段注释有人守，而不是只有一段话。（见 projection.ts 的 all()）
     it('all() 按产出序返回：同号不能靠 seq 排', () => {
-        const projector = new Projector(AUTHOR, 1);
+        const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         const events: AgentEvent[] = [
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'text.delta', messageId: 'm1', delta: '先看下文件' },
@@ -221,7 +231,14 @@ describe('Projector', () => {
         const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
-            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash', args: { cwd: '/tmp', description: '看看' } },
+            {
+                seq: 2,
+                type: 'tool.started',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'bash',
+                args: { cwd: '/tmp', description: '看看' },
+            },
             { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'bash', result: head },
             { seq: 4, type: 'tool.started', turnId: 't1', toolCallId: 'c2', name: 'read', args: { path: 'a' } },
             { seq: 5, type: 'tool.completed', turnId: 't1', toolCallId: 'c2', name: 'read', result: 'x' },
@@ -237,10 +254,17 @@ describe('Projector', () => {
     // u10：bash 输出实时流式展示——运行中的 tool 条目要把输出块拼进 data.result（status: streaming），
     // 界面才能一边跑一边看到内容；工具完成时被完整结果覆盖。
     it('appendToolOutput：流式追加到运行中 tool 条目；tool.completed 用完整结果覆盖', () => {
-        const projector = new Projector(AUTHOR, 1);
+        const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         projector.apply(
-            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash', args: { command: 'echo hi' } },
+            {
+                seq: 2,
+                type: 'tool.started',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'bash',
+                args: { command: 'echo hi' },
+            },
             1000,
         );
         const first = projector.appendToolOutput('c1', 'he');
@@ -265,16 +289,21 @@ describe('Projector', () => {
             1000,
         );
         expect(done?.type === 'tool' && done.status).toBe('done');
-        expect(done?.type === 'tool' && typeof done.data.result === 'string' && done.data.result.includes('hello')).toBe(true);
+        expect(
+            done?.type === 'tool' && typeof done.data.result === 'string' && done.data.result.includes('hello'),
+        ).toBe(true);
         // 完成后再追加不会改到已收尾的条目
         expect(projector.appendToolOutput('c1', 'x')).toBeUndefined();
     });
 
     it('appendToolOutput：输出先于 tool.started 到达时先缓存，tool.started 时补上', () => {
-        const projector = new Projector(AUTHOR, 1);
+        const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         expect(projector.appendToolOutput('c1', 'early ')).toBeUndefined();
-        const ops = projector.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
+        const ops = projector.apply(
+            { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' },
+            1000,
+        );
         const tool = ops.filter((item) => item.type === 'tool').at(-1);
         expect(tool?.type === 'tool' && tool.data.result).toBe('early ');
         // 补上后继续追加是追加在它后面（不是覆盖）

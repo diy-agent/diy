@@ -13,13 +13,13 @@ function dayFileRe(ext: string): RegExp {
     return new RegExp(`^(\\d{4}-\\d{2}-\\d{2})\\.${ext}(?:\\.(\\d+))?$`);
 }
 
-function pad(value: number, width = 2): string {
+function pad(value: number, width: number): string {
     return String(value).padStart(width, '0');
 }
 
 /** 本地日期键 `YYYY-MM-DD`（文件名与按天清理共用同一把尺子） */
 export function dayKey(date: Date): string {
-    return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -65,7 +65,7 @@ export async function rotateFiles(file: string, maxFiles: number): Promise<void>
  * 按天清理：只留最近 `keepDays` 天（含 `today`）的日志组（当前文件 + 它的 `.N` 历史一起删）。
  * 文件名只当提示（与库内 `at` 不比对）—— 这里是清理，不是数据校验。
  */
-export async function pruneDays(dir: string, keepDays: number, today: string, ext = 'log'): Promise<void> {
+export async function pruneDays(dir: string, keepDays: number, today: string, ext: string): Promise<void> {
     if (keepDays <= 0) return;
     const [year, month, day] = today.split('-').map(Number);
     const cutoff = dayKey(new Date(year, month - 1, day - (keepDays - 1)));

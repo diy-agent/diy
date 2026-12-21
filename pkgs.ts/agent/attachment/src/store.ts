@@ -65,9 +65,9 @@ export interface BlobStoreOptions {
     /** 随机源（批次后缀；测试注入） */
     readonly random?: () => string;
     /** 单文件上限（字节） */
-    readonly maxBytes?: number;
+    readonly maxBytes: number;
     /** linked 文件算 sha256 的上限（字节） */
-    readonly hashLimit?: number;
+    readonly hashLimit: number;
 }
 
 /** 写入字节的入参 */
@@ -134,20 +134,20 @@ export interface BlobStore {
 }
 
 /** 两位补零 */
-function pad(value: number, width = 2): string {
+function pad(value: number, width: number): string {
     return String(value).padStart(width, '0');
 }
 
 /** 本地时区的 `YYYY-MM-DD`（与 diy 其它落盘时刻一致：本地时间 + 人可读） */
 function localDay(at: number): string {
     const date = new Date(at);
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`;
 }
 
 /** 本地时区的 `HHMMSS` */
 function localStamp(at: number): string {
     const date = new Date(at);
-    return `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    return `${pad(date.getHours(), 2)}${pad(date.getMinutes(), 2)}${pad(date.getSeconds(), 2)}`;
 }
 
 /** 从 mime 与显式声明推附件类别 */
@@ -196,8 +196,8 @@ export function createBlobStore(options: BlobStoreOptions): BlobStore {
     const root = resolve(options.root);
     const clock = options.clock ?? Date.now;
     const random = options.random ?? (() => randomBytes(4).toString('hex'));
-    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    const hashLimit = options.hashLimit ?? DEFAULT_HASH_LIMIT;
+    const maxBytes = options.maxBytes;
+    const hashLimit = options.hashLimit;
     if (maxBytes <= 0) {
         throw new AttachmentError('attachment/invalid-options', 'maxBytes 必须为正', String(maxBytes));
     }
@@ -432,7 +432,7 @@ export function createBlobStore(options: BlobStoreOptions): BlobStore {
             return readByRelPath(ref.relPath, ref.sha256);
         },
 
-        async readHead(ref, limit = 64) {
+        async readHead(ref, limit: number) {
             const absolute = resolveInRoot(root, ref.relPath);
             const handle = await open(absolute, 'r');
             try {

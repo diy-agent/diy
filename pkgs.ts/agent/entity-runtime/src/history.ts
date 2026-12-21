@@ -17,22 +17,11 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
-import {
-    extractItemText,
-    extractSessionText,
-    sessionMessageRole,
-    toolOutputPreview,
-} from './history-text.js';
+import { extractItemText, extractSessionText, sessionMessageRole, toolOutputPreview } from './history-text.js';
 
 // ─── 类型 ────────────────────────────────────────────────
 
-export type HistoryScope =
-    | 'conversation'
-    | 'decision'
-    | 'execution'
-    | 'work'
-    | 'artifact'
-    | 'memory';
+export type HistoryScope = 'conversation' | 'decision' | 'execution' | 'work' | 'artifact' | 'memory';
 
 export type HistorySource = 'chat' | 'session' | 'journal' | 'work' | 'artifact';
 
@@ -181,9 +170,7 @@ function ceilLimit(value: number | undefined, fallback: number, max: number): nu
 }
 
 function tableExists(db: DatabaseSync, name: string): boolean {
-    return (
-        db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined
-    );
+    return db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 }
 
 function columnsOf(db: DatabaseSync, table: string): Set<string> {
@@ -252,10 +239,17 @@ function decodeCursor(raw: string | undefined): HistoryCursor | undefined {
 }
 
 function queryFingerprint(kind: string, payload: unknown): string {
-    return createHash('sha1').update(JSON.stringify([kind, payload])).digest('hex').slice(0, 16);
+    return createHash('sha1')
+        .update(JSON.stringify([kind, payload]))
+        .digest('hex')
+        .slice(0, 16);
 }
 
-function checkCursor(input: { cursor?: string } | undefined, kind: HistoryCursor['kind'], fingerprint: string): HistoryCursor | undefined {
+function checkCursor(
+    input: { cursor?: string } | undefined,
+    kind: HistoryCursor['kind'],
+    fingerprint: string,
+): HistoryCursor | undefined {
     const cursor = decodeCursor(input?.cursor);
     if (cursor === undefined) return undefined;
     if (cursor.kind !== kind || cursor.q !== fingerprint) {
@@ -277,8 +271,7 @@ function checkCursor(input: { cursor?: string } | undefined, kind: HistoryCursor
  */
 export function reindexHistorySearch(db: DatabaseSync): { chat: number; session: number; journal: number } {
     const out = { chat: 0, session: 0, journal: 0 };
-    const hasSearchText = (table: string): boolean =>
-        tableExists(db, table) && columnsOf(db, table).has('search_text');
+    const hasSearchText = (table: string): boolean => tableExists(db, table) && columnsOf(db, table).has('search_text');
     const update = (table: string, rawColumn: string, toText: (raw: unknown) => string): number => {
         if (!hasSearchText(table)) return 0;
         const rows = db
@@ -305,7 +298,9 @@ export function reindexHistorySearch(db: DatabaseSync): { chat: number; session:
         const parsed = parseJson(raw);
         return extractSessionText(parsed ?? raw, true);
     });
-    out.journal = update('work_journal', 'text', (raw) => extractItemText({ type: 'chat', data: { text: raw ?? '' } }, true));
+    out.journal = update('work_journal', 'text', (raw) =>
+        extractItemText({ type: 'chat', data: { text: raw ?? '' } }, true),
+    );
     return out;
 }
 
@@ -313,11 +308,17 @@ export function reindexHistorySearch(db: DatabaseSync): { chat: number; session:
 
 const ALL_SOURCES = ['chat', 'session', 'journal', 'work', 'artifact'] as const;
 
-function indexStateOf(db: DatabaseSync): { indexStatus: Record<string, string>; searchedThrough: Record<string, number | null> } {
+function indexStateOf(db: DatabaseSync): {
+    indexStatus: Record<string, string>;
+    searchedThrough: Record<string, number | null>;
+} {
     const indexStatus: Record<string, string> = {};
     const searchedThrough: Record<string, number | null> = {};
     if (tableExists(db, 'agent_history_index_state')) {
-        for (const row of db.prepare('SELECT source, state FROM agent_history_index_state').all() as Array<{ source: string; state: string }>) {
+        for (const row of db.prepare('SELECT source, state FROM agent_history_index_state').all() as Array<{
+            source: string;
+            state: string;
+        }>) {
             indexStatus[row.source] = row.state;
         }
     }
@@ -332,11 +333,16 @@ function indexStateOf(db: DatabaseSync): { indexStatus: Record<string, string>; 
     return { indexStatus, searchedThrough };
 }
 
-function coverageOf(db: DatabaseSync, queried: string[], snapshotAt: number, missing: string[] = []): HistoryCoverage {
+function coverageOf(db: DatabaseSync, queried: string[], snapshotAt: number, missing: string[]): HistoryCoverage {
     // 可用源由各 Source Adapter 自己回答（新来源注册进 HISTORY_SOURCE_ADAPTERS 就自动进 coverage）
-    const available = HISTORY_SOURCE_ADAPTERS.filter((adapter) => adapter.available(db)).map((adapter) => adapter.source);
+    const available = HISTORY_SOURCE_ADAPTERS.filter((adapter) => adapter.available(db)).map(
+        (adapter) => adapter.source,
+    );
     const { indexStatus, searchedThrough } = indexStateOf(db);
-    const missingSet = new Set([...missing, ...queried.filter((s) => !available.includes(s as (typeof ALL_SOURCES)[number]))]);
+    const missingSet = new Set([
+        ...missing,
+        ...queried.filter((s) => !available.includes(s as (typeof ALL_SOURCES)[number])),
+    ]);
     const complete = missingSet.size === 0 && queried.every((s) => (indexStatus[s] ?? 'indexed') === 'indexed');
     return {
         sourcesQueried: queried,
@@ -364,7 +370,11 @@ const RANK = {
     chat: 7,
 } as const;
 
-function beforeCond(rank: number, cursor: HistoryCursor | undefined, alias: string): { sql: string; params: SQLInputValue[] } {
+function beforeCond(
+    rank: number,
+    cursor: HistoryCursor | undefined,
+    alias: string,
+): { sql: string; params: SQLInputValue[] } {
     if (cursor === undefined || cursor.at === undefined || cursor.rank === undefined || cursor.seq === undefined) {
         return { sql: '', params: [] };
     }
@@ -462,7 +472,11 @@ export interface HistoryOverviewBudget {
     usedChars: number;
 }
 
-function overviewBudgetOf(items: HistoryOverviewItem[], limit: number, input: HistoryOverviewInput): HistoryOverviewBudget {
+function overviewBudgetOf(
+    items: HistoryOverviewItem[],
+    limit: number,
+    input: HistoryOverviewInput,
+): HistoryOverviewBudget {
     return {
         maxResults: limit,
         maxOutputChars: Math.max(500, Math.floor(input.budget?.maxOutputChars ?? 4000)),
@@ -497,7 +511,7 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
             nextCursor: null,
             hasMore: false,
             budget: overviewBudgetOf([], limit, input),
-            coverage: coverageOf(db, ['chat'], snapshotAt),
+            coverage: coverageOf(db, ['chat'], snapshotAt, []),
         };
     }
     const params: SQLInputValue[] = [id];
@@ -532,7 +546,12 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
             nextCursor: null,
             hasMore: false,
             budget: overviewBudgetOf([], limit, input),
-            coverage: coverageOf(db, ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])], snapshotAt),
+            coverage: coverageOf(
+                db,
+                ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])],
+                snapshotAt,
+                [],
+            ),
         };
     }
     const turns = page.map((g) => g.turn);
@@ -640,6 +659,7 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
             db,
             ['chat', ...(tableExists(db, 'agent_session_messages') ? ['session'] : [])],
             snapshotAt,
+            [],
         ),
     };
 }
@@ -700,10 +720,12 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
         const hasMore = rows.length > limit;
         return {
             items,
-            nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
+            nextCursor: hasMore
+                ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit })
+                : null,
             hasMore,
             budget: overviewBudgetOf(items, limit, input),
-            coverage: coverageOf(db, ['work'], snapshotAt),
+            coverage: coverageOf(db, ['work'], snapshotAt, []),
         };
     }
     // 工作单元目录：需求 + 批次统一按时间倒序混排（RFC §7.1：一行 = 一个工作单元，不拆两张表看）
@@ -739,7 +761,9 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
         }
         if (tableExists(db, 'work_batches')) {
             const rows = db
-                .prepare('SELECT task_id, id, title, requirements, status, created_at FROM work_batches WHERE task_id = ?')
+                .prepare(
+                    'SELECT task_id, id, title, requirements, status, created_at FROM work_batches WHERE task_id = ?',
+                )
                 .all(id) as Array<Record<string, unknown>>;
             for (const row of rows) {
                 const reqs = parseJson(row['requirements']);
@@ -778,13 +802,21 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
         const pageItems = page.map((u) => u.item);
         return {
             items: pageItems,
-            nextCursor: hasMore ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit }) : null,
+            nextCursor: hasMore
+                ? encodeCursor({ v: 1, kind: 'overview', q: fp, snapshotAt, offset: offset + limit })
+                : null,
             hasMore,
             budget: overviewBudgetOf(pageItems, limit, input),
-            coverage: coverageOf(db, ['work'], snapshotAt),
+            coverage: coverageOf(db, ['work'], snapshotAt, []),
         };
     }
-    return { items, nextCursor: null, hasMore: false, budget: overviewBudgetOf(items, limit, input), coverage: coverageOf(db, ['work'], snapshotAt) };
+    return {
+        items,
+        nextCursor: null,
+        hasMore: false,
+        budget: overviewBudgetOf(items, limit, input),
+        coverage: coverageOf(db, ['work'], snapshotAt, []),
+    };
 }
 
 export function historyOverview(db: DatabaseSync, input: HistoryOverviewInput): HistoryOverviewResult {
@@ -815,7 +847,8 @@ function mapTimelineKinds(kinds: string[] | undefined): string[] | null | undefi
         else if (k === 'assistant_message' || k === 'assistant') out.add('chat');
         else if (k === 'tool_call' || k === 'tool_result') out.add('tool');
         else if (k === 'summary') out.add('notice');
-        else if (k === 'decision' || k === 'review' || k === 'pitfall' || k === 'progress' || k === 'learn') out.add('');
+        else if (k === 'decision' || k === 'review' || k === 'pitfall' || k === 'progress' || k === 'learn')
+            out.add('');
     }
     out.delete('');
     return out.size === 0 ? null : [...out];
@@ -994,7 +1027,10 @@ function searchTimeline(
             source: 'chat',
             type: mapped,
             at,
-            title: type === 'tool' ? `工具 ${str(row['tool_name']) || 'tool'}` : titleOf(text, `${mapped} #${String(seq)}`),
+            title:
+                type === 'tool'
+                    ? `工具 ${str(row['tool_name']) || 'tool'}`
+                    : titleOf(text, `${mapped} #${String(seq)}`),
             snippet: snippetFor(text, input),
             contentLength: text.length,
             location: {
@@ -1023,7 +1059,8 @@ function searchSession(
 ): SearchDraft {
     const result: SearchDraft = { rows: [], queried: [], missing: [] };
     if (!tableExists(db, 'agent_session_messages')) {
-        if (scopes.has('conversation') || scopes.has('execution') || scopes.has('memory')) result.missing.push('session');
+        if (scopes.has('conversation') || scopes.has('execution') || scopes.has('memory'))
+            result.missing.push('session');
         return result;
     }
     const categories = new Set<HistoryScope>();
@@ -1112,7 +1149,8 @@ function searchSession(
     const catParts: string[] = [];
     if (categories.has('memory')) catParts.push("m.kind = 'note'");
     if (categories.has('conversation')) catParts.push(`${roleExpr} IN ('user','assistant')`);
-    if (categories.has('execution')) catParts.push(`(${roleExpr} = 'tool' OR (${roleExpr} = 'assistant' AND ${tcExpr}))`);
+    if (categories.has('execution'))
+        catParts.push(`(${roleExpr} = 'tool' OR (${roleExpr} = 'assistant' AND ${tcExpr}))`);
     if (catParts.length > 0) where.push(`(${catParts.join(' OR ')})`);
     if (input.filters?.batchId !== undefined || input.filters?.requirementId !== undefined) return result;
     const q = qCond('m', terms, 'agent_session_messages_fts');
@@ -1259,7 +1297,9 @@ function searchJournal(
         if (str(row['kind']) === 'decision') {
             if (tableExists(db, 'agent_history_relations')) {
                 const rel = db
-                    .prepare("SELECT from_ref FROM agent_history_relations WHERE to_ref = ? AND relation = 'supersedes' LIMIT 1")
+                    .prepare(
+                        "SELECT from_ref FROM agent_history_relations WHERE to_ref = ? AND relation = 'supersedes' LIMIT 1",
+                    )
                     .get(ref) as { from_ref?: string } | undefined;
                 if (typeof rel?.from_ref === 'string') supersededBy = rel.from_ref;
             }
@@ -1364,9 +1404,9 @@ function searchWork(
             params.push(input.filters.requirementId);
         }
         if (input.filters?.batchId !== undefined && hasBatch) {
-            const b = db.prepare('SELECT task_id, requirements FROM work_batches WHERE id = ?').get(input.filters.batchId) as
-                | { task_id?: string; requirements?: string }
-                | undefined;
+            const b = db
+                .prepare('SELECT task_id, requirements FROM work_batches WHERE id = ?')
+                .get(input.filters.batchId) as { task_id?: string; requirements?: string } | undefined;
             const reqs = parseJson(b?.requirements);
             if (Array.isArray(reqs) && reqs.length > 0 && typeof b?.task_id === 'string') {
                 where.push(`r.task_id = ? AND r.id IN (${reqs.map(() => '?').join(',')})`);
@@ -1387,7 +1427,14 @@ function searchWork(
             where.push('COALESCE(r.updated_at, r.created_at) <= ?');
             params.push(input.filters.time.to);
         }
-        if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(r.requirement,'') || ' ' || COALESCE(r.id,'') || ' #' || COALESCE(r.number,0)", params));
+        if (terms.length > 0)
+            where.push(
+                '1=1' +
+                    likeSql(
+                        "COALESCE(r.requirement,'') || ' ' || COALESCE(r.id,'') || ' #' || COALESCE(r.number,0)",
+                        params,
+                    ),
+            );
         const cur = beforeCondExpr(RANK.requirement, cursor, 'COALESCE(r.updated_at, r.created_at)', 'r.seq');
         withWhere(where, cur);
         params.push(...cur.params);
@@ -1443,7 +1490,11 @@ function searchWork(
         }
         if (terms.length > 0) {
             where.push(
-                '1=1' + likeSql("COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.accept,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.invariant,'') || ' ' || COALESCE(b.notes,'')", params),
+                '1=1' +
+                    likeSql(
+                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.accept,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.invariant,'') || ' ' || COALESCE(b.notes,'')",
+                        params,
+                    ),
             );
         }
         const cur = beforeCondExpr(RANK.batch, cursor, 'b.created_at', 'b.rowid');
@@ -1593,7 +1644,12 @@ function searchArtifact(
             evidenceLevel: 'E1',
             status: str(row['status']),
             relatedCount: 0,
-            _sort: { at: num(row['created_at']) ?? 0, rank: RANK.artifact, seq: num(row['rowid']) ?? 0, table: 'artifact' },
+            _sort: {
+                at: num(row['created_at']) ?? 0,
+                rank: RANK.artifact,
+                seq: num(row['rowid']) ?? 0,
+                table: 'artifact',
+            },
         });
     }
     return result;
@@ -1642,7 +1698,8 @@ export interface HistorySourceAdapter {
 }
 
 function adapterStatusOf(db: DatabaseSync, source: HistorySource): HistoryAdapterStatus {
-    if (!tableExists(db, 'agent_history_index_state')) return { state: 'indexed', indexedThrough: null, indexedAt: null };
+    if (!tableExists(db, 'agent_history_index_state'))
+        return { state: 'indexed', indexedThrough: null, indexedAt: null };
     const row = db
         .prepare('SELECT state, indexed_through, indexed_at FROM agent_history_index_state WHERE source = ?')
         .get(source) as { state?: string; indexed_through?: string | null; indexed_at?: number | null } | undefined;
@@ -1699,7 +1756,10 @@ export function historySearch(
 ): HistorySearchResult {
     const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, options.limitCap ?? 50);
     const scopes = new Set<HistoryScope>(input.scope !== undefined && input.scope.length > 0 ? input.scope : SCOPE_ALL);
-    const terms = (input.q ?? '').trim().split(/\s+/).filter((t) => t !== '');
+    const terms = (input.q ?? '')
+        .trim()
+        .split(/\s+/)
+        .filter((t) => t !== '');
     const order = input.order ?? 'time';
     const fp = queryFingerprint('search', {
         q: input.q ?? '',
@@ -1816,7 +1876,11 @@ export interface HistoryGetResult {
 const DEFAULT_GET_CHARS = 4000;
 const MAX_GET_CHARS = 16000;
 
-function sliceText(text: string, offset: number, maxChars: number): {
+function sliceText(
+    text: string,
+    offset: number,
+    maxChars: number,
+): {
     content: string;
     totalChars: number;
     returnedChars: number;
@@ -1847,7 +1911,10 @@ function readToolOutputFile(home: string | undefined, ref: string): string | und
     }
 }
 
-function describeRef(db: DatabaseSync, ref: string): {
+function describeRef(
+    db: DatabaseSync,
+    ref: string,
+): {
     title: string;
     at?: number;
     evidenceLevel?: HistoryRow['evidenceLevel'];
@@ -1859,32 +1926,79 @@ function describeRef(db: DatabaseSync, ref: string): {
             // ref 形如 history://<category>/chat/<chatId>/entry/<seq> ⇒ segments = [cat, 'chat', chatId, 'entry', seq]
             const chatId = p.segments[2] ?? '';
             const seq = Number(p.segments[4]);
-            const row = db.prepare('SELECT type, author_role, at, COALESCE(search_text,\'\') AS text FROM chat_entries WHERE seq = ? AND chat_id = ?').get(seq, chatId) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['type'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: str(row['type']) === 'tool' ? 'E0' : 'E1' };
+            const row = db
+                .prepare(
+                    "SELECT type, author_role, at, COALESCE(search_text,'') AS text FROM chat_entries WHERE seq = ? AND chat_id = ?",
+                )
+                .get(seq, chatId) as Record<string, unknown> | undefined;
+            if (row !== undefined)
+                return {
+                    title: titleOf(str(row['text']), `${str(row['type'])} #${String(seq)}`),
+                    at: num(row['at']),
+                    evidenceLevel: str(row['type']) === 'tool' ? 'E0' : 'E1',
+                };
         } else if (p.source === 'session') {
             const seq = Number(p.segments[4]);
-            const row = db.prepare('SELECT kind, at, COALESCE(search_text,\'\') AS text FROM agent_session_messages WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: str(row['kind']) === 'note' ? 'E3' : 'E1' };
+            const row = db
+                .prepare("SELECT kind, at, COALESCE(search_text,'') AS text FROM agent_session_messages WHERE seq = ?")
+                .get(seq) as Record<string, unknown> | undefined;
+            if (row !== undefined)
+                return {
+                    title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`),
+                    at: num(row['at']),
+                    evidenceLevel: str(row['kind']) === 'note' ? 'E3' : 'E1',
+                };
         } else if (p.source === 'journal') {
             const seq = Number(p.segments[3]);
-            const row = db.prepare('SELECT kind, at, text FROM work_journal WHERE seq = ?').get(seq) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`), at: num(row['at']), evidenceLevel: 'E2' };
+            const row = db.prepare('SELECT kind, at, text FROM work_journal WHERE seq = ?').get(seq) as
+                | Record<string, unknown>
+                | undefined;
+            if (row !== undefined)
+                return {
+                    title: titleOf(str(row['text']), `${str(row['kind'])} #${String(seq)}`),
+                    at: num(row['at']),
+                    evidenceLevel: 'E2',
+                };
         } else if (p.source === 'requirement') {
             const reqId = p.segments[3] ?? '';
             const taskId = p.segments[2] ?? '';
             const row = db
-                .prepare('SELECT requirement, number, status, updated_at FROM work_requirements WHERE task_id = ? AND id = ?')
+                .prepare(
+                    'SELECT requirement, number, status, updated_at FROM work_requirements WHERE task_id = ? AND id = ?',
+                )
                 .get(taskId, reqId) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: `#${str(row['number'])} ${titleOf(str(row['requirement']), '')}`, at: num(row['updated_at']), evidenceLevel: 'E2', status: str(row['status']) };
+            if (row !== undefined)
+                return {
+                    title: `#${str(row['number'])} ${titleOf(str(row['requirement']), '')}`,
+                    at: num(row['updated_at']),
+                    evidenceLevel: 'E2',
+                    status: str(row['status']),
+                };
         } else if (p.source === 'batch') {
             const taskId = p.segments[2] ?? '';
             const batchId = p.segments[3] ?? '';
-            const row = db.prepare('SELECT title, status, created_at FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: `批 ${batchId} ${str(row['title'])}`, at: num(row['created_at']), evidenceLevel: 'E2', status: str(row['status']) };
+            const row = db
+                .prepare('SELECT title, status, created_at FROM work_batches WHERE task_id = ? AND id = ?')
+                .get(taskId, batchId) as Record<string, unknown> | undefined;
+            if (row !== undefined)
+                return {
+                    title: `批 ${batchId} ${str(row['title'])}`,
+                    at: num(row['created_at']),
+                    evidenceLevel: 'E2',
+                    status: str(row['status']),
+                };
         } else if (p.source === 'artifact') {
             const id = p.segments[2] ?? '';
-            const row = db.prepare('SELECT url, title, label, status, created_at FROM work_artifacts WHERE id = ?').get(id) as Record<string, unknown> | undefined;
-            if (row !== undefined) return { title: str(row['title']) || str(row['label']) || str(row['url']), at: num(row['created_at']), evidenceLevel: 'E1', status: str(row['status']) };
+            const row = db
+                .prepare('SELECT url, title, label, status, created_at FROM work_artifacts WHERE id = ?')
+                .get(id) as Record<string, unknown> | undefined;
+            if (row !== undefined)
+                return {
+                    title: str(row['title']) || str(row['label']) || str(row['url']),
+                    at: num(row['created_at']),
+                    evidenceLevel: 'E1',
+                    status: str(row['status']),
+                };
         } else if (p.source === 'turn') {
             const chatId = p.segments[2] ?? '';
             const turn = Number(p.segments[3]);
@@ -1904,7 +2018,10 @@ export function historyGet(
     const ref = input.ref;
     const p = parseRef(ref);
     const offset = Math.max(0, Math.floor(input.range?.offset ?? input.offset ?? 0));
-    const maxChars = Math.min(MAX_GET_CHARS, Math.max(1, Math.floor(input.range?.maxChars ?? input.maxChars ?? DEFAULT_GET_CHARS)));
+    const maxChars = Math.min(
+        MAX_GET_CHARS,
+        Math.max(1, Math.floor(input.range?.maxChars ?? input.maxChars ?? DEFAULT_GET_CHARS)),
+    );
     const sliceBase = { ref, offset };
 
     if (p.source === 'chat') {
@@ -1912,7 +2029,9 @@ export function historyGet(
         const seq = Number(p.segments[4]);
         if (!Number.isFinite(seq)) throw new Error('history/ref-invalid：chat ref 需要 entry/<seq>');
         const row = db
-            .prepare('SELECT seq, chat_id, item, type, turn, turn_id, at, author_role, item_id FROM chat_entries WHERE chat_id = ? AND seq = ?')
+            .prepare(
+                'SELECT seq, chat_id, item, type, turn, turn_id, at, author_role, item_id FROM chat_entries WHERE chat_id = ? AND seq = ?',
+            )
             .get(chatId, seq) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const item = parseJson(row['item']);
@@ -1937,7 +2056,9 @@ export function historyGet(
             ...(typeof row['author_role'] === 'string' ? { role: row['author_role'] } : {}),
             ...sl,
             // outputRef.ref 是**可直接传给 history.get 的 history ref**（不是磁盘路径），bot 不拼路径
-            ...(toolOutputRef === undefined ? {} : { outputRef: { kind: 'tool-output', ref: toolOutputRef, itemSeq: seq } }),
+            ...(toolOutputRef === undefined
+                ? {}
+                : { outputRef: { kind: 'tool-output', ref: toolOutputRef, itemSeq: seq } }),
         };
     }
 
@@ -1971,7 +2092,13 @@ export function historyGet(
             ...sl,
             ...(outRef === undefined
                 ? {}
-                : { outputRef: { kind: 'tool-output', ref: buildRef('execution', 'tool-output', chatId, seq), itemSeq: seq } }),
+                : {
+                      outputRef: {
+                          kind: 'tool-output',
+                          ref: buildRef('execution', 'tool-output', chatId, seq),
+                          itemSeq: seq,
+                      },
+                  }),
         };
     }
 
@@ -1979,7 +2106,9 @@ export function historyGet(
         const botId = p.segments[2] ?? '';
         const seq = Number(p.segments[4]);
         const row = db
-            .prepare('SELECT seq, bot_id, at, turn, kind, retired_at, message, meta FROM agent_session_messages WHERE bot_id = ? AND seq = ?')
+            .prepare(
+                'SELECT seq, bot_id, at, turn, kind, retired_at, message, meta FROM agent_session_messages WHERE bot_id = ? AND seq = ?',
+            )
             .get(botId, seq) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const message = parseJson(row['message']);
@@ -2027,34 +2156,64 @@ export function historyGet(
                     'WHERE chat_id = ? AND turn = ? ORDER BY seq ASC',
             )
             .all(chatId, turn) as Array<Record<string, unknown>>;
-        const lines = rows.map((r) => `#${String(r['seq'])} [${str(r['type'])}${str(r['author_role']) ? '/' + str(r['author_role']) : ''}] ${str(r['text'])}`);
+        const lines = rows.map(
+            (r) =>
+                `#${String(r['seq'])} [${str(r['type'])}${str(r['author_role']) ? '/' + str(r['author_role']) : ''}] ${str(r['text'])}`,
+        );
         const text = lines.join('\n');
         const sl = sliceText(text, offset, maxChars);
-        return { ...sliceBase, category: 'work', source: 'turn', at: rows[0] === undefined ? 0 : num(rows[0]['at']) ?? 0, turn, kind: 'turn', ...sl };
+        return {
+            ...sliceBase,
+            category: 'work',
+            source: 'turn',
+            at: rows[0] === undefined ? 0 : (num(rows[0]['at']) ?? 0),
+            turn,
+            kind: 'turn',
+            ...sl,
+        };
     }
 
     if (p.source === 'requirement') {
         const taskId = p.segments[2] ?? '';
         const reqId = p.segments[3] ?? '';
         const row = db
-            .prepare('SELECT task_id, id, number, status, requirement, created_at, updated_at FROM work_requirements WHERE task_id = ? AND id = ?')
+            .prepare(
+                'SELECT task_id, id, number, status, requirement, created_at, updated_at FROM work_requirements WHERE task_id = ? AND id = ?',
+            )
             .get(taskId, reqId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const text = `#${String(row['number'])} [${str(row['status'])}]\n${str(row['requirement'])}`;
         const sl = sliceText(text, offset, maxChars);
-        return { ...sliceBase, category: 'work', source: 'requirement', at: num(row['updated_at']) ?? num(row['created_at']) ?? 0, kind: 'requirement', ...sl };
+        return {
+            ...sliceBase,
+            category: 'work',
+            source: 'requirement',
+            at: num(row['updated_at']) ?? num(row['created_at']) ?? 0,
+            kind: 'requirement',
+            ...sl,
+        };
     }
 
     if (p.source === 'batch') {
         const taskId = p.segments[2] ?? '';
         const batchId = p.segments[3] ?? '';
         const row = db
-            .prepare('SELECT task_id, id, title, plan, memo, status, accept, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?')
+            .prepare(
+                'SELECT task_id, id, title, plan, memo, status, accept, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?',
+            )
             .get(taskId, batchId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
-        const text = `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}\n\n${str(row['memo'])}`.trim();
+        const text =
+            `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}\n\n${str(row['memo'])}`.trim();
         const sl = sliceText(text, offset, maxChars);
-        return { ...sliceBase, category: 'work', source: 'batch', at: num(row['created_at']) ?? 0, kind: 'batch', ...sl };
+        return {
+            ...sliceBase,
+            category: 'work',
+            source: 'batch',
+            at: num(row['created_at']) ?? 0,
+            kind: 'batch',
+            ...sl,
+        };
     }
 
     if (p.source === 'task') {
@@ -2071,12 +2230,21 @@ export function historyGet(
     if (p.source === 'artifact') {
         const id = p.segments[2] ?? '';
         const row = db
-            .prepare('SELECT id, chat_id, requirement_id, kind, url, label, title, status, created_at FROM work_artifacts WHERE id = ?')
+            .prepare(
+                'SELECT id, chat_id, requirement_id, kind, url, label, title, status, created_at FROM work_artifacts WHERE id = ?',
+            )
             .get(id) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const text = `[${str(row['kind'])}] ${str(row['title']) || str(row['label'])}\n${str(row['url'])}`.trim();
         const sl = sliceText(text, offset, maxChars);
-        return { ...sliceBase, category: 'artifact', source: 'artifact', at: num(row['created_at']) ?? 0, kind: 'artifact', ...sl };
+        return {
+            ...sliceBase,
+            category: 'artifact',
+            source: 'artifact',
+            at: num(row['created_at']) ?? 0,
+            kind: 'artifact',
+            ...sl,
+        };
     }
 
     throw new Error(`history/ref-invalid：不认识的 ref ${ref}`);
@@ -2147,7 +2315,9 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
     // 1) 显式 / 迁移种下的关系图
     if (tableExists(db, 'agent_history_relations')) {
         const rows = db
-            .prepare('SELECT from_ref, relation, to_ref FROM agent_history_relations WHERE from_ref = ? OR to_ref = ? LIMIT ?')
+            .prepare(
+                'SELECT from_ref, relation, to_ref FROM agent_history_relations WHERE from_ref = ? OR to_ref = ? LIMIT ?',
+            )
             .all(input.ref, input.ref, limit * 2) as Array<{ from_ref: string; relation: string; to_ref: string }>;
         for (const row of rows) {
             if (row.from_ref === input.ref) {
@@ -2163,15 +2333,17 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
     if (p.source === 'journal') {
         const chatId = p.segments[2] ?? '';
         const seq = Number(p.segments[3]);
-        const row = db.prepare('SELECT requirement FROM work_journal WHERE seq = ? AND chat_id = ?').get(seq, chatId) as
-            | { requirement?: string | null }
-            | undefined;
+        const row = db
+            .prepare('SELECT requirement FROM work_journal WHERE seq = ? AND chat_id = ?')
+            .get(seq, chatId) as { requirement?: string | null } | undefined;
         const req = row?.requirement;
         if (typeof req === 'string' && req !== '') {
             pushRef(buildRef('work', 'requirement', chatId, req), 'belongs_to');
             if (tableExists(db, 'work_batches')) {
                 const batches = db
-                    .prepare("SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ?")
+                    .prepare(
+                        'SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ?',
+                    )
                     .all(chatId, `%"${req}"%`) as Array<{ id: string }>;
                 for (const b of batches) pushRef(buildRef('work', 'batch', chatId, b.id), 'implemented_by');
             }
@@ -2193,16 +2365,18 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
         }
         if (tableExists(db, 'work_batches')) {
             const batches = db
-                .prepare('SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ? LIMIT ?')
+                .prepare(
+                    'SELECT id FROM work_batches WHERE task_id = ? AND json_valid(requirements) AND requirements LIKE ? LIMIT ?',
+                )
                 .all(taskId, `%"${reqId}"%`, limit) as Array<{ id: string }>;
             for (const b of batches) pushRef(buildRef('work', 'batch', taskId, b.id), 'implemented_by');
         }
     } else if (p.source === 'batch') {
         const taskId = p.segments[2] ?? '';
         const batchId = p.segments[3] ?? '';
-        const row = db.prepare('SELECT requirements FROM work_batches WHERE task_id = ? AND id = ?').get(taskId, batchId) as
-            | { requirements?: string }
-            | undefined;
+        const row = db
+            .prepare('SELECT requirements FROM work_batches WHERE task_id = ? AND id = ?')
+            .get(taskId, batchId) as { requirements?: string } | undefined;
         const list = parseJson(row?.requirements);
         if (Array.isArray(list)) {
             for (const reqId of list) {
@@ -2236,14 +2410,18 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
             const botId = p.segments[2] ?? '';
             const seq = Number(p.segments[4]);
             const row = db
-                .prepare('SELECT seq, turn, kind, message, COALESCE(search_text,\'\') AS text FROM agent_session_messages WHERE bot_id = ? AND seq = ?')
+                .prepare(
+                    "SELECT seq, turn, kind, message, COALESCE(search_text,'') AS text FROM agent_session_messages WHERE bot_id = ? AND seq = ?",
+                )
                 .get(botId, seq) as Record<string, unknown> | undefined;
             if (row !== undefined) {
                 const chatId = resolveReverseChatId(db, botId) ?? botId;
                 if (typeof row['turn'] === 'number') pushRef(buildRef('work', 'turn', chatId, row['turn']), 'part_of');
                 // 摘要 → 被折叠的原文（note 文本里带「轮 a–b」）
                 if (str(row['kind']) === 'note') {
-                    const m = /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(str(row['text'])) ?? /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(extractSessionText(parseJson(row['message'])));
+                    const m =
+                        /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(str(row['text'])) ??
+                        /轮\s*(\d+)\s*[–—\-~至]\s*(\d+)/.exec(extractSessionText(parseJson(row['message']), false));
                     if (m !== null) {
                         const from = Number(m[1]);
                         const to = Number(m[2]);
@@ -2255,7 +2433,16 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
                                 .all(botId, from, to, limit) as Array<{ seq: number }>;
                             for (const o of old) {
                                 const cat = p.category === 'memory' ? 'conversation' : p.category;
-                                pushRef(buildRef(cat === 'memory' ? 'conversation' : 'conversation', 'session', botId, 'msg', o.seq), 'summarized_from');
+                                pushRef(
+                                    buildRef(
+                                        cat === 'memory' ? 'conversation' : 'conversation',
+                                        'session',
+                                        botId,
+                                        'msg',
+                                        o.seq,
+                                    ),
+                                    'summarized_from',
+                                );
                             }
                         }
                     }
@@ -2269,7 +2456,9 @@ export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): Hi
             const botId = resolveBotIdOfChat(db, chatId);
             if (botId !== undefined) {
                 const first = db
-                    .prepare('SELECT seq FROM agent_session_messages WHERE bot_id = ? AND turn = ? ORDER BY seq ASC LIMIT 1')
+                    .prepare(
+                        'SELECT seq FROM agent_session_messages WHERE bot_id = ? AND turn = ? ORDER BY seq ASC LIMIT 1',
+                    )
                     .get(botId, turn) as { seq?: number } | undefined;
                 if (first?.seq !== undefined && allow('discussed_in')) {
                     // turn 单元本身是 overview 生成的（无独立表）：用第一条会话消息作「讨论」的指针
@@ -2382,11 +2571,7 @@ function envelopeTextOf(meta: Record<string, unknown>, prefix: string): string |
     return undefined;
 }
 
-function extractMessageParts(
-    raw: unknown,
-    meta: Record<string, unknown>,
-    include: Set<string>,
-): HistoryMessagePart[] {
+function extractMessageParts(raw: unknown, meta: Record<string, unknown>, include: Set<string>): HistoryMessagePart[] {
     const obj = asRecord(raw);
     const role = str(obj['role']) || 'other';
     const content = obj['content'];
@@ -3026,26 +3211,33 @@ export interface HistorySessionHistoryResult {
  * 走新的 `history.search`（`search_text` + FTS，不再 LIKE 原始 JSON），额外带上 `nextCursor` /
  * `hasMore` / `coverage`。按 seq 升序返回（旧行为）。
  */
-export function historySessionHistory(db: DatabaseSync, input: HistorySessionHistoryInput): HistorySessionHistoryResult {
+export function historySessionHistory(
+    db: DatabaseSync,
+    input: HistorySessionHistoryInput,
+): HistorySessionHistoryResult {
     const limit = ceilLimit(input.limit, 20, 100);
-    const res = historySearch(db, {
-        ...(input.q === undefined ? {} : { q: input.q }),
-        scope: ['conversation', 'execution', 'memory'],
-        filters: {
-            source: ['session'],
-            ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
-            ...(input.botId === undefined ? {} : { agentId: input.botId }),
-            ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
-            ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
-            ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
-            ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
-            ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+    const res = historySearch(
+        db,
+        {
+            ...(input.q === undefined ? {} : { q: input.q }),
+            scope: ['conversation', 'execution', 'memory'],
+            filters: {
+                source: ['session'],
+                ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
+                ...(input.botId === undefined ? {} : { agentId: input.botId }),
+                ...(input.turnFrom === undefined ? {} : { turnFrom: input.turnFrom }),
+                ...(input.turnTo === undefined ? {} : { turnTo: input.turnTo }),
+                ...(input.seqFrom === undefined ? {} : { seqFrom: input.seqFrom }),
+                ...(input.seqTo === undefined ? {} : { seqTo: input.seqTo }),
+                ...(input.includeRetired === undefined ? {} : { includeRetired: input.includeRetired }),
+            },
+            order: 'time',
+            limit,
+            // 旧接口没有字符预算（旧行为：limit 条都返回）—— 给个足够大的预算，不因 6 KB 默认值静默截断
+            budget: { maxResults: limit, maxOutputChars: 100000 },
         },
-        order: 'time',
-        limit,
-        // 旧接口没有字符预算（旧行为：limit 条都返回）—— 给个足够大的预算，不因 6 KB 默认值静默截断
-        budget: { maxResults: limit, maxOutputChars: 100000 },
-    }, { limitCap: 100 });
+        { limitCap: 100 },
+    );
     const items: HistorySessionHistoryItem[] = res.results.map((row) => ({
         seq: Number(row.location.seq ?? 0),
         at: row.at,
@@ -3062,7 +3254,9 @@ export function historySessionHistory(db: DatabaseSync, input: HistorySessionHis
 
 function resolveReverseChatId(db: DatabaseSync, botId: string): string | undefined {
     if (!tableExists(db, 'agent_bots')) return undefined;
-    const row = db.prepare('SELECT domain_id FROM agent_bots WHERE id = ?').get(botId) as { domain_id?: string | null } | undefined;
+    const row = db.prepare('SELECT domain_id FROM agent_bots WHERE id = ?').get(botId) as
+        | { domain_id?: string | null }
+        | undefined;
     return typeof row?.domain_id === 'string' ? row.domain_id : undefined;
 }
 

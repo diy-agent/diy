@@ -54,7 +54,14 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { jobDoneNotify, MAX_TAIL_BYTES, NOTIFY_TAIL_BYTES, tailOf, type RunLike, type TailResult } from './run-status.js';
+import {
+    jobDoneNotify,
+    MAX_TAIL_BYTES,
+    NOTIFY_TAIL_BYTES,
+    tailOf,
+    type RunLike,
+    type TailResult,
+} from './run-status.js';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 import { buildInvocation, detectShells, noShellHint, type ShellSpec } from '@diy-agent/tools';
 import { localISOString } from '@diy-agent/time';
@@ -163,7 +170,7 @@ export interface RunRegistryOptions {
     /** 组探活间隔（ms）；只在「根已退出、组里还有活口」期间跑，组空即停 */
     reapMs?: number;
     /** 内存表上限（缺省 `MAX_RUNS`；测试注入小值，避免真起数百个进程） */
-    maxRuns?: number;
+    maxRuns: number;
     /**
      * 表变了（新起一条 / 收口一条）时的回调 —— **只报「变了」，不带数据**。
      *
@@ -316,7 +323,7 @@ interface PendingExit {
  * Windows：没有进程组语义，退化成判**根进程**存活（`caps.jobAlive`；边界见那里）。
  * `EPERM` 也算活着：组里确实有进程，只是不归我们发信号。
  */
-export function groupAlive(pgid: number, caps: JobOsCaps = defaultJobCaps): boolean {
+export function groupAlive(pgid: number, caps: JobOsCaps): boolean {
     if (!Number.isInteger(pgid) || pgid <= 0) return false;
     return caps.jobAlive(pgid);
 }
@@ -373,7 +380,7 @@ export function defaultHome(env: NodeJS.ProcessEnv = process.env): string {
  * 即 `log/<module>/<用途|实体数据集合>`」。它同时宣告了本表的身份 ——
  * **运行产物**（日志），不是执行账；账本该在数据目录，而这里可整目录删。
  */
-export function runRoot(home: string = defaultHome()): string {
+export function runRoot(home: string): string {
     return join(home, 'log', 'job', 'runs');
 }
 
@@ -452,18 +459,18 @@ export class RunRegistry {
     private readonly caps: JobOsCaps;
     private readonly shells: () => ShellSpec[];
 
-    constructor(opts: RunRegistryOptions = {}) {
-        this.rootDir = opts.rootDir ?? runRoot();
+    constructor(opts: RunRegistryOptions) {
+        this.rootDir = opts.rootDir ?? runRoot(defaultHome());
         this.now = opts.now ?? Date.now;
         this.caps = opts.caps ?? defaultJobCaps;
         this.shells = opts.shells ?? detectShells;
         this.probeGroup = opts.probeGroup ?? ((pgid: number) => groupAlive(pgid, this.caps));
-        this.maxRuns = opts.maxRuns ?? MAX_RUNS;
+        this.maxRuns = opts.maxRuns;
         this.reapMs = opts.reapMs ?? 1000;
         this.notifier = opts.notifier;
         this.onChange = opts.onChange;
         // 垃圾回收不挡启动：自有 Promise，失败静默（见 `pruneOldDirs`）
-        void this.pruneOldDirs();
+        void this.pruneOldDirs(KEEP_DAYS);
     }
 
     /**
@@ -634,7 +641,7 @@ export class RunRegistry {
      * 一次启动做一次，不建定时器：这是垃圾回收，不是调度。删失败一律静默 ——
      * 目录可能是别的实例的，也可能正被读。
      */
-    async pruneOldDirs(keepDays = KEEP_DAYS): Promise<void> {
+    async pruneOldDirs(keepDays: number): Promise<void> {
         let names: string[];
         try {
             names = await readdir(this.rootDir);
@@ -759,14 +766,14 @@ export class RunRegistry {
      * `maxBytes` 让调用方按「整份预算扣掉自己的框架字节」来缩减 —— 名单里的默认值是
      * 「一条工具输出」的整份预算，但 `job output` 的文案还带一段头（命令 / 目录 / 路径）。
      */
-    async tail(id: string, lines = 40, maxBytes?: number): Promise<TailResult | undefined> {
+    async tail(id: string, lines: number, maxBytes: number): Promise<TailResult | undefined> {
         const info = this.runs.get(id);
         if (!info) return undefined;
         return tailOf(await this.readLogTail(info.logPath), lines, maxBytes);
     }
 
     /** 内存里的优先；没有就回磁盘（失联 run 的输出仍然可读）。 */
-    async tailAny(id: string, lines = 40, maxBytes?: number): Promise<TailResult | undefined> {
+    async tailAny(id: string, lines: number, maxBytes: number): Promise<TailResult | undefined> {
         const info = this.runs.get(id);
         if (info !== undefined) return this.tail(id, lines, maxBytes);
         const persisted = await this.getPersisted(id);
@@ -846,7 +853,7 @@ export class RunRegistry {
      *
      * 返回本应收掉的 run 条数（`0` = 本来就没在跑）。
      */
-    async shutdown(opts: { graceMs?: number } = {}): Promise<number> {
+    async shutdown(opts: { graceMs: number }): Promise<number> {
         const targets = [...this.runs.values()].filter((r) => r.state === 'running');
         if (targets.length === 0) return 0;
         if (!this.caps.gracefulSignals) {
@@ -859,7 +866,7 @@ export class RunRegistry {
             await this.awaitSettled(targets, 500);
             return targets.length;
         }
-        const graceMs = opts.graceMs ?? KILL_GRACE_MS;
+        const graceMs = opts.graceMs;
         for (const info of targets) {
             if (info.pid === undefined) continue;
             this.killedByUs.add(info.id);
@@ -1242,10 +1249,7 @@ export class RunRegistry {
         info.notified = true;
         try {
             // 通知是插话，不是取全文：字节上限单独一份（`NOTIFY_TAIL_BYTES`），别跟着工具预算涨
-            const notify = jobDoneNotify(
-                info,
-                tailOf(await this.readLogTail(info.logPath), 20, NOTIFY_TAIL_BYTES),
-            );
+            const notify = jobDoneNotify(info, tailOf(await this.readLogTail(info.logPath), 20, NOTIFY_TAIL_BYTES), 20);
             // 宿主说 false = 没人接（房间已删 / 成员已退）：落成 `delivered:false`，界面据此标出来
             info.delivered = this.notifier({ taskUri, text: notify.text ?? '', notify, run: { ...info } }) !== false;
             if (!info.delivered) console.warn('[run] 结束通知无人接收', info.id, taskUri);

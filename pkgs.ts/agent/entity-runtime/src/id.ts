@@ -21,7 +21,7 @@ let seq = 0;
  *
  * `now` 可注入：测试要对「同一毫秒」的单调性下断言，不能靠等时钟。
  */
-export function newEntityId(now: number = Date.now()): string {
+export function newEntityId(now: number): string {
     const ms = Math.max(now, lastMs);
     if (ms === lastMs) {
         seq = (seq + 1) & 0xfff;

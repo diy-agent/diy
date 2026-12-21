@@ -81,7 +81,7 @@ export function createAguiEventLog(options: AguiEventLogOptions = {}): AguiEvent
             if (entry.events.length > maxEvents) entry.events.splice(0, entry.events.length - maxEvents);
             return withSeq;
         },
-        since(threadId, fromSeq = 0) {
+        since(threadId, fromSeq: number) {
             const entry = threads.get(threadId);
             if (entry === undefined) return [];
             return entry.events.filter((event) => (aguiSeqOf(event) ?? 0) > fromSeq);

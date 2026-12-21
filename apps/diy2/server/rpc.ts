@@ -74,8 +74,8 @@ export interface RpcSocketOptions {
     hasChat: (chatId: string) => boolean;
     /** 宿主在这里挂自己的 RPC 面（命令面：chats / bots / chat / …） */
     bind?: (server: ChannelServerBinding) => void;
-    /** 缺省 `/rpc` */
-    path?: string;
+    /** RPC 路径（组合根传 `/rpc`） */
+    path: string;
 }
 
 export interface RpcSocket {
@@ -127,7 +127,7 @@ function chatFrames(chatId: string, signal: AbortSignal, attach: Attach): AsyncG
 }
 
 export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
-    const path = options.path ?? RPC_PATH;
+    const path = options.path;
     const wss = new WebSocketServer({ noServer: true });
     const conns = new Map<WebSocket, ConnState>();
     let seq = 0;

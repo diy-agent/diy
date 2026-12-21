@@ -87,7 +87,7 @@ export function displayNameOf(file: { name: string; webkitRelativePath?: string 
     return relative !== undefined && relative !== '' ? relative : file.name;
 }
 
-export function limitMessage(total: number, limit: number = MAX_PENDING_ATTACHMENTS): string {
+export function limitMessage(total: number, limit: number): string {
     return total > limit
         ? `这次有 ${total} 个文件，一次最多发 ${limit} 个（先发这些，剩下的再拖一次）`
         : `一次最多 ${limit} 个附件`;
@@ -129,7 +129,7 @@ export function useComposerAttachments(options: ComposerAttachmentsOptions): Com
                 const upload = async (): Promise<void> => {
                     for (const file of files) {
                         if (items.length + added.length >= MAX_PENDING_ATTACHMENTS) {
-                            setError(limitMessage(files.length));
+                            setError(limitMessage(files.length, MAX_PENDING_ATTACHMENTS));
                             break;
                         }
                         const bytes = new Uint8Array(await file.arrayBuffer());

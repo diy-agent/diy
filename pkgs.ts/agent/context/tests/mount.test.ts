@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+    DEFAULT_PRESENTATION_STRATEGY,
     childPathOf,
     createContextSession,
     createMountLayer,
@@ -129,6 +130,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         layer.register('skill', { entries: () => [{ key: 'demo', read: () => text }] });
 
         const session = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [{ key: 'diy', provide: () => 'diy2' }, layer.provider],
             schema,
             units,
@@ -159,6 +161,7 @@ describe('M5 动态单元进 vars：挂载 / 改值 / 卸载落 null', () => {
         const layer = createMountLayer({ initial: ['skill:demo'] });
         layer.register('skill', { entries: () => [{ key: 'demo', read: () => '预挂正文' }] });
         const session = createContextSession({
+            presentation: DEFAULT_PRESENTATION_STRATEGY,
             providers: [{ key: 'diy', provide: () => 'diy2' }, layer.provider],
             schema,
             units,

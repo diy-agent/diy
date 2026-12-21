@@ -45,7 +45,7 @@ export function toolOutputPreview(data: Record<string, unknown>): string {
 }
 
 /** 一条房间条目（`chat_entries.item`）→ 可读正文；`forIndex` 时截到 SEARCH_TEXT_CAP、更保守取预览 */
-export function extractItemText(item: unknown, forIndex = false): string {
+export function extractItemText(item: unknown, forIndex: boolean): string {
     const obj = asRecord(item);
     const type = str(obj['type']);
     const data = asRecord(obj['data']);
@@ -71,7 +71,7 @@ export function extractItemText(item: unknown, forIndex = false): string {
 }
 
 /** 一条会话消息（`agent_session_messages.message` JSON）→ 可读正文（同 sessionMessageText 口径） */
-export function extractSessionText(message: unknown, forIndex = false): string {
+export function extractSessionText(message: unknown, forIndex: boolean): string {
     if (typeof message === 'string') return forIndex ? capSearchText(message) : message;
     const obj = asRecord(message);
     const content = obj['content'];
@@ -86,18 +86,17 @@ export function extractSessionText(message: unknown, forIndex = false): string {
             out.push(part['text']);
         } else if (kind === 'tool-call') {
             const name = str(part['toolName']) || 'tool';
-            const args = part['args'] === undefined && part['input'] === undefined
-                ? ''
-                : safeJson(part['args'] ?? part['input']).slice(0, forIndex ? 200 : 2000);
+            const args =
+                part['args'] === undefined && part['input'] === undefined
+                    ? ''
+                    : safeJson(part['args'] ?? part['input']).slice(0, forIndex ? 200 : 2000);
             out.push(`→ ${name} ${args}`.trim());
         } else if (kind === 'tool-result') {
             const output = asRecord(part['output']);
             let value = '';
             if (str(output['type']) === 'text' && typeof output['value'] === 'string') value = output['value'];
             else if (str(output['type']) === 'content' && Array.isArray(output['value'])) {
-                value = (output['value'] as unknown[])
-                    .map((block) => str(asRecord(block)['text']))
-                    .join('\n');
+                value = (output['value'] as unknown[]).map((block) => str(asRecord(block)['text'])).join('\n');
             } else if (output['value'] !== undefined) value = safeJson(output['value']);
             const name = str(part['toolName']) || 'tool';
             out.push(`[${name}] ${value}`);

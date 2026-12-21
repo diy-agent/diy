@@ -27,13 +27,18 @@ import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
-import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
+import {
+    buildChatTools,
+    chatToolsStopWhen,
+    DEFAULT_BASH_TIMEOUT_MS,
+    DEFAULT_RUN_CODE_TIMEOUT_MS,
+} from '@diy-agent/chat-tools';
 import { buildWorkTools } from '@diy-agent/work-tools';
 import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
 import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
 import type { LoopPolicy } from '@diy-agent/orchestrator';
 import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from './loop-modes';
-import { createRpcSocket, type RpcStreamInfo } from './rpc';
+import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from './rpc';
 import type { RecentSpanEntry } from './span-ring';
 import { configureSlowLog, startLoopLag, timed, type LoopLagMonitor } from './loop-lag';
 import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
@@ -55,14 +60,26 @@ import {
 import { listExportStatuses } from './export-guard';
 import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
 import { restartStats } from './boot-history';
-import { recentSpansFromDisk } from './trace-disk';
+import {
+    DEFAULT_FILES,
+    DEFAULT_LIMIT,
+    DEFAULT_MAX_BYTES as TRACE_DISK_MAX_BYTES,
+    recentSpansFromDisk,
+} from './trace-disk';
 import { readRawRequest } from './raw-request-log';
 import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { readCostAnalysis } from './cost-analysis';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
-import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
+import {
+    createMaintenanceScheduler,
+    DEFAULT_BUSY_BUDGET_MS,
+    DEFAULT_DEFER_LIMIT,
+    DEFAULT_DEFER_MS,
+    DEFAULT_KEEP_RUNS,
+    type MaintenanceScheduler,
+} from './maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
 import { maintenanceStatsFromTasks } from './maintenance-stats';
 import { runRetentionSweepInWorker } from './maintenance-worker';
@@ -71,11 +88,7 @@ import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
 import { createDbReader } from './db-read';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
-import {
-    CONTEXT_CHAOS_PRESETS,
-    isContextFaultLine,
-    type ContextChaos,
-} from './context-chaos';
+import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
 import { APP_ID, type Diy2Config } from './config';
 import { buildIdentityOf } from './version';
@@ -103,7 +116,13 @@ import {
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
-import { ARTIFACT_KINDS, batchesContextText, sourceQuotesOf, requirementBoard, withSourceQuotes } from '@diy-agent/work';
+import {
+    ARTIFACT_KINDS,
+    batchesContextText,
+    sourceQuotesOf,
+    requirementBoard,
+    withSourceQuotes,
+} from '@diy-agent/work';
 import type { BotRuntimeDeps, ChatToolsOptions } from '@diy-agent/entity-runtime';
 import type { ToolSet } from 'ai';
 import {
@@ -114,13 +133,22 @@ import {
     createTypedClient,
     type HandlersOf,
 } from '@diy-agent/rpc';
-import { createBlobStore, parseAttachmentRef, parseAttachmentRefs } from '@diy-agent/attachment';
+import {
+    createBlobStore,
+    DEFAULT_HASH_LIMIT,
+    DEFAULT_MAX_BYTES,
+    parseAttachmentRef,
+    parseAttachmentRefs,
+} from '@diy-agent/attachment';
 import { apiHelpOf, defaultCodeRuntime, type ApiHelpItem } from '@diy-agent/code-runtime';
 import { API_DOMAIN_DESC, METHOD_DESC, diy2Api } from '@diy-agent/protocol';
 import { createCompactUiRpc } from '@diy-agent/compaction';
+import { MAX_TAIL_BYTES } from '@diy-agent/jobs';
 import { uiRpcMountOf, withUiRpcs } from '@diy-agent/rpc';
 import type { UiRpcPiece } from '@diy-agent/rpc';
 import {
+    DEFAULT_INTERVAL_MS,
+    SOURCE_URL,
     refreshSnapshot as pullModelsSnapshot,
     runtimeSnapshotAge,
     startSnapshotRefresh,
@@ -295,9 +323,7 @@ function botScopedApi(baseApi: unknown, botId: string): unknown {
     return new Proxy(baseApi as object, {
         get(target, prop, receiver) {
             const value: unknown = Reflect.get(target, prop, receiver);
-            return prop === 'chat' && typeof value === 'object' && value !== null
-                ? wrapChat(value as object)
-                : value;
+            return prop === 'chat' && typeof value === 'object' && value !== null ? wrapChat(value as object) : value;
         },
     });
 }
@@ -922,7 +948,7 @@ function botOf(spec: Chat): BotRuntime {
                     sendAsBot({ chatId: toBotId, text, sourceBotId: fromBotId }),
             },
             ...(config.maxSteps === undefined ? {} : { maxSteps: config.maxSteps }),
-            ...(config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: config.bashTimeoutMs }),
+            bashTimeoutMs: config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
         };
         actor = new BotRuntime(deps);
         bots.set(spec.id, actor);
@@ -1489,7 +1515,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     rssBytes: process.memoryUsage().rss,
                     slowest: slowestSpansOf(500),
                     // 启动风暴（u?）：最近 10 分钟被拉起几次 —— 只有启动史答得出来（见 ./boot-history）
-                    restarts: await restartStats(config.home),
+                    restarts: await restartStats(config.home, Date.now()),
                     // 系统维护任务耗时（见 ./maintenance-stats，从调度器 lastRun/recentRuns 派生）
                     maintenance: maintenanceStatsFromTasks(
                         maintenanceScheduler?.list() ?? [],
@@ -1526,7 +1552,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                     return;
                 }
                 const parts: string[] = [];
-                for (const row of store.botMessagesOf(botId)) {
+                for (const row of store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)) {
                     if (row.turn !== turn) continue;
                     const content = (row.message as { content?: unknown } | null)?.content;
                     if (!Array.isArray(content)) continue;
@@ -1590,7 +1616,8 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             }
             const limitRaw = url.searchParams.get('limit');
             const parsed = limitRaw === null ? undefined : Number.parseInt(limitRaw, 10);
-            const limit = parsed === undefined || Number.isNaN(parsed) ? undefined : Math.max(1, Math.min(parsed, 2000));
+            const limit =
+                parsed === undefined || Number.isNaN(parsed) ? undefined : Math.max(1, Math.min(parsed, 2000));
             json(res, 200, {
                 requests: readTurnRequests(store.db, { chatId: chat, ...(limit === undefined ? {} : { limit }) }),
             });
@@ -1790,12 +1817,9 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 // 数据体积（u56）：与 /api/health 吃同一份 15 秒缓存
                 footprint: footprintOf(config.home),
                 // 启动风暴：与 /api/health 同源（同一个窗口、同一份阈值）
-                restarts: await restartStats(config.home),
+                restarts: await restartStats(config.home, Date.now()),
                 // 系统维护任务耗时（见 ./maintenance-stats）
-                maintenance: maintenanceStatsFromTasks(
-                    maintenanceScheduler?.list() ?? [],
-                    WORKER_MAINTENANCE_JOB_IDS,
-                ),
+                maintenance: maintenanceStatsFromTasks(maintenanceScheduler?.list() ?? [], WORKER_MAINTENANCE_JOB_IDS),
             });
             res.writeHead(200, {
                 'content-type': 'text/plain; version=0.0.4; charset=utf-8',
@@ -1933,9 +1957,11 @@ function recentSpansOf(opts: {
     const ofChat = ringSpans.filter((span) => chatOfSpan(span) === chatId);
     if (ofChat.length > 0) return { enabled: true, stats: ring.stats(), source: 'memory', spans: ofChat };
     const fromDisk = recentSpansFromDisk({
+        files: DEFAULT_FILES,
+        maxBytes: TRACE_DISK_MAX_BYTES,
         home: opts.home,
         chatId,
-        ...(limit === undefined ? {} : { limit }),
+        limit: limit ?? DEFAULT_LIMIT,
     });
     return { enabled: true, stats: ring.stats(), source: 'disk', disk: fromDisk.stats, spans: fromDisk.spans };
 }
@@ -2156,7 +2182,7 @@ export async function createDiy2App(opts: {
     }
     // 目录快照定时刷新：启动先拉一次（ETag 命中很便宜），之后每 6 小时；关服时停
     stopSnapshotRefresh?.();
-    stopSnapshotRefresh = startSnapshotRefresh(config.home);
+    stopSnapshotRefresh = startSnapshotRefresh(config.home, DEFAULT_INTERVAL_MS);
     configureSlowLog((line) => log.warn(line));
     bots = new Map();
     subscribers = new Map();
@@ -2176,7 +2202,7 @@ export async function createDiy2App(opts: {
         );
     } catch (error) {
         // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁
-        const holders = describeDbHolders(dbHoldersOf(config.dbPath));
+        const holders = describeDbHolders(dbHoldersOf(config.dbPath, process.pid));
         if (holders !== undefined) {
             log.error(
                 `[db] 打不开 ${config.dbPath}：被 【${holders}】 占着 —— 关掉那个进程，或换一个数据根（--home）`,
@@ -2230,7 +2256,7 @@ export async function createDiy2App(opts: {
      * 其他请求（chat.load / 点击后的 RPC）只能排队。缓存的理由与 TTL 取舍见
      * `createCachedTurnLookup` 的注释。
      */
-    const lookupTurn = createCachedTurnLookup(store);
+    const lookupTurn = createCachedTurnLookup(store, 5000, Date.now);
     /** 打点包一层：命中缓存是 Map 查（不报），未命中的那 529ms 会在日志里指名 `turnLookup` */
     const turnOf = (chatId: string, botId: string) => timed('turnLookup', () => lookupTurn(chatId, botId));
 
@@ -2297,7 +2323,11 @@ export async function createDiy2App(opts: {
      */
     let blobStore: ReturnType<typeof createBlobStore> | null = null;
     const blobs = (): ReturnType<typeof createBlobStore> => {
-        blobStore ??= createBlobStore({ root: join(config.home, 'blobs') });
+        blobStore ??= createBlobStore({
+            maxBytes: DEFAULT_MAX_BYTES,
+            hashLimit: DEFAULT_HASH_LIMIT,
+            root: join(config.home, 'blobs'),
+        });
         return blobStore;
     };
 
@@ -2319,6 +2349,10 @@ export async function createDiy2App(opts: {
     const contentCfg = await loadContentConfig(config.home);
     const DAY_MS = 24 * 60 * 60 * 1000;
     const maintenance = createMaintenanceScheduler({
+        deferMs: DEFAULT_DEFER_MS,
+        deferLimit: DEFAULT_DEFER_LIMIT,
+        busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+        keepRuns: DEFAULT_KEEP_RUNS,
         home: config.home,
         isBusy: systemBusy,
         log: {
@@ -2390,9 +2424,7 @@ export async function createDiy2App(opts: {
                         '例：保留天数=7、今天 2026-12-18 → 删掉 cpu-2026-12-10T… 及更早的 profile、2026-12-10.jsonl.zst / .idx.jsonl 及更早的日期文件；2026-12-11 起留着。\n例：README.md / notes.txt 这种认不出日期的文件不动。',
                 },
                 defaultIntervalHours: 24,
-                params: [
-                    { key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 },
-                ],
+                params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: DEBUG_LOG_KEEP_DAYS, min: 1 }],
                 run: async (ctx) => {
                     const keepDays = ctx.params['keepDays'] ?? DEBUG_LOG_KEEP_DAYS;
                     const pruned = await pruneDebugLogs({ home: config.home, keepMs: keepDays * DAY_MS });
@@ -2496,7 +2528,7 @@ export async function createDiy2App(opts: {
             if (type === 'task' && (typeof projectId !== 'string' || store.projectOf(projectId) === undefined)) {
                 throw new Error('建任务需要有效的 projectId（任务必须有归属）');
             }
-            const id = newEntityId();
+            const id = newEntityId(Date.now());
             // 建房即建 bot（2026-12-09）：每个房间一个，颜色 / 人格取该类型的出厂值，
             // 不再有「先建角色模板、房间从模板派生成员」那一步
             const botId = store.ensureBot(type, id);
@@ -2527,9 +2559,9 @@ export async function createDiy2App(opts: {
             // 容器的名字落在自己的键上：任务叫 title，项目叫 name
             const namePatch =
                 input.name === undefined ? {} : { [actor.spec.type === 'task' ? 'title' : 'name']: input.name };
-            actor.update((input.name === undefined && input.data === undefined
-                    ? {}
-                    : { data: { ...namePatch, ...input.data } }));
+            actor.update(
+                input.name === undefined && input.data === undefined ? {} : { data: { ...namePatch, ...input.data } },
+            );
             return domainRowOf(actor.spec);
         };
 
@@ -2854,8 +2886,7 @@ export async function createDiy2App(opts: {
                             // 命令原文要落时间线：拦截了 chat.send 的普通 say，界面得看得见人说了什么
                             input.text.trim(),
                         );
-                        if (!started.ok)
-                            throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
+                        if (!started.ok) throw new Error(started.error, { cause: { code: 'chat/loop-start-failed' } });
                         return { ok: true, ...(started.item === undefined ? {} : { messageId: started.item.id }) };
                     }
                     // Loop 模式（房间状态 setLoopMode）不在这里拦：任何叫醒成员的消息都由
@@ -2901,7 +2932,7 @@ export async function createDiy2App(opts: {
                 },
                 cancel: async ({ input }) => {
                     // `keepQueue` 已删（2026-11-28）：队列里没被处理的一律标 cancelled。
-                    requireBot(input.id).cancel((input.botId === undefined ? {} : { botId: input.botId }));
+                    requireBot(input.id).cancel(input.botId === undefined ? {} : { botId: input.botId });
                     return { ok: true };
                 },
                 /** 切换房间对话模式（普通 / Loop）：切回普通 = 手工退出当前循环 */
@@ -3170,7 +3201,7 @@ export async function createDiy2App(opts: {
                 },
                 cancel: async ({ input }) => {
                     const actor = requireBot(input.id);
-                    if (!actor.cancelAsk(input.askId)) throw new Error('no such pending ask');
+                    if (!actor.cancelAsk(input.askId, '提问已被撤回')) throw new Error('no such pending ask');
                     return { ok: true, pending: actor.pendingAsks() };
                 },
             },
@@ -3270,7 +3301,7 @@ export async function createDiy2App(opts: {
                 // 配置页的「拉取最新目录」按钮：拉完回整页配置 + 这次的结果，界面一次刷新到位
                 refreshSnapshot: async () => ({
                     ...modelConfigView(),
-                    refresh: await pullModelsSnapshot(config.home),
+                    refresh: await pullModelsSnapshot(config.home, SOURCE_URL),
                     snapshotAge: runtimeSnapshotAge(config.home),
                 }),
                 // `configured` / `snapshotMissing` 不是兼容字段，是**状态**：没有 model.yaml 的
@@ -3416,7 +3447,9 @@ export async function createDiy2App(opts: {
                     const quotes = sourceQuotesOf(sourceItems);
                     const [withQuote] = withSourceQuotes({ ...board, rows: [row] }, quotes).rows;
                     // 决策 / 其它日志：journal 上是 append-only 的，按 requirement 过滤就是这条需求的决策清单
-                    const journal = store.journalOf(input.id, 400).filter((entry) => entry.requirement === input.requirementId);
+                    const journal = store
+                        .journalOf(input.id, 400)
+                        .filter((entry) => entry.requirement === input.requirementId);
                     // 2026-12-09 一级账本：没有「子项」这回事了（子项文字已并进父条），
                     // 这一项留成空数组给老前端兜底 —— 界面早就不画它了（tests/requirementBoardList 钉着）。
                     return {
@@ -3469,7 +3502,10 @@ export async function createDiy2App(opts: {
                  * 「模型到底读到了什么」。
                  */
                 text: async ({ input }) =>
-                    batchesContextText({ requirements: store.listRequirements(input.id), batches: store.listBatches(input.id) }),
+                    batchesContextText({
+                        requirements: store.listRequirements(input.id),
+                        batches: store.listBatches(input.id),
+                    }),
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
                  * `work_requirements` 与 `work_batches` 的原始行，不补缺省、不做视图投影。
@@ -3576,7 +3612,10 @@ export async function createDiy2App(opts: {
                     }),
                     close: async ({ input }) => {
                         // 只关批、不动条目（是「不做了」而不是「都做完了」）
-                        return { ok: true, batch: store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }) };
+                        return {
+                            ok: true,
+                            batch: store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }),
+                        };
                     },
                     /**
                      * 人写一条批注（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
@@ -3625,7 +3664,8 @@ export async function createDiy2App(opts: {
                 },
                 get: async ({ input }) => {
                     const batch = store.batchOf(input.id, input.batch);
-                    if (batch === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (batch === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
                     return { batch };
                 },
                 upsert: async ({ input }) => {
@@ -3663,8 +3703,10 @@ export async function createDiy2App(opts: {
                  */
                 close: async ({ input }) => {
                     const current = store.batchOf(input.id, input.batch);
-                    if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
+                    if (current === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current.status === 'closed')
+                        throw new Error(`批 ${current.id} 已经收过了`, { cause: { code: 'agent/batch-closed' } });
                     const batch = store.saveBatch({
                         taskId: input.id,
                         id: current.id,
@@ -3675,7 +3717,8 @@ export async function createDiy2App(opts: {
                 /** 恢复取消的批（closed → prep；成员原样还在批上；恢复后可以再 start/验收） */
                 restore: async ({ input }) => {
                     const current = store.batchOf(input.id, input.batch);
-                    if (current === undefined) throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
+                    if (current === undefined)
+                        throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
                     if (current.status !== 'closed') {
                         throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`, {
                             cause: { code: 'agent/batch-not-closed' },
@@ -3771,9 +3814,7 @@ export async function createDiy2App(opts: {
                             ? { state: devChaosOrThrow().state(), rejected: [] as string[] }
                             : devChaosOrThrow().apply(modelLines);
                     const ctxResult =
-                        ctxLines.length === 0 || contextChaos === undefined
-                            ? null
-                            : contextChaos.apply(ctxLines);
+                        ctxLines.length === 0 || contextChaos === undefined ? null : contextChaos.apply(ctxLines);
                     const base = modelResult.state;
                     const ctx = contextChaos?.state();
                     return {
@@ -3813,7 +3854,11 @@ export async function createDiy2App(opts: {
                 }),
                 /** 重起：判据在 `restartService`（碰见「别人的进程」默认报错；`force` 才强杀） */
                 restart: async ({ input }) => ({
-                    service: await restartService(config.deviceHome, input.name, (input.force === undefined ? {} : { force: input.force })),
+                    service: await restartService(
+                        config.deviceHome,
+                        input.name,
+                        input.force === undefined ? {} : { force: input.force },
+                    ),
                 }),
                 logs: async ({ input }) => ({
                     name: input.name,
@@ -3833,7 +3878,7 @@ export async function createDiy2App(opts: {
              */
             maintenance: {
                 list: async () => ({ tasks: maintenance.list() }),
-                run: async ({ input }) => ({ task: maintenance.run(input.id) }),
+                run: async ({ input }) => ({ task: maintenance.run(input.id, 'manual') }),
                 stop: async ({ input }) => ({ task: maintenance.stopTask(input.id) }),
                 config: async ({ input }) => ({
                     task: await maintenance.setConfig(input.id, {
@@ -3848,7 +3893,7 @@ export async function createDiy2App(opts: {
                 kill: async ({ input }) => ({ ok: jobs.kill(input.id) }),
                 /** 输出尾巴：与 agent 的 `job output` 同一个 `registry.tail`（同一套截断 / 去色） */
                 tail: async ({ input }) => {
-                    const tail = await jobs.tail(input.id, input.lines ?? 40);
+                    const tail = await jobs.tail(input.id, input.lines ?? 40, MAX_TAIL_BYTES);
                     return tail === undefined ? { found: false } : { found: true, tail };
                 },
             },
@@ -3967,11 +4012,13 @@ export async function createDiy2App(opts: {
             runtime: defaultCodeRuntime,
             api: botScopedApi(baseApi, botId),
             apiHelp,
+            timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
         });
     }
 
     // RPC 面：事件流（WS）+ 命令面。与 SSE 并存一段时间 —— 客户端切过去、验证稳定后再删 SSE。
     const rpc = createRpcSocket({
+        path: RPC_PATH,
         attach,
         attachActivity,
         /*

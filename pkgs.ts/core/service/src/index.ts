@@ -193,7 +193,10 @@ export function parseServiceDecl(name: string, raw: unknown, deviceHome: string)
         if (typeof value === 'string') env[key] = expand(value, deviceHome, name);
     }
     const port = typeof o['port'] === 'number' && Number.isInteger(o['port']) && o['port'] > 0 ? o['port'] : null;
-    const timeout = typeof o['startTimeoutMs'] === 'number' && o['startTimeoutMs'] > 0 ? o['startTimeoutMs'] : DEFAULT_START_TIMEOUT_MS;
+    const timeout =
+        typeof o['startTimeoutMs'] === 'number' && o['startTimeoutMs'] > 0
+            ? o['startTimeoutMs']
+            : DEFAULT_START_TIMEOUT_MS;
     const rawCwd = typeof o['cwd'] === 'string' && o['cwd'].trim() !== '' ? o['cwd'].trim() : null;
     return {
         name,
@@ -277,7 +280,7 @@ export async function writeServiceDecl(deviceHome: string, decl: ServiceDecl): P
 // ── 探针 ─────────────────────────────────────────────────────────────────────
 
 /** 端口在听（TCP 连得上）。200ms 就够：本机回环，连不上就是没听 */
-export function portListening(port: number, host = '127.0.0.1', timeoutMs = 300): Promise<boolean> {
+export function portListening(port: number, host: string, timeoutMs: number): Promise<boolean> {
     return new Promise((resolve) => {
         const socket = connect({ port, host });
         const done = (alive: boolean): void => {
@@ -292,7 +295,7 @@ export function portListening(port: number, host = '127.0.0.1', timeoutMs = 300)
 }
 
 /** 健康：HTTP `GET <path>` 回 2xx/3xx。没有端口 / 探测失败都算不健康（不抛） */
-export async function healthy(port: number, path = '/', timeoutMs = 1_500): Promise<boolean> {
+export async function healthy(port: number, path: string, timeoutMs: number): Promise<boolean> {
     try {
         const res = await fetch(`http://127.0.0.1:${String(port)}${path}`, {
             redirect: 'manual',
@@ -319,18 +322,23 @@ function runLsof(port: number, from: number): Promise<{ pid: number; command: st
     if (bin === undefined) return Promise.resolve(null);
     return new Promise((resolve) => {
         // 这里用 execFile（异步）：启动路径上不许有同步阻塞的子进程调用
-        execFile(bin, ['-nP', `-iTCP:${String(port)}`, '-sTCP:LISTEN', '-F', 'pcn'], { timeout: 3_000 }, (error, stdout) => {
-            const missing = error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
-            if (missing && stdout.trim() === '') {
-                resolve(runLsof(port, from + 1));
-                return;
-            }
-            if (error !== null && stdout.trim() === '') {
-                resolve(null);
-                return;
-            }
-            resolve(parseLsofOwner(stdout));
-        });
+        execFile(
+            bin,
+            ['-nP', `-iTCP:${String(port)}`, '-sTCP:LISTEN', '-F', 'pcn'],
+            { timeout: 3_000 },
+            (error, stdout) => {
+                const missing = error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
+                if (missing && stdout.trim() === '') {
+                    resolve(runLsof(port, from + 1));
+                    return;
+                }
+                if (error !== null && stdout.trim() === '') {
+                    resolve(null);
+                    return;
+                }
+                resolve(parseLsofOwner(stdout));
+            },
+        );
     });
 }
 
@@ -372,7 +380,13 @@ async function readRecord(deviceHome: string, name: string): Promise<ServiceReco
     try {
         const raw = JSON.parse(await readFile(statePath(deviceHome, name), 'utf8')) as Record<string, unknown>;
         const state = raw['state'];
-        if (state !== 'stopped' && state !== 'starting' && state !== 'running' && state !== 'failed' && state !== 'blocked') {
+        if (
+            state !== 'stopped' &&
+            state !== 'starting' &&
+            state !== 'running' &&
+            state !== 'failed' &&
+            state !== 'blocked'
+        ) {
             return null;
         }
         return {
@@ -385,7 +399,12 @@ async function readRecord(deviceHome: string, name: string): Promise<ServiceReco
     }
 }
 
-async function writeRecord(deviceHome: string, name: string, state: ServiceState, message: string | null): Promise<void> {
+async function writeRecord(
+    deviceHome: string,
+    name: string,
+    state: ServiceState,
+    message: string | null,
+): Promise<void> {
     await mkdir(runDir(deviceHome, name), { recursive: true });
     const record: ServiceRecord = { state, message, since: new Date().toISOString() };
     await writeFile(statePath(deviceHome, name), `${JSON.stringify(record)}\n`, 'utf8');
@@ -409,7 +428,7 @@ export async function serviceStatus(deviceHome: string, name: string): Promise<S
     const record = await readRecord(deviceHome, name);
     const pid = await readPid(deviceHome, name);
     const ownPidAlive = pid !== null && isPidAlive(pid);
-    const listening = decl.port !== null && (await portListening(decl.port));
+    const listening = decl.port !== null && (await portListening(decl.port, '127.0.0.1', 300));
     const base = {
         name,
         desc: decl.desc,
@@ -426,7 +445,13 @@ export async function serviceStatus(deviceHome: string, name: string): Promise<S
         // 没端口：只能靠 pid
         return ownPidAlive
             ? { ...base, state: 'running', pid, since: record?.since ?? null, message: null }
-            : { ...base, state: record?.state === 'failed' ? 'failed' : 'stopped', pid: null, since: record?.since ?? null, message: record?.message ?? null };
+            : {
+                  ...base,
+                  state: record?.state === 'failed' ? 'failed' : 'stopped',
+                  pid: null,
+                  since: record?.since ?? null,
+                  message: record?.message ?? null,
+              };
     }
     if (listening) {
         if (ownPidAlive) return { ...base, state: 'running', pid, since: record?.since ?? null, message: null };
@@ -434,7 +459,7 @@ export async function serviceStatus(deviceHome: string, name: string): Promise<S
         const who = owner === null ? '' : `（pid ${String(owner.pid)} ${owner.command}）`;
         // 端口在听但**不是**本应用起的：健康路径对得上才算「同一个服务，认领」；
         // 对不上就是「别人占着这个端口」—— 这两件事在界面上必须分得开（一个是 running，一个是 blocked）
-        if (decl.path !== '' && (await healthy(decl.port, decl.path))) {
+        if (decl.path !== '' && (await healthy(decl.port, decl.path, 1_500))) {
             return {
                 ...base,
                 state: 'running',
@@ -472,7 +497,7 @@ export async function listServices(deviceHome: string): Promise<ServiceStatus[]>
 }
 
 /** 日志尾巴（`service.log` 的最后 N 行；文件不在 = 空串） */
-export async function serviceLog(deviceHome: string, name: string, lines = 40): Promise<string> {
+export async function serviceLog(deviceHome: string, name: string, lines: number): Promise<string> {
     try {
         const text = await readFile(logPath(deviceHome, name), 'utf8');
         return text.split('\n').slice(-Math.max(1, lines)).join('\n').trimEnd();
@@ -556,8 +581,7 @@ export async function restartService(
 ): Promise<ServiceStatus> {
     const current = await serviceStatus(deviceHome, name);
     if (current === null) throw new Error(`没有这个服务：${name}（登记文件 ${declPath(deviceHome, name)}）`);
-    const foreign =
-        (current.state === 'running' && !current.owned) || current.state === 'blocked';
+    const foreign = (current.state === 'running' && !current.owned) || current.state === 'blocked';
     if (foreign && opts?.force !== true) {
         // 说法与命令行的 `--force` 对齐：界面与 CLI 走的是同一个 `restartService`，
         // 一个说「加 --force」、一个说「点强制重起」，人两边都看得懂。
@@ -583,8 +607,8 @@ export async function startService(deviceHome: string, name: string, opts?: Star
     if (opts?.restart === true) await stopService(deviceHome, name, { force: true });
 
     // 端口已经在听：认领（同一台机器上第二个实例也会走到这儿 —— 不能起第二个）
-    if (decl.port !== null && (await portListening(decl.port))) {
-        if (await healthy(decl.port, decl.path)) {
+    if (decl.port !== null && (await portListening(decl.port, '127.0.0.1', 300))) {
+        if (await healthy(decl.port, decl.path, 1_500)) {
             log.info('服务已在运行，认领不再起第二个', { service: name, port: decl.port });
             await writeRecord(deviceHome, name, 'running', null);
             return (await serviceStatus(deviceHome, name))!;
@@ -676,7 +700,7 @@ export async function startService(deviceHome: string, name: string, opts?: Star
             await delay(100);
             continue;
         }
-        if (await healthy(decl.port, decl.path)) {
+        if (await healthy(decl.port, decl.path, 1_500)) {
             await writeRecord(deviceHome, name, 'running', null);
             return (await serviceStatus(deviceHome, name))!;
         }
@@ -719,7 +743,12 @@ export async function stopService(deviceHome: string, name: string, opts?: StopO
         const owner = await portOwner(decl.port);
         if (owner !== null && opts?.force === true) pid = owner.pid;
         if (owner !== null && opts?.force !== true) {
-            await writeRecord(deviceHome, name, 'blocked', `端口 ${String(decl.port)} 上是 pid ${String(owner.pid)}（${owner.command}），不是本应用起的；要停加 --force`);
+            await writeRecord(
+                deviceHome,
+                name,
+                'blocked',
+                `端口 ${String(decl.port)} 上是 pid ${String(owner.pid)}（${owner.command}），不是本应用起的；要停加 --force`,
+            );
             return (await serviceStatus(deviceHome, name))!;
         }
     }
@@ -732,7 +761,7 @@ export async function stopService(deviceHome: string, name: string, opts?: StopO
         // 紧接着的 serviceStatus 会看到「端口还在听」→ 报 blocked（真机踩到：force 停完还说占着）
         const portDeadline = Date.now() + 2_000;
         while (decl.port !== null && Date.now() < portDeadline) {
-            if (!(await portListening(decl.port))) break;
+            if (!(await portListening(decl.port, '127.0.0.1', 300))) break;
             await delay(STOP_POLL_MS);
         }
         log.info('服务已停', { service: name, pid });

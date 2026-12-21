@@ -228,7 +228,7 @@ export function scanKb(root: string): KbScanResult {
  * 按目录分组、组内按文件名排序；目录按名字排序。**组标题就是目录名**，
  * 不再另设「条目名」字段 —— 路径即标识。
  */
-export function renderIndex(entries: readonly KbEntry[], rootLabel = ''): string {
+export function renderIndex(entries: readonly KbEntry[], rootLabel: string): string {
     const lines: string[] = [];
     lines.push('# 知识索引');
     lines.push('');
@@ -394,7 +394,7 @@ export interface KbIndexEntry {
 
 export interface KbFoldIndexOptions {
     /** 同目录至少几个文件才折叠（缺省 2：实测 2 个也值得折，见上方判据） */
-    readonly minGroup?: number;
+    readonly minGroup: number;
     /**
      * 折叠项里列几个文件名（缺省 6）。
      *
@@ -422,8 +422,8 @@ function stemOf(path: string): string {
  * 按目录折叠索引条目。返回**按路径排序**的新数组；折叠项 `path` 以 `/` 结尾（`app/`），
  * `sections` 为组内合计，`scope` 组内混库时取 `project`（与「项目库优先」同判据）。
  */
-export function foldKbIndex(entries: readonly KbIndexEntry[], opts: KbFoldIndexOptions = {}): KbIndexEntry[] {
-    const min = Math.max(2, opts.minGroup ?? KB_INDEX_FOLD_MIN_GROUP);
+export function foldKbIndex(entries: readonly KbIndexEntry[], opts: KbFoldIndexOptions): KbIndexEntry[] {
+    const min = Math.max(2, opts.minGroup);
     const show = Math.max(0, opts.showNames ?? 6);
     const groups = new Map<string, KbIndexEntry[]>();
     const singles: KbIndexEntry[] = [];

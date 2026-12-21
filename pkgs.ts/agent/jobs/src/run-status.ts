@@ -107,7 +107,7 @@ export interface TailResult {
     droppedBytes: number;
 }
 
-export function tailOf(raw: string, wantLines: number, maxBytes: number = MAX_TAIL_BYTES): TailResult {
+export function tailOf(raw: string, wantLines: number, maxBytes: number): TailResult {
     const cap = maxBytes > 0 ? maxBytes : MAX_TAIL_BYTES;
     let text = raw;
     let droppedBytes = 0;
@@ -168,7 +168,7 @@ export function runLine(p: RunLike, now: number): string {
  * 为什么不塞整段输出：这是"插话"，进的是 LLM 上下文，一条任务结束就贴几十 KB 等于
  * 拿上下文换个通知；给**结论 + 尾巴几行**，要全文它自己 `job output`。
  */
-export function notifyText(p: RunLike, tail: TailResult, maxLines = 20): string {
+export function notifyText(p: RunLike, tail: TailResult, maxLines: number): string {
     const dur = formatDuration((p.endedAt ?? p.startedAt) - p.startedAt);
     const head = [
         `[后台进程结束] ${p.id} · ${stateLabel(p.state)} · ${exitText(p.state, p.exitCode, p.signal)} · ${dur}`,
@@ -198,7 +198,7 @@ export function notifyText(p: RunLike, tail: TailResult, maxLines = 20): string 
  * 与 `notifyText` 的关系：`text` 就是同一段人话（UI / 模型都能直接读），其余字段是
  * **不拍平**的排障事实（run id / 退出码 / 命令 / 尾部输出）；要全文仍用 `job output <id>`。
  */
-export function jobDoneNotify(p: RunLike, tail: TailResult, maxLines = 20): NotifyItem {
+export function jobDoneNotify(p: RunLike, tail: TailResult, maxLines: number): NotifyItem {
     const rows = tail.lines === 0 ? [] : tail.text.split('\n');
     const shown = rows.length > maxLines ? rows.slice(rows.length - maxLines) : rows;
     return {

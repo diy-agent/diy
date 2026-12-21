@@ -67,7 +67,7 @@ export function elapsedText(ms: number): string {
 }
 
 /** 自走：从收到那条事件的时刻起，再过了多久没动 */
-export function idleNowOf(progress: BotProgress, now: number = Date.now()): number {
+export function idleNowOf(progress: BotProgress, now: number): number {
     return Math.max(0, progress.idleMs + (now - progress.at));
 }
 
@@ -81,7 +81,7 @@ export function idleNowOf(progress: BotProgress, now: number = Date.now()): numb
  *   · `stalled` `失联 2m05s`：这一轮确实卡住了（服务端 120s 就会收，这只是最后半分钟的样子）
  *   · `alive`   `bash 运行中 · 有进展 3s 前`：有活的证据就永不报警（12 分钟的构建也是健康的）
  */
-export function progressLineOf(progress: BotProgress, now: number = Date.now()): string {
+export function progressLineOf(progress: BotProgress, now: number): string {
     const idle = idleNowOf(progress, now);
     const what = awaitingText(progress.awaiting);
     // 第几步：有就写在最前面（用户要的就是「已经进入下一步了？」这个答案）
@@ -101,7 +101,8 @@ export function progressLineOf(progress: BotProgress, now: number = Date.now()):
 function doingShortOf(progress: BotProgress, now: number): string {
     const name = progress.awaiting.startsWith('tool:') ? progress.awaiting.slice('tool:'.length) : undefined;
     if (name !== undefined) {
-        const ran = progress.toolStartedAt === undefined ? '' : ` ${elapsedText(Math.max(0, now - progress.toolStartedAt))}`;
+        const ran =
+            progress.toolStartedAt === undefined ? '' : ` ${elapsedText(Math.max(0, now - progress.toolStartedAt))}`;
         return `${name} 在跑${ran}`;
     }
     if (progress.awaiting === 'model-first') return '等模型首包';
@@ -127,7 +128,7 @@ export const WAIT_QUIET_MS = 3_000;
  * `at` 是**服务端**的提问时刻（`AskRequest.at`）：刷新页面后本地计时器没了，但那句话该说
  * 「这件事已经等了 27 分钟」—— 那是房间的事实，不是这次会话的。
  */
-export function waitTextOf(at: number | undefined, now: number = Date.now(), quietMs: number = WAIT_QUIET_MS): string {
+export function waitTextOf(at: number | undefined, now: number, quietMs: number): string {
     if (at === undefined || !Number.isFinite(at)) return '';
     const waited = Math.max(0, now - at);
     return waited < quietMs ? '' : `已等 ${elapsedText(waited)}`;
@@ -158,13 +159,13 @@ export function deliveryNoteOf(input: {
     /** 这个 bot 现在是否在跑（speaking 或 progress 里有它都算） */
     live: boolean;
     now?: number;
-    quietMs?: number;
+    quietMs: number;
 }): string | undefined {
     const { state, updatedAt, live } = input;
     if (live) return undefined;
     // 只有 `pending` 是「还没轮到」；`working` 是在跑（live 会盖它）
     if (state !== 'pending') return undefined;
     const waited = Math.max(0, (input.now ?? Date.now()) - updatedAt);
-    if (waited < (input.quietMs ?? DELIVERY_QUIET_MS)) return undefined;
+    if (waited < input.quietMs) return undefined;
     return `等着 ${elapsedText(waited)}`;
 }

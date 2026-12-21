@@ -24,7 +24,7 @@ export type { Loc, TemplateErrorCode, TemplateErrorInit } from './errors.js';
 export { parse } from './parser.js';
 export type { ParseOptions } from './parser.js';
 
-export { render, renderWithTrace, byteLength, previewValue } from './render.js';
+export { render, renderWithTrace, byteLength, previewValue, DEFAULT_MAX_DEPTH } from './render.js';
 export type { IncludeResolver, IncludeTarget, RenderOptions, RenderResult, TraceKind, TraceNode } from './render.js';
 
 export { isTruthy, falsyReason, resolvePath, resolveForOutput } from './scope.js';

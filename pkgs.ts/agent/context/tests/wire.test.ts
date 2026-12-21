@@ -56,11 +56,11 @@ describe('plain scalar 的安全判据：正文里出现「冒号+空格」也�
      * 冒号+空格在 YAML 里就是映射，**整份信封解析失败**（模型收到一段坏 YAML）。
      * 任何「错误: xxx」形态的正文都中招。
      */
-    const roundTrip = (value: string): unknown => load(toYaml({ text: value })) as unknown;
+    const roundTrip = (value: string): unknown => load(toYaml({ text: value }, 0)) as unknown;
 
     it('含「: 」的正文加引号，回读仍是原文', () => {
         const text = 'mise WARN  missing: bun@1.4.4';
-        expect(toYaml({ text })).toBe('text: "mise WARN  missing: bun@1.4.4"');
+        expect(toYaml({ text }, 0)).toBe('text: "mise WARN  missing: bun@1.4.4"');
         expect(roundTrip(text)).toEqual({ text });
     });
 
@@ -72,9 +72,9 @@ describe('plain scalar 的安全判据：正文里出现「冒号+空格」也�
 
     it('安全的 plain scalar 保持不带引号（别为了安全把整份信封刷成引号）', () => {
         // `agent:legacy`：冒号后面不是空格 ⇒ 仍是合法 plain scalar（词表里的 from 常态）
-        expect(toYaml({ from: 'agent:legacy' })).toBe('from: agent:legacy');
-        expect(toYaml({ text: 'ok' })).toBe('text: ok');
-        expect(toYaml({ text: '/tmp/a-b_c.ts' })).toBe('text: /tmp/a-b_c.ts');
+        expect(toYaml({ from: 'agent:legacy' }, 0)).toBe('from: agent:legacy');
+        expect(toYaml({ text: 'ok' }, 0)).toBe('text: ok');
+        expect(toYaml({ text: '/tmp/a-b_c.ts' }, 0)).toBe('text: /tmp/a-b_c.ts');
         // 中文正文本来就带引号（plain 规则只放 ASCII 开头）—— 这里只要求回读恒等
         expect(roundTrip('把导出修一下')).toEqual({ text: '把导出修一下' });
     });

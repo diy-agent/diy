@@ -132,10 +132,10 @@ export class Projector {
             /** 不传 = 一切留在条目里（测试 / 无数据根的宿主） */
             output?: ReturnType<typeof createOutputStore>;
             /** 流式工具输出的上限（字符数）；缺省 `TOOL_STREAM_MAX_CHARS` */
-            streamOutputMaxChars?: number;
-        } = {},
+            streamOutputMaxChars: number;
+        },
     ) {
-        this.streamMaxChars = meta.streamOutputMaxChars ?? TOOL_STREAM_MAX_CHARS;
+        this.streamMaxChars = meta.streamOutputMaxChars;
     }
 
     private readonly streamMaxChars: number;
@@ -167,7 +167,7 @@ export class Projector {
      * 文案**不写死原因**：收尾可能是「人按停」也可能是「工具结果没回来」（tool-mismatch）。
      * 说成"被取消"会让 tool-mismatch 那一路骗人 —— 到底为什么停，由 `endItems()` 说。
      */
-    finalize(_now = Date.now()): Item[] {
+    finalize(_now: number): Item[] {
         const ops: Item[] = [];
         for (const [id, open] of this.items) {
             if (open.status !== 'streaming') continue;
@@ -289,7 +289,7 @@ export class Projector {
         return closed;
     }
 
-    apply(event: AgentEvent, now = Date.now()): Item[] {
+    apply(event: AgentEvent, now: number): Item[] {
         this.seq = Math.max(this.seq, event.seq);
         const seq = this.seq;
 
@@ -398,7 +398,10 @@ export class Projector {
                 // 结果正文超阈值 → 落库外，条目只留引用 + 头尾预览（2026-11-28）。
                 // 只在成功、且原文是**字符串**时外置：结构化结果（图片 / 对象）本来就小，搬走只会更麻烦。
                 const offloaded =
-                    !failed && typeof event.result === 'string' && this.meta.output !== undefined && this.meta.chatId !== undefined
+                    !failed &&
+                    typeof event.result === 'string' &&
+                    this.meta.output !== undefined &&
+                    this.meta.chatId !== undefined
                         ? this.meta.output.put(this.meta.chatId, Date.now(), event.toolCallId, event.result)
                         : undefined;
                 // 卡上那行要「cwd: 意图 305ms」：耗时只有落库这一刻拿得到（外置预览到前端会截短）。

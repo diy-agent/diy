@@ -172,12 +172,12 @@ export function unifiedDiff(before: string | null, after: string, opts: DiffOpti
 
 export interface WriteFileOptions {
     /** 内容上限（字节；缺省 WRITE_MAX_BYTES） */
-    maxBytes?: number;
+    maxBytes: number;
     /**
      * 原文件超过这个字节数就**不读、不算 diff**（缺省 2 MB）。
      * 存在的意义：1MB 上限只管新内容；目标是几百 MB 的日志/产物时，读全文 + 切行会白吃主进程内存。
      */
-    diffMaxBeforeBytes?: number;
+    diffMaxBeforeBytes: number;
 }
 
 /** 原文件参与 diff 的大小上限（超过只写不算 diff） */
@@ -231,12 +231,7 @@ function hasBom(abs: string): boolean {
  *
  * @throws FileWriteError（空路径·不可解析 / 超限 / 目标是目录）；底层 IO 错误原样上抛
  */
-export function writeFileWhole(
-    cwd: string,
-    relPath: string,
-    content: string,
-    opts: WriteFileOptions = {},
-): FileWriteResult {
+export function writeFileWhole(cwd: string, relPath: string, content: string, opts: WriteFileOptions): FileWriteResult {
     const target = resolveWritePath(cwd, relPath);
 
     let exists = false;
@@ -256,7 +251,7 @@ export function writeFileWhole(
         beforeBytes = st.size;
         oldBom = hasBom(target);
         // 大文件只探测 BOM，不读全文（见 WriteFileOptions.diffMaxBeforeBytes）
-        if (beforeBytes <= (opts.diffMaxBeforeBytes ?? DIFF_MAX_BEFORE_BYTES)) before = readFileSync(target, 'utf-8');
+        if (beforeBytes <= opts.diffMaxBeforeBytes) before = readFileSync(target, 'utf-8');
         else diffSkipped = true;
     } catch (e) {
         if (e instanceof FileWriteError) throw e;
@@ -276,7 +271,7 @@ export function writeFileWhole(
         bomStripped = true;
     }
 
-    const maxBytes = opts.maxBytes ?? WRITE_MAX_BYTES;
+    const maxBytes = opts.maxBytes;
     const bytes = Buffer.byteLength(finalContent, 'utf-8');
     if (bytes > maxBytes) {
         throw new FileWriteError({

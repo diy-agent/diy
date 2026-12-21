@@ -25,7 +25,7 @@ export function gateModeOf(body: unknown): GateProbeMode | null {
  * 拉一次闸门状态。网络错 / 非 2xx / 解析失败都返回 null（服务端换成真 app 或重启期间是常态，
  * 不当作错误；调用方据此保持当前屏）。
  */
-export async function probeGateMode(fetchImpl: typeof fetch = fetch): Promise<GateProbeMode | null> {
+export async function probeGateMode(fetchImpl: typeof fetch): Promise<GateProbeMode | null> {
     try {
         const response = await fetchImpl('/api/migrate/state', {
             headers: { accept: 'application/json' },
@@ -39,8 +39,8 @@ export async function probeGateMode(fetchImpl: typeof fetch = fetch): Promise<Ga
 }
 
 export interface WatchGateOptions {
-    /** 轮询间隔（毫秒）；缺省 GATE_POLL_MS */
-    pollMs?: number;
+    /** 轮询间隔（毫秒）；必填（调用方传 GATE_POLL_MS） */
+    pollMs: number;
     /** 测试注入：探一次状态；缺省 probeGateMode */
     probe?: () => Promise<GateProbeMode | null>;
 }
@@ -50,9 +50,9 @@ export interface WatchGateOptions {
  * 每次拿到合法结论就回调 `onChange`（与当前相同也回调，由调用方去重 —— 它才知道 React 状态）。
  * 返回停表函数（卸载时调；不调会一直轮询）。
  */
-export function watchGateMode(onChange: (mode: GateProbeMode) => void, options: WatchGateOptions = {}): () => void {
-    const pollMs = options.pollMs ?? GATE_POLL_MS;
-    const probe = options.probe ?? (() => probeGateMode());
+export function watchGateMode(onChange: (mode: GateProbeMode) => void, options: WatchGateOptions): () => void {
+    const pollMs = options.pollMs;
+    const probe = options.probe ?? (() => probeGateMode(fetch));
     let stopped = false;
     let inFlight = false;
     const tick = async (): Promise<void> => {

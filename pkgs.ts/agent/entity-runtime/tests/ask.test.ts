@@ -140,7 +140,7 @@ describe('AskGate', () => {
         const first = h.gate.request({ question: '不想回答的这个' }, 'chat:1');
         const second = h.gate.request({ question: '还想回答的那个' }, 'bot:b');
 
-        expect(h.gate.cancel(first.askId)).toBe(true);
+        expect(h.gate.cancel(first.askId, '提问已被撤回')).toBe(true);
         expect(h.gate.pendingCount()).toBe(1);
         expect(h.gate.list().map((request) => request.questions[0]?.question)).toEqual(['还想回答的那个']);
         expect(h.settled).toEqual([
@@ -161,7 +161,7 @@ describe('AskGate', () => {
         h.gate.request({ question: '我的' }, 'chat:1');
         const other = h.gate.request({ question: '别人的' }, 'bot:b');
 
-        expect(h.gate.cancelFor('chat:1')).toBe(1);
+        expect(h.gate.cancelFor('chat:1', '提问已失效')).toBe(1);
         expect(h.gate.pendingCount()).toBe(1);
 
         expect(h.gate.answer(other.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
@@ -213,7 +213,7 @@ describe('AskGate', () => {
             },
         ]);
         // 没有未结的人再撤回一次什么都没发生
-        expect(h.gate.withdraw('chat:1')).toBe(0);
+        expect(h.gate.withdraw('chat:1', '信息不够，先查一下')).toBe(0);
         expect(h.gate.answer(other.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
     });
 
@@ -371,10 +371,7 @@ describe('AskGate', () => {
                         id: 'shape',
                         kind: 'choice',
                         question: '按哪套做？',
-                        options: [
-                            { label: '按这套做', description: '推荐' },
-                            { label: '先不做' },
-                        ],
+                        options: [{ label: '按这套做', description: '推荐' }, { label: '先不做' }],
                     },
                 ],
             },

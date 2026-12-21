@@ -13,7 +13,13 @@ import { tool } from 'ai';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import { readFileWindow, formatReadOutput, READ_MAX_BYTES, READ_MAX_LINES } from './file-read.js';
-import { countsLabel, formatWriteResult, writeFileWhole, WRITE_MAX_BYTES } from './file-write.js';
+import {
+    countsLabel,
+    DIFF_MAX_BEFORE_BYTES,
+    formatWriteResult,
+    writeFileWhole,
+    WRITE_MAX_BYTES,
+} from './file-write.js';
 import { describeEditResult, displayPath, editFile, resolveEditablePath, withFileEditQueue } from './file-edit.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { ToolAuditEvent, ToolLimits } from './types.js';
@@ -37,7 +43,7 @@ export interface ToolsContext {
 }
 
 /** 审计里的结果摘要上限（与宿主 appendAudit 的口径一致） */
-function clip(s: string, n = 500): string {
+function clip(s: string, n: number): string {
     return s.length <= n ? s : `${s.slice(0, n)}\n…（已截断 ${s.length - n} 字符）`;
 }
 
@@ -68,7 +74,11 @@ export function buildTools(ctx: ToolsContext): ToolSet {
                 const abs = path.resolve(cwd, filePath);
                 try {
                     // 与 `diy tool read` 共用同一实现：窗口语义只有一份（见 core/file-read.ts）
-                    const window = await readFileWindow(abs, abs, { offset, limit, maxBytes: readMaxBytes });
+                    const window = await readFileWindow(abs, abs, {
+                        offset,
+                        limit: limit ?? READ_MAX_LINES,
+                        maxBytes: readMaxBytes,
+                    });
                     // style: "tool" —— 续读提示写成工具参数 offset=N（不是 shell 的 --offset）
                     return formatReadOutput(window, { maxBytes: readMaxBytes, style: 'tool' });
                 } catch (e) {
@@ -113,7 +123,10 @@ export function buildTools(ctx: ToolsContext): ToolSet {
             execute: async ({ path: filePath, content }) => {
                 // **抛，不 return**（##414 / 与 read 的 ##329 同口径）：失败是工具错误（UI ✗ 且自动展开），
                 // 不是「正常结果里写一句失败」—— 后者会被画成 ✓。
-                const r = writeFileWhole(cwd, filePath, content);
+                const r = writeFileWhole(cwd, filePath, content, {
+                    maxBytes: WRITE_MAX_BYTES,
+                    diffMaxBeforeBytes: DIFF_MAX_BEFORE_BYTES,
+                });
                 audit({ phase: 'file-write', cwd, command: filePath, result: countsLabel(r) });
                 return formatWriteResult(r);
             },

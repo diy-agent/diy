@@ -164,7 +164,7 @@ const byteLen = (s: string): number => new TextEncoder().encode(s).length;
 /** 把 globals 灌成一棵 Context Tree（每个顶层字段一条事实） */
 export function treeOfGlobals(globals: Record<string, unknown>): ContextTreeState {
     void emptyCursor;
-    let tree = createTree();
+    let tree = createTree(WIRE_VERSION);
     const facts: ContextFact[] = Object.entries(globals).map(([k, v]) => ({
         type: 'patch' as const,
         path: k,

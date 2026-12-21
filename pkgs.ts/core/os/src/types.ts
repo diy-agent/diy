@@ -152,7 +152,7 @@ export interface OsStrategy {
     /** 「我们起的那些进程」：认领 + 时间窗 + 观测工具自排除，全部在实现里 */
     ownProcesses(query: OwnQuery): Promise<OwnedSnapshot>;
     /** 「收掉它们」：不返回结果（R3），调用方统一说「已发出结束请求」 */
-    killOwned(targets: readonly { pid: number; pgid?: number | null }[], signal?: NodeJS.Signals): void;
+    killOwned(targets: readonly { pid: number; pgid?: number | null }[], signal: NodeJS.Signals): void;
     /** 「这个作业还活着吗」：POSIX 看组、Windows 看根进程（facts 里明说差异） */
     jobAlive(pid: number): boolean;
     /** 能力/寿命差异的**事实句**（给人看；UI / `job ps` 直接展示） */

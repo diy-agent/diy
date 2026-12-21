@@ -11,7 +11,14 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { AttachmentError, createBlobStore, type BlobStore, type StoredAttachment } from '../src/index.js';
+import {
+    AttachmentError,
+    createBlobStore,
+    DEFAULT_HASH_LIMIT,
+    DEFAULT_MAX_BYTES,
+    type BlobStore,
+    type StoredAttachment,
+} from '../src/index.js';
 import { gifBytes, jpegBytes, noiseBytes, pngBytes } from './fixtures.js';
 
 /** 本地时间 2026-11-26 09:30:12（用本地构造，断言与 TZ 无关） */
@@ -26,7 +33,7 @@ async function tempRoot(): Promise<string> {
     return root;
 }
 
-function store(root: string, options: { maxBytes?: number; hashLimit?: number } = {}): BlobStore {
+function store(root: string, options: { maxBytes: number; hashLimit: number }): BlobStore {
     return createBlobStore({ root, clock: () => AT, random: () => 'abcd1234', ...options });
 }
 
@@ -43,7 +50,7 @@ afterEach(async () => {
 describe('拷进 blobs（stored）', () => {
     it('目录形状 = 日期 / HHMMSS-批次 / NN-原名.ext', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const batch = blobs.beginBatch();
         expect(batch.id).toBe('2026-11-26/093012-abcd1234');
 
@@ -63,7 +70,7 @@ describe('拷进 blobs（stored）', () => {
 
     it('同一批次 NN 递增；同名不覆盖（两张都留着）', async () => {
         const root = await tempRoot();
-        const batch = store(root).beginBatch();
+        const batch = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).beginBatch();
         const first = await batch.putBytes({ bytes: pngBytes(10, 5), name: 'shot.png', source: 'paste' });
         const second = await batch.putBytes({ bytes: pngBytes(20, 8), name: 'shot.png', source: 'paste' });
 
@@ -75,7 +82,10 @@ describe('拷进 blobs（stored）', () => {
 
     it('剪贴板图没有名字 ⇒ paste，扩展名仍由 mime 定', async () => {
         const root = await tempRoot();
-        const shot = await store(root).putBytes({ bytes: jpegBytes(), source: 'paste' });
+        const shot = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).putBytes({
+            bytes: jpegBytes(),
+            source: 'paste',
+        });
         expect(shot.displayName).toBe('paste.jpg');
         expect(shot.relPath.endsWith('/01-paste.jpg')).toBe(true);
         expect(shot.kind).toBe('image');
@@ -83,7 +93,11 @@ describe('拷进 blobs（stored）', () => {
 
     it('后缀骗人：.png 里装 jpeg ⇒ mime 与落盘扩展名都按内容', async () => {
         const root = await tempRoot();
-        const shot = await store(root).putBytes({ bytes: jpegBytes(64, 32), name: 'liar.png', source: 'drop' });
+        const shot = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).putBytes({
+            bytes: jpegBytes(64, 32),
+            name: 'liar.png',
+            source: 'drop',
+        });
         expect(shot.mime).toBe('image/jpeg');
         expect(shot.relPath.endsWith('/01-liar.jpg')).toBe(true);
         expect(shot.displayName).toBe('liar.png'); // 原名一个字不改
@@ -92,7 +106,11 @@ describe('拷进 blobs（stored）', () => {
 
     it('非图片（未知二进制）落成 file，扩展名 bin', async () => {
         const root = await tempRoot();
-        const blob = await store(root).putBytes({ bytes: noiseBytes(32), name: 'data.bin', source: 'tool' });
+        const blob = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).putBytes({
+            bytes: noiseBytes(32),
+            name: 'data.bin',
+            source: 'tool',
+        });
         expect(blob.kind).toBe('file');
         expect(blob.mime).toBe('application/octet-stream');
         expect(blob.image).toBeUndefined();
@@ -105,7 +123,11 @@ describe('拷进 blobs（stored）', () => {
         const bytes = pngBytes(800, 600);
         await writeFile(source, bytes);
 
-        const shot = await store(root).putFile({ path: source, name: 'shot.png', source: 'drop' });
+        const shot = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).putFile({
+            path: source,
+            name: 'shot.png',
+            source: 'drop',
+        });
         const back = await readFile(join(root, shot.relPath));
         expect(new Uint8Array(back)).toEqual(bytes);
         expect(shot.bytes).toBe(bytes.byteLength);
@@ -115,7 +137,7 @@ describe('拷进 blobs（stored）', () => {
 describe('取回（read）', () => {
     it('字节一致；文件被改过就炸 read-failed（不悄悄返回错的东西）', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const shot = await blobs.putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' });
 
         expect(new Uint8Array(await blobs.read(shot))).toEqual(pngBytes());
@@ -127,7 +149,7 @@ describe('取回（read）', () => {
 
     it('文件被清掉 ⇒ not-found（不是读回空字节）', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const shot = await blobs.putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' });
         await rm(join(root, shot.relPath));
         await expectCode(blobs.read(shot), 'attachment/not-found');
@@ -135,7 +157,7 @@ describe('取回（read）', () => {
 
     it('readHead 只取前 N 字节', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const shot = await blobs.putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' });
         const head = await blobs.readHead(shot, 8);
         expect(head.byteLength).toBe(8);
@@ -146,7 +168,7 @@ describe('取回（read）', () => {
 describe('安全与上限', () => {
     it('relPath 逃逸一律 unsafe-path（.. 与绝对路径都拒）', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const shot: StoredAttachment = {
             ...(await blobs.putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' })),
         };
@@ -157,7 +179,7 @@ describe('安全与上限', () => {
 
     it('超过单文件上限 ⇒ too-large，且批次目录里不留临时文件', async () => {
         const root = await tempRoot();
-        const blobs = store(root, { maxBytes: 16 });
+        const blobs = store(root, { maxBytes: 16, hashLimit: DEFAULT_HASH_LIMIT });
         await expectCode(
             blobs.putBytes({ bytes: noiseBytes(64), name: 'big.bin', source: 'tool' }),
             'attachment/too-large',
@@ -176,7 +198,11 @@ describe('安全与上限', () => {
 
     it('目录 0700、文件 0600', async () => {
         const root = await tempRoot();
-        const shot = await store(root).putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' });
+        const shot = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).putBytes({
+            bytes: pngBytes(),
+            name: 'a.png',
+            source: 'paste',
+        });
         const dirMode = (await stat(join(root, '2026-11-26'))).mode & 0o777;
         const fileMode = (await stat(join(root, shot.relPath))).mode & 0o777;
         expect(dirMode).toBe(0o700);
@@ -185,7 +211,7 @@ describe('安全与上限', () => {
 
     it('removeBatch 整批删掉（附件本体可以随批次一起走）', async () => {
         const root = await tempRoot();
-        const blobs = store(root);
+        const blobs = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT });
         const batch = blobs.beginBatch();
         await batch.putBytes({ bytes: pngBytes(), name: 'a.png', source: 'paste' });
         await batch.putBytes({ bytes: pngBytes(), name: 'b.png', source: 'paste' });
@@ -203,7 +229,9 @@ describe('引用（linked，不拷贝）', () => {
         const file = join(work, 'report.pdf');
         await writeFile(file, Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d])); // %PDF-
 
-        const linked = await store(root).adopt({ path: file });
+        const linked = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).adopt({
+            path: file,
+        });
 
         expect(linked.type).toBe('linked');
         expect(linked.path).toBe(file);
@@ -223,7 +251,9 @@ describe('引用（linked，不拷贝）', () => {
         await writeFile(join(work, 'sub', 'b.png'), pngBytes());
         await writeFile(join(work, '.DS_Store'), Uint8Array.from([0]));
 
-        const dir = await store(root).adopt({ path: work });
+        const dir = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).adopt({
+            path: work,
+        });
 
         expect(dir.kind).toBe('dir');
         expect(dir.mime).toBe('inode/directory');
@@ -235,7 +265,12 @@ describe('引用（linked，不拷贝）', () => {
 
     it('路径不存在 ⇒ not-found', async () => {
         const root = await tempRoot();
-        await expectCode(store(root).adopt({ path: join(root, 'nope.png') }), 'attachment/not-found');
+        await expectCode(
+            store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).adopt({
+                path: join(root, 'nope.png'),
+            }),
+            'attachment/not-found',
+        );
     });
 
     it('大文件不算 sha256（超过 hashLimit 就只记大小）', async () => {
@@ -244,7 +279,7 @@ describe('引用（linked，不拷贝）', () => {
         const file = join(work, 'big.bin');
         await writeFile(file, noiseBytes(64));
 
-        const linked = await store(root, { hashLimit: 16 }).adopt({ path: file });
+        const linked = await store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: 16 }).adopt({ path: file });
         expect(linked.bytes).toBe(64);
         expect(linked.sha256).toBeUndefined();
     });
@@ -253,7 +288,7 @@ describe('引用（linked，不拷贝）', () => {
 describe('嗅探的三种来源都落到同一个 ref 形状', () => {
     it('png / jpeg / gif 的尺寸都读得出来', async () => {
         const root = await tempRoot();
-        const batch = store(root).beginBatch();
+        const batch = store(root, { maxBytes: DEFAULT_MAX_BYTES, hashLimit: DEFAULT_HASH_LIMIT }).beginBatch();
         const png = await batch.putBytes({ bytes: pngBytes(1440, 900), name: 'a.png', source: 'paste' });
         const jpeg = await batch.putBytes({ bytes: jpegBytes(100, 45), name: 'b.jpg', source: 'paste' });
         const gif = await batch.putBytes({ bytes: gifBytes(320, 200), name: 'c.gif', source: 'paste' });
