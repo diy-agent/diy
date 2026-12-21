@@ -16,7 +16,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { DatabaseSync } from 'node:sqlite';
+import { openDb, type DbReader } from '@diy-agent/sqlite';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -86,9 +86,9 @@ export interface MigrationProbe {
  * 两者分工：**版本表决定「要不要拦启动」，`done()` 只用于 run() 的基线判断。**
  */
 export function probeMigration(dbPath: string): MigrationProbe {
-    let db: DatabaseSync | undefined;
+    let db: DbReader | undefined;
     try {
-        db = new DatabaseSync(dbPath, { readOnly: true });
+        db = openDb(dbPath, { readOnly: true });
         const version = migrationVersion(db);
         const missing = missingMigrations(db);
         return {
@@ -270,7 +270,7 @@ export async function createMigrateModeApp(opts: {
                     snapshot.planPending = false;
                     return;
                 }
-                const db = new DatabaseSync(dbPath, { readOnly: true });
+                const db = openDb(dbPath, { readOnly: true });
                 try {
                     planCache = migrationPlan(db, { only: opts.probe.missing, withDone: false });
                     snapshot.plan = planCache;

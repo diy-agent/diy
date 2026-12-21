@@ -16,7 +16,7 @@
 // 老采集没有缓存桶，缓存读会按普通输入价算 → 金额偏高一个量级。这种轮只计 token
 // （token 数是真的）与 `unpricedTurns`，不参与金额合计 —— 否则统计出来的总额自带偏差。
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbReader } from '@diy-agent/sqlite';
 
 export type UsageGroup = 'day' | 'model' | 'chat' | 'bot';
 
@@ -156,7 +156,7 @@ function bucketOf(row: Row, withChat: boolean): UsageBucket {
  * 没跑过任何轮 → `buckets: []`、`total.turns = 0`（与「有轮但没价」区分开：
  * 后者 `turns > 0 && unpricedTurns === turns`）。
  */
-export function usageSummary(db: DatabaseSync, query: UsageQuery = {}): UsageSummary {
+export function usageSummary(db: DbReader, query: UsageQuery = {}): UsageSummary {
     const groupBy = query.groupBy ?? 'day';
     const where = ['ended_at IS NOT NULL'];
     // 时间范围是数字、`chatId` 是字符串 —— 都进同一组占位符，所以类型是两者的联合

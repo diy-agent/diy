@@ -9,7 +9,7 @@
 //     否则库文件只是「变大而不缩」；
 //   · `sessions/*.jsonl`（升级前留下的历史备份）—— 运行时早已不读它们，纯粹是磁盘。
 
-import { DatabaseSync } from 'node:sqlite';
+import { openDb } from '@diy-agent/sqlite';
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -69,7 +69,8 @@ export function sessionsHandlers(): {
                 const home = input.home ?? join(homedir(), '.diy2');
                 const file = input.db ?? join(home, 'diy2.db');
                 const cutoff = Date.now() - input.maxAgeDays * 24 * 60 * 60 * 1000;
-                const db = new DatabaseSync(file);
+                // openDb 默认 busy_timeout 5000（以前没设，撞锁即 SQLITE_BUSY）
+                const db = openDb(file);
                 let rows = 0;
                 let bytesBefore = 0;
                 let bytesAfter = 0;

@@ -13,7 +13,7 @@
 //
 // 不做的事：不解释 SQL、不改写 SQL、不提供「写」入口（修复问题先人工 / 另开口子）。
 
-import { DatabaseSync } from 'node:sqlite';
+import { openDb, type DbReader } from '@diy-agent/sqlite';
 
 /** 缺省最多返回多少行（`api.db.query` 不传 `limit` 时） */
 export const DB_QUERY_DEFAULT_LIMIT = 200;
@@ -140,9 +140,9 @@ export function assertReadOnlySingleStatement(sql: string): void {
  * 第一次真被调用时才打开；失败不缓存（下次重试重新开）。
  */
 export function createDbReader(dbPath: string): { query(input: DbQueryInput): DbQueryResult } {
-    let conn: DatabaseSync | undefined;
-    const open = (): DatabaseSync => {
-        conn ??= new DatabaseSync(dbPath, { readOnly: true });
+    let conn: DbReader | undefined;
+    const open = (): DbReader => {
+        conn ??= openDb(dbPath, { readOnly: true });
         return conn;
     };
     return {

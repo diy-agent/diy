@@ -107,12 +107,15 @@ import {
     historySessionHistory,
     historyTimeline,
     JOURNAL_KINDS,
+    createSlowQueryObserver,
+    createStore,
+    DEFAULT_SLOW_DB_MS,
     newEntityId,
-    openStore,
     readTurnRequests,
     skillCatalogOf,
     usageSummary,
 } from '@diy-agent/entity-runtime';
+import { openDb } from '@diy-agent/sqlite';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
@@ -366,7 +369,7 @@ const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8
  * 不靠热替换），所以模块级 let 足够；把 700 行闭包化只会淹掉真正的改动。
  */
 let config: Diy2Config;
-let store: ReturnType<typeof openStore>;
+let store: ReturnType<typeof createStore>;
 /**
  * 模型请求最底层 fetch 的装饰器（dev 的故障注入；生产恒为 undefined）。
  *
@@ -2259,12 +2262,15 @@ export async function createDiy2App(opts: {
     // 缺省 10ms —— 一次请求里几百条点查都在 1ms 内，全开会把 trace 淹掉。
     const slowDbMs = Number.parseInt(process.env.DIY2_DB_SLOW_MS ?? '', 10);
     try {
-        store = bootStage('openStore', () =>
-            openStore(config.dbPath, {
-                ...(Number.isNaN(slowDbMs) ? {} : { dbTracing: { slowMs: Math.max(0, slowDbMs) } }),
-                onLedgerChange: scheduleLedgerChange,
-            }),
-        );
+        store = bootStage('openStore', () => {
+            // 装配点注入：openDb 是唯一开库口（默认 busy_timeout/WAL + 慢查询钩子）；createStore 吃端口
+            const db = openDb(config.dbPath, {
+                onQuery: createSlowQueryObserver({
+                    slowMs: Number.isNaN(slowDbMs) ? DEFAULT_SLOW_DB_MS : Math.max(0, slowDbMs),
+                }),
+            });
+            return createStore(db, config.dbPath, { onLedgerChange: scheduleLedgerChange });
+        });
     } catch (error) {
         // 打不开最常见的两种原因是「被占着」与「迁移失败」：前者在这里说清是谁
         const holders = describeDbHolders(dbHoldersOf(config.dbPath, process.pid));

@@ -6,7 +6,7 @@
 // 为什么这件事要报出来：迁移一旦记账，`run()` 就跳过它（converge 除外）—— 事后改文件
 // 在已迁的库上**不会重放**。不报的话，人以为改了生效了，其实一行都没跑。
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbReader } from '@diy-agent/sqlite';
 
 import { MIGRATION_CHECKSUMS } from './checksums.generated.js';
 
@@ -34,7 +34,7 @@ export function checksumOf(id: string): string | undefined {
  * 没有这张表 / 没有 checksum 列（老库）→ 空数组，不报错：
  * 老库的指纹会在下次 `applyMigrations()` 里静默补上（那之前本来就无从比对）。
  */
-export function checksumDrift(db: DatabaseSync): ChecksumDrift[] {
+export function checksumDrift(db: DbReader): ChecksumDrift[] {
     let rows: Array<{ id: string; checksum: string | null }>;
     try {
         const table = (() => {

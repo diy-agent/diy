@@ -13,7 +13,7 @@
 // **不自己开库**：调用方传 `DatabaseSync`（迁移脚本 / CLI 负责「先停实例 + 备份 + 跑完 VACUUM」）。
 // 这里只碰两张事实：`entity_items.item` 与新目录 `runs/tool/…`。
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 
 import type { Item } from '@diy-agent/protocol';
 import { offloadBytesOf, toolOutputsToOffload } from '@diy-agent/migration';
@@ -55,7 +55,7 @@ export { toolOutputsToOffload as toolOutputOffloadPlan };
  *                `onProgress` = 每处理一批报一次（迁移页画 n/m）
  */
 export function offloadExistingToolOutputs(
-    db: DatabaseSync,
+    db: DbWriter,
     options: {
         readonly dataRoot: string;
         readonly dryRun?: boolean;

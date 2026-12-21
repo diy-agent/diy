@@ -7,7 +7,7 @@
 //
 // `--dry-run` 是默认的第一次跑法：只统计「会搬多少条 / 多少 MB」，一个字不改。
 
-import { DatabaseSync } from 'node:sqlite';
+import { openDb } from '@diy-agent/sqlite';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -68,10 +68,9 @@ export function runsHandlers(): {
             offload({ input }) {
                 const home = input.home ?? join(homedir(), '.diy2');
                 const file = input.db ?? join(home, 'diy2.db');
-                const db = new DatabaseSync(file);
+                // openDb 默认 busy_timeout 5000：在线跑（实例还开着）时最多等 5s 拿写锁，不当场 SQLITE_BUSY
+                const db = openDb(file);
                 try {
-                    // 在线跑（实例还开着）时最多等 5s 拿写锁，别当场 SQLITE_BUSY
-                    db.exec('PRAGMA busy_timeout = 5000');
                     return offloadExistingToolOutputs(db, { dataRoot: home, dryRun: input.dryRun });
                 } finally {
                     db.close();

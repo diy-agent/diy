@@ -60,9 +60,9 @@ import {
     renameSessionJournalFile,
     renameSessionJournalInChat,
 } from '@diy-agent/agent/session-journal';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { openDb, type DbWriter, type DbWriteStatement } from '@diy-agent/sqlite';
 
-import { instrumentDb, type DbTracingOptions } from './db-tracing';
+import { createSlowQueryObserver, type DbTracingOptions } from './db-tracing';
 
 import { dirname, join, resolve } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -404,7 +404,7 @@ export type CoreStore = Pick<
 >;
 
 export interface Store {
-    readonly db: DatabaseSync;
+    readonly db: DbWriter;
     /**
      * 全部领域 bot（`bots` 表）。
      *
@@ -1106,14 +1106,21 @@ function sessionSnippetOf(text: string, q: string): string {
     return `${flat.slice(0, LIMIT)}…`;
 }
 
+/** 便利装配：`openDb`（唯一开库口：默认 busy_timeout/WAL + 慢查询埋点钩子）→ `createStore`。 */
 export function openStore(file: string, options: OpenStoreOptions = {}): Store {
-    // 埋点包在这**一处**（u34）：`db.ts` 里有 95 处 `prepare` + 9 处 `exec`，
-    // 逐个埋要改近百处，而且以后新加的查询会默默漏掉。包的产物对调用方是透明的
-    // （类型仍是 `DatabaseSync`），只有「慢查询多一根 `diy2.db` span」这一个行为差异。
-    const db = instrumentDb(
-        new DatabaseSync(file === ':memory:' ? ':memory:' : file),
-        options.dbTracing ?? { slowMs: DEFAULT_SLOW_DB_MS },
-    );
+    const db = openDb(file, {
+        onQuery: createSlowQueryObserver(options.dbTracing ?? { slowMs: DEFAULT_SLOW_DB_MS }),
+    });
+    return createStore(db, file, options);
+}
+
+/**
+ * 装配一个 Store：**吃注入的 db 端口**（`DbWriter`），不再自己 `new DatabaseSync`。
+ *
+ * `file` 仍要传：备份 / 数据根（tasks 目录）/ 会话文件这些磁盘路径按它算（`openDb` 不知道路径）。
+ * 装配点想换实现（异步 / worker 隔离 / 远端）时改的是 `openDb` 那一层，Store 这层不动。
+ */
+export function createStore(db: DbWriter, file: string, options: OpenStoreOptions = {}): Store {
     // 需求账本（requirement / batch）的读写已搬进 @diy-agent/work/store（2026-12-15 #73）：Store 只做委托。
     const requirementStore = createRequirementStore(
         db,
@@ -1133,48 +1140,20 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         dropBatchRequirement: dropBatchRequirementRow,
     } = requirementStore;
     /**
-     * 撞锁先等 5 秒，而不是当场报 `database is locked`（2026-12-10 用户报）。
-     *
-     * 缺省 `busy_timeout = 0`：同一份库只要还有**另一个写者**（另一个实例 / CLI / 迁移脚本），
-     * 任何一次写就立刻失败，人看到的就是四个字的 SQLITE_BUSY —— 没说谁占着、也没重试。
-     * 5 秒不是等「慢查询」，是等「对面一个短事务提交完」，与 `apps/diy2/src/cli/runs.ts`
-     * 早已设置的 `busy_timeout = 5000` 同口径。
-     */
-    db.exec('PRAGMA busy_timeout = 5000');
-    /*
-     * WAL（用户 2026-12-10 裁）：读写不互相阻塞。
-     *
-     * 缺省的 rollback journal 里，「有人在写」会挡住所有人读，反过来也一样 ——
-     * 第二个写者只能靠 `busy_timeout` 干等，等不到就是 `database is locked`。
-     * WAL 下读不挡写、写不挡读，只剩「两个写者」这一种会真的撞。
-     *
-     * **代价（写在这里，免得下次有人踩）**：多出 `diy2.db-wal` / `-shm` 两个文件，
-     * 且**不能只 `cp diy2.db` 备份** —— 未 checkpoint 的事务在 `-wal` 里，只拷主文件会丢数据。
-     * 备份要么停实例，要么用 `sqlite3 diy2.db ".backup 目标"`（或 `VACUUM INTO`）。
-     * `:memory:` 不支持 WAL，直接跳过。
-     */
-    if (file !== ':memory:') {
-        try {
-            db.exec('PRAGMA journal_mode = WAL');
-        } catch {
-            // 某些文件系统（网络盘）不支持 WAL：退回原模式也能跑，别把启动搞挂
-        }
-    }
-    /**
      * 懒预编译的点查语句（见 `lastItemOfBot` / `lastFactOfOwner`）。
      * `db.prepare` 每次都会重新编译 SQL，而这两条在 `chat.list` 里每次上百次 —— 留个句柄复用。
      */
     /** 已经念过 warn 的事件类型（每个 kind 只念一次） */
     const stmts: {
-        lastItemOfBot?: StatementSync;
-        lastFactOfOwner?: StatementSync;
-        lastHumanChatAt?: StatementSync;
-        domainIds?: StatementSync;
-        itemChatIds?: StatementSync;
-        lastAtOfChat?: StatementSync;
-        unreadOfChat?: StatementSync;
-        deliveriesOfChat?: StatementSync;
-        saySeqOfChat?: StatementSync;
+        lastItemOfBot?: DbWriteStatement;
+        lastFactOfOwner?: DbWriteStatement;
+        lastHumanChatAt?: DbWriteStatement;
+        domainIds?: DbWriteStatement;
+        itemChatIds?: DbWriteStatement;
+        lastAtOfChat?: DbWriteStatement;
+        unreadOfChat?: DbWriteStatement;
+        deliveriesOfChat?: DbWriteStatement;
+        saySeqOfChat?: DbWriteStatement;
     } = {};
     /**
      * 「要统计哪几个房间」——逐房间点查的循环源（见 `lastItemAtByChat`）。
@@ -2397,7 +2376,9 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     // 这里只提供「迁移允许用到的能力面」—— 纯库操作 + 三个必须走 store 语义的搬家
     // （老房间搬迁要分配任务编号、折 bots 要重写会话 / 消息、老日志要落事件流）。
     const runtime: MigrationRuntime = {
-        db,
+        // 迁移包的类型仍是 node:sqlite 的 DatabaseSync（改迁移文件会动 checksum 漂移）；
+        // 端口就是 DatabaseSync 的 Proxy，结构上运行时等价，这里只作类型桥
+        db: db as unknown as MigrationRuntime['db'],
         transaction,
         hasTable: (name: string): boolean =>
             db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,

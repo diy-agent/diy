@@ -23,7 +23,7 @@
 
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 
 import { safeName } from '@diy-agent/agent/output-store';
 import { pruneExecutionContentChunked, type ExecutionRetentionResult } from '@diy-agent/entity-runtime';
@@ -214,7 +214,7 @@ async function pruneLegacyToolout(home: string, before: number, signal?: AbortSi
  */
 export async function sweepExecutionRetention(options: {
     readonly home: string;
-    readonly store: { readonly db: DatabaseSync };
+    readonly store: { readonly db: DbWriter };
     readonly policy: ContentRetentionPolicy;
     readonly now?: () => number;
     /** 取消信号：分片边界检查；取消后返回已完成的部分 */

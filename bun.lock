@@ -91,6 +91,7 @@
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
         "@diy-agent/skills": "*",
+        "@diy-agent/sqlite": "*",
         "@diy-agent/test-llm": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/work": "*",
@@ -143,6 +144,7 @@
         "@diy-agent/model-catalog": "*",
         "@diy-agent/model-runtime": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/sqlite": "*",
         "@diy-agent/time": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
@@ -335,6 +337,7 @@
         "@diy-agent/orchestrator": "*",
         "@diy-agent/protocol": "*",
         "@diy-agent/skills": "*",
+        "@diy-agent/sqlite": "*",
         "@diy-agent/template": "*",
         "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
@@ -424,6 +427,7 @@
       "dependencies": {
         "@diy-agent/context": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/sqlite": "*",
       },
       "devDependencies": {
         "typescript": "^7.0.2",
@@ -493,6 +497,9 @@
     "pkgs.ts/core/migration": {
       "name": "@diy-agent/migration",
       "version": "0.1.0",
+      "dependencies": {
+        "@diy-agent/sqlite": "*",
+      },
       "devDependencies": {
         "@types/node": "^26.1.0",
         "typescript": "^7.0.2",
@@ -527,6 +534,16 @@
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.72.0",
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10",
+      },
+    },
+    "pkgs.ts/core/sqlite": {
+      "name": "@diy-agent/sqlite",
+      "version": "0.1.0",
+      "devDependencies": {
+        "oxfmt": "^0.57.0",
+        "oxlint": "^1.74.0",
         "typescript": "^7.0.2",
         "vitest": "^4.1.10",
       },
@@ -920,6 +937,8 @@
     "@diy-agent/service": ["@diy-agent/service@workspace:pkgs.ts/core/service"],
 
     "@diy-agent/skills": ["@diy-agent/skills@workspace:pkgs.ts/agent/skills"],
+
+    "@diy-agent/sqlite": ["@diy-agent/sqlite@workspace:pkgs.ts/core/sqlite"],
 
     "@diy-agent/template": ["@diy-agent/template@workspace:pkgs.ts/core/template"],
 

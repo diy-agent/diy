@@ -7,7 +7,7 @@
 //
 // 边界很清楚（用户 2026-12-12 定）：**core 业务读取不再碰日志文件**。文件继续写只是为了
 // 留档与回滚，读的一侧一律走这里；删文件的代码在 u258。
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 import type { TranscriptEntry } from '@diy-agent/agent';
 import { extractSessionText } from './history-text';
 import type { BotMessageKind } from './db';
@@ -62,7 +62,7 @@ function parseJson<T>(raw: unknown): T | undefined {
 }
 
 /** 状态表的「最后一步上下文占用」列名：124 起是 context_usage，老库/迁移途中还是 last_usage */
-function contextUsageColumn(db: DatabaseSync, table: string): string {
+function contextUsageColumn(db: DbWriter, table: string): string {
     try {
         const cols = new Set(
             (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
@@ -74,7 +74,7 @@ function contextUsageColumn(db: DatabaseSync, table: string): string {
 }
 
 export function readBotSessionState(
-    db: DatabaseSync,
+    db: DbWriter,
     botId: string,
     tables: SessionTableNames,
 ): BotSessionStateRow | undefined {
@@ -100,7 +100,7 @@ export function readBotSessionState(
 
 /** 写状态行（整行 UPSERT；字段少、调用点在轮边界，不值得做增量） */
 export function writeBotSessionState(
-    db: DatabaseSync,
+    db: DbWriter,
     botId: string,
     state: BotSessionStateRow,
     tables: SessionTableNames,
@@ -190,7 +190,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
  *
  * 返回 `undefined` 的条件与文件版一致：一行都没有且没有状态行（新 bot / 从没跑过）。
  */
-export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalSnapshot | undefined {
+export function loadSnapshotFromTable(db: DbWriter, botId: string): JournalSnapshot | undefined {
     const state = readBotSessionState(db, botId, SESSION_TABLES);
     const rows = db
         .prepare(
@@ -242,7 +242,7 @@ export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalS
  * **不删行**（用户 2026-12-12 定：不定期删除，不设 TTL）。作废行只是不再参与读取，
  * 定期/按需清理走显式命令（u258）。
  */
-export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: JournalSnapshot): number {
+export function retireToSnapshot(db: DbWriter, botId: string, snapshot: JournalSnapshot): number {
     const live = db
         .prepare(
             'SELECT seq FROM agent_session_messages WHERE bot_id = ? AND retired_at IS NULL ORDER BY seq ASC',
@@ -264,7 +264,7 @@ export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: Jour
 }
 
 /** 轮开始：记下「这一轮还没闭合」（崩溃后靠它补一条结算行） */
-export function beginTurnInState(db: DatabaseSync, botId: string, _turn: JournalTurn): void {
+export function beginTurnInState(db: DbWriter, botId: string, _turn: JournalTurn): void {
     const state = readBotSessionState(db, botId, SESSION_TABLES);
     if (state === undefined) return;
     const { openUsage: _cleared, ...rest } = state;
@@ -282,7 +282,7 @@ export function beginTurnInState(db: DatabaseSync, botId: string, _turn: Journal
  *     避免「快照是唯一真源」和「行只增不减」打架。
  */
 export function syncRowsToSnapshot(
-    db: DatabaseSync,
+    db: DbWriter,
     botId: string,
     snapshot: JournalSnapshot,
     insert: (kind: BotMessageKind, entries: readonly TranscriptEntry[]) => void,
@@ -318,7 +318,7 @@ export function syncRowsToSnapshot(
  * （工具调用留痕 / 重试过程 / 压缩明细），不进上下文、不影响任何判断。搬到 otel span 之后再补；
  * 现在写进文件反而会让人以为「文件还在用」。
  */
-export function createTableSessionJournal(db: DatabaseSync, botId: string): SessionLog {
+export function createTableSessionJournal(db: DbWriter, botId: string): SessionLog {
     const insert = db.prepare(
         'INSERT OR IGNORE INTO agent_session_messages (bot_id, at, turn, kind, source, from_bot_id, from_bot_seq, meta, message, search_text) ' +
             'VALUES (?,?,?,?,?,?,?,?,?,?)',

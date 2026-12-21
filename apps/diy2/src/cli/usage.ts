@@ -9,7 +9,7 @@
 // 缺省 `--by day`：看花销最常问的是「按天」。日期参数是**本地日**（含 from、不含 to），
 // 与看板的天分桶同一个时区口径。
 
-import { DatabaseSync } from 'node:sqlite';
+import { openDb } from '@diy-agent/sqlite';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -76,7 +76,7 @@ export function usageHandlers(): {
                 const home = input.home ?? join(homedir(), '.diy2');
                 const file = input.db ?? join(home, 'diy2.db');
                 // 只读打开：这个命令一个字都不该改库（也避免和实例抢写锁）
-                const db = new DatabaseSync(file, { readOnly: true });
+                const db = openDb(file, { readOnly: true });
                 try {
                     return usageSummary(db, {
                         groupBy: input.by,

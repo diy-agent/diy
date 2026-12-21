@@ -16,6 +16,7 @@
         "prepublishOnly": "./sha.sh build"
     },
     "dependencies": {
+        "@diy-agent/sqlite": "*",
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
         "@diy-agent/agent-client": "*",

@@ -13,7 +13,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { openDb } from '@diy-agent/sqlite';
 
 import type { MaintenanceRunSummary } from './maintenance';
 import {
@@ -45,10 +45,9 @@ export async function runMaintenanceWorker(argv: readonly string[]): Promise<num
             throw new Error(`未知维护任务：${taskId}`, { cause: { code: 'maintenance/unknown-task' } });
         }
         const policy = JSON.parse(policyJson) as ContentRetentionPolicy;
-        const db = new DatabaseSync(dbPath);
+        // 与主进程同库（WAL）：等锁而不是当场失败（openDb 设 busy_timeout；这里给 10s）
+        const db = openDb(dbPath, { busyTimeout: 10000 });
         try {
-            // 与主进程同库（WAL）：等锁而不是当场失败
-            db.exec('PRAGMA busy_timeout = 10000');
             const result = await sweepExecutionRetention({
                 home,
                 store: { db },

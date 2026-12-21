@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbReader, DbWriter } from '@diy-agent/sqlite';
 
 /**
  * 存量「无归属任务」的收容项目 —— 升级时才用，不是日常兜底。
@@ -23,11 +23,11 @@ export const REHOUSE_PROJECT = { id: 'proj:unsorted', name: '未归属（待认�
  * 不写 `INSERT OR REPLACE`：重新覆盖会把 `created_at` 刷成今天，而这个项目可能已经
  * 被人改过名字（认领了一部分）—— 迁移只该补它缺的那一行。
  */
-function hasTable(db: DatabaseSync, name: string): boolean {
+function hasTable(db: DbReader, name: string): boolean {
     return db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 }
 
-export function ensureRehouseProject(db: DatabaseSync, now: number = Date.now()): string {
+export function ensureRehouseProject(db: DbWriter, now: number = Date.now()): string {
     db.prepare('INSERT INTO entities (id, type, created_at) VALUES (?,?,?) ON CONFLICT(id) DO NOTHING').run(
         REHOUSE_PROJECT.id,
         'project',

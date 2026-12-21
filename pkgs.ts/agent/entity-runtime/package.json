@@ -36,6 +36,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "@diy-agent/sqlite": "*",
         "@ai-sdk/openai-compatible": "^3.0.92",
         "@diy-agent/agent": "*",
         "@diy-agent/agent-tools-contracts": "*",

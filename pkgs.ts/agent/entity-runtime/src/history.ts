@@ -15,7 +15,8 @@ import { estimateTokensOf } from '@diy-agent/compaction';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DbReader, DbWriter } from '@diy-agent/sqlite';
+import type { SQLInputValue } from 'node:sqlite';
 
 import { extractItemText, extractSessionText, sessionMessageRole, toolOutputPreview } from './history-text.js';
 
@@ -169,11 +170,11 @@ function ceilLimit(value: number | undefined, fallback: number, max: number): nu
     return Math.min(max, Math.max(1, n));
 }
 
-function tableExists(db: DatabaseSync, name: string): boolean {
+function tableExists(db: DbReader, name: string): boolean {
     return db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 }
 
-function columnsOf(db: DatabaseSync, table: string): Set<string> {
+function columnsOf(db: DbReader, table: string): Set<string> {
     try {
         return new Set(
             (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name),
@@ -269,7 +270,7 @@ function checkCursor(
  * （appendItem / 会话日志 / appendJournal）自带 `search_text`。没有老库的新库上三表
  * 没有 NULL 行 → 零次 UPDATE、零成本。
  */
-export function reindexHistorySearch(db: DatabaseSync): { chat: number; session: number; journal: number } {
+export function reindexHistorySearch(db: DbWriter): { chat: number; session: number; journal: number } {
     const out = { chat: 0, session: 0, journal: 0 };
     const hasSearchText = (table: string): boolean => tableExists(db, table) && columnsOf(db, table).has('search_text');
     const update = (table: string, rawColumn: string, toText: (raw: unknown) => string): number => {
@@ -308,7 +309,7 @@ export function reindexHistorySearch(db: DatabaseSync): { chat: number; session:
 
 const ALL_SOURCES = ['chat', 'session', 'journal', 'work', 'artifact'] as const;
 
-function indexStateOf(db: DatabaseSync): {
+function indexStateOf(db: DbReader): {
     indexStatus: Record<string, string>;
     searchedThrough: Record<string, number | null>;
 } {
@@ -333,7 +334,7 @@ function indexStateOf(db: DatabaseSync): {
     return { indexStatus, searchedThrough };
 }
 
-function coverageOf(db: DatabaseSync, queried: string[], snapshotAt: number, missing: string[]): HistoryCoverage {
+function coverageOf(db: DbReader, queried: string[], snapshotAt: number, missing: string[]): HistoryCoverage {
     // 可用源由各 Source Adapter 自己回答（新来源注册进 HISTORY_SOURCE_ADAPTERS 就自动进 coverage）
     const available = HISTORY_SOURCE_ADAPTERS.filter((adapter) => adapter.available(db)).map(
         (adapter) => adapter.source,
@@ -484,7 +485,7 @@ function overviewBudgetOf(
     };
 }
 
-function resolveBotIdOfChat(db: DatabaseSync, chatId: string): string | undefined {
+function resolveBotIdOfChat(db: DbReader, chatId: string): string | undefined {
     if (!tableExists(db, 'agent_bots')) return undefined;
     const row = db
         .prepare('SELECT id FROM agent_bots WHERE domain_id = ? AND deleted_at IS NULL ORDER BY rowid LIMIT 1')
@@ -492,7 +493,7 @@ function resolveBotIdOfChat(db: DatabaseSync, chatId: string): string | undefine
     return typeof row?.id === 'string' ? row.id : undefined;
 }
 
-function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string): HistoryOverviewResult {
+function overviewTurns(db: DbReader, input: HistoryOverviewInput, id: string): HistoryOverviewResult {
     const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
     const fp = queryFingerprint('overview-turn', {
         id,
@@ -664,7 +665,7 @@ function overviewTurns(db: DatabaseSync, input: HistoryOverviewInput, id: string
     };
 }
 
-function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string): HistoryOverviewResult {
+function overviewWork(db: DbReader, input: HistoryOverviewInput, id?: string): HistoryOverviewResult {
     const limit = ceilLimit(input.budget?.maxResults ?? input.limit, 20, 50);
     const fp = queryFingerprint('overview-work', {
         id,
@@ -819,7 +820,7 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
     };
 }
 
-export function historyOverview(db: DatabaseSync, input: HistoryOverviewInput): HistoryOverviewResult {
+export function historyOverview(db: DbReader, input: HistoryOverviewInput): HistoryOverviewResult {
     if (input.scope === 'work' || input.id === undefined) return overviewWork(db, input, input.id);
     if (input.scope === 'turn') return overviewTurns(db, input, input.id);
     // scope=all / 缺省：有 id 时先给该房间的轮目录（有界），不带 id 时给任务目录
@@ -903,7 +904,7 @@ function chatIdsOf(input: HistorySearchInput): string[] {
 }
 
 function searchTimeline(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     terms: string[],
     cursor: HistoryCursor | undefined,
@@ -1050,7 +1051,7 @@ function searchTimeline(
 }
 
 function searchSession(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     terms: string[],
     cursor: HistoryCursor | undefined,
@@ -1231,7 +1232,7 @@ function searchSession(
 const JOURNAL_KINDS = new Set(['decision', 'review', 'pitfall', 'progress', 'learn']);
 
 function searchJournal(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     terms: string[],
     cursor: HistoryCursor | undefined,
@@ -1336,7 +1337,7 @@ function searchJournal(
 }
 
 function searchWork(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     terms: string[],
     cursor: HistoryCursor | undefined,
@@ -1571,7 +1572,7 @@ function searchWork(
 }
 
 function searchArtifact(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     terms: string[],
     cursor: HistoryCursor | undefined,
@@ -1691,13 +1692,13 @@ export interface HistoryAdapterStatus {
 export interface HistorySourceAdapter {
     source: HistorySource;
     /** 这个源此刻在这份库里可不可用（表不在 / 尚未接入 → false；coverage 据此报 missing） */
-    available(db: DatabaseSync): boolean;
-    status(db: DatabaseSync): HistoryAdapterStatus;
+    available(db: DbReader): boolean;
+    status(db: DbReader): HistoryAdapterStatus;
     /** 只定位（不返全文）：各源自己查自己，返回统一行协议 */
-    search(db: DatabaseSync, query: HistoryAdapterQuery): SearchDraft;
+    search(db: DbReader, query: HistoryAdapterQuery): SearchDraft;
 }
 
-function adapterStatusOf(db: DatabaseSync, source: HistorySource): HistoryAdapterStatus {
+function adapterStatusOf(db: DbReader, source: HistorySource): HistoryAdapterStatus {
     if (!tableExists(db, 'agent_history_index_state'))
         return { state: 'indexed', indexedThrough: null, indexedAt: null };
     const row = db
@@ -1711,7 +1712,7 @@ function adapterStatusOf(db: DatabaseSync, source: HistorySource): HistoryAdapte
     };
 }
 
-function searchDraftOf(adapter: HistorySourceAdapter, db: DatabaseSync, query: HistoryAdapterQuery): SearchDraft {
+function searchDraftOf(adapter: HistorySourceAdapter, db: DbReader, query: HistoryAdapterQuery): SearchDraft {
     return adapter.search(db, query);
 }
 
@@ -1749,7 +1750,7 @@ export const HISTORY_SOURCE_ADAPTERS: readonly HistorySourceAdapter[] = [
 ];
 
 export function historySearch(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySearchInput,
     /** 内部用：旧 `chat.sessionHistory` 兼容薄壳允许 limit 到 100（RPC 新口仍封顶 50） */
     options: { limitCap?: number } = {},
@@ -1912,7 +1913,7 @@ function readToolOutputFile(home: string | undefined, ref: string): string | und
 }
 
 function describeRef(
-    db: DatabaseSync,
+    db: DbReader,
     ref: string,
 ): {
     title: string;
@@ -2011,7 +2012,7 @@ function describeRef(
 }
 
 export function historyGet(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistoryGetInput,
     options: { home?: string } = {},
 ): HistoryGetResult {
@@ -2292,7 +2293,7 @@ function pushUnique(list: HistoryRelatedItem[], seen: Set<string>, item: History
     list.push(item);
 }
 
-export function historyRelated(db: DatabaseSync, input: HistoryRelatedInput): HistoryRelatedResult {
+export function historyRelated(db: DbReader, input: HistoryRelatedInput): HistoryRelatedResult {
     const limit = ceilLimit(input.limit, 10, 20);
     const wanted = input.relations === undefined || input.relations.length === 0 ? undefined : new Set(input.relations);
     const allow = (relation: HistoryRelationName): boolean => wanted === undefined || wanted.has(relation);
@@ -2621,7 +2622,7 @@ function extractMessageParts(raw: unknown, meta: Record<string, unknown>, includ
     return out;
 }
 
-export function historyMessages(db: DatabaseSync, input: HistoryMessagesInput): HistoryMessagesResult {
+export function historyMessages(db: DbReader, input: HistoryMessagesInput): HistoryMessagesResult {
     const result: HistoryMessagesResult = {
         id: input.id,
         turns: [],
@@ -2768,7 +2769,7 @@ export interface HistoryRawMessagesResult {
     rows: HistoryRawMessageRow[];
 }
 
-export function historyRawMessages(db: DatabaseSync, input: HistoryRawMessagesInput): HistoryRawMessagesResult {
+export function historyRawMessages(db: DbReader, input: HistoryRawMessagesInput): HistoryRawMessagesResult {
     const result: HistoryRawMessagesResult = { id: input.id, turns: [], rows: [] };
     if (!tableExists(db, 'agent_session_messages')) return result;
     const botId = input.botId ?? resolveBotIdOfChat(db, input.id);
@@ -3001,7 +3002,7 @@ function fillTimelineTail(
 }
 
 export function historyTimeline(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistoryTimelineInput,
     options: { home?: string } = {},
 ): HistoryTimelineResult {
@@ -3212,7 +3213,7 @@ export interface HistorySessionHistoryResult {
  * `hasMore` / `coverage`。按 seq 升序返回（旧行为）。
  */
 export function historySessionHistory(
-    db: DatabaseSync,
+    db: DbReader,
     input: HistorySessionHistoryInput,
 ): HistorySessionHistoryResult {
     const limit = ceilLimit(input.limit, 20, 100);
@@ -3252,7 +3253,7 @@ export function historySessionHistory(
     return { items, nextCursor: res.nextCursor, hasMore: res.hasMore, coverage: res.coverage };
 }
 
-function resolveReverseChatId(db: DatabaseSync, botId: string): string | undefined {
+function resolveReverseChatId(db: DbReader, botId: string): string | undefined {
     if (!tableExists(db, 'agent_bots')) return undefined;
     const row = db.prepare('SELECT domain_id FROM agent_bots WHERE id = ?').get(botId) as
         | { domain_id?: string | null }

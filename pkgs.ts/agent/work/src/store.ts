@@ -3,7 +3,7 @@
 // 2026-12-15（#73）：从 entity-runtime 的 db.ts 整块搬出来 —— 域逻辑属于 @diy-agent/work，
 // 上游（entity-runtime 的 Store 门面）只做委托。字段语义、判据与历史都随注释原文搬移，行为未改。
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 
 /**
  * 需求三态（2026-12-16 用户裁：bot 标注完成、人只验收整批）：
@@ -252,7 +252,7 @@ export interface RequirementStoreHooks {
     onLedgerChange?: (taskId: string) => void;
 }
 
-export function createRequirementStore(db: DatabaseSync, hooks: RequirementStoreHooks = {}) {
+export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHooks = {}) {
     const notifyLedger = (taskId: string): void => {
         hooks.onLedgerChange?.(taskId);
     };
@@ -891,7 +891,7 @@ export const TASK_STORE_TABLES: TaskStoreTables = {
     counters: 'work_counters',
 };
 
-export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: TaskStoreTables) {
+export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskStoreTables) {
     const allocateTaskNumber = (): number => {
         const row = db
             .prepare(

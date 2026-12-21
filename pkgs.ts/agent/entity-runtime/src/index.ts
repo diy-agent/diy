@@ -1,10 +1,12 @@
 // index.ts —— entity-runtime 的公开出口：只导出本包自己实现的东西。
 // 别的包的符号（@diy-agent/agent / work / migration / model-runtime / protocol）
 // 调用方一律直接从那个包 import（2026-12-15）。
+export { DEFAULT_SLOW_DB_MS, createSlowQueryObserver, type DbTracingOptions } from './db-tracing';
 export {
     JOURNAL_KINDS,
     MIGRATION_STEPS,
     PLACEHOLDER_MODEL_KEY,
+    createStore,
     openStore,
     type MigrationReporter,
     type MigrationStepEvent,
