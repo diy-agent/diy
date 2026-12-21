@@ -15,11 +15,19 @@ import { Bot, Minus } from 'lucide-react';
 
 import { createHttpClient } from '@diy-agent/agent-client';
 import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { AgentProvider, useAgent } from '@diy-agent/agent-ui';
+import { AgentProvider, useAgent, useAgentContext } from '@diy-agent/agent-ui';
 import {
-    AgentChatShadcn,
+    BotAvatar as ShadcnBotAvatar,
+    ChatViewMarkdown,
+    ChatViewProvider,
+    ChatViewSurface,
     CompactPanel,
+    LiveStatusLine as SharedLiveStatusLine,
+    MessageAttachments as ShadcnMessageAttachments,
     ModelConfigChip,
+    agentSnapshotToTimeline,
+    useComposerAttachments,
+    type ChatViewPorts,
     type ModelSelectOption,
 } from '@diy-agent/agent-ui-shadcn';
 import { moneyText, tokenText } from '@diy-agent/chat-core';
@@ -532,26 +540,43 @@ function Shell({ children }: { children: React.ReactNode }): React.JSX.Element {
 
 const ASSIST_POS_KEY = 'diy2:migrate-assistant.pos';
 
-interface AssistantPos {
+const ASSIST_DEFAULT_W = 384;
+const ASSIST_DEFAULT_H = 640;
+const ASSIST_MIN_W = 320;
+const ASSIST_MIN_H = 300;
+
+interface AssistantLayout {
     x: number;
     y: number;
+    w: number;
+    h: number;
 }
 
-function readAssistantPos(): AssistantPos | null {
+function readAssistantLayout(): AssistantLayout | null {
     try {
         const raw = localStorage.getItem(ASSIST_POS_KEY);
         if (raw === null) return null;
-        const parsed = JSON.parse(raw) as Partial<AssistantPos>;
-        return typeof parsed.x === 'number' && typeof parsed.y === 'number' ? { x: parsed.x, y: parsed.y } : null;
+        const parsed = JSON.parse(raw) as Partial<AssistantLayout>;
+        if (typeof parsed.x !== 'number' || typeof parsed.y !== 'number') return null;
+        return {
+            x: parsed.x,
+            y: parsed.y,
+            w: typeof parsed.w === 'number' ? parsed.w : ASSIST_DEFAULT_W,
+            h: typeof parsed.h === 'number' ? parsed.h : ASSIST_DEFAULT_H,
+        };
     } catch {
         return null;
     }
 }
 
-function clampAssistantPos(x: number, y: number, w: number, h: number): AssistantPos {
-    const maxX = Math.max(0, window.innerWidth - Math.min(w, window.innerWidth));
-    const maxY = Math.max(0, window.innerHeight - Math.min(h, window.innerHeight));
-    return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) };
+function clampAssistantLayout(layout: AssistantLayout): AssistantLayout {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const w = Math.max(Math.min(ASSIST_MIN_W, vw), Math.min(layout.w, vw));
+    const h = Math.max(Math.min(ASSIST_MIN_H, vh), Math.min(layout.h, vh));
+    const x = Math.min(Math.max(0, layout.x), Math.max(0, vw - w));
+    const y = Math.min(Math.max(0, layout.y), Math.max(0, vh - h));
+    return { x, y, w, h };
 }
 
 /**
@@ -568,43 +593,44 @@ function FloatingAssistant({
     children: React.ReactNode;
 }): React.JSX.Element {
     const [open, setOpen] = useState(true);
-    const [pos, setPos] = useState<AssistantPos | null>(() => readAssistantPos());
+    const [layout, setLayout] = useState<AssistantLayout | null>(() => readAssistantLayout());
     const [dragging, setDragging] = useState(false);
+    const [resizing, setResizing] = useState(false);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(null);
+    const resizeRef = useRef<{ startX: number; startY: number; x: number; y: number; w: number; h: number } | null>(null);
     const suppressClickRef = useRef(false);
     const endDragRef = useRef<(() => void) | null>(null);
 
     // 卸载时把挂着的拖动监听摘掉
     useEffect(() => () => endDragRef.current?.(), []);
 
-    // 位置写盘（拖动中不写，脱手后再落）
+    // 位置/尺寸写盘（拖动/调大小中不写，脱手后再落）
     useEffect(() => {
-        if (dragging) return;
+        if (dragging || resizing) return;
         try {
-            if (pos === null) localStorage.removeItem(ASSIST_POS_KEY);
-            else localStorage.setItem(ASSIST_POS_KEY, JSON.stringify(pos));
+            if (layout === null) localStorage.removeItem(ASSIST_POS_KEY);
+            else localStorage.setItem(ASSIST_POS_KEY, JSON.stringify(layout));
         } catch {
             /* 存储不可用：本次会话仍生效 */
         }
-    }, [pos, dragging]);
+    }, [layout, dragging, resizing]);
 
     // 视口变小 → 夹回可视区
     useEffect(() => {
-        if (pos === null) return;
+        if (layout === null) return;
         const onResize = (): void => {
-            const el = rootRef.current;
-            if (el === null) return;
-            const rect = el.getBoundingClientRect();
-            setPos((prev) => {
+            setLayout((prev) => {
                 if (prev === null) return prev;
-                const next = clampAssistantPos(prev.x, prev.y, rect.width, rect.height);
-                return next.x === prev.x && next.y === prev.y ? prev : next;
+                const next = clampAssistantLayout(prev);
+                return next.x === prev.x && next.y === prev.y && next.w === prev.w && next.h === prev.h
+                    ? prev
+                    : next;
             });
         };
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
-    }, [pos]);
+    }, [layout === null]);
 
     // 拖动：pointermove/up 挂 window（不依赖指针留在框内）；不用 setPointerCapture
     //（pointerdown 就捕获会抢掉内部的 click，拖太快又会漏 move —— 同 ChaosDock 的经验）
@@ -632,7 +658,17 @@ function FloatingAssistant({
                 drag.moved = true;
             }
             if (!drag.moved) return;
-            setPos(clampAssistantPos(e.clientX - drag.dx, e.clientY - drag.dy, size.w, size.h));
+            // 拖的是位置：宽高保持（展开态 = 当前面板尺寸；折叠态 = 记下的面板尺寸或缺省）
+            const w = layout?.w ?? (open ? size.w : ASSIST_DEFAULT_W);
+            const h = layout?.h ?? (open ? size.h : ASSIST_DEFAULT_H);
+            const maxX = Math.max(0, window.innerWidth - Math.min(size.w, window.innerWidth));
+            const maxY = Math.max(0, window.innerHeight - Math.min(size.h, window.innerHeight));
+            setLayout({
+                x: Math.min(Math.max(0, e.clientX - drag.dx), maxX),
+                y: Math.min(Math.max(0, e.clientY - drag.dy), maxY),
+                w,
+                h,
+            });
         };
         const finish = (): void => {
             window.removeEventListener('pointermove', onMove);
@@ -649,8 +685,57 @@ function FloatingAssistant({
         window.addEventListener('pointercancel', finish);
     };
 
-    const anchorClass = pos === null ? 'right-4 top-1/2 -translate-y-1/2' : '';
-    const posStyle: React.CSSProperties = pos === null ? {} : { left: pos.x, top: pos.y };
+    // 调大小（拖右下角）：pointer capture 在把手上，move/up 走把手的事件
+    const beginResize = (event: React.PointerEvent<HTMLElement>): void => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const el = rootRef.current;
+        if (el === null) return;
+        const rect = el.getBoundingClientRect();
+        resizeRef.current = {
+            startX: event.clientX,
+            startY: event.clientY,
+            x: rect.left,
+            y: rect.top,
+            w: rect.width,
+            h: rect.height,
+        };
+        try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+            /* 已释放 */
+        }
+        setResizing(true);
+    };
+
+    const moveResize = (event: React.PointerEvent<HTMLElement>): void => {
+        const r = resizeRef.current;
+        if (r === null) return;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const w = Math.max(ASSIST_MIN_W, Math.min(r.w + (event.clientX - r.startX), vw - r.x));
+        const h = Math.max(ASSIST_MIN_H, Math.min(r.h + (event.clientY - r.startY), vh - r.y));
+        setLayout({ x: r.x, y: r.y, w, h });
+    };
+
+    const endResize = (event: React.PointerEvent<HTMLElement>): void => {
+        if (resizeRef.current === null) return;
+        resizeRef.current = null;
+        setResizing(false);
+        try {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        } catch {
+            /* 已释放 */
+        }
+    };
+
+    const anchorClass = layout === null ? 'right-4 top-1/2 -translate-y-1/2' : '';
+    const layoutStyle: React.CSSProperties = layout === null ? {} : { left: layout.x, top: layout.y };
+    const panelStyle: React.CSSProperties =
+        layout === null
+            ? { width: 'min(384px, calc(100vw - 1rem))', height: 'min(640px, calc(100vh - 2rem))' }
+            : { left: layout.x, top: layout.y, width: layout.w, height: layout.h };
 
     if (!open) {
         return (
@@ -658,7 +743,7 @@ function FloatingAssistant({
                 ref={rootRef}
                 data-migrate-assistant
                 className={cn('fixed z-40 select-none', anchorClass, dragging ? 'cursor-grabbing' : 'cursor-grab')}
-                style={posStyle}
+                style={layoutStyle}
                 onPointerDown={beginDrag}
             >
                 <button
@@ -672,6 +757,7 @@ function FloatingAssistant({
                             return;
                         }
                         setOpen(true);
+                        setLayout((prev) => (prev === null ? null : clampAssistantLayout(prev)));
                     }}
                 >
                     <Bot className="size-5 text-primary" aria-hidden />
@@ -687,9 +773,9 @@ function FloatingAssistant({
             className={cn(
                 'fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background text-sm shadow-2xl',
                 anchorClass,
-                dragging && 'select-none',
+                (dragging || resizing) && 'select-none',
             )}
-            style={{ ...posStyle, width: 'min(384px, calc(100vw - 1rem))', height: 'min(640px, calc(100vh - 2rem))' }}
+            style={panelStyle}
         >
             <div
                 className={cn(
@@ -728,6 +814,20 @@ function FloatingAssistant({
                 ) : (
                     <div className="p-3 text-sm text-muted-foreground">{reason ?? '模型不可用'}</div>
                 )}
+            </div>
+            {/* 右下角：拖动调宽高（含最小尺寸，夹在视口内） */}
+            <div
+                data-no-drag
+                role="separator"
+                aria-label="拖动调整悬浮窗大小"
+                title="拖动调整宽高"
+                className="absolute right-0 bottom-0 z-10 flex size-4 cursor-nwse-resize items-end justify-end p-0.5 text-muted-foreground"
+                onPointerDown={beginResize}
+                onPointerMove={moveResize}
+                onPointerUp={endResize}
+                onPointerCancel={endResize}
+            >
+                <span className="pointer-events-none block size-2 rounded-br-sm border-r-2 border-b-2 border-current" aria-hidden />
             </div>
         </div>
     );
@@ -858,9 +958,43 @@ function CostSummary({
     );
 }
 
-/** 悬浮窗里的对话：AgentChatShadcn + 底栏 extras（模型选择 / 压缩 / 金额统计） */
+type MigrateLiveStatusLineProps = React.ComponentProps<NonNullable<ChatViewPorts['LiveStatusLine']>>;
+function MigrateLiveStatusLine(props: MigrateLiveStatusLineProps): React.JSX.Element {
+    const { conversation } = useAgentContext();
+    const progress = conversation.progress;
+    return <SharedLiveStatusLine {...props} {...(progress === undefined ? {} : { progress })} />;
+}
+
+const MIGRATE_ASSISTANT_AUTHOR = { id: 'migrate-bot', name: '迁移助手', color: '#71717a', role: 'bot' as const };
+
+/** 与主 app 同一份聊天渲染（ChatViewSurface）的最小端口 */
+const MIGRATE_PORTS: ChatViewPorts = {
+    LiveStatusLine: MigrateLiveStatusLine,
+    Markdown: ({ text, onFenceAction }) => (
+        <ChatViewMarkdown text={text} {...(onFenceAction === undefined ? {} : { onFenceAction })} />
+    ),
+    MessageAttachments: ({ refs, read, onOpenImage }) => (
+        <ShadcnMessageAttachments
+            {...(refs === undefined ? {} : { refs })}
+            {...(read === undefined ? {} : { read })}
+            {...(onOpenImage === undefined ? {} : { onOpenImage })}
+        />
+    ),
+    BotAvatar: ({ author, size }) => (
+        <ShadcnBotAvatar
+            {...(author === undefined
+                ? {}
+                : { author: { id: author.id, name: author.name, color: author.color, role: author.role } })}
+            {...(size === undefined ? {} : { size })}
+        />
+    ),
+};
+
+/** 悬浮窗里的对话：与主 app 同一份 ChatViewSurface（按轮 / 过程折叠组 / 结算行）+ 底栏 extras */
 function MigrateAssistantChat(): React.JSX.Element {
-    const { model, models, skills, contextUsage, compact, setModel, items, liveTurn } = useAgent();
+    const { items, running, streaming, liveTurn, contextUsage, compact, model, models, skills } = useAgent();
+    const agentContext = useAgentContext();
+    const [draftText, setDraftText] = useState('');
     const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
     const [keepTurns, setKeepTurns] = useState(2);
     const [compacting, setCompacting] = useState(false);
@@ -887,6 +1021,36 @@ function MigrateAssistantChat(): React.JSX.Element {
                 ...(option.contextWindow === undefined ? {} : { contextWindow: option.contextWindow }),
             })),
         [models],
+    );
+
+    const entries = useMemo(
+        () =>
+            agentSnapshotToTimeline(
+                { items, running, ...(streaming === undefined ? {} : { streaming }) },
+                {
+                    ...(liveTurn === undefined ? {} : liveTurn),
+                    author: MIGRATE_ASSISTANT_AUTHOR,
+                },
+            ),
+        [items, running, streaming, liveTurn],
+    );
+    const upload = useMemo(() => {
+        const put = agentContext.client.putAttachment;
+        return put === undefined ? undefined : (input: Parameters<typeof put>[0]) => put(input);
+    }, [agentContext.client]);
+    const attachments = useComposerAttachments({
+        ...(upload === undefined ? {} : { putAttachment: upload }),
+        resetKey: agentContext.threadId,
+    });
+    const draft = useMemo(
+        () => ({
+            text: draftText,
+            setText: setDraftText,
+            clearIfMatches: (text: string) => {
+                setDraftText((prev) => (prev === text || prev.trim() === text ? '' : prev));
+            },
+        }),
+        [draftText],
     );
 
     const runCompact = async (): Promise<void> => {
@@ -975,10 +1139,10 @@ function MigrateAssistantChat(): React.JSX.Element {
                 efforts={efforts}
                 options={modelOptions}
                 onPickModel={(key) => {
-                    void setModel({ modelKey: key });
+                    void agentContext.setModel({ modelKey: key });
                 }}
                 onChangeEffort={(effort) => {
-                    void setModel({ reasoningEffort: effort });
+                    void agentContext.setModel({ reasoningEffort: effort });
                 }}
                 effortTitle="迁移助手"
                 effortHint="模型与推理强度按本页会话保存（内存）；「缺省」= 交给模型/服务商。"
@@ -986,5 +1150,28 @@ function MigrateAssistantChat(): React.JSX.Element {
         </div>
     );
 
-    return <AgentChatShadcn placeholder="问迁移助手…" composerExtras={composerExtras} skills={skills} />;
+    return (
+        <ChatViewProvider ports={MIGRATE_PORTS}>
+            <ChatViewSurface
+                chatId={agentContext.threadId}
+                entries={entries}
+                onStopBot={() => {
+                    void agentContext.stop();
+                }}
+                composer={{
+                    running,
+                    extras: composerExtras,
+                    draft,
+                    skills,
+                    mentionCandidates: [],
+                    attachments,
+                    placeholder: '问迁移助手…',
+                    send: (text, refs) => agentContext.send(text, refs),
+                    cancel: () => {
+                        void agentContext.stop();
+                    },
+                }}
+            />
+        </ChatViewProvider>
+    );
 }
