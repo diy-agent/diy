@@ -36,7 +36,8 @@ export function usePageBridge(options: PageBridgeOptions): void {
         const base = endpoint.replace(/\/+$/, '');
         const controller = new AbortController();
         let stopped = false;
-        const takeSnapshot = snapshot ?? ((): string => snapshotA11yTree());
+        // 带「当前位置」头（url/视口/滚动进度/聚焦/视口内可见）—— agent 看得到用户滚到哪了
+        const takeSnapshot = snapshot ?? ((): string => snapshotA11yTree(undefined, { withPageState: true }));
 
         const loop = async (): Promise<void> => {
             while (!stopped) {

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { snapshotA11yTree } from '@diy-agent/agent-ui';
+import { pageStateOf, snapshotA11yTree } from '@diy-agent/agent-ui';
 
 describe('snapshotA11yTree（playwright-cli 风格 aria 快照）', () => {
     it('role / 可读名 / 状态 + 层级缩进', () => {
@@ -55,6 +55,22 @@ describe('snapshotA11yTree（playwright-cli 风格 aria 快照）', () => {
         expect(text).toContain('- text: 运行中');
         const shallow = snapshotA11yTree(document.body, { maxDepth: 2 });
         expect(shallow).not.toContain('太深了');
+    });
+
+    it('withPageState：开头带页面当前位置（url / 标题 / 视口 / 滚动 / 聚焦）与视口内可见元素', () => {
+        document.title = '数据迁移';
+        document.body.innerHTML = `<button>开始迁移</button><button>看详情</button>`;
+        const text = snapshotA11yTree(document.body, { withPageState: true });
+        expect(text).toContain('# 页面：数据迁移 · ');
+        expect(text).toContain('# 位置：视口 ');
+        expect(text).toContain('滚动 y=');
+        expect(text).toContain('聚焦：');
+        expect(text).toContain('- button "开始迁移"');
+        const state = pageStateOf(document);
+        expect(state?.title).toBe('数据迁移');
+        expect(state?.viewport.width).toBeGreaterThan(0);
+        // 不带 withPageState 时保持旧格式（不开头堆位置行）
+        expect(snapshotA11yTree(document.body)).not.toContain('# 页面：');
     });
 
     it('上限：maxNodes 截断；无 DOM 根返回空串', () => {

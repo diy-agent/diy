@@ -75,7 +75,7 @@ export {
     type FenceRendererProps,
     type TextFenceBlock,
 } from './fences';
-export { snapshotA11yTree, type PageSnapshotOptions } from './a11y-snapshot';
+export { pageStateOf, snapshotA11yTree, type PageSnapshotOptions, type PageState } from './a11y-snapshot';
 export { usePageBridge, type PageBridgeOptions } from './page-bridge';
 export {
     dismissPageGuide,

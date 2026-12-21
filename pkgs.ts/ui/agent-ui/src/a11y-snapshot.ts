@@ -18,6 +18,21 @@ export interface PageSnapshotOptions {
     maxNodes?: number;
     /** 输出字符上限（缺省 20000） */
     maxChars?: number;
+    /** 开头带上「当前位置」几行（页面 url/标题 · 视口 · 滚动进度 · 聚焦元素 · 视口内可见）：页面桥默认开 */
+    withPageState?: boolean;
+}
+
+/** 页面当前位置（给 agent 知道「用户现在在哪里看」） */
+export interface PageState {
+    url: string;
+    title: string;
+    viewport: { width: number; height: number };
+    /** y = 当前 scrollY；height = 文档可滚高度；percent = 0（页顶）~100（页底） */
+    scroll: { x: number; y: number; height: number; percent: number };
+    /** 当前聚焦元素（role "name"） */
+    focused?: string;
+    /** 视口内可见的带名元素（role "name"，最多 12 条） */
+    visible: string[];
 }
 
 /** 整棵子树都跳过（不是内容）的标签 */
@@ -253,6 +268,64 @@ function statesOf(el: Element, role: string | undefined): string[] {
     return states;
 }
 
+/** 当前页面位置：url / 标题 / 视口 / 滚动进度 / 聚焦元素 / 视口内可见元素 */
+export function pageStateOf(doc?: Document): PageState | undefined {
+    const d = doc ?? (typeof document !== 'undefined' ? document : undefined);
+    if (d === undefined || d.body === null) return undefined;
+    const view = d.defaultView;
+    const width = view?.innerWidth ?? 0;
+    const height = view?.innerHeight ?? 0;
+    const scrollY = Math.round(view?.scrollY ?? 0);
+    const scrollX = Math.round(view?.scrollX ?? 0);
+    const scrollHeight = Math.max(d.documentElement?.scrollHeight ?? 0, d.body.scrollHeight ?? 0, height);
+    const maxScroll = Math.max(0, scrollHeight - height);
+    const percent = maxScroll === 0 ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
+
+    const active = d.activeElement;
+    let focused: string | undefined;
+    if (active !== null && active !== d.body && active !== d.documentElement) {
+        const role = roleOf(active);
+        const name = accessibleNameOf(active, role);
+        const label = role ?? active.tagName.toLowerCase();
+        focused = name === '' ? label : `${label} "${name}"`;
+    }
+
+    const visible: string[] = [];
+    for (const el of Array.from(d.body.querySelectorAll('*'))) {
+        if (visible.length >= 12) break;
+        if (SKIP_TAGS.has(el.tagName.toLowerCase()) || isHidden(el)) continue;
+        const role = roleOf(el);
+        if (role === undefined) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        if (rect.bottom < 0 || rect.top > height || rect.right < 0 || rect.left > width) continue;
+        const name = accessibleNameOf(el, role);
+        if (name === '') continue;
+        const entry = `${role} "${name}"`;
+        if (!visible.includes(entry)) visible.push(entry);
+    }
+
+    return {
+        url: d.location?.href ?? '',
+        title: d.title ?? '',
+        viewport: { width, height },
+        scroll: { x: scrollX, y: scrollY, height: scrollHeight, percent },
+        ...(focused === undefined ? {} : { focused }),
+        visible,
+    };
+}
+
+/** 位置信息→快照开头的几行文本 */
+function pageStateLines(state: PageState): string[] {
+    const edge = state.scroll.percent >= 99 ? '，已到页底' : state.scroll.percent <= 1 ? '，在页顶' : '';
+    const lines = [
+        `# 页面：${state.title === '' ? '（无标题）' : state.title} · ${state.url}`,
+        `# 位置：视口 ${String(state.viewport.width)}×${String(state.viewport.height)} · 滚动 y=${String(state.scroll.y)} / ${String(state.scroll.height)}（${String(state.scroll.percent)}%${edge}）· 聚焦：${state.focused ?? '无'}`,
+    ];
+    if (state.visible.length > 0) lines.push(`# 视口内可见：${state.visible.join(' · ')}`);
+    return lines;
+}
+
 function quoteName(text: string): string {
     return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
@@ -265,6 +338,11 @@ export function snapshotA11yTree(root?: ParentNode | null, options: PageSnapshot
     const maxNodes = options.maxNodes ?? 400;
     const maxChars = options.maxChars ?? 20_000;
     const lines: string[] = [];
+    if (options.withPageState === true) {
+        const doc = scope.nodeType === 9 ? (scope as Document) : scope.ownerDocument ?? undefined;
+        const state = pageStateOf(doc);
+        if (state !== undefined) lines.push(...pageStateLines(state));
+    }
     let nodes = 0;
     let chars = 0;
 
