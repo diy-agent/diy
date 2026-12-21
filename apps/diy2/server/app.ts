@@ -4110,6 +4110,7 @@ export async function createDiy2App(opts: {
 
     const close = (): void => {
         maintenance.stop();
+        dbQuery.dispose();
         stopSnapshotRefresh?.();
         stopSnapshotRefresh = undefined;
         lagMonitor?.stop();
