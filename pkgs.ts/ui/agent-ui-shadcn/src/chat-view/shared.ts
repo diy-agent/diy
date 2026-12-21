@@ -209,10 +209,16 @@ export function displayOf(runs: readonly Run[]): DisplayBlock[] {
     return blocks;
 }
 
-/** 一条时间线条目里可复制的正文（消息级「复制」按钮用；工具/提问不掺进去） */
+/**
+ * 一条时间线条目里可复制的正文（消息级「复制」按钮 / 结论正文用；工具·提问不掺进去）。
+ *
+ * 空 / 只含空白的 text part 必须先滤掉：一轮里的工具调用每步都会落一条 `text: ''` 的 chat 条目
+ * （实测一轮 52 条），不滤的话 `join('\n\n')` 会在正文前面拼出一百多个换行（2026-12-21 用户反馈：
+ * 点开结论正文满屏空行、内容被挤到最下面）。
+ */
 export function plainTextOf(parts: readonly TimelinePart[]): string {
     return parts
-        .map((part) => (part.kind === 'text' ? part.text : ''))
+        .map((part) => (part.kind === 'text' ? part.text.trim() : ''))
         .filter((text) => text !== '')
         .join('\n\n');
 }
