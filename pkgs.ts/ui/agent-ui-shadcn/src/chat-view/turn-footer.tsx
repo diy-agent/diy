@@ -22,6 +22,7 @@ import { formatAtAbsolute, formatClock } from '../bot-avatar';
 import { CopyButton } from '../copy-button';
 import { MessageSourcePanel } from '../message-source-button';
 import { useChatViewPorts } from './ports';
+import { plainTextOf } from './shared';
 
 const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
     muted: 'text-muted-foreground',
@@ -53,14 +54,8 @@ export function TurnFooter({
     // 这一轮的**结论正文**（用户 2026-11-28 澄清：「源代码按钮不是显示轮次源代码，
     // 只是需要当前结论的内容，用来做沟通交流用的」）—— 就是把本轮 bot 说的话拼起来，
     // 不带 tool 调用、不带 usage / turnId 那些元数据：它要能直接粘给别人看。
-    const conclusion = React.useMemo(
-        () =>
-            entry.parts
-                .filter((part): part is Extract<typeof part, { kind: 'text' }> => part.kind === 'text')
-                .map((part) => part.text)
-                .join('\n\n'),
-        [entry],
-    );
+    // 拼接走 plainTextOf（滤空白 part）—— 否则工具调用落的那堆 `text: ''` 条目会拼出满屏空行。
+    const conclusion = React.useMemo(() => plainTextOf(entry.parts), [entry]);
     const [showConclusion, setShowConclusion] = React.useState(false);
     // 跨 bot 消息（u45）：不另加头部源码图标，底部这一颗改成看结构化源码（发给模型的信封）
     const source = entry.kind === 'assistant' ? ports.userMessageSource?.(entry) : undefined;
