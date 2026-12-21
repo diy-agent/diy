@@ -363,13 +363,10 @@ export function EntryView({
                                 className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
                             />
                         )}
-                        {messageSource !== undefined && (
-                            <MessageSourceButton
-                                open={sourceOpen}
-                                onToggle={() => setSourceOpen((open) => !open)}
-                            />
-                        )}
                     </>
+                )}
+                {messageSource !== undefined && (
+                    <MessageSourceButton open={sourceOpen} onToggle={() => setSourceOpen((open) => !open)} />
                 )}
             </div>
             <div className="min-w-0">
