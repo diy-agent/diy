@@ -127,7 +127,7 @@ export function MigrationScreen(): React.JSX.Element {
      */
     const [switching, setSwitching] = useState(false);
     const source = useRef<EventSource | null>(null);
-    /** 迁移助手（安全模式内存 bot）：可用性（对话走 @diy-agent/agent-ui 的 AgentProvider + AgentChatShadcn） */
+    /** 迁移助手（安全模式内存 bot）：可用性（对话走 AgentProvider + 与主 app 同一份 ChatViewSurface） */
     const [botAvailable, setBotAvailable] = useState<boolean | null>(null);
     const [botReason, setBotReason] = useState<string | undefined>(undefined);
     const agentClient = useMemo(() => createHttpClient({ baseUrl: '/api/migrate/agent' }), []);
