@@ -77,6 +77,7 @@ export { Sidebar } from './components/Sidebar';
 // （工作台就是这么做的，`bar="host"` 时对话区不再自己画那一行）。
 export { ChatMenu, chatMenuItems, SurfaceTabs } from './components/ConversationBar';
 export { ComposerBar, ComposerBarForChat } from './components/ComposerBar';
+export { CostAlertBanner } from './components/CostAlertBanner';
 export { TraceLedger } from './components/TraceLedger';
 export { TraceTree } from './components/TraceTree';
 // 工作流页要嵌一段「这个 chat 的对话」：直接复用同一份 shadcn 面，不另写一套消息流

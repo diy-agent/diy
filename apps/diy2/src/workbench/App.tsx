@@ -27,6 +27,7 @@ import {
     useAddress,
     useLoaded,
     useModelSetup,
+    CostAlertBanner,
     useChatDialogs,
     useChatDialogsContext,
     useChats,
@@ -214,8 +215,14 @@ function PageShell({
                 onChromeChange={onChromeChange}
                 title={<PageTitle fallback={chat === undefined ? null : chatTitle(chat)} />}
                 areaSlots={AREA_SLOTS}
-                // 标题栏正下方的提示卡（2026-12-08）：壳负责位置，内容由它自己算
-                notice={<RecoveryNotice />}
+                // 标题栏正下方的提示条（2026-12-08）：壳负责位置，内容由它自己算。
+                // 「我们破坏缓存（bug）」横幅在恢复提示之上（2026-12-21 用户：小红点太隐蔽）。
+                notice={
+                    <>
+                        {chat === undefined ? null : <CostAlertBanner chat={chat} />}
+                        <RecoveryNotice />
+                    </>
+                }
             />
             {/* dev 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；生产摇掉） */}
             {import.meta.env.DEV ? <ChaosDock view={chaosView} /> : null}
