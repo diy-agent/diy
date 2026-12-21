@@ -23,6 +23,9 @@ import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import { toYaml } from '@diy-agent/context';
 import { defaultModelKeyOf, modelHome } from '@diy-agent/model-runtime';
 
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
+
 import { runAgent, type ToolsHint } from './agent';
 import { promptOf } from './user-envelope';
 import type { AgentEvent, Author, Bot } from './types';
@@ -46,6 +49,10 @@ export const DEFAULT_SAFE_HUMAN: Author = { id: 'human:me', name: '我', color: 
 export interface SafeBotOptions {
     /** bot 的身份（必填；宿主注入：id / name / color / persona / modelKey） */
     bot: Bot;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /** 每轮现算的情境说明（自由文本 → system YAML 的 `context:` 顶层块标量）；不传 = 无 */
     context?: () => string;
     /** 宿主注入的工具；不传 = 无 */
@@ -134,6 +141,8 @@ export function createSafeBot(options: SafeBotOptions): SafeBot {
             const events: AsyncIterable<AgentEvent> = runAgent({
                 bot,
                 modelKey: bot.modelKey,
+                pricing: options.pricing,
+                providerStrategies: options.providerStrategies,
                 messages: [...history],
                 signal,
                 ...(systemContext === undefined ? {} : { systemContext }),

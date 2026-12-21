@@ -15,6 +15,8 @@
 // 在迁移态里拉它等于「为了问一句话先把库打开」。这正是 #73 把「模型接入」拆成 model-runtime 的原因。
 
 import type { LanguageModel, ToolSet } from 'ai';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 import {
     createSafeBot,
@@ -49,6 +51,10 @@ export type MigrateBotReply = SafeBotReply;
 export type MigrateBot = SafeBot;
 
 export interface MigrateBotOptions {
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /** 模型键；缺省 '' = 数据根的 defaultModel（model.yaml） */
     modelKey?: string;
     /** 测试注入模型实例（缺省走 model-runtime 的 modelOf） */
@@ -73,10 +79,12 @@ export function migrateBotAvailability(env: NodeJS.ProcessEnv = process.env): { 
 }
 
 /** 建一个迁移页用的安全模式（内存）bot：固定身份 + 迁移工具提示 + 宿主注入的其余项 */
-export function createMigrateBot(options: MigrateBotOptions = {}): MigrateBot {
+export function createMigrateBot(options: MigrateBotOptions): MigrateBot {
     const bot: Bot = { ...MIGRATE_BOT, ...(options.modelKey === undefined ? {} : { modelKey: options.modelKey }) };
     return createSafeBot({
         bot,
+        pricing: options.pricing,
+        providerStrategies: options.providerStrategies,
         toolsHint: MIGRATE_BOT_TOOLS_HINT,
         ...(options.tools === undefined ? {} : { tools: options.tools }),
         ...(options.context === undefined ? {} : { context: options.context }),

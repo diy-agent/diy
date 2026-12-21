@@ -25,6 +25,8 @@ import { bindAguiWs, createAguiHandler } from '@diy-agent/agui-compat';
 import { ChannelServerBinding } from '@diy-agent/rpc';
 import { WsTransport } from '@diy-agent/rpc/ws';
 import {
+    builtinModelPricing,
+    builtinProviderStrategies,
     createAgentContext,
     createAgentService,
     createFileModelStore,
@@ -219,6 +221,8 @@ const agents = Object.fromEntries(
         def.id,
         createSafeAgent({
             skills,
+            pricing: builtinModelPricing(),
+            providerStrategies: builtinProviderStrategies(),
             // 闭包固定 def：agent 自己的上下文定义不按 threadId 猜（与路由一致由 bridge 校验）
             contextSession: (threadId) => contextSessionOf(def, threadId),
             bot: def.bot,

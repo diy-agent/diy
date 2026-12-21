@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createSafeBot, safeBotAvailability, type Author, type Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -93,6 +94,8 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             () => textReply('还是 42'),
         ]);
         const bot = createSafeBot({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot: APP_BOT,
             human: APP_HUMAN,
             tools: {
@@ -145,7 +148,12 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             modelId: 'm',
             doStream: () => Promise.reject(new Error('网关 500')),
         });
-        const bot = createSafeBot({ bot: APP_BOT, model: failing });
+        const bot = createSafeBot({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot: APP_BOT,
+            model: failing,
+        });
 
         const reply = await bot.say('在吗？');
         expect(reply.failed).toBeDefined();
@@ -155,7 +163,12 @@ describe('createSafeBot：安全模式（内存）bot', () => {
 
     it('空话不跑模型；reset 清空对话', async () => {
         const model = scriptedModel([() => textReply('收到')]);
-        const bot = createSafeBot({ bot: APP_BOT, model });
+        const bot = createSafeBot({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            bot: APP_BOT,
+            model,
+        });
 
         expect(await bot.say('   ')).toEqual({ text: '' });
         expect(model.doStreamCalls).toHaveLength(0);
@@ -170,6 +183,8 @@ describe('createSafeBot：安全模式（内存）bot', () => {
     it('可带初始 history / turns（宿主恢复上一次内存对话）', async () => {
         const model = scriptedModel([() => textReply('继续')]);
         const bot = createSafeBot({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot: APP_BOT,
             model,
             turns: [{ role: 'human', text: '上一句' }, { role: 'bot', text: '上一答' }],

@@ -16,6 +16,7 @@ import { TurnEngine } from '@diy-agent/agent';
 import type { AgentEvent } from '@diy-agent/agent';
 import type { RunOptions } from '@diy-agent/agent';
 import type { Turn } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const MODEL_YAML = `stdProviders:
   acme:
@@ -86,6 +87,8 @@ async function runTurn(
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
         const session = new TurnEngine({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeChatId: 'chat-1' },
             // 三段式：account@provider/model（少一段 = 解析不出，价目永远查不到）
             modelKey: 'main@acme/small-1',
@@ -153,6 +156,8 @@ describe('压缩对比预测（compactEstimate）', () => {
             } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
             const session = new TurnEngine({
+                pricing: testPricing,
+                providerStrategies: testProviderStrategies,
                 bot: { id: 'bot-1', name: 'bot', color: '#000', persona: '', homeChatId: 'chat-1' },
                 modelKey: 'main@acme/small-1',
                 allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),

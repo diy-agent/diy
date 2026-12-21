@@ -32,7 +32,7 @@ export { ModelUnavailableError, type ModelUnavailableReason } from './errors';
 // 与「怎么拿到一个 provider 实例」是同一件事。
 export { wrapFetchWithRequest, wrapFetchWithTiming, type LlmTiming, type TimingSink } from './timing';
 
-import { providerStrategyFor } from '@diy-agent/llm-provider/strategies';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import {
     availableProviders,
     canSeeImages,
@@ -258,6 +258,12 @@ export type RequestDigestSink = (body: {
 
 export interface ModelOptions {
     /**
+     * provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份）。
+     *
+     * 不再有模块级全局表 + 默认兜底：构造 `modelOf` 的调用方必须显式拿到它（2026-12-21 用户裁）。
+     */
+    providerStrategies: ProviderStrategies;
+    /**
      * 会话 id（provider 的会话路由 / 亲和键；opencode 网关缺了它直接 400 `MissingSessionID`）。
      * 真源在调用方（session 用 bot id），本文件**不推算**。
      */
@@ -303,7 +309,7 @@ export interface ModelOptions {
  * 换过去会把动态上下文这条链路拆掉。这里接的是它的**策略层**（header / 端点规则），
  * 不是它的传输层 —— 各取所长。
  */
-export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageModel {
+export function modelOf(modelKey: string, options: ModelOptions): LanguageModel {
     const env = options.env ?? process.env;
     const home = modelHome(env);
     if (home === undefined) throw new Error(`${NO_MODEL_HOME}；${NO_MODEL_HOME_HINT}`);
@@ -344,7 +350,7 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
     const apiKey = accountKey(home, key, env);
     // 只有网关**强制**的 header 走 provider strategy（目前只有 opencode 的
     // `x-opencode-session`）。按 provider id 查表，未知 provider = 标准 OpenAI-compatible。
-    const strategy = providerStrategyFor(key.provider);
+    const strategy = options.providerStrategies.strategyFor(key.provider);
     const headers =
         strategy?.transformHeaders?.(
             {},

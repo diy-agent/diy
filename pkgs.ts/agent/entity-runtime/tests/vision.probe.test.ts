@@ -23,6 +23,7 @@ import { generateText } from 'ai';
 import { describe, expect, it } from 'vitest';
 
 import { modelOf } from '@diy-agent/model-runtime';
+import { testProviderStrategies } from './support/inject';
 
 const run = promisify(execFile);
 
@@ -66,7 +67,7 @@ describe.skipIf(process.env['VISION_PROBE'] !== '1')('图真的到模型眼前�
         );
         expect(png.byteLength).toBeGreaterThan(1000);
 
-        const model = modelOf(MODEL_KEY);
+        const model = modelOf(MODEL_KEY, { providerStrategies: testProviderStrategies });
         const result = await generateText({
             model,
             messages: [

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '@diy-agent/agent-protocol';
 import type { Bot } from '@diy-agent/agent';
 import { createAgentContext, createAgentRuntime, createSafeAgent, type AgentAdapter } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 function collect(events$: ReturnType<ReturnType<typeof createAgentRuntime>['command']>): Promise<AgentEvent[]> {
     return new Promise((resolve, reject) => {
@@ -116,7 +118,15 @@ describe('safe-agent：contextSession 注入 system YAML 信封', () => {
             ],
         });
         const runtime = createAgentRuntime({
-            agents: { default: createSafeAgent({ bot: BOT, model, contextSession }) },
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                    contextSession,
+                }),
+            },
         });
         await collect(runtime.command({ threadId: 'demo', command: { type: 'user.message', text: '你好' } }));
         const prompt = model.doStreamCalls[0]!.prompt as Array<{ role: string; content: unknown }>;

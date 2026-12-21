@@ -12,6 +12,7 @@ import { z } from 'zod';
 
 import { runAgent } from '@diy-agent/agent';
 import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -81,6 +82,8 @@ describe('runAgent：切模型后下一次 LLM 请求就换', () => {
         // 第 1 步之前读旧键，第 2 步之前读新键 —— 模拟「用户在第 1 步跑的时候切了模型」
         let reads = 0;
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model-a',
             resolveModel: (modelKey) => (modelKey === 'stub/model-a' ? modelA : modelB),

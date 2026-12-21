@@ -32,6 +32,8 @@ import {
 } from '@diy-agent/migration';
 
 import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
 
 import type { Diy2Config } from './config';
@@ -395,7 +397,11 @@ export async function createMigrateModeApp(opts: {
             ...(finished ? ['迁移已跑完，正在装配主界面（页面会自动刷新）。'] : []),
         ].join('\n');
     };
+    const pricing = builtinModelPricing();
+    const providerStrategies = builtinProviderStrategies();
     const bot = createMigrateBot({
+        pricing,
+        providerStrategies,
         ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
         tools: migrateTools,
         context: migrateContext,
@@ -406,6 +412,8 @@ export async function createMigrateModeApp(opts: {
         agents: {
             default: createSafeAgent({
                 bot: MIGRATE_BOT,
+                pricing,
+                providerStrategies,
                 ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
                 tools: migrateTools,
                 toolsHint: MIGRATE_BOT_TOOLS_HINT,

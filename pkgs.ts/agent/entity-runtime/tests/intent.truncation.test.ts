@@ -18,6 +18,7 @@ import { TurnEngine, type SessionDeps, type Turn, type TurnResult } from '@diy-a
 import type { AgentEvent, Bot, Item, TurnEndReason } from '@diy-agent/agent';
 import { HUMAN, makeChat, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 
@@ -52,6 +53,8 @@ async function sessionEndingWith(finishReason: string): Promise<End> {
     const ends: TurnResult[] = [];
     let turn = 0;
     const session = new TurnEngine({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot: BOT,
         modelKey: 'm',
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),

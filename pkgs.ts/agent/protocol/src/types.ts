@@ -860,8 +860,8 @@ export interface AnsweredAsk {
 /**
  * 一轮的进展分档（UI 按它渐进揭示：quiet 与现在完全一致 → slow 灰字提示 → stalled 报警）。
  *
- * 为什么放在 protocol 而不在 UI 里算：阈值只有一份，就在 entity-runtime 的
- * `DEFAULT_PROGRESS_POLICY`（60s / 120s / 300s）；UI 拿秒数再比一次就是第二份真源。
+ * 为什么放在 protocol 而不在 UI 里算：阈值只有一份，就在服务端的
+ * `progressPolicyFromStall(DEFAULT_STALL)`（60s / 120s / 300s）；UI 拿秒数再比一次就是第二份真源。
  */
 export type ProgressStage = 'quiet' | 'slow' | 'stalled';
 
@@ -1065,7 +1065,7 @@ export type StreamEvent =
           /** 这个 await 有没有活的证据（工具还在吐输出 / 模型还在吐字） */
           alive: boolean;
           /**
-           * 阈值分档，由服务端算（保证阈值只有一份：entity-runtime 的 `DEFAULT_PROGRESS_POLICY`）。
+           * 阈值分档，由服务端算（保证阈值只有一份：服务端的 `progressPolicyFromStall`）。
            * UI 不要自己拿秒数比 —— 那是第二份阈值，注定了会漂。
            */
           stage: ProgressStage;

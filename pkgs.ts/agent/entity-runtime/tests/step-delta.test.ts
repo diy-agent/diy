@@ -11,6 +11,7 @@ import { z } from 'zod';
 
 import { runAgent } from '@diy-agent/agent';
 import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -82,6 +83,8 @@ describe('runAgent：每步取一次变量增量', () => {
         let commits = 0;
 
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,
@@ -123,6 +126,8 @@ describe('runAgent：每步取一次变量增量', () => {
         /** 模拟 TurnEngine 的 produced：整个 transcript 就是 onStepTranscript 的交集 */
         const transcript: ModelMessage[] = [];
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,
@@ -150,6 +155,8 @@ describe('runAgent：每步取一次变量增量', () => {
             doStream: () => Promise.resolve(textReply('next')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model: model2,
@@ -177,6 +184,8 @@ describe('runAgent：每步取一次变量增量', () => {
         });
         const before = model.doStreamCalls.length;
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,
@@ -204,6 +213,8 @@ describe('runAgent：每步取一次变量增量', () => {
             doStream: () => Promise.reject(Object.assign(new Error('EPIPE'), { name: 'AI_APICallError' })),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model: failing,
@@ -235,6 +246,8 @@ describe('runAgent：每步取一次变量增量', () => {
             doStream: () => Promise.resolve(textReply('done')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model: nextModel,
@@ -261,6 +274,8 @@ describe('runAgent：每步取一次变量增量', () => {
             doStream: () => Promise.reject(Object.assign(new Error('EPIPE'), { name: 'AI_APICallError' })),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model: failing,
@@ -286,6 +301,8 @@ describe('runAgent：每步取一次变量增量', () => {
             doStream: () => Promise.resolve(textReply('done')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model: okModel,

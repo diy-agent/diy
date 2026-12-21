@@ -9,8 +9,13 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { costOf } from '../src/cost/index.js';
-import { priceMultiplierOf } from '../src/strategies/models/index.js';
+import { builtinModelPricing } from '../src/cost/index.js';
+import { ModelPricingStrategies, deepseekPricing } from '../src/strategies/models/index.js';
+
+const pricing = builtinModelPricing();
+const costOf = pricing.costOf.bind(pricing);
+const strategies = new ModelPricingStrategies([deepseekPricing]);
+const priceMultiplierOf = strategies.multiplierOf.bind(strategies);
 
 const DS = { providerId: 'deepseek', modelId: 'deepseek-v4-flash' };
 

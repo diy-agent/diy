@@ -24,6 +24,7 @@ import { runAgent } from '@diy-agent/agent';
 import { chatItemOf, legacyUserPartsOf, memberIdOf, promptOf, renderParts } from '@diy-agent/agent';
 import { BOT_A as FIXTURE_BOT, makeChat } from './support/harness';
 import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -82,6 +83,8 @@ async function promptOfRun(messages: Parameters<typeof runAgent>[0]['messages'])
         doStream: () => Promise.resolve(textReply('ok')),
     });
     for await (const _event of runAgent({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot,
         modelKey: 'stub/m',
         model,
@@ -240,6 +243,8 @@ describe('a2：变量增量到得了请求体（有变化才注入）', () => {
             doStream: () => Promise.resolve(textReply('ok')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/m',
             model,
@@ -263,6 +268,8 @@ describe('a2：变量增量到得了请求体（有变化才注入）', () => {
             doStream: () => Promise.resolve(textReply('ok')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/m',
             model,
@@ -309,6 +316,8 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
             doStream: () => Promise.resolve(textReply('ok')),
         });
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/m',
             model,

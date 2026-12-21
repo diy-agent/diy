@@ -2,7 +2,7 @@
 //
 // 定位：给「不接应用配置层」的调用方一个能直接跑起来的缺省清单（demo / 测试 / 最小工作台）。
 // 判据：这里只是**数据**，不是真源 —— 宿主的模型目录（可用账号、价目、可见性）永远优先，
-// 本目录既不合并、也不覆盖它。已知 id 用 `findModel`，未知 id 原样透传上游即可。
+// 本目录既不合并、也不覆盖它。已知 id 用 `ModelCatalog.find`，未知 id 原样透传上游即可。
 
 import type { ModelInfo } from './types.js';
 
@@ -34,7 +34,12 @@ export const DEFAULT_MODELS: readonly ModelInfo[] = [
     },
 ];
 
-/** 按 id 查目录里的条目；不在目录里 = undefined（不是错误：未知 id 交给上游判） */
-export function findModel(id: string, catalog: readonly ModelInfo[] = DEFAULT_MODELS): ModelInfo | undefined {
-    return catalog.find((model) => model.id === id);
+/** 模型目录（实例持有条目列表；构造时注入，不提供模块级全局目录 / 默认参数） */
+export class ModelCatalog {
+    constructor(private readonly models: readonly ModelInfo[]) {}
+
+    /** 按 id 查目录里的条目；不在目录里 = undefined（不是错误：未知 id 交给上游判） */
+    find(id: string): ModelInfo | undefined {
+        return this.models.find((model) => model.id === id);
+    }
 }

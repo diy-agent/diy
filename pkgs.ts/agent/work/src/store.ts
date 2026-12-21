@@ -884,13 +884,14 @@ export interface TaskStoreTables {
     counters: string;
 }
 
-const DEFAULT_TASK_TABLES: TaskStoreTables = {
+/** 运行时表名（`work_*`）；老库迁移途中由调用方显式传旧名 */
+export const TASK_STORE_TABLES: TaskStoreTables = {
     tasks: 'work_tasks',
     projects: 'work_projects',
     counters: 'work_counters',
 };
 
-export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: TaskStoreTables = DEFAULT_TASK_TABLES) {
+export function createTaskStore(db: DatabaseSync, deps: TaskStoreDeps, tables: TaskStoreTables) {
     const allocateTaskNumber = (): number => {
         const row = db
             .prepare(

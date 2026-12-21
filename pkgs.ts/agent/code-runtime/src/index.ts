@@ -17,6 +17,7 @@ export { formatApiHelp, makeGlobals, type ApiHelpItem, type GlobalsOptions } fro
 export { apiHelpOf } from './api-help.js';
 
 import { InProcessVmRuntime } from './in-process.js';
+import { DEFAULT_LIMITS } from './types.js';
 
 /**
  * 本机默认引擎。
@@ -25,4 +26,4 @@ import { InProcessVmRuntime } from './in-process.js';
  * 子进程 / worker 都得先在那边重建 client。等真出现"杀不掉的死循环"或"内存被打爆"，
  * 换实现即可，`globals` 契约不动。
  */
-export const defaultCodeRuntime = new InProcessVmRuntime();
+export const defaultCodeRuntime = new InProcessVmRuntime(DEFAULT_LIMITS);

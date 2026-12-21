@@ -13,6 +13,7 @@ import type { ToolSet } from 'ai';
 import { JOURNAL_KINDS, type Store } from '../../src/db';
 import type { ChatToolsOptions } from '../../src/tool-host';
 import { openTestStore } from '../test-store';
+import { testPricing, testProviderStrategies } from './inject';
 import { BotRuntime } from '../../src/bot-runtime';
 import { buildChatTools, chatToolsStopWhen } from '@diy-agent/chat-tools';
 import { buildWorkTools } from '../../../work-tools/src/index';
@@ -305,6 +306,8 @@ export function makeChat(
 
     const chat = new BotRuntime({
         spec,
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         store,
         // 工具装配要全量 store（域表读写），核心逻辑只走 `store`（CoreStore）
         domainStore: store,

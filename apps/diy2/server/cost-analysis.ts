@@ -14,7 +14,7 @@ import { open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
-import { costOf } from '@diy-agent/llm-provider/cost';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import { decompressZstdFrame } from '@diy-agent/log';
 import { modelRatesOf } from '@diy-agent/model-runtime';
 
@@ -149,6 +149,8 @@ export interface CostAnalysis {
 }
 
 export interface CostAnalysisOptions {
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
+    readonly pricing: ModelPricing;
     readonly db: DatabaseSync;
     readonly home: string;
     readonly scope: 'chat' | 'all';
@@ -588,7 +590,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
                 modelId: rates.modelId,
                 at: new Date(row.at),
             };
-            const computed = costOf(
+            const computed = options.pricing.costOf(
                 rates.cost,
                 {
                     inputTokens,

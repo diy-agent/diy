@@ -15,14 +15,7 @@
 
 import vm from 'node:vm';
 
-import {
-    DEFAULT_LIMITS,
-    type CodeRuntime,
-    type LogEntry,
-    type RunLimits,
-    type RunOptions,
-    type RunResult,
-} from './types.js';
+import { type CodeRuntime, type LogEntry, type RunLimits, type RunOptions, type RunResult } from './types.js';
 
 /** 代码体包装成 async 函数：模型可以直接写 `return` / `await`，不必自己套 IIFE */
 const WRAP_PREFIX = '(async () => {\n';
@@ -144,7 +137,7 @@ function createLogCollector(limits: RunLimits): {
 export class InProcessVmRuntime implements CodeRuntime {
     readonly name = 'in-process-vm';
 
-    constructor(private readonly limits: RunLimits = DEFAULT_LIMITS) {}
+    constructor(private readonly limits: RunLimits) {}
 
     async run(code: string, opts: RunOptions): Promise<RunResult> {
         const started = performance.now();

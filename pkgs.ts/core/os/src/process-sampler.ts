@@ -5,7 +5,6 @@
 // 判据在 `shared/process-health.ts`（纯函数）。
 // POSIX 的 probe 复用 ps/top/lsof；Windows 的 connections 由 `caps.tcpConnections=false` 明说未采集。
 
-import { os as defaultOs } from './os-instance.js';
 import type { OsStrategy } from './types.js';
 import type { ProcessSample } from './process-health.js';
 
@@ -15,11 +14,6 @@ export interface SamplerDeps {
     os: Pick<OsStrategy, 'probe'>;
     now(): number;
 }
-
-export const DEFAULT_SAMPLER_DEPS: SamplerDeps = {
-    os: defaultOs,
-    now: () => Date.now(),
-};
 
 export interface SampleInput {
     readonly pid: number;
@@ -32,24 +26,29 @@ export interface SampleInput {
     readonly historicalP50Ms: number | null;
 }
 
-/** 采集一份现场。任何一步失败都退化成对应的 null / 0，**不抛**。 */
-export function sampleProcess(input: SampleInput, deps: SamplerDeps = DEFAULT_SAMPLER_DEPS): ProcessSample {
-    const probe = deps.os.probe(input.pid);
-    const runMs = probe.runMs ?? 0;
-    const silentMs = input.lastOutputAt === null ? runMs : Math.max(0, deps.now() - input.lastOutputAt);
+/** 进程采样器：采集依赖（os / now）在构造时注入（实例变量；不提供模块级全局默认依赖） */
+export class ProcessSampler {
+    constructor(private readonly deps: SamplerDeps) {}
 
-    return {
-        command: input.command,
-        runMs,
-        outputBytes: input.outputBytes,
-        silentMs,
-        cpuPercent: probe.cpuPercent ?? 0,
-        treeCpuPercent: probe.tree?.treeCpuPercent ?? 0,
-        childCount: probe.tree?.directChildCount ?? 0,
-        connections: probe.connections,
-        ...(probe.rssKb !== null ? { memoryRssKb: probe.rssKb } : {}),
-        historicalP50Ms: input.historicalP50Ms,
-    };
+    /** 采集一份现场。任何一步失败都退化成对应的 null / 0，**不抛**。 */
+    sample(input: SampleInput): ProcessSample {
+        const probe = this.deps.os.probe(input.pid);
+        const runMs = probe.runMs ?? 0;
+        const silentMs = input.lastOutputAt === null ? runMs : Math.max(0, this.deps.now() - input.lastOutputAt);
+
+        return {
+            command: input.command,
+            runMs,
+            outputBytes: input.outputBytes,
+            silentMs,
+            cpuPercent: probe.cpuPercent ?? 0,
+            treeCpuPercent: probe.tree?.treeCpuPercent ?? 0,
+            childCount: probe.tree?.directChildCount ?? 0,
+            connections: probe.connections,
+            ...(probe.rssKb !== null ? { memoryRssKb: probe.rssKb } : {}),
+            historicalP50Ms: input.historicalP50Ms,
+        };
+    }
 }
 
 /** 采样失败时的兜底样本（判据会走 R6:insufficient-evidence，不会误判成 stuck）。 */

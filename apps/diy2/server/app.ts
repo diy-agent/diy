@@ -59,6 +59,8 @@ import { recentSpansFromDisk } from './trace-disk';
 import { readRawRequest } from './raw-request-log';
 import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
 import { readCostAnalysis } from './cost-analysis';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
 import { createMaintenanceScheduler, type MaintenanceScheduler } from './maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
@@ -766,12 +768,18 @@ function buildDiy2Tools(options: ChatToolsOptions): ToolSet {
     };
 }
 
+/** 组合根实例：算价器 + provider 策略表（进程级一份，沿构造函数往下注入） */
+const modelPricing = builtinModelPricing();
+const providerStrategies = builtinProviderStrategies();
+
 function botOf(spec: Chat): BotRuntime {
     let actor = bots.get(spec.id);
     if (actor === undefined) {
         const cwd = cwdOf(spec);
         const deps: BotRuntimeDeps = {
             spec,
+            pricing: modelPricing,
+            providerStrategies,
             store,
             // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
             domainStore: store,
@@ -1524,6 +1532,7 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
             try {
                 const currentVersion = currentAppVersion;
                 const data = await readCostAnalysis({
+                    pricing: modelPricing,
                     db: store.db,
                     home: config.home,
                     scope,

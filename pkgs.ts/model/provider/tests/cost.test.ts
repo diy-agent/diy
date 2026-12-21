@@ -2,7 +2,10 @@
 // 算价与模型策略同住 provider；价目数据仍在 catalog）
 import { describe, expect, it } from 'vitest';
 
-import { costOf } from '../src/cost/index.js';
+import { builtinModelPricing } from '../src/cost/index.js';
+
+const pricing = builtinModelPricing();
+const costOf = pricing.costOf.bind(pricing);
 
 describe('costOf（上一步花费）', () => {
     it('input / output 按每 1M 计价', () => {

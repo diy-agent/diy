@@ -20,6 +20,7 @@
         "@diy-agent/attachment": "*",
         "@diy-agent/code-runtime": "*",
         "@diy-agent/jobs": "*",
+        "@diy-agent/llm-provider": "*",
         "@diy-agent/model-runtime": "*"
     },
     "devDependencies": {

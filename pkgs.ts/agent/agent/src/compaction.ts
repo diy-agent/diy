@@ -20,6 +20,7 @@
 import { generateText, tool, type ModelMessage } from 'ai';
 import { z } from 'zod';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import type { EnvelopeParts } from './user-envelope';
 import {
     estimateTokensOf,
@@ -423,6 +424,8 @@ export const simpleCompactor: Compactor = {
 export function createSummaryCompactor(options: {
     modelKey: () => string;
     sessionId: string;
+    /** provider 策略表（实例注入；走默认模型发摘要请求时用） */
+    providerStrategies: ProviderStrategies;
     /** 测试 / 自定义装配注入；缺省走当前模型 */
     generateSummary?: (prompt: string, signal?: AbortSignal) => Promise<string>;
 }): Compactor {
@@ -539,7 +542,10 @@ export function createSummaryCompactor(options: {
         }
         const { modelOf } = await import('@diy-agent/model-runtime');
         const res = await generateText({
-            model: modelOf(options.modelKey(), { sessionId: options.sessionId }),
+            model: modelOf(options.modelKey(), {
+                sessionId: options.sessionId,
+                providerStrategies: options.providerStrategies,
+            }),
             system: SUMMARY_SYSTEM,
             prompt,
             tools: {

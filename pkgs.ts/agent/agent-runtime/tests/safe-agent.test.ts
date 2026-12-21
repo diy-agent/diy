@@ -14,6 +14,8 @@ import { z } from 'zod';
 import type { AgentEvent } from '@diy-agent/agent-protocol';
 import type { Bot } from '@diy-agent/agent';
 import { createAgentRuntime, createSafeAgent } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -94,7 +96,15 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
     it('真跑一轮：text.delta → assistant 条目（author 用 bot 身份）→ run.finished', async () => {
         const model = scriptedModel([() => textReply('你好，我在')]);
         const runtime = createAgentRuntime({
-            agents: { default: createSafeAgent({ bot: BOT, model, context: () => '当前是演示态。' }) },
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                    context: () => '当前是演示态。',
+                }),
+            },
         });
         const events = await collect(runtime, 'demo', '在吗');
 
@@ -141,6 +151,8 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
         const runtime = createAgentRuntime({
             agents: {
                 default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
                     bot: BOT,
                     model,
                     tools: {
@@ -166,7 +178,14 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
     it('第二轮历史续接：发给模型的消息带着上一轮 user + assistant', async () => {
         const model = scriptedModel([() => textReply('第一答'), () => textReply('第二答')]);
         const runtime = createAgentRuntime({
-            agents: { default: createSafeAgent({ bot: BOT, model }) },
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                }),
+            },
         });
         await collect(runtime, 'demo', '第一问');
         await collect(runtime, 'demo', '第二问');
@@ -183,7 +202,14 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
             doStream: () => Promise.reject(new Error('网关 500')),
         });
         const runtime = createAgentRuntime({
-            agents: { default: createSafeAgent({ bot: BOT, model: failing }) },
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model: failing,
+                }),
+            },
         });
         const events = await collect(runtime, 'demo', '在吗');
         const failed = events.find((event) => event.type === 'run.failed');
@@ -197,7 +223,16 @@ describe('createSafeAgent + createAgentRuntime（安全模式：内存 store）'
 
     it('每步明细：step 条目（step 序号 / usage / status）落进 store，snapshot 读得到', async () => {
         const model = scriptedModel([() => textReply('好')]);
-        const runtime = createAgentRuntime({ agents: { default: createSafeAgent({ bot: BOT, model }) } });
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                }),
+            },
+        });
         await collect(runtime, 'demo', '你好');
         const snapshot = await runtime.snapshot('demo');
         const steps = snapshot.items.filter((item) => item.type === 'step');
@@ -226,7 +261,13 @@ describe('safe-agent：model.set 的 reasoningEffort 透传到模型请求', () 
         });
         const runtime = createAgentRuntime({
             agents: {
-                default: createSafeAgent({ bot: BOT, modelKey: 'acc@p/m', model }),
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    modelKey: 'acc@p/m',
+                    model,
+                }),
             },
             models: [{ modelKey: 'acc@p/m', provider: 'p', account: 'acc', model: 'm', efforts: ['low', 'high'] }],
         });

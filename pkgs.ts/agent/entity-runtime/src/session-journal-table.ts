@@ -31,7 +31,7 @@ export interface SessionTableNames {
     state: string;
 }
 
-const SESSION_TABLES: SessionTableNames = {
+export const SESSION_TABLES: SessionTableNames = {
     messages: 'agent_session_messages',
     state: 'agent_session_state',
 };
@@ -76,7 +76,7 @@ function contextUsageColumn(db: DatabaseSync, table: string): string {
 export function readBotSessionState(
     db: DatabaseSync,
     botId: string,
-    tables: SessionTableNames = SESSION_TABLES,
+    tables: SessionTableNames,
 ): BotSessionStateRow | undefined {
     const usageCol = contextUsageColumn(db, tables.state);
     const row = db
@@ -103,7 +103,7 @@ export function writeBotSessionState(
     db: DatabaseSync,
     botId: string,
     state: BotSessionStateRow,
-    tables: SessionTableNames = SESSION_TABLES,
+    tables: SessionTableNames,
 ): void {
     const usageCol = contextUsageColumn(db, tables.state);
     db.prepare(
@@ -191,7 +191,7 @@ function entryOfRow(row: Record<string, unknown>): TranscriptEntry | undefined {
  * 返回 `undefined` 的条件与文件版一致：一行都没有且没有状态行（新 bot / 从没跑过）。
  */
 export function loadSnapshotFromTable(db: DatabaseSync, botId: string): JournalSnapshot | undefined {
-    const state = readBotSessionState(db, botId);
+    const state = readBotSessionState(db, botId, SESSION_TABLES);
     const rows = db
         .prepare(
             'SELECT seq, at, turn, kind, from_bot_id, from_bot_seq, meta, message FROM agent_session_messages ' +
@@ -265,10 +265,10 @@ export function retireToSnapshot(db: DatabaseSync, botId: string, snapshot: Jour
 
 /** 轮开始：记下「这一轮还没闭合」（崩溃后靠它补一条结算行） */
 export function beginTurnInState(db: DatabaseSync, botId: string, _turn: JournalTurn): void {
-    const state = readBotSessionState(db, botId);
+    const state = readBotSessionState(db, botId, SESSION_TABLES);
     if (state === undefined) return;
     const { openUsage: _cleared, ...rest } = state;
-    writeBotSessionState(db, botId, rest);
+    writeBotSessionState(db, botId, rest, SESSION_TABLES);
 }
 
 /**
@@ -412,11 +412,20 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 now,
                 record.appVersion ?? null,
             );
-            const state = readBotSessionState(db, botId) ?? { turn: record.turn, collapsed: 0, logSeqs: {} };
-            writeBotSessionState(db, botId, { ...state, openUsage: addOpenUsage(state.openUsage, record) });
+            const state = readBotSessionState(db, botId, SESSION_TABLES) ?? {
+                turn: record.turn,
+                collapsed: 0,
+                logSeqs: {},
+            };
+            writeBotSessionState(
+                db,
+                botId,
+                { ...state, openUsage: addOpenUsage(state.openUsage, record) },
+                SESSION_TABLES,
+            );
         },
         commit(snapshot: JournalSnapshot): void {
-            const before = readBotSessionState(db, botId);
+            const before = readBotSessionState(db, botId, SESSION_TABLES);
             syncRowsToSnapshot(
                 db,
                 botId,
@@ -424,13 +433,18 @@ export function createTableSessionJournal(db: DatabaseSync, botId: string): Sess
                 (kind, entries) => insertRows(kind, entries),
                 (before?.collapsed ?? 0) !== snapshot.collapsed,
             );
-            writeBotSessionState(db, botId, {
-                turn: snapshot.turn,
-                collapsed: snapshot.collapsed,
-                ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
-                logSeqs: snapshot.logSeqs,
-                ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
-            });
+            writeBotSessionState(
+                db,
+                botId,
+                {
+                    turn: snapshot.turn,
+                    collapsed: snapshot.collapsed,
+                    ...(snapshot.closedTurnId === undefined ? {} : { closedTurnId: snapshot.closedTurnId }),
+                    logSeqs: snapshot.logSeqs,
+                    ...(snapshot.usage === undefined ? {} : { usage: snapshot.usage }),
+                },
+                SESSION_TABLES,
+            );
         },
         recordCompact(_detail: CompactJournalDetail): void {},
         loadContextState(): PersistedContextState | undefined {

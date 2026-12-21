@@ -23,6 +23,8 @@ import type { AttachmentRef } from '@diy-agent/attachment';
 import type { ApiHelpItem, CodeRuntime } from '@diy-agent/code-runtime';
 import type { RunRegistry } from '@diy-agent/jobs/node';
 import type { RequestDigestSink } from '@diy-agent/model-runtime';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 // ── 提问（ask / ask_cancel）────────────────────────────────────
 
@@ -123,6 +125,10 @@ export interface VisionReadResult {
 export interface ReadImageOptions {
     /** 已解析好的视觉模型（全局 visionModel 优先；否则当前 image-capable 模型） */
     readonly modelKey: string;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
+    readonly pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    readonly providerStrategies: ProviderStrategies;
     /** provider 会话路由键；与主会话隔离（`<botId>:vision`） */
     readonly sessionId: string;
     /** 把图拷进 blobs，供 UI 显示；失败不阻断读图 */

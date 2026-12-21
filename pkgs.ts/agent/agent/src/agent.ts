@@ -22,7 +22,8 @@ import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type Wate
 import { scrubMedia } from './media-scrub';
 import { contextWithSpan, endChildSpan, startChildSpan } from './tracing';
 import { toYaml } from '@diy-agent/context';
-import { costOf } from '@diy-agent/llm-provider/cost';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import type { CapturedCase } from './case-capture';
 import {
     capturePlanOf,
@@ -70,6 +71,10 @@ export type RunStopWhen = (context: {
 export interface RunOptions {
     bot: Bot;
     modelKey: string;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份 —— 不再有全局策略表） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /**
      * 每步读一次当前模型键（缺省 = 用 `modelKey` 的固定值）。
      * 给 session 用：用户切模型后，**当前这一轮的下一次 LLM 请求**就换过去（不等下一轮）。
@@ -627,6 +632,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
         options.resolveModel ??
         ((key: string) =>
             modelOf(key, {
+                providerStrategies: options.providerStrategies,
                 sessionId: options.sessionId ?? turnId,
                 onTiming: timingSink,
                 onRequest: requestSink,
@@ -878,7 +884,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 const cost =
                     rates === undefined
                         ? undefined
-                        : costOf(
+                        : options.pricing.costOf(
                               rates,
                               {
                                   inputTokens: event.usage.inputTokens,
@@ -889,12 +895,12 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 if (cost !== undefined) {
                     // 拆成输入 / 输出两份（Langfuse 的 cost_details 是分项结构，写死 output:0
                     // 会让「输出贵」的模型看起来免费）。两次 `costOf` 共用同一个价目与倍率。
-                    const inputCost = costOf(
+                    const inputCost = options.pricing.costOf(
                         rates!,
                         { inputTokens: event.usage.inputTokens, outputTokens: 0 },
                         pricing,
                     );
-                    const outputCost = costOf(
+                    const outputCost = options.pricing.costOf(
                         rates!,
                         { inputTokens: 0, outputTokens: event.usage.outputTokens },
                         pricing,

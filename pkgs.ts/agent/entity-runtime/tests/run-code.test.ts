@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { InProcessVmRuntime } from '@diy-agent/code-runtime';
+import { DEFAULT_LIMITS, InProcessVmRuntime } from '@diy-agent/code-runtime';
 
 import { runCodeTool, DEFAULT_RUN_CODE_TIMEOUT_MS } from '../../chat-tools/src/run-code';
 
-const runtime = new InProcessVmRuntime();
+const runtime = new InProcessVmRuntime(DEFAULT_LIMITS);
 
 /** 调工具（绕过 ai SDK 的 tool-call 编排，直接跑 execute） */
 async function callTool(

@@ -22,6 +22,7 @@ import { runAgent } from '@diy-agent/agent';
 import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
 import type { Bot } from '@diy-agent/agent';
 import { useModelHome, type ModelHome } from './support/model-home';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const bot: Bot = {
     id: 'bot-content',
@@ -99,6 +100,8 @@ async function runOnce(replyText = '好'): Promise<Record<string, unknown>> {
     const turnSpan = startTurnSpan({ turnId: 'turn-content', botId: bot.id });
     await contextWithSpan(turnSpan, async () => {
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'main@acme/fast',
             messages: [{ role: 'user', content: '你好世界' }],

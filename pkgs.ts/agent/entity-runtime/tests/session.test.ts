@@ -12,6 +12,7 @@ import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '@diy-agent/agent';
 
 import { useModelHome, type ModelHome } from './support/model-home';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 /*
  * 模型目录必须隔离（2026-12-09 修）。
@@ -163,6 +164,8 @@ function makeSession(
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
     const session = new TurnEngine({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot,
         modelKey: options.modelKey ?? 'm',
         seed: options.seed,
@@ -769,6 +772,7 @@ describe('TurnEngine', () => {
 
     it('手动压缩只留账本事件（compact），不再广播进度（状态机已拆）', async () => {
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
@@ -786,6 +790,7 @@ describe('TurnEngine', () => {
     it('providedSummary：摘要不调 LLM，直接用调用方给的（compress 工具的 summary）', async () => {
         let llmCalls = 0;
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             generateSummary: async () => {
@@ -807,6 +812,7 @@ describe('TurnEngine', () => {
     it('noSummary：只折叠、不调摘要策略（一次 LLM 都不走）', async () => {
         let llmCalls = 0;
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             generateSummary: async () => {
@@ -831,6 +837,7 @@ describe('TurnEngine', () => {
     it('取消手动压缩：上下文原样、不产生压缩事件', async () => {
         const controller = new AbortController();
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             // 挂着等取消：真实场景里这正是那次要好几秒的 LLM 调用
@@ -870,6 +877,7 @@ describe('TurnEngine', () => {
 
     it('压缩事件带上摘要正文，stats 也看得到（模型此刻的承接信息）', async () => {
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             generateSummary: async () =>
@@ -888,6 +896,7 @@ describe('TurnEngine', () => {
 
     it('摘要失败：压缩照常生效，事件如实标 summaryError', async () => {
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'm',
             sessionId: 'bot:test',
             generateSummary: async () => {
