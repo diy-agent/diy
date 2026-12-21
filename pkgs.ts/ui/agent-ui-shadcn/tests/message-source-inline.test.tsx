@@ -76,4 +76,33 @@ describe('用户消息看源码：内联展开（u43）', () => {
         expect(container.textContent).not.toContain('消息源码');
         expect(button?.getAttribute('aria-expanded')).toBe('false');
     });
+
+    it('跨 bot 消息（assistant + origin）也能看源码（u44）', async () => {
+        const crossBot: TimelineEntry = {
+            key: 'turn-1:bot-diy',
+            kind: 'assistant',
+            turnId: 'turn-1',
+            author: { id: 'bot:diy', name: 'diy', color: '', role: 'bot' },
+            parts: [{ kind: 'text', text: 'hello' }],
+            streaming: false,
+            deliveries: [],
+            visibility: { scope: 'public', recipients: [] },
+            origin: { chatId: '01a29612-5594-70df-a6e2-7ed589f72658', name: 'diy' },
+            at: 1000,
+        };
+        const source = 'chat:\n  - from: agent:diy\n    text: hello\n    chat: diy';
+        await act(async () => {
+            root.render(
+                <ChatViewProvider ports={{ userMessageSource: (entry) => (entry.origin === undefined ? undefined : source) }}>
+                    <EntryView entry={crossBot} chatId="demo" />
+                </ChatViewProvider>,
+            );
+        });
+        const button = container.querySelector('button[aria-label="看源码（发给模型的消息）"]');
+        expect(button).not.toBeNull();
+        await click(button!);
+        expect(container.textContent).toContain('消息源码');
+        expect(container.textContent).toContain('from: agent:diy');
+        expect(container.textContent).toContain('chat: diy');
+    });
 });

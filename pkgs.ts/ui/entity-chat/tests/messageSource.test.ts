@@ -63,6 +63,18 @@ describe('userMessageSourceOf', () => {
         expect(source).not.toContain('mentions');
     });
 
+    it('跨 bot 消息（assistant 条目 + origin）按来源房间/bot 还原模型读到的信封（u44）', () => {
+        const source = userMessageSourceOf(
+            userEntry({
+                kind: 'assistant',
+                author: { id: 'bot:diy', name: 'diy', color: '', role: 'bot' },
+                parts: [{ kind: 'text', text: 'hello' }],
+                origin: { chatId: '01a29612-5594-70df-a6e2-7ed589f72658', name: 'diy' },
+            }),
+        );
+        expect(source).toBe(['chat:', '  - from: agent:diy', '    text: hello', '    chat: diy'].join('\n'));
+    });
+
     it('非用户条目 / 空正文返回 undefined', () => {
         expect(userMessageSourceOf(userEntry({ kind: 'assistant' }))).toBeUndefined();
         expect(userMessageSourceOf(userEntry({ parts: [] }))).toBeUndefined();

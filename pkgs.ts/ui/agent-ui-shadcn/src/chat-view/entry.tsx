@@ -216,6 +216,8 @@ export function EntryView({
     const ports = useChatViewPorts();
     // 「看源码」内联展开态（u43：不再弹层，文本块挂在消息下方）
     const [sourceOpen, setSourceOpen] = React.useState(false);
+    // 用户消息 + 跨 bot 消息（u44，源房间 origin 的条目）都有源码
+    const messageSource = ports.userMessageSource?.(entry);
     const JobCard = ports.JobCard;
     const ErrorCard = ports.ErrorCard ?? SharedErrorCard;
     const MessageAttachments = ports.MessageAttachments;
@@ -262,7 +264,6 @@ export function EntryView({
 
     if (entry.kind === 'user') {
         const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('');
-        const messageSource = ports.userMessageSource?.(entry);
         const failed = entry.deliveries.filter((delivery) => delivery.state === 'failed');
         const readAttachment = ports.readAttachment;
         return (
@@ -362,6 +363,12 @@ export function EntryView({
                                 className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
                             />
                         )}
+                        {messageSource !== undefined && (
+                            <MessageSourceButton
+                                open={sourceOpen}
+                                onToggle={() => setSourceOpen((open) => !open)}
+                            />
+                        )}
                     </>
                 )}
             </div>
@@ -373,6 +380,7 @@ export function EntryView({
                     streaming={entry.streaming === true}
                     {...(retryText === undefined ? {} : { retryText })}
                 />
+                {sourceOpen && messageSource !== undefined && <MessageSourcePanel source={messageSource} />}
                 {entry.stopNote !== undefined && (
                     <div
                         className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"

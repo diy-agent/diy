@@ -90,7 +90,7 @@ export interface ChatViewPorts {
         skills?: TimelineEntry['skills'];
         mentions?: TimelineEntry['mentions'];
     }>;
-    /** 用户消息「看源码」：返回这条消息发给模型的实际文本（信封 YAML）；不传 = 不画那颗按钮 */
+    /** 消息「看源码」（用户消息 / 跨 bot 消息）：返回发给模型的实际文本（信封 YAML）；不传 = 不画那颗按钮 */
     userMessageSource?: (entry: TimelineEntry) => string | undefined;
     /** 发言人头像（legacy 会按房间类型取图标） */
     BotAvatar?: ComponentType<{ author?: Author; chatId?: string; size?: number }>;
