@@ -16,6 +16,8 @@
 //     旧 manifest 没有这一栏时回退现切 —— 两条路是**同一份实现**（`system-chunks.ts`）。
 //   · 不出本机：只读 `<home>/content/`，不碰任何导出口。
 
+import { localISOString } from '@diy-agent/time';
+
 import {
     dayOfEntry,
     diffSegments,
@@ -144,7 +146,7 @@ export async function readTurnContent(opts: {
         }
         const step: ContentStep = {
             seq: entry.seq,
-            at: new Date(entry.at).toISOString(),
+            at: localISOString(new Date(entry.at)),
             ...(manifest.model === undefined ? {} : { model: manifest.model }),
             ...(systemSeg === undefined ? {} : { systemHash: systemSeg.sha.slice(0, 12) }),
             segments: segments.map((segment) => ({

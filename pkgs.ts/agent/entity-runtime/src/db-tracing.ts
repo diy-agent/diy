@@ -32,16 +32,16 @@ export interface DbTracingOptions {
 }
 
 /**
- * 把 `performance.now()` 口径的起点换算成 OTel 要的 `[秒, 纳秒]`。
+ * 把 epoch 毫秒换算成 OTel 要的 `[秒, 纳秒]`。
  *
- * ⚠️ 必须**放在 `performance.now()` 量级**，不能换成 epoch 绝对时间：
- * SDK 的 `Span._getTime()` 判据是「传进来的数 ≤ performance.now() 才算单调时钟」，
- * 而 `end()` 不传参时用的是单调时钟。两边不同源的话 duration 会算出 0 或 1.7e9 秒
- * （实测踩过）。起点传单调时钟的数、终点也用单调时钟的数，两者才在同一把尺子上。
+ * ⚠️ 必须是 **epoch 绝对时间**（不是 `performance.now()` 的单调数）：`FileSpanExporter`
+ * 把 `span.startTime` 当作墙钟来生成 `at` 与按天文件名（`log/trace/<本地日期>.jsonl`）。
+ * 单调数会被当成 1970 年的时间（实测 `log/trace/1970-01-01.jsonl`：一次慢查询 span 落进去，
+ * 下一次跨天 prune 又把它当过期日志删掉）。起点/终点都用 epoch，`duration` 也对得上。
  */
-function hrTimeOf(startedAt: number): [number, number] {
-    const seconds = Math.floor(startedAt / 1000);
-    return [seconds, Math.round((startedAt - seconds * 1000) * 1_000_000)];
+function hrTimeOf(epochMs: number): [number, number] {
+    const seconds = Math.floor(epochMs / 1000);
+    return [seconds, Math.round((epochMs - seconds * 1000) * 1_000_000)];
 }
 
 /**
@@ -57,7 +57,7 @@ export function createSlowQueryObserver(options: DbTracingOptions): (event: DbQu
         // 先比数字（绝大多数调用在这里就返回了），再碰 context —— 后者要查 AsyncLocalStorage
         if (event.durationMs < slowMs) return;
         if (trace.getSpan(context.active()) === undefined) return;
-        const endedAt = performance.now();
+        const endedAt = Date.now();
         const startedAt = endedAt - event.durationMs;
         /*
          * 起点**回拨**到查询真正开始的时刻（`startChildSpan` 的第四个参数）。
@@ -72,7 +72,7 @@ export function createSlowQueryObserver(options: DbTracingOptions): (event: DbQu
             hrTimeOf(startedAt),
         );
         span.setAttribute('diy2.db.ms', Math.round(event.durationMs));
-        // 终点也显式给（同一把单调时钟）：见 hrTimeOf 的说明
+        // 终点也显式给（同一把 epoch 尺子）：见 hrTimeOf 的说明
         span.end(hrTimeOf(endedAt));
     };
 }

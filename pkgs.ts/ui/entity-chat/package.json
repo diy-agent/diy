@@ -28,6 +28,7 @@
         "@diy-agent/context": "*",
         "@diy-agent/cost-monitor": "*",
         "@diy-agent/protocol": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
         "@lezer/highlight": "^1.2.5",
         "@lexical/react": "^0.54.0",

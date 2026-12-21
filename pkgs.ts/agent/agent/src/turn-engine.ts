@@ -35,6 +35,8 @@ import { isEnvelopeText, userEnvelope, type NotifyItem } from '@diy-agent/contex
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
+import { localISOString } from '@diy-agent/time';
+
 import { instructionsOf, runAgent, type RunOptions } from './agent';
 import { estimateMessagesTokens } from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
@@ -2649,7 +2651,7 @@ export class TurnEngine {
         // 而不是房间的 events 表（房间可能有多个 bot，各自压各自的）。
         // 紧随其后的 checkpoint 会带上新的 `collapsed` —— 两条并排才看得出「压了多少、摘要成没成」。
         await this.deps.journal?.recordCompact({
-            at: new Date(event.at).toISOString(),
+            at: localISOString(new Date(event.at)),
             turn: event.turn,
             turnId: event.turnId,
             strategy: event.strategy,

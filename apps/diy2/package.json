@@ -52,6 +52,7 @@
         "@diy-agent/service": "*",
         "@diy-agent/skills": "*",
         "@diy-agent/test-llm": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/ui-shadcn": "*",
         "@diy-agent/work": "*",
         "@diy-agent/work-tools": "*",

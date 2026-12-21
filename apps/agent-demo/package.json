@@ -17,6 +17,7 @@
         "@diy-agent/agent-ui-shadcn": "*",
         "@diy-agent/agui-compat": "*",
         "@diy-agent/rpc": "*",
+        "@diy-agent/time": "*",
         "@diy-agent/tools": "*",
         "@diy-agent/ui-shadcn": "*",
         "ai": "^7.0.173",

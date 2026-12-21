@@ -34,6 +34,7 @@ import {
     type RunStopWhen,
 } from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
+import { localISOString } from '@diy-agent/time';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -2218,7 +2219,7 @@ export class BotRuntime {
             ...(wireTools === undefined ? {} : { tools: wireTools }),
         };
         return {
-            at: new Date().toISOString(),
+            at: localISOString(),
             modelKey: engine.effectiveModelKey(),
             running: engine.pumping,
             text: JSON.stringify(body, null, 2),

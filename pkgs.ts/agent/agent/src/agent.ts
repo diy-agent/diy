@@ -16,6 +16,7 @@ import {
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 import type { Span } from '@opentelemetry/api';
 import { z } from 'zod';
+import { localISOString } from '@diy-agent/time';
 
 import { errorFactsOf, friendlyError, isContextOverflow, isTransportFailure } from './errors';
 import { estimateMessagesTokens, watermarkOf, type WatermarkDiagnosis, type WatermarkResult } from './context-guard';
@@ -264,13 +265,17 @@ export const DEFAULT_MAX_STEPS = 200;
 
 const defaultTools = {
     get_time: tool({
-        description: '获取当前时间（ISO 字符串）',
-        inputSchema: z.object({ timezone: z.string().optional().describe('IANA 时区，例如 Asia/Shanghai') }),
+        description: '获取当前时间（ISO 字符串；缺省 = 本地时区 + 偏移）',
+        inputSchema: z.object({
+            timezone: z.string().optional().describe('IANA 时区，例如 Asia/Shanghai；缺省 = 本机时区'),
+        }),
         execute: async ({ timezone }) => {
             const now = new Date();
-            const text =
-                timezone === undefined ? now.toISOString() : now.toLocaleString('zh-CN', { timeZone: timezone });
-            return { now: text, timezone: timezone ?? 'UTC' };
+            // 缺省给本地时区（`+0800`）—— 以前返回 UTC 串又标 'UTC'，模型照着说时间会差 8 小时
+            if (timezone === undefined) {
+                return { now: localISOString(now), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+            }
+            return { now: now.toLocaleString('zh-CN', { timeZone: timezone }), timezone };
         },
     }),
 };

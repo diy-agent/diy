@@ -14,6 +14,8 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 import { staticFileOf } from './static';
 
 import type { ToolSet } from 'ai';
@@ -205,7 +207,7 @@ function toolsOf(def: DemoAgentDef): ToolSet {
             now: tool({
                 description: '返回当前本地时间（ISO）',
                 inputSchema: z.object({}),
-                execute: async () => ({ now: new Date().toISOString() }),
+                execute: async () => ({ now: localISOString() }),
             }),
             echo: tool({
                 description: '把输入的文本原样回显（演示工具调用 / 执行步骤明细）',

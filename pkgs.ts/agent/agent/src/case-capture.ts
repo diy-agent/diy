@@ -18,6 +18,8 @@
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 import type { ErrorFacts } from '@diy-agent/protocol';
 
 import type { LlmTiming } from '@diy-agent/model-runtime';
@@ -61,7 +63,7 @@ export function captureCase(home: string | undefined, captured: CapturedCase): s
             path,
             `${JSON.stringify(
                 {
-                    at: new Date(captured.at).toISOString(),
+                    at: localISOString(new Date(captured.at)),
                     turnId: captured.turnId,
                     modelKey: captured.modelKey,
                     code: captured.facts.code,
@@ -74,7 +76,7 @@ export function captureCase(home: string | undefined, captured: CapturedCase): s
                         ? {}
                         : {
                               timing: {
-                                  at: new Date(captured.timing.at).toISOString(),
+                                  at: localISOString(new Date(captured.timing.at)),
                                   url: captured.timing.url,
                                   headersMs: captured.timing.headersMs,
                                   firstChunkMs: captured.timing.firstChunkMs ?? null,

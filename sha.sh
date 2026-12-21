@@ -615,6 +615,9 @@ _check_full_body() {
   #（实现见 scripts/check-ui-tokens.mjs；判据见 docs/standards/ui-tokens.md#ui-tokens；
   # 存量按 scripts/ui-tokens-baseline.txt 棘轮递减，逃生口 `// ui-token-ok: <理由>`）
     "node scripts/check-ui-tokens.mjs"
+  # 时间口径护栏（2026-12-21）：记录类时间一律本地时区 + 偏移（`toISOString()` 恒 UTC）；
+  # 实现见 scripts/check-time-caliber.mjs，判据见 docs/standards/time.md#time-caliber
+    "node scripts/check-time-caliber.mjs"
   )
   # 构建配置漂移护栏（2026-10-31）：各包 tsconfig.build.json 的 composite/references 与
   # tsconfig.build-all.json 都是**生成物**（node scripts/gen-tsconfig-build-all.mjs）——手改就报。

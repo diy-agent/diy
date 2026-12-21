@@ -23,6 +23,8 @@ import { mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net';
 import { join } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 /**
  * 日志面（**注入**，见 `setServiceLogger`）。
  *
@@ -392,7 +394,7 @@ async function readRecord(deviceHome: string, name: string): Promise<ServiceReco
         return {
             state,
             message: typeof raw['message'] === 'string' ? raw['message'] : null,
-            since: typeof raw['since'] === 'string' ? raw['since'] : new Date(0).toISOString(),
+            since: typeof raw['since'] === 'string' ? raw['since'] : localISOString(new Date(0)),
         };
     } catch {
         return null;
@@ -406,7 +408,7 @@ async function writeRecord(
     message: string | null,
 ): Promise<void> {
     await mkdir(runDir(deviceHome, name), { recursive: true });
-    const record: ServiceRecord = { state, message, since: new Date().toISOString() };
+    const record: ServiceRecord = { state, message, since: localISOString() };
     await writeFile(statePath(deviceHome, name), `${JSON.stringify(record)}\n`, 'utf8');
 }
 

@@ -157,7 +157,8 @@ export async function buildDirtyOf(appRoot: string, env: NodeJS.ProcessEnv = pro
 export function buildStampOf(env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): string {
     const fromEnv = env['DIY2_BUILD_STAMP'];
     if (fromEnv !== undefined && fromEnv !== '') return assertStamp(fromEnv, 'DIY2_BUILD_STAMP');
-    const iso = now.toISOString(); // 2026-12-20T07:05:12.345Z
+    // UTC 是有意的：构建戳要跨机器 / 跨时区可比（semver 预发布号约定，见上面函数注释）
+    const iso = now.toISOString(); // time-caliber-ok: 构建戳 UTC YYYYMMDDHHmm（semver 预发布号约定）
     return assertStamp(`${iso.slice(0, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}${iso.slice(11, 13)}${iso.slice(14, 16)}`, 'now');
 }
 
