@@ -13,5 +13,15 @@ export { compileA2uiExpress, type ExpressCompileResult } from './a2uiExpress';
 export { A2uiJsonFence, A2uiExpressFence, MermaidFence } from './fences';
 export { MermaidBlock } from './MermaidBlock';
 export { normalizeMermaid } from './mermaidNormalize';
+export {
+    installStaleChunkGuard,
+    isStaleChunkError,
+    reloadForStaleChunk,
+    STALE_CHUNK_COOLDOWN_MS,
+    STALE_CHUNK_RELOAD_KEY,
+    type ChunkReloadStorage,
+    type StaleChunkGuardTarget,
+    type StaleChunkReloadOptions,
+} from './staleChunk';
 export { RichA2uiView } from './A2uiRichView';
 export type { FenceAction, FenceProps } from './types';

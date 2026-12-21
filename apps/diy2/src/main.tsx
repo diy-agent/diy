@@ -7,6 +7,8 @@
 
 import './a2ui-extensions';
 
+import { installStaleChunkGuard } from '@diy-agent/a2ui';
+
 import { MockChatClient } from '@diy-agent/chat-core';
 import { bootstrapStore, setDiy2Client } from '@diy-agent/entity-chat';
 import { StrictMode, useEffect, useState } from 'react';
@@ -22,6 +24,10 @@ import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate'
 //   点侧栏 / 页内跳转       → pushState
 //   刷新 / 贴链接 / 前进后退 → 落到地址里那个房间（store 的 pickAddress 负责）
 bootstrapStore();
+
+// 发版 / 重建后旧页面的 lazy chunk 失效（如 mermaid 报 Failed to fetch dynamically
+// imported module）：未被组件接住的那些也自动刷新一次恢复（见 @diy-agent/a2ui 的 staleChunk.ts）
+installStaleChunkGuard();
 
 /**
  * 前端监控（u58）：配置由服务端 `/api/info` 下发（`DIY_SENTRY_DSN` 配了才启用）。
