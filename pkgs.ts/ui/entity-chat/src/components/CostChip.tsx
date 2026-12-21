@@ -23,39 +23,14 @@ import { Button, Dialog, DialogContent, DialogTrigger, cn } from '@diy-agent/ui-
 import type { Chat } from '../model';
 
 import { conversationOf } from '../store';
-
-interface AlertSummary {
-    readonly total: number;
-    readonly bug: { readonly n: number; readonly wasted: number };
-    readonly warn: { readonly n: number; readonly wasted: number };
-}
+import { useCostAlert } from './cost-alert';
 
 export function CostChip({ chat }: { chat: Chat }): React.ReactNode {
     const conversation = React.useMemo(() => conversationOf(chat.id), [chat.id]);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     const [open, setOpen] = React.useState(false);
-    const [alert, setAlert] = React.useState<AlertSummary | null>(null);
+    const alert = useCostAlert(chat);
     const cost = sessionCostOf(state.turns);
-    const turnList = Object.values(state.turns);
-    const turnCount = turnList.length;
-    const lastCost = turnList[turnCount - 1]?.cost ?? 0;
-    // 每轮结束 / 换房间时拉一次告警计数（summary=1：只回 bug / warn 计数，不拉逐请求行）
-    React.useEffect(() => {
-        let alive = true;
-        fetch(`/api/cost/analysis?scope=chat&chat=${encodeURIComponent(chat.id)}&summary=1`, {
-            headers: { accept: 'application/json' },
-        })
-            .then((res) => (res.ok ? (res.json() as Promise<AlertSummary>) : null))
-            .then((body) => {
-                if (alive && body !== null) setAlert(body);
-            })
-            .catch(() => {
-                /* 拿不到就不显示告警点（不是错误） */
-            });
-        return () => {
-            alive = false;
-        };
-    }, [chat.id, turnCount, lastCost]);
     // 一轮都没跑过：不占位置（空 chip 只是噪音）
     if (cost.pricedTurns === 0 && !cost.unknown) return null;
     // 模型没配价目（或 0 轮有价）时显示 $0（2026-12-03 用户口径：不要「未定价」这个文字值）
