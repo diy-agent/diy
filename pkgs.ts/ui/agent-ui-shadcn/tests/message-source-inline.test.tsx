@@ -77,7 +77,7 @@ describe('用户消息看源码：内联展开（u43）', () => {
         expect(button?.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('跨 bot 消息（assistant + origin）也能看源码（u44）', async () => {
+    it('跨 bot 消息（assistant + origin）：不新增头部图标，底部总结栏图标看源码（u45）', async () => {
         const crossBot: TimelineEntry = {
             key: 'turn-1:bot-diy',
             kind: 'assistant',
@@ -88,6 +88,7 @@ describe('用户消息看源码：内联展开（u43）', () => {
             deliveries: [],
             visibility: { scope: 'public', recipients: [] },
             origin: { chatId: '01a29612-5594-70df-a6e2-7ed589f72658', name: 'diy' },
+            turn: { startedAt: 1000, endedAt: 2000 },
             at: 1000,
         };
         const source = 'chat:\n  - from: agent:diy\n    text: hello\n    chat: diy';
@@ -98,11 +99,17 @@ describe('用户消息看源码：内联展开（u43）', () => {
                 </ChatViewProvider>,
             );
         });
-        const button = container.querySelector('button[aria-label="看源码（发给模型的消息）"]');
-        expect(button).not.toBeNull();
-        await click(button!);
+        // 头部（标题行）不再多一颗；底部结算行只有一颗（看源码，不另画「看这一轮的结论正文」）
+        const buttons = [...container.querySelectorAll('button[aria-label="看源码（发给模型的消息）"]')];
+        expect(buttons).toHaveLength(1);
+        expect(container.querySelector('button[aria-label="看这一轮的结论正文"]')).toBeNull();
+        const button = buttons[0]!;
+        expect(button.closest('.mt-2')).not.toBeNull();
+        await click(button);
         expect(container.textContent).toContain('消息源码');
         expect(container.textContent).toContain('from: agent:diy');
         expect(container.textContent).toContain('chat: diy');
+        await click(button);
+        expect(container.textContent).not.toContain('消息源码');
     });
 });
