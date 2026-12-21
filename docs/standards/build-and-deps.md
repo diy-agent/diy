@@ -159,6 +159,31 @@ chat-tools 漏声明 attachment / code-runtime / model-runtime / zod）。
 
 **怎么查**：`node scripts/check-migration-gate.mjs`（约 6~10s）。
 
+## migration-rehearsal：改迁移前先在 prod 副本上演练
+
+**判据**：本分支相对 `origin/main`（含工作区）动了迁移面（`pkgs.ts/core/migration/src/**` 或
+`pkgs.ts/agent/entity-runtime/src/db.ts`）时，必须存在演练成功戳 `node_modules/.cache/migration-rehearsal.json`：
+`ok=true`、`codeFingerprint` 与当前迁移面一致（演练后没再改文件）、`executed ≥ 1`（演练真跑了迁移）。
+没动迁移面的分支直接跳过。
+
+**为什么**：2026-12-21 事故 —— `135-project-id-uuid` 把 `work_artifacts.url` 里的旧项目链接
+`/project/diy` 与 `/project/proj:diy` 改写到同一个新 UUID，撞了 `UNIQUE (chat_id, url)`，prod 启动迁移回滚。
+合成单测全绿：fixture 里同一房只有一种旧写法，真实库里同一房的两种写法同时存在。
+**合成数据长不出真实库的形状** —— 只有 prod 副本演练会撞上。
+
+**正例**：
+```bash
+npx tsx scripts/verify-migration-prod.mts                 # 自动克隆 prod 副本，源库不动；成功写戳
+npx tsx scripts/verify-migration-prod.mts --db ~/.diy2/migration/run/<批次>/diy2.db   # prod 已跑过它时用迁移前备份
+```
+**反例**：只跑 `:memory:` / 合成 fixture 单测就往 main 合；或演练之后又改了迁移文件（戳过期）。
+**自查动作**：除了演练成功，还要逐条对一遍旧库真实数据（撞 UNIQUE 的候选对、空值、缺列）；改写到
+有 UNIQUE 约束的列（`work_artifacts(chat_id,url)`、`bots(domain_type,domain_id)`、
+`work_requirements(task_id,number)`、`task_units(task_id,number)`、`turns(entity_id,bot_id) WHERE ended_at IS NULL`、
+`task_batches(task_id) WHERE status='active'`）时必须先查重：先到先得，后到者合并字段再删行。
+
+**怎么查**：`node scripts/check-migration-rehearsal.mjs`。
+
 ## exec-bit：shell 脚本在 git 索引里必须 100755
 
 **判据**：索引里首行 shebang 是 bash/sh/zsh/dash/ksh 的文件，mode 必须是 `100755`。按 shebang 判而非后缀

@@ -20,14 +20,30 @@
 //   · 源库文件的 mtime / 大小不变。
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import {
+    closeSync,
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    readSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { DatabaseSync } from 'node:sqlite';
 
 import { openStore } from '@diy-agent/entity-runtime';
 import { MIGRATION_STEPS, verifyDatabase, type MigrationStepEvent } from '@diy-agent/entity-runtime';
+
+import { STAMP_FILE, migrationCodeFingerprint, stampPath } from './lib/migration-rehearsal.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 interface Args {
     db: string;
@@ -53,11 +69,19 @@ function parseArgs(argv: readonly string[]): Args {
     return { db, label, keep };
 }
 
-/** 库的指纹：判断「跑完之后源库有没有被碰过」 */
+/** 库的指纹：判断「跑完之后源库有没有被碰过」（分块读 —— prod 库过 2 GiB 后 readFileSync 会 ERR_FS_FILE_TOO_LARGE） */
 function fingerprint(file: string): string {
     const stat = statSync(file);
-    const hash = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16);
-    return `${String(stat.size)}B/${hash}`;
+    const hash = createHash('sha256');
+    const fd = openSync(file, 'r');
+    try {
+        const buf = Buffer.alloc(1 << 20);
+        let read = 0;
+        while ((read = readSync(fd, buf, 0, buf.length, null)) > 0) hash.update(buf.subarray(0, read));
+    } finally {
+        closeSync(fd);
+    }
+    return `${String(stat.size)}B/${hash.digest('hex').slice(0, 16)}`;
 }
 
 /** 一张表的行数；表不存在返回 -1（迁移前后的表集合会变，这很正常） */
@@ -179,7 +203,35 @@ async function main(): Promise<void> {
     const failed = steps.filter((step) => step.state === 'failed');
     const errors = findings.filter((item) => item.level === 'error');
     const ok = failed.length === 0 && errors.length === 0 && orphan.n === 0 && oddStatus.n === 0 && untouched;
+    // verify 是自检步骤（不是迁移），不计入 executed
+    const executed = steps.filter((step) => step.state === 'done' && step.id !== 'verify');
     console.log(`\n结论：${ok ? '✅ 升级路径走得住' : '❌ 有问题（见上面几行）'}`);
+
+    // 演练戳：改了迁移面的分支靠 ./sha.sh check 的 check-migration-rehearsal 验它。
+    // 必须 ok 且**真跑了迁移**（executed >= 1）—— 对已迁到最新的库跑等于没测到改动，不写戳。
+    if (ok && executed.length > 0) {
+        const codeFingerprint = migrationCodeFingerprint(ROOT);
+        mkdirSync(dirname(stampPath(ROOT)), { recursive: true });
+        writeFileSync(
+            stampPath(ROOT),
+            `${JSON.stringify(
+                {
+                    ok: true,
+                    codeFingerprint,
+                    source: args.db,
+                    sourceFingerprint: before,
+                    executed: executed.length,
+                    migrations: executed.map((step) => step.id),
+                    at: new Date().toISOString(),
+                },
+                null,
+                2,
+            )}\n`,
+        );
+        console.log(`演练戳已写入 ${STAMP_FILE}（codeFingerprint=${codeFingerprint}，执行 ${String(executed.length)} 条迁移）`);
+    } else if (ok) {
+        console.log('注意：这次演练一条迁移都没跑到（库已是最新）—— 没写演练戳；要测自己的改动请用迁移前的备份副本 --db');
+    }
 
     if (!args.keep) rmSync(work, { recursive: true, force: true });
     else console.log(`副本保留在 ${work}`);
