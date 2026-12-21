@@ -86,7 +86,7 @@ import { runRetentionSweepInWorker } from './maintenance-worker';
 import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
 import type { Tracing } from './trace';
 import { serveInlineText, serveToolOutput } from './tool-output-read';
-import { createDbReader } from './db-read';
+import { createDbQueryRunner } from './db-query-worker';
 import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
 import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from './context-chaos';
 import { recordDuration, wrapHandlers } from './metrics-registry';
@@ -2392,10 +2392,11 @@ export async function createDiy2App(opts: {
     };
 
     /**
-     * 只读查库口（`api.db.query`，2026-12-18）：连接懒开到第一次调用（见 `./db-read`）。
+     * 只读查库口（`api.db.query`，2026-12-18）：每次查询在**独立子进程**里跑（见 `./db-query-worker`），
+     * 主进程带超时强杀 —— 2026-12-21 事故：主线程同步跑大表 LIKE 全表扫，事件循环卡死十几分钟。
      * 不传 `store.db` 复用主连接 —— 写库的主连接一旦设 query_only 会连带影响业务写。
      */
-    const dbRead = createDbReader(config.dbPath);
+    const dbQuery = createDbQueryRunner(config.dbPath);
 
     /*
      * 系统维护任务（#136）：把「清理 / 淘汰」这类维护活从启动路径里搬出来，做成配置页里
@@ -2656,9 +2657,9 @@ export async function createDiy2App(opts: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: async ({ input }) => usageSummary(store.db, input),
             },
-            // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read）
+            // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read；子进程执行 + 超时在 ./db-query-worker）
             db: {
-                query: async ({ input }) => dbRead.query(input),
+                query: async ({ input }) => dbQuery.query(input),
             },
             /**
              * 观测数据的读口（u84）：与 HTTP `/api/traces/*` **同一份实现**（`./traces-read`）。

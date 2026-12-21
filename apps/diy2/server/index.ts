@@ -18,6 +18,7 @@ import { resumeIfEnabled, resumeNotice } from './resume';
 import { MAINTENANCE_WORKER_FLAG, runMaintenanceWorker } from './maintenance-worker';
 import { createMigrateModeApp, probeMigration } from './migrate-mode';
 import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
+import { DB_QUERY_WORKER_FLAG, runDbQueryWorker } from './db-query-worker';
 import { describeConfig, modelConfigHint, resolveConfig } from './config';
 import { installAppLog } from './log';
 import { installTracing, replayTraceSpools, traceCapText } from './trace';
@@ -49,6 +50,16 @@ if (process.argv.includes(MAINTENANCE_WORKER_FLAG)) {
     const at = process.argv.indexOf(MAINTENANCE_WORKER_FLAG);
     const code = await runMaintenanceWorker(process.argv.slice(at + 1));
     // 把 stdout 刷完再退（父进程靠 `@@` 行拿结果，写没完就 exit 会被截断）
+    await new Promise<void>((resolve) => process.stdout.write('', () => resolve()));
+    process.exit(code);
+}
+
+// ── 只读查库子进程（2026-12-21 事故）────────────────────────────
+// 每次 api.db.query 起一个子进程（自己开只读连接）；父进程带超时，到点 SIGKILL。
+// 同迁移 / 维护：生产产物只有 index.mjs，复用本入口；参数见 ./db-query-worker 文件头。
+if (process.argv.includes(DB_QUERY_WORKER_FLAG)) {
+    const at = process.argv.indexOf(DB_QUERY_WORKER_FLAG);
+    const code = await runDbQueryWorker(process.argv.slice(at + 1));
     await new Promise<void>((resolve) => process.stdout.write('', () => resolve()));
     process.exit(code);
 }
