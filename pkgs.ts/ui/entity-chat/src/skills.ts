@@ -4,8 +4,10 @@
 // diy 内置（随 npm 包发布）、全局 `~/.agents/skills` 三源，项目那层还随任务目录变；
 // 而浏览器拿不到文件系统，也拿不到「这个房间的 cwd 是哪」。
 //
-// 为什么只拉一次：清单半分钟都未必变一次，而补全是**每敲一个字符**都要过滤 ——
-// 过滤在本地做，网络只走一发（同一房间的多次挂载共用这份缓存）。
+// 为什么只在挂载 / 事件时拉：补全是**每敲一个字符**都要过滤 —— 过滤在本地做，
+// 网络只走一发（同一房间的多次挂载共用这份缓存）。
+// 新鲜度（u79）：服务端 watch 技能目录，变化时发房间事件 `skills.changed`；
+// 这里订阅到就重拉（重连 `ready` 也补拉一次），新建 / 改名不用刷新页面。
 
 import * as React from 'react';
 
@@ -26,10 +28,34 @@ export interface SkillRow {
 
 /** chatId → 清单。按房间缓存：不同房间的 cwd 不同，清单本来就不同。 */
 const cache = new Map<string, readonly SkillRow[]>();
+/** chatId → 正在拉的请求（同房间多处挂载 / 连续事件不重复发） */
+const pending = new Map<string, Promise<readonly SkillRow[]>>();
 
 /** 测试 / 运维：让下一次 `useSkills` 重新拉（`npx skills add` 之后不必刷新页面也能试） */
 export function clearSkillsCache(): void {
     cache.clear();
+    pending.clear();
+}
+
+function refreshSkills(chatId: string): Promise<readonly SkillRow[]> {
+    const inflight = pending.get(chatId);
+    if (inflight !== undefined) return inflight;
+    // 传输可能没有 skills 面（dev "?mock=1" 的内存 MockChatClient）—— 没有就返回空（不炸输入区）
+    const skillsApi = (diy2 as { skills?: { list(input: { chatId: string }): Promise<unknown> } }).skills;
+    if (skillsApi === undefined) return Promise.resolve([]);
+    const request = skillsApi
+        .list({ chatId })
+        .then((result) => {
+            const list = ((result as { rows?: unknown[] }).rows ?? []) as SkillRow[];
+            cache.set(chatId, list);
+            return list;
+        })
+        .catch(() => cache.get(chatId) ?? [])
+        .finally(() => {
+            pending.delete(chatId);
+        });
+    pending.set(chatId, request);
+    return request;
 }
 
 /**
@@ -37,6 +63,7 @@ export function clearSkillsCache(): void {
  *
  * 拿不到就返回空数组（不抛）：技能是**锦上添花**的那半个输入框，
  * 它挂了不该让整条输入区炸掉。
+ * 服务端广播 `skills.changed`（目录 watch）/ 重连 `ready` 时丢缓存重拉（u79）。
  */
 export function useSkills(chatId: string | undefined): readonly SkillRow[] {
     const [rows, setRows] = React.useState<readonly SkillRow[]>(() =>
@@ -47,28 +74,28 @@ export function useSkills(chatId: string | undefined): readonly SkillRow[] {
             setRows([]);
             return;
         }
-        const hit = cache.get(chatId);
-        if (hit !== undefined) {
-            setRows(hit);
-            return;
-        }
-        // 传输可能没有 skills 面（dev "?mock=1" 的内存 MockChatClient）—— 没有就返回空（不炸输入区）
-        const skillsApi = (diy2 as { skills?: { list(input: { chatId: string }): Promise<unknown> } }).skills;
-        if (skillsApi === undefined) {
-            setRows([]);
-            return;
-        }
         let alive = true;
-        void skillsApi
-            .list({ chatId })
-            .then((result) => {
-                const list = ((result as { rows?: unknown[] }).rows ?? []) as SkillRow[];
-                cache.set(chatId, list);
+        const load = (): void => {
+            const hit = cache.get(chatId);
+            if (hit !== undefined) {
+                setRows(hit);
+                return;
+            }
+            void refreshSkills(chatId).then((list) => {
                 if (alive) setRows(list);
-            })
-            .catch(() => undefined);
+            });
+        };
+        load();
+        const off = diy2.watch?.(chatId, (event) => {
+            if (event.kind !== 'skills.changed' && event.kind !== 'ready') return;
+            // 不先删 cache：拉失败时保留旧清单（refreshSkills 的 catch 返回它）
+            void refreshSkills(chatId).then((list) => {
+                if (alive) setRows(list);
+            });
+        });
         return () => {
             alive = false;
+            off?.();
         };
     }, [chatId]);
     return rows;

@@ -13,7 +13,7 @@
 // 监听由调用方做：`server/index.ts`（生产）、`server/dev.ts`（单端口 dev）、`bin/diy2`（全局命令）。
 
 import { type IncomingMessage, type ServerResponse } from 'node:http';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { cpus, homedir, loadavg } from 'node:os';
@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
 import { cwdOfChat } from './cwd';
-import { readBody } from '@diy-agent/skills';
+import { readBody, skillRoots } from '@diy-agent/skills';
 import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
@@ -595,6 +595,66 @@ function attachActivity(sink: (frame: ActivityFrame) => void): () => void {
     };
 }
 
+const SKILLS_ROOT = join(homedir(), '.agents');
+
+/**
+ * 技能目录 watch（u79）：新建 / 改名 / 删 / 改 SKILL.md → 失效共享 catalog +
+ * 往用这份清单的房间广播 `skills.changed`（UI 收到重拉 `skills.list`，无需刷新页面）。
+ *
+ * 为什么挂在宿主：@diy-agent/skills 的 catalog 只做纯 IO + 缓存（catalog.ts 注释：
+ * watch 依赖宿主生命周期）；三源里的 bundled 随包发布只读，不 watch。
+ * 目录不存在时跳过：项目层 `.agents/skills` 可能晚建，catalog 的 30s 兜底会补上。
+ */
+const skillWatchEntries = new Map<string, { watcher: FSWatcher; chats: Map<string, string> }>();
+const skillsChangedPending = new Set<string>();
+let skillsChangedTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleSkillsChanged(chatId: string, cwd: string): void {
+    skillCatalogOf(cwd, SKILLS_ROOT).invalidate();
+    skillsChangedPending.add(chatId);
+    if (skillsChangedTimer !== undefined) return;
+    skillsChangedTimer = setTimeout(() => {
+        skillsChangedTimer = undefined;
+        const ids = [...skillsChangedPending];
+        skillsChangedPending.clear();
+        for (const id of ids) broadcast(id, { kind: 'skills.changed' });
+    }, 50);
+    skillsChangedTimer.unref?.();
+}
+
+function watchSkillsForChat(chatId: string, cwd: string): void {
+    for (const root of skillRoots({ cwd, globalRoot: SKILLS_ROOT })) {
+        if (root.source === 'bundled') continue;
+        const dir = root.dir;
+        let entry = skillWatchEntries.get(dir);
+        if (entry === undefined) {
+            const chats = new Map<string, string>();
+            try {
+                const watcher = watch(dir, { recursive: true }, () => {
+                    for (const [id, chatCwd] of chats) scheduleSkillsChanged(id, chatCwd);
+                });
+                watcher.unref?.();
+                entry = { watcher, chats };
+                skillWatchEntries.set(dir, entry);
+            } catch {
+                continue;
+            }
+        }
+        entry.chats.set(chatId, cwd);
+    }
+}
+
+/** 关 app 时停掉全部技能目录 watcher（同进程测试会重开 app） */
+function closeSkillWatchers(): void {
+    if (skillsChangedTimer !== undefined) {
+        clearTimeout(skillsChangedTimer);
+        skillsChangedTimer = undefined;
+    }
+    skillsChangedPending.clear();
+    for (const entry of skillWatchEntries.values()) entry.watcher.close();
+    skillWatchEntries.clear();
+}
+
 /**
  * 技能清单（2026-12-12）：按 cwd 持有一个 catalog。
  *
@@ -610,7 +670,7 @@ function skillsOfCwd(
 } {
     // 与上下文 `vars.skills`、`skill` 工具**共用一份 catalog**（#25）：两套缓存会出现
     // 「菜单里有、模型索引里没有」的窗口 —— 装完技能一边刷新、另一边还是旧的。
-    const items = skillCatalogOf(cwd, join(homedir(), '.agents')).list();
+    const items = skillCatalogOf(cwd, SKILLS_ROOT).list();
     // 用户入口（`+` 菜单 / `/skill:` 补全）只列 `user-invocable` 的（#26）；
     // 展开时要能区分「没有」与「有但不可调」，所以留 all 开关
     const picked = opts.all === true ? items : items.filter((item) => item.invocation.userInvocable);
@@ -3426,6 +3486,7 @@ export async function createDiy2App(opts: {
                             ? undefined
                             : store.listChats().find((chat) => chat.id === input.chatId);
                     const cwd = spec === undefined ? config.workDir : (cwdOf(spec) ?? config.workDir);
+                    if (input.chatId !== undefined) watchSkillsForChat(input.chatId, cwd);
                     return skillsOfCwd(cwd);
                 },
             },
@@ -4056,6 +4117,7 @@ export async function createDiy2App(opts: {
         cpuProfileWatch = undefined;
         maintenanceScheduler = undefined;
         rpc.close();
+        closeSkillWatchers();
         subscribers.clear();
         activitySinks.clear();
     };
