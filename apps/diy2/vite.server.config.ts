@@ -34,6 +34,8 @@ export default defineConfig(async () => {
                 entry: {
                     index: 'server/index.ts',
                     'db-query-worker': 'server/db-query-worker.ts',
+                    // 异步 DB 端口（@diy-agent/sqlite isolated 模式）的 tinypool worker 模块
+                    'sqlite-worker': '../../pkgs.ts/core/sqlite/src/worker-entry.ts',
                 },
                 formats: ['es'],
             },

@@ -166,3 +166,6 @@ export function openDb(file: string, options: OpenDbOptions = {}): DbReader | Db
     const db = options.onQuery === undefined ? raw : instrumentDb(raw, options.onQuery);
     return db as unknown as DbWriter;
 }
+
+// Phase 2：异步端口（inline / isolated worker 可配）
+export * from './async';

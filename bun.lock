@@ -541,6 +541,9 @@
     "pkgs.ts/core/sqlite": {
       "name": "@diy-agent/sqlite",
       "version": "0.1.0",
+      "dependencies": {
+        "tinypool": "^2.1.0",
+      },
       "devDependencies": {
         "oxfmt": "^0.57.0",
         "oxlint": "^1.74.0",
