@@ -147,6 +147,52 @@ describe('readCostAnalysis 端到端', () => {
         expect(all.chats.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
     });
 
+    it('manifest 按请求开始时刻配对（at - duration_ms）：不被下一请求的 manifest 吸走', async () => {
+        home = mkdtempSync(join(tmpdir(), 'diy2-cost-start-'));
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
+        )`);
+        const t0 = 1797580000000;
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        // 上一条（命中前基准）：at=t0，duration 1000 → manifest 写于 t0-1000
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 1000, 'ok', 'stop', t0);
+        // 当前请求（miss）：at=t0+40_000，duration 30_000 → 自己的 manifest 写在 t0+10_000（system 变了）
+        // 下一请求（同 turnId t2，紧接着开始）的 manifest 写在 t0+45_000（与上一条纯追加 → 若配错会判 provider）
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 3000, 100, 0, 0, 0.03, 30_000, 'ok', 'stop', t0 + 40_000);
+        ins.run('c1', 'b1', 2, 't2', 1, 'main', null, 3100, 100, 3000, 0, 0.001, 5_000, 'ok', 'stop', t0 + 50_000);
+
+        const body = (system: string, extra: Array<{ role: string; content: string }> = []): string =>
+            JSON.stringify({
+                model: 'm',
+                messages: [{ role: 'system', content: system }, { role: 'user', content: 'a' }, ...extra],
+                tools: [{ type: 'function', function: { name: 'read' } }],
+            });
+        recordRequest(home, { at: t0 - 1000, turnId: 't1', seq: 0, url: '/x', method: 'POST', body: body('sys-A') });
+        recordRequest(home, { at: t0 + 10_000, turnId: 't2', seq: 0, url: '/x', method: 'POST', body: body('sys-B') });
+        recordRequest(home, {
+            at: t0 + 45_000,
+            turnId: 't2',
+            seq: 1,
+            url: '/x',
+            method: 'POST',
+            body: body('sys-A', [{ role: 'assistant', content: 'b' }]),
+        });
+        await expect.poll(async () => (await listSteps(home, 't1')).length, { timeout: 5000 }).toBe(1);
+        await expect.poll(async () => (await listSteps(home, 't2')).length, { timeout: 5000 }).toBe(2);
+
+        const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+        // 自己的 manifest（sys-B）→ 前缀变 + 无换段记录 = self（配错成下一请求的纯追加 manifest 会判 provider）
+        expect(chat.requests[1]?.attr).toBe('self');
+        expect(chat.requests[1]?.diffText).toContain('变');
+    });
+
     it('前缀变了但有 context_state.resets 记录 → known-reset（不是 self bug）', async () => {
         home = mkdtempSync(join(tmpdir(), 'diy2-cost-reset-'));
         const db = new DatabaseSync(':memory:');

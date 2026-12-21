@@ -522,7 +522,11 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     const summaryOf = async (row: DbRow): Promise<ManifestSummary | null> => {
         const existing = summaryCache.get(row.id);
         if (existing !== undefined) return existing;
-        const value = await store.summaryAt(row.turn_id, row.at);
+        // manifest 的 `at` 是请求**开始**（写请求体时），而 DB 的 `at` 是响应**结束**。
+        // 以前直接拿 `row.at` 配最近帧：长耗时请求会被下一请求的 manifest 吸走（2026-12-20 20413 实际
+        // 配到了同轮 step1 的 seq2，而不是自己的 seq1）。用 at - duration_ms 近似开始时刻再配。
+        const startAt = row.at - Number(row.duration_ms ?? 0);
+        const value = await store.summaryAt(row.turn_id, startAt);
         summaryCache.set(row.id, value);
         return value;
     };
