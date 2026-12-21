@@ -42,10 +42,15 @@ export function usePageBridge(options: PageBridgeOptions): void {
         const loop = async (): Promise<void> => {
             while (!stopped) {
                 try {
-                    const response = await fetch(`${base}/poll?timeoutMs=${String(pollTimeoutMs)}`, {
-                        signal: controller.signal,
-                        cache: 'no-store',
-                    });
+                    // 声明本页面能处理哪些命令（snapshot / guide / act）：服务端只把对应命令发给兼容的页面
+                    //（多标签页 / 旧版本页面共存时，旧页面不会抢走它不认识的命令）
+                    const response = await fetch(
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act`,
+                        {
+                            signal: controller.signal,
+                            cache: 'no-store',
+                        },
+                    );
                     if (response.status === 204) continue;
                     if (!response.ok) {
                         await wait(500);

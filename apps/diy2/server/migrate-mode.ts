@@ -41,7 +41,11 @@ import {
     type AgentContextSession,
     type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
-import { buildChatTools } from '@diy-agent/chat-tools';
+import {
+    DEFAULT_BASH_TIMEOUT_MS,
+    DEFAULT_RUN_CODE_TIMEOUT_MS,
+    buildChatTools,
+} from '@diy-agent/chat-tools';
 import { defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { defaultModelKeyOf } from '@diy-agent/model-runtime';
 import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
@@ -557,12 +561,13 @@ export async function createMigrateModeApp(opts: {
     const migrateFileTools = buildChatTools({
         cwd: migrateCwd,
         ...(opts.config.tools === 'files' ? { shell: false } : {}),
-        ...(opts.config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: opts.config.bashTimeoutMs }),
+        bashTimeoutMs: opts.config.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS,
         // 代码工具（同主 app 的 run_code，但迁移态没有 DB / RPC 面）：只挂一个迷你 API：
         //   api.migrate.state()  —— 迁移状态（内存闭包里的那一份）
         //   api.page.snapshot()  —— 当前页面可访问性快照（同 read_page 的来源）
         code: {
             runtime: defaultCodeRuntime,
+            timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
             api: {
                 migrate: {
                     state: async () => ({
@@ -712,7 +717,12 @@ export async function createMigrateModeApp(opts: {
             if (url.pathname === '/api/migrate/page/poll' && req.method === 'GET') {
                 const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
                 const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
-                const command = await pageBridge.poll(timeoutMs);
+                // caps：页面自报能处理的命令（snapshot / guide / act）——没报的旧页面不领任何命令，不会抢走不认识的
+                const caps = (url.searchParams.get('caps') ?? '')
+                    .split(',')
+                    .map((item) => item.trim())
+                    .filter((item) => item !== '');
+                const command = await pageBridge.poll(timeoutMs, caps);
                 if (command === null) {
                     res.writeHead(204, { 'cache-control': 'no-store' });
                     res.end();

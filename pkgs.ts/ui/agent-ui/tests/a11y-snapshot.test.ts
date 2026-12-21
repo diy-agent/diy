@@ -64,6 +64,9 @@ describe('snapshotA11yTree（playwright-cli 风格 aria 快照）', () => {
         expect(text).toContain('# 页面：数据迁移 · ');
         expect(text).toContain('# 位置：视口 ');
         expect(text).toContain('滚动 y=');
+        // 整页一屏（不可滚）时不能误报 100% 已到页底
+        expect(text).toContain('整页一屏（无需滚动）');
+        expect(text).not.toContain('已到页底');
         expect(text).toContain('聚焦：');
         expect(text).toContain('- button "开始迁移"');
         const state = pageStateOf(document);

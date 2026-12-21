@@ -265,7 +265,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
             pageLoop = (async (): Promise<void> => {
                 while (!pageLoopStopped) {
                     try {
-                        const polled = await fetch(`${base}/api/migrate/page/poll?timeoutMs=500`);
+                        const polled = await fetch(`${base}/api/migrate/page/poll?timeoutMs=500&caps=snapshot,guide,act`);
                         if (pageLoopStopped) return;
                         if (polled.status !== 200) continue;
                         const body = (await polled.json()) as {

@@ -279,7 +279,8 @@ export function pageStateOf(doc?: Document): PageState | undefined {
     const scrollX = Math.round(view?.scrollX ?? 0);
     const scrollHeight = Math.max(d.documentElement?.scrollHeight ?? 0, d.body.scrollHeight ?? 0, height);
     const maxScroll = Math.max(0, scrollHeight - height);
-    const percent = maxScroll === 0 ? 100 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
+    // 溢不出滚动条（整页一屏）时百分比是 0，不能写 100%（否则会误报「已到页底」）
+    const percent = maxScroll === 0 ? 0 : Math.min(100, Math.max(0, Math.round((scrollY / maxScroll) * 100)));
 
     const active = d.activeElement;
     let focused: string | undefined;
@@ -317,10 +318,14 @@ export function pageStateOf(doc?: Document): PageState | undefined {
 
 /** 位置信息→快照开头的几行文本 */
 function pageStateLines(state: PageState): string[] {
+    const canScroll = state.scroll.height > state.viewport.height;
     const edge = state.scroll.percent >= 99 ? '，已到页底' : state.scroll.percent <= 1 ? '，在页顶' : '';
+    const scrollText = canScroll
+        ? `${String(state.scroll.percent)}%${edge}`
+        : '整页一屏（无需滚动）';
     const lines = [
         `# 页面：${state.title === '' ? '（无标题）' : state.title} · ${state.url}`,
-        `# 位置：视口 ${String(state.viewport.width)}×${String(state.viewport.height)} · 滚动 y=${String(state.scroll.y)} / ${String(state.scroll.height)}（${String(state.scroll.percent)}%${edge}）· 聚焦：${state.focused ?? '无'}`,
+        `# 位置：视口 ${String(state.viewport.width)}×${String(state.viewport.height)} · 滚动 y=${String(state.scroll.y)} / ${String(state.scroll.height)}（${scrollText}）· 聚焦：${state.focused ?? '无'}`,
     ];
     if (state.visible.length > 0) lines.push(`# 视口内可见：${state.visible.join(' · ')}`);
     return lines;

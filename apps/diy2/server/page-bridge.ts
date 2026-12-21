@@ -1,14 +1,15 @@
-// page-bridge.ts —— 服务端「页面桥」：按需向浏览器下发页面命令（取可访问性快照 / 指路高亮）。
+// page-bridge.ts —— 服务端「页面桥」：按需向浏览器下发页面命令（取可访问性快照 / 指路高亮 / 真操作）。
 //
 // 与页面侧 `usePageBridge`（@diy-agent/agent-ui）配对（长轮询，不依赖 CDP / Playwright）：
-//   ① 页面循环 GET poll → 领到一条命令 {id, method, params}；
-//   ② 服务端 tool 调 snapshot() / guide() → 挂一条命令（有页面试着等就立刻回给它）；
+//   ① 页面循环 GET poll?caps=… → 领一条它能处理的命令 {id, method, params}；
+//   ② 服务端 tool 调 snapshot() / guide() / act() → 挂一条命令（有兼容页面试着等就立刻回给它）；
 //   ③ 页面执行完 → POST reply {requestId, result}；
 //   ④ 服务端把 result resolve 给 tool。页面不在 / 已关 → 超时并说清楚。
 //
-// 命令：
-//   · a11y.snapshot —— 页面算当前 DOM 的可访问性树文本（snapshotA11yTree）
-//   · page.guide    —— 页面把目标元素滚到中央 + 高亮 + 悬浮箭头气泡（guidePage）
+// 命令与能力（caps，页面在 poll 里自报；没报 = 不领任何命令——旧版页面不会抢它不认识的命令）：
+//   · a11y.snapshot ← snapshot —— 页面算当前 DOM 的可访问性树文本（snapshotA11yTree）
+//   · page.guide    ← guide    —— 页面把目标元素滚到中央 + 高亮 + 悬浮箭头气泡（guidePage）
+//   · page.act      ← act      —— 页面真执行 click / scroll（runPageAction）
 
 import { randomUUID } from 'node:crypto';
 
@@ -51,8 +52,8 @@ export interface PageGuideInput {
 }
 
 export interface PageA11yBridge {
-    /** 页面长轮询：领一条命令或超时（null） */
-    poll(timeoutMs: number): Promise<PageCommand | null>;
+    /** 页面长轮询：领一条自己能处理的命令（caps 是页面自报的能力：snapshot / guide / act）或超时（null） */
+    poll(timeoutMs: number, caps?: readonly string[]): Promise<PageCommand | null>;
     /** 页面回包（result 或 error）；requestId 不认识（已超时 / 重复）返回 false */
     reply(reply: PageBridgeReply): boolean;
     /** 取一次当前页面可访问性快照（超时 / 回包不对抛错） */
@@ -68,31 +69,50 @@ interface WaitingRequest {
     reject: (error: Error) => void;
 }
 
+interface PollWaiter {
+    caps: readonly string[];
+    settle: (command: PageCommand | null) => void;
+}
+
+/** 命令需要的能力名（页面在 poll 的 caps 里自报） */
+function capabilityOf(method: string): string {
+    if (method === 'a11y.snapshot') return 'snapshot';
+    if (method === 'page.guide') return 'guide';
+    if (method === 'page.act') return 'act';
+    return method;
+}
+
 export function createPageA11yBridge(): PageA11yBridge {
     const waiting = new Map<string, WaitingRequest>();
-    const polls: Array<(command: PageCommand | null) => void> = [];
+    const polls: PollWaiter[] = [];
     const queued: PageCommand[] = [];
 
-    const poll = (timeoutMs: number): Promise<PageCommand | null> => {
-        const next = queued.shift();
-        if (next !== undefined) return Promise.resolve(next);
+    const poll = (timeoutMs: number, caps: readonly string[] = []): Promise<PageCommand | null> => {
+        const index = queued.findIndex((command) => caps.includes(capabilityOf(command.method)));
+        if (index >= 0) {
+            const [command] = queued.splice(index, 1);
+            return Promise.resolve(command ?? null);
+        }
         return new Promise((resolve) => {
             let done = false;
-            const settle = (value: PageCommand | null): void => {
-                if (done) return;
-                done = true;
-                clearTimeout(timer);
-                const index = polls.indexOf(settle);
-                if (index >= 0) polls.splice(index, 1);
-                resolve(value);
+            const waiter: PollWaiter = {
+                caps,
+                settle: (command) => {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(timer);
+                    const at = polls.indexOf(waiter);
+                    if (at >= 0) polls.splice(at, 1);
+                    resolve(command);
+                },
             };
             const timer = setTimeout(
                 () => {
-                    settle(null);
+                    waiter.settle(null);
                 },
                 Math.max(0, timeoutMs),
             );
-            polls.push(settle);
+            polls.push(waiter);
         });
     };
 
@@ -132,9 +152,14 @@ export function createPageA11yBridge(): PageA11yBridge {
                     reject(error);
                 },
             });
-            const settle = polls.shift();
-            if (settle !== undefined) settle(command);
-            else queued.push(command);
+            const cap = capabilityOf(method);
+            const at = polls.findIndex((waiter) => waiter.caps.includes(cap));
+            if (at >= 0) {
+                const [waiter] = polls.splice(at, 1);
+                waiter?.settle(command);
+            } else {
+                queued.push(command);
+            }
         });
     };
 
