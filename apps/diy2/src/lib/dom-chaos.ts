@@ -11,7 +11,7 @@
 //   · 无痕迹 = 未知：只走 OTel/指标，不提示用户；
 //   · 同类去重 / 全局单条 banner（多注入几类也只显示一条）。
 //
-// 只会在 dev（面板本身只在 import.meta.env.DEV 渲染）被用到；关掉（off）会还原篡改。
+// 面板 2026-12-21 起 prod 也渲染（不再按 import.meta.env.DEV 门控）；关掉（off）会还原篡改。
 
 import type {
     ChaosApplyResult,

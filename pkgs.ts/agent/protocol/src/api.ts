@@ -1246,12 +1246,10 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
 };
 
 /**
- * dev 专用的故障注入（`diy2 dev` 才有；生产实例上这几个方法**不绑**）。
+ * 故障注入（2026-12-21 起 prod 也可用；注入器由 `createDiy2App` 缺省装配）。
  *
- * 为什么要进协议层而不是各写一份：界面（设置页那块面板）与 CLI 说的是同一套动作，
- * 形状不一致就会出现「面板能点、命令不认」。但它们在**语义上只属于开发期** ——
- * 所以单独一个 group、名字带 `dev.`，生产入口不绑（调用会回 `Unknown method`），
- * 界面也只在 `import.meta.env.DEV` 下渲染那块面板。
+ * 为什么要进协议层而不是各写一份：界面（设置页那块面板 / 悬浮框）与 CLI 说的是同一套动作，
+ * 形状不一致就会出现「面板能点、命令不认」。group 名仍叫 `dev.`（历史名），但已不再按环境门控。
  *
  * 真源仍是 `@diy-agent/test-llm` 的 `scenario.ts`（与自动测试共用一份故障语义，
  * 见 `apps/diy2/server/dev-chaos.ts` 的文件头）。

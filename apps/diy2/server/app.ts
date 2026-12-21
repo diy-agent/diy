@@ -90,8 +90,13 @@ import { dbHoldersOf, describeDbHolders, probeWriteLock } from '@diy-agent/diy2-
 import type { Tracing } from '@diy-agent/diy2-observability';
 import { serveInlineText, serveToolOutput } from '@diy-agent/diy2-runtime';
 import { createDbQueryRunner } from '@diy-agent/diy2-storage';
-import { CHAOS_PRESETS, type DevChaos } from '@diy-agent/diy2-maintenance';
-import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from '@diy-agent/diy2-maintenance';
+import { CHAOS_PRESETS, createDevChaos, type DevChaos } from '@diy-agent/diy2-maintenance';
+import {
+    CONTEXT_CHAOS_PRESETS,
+    createContextChaos,
+    isContextFaultLine,
+    type ContextChaos,
+} from '@diy-agent/diy2-maintenance';
 import { recordCounter, recordDuration, wrapHandlers } from '@diy-agent/diy2-observability';
 import { APP_ID, type Diy2Config } from '@diy-agent/diy2-runtime';
 import { buildIdentityOf } from '@diy-agent/diy2-runtime';
@@ -374,11 +379,11 @@ const _COLORS = ['#7cc4ff', '#f7b267', '#a3e635', '#f472b6', '#c084fc', '#38bdf8
 let config: Diy2Config;
 let store: AsyncStore;
 /**
- * 模型请求最底层 fetch 的装饰器（dev 的故障注入；生产恒为 undefined）。
+ * 模型请求最底层 fetch 的装饰器（故障注入；缺省由 devChaos.decorate 提供）。
  *
  * 为什么放模块级：`botOf()` 是模块级函数，房间是**惰性**装配的
  * （第一次跑 turn 才建 session），而这一个值在 `createDiy2App` 一开头就定了 —— 之后建的
- * 房间都能读到。dev 关掉注入后新起的房间拿到的就是原样 fetch。
+ * 房间都能读到。关掉注入后新起的房间拿到的就是原样 fetch。
  */
 let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined;
 /**
@@ -387,13 +392,14 @@ let decorateFetch: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) 
  */
 let rawRequestDir: string | undefined;
 /**
- * dev 的故障注入器（生产恒为 undefined）。
+ * 故障注入器（模型请求 + 上下文/缓存；2026-12-21 用户：prod 也可用，不再按环境门控）。
  *
  * 与 `decorateFetch` 分开：装饰器进房间装配（稳态），注入器只挂在 RPC 上（运行时可变）。
- * 见 `./dev-chaos` 文件头。
+ * `createDiy2App` 缺省就会建一份（入口传了就用入口那份）；只影响「真发请求」时的注入，
+ * 没注入时它恒为「不注入」。见 `./dev-chaos` 文件头。
  */
 let devChaos: DevChaos | undefined;
-/** 上下文/缓存链路的混沌故障注入（dev 入口才建；生产 undefined） */
+/** 上下文/缓存链路的混沌故障注入（缺省由 `createDiy2App` 建） */
 let contextChaos: ContextChaos | undefined;
 
 /**
@@ -417,7 +423,7 @@ function applyLoopModes(modes: readonly LoopModeDef[]): void {
 /** 取 dev 注入器；生产实例上它就是没绑（报一句人话，别让人对着 `undefined.xxx` 猜） */
 function devChaosOrThrow(): DevChaos {
     if (devChaos === undefined) {
-        throw new Error('这个实例没有故障注入（只有 `./sha.sh dev` / `lab` 起的 dev 实例才有）');
+        throw new Error('故障注入器还没装配（app 尚未创建）');
     }
     return devChaos;
 }
@@ -2425,13 +2431,15 @@ export async function createDiy2App(opts: {
         bootAt: number;
         chats: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
     } | null = null;
-    // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
+    // 装饰器（故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `botOf` 在 `seed()` 里就会跑（比 handlers 还早）。
-    decorateFetch = opts.decorateFetch;
     // 原始请求体（u49）：数据根下按天落 zstd 多帧，页面「原始」页签按 turnId+seq 取回
     rawRequestDir = join(config.home, 'log', 'request');
-    devChaos = opts.devChaos;
-    contextChaos = opts.contextChaos;
+    // 2026-12-21 用户：混沌测试 prod 也可用，不再控制环境 —— 入口没传就自己建一份，
+    // 装饰器缺省也接上 devChaos.decorate（没注入时是恒等装饰器）
+    devChaos = opts.devChaos ?? createDevChaos();
+    contextChaos = opts.contextChaos ?? createContextChaos();
+    decorateFetch = opts.decorateFetch ?? devChaos.decorate;
     // null 与 undefined 是两件事：null = 「我明确不要静态服务」（dev 的页面来自 vite），
     // undefined = 「按配置来」（生产）。写成 `??` 会让 dev 在 build/prod/web 存在时**悄悄**
     // 拿到上一轮的旧壳子 —— 那种 bug 只能靠肉眼分辨「为什么改了 UI 没变」。
@@ -4218,8 +4226,8 @@ export async function createDiy2App(opts: {
                 },
             },
             /**
-             * dev 专用（生产实例上 `devChaos` 是 undefined ⇒ 这几个 handler 直接报错，
-             * 等于没绑）。界面只在 `import.meta.env.DEV` 下渲染那块面板，CLI 也只在 dev 用。
+             * 故障注入 RPC（2026-12-21 用户：prod 也可用 —— 注入器由 `createDiy2App` 缺省装配，
+             * 界面也不再按 `import.meta.env.DEV` 门控）。
              */
             dev: {
                 state: async () => {

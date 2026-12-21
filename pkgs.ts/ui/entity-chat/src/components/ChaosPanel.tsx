@@ -1,4 +1,4 @@
-// ChaosPanel —— 设置页「故障注入」那一段的界面（**只在 dev 渲染**）。
+// ChaosPanel —— 设置页「故障注入」那一段的界面（2026-12-21 起 prod 也渲染）。
 //
 // 目的只有一个：**不离开这个窗口**就能验「重试」这条链路。
 // 点一条预设 → 去任意房间发一句话 → 轮次底行会出现琥珀色的「第 1/5 次重试 · 上游服务端错误 · 2s 后」。
@@ -69,7 +69,7 @@ export function ChaosPanel() {
                 <Zap className="size-4 text-amber-500" aria-hidden="true" />
                 <h3 className="font-medium">故障注入</h3>
                 <span className="text-xs text-muted-foreground">
-                    只在 dev 实例有 —— 模型请求故障（验重试）+ 上下文/缓存混沌（呈现策略切换 / 不可控换段 / 未检出破坏）
+                    prod 也可用 —— 模型请求故障（验重试）+ 上下文/缓存混沌（呈现策略切换 / 不可控换段 / 未检出破坏）
                 </span>
             </div>
 

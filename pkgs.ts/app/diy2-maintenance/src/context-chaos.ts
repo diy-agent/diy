@@ -1,4 +1,5 @@
-// context-chaos.ts —— 上下文 / 缓存链路的**混沌故障注入**（dev 入口才装配）。
+// context-chaos.ts —— 上下文 / 缓存链路的**混沌故障注入**（2026-12-21 起 prod 也可用：
+// `createDiy2App` 缺省装配，不再只在 dev 入口）。
 //
 // 与 `dev-chaos.ts`（模型请求故障）同一套用法：设置 → 故障注入 里点一条预设或写一行剧本。
 // 剧本行都以 `ctx:` 开头，由 `dev.apply` 分流到本注入器（另一类走模型 fetch 注入器）。
@@ -11,7 +12,7 @@
 //   · `ctx:compact`        注入一次压缩换段（known reset = compact）
 //   · `ctx:undetected-break` 注入一次「未检出的前缀破坏」（**不留 reset 记录**）→ 成本归因应判成 bug（self）
 //
-// 纪律同 dev-chaos：只在 dev 入口装配；one-shot 项用掉即空；`off()` 全清（防「开了忘了关」）。
+// 纪律同 dev-chaos：没注入时恒为不注入；one-shot 项用掉即空；`off()` 全清（防「开了忘了关」）。
 
 import type { PresentationStrategy } from '@diy-agent/context';
 import type { ContextFaultAction, ContextFaultDigest } from '@diy-agent/entity-runtime';

@@ -245,8 +245,8 @@ function PageShell({
                     </>
                 }
             />
-            {/* dev 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；生产摇掉） */}
-            {import.meta.env.DEV ? <ChaosDock view={chaosView} localChaos={domChaos} /> : null}
+            {/* 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；2026-12-21 起 prod 也渲染） */}
+            <ChaosDock view={chaosView} localChaos={domChaos} />
         </>
     );
 }
@@ -422,7 +422,7 @@ function Host() {
                             {loaded ? '还没有房间 —— 用左边的「新建」开一个' : '正在连接 diy2 …'}
                         </div>
                     </div>
-                    {import.meta.env.DEV ? <ChaosDock view="other" localChaos={domChaos} /> : null}
+                    <ChaosDock view="other" localChaos={domChaos} />
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
