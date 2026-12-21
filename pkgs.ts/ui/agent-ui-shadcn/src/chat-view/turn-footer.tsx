@@ -6,19 +6,27 @@
 //     「本轮最后那条消息」底部 —— 没有内容时宿主是末尾占位条目、一有内容就换成正式回复，
 //     于是同一行在一轮里要换两次宿主，有账本卡时正好夹在两种位置之间上下跳
 //     （用户 2026-12-09：「状态栏会跳上跳下」）。现在**只有一个宿主**，位置固定。
-//   · 这一行只画结束之后的事：`完成 · 3m12s · 12.4k tokens · 7 步 · 2 次工具`
-//     + 右侧 `结束于 22:20`，以及失败卡 / 结论正文那几个按钮。
+//   · 这一行只画结束之后的事：`<状态图标>·3m12s·12.4k·$0.0031·2026-12-21 11:20`
+//     （2026-12-21 紧凑化：去掉「完成」文字与 `tokens` 后缀，步数 / 工具次数 / 重试进悬停
+//     title；结束时刻写完整年月日+时间），以及失败卡 / 结论正文那几个按钮。
 //
 // 数据全部来自服务端成对给出的 `turn.start` / `turn.end`（见 chat-core 的 `TurnSettlement`）：
 // 前端自己不估开始时刻、不事后算耗时 —— 两处各算一次，界面上就会有两个时间。
 
-import { settleFactsOf, shouldOfferRetry, turnSettleOf, type TimelineEntry } from '@diy-agent/chat-core';
+import {
+    settleCompactFactsOf,
+    settleFactsOf,
+    shouldOfferRetry,
+    turnSettleOf,
+    type TimelineEntry,
+    type TurnSettle,
+} from '@diy-agent/chat-core';
 import * as React from 'react';
 
 import { Button } from '@diy-agent/ui-shadcn';
 
-import { Code } from 'lucide-react';
-import { formatAtAbsolute, formatClock } from '../bot-avatar';
+import { CircleAlert, CircleCheck, CircleDot, CircleX, Code } from 'lucide-react';
+import { formatAtAbsolute } from '../bot-avatar';
 import { CopyButton } from '../copy-button';
 import { MessageSourcePanel } from '../message-source-button';
 import { useChatViewPorts } from './ports';
@@ -33,6 +41,18 @@ const TONE_CLASS: Record<'muted' | 'warn' | 'bad', string> = {
 /** 这一轮还在跑（还没结束）：状态行归 `LiveStatusLine`，结算行不出现 */
 function isLiveOf(entry: TimelineEntry): boolean {
     return entry.streaming === true || entry.waiting === true;
+}
+
+/** 结算状态图标：完成 = 对勾圆；异常保留文字标签，图标只表色 */
+function settleIconOf(settle: TurnSettle) {
+    if (settle.tone === 'bad') return CircleX;
+    if (settle.tone === 'warn') return CircleAlert;
+    return settle.label === '完成' ? CircleCheck : CircleDot;
+}
+
+/** 正常完成只留图标（文字「完成」放 aria-label / title）；异常收尾仍显示标签文字 */
+function showsSettleLabel(settle: TurnSettle): boolean {
+    return !(settle.tone === 'muted' && settle.label === '完成');
 }
 
 export function TurnFooter({
@@ -71,6 +91,18 @@ export function TurnFooter({
     if (live || settle === undefined) return null;
 
     const facts = settleFactsOf(entry.turn);
+    const compactFacts = settleCompactFactsOf(entry.turn);
+    const endedAt = entry.turn?.endedAt;
+    const endedAtText = endedAt === undefined ? undefined : formatAtAbsolute(endedAt);
+    // 可见行：`<图标>·2m16s·870k·$0.044·2026-12-21 11:20`；完整事实（步数 / 工具次数 / 重试）进悬停 title
+    const compactTail = [...compactFacts, ...(endedAtText === undefined ? [] : [endedAtText])];
+    const detailTitle = [
+        settle.label,
+        ...(settle.detail === undefined ? [] : [settle.detail]),
+        ...facts,
+        ...(endedAtText === undefined ? [] : [`结束于 ${endedAtText}`]),
+    ].join(' · ');
+    const SettleIcon = settleIconOf(settle);
 
     /*
      * 「重试」这一颗跟着**底行**走，不另起一张卡（2026-12-10 用户：失败与成功的底栏要同构，
@@ -134,18 +166,20 @@ export function TurnFooter({
                     )}
                 </div>
                 <div
-                    className={`ml-auto flex min-w-0 items-center gap-1.5 tabular-nums ${TONE_CLASS[settle.tone]}`}
-                    title={settle.detail ?? settle.label}
+                    className={`ml-auto flex min-w-0 items-center tabular-nums ${TONE_CLASS[settle.tone]}`}
+                    title={detailTitle}
                 >
                     <span
-                        className={`inline-block size-1.5 shrink-0 rounded-full bg-current ${settle.tone === 'muted' ? 'opacity-60' : ''}`}
-                        aria-hidden="true"
-                    />
-                    <span className="shrink-0">{settle.label}</span>
-                    {facts.length > 0 && <span className="truncate opacity-80">· {facts.join(' · ')}</span>}
-                    <span className="shrink-0 text-muted-foreground" title={endTitleOf(entry)}>
-                        {entry.turn?.endedAt === undefined ? '' : `· 结束于 ${formatClock(entry.turn.endedAt, entry.turn.endedAt)}`}
+                        className={`inline-flex shrink-0 items-center ${settle.tone === 'muted' && settle.label === '完成' ? 'opacity-70' : ''}`}
+                        role="img"
+                        aria-label={settle.label}
+                    >
+                        <SettleIcon className="size-3" aria-hidden="true" />
                     </span>
+                    {showsSettleLabel(settle) && <span className="ml-1 shrink-0">{settle.label}</span>}
+                    {compactTail.length > 0 && (
+                        <span className="truncate opacity-80">·{compactTail.join('·')}</span>
+                    )}
                 </div>
             </div>
             {showConclusion && (
@@ -158,7 +192,3 @@ export function TurnFooter({
     );
 }
 
-function endTitleOf(entry: TimelineEntry): string | undefined {
-    const endedAt = entry.turn?.endedAt;
-    return endedAt === undefined ? undefined : `结束于 ${formatAtAbsolute(endedAt)}`;
-}

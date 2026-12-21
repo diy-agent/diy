@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { endFooterOf, settleFactsOf, turnSettleOf } from '../src/end-footer';
+import { endFooterOf, settleCompactFactsOf, settleFactsOf, turnSettleOf } from '../src/end-footer';
 import { applyEvent, emptyState } from '../src/reduce';
 import { buildTimeline } from '../src/timeline';
 import type { Item, TurnEndReason } from '../src/types';
@@ -271,6 +271,19 @@ describe('结算行（轮次最下面那行）', () => {
             reason: { type: 'completed' },
         });
         expect(legacy).toEqual(['1s', '12.4k tokens']);
+    });
+
+    it('紧凑事实：耗时 / tokens（无后缀）/ 金额；步数·工具次数不进可见行（2026-12-21）', () => {
+        const facts = settleCompactFactsOf({
+            startedAt: 1_000,
+            endedAt: 1_000 + 192_000,
+            usage: { inputTokens: 12_000, outputTokens: 400 },
+            cost: 0.0042,
+            toolCalls: 2,
+            reason: { type: 'completed', steps: 7 },
+        });
+        expect(facts).toEqual(['3m12s', '12.4k', '$0.0042']);
+        expect(settleCompactFactsOf({ startedAt: 1 })).toEqual([]);
     });
 
     it('工具次数既可在 turn 上也可在 reason 上（老数据），不要写两遍', () => {

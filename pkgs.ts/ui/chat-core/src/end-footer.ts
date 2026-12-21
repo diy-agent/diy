@@ -90,8 +90,10 @@ function unknownDetail(reason: TurnEndReason): string {
 // 和「开始于 / 已用」是同一段时间的两种说法。此前它散在三处：消息头的时刻、正文末尾的
 // 「执行中 Ns」、页脚的结局标签 —— 于是同一轮在屏幕上有三个时间、两处状态。
 //
-// 这一行的结构（两个 surface 都照它画）：`<标签> · <事实片段…>` + 右侧 `结束于 HH:MM`。
-// 标签与文案的唯一实现在这里；颜色（tone）由 surface 决定。
+// 这一行的结构（两个 surface 都照它画，2026-12-21 紧凑化）：
+//   `<图标>·<紧凑事实…>·YYYY-MM-DD HH:mm`（如 `<✓>·2m16s·870k·$0.044·2026-12-21 11:20`）
+// 完整事实（`N tokens` / 步数 / 工具次数 / 重试）放悬停 title（`settleFactsOf`）。
+// 标签与文案的唯一实现在这里；颜色（tone）与图标由 surface 决定。
 
 /** 结算行左侧的标签：正常收尾也要一个词（`完成`），因为这一行本来就只属于「结束了的轮」 */
 export interface TurnSettle {
@@ -163,6 +165,28 @@ export function settleFactsOf(
     // 只在真重试过时出现 —— 写「重试 0 次」等于给每轮加一行噪音。
     const retries = turn.retries?.used ?? 0;
     if (retries > 0) facts.push(`重试 ${String(retries)} 次`);
+    return facts;
+}
+
+/**
+ * 结算行**可见**的紧凑事实：耗时 / tokens（`870k`，不带 `tokens` 后缀）/ 金额（或`未定价`）。
+ *
+ * 2026-12-21 用户裁：结算行收成 `<图标>·2m16s·870k·$0.044·2026-12-21 11:20` ——
+ * 步数 / 工具次数 / 重试不进可见行，只在悬停 title 里（`settleFactsOf` 给完整那份）。
+ */
+export function settleCompactFactsOf(
+    turn: Parameters<typeof settleFactsOf>[0],
+): string[] {
+    if (turn?.endedAt === undefined) return [];
+    const facts: string[] = [];
+    if (turn.startedAt !== undefined) facts.push(elapsedText(turn.endedAt - turn.startedAt));
+    const usage = turn.usage;
+    if (usage !== undefined) {
+        const total = usage.inputTokens + usage.outputTokens;
+        if (total > 0) facts.push(tokenText(total));
+    }
+    if (turn.cost !== undefined) facts.push(moneyText(turn.cost));
+    else if (turn.pricing !== undefined && turn.pricing.rates === undefined) facts.push('未定价');
     return facts;
 }
 
