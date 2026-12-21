@@ -30,7 +30,7 @@ export type StatusSection = keyof typeof STATUS_SECTIONS;
 /** 缺省段（标题栏那颗按钮、四颗下拉的「全部会话 ›」都落在这里） */
 export const STATUS_ADDRESS = STATUS_SECTIONS.all.address;
 
-export function statusAddressOf(section: StatusSection = 'all'): NavAddress {
+export function statusAddressOf(section: StatusSection): NavAddress {
     return STATUS_SECTIONS[section].address;
 }
 

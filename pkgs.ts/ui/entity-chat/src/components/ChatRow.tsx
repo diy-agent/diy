@@ -130,12 +130,12 @@ export function ChatRowView({
     const pendingAsk = usePendingAskOf(chat.id);
     // `?` 的 tooltip 带上题干：只说「2 个提问等你回答」，进房间还得自己翻（用户报过这条）
     const askTitles = usePendingAskTitlesOf(chat.id);
-    const askHint = pendingAskHintOf(pendingAsk, askTitles);
+    const askHint = pendingAskHintOf(pendingAsk, askTitles, 28);
     // 最后活动（这个容器里最后一条消息的时刻；服务端投影，见 store.tsx 的 lastActivity）。
     // 项目行不显示：项目不是干活的容器，它“活动不活动”是下面那堆任务的事 —— 每行都
     // 挂一个「—」只会多一列噪音。
     const activityAt = useLastActivityOf(chat.id);
-    const activityAgo = formatActivityAgo(activityAt);
+    const activityAgo = formatActivityAgo(activityAt, Date.now());
     // 这个容器此刻在跑几个人（全实例活动流；别的房间起停不重渲这一行）。
     // 只画在**状态图标上**（呼吸点），**不动行的底色**：底色是「当前在看哪一行」的唯一
     // 标记，两者共用一种底色时，一列里会有好几行看着都像被选中（2026-11-25 用户报
@@ -383,7 +383,7 @@ export function ChatRowView({
             {/* 工作流行没有行尾动作：置顶 / 关闭 / 重命名 / 删除对它都不成立（它不是任务，
                 也不是能单独删的容器 —— 它「存在」的证据就是 `flow_runs` 里那一行，
                 重启后 `listChats` 会把它重新读成一个条目）。 */}
-            {(
+            {
                 <div className="pointer-events-none absolute inset-y-0 right-1 flex items-center gap-0 rounded-r-lg bg-gradient-to-l from-background via-background pl-4 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                     {isProject && onCreateTask !== undefined && (
                         <Button
@@ -461,7 +461,7 @@ export function ChatRowView({
                         ]}
                     />
                 </div>
-            )}
+            }
         </div>
     );
 }

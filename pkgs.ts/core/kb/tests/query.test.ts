@@ -43,7 +43,7 @@ describe('parseSections', () => {
 
 describe('firstSentence', () => {
     it('取到第一个句末标点，超长截断', () => {
-        expect(firstSentence('第一句。第二句。')).toBe('第一句。');
+        expect(firstSentence('第一句。第二句。', 80)).toBe('第一句。');
         expect(firstSentence('没有标点'.padEnd(100, 'x'), 10)).toHaveLength(10);
     });
 });
@@ -69,7 +69,7 @@ describe('pathsOf / briefOf / getSection / findIn', () => {
     });
 
     it('briefOf 给每条知识的全部小节 + 首句', () => {
-        const items = briefOf(repo(), 'rule/dev');
+        const items = briefOf(repo(), 'rule/dev', 80);
         expect(items).toHaveLength(1);
         expect(items[0]!.sections.map((section) => section.section)).toEqual(['worktree', 'check']);
         expect(items[0]!.sections[0]!.first).toContain('改代码先开 worktree');
@@ -86,12 +86,12 @@ describe('pathsOf / briefOf / getSection / findIn', () => {
 
     it('findIn 多个关键词 = 都要命中，命中行号与片段可读', () => {
         const root = repo();
-        const hits = findIn(root, ['worktree', '主仓']);
+        const hits = findIn(root, ['worktree', '主仓'], 50);
         expect(hits).toHaveLength(1);
         expect(hits[0]).toMatchObject({ path: 'rule/dev.md', section: 'worktree' });
         expect(hits[0]!.line).toBeGreaterThan(0);
         expect(hits[0]!.snippet).toContain('worktree');
-        expect(findIn(root, ['worktree', '不存在的词'])).toEqual([]);
+        expect(findIn(root, ['worktree', '不存在的词'], 50)).toEqual([]);
     });
 });
 

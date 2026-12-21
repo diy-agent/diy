@@ -127,13 +127,13 @@ describe('classifyModelUnavailable（表驱动）', () => {
 describe('upstreamText / probeModelError', () => {
     it('upstream 超长被截断（bar 放不下长正文）', () => {
         const long = 'x'.repeat(MAX_UPSTREAM_CHARS + 500);
-        const t = upstreamText({ statusCode: 401, responseBody: long, message: null });
+        const t = upstreamText({ statusCode: 401, responseBody: long, message: null }, MAX_UPSTREAM_CHARS);
         expect(t.length).toBe(MAX_UPSTREAM_CHARS + 1); // +1 = 省略号
         expect(t.endsWith('…')).toBe(true);
     });
 
     it('upstream 压掉换行（bar 是单行条，原始 body 常是多行 JSON）', () => {
-        const t = upstreamText({ statusCode: 404, responseBody: '{\n  "a": 1\n}', message: null });
+        const t = upstreamText({ statusCode: 404, responseBody: '{\n  "a": 1\n}', message: null }, MAX_UPSTREAM_CHARS);
         expect(t).not.toContain('\n');
     });
 

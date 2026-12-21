@@ -57,7 +57,7 @@ export interface SummaryData {
 }
 
 /** 空摘要（未勾选 / 未生成时的占位；渲染成空串 = 不投递） */
-export function emptySummary(turns = 0): SummaryData {
+export function emptySummary(turns: number): SummaryData {
     return { turns, focus: '', conclusions: [], changes: [], created: [], todos: [], open: [] };
 }
 
@@ -168,7 +168,10 @@ export function renderSummaryFallback(s: SummaryData): string {
     if (s.conclusions.length) lines.push('关键结论：', ...s.conclusions.map((c) => `- ${c}`));
     if (s.changes.length) lines.push('改动文件：', ...s.changes.map((c) => `- ${c.path}：${c.what}`));
     if (s.created.length) {
-        lines.push('我建的（worktree / 分支 / PR）：', ...s.created.map((c) => `- ${c.kind} ${c.name}${c.note ? `（${c.note}）` : ''}`));
+        lines.push(
+            '我建的（worktree / 分支 / PR）：',
+            ...s.created.map((c) => `- ${c.kind} ${c.name}${c.note ? `（${c.note}）` : ''}`),
+        );
     }
     if (s.todos.length) lines.push('未完成：', ...s.todos.map((t) => `- ${t}`));
     if (s.open.length) lines.push('未决问题：', ...s.open.map((o) => `- ${o}`));

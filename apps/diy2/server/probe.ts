@@ -19,7 +19,7 @@ export interface ProbeResult {
 }
 
 /** 取某端口的 `/api/info`（连接 + 读回的总预算 timeoutMs）；不可信回包抛错 */
-export async function fetchInfo(port: number, timeoutMs = 1500): Promise<Diy2AppInfo> {
+export async function fetchInfo(port: number, timeoutMs: number): Promise<Diy2AppInfo> {
     const response = await fetch(`http://127.0.0.1:${port}/api/info`, {
         signal: AbortSignal.timeout(timeoutMs),
     });
@@ -32,7 +32,7 @@ export async function fetchInfo(port: number, timeoutMs = 1500): Promise<Diy2App
 }
 
 /** 探测某端口上的实例身份（home 是本进程认定的数据根） */
-export async function probe(port: number, home: string, timeoutMs = 1500): Promise<ProbeResult> {
+export async function probe(port: number, home: string, timeoutMs: number): Promise<ProbeResult> {
     try {
         const info = await fetchInfo(port, timeoutMs);
         return { kind: samePath(info.home, home) ? 'mine' : 'other', port, info };
@@ -50,7 +50,7 @@ export async function probe(port: number, home: string, timeoutMs = 1500): Promi
 export async function probeMine(config: Diy2Config): Promise<{ pid: number; port: number; home: string } | null> {
     const port = await readPortFile(config.portFile);
     if (port === null) return null;
-    const result = await probe(port, config.home);
+    const result = await probe(port, config.home, 1500);
     if (result.kind !== 'mine' || result.info === undefined) return null;
     const info = result.info;
     if (info.port === null) return null;

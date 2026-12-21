@@ -394,7 +394,7 @@ export class ProgressBroadcast {
     }
 
     /** 该发就返回这一条的 `stage`（调用方直接放进事件），不该发返回 null */
-    shouldSend(fact: ProgressFact, now: number = Date.now()): ProgressStage | null {
+    shouldSend(fact: ProgressFact, now: number): ProgressStage | null {
         const stage = stageOf(fact, this.policy);
         const last = this.last;
         const changed =

@@ -99,7 +99,7 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             context: () => '当前迁移态上下文',
         });
 
-        const first = await bot.say('这次要迁什么？');
+        const first = await bot.say('这次要迁什么？', new AbortController().signal);
         expect(first.failed).toBeUndefined();
         expect(first.text).toBe('这是本次要迁的 2 项');
 
@@ -110,7 +110,7 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
         const envelope = load(textOf(user?.content)) as { chat?: Array<{ from: string; text: string }> };
         expect(envelope.chat).toEqual([{ from: 'human:我', text: '这次要迁什么？' }]);
 
-        const second = await bot.say('现在开始了吗？');
+        const second = await bot.say('现在开始了吗？', new AbortController().signal);
         expect(second.text).toBe('刚查过，还没开始');
         // 第二句时发给模型的消息：第一句 user + 第一轮 bot 回复 + 第二句 user
         const secondPrompt = model.doStreamCalls[1]!.prompt as Array<{ role: string }>;
@@ -143,7 +143,7 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             },
         });
 
-        const reply = await bot.say('看下状态');
+        const reply = await bot.say('看下状态', new AbortController().signal);
         expect(reply.failed).toBeUndefined();
         expect(reply.text).toBe('库版本 5 / 7，待迁移 2 项');
 
@@ -167,7 +167,7 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             model: failing,
         });
 
-        const reply = await bot.say('在吗？');
+        const reply = await bot.say('在吗？', new AbortController().signal);
         expect(reply.failed).toBeDefined();
         expect(bot.history).toHaveLength(0);
         expect(bot.turns).toEqual([]);
@@ -180,7 +180,7 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             providerStrategies: builtinProviderStrategies(),
             model,
         });
-        expect(await bot.say('   ')).toEqual({ text: '' });
+        expect(await bot.say('   ', new AbortController().signal)).toEqual({ text: '' });
         expect(model.doStreamCalls).toHaveLength(0);
     });
 });
@@ -363,7 +363,5 @@ describe('migrate-mode 的阶段 bot：不开 sqlite 也能问答', () => {
 function textOf(content: unknown): string {
     if (typeof content === 'string') return content;
     if (!Array.isArray(content)) return '';
-    return content
-        .map((part) => (part as { type?: string; text?: string }).text ?? '')
-        .join('');
+    return content.map((part) => (part as { type?: string; text?: string }).text ?? '').join('');
 }

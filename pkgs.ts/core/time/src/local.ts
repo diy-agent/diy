@@ -33,7 +33,7 @@ function assertValid(d: Date): number {
  * 取自 `Date#getTimezoneOffset()`（= UTC - 本地，单位分钟，符号与直觉相反），
  * 故取反；`d` 决定**当期**偏移（有 DST 的时区夏冬不同，别缓存成常量）。
  */
-export function localOffset(d: Date = new Date()): string {
+export function localOffset(d: Date): string {
     assertValid(d);
     const minutes = -d.getTimezoneOffset();
     const abs = Math.abs(minutes);
@@ -46,7 +46,7 @@ export function localOffset(d: Date = new Date()): string {
  * 这是**日志 / 事件 / 记录**类时间戳的唯一写法（规范见 `rule#datetime`）。
  * 必须 UTC 时不要用它的变体：字段名带 `utc` 后缀 + 注释写明原因（如跨机器排序）。
  */
-export function localISOString(d: Date = new Date()): string {
+export function localISOString(d: Date): string {
     assertValid(d);
     const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
     const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
@@ -59,7 +59,7 @@ export function localISOString(d: Date = new Date()): string {
  * 别用 `toISOString().slice(0, 10)`：那是 **UTC** 日期，东八区 0~8 点会差一天
  * （凌晨 1 点查到的还是昨天的节假日表）。
  */
-export function localDateKey(d: Date = new Date()): string {
+export function localDateKey(d: Date): string {
     assertValid(d);
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }

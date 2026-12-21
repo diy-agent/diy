@@ -162,7 +162,9 @@ export const ChatItemSchema = z
  */
 export const NotifyItemSchema = z
     .object({
-        kind: z.string().describe('事件类型：compact（会话压缩）/ job-done（后台进程结束）/ step-next（自己安排的下一轮）'),
+        kind: z
+            .string()
+            .describe('事件类型：compact（会话压缩）/ job-done（后台进程结束）/ step-next（自己安排的下一轮）'),
         text: z.string().optional().describe('一行摘要（可省：compact 用 summary / source，job-done 用排障字段）'),
         // ── kind=compact（##442 最大精简：只有 source + summary） ──
         source: z.string().optional().describe('compact：llm.jsonl 绝对路径（逐行 = 一条消息）'),
@@ -298,7 +300,7 @@ export function isEnvelopeText(text: string): boolean {
  */
 export function tailEnvelope(parts: readonly string[], userText?: string): string {
     const blocks = parts.filter((p) => p.trim());
-    if (userText !== undefined) blocks.push(toYaml({ user: { message: userText } }));
+    if (userText !== undefined) blocks.push(toYaml({ user: { message: userText } }, 0));
     return blocks.join('\n');
 }
 
@@ -308,7 +310,7 @@ export function tailEnvelope(parts: readonly string[], userText?: string): strin
  */
 export function renderSummaryPart(text: string): string {
     if (!text.trim()) return '';
-    return toYaml({ summary: text });
+    return toYaml({ summary: text }, 0);
 }
 
 /** 一条发言的**发言者**（`from:` 段的值；见 `FromSchema`） */
@@ -326,7 +328,7 @@ export interface Speaker {
  */
 export function renderFromPart(speaker: Speaker): string {
     const v = speaker.name ? { id: speaker.id, name: speaker.name } : { id: speaker.id };
-    return toYaml({ from: v });
+    return toYaml({ from: v }, 0);
 }
 
 /**
@@ -500,9 +502,9 @@ export function userEnvelope(parts: {
     chat?: readonly ChatItem[];
 }): string {
     const blocks: string[] = [];
-    if (parts.vars && Object.keys(parts.vars).length > 0) blocks.push(toYaml({ vars: parts.vars }));
-    if (parts.notify && parts.notify.length > 0) blocks.push(toYaml({ notify: parts.notify }));
-    if (parts.chat && parts.chat.length > 0) blocks.push(toYaml({ chat: parts.chat }));
+    if (parts.vars && Object.keys(parts.vars).length > 0) blocks.push(toYaml({ vars: parts.vars }, 0));
+    if (parts.notify && parts.notify.length > 0) blocks.push(toYaml({ notify: parts.notify }, 0));
+    if (parts.chat && parts.chat.length > 0) blocks.push(toYaml({ chat: parts.chat }, 0));
     return blocks.join('\n');
 }
 

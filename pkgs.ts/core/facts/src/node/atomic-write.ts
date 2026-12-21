@@ -62,7 +62,7 @@ export interface AtomicApplyOptions {
 }
 
 /** 某个目标的 tmp 落点（测试用它断言"没有残骸"）。 */
-export function tempPathOf(file: string, nonce = randomBytes(4).toString('hex')): string {
+export function tempPathOf(file: string, nonce: string): string {
     return path.join(path.dirname(file), `${path.basename(file)}.tmp-${process.pid}-${nonce}`);
 }
 

@@ -21,20 +21,20 @@ import { join } from 'node:path';
 import type { RecentSpanEntry } from './span-ring';
 
 /** 缺省取多少条（与内存环容量同量级） */
-const DEFAULT_LIMIT = 500;
+export const DEFAULT_LIMIT = 500;
 /** 缺省读几个日文件（今天 + 昨天） */
-const DEFAULT_FILES = 2;
+export const DEFAULT_FILES = 2;
 /** 单次读盘上限（超过就只读最新的那几个文件，别把一次点击变成几百 MB 的读取） */
-const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
 
 export interface DiskSpansOptions {
     /** 数据根（`<home>/log/trace/` 在里面） */
     readonly home: string;
     /** 房间 / 会话 id（`gen_ai.conversation.id` 或 `diy2.room.id`） */
     readonly chatId: string;
-    readonly limit?: number | undefined;
-    readonly files?: number | undefined;
-    readonly maxBytes?: number | undefined;
+    readonly limit: number;
+    readonly files: number;
+    readonly maxBytes: number;
 }
 
 export interface DiskSpansResult {
@@ -80,8 +80,8 @@ function str(value: unknown): string | undefined {
  * **不在请求热路径上、不在流式循环里**，与 `inspect.ts` 的 `readSpans` 同一处口径。
  */
 export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult {
-    const limit = Math.max(1, options.limit ?? DEFAULT_LIMIT);
-    const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    const limit = Math.max(1, options.limit);
+    const maxBytes = options.maxBytes;
     const dir = join(options.home, 'log', 'trace');
     const chatId = options.chatId;
 
@@ -98,7 +98,7 @@ export function recentSpansFromDisk(options: DiskSpansOptions): DiskSpansResult 
                     ? a.part.rotation - b.part.rotation
                     : b.part.date.localeCompare(a.part.date),
             )
-            .slice(0, options.files ?? DEFAULT_FILES)
+            .slice(0, options.files)
             .map((item) => item.name);
     } catch {
         return { spans: [], stats: { files: 0, bytes: 0, scanned: 0 } };

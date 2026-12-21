@@ -34,7 +34,7 @@ export const REQUIREMENT_STATUS_META: Record<RequirementStatusKey, RequirementSt
  *
  * 旧词 `doing` / 未知值一律按 open 处理（脏数据不该让界面崩）。
  */
-export function requirementStatusMeta(status: string, _focused = false): RequirementStatusMeta {
+export function requirementStatusMeta(status: string, _focused: boolean): RequirementStatusMeta {
     if (status === 'closed') return REQUIREMENT_STATUS_META.closed;
     if (status === 'done') return REQUIREMENT_STATUS_META.done;
     return REQUIREMENT_STATUS_META.open;

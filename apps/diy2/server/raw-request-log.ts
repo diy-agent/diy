@@ -69,8 +69,8 @@ export type RawRequestReadResult =
 
 function dayKeyOf(at: number): string {
     const date = new Date(at);
-    const pad = (value: number, width = 2): string => String(value).padStart(width, '0');
-    return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const pad = (value: number, width: number): string => String(value).padStart(width, '0');
+    return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`;
 }
 
 function sha256Of(text: string): string {

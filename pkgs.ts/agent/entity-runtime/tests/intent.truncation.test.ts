@@ -14,7 +14,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { RunOptions } from '@diy-agent/agent';
 import { publishable } from '@diy-agent/agent';
 import { DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensOf } from '@diy-agent/model-runtime';
-import { TurnEngine, type SessionDeps, type Turn, type TurnResult } from '@diy-agent/agent';
+import {
+    BASE_BACKOFF_MS,
+    DEFAULT_MAX_STEPS,
+    MAX_RETRIES,
+    TurnEngine,
+    type SessionDeps,
+    type Turn,
+    type TurnResult,
+} from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, TurnEndReason } from '@diy-agent/agent';
 import { HUMAN, makeChat, waitFor } from './support/harness';
 import { useModelHome, type ModelHome } from './support/model-home';
@@ -58,6 +66,9 @@ async function sessionEndingWith(finishReason: string): Promise<End> {
         bot: BOT,
         modelKey: 'm',
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
+        stallRetryBackoffMs: BASE_BACKOFF_MS,
         run: runEndingWith(finishReason) as SessionDeps['run'],
     });
     session.subscribe((event) => {

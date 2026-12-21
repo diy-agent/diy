@@ -25,7 +25,7 @@ import {
     resolveEditablePath,
     withFileEditQueue,
 } from '../src/file-edit.js';
-import { generateUnifiedPatch } from '../src/unified-diff.js';
+import { DEFAULT_PATCH_CONTEXT, generateUnifiedPatch } from '../src/unified-diff.js';
 import { unifiedDiff } from '../src/file-write.js';
 import { writeFileAtomic } from '../src/atomic-write.js';
 import { FileWriteError } from '../src/file-write.js';
@@ -140,7 +140,7 @@ describe('generateUnifiedPatch — patch 形状（真源在 core/unified-diff，
     it('单点修改：---/+++/@@ 头 + -/+ 行', () => {
         const before = 'a\nb\nc\nd\ne\n';
         const after = 'a\nb\nC\nd\ne\n';
-        const patch = generateUnifiedPatch('src/x.ts', before, after);
+        const patch = generateUnifiedPatch('src/x.ts', before, after, { context: DEFAULT_PATCH_CONTEXT });
         const lines = patch.split('\n');
         expect(lines[0]).toBe('--- a/src/x.ts');
         expect(lines[1]).toBe('+++ b/src/x.ts');
@@ -151,13 +151,15 @@ describe('generateUnifiedPatch — patch 形状（真源在 core/unified-diff，
     });
 
     it('无变化返回空串', () => {
-        expect(generateUnifiedPatch('x', 'same\n', 'same\n')).toBe('');
+        expect(generateUnifiedPatch('x', 'same\n', 'same\n', { context: DEFAULT_PATCH_CONTEXT })).toBe('');
     });
 
     it('与 write 的 diff 摘要**同源**（同一份 LCS：patch 文本逐字相等）', () => {
         const before = 'a\nb\nc\nd\ne\nf\ng\n';
         const after = 'a\nB\nc\nd\ne\nf\nG\n';
-        expect(generateUnifiedPatch('f.txt', before, after)).toBe(unifiedDiff(before, after, { path: 'f.txt' }).text);
+        expect(generateUnifiedPatch('f.txt', before, after, { context: DEFAULT_PATCH_CONTEXT })).toBe(
+            unifiedDiff(before, after, { path: 'f.txt' }).text,
+        );
     });
 
     it('远端修改分成两个 hunk', () => {
@@ -165,7 +167,7 @@ describe('generateUnifiedPatch — patch 形状（真源在 core/unified-diff，
         const afterLines = before.split('\n');
         afterLines[1] = 'X1';
         afterLines[17] = 'X17';
-        const patch = generateUnifiedPatch('f', before, afterLines.join('\n'));
+        const patch = generateUnifiedPatch('f', before, afterLines.join('\n'), { context: DEFAULT_PATCH_CONTEXT });
         expect(patch.match(/^@@ /gm)?.length).toBe(2);
     });
 });

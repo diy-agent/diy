@@ -239,7 +239,11 @@ export function makeChat(
                 controller.enqueue({ type: 'text-start', id: 't' });
                 controller.enqueue({ type: 'text-delta', id: 't', delta: text });
                 controller.enqueue({ type: 'text-end', id: 't' });
-                controller.enqueue({ type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: mockUsage });
+                controller.enqueue({
+                    type: 'finish',
+                    finishReason: { unified: 'stop', raw: 'stop' },
+                    usage: mockUsage,
+                });
                 controller.close();
             },
         }),
@@ -343,16 +347,12 @@ export function makeChat(
         ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(options.compactor === undefined ? {} : { compactor: options.compactor }),
         ...(options.budget === undefined ? {} : { budget: options.budget }),
-        ...(options.compactTriggerTokens === undefined
-            ? {}
-            : { compactTriggerTokens: options.compactTriggerTokens }),
+        ...(options.compactTriggerTokens === undefined ? {} : { compactTriggerTokens: options.compactTriggerTokens }),
         ...(options.windowTokens === undefined ? {} : { windowTokens: options.windowTokens }),
         ...(options.readAttachment === undefined ? {} : { readAttachment: options.readAttachment }),
         ...(options.hasVision === undefined ? {} : { hasVision: options.hasVision }),
         ...(options.attachmentPath === undefined ? {} : { attachmentPath: options.attachmentPath }),
-        ...(options.presentationStrategy === undefined
-            ? {}
-            : { presentationStrategy: options.presentationStrategy }),
+        ...(options.presentationStrategy === undefined ? {} : { presentationStrategy: options.presentationStrategy }),
         ...(options.contextFaults === undefined ? {} : { contextFaults: options.contextFaults }),
     });
 
@@ -368,7 +368,7 @@ export function makeChat(
         // 模拟进程重启：同一个 store 重新装配一个 BotRuntime（房间元数据也从库里读）
         rebuild: () =>
             makeChat({ ...options, store, spec: store.listChats().find((chat) => chat.id === spec.id) ?? spec }),
-        items: () => store.itemsOf(spec.id),
+        items: () => store.itemsOf(spec.id, 0),
         subscribe: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);

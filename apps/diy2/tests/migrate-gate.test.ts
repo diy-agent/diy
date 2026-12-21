@@ -66,7 +66,7 @@ describe('入口闸门（migrate-gate）', () => {
                 }),
         );
         const seen: string[] = [];
-        const stop = watchGateMode((mode) => seen.push(mode), { probe });
+        const stop = watchGateMode((mode) => seen.push(mode), { pollMs: GATE_POLL_MS, probe });
 
         await vi.advanceTimersByTimeAsync(GATE_POLL_MS);
         expect(probe).toHaveBeenCalledTimes(1);

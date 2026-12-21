@@ -50,9 +50,7 @@ export function outcomeTextOf(row: BotRow): string {
         case 'tool-mismatch':
             return '工具结果没回来';
         case 'failed':
-            return row.outcomeMessage === undefined || row.outcomeMessage === ''
-                ? '运行失败'
-                : row.outcomeMessage;
+            return row.outcomeMessage === undefined || row.outcomeMessage === '' ? '运行失败' : row.outcomeMessage;
     }
 }
 
@@ -96,7 +94,7 @@ export interface BotRowsState {
  * 也只实现实际用到的那几项 —— 缺了就当「这台实例没有这份表」，不抛错、不白屏。
  */
 function rowsApi(): { botRows: () => Promise<{ rows: BotRow[] }> } | undefined {
-    return (diy2.chat as { botRows?: () => Promise<{ rows: BotRow[] }> } | undefined) as
+    return diy2.chat as { botRows?: () => Promise<{ rows: BotRow[] }> } | undefined as
         | { botRows: () => Promise<{ rows: BotRow[] }> }
         | undefined;
 }
@@ -162,7 +160,7 @@ export function useBotRows(active: boolean): BotRowsState {
 }
 
 /** 绝对时刻：今天 `22:32`，跨天补 `11-24 22:32`（与侧栏同一口径，不写「3 分钟前」） */
-export function fmtAt(at: number, now = Date.now()): string {
+export function fmtAt(at: number, now: number): string {
     const date = new Date(at);
     const hh = String(date.getHours()).padStart(2, '0');
     const mm = String(date.getMinutes()).padStart(2, '0');

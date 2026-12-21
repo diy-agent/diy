@@ -177,13 +177,13 @@ describe('S4 真起一个服务', () => {
         expect(started.state).toBe('running');
         expect(started.owned).toBe(true);
         expect(started.pid).not.toBeNull();
-        expect(await portListening(port)).toBe(true);
+        expect(await portListening(port, '127.0.0.1', 300)).toBe(true);
 
         const stopped = await stopService(deviceHome, 'web');
         expect(stopped.state).toBe('stopped');
         expect(stopped.pid).toBeNull();
         // 端口要真的释放（不是只把 pid 文件删了）
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(false);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(false);
     }, 20_000);
 
     it('已经在跑时再 start 是认领，不起第二个（pid 不变）', async () => {
@@ -225,7 +225,7 @@ describe('S5 端口被别人占着', () => {
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
 
         // 登记里让「健康探测」失败：path 指向 404 —— 于是模块认为占着端口的不是它要的那个服务
         await writeServiceDecl(deviceHome, {
@@ -238,7 +238,7 @@ describe('S5 端口被别人占着', () => {
         expect(status.message).toContain('占着');
         expect(status.message).toContain(String(squatter.pid));
         // 没起第二个：端口上仍是原来那个 pid
-        expect(await portListening(port)).toBe(true);
+        expect(await portListening(port, '127.0.0.1', 300)).toBe(true);
     }, 20_000);
 
     it('停别人起的进程要 --force，否则只报 blocked 不动手', async () => {
@@ -250,7 +250,7 @@ describe('S5 端口被别人占着', () => {
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
 
         await writeServiceDecl(deviceHome, httpService('web', port));
         const refused = await stopService(deviceHome, 'web');
@@ -259,7 +259,7 @@ describe('S5 端口被别人占着', () => {
 
         const forced = await stopService(deviceHome, 'web', { force: true });
         expect(forced.state).toBe('stopped');
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(false);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(false);
     }, 20_000);
 });
 
@@ -272,7 +272,7 @@ describe('S6 autoStart', () => {
         cleanups.push(() => stopService(deviceHome, 'on', { force: true }).then(() => undefined));
         expect(started.map((s) => s.name)).toEqual(['on']);
         expect(await readServiceDecl(deviceHome, 'off')).not.toBeNull();
-        expect(await portListening(port + 1)).toBe(false);
+        expect(await portListening(port + 1, '127.0.0.1', 300)).toBe(false);
     }, 30_000);
 
     it('起不来时把退出的原因留下（failed + 日志尾）', async () => {
@@ -380,7 +380,7 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
         expect(first.state).toBe('running');
 
         process.kill(first.pid as number, 'SIGKILL');
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(false);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(false);
 
         const { sup, events } = supervisorOf();
         const [status] = await sup.tick();
@@ -399,7 +399,7 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
         const { sup, events } = supervisorOf();
         const statuses = await sup.tick();
         expect(statuses.find((x) => x.name === 'manual')?.state).toBe('stopped');
-        expect(await portListening(port)).toBe(false);
+        expect(await portListening(port, '127.0.0.1', 300)).toBe(false);
         expect(events).toEqual([]);
     }, 30_000);
 
@@ -485,7 +485,7 @@ describe('S9 自愈：崩了看得见、能重起、不为难人', () => {
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
 
         await writeServiceDecl(deviceHome, httpService('taken', port));
         const { sup, events } = supervisorOf();
@@ -619,7 +619,7 @@ describe('S8 重起不许顺手杀别人的进程', () => {
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
 
         // 登记指向一个「起了就退」的命令 + 探活必然失败 ⇒ 状态是 blocked / 认领不来
         await writeServiceDecl(deviceHome, {
@@ -631,7 +631,7 @@ describe('S8 重起不许顺手杀别人的进程', () => {
 
         await expect(restartService(deviceHome, 'web')).rejects.toThrow(/端口|别人的进程/);
         // 关键：那个「不是我们的」进程没有被杀掉
-        expect(await portListening(port)).toBe(true);
+        expect(await portListening(port, '127.0.0.1', 300)).toBe(true);
     }, 25_000);
 });
 
@@ -645,14 +645,14 @@ describe('S9 强制重起（界面「强制重起」与 CLI --force 同一套）
         cleanups.push(async () => {
             squatter.kill('SIGKILL');
         });
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
 
         // 登记指向真正的 http 服务；端口先被外人占着
         await writeServiceDecl(deviceHome, { ...httpService('web', port), path: '/' });
 
         // 不给 force：拒绝，并且外人还活着
         await expect(restartService(deviceHome, 'web')).rejects.toThrow(/力|--force/);
-        expect(await portListening(port)).toBe(true);
+        expect(await portListening(port, '127.0.0.1', 300)).toBe(true);
 
         // 给 force：外人被杀、自家服务起来、状态 running 且 owned
         const status = await restartService(deviceHome, 'web', { force: true });
@@ -661,7 +661,7 @@ describe('S9 强制重起（界面「强制重起」与 CLI --force 同一套）
         expect(status.owned).toBe(true);
         expect(status.pid).not.toBe(squatter.pid);
         // 那个外人进程确实没了
-        await expect.poll(() => portListening(port), { timeout: 5_000 }).toBe(true);
+        await expect.poll(() => portListening(port, '127.0.0.1', 300), { timeout: 5_000 }).toBe(true);
         expect(killZero(squatter.pid ?? -1)).toBe(false);
     }, 30_000);
 });

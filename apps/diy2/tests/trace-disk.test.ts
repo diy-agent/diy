@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { recentSpansFromDisk } from '../server/trace-disk';
+import { DEFAULT_FILES, DEFAULT_LIMIT, DEFAULT_MAX_BYTES, recentSpansFromDisk } from '../server/trace-disk';
 
 const CHAT = 'chat-a';
 const OTHER = 'chat-b';
@@ -32,12 +32,7 @@ afterEach(() => {
     rmSync(home, { recursive: true, force: true });
 });
 
-function span(
-    at: string,
-    name: string,
-    chat: string,
-    extra: Record<string, unknown> = {},
-): Record<string, unknown> {
+function span(at: string, name: string, chat: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
     return {
         at,
         trace_id: 't'.repeat(32),
@@ -61,7 +56,13 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'diy2.llm.request', OTHER),
             span('2026-12-11T10:00:02.000+0800', 'diy2.tool.bash', CHAT),
         ]);
-        const result = recentSpansFromDisk({ home, chatId: CHAT });
+        const result = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+        });
         expect(result.spans.map((s) => s.name)).toEqual(['diy2.turn', 'diy2.tool.bash']);
     });
 
@@ -78,7 +79,15 @@ describe('recentSpansFromDisk', () => {
                 attrs: { 'diy2.room.id': CHAT },
             }),
         );
-        expect(recentSpansFromDisk({ home, chatId: CHAT }).spans).toHaveLength(1);
+        expect(
+            recentSpansFromDisk({
+                limit: DEFAULT_LIMIT,
+                files: DEFAULT_FILES,
+                maxBytes: DEFAULT_MAX_BYTES,
+                home,
+                chatId: CHAT,
+            }).spans,
+        ).toHaveLength(1);
     });
 
     it('D2 按 at 排序后取尾部 limit 条', () => {
@@ -87,9 +96,21 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'first', CHAT),
             span('2026-12-11T10:00:02.000+0800', 'second', CHAT),
         ]);
-        const all = recentSpansFromDisk({ home, chatId: CHAT });
+        const all = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+        });
         expect(all.spans.map((s) => s.name)).toEqual(['first', 'second', 'third']);
-        const tail = recentSpansFromDisk({ home, chatId: CHAT, limit: 2 });
+        const tail = recentSpansFromDisk({
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+            limit: 2,
+        });
         expect(tail.spans.map((s) => s.name)).toEqual(['second', 'third']);
     });
 
@@ -98,7 +119,13 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T10:00:01.000+0800', 'a', CHAT),
             span('2026-12-11T10:00:02.000+0800', 'b', CHAT),
         ]);
-        const { spans } = recentSpansFromDisk({ home, chatId: CHAT });
+        const { spans } = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+        });
         expect(spans.map((s) => s.seq)).toEqual([-2, -1]);
         // 与内存环的 1..N 不撞：合并后新 span 一定排在后面
         expect(Math.max(...spans.map((s) => s.seq))).toBeLessThan(1);
@@ -110,7 +137,13 @@ describe('recentSpansFromDisk', () => {
             span('2026-12-11T02:00:00.000+0800', 'later', CHAT),
             span('2026-12-10T17:00:00.000+0000', 'earlier', CHAT),
         ]);
-        const { spans } = recentSpansFromDisk({ home, chatId: CHAT });
+        const { spans } = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+        });
         expect(spans.map((s) => s.name)).toEqual(['earlier', 'later']);
     });
 
@@ -119,8 +152,22 @@ describe('recentSpansFromDisk', () => {
             join(home, 'log', 'trace', '2026-12-11.jsonl'),
             `${JSON.stringify(span('2026-12-11T10:00:01.000+0800', 'ok', CHAT))}\n{"at":"2026-12-11T10:00:02`,
         );
-        expect(recentSpansFromDisk({ home, chatId: CHAT }).spans).toHaveLength(1);
-        const empty = recentSpansFromDisk({ home: join(home, 'nope'), chatId: CHAT });
+        expect(
+            recentSpansFromDisk({
+                limit: DEFAULT_LIMIT,
+                files: DEFAULT_FILES,
+                maxBytes: DEFAULT_MAX_BYTES,
+                home,
+                chatId: CHAT,
+            }).spans,
+        ).toHaveLength(1);
+        const empty = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            files: DEFAULT_FILES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home: join(home, 'nope'),
+            chatId: CHAT,
+        });
         expect(empty.spans).toEqual([]);
         expect(empty.stats.files).toBe(0);
     });
@@ -129,7 +176,13 @@ describe('recentSpansFromDisk', () => {
         writeDay('2026-12-09', [span('2026-12-09T10:00:00.000+0800', 'old', CHAT)]);
         writeDay('2026-12-10', [span('2026-12-10T10:00:00.000+0800', 'mid', CHAT)]);
         writeDay('2026-12-11', [span('2026-12-11T10:00:00.000+0800', 'new', CHAT)]);
-        const result = recentSpansFromDisk({ home, chatId: CHAT, files: 2 });
+        const result = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+            files: 2,
+        });
         expect(result.spans.map((s) => s.name)).toEqual(['mid', 'new']);
         expect(result.stats.files).toBe(2);
         expect(result.stats.bytes).toBeGreaterThan(0);
@@ -146,10 +199,22 @@ describe('recentSpansFromDisk', () => {
             JSON.stringify(span('2026-12-11T09:00:00.000+0800', 'rotated', CHAT)),
         );
         // files=1 只取一份时，该拿当前那份（.jsonl），不是字典序更大的 .jsonl.1
-        const one = recentSpansFromDisk({ home, chatId: CHAT, files: 1 });
+        const one = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+            files: 1,
+        });
         expect(one.spans.map((s) => s.name)).toEqual(['newest']);
         // files=2 两份都读（以前只看 *.jsonl，轮转走的那份一条都看不到）
-        const both = recentSpansFromDisk({ home, chatId: CHAT, files: 2 });
+        const both = recentSpansFromDisk({
+            limit: DEFAULT_LIMIT,
+            maxBytes: DEFAULT_MAX_BYTES,
+            home,
+            chatId: CHAT,
+            files: 2,
+        });
         expect(both.spans.map((s) => s.name)).toEqual(['rotated', 'newest']);
         expect(both.stats.files).toBe(2);
     });

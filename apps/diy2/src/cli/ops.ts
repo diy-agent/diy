@@ -132,7 +132,10 @@ export const opsApi = RpcSchema.group({
  * 而同一句话里却写着「最近 10 分钟启动 12 次」—— 机器读的字段和人对不上。
  */
 async function localReport(home: string): Promise<HealthReport> {
-    return healthOf({ footprint: footprintOf(home, { refresh: true }), restarts: await restartStats(home) });
+    return healthOf({
+        footprint: footprintOf(home, { refresh: true }),
+        restarts: await restartStats(home, Date.now()),
+    });
 }
 
 export function opsHandlers(): {

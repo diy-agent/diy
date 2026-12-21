@@ -108,8 +108,7 @@ export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
     type ChatItem = Extract<Item, { type: 'chat' }>;
     const picked = items.filter(
         (item): item is ChatItem =>
-            item.type === 'chat' &&
-            (item.id.startsWith('c-') || (item.id.startsWith('u-') && item.scope !== 'trace')),
+            item.type === 'chat' && (item.id.startsWith('c-') || (item.id.startsWith('u-') && item.scope !== 'trace')),
     );
     // 排序函数只认 `Item`，会丢掉「这是 chat」的窄化 —— 再窄一次（集合不变，纯类型）
     const ordered = orderedByAppearance(picked).filter((item): item is ChatItem => item.type === 'chat');
@@ -160,12 +159,12 @@ export class TimelineLog {
     private seq = 0;
 
     /** 可从持久化条目恢复（seq 接着往下走） */
-    constructor(entries: readonly TimelineEntry[] = []) {
+    constructor(entries: readonly TimelineEntry[]) {
         this.entries = [...entries];
         this.seq = entries.reduce((max, entry) => Math.max(max, entry.seq), 0);
     }
 
-    append(input: TimelineEntryInput, now = Date.now()): TimelineEntry {
+    append(input: TimelineEntryInput, now: number): TimelineEntry {
         const entry = { ...input, seq: ++this.seq, at: now } as TimelineEntry;
         this.entries.push(entry);
         return entry;
@@ -175,7 +174,7 @@ export class TimelineLog {
         return this.entries;
     }
 
-    since(afterSeq = 0): TimelineEntry[] {
+    since(afterSeq: number): TimelineEntry[] {
         return this.entries.filter((entry) => entry.seq > afterSeq);
     }
 

@@ -9,14 +9,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
-import { simpleCompactor } from '@diy-agent/agent';
+import { BASE_BACKOFF_MS, DEFAULT_MAX_STEPS, MAX_RETRIES, simpleCompactor } from '@diy-agent/agent';
 import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
 import { testPricing, testProviderStrategies } from './support/inject';
 
 const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 /** agent 层已经把上游原文翻成了人话（`friendlyError(isContextOverflow)`），session 拿到的就是它 */
-const OVERFLOW = '这次请求的上下文超过了模型窗口，自动压缩后仍然装不下。换一个窗口更大的模型，或在这个房间里开一个新会话。';
+const OVERFLOW =
+    '这次请求的上下文超过了模型窗口，自动压缩后仍然装不下。换一个窗口更大的模型，或在这个房间里开一个新会话。';
 
 /** 一份能真的压出东西的种子：早期一轮里有工具调用 + 大输出（`SessionDeps.seed` 是个工厂） */
 const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
@@ -121,6 +122,9 @@ function makeSession(overflowTimes: number, opts: { overflowFlag?: boolean; part
         windowTokens: 1_000_000,
         compactor: simpleCompactor,
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
+        stallRetryBackoffMs: BASE_BACKOFF_MS,
         run,
     });
     session.subscribe((event) => {

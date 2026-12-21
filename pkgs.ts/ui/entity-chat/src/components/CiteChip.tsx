@@ -109,7 +109,7 @@ function ensureGoals(chatId: string, onLoaded: () => void): void {
 }
 
 /** 首行截断（没有 title 字段之后，指代用的短形态一律现截） */
-function shortLine(text: string, max = 26): string {
+function shortLine(text: string, max: number): string {
     const first = (text.trim().split('\n')[0] ?? '').trim();
     return first.length > max ? `${first.slice(0, max)}…` : first;
 }
@@ -198,7 +198,7 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
                     onClick={onOpen}
                     title={`需求 ${shown}`}
                 >
-                    {detail === undefined ? label : `${shown} ${shortLine(detail.requirement)}`}
+                    {detail === undefined ? label : `${shown} ${shortLine(detail.requirement, 26)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
@@ -232,7 +232,7 @@ function BatchChip({ number, label }: { number: string; label: React.ReactNode }
                     onClick={detail === undefined ? undefined : onOpen}
                     title={detail === undefined ? `批 ${number}` : `批 ${number} ${detail.title}`}
                 >
-                    {detail === undefined ? label : `${String(label)} ${shortLine(detail.title)}`}
+                    {detail === undefined ? label : `${String(label)} ${shortLine(detail.title, 26)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource

@@ -24,7 +24,7 @@ import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store
  * 「`requirementLabel` 归调用方」（审计 ②）：字典式的截断归工具层自持，不再值导入 `@diy-agent/work`；
  * 口径与 `@diy-agent/work` 的同名 helper 一致（不存第二份 title，按视图宽度现截）。
  */
-function requirementLabel(requirement: string, max = 30): string {
+function requirementLabel(requirement: string, max: number): string {
     const firstLine = requirement.trim().split('\n')[0] ?? '';
     const text = firstLine.trim();
     return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -63,7 +63,10 @@ function requireRequirement(host: RequirementHost, id: string): RequirementRecor
     return requirement;
 }
 
-function itemOf(host: RequirementHost, requirement: RequirementRecord): {
+function itemOf(
+    host: RequirementHost,
+    requirement: RequirementRecord,
+): {
     id: string;
     number: number;
     requirement: string;
@@ -256,7 +259,8 @@ export function requirementTools(host: RequirementHost): ToolSet {
                     const inBatch = new Set(b.requirements);
                     requirements = requirements.filter((requirement) => inBatch.has(requirement.id));
                 }
-                if (status !== undefined) requirements = requirements.filter((requirement) => requirement.status === status);
+                if (status !== undefined)
+                    requirements = requirements.filter((requirement) => requirement.status === status);
                 const counts = { open: 0, done: 0, closed: 0 };
                 for (const requirement of host.store.listRequirements(host.taskId)) counts[requirement.status] += 1;
                 return { items: requirements.map((requirement) => itemOf(host, requirement)), counts };
@@ -287,7 +291,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                     host.store.removeRequirement(host.taskId, id);
                     host.store.appendJournal(host.taskId, {
                         kind: 'decision',
-                        text: `取消需求 #${String(current.number)}（${requirementLabel(current.requirement)}）：${reason}`,
+                        text: `取消需求 #${String(current.number)}（${requirementLabel(current.requirement, 30)}）：${reason}`,
                     });
                     dropped.push(id);
                 }
@@ -308,7 +312,9 @@ function summarizeBatch(host: RequirementHost, batchId: string) {
         status: b.status,
         requirements: b.requirements.map((id) => ({ id, status: statusOf(id) })),
         ...(b.plan === '' ? {} : { plan: b.plan }),
-        ...(b.todos.length === 0 ? {} : { todos: b.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
+        ...(b.todos.length === 0
+            ? {}
+            : { todos: b.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
         ...(b.memo === '' ? {} : { memo: b.memo }),
         ...(b.accept === '' ? {} : { accept: b.accept }),
         ...(b.invariant === '' ? {} : { invariant: b.invariant }),

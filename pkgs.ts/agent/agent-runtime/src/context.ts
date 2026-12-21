@@ -9,7 +9,13 @@
 
 import { z } from 'zod';
 
-import { createContextSession, type ContextProvider, type ContextSession, type SchemaDoc } from '@diy-agent/context';
+import {
+    createContextSession,
+    DEFAULT_PRESENTATION_STRATEGY,
+    type ContextProvider,
+    type ContextSession,
+    type SchemaDoc,
+} from '@diy-agent/context';
 
 export interface AgentContextSection {
     /** 变量树里的根键（如 identity / skills / mounts） */
@@ -50,9 +56,9 @@ export function createAgentContext(options: AgentContextOptions): AgentContextSe
     const schema =
         options.schema ??
         z.object(Object.fromEntries(options.sections.map((section) => [section.key, z.unknown().optional()])));
-    const prelude =
-        typeof options.instructions === 'function' ? options.instructions() : options.instructions;
+    const prelude = typeof options.instructions === 'function' ? options.instructions() : options.instructions;
     const session: ContextSession = createContextSession({
+        presentation: DEFAULT_PRESENTATION_STRATEGY,
         providers,
         schema,
         // 单元 = 各 section 的根键（增量按节比较；缺省会退回 diy2 的静态路径名单，自定义节会被滤掉）

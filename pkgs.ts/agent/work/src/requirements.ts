@@ -106,7 +106,7 @@ export interface SourceQuote {
  * 2026-12-09 用户裁「不要 title，按视图宽度截取需求前几个字即可」——
  * 所以任何「列表 / 行内 / 工具输出」需要短名的地方，都用这里现截，不存第二份。
  */
-export function requirementLabel(requirement: string, max = 30): string {
+export function requirementLabel(requirement: string, max: number): string {
     const firstLine = requirement.trim().split('\n')[0] ?? '';
     const text = firstLine.trim();
     return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -202,9 +202,7 @@ export function requirementBoard(
     const members = new Set(batchList.flatMap((batch) => batch.requirements));
     return {
         rows,
-        ready: rows
-            .filter((row) => row.status === 'open' && !members.has(row.id))
-            .map((row) => row.id),
+        ready: rows.filter((row) => row.status === 'open' && !members.has(row.id)).map((row) => row.id),
         ...(batchList.length === 1 ? { batch: batchList[0] } : {}),
         // 意见归批次：按单条算的两档恒空（字段留一版给老前端）
         toFix: [],
@@ -305,7 +303,7 @@ export function requirementPoolLines(board: RequirementBoard): string[] {
         .map((row) => {
             // 行首给**号**（`#3`）：模型对人复述时用「标题（#3）」即可，id 仍是工具参数
             const num = row.number > 0 ? `#${row.number} ` : '';
-            return `- [>] ${num}${requirementLabel(row.requirement)} (${row.id})`;
+            return `- [>] ${num}${requirementLabel(row.requirement, 30)} (${row.id})`;
         });
 }
 
@@ -319,7 +317,6 @@ export function requirementPoolLines(board: RequirementBoard): string[] {
  */
 const REQUIREMENTS_FULL_MAX_BYTES = 4096;
 const REQUIREMENTS_FULL_MAX_LINES = 40;
-
 
 /** `requirements` 节里的**当前批次**（批级内容的唯一落点：做法 / 统一的勾 / 验收 / 不变量） */
 export interface RequirementsBatchHead {
@@ -383,7 +380,7 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoar
         return {
             id,
             number: row?.number ?? 0,
-            requirement: requirementLabel(row?.requirement ?? ''),
+            requirement: requirementLabel(row?.requirement ?? '', 30),
             status: row?.status ?? 'closed',
         };
     });
@@ -465,7 +462,7 @@ export interface RequirementsContextText {
 export function requirementsContextText(board: RequirementBoard): RequirementsContextText {
     const value = requirementsContextValue(board);
     if (value === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
-    const text = toYaml({ requirements: value });
+    const text = toYaml({ requirements: value }, 0);
     return {
         text,
         chars: text.length,
@@ -517,7 +514,12 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
     for (const id of batch.requirements) {
         const row = rowOf.get(id);
         if (row === undefined) continue;
-        requirements.push({ id, number: row.number, requirement: requirementLabel(row.requirement), status: row.status });
+        requirements.push({
+            id,
+            number: row.number,
+            requirement: requirementLabel(row.requirement, 30),
+            status: row.status,
+        });
     }
     return {
         title: batch.title,
@@ -575,7 +577,10 @@ export interface RequirementsSummaryValue {
     hint?: string;
 }
 
-export function requirementsSummaryValue(src: RequirementsContextSource, hint?: string): RequirementsSummaryValue | undefined {
+export function requirementsSummaryValue(
+    src: RequirementsContextSource,
+    hint?: string,
+): RequirementsSummaryValue | undefined {
     const counts = { open: 0, done: 0, closed: 0 };
     for (const requirement of src.requirements) counts[requirement.status] += 1;
     const empty = src.requirements.length === 0;
@@ -593,6 +598,9 @@ export function batchesContextText(src: RequirementsContextSource, hint?: string
     const batches = batchesContextValue(src);
     const requirements = requirementsSummaryValue(src, hint);
     if (batches === undefined && requirements === undefined) return { text: '', chars: 0, mode: 'empty', poolLines: 0 };
-    const text = toYaml({ ...(batches === undefined ? {} : { batches }), ...(requirements === undefined ? {} : { requirements }) });
+    const text = toYaml(
+        { ...(batches === undefined ? {} : { batches }), ...(requirements === undefined ? {} : { requirements }) },
+        0,
+    );
     return { text, chars: text.length, mode: 'full', poolLines: 0 };
 }

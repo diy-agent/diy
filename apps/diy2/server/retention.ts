@@ -34,8 +34,8 @@ export const DEBUG_LOG_KEEP_DAYS = 7;
 export interface RetentionOptions {
     /** 数据根（`~/.diy2`） */
     readonly home: string;
-    /** 保留多久（毫秒）；缺省 `DEBUG_LOG_KEEP_DAYS` 天 */
-    readonly keepMs?: number;
+    /** 保留多久（毫秒）；调用方按 `DEBUG_LOG_KEEP_DAYS` 天算好 */
+    readonly keepMs: number;
     /** 时钟（测试注入） */
     readonly now?: () => number;
 }
@@ -53,14 +53,7 @@ function profileTimeOf(name: string): number | undefined {
     if (match === null) return undefined;
     const [, y, mo, d, h, mi, s] = match;
     // 文件名里带的就是本地时间（落盘时用的是本地钟），按本地时区解析回 epoch
-    const at = new Date(
-        Number(y),
-        Number(mo) - 1,
-        Number(d),
-        Number(h),
-        Number(mi),
-        Number(s),
-    ).getTime();
+    const at = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)).getTime();
     return Number.isFinite(at) ? at : undefined;
 }
 
@@ -121,14 +114,13 @@ async function pruneDir(
  * （安静启动是老规矩：没有任何东西该被删时，别在启动输出里加噪声）。
  */
 export async function pruneDebugLogs(options: RetentionOptions): Promise<RetentionResult> {
-    const keepMs = options.keepMs ?? DEBUG_LOG_KEEP_DAYS * 24 * 60 * 60 * 1000;
+    const keepMs = options.keepMs;
     const now = options.now ?? Date.now;
     const before = now() - keepMs;
     const profile = await pruneDir(join(options.home, 'log', 'profile'), profileTimeOf, before);
     const request = await pruneDir(join(options.home, 'log', 'request'), dayTimeOf, before);
     return { removed: profile.removed + request.removed, bytes: profile.bytes + request.bytes };
 }
-
 
 // ── 业务存储里的执行内容（#15，2026-12-17）────────────────────────────
 //

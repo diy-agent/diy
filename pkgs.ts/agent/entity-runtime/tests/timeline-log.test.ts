@@ -10,7 +10,7 @@ const BOT_A: Author = { id: 'chat:1', name: 'diy', color: '#111', role: 'bot' };
 
 describe('TimelineLog', () => {
     it('seq 单调递增，since 只取之后的条目', () => {
-        const log = new TimelineLog();
+        const log = new TimelineLog([]);
         const one = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
         const two = log.append({ kind: 'conclusion', botId: 'chat:1', name: 'diy', text: '已提交' });
         const three = log.append({ kind: 'notice', text: 'a 被唤起' });
@@ -21,7 +21,7 @@ describe('TimelineLog', () => {
     });
 
     it('人话按 user 角色进来，别人的结论带 from（chat 信封）', () => {
-        const log = new TimelineLog();
+        const log = new TimelineLog([]);
         const say = log.append({ kind: 'say', author: HUMAN, text: '麻烦修改 bug' });
         const other = log.append({ kind: 'conclusion', botId: 'bot:b', name: 'cops', text: '缺锁' });
 
@@ -37,7 +37,7 @@ describe('TimelineLog', () => {
     });
 
     it('自己的结论不进自己的上下文（已在 assistant 产出里），通知不进上下文', () => {
-        const log = new TimelineLog();
+        const log = new TimelineLog([]);
         const mine = log.append({ kind: 'conclusion', botId: 'chat:1', name: 'diy', text: '已修复' });
         const notice = log.append({ kind: 'notice', text: 'a 被唤起' });
 
@@ -46,7 +46,7 @@ describe('TimelineLog', () => {
     });
 
     it('bot 的发言带 agent:<名>，模型分得出是谁说的', () => {
-        const log = new TimelineLog();
+        const log = new TimelineLog([]);
         const say = log.append({ kind: 'say', author: BOT_A, text: '我看过了' });
         expect(toMessage(say, 'bot:b')).toEqual({
             role: 'user',

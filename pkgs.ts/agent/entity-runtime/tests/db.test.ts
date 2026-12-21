@@ -35,11 +35,19 @@ function rollbackChatEntriesColumns(db: DatabaseSync): void {
     const cols = (db.prepare('PRAGMA table_info(chat_entries)').all() as Array<{ name: string }>).map((c) => c.name);
     if (!cols.includes('item_id')) return;
     for (const name of [
-        'chat_entries_chat_seq', 'chat_entries_chat_at', 'chat_entries_author_seq', 'chat_entries_chat_role',
-        'chat_entries_fact_owner_seq', 'chat_entries_interrupted', 'chat_entries_item_id',
+        'chat_entries_chat_seq',
+        'chat_entries_chat_at',
+        'chat_entries_author_seq',
+        'chat_entries_chat_role',
+        'chat_entries_fact_owner_seq',
+        'chat_entries_interrupted',
+        'chat_entries_item_id',
         // 128 / 129 后加的（建在 type / turn / search_text 上；不先删就 DROP COLUMN 不了）
-        'chat_entries_chat_type_seq', 'chat_entries_chat_turn_seq', 'chat_entries_search_null',
-    ]) db.exec(`DROP INDEX IF EXISTS ${name}`);
+        'chat_entries_chat_type_seq',
+        'chat_entries_chat_turn_seq',
+        'chat_entries_search_null',
+    ])
+        db.exec(`DROP INDEX IF EXISTS ${name}`);
     // 128 的 FTS 触发器引用 new.type / new.turn —— 不先拆掉，DROP COLUMN 会被它们卡住
     for (const name of ['chat_entries_fts_ai', 'chat_entries_fts_au', 'chat_entries_fts_ad']) {
         db.exec(`DROP TRIGGER IF EXISTS ${name}`);
@@ -66,7 +74,8 @@ function rollbackChatColumnNames(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     for (const table of ['chat_asks', 'chat_deliveries', 'chat_read', 'agent_turns', 'work_artifacts']) {
-        if (has(table) && colsOf(table).has('chat_id')) db.exec(`ALTER TABLE ${table} RENAME COLUMN chat_id TO entity_id`);
+        if (has(table) && colsOf(table).has('chat_id'))
+            db.exec(`ALTER TABLE ${table} RENAME COLUMN chat_id TO entity_id`);
     }
     if (has('work_journal') && colsOf('work_journal').has('chat_id')) {
         db.exec('ALTER TABLE work_journal RENAME COLUMN chat_id TO bot_id');
@@ -80,9 +89,15 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
     for (const name of [
-        'chat_entries_fts_ai', 'chat_entries_fts_au', 'chat_entries_fts_ad',
-        'agent_session_messages_fts_ai', 'agent_session_messages_fts_au', 'agent_session_messages_fts_ad',
-        'work_journal_fts_ai', 'work_journal_fts_au', 'work_journal_fts_ad',
+        'chat_entries_fts_ai',
+        'chat_entries_fts_au',
+        'chat_entries_fts_ad',
+        'agent_session_messages_fts_ai',
+        'agent_session_messages_fts_au',
+        'agent_session_messages_fts_ad',
+        'work_journal_fts_ai',
+        'work_journal_fts_au',
+        'work_journal_fts_ad',
     ]) {
         db.exec(`DROP TRIGGER IF EXISTS ${name}`);
     }
@@ -90,13 +105,18 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
         db.exec(`DROP TABLE IF EXISTS ${name}`);
     }
     for (const name of [
-        'chat_entries_search_null', 'agent_session_messages_search_null', 'work_journal_search_null',
-        'chat_entries_chat_type_seq', 'chat_entries_chat_turn_seq', 'agent_session_messages_bot_turn',
+        'chat_entries_search_null',
+        'agent_session_messages_search_null',
+        'work_journal_search_null',
+        'chat_entries_chat_type_seq',
+        'chat_entries_chat_turn_seq',
+        'agent_session_messages_bot_turn',
     ]) {
         db.exec(`DROP INDEX IF EXISTS ${name}`);
     }
     for (const table of ['chat_entries', 'agent_session_messages', 'work_journal']) {
-        if (hasTable(table) && colsOf(table).has('search_text')) db.exec(`ALTER TABLE ${table} DROP COLUMN search_text`);
+        if (hasTable(table) && colsOf(table).has('search_text'))
+            db.exec(`ALTER TABLE ${table} DROP COLUMN search_text`);
     }
     db.exec('DROP TABLE IF EXISTS history_index_state');
     db.exec('DROP TABLE IF EXISTS history_relations');
@@ -107,32 +127,55 @@ function rollbackHistoryIndex(db: DatabaseSync): void {
 /** 116 表名迁移的逆操作（测试专用）：表名 + 索引名改回 116 之前，并抹掉 table-prefix 记账 */
 function rollbackTablePrefix(db: DatabaseSync): void {
     const tables: Array<[string, string]> = [
-        ['tasks', 'work_tasks'], ['projects', 'work_projects'], ['task_units', 'work_requirements'],
-        ['task_batches', 'work_batches'], ['artifacts', 'work_artifacts'], ['counters', 'work_counters'],
-        ['entity_links', 'work_links'], ['journal', 'work_journal'], ['entity_items', 'chat_entries'],
-        ['deliveries', 'chat_deliveries'], ['entity_read', 'chat_read'], ['drafts', 'chat_drafts'],
-        ['asks', 'chat_asks'], ['bots', 'agent_bots'], ['turns', 'agent_turns'],
-        ['bot_messages', 'agent_session_messages'], ['bot_session_state', 'agent_session_state'],
+        ['tasks', 'work_tasks'],
+        ['projects', 'work_projects'],
+        ['task_units', 'work_requirements'],
+        ['task_batches', 'work_batches'],
+        ['artifacts', 'work_artifacts'],
+        ['counters', 'work_counters'],
+        ['entity_links', 'work_links'],
+        ['journal', 'work_journal'],
+        ['entity_items', 'chat_entries'],
+        ['deliveries', 'chat_deliveries'],
+        ['entity_read', 'chat_read'],
+        ['drafts', 'chat_drafts'],
+        ['asks', 'chat_asks'],
+        ['bots', 'agent_bots'],
+        ['turns', 'agent_turns'],
+        ['bot_messages', 'agent_session_messages'],
+        ['bot_session_state', 'agent_session_state'],
         ['schema_migrations', 'migration_history'],
     ];
     const indexes: Array<[string, string]> = [
-        ['artifacts_unit', 'work_artifacts_requirement'], ['asks_entity', 'chat_asks_chat'],
-        ['bot_messages_bot', 'agent_session_messages_bot'], ['bot_messages_source', 'agent_session_messages_source'],
-        ['bots_domain', 'agent_bots_domain'], ['items_author_seq', 'chat_entries_author_seq'],
-        ['items_chat_role', 'chat_entries_chat_role'], ['items_entity', 'chat_entries_chat_seq'],
-        ['items_entity_at', 'chat_entries_chat_at'], ['items_fact_owner_seq', 'chat_entries_fact_owner_seq'],
-        ['items_interrupted', 'chat_entries_interrupted'], ['items_item_id', 'chat_entries_item_id'],
-        ['entity_links_to', 'work_links_to'], ['journal_bot_id', 'work_journal_chat'],
-        ['task_batches_one_active', 'work_batches_one_active'], ['task_batches_task', 'work_batches_task'],
-        ['task_units_number', 'work_requirements_number'], ['task_units_task', 'work_requirements_task'],
-        ['tasks_project', 'work_tasks_project'], ['turns_entity', 'agent_turns_chat'],
+        ['artifacts_unit', 'work_artifacts_requirement'],
+        ['asks_entity', 'chat_asks_chat'],
+        ['bot_messages_bot', 'agent_session_messages_bot'],
+        ['bot_messages_source', 'agent_session_messages_source'],
+        ['bots_domain', 'agent_bots_domain'],
+        ['items_author_seq', 'chat_entries_author_seq'],
+        ['items_chat_role', 'chat_entries_chat_role'],
+        ['items_entity', 'chat_entries_chat_seq'],
+        ['items_entity_at', 'chat_entries_chat_at'],
+        ['items_fact_owner_seq', 'chat_entries_fact_owner_seq'],
+        ['items_interrupted', 'chat_entries_interrupted'],
+        ['items_item_id', 'chat_entries_item_id'],
+        ['entity_links_to', 'work_links_to'],
+        ['journal_bot_id', 'work_journal_chat'],
+        ['task_batches_one_active', 'work_batches_one_active'],
+        ['task_batches_task', 'work_batches_task'],
+        ['task_units_number', 'work_requirements_number'],
+        ['task_units_task', 'work_requirements_task'],
+        ['tasks_project', 'work_tasks_project'],
+        ['turns_entity', 'agent_turns_chat'],
         ['turns_open_one', 'agent_turns_open_one'],
     ];
     const has = (name: string): boolean =>
         db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
     const colsOf = (table: string): Set<string> =>
         new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
-    db.prepare("DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')").run();
+    db.prepare(
+        "DELETE FROM migration_history WHERE id IN ('table-prefix', 'chat-entries-columns', 'chat-column-naming', 'index-and-context-usage', 'requirement-rename', 'history-index', 'history-backfill-index', 'history-backfill-cleanup', 'agent-history-rename', 'drop-requirements-legacy')",
+    ).run();
     // 125 requirement-rename 的逆操作：列/留档表/游标先改回 unit 名
     if (has('work_artifacts') && colsOf('work_artifacts').has('requirement_id')) {
         db.exec('ALTER TABLE work_artifacts RENAME COLUMN requirement_id TO unit_id');
@@ -144,8 +187,12 @@ function rollbackTablePrefix(db: DatabaseSync): void {
         db.exec('ALTER TABLE task_requirements_legacy RENAME TO task_units_legacy');
     }
     if (has('work_counters')) {
-        db.prepare("UPDATE work_counters SET scope = 'unit:' || substr(scope, 13) WHERE scope LIKE 'requirement:%'").run();
-        db.prepare("UPDATE work_counters SET scope = 'unitnum:' || substr(scope, 16) WHERE scope LIKE 'requirementnum:%'").run();
+        db.prepare(
+            "UPDATE work_counters SET scope = 'unit:' || substr(scope, 13) WHERE scope LIKE 'requirement:%'",
+        ).run();
+        db.prepare(
+            "UPDATE work_counters SET scope = 'unitnum:' || substr(scope, 16) WHERE scope LIKE 'requirementnum:%'",
+        ).run();
     }
     rollbackChatEntriesColumns(db);
     rollbackChatColumnNames(db);
@@ -266,10 +313,10 @@ describe('删除容器', () => {
         store.deleteChat(chat.id);
 
         expect(store.listChats().filter((item) => item.type === 'task')).toEqual([]);
-        expect(store.itemsOf(chat.id)).toEqual([]);
+        expect(store.itemsOf(chat.id, 0)).toEqual([]);
         expect(store.chatEntries(chat.id)).toEqual([]);
         expect(store.sessionJournal(botId).load()).toBeUndefined();
-        expect(store.botMessagesOf(botId)).toEqual([]);
+        expect(store.botMessagesOf(botId, Number.MAX_SAFE_INTEGER)).toEqual([]);
         expect(store.listDeliveries(chat.id)).toEqual([]);
         expect(store.listBots()).toEqual([]);
     });
@@ -451,7 +498,7 @@ describe('任务日志（journal）', () => {
         const b = store.appendJournal(chat.id, { kind: 'pitfall', text: 'B 会炸' });
         expect(b.seq).toBeGreaterThan(a.seq);
 
-        const all = store.journalOf(chat.id);
+        const all = store.journalOf(chat.id, 24);
         expect(all.map((entry) => entry.text)).toEqual(['选了 A', 'B 会炸']);
 
         const last = store.journalOf(chat.id, 1);
@@ -463,7 +510,10 @@ describe('任务日志（journal）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'decision', text: '选了 A', requirement: 'u1' });
-        const row = store.db.prepare('SELECT chat_id, kind, text, requirement FROM work_journal').get() as Record<string, unknown>;
+        const row = store.db.prepare('SELECT chat_id, kind, text, requirement FROM work_journal').get() as Record<
+            string,
+            unknown
+        >;
         expect(row['chat_id']).toBe(chat.id);
         expect(row['kind']).toBe('decision');
         expect(row['text']).toBe('选了 A');
@@ -489,9 +539,11 @@ describe('任务日志（journal）', () => {
 
         const left = (table: string, key = 'chat_id'): number =>
             Number(
-                (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key} = ?`).get(chat.id) as {
-                    n: number;
-                }).n,
+                (
+                    store.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key} = ?`).get(chat.id) as {
+                        n: number;
+                    }
+                ).n,
             );
         // 记录表无外键（2026-12-12，u272）：漏一张就是删了房还在库里留下行，自检会报
         expect([
@@ -507,7 +559,7 @@ describe('任务日志（journal）', () => {
             ['chat_deliveries', 0],
             ['work_artifacts', 0],
         ]);
-        expect(store.journalOf(chat.id)).toEqual([]);
+        expect(store.journalOf(chat.id, 24)).toEqual([]);
     });
 });
 
@@ -908,7 +960,13 @@ describe('requirement（需求账本树的节点）', () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
-        const updated = store.saveRequirement({ taskId: 't1', id: first.id, requirement: 'a2', plan: '说明', status: 'closed' });
+        const updated = store.saveRequirement({
+            taskId: 't1',
+            id: first.id,
+            requirement: 'a2',
+            plan: '说明',
+            status: 'closed',
+        });
         expect(updated.id).toBe('u1');
         expect(updated.seq).toBe(first.seq);
         expect(updated.createdAt).toBe(first.createdAt);
@@ -951,10 +1009,13 @@ describe('requirement（需求账本树的节点）', () => {
             db: first.db,
             transaction: <T>(fn: () => T): T => fn(),
             hasTable: (name: string): boolean =>
-                first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,
+                first.db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !==
+                undefined,
             columns: (table: string): Set<string> =>
                 new Set(
-                    (first.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((r) => r.name),
+                    (first.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+                        (r) => r.name,
+                    ),
                 ),
             log: () => undefined,
         } as never);
@@ -972,9 +1033,9 @@ describe('requirement（需求账本树的节点）', () => {
 
         const store = openTestStore(file);
         try {
-            const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
-                (row) => row.name,
-            );
+            const columns = (
+                store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>
+            ).map((row) => row.name);
             for (const dead of ['parent_id', 'kind', 'accept', 'plan', 'todos', 'review_notes', 'owner', 'batch']) {
                 expect(columns).not.toContain(dead);
             }
@@ -985,7 +1046,12 @@ describe('requirement（需求账本树的节点）', () => {
                     .get(),
             ).toBeUndefined();
             // 删列之后照常写
-            const again = store.saveRequirement({ taskId: chat.id, id: saved.id, requirement: '换了说法', status: 'open' });
+            const again = store.saveRequirement({
+                taskId: chat.id,
+                id: saved.id,
+                requirement: '换了说法',
+                status: 'open',
+            });
             expect(again.requirement).toBe('换了说法');
         } finally {
             store.db.close();
@@ -1041,9 +1107,7 @@ describe('requirement（需求账本树的节点）', () => {
         // `SCAN entity_items` = 又退回全表扫（这条断言就是防回退）。
         const plan = (
             store.db
-                .prepare(
-                    'EXPLAIN QUERY PLAN SELECT seq, item FROM chat_entries WHERE item_id IN (?)',
-                )
+                .prepare('EXPLAIN QUERY PLAN SELECT seq, item FROM chat_entries WHERE item_id IN (?)')
                 .all('u-1') as Array<{ detail: string }>
         )
             .map((row) => row.detail)
@@ -1062,7 +1126,12 @@ describe('requirement（需求账本树的节点）', () => {
         });
         expect(requirement.source).toBe('u-mwwtvgiy-1');
         // 不带 source 的更新（改状态）不能让来源丢掉
-        const closed = store.saveRequirement({ taskId: 't1', id: requirement.id, requirement: requirement.requirement, status: 'closed' });
+        const closed = store.saveRequirement({
+            taskId: 't1',
+            id: requirement.id,
+            requirement: requirement.requirement,
+            status: 'closed',
+        });
         expect(closed.source).toBe('u-mwwtvgiy-1');
         // 没有来源的条目（老数据 / 非人类触发）一律空串，别编
         const bare = store.saveRequirement({ taskId: 't1', requirement: 'b', status: 'open' });
@@ -1127,7 +1196,7 @@ describe('撤掉中断事实（deleteInterruptedFacts）', () => {
         notice('n-a4', 't4', 'chat:1');
 
         expect(store.deleteInterruptedFacts(chat.id, 't3', 'chat:1')).toBe(1);
-        const left = store.itemsOf(chat.id).map((item) => item.id);
+        const left = store.itemsOf(chat.id, 0).map((item) => item.id);
         expect(left.sort()).toEqual(['n-a4', 'n-b3']);
         // 幂等：撤第二次是 0 条
         expect(store.deleteInterruptedFacts(chat.id, 't3', 'chat:1')).toBe(0);
@@ -1326,7 +1395,7 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
             text: '这句要送到',
         });
         // 库里**不放任何 item**：正文必须来自投递行本身
-        expect(store.itemsOf('r1')).toEqual([]);
+        expect(store.itemsOf('r1', 0)).toEqual([]);
         expect(store.pendingDeliveries('r1')[0]?.text).toBe('这句要送到');
     });
 
@@ -1349,10 +1418,11 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
         put('old-working', 'working');
 
         // 把两条终态行的时间往前拨 10 天（清正文档），pending/working 也拨（必须不受影响）
-        const raw = (store as unknown as { db: { prepare: (sql: string) => { run: (...args: unknown[]) => unknown } } }).db;
-        raw.prepare('UPDATE chat_deliveries SET updated_at = ? WHERE state IN (\'delivered\',\'cancelled\',\'pending\',\'working\')').run(
-            now - 10 * day,
-        );
+        const raw = (store as unknown as { db: { prepare: (sql: string) => { run: (...args: unknown[]) => unknown } } })
+            .db;
+        raw.prepare(
+            "UPDATE chat_deliveries SET updated_at = ? WHERE state IN ('delivered','cancelled','pending','working')",
+        ).run(now - 10 * day);
 
         const { cleared, dropped } = store.pruneDeliveries({
             clearTextBefore: now - 7 * day,
@@ -1364,10 +1434,15 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
         const rows = store.listDeliveries('r1');
         // 终态行还在（元数据保留），只是正文被清
         expect(rows.filter((row) => row.state === 'delivered' || row.state === 'cancelled')).toHaveLength(2);
-        expect(store.pendingDeliveries('r1').map((row) => row.text)).toEqual(['old-pending 的正文', 'old-working 的正文']);
+        expect(store.pendingDeliveries('r1').map((row) => row.text)).toEqual([
+            'old-pending 的正文',
+            'old-working 的正文',
+        ]);
 
         // 再往前拨到 40 天：整行删
-        raw.prepare('UPDATE chat_deliveries SET updated_at = ? WHERE state IN (\'delivered\',\'cancelled\')').run(now - 40 * day);
+        raw.prepare("UPDATE chat_deliveries SET updated_at = ? WHERE state IN ('delivered','cancelled')").run(
+            now - 40 * day,
+        );
         const second = store.pruneDeliveries({ clearTextBefore: now - 7 * day, dropBefore: now - 30 * day });
         expect(second.dropped).toBe(2);
         // 未完成的还在
@@ -1383,9 +1458,7 @@ describe('会话增量日志（sessionJournal）', () => {
             const journal = store.sessionJournal('bot:1');
             expect(journal).toBeDefined();
             journal!.begin({ turn: 5, turnId: 't5' });
-            journal!.append([
-                { message: { role: 'user', content: '起 lab' }, origin: 'public', turn: 5 },
-            ]);
+            journal!.append([{ message: { role: 'user', content: '起 lab' }, origin: 'public', turn: 5 }]);
 
             // 「重启」= 同一个库 / 数据根重新开一个 store
             const restarted = openTestStore(join(dir, 'diy2.db'));

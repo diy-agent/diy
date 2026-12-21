@@ -207,11 +207,14 @@ export function createToolChunkStreamer(
                 return;
             }
             if (st.cancel === undefined) {
-                st.cancel = schedule(() => {
-                    const current = states.get(key);
-                    if (current !== undefined) current.cancel = undefined;
-                    flush(key);
-                }, Math.max(0, windowMs - (at - st.last)));
+                st.cancel = schedule(
+                    () => {
+                        const current = states.get(key);
+                        if (current !== undefined) current.cancel = undefined;
+                        flush(key);
+                    },
+                    Math.max(0, windowMs - (at - st.last)),
+                );
             }
         },
         end({ tool, toolCallId }) {
@@ -230,8 +233,7 @@ export function createToolChunkStreamer(
 export function buildChatTools(options: ChatToolsOptions): ToolSet {
     const { cwd } = options;
     const extra: ToolSet = {};
-    const beatTool =
-        options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
+    const beatTool = options.onToolOutput === undefined ? undefined : throttleToolOutput(options.onToolOutput);
 
     // 跨 bot 发消息：没用宿主就根本没有这个工具（而不是给了再失败）
     if (options.postMessage !== undefined) extra.post_message = postMessageTool(options.postMessage);
@@ -259,7 +261,7 @@ export function buildChatTools(options: ChatToolsOptions): ToolSet {
         extra[shellName] = makeShellTool(spec, {
             cwd,
             // 不传 ≠ 不限：缺省就带预算（见 DEFAULT_BASH_TIMEOUT_MS）
-            limits: { bashTimeoutMs: options.bashTimeoutMs ?? DEFAULT_BASH_TIMEOUT_MS },
+            limits: { bashTimeoutMs: options.bashTimeoutMs },
             // 有输出 = 还活着（心跳节流在 `throttleToolOutput`，每次调用各算各的）；
             // 正文流按 `createToolChunkStreamer` 的窗口合并（u10）
             ...(beatTool === undefined && chunkStream === undefined

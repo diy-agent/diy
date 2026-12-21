@@ -76,7 +76,7 @@ function searchText(p: ModelErrorProbe): string {
 }
 
 /** 上游原文：优先 body，其次 message；压缩空白 + 截断（`maxLength` 之外的用省略号收口） */
-export function upstreamText(p: ModelErrorProbe, maxLength = MAX_UPSTREAM_CHARS): string {
+export function upstreamText(p: ModelErrorProbe, maxLength: number): string {
     const raw = p.responseBody ?? p.message ?? '';
     const flat = raw.replace(/\s+/g, ' ').trim();
     return flat.length > maxLength ? `${flat.slice(0, maxLength)}…` : flat;
@@ -123,7 +123,7 @@ export function classifyModelUnavailable(p: ModelErrorProbe): ModelUnavailableVe
     const text = searchText(p);
     for (const rule of RULES) {
         if (rule.test(p, text)) {
-            return { hit: true, kind: rule.kind, reason: rule.reason, upstream: upstreamText(p) };
+            return { hit: true, kind: rule.kind, reason: rule.reason, upstream: upstreamText(p, MAX_UPSTREAM_CHARS) };
         }
     }
     // ── 不命中：把"为什么不提示"说清楚（同一句话直接进单测断言） ──

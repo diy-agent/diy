@@ -26,7 +26,7 @@ const empty = defineView({
 const views = [empty];
 
 function Blank(): React.JSX.Element {
-    const [chrome, setChrome] = useChrome();
+    const [chrome, setChrome] = useChrome(localStorage);
     const api = usePageWorkbench(page, views);
     return (
         <ShellFrame>

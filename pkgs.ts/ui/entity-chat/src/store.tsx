@@ -1299,10 +1299,9 @@ export const actions = {
         if (next.id === '' || sameAddress(state.address, next)) return;
         writeAddress(next, opts.replace === true);
         // 地址里的 id 是**实体 id**（任务 id / 项目名），要反解成容器 id 才能订话题
-        const chatId =
-            chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
+        const chatId = chatOfEntityAddress(next, state.chats)?.id ?? (next.page === DEFAULT_PAGE ? next.id : '');
         // 切走前把输入框里还没写出去的字立即落盘（防抖计时器可能还差几百毫秒）
-        void drafts.flush(state.selectedId === '' ? undefined : state.selectedId);
+        void drafts.flush(state.selectedId === '' ? undefined : state.selectedId, false);
         // 只让当前房间订着话题，其余退订。连接是共用的（一条就够），这里省的是**事件**：
         // 看过的房间不该还在往这条连接上推东西
         for (const [id, store] of conversations) {
@@ -1345,7 +1344,6 @@ export const actions = {
             });
     },
 
-
     /**
      * 任务状态（chat.data.status）：只改这一个键，别的 data 不动。
      *
@@ -1356,14 +1354,14 @@ export const actions = {
      */
     setChatStatus(id: string, status: TaskStatus): Promise<void> {
         return updateEntityOf(id, {
-                // 关闭时顺手**取消置顶**（用户 2026-11-28 裁）：置顶区只列未关闭的任务，
-                // 留着一个看不见的 pin，重开时会突然又回到顶上 —— 那更不可预测。
-                data: {
-                    status,
-                    closedAt: status === 'closed' ? Date.now() : null,
-                    ...(status === 'closed' ? { pinnedAt: null } : {}),
-                },
-            })
+            // 关闭时顺手**取消置顶**（用户 2026-11-28 裁）：置顶区只列未关闭的任务，
+            // 留着一个看不见的 pin，重开时会突然又回到顶上 —— 那更不可预测。
+            data: {
+                status,
+                closedAt: status === 'closed' ? Date.now() : null,
+                ...(status === 'closed' ? { pinnedAt: null } : {}),
+            },
+        })
             .then(() => refresh())
             .catch((error: unknown) => {
                 emit({ ...state, error: `改状态失败：${messageOf(error)}` });
@@ -1536,4 +1534,3 @@ export function navigate(target: NavAddress, options: { replace?: boolean } = {}
 export function openEntity(target: NavAddress): Promise<void> {
     return actions.openEntity(target);
 }
-

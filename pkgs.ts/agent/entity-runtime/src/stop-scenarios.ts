@@ -9,7 +9,7 @@
 // 也因此 `end-reason.ts` 的注释里说的「lab 页共用一份判据」落在这里，而不是另写一套模拟。
 
 import { adviceOf, endItems, endReasonOf, publishable, type EndFacts } from '@diy-agent/agent';
-import { Projector } from '@diy-agent/agent';
+import { Projector, TOOL_STREAM_MAX_CHARS } from '@diy-agent/agent';
 import type { AgentEvent, Author, Item, TurnEndReason } from '@diy-agent/agent';
 
 /** 房间里的那只 bot（时间线上要显示头像/名字，样本里固定一只） */
@@ -146,12 +146,12 @@ export class ItemLedger {
 
 /** 真 Projector 重放：`finish=true` 时把还在 streaming 的条目按 session 的做法收尾 */
 function project(events: readonly AgentEvent[], finish: boolean): Item[] {
-    const projector = new Projector(BOT, 1);
+    const projector = new Projector(BOT, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
     const ledger = new ItemLedger();
     for (const event of events) {
-        for (const item of projector.apply(event)) ledger.emit(item);
+        for (const item of projector.apply(event, Date.now())) ledger.emit(item);
     }
-    if (finish) for (const item of projector.finalize()) ledger.emit(item);
+    if (finish) for (const item of projector.finalize(Date.now())) ledger.emit(item);
     return ledger.live();
 }
 
@@ -162,16 +162,16 @@ export function replay(scenario: StopScenario): StopReplay {
 
     const failureMessage = scenario.events.find((event) => event.type === 'run.failed');
     // 与 session 同一顺序：事件 → 收尾（finalize）→ 判据补的 notice/error
-    const projector = new Projector(BOT, 1);
+    const projector = new Projector(BOT, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
     const ledger = new ItemLedger();
     let errorReported = false;
     for (const event of scenario.events) {
-        for (const item of projector.apply(event)) {
+        for (const item of projector.apply(event, Date.now())) {
             if (item.type === 'error') errorReported = true;
             ledger.emit(item);
         }
     }
-    for (const item of projector.finalize()) ledger.emit(item);
+    for (const item of projector.finalize(Date.now())) ledger.emit(item);
     for (const item of endItems(
         reason,
         {

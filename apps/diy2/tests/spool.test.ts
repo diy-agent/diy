@@ -17,8 +17,10 @@ import type { ReadableSpan } from '@opentelemetry/sdk-trace';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ExportGuard } from '../server/export-guard';
+import { DEFAULT_MAX_FAILURES, ExportGuard } from '../server/export-guard';
 import {
+    DEFAULT_MAX_BATCHES,
+    DEFAULT_MAX_BYTES,
     HttpExportError,
     listSpool,
     probeOtlpEndpoint,
@@ -70,7 +72,13 @@ function sendOf(ok: boolean, seen?: string[]): (body: string) => Promise<void> {
 
 describe('S1 发不出去就留在盘上', () => {
     it('失败时批次保留，且内容是真的 OTLP 请求体', async () => {
-        const exporter = spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined });
+        const exporter = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(false),
+            log: () => undefined,
+        });
         await new Promise<void>((resolve) => exporter.export([spanOf('diy2.turn')], () => resolve()));
         // spool 写盘是异步的：等一拍
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -87,7 +95,13 @@ describe('S1 发不出去就留在盘上', () => {
 
 describe('S2 发出去就删', () => {
     it('成功时盘上不留东西（否则会无限增长）', async () => {
-        const exporter = spoolingSpanExporter({ dir, send: sendOf(true), log: () => undefined });
+        const exporter = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(true),
+            log: () => undefined,
+        });
         await new Promise<void>((resolve) => exporter.export([spanOf('diy2.turn')], () => resolve()));
         await new Promise((resolve) => setTimeout(resolve, 50));
         expect(await listSpool(dir)).toHaveLength(0);
@@ -96,7 +110,13 @@ describe('S2 发出去就删', () => {
 
 describe('S3 恢复后补发', () => {
     it('按产生顺序补发，成功即删', async () => {
-        const failing = spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined });
+        const failing = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(false),
+            log: () => undefined,
+        });
         for (const name of ['diy2.turn', 'diy2.step', 'diy2.llm.request']) {
             await new Promise<void>((resolve) => failing.export([spanOf(name)], () => resolve()));
             // 文件名带毫秒时间戳：隔开才排得出顺序
@@ -123,7 +143,13 @@ describe('S3 恢复后补发', () => {
 
 describe('S4 补发途中再断：失败即停，剩下的留着', () => {
     it('第一批发成功后后端挂了 ⇒ 后面不再硬发', async () => {
-        const failing = spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined });
+        const failing = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(false),
+            log: () => undefined,
+        });
         for (const name of ['a0', 'a1', 'a2']) {
             await new Promise<void>((resolve) => failing.export([spanOf(name)], () => resolve()));
             await new Promise((resolve) => setTimeout(resolve, 5));
@@ -151,7 +177,13 @@ describe('S5 spool 里存的是脱敏后的请求体', () => {
         const { redactingSpanExporter } = await import('../server/redact');
         // 装配顺序与 server/trace.ts 一致：redact 在外
         const exporter = redactingSpanExporter(
-            spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined }),
+            spoolingSpanExporter({
+                maxBatches: DEFAULT_MAX_BATCHES,
+                maxBytes: DEFAULT_MAX_BYTES,
+                dir,
+                send: sendOf(false),
+                log: () => undefined,
+            }),
         );
         const span = spanOf('diy2.turn');
         (span as unknown as { attributes: Record<string, unknown> }).attributes = {
@@ -171,7 +203,13 @@ describe('S5 spool 里存的是脱敏后的请求体', () => {
 
 describe('S6 上限：超了删最老的', () => {
     it('maxBatches=2 ⇒ 只留最后两批', async () => {
-        const exporter = spoolingSpanExporter({ dir, send: sendOf(false), maxBatches: 2, log: () => undefined });
+        const exporter = spoolingSpanExporter({
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(false),
+            maxBatches: 2,
+            log: () => undefined,
+        });
         for (const name of ['b0', 'b1', 'b2']) {
             await new Promise<void>((resolve) => exporter.export([spanOf(name)], () => resolve()));
             await new Promise((resolve) => setTimeout(resolve, 10));
@@ -211,20 +249,35 @@ describe('probeOtlpEndpoint：把「通没通」的四种原因分开', () => {
         (async () => new Response(body, { status })) as unknown as typeof globalThis.fetch;
 
     it('200 ⇒ 通了', async () => {
-        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'env', fetchImpl: fake(200) });
+        const r = await probeOtlpEndpoint({
+            endpoint: 'http://x/v1/traces',
+            headers: {},
+            authSource: 'env',
+            fetchImpl: fake(200),
+        });
         expect(r.status).toBe(200);
         expect(r.verdict).toContain('通了');
     });
 
     it('401 ⇒ 认证没过，并带回后端原话（区域错 / key 错都靠它分）', async () => {
         const body = '{"message":"Invalid credentials. Confirm that you\'ve configured the correct host."}';
-        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'langfuse', fetchImpl: fake(401, body) });
+        const r = await probeOtlpEndpoint({
+            endpoint: 'http://x/v1/traces',
+            headers: {},
+            authSource: 'langfuse',
+            fetchImpl: fake(401, body),
+        });
         expect(r.verdict).toContain('认证没过');
         expect(r.detail).toContain('Invalid credentials');
     });
 
     it('404 ⇒ 端点路径拼错（不是 key 的问题）', async () => {
-        const r = await probeOtlpEndpoint({ endpoint: 'http://x/wrong', headers: {}, authSource: 'env', fetchImpl: fake(404) });
+        const r = await probeOtlpEndpoint({
+            endpoint: 'http://x/wrong',
+            headers: {},
+            authSource: 'env',
+            fetchImpl: fake(404),
+        });
         expect(r.verdict).toContain('端点路径不存在');
     });
 
@@ -232,7 +285,12 @@ describe('probeOtlpEndpoint：把「通没通」的四种原因分开', () => {
         const boom = (async () => {
             throw new TypeError('fetch failed');
         }) as unknown as typeof globalThis.fetch;
-        const r = await probeOtlpEndpoint({ endpoint: 'http://x/v1/traces', headers: {}, authSource: 'env', fetchImpl: boom });
+        const r = await probeOtlpEndpoint({
+            endpoint: 'http://x/v1/traces',
+            headers: {},
+            authSource: 'env',
+            fetchImpl: boom,
+        });
         expect(r.status).toBeUndefined();
         expect(r.verdict).toContain('连不上');
     });
@@ -262,6 +320,8 @@ describe('S7 永久拒绝（403）不落盘、不刷屏', () => {
             cooldownMs: 10 * 60_000,
         });
         const exporter = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
             dir,
             send: async () => {
                 sends += 1;
@@ -287,13 +347,21 @@ describe('S7 永久拒绝（403）不落盘、不刷屏', () => {
 
     it('挂起中 replaySpool 也跳过（不每启动一次就把积压再打一遍）', async () => {
         const guard = new ExportGuard({
+            maxFailures: DEFAULT_MAX_FAILURES,
             home: dir,
             signal: 'traces',
             name: 'langfuse',
             endpoint: 'http://x/v1/traces',
             cooldownMs: 10 * 60_000,
         });
-        const failing = spoolingSpanExporter({ dir, send: sendOf(false), log: () => undefined, guard });
+        const failing = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
+            dir,
+            send: sendOf(false),
+            log: () => undefined,
+            guard,
+        });
         // 先落一批（不用 guard 那一条路的沉默：这里用 guard 但只失败 1 次 → 暂态不挂起）
         await new Promise<void>((resolve) => failing.export([spanOf('a')], () => resolve()));
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -327,6 +395,8 @@ describe('S8 暂态失败连续 3 次才挂起（挂起前照旧留批次）', (
             cooldownMs: 10 * 60_000,
         });
         const exporter = spoolingSpanExporter({
+            maxBatches: DEFAULT_MAX_BATCHES,
+            maxBytes: DEFAULT_MAX_BYTES,
             dir,
             send: async () => {
                 sends += 1;

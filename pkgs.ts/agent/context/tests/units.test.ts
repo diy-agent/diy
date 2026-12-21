@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createContextSession, joinPath, unitPaths } from '../src/index.js';
+import { createContextSession, DEFAULT_PRESENTATION_STRATEGY, joinPath, unitPaths } from '../src/index.js';
 
 const schema = z.object({
     diy: z.object({ cli: z.string() }),
@@ -29,7 +29,12 @@ const unitsWithFiles = (g: Record<string, unknown>): string[] => {
 };
 
 const sessionOf = (read: () => Record<string, { content: string }>, units?: typeof unitsWithFiles) =>
-    createContextSession({ providers: providersOf(read), schema, ...(units === undefined ? {} : { units }) });
+    createContextSession({
+        presentation: DEFAULT_PRESENTATION_STRATEGY,
+        providers: providersOf(read),
+        schema,
+        ...(units === undefined ? {} : { units }),
+    });
 
 describe('动态单元', () => {
     it('map 型节：改一个 key ⇒ 增量只有那一条', () => {

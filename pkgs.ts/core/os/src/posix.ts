@@ -16,19 +16,19 @@ export { parseEtime } from './duration.js';
 /** 注入点：单测喂固定文本夹具，不真跑系统命令。 */
 export interface PosixDeps {
     /** 同步执行并返回 stdout；失败/非零退出一律返回 ""（观测失败退化成"看不见"，不许炸业务）。 */
-    runSync(cmd: string, args: readonly string[], timeoutMs?: number): string;
+    runSync(cmd: string, args: readonly string[], timeoutMs: number): string;
     /** 异步版（同上，失败返回 ""） */
-    run(cmd: string, args: readonly string[], timeoutMs?: number): Promise<string>;
+    run(cmd: string, args: readonly string[], timeoutMs: number): Promise<string>;
     /** 动作路径用：执行并返回**是否成功**（失败不吞成空串，见 focusProcess） */
-    tryRunSync(cmd: string, args: readonly string[], timeoutMs?: number): boolean;
+    tryRunSync(cmd: string, args: readonly string[], timeoutMs: number): boolean;
     /** 平台细分：只有 macOS 才有的能力（top -l 2 / osascript / system_profiler） */
     platform: NodeJS.Platform;
     now(): number;
 }
 
-function defaultPosixDeps(platform: NodeJS.Platform = process.platform): PosixDeps {
+export function defaultPosixDeps(platform: NodeJS.Platform): PosixDeps {
     return {
-        runSync(cmd, args, timeoutMs = 3000) {
+        runSync(cmd, args, timeoutMs: number) {
             try {
                 return execFileSync(cmd, args as string[], {
                     encoding: 'utf-8',
@@ -40,7 +40,7 @@ function defaultPosixDeps(platform: NodeJS.Platform = process.platform): PosixDe
                 return '';
             }
         },
-        run(cmd, args, timeoutMs = 3000) {
+        run(cmd, args, timeoutMs: number) {
             return new Promise<string>((resolve) => {
                 execFile(
                     cmd,
@@ -50,7 +50,7 @@ function defaultPosixDeps(platform: NodeJS.Platform = process.platform): PosixDe
                 );
             });
         },
-        tryRunSync(cmd, args, timeoutMs = 3000) {
+        tryRunSync(cmd, args, timeoutMs: number) {
             try {
                 execFileSync(cmd, args as string[], {
                     timeout: timeoutMs,
@@ -195,7 +195,7 @@ function isObserverCommand(command: string): boolean {
     return command.startsWith('ps -axo pid=,ppid=,pgid=');
 }
 
-export function createPosixOs(deps: PosixDeps = defaultPosixDeps()): OsStrategy {
+export function createPosixOs(deps: PosixDeps): OsStrategy {
     const mac = deps.platform === 'darwin';
     let gpuCache: GpuInfo | undefined;
 
@@ -238,7 +238,7 @@ export function createPosixOs(deps: PosixDeps = defaultPosixDeps()): OsStrategy 
             return { ok: true, procs, live: registeredLive(query, rows, procs) };
         },
 
-        killOwned(targets, signal = 'SIGTERM') {
+        killOwned(targets, signal: NodeJS.Signals) {
             for (const t of targets) {
                 const pid = t.pid;
                 if (!Number.isInteger(pid) || pid <= 0) continue;

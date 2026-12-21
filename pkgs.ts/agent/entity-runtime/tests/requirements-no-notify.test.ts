@@ -97,10 +97,12 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
 
         // 真源都在：账本一条、日志一条
         expect(store.listRequirements('chat:1')).toHaveLength(1);
-        expect(store.journalOf('chat:1')).toHaveLength(1);
+        expect(store.journalOf('chat:1', 24)).toHaveLength(1);
         // 账本档案（requirement_events）退役：账本的真源就是 entries 与工具返回，不再另记一本
         // 日志落在自己的表里（2026-12-12，u252）—— 事件流里不再有它
-        expect(store.db.prepare('SELECT COUNT(*) AS n FROM work_journal WHERE chat_id = ?').get('chat:1')).toEqual({ n: 1 });
+        expect(store.db.prepare('SELECT COUNT(*) AS n FROM work_journal WHERE chat_id = ?').get('chat:1')).toEqual({
+            n: 1,
+        });
 
         // 会话窗口里不再出现它们：既没有 notify 卡片，也没有那句「账本新增 / 记录 …」
         const texts = h.items().map((item) => String(item.data?.['text'] ?? ''));

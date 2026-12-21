@@ -26,7 +26,7 @@ export class AttachmentError extends Error {
     readonly code: AttachmentErrorCode;
     readonly detail: string;
 
-    constructor(code: AttachmentErrorCode, message: string, detail = '') {
+    constructor(code: AttachmentErrorCode, message: string, detail: string) {
         super(detail === '' ? `${code}: ${message}` : `${code} @ ${detail}: ${message}`);
         this.name = 'AttachmentError';
         this.code = code;

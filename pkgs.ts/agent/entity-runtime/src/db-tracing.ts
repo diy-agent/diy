@@ -42,11 +42,11 @@ import { startChildSpan } from '@diy-agent/agent';
  * 那正是要看见的东西。调小会把 trace 淹掉（真机一次 `chat.list` 有上百条点查），
  * 调大则看不见「累积起来才慢」的那类。
  */
-const DEFAULT_SLOW_DB_MS = 10;
+export const DEFAULT_SLOW_DB_MS = 10;
 
 export interface DbTracingOptions {
     /** 超过这个毫秒数才开 span（缺省 10） */
-    slowMs?: number;
+    slowMs: number;
 }
 
 /**
@@ -167,8 +167,8 @@ function instrumentStatement<R extends object>(statement: R, sql: string, slowMs
  *
  * 调用方把返回值当原来的 db 用即可 —— 类型不变，行为只在「慢查询多一根 span」。
  */
-export function instrumentDb(db: DatabaseSync, options: DbTracingOptions = {}): DatabaseSync {
-    const slowMs = options.slowMs ?? DEFAULT_SLOW_DB_MS;
+export function instrumentDb(db: DatabaseSync, options: DbTracingOptions): DatabaseSync {
+    const slowMs = options.slowMs;
     // 缓一份「拿到的已绑定方法」：每次 `get` 都现造闭包，对热路径上的 prepare 是白耗
     const bound = new Map<PropertyKey, unknown>();
     return new Proxy(db, {

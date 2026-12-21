@@ -145,7 +145,7 @@ class Parser {
         throw new TemplateError(code, msg, this.locAt(offset), { file: this.options.file, detail });
     }
 
-    private startsWith(prefix: string, at = this.pos): boolean {
+    private startsWith(prefix: string, at: number): boolean {
         return this.src.startsWith(prefix, at);
     }
 
@@ -166,7 +166,7 @@ class Parser {
 
         while (this.pos < this.src.length) {
             // 只有 `</template>` 是控制标记；`</skills>`、`</project_instructions>` 这类都是文本
-            if (closeName !== undefined && this.startsWith('</')) {
+            if (closeName !== undefined && this.startsWith('</', this.pos)) {
                 const m = /^<\/([A-Za-z_][A-Za-z0-9_.-]*)\s*>/.exec(this.src.slice(this.pos));
                 if (m && m[1] === closeName) {
                     const closeEnd = this.pos + m[0].length;
@@ -180,18 +180,18 @@ class Parser {
                     return out;
                 }
             }
-            if (this.startsWith('\\{{')) {
+            if (this.startsWith('\\{{', this.pos)) {
                 text += '{{';
                 this.pos += 3;
                 continue;
             }
-            if (this.startsWith('\\<')) {
+            if (this.startsWith('\\<', this.pos)) {
                 // 逃生舱：正文里要写字面量 <（如 a<b、<tag>、</tag>）时用 \<
                 text += '<';
                 this.pos += 2;
                 continue;
             }
-            if (this.startsWith('<raw>')) {
+            if (this.startsWith('<raw>', this.pos)) {
                 flush();
                 const start = this.pos;
                 const end = this.src.indexOf('</raw>', this.pos + 5);
@@ -207,7 +207,7 @@ class Parser {
                 textStart = this.pos;
                 continue;
             }
-            if (this.startsWith('{{/*')) {
+            if (this.startsWith('{{/*', this.pos)) {
                 const cStart = this.pos;
                 const end = this.src.indexOf('*/}}', this.pos + 4);
                 if (end === -1) this.err('syntax', '注释未闭合（缺少 */}} ）', cStart);
@@ -218,7 +218,7 @@ class Parser {
                 }
                 continue; // 注释不产出任何字符
             }
-            if (this.startsWith('{{')) {
+            if (this.startsWith('{{', this.pos)) {
                 flush();
                 out.push(this.readInterp());
                 textStart = this.pos;
@@ -234,7 +234,7 @@ class Parser {
                 continue;
             }
             // Markdown 代码围栏：``` 之间的内容完全原样（讲格式、贴代码样例不用任何转义）
-            if (this.startsWith('```') && (this.pos === 0 || this.src[this.pos - 1] === '\n')) {
+            if (this.startsWith('```', this.pos) && (this.pos === 0 || this.src[this.pos - 1] === '\n')) {
                 const end = this.src.indexOf('\n```', this.pos + 3);
                 const stop = end === -1 ? this.src.length : end + 4;
                 text += this.src.slice(this.pos, stop);
@@ -275,7 +275,7 @@ class Parser {
 
     /** `<template` 且后面紧跟空白 / `:` / `>` / `/` 才算控制节点（`<templateX>` 是普通输出元素） */
     private isControlTagStart(): boolean {
-        if (!this.startsWith('<template')) return false;
+        if (!this.startsWith('<template', this.pos)) return false;
         const after = this.src[this.pos + '<template'.length] ?? '>';
         return /[\s:>/]/.test(after);
     }
@@ -318,11 +318,11 @@ class Parser {
                 this.pos += ws[0].length;
             }
             if (this.pos >= this.src.length) this.err('syntax', `标签 <${name}> 未闭合`, start);
-            if (this.startsWith('/>')) {
+            if (this.startsWith('/>', this.pos)) {
                 this.pos += 2;
                 return { name, attrs, selfClosing: true, closeSpace: lastWs, end: this.pos, loc: this.locAt(start) };
             }
-            if (this.startsWith('>')) {
+            if (this.startsWith('>', this.pos)) {
                 this.pos += 1;
                 return { name, attrs, selfClosing: false, closeSpace: '', end: this.pos, loc: this.locAt(start) };
             }
@@ -418,7 +418,7 @@ class Parser {
         let textEnd = 0;
         let haveText = false;
         let interps = 0;
-        const pushText = (s: string, at: number, srcEnd = at + s.length): void => {
+        const pushText = (s: string, at: number, srcEnd: number): void => {
             if (!haveText) {
                 textBegin = at;
                 haveText = true;
@@ -442,7 +442,7 @@ class Parser {
         while (i < raw.length) {
             const open = raw.indexOf('{{', i);
             if (open === -1) {
-                pushText(raw.slice(i), i);
+                pushText(raw.slice(i), i, raw.length);
                 break;
             }
             // 逃生：\{{ → 字面 {{（只吞紧随其后的 {{）
@@ -451,7 +451,7 @@ class Parser {
                 i = open + 2;
                 continue;
             }
-            if (open > i) pushText(raw.slice(i, open), i);
+            if (open > i) pushText(raw.slice(i, open), i, open);
             const close = raw.indexOf('}}', open + 2);
             if (close === -1) this.err('syntax', `属性 ${a.name} 的插值未闭合（缺少 }}）`, a.valueOffset + open);
             const inner = raw.slice(open + 2, close).trim();

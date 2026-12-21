@@ -61,12 +61,7 @@ type LiveStatusLineProps = React.ComponentProps<NonNullable<ChatViewPorts['LiveS
 function DemoLiveStatusLine(props: LiveStatusLineProps): React.JSX.Element {
     const { conversation } = useAgentContext();
     const progress = conversation.progress;
-    return (
-        <SharedLiveStatusLine
-            {...props}
-            {...(progress === undefined ? {} : { progress })}
-        />
-    );
+    return <SharedLiveStatusLine {...props} {...(progress === undefined ? {} : { progress })} />;
 }
 
 /** demo 的最小端口：通用 Markdown（含注册的围栏渲染器）+ 附件 + 头像 + 运行状态行 */
@@ -324,7 +319,7 @@ function ChatWorkspace(): React.JSX.Element {
  * 惰性建连（第一次 snapshot 才拨号）：AgentProvider 需要一个立即可用的 AgentClient；
  * 拿到连接后所有调用走 createAguiWsClient（AG-UI/WS），agent-ui 这层代码一行不改。
  */
-function createAguiClientLazy(path = '/agui-ws'): AgentClient {
+function createAguiClientLazy(path: string): AgentClient {
     let pending: Promise<AgentClient> | undefined;
     const get = (): Promise<AgentClient> => {
         pending ??= (async () => {
@@ -351,12 +346,9 @@ function createAguiClientLazy(path = '/agui-ws'): AgentClient {
 
 function Demo(): React.JSX.Element {
     /** 传输开关：缺省 HTTP+NDJSON；`?agui=1` 切 AG-UI over WS（见 README） */
-    const aguiMode = useMemo(
-        () => new URLSearchParams(window.location.search).get('agui') === '1',
-        [],
-    );
+    const aguiMode = useMemo(() => new URLSearchParams(window.location.search).get('agui') === '1', []);
     const client = useMemo(
-        () => (aguiMode ? createAguiClientLazy() : createHttpClient({ baseUrl: '/api/agent' })),
+        () => (aguiMode ? createAguiClientLazy('/agui-ws') : createHttpClient({ baseUrl: '/api/agent' })),
         [aguiMode],
     );
     const [agentId, setAgentId] = useState<string>('default');
@@ -411,10 +403,11 @@ function Demo(): React.JSX.Element {
                 </div>
             </div>
             <p className="text-sm text-muted-foreground">
-                只依赖 @diy-agent/agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn（a2ui 是可选渲染扩展）；
-                安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。聊天渲染与主 app 同一份 chat-view（ChatViewSurface）：
-                流式文本、Markdown / a2ui 围栏、过程组、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能；
-                多 agent / 多会话隔离（右上角切 agent 与会话，threadId = <span className="font-mono">{threadId}</span>）。
+                只依赖 @diy-agent/agent-protocol / agent-runtime / agent-client / agent-ui / agent-ui-shadcn（a2ui
+                是可选渲染扩展）； 安全模式：store 可配（memory / file）、没有任务域、没有 sqlite。聊天渲染与主 app
+                同一份 chat-view（ChatViewSurface）： 流式文本、Markdown / a2ui
+                围栏、过程组、执行步骤明细、上下文占用与手动压缩、模型搜索表格与技能； 多 agent / 多会话隔离（右上角切
+                agent 与会话，threadId = <span className="font-mono">{threadId}</span>）。
             </p>
             <AgentProvider key={`${agentId}:${threadName}`} client={client} threadId={threadId} agentId={agentId}>
                 <ChatWorkspace />

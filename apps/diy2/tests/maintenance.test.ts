@@ -5,7 +5,14 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { createMaintenanceScheduler, type MaintenanceTaskDef } from '../server/maintenance';
+import {
+    createMaintenanceScheduler,
+    DEFAULT_BUSY_BUDGET_MS,
+    DEFAULT_DEFER_LIMIT,
+    DEFAULT_DEFER_MS,
+    DEFAULT_KEEP_RUNS,
+    type MaintenanceTaskDef,
+} from '../server/maintenance';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const silent = { info: () => undefined, warn: () => undefined };
@@ -25,7 +32,15 @@ describe('#136 系统维护任务调度器', () => {
                 return { summary: 'ok', stats: { n: 1 } };
             },
         };
-        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        const scheduler = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [task],
+            log: silent,
+        });
         await scheduler.start();
         // start 只排期：这一刻一次都没跑（listen 之后不会被清理按停）
         expect(calls).toBe(0);
@@ -70,12 +85,20 @@ describe('#136 系统维护任务调度器', () => {
                 return { summary: '已停止（部分完成）' };
             },
         };
-        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        const scheduler = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [task],
+            log: silent,
+        });
         await scheduler.start();
-        const started = scheduler.run('slow');
+        const started = scheduler.run('slow', 'manual');
         expect(started.running).toBe(true);
         expect(started.trigger).toBe('manual');
-        expect(() => scheduler.run('slow')).toThrow(/正在运行/);
+        expect(() => scheduler.run('slow', 'manual')).toThrow(/正在运行/);
         expect(scheduler.list()[0]?.progress).toBe('处理中…');
 
         scheduler.stopTask('slow');
@@ -97,16 +120,24 @@ describe('#136 系统维护任务调度器', () => {
             defaultIntervalHours: 24,
             run: async () => ({ summary: 'done' }),
         });
-        const first = createMaintenanceScheduler({ home, tasks: [makeTask()], log: silent, keepRuns: 2 });
+        const first = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            home,
+            tasks: [makeTask()],
+            log: silent,
+            keepRuns: 2,
+        });
         await first.start();
         const updated = await first.setConfig('t', { enabled: false, intervalHours: 6 });
         expect(updated.enabled).toBe(false);
         expect(updated.nextRunAt).toBeNull();
         expect(updated.intervalHours).toBe(6);
 
-        first.run('t');
+        first.run('t', 'manual');
         await sleep(20);
-        first.run('t');
+        first.run('t', 'manual');
         await sleep(20);
         expect(first.list()[0]?.recentRuns).toHaveLength(2);
         await sleep(40); // 等写盘链跑完
@@ -116,7 +147,15 @@ describe('#136 系统维护任务调度器', () => {
         };
         expect(raw.tasks['t']).toEqual({ enabled: false, intervalHours: 6 });
 
-        const second = createMaintenanceScheduler({ home, tasks: [makeTask()], log: silent, keepRuns: 2 });
+        const second = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            home,
+            tasks: [makeTask()],
+            log: silent,
+            keepRuns: 2,
+        });
         await second.start();
         const row = second.list()[0];
         expect(row?.enabled).toBe(false);
@@ -142,6 +181,8 @@ describe('#136 系统维护任务调度器', () => {
             },
         };
         const scheduler = createMaintenanceScheduler({
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
             home,
             tasks: [task],
             log: silent,
@@ -174,6 +215,8 @@ describe('#136 系统维护任务调度器', () => {
             },
         };
         const scheduler = createMaintenanceScheduler({
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            keepRuns: DEFAULT_KEEP_RUNS,
             home,
             tasks: [task],
             log: silent,
@@ -182,7 +225,7 @@ describe('#136 系统维护任务调度器', () => {
             busyBudgetMs: 25,
         });
         await scheduler.start();
-        scheduler.run('p');
+        scheduler.run('p', 'manual');
         await sleep(120);
         const row = scheduler.list()[0];
         expect(row?.lastRun?.status).toBe('ok');
@@ -209,7 +252,15 @@ describe('#136 系统维护任务调度器', () => {
                 return { summary: 'ok' };
             },
         };
-        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        const scheduler = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [task],
+            log: silent,
+        });
         await scheduler.start();
         const before = scheduler.list()[0];
         expect(before?.params.map((p) => [p.key, p.label, p.unit, p.value, p.default])).toEqual([
@@ -218,7 +269,7 @@ describe('#136 系统维护任务调度器', () => {
         ]);
         const updated = await scheduler.setConfig('p1', { params: { keepDays: 3 } });
         expect(updated.params.find((p) => p.key === 'keepDays')?.value).toBe(3);
-        scheduler.run('p1');
+        scheduler.run('p1', 'manual');
         await sleep(20);
         expect(seen).toEqual({ keepDays: 3, budgetGB: 5 });
         scheduler.stop();
@@ -235,10 +286,20 @@ describe('#136 系统维护任务调度器', () => {
             params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: 7, min: 1 }],
             run: async () => ({ summary: 'ok' }),
         };
-        const scheduler = createMaintenanceScheduler({ home, tasks: [task], log: silent });
+        const scheduler = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [task],
+            log: silent,
+        });
         await scheduler.start();
         await expect(scheduler.setConfig('p2', { enabled: true, params: { nope: 1 } })).rejects.toThrow(/没有参数/);
-        await expect(scheduler.setConfig('p2', { enabled: true, params: { keepDays: 0 } })).rejects.toThrow(/不能小于 1/);
+        await expect(scheduler.setConfig('p2', { enabled: true, params: { keepDays: 0 } })).rejects.toThrow(
+            /不能小于 1/,
+        );
         await expect(scheduler.setConfig('p2', { params: { keepDays: Number.NaN } })).rejects.toThrow(/必须是数字/);
         const row = scheduler.list()[0];
         expect(row?.enabled).toBe(false); // 校验失败不把开关改一半
@@ -257,7 +318,15 @@ describe('#136 系统维护任务调度器', () => {
             params: [{ key: 'keepDays', label: '保留天数', unit: '天', default: 7, min: 1 }],
             run: async () => ({ summary: 'ok' }),
         });
-        const first = createMaintenanceScheduler({ home, tasks: [make()], log: silent });
+        const first = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [make()],
+            log: silent,
+        });
         await first.start();
         await first.setConfig('t', { params: { keepDays: 14 } });
         await sleep(40);
@@ -265,7 +334,15 @@ describe('#136 系统维护任务调度器', () => {
             tasks: Record<string, { params?: Record<string, number> }>;
         };
         expect(raw.tasks['t']?.params).toEqual({ keepDays: 14 });
-        const second = createMaintenanceScheduler({ home, tasks: [make()], log: silent });
+        const second = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks: [make()],
+            log: silent,
+        });
         await second.start();
         expect(second.list()[0]?.params[0]?.value).toBe(14);
         second.stop();
@@ -298,7 +375,15 @@ describe('#136 系统维护任务调度器', () => {
                 run: async () => ({ summary: 'ok' }),
             },
         ];
-        const scheduler = createMaintenanceScheduler({ home, tasks, log: silent });
+        const scheduler = createMaintenanceScheduler({
+            deferMs: DEFAULT_DEFER_MS,
+            deferLimit: DEFAULT_DEFER_LIMIT,
+            busyBudgetMs: DEFAULT_BUSY_BUDGET_MS,
+            keepRuns: DEFAULT_KEEP_RUNS,
+            home,
+            tasks,
+            log: silent,
+        });
         await scheduler.start();
         expect(scheduler.list()[0]?.doc).toEqual(doc);
         expect(scheduler.list()[1]?.doc).toBeNull();

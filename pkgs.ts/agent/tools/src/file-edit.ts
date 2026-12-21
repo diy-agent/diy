@@ -24,7 +24,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { FileWriteError, resolveWritePath, type FileWriteErrorCode } from './file-write.js';
-import { generateUnifiedPatch } from './unified-diff.js';
+import { DEFAULT_PATCH_CONTEXT, generateUnifiedPatch } from './unified-diff.js';
 
 export type EditErrorCode =
     | 'fs/empty-edits'
@@ -142,7 +142,7 @@ interface Match {
 }
 
 /** 找出 target 在 content 里的全部（非重叠）命中，最多 limit 个。 */
-function findMatches(content: string, target: string, limit = Number.POSITIVE_INFINITY): Match[] {
+function findMatches(content: string, target: string, limit: number): Match[] {
     const out: Match[] = [];
     if (target === '') return out;
     let from = 0;
@@ -273,7 +273,7 @@ function applyOne(content: string, edit: EditOp, index: number): { content: stri
                     `请给出更长的上下文，或显式传 replaceAll: true`,
             );
         }
-        const matches = edit.replaceAll ? findMatches(content, oldText) : exact.slice(0, 1);
+        const matches = edit.replaceAll ? findMatches(content, oldText, Number.POSITIVE_INFINITY) : exact.slice(0, 1);
         return {
             content: applyReplacements(content, matches, newText),
             note: { index, usedNormalized: false, replaced: matches.length },
@@ -294,11 +294,11 @@ function applyOne(content: string, edit: EditOp, index: number): { content: stri
     if (fuzzy.length > 1 && !edit.replaceAll) {
         fail(
             'fs/ambiguous-match',
-            `edits[${index}].oldText 归一后出现 ${findMatches(base, target).length} 次，无法确定替换哪一处；` +
+            `edits[${index}].oldText 归一后出现 ${findMatches(base, target, Number.POSITIVE_INFINITY).length} 次，无法确定替换哪一处；` +
                 `请给出更长的上下文，或显式传 replaceAll: true`,
         );
     }
-    const matches = edit.replaceAll ? findMatches(base, target) : fuzzy.slice(0, 1);
+    const matches = edit.replaceAll ? findMatches(base, target, Number.POSITIVE_INFINITY) : fuzzy.slice(0, 1);
     return {
         content: preserveUnchangedLines(content, base, matches, newText),
         note: { index, usedNormalized: true, replaced: matches.length },
@@ -306,7 +306,7 @@ function applyOne(content: string, edit: EditOp, index: number): { content: stri
 }
 
 function countMatches(content: string, target: string): number {
-    return findMatches(content, target).length;
+    return findMatches(content, target, Number.POSITIVE_INFINITY).length;
 }
 
 /**
@@ -467,7 +467,7 @@ export function editFile(
         written,
         result,
         ending,
-        patch: generateUnifiedPatch(label, before, result.content),
+        patch: generateUnifiedPatch(label, before, result.content, { context: DEFAULT_PATCH_CONTEXT }),
     };
 }
 

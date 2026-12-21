@@ -28,7 +28,7 @@ function stringLimitOf(maxBytes: number): number {
 }
 
 /** 截断文本并标出丢了多长（读日志的人要知道「不是全文」） */
-export function truncateText(value: string, max = DEFAULT_MAX_STRING): string {
+export function truncateText(value: string, max: number): string {
     if (value.length <= max) return value;
     return `${value.slice(0, max)}…(+${value.length - max} chars)`;
 }
@@ -230,11 +230,11 @@ export function splitException(attributes: Readonly<Record<string, unknown>>): {
 
 /** OTel `body` → 一行 msg（字符串直接用；对象有界化后 JSON，避免 `[object Object]`） */
 export function bodyToMessage(body: unknown): string {
-    if (typeof body === 'string') return truncateText(body);
+    if (typeof body === 'string') return truncateText(body, DEFAULT_MAX_STRING);
     if (body === undefined || body === null) return '';
     if (typeof body === 'number' || typeof body === 'boolean' || typeof body === 'bigint') return String(body);
     try {
-        return truncateText(JSON.stringify(sanitizeValue(body)));
+        return truncateText(JSON.stringify(sanitizeValue(body)), DEFAULT_MAX_STRING);
     } catch {
         return '[unserializable body]';
     }

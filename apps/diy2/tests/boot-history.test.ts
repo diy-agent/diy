@@ -21,6 +21,7 @@ import {
     parseBoots,
     readBoots,
     recordBoot,
+    STORM_WINDOW_MS,
     restartStats,
     stormOf,
 } from '../server/boot-history';
@@ -89,11 +90,12 @@ describe('stormOf', () => {
                 { at: now - 15_000, pid: 2 },
             ],
             now,
+            STORM_WINDOW_MS,
         );
         expect(stats.count).toBe(3);
         expect(stats.lastAt).toBe(now);
         expect(stats.avgUptimeMs).toBe(15_000);
-        expect(stormOf([], now).count).toBe(0);
+        expect(stormOf([], now, STORM_WINDOW_MS).count).toBe(0);
     });
 
     it('阈值与 health 用的是同一组常量（风暴门槛不许两处各写一份）', () => {
@@ -103,7 +105,7 @@ describe('stormOf', () => {
             at: now - (STORM_BAD_COUNT - index) * 21_000,
             pid: index,
         }));
-        expect(stormOf(boots, now).count).toBe(STORM_BAD_COUNT);
+        expect(stormOf(boots, now, STORM_WINDOW_MS).count).toBe(STORM_BAD_COUNT);
     });
 });
 

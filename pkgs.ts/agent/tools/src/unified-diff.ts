@@ -149,7 +149,7 @@ export function renderUnifiedHunks(ops: DiffOp[], context: number, fileLabel: st
 
 export interface PatchOptions {
     /** 上下文行数（缺省 3，同 git） */
-    context?: number;
+    context: number;
 }
 
 /**
@@ -160,13 +160,8 @@ export interface PatchOptions {
  * @param after 变更后全文（LF）
  * @returns 无差异时返回 ""
  */
-export function generateUnifiedPatch(
-    fileLabel: string,
-    before: string,
-    after: string,
-    opts: PatchOptions = {},
-): string {
+export function generateUnifiedPatch(fileLabel: string, before: string, after: string, opts: PatchOptions): string {
     if (before === after) return '';
     const ops = diffLines(splitDiffLines(before), splitDiffLines(after));
-    return renderUnifiedHunks(ops, opts.context ?? DEFAULT_PATCH_CONTEXT, fileLabel).join('\n');
+    return renderUnifiedHunks(ops, opts.context, fileLabel).join('\n');
 }

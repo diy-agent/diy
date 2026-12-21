@@ -131,18 +131,24 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 if (call !== 0) return sayAndStop('不该多跑');
                 const n = h.modelCalls.length;
                 if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
-                if (n === 2) return loopReport({ status: 'continue', summary: '发现 1 个问题', output: { verdict: 'fail', issues: ['缺测试'] } });
+                if (n === 2)
+                    return loopReport({
+                        status: 'continue',
+                        summary: '发现 1 个问题',
+                        output: { verdict: 'fail', issues: ['缺测试'] },
+                    });
                 if (n === 3) return loopReport({ status: 'continue', summary: '修复完成' });
-                if (n === 4) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 5) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 4)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 5)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
         const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
         expect(started.ok).toBe(true);
         await waitFor(
-            () =>
-                notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
         );
 
@@ -169,8 +175,12 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
         // 第二轮 prompt：notify 是机器事件 kind=loop，文本是复审话术（不是 chat 人话）
         const envelopes = envelopesOf(h.modelCalls[1]!);
-        const notify = envelopes.flatMap((p) => (Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : []));
-        expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【复审】'))).toBe(true);
+        const notify = envelopes.flatMap((p) =>
+            Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : [],
+        );
+        expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【复审】'))).toBe(
+            true,
+        );
 
         // 下一轮 prompt 里真的有 loop_report 工具（工具常驻，但开关由 vars.loop.enabled 控制）
         expect(JSON.stringify(h.modelCalls[0]!.doStreamCalls[0] ?? {})).toContain(LOOP_REPORT_TOOL);
@@ -210,8 +220,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                     ) as unknown as LanguageModelV3StreamResult;
                 }
                 if (n === 2) return loopReport({ status: 'continue', summary: '开发完成（重试后）' });
-                if (n === 3) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 4) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 3)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 4)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
@@ -332,11 +344,13 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         const notify = envelopes.flatMap((p) =>
             Array.isArray(p['notify']) ? (p['notify'] as Array<Record<string, unknown>>) : [],
         );
-        expect(notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【第 1 轮 · 开发】'))).toBe(true);
+        expect(
+            notify.some((item) => item['kind'] === 'loop' && String(item['text'] ?? '').includes('【第 1 轮 · 开发】')),
+        ).toBe(true);
         expect(JSON.stringify(restarted.modelCalls[0]!.doStreamCalls[0] ?? {})).toContain(LOOP_REPORT_TOOL);
 
         // 报告的 blocked 被受理 → 落 loop-end(blocked)
-        const restartedItems = h.store.itemsOf(h.spec.id);
+        const restartedItems = h.store.itemsOf(h.spec.id, 0);
         expect(
             restartedItems.some(
                 (item) => item.type === 'notice' && item.data.kind === 'loop-end' && item.data.outcome === 'blocked',
@@ -444,9 +458,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         );
         // 循环结束（blocked）= bot 自动退出 Loop 模式
         expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
-        expect(
-            h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'normal'),
-        ).toBe(true);
+        expect(h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'normal')).toBe(true);
     });
 
     it('01a277e6 复现：loop 轮在跑时排进 job-done 通知 → 各占各的 turn，loop_report 照常受理不悬空', async () => {
@@ -460,15 +472,12 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
                 if (n === 2) {
                     // 第 2 轮正在跑时，一条作业结束通知排进队列（它带着自己的新 turn）
-                    h.chat.notifyJobDone(
-                        { chatId: h.chat.id, botId: BOT_A.id },
-                        {
-                            taskUri: `task:data-1#${BOT_A.id}`,
-                            text: 'sha.sh check 结束（退出码 0）',
-                            notify: { kind: 'job-done', run: 'run-1', state: 'exited', exitCode: 0 },
-                            run: { id: 'run-1' },
-                        } as never,
-                    );
+                    h.chat.notifyJobDone({ chatId: h.chat.id, botId: BOT_A.id }, {
+                        taskUri: `task:data-1#${BOT_A.id}`,
+                        text: 'sha.sh check 结束（退出码 0）',
+                        notify: { kind: 'job-done', run: 'run-1', state: 'exited', exitCode: 0 },
+                        run: { id: 'run-1' },
+                    } as never);
                     return loopReport({
                         status: 'continue',
                         summary: '发现 1 个问题',
@@ -477,8 +486,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 }
                 if (n === 3) return sayAndStop('作业通知这轮说一句');
                 if (n === 4) return loopReport({ status: 'continue', summary: '修复完成' });
-                if (n === 5) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 6) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 5)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 6)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
@@ -535,9 +546,9 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(notices(h, 'loop-end').some((item) => item.data.outcome === 'exited')).toBe(true);
         // 已投出去的那一轮投递不会再挂着 pending；退出后不会再自己冒出新的一轮
         const first = notices(h, 'loop')[0]!;
-        expect(
-            h.store.listDeliveries(h.spec.id).some((d) => d.state === 'pending' && d.messageId === first.id),
-        ).toBe(false);
+        expect(h.store.listDeliveries(h.spec.id).some((d) => d.state === 'pending' && d.messageId === first.id)).toBe(
+            false,
+        );
     });
 
     it('Loop 模式选择工作模式（policyId）：选中记住、未知模式被拒、open 策略的 next 进下一轮指令', async () => {
@@ -582,8 +593,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
             mockStream: () => {
                 const n = h.modelCalls.length;
                 if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
-                if (n === 2) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 3) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 2)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 3)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
@@ -625,8 +638,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                     ]);
                 }
                 if (n === 2) return loopReport({ status: 'continue', summary: '开发完成' });
-                if (n === 3) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 4) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 3)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 4)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
@@ -681,9 +696,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         );
         expect(notices(h, 'loop')).toHaveLength(1);
         // 原消息留痕：作者是那个 bot（不是冒充人）、跨房间来源还在
-        const command = h
-            .items()
-            .find((item) => item.type === 'chat' && String(item.data.text) === '委派任务：实现 Y');
+        const command = h.items().find((item) => item.type === 'chat' && String(item.data.text) === '委派任务：实现 Y');
         expect(command?.author?.role).toBe('bot');
         expect(command?.origin).toMatchObject({ chatId: 'chat-parent', name: '上级房间' });
     });
@@ -759,8 +772,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                     }
                     return loopReport({ status: 'continue', summary: '开发完成' });
                 }
-                if (n === 2) return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
-                if (n === 3) return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
+                if (n === 2)
+                    return loopReport({ status: 'continue', summary: '复审通过', output: { verdict: 'pass' } });
+                if (n === 3)
+                    return loopReport({ status: 'continue', summary: '交付完成', output: { delivered: true } });
                 return sayAndStop('不该多跑');
             },
         });
@@ -770,14 +785,14 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
         release();
         await waitFor(
-            () =>
-                notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') &&
-                !h.chat.busy(),
+            () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             20_000,
         );
         // 旧循环被接管（exited），新循环 dev-review 跑完 3 轮（同一轮先当成第 1 轮）
         expect(notices(h, 'loop-end').some((item) => item.data.outcome === 'exited')).toBe(true);
-        const rounds = notices(h, 'loop').map((item) => (item.data.loop as { policyId?: string; round?: number }) ?? {});
+        const rounds = notices(h, 'loop').map(
+            (item) => (item.data.loop as { policyId?: string; round?: number }) ?? {},
+        );
         expect(rounds.filter((r) => r.policyId === 'dev-review').map((r) => r.round)).toEqual([1, 2, 3]);
         expect(h.modelCalls).toHaveLength(3);
         const step1Prompt = JSON.stringify(h.modelCalls[0]!.doStreamCalls[1] ?? {});

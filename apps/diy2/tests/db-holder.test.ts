@@ -40,7 +40,7 @@ describe('H3/H4 查不到与人话', () => {
     it('没人打开这个文件 ⇒ 空数组', () => {
         const file = join(dir, 'diy2.db');
         writeFileSync(file, '');
-        expect(dbHoldersOf(file)).toEqual([]);
+        expect(dbHoldersOf(file, process.pid)).toEqual([]);
     });
 
     it('describeDbHolders 说人话 / 没人占返回 undefined', () => {

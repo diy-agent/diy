@@ -10,11 +10,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
     awaitingText,
+    DELIVERY_QUIET_MS,
     deliveryNoteOf,
     doingText,
     elapsedText,
     idleNowOf,
     progressLineOf,
+    WAIT_QUIET_MS,
     waitTextOf,
     type BotProgress,
 } from '../src/progress';
@@ -144,21 +146,27 @@ describe('progress：显示文案', () => {
 
 describe('waitTextOf —— 待答提问等了多久', () => {
     it('按服务端提问时刻算（刷新页面也照样说「已等 27m」）', () => {
-        expect(waitTextOf(1_000_000 - 27 * 60_000, 1_000_000)).toBe('已等 27m00s');
+        expect(waitTextOf(1_000_000 - 27 * 60_000, 1_000_000, WAIT_QUIET_MS)).toBe('已等 27m00s');
     });
 
     it('刚发出几秒不说（噪音），缺时刻也不说', () => {
-        expect(waitTextOf(1_000_000 - 1_500, 1_000_000)).toBe('');
-        expect(waitTextOf(undefined, 1_000_000)).toBe('');
+        expect(waitTextOf(1_000_000 - 1_500, 1_000_000, WAIT_QUIET_MS)).toBe('');
+        expect(waitTextOf(undefined, 1_000_000, WAIT_QUIET_MS)).toBe('');
     });
 
     it('时钟漂移（at 在未来）不显示负数', () => {
-        expect(waitTextOf(1_000_000 + 60_000, 1_000_000)).toBe('');
+        expect(waitTextOf(1_000_000 + 60_000, 1_000_000, WAIT_QUIET_MS)).toBe('');
     });
 });
 
 describe('deliveryNoteOf —— 「发了没人理」的唯一可见信号', () => {
-    const base = { state: 'pending' as const, updatedAt: 1_000_000 - 26 * 60_000, live: false, now: 1_000_000 };
+    const base = {
+        state: 'pending' as const,
+        updatedAt: 1_000_000 - 26 * 60_000,
+        live: false,
+        now: 1_000_000,
+        quietMs: DELIVERY_QUIET_MS,
+    };
 
     it('还没轮到：说「等着」+ 多久', () => {
         expect(deliveryNoteOf(base)).toBe('等着 26m00s');

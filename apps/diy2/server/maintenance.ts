@@ -156,14 +156,14 @@ export interface MaintenanceSchedulerOptions {
     readonly isBusy?: () => boolean;
     readonly now?: () => number;
     readonly log?: MaintenanceLog;
-    /** 定时触发撞上「忙」时每次延后多久（毫秒，缺省 15s） */
-    readonly deferMs?: number;
-    /** 最多让路几次（之后仍分批跑；缺省 3） */
-    readonly deferLimit?: number;
-    /** 单次运行里 pause() 因「忙」等待的总预算（毫秒，缺省 20s） */
-    readonly busyBudgetMs?: number;
-    /** 每任务保留多少条运行记录（缺省 20） */
-    readonly keepRuns?: number;
+    /** 定时触发撞上「忙」时每次延后多久（毫秒，调用方给 15s） */
+    readonly deferMs: number;
+    /** 最多让路几次（之后仍分批跑；调用方给 3） */
+    readonly deferLimit: number;
+    /** 单次运行里 pause() 因「忙」等待的总预算（毫秒，调用方给 20s） */
+    readonly busyBudgetMs: number;
+    /** 每任务保留多少条运行记录（调用方给 20） */
+    readonly keepRuns: number;
 }
 
 export interface MaintenanceScheduler {
@@ -173,7 +173,7 @@ export interface MaintenanceScheduler {
     stop(): void;
     list(): MaintenanceTaskRow[];
     /** 手动触发（异步执行，立即返回启动后的快照）；正在跑时抛错 */
-    run(id: string, trigger?: MaintenanceTrigger): MaintenanceTaskRow;
+    run(id: string, trigger: MaintenanceTrigger): MaintenanceTaskRow;
     /** 停止正在跑的任务（发取消信号；快照的 running 要等任务在分片边界收手后才变 false） */
     stopTask(id: string): MaintenanceTaskRow;
     /** 改开关 / 周期（写盘）；正在跑的那一次不受影响 */
@@ -181,10 +181,10 @@ export interface MaintenanceScheduler {
 }
 
 const DEFAULT_INITIAL_DELAY_MS = 60_000;
-const DEFAULT_DEFER_MS = 15_000;
-const DEFAULT_DEFER_LIMIT = 3;
-const DEFAULT_BUSY_BUDGET_MS = 20_000;
-const DEFAULT_KEEP_RUNS = 20;
+export const DEFAULT_DEFER_MS = 15_000;
+export const DEFAULT_DEFER_LIMIT = 3;
+export const DEFAULT_BUSY_BUDGET_MS = 20_000;
+export const DEFAULT_KEEP_RUNS = 20;
 
 interface LiveRun {
     readonly id: string;
@@ -232,10 +232,10 @@ const intervalMsOf = (hours: number): number => Math.max(1000, Math.round(hours 
 export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions): MaintenanceScheduler {
     const now = options.now ?? (() => Date.now());
     const isBusy = options.isBusy ?? (() => false);
-    const deferMs = Math.max(1, options.deferMs ?? DEFAULT_DEFER_MS);
-    const deferLimit = Math.max(0, options.deferLimit ?? DEFAULT_DEFER_LIMIT);
-    const busyBudgetMs = Math.max(0, options.busyBudgetMs ?? DEFAULT_BUSY_BUDGET_MS);
-    const keepRuns = Math.max(1, options.keepRuns ?? DEFAULT_KEEP_RUNS);
+    const deferMs = Math.max(1, options.deferMs);
+    const deferLimit = Math.max(0, options.deferLimit);
+    const busyBudgetMs = Math.max(0, options.busyBudgetMs);
+    const keepRuns = Math.max(1, options.keepRuns);
     const log: MaintenanceLog = options.log ?? { info: () => undefined, warn: () => undefined };
 
     const configFile = join(options.home, 'maintenance.json');
@@ -276,7 +276,9 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
             tasks[state.def.id] = {
                 enabled: state.enabled,
                 intervalHours: state.intervalHours,
-                ...(state.def.params !== undefined && state.def.params.length > 0 ? { params: { ...state.params } } : {}),
+                ...(state.def.params !== undefined && state.def.params.length > 0
+                    ? { params: { ...state.params } }
+                    : {}),
             };
         }
         enqueueWrite(configFile, `${JSON.stringify({ tasks }, null, 2)}\n`);
@@ -334,7 +336,8 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
 
     const stateOf = (id: string): TaskState => {
         const state = states.get(id);
-        if (state === undefined) throw new Error(`没有这个维护任务：${id}`, { cause: { code: 'maintenance/unknown-task' } });
+        if (state === undefined)
+            throw new Error(`没有这个维护任务：${id}`, { cause: { code: 'maintenance/unknown-task' } });
         return state;
     };
 
@@ -413,9 +416,17 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
                         ...(stats === undefined ? {} : stats),
                     });
                 } else if (status === 'cancelled') {
-                    log.info(`维护任务已停止：${state.def.title}`, { id: state.def.id, durationMs: record.durationMs, summary });
+                    log.info(`维护任务已停止：${state.def.title}`, {
+                        id: state.def.id,
+                        durationMs: record.durationMs,
+                        summary,
+                    });
                 } else {
-                    log.warn(`维护任务失败：${state.def.title}`, { id: state.def.id, durationMs: record.durationMs, error: summary });
+                    log.warn(`维护任务失败：${state.def.title}`, {
+                        id: state.def.id,
+                        durationMs: record.durationMs,
+                        error: summary,
+                    });
                 }
             }
         })();
@@ -462,7 +473,11 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
                     const state = states.get(id);
                     if (state === undefined || cfg === null || typeof cfg !== 'object') continue;
                     if (typeof cfg.enabled === 'boolean') state.enabled = cfg.enabled;
-                    if (typeof cfg.intervalHours === 'number' && Number.isFinite(cfg.intervalHours) && cfg.intervalHours > 0) {
+                    if (
+                        typeof cfg.intervalHours === 'number' &&
+                        Number.isFinite(cfg.intervalHours) &&
+                        cfg.intervalHours > 0
+                    ) {
                         state.intervalHours = Math.round(cfg.intervalHours * 100) / 100;
                     }
                     // 参数值：只认声明过的键，越界 / 非数字忽略（坏配置回到缺省）
@@ -507,7 +522,7 @@ export function createMaintenanceScheduler(options: MaintenanceSchedulerOptions)
         list(): MaintenanceTaskRow[] {
             return [...states.values()].map(rowOf);
         },
-        run(id: string, trigger: MaintenanceTrigger = 'manual'): MaintenanceTaskRow {
+        run(id: string, trigger: MaintenanceTrigger): MaintenanceTaskRow {
             const state = stateOf(id);
             startRun(state, trigger);
             return rowOf(state);

@@ -17,7 +17,14 @@
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
-import { isProdHome, resolveConfig, samePath, type ConfigOverrides, type Diy2Config } from '../../server/config';
+import {
+    APP_ID,
+    isProdHome,
+    resolveConfig,
+    samePath,
+    type ConfigOverrides,
+    type Diy2Config,
+} from '../../server/config';
 import { readAppRecords, registryDir, type InstanceRecord } from '../../server/registry';
 import { probeMine } from '../../server/probe';
 import { configShape, toOverrides, type ConfigOptions } from './options';
@@ -129,10 +136,10 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
 
     return {
         instance: {
-            list: async () => ({ instances: (await readAppRecords(dir)).map(rowOf) }),
+            list: async () => ({ instances: (await readAppRecords(dir, APP_ID)).map(rowOf) }),
             stop: async ({ input }) => {
                 const config = await configOf(moduleDir, input);
-                const records = (await readAppRecords(dir)).filter((rec) => {
+                const records = (await readAppRecords(dir, APP_ID)).filter((rec) => {
                     if (input.all === true) return true;
                     if (input.worktree !== undefined) {
                         return rec.worktree !== null && samePath(rec.worktree, input.worktree);

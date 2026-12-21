@@ -134,12 +134,12 @@ export function createTextLoopPolicy(def: TextLoopDef): LoopPolicy<OpenLoopState
     };
 }
 
-export function createOpenLoopPolicy(maxRounds = OPEN_LOOP_MAX_ROUNDS): LoopPolicy<OpenLoopState> {
+export function createOpenLoopPolicy(maxRounds: number): LoopPolicy<OpenLoopState> {
     return createTextLoopPolicy({ id: 'open', text: OPEN_LOOP_HINT, maxRounds });
 }
 
 /** 默认开放循环策略（Loop 模式用） */
-export const openLoopPolicy = createOpenLoopPolicy();
+export const openLoopPolicy = createOpenLoopPolicy(OPEN_LOOP_MAX_ROUNDS);
 
 /** 供测试直接看「一轮报告」的决策，不额外开接口 */
 export type OpenLoopResult = LoopResult;

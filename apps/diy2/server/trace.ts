@@ -42,10 +42,16 @@ import { join } from 'node:path';
 import { otlpExportsOf, type OtlpAuthSource } from './otlp';
 import { CONTENT_ATTRIBUTE_KEYS, contentPolicySpanExporter } from './content-policy';
 import { redactingSpanExporter } from './redact';
-import { ringSpanProcessor, SpanRing } from './span-ring';
+import { DEFAULT_CAPACITY, DEFAULT_MAX_ATTRS_BYTES, ringSpanProcessor, SpanRing } from './span-ring';
 import { sampledSpanExporter } from './sample-gate';
-import { replaySpool, sendTraceBatch, spoolingSpanExporter } from './spool';
-import { ExportGuard, exportGuardOf, registerExportGuard } from './export-guard';
+import { DEFAULT_MAX_BATCHES, DEFAULT_MAX_BYTES, replaySpool, sendTraceBatch, spoolingSpanExporter } from './spool';
+import {
+    DEFAULT_COOLDOWN_MS,
+    DEFAULT_MAX_FAILURES,
+    ExportGuard,
+    exportGuardOf,
+    registerExportGuard,
+} from './export-guard';
 
 /** 生产环境缺省采样率（10% 够看分布；**只作用于外送与高频根 span**，见 `rootSamplerOf`） */
 const PROD_SAMPLE_RATE = 0.1;
@@ -127,7 +133,11 @@ export interface Tracing {
      * 为什么两个都要：`otlp` 已经进了启动行、`traces status` 与若干测试的断言；
      * 直接把它改成数组会波及一片。多出口是新增能力，加一个字段并行即可。
      */
-    readonly exports: readonly { readonly name: string; readonly endpoint: string; readonly authSource: OtlpAuthSource }[];
+    readonly exports: readonly {
+        readonly name: string;
+        readonly endpoint: string;
+        readonly authSource: OtlpAuthSource;
+    }[];
     /** 认证头从哪来（`env` / `home` / `none` / `invalid`）；`invalid` 时启动行要喊一声 */
     readonly authSource: OtlpAuthSource;
     /**
@@ -172,7 +182,7 @@ const DISABLED: Tracing = {
     exports: [],
     spoolDir: undefined,
     // 未装配时给一个空 ring（调用方不用到处判空；容量为 1、永远空）
-    recentSpans: new SpanRing({ capacity: 1 }),
+    recentSpans: new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 1 }),
     // 没装 provider ⇒ 没有 span 要收尾；自检也不该报警（没埋点不是故障）
     endOpenSpans: () => 0,
     probeOk: true,
@@ -305,9 +315,13 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 每条出口**各自**一个 BatchSpanProcessor + 各自一个 spool 目录 —— 这是「一个后端挂了
     // 不能拖累另一个」的关键：共用队列的话，一个后端卡住会把批次积压到所有人的队列里。
     const exports = otlpExportsOf({ home: opts.home, env, signal: 'traces' });
-    const exportLog = opts.log ?? ((level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => {
-        process.stderr.write(`[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`);
-    });
+    const exportLog =
+        opts.log ??
+        ((level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => {
+            process.stderr.write(
+                `[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`,
+            );
+        });
     // 外送要不要带正文：与「捕获」拆开（u47）—— 捕获永远开（本地要能看全文），
     // 外送仍按 `DIY2_OTEL_CONTENT` 的三级裁决。关着就在导出侧把正文属性剔掉。
     const stripContent = !contentCapturePlanOf(opts.envVars ?? process.env).enabled;
@@ -324,6 +338,8 @@ export function installTracing(opts: TracingOptions): Tracing {
         // 一个出口一个熔断器（##110）：永久拒绝（403 / 401）或连续失败 3 次 → 挂起，
         // 挂起期间不写 spool 不发、不再刷日志；服务处读注册表显示异常。
         const guard = new ExportGuard({
+            maxFailures: DEFAULT_MAX_FAILURES,
+            cooldownMs: DEFAULT_COOLDOWN_MS,
             home: opts.home,
             signal: 'traces',
             name: item.name,
@@ -340,6 +356,8 @@ export function installTracing(opts: TracingOptions): Tracing {
                     contentPolicySpanExporter(
                         redactingSpanExporter(
                             spoolingSpanExporter({
+                                maxBatches: DEFAULT_MAX_BATCHES,
+                                maxBytes: DEFAULT_MAX_BYTES,
                                 // 每个后端一个子目录：互不覆盖，补发也各补各的
                                 dir: join(opts.home, 'log', 'trace', 'spool', item.name),
                                 // 自己发（不用 `OTLPTraceExporter`）：实测它在端点连不上时会把
@@ -363,6 +381,8 @@ export function installTracing(opts: TracingOptions): Tracing {
     // 那些 RPC 自己也有 span，几分钟把 500 条灌满，把唯一想看的 turn/llm/tool 挤掉。
     // 那类 span 仍然进文件与外部后端（u9 的口径），只是不占「这一轮」的窗口。
     const spanRing = new SpanRing({
+        capacity: DEFAULT_CAPACITY,
+        maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES,
         keep: (span) => !String(span.name ?? '').startsWith('diy2.rpc'),
         // 正文不进内存环（u77）：环是「刚才跑了什么」的索引，正文按 turnId/seq 去正文仓取
         stripKeys: CONTENT_ATTRIBUTE_KEYS,

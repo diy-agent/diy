@@ -54,10 +54,10 @@ export interface ExportGuardOptions {
     readonly signal: ExportSignal;
     readonly name: string;
     readonly endpoint: string;
-    /** 暂态失败连续几次挂起（缺省 3） */
-    readonly maxFailures?: number;
-    /** 挂起多久后放一次试探（缺省 10 分钟） */
-    readonly cooldownMs?: number;
+    /** 暂态失败连续几次挂起（组合根传 3） */
+    readonly maxFailures: number;
+    /** 挂起多久后放一次试探（组合根传 10 分钟） */
+    readonly cooldownMs: number;
     /** 服务种类重要性（缺省 monitor：不通知用户） */
     readonly importance?: ExportImportance;
     /** 说一句人话（缺省静默；装配层传 boot 日志）。只在状态**迁移**（挂起 / 恢复）时喊 */
@@ -66,8 +66,8 @@ export interface ExportGuardOptions {
     readonly now?: () => number;
 }
 
-const DEFAULT_MAX_FAILURES = 3;
-const DEFAULT_COOLDOWN_MS = 10 * 60_000;
+export const DEFAULT_MAX_FAILURES = 3;
+export const DEFAULT_COOLDOWN_MS = 10 * 60_000;
 
 /** 一次失败的回执：调用方据此决定「这一批还要不要留着 / 要不要删」 */
 export interface FailureVerdict {
@@ -144,8 +144,8 @@ export class ExportGuard {
         this.signal = options.signal;
         this.name = options.name;
         this.endpoint = options.endpoint;
-        this.maxFailures = options.maxFailures ?? DEFAULT_MAX_FAILURES;
-        this.cooldownMs = options.cooldownMs ?? DEFAULT_COOLDOWN_MS;
+        this.maxFailures = options.maxFailures;
+        this.cooldownMs = options.cooldownMs;
         this.importance = options.importance ?? 'monitor';
         this.log = options.log ?? (() => undefined);
         this.now = options.now ?? Date.now;

@@ -35,7 +35,7 @@ import { isEnvelopeText, userEnvelope, type NotifyItem } from '@diy-agent/contex
 import { legacyUserPartsOf, renderParts as renderEnvelope } from './user-envelope';
 import { experimental_createSteering, type Experimental_Steering, type ModelMessage, type ToolSet } from 'ai';
 
-import { instructionsOf, runAgent, DEFAULT_MAX_STEPS, type RunOptions } from './agent';
+import { instructionsOf, runAgent, type RunOptions } from './agent';
 import { estimateMessagesTokens } from './context-guard';
 import { contextWithSpan, endChildSpan, startChildSpan, startTurnSpan } from './tracing';
 import type { Span } from '@opentelemetry/api';
@@ -45,8 +45,6 @@ import { capturePlanOf, fingerprint } from './llm-content';
 import type { RawRequestSink } from './raw-capture';
 import { friendlyError } from './errors';
 import {
-    BASE_BACKOFF_MS,
-    MAX_RETRIES,
     backoffMsOf,
     canRetry,
     retryCauseOf,
@@ -89,7 +87,7 @@ import {
 } from './progress';
 import { DEFAULT_STALL } from './stall-watchdog';
 import type { createOutputStore } from './output-store';
-import { Projector } from './projection';
+import { Projector, TOOL_STREAM_MAX_CHARS } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -386,7 +384,7 @@ export interface SessionDeps {
     /** 本轮输出上限（缺省按 modelKey 推，见 providers.ts `maxOutputTokensOf`） */
     maxOutputTokens?: number;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾，不算失败） */
-    maxSteps?: number;
+    maxSteps: number;
     /** 卡死看门狗的阈值（缺省 = `progressPolicyFromStall(DEFAULT_STALL)`）；测试可调小 */
     progressPolicy?: Partial<ProgressPolicy>;
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
@@ -398,13 +396,13 @@ export interface SessionDeps {
      * 名字留着 `stallRetryBackoffMs`：它历史上只管首包停摆，现在三类重试共用一套退避
      * （见 `retry-policy.ts`）—— 改名要动一堆测试，收益只是好听。
      */
-    stallRetryBackoffMs?: number;
+    stallRetryBackoffMs: number;
     /**
      * 一轮最多重试几次（缺省 `MAX_RETRIES` = 5）。测试用小数字验「用尽」那条路。
      *
      * 为什么不叫 `maxAttempts`：它**不含**第一次尝试 —— `5` 的意思就是用户说的「重试 5 次」。
      */
-    maxRetries?: number;
+    maxRetries: number;
     /**
      * 把附件 ref 读成字节（宿主注入：diy2 读 `<home>/blobs`，测试用内存表）。
      *
@@ -718,7 +716,7 @@ export class TurnEngine {
     }
 
     /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变）；`purpose='estimate'` = 纯读不消费 */
-    private systemContextOf(purpose: 'estimate' | 'request' = 'request'): string | undefined {
+    private systemContextOf(purpose: 'estimate' | 'request'): string | undefined {
         const ctx = this.deps.systemContext;
         if (ctx === undefined) return undefined;
         const text = typeof ctx === 'function' ? ctx(purpose) : ctx;
@@ -866,7 +864,11 @@ export class TurnEngine {
         // 没有 turnId 的事件到不了任何一条轮次下，硬发一个空 turnId 只会在界面状态里
         // 造出一条无主的轮（`\u0000<botId>` 键），永远不消失。
         if (active === null) {
-            this.visionCalls.push({ modelKey: key, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
+            this.visionCalls.push({
+                modelKey: key,
+                usage,
+                ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
+            });
             return;
         }
         this.visionCalls.push({ modelKey: key, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
@@ -882,9 +884,7 @@ export class TurnEngine {
             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
             // 耗时 / 收尾原因：执行 / debug 表的「总耗时」「结束」列（2026-12-19 用户：看图请求没有耗时？）
             ...(meta?.durationMs === undefined ? {} : { durationMs: meta.durationMs }),
-            ...(meta?.finishReason === undefined
-                ? {}
-                : { finishReason: meta.finishReason, status: 'ok' as const }),
+            ...(meta?.finishReason === undefined ? {} : { finishReason: meta.finishReason, status: 'ok' as const }),
             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
         });
         this.emit({
@@ -1113,9 +1113,7 @@ export class TurnEngine {
         } else {
             // 找回记忆：折叠本身不调 LLM，但压完立刻叫醒 bot 自查（多步轮）——
             // 保留轮次（缓存失效） + 自查多步预估值（日志案例，见下方 SELFCHECK_SAMPLE_*）
-            const instructionTokens = estimateTokensOf(
-                selfcheckInstruction(keepTurns, 0, 'manual', this.deps.chatId),
-            );
+            const instructionTokens = estimateTokensOf(selfcheckInstruction(keepTurns, 0, 'manual', this.deps.chatId));
             nextTokens = compressedContextTokens + instructionTokens;
             compressTokens = retainedTokens + SELFCHECK_SAMPLE_INPUT_TOKENS;
         }
@@ -1351,8 +1349,7 @@ export class TurnEngine {
         alreadyInContext?: boolean;
     }): Promise<void> {
         const kind = input.kind ?? 'human';
-        const alreadyInContext =
-            input.alreadyInContext ?? this.hasInContext(this.deps.chatId, input.entry?.seq);
+        const alreadyInContext = input.alreadyInContext ?? this.hasInContext(this.deps.chatId, input.entry?.seq);
         const { promise, resolve } = withResolve();
         /*
          * 信封的**结构来源**：有公共条目就以条目为准。
@@ -1365,13 +1362,12 @@ export class TurnEngine {
             (input.entry === undefined ? null : envelopePartsOf(input.entry, this.deps.bot.id)) ??
             envelopeOf({
                 text: input.text,
-                author:
-                    input.author ?? {
-                        id: kind === 'system' ? 'agent:system' : 'human',
-                        name: kind === 'system' ? 'system' : 'human',
-                        color: '',
-                        role: kind === 'system' ? 'system' : 'human',
-                    },
+                author: input.author ?? {
+                    id: kind === 'system' ? 'agent:system' : 'human',
+                    name: kind === 'system' ? 'system' : 'human',
+                    color: '',
+                    role: kind === 'system' ? 'system' : 'human',
+                },
                 notify: input.notify,
                 origin: input.origin,
             });
@@ -1660,6 +1656,7 @@ export class TurnEngine {
         this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
         // 错误条目带上本轮实际用的模型：403 / 无订阅这类失败，事后只能从 log 里翻
         const projector = new Projector(this.authorOf(), turn.turn, {
+            streamOutputMaxChars: TOOL_STREAM_MAX_CHARS,
             modelKey: this.modelKey,
             ...(this.deps.chatId === undefined ? {} : { chatId: this.deps.chatId }),
             ...(this.deps.output === undefined ? {} : { output: this.deps.output }),
@@ -1700,7 +1697,7 @@ export class TurnEngine {
             // 永久时间线，于是“61 秒还没吐第一个字”“压缩已经 5 分钟没回”一天天堆着；
             // 现在这些只活在这一刻的档位里（`stage`），真出事由 endItems 给一条结论。
             const fact = watch.fact();
-            const stage = fact === undefined ? null : broadcast.shouldSend(fact);
+            const stage = fact === undefined ? null : broadcast.shouldSend(fact, Date.now());
             if (fact !== undefined && stage !== null) {
                 this.emit({
                     type: 'progress',
@@ -1829,7 +1826,7 @@ export class TurnEngine {
             inputTokens: estimateTokens([...this.transcript, ...this.pending, ...userEntries]),
         });
         const maxOutputTokens = outputBudget.maxOutputTokens;
-        const maxSteps = this.deps.maxSteps ?? DEFAULT_MAX_STEPS;
+        const maxSteps = this.deps.maxSteps;
         /**
          * 重试预算与记录 —— **一套**，不分原因各算一份（2026-12-06 用户裁）。
          *
@@ -1840,12 +1837,12 @@ export class TurnEngine {
          * `retryLog` 记每一次（落进 `turn.end` 的 `retries`）：结算行说「重试 2 次」、
          * 失败卡把每次的原因列出来 —— 两处读的是同一份数据。
          */
-        const maxRetries = this.deps.maxRetries ?? MAX_RETRIES;
+        const maxRetries = this.deps.maxRetries;
         /** 已经重试过几次（**不含**第一次尝试） */
         let retriesUsed = 0;
         const retryLog: TurnRetry[] = [];
         /** 上一次退避等了多少（测试里用 0 跳过真等；生产按 `MAX_BACKOFF_MS` 封顶） */
-        const backoffBaseMs = this.deps.stallRetryBackoffMs ?? BASE_BACKOFF_MS;
+        const backoffBaseMs = this.deps.stallRetryBackoffMs;
         /** 本轮会不会再有下一次重试（收尾时写 `exhausted`：让界面知道要不要引导人点重试） */
         let retryExhausted = false;
         /** 这次重试是为了什么（`overflow` 要压缩，其余只退避） */
@@ -1940,7 +1937,7 @@ export class TurnEngine {
                 finished = false;
                 finishReason = undefined;
                 let retry = false;
-                const systemContextNow = this.systemContextOf();
+                const systemContextNow = this.systemContextOf('request');
                 for await (const event of run({
                     bot: this.deps.bot,
                     pricing: this.deps.pricing,
@@ -2004,7 +2001,9 @@ export class TurnEngine {
                             // 同一步由 SDK 追加的 steering 用户消息本身已是信封（renderParts 产出）
                             // —— 它们也要标 verbatim，否则重启后 legacy 升级会把它们再包一层 system:legacy。
                             ...(message === info?.contextDelta ||
-                            (message.role === 'user' && typeof message.content === 'string' && isEnvelopeText(message.content))
+                            (message.role === 'user' &&
+                                typeof message.content === 'string' &&
+                                isEnvelopeText(message.content))
                                 ? { verbatim: true }
                                 : {}),
                         }));
@@ -2158,9 +2157,9 @@ export class TurnEngine {
                             stallFact = {
                                 awaiting:
                                     event.stall.phase === 'tool'
-                                        ? (toolName === undefined || toolName === ''
-                                              ? 'tool'
-                                              : `tool:${toolName}`)
+                                        ? toolName === undefined || toolName === ''
+                                            ? 'tool'
+                                            : `tool:${toolName}`
                                         : 'model-stream',
                                 idleMs: event.stall.waitedMs,
                             };
@@ -2186,7 +2185,7 @@ export class TurnEngine {
                     }
                     // 推理也算「交过东西」：它已经流进 UI 了，重发会让同一段思考出现两遍
                     if (event.type === 'reasoning.delta') attemptEmitted = true;
-                    for (const item of projector.apply(event)) {
+                    for (const item of projector.apply(event, Date.now())) {
                         // 失败原文已经由 Projector 落成条目了（`run.failed` 那条）：
                         // 记下来，免得下面 `endItems` 再补一条一模一样的错误
                         if (item.type === 'error') errorReported = true;
@@ -2245,7 +2244,7 @@ export class TurnEngine {
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。
-            for (const item of projector.finalize()) this.emitItem(item);
+            for (const item of projector.finalize(Date.now())) this.emitItem(item);
 
             // 为什么结束：判定只在 end-reason.ts（session / 房间 / 测试 / lab 页共用一份）。
             const verdict = endReasonOf({
@@ -2628,7 +2627,7 @@ export class TurnEngine {
     private drainPending(): void {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
-        for (const entry of this.pending) this.bumpLogSeq((entry.chat ?? entry.room) ?? this.deps.chatId, entry.seq);
+        for (const entry of this.pending) this.bumpLogSeq(entry.chat ?? entry.room ?? this.deps.chatId, entry.seq);
         // 落 `bot_messages`（2026-12-12，u256）：**并进来的那一刻**才算「收到过」
         this.deps.journal?.recordIn?.(this.pending);
         this.transcript.push(...this.pending);

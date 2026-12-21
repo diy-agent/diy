@@ -73,7 +73,7 @@ function limitOf(value: unknown, fallback: number, name: string, { allowZero = t
 
 function resolveOptions(options: FileExporterOptions): ResolvedOptions {
     if (typeof options.dir !== 'string' || options.dir.trim() === '') {
-        throw new LogError('log/invalid-options', 'dir 必填（日志目录）');
+        throw new LogError('log/invalid-options', 'dir 必填（日志目录）', '');
     }
     const rotate: RotateOptions = options.rotate ?? {};
     return {
@@ -208,7 +208,7 @@ export class FileLogRecordExporter {
         if (this.closed) {
             resultCallback({
                 code: EXPORT_FAILED,
-                error: new LogError('log/export-after-shutdown', 'shutdown 之后不能再 export'),
+                error: new LogError('log/export-after-shutdown', 'shutdown 之后不能再 export', ''),
             });
             return;
         }
@@ -251,7 +251,7 @@ export class FileLogRecordExporter {
             this.prepared = true;
             if (this.options.maxDays > 0) {
                 // 清理失败不该挡住这一条日志：报一声，继续写
-                await pruneDays(this.options.dir, this.options.maxDays, day).catch((error: unknown) =>
+                await pruneDays(this.options.dir, this.options.maxDays, day, 'log').catch((error: unknown) =>
                     this.options.onError(error),
                 );
             }

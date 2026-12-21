@@ -30,9 +30,9 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
 
         const conclusions = h.chat.entries().filter((entry) => entry.kind === 'conclusion');
         expect(conclusions).toHaveLength(1);
-        const conclusion = conclusions[0] as Extract<typeof conclusions[number], { kind: 'conclusion' }>;
+        const conclusion = conclusions[0] as Extract<(typeof conclusions)[number], { kind: 'conclusion' }>;
 
-        const items = h.store.itemsOf(h.spec.id) as Item[];
+        const items = h.store.itemsOf(h.spec.id, 0) as Item[];
         const matched = items.filter(
             (item) => item.type === 'chat' && item.data.text === conclusion.text && item.scope === 'trace',
         );
@@ -46,7 +46,7 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
         const h = makeChat({ reply: () => '一段结论' });
         await h.chat.say({ text: '说点什么', author: HUMAN });
 
-        const items = h.store.itemsOf(h.spec.id) as Item[];
+        const items = h.store.itemsOf(h.spec.id, 0) as Item[];
         const conclusionItem = items.find((item) => item.id.startsWith('c-'));
         expect(conclusionItem).toBeDefined();
         // 有 author 就会被 chat-core/timeline 并进 bot 的回复段 → 同一段话显示两遍
@@ -60,13 +60,13 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
         const h = makeChat({ reply: () => '只该有一条' });
         await h.chat.say({ text: '第一次', author: HUMAN });
 
-        const items = h.store.itemsOf(h.spec.id) as Item[];
+        const items = h.store.itemsOf(h.spec.id, 0) as Item[];
         const first = items.filter((item) => item.id.startsWith('c-'));
         expect(first).toHaveLength(1);
 
         // 再跑一轮：新的 turnId ⇒ 新的结论条目（两条，各属于自己那轮）
         await h.chat.say({ text: '第二次', author: HUMAN });
-        const after = (h.store.itemsOf(h.spec.id) as Item[]).filter((item) => item.id.startsWith('c-'));
+        const after = (h.store.itemsOf(h.spec.id, 0) as Item[]).filter((item) => item.id.startsWith('c-'));
         expect(after).toHaveLength(2);
         // 两条的 id 不同（不同 turnId），不会互相覆盖
         expect(new Set(after.map((item) => item.id)).size).toBe(2);

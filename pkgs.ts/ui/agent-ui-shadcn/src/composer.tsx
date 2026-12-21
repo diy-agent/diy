@@ -19,11 +19,7 @@ import {
 } from '@diy-agent/agent-ui';
 import { InputGroup, InputGroupAddon, InputGroupButton, cn } from '@diy-agent/ui-shadcn';
 
-import {
-    AttachmentsRow,
-    useComposerAttachments,
-    type AttachmentUploader,
-} from './attachments';
+import { AttachmentsRow, useComposerAttachments, type AttachmentUploader } from './attachments';
 import { ComposerEditor, type ComposerEditorHandle } from './composer-editor';
 import { slashTriggerOf } from './slash-trigger';
 
@@ -47,7 +43,10 @@ export interface SlashMenuState {
 export function slashCandidatesOf(draft: string, skills: readonly AgentSkillInfo[]): SlashMenuState | undefined {
     const trigger = slashTriggerOf(draft);
     if (trigger === null) return undefined;
-    const tokens = trigger.query.toLowerCase().split(/\s+/).filter((part) => part !== '');
+    const tokens = trigger.query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((part) => part !== '');
     const items: SlashCandidate[] = [];
     for (const skill of skills) {
         const haystack = `skill ${skill.name} ${skill.desc}`.toLowerCase();
@@ -155,9 +154,7 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 if (matches.length === 0) return;
                 event.preventDefault();
-                setMentionActive((current) =>
-                    moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
-                );
+                setMentionActive((current) => moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length));
                 return;
             }
             if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
@@ -336,7 +333,7 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                                 type="button"
                                 onMouseDown={(event) => {
                                     event.preventDefault();
-                                    handleRef.current?.insertSkill(skill.name);
+                                    handleRef.current?.insertSkill(skill.name, 0);
                                     setPlusOpen(false);
                                     handleRef.current?.focus();
                                 }}

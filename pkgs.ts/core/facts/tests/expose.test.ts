@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    DEFAULT_EXPOSE,
     DEFAULT_FULL_BUDGET,
     bytesOf,
     checkExpose,
@@ -28,9 +29,9 @@ describe('bytesOf', () => {
 
 describe('exposeOf', () => {
     it('没声明的 subject 落 index（不是 full / none）', () => {
-        expect(exposeOf({}, 'app.port')).toBe('index');
-        expect(exposeOf({ 'app.port': 'full' }, 'app.port')).toBe('full');
-        expect(exposeOf({ 'app.port': 'full' }, 'dev.test')).toBe('index');
+        expect(exposeOf({}, 'app.port', DEFAULT_EXPOSE)).toBe('index');
+        expect(exposeOf({ 'app.port': 'full' }, 'app.port', DEFAULT_EXPOSE)).toBe('full');
+        expect(exposeOf({ 'app.port': 'full' }, 'dev.test', DEFAULT_EXPOSE)).toBe('index');
     });
 });
 

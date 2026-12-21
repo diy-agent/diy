@@ -9,7 +9,7 @@
 // undefined ⇒ 静默收口，不会误唤醒任何东西。
 
 import type { NotifyItem } from '@diy-agent/context/envelope';
-import { RunRegistry, type JobDoneEvent } from '@diy-agent/jobs/node';
+import { MAX_RUNS, RunRegistry, type JobDoneEvent } from '@diy-agent/jobs/node';
 
 import type { JobNotice } from '@diy-agent/protocol';
 
@@ -79,6 +79,7 @@ export interface ChatJobsHost {
  */
 export function createJobRegistry(host: ChatJobsHost): RunRegistry {
     return new RunRegistry({
+        maxRuns: MAX_RUNS,
         rootDir: host.rootDir,
         ...(host.onChange === undefined ? {} : { onChange: host.onChange }),
         notifier: (event) => {

@@ -51,13 +51,7 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
-import {
-    pageFor,
-    settingsPage,
-    statusPage,
-    usagePage,
-    wbViews,
-} from './pages';
+import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
@@ -127,9 +121,7 @@ function ModelConfigBanner({ onConfigure }: { onConfigure?: () => void }) {
             {/* 出口必须在本应用内：发布产物没有仓库脚本（scripts/ 不随包发），
                 给用户指 `./scripts/…` 等于死路一条。设置页写 model.yaml / 拉快照都已支持。 */}
             <span className="wb-banner-hint">
-                {setup.configured
-                    ? '设置 → 模型 里拉一次目录快照'
-                    : '设置 → 模型 里填 provider 与 key（写到那份文件）'}
+                {setup.configured ? '设置 → 模型 里拉一次目录快照' : '设置 → 模型 里填 provider 与 key（写到那份文件）'}
             </span>
             {onConfigure === undefined ? null : (
                 <button className="wb-banner-action" onClick={onConfigure}>
@@ -312,7 +304,7 @@ function Host() {
     );
 
     // 收起后的样子是**窗口**的偏好（跨页共享）；hook 在 window 里，壳只把它往下传
-    const [chrome, setChrome] = useChrome();
+    const [chrome, setChrome] = useChrome(localStorage);
 
     // 全局作业面板：标题栏那颗「作业 N」打开的。不挂在任何页里 —— 它要能在**没有房间**时也打开
     // （应用刚删完房间、或没人接的作业还在跑，正是需要看它的时候）
@@ -404,8 +396,6 @@ function Host() {
             </DialogsProvider>
         );
     }
-
-
 
     // 没有房间时**也要**有导航：新建第一个房间的入口就在左栏，把它藏起来等于没法开工
     if (!chat) {

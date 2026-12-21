@@ -208,11 +208,11 @@ export function $createMentionChipNode(kind: MentionKind, id: string, label: str
 /** 输入框对外暴露的编程接口（斜杠补全 / `+` 菜单 / 发送后清空都走它） */
 export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
-    insertSkill: (name: string, replaceTail?: number) => void;
+    insertSkill: (name: string, replaceTail: number) => void;
     /** 插一个提及 chip（`[显示](mention:<type>:<id>)`，整块）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `@…` 查询长度 */
-    insertMention: (kind: MentionKind, id: string, label: string, replaceTail?: number) => void;
+    insertMention: (kind: MentionKind, id: string, label: string, replaceTail: number) => void;
     /** 插纯文本（不是 chip 的命令；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度） */
-    insertText: (text: string, replaceTail?: number) => void;
+    insertText: (text: string, replaceTail: number) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
     clear: () => void;
     focus: () => void;
@@ -259,7 +259,7 @@ function HandlePlugin({
     React.useEffect(() => {
         const readText = (): string => editor.getEditorState().read(() => $getRoot().getTextContent());
         const api: ComposerEditorHandle = {
-            insertSkill: (name: string, replaceTail = 0) => {
+            insertSkill: (name: string, replaceTail: number) => {
                 editor.update(() => {
                     const root = $getRoot();
                     // 只抹掉末尾正在敲的命令查询，前面已经写好的正文 / 已插入的 chip 都保留
@@ -271,7 +271,7 @@ function HandlePlugin({
                 });
                 editor.focus();
             },
-            insertMention: (kind: MentionKind, id: string, label: string, replaceTail = 0) => {
+            insertMention: (kind: MentionKind, id: string, label: string, replaceTail: number) => {
                 editor.update(() => {
                     const root = $getRoot();
                     $stripTail(replaceTail);
@@ -281,7 +281,7 @@ function HandlePlugin({
                 });
                 editor.focus();
             },
-            insertText: (text: string, replaceTail = 0) => {
+            insertText: (text: string, replaceTail: number) => {
                 editor.update(() => {
                     const root = $getRoot();
                     $stripTail(replaceTail);

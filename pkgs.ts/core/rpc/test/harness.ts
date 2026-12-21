@@ -51,7 +51,7 @@ export const httpHarness: TransportHarness = {
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
     const port = (srv.address() as { port: number }).port;
     const cli = new HttpClientBinding(`http://127.0.0.1:${port}`);
-    await cli.ready();
+    await cli.ready(3000);
     return {
       binding: httpRaw,
       client: cli,

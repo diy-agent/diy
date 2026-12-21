@@ -64,9 +64,7 @@ export interface RunStopStep {
     readonly toolCalls?: readonly { readonly toolName: string; readonly input?: unknown }[];
     readonly toolResults?: readonly { readonly toolName: string; readonly output?: unknown }[];
 }
-export type RunStopWhen = (context: {
-    readonly steps: readonly RunStopStep[];
-}) => boolean | PromiseLike<boolean>;
+export type RunStopWhen = (context: { readonly steps: readonly RunStopStep[] }) => boolean | PromiseLike<boolean>;
 
 export interface RunOptions {
     bot: Bot;
@@ -222,7 +220,7 @@ export interface RunOptions {
      * 一旦接上远程 / 后台 / 多端，一次工具循环就能跑到天亮。diy1 的口径是 200（
      * `local-agent.ts` 的分层缺省），这里对齐。
      */
-    maxSteps?: number;
+    maxSteps: number;
     /**
      * 额外停止条件（装配方注入；不传 = 只有 maxSteps 刹车）。返回 true 的那一步后模型循环停下；
      * 引擎据「是它让循环停的」把 finishReason `tool-calls` 归一为 `stop` —— 主动收尾不是
@@ -326,11 +324,7 @@ export function instructionsOf(opts: {
         tools: toolsSectionOf(opts.toolsHint),
         conventions: OUTPUT_CONVENTIONS,
     };
-    return [
-        Object.keys(head).length > 0 ? toYaml(head) : '',
-        toYaml(tail),
-        (opts.systemContext ?? '').trim(),
-    ]
+    return [Object.keys(head).length > 0 ? toYaml(head, 0) : '', toYaml(tail, 0), (opts.systemContext ?? '').trim()]
         .filter((part) => part !== '')
         .join('\n');
 }
@@ -428,7 +422,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 两处各算一遍虽然眼下幂等，但 env / provider 上限的规则一改就会漂成两种结果。
     // 只有直接调 `runAgent` 的调用方（测试、一次性跑）才在这里补算。
     const maxOutputTokens = options.maxOutputTokens ?? maxOutputTokensOf(options.modelKey);
-    const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+    const maxSteps = options.maxSteps;
 
     /**
      * 自家中止开关：把两条来路了接到同一个 signal —— 调用方（用户点停止）与看门狗（上游停摆）。
@@ -854,8 +848,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (perf.timeToFirstOutputMs !== undefined) {
                 llmSpan.setAttribute('diy2.llm.ttfb_ms', Math.round(perf.timeToFirstOutputMs));
             }
-            lastCallDurationMs =
-                perf.responseTimeMs === undefined ? undefined : Math.round(perf.responseTimeMs);
+            lastCallDurationMs = perf.responseTimeMs === undefined ? undefined : Math.round(perf.responseTimeMs);
             lastCallStatus = event.finishReason === 'error' ? 'error' : 'ok';
             lastCallFinishReason = event.finishReason;
             if (event.finishReason !== undefined) {
@@ -983,7 +976,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             if (options.onStepTranscript === undefined) return;
             // 工具输出已在**投递层**截过（`toModelOutput` → `tool-output.ts`）：这里拿到的
             // `step.response.messages` 就是模型实际收到的版本，不需要再裁开。
-            const contextDelta = injectedDelta === undefined ? undefined : { role: 'user' as const, content: injectedDelta };
+            const contextDelta =
+                injectedDelta === undefined ? undefined : { role: 'user' as const, content: injectedDelta };
             options.onStepTranscript(
                 [
                     ...(step.experimental_steeringMessages ?? []),

@@ -1,8 +1,8 @@
 // os-instance.ts — OS 策略单例（从 index.ts 抽出来，避免 process-sampler 反向依赖 index 成环）
 //
 // 规则不变：**全仓唯一**允许看 `process.platform` 的地方就是这里（原来在 index.ts）。
-import { createPosixOs } from './posix.js';
-import { createWin32Os } from './win32.js';
+import { createPosixOs, defaultPosixDeps } from './posix.js';
+import { createWin32Os, defaultWin32Deps } from './win32.js';
 import type { OsStrategy } from './types.js';
 
 /**
@@ -11,7 +11,7 @@ import type { OsStrategy } from './types.js';
  * `DIY_OS_STRATEGY=posix|win32` 只给 CI 冒烟 / 排障用：非法值**不崩**（模块初始化抛错会连
  * 配置 UI 都起不来），warn 后回落平台事实。
  */
-export function osKindOf(raw: string | undefined, platform: NodeJS.Platform = process.platform): 'posix' | 'win32' {
+export function osKindOf(raw: string | undefined, platform: NodeJS.Platform): 'posix' | 'win32' {
     if (raw === 'posix' || raw === 'win32') return raw;
     if (raw !== undefined && raw.trim() !== '') {
         console.warn(
@@ -22,4 +22,7 @@ export function osKindOf(raw: string | undefined, platform: NodeJS.Platform = pr
 }
 
 /** 本进程生效的 OS 策略（单例；无状态，可安全共享）。 */
-export const os: OsStrategy = osKindOf(process.env['DIY_OS_STRATEGY']) === 'win32' ? createWin32Os() : createPosixOs();
+export const os: OsStrategy =
+    osKindOf(process.env['DIY_OS_STRATEGY'], process.platform) === 'win32'
+        ? createWin32Os(defaultWin32Deps(process.env, Date.now))
+        : createPosixOs(defaultPosixDeps(process.platform));

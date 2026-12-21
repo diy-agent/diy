@@ -20,6 +20,7 @@ import { join, resolve, sep } from 'node:path';
 import { agentsChain } from '@diy-agent/agents-chain';
 import {
     createContextSession,
+    DEFAULT_PRESENTATION_STRATEGY,
     childPathOf,
     unitPaths,
     type ContextPath,
@@ -29,7 +30,7 @@ import {
     type MountLayer,
     type PresentationStrategy,
 } from '@diy-agent/context';
-import { foldKbIndex, deviceKbRoot, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
+import { foldKbIndex, deviceKbRoot, KB_INDEX_FOLD_MIN_GROUP, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
 import { localISOString } from '@diy-agent/time';
 import { guardProvider } from '@diy-agent/tools';
@@ -160,7 +161,7 @@ function kbProvider(cwd: string, deviceHome: string | undefined): ContextProvide
         // `showNames: 3` = 目录级 + 前 3 个文件名：只给「N 个文件」时 `app/tool.md` 这类标题
         // 根本不出现在 system 里，bot 不知道它存在就不会去 `diy2 facts brief app`（实测代价：
         // 「UI 类改动的打法」一条都没被用过）。3 个名字≈20 字节，比全列省、比零个有用。
-        const entries = foldKbIndex([...byPath.values()], { showNames: 3 });
+        const entries = foldKbIndex([...byPath.values()], { minGroup: KB_INDEX_FOLD_MIN_GROUP, showNames: 3 });
         if (entries.length === 0) return undefined;
         // map：目录/文件路径即 key（2026-12-16 用户裁）—— 新增一个目录就多一个 key、一个单元。
         return Object.fromEntries(entries.map((entry) => [entry.path, entry.desc]));
@@ -192,7 +193,7 @@ function ancestorDirs(from: string): string[] {
 }
 
 /** 递归收集 `*.md`（跳过 `.` 开头的目录；`depth` 限制层数） */
-function mdFiles(dir: string, depth = Number.POSITIVE_INFINITY): string[] {
+function mdFiles(dir: string, depth: number): string[] {
     const out: string[] = [];
     const walk = (at: string, left: number): void => {
         let names: string[];
@@ -262,7 +263,7 @@ function docsProvider(cwd: string): ContextProvider {
                 continue;
             }
             if (stat.isDirectory()) {
-                const files = mdFiles(full);
+                const files = mdFiles(full, Number.POSITIVE_INFINITY);
                 if (files.length === 0) continue;
                 let newest = '';
                 for (const file of files) {
@@ -328,7 +329,10 @@ function batchesProvider(get?: () => RequirementsContextSource): ContextProvider
 /**
  * `vars.requirements`（2026-12-16 收小）：只剩 count 汇总 + 提醒 hint；全量需求在 `batches` 里。
  */
-function requirementsSummaryProvider(get?: () => RequirementsContextSource, hint?: () => string | undefined): ContextProvider {
+function requirementsSummaryProvider(
+    get?: () => RequirementsContextSource,
+    hint?: () => string | undefined,
+): ContextProvider {
     return {
         key: 'requirements',
         provide: () => {
@@ -363,9 +367,7 @@ function selfProvider(get?: () => SelfValue | undefined): ContextProvider {
  *
  * 取数：任务房的 `data.dir` / `data.taskDir` 在创建时就快照好了（不跨聚合读）。
  */
-export function dirsOfChat(input: {
-    spec: ChatContextSpec;
-}): { project?: string; home?: string } {
+export function dirsOfChat(input: { spec: ChatContextSpec }): { project?: string; home?: string } {
     const read = (data: Record<string, unknown>, key: string): string => {
         const value = data[key];
         return typeof value === 'string' ? value.trim() : '';
@@ -668,6 +670,7 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
         providers: chatProviders(opts),
         schema: AssembleGlobalsSchema,
         units: chatRequirementsOf,
+        presentation: DEFAULT_PRESENTATION_STRATEGY,
         ...(opts.initialSnapshot === undefined ? {} : { initialSnapshot: opts.initialSnapshot }),
         ...(opts.initialSystem === undefined ? {} : { initialSystem: opts.initialSystem }),
         ...(opts.presentation === undefined ? {} : { presentation: opts.presentation }),

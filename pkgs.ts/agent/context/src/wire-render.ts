@@ -14,7 +14,7 @@
 // YAML 自己实现而不引 js-yaml：输出必须**逐字节可预测**（golden 测试拿它当基准），
 // 且 shared/ 要能进 renderer 包（零 node 依赖）。
 
-import { render as renderTemplate } from '@diy-agent/template';
+import { DEFAULT_MAX_DEPTH, render as renderTemplate } from '@diy-agent/template';
 import { getValue, hasValue, isPlainObject } from './tree.js';
 import { childPathOf, parsePath } from './path.js';
 import type { ContextPath, ContextTreeState } from './types.js';
@@ -284,7 +284,7 @@ function emitValue(v: unknown, indent: number, path: ContextPath, sink: EmitSink
 }
 
 /** 值 → YAML 文本（缩进 2 空格；空对象/空数组输出 `{}` / `[]`，与「该 path 没有值」区分） */
-export function toYaml(v: unknown, indent = 0): string {
+export function toYaml(v: unknown, indent: number): string {
     const sink: EmitSink = { lines: [], spans: new Map() };
     emitValue(v, indent, '', sink);
     return sink.lines.join('\n');
@@ -302,7 +302,7 @@ export function emitYamlTraced(v: unknown, embeds?: ReadonlyMap<string, EmbedSpe
  * `present` = 该 path 在值树里**确实有值**（undefined 视为无）——「没有值」与「值是 null /
  * 空对象」是两回事：前者不产出渲染单元（模板节点就是这种），后者要渲染成 `null` / `{}`。
  */
-export function leafPaths(values: unknown, base = '', present = true): ContextPath[] {
+export function leafPaths(values: unknown, base: string, present: boolean): ContextPath[] {
     if (!isPlainObject(values) || Object.keys(values).length === 0) {
         return present && base ? [base] : [];
     }
@@ -348,7 +348,7 @@ function subtreeAt(values: Record<string, unknown>, path: ContextPath): unknown 
 function buildView(state: ContextTreeState, node: unknown, path: string): unknown {
     const spec = state.renderers[path];
     if (spec?.renderer === 'template') {
-        return renderTemplate(spec.source, { globals: state.values });
+        return renderTemplate(spec.source, { globals: state.values }, { maxDepth: DEFAULT_MAX_DEPTH });
     }
     if (!isPlainObject(node)) return node;
     const out: Record<string, unknown> = {};
@@ -447,7 +447,7 @@ export function subsetOfDelta(state: ContextTreeState, paths: readonly ContextPa
 /** 渲染一组 path → YAML 文本（空则空串；path 先排序保证输出稳定） */
 export function renderPaths(state: ContextTreeState, paths: readonly ContextPath[]): string {
     if (paths.length === 0) return '';
-    return toYaml(composeSubset(state, [...paths].sort()));
+    return toYaml(composeSubset(state, [...paths].sort()), 0);
 }
 
 /**
@@ -495,14 +495,14 @@ export function renderPlaces(state: ContextTreeState, places: readonly ContextPa
 }
 
 /** 单节点预览（表格列用；多行折成单行） */
-export function previewOf(state: ContextTreeState, path: ContextPath, max = 72): string {
+export function previewOf(state: ContextTreeState, path: ContextPath, max: number): string {
     const spec = state.renderers[path];
     if (spec?.renderer === 'template') {
-        return oneLine(renderTemplate(spec.source, { globals: state.values }), max);
+        return oneLine(renderTemplate(spec.source, { globals: state.values }, { maxDepth: DEFAULT_MAX_DEPTH }), max);
     }
     const value = getValue(state, path);
     if (value === undefined) return '';
-    return oneLine(isPlainObject(value) || Array.isArray(value) ? toYaml(value) : String(value), max);
+    return oneLine(isPlainObject(value) || Array.isArray(value) ? toYaml(value, 0) : String(value), max);
 }
 
 /** 单行化（换行折成 ⏎，超长截断） */

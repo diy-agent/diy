@@ -328,7 +328,7 @@ export class DraftStore {
         this.refreshFlag(owner);
         this.emit();
         // 清空是"立即生效"的：不等防抖，避免切走时又把它写回来
-        void this.flush(owner);
+        void this.flush(owner, false);
     }
 
     /**
@@ -370,7 +370,7 @@ export class DraftStore {
         if (state.timer !== undefined) clearTimeout(state.timer);
         state.timer = setTimeout(() => {
             state.timer = undefined;
-            void this.flush(owner);
+            void this.flush(owner, false);
         }, this.debounceMs);
     }
 
@@ -383,12 +383,12 @@ export class DraftStore {
         );
         state.retryTimer = setTimeout(() => {
             state.retryTimer = undefined;
-            void this.flush(owner);
+            void this.flush(owner, false);
         }, delay);
     }
 
     /** 立即写（切房间 / 卸载 / pagehide 时调）；不传 owner = 全部 */
-    flush(owner?: string, _keepalive = false): Promise<void> {
+    flush(owner: string | undefined, _keepalive: boolean): Promise<void> {
         const owners = owner === undefined ? [...this.owners.keys()] : [owner];
         return Promise.all(owners.map((id) => this.flushOwner(id))).then(() => undefined);
     }

@@ -49,7 +49,7 @@ export const DEFAULT_FULL_BUDGET = 4000;
 /** subject → 档位（缺省档不出现在表里，读侧用 `exposeOf`） */
 export type ExposeMap = Readonly<Record<string, ExposeLevel>>;
 
-export function exposeOf(map: ExposeMap, subject: string, fallback: ExposeLevel = DEFAULT_EXPOSE): ExposeLevel {
+export function exposeOf(map: ExposeMap, subject: string, fallback: ExposeLevel): ExposeLevel {
     return map[subject] ?? fallback;
 }
 
@@ -141,8 +141,8 @@ export interface LeveledFact {
  * 实测事故（##5 第 8 轮）：项目库写了 `expose.yaml` 之后，**任务库那 4 条结论被一起
  * 降级**，从正文里静默消失。
  */
-export function checkExposeLeveled(items: readonly LeveledFact[], opts: { budget?: number } = {}): ExposeProblem[] {
-    const budget = opts.budget ?? DEFAULT_FULL_BUDGET;
+export function checkExposeLeveled(items: readonly LeveledFact[], opts: { budget: number }): ExposeProblem[] {
+    const budget = opts.budget;
     const acc = new Map<string, number>();
     for (const it of items) {
         if (it.level !== 'full' || !isUsable(it.fact)) continue;
@@ -171,8 +171,8 @@ export function checkExposeLeveled(items: readonly LeveledFact[], opts: { budget
  * "配置与预算脱节"的证据 —— 配额从"先到先得"换成"声明式 + 硬校验"后，
  * 超限必须有人在写的时候改主意，而不是等到某轮发现知识没带上。
  */
-export function checkExpose(facts: readonly Fact[], map: ExposeMap, opts: { budget?: number } = {}): ExposeProblem[] {
-    const budget = opts.budget ?? DEFAULT_FULL_BUDGET;
+export function checkExpose(facts: readonly Fact[], map: ExposeMap, opts: { budget: number }): ExposeProblem[] {
+    const budget = opts.budget;
     const weights = weightsOf(facts);
     const unknown = Object.keys(map).filter((s) => EXPOSE_LEVELS.every((l) => map[s] !== l));
     const problems: ExposeProblem[] = [];
@@ -185,7 +185,7 @@ export function checkExpose(facts: readonly Fact[], map: ExposeMap, opts: { budg
     void weights;
     problems.push(
         ...checkExposeLeveled(
-            facts.map((fact) => ({ fact, level: exposeOf(map, fact.subject) })),
+            facts.map((fact) => ({ fact, level: exposeOf(map, fact.subject, DEFAULT_EXPOSE) })),
             { budget },
         ),
     );

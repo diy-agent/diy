@@ -25,7 +25,7 @@ export type UsageSection = keyof typeof USAGE_SECTIONS;
 /** 缺省段（标题栏那颗按钮落在这里） */
 export const USAGE_ADDRESS = USAGE_SECTIONS.all.address;
 
-export function usageAddressOf(section: UsageSection = 'all'): NavAddress {
+export function usageAddressOf(section: UsageSection): NavAddress {
     return USAGE_SECTIONS[section].address;
 }
 

@@ -24,18 +24,34 @@ describe('调试产物的保留期（u243）', () => {
         );
         // 现在 = 2026-12-11 12:00；缺省保留 7 天 ⇒ 12-04 之前（含）都过期
         const now = new Date(2026, 11, 11, 12, 0, 0).getTime();
-        const result = await pruneDebugLogs({ home, now: () => now });
+        const result = await pruneDebugLogs({
+            keepMs: DEBUG_LOG_KEEP_DAYS * 24 * 60 * 60 * 1000,
+            home,
+            now: () => now,
+        });
 
         expect(result.removed).toBe(3);
-        expect(readdirSync(join(home, 'log', 'profile')).sort()).toEqual(['cpu-2026-12-10T10-00-00.000+0800.cpuprofile']);
-        expect(readdirSync(join(home, 'log', 'request')).sort()).toEqual(['2026-12-10.idx.jsonl', '2026-12-10.jsonl.zst']);
+        expect(readdirSync(join(home, 'log', 'profile')).sort()).toEqual([
+            'cpu-2026-12-10T10-00-00.000+0800.cpuprofile',
+        ]);
+        expect(readdirSync(join(home, 'log', 'request')).sort()).toEqual([
+            '2026-12-10.idx.jsonl',
+            '2026-12-10.jsonl.zst',
+        ]);
     });
 
     it('不认识的文件名一律不动（宁可留着，也不按猜的判据删）', async () => {
         const home = homeWith(['notes.txt', 'cpu-old.cpuprofile'], ['README.md', '2026-12-01.jsonl.zst']);
         const now = new Date(2026, 11, 11, 12, 0, 0).getTime();
-        const before = { profile: readdirSync(join(home, 'log', 'profile')).sort(), request: readdirSync(join(home, 'log', 'request')).sort() };
-        const result = await pruneDebugLogs({ home, now: () => now });
+        const before = {
+            profile: readdirSync(join(home, 'log', 'profile')).sort(),
+            request: readdirSync(join(home, 'log', 'request')).sort(),
+        };
+        const result = await pruneDebugLogs({
+            keepMs: DEBUG_LOG_KEEP_DAYS * 24 * 60 * 60 * 1000,
+            home,
+            now: () => now,
+        });
         expect(result.removed).toBe(1); // 只有 2026-12-01.jsonl.zst（认得出日期且过期）
         expect(readdirSync(join(home, 'log', 'profile')).sort()).toEqual(before.profile);
         expect(readdirSync(join(home, 'log', 'request'))).toEqual(['README.md']);
@@ -44,7 +60,10 @@ describe('调试产物的保留期（u243）', () => {
 
     it('目录不存在时安静返回 0，不抛', async () => {
         const home = mkdtempSync(join(tmpdir(), 'retention-empty-'));
-        expect(await pruneDebugLogs({ home })).toEqual({ removed: 0, bytes: 0 });
+        expect(await pruneDebugLogs({ keepMs: DEBUG_LOG_KEEP_DAYS * 24 * 60 * 60 * 1000, home })).toEqual({
+            removed: 0,
+            bytes: 0,
+        });
     });
 
     it('保留期可配（keepMs）', async () => {

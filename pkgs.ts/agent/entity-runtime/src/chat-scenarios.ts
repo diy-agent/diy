@@ -14,7 +14,7 @@
 // 看上去"能用"，真出事时才发现在比字符串。
 
 import { endItems, endReasonOf, adviceOf, publishable, type EndFacts } from '@diy-agent/agent';
-import { Projector } from '@diy-agent/agent';
+import { Projector, TOOL_STREAM_MAX_CHARS } from '@diy-agent/agent';
 import { factsOf, ItemLedger, type StopTurn } from './stop-scenarios';
 import type { AgentEvent, Author, Item, TurnEndReason } from '@diy-agent/agent';
 
@@ -73,16 +73,16 @@ export interface ChatReplay {
 
 /** 单轮重放：真 Projector 收事件 + 收尾，再补上判据要求的 notice/error（入账规则见 `ItemLedger`） */
 function replayTurn(turn: ChatTurn, index: number, events: AgentEvent[], ledger: ItemLedger): Item[] {
-    const projector = new Projector(turn.bot, index + 1);
+    const projector = new Projector(turn.bot, index + 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
     // `run.failed` 的原文 Projector 已经落过一条错误条目，收尾时别再补（同一句话不出现两次）
     let errorReported = false;
     for (const event of events) {
-        for (const item of projector.apply(event)) {
+        for (const item of projector.apply(event, Date.now())) {
             if (item.type === 'error') errorReported = true;
             ledger.emit(item);
         }
     }
-    for (const item of projector.finalize()) ledger.emit(item);
+    for (const item of projector.finalize(Date.now())) ledger.emit(item);
 
     const facts = factsOf(turn);
     const reason = endReasonOf(facts);
@@ -132,9 +132,10 @@ export function replayChat(scenario: ChatScenario): ChatReplay {
     const legacyLedger = new ItemLedger();
     let legacyCursor = 0;
     scenario.turns.forEach((turn, index) => {
-        const projector = new Projector(turn.bot, index + 1);
+        const projector = new Projector(turn.bot, index + 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         for (const event of turn.events) {
-            for (const item of projector.apply({ ...event, seq: (legacyCursor += 1) })) legacyLedger.emit(item);
+            for (const item of projector.apply({ ...event, seq: (legacyCursor += 1) }, Date.now()))
+                legacyLedger.emit(item);
         }
     });
 

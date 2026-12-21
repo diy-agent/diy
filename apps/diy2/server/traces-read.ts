@@ -10,7 +10,7 @@
 // 边界：只读 `<home>/content`（正文仓）与 `<home>/log/trace`（span 骨架），不写任何东西。
 
 import { dayOfEntry, listSteps, readBlob, readManifest, type SegmentRef } from './content-store';
-import { recentSpansFromDisk } from './trace-disk';
+import { DEFAULT_FILES, DEFAULT_MAX_BYTES, recentSpansFromDisk } from './trace-disk';
 import { readTurnContent, systemTextOf, type ContentReport } from './traces-content';
 
 /** 一轮怎么定位：给 turnId 最直接；只有房间时按「最近一轮」找 */
@@ -29,7 +29,7 @@ export interface TurnQuery {
 }
 
 /** 一次「按房间找轮次」的上限：再多也不是人一次看得完的 */
-const DEFAULT_TURNS = 5000;
+export const DEFAULT_TURNS = 5000;
 
 export interface TurnRef {
     readonly turnId: string;
@@ -43,8 +43,8 @@ export interface TurnRef {
  * 别在这儿假装有）。这也是「只有 chatId 时怎么找 turnId」的唯一低成本路子 ——
  * 不用翻会话库、不用先知道 turnId。
  */
-export function turnsOfChat(home: string, chatId: string, limit = DEFAULT_TURNS): TurnRef[] {
-    const { spans } = recentSpansFromDisk({ home, chatId, limit });
+export function turnsOfChat(home: string, chatId: string, limit: number): TurnRef[] {
+    const { spans } = recentSpansFromDisk({ files: DEFAULT_FILES, maxBytes: DEFAULT_MAX_BYTES, home, chatId, limit });
     const latest = new Map<string, string>();
     for (const span of spans) {
         const turnId = span.attrs?.['diy2.turn.id'];
@@ -73,7 +73,7 @@ export function resolveTurn(
     if (chatId === undefined || chatId === '') {
         return { note: '要么给 turnId，要么给 chatId（两者都没有时无从定位一轮）' };
     }
-    const turns = turnsOfChat(query.home, chatId);
+    const turns = turnsOfChat(query.home, chatId, DEFAULT_TURNS);
     const first = turns[0];
     if (first === undefined) {
         return {
@@ -251,7 +251,7 @@ export async function seriesOf(opts: {
     chatId: string;
     limit?: number;
 }): Promise<{ rows: TurnSeriesRow[]; note?: string }> {
-    const turns = turnsOfChat(opts.home, opts.chatId).slice(0, Math.max(1, opts.limit ?? 20));
+    const turns = turnsOfChat(opts.home, opts.chatId, DEFAULT_TURNS).slice(0, Math.max(1, opts.limit ?? 20));
     const rows: TurnSeriesRow[] = [];
     for (const turn of turns) {
         const row = await rowOfTurn(opts.home, turn.turnId);
@@ -269,11 +269,7 @@ export async function seriesOf(opts: {
 }
 
 /** 先选轮次再点开：只要「哪几轮、各有几步、system 多大」（数字与 `series` 同一份，字段更少） */
-export async function turnsOf(opts: {
-    home: string;
-    chatId: string;
-    limit?: number;
-}): Promise<{
+export async function turnsOf(opts: { home: string; chatId: string; limit?: number }): Promise<{
     rows: { turnId: string; at: string; steps: number; systemBytes: number; modelKey?: string }[];
     note?: string;
 }> {

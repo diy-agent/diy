@@ -159,7 +159,7 @@ export abstract class ServerBindingCore {
    * 漏传 prefix 的症状：main 注册成 `component.list`，renderer 是 `diy.ui.component.list`，
    * 跨进程调用一律 `Unknown method`。
    */
-  onForward(router: _Router | _AnyProcedureMeta, client: ClientBinding, prefix = ''): void {
+  onForward(router: _Router | _AnyProcedureMeta, client: ClientBinding, prefix: string): void {
     const subtree =
       _isProcedure(router) && router._streamMode === 'group'
         ? (router.children as _Router)

@@ -10,7 +10,12 @@
 import { describe, expect, it } from 'vitest';
 
 import { WhileOrchestrator } from '../src/while';
-import { createDevReviewPolicy, devReviewBriefOf, type DevReviewState } from '../src/policies/dev-review';
+import {
+    DEV_REVIEW_MAX_ROUNDS,
+    createDevReviewPolicy,
+    devReviewBriefOf,
+    type DevReviewState,
+} from '../src/policies/dev-review';
 import type { LoopResult } from '../src/types';
 
 function stateOf(stage: DevReviewState['stage'], over: Partial<DevReviewState> = {}): DevReviewState {
@@ -26,7 +31,7 @@ function runFlow(policy = createDevReviewPolicy(12)) {
 
 describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     it('开发 → 复审 fail → 修复 → 复审 pass → 交付 → complete', () => {
-        const policy = createDevReviewPolicy();
+        const policy = createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS);
         const { orch } = runFlow(policy);
 
         const s1 = stateOf('dev');
@@ -71,7 +76,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('完成权在 Policy：dev 轮无论模型报什么事实都只能被推进复审', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const d = orch.onReport({
             state: stateOf('dev'),
             result: { status: 'continue', summary: '我全部完成了', output: { delivered: true, verdict: 'pass' } },
@@ -82,7 +87,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('status=blocked 直接阻塞（停 loop 等人）', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const d = orch.onReport({
             state: stateOf('dev'),
             result: { status: 'blocked', summary: '没有权限，需要人来定' },
@@ -92,7 +97,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('复审没给有效 verdict → blocked（不盲续）', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const d = orch.onReport({
             state: stateOf('review', { progress: [{ round: 1, stage: 'dev', summary: '开发完成' }] }),
             result: { status: 'continue', summary: '看完了', output: { foo: 1 } },
@@ -127,7 +132,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('不绕圈子：连续 3 轮复审 fail → blocked 交还人（不再无限修 → 审 → 修）', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const state = stateOf('review', {
             progress: [
                 { round: 1, stage: 'dev', summary: '开发' },
@@ -161,7 +166,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('初始指令带用户任务与「调 loop_report」要求', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const step = orch.start({ instruction: '加一个字段' });
         expect(step.instruction).toContain('加一个字段');
         expect(step.instruction).toContain('loop_report');
@@ -169,7 +174,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('压缩失忆保护：每轮指令都回灌原始任务 + 已完成轮次（任务 / 进度不随旧轮次被折叠而丢）', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const s1 = orch.start({ instruction: '实现 A 功能' });
         expect(s1.instruction).toContain('【原始任务】实现 A 功能');
 
@@ -203,7 +208,7 @@ describe('dev-review 策略（WhileOrchestrator 骨架）', () => {
     });
 
     it('旧快照状态（只有 stage，缺 task/progress）兼容：onReport 不崩、继续推进', () => {
-        const orch = new WhileOrchestrator(createDevReviewPolicy());
+        const orch = new WhileOrchestrator(createDevReviewPolicy(DEV_REVIEW_MAX_ROUNDS));
         const legacy = { stage: 'dev' } as unknown as DevReviewState;
         const d = orch.onReport({
             state: legacy,

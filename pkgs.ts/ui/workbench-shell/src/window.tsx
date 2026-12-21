@@ -115,7 +115,7 @@ export function combineWindow(contributions: readonly WindowContribution[]): Win
  * 渲染骨架时由宿主当 prop 传下去。放在 page 的 `PageState` 里会变成
  * 「window 向 page 要自己的偏好」，方向反了。
  */
-export function useChrome(storage: Storage = localStorage): [Chrome, (chrome: Chrome) => void] {
+export function useChrome(storage: Storage): [Chrome, (chrome: Chrome) => void] {
     const [chrome, setChrome] = useState<Chrome>(() => loadChrome(storage));
     useEffect(() => {
         saveChrome(chrome, storage);

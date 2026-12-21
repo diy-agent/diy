@@ -16,7 +16,7 @@ import { WorkbenchApp } from './workbench/App';
 import { MigrationScreen } from './workbench/MigrationScreen';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
 import { installPinchPan } from './lib/pinch-pan';
-import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
+import { GATE_POLL_MS, type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
 
 // 地址同步**开着**（缺省值）：主入口是唯一的路由宿主，URL 就是「在看哪个房间」。
 //   首屏 `/`               → replaceState 到 /chat/<第一个房间>
@@ -69,7 +69,7 @@ function Root(): React.JSX.Element | null {
             return;
         }
         let stopped = false;
-        void probeGateMode().then((next) => {
+        void probeGateMode(fetch).then((next) => {
             if (!stopped) setMode(next ?? 'ready');
         });
         return () => {
@@ -84,9 +84,12 @@ function Root(): React.JSX.Element | null {
      */
     useEffect(() => {
         if (mock) return;
-        return watchGateMode((next) => {
-            setMode((current) => (current === next ? current : next));
-        });
+        return watchGateMode(
+            (next) => {
+                setMode((current) => (current === next ? current : next));
+            },
+            { pollMs: GATE_POLL_MS },
+        );
     }, [mock]);
 
     if (mode === 'loading') return null;

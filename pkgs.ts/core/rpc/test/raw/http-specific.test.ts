@@ -90,7 +90,7 @@ describe('http-server-binding 协议特有', () => {
     const port = (srv.address() as { port: number }).port;
     const base = `http://127.0.0.1:${port}`;
     const cli = new HttpClientBinding(base);
-    await cli.ready();
+    await cli.ready(3000);
 
     try {
       // ── 1. curl unary（motivating case）──

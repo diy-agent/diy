@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { installTracing } from '../server/trace';
-import { ringSpanProcessor, SpanRing } from '../server/span-ring';
+import { DEFAULT_CAPACITY, DEFAULT_MAX_ATTRS_BYTES, ringSpanProcessor, SpanRing } from '../server/span-ring';
 
 /** 造一个足够像 `ReadableSpan` 的东西（`spanEntryOf` 要的四个字段都在**原型**上才有意义） */
 function fakeSpan(options: {
@@ -38,7 +38,7 @@ function fakeSpan(options: {
 
 describe('R1/R2 有界 + 新的在前', () => {
     it('超容量覆盖最旧的，stats 说清收了 / 丢了多少', () => {
-        const ring = new SpanRing({ capacity: 3 });
+        const ring = new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 3 });
         for (let i = 0; i < 5; i += 1) ring.push(fakeSpan({ attrs: { 'diy2.step.number': i } }));
         const recent = ring.recent();
         expect(recent).toHaveLength(3);
@@ -48,7 +48,7 @@ describe('R1/R2 有界 + 新的在前', () => {
     });
 
     it('limit 只回前 N 条', () => {
-        const ring = new SpanRing({ capacity: 10 });
+        const ring = new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 10 });
         for (let i = 0; i < 6; i += 1) ring.push(fakeSpan({ attrs: { 'diy2.step.number': i } }));
         expect(ring.recent(2)).toHaveLength(2);
         expect(ring.recent(2)[0]!.attrs?.['diy2.step.number']).toBe(5);
@@ -57,7 +57,7 @@ describe('R1/R2 有界 + 新的在前', () => {
 
 describe('R3 按 traceId 筛', () => {
     it('只回指定 trace 的，且别的 trace 不占名额', () => {
-        const ring = new SpanRing({ capacity: 10 });
+        const ring = new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 10 });
         ring.push(fakeSpan({ traceId: 'a'.repeat(32), name: 'diy2.turn' }));
         ring.push(fakeSpan({ traceId: 'b'.repeat(32), name: 'diy2.step' }));
         ring.push(fakeSpan({ traceId: 'a'.repeat(32), name: 'diy2.llm.request' }));
@@ -121,7 +121,11 @@ describe('R7 不该进环的不占窗口（观测自己的读取动作不许污�
     it('keep 拒掉的不进环，且算 filtered、不算 dropped', () => {
         // 真事：界面每 2 秒轮询，那些 RPC 自己也有 span —— 500 条的环几分钟就被灌满，
         // 把唯一想看的 turn / llm / tool 挤出去（用户 2026-12-09：「为啥挤出缓冲？我还在对话中呢？」）。
-        const ring = new SpanRing({ capacity: 3, keep: (span) => !span.name.startsWith('diy2.rpc') });
+        const ring = new SpanRing({
+            maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES,
+            capacity: 3,
+            keep: (span) => !span.name.startsWith('diy2.rpc'),
+        });
         for (let i = 0; i < 10; i += 1) ring.push(fakeSpan({ name: 'diy2.rpc' }));
         expect(ring.recent()).toHaveLength(0);
         expect(ring.stats()).toMatchObject({ size: 0, received: 0, dropped: 0, filtered: 10 });
@@ -155,7 +159,7 @@ describe('R8 能订阅「新收了一条」（执行视图改推送的数据源�
         // 轮询的替代品：`app.ts` 拿它把 span 推进它所属房间的事件流。
         // 硬性质：回调里拿到的那条与 `recent()` 读到的**是同一份**，不是重新序列化的副本
         // （两处各做一遍，就迟早一份带正文、一份是占位符）。
-        const ring = new SpanRing({ capacity: 10 });
+        const ring = new SpanRing({ maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES, capacity: 10 });
         const seen: string[] = [];
         ring.setOnEntry((entry) => seen.push(`${entry.name}#${String(entry.seq)}`));
         ring.push(fakeSpan({ name: 'diy2.llm.request' }));
@@ -166,7 +170,11 @@ describe('R8 能订阅「新收了一条」（执行视图改推送的数据源�
     });
 
     it('被 keep 拦下的不回调（没人看的 rpc 不该上房间流）', () => {
-        const ring = new SpanRing({ keep: (span) => !span.name.startsWith('diy2.rpc') });
+        const ring = new SpanRing({
+            capacity: DEFAULT_CAPACITY,
+            maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES,
+            keep: (span) => !span.name.startsWith('diy2.rpc'),
+        });
         const seen: string[] = [];
         ring.setOnEntry((entry) => seen.push(entry.name));
         ring.push(fakeSpan({ name: 'diy2.rpc' }));
@@ -175,7 +183,7 @@ describe('R8 能订阅「新收了一条」（执行视图改推送的数据源�
     });
 
     it('退订后不再回调；订阅方抛异常不连累观测（这里是 span 结束的同步路径）', () => {
-        const ring = new SpanRing();
+        const ring = new SpanRing({ capacity: DEFAULT_CAPACITY, maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES });
         ring.push(fakeSpan({ name: 'diy2.turn' }));
         let calls = 0;
         const off = ring.setOnEntry(() => {
@@ -194,7 +202,7 @@ describe('R8 能订阅「新收了一条」（执行视图改推送的数据源�
 
 describe('R6 与落盘同一个形状', () => {
     it('entry 有 trace 三件套 + 名字 + 时长 + 状态（`spanEntryOf` 的产物）', () => {
-        const ring = new SpanRing();
+        const ring = new SpanRing({ capacity: DEFAULT_CAPACITY, maxAttrsBytes: DEFAULT_MAX_ATTRS_BYTES });
         ring.push(fakeSpan({ name: 'diy2.tool.bash', durationMs: 13 }));
         const entry = ring.recent()[0]!;
         expect(entry.name).toBe('diy2.tool.bash');

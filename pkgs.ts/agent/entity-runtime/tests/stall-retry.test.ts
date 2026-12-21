@@ -11,14 +11,22 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import {
+    DEFAULT_MAX_STEPS,
+    MAX_RETRIES,
+    TurnEngine,
+    type SessionDeps,
+    type SessionEvent,
+    type Turn,
+} from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
 import { testPricing, testProviderStrategies } from './support/inject';
 
 const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 
 /** agent 层 `stallMessage()` 的产物（session 只读这条人话，不重算） */
-const STALL = '上游停摆：请求发出后一直没有收到任何数据（已等 300s），本轮已中止 —— 这是超时判定，不是你的操作问题；重发一次即可，反复出现请换模型或检查网关。';
+const STALL =
+    '上游停摆：请求发出后一直没有收到任何数据（已等 300s），本轮已中止 —— 这是超时判定，不是你的操作问题；重发一次即可，反复出现请换模型或检查网关。';
 
 interface Stall {
     phase: 'first' | 'stream' | 'tool';
@@ -102,6 +110,8 @@ function makeSession(beats: Beat[], opts: { beforeStall?: 'text' | 'tool' } = {}
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         // 测试不等退避：等的是「别连打网关」，跟判据无关
         stallRetryBackoffMs: 0,
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
         run,
     };
     const session = new TurnEngine(deps);
@@ -139,8 +149,14 @@ describe('首包停摆自愈', () => {
 
             expect(h.runs, `phase=${phase}`).toHaveLength(1);
             // 收尾是 `stalled`（看门狗的超时判定）：一条 notice 说「失联了」，没有重试通知
-            expect(h.items.some((item) => noticeKind(item) === 'stalled'), `phase=${phase}`).toBe(true);
-            expect(h.items.some((item) => noticeKind(item) === 'stall-retry'), `phase=${phase}`).toBe(false);
+            expect(
+                h.items.some((item) => noticeKind(item) === 'stalled'),
+                `phase=${phase}`,
+            ).toBe(true);
+            expect(
+                h.items.some((item) => noticeKind(item) === 'stall-retry'),
+                `phase=${phase}`,
+            ).toBe(false);
         }
     });
 
@@ -156,9 +172,7 @@ describe('首包停摆自愈', () => {
 
     it('首包一直超时 ⇒ 用满重试预算就停手（5 次，2026-12-06 统一预算）', async () => {
         // 每跑一次都停摆：1 次首跑 + 5 次重试 = 6 次，然后就停手
-        const h = makeSession(
-            Array.from({ length: 6 }, () => ({ phase: 'first' as const, waitedMs: 300_000 })),
-        );
+        const h = makeSession(Array.from({ length: 6 }, () => ({ phase: 'first' as const, waitedMs: 300_000 })));
         await h.session.post({ messageId: 'm1', text: '继续干活' });
 
         expect(h.runs).toHaveLength(6);

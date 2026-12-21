@@ -327,7 +327,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             return;
         }
         if (options.replace === true && editor !== null) editor.clear();
-        if (editor !== null) editor.insertText(text);
+        if (editor !== null) editor.insertText(text, 0);
         else draft.setText(text);
     };
 
@@ -497,9 +497,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                     if (matches.length === 0) return;
                     event.preventDefault();
-                    setActive((current) =>
-                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length),
-                    );
+                    setActive((current) => moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length));
                     return;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
@@ -595,34 +593,34 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 {!menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0 && (
                     /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
                     <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
-                    <ul
-                        ref={slashListRef}
-                        role="listbox"
-                        /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
+                        <ul
+                            ref={slashListRef}
+                            role="listbox"
+                            /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
                            不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
-                        className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
-                    >
-                        {slashItems.map((item, index) => (
-                            <li key={item.value}>
-                                <button
-                                    role="option"
-                                    data-slash-index={index}
-                                    aria-selected={index === slashActive}
-                                    onMouseEnter={() => setSlashActive(index)}
-                                    onMouseDown={(event) => {
-                                        event.preventDefault();
-                                        pickSlash(item.value);
-                                    }}
-                                    className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
-                                        index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
-                                    }`}
-                                >
-                                    <span className="font-mono">{item.label}</span>
-                                    <span className="text-muted-foreground">{item.hint}</span>
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
+                            className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
+                        >
+                            {slashItems.map((item, index) => (
+                                <li key={item.value}>
+                                    <button
+                                        role="option"
+                                        data-slash-index={index}
+                                        aria-selected={index === slashActive}
+                                        onMouseEnter={() => setSlashActive(index)}
+                                        onMouseDown={(event) => {
+                                            event.preventDefault();
+                                            pickSlash(item.value);
+                                        }}
+                                        className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
+                                            index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
+                                        }`}
+                                    >
+                                        <span className="font-mono">{item.label}</span>
+                                        <span className="text-muted-foreground">{item.hint}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
                         {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
                     </div>
                 )}
@@ -692,39 +690,41 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                             placeholder={placeholder}
                             handleRef={editorRef}
                         />
-                    {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
+                        {/* 发送 / 停止：「放进文本框里」（用户 2026-12-09，shadcn 的 inline-end 模式）。
                         「+」已经挪到左边（见上方 inline-start）。 */}
 
-                    <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
-                        {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
+                        <InputGroupAddon align="inline-end" className="shrink-0 gap-0.5 self-start pt-1.5 pr-1.5">
+                            {/* 选图 / 选文件：粘贴与拖拽之外的第三条入口 ——
                             它也是唯一能被自动化测到的入口（拖拽要构造 DataTransfer） */}
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            multiple
-                            className="hidden"
-                            onChange={(event) => {
-                                const files = Array.from(event.target.files ?? []);
-                                if (files.length > 0) attachments.addFiles(files);
-                                // 清空 value：同一个文件连选两次也要能再触发一次 change
-                                event.target.value = '';
-                            }}
-                        />
-                        {running ? (
-                            <InputGroupButton size="icon-sm" title="停止生成" onClick={() => cancel()}>
-                                <Square className="size-4" />
-                            </InputGroupButton>
-                        ) : (
-                            <InputGroupButton
-                                size="icon-sm"
-                                title="发送"
-                                disabled={(draft.text.trim() === '' && attachments.refs === undefined) || submitting}
-                                onClick={send}
-                            >
-                                <Send className="size-4" />
-                            </InputGroupButton>
-                        )}
-                    </InputGroupAddon>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                multiple
+                                className="hidden"
+                                onChange={(event) => {
+                                    const files = Array.from(event.target.files ?? []);
+                                    if (files.length > 0) attachments.addFiles(files);
+                                    // 清空 value：同一个文件连选两次也要能再触发一次 change
+                                    event.target.value = '';
+                                }}
+                            />
+                            {running ? (
+                                <InputGroupButton size="icon-sm" title="停止生成" onClick={() => cancel()}>
+                                    <Square className="size-4" />
+                                </InputGroupButton>
+                            ) : (
+                                <InputGroupButton
+                                    size="icon-sm"
+                                    title="发送"
+                                    disabled={
+                                        (draft.text.trim() === '' && attachments.refs === undefined) || submitting
+                                    }
+                                    onClick={send}
+                                >
+                                    <Send className="size-4" />
+                                </InputGroupButton>
+                            )}
+                        </InputGroupAddon>
                     </div>
                     {/* 第二行：底栏 chips（上下文 / 模型 / 费用 / 作业）。
                         「+」与发送不占这一行（用户 2026-12-09）—— 它们在文本域右侧。 */}
@@ -774,7 +774,6 @@ export function PlusMenu({
      */
     const [hovered, setHovered] = React.useState<ChatSkill | null>(null);
     const detail = hovered ?? skillMatches[0] ?? null;
-
 
     return (
         /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
@@ -888,4 +887,3 @@ export function PlusMenu({
  *   · `items`（本房间的消息流）：步骤 bot 说的话 = 节点事件（提示词由宿主以 bot 身份发，
  *     用开头那句「你在跑一个工作流的第 N/M 步」认出来并排除）。
  */
-

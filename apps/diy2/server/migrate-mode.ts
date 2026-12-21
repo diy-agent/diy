@@ -31,18 +31,18 @@ import {
     type MigrationPlanItem,
 } from '@diy-agent/migration';
 
-import { createAgentRuntime, createAgentRuntimeHandler, createSafeAgent } from '@diy-agent/agent-runtime';
+import {
+    createAgentRuntime,
+    createAgentRuntimeHandler,
+    createSafeAgent,
+    DEFAULT_HUMAN,
+} from '@diy-agent/agent-runtime';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
 
 import type { Diy2Config } from './config';
-import {
-    MIGRATE_BOT,
-    MIGRATE_BOT_TOOLS_HINT,
-    createMigrateBot,
-    migrateBotAvailability,
-} from './migrate-bot';
+import { MIGRATE_BOT, MIGRATE_BOT_TOOLS_HINT, createMigrateBot, migrateBotAvailability } from './migrate-bot';
 import { createStaticHandler } from './static';
 
 /** 这个库里还有没有要做的事（**只读**，不会改库） */
@@ -391,7 +391,8 @@ export async function createMigrateModeApp(opts: {
             '当前处于「数据迁移态」：主程序未启动，页面上只有迁移屏和这个临时对话。',
             ...(version === undefined ? [] : [`库版本 ${String(version.applied)} / ${String(version.total)}。`]),
             missing.length > 0
-                ? `待迁移 ${String(missing.length)} 项：\n` + missing.map((item) => `- ${item.id}：${item.title}`).join('\n')
+                ? `待迁移 ${String(missing.length)} 项：\n` +
+                  missing.map((item) => `- ${item.id}：${item.title}`).join('\n')
                 : '没有待迁移项。',
             ...(running ? ['迁移正在跑（进度在页面的步骤列表上）。'] : []),
             ...(finished ? ['迁移已跑完，正在装配主界面（页面会自动刷新）。'] : []),
@@ -411,6 +412,7 @@ export async function createMigrateModeApp(opts: {
     const agentRuntime = createAgentRuntime({
         agents: {
             default: createSafeAgent({
+                human: DEFAULT_HUMAN,
                 bot: MIGRATE_BOT,
                 pricing,
                 providerStrategies,
@@ -510,7 +512,7 @@ export async function createMigrateModeApp(opts: {
                 }
                 botBusy = true;
                 try {
-                    const reply = await bot.say(text);
+                    const reply = await bot.say(text, new AbortController().signal);
                     if (reply.failed === undefined) {
                         json(res, 200, { reply: reply.text, turns: bot.turns });
                     } else {

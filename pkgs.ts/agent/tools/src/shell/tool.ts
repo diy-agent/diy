@@ -143,7 +143,7 @@ function dirProblemOf(dir: string): string | undefined {
 }
 
 /** 审计里的结果摘要上限（与宿主 appendAudit 的口径一致） */
-function clip(s: string, n = 500): string {
+function clip(s: string, n: number): string {
     return s.length <= n ? s : `${s.slice(0, n)}\n…（已截断 ${s.length - n} 字符）`;
 }
 
@@ -211,7 +211,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   '· `{"description": "列仓库里的 TODO", "command": "rg -n TODO pkgs.ts", "cwd": "<本房间目录>"}`',
                   '· `{"description": "跑工具包单测", "command": "npx vitest run", "cwd": "/abs/path/pkgs.ts/agent/tools"}` —— 换目录就换 `cwd`，**不写** `cd /abs/… && npx vitest run`。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
-                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
+                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
                   SLIM_HEAD_NOTE,
               ]
             : [
@@ -231,7 +231,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   '**分工**：看文件用 `read`、改几行用 `edit`、新建用 `write`；本工具留给「跑命令」本身。',
                   'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
                   '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
-                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA),
+                  ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
                   SLIM_HEAD_NOTE,
               ]
         ).join('\n'),

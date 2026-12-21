@@ -4,13 +4,7 @@
 // 唯一变化：原来直接 import 的域 IO / 域组件换成从 React context 取的回调与组件槽。
 // legacy 适配层（entity-chat Surface）与共享面 / demo 各自只用一组 ports —— 渲染代码同一份。
 
-import {
-    createContext,
-    useContext,
-    type ComponentType,
-    type MouseEvent,
-    type ReactNode,
-} from 'react';
+import { createContext, useContext, type ComponentType, type MouseEvent, type ReactNode } from 'react';
 
 import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
 import type { FenceAction } from '@diy-agent/agent-ui';
@@ -46,7 +40,7 @@ export interface ChatViewPorts {
     /** ask 卡跳转注册（legacy askJump.registerAskJumper('shadcn', fn)） */
     registerAskJumper?: (jumper: (askId: string) => void) => void | (() => void);
     /** 定位到 ask 卡时闪一下（legacy askJump.flashAskCardWhenRendered） */
-    flashAskCard?: (askId: string) => void;
+    flashAskCard?: (askId: string, tries: number) => void;
 
     /** 过程组里的 markdown 文本渲染（legacy 挂实体链/围栏渲染的那一份） */
     Markdown?: ComponentType<{

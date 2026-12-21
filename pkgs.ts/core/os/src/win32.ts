@@ -22,9 +22,9 @@ import type { GpuInfo, OsStrategy, ProcessRow, ShellSpec } from './types.js';
 
 /** 注入点：单测喂固定 JSON 夹具 / 假 shell 探测，不真跑 PowerShell。 */
 export interface Win32Deps {
-    runSync(cmd: string, args: readonly string[], timeoutMs?: number): string;
-    run(cmd: string, args: readonly string[], timeoutMs?: number): Promise<string>;
-    tryRunSync(cmd: string, args: readonly string[], timeoutMs?: number): boolean;
+    runSync(cmd: string, args: readonly string[], timeoutMs: number): string;
+    run(cmd: string, args: readonly string[], timeoutMs: number): Promise<string>;
+    tryRunSync(cmd: string, args: readonly string[], timeoutMs: number): boolean;
     /** 起一个分离的子进程（taskkill）；返回是否**已发出**（不承诺进程已死） */
     spawnDetached(cmd: string, args: readonly string[]): boolean;
     /** 文件存在性（同步；缺省 `existsSync`，单测注入） */
@@ -62,9 +62,9 @@ const SNAPSHOT_CACHE_MS = 2_000;
 /** R9：同步取数的唯一常量超时（不设预算参数）。超时返回 null，主进程不许等冷启动 PowerShell。 */
 const SYNC_TIMEOUT_MS = 2_000;
 
-function defaultWin32Deps(env: NodeJS.ProcessEnv = process.env, now: () => number = Date.now): Win32Deps {
+export function defaultWin32Deps(env: NodeJS.ProcessEnv, now: () => number): Win32Deps {
     return {
-        runSync(cmd, args, timeoutMs = 5000) {
+        runSync(cmd, args, timeoutMs: number) {
             try {
                 return execFileSync(cmd, args as string[], {
                     encoding: 'utf-8',
@@ -77,7 +77,7 @@ function defaultWin32Deps(env: NodeJS.ProcessEnv = process.env, now: () => numbe
                 return '';
             }
         },
-        run(cmd, args, timeoutMs = 5000) {
+        run(cmd, args, timeoutMs: number) {
             return new Promise<string>((resolve) => {
                 execFile(
                     cmd,
@@ -87,7 +87,7 @@ function defaultWin32Deps(env: NodeJS.ProcessEnv = process.env, now: () => numbe
                 );
             });
         },
-        tryRunSync(cmd, args, timeoutMs = 3000) {
+        tryRunSync(cmd, args, timeoutMs: number) {
             try {
                 execFileSync(cmd, args as string[], {
                     timeout: timeoutMs,
@@ -146,7 +146,7 @@ function decodeWmic(text: string): string {
  * 输出是「空行分隔的 key=value 块」，顺序不保证；值里可能有 `=`（CommandLine），
  * 所以只在**第一个** `=` 处切。
  */
-export function parseWmicRows(stdout: string, now: number = Date.now()): ProcessRow[] {
+export function parseWmicRows(stdout: string, now: number): ProcessRow[] {
     const out: ProcessRow[] = [];
     let cur: Record<string, string> = {};
     const flush = (): void => {
@@ -211,7 +211,7 @@ function createdAtOf(raw: unknown): number | null {
 }
 
 /** `Get-CimInstance Win32_Process | ConvertTo-Json` → 归一化进程行。 */
-export function parseCimRows(stdout: string, now: number = Date.now()): ProcessRow[] {
+export function parseCimRows(stdout: string, now: number): ProcessRow[] {
     if (!stdout.trim()) return [];
     let parsed: unknown;
     try {
@@ -266,7 +266,7 @@ function isObserverCommand(command: string): boolean {
 
 /** 策略 */
 
-export function createWin32Os(deps: Win32Deps = defaultWin32Deps()): OsStrategy {
+export function createWin32Os(deps: Win32Deps): OsStrategy {
     const readSnapshotSync = (): ProcessRow[] | null => {
         const now = deps.now();
         // 同步路径的预算是硬约束：主进程等「看不见」远好过等 4s。wmic 正常 0.3s，

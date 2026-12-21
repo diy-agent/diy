@@ -34,7 +34,7 @@ describe('startCpuProfileWatch', () => {
             while (Date.now() < until) {
                 /* */
             }
-            watch.markLag(60);
+            watch.markLag(60, 1);
             // 轮转周期 40ms；冷启动时 Inspector 的 enable/start 可能要几百 ms，最多等 2s
             for (let i = 0; i < 40 && writes.length === 0; i += 1) await sleep(50);
             expect(writes.length).toBeGreaterThan(0);
@@ -120,7 +120,7 @@ describe('startCpuProfileWatch', () => {
         });
         await sleep(60); // 等 profiler 就绪
         await watch.stop();
-        watch.markLag(5000);
+        watch.markLag(5000, 1);
         await sleep(100);
         expect(writes).toEqual([]);
     });

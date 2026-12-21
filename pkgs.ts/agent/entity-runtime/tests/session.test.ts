@@ -8,7 +8,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RunOptions } from '@diy-agent/agent';
 import { createSummaryCompactor, simpleCompactor, type Compactor } from '@diy-agent/agent';
 import type { TimelineEntry } from '@diy-agent/agent/timeline-log';
-import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import {
+    BASE_BACKOFF_MS,
+    DEFAULT_MAX_STEPS,
+    MAX_RETRIES,
+    TurnEngine,
+    type SessionDeps,
+    type SessionEvent,
+    type Turn,
+} from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item, StallPhase, TurnEndReason } from '@diy-agent/agent';
 
 import { useModelHome, type ModelHome } from './support/model-home';
@@ -82,6 +90,9 @@ function makeSession(
         /** 卡死看门狗：测试把它调成几十毫秒（默认 60s / 120s） */
         progressPolicy?: SessionDeps['progressPolicy'];
         progressTickMs?: SessionDeps['progressTickMs'];
+        maxSteps?: number;
+        maxRetries?: number;
+        stallRetryBackoffMs?: number;
         /** 增量日志（记录调用；不落盘） */
         journal?: SessionDeps['journal'];
         /**
@@ -176,6 +187,9 @@ function makeSession(
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         progressPolicy: options.progressPolicy,
         progressTickMs: options.progressTickMs,
+        maxSteps: options.maxSteps ?? DEFAULT_MAX_STEPS,
+        maxRetries: options.maxRetries ?? MAX_RETRIES,
+        stallRetryBackoffMs: options.stallRetryBackoffMs ?? BASE_BACKOFF_MS,
         run,
     });
     session.subscribe((event) => {
@@ -967,7 +981,9 @@ describe('TurnEngine', () => {
         expect((calls[1]?.payload as Array<{ message: { role: string } }> | undefined)?.[0]?.message.role).toBe('user');
         // 每步产出也落盘（assistant 原文）
         expect(calls[2]?.kind).toBe('append');
-        expect((calls[2]?.payload as Array<{ message: { role: string } }> | undefined)?.[0]?.message.role).toBe('assistant');
+        expect((calls[2]?.payload as Array<{ message: { role: string } }> | undefined)?.[0]?.message.role).toBe(
+            'assistant',
+        );
         // 轮末检查点包含最终 transcript（用户 + assistant）
         const commit = calls.at(-1)!;
         expect(commit.kind).toBe('commit');

@@ -58,7 +58,7 @@ export function parseSections(text: string): KbSectionRef[] {
 }
 
 /** 首句：压平空白，取到第一个句末标点或 maxChars 为止 */
-export function firstSentence(body: string, maxChars = 80): string {
+export function firstSentence(body: string, maxChars: number): string {
     const flat = body.replace(/\s+/g, ' ').trim();
     const end = flat.search(/[。！？；.!?]/);
     const sentence = end >= 0 ? flat.slice(0, end + 1) : flat;
@@ -99,7 +99,7 @@ export function pathsOf(root: string, subject: string): string[] {
 }
 
 /** `brief`：列主题（目录 / 文件 / 前缀）下每条知识的全部小节 + 首句 */
-export function briefOf(root: string, subject: string, maxChars = 80): KbBriefItem[] {
+export function briefOf(root: string, subject: string, maxChars: number): KbBriefItem[] {
     const out: KbBriefItem[] = [];
     for (const path of pathsOf(root, subject)) {
         const abs = within(root, path);
@@ -147,7 +147,7 @@ export function getSection(root: string, ref: string): { path: string; section: 
 }
 
 /** `find`：全文检索（多个关键词 = 全都要命中，大小写不敏感）；命中按路径 + 行号排序 */
-export function findIn(root: string, keywords: readonly string[], limit = 50): KbFindHit[] {
+export function findIn(root: string, keywords: readonly string[], limit: number): KbFindHit[] {
     const words = keywords.map((word) => word.trim()).filter((word) => word !== '');
     if (words.length === 0) return [];
     const lowered = words.map((word) => word.toLowerCase());

@@ -12,7 +12,16 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { detailBody, detailHeader, detailTailBudget, RunRegistry, WAIT_MAX_MS, makeJobTool, runDetail } from '../src/node.js';
+import {
+    detailBody,
+    detailHeader,
+    detailTailBudget,
+    MAX_RUNS,
+    RunRegistry,
+    WAIT_MAX_MS,
+    makeJobTool,
+    runDetail,
+} from '../src/node.js';
 import { MAX_TAIL_BYTES, tailOf } from '../src/run-status.js';
 import type { RunInfo } from '../src/run-registry.js';
 
@@ -24,7 +33,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 function setup(tag: string, taskUri = 't/a') {
     const rootDir = join(mkdtempSync(join(tmpdir(), `t515-tool-${tag}-`)), 'runs');
-    const registry = new RunRegistry({ rootDir });
+    const registry = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
     const tool = makeJobTool({ registry, visible: (r) => r.origin?.taskUri === taskUri }) as unknown as Executable;
     return {
         rootDir,
@@ -215,8 +224,8 @@ describe('makeJobTool（抽包后的工具面，##515 3a）', () => {
 
     it('⑫ 宿主重启后的遗留 run：list / status 看得见，kill 明确说停不了', async () => {
         const rootDir = join(mkdtempSync(join(tmpdir(), 't515-tool-lost-')), 'runs');
-        const host = new RunRegistry({ rootDir });
-        const restarted = new RunRegistry({ rootDir });
+        const host = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
+        const restarted = new RunRegistry({ rootDir, maxRuns: MAX_RUNS });
         try {
             const alive = await host.spawn({
                 command: 'sleep 30',
@@ -228,8 +237,7 @@ describe('makeJobTool（抽包后的工具面，##515 3a）', () => {
                 registry: restarted,
                 visible: (run) => run.origin?.taskUri === 't/a',
             }) as unknown as Executable;
-            const run = async (input: Record<string, unknown>): Promise<string> =>
-                String(await tool.execute(input));
+            const run = async (input: Record<string, unknown>): Promise<string> => String(await tool.execute(input));
 
             const list = await run({ action: 'list' });
             expect(list).toContain('上次宿主遗留 1');

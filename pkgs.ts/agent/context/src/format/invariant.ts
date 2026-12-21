@@ -31,7 +31,7 @@ export class InvariantError extends Error {
     /** 自带结论：判据随对象走，`triageOf` 不必再猜 */
     readonly triage = 'defect' as const;
 
-    constructor(code: string, detail = '') {
+    constructor(code: string, detail: string) {
         super(detail ? `${code}: ${detail}` : code);
         this.name = 'InvariantError';
         this.code = code;

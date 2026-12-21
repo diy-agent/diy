@@ -121,7 +121,7 @@ async function findMine(config: Diy2Config): Promise<{ pid: number; port: number
         (p): p is number => p !== null && p !== 0,
     );
     for (const port of candidates) {
-        const result = await probe(port, config.home);
+        const result = await probe(port, config.home, 1500);
         if (result.kind === 'mine' && result.info !== undefined && result.info.port !== null) {
             return { pid: result.info.pid, port: result.info.port, home: result.info.home };
         }
@@ -131,7 +131,7 @@ async function findMine(config: Diy2Config): Promise<{ pid: number; port: number
 }
 
 /** 等端口真正释放（pid 已死但 server.close 仍可能占着端口） */
-async function waitForPortFree(port: number, timeoutMs = 3000): Promise<void> {
+async function waitForPortFree(port: number, timeoutMs: number): Promise<void> {
     const startedAt = Date.now();
     for (;;) {
         try {
@@ -260,7 +260,7 @@ export function webHandler(moduleDir: string) {
             const freedPort = mine.port;
             await stopOne(mine.pid);
             // 端口记录还在（退出不删），但 pid 已死后仍需等端口释放，否则新进程 listen 直接 EADDRINUSE
-            await waitForPortFree(freedPort);
+            await waitForPortFree(freedPort, 3000);
             // 再探一次确认真的没了（避免记录仍指旧端口但进程已换）
             mine = await findMine(config);
             if (mine !== null) {
@@ -277,7 +277,7 @@ export function webHandler(moduleDir: string) {
                             `先手动处理：diy2 stop 或 kill ${mine.pid}，然后再 --restart`,
                     );
                 }
-                await waitForPortFree(mine.port);
+                await waitForPortFree(mine.port, 3000);
                 mine = null;
             } else {
                 mine = null;

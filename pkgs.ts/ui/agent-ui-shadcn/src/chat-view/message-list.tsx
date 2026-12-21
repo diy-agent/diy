@@ -37,8 +37,7 @@ export const MessageList = React.memo(function MessageList({
     const lastLocateSeq = React.useRef(-1);
     React.useEffect(() => {
         const pending = takeLocate?.(chatId);
-        const external =
-            locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
+        const external = locate !== undefined && locate.seq !== lastLocateSeq.current ? locate.itemId : undefined;
         if (locate !== undefined) lastLocateSeq.current = locate.seq;
         const itemId = pending ?? external;
         if (itemId === undefined) return;
@@ -68,7 +67,10 @@ export const MessageList = React.memo(function MessageList({
         let lastUser: string | undefined;
         for (const entry of entries) {
             if (entry.kind === 'user') {
-                const text = entry.parts.map((part) => (part.kind === 'text' ? part.text : '')).join('').trim();
+                const text = entry.parts
+                    .map((part) => (part.kind === 'text' ? part.text : ''))
+                    .join('')
+                    .trim();
                 lastUser = text === '' ? undefined : text;
                 continue;
             }
@@ -136,7 +138,7 @@ export function ThreadViewport({
                 entry.parts.some((part) => part.kind === 'ask' && part.request.askId === askId),
             );
             if (hit !== undefined) scroller.scrollToMessage(hit.key, { align: 'center' });
-            flashAskCard?.(askId);
+            flashAskCard?.(askId, 20);
         });
         return () => {
             if (typeof dispose === 'function') dispose();

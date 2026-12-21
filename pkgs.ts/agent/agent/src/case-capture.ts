@@ -93,7 +93,7 @@ export function captureCase(home: string | undefined, captured: CapturedCase): s
             )}\n`,
             'utf8',
         );
-        pruneCases(home);
+        pruneCases(home, MAX_CASES);
         return path;
     } catch {
         return undefined;
@@ -101,7 +101,7 @@ export function captureCase(home: string | undefined, captured: CapturedCase): s
 }
 
 /** 只留最近的 `MAX_CASES` 份（按 mtime 淘汰最旧的）；返回删掉几份 */
-export function pruneCases(home: string, max: number = MAX_CASES): number {
+export function pruneCases(home: string, max: number): number {
     try {
         const root = join(home, DIR);
         const files: { path: string; at: number }[] = [];

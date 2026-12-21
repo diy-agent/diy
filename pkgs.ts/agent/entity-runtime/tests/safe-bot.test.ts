@@ -12,7 +12,7 @@ import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createSafeBot, safeBotAvailability, type Author, type Bot } from '@diy-agent/agent';
+import { createSafeBot, DEFAULT_SAFE_HUMAN, safeBotAvailability, type Author, type Bot } from '@diy-agent/agent';
 import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
@@ -70,9 +70,7 @@ function scriptedModel(replies: Array<() => LanguageModelV3StreamResult>): MockL
 function textOf(content: unknown): string {
     if (typeof content === 'string') return content;
     if (!Array.isArray(content)) return '';
-    return content
-        .map((part) => (part as { type?: string; text?: string }).text ?? '')
-        .join('');
+    return content.map((part) => (part as { type?: string; text?: string }).text ?? '').join('');
 }
 
 /** 另一个 app 的 bot 身份（不是迁移页的 MIGRATE_BOT） */
@@ -110,7 +108,7 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             model,
         });
 
-        const first = await bot.say('查一下值');
+        const first = await bot.say('查一下值', new AbortController().signal);
         expect(first.failed).toBeUndefined();
         expect(first.text).toBe('查到值是 42');
 
@@ -129,7 +127,7 @@ describe('createSafeBot：安全模式（内存）bot', () => {
         expect(envelope.chat).toEqual([{ from: 'human:访客', text: '查一下值' }]);
 
         // 第二句：历史里带着上一轮（2 条 user + 1 轮 assistant + tool）
-        const second = await bot.say('再说一遍');
+        const second = await bot.say('再说一遍', new AbortController().signal);
         expect(second.text).toBe('还是 42');
         const secondPrompt = model.doStreamCalls[2]!.prompt as Array<{ role: string }>;
         expect(secondPrompt.filter((message) => message.role === 'user')).toHaveLength(2);
@@ -152,10 +150,11 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             pricing: testPricing,
             providerStrategies: testProviderStrategies,
             bot: APP_BOT,
+            human: DEFAULT_SAFE_HUMAN,
             model: failing,
         });
 
-        const reply = await bot.say('在吗？');
+        const reply = await bot.say('在吗？', new AbortController().signal);
         expect(reply.failed).toBeDefined();
         expect(bot.history).toHaveLength(0);
         expect(bot.turns).toEqual([]);
@@ -167,13 +166,14 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             pricing: testPricing,
             providerStrategies: testProviderStrategies,
             bot: APP_BOT,
+            human: DEFAULT_SAFE_HUMAN,
             model,
         });
 
-        expect(await bot.say('   ')).toEqual({ text: '' });
+        expect(await bot.say('   ', new AbortController().signal)).toEqual({ text: '' });
         expect(model.doStreamCalls).toHaveLength(0);
 
-        await bot.say('你好');
+        await bot.say('你好', new AbortController().signal);
         expect(bot.turns).toHaveLength(2);
         bot.reset();
         expect(bot.turns).toEqual([]);
@@ -186,10 +186,14 @@ describe('createSafeBot：安全模式（内存）bot', () => {
             pricing: testPricing,
             providerStrategies: testProviderStrategies,
             bot: APP_BOT,
+            human: DEFAULT_SAFE_HUMAN,
             model,
-            turns: [{ role: 'human', text: '上一句' }, { role: 'bot', text: '上一答' }],
+            turns: [
+                { role: 'human', text: '上一句' },
+                { role: 'bot', text: '上一答' },
+            ],
         });
-        await bot.say('下一句');
+        await bot.say('下一句', new AbortController().signal);
         expect(bot.turns).toHaveLength(4);
         expect(bot.turns[0]).toEqual({ role: 'human', text: '上一句' });
     });
