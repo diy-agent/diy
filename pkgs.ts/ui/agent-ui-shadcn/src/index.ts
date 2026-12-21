@@ -1,5 +1,5 @@
-// @diy-agent/agent-ui-shadcn —— 公开出口（组件在 agent-chat.tsx / composer.tsx）。
-export * from './agent-chat';
+// @diy-agent/agent-ui-shadcn —— 公开出口（聊天渲染统一在 chat-view/；Markdown 在 shadcn-markdown.tsx）。
+export * from './shadcn-markdown';
 export * from './attachments';
 export * from './chat-view';
 export * from './bot-avatar';
