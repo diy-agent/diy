@@ -930,6 +930,12 @@ export type StreamEvent =
      * 事件里再造一份口径只会跟真源漂。
      */
     | { kind: 'ledger.changed' }
+    /**
+     * 技能清单有变化（新建 / 改名 / 删除 / 改 SKILL.md）—— 房间级事实广播。
+     *
+     * 不带内容：UI 收到就重拉 `skills.list`（`+` 菜单 / `/skill:` 补全都用同一份清单）。
+     */
+    | { kind: 'skills.changed' }
     /** 模型在等用户回答 */
     | { kind: 'ask'; request: AskRequest }
     /** 已回答（或被取消 / 超时 / 过期） */

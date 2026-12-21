@@ -28,6 +28,7 @@ import {
 import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '../attachments';
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
+import { fuzzyMatch } from './fuzzy-match';
 import { slashTriggerOf } from '../slash-trigger';
 
 /** 技能命令（与服务端展开同一串） */
@@ -35,17 +36,7 @@ export function skillCommand(name: string): string {
     return `/skill:${name} `;
 }
 
-export function fuzzyMatch(query: string, target: string): boolean {
-    const q = query.toLowerCase();
-    if (q === '') return true;
-    const t = target.toLowerCase();
-    let i = 0;
-    for (const ch of t) {
-        if (ch === q[i]) i += 1;
-        if (i === q.length) return true;
-    }
-    return false;
-}
+export { fuzzyMatch };
 
 /**
  * 技能详情卡（主从结构里的「详情」）。
