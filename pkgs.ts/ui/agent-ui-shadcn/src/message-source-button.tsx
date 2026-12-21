@@ -34,6 +34,7 @@ export function MessageSourceButton({
             type="button"
             variant="ghost"
             size="icon-xs"
+            data-scroll-hold=""
             onClick={onToggle}
             title={open ? `${title}（收起）` : title}
             aria-label={title}

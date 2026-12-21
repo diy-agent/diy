@@ -442,6 +442,7 @@ export function ToolRow({ tool, live }: { tool: TimelinePart & { kind: 'tool' };
             aria-label="查看调用原文"
             aria-expanded={rawOpen}
             title="查看调用原文"
+            data-scroll-hold=""
             onClick={() => setRawOpen((open) => !open)}
             className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-expanded:text-foreground"
         >

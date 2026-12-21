@@ -150,6 +150,15 @@ export function ThreadViewport({
             aria-relevant="additions text"
             preserveScrollOnPrepend
             className="px-4 py-4"
+            onClickCapture={(event) => {
+                // 源码/结论这类内联展开按钮：点了后内容会在下方撑高。滚动器在 following-bottom 时
+                // 会因为高度变化自动滚到底 → 刚点的按钮被挤走（批 18 / u47）。这里借一个零位移的
+                // wheel 事件调它的 userScrollIntent，先退出 following-bottom；展开内容向下延伸、按钮不动。
+                const target = event.target;
+                if (!(target instanceof Element) || target.closest('[data-scroll-hold]') === null) return;
+                if (typeof WheelEvent !== 'function') return;
+                event.currentTarget.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+            }}
         >
             <MessageScrollerContent>
                 {entries.length === 0 ? (

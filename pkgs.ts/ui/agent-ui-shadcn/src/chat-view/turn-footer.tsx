@@ -107,6 +107,7 @@ export function TurnFooter({
                         <Button
                             variant="ghost"
                             size="icon-xs"
+                            data-scroll-hold=""
                             onClick={() => setShowSource((value) => !value)}
                             title={showSource ? '看源码（发给模型的消息）（收起）' : '看源码（发给模型的消息）'}
                             aria-label="看源码（发给模型的消息）"
@@ -120,6 +121,7 @@ export function TurnFooter({
                             <Button
                                 variant="ghost"
                                 size="icon-xs"
+                                data-scroll-hold=""
                                 onClick={() => setShowConclusion((value) => !value)}
                                 title={showConclusion ? '收起结论' : '看这一轮的结论正文'}
                                 aria-label="看这一轮的结论正文"
