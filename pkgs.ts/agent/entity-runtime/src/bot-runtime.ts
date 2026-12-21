@@ -74,6 +74,9 @@ import {
     MAX_RETRIES,
     instructionsOf,
     selfcheckInstruction,
+    describeToolsDiff,
+    diffToolsDigest,
+    toolsDigestOf,
     toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
@@ -562,6 +565,8 @@ export class BotRuntime {
     private readonly contexts = new Map<string, ContextSession>();
     /** 每个 bot 上次真发的 tools 定义指纹（不可控前缀；变了触发自动压缩换段） */
     private readonly knownToolsHash = new Map<string, string>();
+    /** 上次真发的逐工具摘要（工具名 → 定义指纹）：只用来把「哪个工具变了」说清楚（诊断；不参与判据） */
+    private readonly knownToolsDigest = new Map<string, Record<string, string>>();
     /** 换段语义记录（known reset；跟 context_state 一起落盘，成本归因靠它区分 bug） */
     private readonly segmentResets = new Map<string, SegmentResetRecord[]>();
     /** 等下一次「引擎换段回调」时使用的语义（tools / help / strategy / chaos 分别标） */
@@ -2449,6 +2454,7 @@ export class BotRuntime {
         const journal = this.deps.store.sessionJournal(bot.id);
         const persisted = journal.loadContextState?.();
         if (persisted?.toolsHash !== undefined) this.knownToolsHash.set(bot.id, persisted.toolsHash);
+        if (persisted?.toolsDigest !== undefined) this.knownToolsDigest.set(bot.id, persisted.toolsDigest);
         if (persisted?.resets !== undefined) {
             this.segmentResets.set(bot.id, [...persisted.resets]);
         } else {
@@ -2509,8 +2515,13 @@ export class BotRuntime {
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
-        if (!this.knownToolsHash.has(bot.id))
+        if (!this.knownToolsHash.has(bot.id)) {
             this.knownToolsHash.set(bot.id, toolsFingerprintOf(canonicalToolsOf(this.toolsFor(bot.id))));
+            // 只在同时缺 hash 时补摘要（新房间）；有旧 hash 没旧摘要（升级前的老盘）= 不知道谁变了，
+            // 留给失配时退回裸 `tools-changed`（不把现有工具当成「旧值」去比）
+            const digest = toolsDigestOf(canonicalToolsOf(this.toolsFor(bot.id)));
+            if (digest !== undefined) this.knownToolsDigest.set(bot.id, digest);
+        }
         /*
          * 重启/切策略后的前缀漂移检测（不可控）：
          *   · 呈现策略变了（配置 / 混沌注入切换）→ strategy-changed；
@@ -2550,8 +2561,12 @@ export class BotRuntime {
                 botId,
                 this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(canonicalToolsOf(this.toolsFor(botId))),
             );
+            const digest =
+                this.engineOf(botId)?.toolsDigest() ?? toolsDigestOf(canonicalToolsOf(this.toolsFor(botId)));
+            if (digest !== undefined) this.knownToolsDigest.set(botId, digest);
         }
         const toolsHash = this.knownToolsHash.get(botId);
+        const toolsDigest = this.knownToolsDigest.get(botId);
         const resets = this.segmentResets.get(botId) ?? [];
         this.deps.store.sessionJournal(botId).saveContextState?.({
             system: ctx.system,
@@ -2560,6 +2575,7 @@ export class BotRuntime {
             helpSig: ctx.helpSig,
             snapshot: { tree: snapshot.tree, valueHashes: snapshot.valueHashes },
             ...(toolsHash === undefined ? {} : { toolsHash }),
+            ...(toolsDigest === undefined ? {} : { toolsDigest }),
             ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
         });
     }
@@ -2611,11 +2627,36 @@ export class BotRuntime {
         const known = this.knownToolsHash.get(botId);
         if (known === undefined) {
             this.knownToolsHash.set(botId, current);
+            const digest = session.toolsDigest();
+            if (digest !== undefined) this.knownToolsDigest.set(botId, digest);
             return;
         }
         if (known !== current) {
-            this.pendingResetKind.set(botId, { kind: 'uncontrolled-change', detail: 'tools-changed' });
-            session.noteUncontrolledChange('工具定义变了（AI SDK 拼进请求前缀，写不进 user 增量）');
+            // 说清楚「哪个工具变了」：2026-12-21 的一天 5 次自动压缩只留了 `tools-changed` 四个字，
+            // 事后分不清是 canonicalToolsOf 非确定还是部署换了工具定义（查证是后者）。
+            // 没有上次的逐工具摘要（老盘）：不知道谁变了 → 只报 `tools-changed`（不把全部工具报成「新增」）
+            const prevDigest = this.knownToolsDigest.get(botId);
+            const nextDigest = session.toolsDigest();
+            const diff =
+                prevDigest === undefined || nextDigest === undefined
+                    ? ''
+                    : describeToolsDiff(diffToolsDigest(prevDigest, nextDigest));
+            const detail = diff === '' ? 'tools-changed' : `tools-changed（${diff}）`;
+            const prevPending = this.pendingResetKind.get(botId);
+            // 同一段 pending 里重复 syncTools（每轮拿到 session 都对齐一次）不重复拼——判重再拼
+            const merged =
+                prevPending?.detail === undefined
+                    ? detail
+                    : prevPending.detail.includes(detail)
+                      ? prevPending.detail
+                      : `${prevPending.detail} + ${detail}`;
+            this.pendingResetKind.set(botId, {
+                kind: prevPending?.kind ?? 'uncontrolled-change',
+                detail: merged,
+            });
+            session.noteUncontrolledChange(
+                `工具定义变了${diff === '' ? '' : `（${diff}）`}（AI SDK 拼进请求前缀，写不进 user 增量）`,
+            );
         }
     }
 

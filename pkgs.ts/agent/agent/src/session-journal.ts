@@ -75,6 +75,8 @@ export interface PersistedContextState {
     readonly system: string;
     readonly snapshot: DeltaSnapshot;
     readonly toolsHash?: string;
+    /** 逐工具摘要（工具名 → 定义指纹）：失配时算「哪个工具变了」（诊断用；不参与判据） */
+    readonly toolsDigest?: Record<string, string>;
     /** 呈现策略 + help 指纹 + 段首首条 user 消息（新策略 / 重启复用判据） */
     readonly presentation?: PresentationStrategy;
     readonly helpSig?: string;
