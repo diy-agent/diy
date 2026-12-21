@@ -20,8 +20,7 @@
 import { Badge, Button, Checkbox } from '@diy-agent/ui-shadcn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { diy2, navigate, chatAddressOf } from '@diy-agent/entity-chat';
-import { useCallback, useEffect, useState } from 'react';
-
+import { useEffect, useSyncExternalStore } from 'react';
 
 /** 一条「还有活在排队」的房间（服务端 `diy2.recovery.list`） */
 interface RecoverableChat {
@@ -32,23 +31,12 @@ interface RecoverableChat {
     idleMs?: number;
 }
 
-
 interface RecoveryList {
     chats: RecoverableChat[];
 }
 
 type Phase = 'loading' | 'idle' | 'running' | 'done';
 
-/**
- * 这份状态放**模块级**，不放组件里（2026-12-08 实测踩到）。
- *
- * 为什么：这条提示卡要「点进去看那个房间，看完回来接着勾」。而页面切换会让组件**重新挂载**
- * —— `PageShell` 带 `key={page.type}`，跨页必然重建。状态放组件里的话，用户每看一个房间回来，
- * 展开态与勾选就全没了，等于每次都要重新挑一遍。
- *
- * 为什么不塞 context / 全局 store：它只服务这一个组件，生命周期就是「本进程」——
- * 放进 entity-chat 的 store 会让一个纯 UI 的临时状态污染业务状态树。
- */
 /**
  * 「跳过」要跨**刷新**保留（2026-12-08 用户报的）。
  *
@@ -124,7 +112,7 @@ function fetchRecoveryList(): Promise<RecoveryList> {
     return run;
 }
 
-const view: {
+interface NoticeState {
     /** 展开态：跨导航保留（否则「看完回来接着勾」不成立） */
     expanded: boolean;
     /** 清单是「启动那一刻的快照」：拉过一次就复用，重新挂载不重拉 */
@@ -133,39 +121,80 @@ const view: {
     dismissed: boolean;
     /** 勾选：`null` = 还没初始化（缺省全选，最常见的选择是「接着上次继续」） */
     checkedChats: Set<string> | null;
-} = { expanded: false, cached: null, dismissed: false, checkedChats: null };
+    phase: Phase;
+}
 
-export function RecoveryNotice() {
-    /*
-     * 本地 state 只做两件事：拿回清单（首次）、触发重渲染。
-     * **真值在 `view`** —— 组件重挂载时从这里读回来。
-     */
-    const [phase, setPhase] = useState<Phase>(view.cached === null ? 'loading' : 'idle');
-    const [data, setData] = useState<RecoveryList>(view.cached ?? { chats: [] });
-    const [, bump] = useState(0);
-    const redraw = useCallback(() => {
-        bump((value) => value + 1);
-    }, []);
+/**
+ * 这份状态放**模块级**，不放组件里（2026-12-08 实测踩到）。
+ *
+ * 为什么：这条提示卡要「点进去看那个房间，看完回来接着勾」。而页面切换会让组件**重新挂载**
+ * —— `PageShell` 带 `key={page.type}`，跨页必然重建。状态放组件里的话，用户每看一个房间回来，
+ * 展开态与勾选就全没了，等于每次都要重新挑一遍。
+ *
+ * 为什么不塞 context / 全局 store：它只服务这一个组件，生命周期就是「本进程」——
+ * 放进 entity-chat 的 store 会让一个纯 UI 的临时状态污染业务状态树。
+ *
+ * ⚠️ 必须是**不可变快照 + useSyncExternalStore**（2026-12-21 用户报：展开 / 取消 / 跳过全点不动，
+ * 只有「恢复已选」能发请求）。旧写法是直接改模块对象字段再 `bump` 一个未读取的 state：
+ * React Compiler 把整块 JSX 按它看见的局部依赖（data、phase）缓存，模块对象字段不在依赖里
+ * ⇒ `bump` 后依赖没变、复用旧 JSX，点击等于没反应。现在每次 `emit` 都换引用并通知订阅者。
+ */
+const EMPTY_LIST: RecoveryList = { chats: [] };
+const EMPTY_CHECKED = new Set<string>();
+let view: NoticeState = {
+    expanded: false,
+    cached: null,
+    dismissed: false,
+    checkedChats: null,
+    phase: 'loading',
+};
+const listeners = new Set<() => void>();
 
-    const applyList = useCallback((list: RecoveryList) => {
-        // 空清单 = 本进程已经给过（`recoveryServed`）或真没有：保留已有缓存，不清空界面
-        if (list.chats.length === 0) return;
-        // 真拿到清单了就写模块缓存——即使当前 effect 已被 cleanup 掉（StrictMode 双跑）
-        // 也不能丢：服务端这一次给完就再也不给了
-        const previous = view.checkedChats;
-        view.cached = list;
+function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+        listeners.delete(listener);
+    };
+}
+
+function snapshot(): NoticeState {
+    return view;
+}
+
+function emit(patch: Partial<NoticeState>): void {
+    view = { ...view, ...patch };
+    for (const listener of listeners) listener();
+}
+
+function applyList(list: RecoveryList): void {
+    // 空清单 = 本进程已经给过（`recoveryServed`）或真没有：保留已有缓存，不清空界面
+    if (list.chats.length === 0) return;
+    // 真拿到清单了就写模块缓存——即使当前 effect 已被 cleanup 掉（StrictMode 双跑）
+    // 也不能丢：服务端这一次给完就再也不给了
+    const previous = view.checkedChats;
+    emit({
+        cached: list,
         // 保留用户已勾选 / 已取消勾选的项；新增的房间缺省勾上
-        view.checkedChats = new Set(
-            list.chats.map((chat) => chat.id).filter((id) => previous === null || previous.has(id)),
-        );
+        checkedChats: new Set(list.chats.map((chat) => chat.id).filter((id) => previous === null || previous.has(id))),
         /*
          * 上次（本标签页）跳过的是**同一批** ⇒ 继续不显示。
          * 清单变了（又冒出新的待恢复项）就让指纹对不上 —— 那时重新提示，
          * 否则「跳过」会把新问题一起吞掉（见 `DISMISS_KEY` 的注释）。
          */
-        view.dismissed = readDismissed() === fingerprintOf(list);
-        setData(list);
-    }, []);
+        dismissed: readDismissed() === fingerprintOf(list),
+    });
+}
+
+function toggle(checked: Set<string>, id: string): Set<string> {
+    const next = new Set(checked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+}
+
+export function RecoveryNotice() {
+    const state = useSyncExternalStore(subscribe, snapshot, snapshot);
+    const data = state.cached ?? EMPTY_LIST;
 
     useEffect(() => {
         let cancelled = false;
@@ -173,8 +202,7 @@ export function RecoveryNotice() {
             // 快照已在：挂载时直接复用（重新挂载不该重拉）；重连时即便已有缓存也要重拉 ——
             // 后端可能已经重启（新进程 `recoveryServed` 归零），横条要能自己冒出来
             if (initial && view.cached !== null) {
-                setData(view.cached);
-                setPhase('idle');
+                emit({ phase: 'idle' });
                 return;
             }
             try {
@@ -189,7 +217,7 @@ export function RecoveryNotice() {
                 // 拉不到就当没有可恢复的（这条不该为它挡住工作台）；连上后的回调会再试
             }
             // 不用 finally：React Compiler 不支持 try/finally（跳过优化）
-            if (!cancelled) setPhase('idle');
+            if (!cancelled) emit({ phase: 'idle' });
         };
         void pull(true);
         /*
@@ -197,11 +225,11 @@ export function RecoveryNotice() {
          * 但这条提示卡原先只在挂载时拉一次，重连后没人叫它再问 → 只能刷新页面才出现。
          * 连接状态一变（首次连上 / 重连）就再拉一次恢复清单。
          */
-        const subscribe = (diy2 as { subscribeConnection?: (listener: (connected: boolean) => void) => () => void })
+        const subscribeConnection = (diy2 as { subscribeConnection?: (listener: (connected: boolean) => void) => () => void })
             .subscribeConnection;
         const unsubscribe =
-            typeof subscribe === 'function'
-                ? subscribe.call(diy2, (connected) => {
+            typeof subscribeConnection === 'function'
+                ? subscribeConnection.call(diy2, (connected) => {
                       if (connected) void pull(false);
                   })
                 : undefined;
@@ -209,40 +237,24 @@ export function RecoveryNotice() {
             cancelled = true;
             unsubscribe?.();
         };
-    }, [applyList]);
+    }, []);
 
-    /*
-     * ⚠️ 所有 hook 必须在早退**之前**。
-     * 第一版把 `return null` 写在 `useCallback` 上面，React 抛 error #310
-     * （hooks 顺序随数据变）—— 实测白屏过一次。
-     */
-    const submit = useCallback(async () => {
-        setPhase('running');
+    const submit = async (): Promise<void> => {
+        const chats = [...(state.checkedChats ?? [])];
+        emit({ phase: 'running' });
         try {
-            await diy2.recovery.run({
-                chats: [...(view.checkedChats ?? [])],
-            });
+            await diy2.recovery.run({ chats });
         } catch {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
         }
-        // 不用 finally：React Compiler 不支持 try/finally；redraw 是 useCallback([])（恒稳定）
-        view.dismissed = true;
         // 恢复完这批就清掉跳过记录：下次真有新东西时才该提示
         writeDismissed(null);
-        setPhase('done');
-        redraw();
-    }, [redraw]);
-
-    const toggle = (checked: Set<string>, id: string): Set<string> => {
-        const next = new Set(checked);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
+        emit({ dismissed: true, phase: 'done' });
     };
 
-    const checkedChats = view.checkedChats ?? new Set<string>();
+    const checkedChats = state.checkedChats ?? EMPTY_CHECKED;
     const total = data.chats.length;
-    if (view.dismissed || phase === 'loading' || (phase === 'idle' && total === 0)) return null;
+    if (state.dismissed || state.phase === 'loading' || (state.phase === 'idle' && total === 0)) return null;
 
     const selected = checkedChats.size;
 
@@ -256,36 +268,34 @@ export function RecoveryNotice() {
                 variant="ghost"
                 size="xs"
                 onClick={() => {
-                    view.expanded = !view.expanded;
-                    redraw();
+                    emit({ expanded: !state.expanded });
                 }}
-                aria-expanded={view.expanded}
-                title={view.expanded ? '收起清单' : '展开看看上次哪些东西没跑完'}
+                aria-expanded={state.expanded}
+                title={state.expanded ? '收起清单' : '展开看看上次哪些东西没跑完'}
                 className="gap-1 px-1.5 text-xs font-normal text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
             >
-                {view.expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                {view.expanded ? '收起' : '看看是哪些'}
+                {state.expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                {state.expanded ? '收起' : '看看是哪些'}
             </Button>
             <button
                 className="wb-banner-action"
-                disabled={phase === 'running' || selected === 0}
+                disabled={state.phase === 'running' || selected === 0}
                 onClick={() => void submit()}
             >
-                {phase === 'running' ? '恢复中…' : `恢复已选的 ${String(selected)} 项`}
+                {state.phase === 'running' ? '恢复中…' : `恢复已选的 ${String(selected)} 项`}
             </button>
             <button
                 className="wb-banner-hint wb-banner-action"
                 onClick={() => {
-                    view.dismissed = true;
                     // 记住「跳过的就是这一批」：本标签页刷新后不再弹，但新问题还会弹
                     writeDismissed(fingerprintOf(data));
-                    redraw();
+                    emit({ dismissed: true });
                 }}
             >
                 跳过
             </button>
 
-            {view.expanded ? (
+            {state.expanded ? (
                 <div className="wb-banner-notice-body">
                     {data.chats.length === 0 ? null : (
                         <section className="flex flex-col gap-1">
@@ -297,8 +307,7 @@ export function RecoveryNotice() {
                                         aria-label={`恢复 ${chat.title}`}
                                         checked={checkedChats.has(chat.id)}
                                         onCheckedChange={() => {
-                                            view.checkedChats = toggle(checkedChats, chat.id);
-                                            redraw();
+                                            emit({ checkedChats: toggle(checkedChats, chat.id) });
                                         }}
                                     />
                                     <button
