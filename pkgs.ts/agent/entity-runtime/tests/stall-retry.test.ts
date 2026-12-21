@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { RunOptions } from '@diy-agent/agent';
 import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 
@@ -93,6 +94,8 @@ function makeSession(beats: Beat[], opts: { beforeStall?: 'text' | 'tool' } = {}
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
     const deps: SessionDeps = {
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot: BOT,
         modelKey: 'm',
         windowTokens: 1_000_000,

@@ -14,7 +14,7 @@
 //
 // 分工（一个 await 只能有一个所有者）：
 //   · 模型流（首包 / 块间）→ **StallWatchdog 独占**：唯一判、唯一杀。本文件只按它的
-//     斩杀线**派生**提示档（见 `DEFAULT_PROGRESS_POLICY`），负责「让人早点看见」。
+//     斩杀线**派生**提示档（见 `progressPolicyFromStall`），负责「让人早点看见」。
 //   · 工具 / compact / 整轮墙钟 → **本文件独占**：这三样 agent 层看不见（它不跑 compact、
 //     不知道 turn 何时开、看不到 ask 的寿命），所以由 session 判，且**一律只提示**。
 //
@@ -35,7 +35,6 @@
 // 而流已经开始吐字后突然静默，几乎一定是网关卡住 / 连接半死。
 
 import type { AgentEvent, ProgressStage } from './types';
-import { DEFAULT_STALL } from './stall-watchdog';
 
 /**
  * 模型流那四档阈值**从 StallWatchdog 的斩杀线派生**，不另写死数。
@@ -45,7 +44,7 @@ import { DEFAULT_STALL } from './stall-watchdog';
  * 改成斩杀线的 1/3 提示、2/3 报 stalled，就必然留出窗口；改 StallWatchdog 的时长，
  * 这里跟着动，两个数不会再漂。
  *
- * 已知边界：`DIY2_LLM_STALL_*` 改了 env 时本文件不知道（它只从 `DEFAULT_STALL` 派生）。
+ * 已知边界：`DIY2_LLM_STALL_*` 改了 env 时本文件不知道（它只从调用方传进来的 stall 阈值派生）。
  * 代价只是提示档位不准，**不影响中止**（中止在 agent 层按 env 走）。
  */
 const WARN_RATIO = 1 / 3;
@@ -79,23 +78,16 @@ export interface ProgressPolicy {
  * 斩杀线 → 模型流那四档（导出的原因：将来要按 env 的 `stallTimeoutsFromEnv()` 派生时，
  * 调用方复用这一个函数就行；测试也直接验它，不去抄数）。
  */
-export function progressPolicyFromStall(stall: {
-    firstMs: number;
-    idleMs: number;
-}): Pick<ProgressPolicy, 'firstByteWarnMs' | 'firstByteStalledMs' | 'streamWarnMs' | 'streamStalledMs'> {
+export function progressPolicyFromStall(stall: { firstMs: number; idleMs: number }): ProgressPolicy {
     return {
         firstByteWarnMs: warnAt(stall.firstMs),
         firstByteStalledMs: stalledAt(stall.firstMs),
         streamWarnMs: warnAt(stall.idleMs),
         streamStalledMs: stalledAt(stall.idleMs),
+        toolSilenceMs: 300_000,
+        compactMs: 300_000,
     };
 }
-
-export const DEFAULT_PROGRESS_POLICY: ProgressPolicy = {
-    ...progressPolicyFromStall(DEFAULT_STALL),
-    toolSilenceMs: 300_000,
-    compactMs: 300_000,
-};
 
 /**
  * 此刻挂着的一个 await（栈：`tool.completed` 之后回到 `model-stream`）。
@@ -161,7 +153,7 @@ export interface ProgressFact {
  */
 export function stageOf(
     fact: { awaiting: string; idleMs: number; sawContent?: boolean },
-    policy: ProgressPolicy = DEFAULT_PROGRESS_POLICY,
+    policy: ProgressPolicy,
 ): ProgressStage {
     if (fact.awaiting === 'model-first' || fact.awaiting === 'after-tool' || fact.awaiting === 'model-stream') {
         // 「等首包」（含工具回完在等下一条请求）与「流中」两组的斩杀线不同，档位也跟着分开。
@@ -180,7 +172,8 @@ export function stageOf(
 }
 
 export interface ProgressWatchOptions {
-    policy?: Partial<ProgressPolicy>;
+    /** 阈值（构造器注入的完整策略；由调用方 `progressPolicyFromStall(stallTimeouts)` 算好） */
+    policy: ProgressPolicy;
     /** 注入时钟：测试用假 clock，生产用 `Date.now` */
     now?: () => number;
 }
@@ -191,8 +184,8 @@ export class ProgressWatch {
     private readonly now: () => number;
     private state: TurnProgress | null = null;
 
-    constructor(options: ProgressWatchOptions = {}) {
-        this.policy = { ...DEFAULT_PROGRESS_POLICY, ...options.policy };
+    constructor(options: ProgressWatchOptions) {
+        this.policy = options.policy;
         this.now = options.now ?? Date.now;
     }
 
@@ -337,8 +330,8 @@ export class ProgressWatch {
     /**
      * 此刻的档位 —— **用本 watch 自己的 policy 算**。
      *
-     * 存在理由：`stageOf(fact)` 不传 policy 就用默认值，于是「每 bot 可配的阈值」在
-     * 调用方漏传时会静默失灵（测试里真踩到了：覆盖了 `firstByteWarnMs: 10`，档位还是 quiet）。
+     * 存在理由：`stageOf` 需要显式传 policy（没有全局默认值），直接调本 watch 的 `stage()` 最省事、
+     * 也不会把自定义阈值漏掉（测试里真踩到了：覆盖了 `firstByteWarnMs: 10`，档位还是 quiet）。
      * 要算档位就调这个，别再自己拿 `fact()` 去拼。
      */
     stage(): ProgressStage | undefined {
@@ -396,8 +389,8 @@ export class ProgressBroadcast {
     private last: { awaiting: string; alive: boolean; stage: ProgressStage } | null = null;
     private lastAt: number | null = null;
 
-    constructor(policy: Partial<ProgressPolicy> = {}) {
-        this.policy = { ...DEFAULT_PROGRESS_POLICY, ...policy };
+    constructor(policy: ProgressPolicy) {
+        this.policy = policy;
     }
 
     /** 该发就返回这一条的 `stage`（调用方直接放进事件），不该发返回 null */

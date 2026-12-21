@@ -11,7 +11,7 @@
 
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { buildInvocation, FALLBACK_SHELL, noShellHint, type ShellSpec } from './spec.js';
+import { buildInvocation, noShellHint, type ShellSpec } from './spec.js';
 import { BASH_MAX_BUFFER_BYTES, fmtBytes, renderBashHead, type BashRun } from './result.js';
 
 /** 执行器只认这一个预算字段（宿主的完整 limits 结构不进来） */
@@ -164,6 +164,8 @@ export function runBash(
     command: string,
     cwd: string,
     limits: ShellLimits,
+    /** 用哪个 shell（必填：宿主由 buildTools 按工具名传入；单测传 `FALLBACK_SHELL`）——不再有全局缺省 */
+    shell: ShellSpec,
     signal?: AbortSignal,
     hooks?: BashRunHooks,
     /**
@@ -173,8 +175,6 @@ export function runBash(
      * 而 limits 是人配的上限。两者混在一起，"临时放宽一次"就得改全局配置。
      */
     timeoutMs?: number,
-    /** 用哪个 shell。缺省 = 包内兜底（`bash` 走 PATH）；宿主由 buildTools 按工具名显式传入。 */
-    shell: ShellSpec = FALLBACK_SHELL,
     /** 平台能力（detached / 杀整组）。缺省 = 包内兜底（POSIX 杀进程组）；宿主传自己的 os 策略。 */
     runtime: ShellRuntime = defaultShellRuntime,
 ): Promise<BashRun> {

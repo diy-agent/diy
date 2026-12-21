@@ -16,8 +16,13 @@
 //
 // 峰谷：价目只有一份（谷价）；峰时段翻倍是**模型策略**（见 `strategies/models/`）。
 // 调用方给 `pricing` 才会应用倍率 —— 不给 = 原价。
+//
+// 2026-12-21：算价的策略表是实例变量（构造时注入），不再有 `priceMultiplierOf(…, registry = 全局表)`
+// 这种「全局表 + 默认参数覆盖」写法。组合根 `new ModelPricing([deepseekPricing])`（或
+// `builtinModelPricing()`）再沿调用链注入。
 
-import { priceMultiplierOf } from '../strategies/models/index.js';
+import { ModelPricingStrategies, deepseekPricing } from '../strategies/models/index.js';
+import type { ModelPricingStrategy, PricingMultiplier } from '../strategies/models/types.js';
 
 /** 价目（与 `@diy-agent/model-catalog` 的 `ModelCatalogCost` 结构相同；USD / 1M tokens） */
 export interface ModelRates {
@@ -49,23 +54,54 @@ export interface CostPricingContext {
     readonly at?: Date;
 }
 
-/** 一次调用的花费（USD）；无价目 ⇒ `undefined` */
-export function costOf(cost: ModelRates | undefined, usage: CostUsage, pricing?: CostPricingContext): number | undefined {
-    if (cost === undefined) return undefined;
-    // 三桶互不相交（usage 约定：inputTokens 含缓存读写）—— 先扣出来，再各按各的价算
-    const cacheRead = usage.cacheReadTokens ?? 0;
-    const cacheWrite = usage.cacheWriteTokens ?? 0;
-    const input = Math.max(0, usage.inputTokens - cacheRead - cacheWrite);
-    const base =
-        (input * cost.input + usage.outputTokens * cost.output) / 1_000_000 +
-        (cacheRead * (cost.cacheRead ?? cost.input)) / 1_000_000 +
-        (cacheWrite * (cost.cacheWrite ?? cost.input)) / 1_000_000;
-    const factor =
-        pricing === undefined
-            ? 1
-            : priceMultiplierOf(
-                  { providerId: pricing.providerId, modelId: pricing.modelId },
-                  pricing.at ?? new Date(),
-              ).factor;
-    return base * factor;
+/**
+ * 算价器：模型族计价策略 + 价目 × 用量。
+ *
+ * 实例持有策略表（构造器注入）；调用方（TurnEngine / safe-agent / cost-analysis …）
+ * 从构造参数拿到同一个实例，不在函数签名里逐个传策略表。
+ */
+export class ModelPricing {
+    private readonly strategies: ModelPricingStrategies;
+
+    constructor(strategies: readonly ModelPricingStrategy[]) {
+        this.strategies = new ModelPricingStrategies(strategies);
+    }
+
+    /** 这个模型在该时刻的计费倍率（没有策略认领 ⇒ factor 1 原价） */
+    multiplierOf(
+        model: { readonly providerId?: string; readonly modelId: string },
+        at: Date = new Date(),
+    ): PricingMultiplier {
+        return this.strategies.multiplierOf(model, at);
+    }
+
+    /** 一次调用的花费（USD）；无价目 ⇒ `undefined` */
+    costOf(cost: ModelRates | undefined, usage: CostUsage, pricing?: CostPricingContext): number | undefined {
+        if (cost === undefined) return undefined;
+        // 三桶互不相交（usage 约定：inputTokens 含缓存读写）—— 先扣出来，再各按各的价算
+        const cacheRead = usage.cacheReadTokens ?? 0;
+        const cacheWrite = usage.cacheWriteTokens ?? 0;
+        const input = Math.max(0, usage.inputTokens - cacheRead - cacheWrite);
+        const base =
+            (input * cost.input + usage.outputTokens * cost.output) / 1_000_000 +
+            (cacheRead * (cost.cacheRead ?? cost.input)) / 1_000_000 +
+            (cacheWrite * (cost.cacheWrite ?? cost.input)) / 1_000_000;
+        const factor =
+            pricing === undefined
+                ? 1
+                : this.strategies.multiplierOf(
+                      { providerId: pricing.providerId, modelId: pricing.modelId },
+                      pricing.at ?? new Date(),
+                  ).factor;
+        return base * factor;
+    }
+}
+
+/**
+ * 内置计价策略（DeepSeek 峰谷）的一份新算价器。
+ *
+ * 组合根显式调它一次、往下注入同一个实例；不藏全局单例（测试 / 宿主可自建自己的策略表）。
+ */
+export function builtinModelPricing(): ModelPricing {
+    return new ModelPricing([deepseekPricing]);
 }

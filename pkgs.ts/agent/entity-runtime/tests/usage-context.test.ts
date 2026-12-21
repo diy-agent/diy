@@ -18,6 +18,7 @@ import { z } from 'zod';
 
 import { runAgent } from '@diy-agent/agent';
 import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 function usage(input: number, output: number, cacheRead = 0, cacheWrite = 0): LanguageModelV3Usage {
     return {
@@ -86,6 +87,8 @@ describe('runAgent：用量两个口径', () => {
         let context: { inputTokens: number; outputTokens: number } | undefined;
 
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,
@@ -149,6 +152,8 @@ describe('runAgent：用量两个口径', () => {
         let total: { cacheReadTokens?: number; cacheWriteTokens?: number } | undefined;
 
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,

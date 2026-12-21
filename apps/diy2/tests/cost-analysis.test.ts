@@ -16,6 +16,9 @@ import {
     type ManifestSummary,
 } from '../server/cost-analysis';
 import { listSteps, recordRequest } from '../server/content-store';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+
+const pricing = builtinModelPricing();
 
 const summary = (msgs: string[], tools = 'tools-a', sys = 'sys-a'): ManifestSummary => ({
     msgShas: msgs,
@@ -137,12 +140,25 @@ describe('readCostAnalysis 端到端', () => {
         await expect.poll(async () => (await listSteps(home, 't1')).length, { timeout: 5000 }).toBe(3);
         await expect.poll(async () => (await listSteps(home, 't2')).length, { timeout: 5000 }).toBe(1);
 
-        const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+        const chat = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
         expect(chat.requests.map((r) => r.attr)).toEqual(['unknown', 'provider', 'hit', 'self']);
         expect(chat.requests[3]?.diffText).toContain('system.');
         expect(chat.chats).toEqual([{ id: 'c1', name: 'c1' }]);
 
-        const all = await readCostAnalysis({ db, home, scope: 'all', env: {} as NodeJS.ProcessEnv });
+        const all = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'all',
+            env: {} as NodeJS.ProcessEnv,
+        });
         expect(all.requests).toHaveLength(5);
         expect(all.chats.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
     });
@@ -187,7 +203,14 @@ describe('readCostAnalysis 端到端', () => {
         await expect.poll(async () => (await listSteps(home, 't1')).length, { timeout: 5000 }).toBe(1);
         await expect.poll(async () => (await listSteps(home, 't2')).length, { timeout: 5000 }).toBe(2);
 
-        const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+        const chat = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
         // 自己的 manifest（sys-B）→ 前缀变 + 无换段记录 = self（配错成下一请求的纯追加 manifest 会判 provider）
         expect(chat.requests[1]?.attr).toBe('self');
         expect(chat.requests[1]?.diffText).toContain('变');
@@ -221,13 +244,21 @@ describe('readCostAnalysis 端到端', () => {
         await expect.poll(async () => (await listSteps(home, 't1')).length, { timeout: 5000 }).toBe(1);
         await expect.poll(async () => (await listSteps(home, 't2')).length, { timeout: 5000 }).toBe(1);
 
-        const chat = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+        const chat = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
         expect(chat.requests.map((r) => r.attr)).toEqual(['unknown', 'known-reset']);
         expect(chat.requests[1]?.knownReset).toContain('uncontrolled-change');
         // 新能力分类：naked kind + 请求当时的版本 + 当前版本（告警收敛数据口子）
         expect(chat.requests[1]?.knownResetKind).toBe('uncontrolled-change');
         db.prepare('UPDATE agent_turn_requests SET app_version = ? WHERE turn_id = ?').run('v1', 't2');
         const chatV2 = await readCostAnalysis({
+            pricing,
             db,
             home,
             scope: 'chat',
@@ -262,6 +293,7 @@ describe('readCostAnalysis 端到端', () => {
         ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 2000, 100, 1900, 0, 0.004, 100, 'ok', 'stop', t0 + 15_000, 'v2');
 
         const all = await readCostAnalysis({
+            pricing,
             db,
             home,
             scope: 'all',
@@ -285,6 +317,7 @@ describe('readCostAnalysis 端到端', () => {
 
         // 当前版本还没请求的旧库：当前版本也占一行（0 次）
         const older = await readCostAnalysis({
+            pricing,
             db,
             home,
             scope: 'all',

@@ -2,7 +2,7 @@
 // 🎯 采集端**组装层**（OS 无关）：把 OS 观测 `probe(pid)` 装成 `ProcessSample`。
 
 import { describe, it, expect } from 'vitest';
-import { emptySample, sampleProcess, type SamplerDeps } from '../src/index.js';
+import { emptySample, ProcessSampler, type SamplerDeps } from '../src/index.js';
 import type { ProcessProbe } from '../src/index.js';
 
 function deps(probe: Partial<ProcessProbe>, now = 1_000_000): SamplerDeps {
@@ -21,16 +21,9 @@ function deps(probe: Partial<ProcessProbe>, now = 1_000_000): SamplerDeps {
     };
 }
 
-describe('sampleProcess —— 组装', () => {
+describe('ProcessSampler —— 组装', () => {
     it('runMs / cpu / 子树 / 连接 / silentMs 全部就位', () => {
-        const s = sampleProcess(
-            {
-                pid: 4200,
-                command: 'node build.js',
-                outputBytes: 1234,
-                lastOutputAt: 700_000, // 300s 前
-                historicalP50Ms: 30_000,
-            },
+        const s = new ProcessSampler(
             deps({
                 runMs: 600_000,
                 cpuPercent: 0.3,
@@ -48,7 +41,13 @@ describe('sampleProcess —— 组装', () => {
                 ],
                 rssKb: 2048,
             }),
-        );
+        ).sample({
+            pid: 4200,
+            command: 'node build.js',
+            outputBytes: 1234,
+            lastOutputAt: 700_000, // 300s 前
+            historicalP50Ms: 30_000,
+        });
         expect(s.runMs).toBe(600_000);
         expect(s.cpuPercent).toBe(0.3);
         expect(s.childCount).toBe(2);
@@ -60,18 +59,24 @@ describe('sampleProcess —— 组装', () => {
     });
 
     it('从未输出过 ⇒ silentMs = runMs（不是 0，别让判据以为「刚有输出」）', () => {
-        const s = sampleProcess(
-            { pid: 4200, command: 'x', outputBytes: 0, lastOutputAt: null, historicalP50Ms: null },
-            deps({ runMs: 120_000 }),
-        );
+        const s = new ProcessSampler(deps({ runMs: 120_000 })).sample({
+            pid: 4200,
+            command: 'x',
+            outputBytes: 0,
+            lastOutputAt: null,
+            historicalP50Ms: null,
+        });
         expect(s.silentMs).toBe(120_000);
     });
 
     it('策略没采到 ⇒ 退化成 0 / 空，不抛', () => {
-        const s = sampleProcess(
-            { pid: 1, command: 'x', outputBytes: 0, lastOutputAt: null, historicalP50Ms: null },
-            deps({}),
-        );
+        const s = new ProcessSampler(deps({})).sample({
+            pid: 1,
+            command: 'x',
+            outputBytes: 0,
+            lastOutputAt: null,
+            historicalP50Ms: null,
+        });
         expect(s.runMs).toBe(0);
         expect(s.cpuPercent).toBe(0);
         expect(s.treeCpuPercent).toBe(0);

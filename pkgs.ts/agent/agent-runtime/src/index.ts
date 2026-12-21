@@ -19,3 +19,8 @@ export * from './service';
 export * from './handler';
 export * from './node-handler';
 export * from './safe-agent';
+
+// 算价器 / provider 策略表：宿主（diy2 / quant / dev）构造 agent 时显式建好注入 ——
+// 不再有模块级全局表 + 默认参数兜底（2026-12-21 用户裁）。
+export { ModelPricing, builtinModelPricing } from '@diy-agent/llm-provider/cost';
+export { ProviderStrategies, builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';

@@ -33,7 +33,8 @@ import {
     parseModelKey,
     reasoningEffortsOf,
 } from '@diy-agent/model-runtime';
-import { costOf } from '@diy-agent/llm-provider/cost';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { endChildSpan, startChildSpan } from '@diy-agent/agent';
 import { imageSizeOf, sniffMime } from '@diy-agent/attachment';
 
@@ -203,16 +204,19 @@ export function readImageTool(options: ReadImageOptions) {
                 // ★ 唯一一次图片进入模型请求：无 system / tools / 主历史，只有这一条 user message。
                 let text: string;
                 if (options.runVision === undefined) {
-                    const vision = await defaultVisionRead({
-                        modelKey: options.modelKey,
-                        sessionId: options.sessionId,
-                        question,
-                        bytes: prepared.bytes,
-                        mime: prepared.mime,
-                        filename: prepared.filename,
-                        ...(abortSignal === undefined ? {} : { signal: abortSignal }),
-                        ...(options.onRequest === undefined ? {} : { onRequest: options.onRequest }),
-                    });
+                    const vision = await defaultVisionRead(
+                        {
+                            modelKey: options.modelKey,
+                            sessionId: options.sessionId,
+                            question,
+                            bytes: prepared.bytes,
+                            mime: prepared.mime,
+                            filename: prepared.filename,
+                            ...(abortSignal === undefined ? {} : { signal: abortSignal }),
+                            ...(options.onRequest === undefined ? {} : { onRequest: options.onRequest }),
+                        },
+                        { pricing: options.pricing, providerStrategies: options.providerStrategies },
+                    );
                     text = vision.text;
                     if (vision.usage !== undefined) {
                         options.onUsage?.(vision.usage, {
@@ -253,7 +257,10 @@ export function readImageTool(options: ReadImageOptions) {
 }
 
 /** 缺省 vision 调用：一条 user message，无 system / tools / 主历史 */
-async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResult> {
+async function defaultVisionRead(
+    input: VisionReadInput,
+    deps: { pricing: ModelPricing; providerStrategies: ProviderStrategies },
+): Promise<VisionReadResult> {
     const parsed = parseModelKey(input.modelKey);
     const provider = parsed.provider;
     // `diy2.vision.request` span（2026-12-19）：debug 页签的 span 树里，读图请求要挂在
@@ -278,6 +285,7 @@ async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResu
         result = await generateText({
             model: modelOf(input.modelKey, {
                 sessionId: input.sessionId,
+                providerStrategies: deps.providerStrategies,
                 ...(input.onRequest === undefined ? {} : { onRequest: input.onRequest }),
             }),
             messages: [
@@ -318,7 +326,7 @@ async function defaultVisionRead(input: VisionReadInput): Promise<VisionReadResu
         const cost =
             rates?.cost === undefined
                 ? undefined
-                : costOf(
+                : deps.pricing.costOf(
                       rates.cost,
                       {
                           inputTokens: usage0.inputTokens ?? 0,

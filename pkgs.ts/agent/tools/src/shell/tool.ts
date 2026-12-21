@@ -412,6 +412,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                     execCommand,
                     dir,
                     host.limits,
+                    spec,
                     execOpts?.abortSignal,
                     {
                         onSpawn: (pid) => {
@@ -425,7 +426,6 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                             : { onChunk: (chunk: Buffer) => host.onOutput?.(chunk, call) }),
                     },
                     eff.timeout,
-                    spec,
                     ...(host.runtime ? [host.runtime] : []),
                 );
             } finally {

@@ -48,6 +48,8 @@ import {
 import type { ProgressFact } from '@diy-agent/agent';
 import { createBlobStore } from '@diy-agent/attachment';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import {
     createMountLayer,
     DEFAULT_PRESENTATION_STRATEGY,
@@ -243,6 +245,10 @@ function loopEndReasonText(reason: TurnEndReason): string {
 
 export interface BotRuntimeDeps {
     spec: Chat;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份 —— 不再有全局策略表） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
     store: CoreStore;
     /**
@@ -2202,6 +2208,8 @@ export class BotRuntime {
                                     readImage: {
                                         modelKey,
                                         sessionId: `${botId}:vision`,
+                                        pricing: this.deps.pricing,
+                                        providerStrategies: this.deps.providerStrategies,
                                         ...(this.adoptImage === undefined ? {} : { adopt: this.adoptImage }),
                                         // 视觉子请求的 usage 回收到 bot 自己的这一轮：
                                         // 读图花的钱不能只出现在 provider 账单里，界面却看不到。
@@ -2616,6 +2624,8 @@ export class BotRuntime {
         const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
             bot,
+            pricing: this.deps.pricing,
+            providerStrategies: this.deps.providerStrategies,
             // 这份 session 现在服务哪个房间：`(房间, seq)` 才是条目的唯一标识
             chatId: this.id,
             modelKey: bot.modelKey,

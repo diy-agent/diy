@@ -24,7 +24,8 @@ import {
     type Bot,
     type ToolsHint,
 } from '@diy-agent/agent';
-import { costOf } from '@diy-agent/llm-provider/cost';
+import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, modelRatesOf } from '@diy-agent/model-runtime';
 
 import type { AgentAuthor, AgentEvent, AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
@@ -35,6 +36,10 @@ import type { AgentAdapter, AgentRunInput, AgentSkillProvider, Observable } from
 export interface SafeAgentOptions {
     /** bot 的身份（必填）：id / name / color / persona / modelKey */
     bot: Bot;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /** adapter id；缺省 = bot.id */
     id?: string;
     /** 覆盖 bot.modelKey（缺省用 bot.modelKey；空串 = 数据根 defaultModel） */
@@ -225,6 +230,8 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                             const events = runAgent({
                                 bot,
                                 modelKey,
+                                pricing: options.pricing,
+                                providerStrategies: options.providerStrategies,
                                 messages,
                                 signal: controller.signal,
                                 ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -269,7 +276,7 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     // 价目按这一步实际用的模型键查（每步可能换模型）
                                     const stepModelKey = info.modelKey === '' ? effectiveModelKey : info.modelKey;
                                     const rates = modelRatesOf(stepModelKey);
-                                    const stepCost = costOf(
+                                    const stepCost = options.pricing.costOf(
                                         rates?.cost,
                                         stepUsage,
                                         rates === undefined

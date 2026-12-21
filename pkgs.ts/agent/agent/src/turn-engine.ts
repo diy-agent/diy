@@ -74,13 +74,20 @@ import {
     type TranscriptEntry,
 } from './compaction';
 import { compactBudgetOf, estimateTokensOf } from '@diy-agent/compaction';
-import { costOf, type ModelRates } from '@diy-agent/llm-provider/cost';
+import type { ModelPricing, ModelRates } from '@diy-agent/llm-provider/cost';
 import type { ModelCatalogCost } from '@diy-agent/model-catalog';
-import { priceMultiplierOf } from '@diy-agent/llm-provider/strategies';
+import type { ProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { contextWindowOf, effectiveModelKeyOf, maxOutputTokensOf, modelRatesOf } from '@diy-agent/model-runtime';
 import { outputBudgetOf } from './output-budget';
 import { buildSelfValue, type SelfValue } from './self-value';
-import { ProgressBroadcast, ProgressWatch, type ProgressFact, type ProgressPolicy } from './progress';
+import {
+    ProgressBroadcast,
+    ProgressWatch,
+    progressPolicyFromStall,
+    type ProgressFact,
+    type ProgressPolicy,
+} from './progress';
+import { DEFAULT_STALL } from './stall-watchdog';
 import type { createOutputStore } from './output-store';
 import { Projector } from './projection';
 import { envelopePartsOf, type TimelineEntry } from './timeline-log';
@@ -289,6 +296,10 @@ export interface SessionSeed {
 
 export interface SessionDeps {
     bot: Bot;
+    /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份 —— 不再有全局策略表） */
+    pricing: ModelPricing;
+    /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
+    providerStrategies: ProviderStrategies;
     /** 房间显式选过的模型键（空串 = 没选，实际用哪个由 `effectiveModelKey` 回退） */
     modelKey: string;
     /** 房间分配的回合号（唯一来源；session 自己不开新回合） */
@@ -376,7 +387,7 @@ export interface SessionDeps {
     maxOutputTokens?: number;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾，不算失败） */
     maxSteps?: number;
-    /** 卡死看门狗的阈值（缺省见 progress.ts 的 `DEFAULT_PROGRESS_POLICY`）；测试可调小 */
+    /** 卡死看门狗的阈值（缺省 = `progressPolicyFromStall(DEFAULT_STALL)`）；测试可调小 */
     progressPolicy?: Partial<ProgressPolicy>;
     /** 看门狗判定间隔（缺省 5000ms）；测试可调小 */
     progressTickMs?: number;
@@ -1117,7 +1128,11 @@ export class TurnEngine {
             const usage = cacheRead
                 ? { inputTokens, cacheReadTokens: inputTokens, outputTokens: 0 }
                 : { inputTokens, outputTokens: 0 };
-            return costOf(rates.cost, usage, { providerId: rates.providerId, modelId: rates.modelId, at });
+            return this.deps.pricing.costOf(rates.cost, usage, {
+                providerId: rates.providerId,
+                modelId: rates.modelId,
+                at,
+            });
         };
         const forecastOf = (inputTokens: number): CompactCostForecast => {
             const cached = costOfTokens(inputTokens, true);
@@ -1135,7 +1150,7 @@ export class TurnEngine {
             outputTokens: number,
         ): number | undefined => {
             if (rates?.cost === undefined) return undefined;
-            return costOf(
+            return this.deps.pricing.costOf(
                 rates.cost,
                 { inputTokens, cacheReadTokens, outputTokens },
                 { providerId: rates.providerId, modelId: rates.modelId, at },
@@ -1471,7 +1486,11 @@ export class TurnEngine {
     private get compactor(): Compactor {
         return (
             this.deps.compactor ??
-            createSummaryCompactor({ modelKey: () => this.modelKey, sessionId: this.deps.bot.id })
+            createSummaryCompactor({
+                modelKey: () => this.modelKey,
+                sessionId: this.deps.bot.id,
+                providerStrategies: this.deps.providerStrategies,
+            })
         );
     }
 
@@ -1511,7 +1530,10 @@ export class TurnEngine {
         const rates = modelRatesOf(modelKey);
         if (rates === undefined) return undefined;
         const when = new Date(at);
-        const multiplier = priceMultiplierOf({ providerId: rates.providerId, modelId: rates.modelId }, when);
+        const multiplier = this.deps.pricing.multiplierOf(
+            { providerId: rates.providerId, modelId: rates.modelId },
+            when,
+        );
         return {
             // 快照只说「按什么价算的」，金额单独给（同一件事存两份就有两个会漂的真相）
             pricing: {
@@ -1528,7 +1550,7 @@ export class TurnEngine {
             ...(rates.cost === undefined
                 ? {}
                 : {
-                      cost: costOf(rates.cost, usage, {
+                      cost: this.deps.pricing.costOf(rates.cost, usage, {
                           providerId: rates.providerId,
                           modelId: rates.modelId,
                           at: when,
@@ -1654,15 +1676,15 @@ export class TurnEngine {
         // **本层只说不杀**（2026-11-25 裁）：模型流的中止权归 agent 层的 StallWatchdog
         //（它是「读流的人」，事实质量高一档）；这里负责「让人早点看见」 ——
         // 按它的斩杀线派生提示档，另管它看不见的三样（工具 / compact / 整轮墙钟）。
-        const watch = new ProgressWatch({
-            // exactOptionalPropertyTypes：不传就不带这个键
-            // oxlint-disable-next-line no-useless-spread
-            ...(this.deps.progressPolicy === undefined ? {} : { policy: this.deps.progressPolicy }),
-        });
+        const progressPolicy: ProgressPolicy = {
+            ...progressPolicyFromStall(DEFAULT_STALL),
+            ...this.deps.progressPolicy,
+        };
+        const watch = new ProgressWatch({ policy: progressPolicy });
         watch.start(turn.turnId);
         this.liveProgress = { turnId: turn.turnId, watch };
         // `progress` 事件的节流器（只在事实变了时发，见 progress.ts 的 ProgressBroadcast）
-        const broadcast = new ProgressBroadcast(this.deps.progressPolicy ?? {});
+        const broadcast = new ProgressBroadcast(progressPolicy);
         /**
          * StallWatchdog 中止时的事实（在等谁 / 空了多久），从 `run.failed.stall` 取。
          *
@@ -1921,6 +1943,8 @@ export class TurnEngine {
                 const systemContextNow = this.systemContextOf();
                 for await (const event of run({
                     bot: this.deps.bot,
+                    pricing: this.deps.pricing,
+                    providerStrategies: this.deps.providerStrategies,
                     modelKey: this.modelKey,
                     // 每步读一次：切模型后当前轮的下一次 LLM 请求就生效（不等下一轮）
                     getModelKey: () => this.modelKey,

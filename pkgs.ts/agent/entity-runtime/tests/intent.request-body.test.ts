@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { modelOf } from '@diy-agent/model-runtime';
 import { useModelHome, type ModelHome } from './support/model-home';
+import { testProviderStrategies } from './support/inject';
 
 interface Captured {
     url: string;
@@ -48,7 +49,10 @@ function installFakeFetch(): void {
 
 async function sendOne(modelKey: string, sessionId?: string): Promise<Captured> {
     await generateText({
-        model: modelOf(modelKey, sessionId === undefined ? {} : { sessionId }),
+        model: modelOf(modelKey, {
+            providerStrategies: testProviderStrategies,
+            ...(sessionId === undefined ? {} : { sessionId }),
+        }),
         prompt: 'hi',
     });
     expect(captured).toHaveLength(1);

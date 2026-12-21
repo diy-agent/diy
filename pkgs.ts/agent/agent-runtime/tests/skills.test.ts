@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent, AgentSkillContent } from '@diy-agent/agent-protocol';
 import type { Bot } from '@diy-agent/agent';
 import { createAgentRuntime, createSafeAgent, type AgentAdapter, type AgentSkillProvider } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 const SKILLS: AgentSkillProvider = {
     list: () => [{ name: 'demo', desc: '演示技能', source: 'custom', userInvocable: true }],
@@ -110,7 +112,15 @@ describe('safe-agent：技能索引 + 引用正文进 system；skill 工具可�
             doStream: () => Promise.resolve(textReply('ok')),
         });
         const runtime = createAgentRuntime({
-            agents: { default: createSafeAgent({ bot: BOT, model, skills: SKILLS }) },
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                    skills: SKILLS,
+                }),
+            },
             skills: SKILLS,
         });
         await collect(runtime.command({ threadId: 'demo', command: { type: 'user.message', text: '/skill:demo 你好' } }));

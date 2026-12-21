@@ -23,6 +23,8 @@ import { z } from 'zod';
 
 import type { Diy2Config } from '../server/config';
 import { createMigrateBot, migrateBotAvailability } from '../server/migrate-bot';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { createMigrateModeApp, type MigrationProbe } from '../server/migrate-mode';
 
 const usage: LanguageModelV3Usage = {
@@ -90,7 +92,12 @@ function tempDir(): string {
 describe('createMigrateBot：内存 bot（不碰库）', () => {
     it('人说的话包成合法信封（from human:我）；History 续得上；agent_turns 给界面回放', async () => {
         const model = scriptedModel([() => textReply('这是本次要迁的 2 项'), () => textReply('刚查过，还没开始')]);
-        const bot = createMigrateBot({ model, context: () => '当前迁移态上下文' });
+        const bot = createMigrateBot({
+            pricing: builtinModelPricing(),
+            providerStrategies: builtinProviderStrategies(),
+            model,
+            context: () => '当前迁移态上下文',
+        });
 
         const first = await bot.say('这次要迁什么？');
         expect(first.failed).toBeUndefined();
@@ -124,6 +131,8 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             () => textReply('库版本 5 / 7，待迁移 2 项'),
         ]);
         const bot = createMigrateBot({
+            pricing: builtinModelPricing(),
+            providerStrategies: builtinProviderStrategies(),
             model,
             tools: {
                 migrate_state: tool({
@@ -152,7 +161,11 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
             modelId: 'm',
             doStream: () => Promise.reject(new Error('网关 500')),
         });
-        const bot = createMigrateBot({ model: failing });
+        const bot = createMigrateBot({
+            pricing: builtinModelPricing(),
+            providerStrategies: builtinProviderStrategies(),
+            model: failing,
+        });
 
         const reply = await bot.say('在吗？');
         expect(reply.failed).toBeDefined();
@@ -162,7 +175,11 @@ describe('createMigrateBot：内存 bot（不碰库）', () => {
 
     it('空话不跑模型（trim 后为空直接回空）', async () => {
         const model = scriptedModel([() => textReply('不该被调用')]);
-        const bot = createMigrateBot({ model });
+        const bot = createMigrateBot({
+            pricing: builtinModelPricing(),
+            providerStrategies: builtinProviderStrategies(),
+            model,
+        });
         expect(await bot.say('   ')).toEqual({ text: '' });
         expect(model.doStreamCalls).toHaveLength(0);
     });

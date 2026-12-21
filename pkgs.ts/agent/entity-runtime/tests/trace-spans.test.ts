@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { runAgent } from '@diy-agent/agent';
 import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
 import type { Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -130,6 +131,8 @@ async function runTurn(replies: Array<() => LanguageModelV3StreamResult>): Promi
     const turnSpan = startTurnSpan({ turnId: 'turn-spans', botId: bot.id });
     await contextWithSpan(turnSpan, async () => {
         for await (const _event of runAgent({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             bot,
             modelKey: 'stub/model',
             model,

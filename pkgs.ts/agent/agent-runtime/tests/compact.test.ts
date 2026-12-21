@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { AgentEvent, AgentItem } from '@diy-agent/agent-protocol';
 import { compactItems, createAgentRuntime, createSafeAgent, type AgentAdapter } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -89,7 +91,16 @@ describe('compactItems', () => {
 
 describe('runtime：compact 命令 + context.usage + 自动水位', () => {
     it('compact 命令：折叠历史并落库（snapshot 摘要 + 保留），emit item + notice', async () => {
-        const runtime = createAgentRuntime({ agents: { default: createSafeAgent({ bot: BOT, model: textModel() }) } });
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model: textModel(),
+                }),
+            },
+        });
         await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: '第一问' } }));
         await collect(runtime.command({ threadId: 't1', command: { type: 'user.message', text: '第二问' } }));
 
@@ -104,7 +115,16 @@ describe('runtime：compact 命令 + context.usage + 自动水位', () => {
     });
 
     it('safe-agent 产出 context.usage（tokens = 最后一步 inputTokens）', async () => {
-        const runtime = createAgentRuntime({ agents: { default: createSafeAgent({ bot: BOT, model: textModel() }) } });
+        const runtime = createAgentRuntime({
+            agents: {
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model: textModel(),
+                }),
+            },
+        });
         const events = await collect(
             runtime.command({ threadId: 't1', command: { type: 'user.message', text: '在吗' } }),
         );

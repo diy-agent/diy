@@ -9,19 +9,22 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    MODEL_STRATEGIES,
-    PROVIDER_STRATEGIES,
+    ModelPricingStrategies,
     SESSION_HEADER,
+    builtinProviderStrategies,
     deepseekPricing,
-    priceMultiplierOf,
-    providerStrategyFor,
     withSessionHeader,
 } from '../src/strategies/index.js';
 import type { ProviderStrategy } from '../src/strategies/types.js';
 
+const providerStrategies = builtinProviderStrategies();
+const providerStrategyFor = (id: string) => providerStrategies.strategyFor(id);
+const modelStrategies = new ModelPricingStrategies([deepseekPricing]);
+const priceMultiplierOf = modelStrategies.multiplierOf.bind(modelStrategies);
+
 describe('providerStrategyFor（按 provider id 查）', () => {
     it('opencode-go 只有一个 session header 策略', () => {
-        expect(PROVIDER_STRATEGIES.size).toBe(1);
+        expect(builtinProviderStrategies().strategyFor('opencode-go')?.name).toBe('opencode');
         expect(providerStrategyFor('opencode-go')?.name).toBe('opencode');
         expect(providerStrategyFor('opencode-go')?.transformHeaders?.({}, { sessionId: 's1' })).toEqual({
             [SESSION_HEADER]: 's1',
@@ -37,7 +40,7 @@ describe('providerStrategyFor（按 provider id 查）', () => {
     it('没有 host 匹配、没有 passthrough 占位', () => {
         // 只按 id：即使 baseURL 像 opencode，也不影响查找
         expect(providerStrategyFor('opencode-go')?.name).toBe('opencode');
-        expect(PROVIDER_STRATEGIES.has('venice')).toBe(false);
+        expect(providerStrategyFor('venice')).toBeUndefined();
     });
 });
 
@@ -53,9 +56,9 @@ describe('withSessionHeader', () => {
     });
 });
 
-describe('MODEL_STRATEGIES（DeepSeek 按 modelId，跨 provider）', () => {
-    it('注册表只有 deepseek 计价；没有占位模型', () => {
-        expect(MODEL_STRATEGIES).toEqual([deepseekPricing]);
+describe('ModelPricingStrategies（DeepSeek 按 modelId，跨 provider）', () => {
+    it('策略表只有 deepseek 计价；没有占位模型', () => {
+        expect(modelStrategies.multiplierOf({ providerId: 'x', modelId: 'gpt-6-sol' })).toEqual({ factor: 1 });
     });
 
     it('commandcode / opencode 托管的 deepseek 都走峰谷', () => {

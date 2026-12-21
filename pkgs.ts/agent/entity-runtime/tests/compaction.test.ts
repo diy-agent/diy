@@ -11,6 +11,7 @@ import {
     simpleCompactor,
     type TranscriptEntry,
 } from '@diy-agent/agent';
+import { testProviderStrategies } from './support/inject';
 
 const entry = (turn: number, text: string): TranscriptEntry => ({
     message: { role: 'user', content: text },
@@ -175,7 +176,12 @@ describe('summary compactor：校验与错误分段（函数式调用那一层�
         entry(3, '最新消息'),
     ];
     const compactorWith = (generate: () => Promise<string>) =>
-        createSummaryCompactor({ modelKey: () => 'unused', sessionId: 'bot:test', generateSummary: generate });
+        createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
+            modelKey: () => 'unused',
+            sessionId: 'bot:test',
+            generateSummary: generate,
+        });
     const run = (compactor: ReturnType<typeof compactorWith>, entries: TranscriptEntry[]) =>
         compactor.compact({ entries, budget: { keepTurns: 1 }, turn: 4, turnId: 'turn-4', force: true });
 
@@ -238,6 +244,7 @@ describe('summary compactor', () => {
     it('summarizes the removed history and returns the retained entries with a structured summary', async () => {
         let prompt = '';
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
             sessionId: 'bot:test',
             generateSummary: async (input) => {
@@ -273,6 +280,7 @@ describe('summary compactor', () => {
             { message: { role: 'user', content: '最新消息' }, origin: 'public' },
         ];
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
             sessionId: 'bot:test',
             generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
@@ -292,6 +300,7 @@ describe('summary compactor', () => {
         // 2026-12-09 用户：「看下是否需要增加其他字段，帮助 bot 了解任务需求」——
         // 结论是加 focus（此刻做哪一条、为什么、停在哪），**不加需求清单**（它每轮都单独注入）。
         const withFocus = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
             sessionId: 'bot:test',
             generateSummary: async () =>
@@ -305,6 +314,7 @@ describe('summary compactor', () => {
         expect(done?.summary!.indexOf('当前聚焦：')).toBeLessThan(done?.summary!.indexOf('关键结论：'));
 
         const without = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
             sessionId: 'bot:test',
             generateSummary: async () => JSON.stringify({ conclusions: ['C'], changes: [], todos: [], open: [] }),
@@ -319,6 +329,7 @@ describe('summary compactor', () => {
             origin: 'note',
         };
         const compactor = createSummaryCompactor({
+            providerStrategies: testProviderStrategies,
             modelKey: () => 'unused-in-test',
             sessionId: 'bot:test',
             generateSummary: async () => {

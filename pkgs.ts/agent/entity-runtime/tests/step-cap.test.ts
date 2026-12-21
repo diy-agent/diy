@@ -16,6 +16,7 @@ import { z } from 'zod';
 
 import { DEFAULT_MAX_STEPS, runAgent } from '@diy-agent/agent';
 import type { AgentEvent, Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const usage: LanguageModelV3Usage = {
     inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
@@ -79,6 +80,8 @@ async function runWith(replies: Array<() => LanguageModelV3StreamResult>, maxSte
     });
     const events: AgentEvent[] = [];
     for await (const event of runAgent({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot,
         modelKey: 'stub/model',
         model,

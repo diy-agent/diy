@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { InProcessVmRuntime } from '../src/in-process.js';
+import { DEFAULT_LIMITS } from '../src/types.js';
 import { formatApiHelp, makeGlobals, type ApiHelpItem } from '../src/globals.js';
 
-const runtime = new InProcessVmRuntime();
+const runtime = new InProcessVmRuntime(DEFAULT_LIMITS);
 
 describe('makeGlobals', () => {
     it('键集合稳定（换引擎时不能变）', () => {

@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import { readImageTool, type VisionReadInput } from '../../chat-tools/src/read-image';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 let dir = '';
@@ -42,7 +43,12 @@ function executeOf(tool: ReturnType<typeof readImageTool>) {
 
 describe('read_image', () => {
     it('question 必填（空串在 schema 层就挡掉）', () => {
-        const tool = readImageTool({ modelKey: 'm', sessionId: 's' });
+        const tool = readImageTool({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
+            modelKey: 'm',
+            sessionId: 's',
+        });
         const schema = tool.inputSchema as { safeParse: (v: unknown) => { success: boolean } };
         expect(schema.safeParse({ path: imagePath, question: '' }).success).toBe(false);
         expect(schema.safeParse({ path: imagePath, question: '读出按钮文字' }).success).toBe(true);
@@ -51,6 +57,8 @@ describe('read_image', () => {
     it('把 question + 图片交给 vision runner，只返回 text', async () => {
         const calls: VisionReadInput[] = [];
         const tool = readImageTool({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             modelKey: 'vision-model',
             sessionId: 'bot:vision',
             runVision: async (input) => {
@@ -86,6 +94,8 @@ describe('read_image', () => {
 
     it('vision 返回空文本 ⇒ 明确报错，不返回空 tool result', async () => {
         const tool = readImageTool({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             modelKey: 'vision-model',
             sessionId: 'bot:vision',
             runVision: async () => '   ',
@@ -96,6 +106,8 @@ describe('read_image', () => {
     it('非图片直接拒绝，不调用 vision', async () => {
         let called = false;
         const tool = readImageTool({
+            pricing: testPricing,
+            providerStrategies: testProviderStrategies,
             modelKey: 'vision-model',
             sessionId: 'bot:vision',
             runVision: async () => {

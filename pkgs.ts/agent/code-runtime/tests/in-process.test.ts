@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { InProcessVmRuntime } from '../src/in-process.js';
 import { DEFAULT_LIMITS } from '../src/types.js';
 
-const runtime = new InProcessVmRuntime();
+const runtime = new InProcessVmRuntime(DEFAULT_LIMITS);
 
 describe('InProcessVmRuntime', () => {
     it('跑代码体并回值（可以直接 return / await）', async () => {

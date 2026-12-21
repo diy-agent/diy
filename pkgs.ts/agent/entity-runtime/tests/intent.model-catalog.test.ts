@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { defaultModelKeyOf, modelConfigPath, modelHome, modelOf } from '@diy-agent/model-runtime';
 import { useModelHome, type ModelHome } from './support/model-home';
+import { testProviderStrategies } from './support/inject';
 
 let modelHomeDir: ModelHome;
 
@@ -27,18 +28,25 @@ describe('模型接入只看目录', () => {
     });
 
     it('按 account@provider/model 建出模型，端点取自目录 spec', () => {
-        const model = modelOf('main@acme/fast') as unknown as { modelId?: string; provider?: string };
+        const model = modelOf('main@acme/fast', { providerStrategies: testProviderStrategies }) as unknown as {
+            modelId?: string;
+            provider?: string;
+        };
         expect(model.modelId).toBe('fast');
         // ai-sdk 的 openai-compatible 用 `name` 当 provider 标识（我们传的就是目录里的 providerId）
         expect(model.provider).toContain('acme');
     });
 
     it('目录里没有这个模型 ⇒ 报错并指出数据根', () => {
-        expect(() => modelOf('main@acme/nope')).toThrow(/模型目录里没有 acme\/nope/);
+        expect(() => modelOf('main@acme/nope', { providerStrategies: testProviderStrategies })).toThrow(
+            /模型目录里没有 acme\/nope/,
+        );
     });
 
     it('目录里没有这个 provider ⇒ 同样是这条错（不是偷偷用别人的端点）', () => {
-        expect(() => modelOf('main@ghost/fast')).toThrow(/模型目录里没有 ghost\/fast/);
+        expect(() => modelOf('main@ghost/fast', { providerStrategies: testProviderStrategies })).toThrow(
+            /模型目录里没有 ghost\/fast/,
+        );
     });
 
     it('模型在目录里但被 filter.exclude 关了 ⇒ 说「未启用、禁止使用」，不是「目录里没有」', () => {
@@ -56,11 +64,15 @@ customProviders:
       exclude: [fast]
 `,
         });
-        expect(() => modelOf('main@acme/fast')).toThrow(/acme\/fast 未启用，禁止使用/);
-        expect(() => modelOf('main@acme/fast')).not.toThrow(/模型目录里没有/);
+        expect(() => modelOf('main@acme/fast', { providerStrategies: testProviderStrategies })).toThrow(
+            /acme\/fast 未启用，禁止使用/,
+        );
+        expect(() => modelOf('main@acme/fast', { providerStrategies: testProviderStrategies })).not.toThrow(
+            /模型目录里没有/,
+        );
         // 机器可读事实给错卡画「启用」按钮用
         try {
-            modelOf('main@acme/fast');
+            modelOf('main@acme/fast', { providerStrategies: testProviderStrategies });
         } catch (error) {
             expect(error).toMatchObject({
                 code: 'model/disabled',
@@ -86,18 +98,22 @@ customProviders:
       include: [other]
 `,
         });
-        expect(() => modelOf('main@acme/fast')).toThrow(/不在 model\.yaml 的 filter\.include 白名单里/);
+        expect(() => modelOf('main@acme/fast', { providerStrategies: testProviderStrategies })).toThrow(
+            /不在 model\.yaml 的 filter\.include 白名单里/,
+        );
     });
 
     it('provider 有、账号没有 ⇒ 报错并带数据根（不静默退回第一个账号）', () => {
-        expect(() => modelOf('nobody@acme/fast')).toThrow(/取不到 acme\/nobody 的 key/);
+        expect(() => modelOf('nobody@acme/fast', { providerStrategies: testProviderStrategies })).toThrow(
+            /取不到 acme\/nobody 的 key/,
+        );
     });
 
     it('空 key = 用目录的 defaultModel（房间没选过模型也发得出去）', () => {
         // 行里只存「人选过的」，没选过就是空串 —— 缺省在发送时现算。这条锁的是
         // 「配置后补能自愈」：先建房间（当时没配置）→ 后来配上 model.yaml → 不用改行。
         expect(defaultModelKeyOf()).toBe('main@acme/fast');
-        const model = modelOf('') as unknown as { modelId?: string };
+        const model = modelOf('', { providerStrategies: testProviderStrategies }) as unknown as { modelId?: string };
         expect(model.modelId).toBe('fast');
     });
 
@@ -105,13 +121,18 @@ customProviders:
         modelHomeDir.restore();
         modelHomeDir = useModelHome({ modelYaml: 'customProviders: {}\n' });
         expect(defaultModelKeyOf()).toBeUndefined();
-        expect(() => modelOf('')).toThrow(/没有指定模型/);
-        expect(() => modelOf('')).toThrow(/model\.yaml/);
+        expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/没有指定模型/);
+        expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/model\.yaml/);
     });
 
     it('会话 id 只影响请求头，不影响解析（不给也不炸）', () => {
-        const withoutSession = modelOf('main@acme/fast') as unknown as { modelId?: string };
-        const withSession = modelOf('main@acme/fast', { sessionId: 'chat-1' }) as unknown as { modelId?: string };
+        const withoutSession = modelOf('main@acme/fast', { providerStrategies: testProviderStrategies }) as unknown as {
+            modelId?: string;
+        };
+        const withSession = modelOf('main@acme/fast', {
+            providerStrategies: testProviderStrategies,
+            sessionId: 'chat-1',
+        }) as unknown as { modelId?: string };
         expect(withoutSession.modelId).toBe('fast');
         expect(withSession.modelId).toBe('fast');
     });

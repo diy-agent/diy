@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { runAgent } from '@diy-agent/agent';
 import type { AgentEvent, Bot } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -91,6 +92,8 @@ async function runWith(slowMs: number, stallTimeouts: { firstMs: number; idleMs:
     };
     const events: AgentEvent[] = [];
     for await (const event of runAgent({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot,
         modelKey: 'stub/model',
         model,

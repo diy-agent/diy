@@ -35,7 +35,7 @@ function splitHead(text: string): { head: Record<string, string>; body: string }
 describe('runBash（搬包后的行为，##515）', () => {
     it('① 正常命令：头字段齐全 + 正文逐字 + outcome ok', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 't515-ok-'));
-        const run = await runBash('printf "a\\nb\\n"', cwd, limits(2_000));
+        const run = await runBash('printf "a\\nb\\n"', cwd, limits(2_000), FALLBACK_SHELL);
         rmSync(cwd, { recursive: true, force: true });
         const { head, body } = splitHead(run.text);
 
@@ -53,12 +53,12 @@ describe('runBash（搬包后的行为，##515）', () => {
     });
 
     it('② 非零退出：有 stderr 才 ✗（无 stderr = 查询未命中，仍是数据）', async () => {
-        const quiet = await runBash('exit 3', process.cwd(), limits(2_000));
+        const quiet = await runBash('exit 3', process.cwd(), limits(2_000), FALLBACK_SHELL);
         expect(quiet.outcome).toBe('fail');
         expect(quiet.exitCode).toBe(3);
         expect(quiet.failed).toBe(false); // ##353
 
-        const loud = await runBash('echo boom >&2; exit 7', process.cwd(), limits(2_000));
+        const loud = await runBash('echo boom >&2; exit 7', process.cwd(), limits(2_000), FALLBACK_SHELL);
         expect(loud.outcome).toBe('fail');
         expect(loud.exitCode).toBe(7);
         expect(loud.failed).toBe(true);
@@ -66,7 +66,7 @@ describe('runBash（搬包后的行为，##515）', () => {
     });
 
     it('③ 超时：已收到的输出照样返回，不抛错', async () => {
-        const run = await runBash('echo started; sleep 30', process.cwd(), limits(300));
+        const run = await runBash('echo started; sleep 30', process.cwd(), limits(300), FALLBACK_SHELL);
         const { head, body } = splitHead(run.text);
         expect(run.outcome).toBe('timeout');
         expect(run.failed).toBe(false); // 超时当数据（##332 ②）
@@ -78,21 +78,21 @@ describe('runBash（搬包后的行为，##515）', () => {
 
     it('④ stdin 是 /dev/null：`cat` 立刻 EOF，不挂住', async () => {
         const t0 = Date.now();
-        const run = await runBash('cat; echo after-cat', process.cwd(), limits(5_000));
+        const run = await runBash('cat; echo after-cat', process.cwd(), limits(5_000), FALLBACK_SHELL);
         expect(Date.now() - t0).toBeLessThan(3_000);
         expect(run.outcome).toBe('ok');
         expect(run.text).toContain('after-cat');
     });
 
     it('⑤ cwd 进不去：命令没跑起来 ⇒ failed，且不 reject', async () => {
-        const run = await runBash('echo hi', '/etc/hosts', limits(2_000));
+        const run = await runBash('echo hi', '/etc/hosts', limits(2_000), FALLBACK_SHELL);
         expect(run.outcome).toBe('fail');
         expect(run.failed).toBe(true);
         expect(run.text).toContain('[命令未能启动');
     });
 
     it('⑥ 能力缺失：spawn 之前收口（不把 ENOENT 丢给模型）', async () => {
-        const run = await runBash('echo hi', process.cwd(), limits(2_000), undefined, undefined, undefined, {
+        const run = await runBash('echo hi', process.cwd(), limits(2_000), {
             ...FALLBACK_SHELL,
             missing: true,
             tried: ['/bin/bash'],
@@ -109,7 +109,7 @@ describe('runBash（搬包后的行为，##515）', () => {
         // 两条路都永不到，Promise 永不 resolve（2026-11-24 实测 task-mwjddcy0 卡 15 分钟，
         // agent 侧无任何错误 / 超时可察觉）。这里必须靠「孤儿断管宽限」自己收尾。
         const t0 = Date.now();
-        const run = await runBash('sleep 3 & echo started', process.cwd(), limits(0));
+        const run = await runBash('sleep 3 & echo started', process.cwd(), limits(0), FALLBACK_SHELL);
         const ms = Date.now() - t0;
         // 1.5s 断管宽限 + 建进程开销；远小于 sleep 3 —— 超了就说明还是押在 'close' 上
         expect(ms, `收尾耗时 ${ms}ms（应 ~1.5s 宽限，而非等孙进程）`).toBeLessThan(2_800);

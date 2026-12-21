@@ -5,7 +5,7 @@
 export { createOpenAiCompatible, chatStream, toolCallDeltaOf, toolResultDeltaOf } from './openai.js';
 export type { LlmProvider, UsageDelta } from './openai.js';
 export { LlmProviderError, classifyError, type LlmProviderErrorCode } from './errors.js';
-export { DEFAULT_MODEL_ID, DEFAULT_MODELS, findModel } from './catalog.js';
+export { DEFAULT_MODEL_ID, DEFAULT_MODELS, ModelCatalog } from './catalog.js';
 export {
     PROVIDER_DEFAULTS,
     resolveProviderConfig,

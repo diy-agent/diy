@@ -29,6 +29,8 @@ import {
     type AgentAdapter,
     type AgentStore,
 } from '@diy-agent/agent-runtime';
+import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
+import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 
 /** 2 个用户的 4 条线程：每用户各一条走 alpha、一条走 beta（2 Agent × 2 用户 × 4 Thread） */
 const THREADS = [
@@ -404,6 +406,8 @@ describe('safe-agent：contextSession 工厂按 threadId 取（线程级隔离�
         const runtime = createAgentRuntime({
             agents: {
                 default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
                     bot: BOT,
                     model,
                     contextSession: (threadId) => {
@@ -443,7 +447,13 @@ describe('safe-agent：contextSession 工厂按 threadId 取（线程级隔离�
         });
         const runtime = createAgentRuntime({
             agents: {
-                default: createSafeAgent({ bot: BOT, model, contextSession: () => undefined }),
+                default: createSafeAgent({
+                    pricing: builtinModelPricing(),
+                    providerStrategies: builtinProviderStrategies(),
+                    bot: BOT,
+                    model,
+                    contextSession: () => undefined,
+                }),
             },
         });
 

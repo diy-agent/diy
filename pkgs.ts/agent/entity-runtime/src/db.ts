@@ -14,7 +14,13 @@ import { eventScopeOf } from '@diy-agent/protocol';
 
 /** 每个房间保留多少条**已收尾**的提问（与旧 `pruneAsks(id, 50)` 一致；pending 不计入） */
 const ASK_KEEP_SETTLED = 50;
-import { LEGACY_TASK_STATUS, TASK_STATUS_SET, createTaskStore, createRequirementStore } from '@diy-agent/work/store';
+import {
+    TASK_STORE_TABLES,
+    LEGACY_TASK_STATUS,
+    TASK_STATUS_SET,
+    createTaskStore,
+    createRequirementStore,
+} from '@diy-agent/work/store';
 import type {
     BatchInput,
     BatchRecord,
@@ -1920,7 +1926,7 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
         transaction,
         writeLegacyIdentity,
     };
-    const taskStore = createTaskStore(db, taskStoreDeps);
+    const taskStore = createTaskStore(db, taskStoreDeps, TASK_STORE_TABLES);
     // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 之前，表还叫 tasks / projects / counters
     const legacyTaskStore = createTaskStore(db, taskStoreDeps, {
         tasks: 'tasks',

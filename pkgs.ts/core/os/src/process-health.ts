@@ -97,14 +97,6 @@ export interface HealthPolicy {
     readonly p50FloorMs: number;
 }
 
-export const DEFAULT_HEALTH_POLICY: HealthPolicy = {
-    progressWindowMs: 15_000,
-    stallFactor: 10,
-    stallFloorMs: 60_000,
-    cpuActivePercent: 5,
-    p50FloorMs: 1_000,
-};
-
 /** 网络客户端判据：`bounded` = 该命令自己带总超时，会自己失败返回。 */
 export interface NetworkWait {
     /** 是不是在等网络（命令是网络客户端）。 */
@@ -241,87 +233,92 @@ export function isTimedWait(command: string): boolean {
  * 之所以把 R3 放在 R4 之前：无界网络等待不需要「静默很久」才成立 —— 它**永远不会自己结束**，
  * 而 R4 的倍数判据在有 p50 噪声时会漏。反过来 R3 必须放在 R1/R2 之后：刚起来还在传数据的不算。
  */
-export function judgeHealth(sample: ProcessSample, policy: HealthPolicy = DEFAULT_HEALTH_POLICY): HealthDiagnosis {
-    const p50 = sample.historicalP50Ms === null ? null : Math.max(sample.historicalP50Ms, policy.p50FloorMs);
-    const stallFactor = p50 === null ? null : sample.silentMs / p50;
-    const net = probeNetworkWait(sample.command);
-    const stalledEnough = sample.silentMs >= policy.stallFloorMs;
-    const overP50 = stallFactor !== null && stallFactor >= policy.stallFactor;
-    // 进程树聚合优先：构建类命令是「父在等、子在算」，只看 root 必误判 stuck。
-    const activeCpu = Math.max(sample.cpuPercent, sample.treeCpuPercent ?? 0);
-    const idleCpu = activeCpu < policy.cpuActivePercent;
+/** 判活器：策略（HealthPolicy）在构造时注入（实例变量；不提供模块级全局默认策略） */
+export class ProcessHealthJudge {
+    constructor(private readonly policy: HealthPolicy) {}
 
-    if (sample.silentMs <= policy.progressWindowMs) {
+    judge(sample: ProcessSample): HealthDiagnosis {
+        const p50 = sample.historicalP50Ms === null ? null : Math.max(sample.historicalP50Ms, this.policy.p50FloorMs);
+        const stallFactor = p50 === null ? null : sample.silentMs / p50;
+        const net = probeNetworkWait(sample.command);
+        const stalledEnough = sample.silentMs >= this.policy.stallFloorMs;
+        const overP50 = stallFactor !== null && stallFactor >= this.policy.stallFactor;
+        // 进程树聚合优先：构建类命令是「父在等、子在算」，只看 root 必误判 stuck。
+        const activeCpu = Math.max(sample.cpuPercent, sample.treeCpuPercent ?? 0);
+        const idleCpu = activeCpu < this.policy.cpuActivePercent;
+
+        if (sample.silentMs <= this.policy.progressWindowMs) {
+            return {
+                verdict: 'progressing',
+                rule: 'R1:output-growing',
+                reason: `${Math.round(sample.silentMs / 1000)}s 前还有输出`,
+                stallFactor,
+                confidence: 0.98,
+            };
+        }
+
+        // CPU 在算就**一律**算推进 —— 即使静默已超倍数。
+        // 理由：「父在等、子在算」（构建/编译/测试）是最常见的长时间无输出形态，若还要求「未超倍数」才认 CPU，
+        // 等于把最需要放过的一类判死。代价是「CPU 高 + 零输出的 busy loop」也会落在这里（已知边界，交 L2 判语义）。
+        if (!idleCpu) {
+            return {
+                verdict: 'progressing',
+                rule: 'R2:cpu-active',
+                reason: `CPU ${activeCpu.toFixed(1)}%（进程树聚合）仍在算`,
+                stallFactor,
+                confidence: 0.9,
+            };
+        }
+
+        if (net.network && !net.bounded && (stalledEnough || sample.connections.length > 0)) {
+            const remote = sample.connections[0]?.remote ?? '无活动连接';
+            return {
+                verdict: 'stuck',
+                rule: 'R3:unbounded-network-wait',
+                reason: `${net.client ?? '网络客户端'} 无总超时上限（${remote}），不会自己失败返回`,
+                stallFactor,
+                confidence: p50 === null ? 0.6 : 0.8,
+            };
+        }
+
+        if (sample.connections.length > 0 && net.bounded && stalledEnough && overP50) {
+            return {
+                verdict: 'passive-wait',
+                rule: 'R5:bounded-passive-wait',
+                reason: `等网络但自带超时（${net.client ?? '有界'}），会自己失败返回`,
+                stallFactor,
+                confidence: 0.6,
+            };
+        }
+
+        if (isTimedWait(sample.command)) {
+            return {
+                verdict: 'passive-wait',
+                rule: 'R5:bounded-passive-wait',
+                reason: 'sleep 到点自己会醒',
+                stallFactor,
+                confidence: 0.9,
+            };
+        }
+
+        if (stalledEnough && overP50 && idleCpu) {
+            return {
+                verdict: 'stuck',
+                rule: 'R4:stalled-vs-p50',
+                reason: `静默 ${Math.round(sample.silentMs / 1000)}s = 历史中位的 ${stallFactor?.toFixed(0)}×，CPU ${activeCpu.toFixed(1)}%（${sample.childCount} 个子进程）`,
+                stallFactor,
+                confidence: p50 === null ? 0.55 : 0.75,
+            };
+        }
+
         return {
-            verdict: 'progressing',
-            rule: 'R1:output-growing',
-            reason: `${Math.round(sample.silentMs / 1000)}s 前还有输出`,
+            verdict: 'unknown',
+            rule: 'R6:insufficient-evidence',
+            reason: p50 === null ? '无历史耗时，且未超绝对静默下限' : `静默 ${stallFactor?.toFixed(1)}× 中位，未达阈值`,
             stallFactor,
-            confidence: 0.98,
+            confidence: 0.3,
         };
     }
-
-    // CPU 在算就**一律**算推进 —— 即使静默已超倍数。
-    // 理由：「父在等、子在算」（构建/编译/测试）是最常见的长时间无输出形态，若还要求「未超倍数」才认 CPU，
-    // 等于把最需要放过的一类判死。代价是「CPU 高 + 零输出的 busy loop」也会落在这里（已知边界，交 L2 判语义）。
-    if (!idleCpu) {
-        return {
-            verdict: 'progressing',
-            rule: 'R2:cpu-active',
-            reason: `CPU ${activeCpu.toFixed(1)}%（进程树聚合）仍在算`,
-            stallFactor,
-            confidence: 0.9,
-        };
-    }
-
-    if (net.network && !net.bounded && (stalledEnough || sample.connections.length > 0)) {
-        const remote = sample.connections[0]?.remote ?? '无活动连接';
-        return {
-            verdict: 'stuck',
-            rule: 'R3:unbounded-network-wait',
-            reason: `${net.client ?? '网络客户端'} 无总超时上限（${remote}），不会自己失败返回`,
-            stallFactor,
-            confidence: p50 === null ? 0.6 : 0.8,
-        };
-    }
-
-    if (sample.connections.length > 0 && net.bounded && stalledEnough && overP50) {
-        return {
-            verdict: 'passive-wait',
-            rule: 'R5:bounded-passive-wait',
-            reason: `等网络但自带超时（${net.client ?? '有界'}），会自己失败返回`,
-            stallFactor,
-            confidence: 0.6,
-        };
-    }
-
-    if (isTimedWait(sample.command)) {
-        return {
-            verdict: 'passive-wait',
-            rule: 'R5:bounded-passive-wait',
-            reason: 'sleep 到点自己会醒',
-            stallFactor,
-            confidence: 0.9,
-        };
-    }
-
-    if (stalledEnough && overP50 && idleCpu) {
-        return {
-            verdict: 'stuck',
-            rule: 'R4:stalled-vs-p50',
-            reason: `静默 ${Math.round(sample.silentMs / 1000)}s = 历史中位的 ${stallFactor?.toFixed(0)}×，CPU ${activeCpu.toFixed(1)}%（${sample.childCount} 个子进程）`,
-            stallFactor,
-            confidence: p50 === null ? 0.55 : 0.75,
-        };
-    }
-
-    return {
-        verdict: 'unknown',
-        rule: 'R6:insufficient-evidence',
-        reason: p50 === null ? '无历史耗时，且未超绝对静默下限' : `静默 ${stallFactor?.toFixed(1)}× 中位，未达阈值`,
-        stallFactor,
-        confidence: 0.3,
-    };
 }
 
 /** 一批历史耗时（ms）→ 中位数；不足 3 条视为「没有历史」（噪声太大）。 */
