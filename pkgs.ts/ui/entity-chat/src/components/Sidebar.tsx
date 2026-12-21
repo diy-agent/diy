@@ -3,7 +3,7 @@
 // 置顶 / 项目 / 历史 / 未归属 四块在 `src/nav/` 里，各自是一个 `NavSource`；壳只负责
 // 按数组顺序铺开 `render(context)`（2026-12-21：公开注册插槽已删，只剩这个普通常量数组）。
 
-import { PanelLeftClose, PanelLeftOpen, Plus, Settings } from 'lucide-react';
+import { PanelLeft, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
@@ -22,6 +22,22 @@ const SIDEBAR_W_MIN = 200;
 const SIDEBAR_W_MAX = 520;
 /** 收起态宽度（rail）—— 一个图标 + 内边距，不参与拖拽 */
 const SIDEBAR_RAIL_W = 56;
+
+/** 导航态（pin 按钮循环切换）：固定态（缺省，当前式）/ 悬浮态 / 动态收缩态 */
+export type NavMode = 'pinned' | 'hover-float' | 'hover-push';
+
+const NAV_MODE_LABEL: Record<NavMode, string> = {
+    pinned: '固定',
+    'hover-float': '悬浮',
+    'hover-push': '动态收缩',
+};
+
+/** 点击 pin 按钮的下一态：固定 → 悬浮 → 动态收缩 → 固定 */
+export function nextNavMode(mode: NavMode): NavMode {
+    if (mode === 'pinned') return 'hover-float';
+    if (mode === 'hover-float') return 'hover-push';
+    return 'pinned';
+}
 
 function clampWidth(px: number): number {
     if (!Number.isFinite(px)) return SIDEBAR_W_DEFAULT;
@@ -47,6 +63,8 @@ export function Sidebar({
     onOpenSettings,
     widthMode = 'own',
     showToggle = true,
+    navMode = 'pinned',
+    onCycleNavMode,
 }: {
     open: boolean;
     onToggle: () => void;
@@ -78,6 +96,15 @@ export function Sidebar({
      * 盖回去，而且那根手柄与 area 的分屏线只差几像素、谁都拖不准。
      */
     widthMode?: 'own' | 'fill';
+    /**
+     * 导航态（diy2 工作台）：
+     *   · pinned（缺省）—— 当前式：手动收起/展开，展开占位；
+     *   · hover-float —— 悬浮态：折叠成 rail，hover 时展开的整块浮在页面上不占布局（不挤右侧），离开缩回；
+     *   · hover-push —— 动态收缩：折叠成 rail，hover 展开挤占右侧页面空间，离开缩回。
+     */
+    navMode?: NavMode;
+    /** 传了才画 pin 按钮（点一下循环切到下一态） */
+    onCycleNavMode?: () => void;
 }) {
     // 壳只关心「当前地址」（来源们拿它判高亮）。chats / 错误 / 会话这些不归它管：
     // 整份快照会让每次 emit（包含别的房间来了一条消息）都把整张侧栏重铺一遍。
@@ -89,6 +116,11 @@ export function Sidebar({
     const asideRef = React.useRef<HTMLElement | null>(null);
     /** 宽度与右缘手柄归不归自己管（见 `widthMode`） */
     const own = widthMode === 'own';
+    // 悬浮 / 动态收缩态：展开归 hover，收起归鼠标离开（与 pin 的 open 无关）
+    const hoverable = own && navMode !== 'pinned';
+    const float = hoverable && navMode === 'hover-float';
+    const [hovered, setHovered] = React.useState(false);
+    const expanded = hoverable ? hovered : open;
     /** 拖拽结束时落盘（拖的途中每帧都写 localStorage 是白费） */
     const persistWidth = React.useCallback((px: number) => {
         try {
@@ -100,7 +132,7 @@ export function Sidebar({
 
     const onGripDown = React.useCallback(
         (event: React.PointerEvent<HTMLDivElement>) => {
-            if (!open) return;
+            if (!expanded) return;
             event.preventDefault();
             const left = asideRef.current?.getBoundingClientRect().left ?? 0;
             // 指针捕获：拖到聊天区上、拖出窗口也不会丢 move 事件（拖选框不跟着断）
@@ -125,7 +157,7 @@ export function Sidebar({
             window.addEventListener('pointerup', onUp);
             window.addEventListener('pointercancel', onUp);
         },
-        [open, width, persistWidth],
+        [expanded, width, persistWidth],
     );
 
     // 来源只拿到壳的动作，不拿到整个 Sidebar 的 props（否则来源迟早会开始依赖
@@ -134,89 +166,132 @@ export function Sidebar({
         () => ({ onCreateProject, onCreateTask, onRequestDelete, onExpandSidebar: onToggle }),
         [onCreateProject, onCreateTask, onRequestDelete, onToggle],
     );
-    const navContext = React.useMemo<NavContext>(() => ({ open, address, host }), [open, address, host]);
+    const navContext = React.useMemo<NavContext>(() => ({ open: expanded, address, host }), [expanded, address, host]);
+
+    const nextMode = nextNavMode(navMode);
+    const pinTitle = `导航态：${NAV_MODE_LABEL[navMode]}（点击切到${NAV_MODE_LABEL[nextMode]}态）`;
+    const PinIcon = navMode === 'pinned' ? Pin : navMode === 'hover-float' ? PinOff : PanelLeft;
+    const sideWidth = expanded ? width : SIDEBAR_RAIL_W;
+    // ui-token-ok: 悬浮态展开面板的宽度过渡（与侧栏本体的 transition-[width] 同一套）
+    const floatPanelClass = `absolute inset-y-0 left-0 z-30 flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${expanded ? 'shadow-xl' : ''} ${resizing ? '' : 'transition-[width] duration-200'}`;
 
     return (
         <aside
             ref={asideRef}
+            onPointerEnter={() => {
+                if (hoverable) setHovered(true);
+            }}
+            onPointerLeave={() => {
+                if (hoverable) setHovered(false);
+            }}
             // `relative` 是给右缘手柄的定位锚（absolute inset-y-0 right-0）：
             // 手柄盖在 border 上，视觉上就是「这条线能拖」。
-            className={`relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`}
-            style={own ? { width: open ? width : SIDEBAR_RAIL_W } : undefined}
-            data-sidebar-width={own ? (open ? width : SIDEBAR_RAIL_W) : undefined}
+            className={
+                float
+                    ? 'relative h-full shrink-0'
+                    : `relative flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${own ? 'shrink-0' : 'min-w-0'} ${resizing ? '' : 'transition-[width] duration-200'}`
+            }
+            style={float ? { width: SIDEBAR_RAIL_W } : own ? { width: sideWidth } : undefined}
+            data-sidebar-width={own ? sideWidth : undefined}
+            data-sidebar-nav-mode={navMode}
         >
-            {/* 头：**只留动作**（用户 2026-11-24：「diy」「容器对话」两个字符串删掉，新建入口放到外面）。
-                品牌名和副标题每轮都在、却从不提供任何信息；房间名在下面的树里已经高亮了。
-                新建项目从「项目」小标题那行搬到这 —— 它是侧栏级动作，不该长在某个分组里。 */}
-            {(open || showToggle) && (
-                <div className={`flex items-center border-b border-sidebar-border py-2 ${open ? 'gap-2 px-3' : 'justify-center px-1'}`}>
-                    {open && (
-                        <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={onCreateProject}
-                            title="从本机目录新建项目"
-                            className="text-muted-foreground"
-                        >
-                            <Plus className="size-4" />
-                        </Button>
-                    )}
-                    {showToggle && (
-                        <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={onToggle}
-                            title={open ? '收起侧栏（⌘B）' : '展开侧栏（⌘B）'}
-                            className={`text-muted-foreground ${open ? 'ml-auto' : ''}`}
-                        >
-                            {open ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-                        </Button>
-                    )}
-                </div>
-            )}
+            {/* 悬浮态：aside 只占 rail 宽度（不挤右侧），展开的整块靠这层 absolute 浮在页面上 */}
+            <div
+                className={float ? floatPanelClass : 'relative flex h-full min-h-0 min-w-0 flex-1 flex-col'}
+                style={float ? { width: sideWidth } : undefined}
+            >
+                {/* 头：**只留动作**（用户 2026-11-24：「diy」「容器对话」两个字符串删掉，新建入口放到外面）。
+                    品牌名和副标题每轮都在、却从不提供任何信息；房间名在下面的树里已经高亮了。
+                    新建项目从「项目」小标题那行搬到这 —— 它是侧栏级动作，不该长在某个分组里。 */}
+                {(expanded || showToggle || onCycleNavMode !== undefined) && (
+                    <div className={`flex items-center border-b border-sidebar-border py-2 ${expanded ? 'gap-2 px-3' : 'justify-center gap-0.5 px-1'}`}>
+                        {expanded && (
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                onClick={onCreateProject}
+                                title="从本机目录新建项目"
+                                className="text-muted-foreground"
+                            >
+                                <Plus className="size-4" />
+                            </Button>
+                        )}
+                        <div className={`flex items-center gap-1 ${expanded ? 'ml-auto' : ''}`}>
+                            {onCycleNavMode !== undefined && (
+                                <Button
+                                    variant="ghost"
+                                    size={expanded ? 'xs' : 'icon-xs'}
+                                    onClick={onCycleNavMode}
+                                    title={pinTitle}
+                                    aria-label={pinTitle}
+                                    className="text-muted-foreground"
+                                >
+                                    <PinIcon className="size-4" />
+                                    {expanded && <span className="text-xs">{NAV_MODE_LABEL[navMode]}</span>}
+                                </Button>
+                            )}
+                            {showToggle && !hoverable && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    onClick={onToggle}
+                                    title={expanded ? '收起侧栏（⌘B）' : '展开侧栏（⌘B）'}
+                                    className="text-muted-foreground"
+                                >
+                                    {expanded ? (
+                                        <PanelLeftClose className="size-4" />
+                                    ) : (
+                                        <PanelLeftOpen className="size-4" />
+                                    )}
+                                </Button>
+                            )}
+                        </div>
+                    </div>
+                )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-                {NAV_SOURCES.map((source) => (
-                    <React.Fragment key={source.id}>{source.render(navContext)}</React.Fragment>
-                ))}
+                <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+                    {NAV_SOURCES.map((source) => (
+                        <React.Fragment key={source.id}>{source.render(navContext)}</React.Fragment>
+                    ))}
+                </div>
+
+                {/* 底部那一行：展开时有说明文字，收起时只剩设置这颗。两者都没有就整行不渲染 ——
+                    否则收起态会留下一条只有 border 的空条。 */}
+                {(expanded || onOpenSettings !== undefined) && (
+                    <div className={`flex items-center border-t border-sidebar-border py-2 ${expanded ? 'justify-end px-3' : 'justify-center'}`}>
+                        {onOpenSettings !== undefined && (
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                onClick={onOpenSettings}
+                                title="模型设置"
+                                className="text-muted-foreground"
+                            >
+                                <Settings className="size-4" />
+                            </Button>
+                        )}
+                    </div>
+                )}
+
+                {/* 右缘拖拽手柄（就这样写，不抽组件）：让它在视觉上**盖住那条 border** ——
+                    「这条线能拖」比在旁边加一个可拖的小块更直接。双击复位到默认宽。
+                    收起态不渲染：那是一个图标列的固定尺寸，拖了也看不见变化。 */}
+                {expanded && own && (
+                    <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label="拖动调整侧栏宽度（双击复位）"
+                        title="拖动调整侧栏宽度（双击复位）"
+                        data-sidebar-grip
+                        onPointerDown={onGripDown}
+                        onDoubleClick={() => {
+                            setWidth(SIDEBAR_W_DEFAULT);
+                            persistWidth(SIDEBAR_W_DEFAULT);
+                        }}
+                        className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/10 active:bg-foreground/20"
+                    />
+                )}
             </div>
-
-            {/* 底部那一行：展开时有说明文字，收起时只剩设置这颗。两者都没有就整行不渲染 ——
-                否则收起态会留下一条只有 border 的空条。 */}
-            {(open || onOpenSettings !== undefined) && (
-                <div className={`flex items-center border-t border-sidebar-border py-2 ${open ? 'justify-end px-3' : 'justify-center'}`}>
-                    {onOpenSettings !== undefined && (
-                        <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            onClick={onOpenSettings}
-                            title="模型设置"
-                            className="text-muted-foreground"
-                        >
-                            <Settings className="size-4" />
-                        </Button>
-                    )}
-                </div>
-            )}
-
-            {/* 右缘拖拽手柄（就这样写，不抽组件）：让它在视觉上**盖住那条 border** ——
-                「这条线能拖」比在旁边加一个可拖的小块更直接。双击复位到默认宽。
-                收起态不渲染：那是一个图标列的固定尺寸，拖了也看不见变化。 */}
-            {open && own && (
-                <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="拖动调整侧栏宽度（双击复位）"
-                    title="拖动调整侧栏宽度（双击复位）"
-                    data-sidebar-grip
-                    onPointerDown={onGripDown}
-                    onDoubleClick={() => {
-                        setWidth(SIDEBAR_W_DEFAULT);
-                        persistWidth(SIDEBAR_W_DEFAULT);
-                    }}
-                    className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/10 active:bg-foreground/20"
-                />
-            )}
         </aside>
     );
 }

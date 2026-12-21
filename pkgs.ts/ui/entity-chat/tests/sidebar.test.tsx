@@ -8,7 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Sidebar } from '../src/components/Sidebar';
+import { Sidebar, nextNavMode, type NavMode } from '../src/components/Sidebar';
 import type { Chat } from '../src/model';
 import { actions, setDiy2Client } from '../src/store';
 
@@ -447,5 +447,41 @@ describe('侧栏顶部「置顶」区', () => {
         const html = renderToStaticMarkup(<Sidebar {...HOST} open={false} />);
         expect(html).toContain('data-sidebar-pinned');
         expect(html).toContain('href="/chat/task/t-pin"');
+    });
+});
+
+// 批 20 / u49：左侧导航的 pin 三态（固定 / 悬浮 / 动态收缩）
+describe('导航态 pin 按钮', () => {
+    it('循环顺序：固定 → 悬浮 → 动态收缩 → 固定', () => {
+        const order: NavMode[] = ['pinned', 'hover-float', 'hover-push'];
+        expect(order.map(nextNavMode)).toEqual(['hover-float', 'hover-push', 'pinned']);
+    });
+
+    it('不传 onCycleNavMode 不画 pin（整页 App 保持原样）', () => {
+        expect(render()).not.toContain('导航态：');
+    });
+
+    it('三态各自画出 pin 按钮与标记，悬浮态在未 hover 时按 rail 宽占位', () => {
+        const modes: readonly NavMode[] = ['pinned', 'hover-float', 'hover-push'];
+        for (const mode of modes) {
+            const html = renderToStaticMarkup(
+                <Sidebar {...HOST} navMode={mode} onCycleNavMode={() => undefined} />,
+            );
+            expect(html).toContain(`data-sidebar-nav-mode="${mode}"`);
+            expect(html).toContain('aria-label="导航态：');
+        }
+        const pinned = renderToStaticMarkup(
+            <Sidebar {...HOST} navMode="pinned" onCycleNavMode={() => undefined} />,
+        );
+        expect(pinned).toContain('aria-label="导航态：固定（点击切到悬浮态）"');
+        // 固定态保留原本的收起/展开按钮；hover 两态不画它（展开归 hover 管）
+        expect(pinned).toContain('收起侧栏（⌘B）');
+        const float = renderToStaticMarkup(
+            <Sidebar {...HOST} navMode="hover-float" onCycleNavMode={() => undefined} />,
+        );
+        expect(float).toContain('aria-label="导航态：悬浮（点击切到动态收缩态）"');
+        expect(float).not.toContain('收起侧栏（⌘B）');
+        expect(float).toContain('data-sidebar-width="56"');
+        expect(float).toContain('class="absolute inset-y-0 left-0 z-30');
     });
 });

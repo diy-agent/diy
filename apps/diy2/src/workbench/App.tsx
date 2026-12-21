@@ -27,6 +27,8 @@ import {
     useAddress,
     useLoaded,
     useModelSetup,
+    nextNavMode,
+    type NavMode,
     CostAlertBanner,
     useChatDialogs,
     useChatDialogsContext,
@@ -68,6 +70,21 @@ import { useThemeBootstrap } from './ThemePicker';
 interface NavState {
     open: boolean;
     toggle: () => void;
+    /** 导航态（pin 按钮循环切换）：固定 / 悬浮 / 动态收缩 */
+    mode: NavMode;
+    cycleMode: () => void;
+}
+
+const NAV_MODE_KEY = 'workbench:nav-mode';
+const NAV_MODES: readonly NavMode[] = ['pinned', 'hover-float', 'hover-push'];
+
+function loadNavMode(): NavMode {
+    try {
+        const raw = localStorage.getItem(NAV_MODE_KEY);
+        return NAV_MODES.includes(raw as NavMode) ? (raw as NavMode) : 'pinned';
+    } catch {
+        return 'pinned';
+    }
 }
 
 const NAV_OPEN_KEY = 'workbench:nav-open';
@@ -134,6 +151,8 @@ function NavRail({ nav }: { nav: NavState }) {
             // 收回它原来的位置：动作属于导航，离操作对象近一点。侧栏收起后这颗居中显示，
             // 仍然是展开的唯一入口。
             showToggle
+            navMode={nav.mode}
+            onCycleNavMode={nav.cycleMode}
             onCreateProject={dialogs.openProject}
             onCreateTask={dialogs.openTask}
             onRequestDelete={dialogs.requestDelete}
@@ -262,6 +281,8 @@ function Host() {
 
     // 导航的开关提到了壳这一层：标题栏左端要放它的按钮，而标题栏是整宽的一条
     const [open, setOpen] = useState(loadNavOpen);
+    // 导航态（pin 按钮）：固定（当前式）/ 悬浮（hover 展开浮在页面上不占位）/ 动态收缩（hover 展开挤占右侧）
+    const [navMode, setNavMode] = useState<NavMode>(loadNavMode);
 
     useEffect(() => {
         try {
@@ -271,10 +292,24 @@ function Host() {
         }
     }, [open]);
 
+    useEffect(() => {
+        try {
+            localStorage.setItem(NAV_MODE_KEY, navMode);
+        } catch {
+            /* 存储不可用：本次运行仍然生效 */
+        }
+    }, [navMode]);
+
     const toggle = useCallback(() => {
         setOpen((value) => !value);
     }, []);
-    const nav = useMemo<NavState>(() => ({ open, toggle }), [open, toggle]);
+    const cycleMode = useCallback(() => {
+        setNavMode((mode) => nextNavMode(mode));
+    }, []);
+    const nav = useMemo<NavState>(
+        () => ({ open, toggle, mode: navMode, cycleMode }),
+        [open, toggle, navMode, cycleMode],
+    );
 
     // 收起后的样子是**窗口**的偏好（跨页共享）；hook 在 window 里，壳只把它往下传
     const [chrome, setChrome] = useChrome();
