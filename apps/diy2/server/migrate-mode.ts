@@ -17,6 +17,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { tool, type LanguageModel } from 'ai';
@@ -34,9 +35,15 @@ import {
 import {
     createAgentRuntime,
     createAgentRuntimeHandler,
+    createFileModelStore,
     createSafeAgent,
     DEFAULT_HUMAN,
+    type AgentContextSession,
+    type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
+import { buildChatTools } from '@diy-agent/chat-tools';
+import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
+import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
@@ -118,6 +125,10 @@ function cheapStateOf(probe: MigrationProbe): Record<string, unknown> {
         plan: null,
         planPending: probe.missing.length > 0,
     };
+}
+
+function nonEmpty(value: string | undefined): string | undefined {
+    return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -407,6 +418,74 @@ export async function createMigrateModeApp(opts: {
         tools: migrateTools,
         context: migrateContext,
     });
+    // ── 迁移页助手（agent-runtime，安全模式 + 内存 store）────────────────────
+    // 用户口径（2026-12-21，##162）：**内存版本即可** —— 除模型配置读文件（model.yaml）外，
+    // 会话 / 上下文 / 技能 / 工具一律内存，不落盘、不开 sqlite（不碰任何 file / db repo）。
+    // 「尽量和主 app 一致」＝ 同一份模型配置（defaultModel + 模型目录）、同一套规则上下文
+    // （createChatContext：AGENTS.md 链 / 知识库索引 / skills 索引 / identity / dirs）、
+    // 同一套通用工具（buildChatTools：read / write / edit / bash + skill）。
+    // 不装依赖 DB 的工具（journal / requirement_* / batch / run_code / post_message / ask）——
+    // 迁移态主程序没起、库还没迁完，那些工具一个都不可用。
+    const migrateCwd = nonEmpty(opts.config.workDir) ?? nonEmpty(opts.config.home) ?? dirname(opts.config.dbPath);
+    const migrateAppHome = nonEmpty(opts.config.home) ?? migrateCwd;
+    const skillsRoot = join(homedir(), '.agents');
+    const skillCatalog = skillCatalogOf(migrateCwd, skillsRoot);
+    const skillLookup = skillLookupOf(skillCatalog);
+    const skillProvider: AgentSkillProvider = {
+        list: () =>
+            skillCatalog
+                .list()
+                .filter((item) => item.invocation.modelInvocable)
+                .map((item) => ({
+                    name: item.name,
+                    desc: item.desc,
+                    source: item.source,
+                    path: item.path,
+                    userInvocable: item.invocation.userInvocable,
+                })),
+        load: (name) => {
+            const hit = skillLookup.find(name);
+            if (hit === null) return undefined;
+            return { name: hit.name, desc: hit.desc, path: hit.location, content: hit.content };
+        },
+    };
+    /** 主 app 同款通用工具（read / write / edit / bash）；`skill` 工具由 safe-agent 的 skills 给 */
+    const migrateFileTools = buildChatTools({
+        cwd: migrateCwd,
+        ...(opts.config.tools === 'files' ? { shell: false } : {}),
+        ...(opts.config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: opts.config.bashTimeoutMs }),
+    });
+    const runtimeTools = { ...migrateFileTools, ...migrateTools };
+    /** 结构化上下文会话：与主 app 的 createChatContext 同一实现（按 threadId 一份，全内存） */
+    const migrateContextSessions = new Map<string, AgentContextSession>();
+    const migrateContextOf = (threadId: string): AgentContextSession => {
+        let session = migrateContextSessions.get(threadId);
+        if (session === undefined) {
+            const chat = createChatContext({
+                spec: { id: 'migrate', type: 'migrate', data: { title: MIGRATE_BOT.name } },
+                cwd: migrateCwd,
+                home: migrateAppHome,
+                skillsRoot,
+                ...(opts.config.deviceHome === undefined ? {} : { deviceHome: opts.config.deviceHome }),
+                ...(opts.config.repoRoot === undefined || opts.config.repoRoot === null
+                    ? {}
+                    : { dirs: { project: opts.config.repoRoot } }),
+                identity: () => ({ name: MIGRATE_BOT.name, persona: MIGRATE_BOT.persona }),
+            });
+            session = {
+                system: () => chat.open().system,
+                step: () => chat.step().user,
+                commit: () => chat.commit(),
+                reset: () => chat.reset(),
+                snapshot: () => {
+                    const snap = chat.snapshot;
+                    return snap === null ? undefined : { ...snap.tree.values };
+                },
+            };
+            migrateContextSessions.set(threadId, session);
+        }
+        return session;
+    };
     // 迁移页的助手也走公开的 @diy-agent/agent-runtime（安全模式 + 内存 store）：
     //   GET  /api/migrate/agent/snapshot?threadId=…   POST /api/migrate/agent/command → NDJSON 流
     const agentRuntime = createAgentRuntime({
@@ -417,10 +496,19 @@ export async function createMigrateModeApp(opts: {
                 pricing,
                 providerStrategies,
                 ...(opts.botModel === undefined ? {} : { model: opts.botModel }),
-                tools: migrateTools,
+                tools: runtimeTools,
                 toolsHint: MIGRATE_BOT_TOOLS_HINT,
                 context: migrateContext,
+                skills: skillProvider,
+                contextSession: migrateContextOf,
             }),
+        },
+        // 模型目录走主 app 同一份文件（model.yaml / DIY_MODEL_CONFIG）；只读
+        modelStore: createFileModelStore(),
+        skills: skillProvider,
+        context: (threadId) => {
+            const vars = migrateContextOf(threadId).snapshot();
+            return vars === undefined ? {} : { vars };
         },
     });
     const agentHandler = createAgentRuntimeHandler({ runtime: agentRuntime, basePath: '/api/migrate/agent' });

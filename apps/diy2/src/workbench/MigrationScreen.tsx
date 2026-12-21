@@ -468,12 +468,12 @@ export function MigrationScreen(): React.JSX.Element {
                     </Card>
                 )}
 
-                {/* 迁移助手：迁移态里主程序还没起，只有这一个内存 bot 能问 / 能查 */}
+                {/* 迁移助手：迁移态里主程序还没起，只有这一个内存会话能问 / 能查（上下文 / 技能 / 文件工具与主 app 同款） */}
                 {botAvailable === null ? null : (
                     <Card className="space-y-3 p-3">
                         <div className="flex items-baseline justify-between">
                             <span className="text-sm font-medium">迁移助手</span>
-                            <span className="text-xs text-muted-foreground">临时内存 bot（不读库）</span>
+                            <span className="text-xs text-muted-foreground">内存会话 · 可用文件 / 命令工具（不读库）</span>
                         </div>
                         {botAvailable ? (
                             <AgentProvider client={agentClient} threadId="migrate">

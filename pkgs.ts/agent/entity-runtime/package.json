@@ -22,6 +22,14 @@
         "./chat-scenarios": {
             "types": "./src/chat-scenarios.ts",
             "default": "./src/chat-scenarios.ts"
+        },
+        "./system-context": {
+            "types": "./src/system-context.ts",
+            "default": "./src/system-context.ts"
+        },
+        "./skill-lookup": {
+            "types": "./src/skill-lookup.ts",
+            "default": "./src/skill-lookup.ts"
         }
     },
     "scripts": {
