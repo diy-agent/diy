@@ -43,6 +43,17 @@ function textReply(text: string): LanguageModelV3StreamResult {
     ]);
 }
 
+function toolCallReply(toolName: string, input: Record<string, unknown> = {}): LanguageModelV3StreamResult {
+    return stream([
+        { type: 'stream-start', warnings: [] },
+        { type: 'tool-input-start', id: 'c1', toolName },
+        { type: 'tool-input-delta', id: 'c1', delta: JSON.stringify(input) },
+        { type: 'tool-input-end', id: 'c1' },
+        { type: 'tool-call', toolCallId: 'c1', toolName, input: JSON.stringify(input) },
+        { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage },
+    ]);
+}
+
 function scriptedModel(replies: Array<() => LanguageModelV3StreamResult>): MockLanguageModelV3 {
     let index = 0;
     return new MockLanguageModelV3({
@@ -206,7 +217,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
         const dbPath = join(dir, 'diy2.db');
         const previousModelConfig = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = join(modelHome, 'model.yaml');
-        const model = scriptedModel([() => textReply('好的')]);
+        const model = scriptedModel([() => toolCallReply('read_page'), () => textReply('页面上有「开始迁移」按钮')]);
         const app = await createMigrateModeApp({
             config: {
                 dbPath,
@@ -231,9 +242,36 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                 resolve();
             });
         });
+        let pageLoopStopped = false;
+        let pagePolled = 0;
+        let pageLoop: Promise<void> | undefined;
         try {
             const port = (server.address() as { port: number }).port;
             const base = `http://127.0.0.1:${String(port)}`;
+
+            // 模拟迁移屏的页面桥：长轮询取请求 → 算/回一份 aria 快照
+            pageLoop = (async (): Promise<void> => {
+                while (!pageLoopStopped) {
+                    try {
+                        const polled = await fetch(`${base}/api/migrate/page/poll?timeoutMs=500`);
+                        if (pageLoopStopped) return;
+                        if (polled.status !== 200) continue;
+                        const { requestId } = (await polled.json()) as { requestId?: string };
+                        if (typeof requestId !== 'string' || pageLoopStopped) return;
+                        pagePolled += 1;
+                        await fetch(`${base}/api/migrate/page/reply`, {
+                            method: 'POST',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({ requestId, snapshot: '- main:\n  - button "开始迁移"' }),
+                        });
+                    } catch {
+                        if (pageLoopStopped) return;
+                        await new Promise((resolve) => {
+                            setTimeout(resolve, 20);
+                        });
+                    }
+                }
+            })();
 
             // 模型目录来自主 app 同一份 model.yaml（file model store）
             const snapshot = (await (await fetch(`${base}/api/migrate/agent/snapshot?threadId=migrate`)).json()) as {
@@ -262,18 +300,35 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
             expect(systemText).toContain('demo-skill');
 
             const toolNames = (call.tools ?? []).map((tool) => tool.name);
-            // 与主 app 同款的通用工具 + 技能工具 + 迁移工具
-            for (const name of ['read', 'write', 'edit', 'bash', 'skill', 'migrate_state', 'migrate_start']) {
+            // 与主 app 同款的通用工具 + 技能工具 + 迁移工具 + 页面读取 + 代码工具
+            for (const name of [
+                'read',
+                'write',
+                'edit',
+                'bash',
+                'skill',
+                'migrate_state',
+                'migrate_start',
+                'read_page',
+                'run_code',
+            ]) {
                 expect(toolNames).toContain(name);
             }
             // 依赖 DB 的域工具 / 需要宿主的工具一律不装
-            for (const name of ['journal', 'requirement_upsert', 'batch', 'run_code', 'post_message', 'ask']) {
+            for (const name of ['journal', 'requirement_upsert', 'batch', 'post_message', 'ask']) {
                 expect(toolNames).not.toContain(name);
             }
+
+            // 模型调 read_page → 页面桥取回 aria 快照 → 第二次请求的 prompt 里带着它
+            expect(pagePolled).toBe(1);
+            const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt ?? []);
+            expect(secondPrompt).toContain('开始迁移');
 
             // 硬边界：没开过 sqlite（dbPath 根本不存在）
             expect(existsSync(dbPath)).toBe(false);
         } finally {
+            pageLoopStopped = true;
+            await pageLoop;
             if (previousModelConfig === undefined) delete process.env['DIY_MODEL_CONFIG'];
             else process.env['DIY_MODEL_CONFIG'] = previousModelConfig;
             await new Promise<void>((resolve) => {

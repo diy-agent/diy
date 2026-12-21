@@ -42,12 +42,14 @@ import {
     type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
 import { buildChatTools } from '@diy-agent/chat-tools';
+import { defaultCodeRuntime } from '@diy-agent/code-runtime';
 import { defaultModelKeyOf } from '@diy-agent/model-runtime';
 import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
 import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
+import { createPageA11yBridge } from './page-bridge';
 
 import type { Diy2Config } from './config';
 import { MIGRATE_BOT, MIGRATE_BOT_TOOLS_HINT, createMigrateBot, migrateBotAvailability } from './migrate-bot';
@@ -369,6 +371,8 @@ export async function createMigrateModeApp(opts: {
     // 注意它的状态来自**本闭包**（snapshot / running / finished），不是现查库。
     const botAvailability: { available: boolean; reason?: string } =
         opts.botModel === undefined ? migrateBotAvailability() : { available: true };
+    /** 页面可访问性桥：浏览器侧 usePageBridge 长轮询，按需取当前页面 aria 快照（给 read_page / run_code） */
+    const pageBridge = createPageA11yBridge();
     const migrateTools = {
         migrate_state: tool({
             description: '读当前迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 进度',
@@ -393,6 +397,21 @@ export async function createMigrateModeApp(opts: {
                 if (opts.probe.missing.length === 0) return { ok: false, message: '这个库没有待迁移项' };
                 start();
                 return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
+            },
+        }),
+        read_page: tool({
+            description:
+                '读当前页面（浏览器里打开的迁移屏）的可访问性快照：playwright-cli 风格的 aria 树文本' +
+                '（role / 可读名 / 状态）。回答「页面上现在显示什么 / 某个按钮在不在 / 进度到哪」时先调它，别凭空猜。',
+            inputSchema: z.object({}),
+            execute: async () => {
+                try {
+                    return { snapshot: await pageBridge.snapshot(8000) };
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-unreachable' },
+                    });
+                }
             },
         }),
     };
@@ -455,6 +474,40 @@ export async function createMigrateModeApp(opts: {
         cwd: migrateCwd,
         ...(opts.config.tools === 'files' ? { shell: false } : {}),
         ...(opts.config.bashTimeoutMs === undefined ? {} : { bashTimeoutMs: opts.config.bashTimeoutMs }),
+        // 代码工具（同主 app 的 run_code，但迁移态没有 DB / RPC 面）：只挂一个迷你 API：
+        //   api.migrate.state()  —— 迁移状态（内存闭包里的那一份）
+        //   api.page.snapshot()  —— 当前页面可访问性快照（同 read_page 的来源）
+        code: {
+            runtime: defaultCodeRuntime,
+            api: {
+                migrate: {
+                    state: async () => ({
+                        version: snapshot['version'] ?? null,
+                        missing:
+                            (snapshot['missing'] as Array<{ id: string; title: string }> | undefined) ?? [],
+                        running,
+                        finished,
+                    }),
+                },
+                page: { snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }) },
+            },
+            apiHelp: [
+                {
+                    path: 'migrate.state',
+                    desc: '读迁移状态（只读）：库版本 / 待迁移项 / 是否在跑 / 是否跑完',
+                    mode: 'unary',
+                    sig: '{}',
+                    ret: '{ version, missing, running, finished }',
+                },
+                {
+                    path: 'page.snapshot',
+                    desc: '读当前页面可访问性快照（playwright-cli 风格 aria 树文本）',
+                    mode: 'unary',
+                    sig: '{}',
+                    ret: '{ snapshot: string }',
+                },
+            ],
+        },
     });
     const runtimeTools = { ...migrateFileTools, ...migrateTools };
     /** 结构化上下文会话：与主 app 的 createChatContext 同一实现（按 threadId 一份，全内存） */
@@ -569,6 +622,36 @@ export async function createMigrateModeApp(opts: {
             if (url.pathname === '/api/migrate/start' && req.method === 'POST') {
                 start();
                 json(res, 202, { ok: true });
+                return;
+            }
+            // ── 页面可访问性桥（服务端 ↔ 迁移屏浏览器）：长轮询取请求 / 回谱快照 ────
+            if (url.pathname === '/api/migrate/page/poll' && req.method === 'GET') {
+                const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
+                const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
+                const requestId = await pageBridge.poll(timeoutMs);
+                if (requestId === null) {
+                    res.writeHead(204, { 'cache-control': 'no-store' });
+                    res.end();
+                    return;
+                }
+                json(res, 200, { requestId });
+                return;
+            }
+            if (url.pathname === '/api/migrate/page/reply' && req.method === 'POST') {
+                const body = (await readJson(req)) as Record<string, unknown>;
+                const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+                if (requestId === '') {
+                    json(res, 400, { error: '缺 requestId' });
+                    return;
+                }
+                const snapshot = typeof body['snapshot'] === 'string' ? body['snapshot'] : undefined;
+                const error = typeof body['error'] === 'string' ? body['error'] : undefined;
+                const accepted = pageBridge.reply({
+                    requestId,
+                    ...(snapshot === undefined ? {} : { snapshot }),
+                    ...(error === undefined ? {} : { error }),
+                });
+                json(res, accepted ? 200 : 404, { ok: accepted });
                 return;
             }
             // ── 迁移页助手（@diy-agent/agent-runtime 的 handler，桥接 node http）────

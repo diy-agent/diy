@@ -1,0 +1,77 @@
+// page-bridge.ts —— 页面侧「可访问性桥」：长轮询接服务端的取快照请求 → 算 aria 树 → 回传。
+//
+// 为什么长轮询而不是 CDP / Playwright：页面本身就是最好的观察点（框架无关、任何浏览器都行），
+// 也不要求浏览器开调试端口。协议（服务端 `createPageA11yBridge` 对应实现）：
+//   GET  {endpoint}/poll?timeoutMs=…  → 200 {requestId}（或有请求） / 204（超时空手）
+//   POST {endpoint}/reply             ← {requestId, snapshot}（或 {requestId, error}）
+//
+// 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/migrate/page' })`（只挂一次）。
+
+import { useEffect } from 'react';
+
+import { snapshotA11yTree } from './a11y-snapshot';
+
+export interface PageBridgeOptions {
+    /** 桥的基路径：`<endpoint>/poll` 与 `<endpoint>/reply` */
+    endpoint: string;
+    /** 快照取法（缺省 snapshotA11yTree(document.body)；测试可注） */
+    snapshot?: () => string;
+    /** 长轮询单次等待（毫秒，缺省 10000） */
+    pollTimeoutMs?: number;
+}
+
+function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
+}
+
+/** 挂上页面桥（在浏览器里循环长轮询）；组件卸载时自动断开 */
+export function usePageBridge(options: PageBridgeOptions): void {
+    const { endpoint, snapshot, pollTimeoutMs = 10_000 } = options;
+    useEffect(() => {
+        const base = endpoint.replace(/\/+$/, '');
+        const controller = new AbortController();
+        let stopped = false;
+        const takeSnapshot = snapshot ?? ((): string => snapshotA11yTree());
+
+        const loop = async (): Promise<void> => {
+            while (!stopped) {
+                try {
+                    const response = await fetch(`${base}/poll?timeoutMs=${String(pollTimeoutMs)}`, {
+                        signal: controller.signal,
+                        cache: 'no-store',
+                    });
+                    if (response.status === 204) continue;
+                    if (!response.ok) {
+                        await wait(500);
+                        continue;
+                    }
+                    const body = (await response.json()) as { requestId?: unknown };
+                    if (typeof body.requestId !== 'string') continue;
+                    const requestId = body.requestId;
+                    let payload: { requestId: string; snapshot?: string; error?: string };
+                    try {
+                        payload = { requestId, snapshot: takeSnapshot() };
+                    } catch (error) {
+                        payload = { requestId, error: error instanceof Error ? error.message : String(error) };
+                    }
+                    await fetch(`${base}/reply`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify(payload),
+                        signal: controller.signal,
+                    });
+                } catch {
+                    if (stopped || controller.signal.aborted) return;
+                    await wait(500);
+                }
+            }
+        };
+        void loop();
+        return () => {
+            stopped = true;
+            controller.abort();
+        };
+    }, [endpoint, snapshot, pollTimeoutMs]);
+}

@@ -15,7 +15,7 @@ import { Bot, Minus } from 'lucide-react';
 
 import { createHttpClient } from '@diy-agent/agent-client';
 import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { AgentProvider, useAgent, useAgentContext } from '@diy-agent/agent-ui';
+import { AgentProvider, useAgent, useAgentContext, usePageBridge } from '@diy-agent/agent-ui';
 import {
     BotAvatar as ShadcnBotAvatar,
     ChatViewMarkdown,
@@ -131,6 +131,8 @@ export function MigrationScreen(): React.JSX.Element {
     const [botAvailable, setBotAvailable] = useState<boolean | null>(null);
     const [botReason, setBotReason] = useState<string | undefined>(undefined);
     const agentClient = useMemo(() => createHttpClient({ baseUrl: '/api/migrate/agent' }), []);
+    // 页面可访问性桥：服务端 read_page / run_code 来要快照时，拿当前 DOM 算一份 aria 树回传
+    usePageBridge({ endpoint: '/api/migrate/page' });
 
     // 打开页面先问「我在哪种态」：迁移态要显示版本与待迁移项，不能先渲染工作台。
     // 这个接口现在是毫秒级（服务端不现算计划），首屏不会停在「读取库状态…」。

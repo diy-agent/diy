@@ -48,6 +48,8 @@ export const MIGRATE_BOT: Bot = {
 export const MIGRATE_BOT_TOOLS_HINT =
     '回答简洁。读文件用 read、改文件用 write / edit、跑命令用 bash（如 sqlite3 只读查库 / 看备份）；' +
     '技能用 skill 工具按名字取全文。看迁移状态用 migrate_state（只读：版本 / 待迁移项 / 是否在跑）；' +
+    '要看页面上实际显示什么（按钮 / 进度 / 填空 / 布局）用 read_page（可访问性快照）；' +
+    '要算 / 调 API 用 run_code（api.migrate.state() / api.page.snapshot()）；' +
     '用户明确要求开始迁移时用 migrate_start。';
 
 /** 给界面看的一条对话（lib 的安全模式回放类型） */
