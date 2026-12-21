@@ -496,14 +496,17 @@ describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
 });
 
 describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别再重读账本）', () => {
-    it('第一步硬性要求 history.messages（直接回 LLM 消息正文），至少拿到最后用户消息 + bot 结论', () => {
+    it('第一步硬性要求 history.timeline（两档预算一次拿回），至少拿到最后用户消息 + bot 结论', () => {
         const text = selfcheckInstruction(2, 12, 'manual', 'chat-1');
         expect(text).toContain('压缩已完成');
-        expect(text).toContain("api.history.messages({ id: 'chat-1', turns: 2 })");
+        expect(text).toContain("api.history.timeline({ id: 'chat-1' })");
+        expect(text).toContain('tier1');
+        expect(text).toContain('tier2');
         expect(text).toContain('最后一条用户消息');
         expect(text).toContain('最后一条 bot 结论');
-        // 更早的细节仍走 search → get
+        // 更早的细节仍走 messages / search → get
         expect(text).toContain('api.history.get({ ref })');
+        expect(text).toContain("api.history.messages({ id: 'chat-1', turnFrom, turnTo, include: ['tools','reasoning'] })");
         // 第一步必须写在八个维度之前（顺序变了就不叫「第一步」）
         expect(text.indexOf('第一步（必做')).toBeLessThan(text.indexOf('八个维度'));
     });

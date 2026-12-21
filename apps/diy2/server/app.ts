@@ -92,6 +92,7 @@ import {
     historyRelated,
     historySearch,
     historySessionHistory,
+    historyTimeline,
     JOURNAL_KINDS,
     newEntityId,
     openStore,
@@ -2609,6 +2610,7 @@ export async function createDiy2App(opts: {
                 get: ({ input }) => historyGet(store.db, input, { home: config.home }),
                 related: ({ input }) => historyRelated(store.db, input),
                 messages: ({ input }) => historyMessages(store.db, input),
+                timeline: ({ input }) => historyTimeline(store.db, input, { home: config.home }),
             },
             /*
              * 域自己的增删改（2026-12-11，u248）：入口按域分开，不再有泛型「建房」。

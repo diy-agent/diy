@@ -1072,6 +1072,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.get': '按 ref 取原文（结构化切片 + nextOffset 续读）—— 摘录/回包都不算证据，结论要落到这里',
     'history.related': '从一条记录追关联：讨论它的对话 / 实现它的需求与批次 / 产出的产物 / model supersedes',
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
+    'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 只读查库 ——
     'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
     // —— 房间 ——
@@ -1564,7 +1565,7 @@ export const historyBudgetSchema = z.object({
 });
 
 export const historyApi = RpcSchema.group({
-    desc: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
+    desc: '历史检索与还原：最近会话消息（messages）/ 两档预算找回（timeline）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）',
     children: {
         overview: RpcSchema.unary({
             input: {
@@ -1654,6 +1655,36 @@ export const historyApi = RpcSchema.group({
                     .describe('缺省只回对话正文；reasoning 思考 / tools 工具调用与结果 / deltas 每步 vars 增量'),
                 maxChars: z.number().int().positive().optional().describe('单条消息文本上限（缺省 2000，封顶 8000）'),
                 maxTotalChars: z.number().int().positive().optional().describe('整包字符预算（缺省 8000，封顶 20000）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 两档预算历史找回（2026-12-21，u13）：压缩后自查的第一步 —— 一次拿回
+         * 「最近房间主时间线（缺省 30K token）+ 向前更早的 user 发言（缺省 10K）」，
+         * 工具 / 思考折成 steps-index（带 ref）。预算可被 `<home>/history.json` 的
+         * `{ timelineTokens, olderUserTokens }` 覆盖。
+         */
+        timeline: RpcSchema.unary({
+            input: {
+                id: Id.describe('房间 id（chatId）'),
+                timelineTokens: z
+                    .number()
+                    .int()
+                    .positive()
+                    .optional()
+                    .describe('tier1 预算（token 估算；缺省读 <home>/history.json，再缺省 30000）'),
+                olderUserTokens: z
+                    .number()
+                    .int()
+                    .positive()
+                    .optional()
+                    .describe('tier2 预算（缺省读 <home>/history.json，再缺省 10000）'),
+                maxItemChars: z
+                    .number()
+                    .int()
+                    .positive()
+                    .optional()
+                    .describe('单条文本上限（缺省 3000，封顶 8000；超了标 truncated，全文用 ref 取）'),
             },
             output: Any,
         }),

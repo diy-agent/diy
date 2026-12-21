@@ -33,7 +33,7 @@ updated: 2026-12-20
 
 ## history
 
-「当时为什么这么定 / 做过什么」→ `api.history.overview` → `api.history.search` → `api.history.get` · `api.history.messages({ id, turns })`（最近几轮原文）· `api.journal.list({ id })`（append-only 事件流）。
+「当时为什么这么定 / 做过什么」→ `api.history.overview` → `api.history.search` → `api.history.get` · `api.history.timeline({ id })`（两档预算找回：主时间线 + 更早 user 发言，压缩后先调它）· `api.history.messages({ id, turns })`（最近几轮原文）· `api.journal.list({ id })`（append-only 事件流）。
 
 ## job
 
