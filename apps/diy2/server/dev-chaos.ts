@@ -61,13 +61,13 @@ export const CHAOS_PRESETS: ReadonlyArray<{
     label: string;
     faults: readonly string[];
     note: string;
-    /** 分类（面板过滤用）：model / strategy / reset / bug */
+    /** 分类（面板过滤用）：network / context */
     category?: string;
     /** 适用的页面视图 key（`room:chat` / `room:next-request` / `settings:dev` …） */
     views?: readonly string[];
 }> = [
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'gateway-500',
         label: '上游 500（3 次后恢复）',
@@ -75,7 +75,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         note: '验「重试救回来了」：第 1~3 次重试会失败，第 4 次成功 —— 底行能看到第 3/5 次',
     },
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'rate-limit',
         label: '一直限流 429',
@@ -83,7 +83,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         note: '验「用尽 5 次后报错」：底行走完 5 次 → 错误卡列出 5 条 rate-limit + 「重试」按钮',
     },
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'unknown-error',
         label: '400 无法识别的错误',
@@ -91,7 +91,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         note: '验需求第一句：**一次都不重试**，直接报错 + 「重试」按钮（重试一百次也不会成功）',
     },
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'epipe',
         label: '请求没送达（EPIPE）',
@@ -99,7 +99,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         note: '验传输重试：请求根本没到上游，重发安全',
     },
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'mid-stream',
         label: '吐 3 帧后断流',
@@ -107,7 +107,7 @@ export const CHAOS_PRESETS: ReadonlyArray<{
         note: '验「已经吐过字」的那一类：安全边界判定为不重试（重发会出现两遍话）',
     },
     {
-        category: 'model',
+        category: 'network',
         views: ['room:chat', 'room:trace', 'settings:dev'],
         id: 'slow-first-byte',
         label: '首包拖 30s',
