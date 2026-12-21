@@ -106,6 +106,65 @@ const RICH_MESSAGES = [
     },
 ];
 
+describe('compileA2uiExpress 组件树唯一引用校验', () => {
+    it('重复引用（Card(t1) + Column 又列 t1）直接报错，写清 id 与引用方', () => {
+        const result = compileA2uiExpress(
+            'root = Column([h, c1, t1])\nh = Text("标题")\nc1 = Card(t1)\nt1 = Text("正文")',
+            'exp_dup',
+        );
+        if (!('error' in result)) throw new Error('重复引用应当编译失败');
+        expect(result.error).toContain('t1');
+        expect(result.error).toContain('重复引用');
+        expect(result.error).toContain('root.children[2]');
+        expect(result.error).toContain('c1.child');
+    });
+
+    it('围栏：重复引用显示编译失败 + 原代码块，不渲染组件', () => {
+        const src = 'root = Column([c1, t1])\nc1 = Card(t1)\nt1 = Text("正文")';
+        const html = render(<A2uiExpressFence code={src} language="a2ui-express" fallback={<pre>FALLBACK</pre>} />);
+        expect(html).toContain('A2UI Express 编译失败');
+        expect(html).toContain('t1');
+        expect(html).toContain('FALLBACK');
+        expect(html).not.toContain('data-slot="a2ui-block"');
+    });
+
+    it('正常树照常渲染（单父引用 / 模板 / Tabs / Modal / 多 surface）', () => {
+        const ok = compileA2uiExpress(
+            'root = Column([title, card, list])\ntitle = Text("标题")\ncard = Card(body)\nbody = Text("正文")\nlist = List(_template($/items, row))\nrow = Row([label])\nlabel = Text($label)\n$/items = [{label: "a"}]',
+            'exp_ok',
+        );
+        if ('error' in ok) throw new Error(ok.error);
+        expect(ok.messages.length).toBeGreaterThan(0);
+
+        const html = render(
+            <A2uiExpressFence
+                code={'root = Column([title, card])\ntitle = Text("标题")\ncard = Card(t1)\nt1 = Text("正文")'}
+                language="a2ui-express"
+                fallback={<pre>FALLBACK</pre>}
+            />,
+        );
+        expect(html).toContain('data-slot="a2ui-block"');
+
+        const tabs = compileA2uiExpress(
+            'root = Tabs([{title: "一", child: t1}, {title: "二", child: t2}])\nt1 = Text("A")\nt2 = Text("B")',
+            'exp_tabs',
+        );
+        expect('error' in tabs).toBe(false);
+
+        const modal = compileA2uiExpress(
+            'root = Column([modal])\nmodal = Modal(trigger, content)\ntrigger = Text("开")\ncontent = Text("内容")',
+            'exp_modal',
+        );
+        expect('error' in modal).toBe(false);
+
+        const two = compileA2uiExpress(
+            'surface("a")\nroot = Column([t1])\nt1 = Text("A")\nsurface("b")\nroot = Column([t2])\nt2 = Text("B")',
+            'exp_two',
+        );
+        expect('error' in two).toBe(false);
+    });
+});
+
 describe('富组件渲染器（RichA2uiView）', () => {
     it('画 CopilotKit playground 风格组件（Heading / DataTable）', () => {
         const html = render(<RichA2uiView messages={RICH_MESSAGES} />);
