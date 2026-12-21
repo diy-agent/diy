@@ -70,13 +70,13 @@ import { useThemeBootstrap } from './ThemePicker';
 interface NavState {
     open: boolean;
     toggle: () => void;
-    /** 导航态（pin 按钮循环切换）：固定 / 悬浮 / 动态收缩 */
+    /** 导航态（pin 按钮切换）：固定 / 悬浮 */
     mode: NavMode;
     cycleMode: () => void;
 }
 
 const NAV_MODE_KEY = 'workbench:nav-mode';
-const NAV_MODES: readonly NavMode[] = ['pinned', 'hover-float', 'hover-push'];
+const NAV_MODES: readonly NavMode[] = ['pinned', 'hover-float'];
 
 function loadNavMode(): NavMode {
     try {
@@ -281,7 +281,7 @@ function Host() {
 
     // 导航的开关提到了壳这一层：标题栏左端要放它的按钮，而标题栏是整宽的一条
     const [open, setOpen] = useState(loadNavOpen);
-    // 导航态（pin 按钮）：固定（当前式）/ 悬浮（hover 展开浮在页面上不占位）/ 动态收缩（hover 展开挤占右侧）
+    // 导航态（pin 按钮）：固定（当前式）/ 悬浮（hover 展开浮在页面上不占位）
     const [navMode, setNavMode] = useState<NavMode>(loadNavMode);
 
     useEffect(() => {

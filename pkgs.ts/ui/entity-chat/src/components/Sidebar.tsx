@@ -3,7 +3,7 @@
 // 置顶 / 项目 / 历史 / 未归属 四块在 `src/nav/` 里，各自是一个 `NavSource`；壳只负责
 // 按数组顺序铺开 `render(context)`（2026-12-21：公开注册插槽已删，只剩这个普通常量数组）。
 
-import { PanelLeft, PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Settings } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import type { Chat } from '../model';
@@ -23,20 +23,17 @@ const SIDEBAR_W_MAX = 520;
 /** 收起态宽度（rail）—— 一个图标 + 内边距，不参与拖拽 */
 const SIDEBAR_RAIL_W = 56;
 
-/** 导航态（pin 按钮循环切换）：固定态（缺省，当前式）/ 悬浮态 / 动态收缩态 */
-export type NavMode = 'pinned' | 'hover-float' | 'hover-push';
+/** 导航态（pin 按钮切换）：固定态（缺省，当前式）/ 悬浮态 */
+export type NavMode = 'pinned' | 'hover-float';
 
 const NAV_MODE_LABEL: Record<NavMode, string> = {
     pinned: '固定',
     'hover-float': '悬浮',
-    'hover-push': '动态收缩',
 };
 
-/** 点击 pin 按钮的下一态：固定 → 悬浮 → 动态收缩 → 固定 */
+/** 点击 pin 按钮的下一态：固定 ↔ 悬浮 */
 export function nextNavMode(mode: NavMode): NavMode {
-    if (mode === 'pinned') return 'hover-float';
-    if (mode === 'hover-float') return 'hover-push';
-    return 'pinned';
+    return mode === 'pinned' ? 'hover-float' : 'pinned';
 }
 
 function clampWidth(px: number): number {
@@ -99,8 +96,7 @@ export function Sidebar({
     /**
      * 导航态（diy2 工作台）：
      *   · pinned（缺省）—— 当前式：手动收起/展开，展开占位；
-     *   · hover-float —— 悬浮态：折叠成 rail，hover 时展开的整块浮在页面上不占布局（不挤右侧），离开缩回；
-     *   · hover-push —— 动态收缩：折叠成 rail，hover 展开挤占右侧页面空间，离开缩回。
+     *   · hover-float —— 悬浮态：折叠成 rail，hover 时展开的整块浮在页面上不占布局（不挤右侧），离开缩回。
      */
     navMode?: NavMode;
     /** 传了才画 pin 按钮（点一下循环切到下一态） */
@@ -116,9 +112,9 @@ export function Sidebar({
     const asideRef = React.useRef<HTMLElement | null>(null);
     /** 宽度与右缘手柄归不归自己管（见 `widthMode`） */
     const own = widthMode === 'own';
-    // 悬浮 / 动态收缩态：展开归 hover，收起归鼠标离开（与 pin 的 open 无关）
-    const hoverable = own && navMode !== 'pinned';
-    const float = hoverable && navMode === 'hover-float';
+    // 悬浮态：展开归 hover，收起归鼠标离开（与 pin 的 open 无关）
+    const hoverable = own && navMode === 'hover-float';
+    const float = hoverable;
     const [hovered, setHovered] = React.useState(false);
     const expanded = hoverable ? hovered : open;
     /** 拖拽结束时落盘（拖的途中每帧都写 localStorage 是白费） */
@@ -170,7 +166,7 @@ export function Sidebar({
 
     const nextMode = nextNavMode(navMode);
     const pinTitle = `导航态：${NAV_MODE_LABEL[navMode]}（点击切到${NAV_MODE_LABEL[nextMode]}态）`;
-    const PinIcon = navMode === 'pinned' ? Pin : navMode === 'hover-float' ? PinOff : PanelLeft;
+    const PinIcon = navMode === 'pinned' ? Pin : PinOff;
     const sideWidth = expanded ? width : SIDEBAR_RAIL_W;
     // ui-token-ok: 悬浮态展开面板的宽度过渡（与侧栏本体的 transition-[width] 同一套）
     const floatPanelClass = `absolute inset-y-0 left-0 z-30 flex flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground ${expanded ? 'shadow-xl' : ''} ${resizing ? '' : 'transition-[width] duration-200'}`;
@@ -220,14 +216,13 @@ export function Sidebar({
                             {onCycleNavMode !== undefined && (
                                 <Button
                                     variant="ghost"
-                                    size={expanded ? 'xs' : 'icon-xs'}
+                                    size="icon-xs"
                                     onClick={onCycleNavMode}
                                     title={pinTitle}
                                     aria-label={pinTitle}
                                     className="text-muted-foreground"
                                 >
                                     <PinIcon className="size-4" />
-                                    {expanded && <span className="text-xs">{NAV_MODE_LABEL[navMode]}</span>}
                                 </Button>
                             )}
                             {showToggle && !hoverable && (
