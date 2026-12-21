@@ -30,6 +30,16 @@ export interface PageGuideResult {
     steps?: Array<{ badge: string; found: boolean; matched?: string }>;
 }
 
+export type PageActInput =
+    | { action: 'click'; text: string }
+    | { action: 'scroll'; text?: string; to?: 'top' | 'bottom' };
+
+export interface PageActResult {
+    ok: boolean;
+    matched?: string;
+    error?: string;
+}
+
 export interface PageGuideInput {
     /** 单步目标文字 */
     text?: string;
@@ -49,6 +59,8 @@ export interface PageA11yBridge {
     snapshot(timeoutMs?: number): Promise<string>;
     /** 让页面把元素滚动 + 高亮 + 气泡提示（单步 text / 多步 steps + focus） */
     guide(input: PageGuideInput, timeoutMs?: number): Promise<PageGuideResult>;
+    /** 让页面真执行一个动作（click 按文字点击 / scroll 按文字滚到中央或 to=top/bottom） */
+    act(input: PageActInput, timeoutMs?: number): Promise<PageActResult>;
 }
 
 interface WaitingRequest {
@@ -176,5 +188,26 @@ export function createPageA11yBridge(): PageA11yBridge {
         };
     };
 
-    return { poll, reply, snapshot, guide };
+    const act = async (input: PageActInput, timeoutMs = 8000): Promise<PageActResult> => {
+        const params: Record<string, unknown> =
+            input.action === 'click'
+                ? { action: 'click', text: input.text }
+                : {
+                      action: 'scroll',
+                      ...(input.text === undefined ? {} : { text: input.text }),
+                      ...(input.to === undefined ? {} : { to: input.to }),
+                  };
+        const result = await send('page.act', params, timeoutMs);
+        if (result === null || typeof result !== 'object' || typeof (result as { ok?: unknown }).ok !== 'boolean') {
+            throw new Error('页面回包缺 act 结果', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        const { ok, matched, error } = result as { ok: boolean; matched?: unknown; error?: unknown };
+        return {
+            ok,
+            ...(typeof matched === 'string' ? { matched } : {}),
+            ...(typeof error === 'string' ? { error } : {}),
+        };
+    };
+
+    return { poll, reply, snapshot, guide, act };
 }

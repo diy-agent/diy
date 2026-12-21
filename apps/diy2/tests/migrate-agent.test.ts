@@ -226,6 +226,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                         { text: '看详情', note: '第 2 步：看计划' },
                     ],
                 }),
+            () => toolCallReply('act_page', { action: 'click', text: '展开' }),
             () => textReply('页面上有「开始迁移」按钮，已帮你高亮'),
         ]);
         const app = await createMigrateModeApp({
@@ -278,7 +279,9 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                         const result =
                             body.method === 'page.guide'
                                 ? { found: true, matched: '开始迁移', steps: [] }
-                                : '- main:\n  - button "开始迁移"';
+                                : body.method === 'page.act'
+                                  ? { ok: true, matched: '展开' }
+                                  : '- main:\n  - button "开始迁移"';
                         await fetch(`${base}/api/migrate/page/reply`, {
                             method: 'POST',
                             headers: { 'content-type': 'application/json' },
@@ -331,6 +334,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                 'migrate_start',
                 'read_page',
                 'guide_page',
+                'act_page',
                 'run_code',
             ]) {
                 expect(toolNames).toContain(name);
@@ -342,12 +346,14 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
 
             // 模型调 read_page → 页面桥取回 aria 快照 → 第二次请求的 prompt 里带着它；
             // 再调 guide_page → 下发 page.guide 命令 → 拿到 {found, matched}
-            expect(pagePolled).toBe(2);
-            expect(pageCommands).toEqual(['a11y.snapshot', 'page.guide']);
+            expect(pagePolled).toBe(3);
+            expect(pageCommands).toEqual(['a11y.snapshot', 'page.guide', 'page.act']);
             const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt ?? []);
             expect(secondPrompt).toContain('开始迁移');
             const thirdPrompt = JSON.stringify(model.doStreamCalls[2]?.prompt ?? []);
             expect(thirdPrompt).toContain('found');
+            const fourthPrompt = JSON.stringify(model.doStreamCalls[3]?.prompt ?? []);
+            expect(fourthPrompt).toContain('展开');
 
             // 硬边界：没开过 sqlite（dbPath 根本不存在）
             expect(existsSync(dbPath)).toBe(false);

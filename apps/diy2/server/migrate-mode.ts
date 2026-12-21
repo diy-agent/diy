@@ -463,6 +463,41 @@ export async function createMigrateModeApp(opts: {
                 }
             },
         }),
+        act_page: tool({
+            description:
+                '在用户页面上真执行操作（和 guide_page 只高亮不同）：' +
+                '· click：按可见文字 / aria-label 点击元素（如展开「已迁移 132 项」）；' +
+                '· scroll：按文字滚到视野中央；不传 text 时按 to 滚到页顶 / 页底。' +
+                '可多次调用组合（先 click「已迁移」展开 → 再 scroll 到具体项或页底 → read_page 核对）。找不到返回 ok:false。',
+            inputSchema: z.object({
+                action: z.enum(['click', 'scroll']).describe('动作'),
+                text: z.string().optional().describe('click 必填；scroll 可选：目标元素文字（可写一部分）'),
+                to: z.enum(['top', 'bottom']).optional().describe('scroll 且不传 text 时：滚到页顶 / 页底（缺省 bottom）'),
+            }),
+            execute: async ({ action, text, to }) => {
+                if (action === 'click' && (text === undefined || text.trim() === '')) {
+                    throw new Error('act_page click 需要 text', {
+                        cause: { code: 'migrate/page-act-input' },
+                    });
+                }
+                try {
+                    return await pageBridge.act(
+                        action === 'click'
+                            ? { action: 'click', text: text ?? '' }
+                            : {
+                                  action: 'scroll',
+                                  ...(text === undefined ? {} : { text }),
+                                  ...(to === undefined ? {} : { to }),
+                              },
+                        8000,
+                    );
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-act-failed' },
+                    });
+                }
+            },
+        }),
     };
     const migrateContext = (): string => {
         const version = snapshot['version'] as { applied: number; total: number } | undefined;

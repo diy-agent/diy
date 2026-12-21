@@ -66,6 +66,24 @@ describe('createPageA11yBridge', () => {
         await expect(guidePromise).resolves.toEqual({ found: false });
     });
 
+    it('act：click / scroll 参数透传，回包转成 { ok, matched?, error? }', async () => {
+        const bridge = createPageA11yBridge();
+        const poll1 = bridge.poll(1000);
+        const act1 = bridge.act({ action: 'click', text: '展开' }, 1000);
+        const command1 = await poll1;
+        expect(command1?.method).toBe('page.act');
+        expect(command1?.params).toEqual({ action: 'click', text: '展开' });
+        bridge.reply({ requestId: command1?.id ?? '', result: { ok: true, matched: '展开' } });
+        await expect(act1).resolves.toEqual({ ok: true, matched: '展开' });
+
+        const poll2 = bridge.poll(1000);
+        const act2 = bridge.act({ action: 'scroll', to: 'bottom' }, 1000);
+        const command2 = await poll2;
+        expect(command2?.params).toEqual({ action: 'scroll', to: 'bottom' });
+        bridge.reply({ requestId: command2?.id ?? '', result: { ok: false, error: '找不到' } });
+        await expect(act2).resolves.toEqual({ ok: false, error: '找不到' });
+    });
+
     it('没有页面：超时报错；poll 超时返回 null', async () => {
         const bridge = createPageA11yBridge();
         await expect(bridge.snapshot(30)).rejects.toThrow('页面没有响应');

@@ -11,6 +11,7 @@
 import { useEffect } from 'react';
 
 import { snapshotA11yTree } from './a11y-snapshot';
+import { runPageAction } from './page-actions';
 import { guidePage } from './page-guide';
 
 export interface PageBridgeOptions {
@@ -92,6 +93,27 @@ export function usePageBridge(options: PageBridgeOptions): void {
                                     ...(focus === undefined ? {} : { focus }),
                                 }),
                             };
+                        } else if (method === 'page.act') {
+                            const action =
+                                params['action'] === 'click' || params['action'] === 'scroll'
+                                    ? params['action']
+                                    : undefined;
+                            const text = typeof params['text'] === 'string' ? params['text'] : undefined;
+                            const to = params['to'] === 'top' || params['to'] === 'bottom' ? params['to'] : undefined;
+                            if (action === undefined) {
+                                payload = { requestId, error: 'page.act 缺 action（click / scroll）' };
+                            } else if (action === 'click') {
+                                payload = { requestId, result: runPageAction({ action: 'click', text: text ?? '' }) };
+                            } else {
+                                payload = {
+                                    requestId,
+                                    result: runPageAction({
+                                        action: 'scroll',
+                                        ...(text === undefined ? {} : { text }),
+                                        ...(to === undefined ? {} : { to }),
+                                    }),
+                                };
+                            }
                         } else if (method === 'a11y.snapshot') {
                             payload = { requestId, result: takeSnapshot() };
                         } else {

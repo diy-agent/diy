@@ -51,6 +51,7 @@ export const MIGRATE_BOT_TOOLS_HINT =
     '要看页面上实际显示什么（按钮 / 进度 / 填空 / 布局）用 read_page（可访问性快照）；' +
     '要引导用户操作（滚到某处 / 高亮 + 箭头气泡指路）用 guide_page（可传 steps 标 1/2/3 多步；' +
     '反馈式：先标第 1 步，用户做完 / 回话后先 read_page 看结果再给下一步）；' +
+    '要在页面上真操作（点击 / 滚动定位，如展开「已迁移」并滚到最后一项）用 act_page（click / scroll），操作后先 read_page 看新状态；' +
     '要算 / 调 API 用 run_code（api.migrate.state() / api.page.snapshot()）；' +
     '用户明确要求开始迁移时用 migrate_start。';
 
