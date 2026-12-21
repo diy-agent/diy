@@ -672,6 +672,23 @@ describe('缺 order 的回填条目（2026-12-09 回归）', () => {
         ]);
     });
 
+    it('跨 bot 消息（origin）的结构化 mentions 留在 assistant 条目上（源码信封用，复审修正）', () => {
+        const mention = { kind: 'task' as const, id: 'task:t-001', number: 1, title: '任务一', status: 'open' };
+        const items: Item[] = [
+            item(1, {
+                type: 'chat',
+                turnId: 't1',
+                author: helper,
+                origin: { chatId: 'r2', botId: HELPER.id, name: '来源房' },
+                data: { text: '看下 @1', mentions: [mention] },
+            } as Item),
+        ];
+        const entries = buildTimeline(items, [], BOTS);
+        expect(entries[0]?.kind).toBe('assistant');
+        expect(entries[0]?.origin?.chatId).toBe('r2');
+        expect(entries[0]?.mentions).toEqual([mention]);
+    });
+
     it('同 id 的两条 notice 各拿各的锚点（item.id 在房间内会重复）', () => {
         // 生产实测 17 个房间 61 组重复 id（`err-1` 在 proj:diy 里就有 5 条）。
         // 锚点按 key 存的话，先写入的那条会拿到后写入的锚点，整批错位。

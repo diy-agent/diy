@@ -42,6 +42,15 @@ describe('parseMentions', () => {
         expect(parsed.map((mention) => mention.id)).toEqual(['task:t-002', 'task:t-001']);
     });
 
+    it('记号里显示文本恰好是 @1 时，不额外按旧 @n 解析成另一个任务（复审修正）', () => {
+        const targets = {
+            ...TARGETS,
+            projects: [{ id: 'proj:num', name: '1' }],
+        };
+        const link = mentionLinkOf('project', 'proj:num', '@1');
+        expect(parseMentions(link, targets)).toEqual([{ kind: 'project', id: 'proj:num', title: '1' }]);
+    });
+
     it('不存在的 id / 号 / 非提及写法一律不进 mentions', () => {
         expect(parseMentions(`${mentionLinkOf('task', 'task:gone', '@9')} @99 foo@1.com x@2`, TARGETS)).toEqual([]);
         expect(parseMentions(`${mentionLinkOf('project', 'proj:gone', '@gone')}`, TARGETS)).toEqual([]);

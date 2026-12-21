@@ -29,8 +29,10 @@ describe('mentionLinkOf / mentionLinkTokensOf', () => {
         expect(mentionLinkTokensOf('普通文本 @1')).toEqual([]);
     });
 
-    it('stripMentionLinks 把整段接成显示文本（路由不认 chip 的 @ 名字）', () => {
+    it('stripMentionLinks 把整段记号删除（显示文本带 @，留着会当点名）', () => {
         const text = `看下 ${mentionLinkOf('project', 'proj:diy', '@diy')} 和 @all`;
-        expect(stripMentionLinks(text)).toBe('看下 @diy 和 @all');
+        const routing = stripMentionLinks(text);
+        expect(routing).not.toContain('@diy');
+        expect(routing).toContain('@all');
     });
 });

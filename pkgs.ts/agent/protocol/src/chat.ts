@@ -146,9 +146,14 @@ export function mentionLinkTokensOf(text: string): MentionLinkToken[] {
     return out;
 }
 
-/** 把提及记号整段换成显示文本（给只认纯文本的旧逻辑用，如 @ 路由：chip 不唤醒对方） */
+/**
+ * 把提及记号整段丢掉（给只认纯文本的旧逻辑用，如 @ 路由：chip 不唤醒对方）。
+ *
+ * 不能只留显示文本（`@diy` / `@1`）：chip 的显示文本恰好带 `@`，留着会被 `mentionsOf` /
+ * `includes('@名字')` 当成人说的点名（项目 chip `@diy` 会把同名 bot 唤醒 —— 2026-12-21 复审发现）。
+ */
 export function stripMentionLinks(text: string): string {
-    return text.replace(MENTION_LINK_RE, (_full, label: string) => label);
+    return text.replace(MENTION_LINK_RE, '');
 }
 
 /**

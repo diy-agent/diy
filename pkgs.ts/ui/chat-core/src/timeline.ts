@@ -682,6 +682,16 @@ export function buildTimeline(
             entries.push(entry);
         }
         botSeen.add(item.turnId);
+        // 跨 bot 消息（origin）也有结构化提及：源码信封 / chip 都要用（与 user 条目一致）
+        if (item.type === 'chat' && item.data.mentions !== undefined && item.data.mentions.length > 0) {
+            const merged = [...(entry.mentions ?? [])];
+            for (const mention of item.data.mentions) {
+                if (!merged.some((existing) => existing.kind === mention.kind && existing.id === mention.id)) {
+                    merged.push(mention);
+                }
+            }
+            entry.mentions = merged;
+        }
         // 这条 item 属于这条回复：跨房间跳转要靠它把「来源条目 id」反查回这条时间线
         entry.itemIds?.push(item.id);
         if (item.type === 'error') {

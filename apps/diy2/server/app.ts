@@ -686,7 +686,9 @@ export function parseMentions(text: string, targets: MentionTargets): readonly C
         readonly index: number;
         readonly resolve: () => ChatMentionRef | undefined;
     }> = [];
-    for (const token of mentionLinkTokensOf(text)) {
+    const linkTokens = mentionLinkTokensOf(text);
+    const linkSpans = linkTokens.map((token) => [token.index, token.index + token.text.length] as const);
+    for (const token of linkTokens) {
         occurrences.push({
             index: token.index,
             resolve: () => {
@@ -702,6 +704,9 @@ export function parseMentions(text: string, targets: MentionTargets): readonly C
         });
     }
     for (const token of taskMentionTokensOf(text)) {
+        // 记号 `[]` 里的显示文本也可能是 `@1`（如项目名就叫 `1`）：它在已认出的提及记号里，
+        // 不能再按旧 `@n` 当另一个提及（否则会额外匹配同号任务 —— 2026-12-21 复审发现）
+        if (linkSpans.some(([from, to]) => token.index >= from && token.index < to)) continue;
         occurrences.push({
             index: token.index,
             resolve: () => {
