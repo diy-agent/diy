@@ -602,7 +602,9 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      */
     const toolsWithSpanContext = (source: ToolSet): ToolSet => {
         const out: ToolSet = {};
-        for (const [name, entry] of Object.entries(source)) {
+        // 按名字排序后序列化：AI SDK 保序拼进请求前缀，装配顺序变化不能影响缓存命中
+        // （TurnEngine.setTools 已规范化；这里再兜一层，防直调 runAgent 的调用方传未排序的集）。
+        for (const [name, entry] of Object.entries(source).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
             const def = entry as { execute?: (input: unknown, opts: unknown) => unknown };
             const execute = def.execute;
             if (typeof execute !== 'function') {

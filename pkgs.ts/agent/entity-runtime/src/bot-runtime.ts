@@ -62,6 +62,7 @@ import { activitySourceOf, touchActivity } from './activity';
 import { AskGate, askAnswerHeading, describeAnswer, type AnswerOutcome, type AskResult } from './ask';
 import { skillLookupOf } from './skill-lookup';
 import {
+    canonicalToolsOf,
     compactInstruction,
     DEFAULT_BUDGET,
     instructionsOf,
@@ -2453,7 +2454,8 @@ export class BotRuntime {
         });
         ctx.open();
         this.contexts.set(bot.id, ctx);
-        if (!this.knownToolsHash.has(bot.id)) this.knownToolsHash.set(bot.id, toolsFingerprintOf(this.toolsFor(bot.id)));
+        if (!this.knownToolsHash.has(bot.id))
+            this.knownToolsHash.set(bot.id, toolsFingerprintOf(canonicalToolsOf(this.toolsFor(bot.id))));
         /*
          * 重启/切策略后的前缀漂移检测（不可控）：
          *   · 呈现策略变了（配置 / 混沌注入切换）→ strategy-changed；
@@ -2493,7 +2495,7 @@ export class BotRuntime {
         if (updateToolsHash) {
             this.knownToolsHash.set(
                 botId,
-                this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(this.toolsFor(botId)),
+                this.engineOf(botId)?.toolsFingerprint() ?? toolsFingerprintOf(canonicalToolsOf(this.toolsFor(botId))),
             );
         }
         const toolsHash = this.knownToolsHash.get(botId);
@@ -2551,7 +2553,8 @@ export class BotRuntime {
     /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
     private syncTools(botId: string, session: TurnEngine, tools: ToolSet | undefined): void {
         session.setTools(tools);
-        const current = toolsFingerprintOf(tools);
+        // 指纹取的是 setTools 规范化后的那份（顺序 = 真发给模型的顺序）
+        const current = session.toolsFingerprint();
         const known = this.knownToolsHash.get(botId);
         if (known === undefined) {
             this.knownToolsHash.set(botId, current);

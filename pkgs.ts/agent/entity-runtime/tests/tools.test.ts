@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ToolSet } from 'ai';
 
+import { canonicalToolsOf, toolsFingerprintOf } from '@diy-agent/agent';
 import { askStopWhen, buildChatTools, chatToolsStopWhen, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
 import { buildWorkTools } from '../../work-tools/src/index';
 import { JOURNAL_KINDS } from '../src/db';
@@ -29,6 +31,28 @@ beforeAll(async () => {
 
 afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
+});
+
+describe('工具集规范化与指纹（缓存前缀）', () => {
+    // 2026-12-20 真事故（#1166）：工具包拆分后装配顺序变了（内容逐字相同）→ tools 段 sha 变了
+    // → 服务商缓存前缀整段失效（20413 132k tokens 全价未命中）。这里钉两件：
+    //   · 指纹跟着**顺序**走（以前对键 sort 过 → 顺序变了指纹不变 → 漏登 known-reset）；
+    //   · canonicalToolsOf 排序后，不同装配顺序产出同一份前缀。
+    const mk = (name: string): ToolSet[string] =>
+        ({ description: name, inputSchema: { toJSONSchema: () => ({ type: 'object' }) } }) as unknown as ToolSet[string];
+
+    it('原始指纹对顺序敏感：a→b 与 b→a 不同', () => {
+        const ab = { a: mk('a'), b: mk('b') } as ToolSet;
+        const ba = { b: mk('b'), a: mk('a') } as ToolSet;
+        expect(toolsFingerprintOf(ab)).not.toBe(toolsFingerprintOf(ba));
+    });
+
+    it('canonicalToolsOf 规范化为按名字升序：不同装配顺序指纹一致', () => {
+        const ab = { a: mk('a'), b: mk('b') } as ToolSet;
+        const ba = { b: mk('b'), a: mk('a') } as ToolSet;
+        expect(Object.keys(canonicalToolsOf(ba) ?? {})).toEqual(['a', 'b']);
+        expect(toolsFingerprintOf(canonicalToolsOf(ab))).toBe(toolsFingerprintOf(canonicalToolsOf(ba)));
+    });
 });
 
 describe('房间工具', () => {

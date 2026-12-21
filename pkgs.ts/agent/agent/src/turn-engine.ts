@@ -557,6 +557,9 @@ export class TurnEngine {
     private readonly logSeqs = new Map<string, number>();
 
     constructor(private readonly deps: SessionDeps) {
+        // 工具顺序统一规范化：AI SDK 按对象键序序列化 tools，插入顺序不同就会破缓存前缀
+        // （2026-12-20 #1166 拆分 chat-tools/work-tools 后 work 工具被拼到末尾 → 132k 全价未命中）。
+        this.deps.tools = canonicalToolsOf(deps.tools);
         const seed = deps.seed?.();
         /*
          * 老条目**读时升级成信封**（u222 c1）：信封之前写进 transcript 的 user 消息是裸文本，
@@ -687,7 +690,7 @@ export class TurnEngine {
      * 可能是「降级版」。留着这个入口让房间在每轮取 session 时对齐一次。
      */
     setTools(tools: ToolSet | undefined): void {
-        this.deps.tools = tools;
+        this.deps.tools = canonicalToolsOf(tools);
     }
 
     /**
@@ -2693,7 +2696,8 @@ const COMPACT_WRAP_UP_TOKENS = 200;
 function toolDefsOf(tools: ToolSet | undefined): unknown[] {
     if (tools === undefined) return [];
     const defs: unknown[] = [];
-    for (const name of Object.keys(tools).sort()) {
+    // 保序（不 sort）：指纹要跟着「真发给模型的那份顺序」走 —— 顺序变了就是前缀变了。
+    for (const name of Object.keys(tools)) {
         const item = tools[name];
         const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
         let parameters: unknown;
@@ -2725,10 +2729,27 @@ function estimateToolsTokens(tools: ToolSet | undefined): number {
 }
 
 /**
+ * 工具集规范化：按工具名升序重建对象，固定 AI SDK 拼请求体时的 tools 顺序。
+ *
+ * 为什么必须规范化（2026-12-20 真事故）：AI SDK 按对象插入顺序序列化 tools，而装配方
+ * 重新拆分 / 拼接工具包时顺序会变（`{...chat, ...work}` 把 work-tools 挪到末尾）——
+ * 内容逐字相同、sha 却变了 ⇒ 服务商缓存前缀整段失效（132k tokens 全价）。
+ * 排序后顺序只由工具名决定，怎么装配都不影响前缀。
+ */
+export function canonicalToolsOf(tools: ToolSet | undefined): ToolSet | undefined {
+    if (tools === undefined) return undefined;
+    const out: ToolSet = {};
+    for (const name of Object.keys(tools).sort()) out[name] = tools[name];
+    return out;
+}
+
+/**
  * tools 定义指纹（不可控前缀）：名字 / 描述 / JSON schema 变了 ⇒ 请求前缀变了。
  *
  * AI SDK 自己把 tools 定义拼进请求体，我们只能观察不能续写进 user 增量 ——
  * 所以拿它判断「上一轮真发的 tools 与现在这份是否仍逐字节一致」。
+ * 顺序也算前缀的一部分（以前这里对键 sort 过一次，顺序变了指纹不变 → 漏登 known-reset，
+ * 2026-12-20 20413 被归因成未发现的 self bug）；调用方传进来的应是 canonicalToolsOf 之后的集。
  */
 export function toolsFingerprintOf(tools: ToolSet | undefined): string {
     if (tools === undefined) return 'none';
