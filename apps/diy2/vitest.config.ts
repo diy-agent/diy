@@ -12,7 +12,7 @@ import { workspaceAliases } from '../../pkgs.ts/vitest.alias';
 export default defineConfig({
     resolve: { alias: [...workspaceAliases] },
     test: {
-        include: ['tests/**/*.test.ts'],
+        include: ['tests/**/*.test.{ts,tsx}'],
         environment: 'node',
     },
 });
