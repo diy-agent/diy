@@ -133,6 +133,42 @@ describe('project-id-uuid 迁移', () => {
         store.db
             .prepare('INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?)')
             .run('art-2', 'other-room', 'u1', 'link', 'https://x/project/diy-research', 'diy-research', 'done', '', 1, '另一项目');
+        // 同房同一端口：旧地址两种写法（/project/cops 与 /project/proj:cops）改写成同一个新 UUID 会撞
+        // UNIQUE(chat_id, url) ⇒ 迁移应合并成一条（取并集字段）而不是报错。
+        store.db
+            .prepare(
+                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            )
+            .run(
+                'art-3',
+                'other-room',
+                '',
+                'service',
+                'http://127.0.0.1:2/project/cops',
+                '127.0.0.1:2/project/cops',
+                'live',
+                '',
+                null,
+                2,
+                '旧标题',
+            );
+        store.db
+            .prepare(
+                'INSERT INTO work_artifacts (id, chat_id, requirement_id, kind, url, label, status, source_message_id, source_entry_seq, created_at, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            )
+            .run(
+                'art-4',
+                'other-room',
+                'req-9',
+                'service',
+                'http://127.0.0.1:2/project/proj:cops',
+                '127.0.0.1:2/project/proj:cops',
+                'live',
+                '',
+                42,
+                3,
+                '',
+            );
 
         // ── 跑迁移 ─────────────────────────────────────────────────────────
         const rt = runtimeOf(store);
@@ -215,6 +251,23 @@ describe('project-id-uuid 迁移', () => {
         expect(art1.label).toBe(`x/project/${diyId}`);
         const art2 = store.db.prepare("SELECT url FROM work_artifacts WHERE id = 'art-2'").get() as { url: string };
         expect(art2.url).toBe('https://x/project/diy-research');
+        const mergedRows = store.db
+            .prepare("SELECT id, url, requirement_id, title, source_entry_seq FROM work_artifacts WHERE chat_id = 'other-room' AND url LIKE '%/project/%' ORDER BY id")
+            .all() as Array<{
+            id: string;
+            url: string;
+            requirement_id: string;
+            title: string;
+            source_entry_seq: number | null;
+        }>;
+        expect(mergedRows.filter((row) => row.url === `http://127.0.0.1:2/project/${copsId}`)).toHaveLength(1);
+        expect(mergedRows.find((row) => row.url === `http://127.0.0.1:2/project/${copsId}`)).toMatchObject({
+            id: 'art-3',
+            requirement_id: 'req-9',
+            title: '旧标题',
+            source_entry_seq: 42,
+        });
+        expect(countOf(store, "SELECT COUNT(*) AS n FROM work_artifacts WHERE id = 'art-4'")).toBe(0);
 
         // ── 幂等：再跑一次不炸、不再改 id ─────────────────────────────────
         const before = store.listProjects().map((project) => project.id).sort();

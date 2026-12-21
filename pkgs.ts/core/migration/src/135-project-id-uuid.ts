@@ -294,27 +294,91 @@ export const migration: Migration = {
             }
 
             // 6. 产物链接（work_artifacts.url / label 里的 /project/…）
+            //
+            // `UNIQUE (chat_id, url)`：同一房里可能同时存着 `/project/diy` 与 `/project/proj:diy`
+            // 两条（旧地址两种写法），改写成同一个新 UUID 后会撞唯一约束 ⇒ 先到先得，后来的合并进
+            // 已改写的那条并删掉自己（保留缺失的归属 / 标题 / 来源，不丢信息）。
             if (rt.hasTable('work_artifacts') && rt.columns('work_artifacts').has('url')) {
                 const cols = rt.columns('work_artifacts');
+                const field = (name: string, fallback: string): string =>
+                    cols.has(name) ? name : `${fallback} AS ${name}`;
+                const artifactSelect =
+                    `id, chat_id, url, ${field('label', "''")}, ${field('requirement_id', "''")}, ` +
+                    `${field('title', "''")}, ${field('source_message_id', "''")}, ` +
+                    `${field('source_entry_seq', 'NULL')}, ${field('checked_at', 'NULL')}`;
                 const rows = db
                     .prepare(
-                        `SELECT id, url, ${cols.has('label') ? 'label' : "'' AS label"} FROM work_artifacts WHERE url LIKE '%/project/%' OR ${
+                        `SELECT ${artifactSelect} FROM work_artifacts WHERE url LIKE '%/project/%' OR ${
                             cols.has('label') ? "label LIKE '%/project/%'" : '0'
-                        }`,
+                        } ORDER BY created_at, id`,
                     )
-                    .all() as Array<{ id: string; url: string; label: string }>;
+                    .all() as Array<{
+                    id: string;
+                    chat_id: string;
+                    url: string;
+                    label: string;
+                    requirement_id: string;
+                    title: string;
+                    source_message_id: string;
+                    source_entry_seq: number | null;
+                    checked_at: number | null;
+                }>;
                 const update = db.prepare(
                     cols.has('label')
                         ? 'UPDATE work_artifacts SET url = ?, label = ? WHERE id = ?'
                         : 'UPDATE work_artifacts SET url = ? WHERE id = ?',
                 );
+                const findTarget = db.prepare(
+                    `SELECT ${artifactSelect} FROM work_artifacts WHERE chat_id = ? AND url = ? AND id <> ? LIMIT 1`,
+                );
+                const deleteDuplicate = db.prepare('DELETE FROM work_artifacts WHERE id = ?');
+                const mergeUpdates: Array<{ column: string; value: string | number }> = [];
+                let rewritten = 0;
+                let merged = 0;
                 for (const row of rows) {
                     const nextUrl = rewriteLinks(row.url ?? '', rules);
                     const nextLabel = rewriteLinks(row.label ?? '', rules);
                     if (nextUrl === row.url && nextLabel === row.label) continue;
-                    if (cols.has('label')) update.run(nextUrl, nextLabel, row.id);
-                    else update.run(nextUrl, row.id);
+                    const target =
+                        nextUrl === row.url
+                            ? undefined
+                            : (findTarget.get(row.chat_id, nextUrl, row.id) as
+                                  | typeof row
+                                  | undefined);
+                    if (target === undefined) {
+                        if (cols.has('label')) update.run(nextUrl, nextLabel, row.id);
+                        else update.run(nextUrl, row.id);
+                        rewritten += 1;
+                        continue;
+                    }
+                    // 合并到已存在的目标行：只补缺失字段（谁先有值算谁的）
+                    mergeUpdates.length = 0;
+                    const candidate = (column: string, value: string | number | null): void => {
+                        if (cols.has(column) && value !== null) mergeUpdates.push({ column, value });
+                    };
+                    if (!target.requirement_id && row.requirement_id) candidate('requirement_id', row.requirement_id);
+                    if (!target.title && row.title) candidate('title', row.title);
+                    if (!target.label && nextLabel) candidate('label', nextLabel);
+                    if (!target.source_message_id && row.source_message_id) {
+                        candidate('source_message_id', row.source_message_id);
+                    }
+                    if (target.source_entry_seq === null && row.source_entry_seq !== null) {
+                        candidate('source_entry_seq', row.source_entry_seq);
+                    }
+                    if (target.checked_at === null && row.checked_at !== null) {
+                        candidate('checked_at', row.checked_at);
+                    }
+                    if (mergeUpdates.length > 0) {
+                        db.prepare(
+                            `UPDATE work_artifacts SET ${mergeUpdates
+                                .map((item) => `${item.column} = ?`)
+                                .join(', ')} WHERE id = ?`,
+                        ).run(...mergeUpdates.map((item) => item.value), target.id);
+                    }
+                    deleteDuplicate.run(row.id);
+                    merged += 1;
                 }
+                if (merged > 0) rt.log(`project-id-uuid：产物链接改写 ${rewritten} 条、合并同址重复 ${merged} 条`);
             }
 
             // 7. 最后删旧项目行（引用已全部改走新 id，FK 的 ON DELETE CASCADE 不会波及任务）
