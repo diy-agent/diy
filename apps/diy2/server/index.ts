@@ -55,7 +55,7 @@ if (process.argv.includes(MAINTENANCE_WORKER_FLAG)) {
 }
 
 // ── 只读查库子进程（2026-12-21 事故）────────────────────────────
-// 每次 api.db.query 起一个子进程（自己开只读连接）；父进程带超时，到点 SIGKILL。
+// api.db.query 跑在常驻子进程（自己开只读连接，跨查询复用）；父进程带单条超时，到点 SIGKILL。
 // 同迁移 / 维护：生产产物只有 index.mjs，复用本入口；参数见 ./db-query-worker 文件头。
 if (process.argv.includes(DB_QUERY_WORKER_FLAG)) {
     const at = process.argv.indexOf(DB_QUERY_WORKER_FLAG);
@@ -408,6 +408,8 @@ const supervisor = superviseOnBoot(config, (line) => {
 // **默认 off（2026-12-16 用户裁：禁止自动启动会话）**：启动后由恢复清单（界面标题栏）
 // 列出「上次重启断掉的」让人勾选；显式 --resume auto 才自动（见 config.ts::resolveResume）。
 const started = app;
+// 预热 api.db.query 的常驻查询子进程（懒起也行，但首条查询会吃 ~0.4s 的 tsx 加载）
+started?.warm();
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 startMaintenance();

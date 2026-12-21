@@ -310,6 +310,8 @@ const supervisor = superviseOnBoot(config, (line) => {
 // **默认 off（2026-12-16 用户裁：禁止自动启动会话）**：启动后由恢复清单（界面标题栏）
 // 列出「上次重启断掉的」让人勾选；显式 --resume auto 才自动（见 config.ts::resolveResume）。
 const started = app;
+// 预热 api.db.query 的常驻查询子进程（首条查询不吃 tsx 加载成本）
+started?.warm();
 const notice = resumeNotice(config);
 if (notice !== null) boot.info(notice);
 startMaintenance();

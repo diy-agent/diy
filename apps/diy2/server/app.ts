@@ -1955,6 +1955,11 @@ export interface Diy2App {
     /** 当前 WS 连接与它们正在订阅的房间（dev app / 排查用） */
     rpcStreams: () => RpcStreamInfo[];
     info: () => Diy2AppInfo;
+    /**
+     * 预热 api.db.query 的常驻查询子进程（入口在 listen 之后调，避免首条查询吃子进程加载成本）。
+     * 幂等：已在跑就什么都不做；`close()` 会把它杀掉。
+     */
+    warm: () => void;
     /** 关闭所有 SSE / WS 订阅（进程退出 / dev 重启前调用；sqlite 由进程退出收尾） */
     close: () => void;
 }
@@ -4140,6 +4145,7 @@ export async function createDiy2App(opts: {
         handleUpgrade: rpc.handleUpgrade,
         rpcStreams: rpc.streams,
         info,
+        warm: () => dbQuery.warm(),
         close,
     };
 }
