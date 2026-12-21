@@ -133,7 +133,7 @@ describe('capEveryTool：非文本内容不许被 JSON 化', () => {
 });
 
 describe('renderToolOutput', () => {
-    it('字符串与 {type:text} 原样，对象走 JSON（indent 2：紧凑单行会被单行上限切中段）', () => {
+    it('字符串与 {type:text} 原样，对象走 JSON（indent 2：紧凑单行会被单行上限切中段）', async () => {
         expect(renderToolOutput('x')).toEqual({ type: 'text', value: 'x' });
         expect(renderToolOutput({ type: 'text', value: 'x' })).toEqual({ type: 'text', value: 'x' });
         const json = renderToolOutput({ a: 1 });
@@ -143,17 +143,17 @@ describe('renderToolOutput', () => {
 });
 
 describe('一份预算常量（跨包同值）', () => {
-    it('read 的窗口 = 投递层预算（read 的输出不会再被裁第二遍）', () => {
+    it('read 的窗口 = 投递层预算（read 的输出不会再被裁第二遍）', async () => {
         expect(READ_MAX_BYTES).toBe(TOOL_OUTPUT_MAX_BYTES);
         expect(READ_MAX_LINES).toBe(TOOL_OUTPUT_MAX_LINES);
     });
 
-    it('run_code 的生产者侧上限 = 同一预算', () => {
+    it('run_code 的生产者侧上限 = 同一预算', async () => {
         expect(DEFAULT_LIMITS.logBytes).toBe(TOOL_OUTPUT_MAX_BYTES);
         expect(DEFAULT_LIMITS.valueChars).toBe(TOOL_OUTPUT_MAX_BYTES);
     });
 
-    it('job 的 tail 字节上限 = 同一预算', () => {
+    it('job 的 tail 字节上限 = 同一预算', async () => {
         expect(MAX_TAIL_BYTES).toBe(TOOL_OUTPUT_MAX_BYTES);
     });
 });

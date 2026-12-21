@@ -55,14 +55,14 @@ function setup(taskId = 't1', extra: { sourceOf?: () => string | undefined } = {
 }
 
 describe('requirement 工具面', () => {
-    it('没有 requirements 落点就没有需求工具（非任务房间）', () => {
+    it('没有 requirements 落点就没有需求工具（非任务房间）', async () => {
         const tools = buildChatTools({ cwd: dir, shell: false });
         expect(tools['requirement_upsert']).toBeUndefined();
         expect(tools['requirement_list']).toBeUndefined();
         expect(tools['batch']).toBeUndefined();
     });
 
-    it('工具面：requirement_upsert / get / list / drop + batch（没有 link / 排期这类工具）', () => {
+    it('工具面：requirement_upsert / get / list / drop + batch（没有 link / 排期这类工具）', async () => {
         const { tools } = setup();
         const names = Object.keys(tools).filter((name) => name.startsWith('requirement_') || name === 'batch');
         expect(names.sort()).toEqual([
@@ -136,7 +136,7 @@ describe('requirement 工具面', () => {
         ).rejects.toThrow(/验收|closed/);
     });
 
-    it('requirement_upsert 的 items 里没有 plan / todos / owner 这些格子（批级内容不写需求上）', () => {
+    it('requirement_upsert 的 items 里没有 plan / todos / owner 这些格子（批级内容不写需求上）', async () => {
         const { tools } = setup();
         const upsert = toolOf(tools, 'requirement_upsert') as unknown as {
             inputSchema: { shape: { items: { element: { shape: Record<string, unknown> } }; batch: unknown } };
@@ -226,7 +226,7 @@ describe('requirement 工具面', () => {
 });
 
 describe('帮助文字', () => {
-    it('requirement_upsert 与 batch 都写着同一段用法（两处共用一段，不各写一遍）', () => {
+    it('requirement_upsert 与 batch 都写着同一段用法（两处共用一段，不各写一遍）', async () => {
         const { tools } = setup();
         const upsert = toolOf(tools, 'requirement_upsert').description ?? '';
         const batch = toolOf(tools, 'batch').description ?? '';
@@ -237,7 +237,7 @@ describe('帮助文字', () => {
         }
     });
 
-    it('工具描述里不出现已退役的入口（requirement_focus / 单条焦点 / requirement_history / requirements.raw / requirement_update / requirement_add）', () => {
+    it('工具描述里不出现已退役的入口（requirement_focus / 单条焦点 / requirement_history / requirements.raw / requirement_update / requirement_add）', async () => {
         const { tools } = setup();
         const all = Object.values(tools)
             .map((item) => (item as unknown as { description?: string }).description ?? '')
@@ -256,7 +256,7 @@ describe('帮助文字', () => {
 });
 
 describe('requirement 号分配要对齐库里已有的号（防覆盖）', () => {
-    it('库里有旧号（迁移来的 25）而计数器没走过时：新号 26，不撞已有效 id、不覆盖旧条', () => {
+    it('库里有旧号（迁移来的 25）而计数器没走过时：新号 26，不撞已有效 id、不覆盖旧条', async () => {
         const { store } = setup('t-align');
         // 模拟迁移：老号直接落库，不走计数器（计数器还停在起点）
         store.db
@@ -277,7 +277,7 @@ describe('requirement 号分配要对齐库里已有的号（防覆盖）', () =
         expect(store.saveRequirement({ taskId: 't-align', requirement: '再来一条', status: 'open' }).number).toBe(27);
     });
 
-    it('计数器领先（删过号）时不回收：仍按计数器走', () => {
+    it('计数器领先（删过号）时不回收：仍按计数器走', async () => {
         const { store } = setup('t-lead');
         store.saveRequirement({ taskId: 't-lead', requirement: 'A', status: 'open' }); // #1
         store.saveRequirement({ taskId: 't-lead', requirement: 'B', status: 'open' }); // #2

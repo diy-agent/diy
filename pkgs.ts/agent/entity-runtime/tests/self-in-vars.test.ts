@@ -34,16 +34,16 @@ function textOf(content: unknown): string {
 describe('self 进 vars：只走 user 增量，system 不动', () => {
     it('第二轮的真请求里出现 `vars: self`，而 system 段与第一轮逐字相同', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 'self-vars-'));
-        const h = makeChat({ realAgent: true, cwd, mockReply: '好' });
+        const h = await makeChat({ realAgent: true, cwd, mockReply: '好' });
 
         // 第一轮：跑完一步之后 session 才有用量
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
 
         // 第二轮：这一步的增量里应当带上 self
         await h.chat.say({ text: '@diy 第二句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 2, 5000);
+        await waitFor(async () => h.modelCalls.length >= 2, 5000);
 
         const first = promptMessages(h.modelCalls[0]!);
         const second = promptMessages(h.modelCalls.at(-1)!);

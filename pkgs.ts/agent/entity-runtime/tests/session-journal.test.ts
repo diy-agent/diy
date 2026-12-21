@@ -50,7 +50,7 @@ const toolResult = (id: string): TranscriptEntry => ({
 });
 
 describe('replayJournal', () => {
-    it('checkpoint 之后的 append 按顺序拼回；turn.start 标记未闭合轮', () => {
+    it('checkpoint 之后的 append 按顺序拼回；turn.start 标记未闭合轮', async () => {
         const state = replayJournal([
             {
                 type: 'checkpoint',
@@ -75,7 +75,7 @@ describe('replayJournal', () => {
         expect(state.openTurn).toEqual({ turn: 4, turnId: 't4' });
     });
 
-    it('再次 checkpoint 清掉未闭合标记', () => {
+    it('再次 checkpoint 清掉未闭合标记', async () => {
         const state = replayJournal([
             { type: 'turn.start', at: '2026-11-29T10:00:00.000+0800', turn: 4, turnId: 't4' },
             {
@@ -141,7 +141,7 @@ describe('readOnly：迁移只读，不写回修好的快照', () => {
 });
 
 describe('repairDanglingToolCalls', () => {
-    it('只给没有结果的调用补 error-text，已有配对原样保留', () => {
+    it('只给没有结果的调用补 error-text，已有配对原样保留', async () => {
         const entries = [user('开始'), toolCall('a'), toolResult('a'), toolCall('b')];
         const repaired = repairDanglingToolCalls(entries);
         expect(repaired).toHaveLength(5);
@@ -155,7 +155,7 @@ describe('repairDanglingToolCalls', () => {
         expect(repaired.slice(0, 4)).toEqual(entries);
     });
 
-    it('没有悬空调用 ⇒ 一个字节都不改', () => {
+    it('没有悬空调用 ⇒ 一个字节都不改', async () => {
         const entries = [user('开始'), toolCall('a'), toolResult('a')];
         expect(repairDanglingToolCalls(entries)).toEqual(entries);
     });
@@ -165,12 +165,12 @@ describe('repairDanglingToolCalls', () => {
      * 而是被后面几条消息隔开了。按「紧邻的 role==='tool'」判会把它当成悬空，
      * 补一条假的「结局未知」—— 真的结果就被盖掉了。
      */
-    it('结果不在正下方（中间夹了 user）⇒ 认得出已配对，不补假的', () => {
+    it('结果不在正下方（中间夹了 user）⇒ 认得出已配对，不补假的', async () => {
         const entries = [toolCall('a'), user('中途来了新消息'), toolResult('a')];
         expect(repairDanglingToolCalls(entries)).toEqual(entries);
     });
 
-    it('一次补多条：同一个 assistant 里两个调用都缺结果', () => {
+    it('一次补多条：同一个 assistant 里两个调用都缺结果', async () => {
         const entries: TranscriptEntry[] = [
             {
                 message: {
@@ -189,7 +189,7 @@ describe('repairDanglingToolCalls', () => {
         expect(content.map((part) => part.toolCallId)).toEqual(['x', 'y']);
     });
 
-    it('幂等：对已经修过的结果再跑一次，一个字节都不改', () => {
+    it('幂等：对已经修过的结果再跑一次，一个字节都不改', async () => {
         const once = repairDanglingToolCalls([toolCall('a')]);
         expect(repairDanglingToolCalls(once)).toEqual(once);
     });

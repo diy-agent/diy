@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { openTestStore } from './test-store';
 
 describe('chat 列命名统一（迁移 122）', () => {
-    it('六张表：entity_id / work_journal.bot_id 已改 chat_id，索引定义跟着列走', () => {
+    it('六张表：entity_id / work_journal.bot_id 已改 chat_id，索引定义跟着列走', async () => {
         const store = openTestStore(':memory:');
         try {
             for (const table of ['chat_asks', 'chat_deliveries', 'chat_read', 'agent_turns', 'work_artifacts', 'work_journal']) {

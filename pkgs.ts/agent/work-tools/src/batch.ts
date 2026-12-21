@@ -31,13 +31,13 @@ function todosOf(items: readonly { text: string; done?: boolean; note?: string }
 }
 
 /** 回给模型的那一份：批摘要（全量在下一轮 system 的 `vars.batches` 里） */
-function summarize(batch: BatchRecord, statusOf: (id: string) => string) {
+async function summarize(batch: BatchRecord, statusOf: (id: string) => string | Promise<string>) {
     return {
         id: batch.id,
         batch: `批 ${batch.id}`,
         title: batch.title,
         status: batch.status,
-        requirements: batch.requirements.map((id) => ({ id, status: statusOf(id) })),
+        requirements: await Promise.all(batch.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
         todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })),
         ...(batch.notes.filter((note) => note.state !== 'done').length === 0
             ? {}
@@ -56,16 +56,17 @@ function summarize(batch: BatchRecord, statusOf: (id: string) => string) {
 }
 
 export function batchTools(host: RequirementHost): ToolSet {
-    const statusOf = (requirementId: string): string => host.store.requirementOf(host.taskId, requirementId)?.status ?? 'missing';
-    const batchOr = (batchId: string | undefined): BatchRecord => {
+    const statusOf = async (requirementId: string): Promise<string> =>
+        (await host.store.requirementOf(host.taskId, requirementId))?.status ?? 'missing';
+    const batchOr = async (batchId: string | undefined): Promise<BatchRecord> => {
         if (batchId === undefined) throw new Error('要给 batch：哪一批（现在可以有多批同时进行，没有「当前批」了）');
-        const batch = host.store.batchOf(host.taskId, batchId);
+        const batch = await host.store.batchOf(host.taskId, batchId);
         if (batch === undefined) throw new Error(`批次不存在：${batchId}`);
         return batch;
     };
-    const after = (next: BatchRecord, hint?: string) => ({
+    const after = async (next: BatchRecord, hint?: string) => ({
         ok: true,
-        ...summarize(next, statusOf),
+        ...(await summarize(next, statusOf)),
         ...(hint === undefined ? {} : { next: hint }),
     });
 
@@ -129,7 +130,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                 if (action === 'create') {
                     const title = (input.title ?? '').trim();
                     if (title === '') throw new Error('create 要给 title（一句话说清这批是什么）');
-                    const created = host.store.saveBatch({
+                    const created = await host.store.saveBatch({
                         taskId: host.taskId,
                         title,
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
@@ -144,8 +145,8 @@ export function batchTools(host: RequirementHost): ToolSet {
                 }
 
                 if (action === 'update') {
-                    const current = batchOr(input.batch);
-                    const updated = host.store.saveBatch({
+                    const current = await batchOr(input.batch);
+                    const updated = await host.store.saveBatch({
                         taskId: host.taskId,
                         id: current.id,
                         ...(input.title === undefined ? {} : { title: input.title }),
@@ -163,22 +164,22 @@ export function batchTools(host: RequirementHost): ToolSet {
                 if (action === 'reply') {
                     if (input.noteId === undefined || input.noteId === '') throw new Error('reply 要给 noteId：回哪一条批注');
                     if ((input.reply ?? '').trim() === '') throw new Error('reply 要写一句「改在哪」');
-                    const updated = host.store.replyBatchNote(host.taskId, input.noteId, input.reply ?? '', input.batch);
+                    const updated = await host.store.replyBatchNote(host.taskId, input.noteId, input.reply ?? '', input.batch);
                     return after(updated);
                 }
 
                 if (action === 'restore') {
                     if (input.batch === undefined || input.batch === '') throw new Error('restore 要给 batch：恢复哪一批');
-                    const current = batchOr(input.batch);
+                    const current = await batchOr(input.batch);
                     if (current.status !== 'closed') throw new Error(`批 ${current.id} 还没取消（只有取消的批可以恢复）`);
-                    const restored = host.store.saveBatch({ taskId: host.taskId, id: current.id, closedAt: null });
+                    const restored = await host.store.saveBatch({ taskId: host.taskId, id: current.id, closedAt: null });
                     return after(restored, '已恢复（未关闭）');
                 }
 
                 // close：取消这批（prep / active 都能取消）—— 成员留在批上不动（可恢复）
-                const current = batchOr(input.batch);
+                const current = await batchOr(input.batch);
                 if (current.status === 'closed') throw new Error(`批 ${current.id} 已经收过了`);
-                const closed = host.store.saveBatch({
+                const closed = await host.store.saveBatch({
                     taskId: host.taskId,
                     id: current.id,
                     closedAt: Date.now(),

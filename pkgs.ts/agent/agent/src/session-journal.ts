@@ -299,6 +299,18 @@ export interface SessionLog {
 }
 
 /**
+ * 可同步也可异步的 SessionLog（u11）。
+ *
+ * 同进程（inline / 测试）的日志是同步的；宿主把 Store 放进独立子进程（isolated）后，
+ * journal 经 IPC 实现，每个方法返回 Promise。调用方（TurnEngine）一律 `await`，两者都吃。
+ */
+export type SessionJournalLike = {
+    [K in keyof SessionLog]: NonNullable<SessionLog[K]> extends (...args: infer A) => infer R
+        ? (...args: A) => R | Promise<R>
+        : SessionLog[K];
+};
+
+/**
  * 日志路径：**一个 bot 一个文件**（2026-11-30 起，此前是 `<房间>__<bot>`）。
  *
  * 为什么不再带房间：bot 只有一个脑子 —— 它在任务房说过的话、在会议室说过的话，

@@ -15,21 +15,21 @@ import { describe, expect, it } from 'vitest';
 import { botIdentitiesOf } from '../server/bot-identities';
 
 describe('房间身份表', () => {
-    it('bots 行直接给身份；新建时用该类型的出厂值', () => {
+    it('bots 行直接给身份；新建时用该类型的出厂值', async () => {
         const store = openStore(':memory:');
         const instanceId = store.ensureBot('task', 'task-demo');
 
         // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 新 bot 拿自己的 UUIDv7
         expect(instanceId).not.toBe('task-demo');
         expect(store.listBots().find((row) => row.id === instanceId)?.domainId).toBe('task-demo');
-        const bot = botIdentitiesOf(store).find((item) => item.id === instanceId);
+        const bot = (await botIdentitiesOf(store)).find((item) => item.id === instanceId);
         expect(bot).toBeDefined();
         // task 的出厂值（`bot-defaults.ts`）：颜色 #a3e635 + 一句任务视角
         expect(bot?.color).toBe('#a3e635');
         expect(bot?.persona).toContain('任务视角');
     });
 
-    it('名字从依附对象来：任务 bot 叫任务名，项目 bot 叫项目名', () => {
+    it('名字从依附对象来：任务 bot 叫任务名，项目 bot 叫项目名', async () => {
         const store = openStore(':memory:');
         store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
         store.saveChat({
@@ -39,20 +39,20 @@ describe('房间身份表', () => {
             botId: '',
         });
         const botId = store.ensureBot('task', 'task-demo');
-        expect(botIdentitiesOf(store).find((item) => item.id === botId)?.name).toBe('把机器人配置删掉');
+        expect((await botIdentitiesOf(store)).find((item) => item.id === botId)?.name).toBe('把机器人配置删掉');
     });
 
-    it('认不出依附对象时退成 bot（domainId 不是房间 id）', () => {
+    it('认不出依附对象时退成 bot（domainId 不是房间 id）', async () => {
         const store = openStore(':memory:');
         const botId = store.ensureBot('plugin', 'plugin:x:1');
-        const bot = botIdentitiesOf(store).find((item) => item.id === botId);
+        const bot = (await botIdentitiesOf(store)).find((item) => item.id === botId);
         expect(bot?.name).toBe('bot');
     });
 
-    it('模型直接取 bots 行上的值（没有模板可继承）', () => {
+    it('模型直接取 bots 行上的值（没有模板可继承）', async () => {
         const store = openStore(':memory:');
         const botId = store.ensureBot('task', 'task-demo');
         store.setBotModel(botId, 'vendor@acct/model-x');
-        expect(botIdentitiesOf(store).find((item) => item.id === botId)?.modelKey).toBe('vendor@acct/model-x');
+        expect((await botIdentitiesOf(store)).find((item) => item.id === botId)?.modelKey).toBe('vendor@acct/model-x');
     });
 });

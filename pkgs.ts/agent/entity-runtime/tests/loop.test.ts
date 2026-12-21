@@ -124,7 +124,7 @@ function notices(h: Harness, kind: string) {
 describe('LoopHost × dev-review（宿主驱动的 while）', () => {
     it('开发 → review fail → 修复 → review pass → 交付 → complete（5 轮、同一 session）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (call) => {
@@ -145,7 +145,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
+        const started = await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'));
         expect(started.ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
@@ -190,12 +190,12 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('一轮结束没给 loop_report → blocked（不盲续）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => sayAndStop('我只说了一句话'),
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
             15_000,
@@ -207,7 +207,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('本轮异常结束 → 有限重试同一轮（不一步失败就断链）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (call) => {
@@ -227,7 +227,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
@@ -251,7 +251,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('异常连续发生 → 重试上限后 blocked（不无限重跑）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () =>
@@ -259,7 +259,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                     Object.assign(new Error('Unauthorized'), { name: 'AI_APICallError', statusCode: 401 }),
                 ) as unknown as LanguageModelV3StreamResult,
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
             15_000,
@@ -271,7 +271,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('同一步两个 loop_report ⇒ 只受理一份（只推进一轮）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (call) => {
@@ -288,7 +288,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
@@ -298,7 +298,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('崩溃恢复：pending delivery 在清单里，recover 重起该轮并还原 loop 状态（notify: loop）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (call) => {
@@ -310,7 +310,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X');
+        const started = await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'));
         expect(started.ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
@@ -328,16 +328,16 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         });
         expect(h.store.interruptedByChat(Date.now() + 10)[h.spec.id]).toBeGreaterThanOrEqual(1);
 
-        const restarted = makeChat({
+        const restarted = await makeChat({
             store: h.store,
             spec: h.spec,
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => loopReport({ status: 'blocked', summary: '需要人介入' }),
         });
-        void restarted.chat.recover();
-        await waitFor(() => restarted.modelCalls.length >= 1, 15_000);
-        await waitFor(() => !restarted.chat.busy(), 15_000);
+        void (await restarted.chat.recover());
+        await waitFor(async () => restarted.modelCalls.length >= 1, 15_000);
+        await waitFor(async () => !restarted.chat.busy(), 15_000);
 
         // 恢复的这轮：notify 是 kind=loop（第 1 轮开发话术），有 loop_report 工具
         const envelopes = envelopesOf(restarted.modelCalls[0]!);
@@ -360,13 +360,13 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('人发的 /loop 命令原文落时间线（quiet 不叫醒；与第 1 轮 notice 同 turn）', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => loopReport({ status: 'blocked', summary: '停下' }),
         });
         const cmd = '/loop:dev-review 测试loop，运转2次输出日期停下';
-        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '测试loop，运转2次输出日期停下', cmd);
+        const started = await (await h.chat.startLoop(BOT_A.id, 'dev-review', '测试loop，运转2次输出日期停下', cmd));
         expect(started.ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
@@ -387,7 +387,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('普通对话：loop_report 也在工具表里（常驻），但开关关着调用会报错', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => {
@@ -406,23 +406,23 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         // 调用被拒（开关未开）→ 没有受理、也不会排下一轮
         expect(JSON.stringify(h.items())).toContain('对话模式开关未开启');
         expect(notices(h, 'loop')).toHaveLength(0);
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
     }, 15_000);
 
     it('open 策略：没报 loop_report 的普通回复自然结束循环（不叫受阻），自动退回普通模式', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => sayAndStop('你好呀，随便聊聊～'),
         });
-        const started = await h.chat.startLoop(BOT_A.id, 'open', '你好');
+        const started = await (await h.chat.startLoop(BOT_A.id, 'open', '你好'));
         expect(started.ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'exited') && !h.chat.busy(),
             15_000,
         );
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
         // 首轮不因工具变化触发压缩
         expect(notices(h, 'compact-result')).toHaveLength(0);
         // 指令只说能力（不限定开发流程）
@@ -438,32 +438,32 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('Loop 模式（房间状态）：切到 loop / 循环结束自动退回普通', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => loopReport({ status: 'blocked', summary: '完成' }),
         });
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
 
-        h.chat.setLoopMode('loop');
-        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false, policyId: 'open' });
+        (await h.chat.setLoopMode('loop'));
+        expect((await h.chat.loopState())).toEqual({ mode: 'loop', active: false, policyId: 'open' });
         expect(h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'loop')).toBe(true);
 
-        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '任务');
+        const started = await (await h.chat.startLoop(BOT_A.id, 'dev-review', '任务'));
         expect(started.ok).toBe(true);
-        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, round: 1 });
+        expect((await h.chat.loopState())).toMatchObject({ mode: 'loop', active: true, round: 1 });
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'blocked') && !h.chat.busy(),
             15_000,
         );
         // 循环结束（blocked）= bot 自动退出 Loop 模式
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
         expect(h.events.some((event) => event.kind === 'loop.mode' && event.state.mode === 'normal')).toBe(true);
     });
 
     it('01a277e6 复现：loop 轮在跑时排进 job-done 通知 → 各占各的 turn，loop_report 照常受理不悬空', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (call) => {
@@ -472,7 +472,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 if (n === 1) return loopReport({ status: 'continue', summary: '开发完成' });
                 if (n === 2) {
                     // 第 2 轮正在跑时，一条作业结束通知排进队列（它带着自己的新 turn）
-                    h.chat.notifyJobDone({ chatId: h.chat.id, botId: BOT_A.id }, {
+                    void h.chat.notifyJobDone({ chatId: h.chat.id, botId: BOT_A.id }, {
                         taskUri: `task:data-1#${BOT_A.id}`,
                         text: 'sha.sh check 结束（退出码 0）',
                         notify: { kind: 'job-done', run: 'run-1', state: 'exited', exitCode: 0 },
@@ -493,7 +493,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X')).ok).toBe(true);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '实现 X'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             20_000,
@@ -512,14 +512,14 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
     });
 
     it('startLoop 遇已有 loop：先收尾旧循环（loop-end exited），再起新循环不静默覆盖', async () => {
-        const h = makeChat({ hang: true });
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '旧任务')).ok).toBe(true);
-        await waitFor(() => h.chat.busy(), 5_000);
+        const h = await makeChat({ hang: true });
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '旧任务'))).ok).toBe(true);
+        await waitFor(async () => h.chat.busy(), 5_000);
         expect(notices(h, 'loop')).toHaveLength(1);
 
         // 第二条循环接管：旧循环先落 loop-end exited（不静默覆盖）
-        expect((await h.chat.startLoop(BOT_A.id, 'dev-review', '新任务')).ok).toBe(true);
-        await waitFor(() => notices(h, 'loop-end').some((item) => item.data.outcome === 'exited'), 10_000);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'dev-review', '新任务'))).ok).toBe(true);
+        await waitFor(async () => notices(h, 'loop-end').some((item) => item.data.outcome === 'exited'), 10_000);
         expect(notices(h, 'loop')).toHaveLength(2);
         expect(String(notices(h, 'loop')[1]!.data.text)).toContain('新任务');
         const ended = notices(h, 'loop-end');
@@ -528,21 +528,21 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         await sleep(50);
         // 旧轮被 cancel 后的 turn.end（turnId 属旧循环）不会再多发一条 loop-end / 误伤新循环
         expect(notices(h, 'loop-end')).toHaveLength(1);
-        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, policyId: 'dev-review', round: 1 });
-        h.chat.setLoopMode('normal');
-        await waitFor(() => !h.chat.busy(), 10_000);
+        expect((await h.chat.loopState())).toMatchObject({ mode: 'loop', active: true, policyId: 'dev-review', round: 1 });
+        (await h.chat.setLoopMode('normal'));
+        await waitFor(async () => !h.chat.busy(), 10_000);
     });
 
     it('Loop 模式：手工切回普通 = 退出并停掉在跑的轮（loop-end exited）', async () => {
-        const h = makeChat({ hang: true });
-        const started = await h.chat.startLoop(BOT_A.id, 'dev-review', '任务');
+        const h = await makeChat({ hang: true });
+        const started = await (await h.chat.startLoop(BOT_A.id, 'dev-review', '任务'));
         expect(started.ok).toBe(true);
-        h.chat.setLoopMode('loop');
+        (await h.chat.setLoopMode('loop'));
         // 等这一轮真的开始跑再退（不然 cancel 打在空处）
-        await waitFor(() => h.chat.busy(), 5_000);
-        h.chat.setLoopMode('normal');
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
-        await waitFor(() => !h.chat.busy(), 10_000);
+        await waitFor(async () => h.chat.busy(), 5_000);
+        (await h.chat.setLoopMode('normal'));
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
+        await waitFor(async () => !h.chat.busy(), 10_000);
         expect(notices(h, 'loop-end').some((item) => item.data.outcome === 'exited')).toBe(true);
         // 已投出去的那一轮投递不会再挂着 pending；退出后不会再自己冒出新的一轮
         const first = notices(h, 'loop')[0]!;
@@ -553,7 +553,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('Loop 模式选择工作模式（policyId）：选中记住、未知模式被拒、open 策略的 next 进下一轮指令', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => {
@@ -565,14 +565,14 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
             },
         });
         // 未知模式被拒（不静默当成缺省模式）
-        expect(h.chat.setLoopMode('loop', 'no-such-mode')).toMatchObject({ ok: false });
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.setLoopMode('loop', 'no-such-mode'))).toMatchObject({ ok: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
         // 选中 dev-review：待命状态就带着选中的 policyId
-        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
-        expect(h.chat.loopState()).toEqual({ mode: 'loop', active: false, policyId: 'dev-review' });
+        expect((await h.chat.setLoopMode('loop', 'dev-review'))).toEqual({ ok: true });
+        expect((await h.chat.loopState())).toEqual({ mode: 'loop', active: false, policyId: 'dev-review' });
         // 换回 open 并起循环：loop_report.next 逐字进下一轮指令
-        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
-        expect((await h.chat.startLoop(BOT_A.id, 'open', '任务')).ok).toBe(true);
+        expect((await h.chat.setLoopMode('loop', 'open'))).toEqual({ ok: true });
+        expect((await (await h.chat.startLoop(BOT_A.id, 'open', '任务'))).ok).toBe(true);
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
             15_000,
@@ -587,7 +587,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('Loop 模式 armed：普通 say（人发消息）按选中的策略起循环，结束后回普通', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => {
@@ -600,7 +600,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        expect((await h.chat.setLoopMode('loop', 'dev-review'))).toEqual({ ok: true });
         // 消息本身还是普通消息（不是命令、不带 loop 参数）
         await h.chat.say({ text: '任务：实现 X', author: HUMAN });
         await waitFor(
@@ -614,12 +614,12 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(promptText).toContain('enabled: true');
         expect(promptText).toContain('任务：实现 X');
         // 循环结束自动退回普通模式
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
     }, 20_000);
 
     it('Loop 模式 armed：回答 ask（settleAsk 入口）也起循环，不再落普通轮', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => {
@@ -646,9 +646,9 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
             },
         });
         void h.chat.say({ text: '先问我', author: HUMAN });
-        await waitFor(() => h.chat.pendingAsks() === 1 && !h.chat.busy(), 15_000);
+        await waitFor(async () => h.chat.pendingAsks() === 1 && !h.chat.busy(), 15_000);
         const askId = h.chat.pendingAskRequests()[0]!.askId;
-        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        expect((await h.chat.setLoopMode('loop', 'dev-review'))).toEqual({ ok: true });
         expect(h.chat.answerAsk(askId, { answers: [{ id: 'q1', values: ['a'], text: '就 A' }] })).toEqual({
             ok: true,
         });
@@ -667,7 +667,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
 
     it('Loop 模式 armed：bot 发来的消息（post_message 形状）也起循环，作者 / 来源照原样留痕；quiet 事件不触发', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: () => {
@@ -676,7 +676,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
+        expect((await h.chat.setLoopMode('loop', 'open'))).toEqual({ ok: true });
         // 系统事件（quiet）不触发循环
         await h.chat.sayEvent({ text: '账本变了一条', kind: 'event' });
         await sleep(50);
@@ -707,7 +707,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         const gate = new Promise<void>((resolve) => {
             release = resolve;
         });
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (step) => {
@@ -724,10 +724,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
             },
         });
         void h.chat.say({ text: '帮我做个事', author: HUMAN });
-        await waitFor(() => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
+        await waitFor(async () => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
         // 轮正在跑时切到 Loop：不取消、不新开轮
-        expect(h.chat.setLoopMode('loop', 'open')).toEqual({ ok: true });
-        expect(h.chat.loopState()).toMatchObject({ mode: 'loop', active: true, policyId: 'open', round: 1 });
+        expect((await h.chat.setLoopMode('loop', 'open'))).toEqual({ ok: true });
+        expect((await h.chat.loopState())).toMatchObject({ mode: 'loop', active: true, policyId: 'open', round: 1 });
         release();
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),
@@ -746,7 +746,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         expect(notices(h, 'loop')).toHaveLength(1);
         expect(notices(h, 'loop')[0]!.data.loop).toMatchObject({ policyId: 'open', round: 1 });
         expect(notices(h, 'loop')[0]!.turnId).toBe(userItem!.turnId);
-        expect(h.chat.loopState()).toEqual({ mode: 'normal', active: false });
+        expect((await h.chat.loopState())).toEqual({ mode: 'normal', active: false });
     }, 25_000);
 
     it('运行中换 Loop 工作模式（open → dev-review）：旧循环按接管收尾，新策略首轮指令从下一 step 起投', async () => {
@@ -755,7 +755,7 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
         const gate = new Promise<void>((resolve) => {
             release = resolve;
         });
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             mockStream: (step) => {
@@ -779,10 +779,10 @@ describe('LoopHost × dev-review（宿主驱动的 while）', () => {
                 return sayAndStop('不该多跑');
             },
         });
-        expect((await h.chat.startLoop(BOT_A.id, 'open', '原任务')).ok).toBe(true);
-        await waitFor(() => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
+        expect((await (await h.chat.startLoop(BOT_A.id, 'open', '原任务'))).ok).toBe(true);
+        await waitFor(async () => h.modelCalls.length === 1 && h.modelCalls[0]!.doStreamCalls.length >= 1, 10_000);
         // 循环轮正在跑时换到 dev-review
-        expect(h.chat.setLoopMode('loop', 'dev-review')).toEqual({ ok: true });
+        expect((await h.chat.setLoopMode('loop', 'dev-review'))).toEqual({ ok: true });
         release();
         await waitFor(
             () => notices(h, 'loop-end').some((item) => item.data.outcome === 'complete') && !h.chat.busy(),

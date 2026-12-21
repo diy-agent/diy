@@ -50,6 +50,11 @@ export const BUILD_DIR_NAME = 'prod';
 export type Diy2Env = 'production' | 'development' | 'test';
 /** 启动时自动恢复未投递消息：`auto` = 恢复，`off` = 不恢复（等人手动） */
 export type ResumeMode = 'auto' | 'off';
+/**
+ * Store 跑在哪（u11）：`isolated` = 子进程托管（慢查询不卡主线程）；`inline` = 同进程（今天的行为）。
+ * 缺省：生产 isolated，开发 / 测试 inline（fork 的成本不该摊给单测）。
+ */
+export type DbMode = 'isolated' | 'inline';
 /** 端口从哪来：显式 argv / `app.port` 记录（仅非生产） / 缺省 */
 export type PortSource = 'cli' | 'recorded' | 'default';
 
@@ -73,6 +78,8 @@ export interface ConfigOverrides {
     resume?: ResumeMode | undefined;
     /** 显式 UI 产物目录（调试用；缺省 `<buildRoot>/web`，不存在 = 不提供静态） */
     webDir?: string | undefined;
+    /** Store 跑哪（`--db-mode isolated|inline`）；缺省：生产 isolated，其余 inline */
+    dbMode?: DbMode | undefined;
 }
 
 export interface Diy2Config {
@@ -180,6 +187,8 @@ export interface Diy2Config {
     maxSteps: number | undefined;
     /** 单条 bash 命令的超时（`--bash-timeout-ms`）；undefined = 用内核缺省（300s，与 diy1 同值） */
     bashTimeoutMs: number | undefined;
+    /** Store 跑在哪（u11）：isolated = 存子进程托管，inline = 同进程 */
+    dbMode: DbMode;
 }
 
 /** 真实家目录（**不读 `$HOME`**：测试 / 隔离实例会改写它，生产根判据不能跟着漂） */
@@ -492,6 +501,8 @@ export async function resolveConfig(opts?: {
         maxSteps: overrides.maxSteps,
         // 同上：不写就用内核缺省（300s）；显式正整数才覆盖（0 在这里没有"不限"的语义）
         bashTimeoutMs: overrides.bashTimeoutMs,
+        // Store 整进程托管（u11）：生产缺省 isolated（慢 SQL 不卡主线程）；开发 / 测试缺省 inline
+        dbMode: overrides.dbMode ?? (mode === 'production' ? 'isolated' : 'inline'),
     };
 }
 

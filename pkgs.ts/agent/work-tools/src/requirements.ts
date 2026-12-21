@@ -30,14 +30,20 @@ function requirementLabel(requirement: string, max: number): string {
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function findBatchOfRequirement(host: RequirementHost, requirementId: string): string | undefined {
-    for (const batch of host.store.listBatches(host.taskId)) {
+async function findBatchOfRequirement(
+    host: RequirementHost,
+    requirementId: string,
+): Promise<string | undefined> {
+    for (const batch of await host.store.listBatches(host.taskId)) {
         if (batch.requirements.includes(requirementId)) return batch.id;
     }
     return undefined;
 }
 
-function batchIdOfRequirement(host: RequirementHost, requirementId: string): string | undefined {
+async function batchIdOfRequirement(
+    host: RequirementHost,
+    requirementId: string,
+): Promise<string | undefined> {
     return findBatchOfRequirement(host, requirementId);
 }
 
@@ -57,29 +63,29 @@ export const ACCOUNT_FLOW = [
     '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收）：没有手工「开始」动作，多条批可同时进行中。',
 ].join('\n');
 
-function requireRequirement(host: RequirementHost, id: string): RequirementRecord {
-    const requirement = host.store.requirementOf(host.taskId, id);
+async function requireRequirement(host: RequirementHost, id: string): Promise<RequirementRecord> {
+    const requirement = await host.store.requirementOf(host.taskId, id);
     if (requirement === undefined) throw new Error(`需求不存在：${id}（先 requirement_list 看现在的账本）`);
     return requirement;
 }
 
-function itemOf(
+async function itemOf(
     host: RequirementHost,
     requirement: RequirementRecord,
-): {
+): Promise<{
     id: string;
     number: number;
     requirement: string;
     status: RequirementStatus;
     batch: string | null;
     source: string;
-} {
+}> {
     return {
         id: requirement.id,
         number: requirement.number,
         requirement: requirement.requirement,
         status: requirement.status,
-        batch: batchIdOfRequirement(host, requirement.id) ?? null,
+        batch: (await batchIdOfRequirement(host, requirement.id)) ?? null,
         source: requirement.source,
     };
 }
@@ -151,7 +157,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 }
                 const targetBatchId = batch;
                 if (targetBatchId !== undefined) {
-                    const target = host.store.batchOf(host.taskId, targetBatchId);
+                    const target = await host.store.batchOf(host.taskId, targetBatchId);
                     if (target === undefined) throw new Error(`批次不存在：${targetBatchId}`);
                     if (target.status === 'closed') throw new Error(`批 ${targetBatchId} 已经收了，不能再往里加需求`);
                 }
@@ -163,7 +169,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 const movedIds: string[] = [];
                 for (const item of items) {
                     if (item.id === undefined) {
-                        const saved = host.store.saveRequirement({
+                        const saved = await host.store.saveRequirement({
                             taskId: host.taskId,
                             requirement: item.requirement ?? '',
                             ...(host.sourceOf?.() === undefined ? {} : { source: host.sourceOf() }),
@@ -173,35 +179,35 @@ export function requirementTools(host: RequirementHost): ToolSet {
                         touched.push(saved);
                         continue;
                     }
-                    const current = requireRequirement(host, item.id);
+                    const current = await requireRequirement(host, item.id);
                     const nextStatus = item.status ?? current.status;
                     if (nextStatus === 'closed') throw new Error('需求不能由你标 closed —— 关闭 / 验收归人');
-                    const saved = host.store.saveRequirement({
+                    const saved = await host.store.saveRequirement({
                         taskId: host.taskId,
                         id: item.id,
                         requirement: item.requirement ?? current.requirement,
                         status: nextStatus as RequirementStatus,
                     });
-                    if (batch !== undefined && batchIdOfRequirement(host, item.id) !== batch) movedIds.push(item.id);
+                    if (batch !== undefined && (await batchIdOfRequirement(host, item.id)) !== batch) movedIds.push(item.id);
                     touched.push(saved);
                 }
                 // 批成员变更（新需求追加到目标批末尾；挪批的从旧批移走再加进目标批）
                 if (targetBatchId !== undefined && (newIds.length > 0 || movedIds.length > 0)) {
                     for (const movedId of movedIds) {
-                        for (const b of host.store.listBatches(host.taskId)) {
+                        for (const b of await host.store.listBatches(host.taskId)) {
                             if (b.id === targetBatchId) continue;
                             if (!b.requirements.includes(movedId)) continue;
-                            host.store.saveBatch({
+                            await host.store.saveBatch({
                                 taskId: host.taskId,
                                 id: b.id,
                                 requirements: b.requirements.filter((id) => id !== movedId),
                             });
                         }
                     }
-                    const target = host.store.batchOf(host.taskId, targetBatchId);
+                    const target = await host.store.batchOf(host.taskId, targetBatchId);
                     if (target === undefined) throw new Error(`批次不存在：${targetBatchId}`);
                     const add = [...newIds, ...movedIds].filter((id) => !target.requirements.includes(id));
-                    host.store.saveBatch({
+                    await host.store.saveBatch({
                         taskId: host.taskId,
                         id: targetBatchId,
                         requirements: [...target.requirements, ...add],
@@ -210,7 +216,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
 
                 return {
                     ok: true,
-                    items: touched.map((requirement) => itemOf(host, requirement)),
+                    items: await Promise.all(touched.map((requirement) => itemOf(host, requirement))),
                     ...(targetBatchId === undefined ? {} : { batchId: targetBatchId }),
                 };
             },
@@ -226,20 +232,26 @@ export function requirementTools(host: RequirementHost): ToolSet {
             }),
             execute: async ({ ids, batch }) => {
                 if (ids !== undefined && ids.length > 0) {
-                    const items = ids.map((id) => itemOf(host, requireRequirement(host, id)));
+                    const items = await Promise.all(
+                        ids.map(async (id) => itemOf(host, await requireRequirement(host, id))),
+                    );
                     return {
                         items,
-                        ...(batch === undefined ? {} : { batch: summarizeBatch(host, batch) }),
+                        ...(batch === undefined ? {} : { batch: await summarizeBatch(host, batch) }),
                     };
                 }
                 if (batch === undefined) throw new Error('requirement_get 要给 ids 或 batch');
-                const b = host.store.batchOf(host.taskId, batch);
+                const b = await host.store.batchOf(host.taskId, batch);
                 if (b === undefined) throw new Error(`批次不存在：${batch}`);
-                const items = b.requirements
-                    .map((id) => host.store.requirementOf(host.taskId, id))
-                    .filter((requirement): requirement is RequirementRecord => requirement !== undefined)
-                    .map((requirement) => itemOf(host, requirement));
-                return { items, batch: summarizeBatch(host, batch) };
+                const fetched = await Promise.all(
+                    b.requirements.map(async (id) => host.store.requirementOf(host.taskId, id)),
+                );
+                const items = await Promise.all(
+                    fetched
+                        .filter((requirement): requirement is RequirementRecord => requirement !== undefined)
+                        .map((requirement) => itemOf(host, requirement)),
+                );
+                return { items, batch: await summarizeBatch(host, batch) };
             },
         }),
 
@@ -252,9 +264,9 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 status: z.enum(['open', 'done', 'closed']).optional().describe('按状态筛'),
             }),
             execute: async ({ batch, status }) => {
-                let requirements = host.store.listRequirements(host.taskId);
+                let requirements = await host.store.listRequirements(host.taskId);
                 if (batch !== undefined) {
-                    const b = host.store.batchOf(host.taskId, batch);
+                    const b = await host.store.batchOf(host.taskId, batch);
                     if (b === undefined) throw new Error(`批次不存在：${batch}`);
                     const inBatch = new Set(b.requirements);
                     requirements = requirements.filter((requirement) => inBatch.has(requirement.id));
@@ -262,8 +274,8 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 if (status !== undefined)
                     requirements = requirements.filter((requirement) => requirement.status === status);
                 const counts = { open: 0, done: 0, closed: 0 };
-                for (const requirement of host.store.listRequirements(host.taskId)) counts[requirement.status] += 1;
-                return { items: requirements.map((requirement) => itemOf(host, requirement)), counts };
+                for (const requirement of await host.store.listRequirements(host.taskId)) counts[requirement.status] += 1;
+                return { items: await Promise.all(requirements.map((requirement) => itemOf(host, requirement))), counts };
             },
         }),
 
@@ -278,18 +290,18 @@ export function requirementTools(host: RequirementHost): ToolSet {
             execute: async ({ ids, reason }) => {
                 const dropped: string[] = [];
                 for (const id of ids) {
-                    const current = requireRequirement(host, id);
+                    const current = await requireRequirement(host, id);
                     // 先从所在批移走（引用单向：批次持有 requirements）
-                    for (const b of host.store.listBatches(host.taskId)) {
+                    for (const b of await host.store.listBatches(host.taskId)) {
                         if (!b.requirements.includes(id)) continue;
-                        host.store.saveBatch({
+                        await host.store.saveBatch({
                             taskId: host.taskId,
                             id: b.id,
                             requirements: b.requirements.filter((item) => item !== id),
                         });
                     }
-                    host.store.removeRequirement(host.taskId, id);
-                    host.store.appendJournal(host.taskId, {
+                    await host.store.removeRequirement(host.taskId, id);
+                    await host.store.appendJournal(host.taskId, {
                         kind: 'decision',
                         text: `取消需求 #${String(current.number)}（${requirementLabel(current.requirement, 30)}）：${reason}`,
                     });
@@ -302,15 +314,16 @@ export function requirementTools(host: RequirementHost): ToolSet {
 }
 
 /** `requirement_get` / `batch` 回包里的批摘要（不回整棵树） */
-function summarizeBatch(host: RequirementHost, batchId: string) {
-    const b = host.store.batchOf(host.taskId, batchId);
+async function summarizeBatch(host: RequirementHost, batchId: string) {
+    const b = await host.store.batchOf(host.taskId, batchId);
     if (b === undefined) throw new Error(`批次不存在：${batchId}`);
-    const statusOf = (id: string): string => host.store.requirementOf(host.taskId, id)?.status ?? 'missing';
+    const statusOf = async (id: string): Promise<string> =>
+        (await host.store.requirementOf(host.taskId, id))?.status ?? 'missing';
     return {
         id: b.id,
         title: b.title,
         status: b.status,
-        requirements: b.requirements.map((id) => ({ id, status: statusOf(id) })),
+        requirements: await Promise.all(b.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
         ...(b.plan === '' ? {} : { plan: b.plan }),
         ...(b.todos.length === 0
             ? {}

@@ -46,7 +46,7 @@ function tool(id: string, at: number): Item {
 }
 
 describe('lastHumanChatAt', () => {
-    it('取最后一条「人说的 chat」的时刻；bot / tool / notice 都不算', () => {
+    it('取最后一条「人说的 chat」的时刻；bot / tool / notice 都不算', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(CHAT, chat('u1', 1_000, HUMAN));
         store.appendItem(CHAT, chat('u2', 2_000, BOT));
@@ -57,14 +57,14 @@ describe('lastHumanChatAt', () => {
         expect(store.lastHumanChatAt(CHAT)).toBe(4_000);
     });
 
-    it('一条人话都没有 = 0（不是 -1、不是 undefined）', () => {
+    it('一条人话都没有 = 0（不是 -1、不是 undefined）', async () => {
         const store = openTestStore(':memory:');
         expect(store.lastHumanChatAt('task-empty')).toBe(0);
         store.appendItem(CHAT, chat('u1', 1_000, BOT));
         expect(store.lastHumanChatAt(CHAT)).toBe(0);
     });
 
-    it('别的房间的发言串不过来', () => {
+    it('别的房间的发言串不过来', async () => {
         const store = openTestStore(':memory:');
         store.appendItem('task-a', chat('u1', 1_000, HUMAN));
         store.appendItem('task-b', chat('u2', 2_000, HUMAN));
@@ -72,7 +72,7 @@ describe('lastHumanChatAt', () => {
         expect(store.lastHumanChatAt('task-b')).toBe(2_000);
     });
 
-    it('查询计划走 chat_entries_chat_role 的 seek（退化成全表扫 = 启动期慢回 4 秒，且不报错）', () => {
+    it('查询计划走 chat_entries_chat_role 的 seek（退化成全表扫 = 启动期慢回 4 秒，且不报错）', async () => {
         const store = openTestStore(':memory:');
         const plan = (
             store.db

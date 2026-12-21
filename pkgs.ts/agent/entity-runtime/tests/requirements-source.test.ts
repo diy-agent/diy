@@ -30,39 +30,39 @@ const human = { id: 'human:我', name: '我', color: '#888', role: 'human' } as 
 const bot = { id: 'bot-1', name: '任务分解dag', color: '#a3e635', role: 'bot' } as const;
 
 describe('sourceQuoteOf：把一条消息解成「谁 + 原话」', () => {
-    it('chat：取 data.text；带上发言人名字与身份', () => {
+    it('chat：取 data.text；带上发言人名字与身份', async () => {
         const quote = sourceQuoteOf(
             item({ id: 'u-1', type: 'chat', author: human, data: { text: '需要解决自动拆解' } }),
         );
         expect(quote).toEqual({ author: '我', role: 'human', text: '需要解决自动拆解' });
     });
 
-    it('error：取 data.message（失败原因也是「来源原话」）', () => {
+    it('error：取 data.message（失败原因也是「来源原话」）', async () => {
         const quote = sourceQuoteOf(item({ id: 'err-1', type: 'error', author: bot, data: { message: '网关 400' } }));
         expect(quote?.text).toBe('网关 400');
         expect(quote?.role).toBe('bot');
     });
 
-    it('tool 条目没有正文 ⇒ 不编造（返回 undefined）', () => {
+    it('tool 条目没有正文 ⇒ 不编造（返回 undefined）', async () => {
         const quote = sourceQuoteOf(
             item({ id: 'tool-1', type: 'tool', author: bot, data: { name: 'bash', state: 'ok' } }),
         );
         expect(quote).toBeUndefined();
     });
 
-    it('缺 author ⇒ 名字空串、role 空串（界面显示「不知是谁」，不写假名字）', () => {
+    it('缺 author ⇒ 名字空串、role 空串（界面显示「不知是谁」，不写假名字）', async () => {
         const quote = sourceQuoteOf(item({ id: 'n-1', type: 'notice', data: { text: '压缩完成', kind: 'compact' } }));
         expect(quote).toEqual({ author: '', role: '', text: '压缩完成' });
     });
 
-    it('多行压成一行、首尾空白去掉（树行上换行会把树撑散）', () => {
+    it('多行压成一行、首尾空白去掉（树行上换行会把树撑散）', async () => {
         const quote = sourceQuoteOf(
             item({ id: 'u-2', type: 'chat', author: human, data: { text: '  第一行\n\n第二行  ' } }),
         );
         expect(quote?.text).toBe('第一行 第二行');
     });
 
-    it('按码点截断：不把 emoji 切成半个字符，超长以 … 结尾', () => {
+    it('按码点截断：不把 emoji 切成半个字符，超长以 … 结尾', async () => {
         const long = '🙂'.repeat(SOURCE_QUOTE_MAX_CHARS + 5);
         const quote = sourceQuoteOf(item({ id: 'u-3', type: 'chat', author: human, data: { text: long } }));
         expect(quote?.text.endsWith('…')).toBe(true);
@@ -81,7 +81,7 @@ describe('sourceQuotesOf / withSourceQuotes：贴到树上', () => {
             { id: 'old', requirement: '老数据没来源', status: 'open', seq: 3, accept: '有单测' },
         ]);
 
-    it('只给能解开的行贴；解不开 / 没来源的行保持原样（不编造）', () => {
+    it('只给能解开的行贴；解不开 / 没来源的行保持原样（不编造）', async () => {
         const quotes = sourceQuotesOf([item({ id: 'u-1', type: 'chat', author: human, data: { text: '要有导出' } })]);
         const attached = withSourceQuotes(board(), quotes);
         const byId = new Map(attached.rows.map((row) => [row.id, row] as const));
@@ -90,14 +90,14 @@ describe('sourceQuotesOf / withSourceQuotes：贴到树上', () => {
         expect(byId.get('old')?.sourceQuote).toBeUndefined();
     });
 
-    it('不改输入 board（handler 里是 requirementBoard(...) 之后接着拼）', () => {
+    it('不改输入 board（handler 里是 requirementBoard(...) 之后接着拼）', async () => {
         const original = board();
         const quotes = sourceQuotesOf([item({ id: 'u-1', type: 'chat', author: human, data: { text: '要有导出' } })]);
         withSourceQuotes(original, quotes);
         expect(original.rows.every((row) => row.sourceQuote === undefined)).toBe(true);
     });
 
-    it('没取到任何原话时原样返回（省一次行拷贝）', () => {
+    it('没取到任何原话时原样返回（省一次行拷贝）', async () => {
         const original = board();
         expect(withSourceQuotes(original, new Map())).toBe(original);
     });

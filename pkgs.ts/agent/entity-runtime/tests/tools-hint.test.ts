@@ -17,7 +17,7 @@ const base = {
 };
 
 describe('chatToolsHint（system.tools 去重）', () => {
-    it('不再重复工具 description 里已有的主题（files / journal / ask / run_code / vision）', () => {
+    it('不再重复工具 description 里已有的主题（files / journal / ask / run_code / vision）', async () => {
         const hint = chatToolsHint(base);
         expect(Object.keys(hint)).not.toContain('files');
         expect(Object.keys(hint)).not.toContain('journal');
@@ -26,7 +26,7 @@ describe('chatToolsHint（system.tools 去重）', () => {
         expect(Object.keys(hint)).not.toContain('vision');
     });
 
-    it('任务房间的 requirements 提醒仍在，但 C 档开着时不重复 LEDGER_SHAPE（只留系统侧独有的部分）', () => {
+    it('任务房间的 requirements 提醒仍在，但 C 档开着时不重复 LEDGER_SHAPE（只留系统侧独有的部分）', async () => {
         const hint = chatToolsHint(base);
         expect(hint['requirements']).toContain('先看账本再回答');
         expect(hint['requirements']).not.toContain(LEDGER_SHAPE);
@@ -34,12 +34,12 @@ describe('chatToolsHint（system.tools 去重）', () => {
         expect(hint['requirements']).toContain('寿命');
     });
 
-    it('没有视觉模型时仍然明说（动态事实，工具描述里写不出）', () => {
+    it('没有视觉模型时仍然明说（动态事实，工具描述里写不出）', async () => {
         const hint = chatToolsHint({ ...base, visionAvailable: false });
         expect(hint['vision']).toContain('当前没有可用视觉模型');
     });
 
-    it('非任务房间不带 requirements 提醒；jobs 只有开作业账本时才给；a2ui 一直在', () => {
+    it('非任务房间不带 requirements 提醒；jobs 只有开作业账本时才给；a2ui 一直在', async () => {
         const hint = chatToolsHint({ ...base, chatType: 'project', jobsEnabled: false });
         expect(hint['requirements']).toBeUndefined();
         expect(hint['jobs']).toBeUndefined();

@@ -44,14 +44,14 @@ afterEach(() => {
 });
 
 describe('dayOf', () => {
-    it('用本地时区：晚上 23:30 仍算当天', () => {
+    it('用本地时区：晚上 23:30 仍算当天', async () => {
         expect(dayOf(new Date(2026, 10, 21, 23, 30).getTime())).toBe('2026-11-21');
         expect(dayOf(new Date(2026, 0, 1, 0, 5).getTime())).toBe('2026-01-01');
     });
 });
 
 describe('任务目录', () => {
-    it('保存任务不写磁盘；写日志才建目录（路径按创建日）', () => {
+    it('保存任务不写磁盘；写日志才建目录（路径按创建日）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         const task = store.saveTask(input('t-1', { createdAt }));
         const dir = join(root, 'tasks', '2026-11-21', 't-1');
@@ -65,7 +65,7 @@ describe('任务目录', () => {
         expect(existsSync(join(dir, 'task.md'))).toBe(false);
     });
 
-    it('改标题 / 状态 / workspace 不换目录（日期只认 createdAt）', () => {
+    it('改标题 / 状态 / workspace 不换目录（日期只认 createdAt）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
         const before = store.taskDirOf('t-1');
@@ -74,13 +74,13 @@ describe('任务目录', () => {
         expect(store.taskDirOf('t-1')).toBe(before);
     });
 
-    it('历史 id 里的 ":" 换成分隔符（Windows 上非法）', () => {
+    it('历史 id 里的 ":" 换成分隔符（Windows 上非法）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         const task = store.saveTask(input('task:t-001', { createdAt }));
         expect(store.taskDirOf(task.id)).toBe(join(root, 'tasks', '2026-11-21', 'task-t-001'));
     });
 
-    it('journal 追加到 journal.jsonl（一行一条，append-only）', () => {
+    it('journal 追加到 journal.jsonl（一行一条，append-only）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
         const a = store.appendJournal('t-1', { kind: 'decision', text: '选了 A' });
@@ -96,7 +96,7 @@ describe('任务目录', () => {
         ]);
     });
 
-    it('删任务把目录挪进 _trash（产物不跟着消失）', () => {
+    it('删任务把目录挪进 _trash（产物不跟着消失）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
         store.appendJournal('t-1', { kind: 'progress', text: '干了点活' });
@@ -107,7 +107,7 @@ describe('任务目录', () => {
         expect(existsSync(join(root, 'tasks', '_trash', '2026-11-21-t-1', 'journal.jsonl'))).toBe(true);
     });
 
-    it('sweepTaskDocs：清掉存量 task.md（留着记号、下次不再扫），不碰 _trash 与别的产物', () => {
+    it('sweepTaskDocs：清掉存量 task.md（留着记号、下次不再扫），不碰 _trash 与别的产物', async () => {
         const dir = join(root, 'tasks', '2026-11-21', 't-1');
         mkdirSync(join(dir, 'artifacts'), { recursive: true });
         writeFileSync(join(dir, 'task.md'), '---\nid: "t-1"\n---\n', 'utf8');
@@ -129,7 +129,7 @@ describe('任务目录', () => {
         expect(existsSync(join(dir, 'task.md'))).toBe(true);
     });
 
-    it('没写过文件的任务删除时不报错（没有目录可挪）', () => {
+    it('没写过文件的任务删除时不报错（没有目录可挪）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         // 身份表 2026-12-11（u249）删了：任务行本身就是身份
         store.db
@@ -141,7 +141,7 @@ describe('任务目录', () => {
         expect(() => store.deleteChat('ghost')).not.toThrow();
     });
 
-    it(':memory: 没有磁盘产物，也不去碰文件系统', () => {
+    it(':memory: 没有磁盘产物，也不去碰文件系统', async () => {
         const memory = openTestStore(':memory:');
         try {
             const task = memory.saveTask(input('t-1'));
@@ -152,7 +152,7 @@ describe('任务目录', () => {
         }
     });
 
-    it('Chat 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', () => {
+    it('Chat 投影带只读的 number 与 taskDir；回写不会把它们存回 DB', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
         const chat = store.listChats().find((item) => item.id === 't-1')!;

@@ -23,7 +23,7 @@ function planOf(store: ReturnType<typeof openStore>, sql: string): string {
 }
 
 describe('迁移 136：agent_session_messages 补充索引', () => {
-    it('新库建出 at 索引与 retired_at 部分索引', () => {
+    it('新库建出 at 索引与 retired_at 部分索引', async () => {
         dir = mkdtempSync(join(tmpdir(), 'diy2-session-indexes-'));
         const store = openStore(join(dir, 'diy2.db'));
         const names = (
@@ -36,7 +36,7 @@ describe('迁移 136：agent_session_messages 补充索引', () => {
         store.db.close();
     });
 
-    it('时间窗过滤与退休历史扫描走新索引（EXPLAIN QUERY PLAN 不含全表 SCAN）', () => {
+    it('时间窗过滤与退休历史扫描走新索引（EXPLAIN QUERY PLAN 不含全表 SCAN）', async () => {
         dir = mkdtempSync(join(tmpdir(), 'diy2-session-indexes-plan-'));
         const store = openStore(join(dir, 'diy2.db'));
         const byAt = planOf(store, 'SELECT seq FROM agent_session_messages WHERE at >= 1 ORDER BY at LIMIT 10');

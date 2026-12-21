@@ -26,13 +26,18 @@ export class DirectChatClient implements ChatClient {
     }
 
     async load(): Promise<Snapshot> {
+        const [deliveries, speaking, runningTurns] = await Promise.all([
+            this.harness.chat.deliveries(),
+            this.harness.chat.runningBots(),
+            this.harness.chat.runningTurns(),
+        ]);
         return this.maybe({
             items: this.harness.items(),
-            deliveries: this.harness.chat.deliveries(),
+            deliveries,
             asks: this.harness.chat.pendingAskRequests(),
             // 与线上 `chat.history` 对齐：谁在跑是**服务端事实**，不由客户端倒推
-            speaking: this.harness.chat.runningBots(),
-            runningTurns: this.harness.chat.runningTurns(),
+            speaking,
+            runningTurns,
         });
     }
 

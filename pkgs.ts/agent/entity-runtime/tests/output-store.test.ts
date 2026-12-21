@@ -39,14 +39,14 @@ function bigText(bytes: number): string {
 }
 
 describe('output-store', () => {
-    it('小输出不外置（阈值以内一切留在条目里）', () => {
+    it('小输出不外置（阈值以内一切留在条目里）', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
 
         expect(store.put('task-a', 1000, 'call_1', 'hello')).toBeUndefined();
     });
 
-    it('超阈值 ⇒ 正文落文件，ref 可读回原文', () => {
+    it('超阈值 ⇒ 正文落文件，ref 可读回原文', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
         const text = bigText(OUTPUT_OFFLOAD_BYTES + 1024);
@@ -63,7 +63,7 @@ describe('output-store', () => {
         expect(readFileSync(join(root, ref!.ref), 'utf8')).toBe(text);
     });
 
-    it('preview 是头尾各 40 行（不是整段复制）', () => {
+    it('preview 是头尾各 40 行（不是整段复制）', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
         const text = bigText(OUTPUT_OFFLOAD_BYTES + 1024);
@@ -76,7 +76,7 @@ describe('output-store', () => {
         expect(ref!.preview.head.length + ref!.preview.tail.length).toBeLessThan(ref!.bytes / 2);
     });
 
-    it('单行超长时 preview 截断到上限（防止 preview 自己变成大字段）', () => {
+    it('单行超长时 preview 截断到上限（防止 preview 自己变成大字段）', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
         const oneLine = 'y'.repeat(OUTPUT_OFFLOAD_BYTES + 1024);
@@ -87,12 +87,12 @@ describe('output-store', () => {
         expect(ref?.preview.head.endsWith('…')).toBe(true);
     });
 
-    it('没有数据根（:memory: / 测试宿主）⇒ 一律不外置', () => {
+    it('没有数据根（:memory: / 测试宿主）⇒ 一律不外置', async () => {
         const store = createOutputStore({});
         expect(store.put('task-a', 1000, 'call_1', bigText(OUTPUT_OFFLOAD_BYTES + 10))).toBeUndefined();
     });
 
-    it('minChars：没到字节阈值、但超过字符阈值的输出也外置（与 history 裁剪同源）', () => {
+    it('minChars：没到字节阈值、但超过字符阈值的输出也外置（与 history 裁剪同源）', async () => {
         // 这条锁的是账本 tool-fulltext 的根因：120 字 ~ 64KB 那一段原来既不外置、又被裁，
         // 全文只躺在 entity_items 里，没有任何入口能取回。
         const root = tmpRoot();
@@ -107,13 +107,13 @@ describe('output-store', () => {
         expect(store.put('task-a', 1000, 'call_2', 'z'.repeat(TOOL_RESULT_OFFLOAD_CHARS))).toBeUndefined();
     });
 
-    it('minChars 默认 0 ⇒ 只看字节阈值（存量迁移 / 旧调用方行为不变）', () => {
+    it('minChars 默认 0 ⇒ 只看字节阈值（存量迁移 / 旧调用方行为不变）', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
         expect(store.put('task-a', 1000, 'call_1', 'z'.repeat(TOOL_RESULT_OFFLOAD_CHARS + 1))).toBeUndefined();
     });
 
-    it('写盘失败 ⇒ undefined（调用方把正文留在条目里，不丢内容）', () => {
+    it('写盘失败 ⇒ undefined（调用方把正文留在条目里，不丢内容）', async () => {
         // 用「数据根是个文件」造一个必然失败的写路径
         const root = tmpRoot();
         const blocker = join(root, 'runs'); // 目录位置被一个普通文件占住 → mkdir 必失败
@@ -125,7 +125,7 @@ describe('output-store', () => {
 });
 
 describe('removeChatOutputs（删房间联动）', () => {
-    it('删掉该房间在所有日期目录下的正文，其他房间不动', () => {
+    it('删掉该房间在所有日期目录下的正文，其他房间不动', async () => {
         const root = tmpRoot();
         const store = createOutputStore({ dataRoot: root });
         const big = 'x'.repeat(OUTPUT_OFFLOAD_BYTES + 1);
@@ -144,7 +144,7 @@ describe('removeChatOutputs（删房间联动）', () => {
         expect(existsSync(store.absolute(other!.ref)!)).toBe(true);
     });
 
-    it('没有外置产物时返回 0，不抛', () => {
+    it('没有外置产物时返回 0，不抛', async () => {
         expect(removeChatOutputs(tmpRoot(), 'task-none')).toBe(0);
     });
 });

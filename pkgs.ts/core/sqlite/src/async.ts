@@ -21,7 +21,14 @@ import type { SQLInputValue } from 'node:sqlite';
 
 import Tinypool from 'tinypool';
 
-import { openDb, type DbReadStatement, type DbWriter, type DbWriteStatement, type OpenDbOptions } from './index';
+import {
+    openDb,
+    type DbReadStatement,
+    type DbReader,
+    type DbWriter,
+    type DbWriteStatement,
+    type OpenDbOptions,
+} from './index';
 
 /** 异步读语句（get / all） */
 export interface AsyncDbStatement {
@@ -91,6 +98,22 @@ function inlineAsync(db: DbWriter, readOnly: boolean): AsyncDbReader | AsyncDbWr
         close: async () => db.close(),
         ...(readOnly ? {} : { exec: async (sql: string) => db.exec(sql) }),
     } as unknown as AsyncDbReader | AsyncDbWriter;
+}
+
+/**
+ * 把一条**已经开好的**同步端口包成异步端口（inline；共用同一连接，不重新开库）。
+ *
+ * 与 `openAsyncDb` 的区别：后者自己开库；这里给「已经握着同步端口」的调用方用
+ * （如 Store 的 `store.db` 对外暴露异步端口时 —— 连接仍归 Store 的 sync 实现所有）。
+ *
+ * 缺省按端口形状判断读写（有 `exec` = 写口）；读口不包 `run` / `exec`。
+ */
+export function wrapAsyncDb(
+    db: DbReader | DbWriter,
+    options: { readOnly?: boolean } = {},
+): AsyncDbReader | AsyncDbWriter {
+    const readOnly = options.readOnly ?? !('exec' in db);
+    return inlineAsync(db as DbWriter, readOnly);
 }
 
 /** tinypool 把 worker 里抛的错序列化成 `{ message, stack }` —— 还原成 Error 以保留文案 */

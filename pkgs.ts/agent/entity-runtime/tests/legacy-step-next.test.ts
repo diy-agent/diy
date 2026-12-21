@@ -12,7 +12,7 @@ import { BOT_A, makeChat, waitFor } from './support/harness';
 
 describe('旧 step-next 投递的只读兼容（step_next 已退役）', () => {
     it('崩在下一轮起跑前：recover 按 notice 原文还原 notify: step-next 重投', async () => {
-        const h = makeChat({ realAgent: true, cwd: tmpdir(), mockReply: '恢复了继续干' });
+        const h = await makeChat({ realAgent: true, cwd: tmpdir(), mockReply: '恢复了继续干' });
         const now = Date.now();
         const notice: Item = {
             id: 'n-legacy-step-next-1',
@@ -46,16 +46,16 @@ describe('旧 step-next 投递的只读兼容（step_next 已退役）', () => {
         });
         expect(h.store.interruptedByChat(now + 10)[h.spec.id]).toBe(1);
 
-        const restarted = makeChat({
+        const restarted = await makeChat({
             store: h.store,
             spec: h.spec,
             realAgent: true,
             cwd: tmpdir(),
             mockReply: '恢复了继续干',
         });
-        void restarted.chat.recover();
-        await waitFor(() => restarted.modelCalls.length >= 1, 15_000);
-        await waitFor(() => !restarted.chat.busy(), 15_000);
+        void (await restarted.chat.recover());
+        await waitFor(async () => restarted.modelCalls.length >= 1, 15_000);
+        await waitFor(async () => !restarted.chat.busy(), 15_000);
 
         // 重投的信封保留 notify: step-next（带 note），不是一条 chat 人话
         const prompt = JSON.stringify(restarted.modelCalls[0]!.doStreamCalls[0] ?? {});

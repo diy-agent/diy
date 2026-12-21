@@ -16,7 +16,8 @@
 // 的 import 不用动；纯类型、运行时零成本。
 
 import type { BotBrief, ChatToolsOptions as BaseChatToolsOptions } from '@diy-agent/agent-tools-contracts';
-import type { JournalKind, Store } from './db';
+import type { JournalKind } from './db';
+import type { AsyncStore } from './async-store';
 
 // ── 通用端口的转发（真源在 @diy-agent/agent-tools-contracts）─────────────
 
@@ -46,7 +47,7 @@ export type {
 // ── 需求账本（requirement_*）────────────────────────────────────────
 
 export interface RequirementHost {
-    store: Store;
+    store: AsyncStore;
     /** 这个房间对应的任务 id；requirement 都挂它 */
     taskId: string;
     /**
@@ -69,8 +70,8 @@ export interface RequirementHost {
 
 /** 宿主侧的门面：列 bot + 把一条消息投进指定 bot 的会话 */
 export interface BotsHost {
-    /** 现在可投的 bot（`excludeBotId` = 自己，不列免得发给自己） */
-    list(excludeBotId?: string): readonly BotBrief[];
+    /** 现在可投的 bot（`excludeBotId` = 自己，不列免得发给自己；可异步：u11 起 store 可能跨进程） */
+    list(excludeBotId?: string): readonly BotBrief[] | Promise<readonly BotBrief[]>;
     /**
      * 以 `fromBotId` 的身份往 `toBotId` 投一条。
      * 失败要给人话（bot 不在 / 已删 / 不接受外来消息），不要返回 undefined。
@@ -86,7 +87,7 @@ export interface BotsHost {
 
 /** 产物清单的显式出口宿主（`work-tools` 的 `work_artifact` 用） */
 export interface ArtifactHost {
-    store: Store;
+    store: AsyncStore;
     /** 产物住在哪个房（任务/项目） */
     chatId: string;
 }
@@ -97,8 +98,8 @@ export interface ArtifactHost {
 // 的宿主口（由 `@diy-agent/work-tools` 的 `buildWorkTools` 消费，装配方拆开两边分别传）。
 
 export interface ChatToolsOptions extends BaseChatToolsOptions {
-    /** 任务日志写入口；不传 = 没有 journal 工具 */
-    onJournal?: (input: { kind: JournalKind; text: string }) => void;
+    /** 任务日志写入口；不传 = 没有 journal 工具（可异步：u11 起 store 可能跨进程） */
+    onJournal?: (input: { kind: JournalKind; text: string }) => void | Promise<void>;
     /**
      * 任务的需求账本宿主；不传 = 没有 `requirement_*` / `batch` 工具。
      * 非 task 房间不该传：requirement 是 task 私有的，没有任务就没有图。

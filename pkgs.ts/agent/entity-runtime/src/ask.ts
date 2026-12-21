@@ -77,8 +77,8 @@ export interface RestoredAsk {
 }
 
 export interface AskGateDeps {
-    /** 新提问：房间把它推到界面 */
-    request: (request: AskRequest) => void;
+    /** 新提问：房间把它推到界面（u11 起可能 await store 落库，所以允许 Promise） */
+    request: (request: AskRequest) => void | Promise<void>;
     /**
      * 某个工具调用发生在哪一轮（房间按 toolCallId 记账）。
      *
@@ -87,7 +87,7 @@ export interface AskGateDeps {
      */
     turnOf?: (toolCallId: string | undefined) => string | undefined;
     /** 回答 / 取消：房间收尾（广播、留痕、把回答变成一条消息）。owner = 提问的成员。 */
-    settle: (request: AskRequest, result: AskResult, owner?: string) => void;
+    settle: (request: AskRequest, result: AskResult, owner?: string) => void | Promise<void>;
     /** 挂在界面上的上限（毫秒）；缺省 0 = 一直等着（用户随时可以回头答） */
     timeoutMs?: number;
     now?: () => number;

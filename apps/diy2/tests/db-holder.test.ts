@@ -70,18 +70,18 @@ describe('probeWriteLock', () => {
         const holder = openStore(file);
         const probe = openStore(file);
 
-        expect(probeWriteLock(probe.db, file).held).toBe(false);
+        expect((await probeWriteLock(probe.db, file)).held).toBe(false);
 
         holder.db.exec('BEGIN IMMEDIATE');
         holder.db.exec('CREATE TABLE IF NOT EXISTS t (x)');
         try {
-            expect(probeWriteLock(probe.db, file).held).toBe(true);
+            expect((await probeWriteLock(probe.db, file)).held).toBe(true);
         } finally {
             holder.db.exec('ROLLBACK');
         }
         // 探测完要恢复成 5 秒（不能给后续查询留下 0）
         expect(probe.db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
-        expect(probeWriteLock(probe.db, file).held).toBe(false);
+        expect((await probeWriteLock(probe.db, file)).held).toBe(false);
 
         holder.db.close();
         probe.db.close();

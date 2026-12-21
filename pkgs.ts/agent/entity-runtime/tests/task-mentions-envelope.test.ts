@@ -20,7 +20,7 @@ const MENTION: ChatTaskMentionRef = {
 };
 
 describe('任务提及进 user 信封（u35）', () => {
-    it('promptOf：chat 项带结构化 mentions（合法 YAML）', () => {
+    it('promptOf：chat 项带结构化 mentions（合法 YAML）', async () => {
         const parsed = load(promptOf({ text: '@1 发消息给他问他在干啥', author: HUMAN, mentions: [MENTION] })) as {
             chat: Array<{ from: string; text: string; mentions?: unknown }>;
         };
@@ -33,13 +33,13 @@ describe('任务提及进 user 信封（u35）', () => {
         });
     });
 
-    it('promptOf：没有 mentions 不带那个键（老形状不变）', () => {
+    it('promptOf：没有 mentions 不带那个键（老形状不变）', async () => {
         const text = promptOf({ text: '你好', author: HUMAN });
         expect(text).not.toContain('mentions');
         expect(load(text)).toEqual({ chat: [{ from: 'human:我', text: '你好' }] });
     });
 
-    it('item.data.mentions → 公共日志条目 → 信封 chat 项', () => {
+    it('item.data.mentions → 公共日志条目 → 信封 chat 项', async () => {
         const item = {
             type: 'chat',
             id: 'u-1',

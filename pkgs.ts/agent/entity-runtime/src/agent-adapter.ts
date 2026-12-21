@@ -125,7 +125,7 @@ export function createBotRuntimeAgentStore(options: { resolve(threadId: string):
     return {
         async load(threadId: string): Promise<AgentSnapshot> {
             const actor = options.resolve(threadId);
-            const items = actor === undefined ? [] : actor.items(0).map(botItemToAgentItem);
+            const items = actor === undefined ? [] : (await actor.items(0)).map(botItemToAgentItem);
             const seq = items.reduce((max, item) => Math.max(max, item.seq ?? 0), 0);
             return { threadId, seq, items };
         },

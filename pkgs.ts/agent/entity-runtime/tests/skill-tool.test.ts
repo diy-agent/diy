@@ -36,7 +36,7 @@ describe('skill 工具：名字 → 正文 + location', () => {
         expect(out['candidates']).toContain('demo');
     });
 
-    it('名字查找不靠路径：catalog 三源去重后只有赢家', () => {
+    it('名字查找不靠路径：catalog 三源去重后只有赢家', async () => {
         expect(lookup.names()).toEqual(['demo']);
         expect(lookup.find('demo')?.location).toBe(file);
         expect(lookup.find('missing')).toBeNull();

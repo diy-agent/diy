@@ -59,7 +59,7 @@ function insert(db: DatabaseSync, row: Row): void {
 const at = (day: number, hour: number): number => new Date(2026, 10, day, hour).getTime();
 
 describe('usageSummary', () => {
-    it('按天分桶：金额、轮数、四个 token 桶各自求和', () => {
+    it('按天分桶：金额、轮数、四个 token 桶各自求和', async () => {
         const db = freshDb();
         insert(db, {
             entity: 'r1',
@@ -84,7 +84,7 @@ describe('usageSummary', () => {
         expect(summary.total.turns).toBe(3);
     });
 
-    it('无价轮单列，不当 0 —— 有轮但一毛钱不算出来，total.turns 与 unpricedTurns 要同时为真', () => {
+    it('无价轮单列，不当 0 —— 有轮但一毛钱不算出来，total.turns 与 unpricedTurns 要同时为真', async () => {
         const db = freshDb();
         insert(db, { entity: 'r1', turn: 1, at: at(30, 9), usage: { inputTokens: 10, outputTokens: 1 }, cost: 0.1 });
         insert(db, { entity: 'r1', turn: 2, at: at(30, 10), usage: { inputTokens: 20, outputTokens: 2 } });
@@ -96,7 +96,7 @@ describe('usageSummary', () => {
         expect(summary.total.cost).toBeCloseTo(0.1, 10);
     });
 
-    it('from / to 是半开区间：from 含、to 不含', () => {
+    it('from / to 是半开区间：from 含、to 不含', async () => {
         const db = freshDb();
         insert(db, { entity: 'r1', turn: 1, at: at(29, 10), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
         insert(db, { entity: 'r1', turn: 2, at: at(30, 10), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.2 });
@@ -108,7 +108,7 @@ describe('usageSummary', () => {
         expect(summary.from).toBe(at(30, 0));
     });
 
-    it('按模型分桶：pricing 里没有 modelId 的归「(未定价)」，且与无价轮是两件事', () => {
+    it('按模型分桶：pricing 里没有 modelId 的归「(未定价)」，且与无价轮是两件事', async () => {
         const db = freshDb();
         insert(db, {
             entity: 'r1',
@@ -136,7 +136,7 @@ describe('usageSummary', () => {
         expect(byKey.get('(未定价)')?.unpricedTurns).toBe(1);
     });
 
-    it('按桶拆钱：输入桶先扣掉读写，cacheWrite 无价时回退 input 价', () => {
+    it('按桶拆钱：输入桶先扣掉读写，cacheWrite 无价时回退 input 价', async () => {
         const db = freshDb();
         // 100 万输入（其中 40 万缓存读、0 写）/ 100 万输出；价：0.15 / 0.6 / 0.003，峰段 ×2
         insert(db, {
@@ -161,7 +161,7 @@ describe('usageSummary', () => {
         expect(total.cacheWriteCost).toBeCloseTo(0, 10);
     });
 
-    it('按 bot 分桶时带上所属房间（最近出现的那间）', () => {
+    it('按 bot 分桶时带上所属房间（最近出现的那间）', async () => {
         const db = freshDb();
         insert(db, { entity: 'chat-a', turn: 1, at: at(30, 9), usage: { inputTokens: 1, outputTokens: 1 }, cost: 0.1 });
         insert(db, {
@@ -179,7 +179,7 @@ describe('usageSummary', () => {
         expect(bucket?.chatId).toBe('chat-b');
     });
 
-    it('chatId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', () => {
+    it('chatId 收窄：同一个 bot 在两个房间的数字不能串（工作流名册那个 bug）', async () => {
         const db = freshDb();
         // 同一个 bot（任务助手被借到工作流房）：任务房 360 轮、工作流房 4 轮
         const shared = 'bot-shared';
@@ -215,7 +215,7 @@ describe('usageSummary', () => {
         expect(scoped.total.cost).toBeCloseTo(0.5, 10);
     });
 
-    it('没跑过任何轮：buckets 空、total.turns = 0（与「有轮但没价」区分）', () => {
+    it('没跑过任何轮：buckets 空、total.turns = 0（与「有轮但没价」区分）', async () => {
         const db = freshDb();
         const summary = usageSummary(db);
         expect(summary.buckets).toEqual([]);

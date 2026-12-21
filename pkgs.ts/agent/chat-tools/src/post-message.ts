@@ -46,7 +46,7 @@ export function postMessageTool(host: BotPoster) {
             if (posted >= MAX_POSTS_PER_TURN) {
                 return { ok: false as const, error: `一轮最多发 ${String(MAX_POSTS_PER_TURN)} 条，已经用完了` };
             }
-            const targets = host.list();
+            const targets = await host.list();
             const hit = targets.find((candidate) => candidate.id === to) ?? targets.find((candidate) => candidate.name === to);
             if (hit === undefined) {
                 const names = targets.map((candidate) => `${candidate.name}(${candidate.id})`).join('、');

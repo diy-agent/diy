@@ -157,7 +157,7 @@ describe('a1：每条 user 消息都是合法 YAML，键序固定', () => {
 });
 
 describe('a3：chat 每条带 from，跨房间带 chat', () => {
-    it('人的 id / bot 的 id 分得出（human:<名> / agent:<名>）', () => {
+    it('人的 id / bot 的 id 分得出（human:<名> / agent:<名>）', async () => {
         expect(memberIdOf(HUMAN)).toBe('human:我');
         expect(memberIdOf(BOT_A)).toBe('agent:diy');
         // 系统来源也用 agent 词表（工作流 / 平台指令不是"人"）
@@ -167,7 +167,7 @@ describe('a3：chat 每条带 from，跨房间带 chat', () => {
         expect(memberIdOf({ id: 'x', name: '某人', color: '' } as never)).toBe('agent:某人');
     });
 
-    it('跨房间：chat 项带 chat（看得出属于哪个房间）', () => {
+    it('跨房间：chat 项带 chat（看得出属于哪个房间）', async () => {
         const item = chatItemOf({
             author: BOT_A,
             text: '那边跑完了',
@@ -176,7 +176,7 @@ describe('a3：chat 每条带 from，跨房间带 chat', () => {
         expect(item).toEqual({ from: 'agent:diy', text: '那边跑完了', chat: '别的任务' });
     });
 
-    it('同房间（没有 origin）不写 chat 键', () => {
+    it('同房间（没有 origin）不写 chat 键', async () => {
         expect(chatItemOf({ author: HUMAN, text: '你好' })).toEqual({ from: 'human:我', text: '你好' });
     });
 
@@ -349,7 +349,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
      * 折叠标记与错误串归 notify，其余归 chat 且 `from` 诚实写 `system:legacy`
      *（当年没存发言人，猜成人类说的比裸文本更误导）。
      */
-    it('折叠标记 → notify: compact', () => {
+    it('折叠标记 → notify: compact', async () => {
         const parts = legacyUserPartsOf('[更早的 2079 条消息已折叠]');
         expect(parts.notify?.[0]?.kind).toBe('compact');
         expect(parts.chat).toBeUndefined();
@@ -357,25 +357,25 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         expect(load(renderParts(parts))).toMatchObject({ notify: [{ kind: 'compact' }] });
     });
 
-    it('直接贴上去的错误串 → notify: event（不混进 chat）', () => {
+    it('直接贴上去的错误串 → notify: event（不混进 chat）', async () => {
         const parts = legacyUserPartsOf('type: AI_APICallError\nmessage: Upstream request failed');
         expect(parts.notify?.[0]?.kind).toBe('event');
         expect(parts.chat).toBeUndefined();
     });
 
-    it('普通正文 → chat，且 from 是 system:legacy（不猜成人类）', () => {
+    it('普通正文 → chat，且 from 是 system:legacy（不猜成人类）', async () => {
         const parts = legacyUserPartsOf('把导出修一下');
         expect(parts.chat).toEqual([{ from: 'system:legacy', text: '把导出修一下' }]);
         expect(parts.notify).toBeUndefined();
         expect(load(renderParts(parts))).toMatchObject({ chat: [{ from: 'system:legacy', text: '把导出修一下' }] });
     });
 
-    it('载入时真的升级：老条目进 transcript 后是信封（不是裸文本）', () => {
+    it('载入时真的升级：老条目进 transcript 后是信封（不是裸文本）', async () => {
         /*
          * 端到端：往 journal 里写一条「信封之前」的 user 消息（`message` 裸文本、无 `envelope`），
          * 重建房间后再看这个 bot 的上下文 —— 它必须是信封。
          */
-        const h = makeChat({ reply: () => '好' });
+        const h = await makeChat({ reply: () => '好' });
         // 2026-12-16（#11）：bot id 不再是 chat id —— 用夹具 bot 的真 id（不是本文件的 BOT_A 纯函数夹具）
         h.store.sessionJournal(FIXTURE_BOT.id).commit({
             turn: 1,
@@ -385,7 +385,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
             ],
             logSeqs: {},
         });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
         const text = JSON.stringify(context);
         expect(text).toContain('system:legacy');
@@ -396,8 +396,8 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         expect(load(content)).toMatchObject({ chat: [{ from: 'system:legacy' }] });
     });
 
-    it('verbatim 的 user 消息（vars 增量块）载入时不套信封，原字节不动', () => {
-        const h = makeChat({ reply: () => '好' });
+    it('verbatim 的 user 消息（vars 增量块）载入时不套信封，原字节不动', async () => {
+        const h = await makeChat({ reply: () => '好' });
         const delta = 'vars:\n  docs.zz-vars.md: v2';
         h.store.sessionJournal(FIXTURE_BOT.id).commit({
             turn: 1,
@@ -405,17 +405,17 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
             entries: [{ message: { role: 'user', content: delta }, origin: 'self', turn: 1, verbatim: true }],
             logSeqs: {},
         });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
         const deltaEntry = context.find((message) => JSON.stringify(message).includes('zz-vars.md'));
         expect(deltaEntry === undefined ? '' : String((deltaEntry as { content?: unknown }).content ?? '')).toBe(delta);
         expect(JSON.stringify(context)).not.toContain('system:legacy');
     });
 
-    it('content 已是信封的条目（压缩说明 note / steering 用户消息）载入时不再套 system:legacy，字节不变', () => {
+    it('content 已是信封的条目（压缩说明 note / steering 用户消息）载入时不再套 system:legacy，字节不变', async () => {
         // 2026-12-19 真 bug：applyCollapsedNote / onStepTranscript 写出的条目没落 envelope，
         // 重启后 legacy 升级把已是信封的 content 又包一层 chat: from system:legacy → 前缀断裂。
-        const h = makeChat({ reply: () => '好' });
+        const h = await makeChat({ reply: () => '好' });
         const noteContent = 'notify:\n  - kind: compact\n    summary: 已折叠 3 条'; 
         const steerContent = 'chat:\n  - from: human:我\n    text: 未验收的不要合main';
         h.store.sessionJournal(FIXTURE_BOT.id).commit({
@@ -427,7 +427,7 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
             ],
             logSeqs: {},
         });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         const context = restarted.chat.contextOf(FIXTURE_BOT.id) ?? [];
         const texts = context.map((message) => {
             const content = (message as { content?: unknown }).content;
@@ -438,14 +438,14 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         expect(JSON.stringify(context)).not.toContain('system:legacy');
     });
 
-    it('透传（isEnvelopeText 命中）→ 记一条 known-reset legacy-unwrap，且不重复；裸文本升级不记', () => {
+    it('透传（isEnvelopeText 命中）→ 记一条 known-reset legacy-unwrap，且不重复；裸文本升级不记', async () => {
         /*
          * #141 / #137：修复把包错的 legacy 信封还原回原字节，相对上次请求是一次已发现换段
          * → known-reset `legacy-unwrap`（不是 self bug）。不 reset ContextSession，只记记录；
          * 每次 load 只记一次（resets 里已有 detail='legacy-unwrap' 就不重复加）。
          */
         const cwd = mkdtempSync(join(tmpdir(), 'legacy-unwrap-'));
-        const h = makeChat({ reply: () => '好', cwd });
+        const h = await makeChat({ reply: () => '好', cwd });
         const noteContent = 'notify:\n  - kind: compact\n    summary: 已折叠 3 条';
         h.store.sessionJournal(FIXTURE_BOT.id).commit({
             turn: 1,
@@ -453,24 +453,24 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
             entries: [{ message: { role: 'user', content: noteContent }, origin: 'note', summary: '已折叠 3 条' }],
             logSeqs: {},
         });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         const resets1 = restarted.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
         expect(resets1.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(1);
         expect(resets1.at(-1)?.kind).toBe('reset');
         // 再重建一次（同一个 store）：不重复加
-        const again = restarted.rebuild();
+        const again = await restarted.rebuild();
         const resets2 = again.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
         expect(resets2.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(1);
 
         // 裸文本（legacy 升级真的包了一层）→ 不是「透传还原」，不该记 legacy-unwrap
-        const h2 = makeChat({ reply: () => '好', cwd });
+        const h2 = await makeChat({ reply: () => '好', cwd });
         h2.store.sessionJournal(FIXTURE_BOT.id).commit({
             turn: 1,
             collapsed: 0,
             entries: [{ message: { role: 'user', content: '把导出修一下' }, origin: 'public', seq: 1, chat: h2.spec.id }],
             logSeqs: {},
         });
-        const r2 = h2.rebuild();
+        const r2 = await h2.rebuild();
         const resets3 = r2.store.sessionJournal(FIXTURE_BOT.id).loadContextState?.()?.resets ?? [];
         expect(resets3.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(0);
     });

@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { buildChatTools, createToolChunkStreamer } from '../../chat-tools/src/index';
 
 describe('createToolChunkStreamer', () => {
-    it('首块立刻发；窗口内合并；到点由 schedule 回调 flush', () => {
+    it('首块立刻发；窗口内合并；到点由 schedule 回调 flush', async () => {
         let at = 1000;
         const emitted: Array<{ tool: string; toolCallId?: string; chunk: string }> = [];
         const tasks: Array<{ fn: () => void; ms: number }> = [];
@@ -38,7 +38,7 @@ describe('createToolChunkStreamer', () => {
         expect(emitted.at(-1)).toEqual({ tool: 'bash', toolCallId: 'c1', chunk: 'world' });
     });
 
-    it('不在窗口内的块立刻发（延迟小于 windowMs 的累积已 flush 过）', () => {
+    it('不在窗口内的块立刻发（延迟小于 windowMs 的累积已 flush 过）', async () => {
         let at = 1000;
         const emitted: string[] = [];
         const stream = createToolChunkStreamer(
@@ -51,7 +51,7 @@ describe('createToolChunkStreamer', () => {
         expect(emitted).toEqual(['a', 'b']);
     });
 
-    it('多字节字符被块边界切开时流式解码不出现乱码；end() 补尾并清状态', () => {
+    it('多字节字符被块边界切开时流式解码不出现乱码；end() 补尾并清状态', async () => {
         let at = 1000;
         const emitted: Array<{ tool: string; toolCallId?: string; chunk: string }> = [];
         const stream = createToolChunkStreamer(
@@ -97,7 +97,7 @@ describe('createToolChunkStreamer', () => {
         }
     });
 
-    it('没有 toolCallId 时按 tool 名归并；不同调用的输出互不串', () => {
+    it('没有 toolCallId 时按 tool 名归并；不同调用的输出互不串', async () => {
         let at = 1000;
         const emitted: Array<{ tool: string; toolCallId?: string; chunk: string }> = [];
         const stream = createToolChunkStreamer(

@@ -83,12 +83,12 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
             },
         };
         const options = { realAgent: true, cwd, mockReply: '好', spec } as const;
-        const h = makeChat(options);
+        const h = await makeChat(options);
 
         // ── 第 1 轮：建立基线 ───────────────────────────────────────────
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
         const p1 = promptOf(h.modelCalls[0]!);
         const sys1 = systemOf(p1);
         expect(sys1).toContain('模块一');
@@ -103,8 +103,8 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
 
         // ── 第 2 轮：同一进程内变量变了 ────────────────────────────────
         await h.chat.say({ text: '@diy 第二句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 2, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 2, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
         const p2 = promptOf(h.modelCalls[1]!);
         expectAppendOnly(p1, p2);
         expect(systemOf(p2)).toBe(sys1);
@@ -126,10 +126,10 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         clearWatchCache();
         h.store.appendJournal(h.spec.id, { kind: 'pitfall', text: '决定乙' });
 
-        const restarted = makeChat({ ...options, store: h.store, spec: h.spec });
+        const restarted = await makeChat({ ...options, store: h.store, spec: h.spec });
         await restarted.chat.say({ text: '@diy 第三句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 1, 5000);
-        await waitFor(() => !restarted.chat.busy(), 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !restarted.chat.busy(), 5000);
         const p3 = promptOf(restarted.modelCalls[0]!);
         expectAppendOnly(p2, p3);
         expect(systemOf(p3)).toBe(sys1);
@@ -145,8 +145,8 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         expect(compacted?.dropped).toBeGreaterThan(0);
 
         await restarted.chat.say({ text: '@diy 第四句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 2, 5000);
-        await waitFor(() => !restarted.chat.busy(), 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 2, 5000);
+        await waitFor(async () => !restarted.chat.busy(), 5000);
         const p4 = promptOf(restarted.modelCalls[1]!);
         const sys4 = systemOf(p4);
         expect(sys4).not.toBe(sys1);
@@ -160,8 +160,8 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         restarted.spec.data['module'] = '模块四';
         restarted.store.appendJournal(restarted.spec.id, { kind: 'progress', text: '决定丙' });
         await restarted.chat.say({ text: '@diy 第五句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 3, 5000);
-        await waitFor(() => !restarted.chat.busy(), 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 3, 5000);
+        await waitFor(async () => !restarted.chat.busy(), 5000);
         const p5 = promptOf(restarted.modelCalls[2]!);
         expectAppendOnly(p4, p5);
         expect(systemOf(p5)).toBe(sys4);

@@ -61,7 +61,7 @@ describe('迁移后自检（verify-migrations）', () => {
         };
     }
 
-    it('健康的库：没有任何结论', () => {
+    it('健康的库：没有任何结论', async () => {
         const store = openTestStore(file);
         try {
             expect(verifyDatabase(runtimeOf(store))).toEqual([]);
@@ -70,7 +70,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('room_members 退役（076）后，那两条成员自检自动跳过，不报「检查失败」', () => {
+    it('room_members 退役（076）后，那两条成员自检自动跳过，不报「检查失败」', async () => {
         /*
          * 2026-12-10（u235 步 D）：成员不再存表，两张成员自检仍然留在清单里（老库跑到一半
          * 还得有人看着）。做法是给 Check 一个 `table` 声明：表不在就 skip ——
@@ -99,7 +99,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('记录表孤儿行只报 warn，不拦启动', () => {
+    it('记录表孤儿行只报 warn，不拦启动', async () => {
         const first = openTestStore(file);
         first.db
             .prepare('INSERT INTO chat_entries (chat_id, seq, at, item, search_text) VALUES (?,?,?,?,?)')
@@ -118,7 +118,7 @@ describe('迁移后自检（verify-migrations）', () => {
     });
 
 
-    it('域表孤儿行是 error：重开库直接拒绝', () => {
+    it('域表孤儿行是 error：重开库直接拒绝', async () => {
         const first = openTestStore(file);
         createLegacyEntries(first);
         /*
@@ -134,7 +134,7 @@ describe('迁移后自检（verify-migrations）', () => {
         expect(() => openTestStore(file)).toThrowError(/自检未通过/);
     });
 
-    it('自检自己查不了 = error，而不是静默通过（表被误删 / SQL 写错）', () => {
+    it('自检自己查不了 = error，而不是静默通过（表被误删 / SQL 写错）', async () => {
         // 2026-12-06：count() 以前 catch 掉返回 0，把「查不了」报成「没问题」。
         // 这里把一条 check 要读的表删掉，模拟「SQL 跑不动」—— 必须变成一条 error。
         const store = openTestStore(file);
@@ -149,7 +149,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('结论没有对应 item = warn（room_entries 不再可重建）', () => {
+    it('结论没有对应 item = warn（room_entries 不再可重建）', async () => {
         const store = openTestStore(file);
         try {
             createLegacyEntries(store);
@@ -177,7 +177,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('补上对应 item 之后这条就不报了（派生关系成立）', () => {
+    it('补上对应 item 之后这条就不报了（派生关系成立）', async () => {
         const store = openTestStore(file);
         try {
             createLegacyEntries(store);
@@ -212,7 +212,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('机器事件没落到 item 上 = warn（模型会把它读成人话）', () => {
+    it('机器事件没落到 item 上 = warn（模型会把它读成人话）', async () => {
         const store = openTestStore(file);
         try {
             createLegacyEntries(store);
@@ -247,7 +247,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('版本表缺一条 = error（迁移器没跑完）', () => {
+    it('版本表缺一条 = error（迁移器没跑完）', async () => {
         const store = openTestStore(file);
         try {
             // 直接看自检判据：重开库会被迁移器补上，测不到这一项
@@ -259,7 +259,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('历史检索索引自检：search_text NULL / FTS 失步 / state 非 indexed 都是 error（假 done 不漏网）', () => {
+    it('历史检索索引自检：search_text NULL / FTS 失步 / state 非 indexed 都是 error（假 done 不漏网）', async () => {
         const store = openTestStore(file);
         try {
             // ① 绕过写入路径直插一行（search_text NULL）—— 128 那种「schema 到了数据没填」的形状
@@ -287,7 +287,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('fullScan=false（普通启动）：跳过全表扫描项，廉价项照查', () => {
+    it('fullScan=false（普通启动）：跳过全表扫描项，廉价项照查', async () => {
         /*
          * 2026-12-20：生产库 2.1GB，FTS 行数对齐 / orphan-entity-items 两条全表扫描把普通启动
          * 拖到 12.3s；openStore 在「本次没跑迁移」时传 fullScan=false。这里锁口径：
@@ -324,7 +324,7 @@ describe('迁移后自检（verify-migrations）', () => {
         }
     });
 
-    it('普通重开（无待跑迁移）：openStore 走 quick 口径，FTS 行数失步不拦启动', () => {
+    it('普通重开（无待跑迁移）：openStore 走 quick 口径，FTS 行数失步不拦启动', async () => {
         const first = openTestStore(file);
         first.db
             .prepare('INSERT INTO chat_entries (chat_id, seq, at, item, search_text) VALUES (?,?,?,?,?)')

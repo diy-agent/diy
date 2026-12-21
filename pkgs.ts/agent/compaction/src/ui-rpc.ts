@@ -79,16 +79,16 @@ export interface CompactUiRequestRow {
 
 /** 组合根注入的数据端口（只读；依赖倒置的「被依赖方」） */
 export interface CompactUiPort {
-    /** 房间里的会话摘要（= `chat.sessions` 同源） */
-    sessionsOf(chatId: string): readonly CompactUiSessionInfo[];
+    /** 房间里的会话摘要（= `chat.sessions` 同源；u11 起可异步） */
+    sessionsOf(chatId: string): readonly CompactUiSessionInfo[] | Promise<readonly CompactUiSessionInfo[]>;
     /** 压缩预估（= `chat.compactEstimate` 同源；只读、无副作用） */
     estimateOf(
         chatId: string,
         botId: string,
         options: { keepTurns: number; summarize: boolean },
-    ): CompactUiEstimate;
+    ): CompactUiEstimate | Promise<CompactUiEstimate>;
     /** 最近的模型请求行（= `/api/traces/requests` 同源；按发生顺序） */
-    requestRowsOf(chatId: string, limit: number): readonly CompactUiRequestRow[];
+    requestRowsOf(chatId: string, limit: number): readonly CompactUiRequestRow[] | Promise<readonly CompactUiRequestRow[]>;
 }
 
 /** 一根历史请求柱（与 ContextPanel 的 RequestCostPoint 同形） */
@@ -173,8 +173,11 @@ export function compactRequestPoints(rows: readonly CompactUiRequestRow[]): Comp
 }
 
 /** 纯映射：端口数据 + 面板选项 → 面板语义快照（不读写任何全局、可单测） */
-export function compactPanelSnapshot(port: CompactUiPort, input: CompactUiPanelInput): CompactUiPanelSnapshot {
-    const sessions = port.sessionsOf(input.id);
+export async function compactPanelSnapshot(
+    port: CompactUiPort,
+    input: CompactUiPanelInput,
+): Promise<CompactUiPanelSnapshot> {
+    const sessions = await port.sessionsOf(input.id);
     if (sessions.length === 0) throw new Error(`压缩面板：房间 ${input.id} 还没有会话`);
     const picked =
         input.botId === undefined ? sessions[0]! : sessions.find((session) => session.botId === input.botId);
@@ -194,8 +197,8 @@ export function compactPanelSnapshot(port: CompactUiPort, input: CompactUiPanelI
     const serverBudget = sessions[0]?.stats.budget?.keepTurns ?? 0;
     const keep = Math.min(maxKeep, input.keepTurns ?? serverBudget);
 
-    const estimate = port.estimateOf(input.id, picked.botId, { keepTurns: keep, summarize });
-    const rows = port.requestRowsOf(input.id, input.limit ?? COMPACT_UI_REQUEST_LIMIT);
+    const estimate = await port.estimateOf(input.id, picked.botId, { keepTurns: keep, summarize });
+    const rows = await port.requestRowsOf(input.id, input.limit ?? COMPACT_UI_REQUEST_LIMIT);
 
     const columnOf = (forecast: CompactUiCostForecast): CompactUiForecastColumn => {
         const value = useCached ? (forecast.cached ?? forecast.uncached) : (forecast.uncached ?? forecast.cached);

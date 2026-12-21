@@ -92,7 +92,7 @@ import { envelopePartsOf, type TimelineEntry } from './timeline-log';
 import { messageWithAttachments, type AttachmentPathOf, type AttachmentReader } from './session-images';
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
 import { repairDanglingToolCalls } from './journal-repair';
-import type { SessionLog, TurnUsageTotal } from './session-journal';
+import type { SessionJournalLike, TurnUsageTotal } from './session-journal';
 import type {
     AgentEvent,
     Author,
@@ -301,7 +301,7 @@ export interface SessionDeps {
     /** 房间显式选过的模型键（空串 = 没选，实际用哪个由 `effectiveModelKey` 回退） */
     modelKey: string;
     /** 房间分配的回合号（唯一来源；session 自己不开新回合） */
-    allocateTurn: () => Turn;
+    allocateTurn: () => Turn | Promise<Turn>;
     /** 从持久化恢复（重启 / 后加入） */
     seed?: () => SessionSeed;
     /**
@@ -318,7 +318,7 @@ export interface SessionDeps {
      *
      * 不给 = 纯内存（单元测试 / 无数据根宿主）；生产与房间测试都从 Store 注入。
      */
-    journal?: SessionLog;
+    journal?: SessionJournalLike;
     /** 当前运行的 app 版本（落请求账时带上；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
     appVersion?: string;
     /** 便于测试注入；默认用 runAgent（真实模型） */
@@ -376,11 +376,11 @@ export interface SessionDeps {
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
     onRawRequest?: RawRequestSink;
     /** 每步的变量增量（由房间的 ContextSession 提供；与触发时机无关） */
-    takeDelta?: () => string;
+    takeDelta?: () => string | Promise<string>;
     /** 该步成功收尾后推进快照 */
-    commitDelta?: () => void;
+    commitDelta?: () => void | Promise<void>;
     /** 压缩 / 不可控变更后换段：宿主重建 system 快照与新 cursor（下一条请求生效） */
-    onSegmentReset?: (reason: string) => void;
+    onSegmentReset?: (reason: string) => void | Promise<void>;
     /** 本轮输出上限（缺省按 modelKey 推，见 providers.ts `maxOutputTokensOf`） */
     maxOutputTokens?: number;
     /** 步数上限（缺省 `DEFAULT_MAX_STEPS`；到顶按 `max-steps` 收尾，不算失败） */
@@ -865,11 +865,11 @@ export class TurnEngine {
      * 它**不进上下文水位**（图片不在主 transcript 里），但必须进本轮结算/花费：
      * 否则界面上的 tokens / 金额只算主请求，读图那次调用完全不可见。
      */
-    recordVisionUsage(
+    async recordVisionUsage(
         usage: TokenUsage,
         modelKey: string = this.effectiveModelKey(),
         meta?: { durationMs?: number; finishReason?: string },
-    ): void {
+    ): Promise<void> {
         const key = effectiveModelKeyOf(modelKey);
         const priced = this.turnCostOf(usage, Date.now(), key);
         const active = this.activeTurn;
@@ -887,7 +887,7 @@ export class TurnEngine {
         this.visionCalls.push({ modelKey: key, usage, ...(priced?.cost === undefined ? {} : { cost: priced.cost }) });
         // 视觉子请求也是真花钱的一次请求：照主请求的规矩落 journal + 实时广播，
         // 否则「读图那次」在崩溃恢复与轮中显示里都不存在（只在轮末结算行里露面）。
-        this.deps.journal?.usage({
+        await this.deps.journal?.usage({
             turn: this.turnNow,
             turnId: active.turnId,
             step: this.stepUsages.length,
@@ -1309,13 +1309,13 @@ export class TurnEngine {
      *
      * @returns 被清掉的条目数（0 = 本来就是空的，什么都没做）
      */
-    resetContext(): number {
+    async resetContext(): Promise<number> {
         const dropped = this.transcript.length;
         if (dropped === 0) return 0;
         this.transcript = [];
         this.collapsed = 0;
         this.lastUsage = undefined;
-        this.deps.journal?.step({
+        await this.deps.journal?.step({
             turn: this.turnNow,
             turnId: `reset-${Date.now().toString(36)}`,
             step: 'context-reset',
@@ -1323,8 +1323,8 @@ export class TurnEngine {
         });
         // 保留上一轮的 `closedTurnId`：清零不是「一轮收尾」—— 丢了它，恢复侧会把
         // 「已跑完但投递还停在 pending」的那句当成没跑过重发（见 bot-runtime.recover 的 H4）。
-        const closedTurnId = this.deps.journal?.load()?.closedTurnId;
-        this.deps.journal?.commit({
+        const closedTurnId = (await this.deps.journal?.load())?.closedTurnId;
+        await this.deps.journal?.commit({
             ...this.snapshot(),
             ...(closedTurnId === undefined ? {} : { closedTurnId }),
         });
@@ -1626,7 +1626,7 @@ export class TurnEngine {
     }
 
     private async runTurn(items: QueueItem[]): Promise<void> {
-        const turn = items[0]?.turn ?? this.deps.allocateTurn();
+        const turn = items[0]?.turn ?? (await this.deps.allocateTurn());
         // 一轮 = 一条 trace（`diy2.turn`）：日志的 trace_id / 将来的子 span（step / 工具）都挂在它下面。
         //
         // **不用 `await withTurnSpan(...)` 那种包装**：`runTurn` 的收尾时序被用例钉死
@@ -1666,7 +1666,7 @@ export class TurnEngine {
         // 先广播"这一轮开始了"（未结提问**不因新轮过期** —— 2026-12-18 用户）
         this.emit({ type: 'turn.start', turn, startedAt });
         // 日志先留一笔「这轮开了」：之后进程死掉，读侧才知道这一轮没闭合（要补工具结局）。
-        this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
+        await this.deps.journal?.begin({ turn: turn.turn, turnId: turn.turnId });
         // 错误条目带上本轮实际用的模型：403 / 无订阅这类失败，事后只能从 log 里翻
         const projector = new Projector(this.authorOf(), turn.turn, {
             streamOutputMaxChars: TOOL_STREAM_MAX_CHARS,
@@ -1728,7 +1728,7 @@ export class TurnEngine {
         (watchdog as { unref?: () => void }).unref?.();
 
         // 开跑前先把已到的公共条目并进来，再按自己的预算压一次（压不压只看自己）
-        this.drainPending();
+        await this.drainPending();
         watch.enter('compact');
         /**
          * 不可控前缀变了（tools 定义被 AI SDK 自己拼进请求体，写不进 user 增量）：
@@ -1738,7 +1738,7 @@ export class TurnEngine {
         const uncontrolled = this.uncontrolledReason;
         if (uncontrolled !== null) {
             this.uncontrolledReason = null;
-            this.deps.journal?.step({
+            await this.deps.journal?.step({
                 turn: turn.turn,
                 turnId: turn.turnId,
                 step: 'uncontrolled-change',
@@ -1764,7 +1764,7 @@ export class TurnEngine {
                     ? {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
             });
-            if (uncontrolled !== null) this.deps.onSegmentReset?.(uncontrolled);
+            if (uncontrolled !== null) await this.deps.onSegmentReset?.(uncontrolled);
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
@@ -1793,7 +1793,7 @@ export class TurnEngine {
         // 没给（老队列 / 兜底路径）才退回裸文本 —— 那也就等于「这条没有发言人信息」。
         const userEntries: TranscriptEntry[] = this.userEntriesOf(items);
         // 用户消息先落盘：模型一次都没回就崩，这轮也不是「凭空开始」的。
-        this.deps.journal?.append(userEntries);
+        await this.deps.journal?.append(userEntries);
         // 展开附件：transcript 里只有 ref，**这里**才读字节换成 ai-sdk 的 file part。
         // 无附件的条目原样返回（不建数组），常规路径不多付一分钱。
         // 本模型收不收图：不收就只留一句说明（塞 image part 会被上游 400）。
@@ -1933,7 +1933,7 @@ export class TurnEngine {
                     ),
                 );
                 if (repairedMessages.length !== pendingMessages.length) {
-                    this.deps.journal?.step({
+                    await this.deps.journal?.step({
                         turn: turn.turn,
                         turnId: turn.turnId,
                         step: 'dangling-tool-call',
@@ -1997,14 +1997,15 @@ export class TurnEngine {
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
-                    onToolStart: (call) =>
-                        this.deps.journal?.toolStart({
+                    onToolStart: async (call) => {
+                        await this.deps.journal?.toolStart({
                             turn: turn.turn,
                             toolCallId: call.toolCallId,
                             toolName: call.toolName,
                             input: call.input,
-                        }),
-                    onStepTranscript: (added, info) => {
+                        });
+                    },
+                    onStepTranscript: async (added, info) => {
                         // transcript 会进快照落 db：媒体字节在模型那侧已经用过了，这里只留说明
                         const entries: TranscriptEntry[] = added.map((message) => ({
                             message: scrubMedia(message),
@@ -2022,11 +2023,11 @@ export class TurnEngine {
                         }));
                         produced.push(...entries);
                         // 每步一落盘：这是「中途崩溃不丢」的关键 —— 不等轮末快照。
-                        this.deps.journal?.append(entries);
+                        await this.deps.journal?.append(entries);
                     },
                     // 每步的用量与金额：**当场**算钱、当场落 journal、当场广播。
                     // 三件事都在这里发生，所以「进程被杀」「以失败收尾」都带不走已经花掉的那部分。
-                    onStepUsage: (info) => {
+                    onStepUsage: async (info) => {
                         const modelKey = effectiveModelKeyOf(info.modelKey);
                         const usage: TokenUsage = info.usage;
                         const priced = this.turnCostOf(usage, Date.now(), modelKey);
@@ -2036,7 +2037,7 @@ export class TurnEngine {
                             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                             ...(priced?.pricing === undefined ? {} : { pricing: priced.pricing }),
                         });
-                        this.deps.journal?.usage({
+                        await this.deps.journal?.usage({
                             turn: turn.turn,
                             turnId: turn.turnId,
                             step: info.step,
@@ -2219,7 +2220,7 @@ export class TurnEngine {
                 // 过程事件（`scope: trace`）：**只留档、不上时间线**（2026-11-30 裁）。
                 // 人看的那份在 `retry` 事件里（轮次底行实时那一行），这里留档是给排障用的。
                 const last = retryLog[retryLog.length - 1];
-                this.deps.journal?.step({
+                await this.deps.journal?.step({
                     turn: turn.turn,
                     turnId: turn.turnId,
                     step:
@@ -2247,13 +2248,13 @@ export class TurnEngine {
             // 那句话就只剩在库里和界面上。
             for (const item of items) this.bumpLogSeq(this.deps.chatId, item.entry?.seq);
             // 跑的过程中到达的公共条目：排在本轮产出之后，下一轮才被读到
-            this.drainPending();
+            await this.drainPending();
 
             // 轮末检查点：整份快照原子重写（同时清掉「未闭合轮」标记）。
             // 放在 drainPending 之后，水位 / entries 都是最终值。
             // `closedTurnId` 让恢复侧知道「这一轮已经跑完」：若 delivery 还停在
             // delivering（崩在 commit 与 delivery done 之间），recover 直接标 done，不重投。
-            this.deps.journal?.commit({ ...this.snapshot(), closedTurnId: turn.turnId });
+            await this.deps.journal?.commit({ ...this.snapshot(), closedTurnId: turn.turnId });
 
             // 还在 streaming 的条目（典型：ask 挂着时被取消 → 工具拿到「未回答」返回、
             // 模型正常收尾 → 走不到 run.failed）在这里一次性收尾，否则 UI 一直转圈。
@@ -2499,7 +2500,7 @@ export class TurnEngine {
         // 一条 note 在头部（note 没有 seq，交给 deriveCompactPosition 去跳也行，但直接给
         // 压缩结果更准确：那条 note 不是「保留段里的一条」）。
         const position = deriveCompactPosition(result);
-        this.applyCollapsedNote(result.summary, position);
+        await this.applyCollapsedNote(result.summary, position);
 
         const event: CompactEvent = {
             at: Date.now(),
@@ -2529,7 +2530,7 @@ export class TurnEngine {
         // 会话级账：压缩只与「这个 bot 的这段会话」相关，所以落进这份会话日志，
         // 而不是房间的 events 表（房间可能有多个 bot，各自压各自的）。
         // 紧随其后的 checkpoint 会带上新的 `collapsed` —— 两条并排才看得出「压了多少、摘要成没成」。
-        this.deps.journal?.recordCompact({
+        await this.deps.journal?.recordCompact({
             at: new Date(event.at).toISOString(),
             turn: event.turn,
             turnId: event.turnId,
@@ -2612,7 +2613,7 @@ export class TurnEngine {
      * 它是一起机器事件（`notify.kind = 'compact'`），所以走 `notify:` 而不是 `chat:` ——
      * 这些自动生成的元数据不能伪装成“用户说的话”（##310 那条硬规则）。
      */
-    private applyCollapsedNote(summary?: string, position?: CompactPosition): void {
+    private async applyCollapsedNote(summary?: string, position?: CompactPosition): Promise<void> {
         if (this.collapsed === 0 && summary === undefined) return;
         let previousSummary = '';
         if (this.transcript[0]?.origin === 'note') {
@@ -2634,15 +2635,15 @@ export class TurnEngine {
         });
         // 压缩占位也落表（2026-12-12，u256）：u257 之后 `load()` 只读表，缺了它上下文会「断层」
         const note = this.transcript[0];
-        if (note !== undefined) this.deps.journal?.recordNote?.(note);
+        if (note !== undefined) await this.deps.journal?.recordNote?.(note);
     }
 
-    private drainPending(): void {
+    private async drainPending(): Promise<void> {
         if (this.pending.length === 0) return;
         // 并进来就算读过了：水位跟到这里最深的一条，重启回放不必再补它们
         for (const entry of this.pending) this.bumpLogSeq(entry.chat ?? entry.room ?? this.deps.chatId, entry.seq);
         // 落 `bot_messages`（2026-12-12，u256）：**并进来的那一刻**才算「收到过」
-        this.deps.journal?.recordIn?.(this.pending);
+        await this.deps.journal?.recordIn?.(this.pending);
         this.transcript.push(...this.pending);
         this.pending = [];
     }

@@ -8,12 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { MIN_OUTPUT_TOKENS, outputBudgetOf, reserveTokensOf } from '@diy-agent/agent';
 
 describe('outputBudgetOf', () => {
-    it('窗口够：一个字都不改（缩输出会让模型写不完就断）', () => {
+    it('窗口够：一个字都不改（缩输出会让模型写不完就断）', async () => {
         const budget = outputBudgetOf({ limitOutput: 8_192, windowTokens: 200_000, inputTokens: 10_000 });
         expect(budget).toMatchObject({ maxOutputTokens: 8_192, clamped: false, reason: 'fits' });
     });
 
-    it('输入吃掉了窗口：缩到「窗口 − 输入 − 余量」（就是那次 400 的形状）', () => {
+    it('输入吃掉了窗口：缩到「窗口 − 输入 − 余量」（就是那次 400 的形状）', async () => {
         const budget = outputBudgetOf({
             limitOutput: 384_000,
             windowTokens: 1_048_576,
@@ -26,19 +26,19 @@ describe('outputBudgetOf', () => {
         expect(664_947 + budget.maxOutputTokens + reserve).toBeLessThanOrEqual(1_048_576);
     });
 
-    it('连最小输出都放不下：报 too-tight（这一轮该先压缩，而不是发一个必被拒的请求）', () => {
+    it('连最小输出都放不下：报 too-tight（这一轮该先压缩，而不是发一个必被拒的请求）', async () => {
         const budget = outputBudgetOf({ limitOutput: 384_000, windowTokens: 100_000, inputTokens: 99_000 });
         expect(budget.reason).toBe('too-tight');
         expect(budget.maxOutputTokens).toBe(MIN_OUTPUT_TOKENS);
     });
 
-    it('窗口未知：不推算（与压缩判据同一条规矩，不猜）', () => {
+    it('窗口未知：不推算（与压缩判据同一条规矩，不猜）', async () => {
         const budget = outputBudgetOf({ limitOutput: 384_000, inputTokens: 900_000 });
         expect(budget).toMatchObject({ maxOutputTokens: 384_000, clamped: false, reason: 'no-window' });
         expect(budget.detail).toBeUndefined();
     });
 
-    it('余量随窗口走，小窗口也有下限', () => {
+    it('余量随窗口走，小窗口也有下限', async () => {
         expect(reserveTokensOf(1_048_576)).toBe(20_972);
         expect(reserveTokensOf(32_000)).toBe(8_192);
     });

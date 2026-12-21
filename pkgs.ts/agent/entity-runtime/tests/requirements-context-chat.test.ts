@@ -53,10 +53,10 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         });
         // 账本先就位，再装配房间：system 是**一次性**拼的（之后账本变化走 user 信封的变量增量），
         // 所以「系统提示里的批次」只有在会话建立前就开好才看得见。
-        const h = makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
+        const h = await makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
 
         await h.chat.say({ text: '继续', author: HUMAN });
-        await waitFor(() => h.modelCalls.length > 0, 5000);
+        await waitFor(async () => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
         expect(system).toContain('batches:');
@@ -72,10 +72,10 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
         store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
-        const h = makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
+        const h = await makeChat({ realAgent: true, spec: taskChat(), store, cwd: tmpdir() });
 
         await h.chat.say({ text: '继续', author: HUMAN });
-        await waitFor(() => h.modelCalls.length > 0, 5000);
+        await waitFor(async () => h.modelCalls.length > 0, 5000);
 
         const system = systemTextOf(h.modelCalls[0]!.doStreamCalls[0]!.prompt);
         expect(system).toContain('requirements:');

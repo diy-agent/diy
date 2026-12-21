@@ -20,7 +20,7 @@ const entry = (turn: number, text: string): TranscriptEntry => ({
 });
 
 describe('retainTokensForTurns（保留轮次的保留量；自动与手工共用）', () => {
-    it('从尾往前数轮累加 token；没有轮号的条目各自算一轮', () => {
+    it('从尾往前数轮累加 token；没有轮号的条目各自算一轮', async () => {
         const entries = [entry(1, 'x'.repeat(400)), entry(1, 'x'.repeat(400)), entry(2, 'x'.repeat(400))];
         // 保 1 轮 = 最后一条；保 2 轮再多 turn 2 那条
         expect(retainTokensForTurns(entries, 1)).toBeLessThan(retainTokensForTurns(entries, 2));
@@ -47,7 +47,7 @@ describe('deriveCompactPosition（压缩账里的位置）', () => {
         turn,
     });
 
-    it('保留段第一条带 seq 的条目 = 保留侧起点；被丢段给轮范围', () => {
+    it('保留段第一条带 seq 的条目 = 保留侧起点；被丢段给轮范围', async () => {
         const pos = deriveCompactPosition({
             entries: [{ message: { role: 'user', content: 'note' }, origin: 'note' }, withSeq(41230, 311), withSeq(41231, 311)],
             removedEntries: [withSeq(1, 1), withSeq(2, 154), withSeq(3, 310)],
@@ -58,7 +58,7 @@ describe('deriveCompactPosition（压缩账里的位置）', () => {
         expect(pos.turnTo).toBe(310);
     });
 
-    it('条目都没有 seq / turn ⇒ 三个字段全缺省（不是 0）', () => {
+    it('条目都没有 seq / turn ⇒ 三个字段全缺省（不是 0）', async () => {
         const bare = (): TranscriptEntry => ({ message: { role: 'user', content: 'x' }, origin: 'self' });
         const pos = deriveCompactPosition({ entries: [bare()], removedEntries: [bare()] });
         expect(pos.retainedFromSeq).toBeUndefined();
@@ -68,7 +68,7 @@ describe('deriveCompactPosition（压缩账里的位置）', () => {
         expect('retainedFromSeq' in pos).toBe(false);
     });
 
-    it('部分缺失：有 seq 没 turn / 有 turn 没 seq 各自独立', () => {
+    it('部分缺失：有 seq 没 turn / 有 turn 没 seq 各自独立', async () => {
         const pos = deriveCompactPosition({
             entries: [{ message: { role: 'user', content: 'x' }, origin: 'self', seq: 7 }],
             removedEntries: [{ message: { role: 'user', content: 'y' }, origin: 'self', turn: 4 }],
@@ -78,7 +78,7 @@ describe('deriveCompactPosition（压缩账里的位置）', () => {
         expect(pos.turnTo).toBe(4);
     });
 
-    it('没有 removedEntries（自定义策略不给）⇒ 只有 seq', () => {
+    it('没有 removedEntries（自定义策略不给）⇒ 只有 seq', async () => {
         const pos = deriveCompactPosition({ entries: [withSeq(10, 2)] });
         expect(pos).toEqual({ retainedFromSeq: 10 });
     });
@@ -87,12 +87,12 @@ describe('deriveCompactPosition（压缩账里的位置）', () => {
 describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
     const turnOf = (turn: number, chars: number): TranscriptEntry => entry(turn, 'x'.repeat(chars));
 
-    it('窗口未知 ⇒ 自动不压（不猜数）', () => {
+    it('窗口未知 ⇒ 自动不压（不猜数）', async () => {
         const entries = [turnOf(1, 800), turnOf(2, 800)];
         expect(simpleCompactor.compact({ entries, budget: { keepTurns: 1 }, turn: 3, turnId: 't3' })).toBeNull();
     });
 
-    it('没到触发线 ⇒ 不压（不是「每轮都压一次」）', () => {
+    it('没到触发线 ⇒ 不压（不是「每轮都压一次」）', async () => {
         const entries = [turnOf(1, 800), turnOf(2, 800)];
         expect(
             simpleCompactor.compact({
@@ -105,7 +105,7 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         ).toBeNull();
     });
 
-    it('到触发线 ⇒ 从最老的整轮丢，切点落在轮首', () => {
+    it('到触发线 ⇒ 从最老的整轮丢，切点落在轮首', async () => {
         // W=20000 ⇒ 触发线 4000 tok、保留 3200 tok；每轮 ≈ 200 tok，21 轮 ≈ 4200 tok
         const entries = Array.from({ length: 21 }, (_, i) => turnOf(i + 1, 800));
         const result = simpleCompactor.compact({
@@ -122,7 +122,7 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         expect(result!.entries[0]!.turn).toBe(result!.dropped + 1);
     });
 
-    it('最后一轮自己就超上限 ⇒ 照样丢老消息（能丢多少算多少，2026-12-12）', () => {
+    it('最后一轮自己就超上限 ⇒ 照样丢老消息（能丢多少算多少，2026-12-12）', async () => {
         // 目标 = 压缩上限：压完仍超上限，但丢掉的老消息是净收益 —— 不再拿「空转」当理由什么都不做
         const entries = [...Array.from({ length: 5 }, (_, i) => turnOf(i + 1, 800)), turnOf(6, 120_000)];
         const result = simpleCompactor.compact({
@@ -136,7 +136,7 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         expect(result?.dropped).toBeGreaterThan(0);
     });
 
-    it('覆盖触发线时**跳过**「压完仍超」：设 2000 而最近一轮很大，也要真压（用户 2026-12-10：「设了 2000 没触发」）', () => {
+    it('覆盖触发线时**跳过**「压完仍超」：设 2000 而最近一轮很大，也要真压（用户 2026-12-10：「设了 2000 没触发」）', async () => {
         // 同一份数据在窗口口径下是「不压」（上一条）；配置里的小触发线是**测试旋钮**，
         // 最近一轮本身就 12 万字符 ⇒ 保留区永远 ≥ 2000，判据若不跳过就永远不会压。
         const entries = [...Array.from({ length: 5 }, (_, i) => turnOf(i + 1, 800)), turnOf(6, 120_000)];
@@ -154,7 +154,7 @@ describe('simple compactor（判据来自 @diy-agent/compaction）', () => {
         expect(result!.entries[0]!.turn).toBe(6);
     });
 
-    it('手动 force：窗口未知也压，保留量按 keepTurns（0 = 压到头）', () => {
+    it('手动 force：窗口未知也压，保留量按 keepTurns（0 = 压到头）', async () => {
         const entries = [turnOf(1, 800), turnOf(2, 800), turnOf(3, 800)];
         const result = simpleCompactor.compact({
             entries,
@@ -354,7 +354,7 @@ describe('summary compactor', () => {
 describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
     const turnOf = (turn: number, chars = 400): TranscriptEntry => entry(turn, 'x'.repeat(chars));
 
-    it('keepTurns=0（缺省）= 真 0 轮：一条不留', () => {
+    it('keepTurns=0（缺省）= 真 0 轮：一条不留', async () => {
         const entries = [turnOf(1), turnOf(2), turnOf(3)];
         const result = simpleCompactor.compact({
             entries,
@@ -368,7 +368,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
         expect(result?.entries).toHaveLength(0);
     });
 
-    it('keepTurns=2：只保留最后 2 轮（前面都丢）', () => {
+    it('keepTurns=2：只保留最后 2 轮（前面都丢）', async () => {
         const entries = [turnOf(1), turnOf(2), turnOf(3), turnOf(4)];
         const result = simpleCompactor.compact({
             entries,
@@ -381,7 +381,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
         expect(result?.entries.map((item) => item.turn)).toEqual([3, 4]);
     });
 
-    it('自动（force=false）与手动（force=true）同一 keepTurns ⇒ 切点一致', () => {
+    it('自动（force=false）与手动（force=true）同一 keepTurns ⇒ 切点一致', async () => {
         const entries = [turnOf(1), turnOf(2), turnOf(3), turnOf(4)];
         const auto = simpleCompactor.compact({
             entries,
@@ -404,14 +404,14 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
         expect(auto?.entries.map((item) => item.turn)).toEqual(manual?.entries.map((item) => item.turn));
     });
 
-    it('历史 ≤ keepTurns 轮 ⇒ 没有可压的（不压）', () => {
+    it('历史 ≤ keepTurns 轮 ⇒ 没有可压的（不压）', async () => {
         const entries = [turnOf(1), turnOf(2)];
         expect(
             simpleCompactor.compact({ entries, budget: { keepTurns: 2 }, turn: 3, turnId: 't3', force: true }),
         ).toBeNull();
     });
 
-    it('只有旧压缩说明（note）可丢 ⇒ 不压（不空转）', () => {
+    it('只有旧压缩说明（note）可丢 ⇒ 不压（不空转）', async () => {
         const note: TranscriptEntry = {
             message: { role: 'user', content: '[更早的 2 条消息已折叠]' },
             origin: 'note',
@@ -424,7 +424,7 @@ describe('保留轮次：自动与手工同一算法（2026-12-16）', () => {
 });
 
 describe('condenseEntriesForSummary：摘要输入按类型裁剪', () => {
-    it('工具结果只留一行、跳过 reasoning 与 tool-call 参数，用户的话原文保留', () => {
+    it('工具结果只留一行、跳过 reasoning 与 tool-call 参数，用户的话原文保留', async () => {
         const entries: TranscriptEntry[] = [
             { message: { role: 'user', content: '需求：把压缩损耗降下来' }, origin: 'public', turn: 3 },
             {
@@ -482,21 +482,21 @@ describe('condenseEntriesForSummary：摘要输入按类型裁剪', () => {
 });
 
 describe('compactBudgetOf：压缩预算要扣掉输出预留', () => {
-    it('1,048,576 窗口、384k 输出预留 ⇒ 664,576（2026-12-03 实测那组数）', () => {
+    it('1,048,576 窗口、384k 输出预留 ⇒ 664,576（2026-12-03 实测那组数）', async () => {
         expect(compactBudgetOf(1_048_576, 384_000)).toBe(664_576);
     });
 
-    it('小窗口扣完连固定余量都放不下 ⇒ 退回整窗口（请求侧 max_tokens 收窄兜底）', () => {
+    it('小窗口扣完连固定余量都放不下 ⇒ 退回整窗口（请求侧 max_tokens 收窄兜底）', async () => {
         expect(compactBudgetOf(20_000, 16_384)).toBe(20_000);
     });
 
-    it('窗口未知（0）⇒ 0，不猜', () => {
+    it('窗口未知（0）⇒ 0，不猜', async () => {
         expect(compactBudgetOf(0, 384_000)).toBe(0);
     });
 });
 
 describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别再重读账本）', () => {
-    it('第一步硬性要求 history.timeline（两档预算一次拿回），至少拿到最后用户消息 + bot 结论', () => {
+    it('第一步硬性要求 history.timeline（两档预算一次拿回），至少拿到最后用户消息 + bot 结论', async () => {
         const text = selfcheckInstruction(2, 12, 'manual', 'chat-1');
         expect(text).toContain('压缩已完成');
         expect(text).toContain("api.history.timeline({ id: 'chat-1' })");
@@ -511,7 +511,7 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(text.indexOf('第一步（必做')).toBeLessThan(text.indexOf('八个维度'));
     });
 
-    it('房间 id 直接写进指令，并明说 run_code 里没有 vars 变量（u44）', () => {
+    it('房间 id 直接写进指令，并明说 run_code 里没有 vars 变量（u44）', async () => {
         const text = selfcheckInstruction(2, 12, 'manual', 'chat-1');
         expect(text).toContain("id: 'chat-1'");
         expect(text).toContain('没有 `vars` 变量');
@@ -520,7 +520,7 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(selfcheckInstruction(2, 12)).toContain('<本房间 chatId>');
     });
 
-    it('不再叫 bot 重读需求 / 批次（账本与日志已在上下文动态挂载）', () => {
+    it('不再叫 bot 重读需求 / 批次（账本与日志已在上下文动态挂载）', async () => {
         const text = selfcheckInstruction(2, 12);
         expect(text).toContain('vars.batches');
         expect(text).toContain('vars.requirements');
@@ -529,7 +529,7 @@ describe('selfcheckInstruction（压缩后自查：先拉回历史原文，别�
         expect(text).not.toContain('计划与任务树');
     });
 
-    it('auto / manual 都带第一步；结尾措辞各自对应', () => {
+    it('auto / manual 都带第一步；结尾措辞各自对应', async () => {
         const auto = selfcheckInstruction(2, 12, 'auto');
         const manual = selfcheckInstruction(2, 12, 'manual');
         expect(auto).toContain('第一步（必做');

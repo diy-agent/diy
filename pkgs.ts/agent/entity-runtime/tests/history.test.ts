@@ -81,7 +81,7 @@ function addArtifact(
 }
 
 describe('Resource Ref（u35）', () => {
-    it('buildRef / parseRef 往返，ref 原样保留 locator 各段', () => {
+    it('buildRef / parseRef 往返，ref 原样保留 locator 各段', async () => {
         const ref = buildRef('conversation', 'chat', 'task-1', 'entry', 42);
         expect(ref).toBe('history://conversation/chat/task-1/entry/42');
         const parsed = parseRef(ref);
@@ -89,13 +89,13 @@ describe('Resource Ref（u35）', () => {
         expect(parsed.segments.slice(2)).toEqual(['task-1', 'entry', '42']);
     });
 
-    it('不是 history:// 的串报错（不静默解析成空 ref）', () => {
+    it('不是 history:// 的串报错（不静默解析成空 ref）', async () => {
         expect(() => parseRef('http://x/y')).toThrow(/ref/i);
     });
 });
 
 describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', () => {
-    it('中文 2 字子串能搜到，JSON 字段名不会误命中，返回 snippet + ref + location', () => {
+    it('中文 2 字子串能搜到，JSON 字段名不会误命中，返回 snippet + ref + location', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-h1';
         store.appendItem(chatId, chatItem('u-1', 1000, '我们讨论一下压缩损耗问题', { turn: 1 }) as never);
@@ -122,7 +122,7 @@ describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', ()
         store.db.close();
     });
 
-    it('分页游标稳定（翻页不重不漏）；换查询再传旧 cursor 报 cursor-mismatch', () => {
+    it('分页游标稳定（翻页不重不漏）；换查询再传旧 cursor 报 cursor-mismatch', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-h2';
         for (let i = 1; i <= 5; i += 1) {
@@ -163,7 +163,7 @@ describe('history.search：纯文本检索 + 游标 + coverage（u35/u36）', ()
 });
 
 describe('历史索引回填清理（批 21 u36 / 迁移 130）', () => {
-    it('agent_history_index_state 全归 indexed（新库不再有待回填状态）；129 的 NULL 部分索引保留给自检用', () => {
+    it('agent_history_index_state 全归 indexed（新库不再有待回填状态）；129 的 NULL 部分索引保留给自检用', async () => {
         const store = openTestStore(':memory:');
         const states = store.db.prepare('SELECT source, state, note FROM agent_history_index_state').all() as Array<{
             source: string;
@@ -185,7 +185,7 @@ describe('历史索引回填清理（批 21 u36 / 迁移 130）', () => {
 });
 
 describe('history.get：按 ref 取原文，切片续读不断链（u35）', () => {
-    it('整段取回 = 原文；按 maxChars 切片用 nextOffset 拼回同一段，不丢字', () => {
+    it('整段取回 = 原文；按 maxChars 切片用 nextOffset 拼回同一段，不丢字', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-g1';
         const text = '开头·' + '甲'.repeat(40) + '·结尾标记·结束';
@@ -213,7 +213,7 @@ describe('history.get：按 ref 取原文，切片续读不断链（u35）', () 
         store.db.close();
     });
 
-    it('找不到的 ref 报 ref-not-found', () => {
+    it('找不到的 ref 报 ref-not-found', async () => {
         const store = openTestStore(':memory:');
         expect(() => historyGet(store.db, { ref: buildRef('conversation', 'chat', 'nope', 'entry', 999) })).toThrow(
             /ref-not-found/,
@@ -223,7 +223,7 @@ describe('history.get：按 ref 取原文，切片续读不断链（u35）', () 
 });
 
 describe('history.related / overview：关联图与目录（u37）', () => {
-    it('journal → 需求 belongs_to / 批次 implemented_by；需求 → 产物 produced', () => {
+    it('journal → 需求 belongs_to / 批次 implemented_by；需求 → 产物 produced', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
         const req = store.saveRequirement({ taskId: chatId, requirement: '优化历史查找功能', status: 'open' });
@@ -252,7 +252,7 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         store.db.close();
     });
 
-    it('overview：带 id 给该房间的轮目录（一轮一行）；不带 id 给任务目录', () => {
+    it('overview：带 id 给该房间的轮目录（一轮一行）；不带 id 给任务目录', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-o1';
         store.appendItem(chatId, chatItem('u-1', 1000, '第一轮的人话', { turn: 1 }) as never);
@@ -271,7 +271,7 @@ describe('history.related / overview：关联图与目录（u37）', () => {
         store.db.close();
     });
 
-    it('overview(scope=work, id=…) 把需求与批次混排成一个工作单元目录，并带 budget', () => {
+    it('overview(scope=work, id=…) 把需求与批次混排成一个工作单元目录，并带 budget', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-o2';
         const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史入口', status: 'open' });
@@ -292,7 +292,7 @@ describe('history.related / overview：关联图与目录（u37）', () => {
 });
 
 describe('chat.sessionHistory 兼容薄壳（u35）', () => {
-    it('仍用旧入参/旧返回形状，但走新检索（search_text），带 nextCursor / hasMore / coverage', () => {
+    it('仍用旧入参/旧返回形状，但走新检索（search_text），带 nextCursor / hasMore / coverage', async () => {
         const store = openTestStore(':memory:');
         const botId = 'task-s1';
         store.appendBotMessages(botId, 'out', [
@@ -320,7 +320,7 @@ describe('chat.sessionHistory 兼容薄壳（u35）', () => {
         store.db.close();
     });
 
-    it('limit 仍能到旧上限 100（不静默截到 50）', () => {
+    it('limit 仍能到旧上限 100（不静默截到 50）', async () => {
         const store = openTestStore(':memory:');
         const botId = 'task-s2';
         store.appendBotMessages(
@@ -339,7 +339,7 @@ describe('chat.sessionHistory 兼容薄壳（u35）', () => {
 });
 
 describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapter 契约', () => {
-    it('describeRef 能取到 chat 条目的标题（segments 下标正确，不退化成 ref 原文）', () => {
+    it('describeRef 能取到 chat 条目的标题（segments 下标正确，不退化成 ref 原文）', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-dr';
         store.appendItem(chatId, chatItem('u-1', 1000, '一段话用来测 describeRef 标题') as never);
@@ -351,7 +351,7 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
         store.db.close();
     });
 
-    it('外置工具输出可续读：entry ref 的 get 读文件全文，outputRef 是 history ref，按它切片拼回全文', () => {
+    it('外置工具输出可续读：entry ref 的 get 读文件全文，outputRef 是 history ref，按它切片拼回全文', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'hist-tool-'));
         const rel = 'runs/tool/2026-12-19/task-t1/c1.txt';
         mkdirSync(join(dir, 'runs/tool/2026-12-19/task-t1'), { recursive: true });
@@ -393,7 +393,7 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
         store.db.close();
     });
 
-    it('旧决策标 superseded + supersededBy 指向取代它的那条；新决策不标', () => {
+    it('旧决策标 superseded + supersededBy 指向取代它的那条；新决策不标', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-sup';
         const req = store.saveRequirement({ taskId: chatId, requirement: '规则', status: 'open' });
@@ -409,7 +409,7 @@ describe('复审修项：describeRef / 外置工具输出 / supersededBy / adapt
         store.db.close();
     });
 
-    it('Source Adapter 契约：注册表五源都在，每个源自报 available / status / search', () => {
+    it('Source Adapter 契约：注册表五源都在，每个源自报 available / status / search', async () => {
         const store = openTestStore(':memory:');
         expect(HISTORY_SOURCE_ADAPTERS.map((a) => a.source)).toEqual(['chat', 'session', 'journal', 'work', 'artifact']);
         for (const adapter of HISTORY_SOURCE_ADAPTERS) {
@@ -468,7 +468,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         return { store, chatId, botId };
     }
 
-    it('缺省只回对话正文（chat envelope 取原文；跳过 vars 增量 / 思考 / 工具），不是元数据 JSON', () => {
+    it('缺省只回对话正文（chat envelope 取原文；跳过 vars 增量 / 思考 / 工具），不是元数据 JSON', async () => {
         const { store, chatId, botId } = seedMessages();
         const res = historyMessages(store.db, { id: chatId });
         expect(res.botId).toBe(botId);
@@ -482,7 +482,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         store.db.close();
     });
 
-    it('include 加 reasoning / tools / deltas：工具条带 tool 名，工具结果回正文', () => {
+    it('include 加 reasoning / tools / deltas：工具条带 tool 名，工具结果回正文', async () => {
         const { store, chatId } = seedMessages();
         const res = historyMessages(store.db, { id: chatId, turns: 2, include: ['reasoning', 'tools', 'deltas'] });
         const kinds = res.items.map((i) => i.kind);
@@ -499,7 +499,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         store.db.close();
     });
 
-    it('预算：单条超 maxChars 截断并标 truncated；超 maxTotalChars 丢最早的并报 omittedBefore', () => {
+    it('预算：单条超 maxChars 截断并标 truncated；超 maxTotalChars 丢最早的并报 omittedBefore', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-m2';
         const botId = 'bot-m2';
@@ -524,7 +524,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
         store.db.close();
     });
 
-    it('find 不到 bot（房间没对应 bot）⇒ 空结果，不抛', () => {
+    it('find 不到 bot（房间没对应 bot）⇒ 空结果，不抛', async () => {
         const store = openTestStore(':memory:');
         const res = historyMessages(store.db, { id: 'no-such-chat' });
         expect(res.items).toEqual([]);
@@ -534,7 +534,7 @@ describe('history.messages：把发给 LLM 的消息历史按可读文本拉回�
 });
 
 describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
-    it('kinds 全是 journal-only（decision）时 timeline 不能退回「不过滤」', () => {
+    it('kinds 全是 journal-only（decision）时 timeline 不能退回「不过滤」', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-k1';
         store.appendItem(chatId, chatItem('u-1', 1000, '普通对话 关键词甲乙', { turn: 1 }) as never);
@@ -546,7 +546,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         store.db.close();
     });
 
-    it('session 源：assistant 里的 tool-call 计入 execution（scope 与 kinds 都找得到 invocation）', () => {
+    it('session 源：assistant 里的 tool-call 计入 execution（scope 与 kinds 都找得到 invocation）', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-s1';
         const botId = 'bot-s1';
@@ -577,7 +577,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         store.db.close();
     });
 
-    it('overview 无 id（任务目录）真的套用 topic / from / to 过滤', () => {
+    it('overview 无 id（任务目录）真的套用 topic / from / to 过滤', async () => {
         const store = openTestStore(':memory:');
         const input = (id: string, extra: Record<string, unknown> = {}) => ({
             id,
@@ -606,7 +606,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         store.db.close();
     });
 
-    it('related(turn ref) 认 relations 过滤：只要 produced 时不返回 discussed_in', () => {
+    it('related(turn ref) 认 relations 过滤：只要 produced 时不返回 discussed_in', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-r1';
         const botId = 'bot-r1';
@@ -664,7 +664,7 @@ describe('history.timeline：两档预算历史找回（u13）', () => {
         return { store, chatId };
     }
 
-    it('tier1：user/agent/notice 逐条，连续 tool/reasoning 折成一行 steps-index（带 ref 可 get）', () => {
+    it('tier1：user/agent/notice 逐条，连续 tool/reasoning 折成一行 steps-index（带 ref 可 get）', async () => {
         const { store, chatId } = seedTimeline();
         const res = historyTimeline(store.db, { id: chatId });
         expect(res.tier1.budgetTokens).toBe(30000);
@@ -692,7 +692,7 @@ describe('history.timeline：两档预算历史找回（u13）', () => {
         store.db.close();
     });
 
-    it('预算看完：tier1 只保最近的（omittedBefore / older 提示），tier2 向前接更早的 user 发言', () => {
+    it('预算看完：tier1 只保最近的（omittedBefore / older 提示），tier2 向前接更早的 user 发言', async () => {
         const { store, chatId } = seedTimeline();
         const tiny = historyTimeline(store.db, { id: chatId, timelineTokens: 10, olderUserTokens: 10000 });
         expect(tiny.tier1.items).toHaveLength(1);
@@ -716,7 +716,7 @@ describe('history.timeline：两档预算历史找回（u13）', () => {
         store.db.close();
     });
 
-    it('单条超长截断并标 truncated（全文用 ref 取）；<home>/history.json 可覆盖两档预算', () => {
+    it('单条超长截断并标 truncated（全文用 ref 取）；<home>/history.json 可覆盖两档预算', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-tl2';
         store.appendItem(chatId, chatItem('u-1', 1000, 'A'.repeat(80), { turn: 1 }) as never);
@@ -738,7 +738,7 @@ describe('history.timeline：两档预算历史找回（u13）', () => {
         store.db.close();
     });
 
-    it('空房间不抛，两档空、older 无提示', () => {
+    it('空房间不抛，两档空、older 无提示', async () => {
         const store = openTestStore(':memory:');
         const res = historyTimeline(store.db, { id: 'no-such-chat' });
         expect(res.tier1.items).toEqual([]);

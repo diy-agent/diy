@@ -64,7 +64,7 @@ function seed(checks: unknown[]): void {
 }
 
 describe('073 unit-todos', () => {
-    it('列改名 + 条目收成一个勾：botDone 搬 done、humanDone 丢掉', () => {
+    it('列改名 + 条目收成一个勾：botDone 搬 done、humanDone 丢掉', async () => {
         seed([
             { id: 'c1', text: '点一下真落文件', botDone: true, humanDone: false, note: '人工备注' },
             { id: 'c2', text: '首末轮都在', botDone: false, humanDone: true, note: '' },
@@ -88,7 +88,7 @@ describe('073 unit-todos', () => {
         }
     });
 
-    it('幂等：再跑一次什么都不改', () => {
+    it('幂等：再跑一次什么都不改', async () => {
         seed([{ id: 'c1', text: '一', botDone: true, humanDone: false, note: '' }]);
         m73!.up(runtime());
         const first = (db.prepare("SELECT todos FROM task_units WHERE id = 'u1'").get() as { todos: string }).todos;

@@ -18,7 +18,7 @@ const FILE_PART = {
 };
 
 describe('scrubMedia', () => {
-    it('ai-sdk 的媒体 part ⇒ 一行说明（字节不落库）', () => {
+    it('ai-sdk 的媒体 part ⇒ 一行说明（字节不落库）', async () => {
         const out = scrubMedia({ type: 'content', value: [{ type: 'text', text: '看一眼' }, FILE_PART] }) as {
             value: Array<{ type: string; text?: string }>;
         };
@@ -30,7 +30,7 @@ describe('scrubMedia', () => {
         expect(JSON.stringify(out)).not.toContain('"data":{"type":"data"');
     });
 
-    it('包在别的结构里（messages / output）也照样剥', () => {
+    it('包在别的结构里（messages / output）也照样剥', async () => {
         const out = scrubMedia([
             { role: 'tool', content: [{ type: 'tool-result', output: { type: 'content', value: [FILE_PART] } }] },
         ]);
@@ -38,12 +38,12 @@ describe('scrubMedia', () => {
         expect(JSON.stringify(out)).toContain('shot.png');
     });
 
-    it('普通结果原样保留（工具入参里的 path / name 不是媒体 part）', () => {
+    it('普通结果原样保留（工具入参里的 path / name 不是媒体 part）', async () => {
         const input = { ok: true, path: '/tmp/a.png', name: 'a.png', items: [1, 2] };
         expect(scrubMedia(input)).toEqual(input);
     });
 
-    it('没有 filename 也给得出说明', () => {
+    it('没有 filename 也给得出说明', async () => {
         expect(mediaNoteOf(undefined, undefined)).toContain('附件');
     });
 });

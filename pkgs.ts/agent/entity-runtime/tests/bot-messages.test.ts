@@ -38,7 +38,7 @@ const chat: Chat = {
 };
 
 describe('bot_messages（u256）', () => {
-    it('三种 kind 都落得进去，按 seq 顺序读回来', () => {
+    it('三种 kind 都落得进去，按 seq 顺序读回来', async () => {
         const store = openTestStore(':memory:');
         store.appendBotMessages('b1', 'in', [{ message: { role: 'user', content: '到了' }, chat: 'r', seq: 7 }]);
         store.appendBotMessages('b1', 'out', [{ message: { role: 'assistant', content: '收到' }, turn: 2 }]);
@@ -51,7 +51,7 @@ describe('bot_messages（u256）', () => {
         expect(rows[0]?.source).toBeNull(); // 只有 `in` 带 source
     });
 
-    it('`in` 按 source 幂等：同一条重投两次只有一行', () => {
+    it('`in` 按 source 幂等：同一条重投两次只有一行', async () => {
         const store = openTestStore(':memory:');
         const entry = { message: { role: 'user', content: '一样的一句' }, chat: 'r', seq: 9 };
         store.appendBotMessages('b1', 'in', [entry]);
@@ -65,7 +65,7 @@ describe('bot_messages（u256）', () => {
         expect(rows.map((row) => row.source).sort()).toEqual(['r:9', 'u-42']);
     });
 
-    it('接线：journal.append / recordIn / recordNote 都落表（这是 session 真正走的路）', () => {
+    it('接线：journal.append / recordIn / recordNote 都落表（这是 session 真正走的路）', async () => {
         const store = openTestStore(':memory:');
         const journal = store.sessionJournal('bot-x');
         journal.append([out('我产出的')]);
@@ -76,7 +76,7 @@ describe('bot_messages（u256）', () => {
         expect(rows.map((row) => row.kind)).toEqual(['note', 'in', 'out']);
     });
 
-    it('删房间连带清掉它的上下文（按 domain_id 找到这个房自己的 bot）', () => {
+    it('删房间连带清掉它的上下文（按 domain_id 找到这个房自己的 bot）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         const botId = store.ensureBot('task', chat.id);
@@ -89,7 +89,7 @@ describe('bot_messages（u256）', () => {
 });
 
 describe('searchBotMessages：会话历史检索（含已折叠的退休行）', () => {
-    it('能按关键词搜回已折叠的旧行，按轮号过滤，includeRetired=false 只看当前上下文', () => {
+    it('能按关键词搜回已折叠的旧行，按轮号过滤，includeRetired=false 只看当前上下文', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm-search-'));
         const store = openStore(join(dir, 'diy2.db'));
         try {
@@ -147,7 +147,7 @@ describe('searchBotMessages：会话历史检索（含已折叠的退休行）',
 });
 
 describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
-    it('只导「最新 checkpoint + 之后的 append」，public→in / self→out / note→note', () => {
+    it('只导「最新 checkpoint + 之后的 append」，public→in / self→out / note→note', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm-'));
         const file = join(dir, 'diy2.db');
         mkdirSync(join(dir, 'sessions'), { recursive: true });
@@ -213,7 +213,7 @@ describe('097 迁移：jsonl 的活条目导进 bot_messages（u256）', () => {
 });
 
 describe('load 只读表（u257）', () => {
-    it('删掉会话文件之后仍能载入 —— core 业务读取不再碰 jsonl', () => {
+    it('删掉会话文件之后仍能载入 —— core 业务读取不再碰 jsonl', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm2-'));
         const file = join(dir, 'diy2.db');
         const first = openStore(file);
@@ -234,7 +234,7 @@ describe('load 只读表（u257）', () => {
         }
     });
 
-    it('压缩：老行标 retired_at（不删），活行只剩摘要 + 保留的尾巴', () => {
+    it('压缩：老行标 retired_at（不删），活行只剩摘要 + 保留的尾巴', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bm3-'));
         const store = openStore(join(dir, 'diy2.db'));
         try {

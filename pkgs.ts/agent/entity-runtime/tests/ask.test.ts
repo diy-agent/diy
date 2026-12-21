@@ -25,7 +25,7 @@ function makeGate(options: { timeoutMs?: number } = {}) {
 }
 
 describe('AskGate', () => {
-    it('发出即返回：request 同步拿到 askId，不等回答', () => {
+    it('发出即返回：request 同步拿到 askId，不等回答', async () => {
         const h = makeGate();
         const request = h.gate.request({
             question: '先做哪个？',
@@ -44,7 +44,7 @@ describe('AskGate', () => {
         expect(h.settled).toEqual([]);
     });
 
-    it('回答：settle 收到 answer 和 owner，之后不再命中', () => {
+    it('回答：settle 收到 answer 和 owner，之后不再命中', async () => {
         const h = makeGate();
         const request = h.gate.request({ question: '选哪个？' }, 'chat:1');
 
@@ -61,7 +61,7 @@ describe('AskGate', () => {
         expect(h.settled).toHaveLength(1);
     });
 
-    it('表单题：fields 原样带回，kind 自动推断成 form', () => {
+    it('表单题：fields 原样带回，kind 自动推断成 form', async () => {
         const h = makeGate();
         const request = h.gate.request({
             question: '填一下发版信息',
@@ -73,7 +73,7 @@ describe('AskGate', () => {
         expect(h.settled[0]?.result.answer).toEqual({ answers: [{ id: 'q1', fields: { title: 'diy2 发版' } }] });
     });
 
-    it('未知 askId：返回 false，不影响已有提问', () => {
+    it('未知 askId：返回 false，不影响已有提问', async () => {
         const h = makeGate();
         h.gate.request({ question: '随便问问' });
         expect(h.gate.answer('nope', { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({
@@ -83,7 +83,7 @@ describe('AskGate', () => {
         expect(h.gate.pendingCount()).toBe(1);
     });
 
-    it('cancelAll：清掉挂着的提问（容器关闭），不投递任何回答', () => {
+    it('cancelAll：清掉挂着的提问（容器关闭），不投递任何回答', async () => {
         const h = makeGate();
         h.gate.request({ question: 'Q1' }, 'chat:1');
         h.gate.request({ question: 'Q2' }, 'bot:b');
@@ -97,7 +97,7 @@ describe('AskGate', () => {
         ]);
     });
 
-    it('缺省一直等（用户随时可以回头答）；显式 timeoutMs 才过期', () => {
+    it('缺省一直等（用户随时可以回头答）；显式 timeoutMs 才过期', async () => {
         vi.useFakeTimers();
         try {
             const forever = makeGate();
@@ -117,7 +117,7 @@ describe('AskGate', () => {
         }
     });
 
-    it('推不到界面上（emit 抛错）：当场收尾，不留孤儿卡片', () => {
+    it('推不到界面上（emit 抛错）：当场收尾，不留孤儿卡片', async () => {
         const settled: unknown[] = [];
         const gate = new AskGate({
             request: () => {
@@ -131,7 +131,7 @@ describe('AskGate', () => {
         expect(String((settled[0] as { reason?: string }).reason)).toContain('无法显示提问');
     });
 
-    it('cancel(askId)：撤回一问，只影响那一条，且要告诉提问的成员', () => {
+    it('cancel(askId)：撤回一问，只影响那一条，且要告诉提问的成员', async () => {
         // 「撤掉这一问」是用户对活着的一张卡的处置：提问的成员还在原地看（ask 不阻塞、
         // 没有 tool call 能回填），所以必须 notifyOwner —— 跟超时／容器关闭不一样。
         //
@@ -156,7 +156,7 @@ describe('AskGate', () => {
         expect(h.gate.pendingCount()).toBe(0);
     });
 
-    it('cancelFor：只清这个成员的提问，别人的照常等回答', () => {
+    it('cancelFor：只清这个成员的提问，别人的照常等回答', async () => {
         const h = makeGate();
         h.gate.request({ question: '我的' }, 'chat:1');
         const other = h.gate.request({ question: '别人的' }, 'bot:b');
@@ -168,7 +168,7 @@ describe('AskGate', () => {
         expect(h.settled.map((entry) => entry.owner)).toEqual(['chat:1', 'bot:b']);
     });
 
-    it('同一个成员再提一次问：上一张过期（每成员只有一张未结）', () => {
+    it('同一个成员再提一次问：上一张过期（每成员只有一张未结）', async () => {
         // 它自己的新提问就说明上一批决策已经不重要了 —— 这不是"丢新还是丢旧"的取舍。
         const h = makeGate();
         const first = h.gate.request({ question: '先问这个' }, 'chat:1');
@@ -196,7 +196,7 @@ describe('AskGate', () => {
         expect(h.gate.answer(second.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
     });
 
-    it('withdraw：提问者自己撤回 → 只清它的未结（不通知自己），别人的不动', () => {
+    it('withdraw：提问者自己撤回 → 只清它的未结（不通知自己），别人的不动', async () => {
         // agent 调 ask_cancel 走这条；不通知 owner（它就是当事模型），让别人照常等回答。
         const h = makeGate();
         const mine = h.gate.request({ question: '我的' }, 'chat:1');
@@ -217,7 +217,7 @@ describe('AskGate', () => {
         expect(h.gate.answer(other.askId, { answers: [{ id: 'q1', values: ['x'] }] })).toEqual({ ok: true });
     });
 
-    it('待回答有上限：满了就作废最旧的那条（新的仍要能显示）', () => {
+    it('待回答有上限：满了就作废最旧的那条（新的仍要能显示）', async () => {
         // 全 async 之后模型可以连着问；不封顶的话卡片和内存只增不减
         const h = makeGate();
         const requests = Array.from({ length: 21 }, (_, index) => h.gate.request({ question: `Q${index}` }));
@@ -234,13 +234,13 @@ describe('AskGate', () => {
         expect(h.settled.slice(1)).toEqual([]);
     });
 
-    it('owner 跟着 request 走（卡片找不到工具行时靠它显示头像）', () => {
+    it('owner 跟着 request 走（卡片找不到工具行时靠它显示头像）', async () => {
         const h = makeGate();
         const request = h.gate.request({ question: 'Q' }, 'chat:1');
         expect(request.owner).toBe('chat:1');
     });
 
-    it('一批多题：一次 request 带三题，一次 answer 整批回传（这就是"点三次"的根治）', () => {
+    it('一批多题：一次 request 带三题，一次 answer 整批回传（这就是"点三次"的根治）', async () => {
         const h = makeGate();
         const request = h.gate.request({
             questions: [
@@ -275,7 +275,7 @@ describe('AskGate', () => {
         expect(h.gate.pendingCount()).toBe(0);
     });
 
-    it('少答一题：拒掉整批（bad-answer），卡片还在等 —— 不能收下残缺的一份', () => {
+    it('少答一题：拒掉整批（bad-answer），卡片还在等 —— 不能收下残缺的一份', async () => {
         const h = makeGate();
         const request = h.gate.request({
             questions: [
@@ -303,7 +303,7 @@ describe('AskGate', () => {
         ).toEqual({ ok: true });
     });
 
-    it('可选题不必出现在答案里（required: false）：拦的只是必答题', () => {
+    it('可选题不必出现在答案里（required: false）：拦的只是必答题', async () => {
         const h = makeGate();
         const request = h.gate.request({
             questions: [
@@ -316,7 +316,7 @@ describe('AskGate', () => {
         expect(h.gate.pendingCount()).toBe(0);
     });
 
-    it('题 id 对不上（客户端缓存了旧题集）：也是 bad-answer，不是"已失效"', () => {
+    it('题 id 对不上（客户端缓存了旧题集）：也是 bad-answer，不是"已失效"', async () => {
         const h = makeGate();
         const request = h.gate.request({ questions: [{ id: 'a', question: 'A？' }] });
         expect(h.gate.answer(request.askId, { answers: [{ id: 'old', values: ['x'] }] })).toEqual({
@@ -327,7 +327,7 @@ describe('AskGate', () => {
         expect(h.gate.pendingCount()).toBe(1);
     });
 
-    it('题 id 撞了：后来的一律改成下一个空号，不跳号（否则模型按 q2 引用会对不上）', () => {
+    it('题 id 撞了：后来的一律改成下一个空号，不跳号（否则模型按 q2 引用会对不上）', async () => {
         const h = makeGate();
         const request = h.gate.request({
             questions: [
@@ -393,7 +393,7 @@ describe('AskGate', () => {
         expect(receipt).toContain('没问成');
     });
 
-    it('一题都没给：不推卡片（不造空卡片），工具拿到的是没问成', () => {
+    it('一题都没给：不推卡片（不造空卡片），工具拿到的是没问成', async () => {
         const h = makeGate();
         expect(h.gate.request({ questions: [{ question: '   ' }] })).toBeUndefined();
         expect(h.gate.pendingCount()).toBe(0);
@@ -429,13 +429,13 @@ describe('AskGate', () => {
         expect(normalizeAskRequest(null)).toBeUndefined();
     });
 
-    it('list() 返回挂起中的请求（刷新后恢复卡片用）', () => {
+    it('list() 返回挂起中的请求（刷新后恢复卡片用）', async () => {
         const h = makeGate();
         h.gate.request({ question: 'Q1', options: [{ value: 'a', label: 'A' }] });
         expect(h.gate.list().map((request) => request.questions[0]?.question)).toEqual(['Q1']);
     });
 
-    it('restore：待答的提问回到队列，回答仍然有效', () => {
+    it('restore：待答的提问回到队列，回答仍然有效', async () => {
         const h = makeGate();
         const request: AskRequest = {
             askId: 'ask-old',
@@ -454,7 +454,7 @@ describe('AskGate', () => {
         ]);
     });
 
-    it('restore：已答 / 已撤的提问回到 settled，卡片带原状态', () => {
+    it('restore：已答 / 已撤的提问回到 settled，卡片带原状态', async () => {
         const h = makeGate();
         const answered: AskRequest = {
             askId: 'ask-1',

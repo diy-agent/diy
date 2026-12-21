@@ -63,7 +63,7 @@ const chooseA = {
 describe('ask 停轮 + 不过期 + ask_cancel 重问', () => {
     it('ask 发出提问即停在这一步；用户发言不过期；ask_cancel 后同轮重问；回答后继续', async () => {
         let h!: Harness;
-        h = makeChat({
+        h = await makeChat({
             realAgent: true,
             cwd: '/tmp',
             mockStream: (call) => {
@@ -97,7 +97,7 @@ describe('ask 停轮 + 不过期 + ask_cancel 重问', () => {
 
         // ──── 第一轮：ask 停轮 ────
         void h.chat.say({ text: '动手吧', author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => h.chat.pendingAsks() === 1 && !h.chat.busy(), 15_000);
         expect(h.modelCalls[0]!.doStreamCalls.length).toBe(1);
         expect(h.chat.pendingAsks()).toBe(1);
         const firstAsk = h.chat.pendingAskRequests()[0]!;
@@ -107,7 +107,7 @@ describe('ask 停轮 + 不过期 + ask_cancel 重问', () => {
 
         // 系统消息 / 用户发言开新轮：未结提问不该被冲掉（这里用用户发言，走完 cancel + 重问）
         await h.chat.say({ text: '信息不够，先查查再问', author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => !h.chat.busy(), 15_000);
         // 第二轮：ask_cancel（第 1 步）+ 重新 ask（第 2 步后停）
         expect(h.modelCalls[1]!.doStreamCalls.length).toBe(2);
         // 旧提问已撤回（cancelled，非 expired），新提问 pending
@@ -120,7 +120,7 @@ describe('ask 停轮 + 不过期 + ask_cancel 重问', () => {
 
         // ──── 第三轮：用户回答新提问 → 正常继续 ────
         expect(h.chat.answerAsk(secondAsk.askId, { answers: [{ id: 'q1', values: ['b'] }] }).ok).toBe(true);
-        await waitFor(() => h.chat.pendingAsks() === 0 && !h.chat.busy(), 15_000);
+        await waitFor(async () => h.chat.pendingAsks() === 0 && h.modelCalls.length >= 3 && !h.chat.busy(), 15_000);
         expect(h.modelCalls.length).toBeGreaterThanOrEqual(3);
         // 回答作为用户消息落库
         expect(

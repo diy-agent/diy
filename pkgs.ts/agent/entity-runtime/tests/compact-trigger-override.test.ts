@@ -37,14 +37,14 @@ function run(extra: { triggerTokens?: number }) {
 }
 
 describe('自动压缩：触发线覆盖', () => {
-    it('给了覆盖值（2000）⇒ 真压，且保留量随全文缩（不会「无可压」）', () => {
+    it('给了覆盖值（2000）⇒ 真压，且保留量随全文缩（不会「无可压」）', async () => {
         const result = run({ triggerTokens: 2000 });
         expect(result).not.toBeNull();
         expect(result!.dropped).toBeGreaterThan(0);
         expect(result!.entries.length).toBeLessThan(entries.length);
     });
 
-    it('没给覆盖值 ⇒ 与老口径一致（1M 窗口 + 17k 用量不触发）', () => {
+    it('没给覆盖值 ⇒ 与老口径一致（1M 窗口 + 17k 用量不触发）', async () => {
         expect(run({})).toBeNull();
     });
 });

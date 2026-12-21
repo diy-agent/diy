@@ -95,14 +95,14 @@ describe('journal usage 记录', () => {
         expect(snapshot?.openTurnUsage?.usage.inputTokens).toBe(100);
     });
 
-    it('内存实现与文件版同语义', () => {
+    it('内存实现与文件版同语义', async () => {
         const journal = createMemorySessionJournal();
         journal.begin({ turn: 1, turnId: 't1' });
         journal.usage(step(0, 0.5));
         expect(journal.load()?.openTurnUsage?.cost).toBeCloseTo(0.5, 12);
     });
 
-    it('缓存桶「有一边没说」就不带，不补 0', () => {
+    it('缓存桶「有一边没说」就不带，不补 0', async () => {
         const merged = mergeTokenUsage({ inputTokens: 1, outputTokens: 2, cacheReadTokens: 3 }, {
             inputTokens: 10,
             outputTokens: 20,
@@ -115,7 +115,7 @@ describe('journal usage 记录', () => {
 describe('失败轮的花费', () => {
     it('跑到一半 429：结算行仍带已花掉的 tokens（不再空白）', { timeout: 20_000 }, async () => {
         const { makeChat, HUMAN, waitFor } = await import('./support/harness');
-        const h = makeChat({
+        const h = await makeChat({
             run: ((input) => {
                 const turnId = input.turnId ?? 'turn';
                 return (async function* () {
@@ -135,7 +135,7 @@ describe('失败轮的花费', () => {
             }) as never,
         });
         await h.chat.say({ text: '干点活', author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 2000);
+        await waitFor(async () => !h.chat.busy(), 2000);
 
         const [fact] = h.store.turnSettlements('chat:1');
         // 失败轮也有账：tokens 是那一步真花掉的量，不是 0、也不是空
@@ -162,7 +162,7 @@ describe('崩溃恢复的花费', () => {
         const { makeChat } = await import('./support/harness');
         const { openTestStore } = await import('./test-store');
         const store = openTestStore(':memory:');
-        const first = makeChat({ store });
+        const first = await makeChat({ store });
         // 模拟「这一轮跑到一半进程被杀」：journal 里开了轮、记了一步用量，但没有 checkpoint；
         // sqlite 里留下 open_turns 标记（真进程崩在这里就是这个形状）
         const journal = store.sessionJournal(BOT_A.id);
@@ -177,7 +177,7 @@ describe('崩溃恢复的花费', () => {
         store.openTurn('chat:1', { botId: BOT_A.id, turn: 1, turnId: 't-crash', at: 1_700_000_000_000 });
 
         // 「重启」：同一个库重装配房间 —— 构造时 reportOpenTurns 收口未闭合的轮
-        makeChat({ store, spec: first.spec });
+        await makeChat({ store, spec: first.spec });
 
         const facts = store.turnSettlements('chat:1');
         const crashed = facts.find((fact) => fact.turnId === 't-crash');
@@ -235,7 +235,7 @@ describe('续跑轮的花费', () => {
         });
 
         // 进程「重启」：重新装配房间（构造时预读 journal 的未闭合用量）
-        const h = makeChat({
+        const h = await makeChat({
             store,
             run: ((input) => {
                 const turnId = input.turnId ?? 'turn';
@@ -252,8 +252,8 @@ describe('续跑轮的花费', () => {
             }) as never,
         });
 
-        await h.chat.recover();
-        await waitFor(() => !h.chat.busy(), 2000);
+        await (await h.chat.recover());
+        await waitFor(async () => !h.chat.busy(), 2000);
 
         /*
          * #904 之后**续跑开新轮**（旧的「同一个 turnId 接着跑」会让断点前后的消息挤在一轮里、
@@ -291,7 +291,7 @@ describe('续跑轮的花费', () => {
             turnId: 't-crashed',
         });
 
-        const h = makeChat({
+        const h = await makeChat({
             store,
             run: ((input) => {
                 const turnId = input.turnId ?? 'turn';
@@ -308,8 +308,8 @@ describe('续跑轮的花费', () => {
             }) as never,
         });
 
-        await h.chat.recover();
-        await waitFor(() => !h.chat.busy(), 2000);
+        await (await h.chat.recover());
+        await waitFor(async () => !h.chat.busy(), 2000);
 
         /*
          * 不变量只有一条：**崩溃前那 900/40 与续跑那 100/10，加起来恰好记一次**。

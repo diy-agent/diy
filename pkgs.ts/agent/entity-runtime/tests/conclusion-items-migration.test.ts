@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe('conclusion-items 迁移', () => {
-    it('每条 conclusion 补出一条 item，id 规则 c-<turnId>-<botId>', () => {
+    it('每条 conclusion 补出一条 item，id 规则 c-<turnId>-<botId>', async () => {
         seed([
             { entity: 'chat:a', botId: 'bot-1', text: '结论一', turnId: 'turn-1' },
             { entity: 'chat:a', botId: 'bot-1', text: '结论二', turnId: 'turn-2' },
@@ -88,7 +88,7 @@ describe('conclusion-items 迁移', () => {
         expect(migration.done(runtime)).toBe(true);
     });
 
-    it('补出来的 item 与运行时形状一致：scope=trace、没有 author', () => {
+    it('补出来的 item 与运行时形状一致：scope=trace、没有 author', async () => {
         seed([{ entity: 'chat:a', botId: 'bot-1', text: '一句话结论', turnId: 'turn-9', turn: 3 }]);
         const runtime = { db, hasTable: (name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined, log: () => undefined };
         migration?.up(runtime);
@@ -104,7 +104,7 @@ describe('conclusion-items 迁移', () => {
         expect((item['data'] as { text: string }).text).toBe('一句话结论');
     });
 
-    it('幂等：再跑一次不重复插', () => {
+    it('幂等：再跑一次不重复插', async () => {
         seed([{ entity: 'chat:a', botId: 'bot-1', text: '只该一条', turnId: 'turn-1' }]);
         const runtime = { db, hasTable: (name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined, log: () => undefined };
         migration?.up(runtime);
@@ -117,7 +117,7 @@ describe('conclusion-items 迁移', () => {
         expect(itemIds().length).toBe(first);
     });
 
-    it('已经存在的（新代码跑出来的）不会再加一条', () => {
+    it('已经存在的（新代码跑出来的）不会再加一条', async () => {
         seed([{ entity: 'chat:a', botId: 'bot-1', text: '新代码已经写过', turnId: 'turn-7' }]);
         // 模拟运行时已经落过一条
         db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)').run(

@@ -7,7 +7,7 @@ import type { MigrationRuntime } from '@diy-agent/migration';
 import { openTestStore } from './test-store';
 
 describe('chat_entries 提列（迁移 118）', () => {
-    it('appendItem 写列：item_id/type/scope/status/turn/turn_id/author_*；同 id 重复不报错', () => {
+    it('appendItem 写列：item_id/type/scope/status/turn/turn_id/author_*；同 id 重复不报错', async () => {
         const store = openTestStore(':memory:');
         const item = (id: string, extra: Record<string, unknown> = {}) => ({
             id,
@@ -48,7 +48,7 @@ describe('chat_entries 提列（迁移 118）', () => {
         ]);
     });
 
-    it('老表回填：room→public、notice job-done→self、缺字段行留 NULL', () => {
+    it('老表回填：room→public、notice job-done→self、缺字段行留 NULL', async () => {
         const db = new DatabaseSync(':memory:');
         db.exec(`
             CREATE TABLE chat_entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, entity_id TEXT NOT NULL, item TEXT NOT NULL, at INTEGER NOT NULL);

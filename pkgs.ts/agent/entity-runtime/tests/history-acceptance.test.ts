@@ -42,7 +42,7 @@ const toolItem = (id: string, at: number, name: string, result: string, turn = 1
 const pageBytes = (value: unknown): number => JSON.stringify(value).length;
 
 describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
-    it('① 某次决策 + 原始讨论：search 定位 → get 原文，2 次调用拿全', () => {
+    it('① 某次决策 + 原始讨论：search 定位 → get 原文，2 次调用拿全', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a1';
         const req = store.saveRequirement({ taskId: chatId, requirement: '统一历史检索入口', status: 'open' });
@@ -62,7 +62,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('② 用户原话：按原话片段搜回（get 的全文 = 用户当时那句）', () => {
+    it('② 用户原话：按原话片段搜回（get 的全文 = 用户当时那句）', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a2';
         const original = '别把压缩摘要当证据，用户原话必须能找回来';
@@ -76,7 +76,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('③ 某次工具输出的完整读法：get 拿全文，按 nextOffset 续读不丢内容', () => {
+    it('③ 某次工具输出的完整读法：get 拿全文，按 nextOffset 续读不丢内容', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a3';
         const output = '日志行 '.repeat(300) + '最后一行 END';
@@ -97,7 +97,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('④ 旧批次 + 产物：overview 目录看到批次，related 追到产物与需求', () => {
+    it('④ 旧批次 + 产物：overview 目录看到批次，related 追到产物与需求', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a4';
         const req = store.saveRequirement({ taskId: chatId, requirement: '旧批次里的需求', status: 'done' });
@@ -120,7 +120,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑤ 跨源命中：同一次 search 覆盖 chat / journal / artifact 多个源', () => {
+    it('⑤ 跨源命中：同一次 search 覆盖 chat / journal / artifact 多个源', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a5';
         const req = store.saveRequirement({ taskId: chatId, requirement: '历史检索索引重建', status: 'open' });
@@ -141,7 +141,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑥ 中文 2 字短词有效（FTS trigram 不够 3 字时回退 LIKE）', () => {
+    it('⑥ 中文 2 字短词有效（FTS trigram 不够 3 字时回退 LIKE）', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a6';
         store.appendItem(chatId, chatItem('u-1', 1000, '这次压缩把旧行折叠了') as never);
@@ -151,7 +151,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑦ 多结果稳定分页：limit=2 翻完 7 条不重不漏', () => {
+    it('⑦ 多结果稳定分页：limit=2 翻完 7 条不重不漏', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a7';
         for (let i = 1; i <= 7; i += 1) {
@@ -175,7 +175,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑧ coverage 如实报：查了哪些源 / 索引状态 / 是否完整（无结果不等于不存在）', () => {
+    it('⑧ coverage 如实报：查了哪些源 / 索引状态 / 是否完整（无结果不等于不存在）', async () => {
         const store = openTestStore(':memory:');
         const res = historySearch(store.db, { q: '根本没有的词', filters: { chatId: 'task-a8' } });
         expect(res.results).toEqual([]);
@@ -185,7 +185,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑨ 摘要 → 原文：从压缩 note 走 related(summarized_from) 找到被折叠的旧行', () => {
+    it('⑨ 摘要 → 原文：从压缩 note 走 related(summarized_from) 找到被折叠的旧行', async () => {
         const store = openTestStore(':memory:');
         const botId = 'task-a9';
         store.appendBotMessages(botId, 'out', [
@@ -210,7 +210,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑩ 新旧决策 supersedes：旧决策带 supersededBy，指向取代它的新决策', () => {
+    it('⑩ 新旧决策 supersedes：旧决策带 supersededBy，指向取代它的新决策', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a10';
         const req = store.saveRequirement({ taskId: chatId, requirement: '路由口径', status: 'open' });
@@ -224,7 +224,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑪ 跨房间查询：不带 chatId 能搜到两个房间，带 chatId 只回一个', () => {
+    it('⑪ 跨房间查询：不带 chatId 能搜到两个房间，带 chatId 只回一个', async () => {
         const store = openTestStore(':memory:');
         store.appendItem('task-r1', chatItem('u-1', 1000, '跨房间样本 甲') as never);
         store.appendItem('task-r2', chatItem('u-2', 2000, '跨房间样本 乙') as never);
@@ -237,7 +237,7 @@ describe('历史检索验收：12 个真实问题场景（RFC §14）', () => {
         store.db.close();
     });
 
-    it('⑫ 首屏 ≤ 6 KB：默认 search 响应（10 条左右）体积在预算内，且带 coverage/budget', () => {
+    it('⑫ 首屏 ≤ 6 KB：默认 search 响应（10 条左右）体积在预算内，且带 coverage/budget', async () => {
         const store = openTestStore(':memory:');
         const chatId = 'task-a12';
         for (let i = 1; i <= 15; i += 1) {

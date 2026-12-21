@@ -69,7 +69,7 @@ const say = async (h: ReturnType<typeof makeChat>) => {
 
 describe('轮次的每条出口（领域场景）', () => {
     it('正常说完 → completed → 席位回到 idle', async () => {
-        const h = makeChat({ reply: () => '好了' });
+        const h = await makeChat({ reply: () => '好了' });
         await say(h);
 
         expect(turnEndOf(h.events)?.reason.type).toBe('completed');
@@ -80,7 +80,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('撞输出上限 → max-tokens → 可继续（要你看，但不是故障）', async () => {
-        const h = makeChat({
+        const h = await makeChat({
             run: runOf([
                 { seq: 1, type: 'text.delta', messageId: 'm', delta: '说到一半' } as AgentEvent,
                 { seq: 2, type: 'run.finished', turnId: 'turn', finishReason: 'length', steps: 1, maxOutputTokens: 100 } as AgentEvent,
@@ -96,7 +96,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('撞步数上限 → max-steps → 可继续', async () => {
-        const h = makeChat({
+        const h = await makeChat({
             run: runOf([
                 { seq: 1, type: 'text.delta', messageId: 'm', delta: '干到一半' } as AgentEvent,
                 { seq: 2, type: 'run.finished', turnId: 'turn', finishReason: 'max-steps', steps: 20, maxOutputTokens: 0 } as AgentEvent,
@@ -112,7 +112,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('上游报错 → error → 需要人处理', async () => {
-        const h = makeChat({
+        const h = await makeChat({
             run: runOf([{ seq: 1, type: 'run.failed', turnId: 'turn', message: '网关 500' } as AgentEvent]),
         });
         await say(h);
@@ -124,7 +124,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('流没收尾就停 → unknown（按错误处理，不假装完成）', async () => {
-        const h = makeChat({
+        const h = await makeChat({
             run: runOf([{ seq: 1, type: 'text.delta', messageId: 'm', delta: '半句' } as AgentEvent]),
         });
         await say(h);
@@ -136,9 +136,9 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('人按停 → interrupted → 不计入「要你看」（用户自己干的）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const running = h.chat.say({ text: '跑着', author: HUMAN });
-        await waitFor(() => h.chat.busy());
+        await waitFor(async () => h.chat.busy());
         h.chat.cancel();
         await running;
 
@@ -150,7 +150,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('空产出就停（finish=stop 但一个字没有）→ unknown，不是完成', async () => {
-        const h = makeChat({
+        const h = await makeChat({
             run: runOf([
                 { seq: 1, type: 'run.finished', turnId: 'turn', finishReason: 'stop', steps: 1, maxOutputTokens: 0 } as AgentEvent,
                 { seq: 2, type: 'run.completed', turnId: 'turn' } as AgentEvent,
@@ -163,9 +163,9 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('轮次跑着的时候：相位是 running，哪怕上一轮是错的', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const running = h.chat.say({ text: '这轮跑着', author: HUMAN });
-        await waitFor(() => h.chat.busy());
+        await waitFor(async () => h.chat.busy());
         // 上一次结局假装是 failed（在同一席位的历史里）
         expect(botPhaseOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
         h.chat.cancel();
@@ -173,7 +173,7 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it('每轮收尾都落一行轮级事实（侧栏/面板都靠它，不靠 turn.end 广播）', async () => {
-        const h = makeChat({ reply: () => '好' });
+        const h = await makeChat({ reply: () => '好' });
         await say(h);
         await sleep(5);
         // 正常完成不产 notice（`endFooterOf(completed)` 返回 undefined）—— 这是刻意的：
@@ -184,12 +184,12 @@ describe('轮次的每条出口（领域场景）', () => {
     });
 
     it.skip('', async () => {
-        const h = makeChat({ reply: (bot) => `${bot.name} 在` });
+        const h = await makeChat({ reply: (bot) => `${bot.name} 在` });
         await h.chat.say({ text: '@cops 看一下', author: HUMAN });
-        await waitFor(() => !h.chat.busy());
+        await waitFor(async () => !h.chat.busy());
         expect(h.runs).toEqual(['cops']);
         // 只有被叫的那只产生了投递；diy 那边一条都不该有
-        const diyRows = h.chat.deliveries().filter((delivery) => delivery.botId === BOT_A.id);
+        const diyRows = (await h.chat.deliveries()).filter((delivery) => delivery.botId === BOT_A.id);
         expect(diyRows).toHaveLength(0);
     });
 });

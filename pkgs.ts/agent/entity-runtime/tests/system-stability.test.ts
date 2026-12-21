@@ -289,7 +289,7 @@ describe('任何变量更新都不改写 system（前缀缓存不破）', () => 
         });
     }
 
-    it('构造期常量（diy / cwd / task.uri）不在增量里：换它们 = 换会话，system 本就该重建', () => {
+    it('构造期常量（diy / cwd / task.uri）不在增量里：换它们 = 换会话，system 本就该重建', async () => {
         const env = fixture();
         const ctx = make(env);
         const opened = ctx.open();

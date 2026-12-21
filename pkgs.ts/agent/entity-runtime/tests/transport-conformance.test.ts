@@ -31,7 +31,7 @@ async function send(client: ChatClient, text: string): Promise<StreamEvent[]> {
 
 describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     it('send：事件流里有 item / delivery / done，内容能在快照里读到', async () => {
-        const h = makeChat({ reply: () => '收到，我在。' });
+        const h = await makeChat({ reply: () => '收到，我在。' });
         const client = makeClient(h);
 
         const events = await send(client, '在吗');
@@ -50,7 +50,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('cancel：在跑的会话中止，投递仍算 delivered（失败归 bot 的回复）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const client = makeClient(h);
 
         const running = send(client, '会被取消');
@@ -63,7 +63,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('sessions / compact：通过端口可读、可压（只影响自己）', async () => {
-        const h = makeChat({ reply: () => '好' });
+        const h = await makeChat({ reply: () => '好' });
         const client = makeClient(h);
         await send(client, '第一句');
         await send(client, '第二句');
@@ -78,7 +78,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('load 的形状：items / deliveries / asks 三件套都在', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         const client = makeClient(h);
         await send(client, '一句话');
 
@@ -90,7 +90,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('端口只暴露可 JSON 化的载荷（json-wire 下形状不变）', async () => {
-        const h = makeChat({ reply: () => '好' });
+        const h = await makeChat({ reply: () => '好' });
         const client = makeClient(h);
         await send(client, '你好');
 
@@ -101,7 +101,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
     });
 
     it('@ 规则通过端口生效：无 @ 只叫默认应答', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         const client = makeClient(h);
         await send(client, '不点名');
 
@@ -115,7 +115,7 @@ describe.each(transports)('ChatClient 端口 / %s', (_name, makeClient) => {
 describe('跨传输一致性', () => {
     it('同一场景在两种传输下产生相同的可观察结果', async () => {
         const run = async (wire: boolean) => {
-            const h = makeChat({ reply: () => '同样的回答' });
+            const h = await makeChat({ reply: () => '同样的回答' });
             const client = new DirectChatClient(h, wire);
             await send(client, '同一个问题');
 

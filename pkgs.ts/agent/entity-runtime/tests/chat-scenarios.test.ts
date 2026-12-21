@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { CHAT_SCENARIOS, replayChat } from '../src/chat-scenarios';
 
 describe('房间级停法', () => {
-    it('样本不为空，且每条都有明确的期望', () => {
+    it('样本不为空，且每条都有明确的期望', async () => {
         expect(CHAT_SCENARIOS.length).toBeGreaterThanOrEqual(5);
         for (const scenario of CHAT_SCENARIOS) {
             expect(scenario.turns.length).toBeGreaterThan(0);
@@ -47,7 +47,7 @@ describe('房间级停法', () => {
         },
     );
 
-    it('每一轮最多补一条解释条目（重放两次会凭空多一条 notice）', () => {
+    it('每一轮最多补一条解释条目（重放两次会凭空多一条 notice）', async () => {
         for (const scenario of CHAT_SCENARIOS) {
             for (const turn of replayChat(scenario).turns) {
                 const extra = turn.items.filter((item) => item.type === 'notice' || item.type === 'error');
@@ -59,7 +59,7 @@ describe('房间级停法', () => {
         }
     });
 
-    it('广播丢了的轮：前端没有结局，但时间线上仍有解释条目', () => {
+    it('广播丢了的轮：前端没有结局，但时间线上仍有解释条目', async () => {
         const scenario = CHAT_SCENARIOS.find((candidate) => candidate.id === 'broadcast-lost');
         expect(scenario).toBeDefined();
         const result = replayChat(scenario!);
@@ -68,7 +68,7 @@ describe('房间级停法', () => {
         expect(notices.length, '结局不知道，但「被截断」这条解释不能一起丢').toBe(1);
     });
 
-    it('广播了的轮：前端每一轮都拿得到结局，且只有该有的轮', () => {
+    it('广播了的轮：前端每一轮都拿得到结局，且只有该有的轮', async () => {
         for (const scenario of CHAT_SCENARIOS) {
             const result = replayChat(scenario);
             const broadcast = scenario.turns.filter((turn) => turn.broadcast !== false).map((turn) => turn.turnId);
@@ -76,7 +76,7 @@ describe('房间级停法', () => {
         }
     });
 
-    it('修复前：没有解释条目，被切断的流也没人收尾', () => {
+    it('修复前：没有解释条目，被切断的流也没人收尾', async () => {
         for (const scenario of CHAT_SCENARIOS) {
             const result = replayChat(scenario);
             // 修复前没有任何 notice（截断 / 悬空 / 断流一个解释都没有）；

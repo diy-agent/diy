@@ -48,7 +48,7 @@ function toolItem(id: string, result: unknown): Item {
 }
 
 describe('offload-existing', () => {
-    it('超阈值外置、小结果与非字符串不动', () => {
+    it('超阈值外置、小结果与非字符串不动', async () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
         const store = openTestStore(file);
@@ -76,7 +76,7 @@ describe('offload-existing', () => {
         check.close();
     });
 
-    it('幂等：已有 output 的不再搬', () => {
+    it('幂等：已有 output 的不再搬', async () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
         const store = openTestStore(file);
@@ -94,7 +94,7 @@ describe('offload-existing', () => {
         expect(stats.alreadyOffloaded).toBe(1);
     });
 
-    it('dryRun 只统计、不改库', () => {
+    it('dryRun 只统计、不改库', async () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
         const store = openTestStore(file);
@@ -110,7 +110,7 @@ describe('offload-existing', () => {
         expect((JSON.parse(row.item) as Extract<Item, { type: 'tool' }>).data.result).toBe(big);
     });
 
-    it('迁移步骤：openStore 时搬走存量并记账；再开幂等', () => {
+    it('迁移步骤：openStore 时搬走存量并记账；再开幂等', async () => {
         const root = tmpRoot();
         const file = join(root, 'diy2.db');
         // 第一次开库（空库）：迁移按基线记账，没有东西可搬

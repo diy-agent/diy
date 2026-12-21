@@ -43,7 +43,7 @@ function countOf(store: ReturnType<typeof openTestStore>, sql: string, ...params
 }
 
 describe('project-id-uuid 迁移', () => {
-    it('旧项目换 UUIDv7，各表 chat_id / domain_id / project_id 与 item 字段、/project/ 链接一起清洗', () => {
+    it('旧项目换 UUIDv7，各表 chat_id / domain_id / project_id 与 item 字段、/project/ 链接一起清洗', async () => {
         const store = openTestStore();
         const migration = migrations.find((item) => item.id === 'project-id-uuid');
         expect(migration).toBeDefined();

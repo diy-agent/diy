@@ -123,10 +123,10 @@ export function withTurnFact(turn: BotLastTurn, fact: Item | undefined): BotLast
 
 /** `createTurnLookup` 要的两个**点查**（结构类型：bot-status 不依赖 db） */
 export interface TurnFactSource {
-    /** 某个 (房间, bot) 的最后一条带 author 的条目 —— 走 `items_author_seq` 的 seek，只读一行 */
-    lastItemOfBot(chatId: string, botId: string): Item | undefined;
+    /** 某个 (房间, bot) 的最后一条带 author 的条目 —— 走 `items_author_seq` 的 seek，只读一行（u11 起可异步） */
+    lastItemOfBot(chatId: string, botId: string): Item | undefined | Promise<Item | undefined>;
     /** 某个房间里某个归属（botId / turnId）的最后一条轮级事实 —— 走 `items_fact_owner_seq` 的 seek */
-    lastFactOfOwner(chatId: string, owner: string): Item | undefined;
+    lastFactOfOwner(chatId: string, owner: string): Item | undefined | Promise<Item | undefined>;
 }
 
 /**
@@ -145,14 +145,16 @@ export interface TurnFactSource {
  * 索引 `(entity_id, json_extract(item,'$.author.id'), seq)` 是现成的，
  * `ORDER BY seq DESC LIMIT 1` 只读命中那一行。
  */
-export function createTurnLookup(source: TurnFactSource): (chatId: string, botId: string) => BotLastTurn | undefined {
-    return (chatId, botId) => {
-        const item = source.lastItemOfBot(chatId, botId);
+export function createTurnLookup(
+    source: TurnFactSource,
+): (chatId: string, botId: string) => Promise<BotLastTurn | undefined> {
+    return async (chatId, botId) => {
+        const item = await source.lastItemOfBot(chatId, botId);
         const own = item === undefined ? undefined : botLastTurnOf(chatId, item);
         // 轮级事实（不带 author 的 notice / error）只能单独认领。
         // `owner` = 事实自带的 botId，老数据退回 turnId —— 一轮里 @all 的各 bot 共享 turnId，
         // 只按它查会把 A 的截断盖到 B 头上；两条键的先后见 `factOf`。
-        const fact = factOf({ botId, own, find: (owner) => source.lastFactOfOwner(chatId, owner) });
+        const fact = await factOf({ botId, own, find: (owner) => source.lastFactOfOwner(chatId, owner) });
         // 两种情形「最后一轮」只能由事实自己描述（bot 那一轮没留下任何条目）：
         //   · 从来没说过话（`own` 都没有）；
         //   · 事实属于**另一轮**（机器死在中途，那轮 bot 一个条目都没产出）。
@@ -184,15 +186,15 @@ export function createTurnLookup(source: TurnFactSource): (chatId: string, botId
  *      （它是**启动时**补写的，seq 大但轮次早）—— 那正是 #29 曾经被误报成“出错”的原因
  *      （seq 28915 的 turn-mww2bir6 盖住了后来的 turn 95），所以这里必须比**轮次**，不能比 seq。
  */
-function factOf(input: {
+async function factOf(input: {
     botId: string;
     own: BotLastTurn | undefined;
-    find: (owner: string) => Item | undefined;
-}): Item | undefined {
+    find: (owner: string) => Item | undefined | Promise<Item | undefined>;
+}): Promise<Item | undefined> {
     const { botId, own, find } = input;
     const keys = own === undefined ? [botId] : [own.turnId, own.botId];
     for (const owner of keys) {
-        const fact = find(owner);
+        const fact = await find(owner);
         if (fact === undefined) continue;
         // ① 不是结局（job-done 这类）→ 不许占位，看下一条键
         if (outcomeOfFact(fact) === undefined) continue;
@@ -243,9 +245,9 @@ export function createCachedTurnLookup(
     source: TurnFactSource,
     ttlMs: number,
     now: () => number,
-): (chatId: string, botId: string) => BotLastTurn | undefined {
+): (chatId: string, botId: string) => Promise<BotLastTurn | undefined> {
     const lookup = createTurnLookup(source);
-    const cache = new Map<string, { at: number; value: BotLastTurn | undefined }>();
+    const cache = new Map<string, { at: number; value: Promise<BotLastTurn | undefined> }>();
     /** 条目上限：房间×成员 的量级是百级，上千只可能是房间被删 / id 轮换 —— 到顶就整表丢 */
     const MAX_ENTRIES = 1024;
     return (chatId, botId) => {

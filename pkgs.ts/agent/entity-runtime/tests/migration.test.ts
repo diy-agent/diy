@@ -72,7 +72,7 @@ function legacyDb(): void {
 }
 
 describe('rooms → entities + tasks / projects', () => {
-    it('域字段落到真列；旧 id 原样保留', () => {
+    it('域字段落到真列；旧 id 原样保留', async () => {
         legacyDb();
         const store = openTestStore(file);
         try {
@@ -108,7 +108,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
     });
 
-    it('编号按创建顺序补 1..N；再开一次不重号', () => {
+    it('编号按创建顺序补 1..N；再开一次不重号', async () => {
         legacyDb();
         const first = openTestStore(file);
         expect(first.listTasks().map((task) => task.number)).toEqual([1, 2]);
@@ -124,7 +124,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
     });
 
-    it('rooms 改名后不留档（数据已进 tasks / projects），迁移完成的库再开也不重复搬', () => {
+    it('rooms 改名后不留档（数据已进 tasks / projects），迁移完成的库再开也不重复搬', async () => {
         legacyDb();
         const store = openTestStore(file);
         const tables = (
@@ -139,7 +139,7 @@ describe('rooms → entities + tasks / projects', () => {
         store.db.close();
     });
 
-    it('bad data JSON 不拦整库迁移（身份与名字保住）', () => {
+    it('bad data JSON 不拦整库迁移（身份与名字保住）', async () => {
         const db = new DatabaseSync(file);
         db.exec(`
             CREATE TABLE rooms (
@@ -158,7 +158,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
     });
 
-    it('bots 折成角色（bots_v0 留档）；journal_entries 折成 events（<type>.journal）', () => {
+    it('bots 折成角色（bots_v0 留档）；journal_entries 折成 events（<type>.journal）', async () => {
         const db = new DatabaseSync(file);
         db.exec(`
             CREATE TABLE rooms (
@@ -227,7 +227,7 @@ describe('rooms → entities + tasks / projects', () => {
         }
     });
 
-    it('同类型同人格的 bot 合成一个角色；会话键跟着改（旧列名 bot_id 也改过来）', () => {
+    it('同类型同人格的 bot 合成一个角色；会话键跟着改（旧列名 bot_id 也改过来）', async () => {
         const db = new DatabaseSync(file);
         db.exec(`
             CREATE TABLE entities (id TEXT PRIMARY KEY, type TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -337,7 +337,7 @@ describe('占位模型键 none@none/none', () => {
      * 2026-12-09 起这条清理并进 064（值的落点从 `bot_profiles.model_key` 搬到 `bots.model_key`），
      * 所以直接打那条迁移，而不是靠「重开库时再跑一遍」—— 迁移是一次性的，重开不会再跑。
      */
-    it('存量占位值被 064 清成 null', () => {
+    it('存量占位值被 064 清成 null', async () => {
         const raw = new DatabaseSync(file);
         raw.exec(`
             CREATE TABLE bots (
@@ -435,7 +435,7 @@ describe('064 的 room_members 改写（2026-12-09，#34 报的缺口）', () =>
         return { db, runtime, close: () => db.close() };
     }
 
-    it('成员从模板 id 改成该房间自己的 bot id；指向消失模板的被删掉', () => {
+    it('成员从模板 id 改成该房间自己的 bot id；指向消失模板的被删掉', async () => {
         const { db, runtime, close } = seedLegacy();
         const migration = migrations.find((item) => item.id === 'drop-bot-profiles');
         expect(migration).toBeDefined();
@@ -453,7 +453,7 @@ describe('064 的 room_members 改写（2026-12-09，#34 报的缺口）', () =>
         ]);
     });
 
-    it('跑完 064 后自检不再报 orphan-room-members-bot', () => {
+    it('跑完 064 后自检不再报 orphan-room-members-bot', async () => {
         const { db, runtime, close } = seedLegacy();
         migrations.find((item) => item.id === 'drop-bot-profiles')?.up(runtime);
         const orphan = db
@@ -466,7 +466,7 @@ describe('064 的 room_members 改写（2026-12-09，#34 报的缺口）', () =>
         expect(Number(orphan.n)).toBe(0);
     });
 
-    it('幂等：已经是 bot id 的成员原样不动（新库跑它不该有任何改动）', () => {
+    it('幂等：已经是 bot id 的成员原样不动（新库跑它不该有任何改动）', async () => {
         const db = new DatabaseSync(file);
         db.exec(`
             CREATE TABLE bots (
@@ -549,7 +549,7 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
         return { db, runtime, close: () => db.close() };
     }
 
-    it('每行产出 asked + 终态；pending 只有 asked', () => {
+    it('每行产出 asked + 终态；pending 只有 asked', async () => {
         const { db, runtime, close } = seedAsks();
         migrations.find((item) => item.id === 'asks-into-events')?.up(runtime);
         const rows = db
@@ -569,7 +569,7 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
         ).toEqual(['a-cancelled', 'a-expired']);
     });
 
-    it('派生出的状态与表逐行一致（含 expired / cancelled 的区分）', () => {
+    it('派生出的状态与表逐行一致（含 expired / cancelled 的区分）', async () => {
         const { db, runtime, close } = seedAsks();
         migrations.find((item) => item.id === 'asks-into-events')?.up(runtime);
         const bad = db
@@ -594,7 +594,7 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
         expect(Number(bad.n)).toBe(0);
     });
 
-    it('幂等：已经回填过的 askId 不再重复写', () => {
+    it('幂等：已经回填过的 askId 不再重复写', async () => {
         const { db, runtime, close } = seedAsks();
         const migration = migrations.find((item) => item.id === 'asks-into-events');
         migration?.up(runtime);
@@ -607,7 +607,7 @@ describe('070：存量 asks 回填成事件（u233 第 2 步）', () => {
         expect(second).toBe(first);
     });
 
-    it('实体不存在的 ask 写不进事件（外键），跳过而不是让迁移失败', () => {
+    it('实体不存在的 ask 写不进事件（外键），跳过而不是让迁移失败', async () => {
         const { db, runtime, close } = seedAsks();
         db.prepare('INSERT INTO asks (ask_id, entity_id, at, request, state) VALUES (?,?,?,?,?)').run(
             'a-orphan',
@@ -658,7 +658,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         return { db, runtime, close: () => db.close() };
     }
 
-    it('按最终状态各落一条事件，带上 turn / mode（target 里没有的事实）', () => {
+    it('按最终状态各落一条事件，带上 turn / mode（target 里没有的事实）', async () => {
         const { db, runtime, close } = seed();
         migrations.find((item) => item.id === 'deliveries-into-events')?.up(runtime);
         const rows = db.prepare('SELECT event, data FROM events ORDER BY seq ASC').all() as Array<{
@@ -677,7 +677,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         });
     });
 
-    it('幂等：同一 (messageId, botId) 已有事件就跳过', () => {
+    it('幂等：同一 (messageId, botId) 已有事件就跳过', async () => {
         const { db, runtime, close } = seed();
         const migration = migrations.find((item) => item.id === 'deliveries-into-events');
         migration?.up(runtime);
@@ -692,7 +692,7 @@ describe('072：存量 deliveries 回填成事件（u234 第 2 步）', () => {
         expect(second).toBe(first);
     });
 
-    it('实体不存在的投递跳过（外键），不让迁移失败', () => {
+    it('实体不存在的投递跳过（外键），不让迁移失败', async () => {
         const { db, runtime, close } = seed();
         db.prepare('INSERT INTO deliveries (entity_id, message_id, bot_id, state, updated_at) VALUES (?,?,?,?,?)').run(
             'chat-gone',
@@ -923,7 +923,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
     // done() 是**数据体检**（「这张表还在吗」「还有占位值吗」），数据一变就可能变回 false，
     // 于是已迁完的库每次启动都落回迁移页，而点「开始迁移」又被 run() 跳过（已记账不重跑）→ 真卡死。
     // 现在的契约：版本表说「跑过没有」，done() 只说「数据长得像不像」。
-    it('已记账的迁移即使 done() 为 false，也不算待迁移', () => {
+    it('已记账的迁移即使 done() 为 false，也不算待迁移', async () => {
         const first = openTestStore(file);
         first.db.close();
 
@@ -943,7 +943,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
         raw.close();
     });
 
-    it('库里多出来的记账（跑过别的分支）算 unknown，不算 applied、也不拦启动', () => {
+    it('库里多出来的记账（跑过别的分支）算 unknown，不算 applied、也不拦启动', async () => {
         const first = openTestStore(file);
         first.db.close();
 
@@ -962,7 +962,7 @@ describe('启动闸门只认版本表（2026-11-27 病根回归）', () => {
 });
 
 describe('迁移指纹（Flyway 式 checksum）', () => {
-    it('记账时写入当前文件指纹；库里的指纹被改过 → drift 报出来', () => {
+    it('记账时写入当前文件指纹；库里的指纹被改过 → drift 报出来', async () => {
         const store = openTestStore(file);
         try {
             const row = store.db.prepare("SELECT checksum FROM migration_history WHERE id = 'create-tables'").get() as {
@@ -992,7 +992,7 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
     // （用户 2026-12-05 报的「读不到库」）。
     //
     // 锁的不只是某一条：所有迁移的 done() 在「旧表已删」的库上都必须跑得通。
-    it('新库（旧工作流表已删）上把全部 done() 调一遍，一条都不许抛', () => {
+    it('新库（旧工作流表已删）上把全部 done() 调一遍，一条都不许抛', async () => {
         const store = openStore(file);
         try {
             const gone = (
@@ -1015,7 +1015,7 @@ describe('迁移的 done() 不能因为表被后来的迁移删掉就抛错（20
 });
 
 describe('116 table-prefix：表名按模块组前缀改名（2026-12-16）', () => {
-    it('18 张表改成新名、旧名不留；具名索引跟着改名；记账表叫 migration_history', () => {
+    it('18 张表改成新名、旧名不留；具名索引跟着改名；记账表叫 migration_history', async () => {
         const store = openStore(file);
         try {
             const names = tableNames(store);
@@ -1139,7 +1139,7 @@ function restoreLegacyEvents(db: DatabaseSync): void {
 }
 
 describe('094 房间日志搬进 journal 表（u252）', () => {
-    it('journal 与历史 *.journal 都搬过来（顺序照搬），事件行清空', () => {
+    it('journal 与历史 *.journal 都搬过来（顺序照搬），事件行清空', async () => {
         const first = openTestStore(file);
         restoreLegacyEvents(first.db);
         const insert = first.db.prepare('INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)');
@@ -1182,7 +1182,7 @@ describe('094 房间日志搬进 journal 表（u252）', () => {
 });
 
 describe('095 账本档案搬进 unit_events 表（u253）', () => {
-    it('task.unit.* 搬过来（顺序照搬），事件行清空；别的 kind 不动', () => {
+    it('task.unit.* 搬过来（顺序照搬），事件行清空；别的 kind 不动', async () => {
         const first = openTestStore(file);
         restoreLegacyEvents(first.db);
         const insert = first.db.prepare('INSERT INTO events (at, event, subject, data, room_seq) VALUES (?,?,?,?,?)');
@@ -1212,7 +1212,7 @@ describe('095 账本档案搬进 unit_events 表（u253）', () => {
 });
 
 describe('096 删掉留档表 room_entries_v0（u259）', () => {
-    it('表被删掉，entity_items 一行不动', () => {
+    it('表被删掉，entity_items 一行不动', async () => {
         const first = openTestStore(file);
         // 造一张「085 留档」表（老形状：只要名字对，096 就是按名字删）
         first.db.exec('CREATE TABLE room_entries_v0 (seq INTEGER PRIMARY KEY, entity_id TEXT, entry TEXT)');
@@ -1242,7 +1242,7 @@ describe('081 只按 rowid 改写（房间号不唯一，不能拿 seq 当键）
      * 这条钉住：两个房间都有 seq=1 的条目、内容各不相同，迁移后各自保留自己的正文，
      * 只有 bot id 被换成新 id。
      */
-    it('两个房间同 seq 的条目互不覆盖', () => {
+    it('两个房间同 seq 的条目互不覆盖', async () => {
         const store = openStore(file);
         rollbackTablePrefix(store.db);
         try {
@@ -1292,7 +1292,7 @@ describe('086 删 inbox（actor 时代的投递队列）', () => {
      * 这张表是 actor 时代的遗留：代码里 0 处引用、`createSchema` 也不建它，只剩老库里有。
      * 判据只有一条：跑完迁移后表不在；本来就没有的库（新库）也不该报错。
      */
-    it('老库里有 inbox：跑完就没了', () => {
+    it('老库里有 inbox：跑完就没了', async () => {
         const store = openStore(file);
         try {
             store.db.exec(`CREATE TABLE IF NOT EXISTS inbox (id TEXT PRIMARY KEY, actor TEXT NOT NULL)`);
@@ -1311,7 +1311,7 @@ describe('086 删 inbox（actor 时代的投递队列）', () => {
         }
     });
 
-    it('新库本来就没有 inbox：空操作、不报错', () => {
+    it('新库本来就没有 inbox：空操作、不报错', async () => {
         const store = openStore(file);
         try {
             expect(migration086!.done(runtimeOf(store))).toBe(true);
@@ -1329,7 +1329,7 @@ describe('088 删 bot_room_cursors（旧的 bot 读水位表）', () => {
      * 这张表只被两个迁移引用（035 建表 / 081 换 bot id），运行时代码一次都不读它 ——
      * 水位真源是会话 `logSeqs`（bot）与 `entity_read`（人）。
      */
-    it('老库里有表：跑完就没了', () => {
+    it('老库里有表：跑完就没了', async () => {
         const store = openStore(file);
         try {
             store.db.exec(
@@ -1352,7 +1352,7 @@ describe('088 删 bot_room_cursors（旧的 bot 读水位表）', () => {
         }
     });
 
-    it('新库本来就没有：空操作、不报错', () => {
+    it('新库本来就没有：空操作、不报错', async () => {
         const store = openStore(file);
         try {
             expect(migration088!.done(runtimeOf(store))).toBe(true);
@@ -1364,7 +1364,7 @@ describe('088 删 bot_room_cursors（旧的 bot 读水位表）', () => {
 });
 
 describe('102 清掉 entity_items 里挂在不存在的房上的行（u272）', () => {
-    it('孤儿行删掉；房还在的行原样不动', () => {
+    it('孤儿行删掉；房还在的行原样不动', async () => {
         const first = openTestStore(file);
         rollbackTablePrefix(first.db);
         const insert = first.db.prepare('INSERT INTO entity_items (entity_id, item, at) VALUES (?,?,?)');
@@ -1404,7 +1404,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
      * 用户 2026-12-16 定的三条：裸 UUIDv7 / 全量重写历史引用 / bot-global 与软删孤儿也换新 id。
      * 这里把库摆回 114 之前（去掉 domain_id 列、抹掉记账），种一批「旧形态」数据，重开库让它跑。
      */
-    it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', () => {
+    it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', async () => {
         const first = openStore(file);
         first.saveProject({ id: 'proj:p1', name: 'p1', workspace: null, createdAt: 1 });
         first.saveTask({
@@ -1548,7 +1548,7 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
 });
 
 describe('115-target-recipients：Item.target.members → recipients（2026-12-16）', () => {
-    it('旧键改名、数组原样；两键都在以 recipients 为准；正文不动；再开不重做', () => {
+    it('旧键改名、数组原样；两键都在以 recipients 为准；正文不动；再开不重做', async () => {
         const first = openTestStore(file);
         // 摆回 115 之前：老表名（116 逆操作）+ 抹掉记账，种两条带旧键的 item
         rollbackTablePrefix(first.db);
@@ -1582,7 +1582,7 @@ describe('115-target-recipients：Item.target.members → recipients（2026-12-1
 });
 
 describe('131 agent-history-rename / 132 drop-requirements-legacy（批 15 u42/u43）', () => {
-    it('新库：历史检索表与索引是 agent_history_*、旧名不在；留档表 task_requirements_legacy 已删', () => {
+    it('新库：历史检索表与索引是 agent_history_*、旧名不在；留档表 task_requirements_legacy 已删', async () => {
         const store = openTestStore(file);
         try {
             const names = tableNames(store);
@@ -1608,7 +1608,7 @@ describe('131 agent-history-rename / 132 drop-requirements-legacy（批 15 u42/u
         }
     });
 
-    it('老库重放：带数据改名（关系行保留）、旧索引名换新；留档表 DROP 掉', () => {
+    it('老库重放：带数据改名（关系行保留）、旧索引名换新；留档表 DROP 掉', async () => {
         const first = openTestStore(file);
         try {
             // 种一条关系行（改名后要还在）

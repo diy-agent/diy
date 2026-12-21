@@ -40,7 +40,7 @@ function seed(): { store: ReturnType<typeof openTestStore>; chatId: string } {
 }
 
 describe('historyRawMessages', () => {
-    it('按轮取原文：字符串 content 原样，数组 content 铺成 pretty JSON', () => {
+    it('按轮取原文：字符串 content 原样，数组 content 铺成 pretty JSON', async () => {
         const { store, chatId } = seed();
         const result = historyRawMessages(store.db, { id: chatId, turns: 3 });
         expect(result.turns).toEqual([1, 2]);
@@ -55,7 +55,7 @@ describe('historyRawMessages', () => {
         store.db.close();
     });
 
-    it('includeRetired 打开时连已折叠旧行也返回，并带 retired 标记', () => {
+    it('includeRetired 打开时连已折叠旧行也返回，并带 retired 标记', async () => {
         const { store, chatId } = seed();
         const result = historyRawMessages(store.db, { id: chatId, turns: 3, includeRetired: true });
         expect(result.rows).toHaveLength(4);
@@ -63,7 +63,7 @@ describe('historyRawMessages', () => {
         store.db.close();
     });
 
-    it('turns 限制只取最近几轮；turnFrom / turnTo 区间也可用', () => {
+    it('turns 限制只取最近几轮；turnFrom / turnTo 区间也可用', async () => {
         const { store, chatId } = seed();
         expect(historyRawMessages(store.db, { id: chatId, turns: 1 }).turns).toEqual([2]);
         expect(historyRawMessages(store.db, { id: chatId, turnFrom: 1, turnTo: 1 }).turns).toEqual([1]);

@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 
 describe('endOpenTurnSpans', () => {
-    it('T1 被砍断的轮：收尾后 turn 落盘，并标明「不是正常结束」（partial + interrupted）', () => {
+    it('T1 被砍断的轮：收尾后 turn 落盘，并标明「不是正常结束」（partial + interrupted）', async () => {
         const span = startTurnSpan({ turnId: 'turn-cut-1', botId: 'bot-1', chatId: 'chat-1' });
         // 故意不 end：模拟 SIGTERM 打断一轮
         expect(span.isRecording()).toBe(true);
@@ -53,7 +53,7 @@ describe('endOpenTurnSpans', () => {
         expect(turn.attributes['diy2.turn.partial']).toBe(true);
     });
 
-    it('T2 已正常结束的轮不算救回来的（返回 0，且不会重复落盘）', () => {
+    it('T2 已正常结束的轮不算救回来的（返回 0，且不会重复落盘）', async () => {
         const span = startTurnSpan({ turnId: 'turn-done-1', botId: 'bot-1' });
         span.end();
         expect(spans.getFinishedSpans()).toHaveLength(1);
@@ -63,7 +63,7 @@ describe('endOpenTurnSpans', () => {
         expect(spans.getFinishedSpans()[0]!.attributes['diy2.turn.interrupted']).toBeUndefined();
     });
 
-    it('T3 收两次：只落一条、第二次返回 0', () => {
+    it('T3 收两次：只落一条、第二次返回 0', async () => {
         startTurnSpan({ turnId: 'turn-cut-2', botId: 'bot-1' });
         expect(endOpenTurnSpans('shutdown')).toBe(1);
         expect(endOpenTurnSpans('shutdown')).toBe(0);

@@ -200,7 +200,7 @@ describe('createSafeBot：安全模式（内存）bot', () => {
 });
 
 describe('safeBotAvailability：只看模型配置（不碰库）', () => {
-    it('没有数据根 / 没有 defaultModel 时给出原因', () => {
+    it('没有数据根 / 没有 defaultModel 时给出原因', async () => {
         const noHome = safeBotAvailability({});
         expect(noHome.available).toBe(false);
         expect(noHome.reason).toBeDefined();

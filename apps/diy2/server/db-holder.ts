@@ -60,22 +60,22 @@ export function dbHoldersOf(dbPath: string, selfPid: number): DbHolder[] {
  * 用 `busy_timeout = 0` 的空事务探（立刻返回，绝不在启动路径上等 5 秒），
  * 探完恢复 5000 —— 探测不该改变后续行为。
  */
-export function probeWriteLock(
+export async function probeWriteLock(
     db: { exec(sql: string): unknown },
     dbPath: string,
     selfPid = process.pid,
-): { held: boolean; holders: DbHolder[] } {
+): Promise<{ held: boolean; holders: DbHolder[] }> {
     const holders = dbHoldersOf(dbPath, selfPid);
     try {
-        db.exec('PRAGMA busy_timeout = 0');
-        db.exec('BEGIN IMMEDIATE');
-        db.exec('COMMIT');
+        await db.exec('PRAGMA busy_timeout = 0');
+        await db.exec('BEGIN IMMEDIATE');
+        await db.exec('COMMIT');
         return { held: false, holders };
     } catch {
         return { held: true, holders };
     } finally {
         try {
-            db.exec('PRAGMA busy_timeout = 5000');
+            await db.exec('PRAGMA busy_timeout = 5000');
         } catch {
             // 连接已坏就没什么可恢复的（后面的查询会自己抛）
         }

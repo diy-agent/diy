@@ -76,7 +76,7 @@ function itemOf(id: string): Record<string, unknown> | undefined {
 }
 
 describe('notify-into-items 迁移', () => {
-    it('按 messageId 把 notify 写进对应 item', () => {
+    it('按 messageId 把 notify 写进对应 item', async () => {
         seed();
         expect(migration).toBeDefined();
         if (migration === undefined) return;
@@ -88,7 +88,7 @@ describe('notify-into-items 迁移', () => {
         expect(migration.done(rt)).toBe(true);
     });
 
-    it('幂等：再跑一次不重复写、也不会覆盖已有值', () => {
+    it('幂等：再跑一次不重复写、也不会覆盖已有值', async () => {
         seed();
         const rt = runtime();
         migration?.up(rt);
@@ -99,7 +99,7 @@ describe('notify-into-items 迁移', () => {
         expect(itemOf('u-1')?.['notify']).toEqual({ kind: 'requirements', text: '账本新增：x' });
     });
 
-    it('没有对应 item 的条目跳过，不报错也不写', () => {
+    it('没有对应 item 的条目跳过，不报错也不写', async () => {
         seed();
         const rt = runtime();
         expect(() => migration?.up(rt)).not.toThrow();

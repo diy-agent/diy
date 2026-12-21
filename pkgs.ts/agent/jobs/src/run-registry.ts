@@ -1251,7 +1251,8 @@ export class RunRegistry {
             // 通知是插话，不是取全文：字节上限单独一份（`NOTIFY_TAIL_BYTES`），别跟着工具预算涨
             const notify = jobDoneNotify(info, tailOf(await this.readLogTail(info.logPath), 20, NOTIFY_TAIL_BYTES), 20);
             // 宿主说 false = 没人接（房间已删 / 成员已退）：落成 `delivered:false`，界面据此标出来
-            info.delivered = this.notifier({ taskUri, text: notify.text ?? '', notify, run: { ...info } }) !== false;
+            // 宿主可异步（u11：房间通知要写异步 store）—— await 对同步返回值也成立
+            info.delivered = (await this.notifier({ taskUri, text: notify.text ?? '', notify, run: { ...info } })) !== false;
             if (!info.delivered) console.warn('[run] 结束通知无人接收', info.id, taskUri);
         } catch (e) {
             // 观测不许把业务炸掉：通知失败只留痕

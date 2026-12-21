@@ -29,14 +29,14 @@ function batch(id: string, status: BatchFacts['status'], requirements: string[])
 }
 
 describe('batches / requirements 上下文文本', () => {
-    it('空账本 → 两节都缺席（empty，text 为空串）', () => {
+    it('空账本 → 两节都缺席（empty，text 为空串）', async () => {
         const out = batchesContextText({ requirements: [], batches: [] });
         expect(out).toEqual({ text: '', chars: 0, mode: 'empty', poolLines: 0 });
         expect(requirementsSummaryValue({ requirements: [], batches: [] })).toBeUndefined();
         expect(batchesContextValue({ requirements: [], batches: [] })).toBeUndefined();
     });
 
-    it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos / memo', () => {
+    it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos / memo', async () => {
         const src = {
             requirements: [requirement('u1', 'open'), requirement('u2', 'done')],
             batches: [batch('1', 'active', ['u1', 'u2']), batch('2', 'closed', [])],
@@ -62,7 +62,7 @@ describe('batches / requirements 上下文文本', () => {
         expect(requirementsSummaryValue(src)).toEqual({ counts: { open: 1, done: 1, closed: 0 } });
     });
 
-    it('准备批（prep）也进上下文（可多条）', () => {
+    it('准备批（prep）也进上下文（可多条）', async () => {
         const src = { requirements: [requirement('u1')], batches: [batch('1', 'prep', ['u1']), batch('2', 'prep', [])] };
         const value = batchesContextValue(src);
         expect(Object.keys(value ?? {})).toEqual(['1', '2']);

@@ -29,7 +29,7 @@ const EXPECTED: Record<DeliveryPhase, Partial<Record<DeliveryEvent, DeliveryPhas
 };
 
 describe('投递状态图', () => {
-    it('合法转移：每条都走到期望的下一状态', () => {
+    it('合法转移：每条都走到期望的下一状态', async () => {
         for (const phase of PHASES) {
             for (const event of EVENTS) {
                 const want = EXPECTED[phase][event];
@@ -39,7 +39,7 @@ describe('投递状态图', () => {
         }
     });
 
-    it('非法转移一律抛错，不静默吞（终态没有出路）', () => {
+    it('非法转移一律抛错，不静默吞（终态没有出路）', async () => {
         for (const phase of PHASES) {
             for (const event of EVENTS) {
                 if (EXPECTED[phase][event] !== undefined) continue;
@@ -49,7 +49,7 @@ describe('投递状态图', () => {
         }
     });
 
-    it('终态不可再变：delivered / failed / cancelled 都没有合法事件', () => {
+    it('终态不可再变：delivered / failed / cancelled 都没有合法事件', async () => {
         for (const phase of ['delivered', 'failed', 'cancelled'] as DeliveryPhase[]) {
             expect(isTerminal(phase)).toBe(true);
             expect(EVENTS.filter((event) => canTransition(phase, event))).toEqual([]);
@@ -58,14 +58,14 @@ describe('投递状态图', () => {
         expect(isTerminal('working')).toBe(false);
     });
 
-    it('steer 插不进本轮 → requeue 回 pending，不是失败（用户 2026-11-28 裁定）', () => {
+    it('steer 插不进本轮 → requeue 回 pending，不是失败（用户 2026-11-28 裁定）', async () => {
         expect(transition('working', 'requeue')).toBe('pending');
         // 而且只有 working 能 requeue：pending 本来就在队列里，delivered/cancelled 不该复活
         expect(canTransition('pending', 'requeue')).toBe(false);
         expect(canTransition('delivered', 'requeue')).toBe(false);
     });
 
-    it('用户看到只有四档：pending 与 working 都算「发送中」', () => {
+    it('用户看到只有四档：pending 与 working 都算「发送中」', async () => {
         expect(deliveryViewOf('pending')).toBe('sending');
         expect(deliveryViewOf('working')).toBe('sending');
         expect(deliveryViewOf('delivered')).toBe('succeeded');
@@ -74,7 +74,7 @@ describe('投递状态图', () => {
         expect(Object.keys(DELIVERY_VIEW_TEXT).sort()).toEqual(['cancelled', 'failed', 'sending', 'succeeded']);
     });
 
-    it('用户「取消」与「失败」是两个不同的终态（取消不该报警）', () => {
+    it('用户「取消」与「失败」是两个不同的终态（取消不该报警）', async () => {
         expect(transition('working', 'cancel')).toBe('cancelled');
         expect(transition('working', 'fail')).toBe('failed');
         expect(deliveryViewOf('cancelled')).not.toBe(deliveryViewOf('failed'));

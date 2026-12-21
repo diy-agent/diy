@@ -23,7 +23,7 @@ const chatItem = (id: string, text: string, at = 1) => ({
 });
 
 describe('来源引用 entry_seq（迁移 123）', () => {
-    it('写入：消息行 seq 同步落 deliveries / units / artifacts；来源引语按 seq 取', () => {
+    it('写入：消息行 seq 同步落 deliveries / units / artifacts；来源引语按 seq 取', async () => {
         const store = openTestStore(':memory:');
         try {
             store.saveChat({
@@ -66,7 +66,7 @@ describe('来源引用 entry_seq（迁移 123）', () => {
         }
     });
 
-    it('同 id 两条消息：按 seq 取到的是各自那条（不按重复的 item.id 串）', () => {
+    it('同 id 两条消息：按 seq 取到的是各自那条（不按重复的 item.id 串）', async () => {
         const store = openTestStore(':memory:');
         try {
             for (const id of ['task:x', 'task:y']) {
@@ -95,7 +95,7 @@ describe('来源引用 entry_seq（迁移 123）', () => {
         }
     });
 
-    it('回填：同房优先；跨房只有唯一匹配才填，不唯一留 NULL', () => {
+    it('回填：同房优先；跨房只有唯一匹配才填，不唯一留 NULL', async () => {
         const db = new DatabaseSync(':memory:');
         db.exec(`
             CREATE TABLE chat_entries (seq INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT, item_id TEXT);

@@ -151,7 +151,8 @@ export interface BotBrief {
 
 /** 工具看到的门面（会话已把「我是谁」绑好了：工具不需要、也不该知道自己的 botId） */
 export interface BotPoster {
-    list(): readonly BotBrief[];
+    /** u11 起宿主可能给异步实现（store 在独立进程）；工具 execute 会 await 它 */
+    list(): readonly BotBrief[] | Promise<readonly BotBrief[]>;
     post(input: {
         toBotId: string;
         text: string;
@@ -206,7 +207,8 @@ export type LoopReportOutcome = { ok: true; round: number; left: number } | { ok
 
 /** 宿主回调：loop_report 受理（在工具 execute 里同步算 policy.next + 落下一轮投递） */
 export interface LoopReportHost {
-    report(input: LoopReportInput): LoopReportOutcome;
+    /** u11 起宿主可能给异步实现（store 在独立进程）；工具 execute 会 await 它 */
+    report(input: LoopReportInput): LoopReportOutcome | Promise<LoopReportOutcome>;
 }
 
 // ── 后台作业 / 技能 / 挂载（job / skill / mount*）────────────────

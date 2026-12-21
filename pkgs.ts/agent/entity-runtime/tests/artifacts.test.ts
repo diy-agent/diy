@@ -32,46 +32,46 @@ function requirement(taskId: string, id: string, parent: string | null, status: 
 }
 
 describe('detectArtifacts', () => {
-    it('带端口的本地地址认成服务，路径与 query 原样保留', () => {
+    it('带端口的本地地址认成服务，路径与 query 原样保留', async () => {
         const found = detectArtifacts('开好了：http://127.0.0.1:58062/chat/01a20ae7?x=1 你看下');
         expect(found).toEqual([{ kind: 'service', url: 'http://127.0.0.1:58062/chat/01a20ae7?x=1' }]);
     });
 
-    it('仓库相对路径的文档认成文档（这是「分支一删就失效」的那类）', () => {
+    it('仓库相对路径的文档认成文档（这是「分支一删就失效」的那类）', async () => {
         const found = detectArtifacts('阶段文档在 docs/plans/2026-11-28-bot-session-domain.html');
         expect(found).toEqual([{ kind: 'doc', url: 'docs/plans/2026-11-28-bot-session-domain.html' }]);
     });
 
-    it('PR / commit 认成证据（「它落成什么了」要能点）', () => {
+    it('PR / commit 认成证据（「它落成什么了」要能点）', async () => {
         const found = detectArtifacts('已经提了 https://github.com/diy-agent/diy/pull/655 等评审');
         expect(found).toEqual([{ kind: 'evidence', url: 'https://github.com/diy-agent/diy/pull/655' }]);
     });
 
-    it('截图 / PDF 分开认（界面按种类分组）', () => {
+    it('截图 / PDF 分开认（界面按种类分组）', async () => {
         const found = detectArtifacts('看 http://127.0.0.1:5192/a.png 和 http://127.0.0.1:5192/b.pdf');
         expect(found.map((item) => item.kind)).toEqual(['image', 'report']);
     });
 
-    it('同一地址只说一次（正文里重复出现不重复记）', () => {
+    it('同一地址只说一次（正文里重复出现不重复记）', async () => {
         const found = detectArtifacts('http://127.0.0.1:5192 然后 http://127.0.0.1:5192 又一次');
         expect(found).toHaveLength(1);
     });
 
-    it('句尾标点不算地址的一部分（否则点开 404）', () => {
+    it('句尾标点不算地址的一部分（否则点开 404）', async () => {
         const found = detectArtifacts('看这个 http://127.0.0.1:8428/vmui/。');
         expect(found[0]?.url).toBe('http://127.0.0.1:8428/vmui/');
     });
 });
 
 describe('artifactLabel', () => {
-    it('服务给 host + path，文档给文件名（左栏一行放得下）', () => {
+    it('服务给 host + path，文档给文件名（左栏一行放得下）', async () => {
         expect(artifactLabel('service', 'http://127.0.0.1:58062/chat/x')).toBe('127.0.0.1:58062/chat/x');
         expect(artifactLabel('doc', 'docs/plans/2026-11-28-doc-lifecycle.md')).toBe('2026-11-28-doc-lifecycle.md');
     });
 });
 
 describe('落库 + 归属', () => {
-    it('落消息时自动认产物，按**任务级**记（单条焦点退役后不再猜归属）', () => {
+    it('落消息时自动认产物，按**任务级**记（单条焦点退役后不再猜归属）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-a'));
         store.saveRequirement(requirement('task-a', 'goal-1', null));
@@ -97,7 +97,7 @@ describe('落库 + 归属', () => {
         expect(rows[0]?.requirementId).toBe('');
     });
 
-    it('外置条目（没有 result，只有 output.preview）也能认产物', () => {
+    it('外置条目（没有 result，只有 output.preview）也能认产物', async () => {
         // 2026-11-30 起 >120 字的工具结果直接外置，条目里没有 result ——
         // 不拿 preview 兑底的话，`lab` 打印的地址就再也不会被认成产物。
         const store = openTestStore(':memory:');
@@ -129,7 +129,7 @@ describe('落库 + 归属', () => {
         expect(rows.map((row) => row.url)).toEqual(['http://127.0.0.1:58062/chat/x']);
     });
 
-    it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条需求）', () => {
+    it('没有当前批 / 焦点时也照记 —— 归到任务级（不再假装知道它属于哪条需求）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-b'));
         store.appendItem('task-b', {
@@ -151,7 +151,7 @@ describe('落库 + 归属', () => {
         expect(rows[0]?.requirementId).toBe('');
     });
 
-    it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', () => {
+    it('同一地址再来一次不新增行，归属也不被后来的空归属覆盖', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-c'));
         const item = (id: string, at: number) =>
@@ -172,7 +172,7 @@ describe('落库 + 归属', () => {
         expect(store.listArtifacts('task-c')).toHaveLength(1);
     });
 
-    it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', () => {
+    it('按需求查时**不**附上任务级（任务级只在任务概览出现一次）', async () => {
         // 2026-11-29 用户报：每个 goal 的详情里都有一样的产物 —— 因为按需求查时把
         // 房间级（requirement_id = ''）的那些也带上了。共用 ≠ 复制。
         const store = openTestStore(':memory:');
@@ -211,7 +211,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
         return store;
     };
 
-    it('attach：可指定归属与种类，同地址再来一次就地更新（不新增行）', () => {
+    it('attach：可指定归属与种类，同地址再来一次就地更新（不新增行）', async () => {
         const store = setup();
         const first = store.attachArtifact('task-e', {
             url: 'http://127.0.0.1:7000/lab',
@@ -228,7 +228,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
         expect(rows[0]?.label).toBe('demo lab');
     });
 
-    it('update：换地址后旧地址不再存在，新地址顶着同样的归属', () => {
+    it('update：换地址后旧地址不再存在，新地址顶着同样的归属', async () => {
         const store = setup();
         store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/', requirementId: 'goal-1' });
         expect(
@@ -243,7 +243,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
         ).toBe(false);
     });
 
-    it('update status=gone：记录还在，只是标成失效（能查历史）', () => {
+    it('update status=gone：记录还在，只是标成失效（能查历史）', async () => {
         const store = setup();
         store.attachArtifact('task-e', { url: 'http://127.0.0.1:7000/x' });
         store.updateArtifact('task-e', { url: 'http://127.0.0.1:7000/x', status: 'gone' });
@@ -252,7 +252,7 @@ describe('显式维护（artifact 工具的三个动作）', () => {
         expect(rows[0]?.status).toBe('gone');
     });
 
-    it('drop：认错了才删，删完 => 空', () => {
+    it('drop：认错了才删，删完 => 空', async () => {
         const store = setup();
         store.attachArtifact('task-e', { url: 'docs/plans/wrong.md' });
         expect(store.dropArtifact('task-e', 'docs/plans/wrong.md')).toBe(true);
@@ -290,7 +290,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         expect(out.error).toContain('没有地址');
     });
 
-    it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', () => {
+    it('title / 归属标题：写进去能读出来，读时 join 出需求标题与状态', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-g'));
         store.saveRequirement(requirement('task-g', 'goal-1', null));
@@ -309,7 +309,7 @@ describe('work_artifact（工作产物：模型的那条出口）', () => {
         expect(row?.requirementStatus).toBe('open');
     });
 
-    it('update 只改 title 时不动地址与归属', () => {
+    it('update 只改 title 时不动地址与归属', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(task('task-h'));
         store.attachArtifact('task-h', { url: 'http://127.0.0.1:7000/', requirementId: '', label: 'lab' });

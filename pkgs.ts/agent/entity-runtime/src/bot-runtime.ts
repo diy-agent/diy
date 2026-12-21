@@ -80,7 +80,8 @@ import {
     toolsFingerprintOf,
     type Compactor,
 } from '@diy-agent/agent';
-import { ASK_DRAFT_PREFIX, type CoreStore, type Store } from './db';
+import { ASK_DRAFT_PREFIX, type BatchRecord, type CoreStore, type JournalEntry, type RequirementRecord } from './db';
+import type { AsyncCoreStore, AsyncStore } from './async-store';
 import { sourceOf } from '@diy-agent/agent';
 import { effectiveModelKeyOf, effectiveVisionModelKeyOf, modelHome, parseModelKey } from '@diy-agent/model-runtime';
 import { captureCase } from '@diy-agent/agent/case-capture';
@@ -270,8 +271,8 @@ export interface BotRuntimeDeps {
     pricing: ModelPricing;
     /** provider 策略表（实例注入；组合根 `builtinProviderStrategies()` / 自建一份） */
     providerStrategies: ProviderStrategies;
-    /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用 */
-    store: CoreStore;
+    /** 2026-12-14（#73）：核心逻辑只要 `CoreStore`（31 个方法）—— 域相关的用不上，也不该用（u11 起是异步门面） */
+    store: AsyncCoreStore;
     /**
      * 工具装配：由装配方提供（apps/diy2 传 `buildChatTools`）。**核心不 import tools 的实现**
      * —— 要把「具体有哪些工具」换成另一套（stub / 别的产品），只换这个函数。
@@ -283,9 +284,9 @@ export interface BotRuntimeDeps {
      * 核心逻辑（会话 / 对话循环 / 投递）禁止用这个 —— 它存在的意义就是把这个
      * 「核心要做域的事」的事实收在一处，将来工具变插件时删的就是它。
      */
-    domainStore: Store;
-    /** 全局 bot 身份表（可变化） */
-    bots: () => Bot[];
+    domainStore: AsyncStore;
+    /** 全局 bot 身份表（可变化；u11 起可以返回 Promise，BotRuntime 在 async 入口刷新进缓存） */
+    bots: () => Bot[] | Promise<Bot[]>;
     /** 房间事件出口；传输层在这里挂 SSE / rpc 推送 */
     emit: (event: ChatEvent) => void;
     /** 测试注入：假的模型运行 */
@@ -490,7 +491,7 @@ export function chatToolsHint(input: {
  * 续跑」每轮都要判一次 —— 预读只发生在启动 / 恢复，`resumeUsage` 只查表（取走即删）。
  */
 export class BotRuntime {
-    private readonly log: TimelineLog;
+    private log!: TimelineLog;
     /**
      * 这个 bot 的会话上下文（2026-12-13，u269 批 2：一房一 bot 之后恒一条）。
      * `key` = 成员的 botId。
@@ -554,10 +555,29 @@ export class BotRuntime {
     private readonly turnOfTool = new Map<string, string>();
     /** 已落库的 item id（流式更新会重复发同一条） */
     private readonly persisted = new Set<string>();
+    /**
+     * 事件驱动的落库 / 结论操作串行链（u11：store 是异步门面，而事件回调是同步的）。
+     * 写在同一进程 inline 时本来同步；isolated 时靠这条链保序，`say` 等它落完再返回。
+     */
+    private eventChain: Promise<void> = Promise.resolve();
+    private chainEvent(label: string, op: () => Promise<unknown> | unknown): void {
+        this.eventChain = this.eventChain
+            .then(async () => {
+                await op();
+            })
+            .catch((error: unknown) => {
+            console.warn(`[chat:${this.id}] ${label}:`, error);
+        });
+    }
     /** 提问闸门：模型需要用户做决定时把卡片推到界面上（不阻塞本轮） */
-    private readonly gate: AskGate;
+    private gate!: AskGate;
     /** 用户的身份（回答提问时那条消息的作者） */
     private readonly human: Author;
+    /** bot 身份表缓存（deps.bots 可能异步）：在 init / refreshIdentities / update / say 等异步入口刷新 */
+    private botsCache: Bot[] = [];
+    private async refreshBots(): Promise<void> {
+        this.botsCache = await this.deps.bots();
+    }
     /**
      * 每个成员一份上下文会话：provider 值共享，但 cursor（模型已经看过哪棵树）各自推进。
      * 一个成员没被 @ 时只 ingest、不 step；等它下一次跑，增量会一次补齐。
@@ -599,7 +619,7 @@ export class BotRuntime {
     /** 可挂载上下文资源（u15）：namespace:key 注册表 + 当前挂载集；持久化在 `<home>/mounts/<房间>.json` */
     readonly mounts: MountLayer;
 
-    constructor(private readonly deps: BotRuntimeDeps) {
+    private constructor(private readonly deps: BotRuntimeDeps) {
         // 字段初始化早于参数属性赋值 ⇒ 只能放构造里（放字段上会读到 undefined 的 deps）
         this.output =
             deps.home === undefined
@@ -638,18 +658,42 @@ export class BotRuntime {
                 skillsRoot: deps.skillsRoot ?? join(homedir(), '.agents'),
             });
         }
+        this.human = deps.human ?? { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
+    }
+
+    /**
+     * 建一个房间运行期（u11）：async 初始化（从库里恢复日志 / 提问 / 会话 / 残轮）在 `init` 里跑完。
+     *
+     * 为什么不用 constructor：u11 起 store 是异步门面（inline / isolated），构造里的读库都要 await。
+     */
+    static async create(deps: BotRuntimeDeps): Promise<BotRuntime> {
+        const runtime = new BotRuntime(deps);
+        await runtime.init();
+        return runtime;
+    }
+
+    private async init(): Promise<void> {
+        // 序号起点在构造时一并预取：`ensureInit` 在同步路径（newTurn / nextOrder）里被调，不能等库
+        const max = await this.deps.store.maxOrderTurnOf(this.id);
+        this.order = Math.max(this.order, max.order);
+        this.turnSeq = Math.max(this.turnSeq, max.turn);
+        this.initialized = true;
+        await this.refreshBots();
         // 公共日志从库里恢复（append-only，seq 接着走）
-        this.log = new TimelineLog(this.deps.store.chatEntries(this.id));
+        this.log = new TimelineLog(await this.deps.store.chatEntries(this.id));
         this.gate = new AskGate({
             request: (request) => {
                 // 先落库再广播：进程在广播后、用户回答前挂掉，重启还能把卡片捞回来
-                this.deps.store.putAsk({
-                    askId: request.askId,
-                    entityId: this.id,
-                    at: request.at,
-                    request,
-                    state: 'pending',
-                });
+                // （不 await：同步推卡片；inline 当场落库，isolated 按 IPC 发出顺序排）
+                void Promise.resolve(
+                    this.deps.store.putAsk({
+                        askId: request.askId,
+                        entityId: this.id,
+                        at: request.at,
+                        request,
+                        state: 'pending',
+                    }),
+                ).catch((error: unknown) => console.warn(`[chat:${this.id}] putAsk 失败:`, error));
                 this.deps.emit({ kind: 'ask', request });
             },
             settle: (request, result, owner) => this.settleAsk(request, result, owner),
@@ -658,7 +702,7 @@ export class BotRuntime {
         });
         // 待答的提问从库里恢复（ask 不阻塞，内存状态扛不住重启）
         this.gate.restore(
-            this.deps.store.asksOf(this.id).map((record) => ({
+            (await this.deps.store.asksOf(this.id)).map((record) => ({
                 request: record.request,
                 state: record.state,
                 ...(record.answer === undefined ? {} : { answer: record.answer }),
@@ -667,11 +711,10 @@ export class BotRuntime {
                 ...(record.settledAt === undefined ? {} : { settledAt: record.settledAt }),
             })),
         );
-        this.human = this.deps.human ?? { id: 'human:我', name: '我', color: '#9ca3af', role: 'human' };
         // 这个 bot 的 session 一开始就建好：上下文、统计、恢复都不需要等第一条消息
         const own = this.bot();
-        if (own !== undefined) this.sessionOf(own);
-        this.reportOpenTurns();
+        if (own !== undefined) await this.sessionOf(own);
+        await this.reportOpenTurns();
     }
 
     /**
@@ -690,7 +733,7 @@ export class BotRuntime {
      * **不产条目**，于是这条 notice 永远是那一轮的最后一条轮级事实，bot 被永久误标成中断。
      * 所以：还挂着待重放投递的轮，一句都不报、标记也不销。
      */
-    private reportOpenTurns(): void {
+    private async reportOpenTurns(): Promise<void> {
         /*
          * **先查有没有残轮，再决定要不要读 journal**（2026-12-08 启动慢的主因之一）。
          *
@@ -702,14 +745,14 @@ export class BotRuntime {
          *
          * 顺序换过来之后语义不变：有残轮时照样先预读再处理；没残轮时一次 SQL 就返回。
          */
-        const opens = this.deps.store.openTurns(this.id);
+        const opens = await this.deps.store.openTurns(this.id);
         if (opens.length === 0) return;
         // 有残轮了才付这笔钱：把「未闭合轮已花掉的量」接进内存表，供续跑时 `resumeUsage` 查
         // （不预读的话，续跑一轮要重读 27MB 的会话文件）。
-        this.primeResumeSpend();
+        await this.primeResumeSpend();
         // botId → 他名下会被续跑的 turnId（turnId 是房间级的，@all 时必须按 bot 分开认）
         const replaying = new Map<string, Set<string>>();
-        for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+        for (const delivery of await this.deps.store.pendingDeliveries(this.id)) {
             if (delivery.turnId === undefined) continue;
             const turns = replaying.get(delivery.botId) ?? new Set<string>();
             turns.add(delivery.turnId);
@@ -719,7 +762,7 @@ export class BotRuntime {
             const bot = this.botWithId(open.botId);
             // 成员已经不在这个房间里（被移出）：没有可归属的事实，直接销标记
             if (bot === undefined) {
-                this.deps.store.closeTurn(this.id, open.botId);
+                await this.deps.store.closeTurn(this.id, open.botId);
                 continue;
             }
             if (replaying.get(open.botId)?.has(open.turnId) === true) {
@@ -727,10 +770,10 @@ export class BotRuntime {
                 // 万一续跑没成（投递重放失败 → state 变 failed），它就不在 pending 里了，
                 // 下次启动会走下面那条正经分支 —— 真中断不会漏报，只是晚一个启动周期。
                 // 顺手把**上次启动已经报错落到磁盘**的那条撤掉（自愈旧误报）。
-                this.deps.store.deleteInterruptedFacts(this.id, open.turnId, open.botId);
+                await this.deps.store.deleteInterruptedFacts(this.id, open.turnId, open.botId);
                 continue;
             }
-            this.settleOpenTurn(bot, open);
+            await this.settleOpenTurn(bot, open);
         }
     }
 
@@ -745,11 +788,12 @@ export class BotRuntime {
      * 又读 `turns.started_at`（续跑收尾覆盖成新时刻），同一张卡上位置与时间互相打架。
      * 旧轮收口、续跑开新轮之后，每段自成一条，位置与时间同源。
      */
-    private settleOpenTurn(bot: Bot, open: ReturnType<CoreStore['openTurns']>[number]): void {
+    private async settleOpenTurn(bot: Bot, open: ReturnType<CoreStore['openTurns']>[number]): Promise<void> {
         const order = this.nextOrder();
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${open.at.toString(36)}-${order}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order,
             turn: open.turn,
             turnId: open.turnId,
@@ -776,7 +820,7 @@ export class BotRuntime {
                 botId: open.botId,
             },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         // 这一轮**已经花掉的量**给回一条结算行：journal 里每步一条 `usage`，恢复时求和
         // （`JournalSnapshot.openTurnUsage`）。不补的话，崩溃 / 中断的轮在花费统计里
         // 等于免费 —— 用户 2026-12-08 报的「出错后没有花费」就是这个形状。
@@ -785,7 +829,7 @@ export class BotRuntime {
         const spend = this.resumeSpend.get(bot.id);
         if (spend !== undefined) this.resumeSpend.delete(bot.id);
         if (spend !== undefined) {
-            this.deps.store.saveSettlement(this.id, {
+            await this.deps.store.saveSettlement(this.id, {
                 botId: open.botId,
                 turnId: open.turnId,
                 turn: open.turn,
@@ -801,7 +845,7 @@ export class BotRuntime {
                 },
             });
         }
-        this.deps.store.closeTurn(this.id, open.botId);
+        await this.deps.store.closeTurn(this.id, open.botId);
     }
 
     /**
@@ -810,11 +854,11 @@ export class BotRuntime {
      * 只跑在构造 / 恢复那一下：`journal.load()` 要重放整个会话文件（实测有 27MB 的），
      * 不能变成每轮一次的代价。
      */
-    private primeResumeSpend(): void {
+    private async primeResumeSpend(): Promise<void> {
         this.resumeSpend.clear();
         const own = this.bot();
         if (own === undefined) return;
-        const spend = this.deps.store.sessionJournal(own.id).load()?.openTurnUsage;
+        const spend = (await this.deps.store.sessionJournal(own.id).load())?.openTurnUsage;
         if (spend !== undefined) this.resumeSpend.set(own.id, spend);
     }
 
@@ -834,7 +878,7 @@ export class BotRuntime {
      */
     bot(): Bot | undefined {
         /* **不能拿 `this.id` 顶替**：`bots` 行按 bot id 存，取的是会话的 botId */
-        const identity = this.deps.bots().find((item) => item.id === this.deps.spec.botId);
+        const identity = this.botsCache.find((item) => item.id === this.deps.spec.botId);
         return identity === undefined ? undefined : this.inChat(identity);
     }
 
@@ -874,15 +918,15 @@ export class BotRuntime {
     }
 
     /** 自己的快照（含排队数，一次库查）—— 一房一 bot 之后没有「全体成员」这回事 */
-    snapshot(): BotSnapshot & { queued: number } {
+    async snapshot(): Promise<BotSnapshot & { queued: number }> {
         const key = this.botKey;
-        const queued = this.queuedByBot();
+        const queued = await this.queuedByBot();
         return { ...this.snapshotOf(key), queued: queued.get(key) ?? 0 };
     }
 
     /** 单元素包装，留给还没改的调用方（批 2 连同调用点一起删） */
-    snapshots(): Array<BotSnapshot & { queued: number }> {
-        return [this.snapshot()];
+    async snapshots(): Promise<Array<BotSnapshot & { queued: number }>> {
+        return [await this.snapshot()];
     }
 
     busy(): boolean {
@@ -902,21 +946,21 @@ export class BotRuntime {
 
     // ── 时间线 ─────────────────────────────────────────────────
 
-    items(afterSeq: number): Item[] {
+    async items(afterSeq: number): Promise<Item[]> {
         return this.deps.store.itemsOf(this.id, afterSeq);
     }
 
     /** 最后 n 条（时间线顺序）—— 展示层默认只要这一截，见 `Store.lastItemsOf` */
-    lastItems(n: number): Item[] {
+    async lastItems(n: number): Promise<Item[]> {
         return this.deps.store.lastItemsOf(this.id, n);
     }
 
     /** 条目总数（分页提示用） */
-    countItems(): number {
+    async countItems(): Promise<number> {
         return this.deps.store.countItemsOf(this.id);
     }
 
-    deliveries(): Delivery[] {
+    async deliveries(): Promise<Delivery[]> {
         return this.deps.store.listDeliveries(this.id);
     }
 
@@ -1002,6 +1046,7 @@ export class BotRuntime {
             throw new Error('text or attachments required');
         }
 
+        await this.refreshBots();
         const own = this.bot();
         if (own === undefined) throw new Error('chat has no bot');
         // 列表形态留给下面「收件人循环」的既有形状（一个对话只有这一个 bot）
@@ -1009,7 +1054,7 @@ export class BotRuntime {
 
         // 先把这个 bot 的 session 建好（新建的会回放日志），再追加这条公共条目，
         // 否则它会把同一条消息收两遍（日志 + steering）
-        this.sessionOf(own);
+        await this.sessionOf(own);
 
         // 谁被这条叫醒，先算出来：`route()` 只读正文里的 @ 与成员表（无副作用），
         // 而条目上的 `target.recipients` 必须落**那一刻的解析结果** —— 成员会变，事后重算等于改历史。
@@ -1030,7 +1075,7 @@ export class BotRuntime {
             this.loopMode === 'loop' &&
             !this.loops.has(own.id) &&
             this.deps.loopPolicies?.[this.loopPolicyId] !== undefined &&
-            this.deps.store.chatStatusOf(this.id) === 'active'
+            (await this.deps.store.chatStatusOf(this.id)) === 'active'
         ) {
             const started = await this.startLoop(own.id, this.loopPolicyId, text, {
                 text,
@@ -1061,9 +1106,10 @@ export class BotRuntime {
         // 没人被叫醒时条目也得有个归属：给第一个成员开一个（不投递给任何人）；调用方给了 turn 就用它
         const turn = input.turn ?? turnOfRecipient.get(recipients[0]?.id ?? '') ?? this.newTurn(participants[0]!.id);
         const now = this.deps.now?.() ?? Date.now();
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const item: Item = {
             id: `u-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: turn.turn,
             turnId: turn.turnId,
@@ -1092,7 +1138,7 @@ export class BotRuntime {
             // 进 `chat:` 段，模型会把「账本新增了一条需求」读成「用户叫我加一条需求」。
             ...(input.notify === undefined ? {} : { notify: input.notify }),
         };
-        const saved = this.deps.store.appendItem(this.id, item);
+        const saved = await this.deps.store.appendItem(this.id, item);
         this.deps.emit({ kind: 'item', item: saved });
 
         const entry = this.appendEntry(
@@ -1125,7 +1171,7 @@ export class BotRuntime {
         // 空名单 ＝ 所有人都走 ingest（下面那条循环），谁也不被 post 叫醒。
         const recipientIds = new Set(saved.target?.recipients ?? []);
         for (const bot of participants) {
-            if (!recipientIds.has(bot.id)) this.sessionOf(bot).ingest(entry);
+            if (!recipientIds.has(bot.id)) (await this.sessionOf(bot)).ingest(entry);
         }
 
         // 投递用上面**已经算好**的那份 turn（一个收件人一个轮），不在这里再算一次 ——
@@ -1134,7 +1180,7 @@ export class BotRuntime {
             if (!recipientIds.has(bot.id)) continue;
             const own = turnOfRecipient.get(bot.id) ?? turn;
             // 入队信息一起落库：崩溃后靠它重新投递
-            const delivery = this.deps.store.setDelivery({
+            const delivery = await this.deps.store.setDelivery({
                 chatId: this.id,
                 messageId: saved.id,
                 botId: bot.id,
@@ -1158,7 +1204,7 @@ export class BotRuntime {
                     // 盖章：这一轮是这个成员被**这条消息**叫醒的（requirement_upsert 靠它记来源）
                     this.turnSources.set(bot.id, saved.id);
                     try {
-                        await this.sessionOf(bot).post({
+                        await (await this.sessionOf(bot)).post({
                             messageId: saved.id,
                             text,
                             /*
@@ -1186,6 +1232,8 @@ export class BotRuntime {
             return saved;
         }
         await posts;
+        // 本轮收尾的落库 / 结论（turn.end 驱动）也在链上：等它落完再返回，调用方看到的就是完整结果
+        await this.eventChain;
         return saved;
     }
 
@@ -1254,7 +1302,7 @@ export class BotRuntime {
     private async recoverOnce(): Promise<void> {
         // 续跑要用的「崩溃前已花」随重启那一刻的 journal 重算一次：构造早于崩溃写入时
         // （同一个进程里多次 recover / 测试直接造现场）光靠构造时的快照会拿到空值。
-        this.primeResumeSpend();
+        await this.primeResumeSpend();
         /*
          * 房间自己的生命周期（2026-12-03）：paused / stopped 的房间**不续跑**。
          *
@@ -1263,10 +1311,10 @@ export class BotRuntime {
          * 不收口的话：重启时会把没投完的消息重投一遍，于是「已暂停」的工作流又跑起一轮，
          * 严重的还会把下一步的指令当真执行（用户 2026-12-03 报的就是这个担忧）。
          */
-        const lifecycle = this.deps.store.chatStatusOf(this.id);
+        const lifecycle = await this.deps.store.chatStatusOf(this.id);
         if (lifecycle !== 'active') {
-            for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
-                this.deps.store.setDelivery({
+            for (const delivery of await this.deps.store.pendingDeliveries(this.id)) {
+                await this.deps.store.setDelivery({
                     chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
@@ -1283,15 +1331,15 @@ export class BotRuntime {
          * 一条一条开会让同一个回答被切成好几个轮次（页脚、步数、花费全碎）。
          */
         const resumed = new Map<string, Turn>();
-        for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+        for (const delivery of await this.deps.store.pendingDeliveries(this.id)) {
             /*
              * 逐条看「要投给谁、它停没停」，而不只看房间（按目标 bot 甄别，u57）。
              * 2026-12-16（#11）：状态在 bots 行上、按 `domain_id` 查 —— 房内那个 bot 就是本房
              * （一房一 bot），所以传本房 id；`delivery.botId` 是脱钩后的 bot id，不能拿去比 domain_id。
              */
-            const targetState = this.deps.store.chatStatusOf(this.id);
+            const targetState = await this.deps.store.chatStatusOf(this.id);
             if (targetState !== 'active') {
-                this.deps.store.setDelivery({
+                await this.deps.store.setDelivery({
                     chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
@@ -1303,7 +1351,7 @@ export class BotRuntime {
             if (bot === undefined) {
                 // 成员被删了：这条投递**没人可投**。以前这里是 `continue` —— 既不投也不标，
                 // 于是它永远停在 pending，房间的「排队 N」永不消失（2026-11-28 核出）。
-                this.deps.store.setDelivery({
+                await this.deps.store.setDelivery({
                     chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
@@ -1315,19 +1363,19 @@ export class BotRuntime {
             // 投递仍是 pending。checkpoint 里的 closedTurnId 说明这一轮已经跑完 —— 直接收口，
             // 绝不再拿同一句重跑一遍（否则时间线会出现第二个回答）。
             if (delivery.turnId !== undefined) {
-                const closed = this.deps.store.sessionJournal(bot.id).load()?.closedTurnId;
+                const closed = (await this.deps.store.sessionJournal(bot.id).load())?.closedTurnId;
                 if (closed === delivery.turnId) {
                     // 轮已经收尾：只把投递收口 + 销掉「开了没收尾」标记。
                     // turn_settlements 可能没来得及写，但至少别留下一个永远「未收尾」的轮。
                     // 状态用 `delivered`（旧模型这里是 `done + note='turn-closed'`，
                     // 2026-11-28 起状态自己说结局，没有 note 这一维了）。
-                    this.deps.store.setDelivery({
+                    await this.deps.store.setDelivery({
                         chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
                         state: 'delivered',
                     });
-                    this.deps.store.closeTurn(this.id, delivery.botId);
+                    await this.deps.store.closeTurn(this.id, delivery.botId);
                     continue;
                 }
             }
@@ -1335,9 +1383,9 @@ export class BotRuntime {
             // 拿到后写回，下次就不必再查。
             let text = delivery.text;
             if (text === undefined) {
-                text = this.deps.store.textOf(this.id, delivery.messageId);
+                text = await this.deps.store.textOf(this.id, delivery.messageId);
                 if (text !== undefined) {
-                    this.deps.store.setDelivery({
+                    await this.deps.store.setDelivery({
                         chatId: this.id,
                         messageId: delivery.messageId,
                         botId: delivery.botId,
@@ -1351,7 +1399,7 @@ export class BotRuntime {
             }
             if (text === undefined) {
                 // 正文真的没了（被剪 / 被删）→ 无从投递，标「发送失败」而不是「done + note」
-                this.deps.store.setDelivery({
+                await this.deps.store.setDelivery({
                     chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
@@ -1370,20 +1418,20 @@ export class BotRuntime {
              */
             let turn: Turn | undefined;
             if (delivery.turn !== undefined) {
-                const open = this.deps.store
-                    .openTurns(this.id)
-                    .find((candidate) => candidate.botId === delivery.botId && candidate.turnId === delivery.turnId);
+                const open = (await this.deps.store.openTurns(this.id)).find(
+                    (candidate) => candidate.botId === delivery.botId && candidate.turnId === delivery.turnId,
+                );
                 if (open !== undefined) {
                     // `working` = 已经开跑过（claim 后落的库），它有真产出要收口；
                     // `pending` = 还在排队就崩了，那一轮从没开始，只销标记、不编造一条「没跑完」。
-                    if (delivery.state === 'working') this.settleOpenTurn(bot, open);
-                    else this.deps.store.closeTurn(this.id, delivery.botId);
+                    if (delivery.state === 'working') await this.settleOpenTurn(bot, open);
+                    else await this.deps.store.closeTurn(this.id, delivery.botId);
                 }
                 const fresh = resumed.get(bot.id) ?? this.newTurn(bot.id);
                 resumed.set(bot.id, fresh);
                 turn = fresh;
                 // 投递自己也换成新轮：不换的话下次崩溃恢复又拿旧 turnId 去判「续跑」（无限续）。
-                this.deps.store.setDelivery({
+                await this.deps.store.setDelivery({
                     chatId: this.id,
                     messageId: delivery.messageId,
                     botId: delivery.botId,
@@ -1398,9 +1446,9 @@ export class BotRuntime {
             // step_next / loop 排的下一轮不是 say：它们的条目是 `type:'notice'`（`data.kind` =
             // `step-next` / `loop`），不在公共日志里（`chatEntries` 只认 `type:'chat'`）。
             // 重投时按 notice 原文还原 `notify` 形状，否则模型会把 instruction 当成一条普通 chat 人话。
-            let notify = entry === undefined ? this.stepNextNotifyOf(delivery.messageId) : undefined;
+            let notify = entry === undefined ? await this.stepNextNotifyOf(delivery.messageId) : undefined;
             if (entry === undefined && notify === undefined) {
-                const item = this.deps.store.itemOf(this.id, delivery.messageId);
+                const item = await this.deps.store.itemOf(this.id, delivery.messageId);
                 const snap = item?.type === 'notice' && item.data.kind === 'loop' ? item.data.loop : undefined;
                 if (
                     item?.type === 'notice' &&
@@ -1451,7 +1499,7 @@ export class BotRuntime {
     ): Promise<void> {
         try {
             this.turnSources.set(bot.id, delivery.messageId);
-            await this.sessionOf(bot).post({
+            await (await this.sessionOf(bot)).post({
                 messageId: delivery.messageId,
                 text,
                 // 发言人 / 来源 / 事件类型全部从公共条目上取（投递行只存正文）：
@@ -1480,23 +1528,23 @@ export class BotRuntime {
      *
      * 落在 bot 上而不是 chat 上：领域就是 bot，这一摊停没停是它自己的事。
      */
-    pause(): void {
+    async pause(): Promise<void> {
         this.cancel();
-        this.deps.store.setChatStatus(this.id, 'paused');
+        await this.deps.store.setChatStatus(this.id, 'paused');
     }
 
     /** 继续：状态回 active（停下的那一轮不会自己重来，排队中的投递在下次被叫起时照常走） */
-    resume(): void {
-        this.deps.store.setChatStatus(this.id, 'active');
+    async resume(): Promise<void> {
+        await this.deps.store.setChatStatus(this.id, 'active');
     }
 
     /**
      * **停止**：取消在跑的那一轮并把状态记成 `stopped`（重启也不再自动续跑，与 `paused` 同效，
      * 语义差别只在于「人打算不再要它了」—— 恢复要显式 `resume`）。
      */
-    halt(): void {
+    async halt(): Promise<void> {
         this.cancel();
-        this.deps.store.setChatStatus(this.id, 'stopped');
+        await this.deps.store.setChatStatus(this.id, 'stopped');
     }
 
     /**
@@ -1530,8 +1578,8 @@ export class BotRuntime {
      * 副本。两份真源一旦错拍（事件发了但回调没跑完、或刷新时机不同），界面就会
      * 「在跑却写排队中」（2026-11-26 报过）。现在只有 session 自己说那句话。
      */
-    runningBots(): string[] {
-        return this.snapshot().running ? [this.botKey] : [];
+    async runningBots(): Promise<string[]> {
+        return (await this.snapshot()).running ? [this.botKey] : [];
     }
 
     /**
@@ -1555,9 +1603,9 @@ export class BotRuntime {
      * 3 条时界面报「2 条排队」（那 2 条正在跑）。状态收到三个之后这条启发式不需要了：
      * `pending` 就是「还没轮到」，`working` 就是「正在处理」，一一对应。
      */
-    queuedByBot(): Map<string, number> {
+    async queuedByBot(): Promise<Map<string, number>> {
         const counts = new Map<string, number>();
-        for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+        for (const delivery of await this.deps.store.pendingDeliveries(this.id)) {
             if (delivery.state !== 'pending') continue;
             counts.set(delivery.botId, (counts.get(delivery.botId) ?? 0) + 1);
         }
@@ -1569,8 +1617,8 @@ export class BotRuntime {
      *
      * 直接读 session 的 `currentTurn` —— 不再拿 `turnStarts` 那份副本去筛。
      */
-    runningTurns(): Array<{ botId: string; turnId: string; startedAt: number }> {
-        const turn = this.snapshot().turn;
+    async runningTurns(): Promise<Array<{ botId: string; turnId: string; startedAt: number }>> {
+        const turn = (await this.snapshot()).turn;
         return turn === undefined ? [] : [{ botId: this.botKey, ...turn }];
     }
 
@@ -1580,7 +1628,7 @@ export class BotRuntime {
      * 与 `runningTurns` 分工：那个回答「现在谁在跑、什么时候开始的」，
      * 这个回答「跑过的每一轮花了多久 / 多少 token / 几步」—— 刷新后结算行靠它。
      */
-    turnSettlements(): ReturnType<typeof this.deps.store.turnSettlements> {
+    async turnSettlements(): Promise<Awaited<ReturnType<CoreStore['turnSettlements']>>> {
         return this.deps.store.turnSettlements(this.id);
     }
 
@@ -1622,17 +1670,21 @@ export class BotRuntime {
      * 他会说话 ⇒ 走 steering 在下一个 step 边界注入；已经说完 ⇒ 这条消息开新的一轮。
      */
     private settleAsk(request: AskRequest, result: AskResult, owner?: string): void {
-        // 先落库（待答 → 已答/已撤）：重启后卡片仍能带着「已选」或「已失效」回来
-        this.deps.store.putAsk({
+        // 先落库（待答 → 已答/已撤）：重启后卡片仍能带着「已选」或「已失效」回来。
+        // 不 await：这是同步出口（AskGate.answer / cancel 同步返回），inline 下调用当场落盘，
+        // isolated 下 IPC 请求按发出顺序排。
+        void Promise.resolve(
+            this.deps.store.putAsk({
             askId: request.askId,
             entityId: this.id,
             at: request.at,
             request,
             state: result.answer === undefined ? (result.expired === true ? 'expired' : 'cancelled') : 'answered',
             ...(result.answer === undefined ? {} : { answer: result.answer }),
-            ...(result.reason === undefined ? {} : { reason: result.reason }),
-            settledAt: Date.now(),
-        });
+                ...(result.reason === undefined ? {} : { reason: result.reason }),
+                settledAt: Date.now(),
+            }),
+        ).catch((error: unknown) => console.warn(`[chat:${this.id}] putAsk 失败:`, error));
         /*
          * 不再 `pruneAsks`（2026-12-09，u233 第 4 步）：事件流是 append-only，
          * 删了历史提问就再也派生不出来。旧的「只留最近 50 条已收尾」改成**读时截断**
@@ -1642,7 +1694,9 @@ export class BotRuntime {
         // 答上来 / 被撤回 / 被新提问挤掉 / 房间关了，都走这里：卡片从此只读或不再显示，
         // 留着草稿只会让侧栏的 ? 为一个不存在的提问常亮（docs/drafts-design.md §12）。
         // 只删自己这一条 field：同一房间的发言框草稿不许受牵连。
-        this.deps.store.deleteDraft(this.id, `${ASK_DRAFT_PREFIX}${request.askId}`);
+        void Promise.resolve(this.deps.store.deleteDraft(this.id, `${ASK_DRAFT_PREFIX}${request.askId}`)).catch(
+            (error: unknown) => console.warn(`[chat:${this.id}] deleteDraft 失败:`, error),
+        );
         this.deps.emit({
             kind: 'ask.answered',
             askId: request.askId,
@@ -1733,13 +1787,14 @@ export class BotRuntime {
          * 与压缩的区别：压缩是「折叠 + 让 bot 去找回状态」，清零是「当没发生过」。
          */
         if (options.reset === true) {
-            const dropped = this.sessionOf(bot).resetContext();
-            this.resetContextSegment(botId, { kind: 'reset' });
+            const dropped = await (await this.sessionOf(bot)).resetContext();
+            await this.resetContextSegment(botId, { kind: 'reset' });
             const now = this.deps.now?.() ?? Date.now();
             const turn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
+            const seq = (await this.deps.store.seqOf(this.id)) + 1;
             const item: Item = {
                 id: `n-${now.toString(36)}-${this.order + 1}`,
-                seq: this.deps.store.seqOf(this.id) + 1,
+                seq,
                 order: this.nextOrder(),
                 turn: turn.turn,
                 turnId: turn.turnId,
@@ -1757,7 +1812,7 @@ export class BotRuntime {
                     kind: 'compact-reset',
                 },
             };
-            this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, item) });
+            this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, item) });
             return { requestId };
         }
         // 缺省 = 系统设置里的「默认保留轮次」（与自动压缩同一份设置）；没传就用它
@@ -1779,7 +1834,7 @@ export class BotRuntime {
             // 先压：不生成摘要时没必要为了一次折叠再发一次「带原历史」的请求
             let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
             try {
-                event = await this.sessionOf(bot).forceCompact({ keepTurns, noSummary: true });
+                event = await (await this.sessionOf(bot)).forceCompact({ keepTurns, noSummary: true });
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error);
                 throw new Error(`压缩执行失败：${message}`);
@@ -1787,9 +1842,10 @@ export class BotRuntime {
             if (event === null) {
                 const noneTurn = this.currentTurnOf.get(botId) ?? this.newTurn(botId);
                 const now = this.deps.now?.() ?? Date.now();
+                const seq = (await this.deps.store.seqOf(this.id)) + 1;
                 const none: Item = {
                     id: `n-${now.toString(36)}-${this.order + 1}`,
-                    seq: this.deps.store.seqOf(this.id) + 1,
+                    seq,
                     order: this.nextOrder(),
                     turn: noneTurn.turn,
                     turnId: noneTurn.turnId,
@@ -1801,21 +1857,22 @@ export class BotRuntime {
                     target: { how: 'explicit', recipients: [] },
                     data: { text: '没有可压缩的内容（历史都在保留轮内，或本来就不长）', kind: 'compact-none' },
                 };
-                this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, none) });
+                this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, none) });
                 // 没压成就不叫醒：这一轮没有要它做的事
                 return { requestId };
             }
             const turn = this.newTurn(botId);
-            this.appendCompactResult(botId, event, keepTurns, turn);
+            await this.appendCompactResult(botId, event, keepTurns, turn);
             const instruction = selfcheckInstruction(keepTurns, event.dropped, 'manual', this.id);
-            const notice = this.appendCompactNotice({
+            const notice = await this.appendCompactNotice({
                 botId,
                 turn,
                 text: instruction,
                 compact: { kind: 'request', requestId, keepTurns, summarize: false },
             });
             // 投递失败必须出声（同 notifyJobDone 的教训：裸 void 会把失败吞成零日志）
-            void this.sessionOf(bot)
+            const engine = await this.sessionOf(bot);
+            void engine
                 .post({
                     messageId: notice.id,
                     turn,
@@ -1832,13 +1889,14 @@ export class BotRuntime {
         // 摘要开：维持「先叫醒 bot、它写检查点再调工具折叠」的旧时序
         const instruction = compactInstruction(keepTurns);
         const turn = this.newTurn(botId);
-        const notice = this.appendCompactNotice({
+        const notice = await this.appendCompactNotice({
             botId,
             turn,
             text: instruction,
             compact: { kind: 'request', requestId, keepTurns },
         });
-        void this.sessionOf(bot)
+        const engine = await this.sessionOf(bot);
+        void engine
             .post({
                 messageId: notice.id,
                 turn,
@@ -1853,16 +1911,17 @@ export class BotRuntime {
     }
 
     /** 落一条压缩指令 / 自查指令的 keep 定向消息（同一形状，只有 text/compact 不同） */
-    private appendCompactNotice(input: {
+    private async appendCompactNotice(input: {
         botId: string;
         turn: Turn;
         text: string;
         compact: Extract<CompactNotice, { kind: 'request' }>;
-    }): Item {
+    }): Promise<Item> {
         const now = this.deps.now?.() ?? Date.now();
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: input.turn.turn,
             turnId: input.turn.turnId,
@@ -1875,12 +1934,17 @@ export class BotRuntime {
             target: { how: 'explicit', recipients: [input.botId], reason: 'owner' },
             data: { text: input.text, kind: 'compact-request', botId: input.botId, compact: input.compact },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         return notice;
     }
 
     /** 落一张压缩结论卡（摘要 / 无摘要两种模式共用；界面把它嵌回所属轮次的 trace 里） */
-    private appendCompactResult(botId: string, event: CompactEvent, keepTurns: number, turn: Turn): Item {
+    private async appendCompactResult(
+        botId: string,
+        event: CompactEvent,
+        keepTurns: number,
+        turn: Turn,
+    ): Promise<Item> {
         const at = Date.now();
         const summaryChars = event.summary?.length ?? 0;
         const text =
@@ -1888,9 +1952,10 @@ export class BotRuntime {
             `（${event.before.entries} → ${event.after.entries} 条 / ` +
             `${event.before.chars} → ${event.after.chars} 字符）` +
             (event.summarized ? `，摘要 ${summaryChars} 字` : '，未生成摘要');
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${at.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: turn.turn,
             turnId: turn.turnId,
@@ -1923,7 +1988,7 @@ export class BotRuntime {
                 },
             },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         return notice;
     }
 
@@ -1944,7 +2009,7 @@ export class BotRuntime {
                     DEFAULT_BUDGET.keepTurns;
                 let event: Awaited<ReturnType<TurnEngine['forceCompact']>>;
                 try {
-                    event = await this.sessionOf(bot).forceCompact({
+                    event = await (await this.sessionOf(bot)).forceCompact({
                         keepTurns: keep,
                         // 不传 summary = 「摘要」开关关着：只折叠，不生成摘要（不调 LLM）
                         ...(summary === undefined ? { noSummary: true } : { providedSummary: summary }),
@@ -1959,7 +2024,7 @@ export class BotRuntime {
                     return { ok: false, reason: '没有可压缩的内容（历史都在保留轮内，或本来就不长）' };
                 }
                 const turn = this.turnFor(botId);
-                this.appendCompactResult(botId, event, keep, turn);
+                await this.appendCompactResult(botId, event, keep, turn);
                 return {
                     ok: true,
                     dropped: event.dropped,
@@ -1981,14 +2046,17 @@ export class BotRuntime {
     async forceCompactFor(botId: string, options: CompactOptions = {}): Promise<CompactEvent | null> {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
-        return this.sessionOf(bot).forceCompact(options);
+        return (await this.sessionOf(bot)).forceCompact(options);
     }
 
     /** 压缩对比预测（只读）：不压缩下一请求 vs 当前压缩选项整体（核算时不单独拆摘要） */
-    compactEstimate(botId: string, options: { keepTurns?: number; summarize?: boolean } = {}): CompactEstimate {
+    async compactEstimate(
+        botId: string,
+        options: { keepTurns?: number; summarize?: boolean } = {},
+    ): Promise<CompactEstimate> {
         const bot = this.botWithId(botId);
         if (bot === undefined) throw new Error('bot not in chat');
-        return this.sessionOf(bot).compactEstimate(options);
+        return (await this.sessionOf(bot)).compactEstimate(options);
     }
 
     /** 调试 / 测试：某个成员当前的上下文快照 */
@@ -2026,8 +2094,9 @@ export class BotRuntime {
     async nextRequestEstimate(options: NextRequestEstimateOptions = {}): Promise<NextRequestEstimate> {
         const bot = this.bot();
         if (bot === undefined) throw new Error('房间没有 bot');
-        const engine = this.sessionOf(bot);
-        const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
+        const engine = await this.sessionOf(bot);
+        const context = this.deps.cwd === undefined ? null : await this.contextSessionOf(bot);
+        if (context !== null && options.includeDelta !== false) await this.refreshContextData();
         const peeked = context === null || options.includeDelta === false ? null : context.preview();
         const deltaText = peeked === null || peeked.delta === null ? '' : peeked.user;
         const draftText = options.draftText?.trim() ?? '';
@@ -2076,10 +2145,10 @@ export class BotRuntime {
      * 成员名单刷新（2026-12-13，u269 批 1）：一房一 bot 之后名单恒为一个，
      * 所以这里只剩「写回 spec + 让会话换身份」——不再有「谁离开要清 session / 提问」那串。
      */
-    syncBot(botId: string): void {
+    async syncBot(botId: string): Promise<void> {
         this.deps.spec.botId = botId;
-        this.deps.store.saveChat(this.deps.spec);
-        this.refreshIdentities();
+        await this.deps.store.saveChat(this.deps.spec);
+        await this.refreshIdentities();
     }
 
     /**
@@ -2088,7 +2157,8 @@ export class BotRuntime {
      * 与 `setMembers` 分工：那个管「谁在房间里」，这个管「这些人还是不是原来那个他」。
      * 不推的话，角色页改完人格，房间要重启才生效 —— 而用户刚看到「已保存」。
      */
-    refreshIdentities(): void {
+    async refreshIdentities(): Promise<void> {
+        await this.refreshBots();
         const own = this.bot();
         if (own !== undefined) this.engineOf(own.id)?.setIdentity(own);
     }
@@ -2105,7 +2175,7 @@ export class BotRuntime {
      * 所有房间，跟着某一间房改名字就等于把别的房里的助手一起改了。反过来说，任务标题
      * 和助手名字现在是两个独立概念 —— 这也是角色页存在的意义。
      */
-    update(patch: { data?: Record<string, unknown> }): void {
+    async update(patch: { data?: Record<string, unknown> }): Promise<void> {
         if (patch.data !== undefined) {
             for (const [key, value] of Object.entries(patch.data)) {
                 if (value === null) delete this.deps.spec.data[key];
@@ -2113,17 +2183,19 @@ export class BotRuntime {
             }
         }
         // 改名 / 改 data 都要落库，否则重启后回到旧值
-        this.deps.store.saveChat(this.deps.spec);
+        await this.deps.store.saveChat(this.deps.spec);
+        await this.refreshBots();
     }
 
     // ── 内部 ───────────────────────────────────────────────────
 
-    /** 只在"谁在说话"真的变了时广播 */
+    /** 只在"谁在说话"真的变了时广播（读引擎内存态，不查库：在同步事件里被调） */
     private syncRunning(): void {
-        const key = this.runningBots().join(',');
+        const list = this.snapshotOf(this.botKey).running ? [this.botKey] : [];
+        const key = list.join(',');
         if (key === this.lastRunningKey) return;
         this.lastRunningKey = key;
-        this.deps.emit({ kind: 'running', botIds: this.runningBots() });
+        this.deps.emit({ kind: 'running', botIds: list });
     }
 
     /**
@@ -2246,7 +2318,7 @@ export class BotRuntime {
                       // 视觉模型：全局 visionModel 优先，否则当前 image-capable 模型。
                       // 两者都没有 ⇒ 不注册 read_image（不是注册后再报错）。
                       ...(() => {
-                          const bot = this.deps.bots().find((item) => item.id === botId);
+                          const bot = this.botsCache.find((item) => item.id === botId);
                           const modelKey = effectiveVisionModelKeyOf(effectiveModelKeyOf(bot?.modelKey ?? ''));
                           return modelKey === undefined
                               ? {}
@@ -2302,12 +2374,14 @@ export class BotRuntime {
      * 「有人发言」用 items 里最后一条 human 的时间比，而不是维护一个额外的水位 ——
      * 水位要在写路径上记得更新（多一个会忘的地方），而时间比较是幂等的。
      */
-    private requirementsRemindState(): RemindState {
+    private requirementsRemindStateOf(
+        requirements: readonly RequirementRecord[],
+        batches: readonly BatchRecord[],
+        lastHuman: number,
+    ): RemindState {
         // 只问一个时刻 —— 以前为了这个数字调 `itemsOf(chatId)` 把房间**全部**消息读出来
         // 再逐条 `JSON.parse`：真库实测启动装配 4 秒里 4.1 秒都花在这里（19 个有账本的
         // 房间 / 31082 条）。点查走 `items_chat_role` 覆盖索引，19 个房间合计 0.8ms。
-        const requirements = this.deps.store.listRequirements(this.id);
-        const batches = this.deps.store.listBatches(this.id);
         const unfinished = batches.filter((batch) => batch.status !== 'closed');
         if (requirements.length === 0 && unfinished.length === 0) {
             return { empty: true, humanSince: true, waiting: [], inProgress: [], openCount: 0 };
@@ -2319,7 +2393,6 @@ export class BotRuntime {
         const openCount = unfinished
             .filter((batch) => batch.status === 'in_progress')
             .reduce((count, batch) => count + batch.requirements.filter((id) => statusOf.get(id) === 'open').length, 0);
-        const lastHuman = this.deps.store.lastHumanChatAt(this.id);
         const lastRequirementAt = requirements.reduce(
             (max, requirement) => (requirement.updatedAt > max ? requirement.updatedAt : max),
             0,
@@ -2339,7 +2412,7 @@ export class BotRuntime {
      * 内容只放工具描述里没有的东西 —— 见 `chatToolsHint()` 头注。
      */
     private toolsHint(botId: string): Record<string, string> {
-        const bot = this.deps.bots().find((item) => item.id === botId);
+        const bot = this.botsCache.find((item) => item.id === botId);
         const out = chatToolsHint({
             chatType: this.deps.spec.type,
             remindMode: this.remindMode,
@@ -2411,15 +2484,11 @@ export class BotRuntime {
     }
 
     private ensureInit(): void {
-        if (this.initialized) return;
-        this.initialized = true;
         /*
-         * 只取两个**最大值**，不再把整房条目读进 JS 再循环（2026-12-11，u248）：
-         * 1.5 万条 / 每次造 actor 都要走一遍，实测是启动与切任务的主要开销之一。
+         * 序号起点（`maxOrderTurnOf` 的两个最大值）已在 `init()` 里异步预取（u11）：
+         * 本方法在同步路径（newTurn / nextOrder）上被调，不能再等库。
          */
-        const max = this.deps.store.maxOrderTurnOf(this.id);
-        this.order = Math.max(this.order, max.order);
-        this.turnSeq = Math.max(this.turnSeq, max.turn);
+        this.initialized = true;
     }
 
     /**
@@ -2430,11 +2499,25 @@ export class BotRuntime {
      * 上下文 `batches` + `requirements` 两节的事实源（2026-12-16 u21）：未完成批次 map + 条数汇总。
      * 工具与上下文走同一个入口（不另算一份）。
      */
+    private requirementsContextCache: RequirementsContextSource = { requirements: [], batches: [] };
+    /** 上下文 provider 是同步的（ContextSession 同步门面）：库读在每次 step / open / preview 前预取 */
+    private journalContextCache: readonly JournalEntry[] = [];
+    private requirementsHintCache: string | undefined;
+    private async refreshContextData(): Promise<void> {
+        this.journalContextCache = await this.deps.store.journalOf(this.id, 24);
+        if (this.deps.spec.type !== 'task') return;
+        const requirements = await this.deps.store.listRequirements(this.id);
+        const batches = await this.deps.store.listBatches(this.id);
+        const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
+        this.requirementsContextCache = { requirements, batches };
+        this.requirementsHintCache = envelopeHint(
+            this.remindMode,
+            this.requirementsRemindStateOf(requirements, batches, lastHuman),
+        );
+    }
+
     private requirementsContextSource(): RequirementsContextSource {
-        return {
-            requirements: this.deps.store.listRequirements(this.id),
-            batches: this.deps.store.listBatches(this.id),
-        };
+        return this.requirementsContextCache;
     }
 
     /**
@@ -2446,13 +2529,14 @@ export class BotRuntime {
      *
      * 某个成员的上下文会话；没有 cwd 的房间不建（与工具同判据）
      */
-    private contextSessionOf(bot: Bot): ContextSession {
+    private async contextSessionOf(bot: Bot): Promise<ContextSession> {
         const existing = this.contexts.get(bot.id);
         if (existing !== undefined) return existing;
         const cwd = this.deps.cwd;
         if (cwd === undefined) throw new Error('contextOf: 房间没有 cwd');
         const journal = this.deps.store.sessionJournal(bot.id);
-        const persisted = journal.loadContextState?.();
+        const persisted = await journal.loadContextState?.();
+        await this.refreshContextData();
         if (persisted?.toolsHash !== undefined) this.knownToolsHash.set(bot.id, persisted.toolsHash);
         if (persisted?.toolsDigest !== undefined) this.knownToolsDigest.set(bot.id, persisted.toolsDigest);
         if (persisted?.resets !== undefined) {
@@ -2476,7 +2560,7 @@ export class BotRuntime {
                   }),
             // 身份（人物名 + 行为指令）→ vars.identity（u28：从 system 顶层搬回模版节，现取）
             identity: () => {
-                const current = this.deps.bots().find((item) => item.id === bot.id);
+                const current = this.botsCache.find((item) => item.id === bot.id);
                 return current === undefined ? undefined : { name: current.name, persona: current.persona };
             },
             // 项目目录 / 专属目录（##213/214）：任务房取自己快照好的 data
@@ -2488,12 +2572,12 @@ export class BotRuntime {
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
             ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             mounts: this.mounts,
-            journal: () => this.deps.store.journalOf(this.id, 24),
+            journal: () => this.journalContextCache,
             ...(this.deps.spec.type === 'task'
                 ? {
                       requirements: () => this.requirementsContextSource(),
                       // B 档：账本空 / 上一轮有人发言时，在 requirements 节挂一行提醒
-                      requirementsHint: () => envelopeHint(this.remindMode, this.requirementsRemindState()),
+                      requirementsHint: () => this.requirementsHintCache,
                   }
                 : {}),
             members: () => {
@@ -2539,7 +2623,7 @@ export class BotRuntime {
                 this.pendingResetKind.set(bot.id, { kind: 'help-changed', detail: 'help 段变了（重启重建 system）' });
             }
         }
-        this.persistContextState(bot.id, ctx, false);
+        await this.persistContextState(bot.id, ctx, false);
         return ctx;
     }
 
@@ -2551,11 +2635,11 @@ export class BotRuntime {
     }
 
     /** 落盘会话级上下文快照（system 信封 + cursor + tools 指纹 + 呈现/换段语义）；`updateToolsHash` = 刚真发过一轮 */
-    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash: boolean): void {
+    private persistContextState(botId: string, ctx: ContextSession, updateToolsHash: boolean): Promise<void> {
         const snapshot = ctx.snapshot;
-        if (snapshot === null) return;
+        if (snapshot === null) return Promise.resolve();
         // 策略 all-in-first-user 下 system 为空，但 initialUser 有内容 —— 不应因此跳过落盘
-        if (ctx.system === '' && ctx.initialUser === null) return;
+        if (ctx.system === '' && ctx.initialUser === null) return Promise.resolve();
         if (updateToolsHash) {
             this.knownToolsHash.set(
                 botId,
@@ -2568,7 +2652,7 @@ export class BotRuntime {
         const toolsHash = this.knownToolsHash.get(botId);
         const toolsDigest = this.knownToolsDigest.get(botId);
         const resets = this.segmentResets.get(botId) ?? [];
-        this.deps.store.sessionJournal(botId).saveContextState?.({
+        const saved = this.deps.store.sessionJournal(botId).saveContextState?.({
             system: ctx.system,
             initialUser: ctx.initialUser,
             presentation: ctx.presentation,
@@ -2578,19 +2662,21 @@ export class BotRuntime {
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
             ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
         });
+        return Promise.resolve(saved);
     }
 
     /** 换段：压缩 / 不可控变更 / help 变 / 策略切换 / 清零 —— 唯一入口；记得语义（known reset） */
-    private resetContextSegment(
+    private async resetContextSegment(
         botId: string,
         reason: { kind: SegmentResetKind; detail?: string } = { kind: 'compact' },
-    ): void {
+    ): Promise<void> {
         const ctx = this.contexts.get(botId);
         if (ctx === undefined) return;
+        await this.refreshContextData();
         ctx.reset();
         ctx.open();
         this.pushSegmentReset(botId, reason);
-        this.persistContextState(botId, ctx, true);
+        await this.persistContextState(botId, ctx, true);
     }
 
     /** 只记一条换段语义（**不**动 ContextSession）—— 换段已由读侧自己完成时用 */
@@ -2616,7 +2702,7 @@ export class BotRuntime {
         if (list.some((r) => r.detail === 'legacy-unwrap')) return;
         this.pushSegmentReset(botId, { kind: 'reset', detail: 'legacy-unwrap' });
         const ctx = this.contexts.get(botId);
-        if (ctx !== undefined) this.persistContextState(botId, ctx, false);
+        if (ctx !== undefined) void this.persistContextState(botId, ctx, false);
     }
 
     /** tools 定义指纹变了 → 告诉 session（下一轮轮首自动压缩换段） */
@@ -2691,7 +2777,7 @@ export class BotRuntime {
     }
 
     /** 取/建某个成员的 session；新建时回放公共日志（后加入的成员也能读到此前结论） */
-    private sessionOf(bot: Bot): TurnEngine {
+    private async sessionOf(bot: Bot): Promise<TurnEngine> {
         let session = this.engineOf(bot.id);
         if (session !== undefined) {
             // 工具不是「构造那一刻的事实」（`run_code` 的 client 晚于 actor 就绪）：
@@ -2704,9 +2790,9 @@ export class BotRuntime {
 
         const journal = this.deps.store.sessionJournal(bot.id);
         // 唯一真源：`.jsonl` 增量日志（旧 `session_state` / `.json` 已在 openStore 时迁完并退役）。
-        const saved = journal.load();
+        const saved = await journal.load();
         if (saved !== undefined) this.turnSeq = Math.max(this.turnSeq, saved.turn);
-        const context = this.deps.cwd === undefined ? null : this.contextSessionOf(bot);
+        const context = this.deps.cwd === undefined ? null : await this.contextSessionOf(bot);
         const tools = this.toolsFor(bot.id);
         session = new TurnEngine({
             stallRetryBackoffMs: BASE_BACKOFF_MS,
@@ -2762,16 +2848,23 @@ export class BotRuntime {
                           return brk ? `${base}\n# chaos: undetected-prefix-break` : base;
                       },
                       initialUserContext: () => (this.contexts.get(bot.id) ?? context).initialUser,
-                      takeDelta: () => (this.contexts.get(bot.id) ?? context).step().user,
-                      commitDelta: () => {
+                      takeDelta: async () => {
+                          // 上下文 provider 是同步的：先把库读（日志 / 账本）刷新进缓存，再算这一步增量
+                          await this.refreshContextData();
+                          return (this.contexts.get(bot.id) ?? context).step().user;
+                      },
+                      commitDelta: async () => {
                           const ctx = this.contexts.get(bot.id) ?? context;
                           ctx.commit();
-                          this.persistContextState(bot.id, ctx, true);
+                          await this.persistContextState(bot.id, ctx, true);
                       },
-                      onSegmentReset: () => {
+                      onSegmentReset: async () => {
+                          // 先让事件链上排着的 compact 处理跑完（它也会换段、记 'compact'），
+                          // 再记本次真正的换段原因（uncontrolled-change / strategy-changed / tools-changed）
+                          await this.eventChain;
                           const pending = this.pendingResetKind.get(bot.id);
                           this.pendingResetKind.delete(bot.id);
-                          this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change' });
+                          await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change' });
                       },
                   }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),
@@ -2838,7 +2931,8 @@ export class BotRuntime {
                 this.deps.emit({ kind: 'item', item });
                 if ((item.status === 'done' || item.status === 'failed') && !this.persisted.has(item.id)) {
                     this.persisted.add(item.id);
-                    this.deps.store.appendItem(this.id, item);
+                    // 事件回调是同步的：交给串行链异步落库（顺序与事件一致）
+                    this.chainEvent(`条目落库失败 ${item.id}`, () => this.deps.store.appendItem(this.id, item));
                 }
                 return;
             }
@@ -2848,14 +2942,16 @@ export class BotRuntime {
                 return;
             }
             case 'delivery': {
-                const delivery = this.deps.store.setDelivery({
-                    chatId: this.id,
-                    messageId: event.messageId,
-                    botId: bot.id,
-                    state: event.state,
-                    ...(event.note === undefined ? {} : { note: event.note }),
+                this.chainEvent(`投递状态落库失败 ${event.messageId}`, async () => {
+                    const delivery = await this.deps.store.setDelivery({
+                        chatId: this.id,
+                        messageId: event.messageId,
+                        botId: bot.id,
+                        state: event.state,
+                        ...(event.note === undefined ? {} : { note: event.note }),
+                    });
+                    this.deps.emit({ kind: 'delivery', delivery });
                 });
-                this.deps.emit({ kind: 'delivery', delivery });
                 return;
             }
             case 'turn.start':
@@ -2869,12 +2965,14 @@ export class BotRuntime {
                 // 提问）；失效只靠用户作答/撤回、agent 自己 ask_cancel / 重问取代、容器关闭。
                 // 落一行「这一轮开了、还没收尾」：进程若在这里被杀，磁盘上就留得住这个事实
                 // （`completed` / `interrupted` 不产条目，靠 items 是看不出「开始过」的）。
-                this.deps.store.openTurn(this.id, {
-                    botId: bot.id,
-                    turn: event.turn.turn,
-                    turnId: event.turn.turnId,
-                    at: this.deps.now?.() ?? Date.now(),
-                });
+                this.chainEvent(`openTurn 失败 ${event.turn.turnId}`, () =>
+                    this.deps.store.openTurn(this.id, {
+                        botId: bot.id,
+                        turn: event.turn.turn,
+                        turnId: event.turn.turnId,
+                        at: this.deps.now?.() ?? Date.now(),
+                    }),
+                );
                 return;
             case 'usage':
                 // 一步的用量与金额：**只广播、不落库**（持久的那一份已经在 session 侧同步写进 journal）。
@@ -2917,17 +3015,36 @@ export class BotRuntime {
                 });
                 return;
             case 'turn.end': {
-                // loop：这一轮（带 loop 指令的那一轮）没被受理的 loop_report 就结束了 → 阻塞 / 有限重试。
-                // 判据是「这一轮是不是 loop 轮」（`result.loop`），不再比 loop 快照的 turnId ——
-                // 预分配 turn 被并进别的轮时 turnId 对不上，正是 loop 悬空的根因。
-                if (event.result.loop === true) this.settleLoopOnTurnEnd(bot.id, event.result);
-                this.loopReportedTurn.delete(bot.id);
-                // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
-                // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
-                //
-                // 起止时刻与用量一起带：结算行要写「耗时 + 结束于 + tokens」，而这三个数
-                // 只有运行侧知道（前端自己估会与消息头的开始时刻对不上）。
-                const { result } = event;
+                // 事件回调是同步的；后面的落库 / 发结论排进串行链（顺序保持）
+                this.chainEvent('turn.end 收尾失败', () => this.finishTurnEvent(bot, event));
+                return;
+            }
+            case 'compact':
+                this.chainEvent('compact 换段失败', () => this.handleCompactEvent(bot, event));
+                return;
+            case 'error':
+                this.deps.emit({ kind: 'error', message: event.message });
+                return;
+        }
+    }
+
+    /** `turn.end` 的落库 + 结论文切换（异步夹在事件回调里；顺序：结算 -> 销标记 -> 发结论） */
+    private async finishTurnEvent(
+        bot: Bot,
+        event: Extract<SessionEvent, { type: 'turn.end' }>,
+    ): Promise<void> {
+        // loop：这一轮（带 loop 指令的那一轮）没被受理的 loop_report 就结束了 → 阻塞 / 有限重试。
+        // 判据是「这一轮是不是 loop 轮」（`result.loop`），不再比 loop 快照的 turnId ——
+        // 预分配 turn 被并进别的轮时 turnId 对不上，正是 loop 悬空的根因。
+        if (event.result.loop === true) await this.settleLoopOnTurnEnd(bot.id, event.result);
+        this.loopReportedTurn.delete(bot.id);
+        {
+            // 「这一轮是怎么停的」广播给客户端（消息页脚 / 结算行用它）。放在落库/发结论之前：
+            // 页脚比快照早到一点没影响，但顺序上它属于这一轮自己的事实。
+            //
+            // 起止时刻与用量一起带：结算行要写「耗时 + 结束于 + tokens」，而这三个数
+            // 只有运行侧知道（前端自己估会与消息头的开始时刻对不上）。
+            const { result } = event;
                 const turnCalls = result.endReason.toolCalls;
                 this.deps.emit({
                     kind: 'turn.end',
@@ -2946,7 +3063,7 @@ export class BotRuntime {
                 // 历史轮次底下那条结算行（耗时 / tokens / 步数 / 工具次数）永远画不出来。
                 // `endedAt` 理论上一定有（session 在 finally 里补）；真没有就用现在 + 让
                 // `startedAt` 缺省 —— 宁可少一个数，不要拿假时刻冒充。
-                this.deps.store.saveSettlement(this.id, {
+                await this.deps.store.saveSettlement(this.id, {
                     botId: bot.id,
                     turnId: result.turnId,
                     turn: result.turn,
@@ -2964,39 +3081,39 @@ export class BotRuntime {
                     reason: result.endReason,
                 });
                 // 快照落了才算收尾：销掉「开了没收尾」的标记再发结论
-                this.deps.store.closeTurn(this.id, bot.id);
+                await this.deps.store.closeTurn(this.id, bot.id);
                 // 这一轮带着「中断」事实却跑到收尾了 = 那条事实是重启时的误报（重启后按原 turn 号
                 // 续跑，见 reportOpenTurns），而续跑完成不产条目 —— 不撤掉它就是这一轮的最后一条
                 // 轮级事实，bot 会被永久显示成「中断」。真中断的轮根本走不到这里（进程已死）。
                 // 靠 items_interrupted 部分索引，没误报的轮就是一次空查。
-                this.deps.store.deleteInterruptedFacts(this.id, event.result.turnId, bot.id);
-                this.publishConclusion(bot, event.result);
-                return;
+                await this.deps.store.deleteInterruptedFacts(this.id, event.result.turnId, bot.id);
+                await this.publishConclusion(bot, event.result);
             }
-            case 'compact':
-                // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
-                this.resetContextSegment(bot.id, {
-                    kind: 'compact',
-                    detail: `${event.event.origin}${event.event.dropped > 0 ? ` dropped=${String(event.event.dropped)}` : ''}`,
-                });
-                this.deps.onCompact?.(bot, event.event);
-                /*
-                 * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
-                 *
-                 * 以前自动压完只在「执行」面板留一行 span：历史被丢这件事在对话里完全看不见。
-                 * 手动那条走 compress 工具，它自己会落卡（`appendCompactResult`）——这里只在
-                 * `origin === 'auto'` 时补，不会重复。`dropped === 0` 的跳过不落卡。
-                 */
-                if (event.event.origin === 'auto' && event.event.dropped > 0) {
-                    this.appendCompactResult(bot.id, event.event, event.event.budget.keepTurns, {
-                        turn: event.event.turn,
-                        turnId: event.event.turnId,
-                    });
-                }
-                return;
-            case 'error':
-                this.deps.emit({ kind: 'error', message: event.message });
-                return;
+    }
+
+    /** `compact` 事件：换段（重建 system + cursor）+ 自动压缩结论卡 */
+    private async handleCompactEvent(
+        bot: Bot,
+        event: Extract<SessionEvent, { type: 'compact' }>,
+    ): Promise<void> {
+        // 压缩 = 换段：旧 system 快照与新折叠历史不再配套，重建当前全量 system + cursor
+        await this.resetContextSegment(bot.id, {
+            kind: 'compact',
+            detail: `${event.event.origin}${event.event.dropped > 0 ? ` dropped=${String(event.event.dropped)}` : ''}`,
+        });
+        this.deps.onCompact?.(bot, event.event);
+        /*
+         * 自动压缩（轮首水位 / 超窗自救）也落一张结论卡 —— 与手动同一条卡（2026-12-12 用户裁）。
+         *
+         * 以前自动压完只在「执行」面板留一行 span：历史被丢这件事在对话里完全看不见。
+         * 手动那条走 compress 工具，它自己会落卡（`appendCompactResult`）——这里只在
+         * `origin === 'auto'` 时补，不会重复。`dropped === 0` 的跳过不落卡。
+         */
+        if (event.event.origin === 'auto' && event.event.dropped > 0) {
+            await this.appendCompactResult(bot.id, event.event, event.event.budget.keepTurns, {
+                turn: event.event.turn,
+                turnId: event.event.turnId,
+            });
         }
     }
 
@@ -3007,15 +3124,16 @@ export class BotRuntime {
      * 崩溃恢复 / 重复发布不会积出两条（存量回填迁移也用同一个构造规则，见
      * `packages/migration` 的 `conclusion-items`）。
      */
-    private conclusionItem(
+    private async conclusionItem(
         bot: Bot,
         name: string,
         result: { turn: number; turnId: string; text: string },
         at: number,
-    ): Item {
+    ): Promise<Item> {
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         return {
             id: `c-${result.turnId}-${bot.id}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: result.turn,
             turnId: result.turnId,
@@ -3036,10 +3154,10 @@ export class BotRuntime {
      * 结论进公共日志，并复制给其他 session —— 不唤醒任何人。
      * 唯一例外：结论里显式 @ 了某个 bot（单人），那是点名。
      */
-    private publishConclusion(
+    private async publishConclusion(
         bot: Bot,
         result: { turn: number; turnId: string; text: string; failed: boolean; endReason: TurnEndReason },
-    ): void {
+    ): Promise<void> {
         // 只有真正说完的一轮才算"这个 bot 的公开立场"：半句被截断的、失败的、未知停下的话
         // 发进公共日志就是在房间里传播错误信息（判据在 end-reason.ts `publishable`）。
         if (result.failed || result.text === '' || !publishable(result.endReason)) return;
@@ -3063,7 +3181,7 @@ export class BotRuntime {
          */
         // 条目与 item 用**同一个时刻**（派生要能逐条对上，见 appendEntry 的说明）
         const at = this.deps.now?.() ?? Date.now();
-        this.deps.store.appendItem(this.id, this.conclusionItem(bot, name, result, at));
+        await this.deps.store.appendItem(this.id, await this.conclusionItem(bot, name, result, at));
 
         this.appendEntry(
             {
@@ -3087,14 +3205,15 @@ export class BotRuntime {
      * 账本据此把这条 run 记成「结局无人接」（盘上 `done.json` 里 `notified: false`），
      * 否则它跑完了、谁也不知道，只剩一堆没人认领的产物。
      */
-    notifyJobDone(owner: JobOwner, event: JobDoneEvent): boolean {
+    async notifyJobDone(owner: JobOwner, event: JobDoneEvent): Promise<boolean> {
         const bot = this.botWithId(owner.botId);
         if (bot === undefined) return false;
         const turn = this.newTurn(bot.id);
         const now = this.deps.now?.() ?? Date.now();
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: turn.turn,
             turnId: turn.turnId,
@@ -3109,11 +3228,12 @@ export class BotRuntime {
             // 界面拿这份画作业卡片（`JobNotice`，2026-11-23）
             data: { text: event.text, kind: 'job-done', job: jobNoticeOf(event.notify) },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         // 投递失败必须出声（2026-11-28 实证）：这里原来是裸 `void`，机器过载（load1=187、
         // 事件循环 lag 18s）时 session 层抛错被吞掉 —— notice 落库了、界面看得见「作业结束」，
         // 但那条通知永远没进到 bot 的那一轮，且**零日志**（用户报的「最后一个 job 没激发 bot」）。
-        void this.sessionOf(bot)
+        const engine = await this.sessionOf(bot);
+        void engine
             .post({
                 messageId: notice.id,
                 turn,
@@ -3172,7 +3292,7 @@ export class BotRuntime {
      *     exited 被接管，只取消它排好的下一轮、不停当前轮）；没在跑 → 换选中模式
      *   · loop → normal：若循环在跑 = 手工退出（停当前轮 + 取消排队的下一轮 + 落 loop-end）
      */
-    setLoopMode(mode: LoopMode, policyId?: string): { ok: true } | { ok: false; error: string } {
+    async setLoopMode(mode: LoopMode, policyId?: string): Promise<{ ok: true } | { ok: false; error: string }> {
         if (mode === 'loop') {
             if (policyId !== undefined) {
                 if (this.deps.loopPolicies?.[policyId] === undefined) {
@@ -3190,7 +3310,7 @@ export class BotRuntime {
                 bot !== undefined &&
                 engine !== undefined &&
                 running !== undefined &&
-                this.deps.store.chatStatusOf(this.id) === 'active'
+                (await this.deps.store.chatStatusOf(this.id)) === 'active'
             ) {
                 // 循环轮在跑、模式也没换 → 幂等
                 if (running.loop === true && prev !== undefined && prev.policyId === targetPolicyId) {
@@ -3200,7 +3320,7 @@ export class BotRuntime {
                     }
                     return { ok: true };
                 }
-                return this.enterLoopOnRunningTurn(bot, running.turnId, targetPolicyId);
+                return await this.enterLoopOnRunningTurn(bot, running.turnId, targetPolicyId);
             }
             if (prev !== undefined) {
                 if (prev.policyId === targetPolicyId) {
@@ -3212,7 +3332,7 @@ export class BotRuntime {
                     return { ok: true };
                 }
                 // 换模式：旧循环先收尾（取消挂着的下一轮），再按下一条消息 armed 新模式
-                this.exitLoop('被新循环接管');
+                await this.exitLoop('被新循环接管');
             }
             if (this.loopMode !== 'loop' || policyId !== undefined) {
                 this.loopMode = 'loop';
@@ -3220,7 +3340,7 @@ export class BotRuntime {
             }
             return { ok: true };
         }
-        this.exitLoop('用户手动退出循环');
+        await this.exitLoop('用户手动退出循环');
         if (this.loopMode !== 'normal') {
             this.loopMode = 'normal';
             this.publishLoopState();
@@ -3234,11 +3354,11 @@ export class BotRuntime {
      * 旧循环（如果有）先按「被新循环接管」收尾（只取消它排好的下一轮投递，不停当前轮）；
      * 任务原文取自开这一轮的那条消息（真源 `turnSources`）。
      */
-    private enterLoopOnRunningTurn(
+    private async enterLoopOnRunningTurn(
         bot: Bot,
         turnId: string,
         policyId: string,
-    ): { ok: true } | { ok: false; error: string } {
+    ): Promise<{ ok: true } | { ok: false; error: string }> {
         const policy = this.deps.loopPolicies?.[policyId];
         if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
         const engine = this.engineOf(bot.id);
@@ -3247,39 +3367,39 @@ export class BotRuntime {
         }
         const prev = this.loops.get(bot.id);
         if (prev !== undefined) {
-            this.cancelNextLoopDelivery(prev);
-            this.finishLoop(bot.id, 'exited', '被新循环接管', turnId);
+            await this.cancelNextLoopDelivery(prev);
+            await this.finishLoop(bot.id, 'exited', '被新循环接管', turnId);
         }
         this.loopReportedTurn.delete(bot.id);
-        const step = new WhileOrchestrator(policy).start({ instruction: this.currentTurnTaskText(bot.id) });
+        const step = new WhileOrchestrator(policy).start({ instruction: await this.currentTurnTaskText(bot.id) });
         if (!engine.markCurrentTurnLoop()) return { ok: false, error: '当前没有在跑的轮' };
         const snapshot: LoopTurnSnapshot = {
             policyId,
             round: 1,
             state: step.state,
-            humanWatermark: this.deps.store.lastHumanChatAt(this.id),
+            humanWatermark: await this.deps.store.lastHumanChatAt(this.id),
         };
         this.loopMode = 'loop';
-        this.steerLoopRound(bot, snapshot, step.instruction, turnId);
+        await this.steerLoopRound(bot, snapshot, step.instruction, turnId);
         return { ok: true };
     }
 
     /** 开这一轮的那条消息正文（运行中切 loop 时给策略当「原始任务」）；没有就给人话占位 */
-    private currentTurnTaskText(botId: string): string {
+    private async currentTurnTaskText(botId: string): Promise<string> {
         const sourceId = this.turnSources.get(botId);
         if (sourceId !== undefined) {
-            const item = this.deps.store.itemOf(this.id, sourceId);
+            const item = await this.deps.store.itemOf(this.id, sourceId);
             if (item?.type === 'chat' && item.data.text.trim() !== '') return item.data.text;
         }
         return '（沿用当前这一轮的任务）';
     }
 
     /** 把 loop 排好的下一轮投递标已取消（只取消那一条，不碰当前轮） */
-    private cancelNextLoopDelivery(loop: ActiveLoopTurn): void {
+    private async cancelNextLoopDelivery(loop: ActiveLoopTurn): Promise<void> {
         if (loop.noticeId === undefined) return;
-        for (const delivery of this.deps.store.pendingDeliveries(this.id)) {
+        for (const delivery of await this.deps.store.pendingDeliveries(this.id)) {
             if (delivery.messageId !== loop.noticeId) continue;
-            this.deps.store.setDelivery({
+            await this.deps.store.setDelivery({
                 chatId: this.id,
                 messageId: delivery.messageId,
                 botId: delivery.botId,
@@ -3293,7 +3413,7 @@ export class BotRuntime {
      * 所以下一个 step 起 vars.loop.enabled=true / loop_report 可调。
      * 与 enqueueLoopTurn（预分配下一轮）的区别：不新开轮，走 steering（kind='human'）。
      */
-    private steerLoopRound(bot: Bot, loop: LoopTurnSnapshot, instruction: string, turnId: string): void {
+    private async steerLoopRound(bot: Bot, loop: LoopTurnSnapshot, instruction: string, turnId: string): Promise<void> {
         const botId = bot.id;
         const now = this.deps.now?.() ?? Date.now();
         const snapshot: LoopTurnSnapshot = {
@@ -3303,9 +3423,10 @@ export class BotRuntime {
         const turnOf = this.currentTurnOf.get(botId);
         const turn = turnOf?.turnId === turnId ? turnOf : undefined;
         const label = `循环 · 第 ${snapshot.round} 轮`;
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             ...(turn === undefined ? {} : { turn: turn.turn }),
             turnId,
@@ -3317,8 +3438,8 @@ export class BotRuntime {
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
             data: { text: instruction, kind: 'loop', botId, loop: snapshot },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
-        const delivery = this.deps.store.setDelivery({
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
+        const delivery = await this.deps.store.setDelivery({
             chatId: this.id,
             messageId: notice.id,
             botId,
@@ -3331,7 +3452,8 @@ export class BotRuntime {
         this.deps.emit({ kind: 'delivery', delivery });
         this.loops.set(botId, { ...snapshot, turnId, noticeId: notice.id, accepted: false });
         this.publishLoopState();
-        void this.sessionOf(bot)
+        const engine = await this.sessionOf(bot);
+        void engine
             .post({
                 messageId: notice.id,
                 ...(turn === undefined ? {} : { turn }),
@@ -3346,7 +3468,7 @@ export class BotRuntime {
     }
 
     /** 退出当前 loop（手工切换 / 新任务接管 / 停止生成）：取消排队与在跑的轮，落 loop-end，模式回普通 */
-    exitLoop(reason: string): boolean {
+    async exitLoop(reason: string): Promise<boolean> {
         const botId = this.bot()?.id;
         const loop = botId === undefined ? undefined : this.loops.get(botId);
         if (botId === undefined || loop === undefined) {
@@ -3357,9 +3479,9 @@ export class BotRuntime {
             return false;
         }
         // 排好的下一轮投递还挂着 → 标已取消（否则它还会被投出去再跑一轮）
-        this.cancelNextLoopDelivery(loop);
+        await this.cancelNextLoopDelivery(loop);
         // 先删 loop 内存态（finishLoop 里）再 cancel：turn.end 钩子就不会把这次退出再判成 blocked
-        this.finishLoop(botId, 'exited', reason, loop.turnId);
+        await this.finishLoop(botId, 'exited', reason, loop.turnId);
         this.cancel({ botId });
         return true;
     }
@@ -3420,21 +3542,21 @@ export class BotRuntime {
         }
         if (policy === undefined) return { ok: false, error: `未知循环策略：${policyId}` };
         if (bot === undefined) return { ok: false, error: '成员不存在' };
-        if (this.deps.store.chatStatusOf(this.id) !== 'active')
+        if ((await this.deps.store.chatStatusOf(this.id)) !== 'active')
             return { ok: false, error: '房间不是 active（已暂停 / 已停止）' };
         // 已有一条循环在跑：先把它收尾（落 loop-end exited + 取消排好的下一轮 + 停当前轮），
         // 再起新循环 —— 不静默覆盖（设计 D）。旧轮 turn.end 到达时会因 turnId 对不上被跳过。
-        if (this.loops.has(bot.id)) this.exitLoop('被新循环接管');
+        if (this.loops.has(bot.id)) await this.exitLoop('被新循环接管');
         const orch = new WhileOrchestrator(policy);
         const step = orch.start({ instruction });
         this.loopMode = 'loop';
-        this.enqueueLoopTurn(
+        await this.enqueueLoopTurn(
             bot,
             {
                 policyId,
                 round: 1,
                 state: step.state,
-                humanWatermark: this.deps.store.lastHumanChatAt(this.id),
+                humanWatermark: await this.deps.store.lastHumanChatAt(this.id),
             },
             step.instruction,
             turn,
@@ -3443,13 +3565,13 @@ export class BotRuntime {
     }
 
     /** 把 loop 的一轮排进这个 bot 的队列（公告 notice + pending delivery + session.post notify） */
-    private enqueueLoopTurn(
+    private async enqueueLoopTurn(
         bot: Bot,
         loop: LoopTurnSnapshot,
         instruction: string,
         /** 第 1 轮可与「人发的命令」共用已开好的回合（不传则新开） */
         presetTurn?: Turn,
-    ): { turn: Turn; notice: Item } {
+    ): Promise<{ turn: Turn; notice: Item }> {
         const botId = bot.id;
         const turn = presetTurn ?? this.newTurn(botId);
         const now = this.deps.now?.() ?? Date.now();
@@ -3461,9 +3583,10 @@ export class BotRuntime {
         const retries = snapshot.retries ?? 0;
         const label =
             retries > 0 ? `循环 · 第 ${snapshot.round} 轮（重试 ${retries}）` : `循环 · 第 ${snapshot.round} 轮`;
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turn: turn.turn,
             turnId: turn.turnId,
@@ -3475,9 +3598,9 @@ export class BotRuntime {
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
             data: { text: instruction, kind: 'loop', botId, loop: snapshot },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         // 投递落库（pending）：崩溃/重启后恢复清单靠它认出这条排好的下一轮
-        const delivery = this.deps.store.setDelivery({
+        const delivery = await this.deps.store.setDelivery({
             chatId: this.id,
             messageId: notice.id,
             botId,
@@ -3490,7 +3613,8 @@ export class BotRuntime {
         this.deps.emit({ kind: 'delivery', delivery });
         this.loops.set(botId, { ...snapshot, turnId: turn.turnId, noticeId: notice.id, accepted: false });
         this.publishLoopState();
-        void this.sessionOf(bot)
+        const engine = await this.sessionOf(bot);
+        void engine
             .post({
                 messageId: notice.id,
                 turn,
@@ -3510,7 +3634,7 @@ export class BotRuntime {
      * 受理那一刻就把下一轮的 notice + pending delivery 落库（同上一轮投递的不变式）：
      * 下一轮投递早于本轮结束 → 崩溃/重启由 `recover()` 原路接住，不需要额外检查点表。
      */
-    private acceptLoopReport(botId: string, input: LoopReportInput): LoopReportOutcome {
+    private async acceptLoopReport(botId: string, input: LoopReportInput): Promise<LoopReportOutcome> {
         const loop = this.loops.get(botId);
         const running = this.engineOf(botId)?.currentTurn;
         // 判据 = 正在跑的这一轮**带着 loop 指令**（队列项 loop:true），不比 turnId
@@ -3527,7 +3651,7 @@ export class BotRuntime {
         }
         const policy = this.deps.loopPolicies?.[loop.policyId];
         if (policy === undefined) {
-            this.finishLoop(botId, 'blocked', `循环策略不存在：${loop.policyId}`, running.turnId);
+            await this.finishLoop(botId, 'blocked', `循环策略不存在：${loop.policyId}`, running.turnId);
             return { ok: false, error: `未知循环策略：${loop.policyId}` };
         }
         loop.accepted = true;
@@ -3545,7 +3669,7 @@ export class BotRuntime {
         });
         const left = Math.max(0, policy.maxRounds - loop.round);
         if (decision.action !== 'continue') {
-            this.finishLoop(
+            await this.finishLoop(
                 botId,
                 decision.action === 'complete' ? 'complete' : 'blocked',
                 decision.action === 'complete' ? decision.result.summary : decision.reason,
@@ -3554,16 +3678,16 @@ export class BotRuntime {
             return { ok: true, round: loop.round, left };
         }
         // 硬约束（优先于 Policy 的 continue）：人插话 / 本轮发了 ask / 房间非 active → 停 loop
-        if (this.deps.store.lastHumanChatAt(this.id) > loop.humanWatermark) {
-            this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', running.turnId);
+        if ((await this.deps.store.lastHumanChatAt(this.id)) > loop.humanWatermark) {
+            await this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', running.turnId);
             return { ok: true, round: loop.round, left };
         }
         if (this.gate.hasPendingFor(botId)) {
-            this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', running.turnId);
+            await this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', running.turnId);
             return { ok: true, round: loop.round, left };
         }
-        if (this.deps.store.chatStatusOf(this.id) !== 'active') {
-            this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', running.turnId);
+        if ((await this.deps.store.chatStatusOf(this.id)) !== 'active') {
+            await this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', running.turnId);
             return { ok: true, round: loop.round, left };
         }
         const next: LoopTurnSnapshot = {
@@ -3574,18 +3698,18 @@ export class BotRuntime {
         };
         const bot = this.botWithId(botId);
         if (bot === undefined) {
-            this.finishLoop(botId, 'blocked', '成员不存在', running.turnId);
+            await this.finishLoop(botId, 'blocked', '成员不存在', running.turnId);
             return { ok: true, round: loop.round, left };
         }
-        this.enqueueLoopTurn(bot, next, decision.step.instruction);
+        await this.enqueueLoopTurn(bot, next, decision.step.instruction);
         return { ok: true, round: loop.round, left };
     }
 
     /** turn.end 钩子：loop 的这轮还没被受理的 loop_report 就结束了 → blocked / 有限重试同一轮 */
-    private settleLoopOnTurnEnd(
+    private async settleLoopOnTurnEnd(
         botId: string,
         result: { turnId: string; turn: number; endReason: TurnEndReason },
-    ): void {
+    ): Promise<void> {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
         // 只结算「这一轮」（loop 快照登记的 turnId）：新循环接管后残留的旧轮 turn.end 不能误伤新循环
@@ -3597,26 +3721,31 @@ export class BotRuntime {
             const policy = this.deps.loopPolicies?.[loop.policyId];
             if (policy?.silentEnd === 'exited') {
                 // 开放循环：没报 loop_report = 不想再续，自然结束并退出循环
-                this.finishLoop(botId, 'exited', '本轮正常结束、未请求继续循环（自动退出）', result.turnId);
+                await this.finishLoop(botId, 'exited', '本轮正常结束、未请求继续循环（自动退出）', result.turnId);
             } else {
-                this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
+                await this.finishLoop(botId, 'blocked', '本轮结束但没有受理的 loop_report', result.turnId);
             }
             return;
         }
         // 人按了停止（interrupted）= 手工退出循环（不是异常受阻，也不算重试）
         if (type === 'interrupted') {
-            this.finishLoop(botId, 'exited', '人已停止本轮，循环退出', result.turnId);
+            await this.finishLoop(botId, 'exited', '人已停止本轮，循环退出', result.turnId);
             return;
         }
         // 异常结束（error / unknown / stalled / max-tokens / max-steps / tool-mismatch）：
         // 有限重试同一轮（而不是一步失败就把整条 loop 判死）；interrupted / filtered 不重试。
         if (!LOOP_RETRYABLE_END.has(type)) {
-            this.finishLoop(botId, 'blocked', `本轮异常结束（${loopEndReasonText(result.endReason)}）`, result.turnId);
+            await this.finishLoop(
+                botId,
+                'blocked',
+                `本轮异常结束（${loopEndReasonText(result.endReason)}）`,
+                result.turnId,
+            );
             return;
         }
         const retries = loop.retries ?? 0;
         if (retries >= MAX_LOOP_RETRIES) {
-            this.finishLoop(
+            await this.finishLoop(
                 botId,
                 'blocked',
                 `本轮异常结束（${loopEndReasonText(result.endReason)}），已重试 ${retries} 次仍失败`,
@@ -3625,25 +3754,25 @@ export class BotRuntime {
             return;
         }
         // 硬约束优先：人插话 / 本轮发了 ask / 房间非 active → 不重试
-        if (this.deps.store.lastHumanChatAt(this.id) > loop.humanWatermark) {
-            this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', result.turnId);
+        if ((await this.deps.store.lastHumanChatAt(this.id)) > loop.humanWatermark) {
+            await this.finishLoop(botId, 'handoff', '人已插话，循环把手交还人', result.turnId);
             return;
         }
         if (this.gate.hasPendingFor(botId)) {
-            this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', result.turnId);
+            await this.finishLoop(botId, 'handoff', '本轮已向用户提问（ask），循环暂停等人回答', result.turnId);
             return;
         }
-        if (this.deps.store.chatStatusOf(this.id) !== 'active') {
-            this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', result.turnId);
+        if ((await this.deps.store.chatStatusOf(this.id)) !== 'active') {
+            await this.finishLoop(botId, 'blocked', '房间不是 active（已暂停 / 已停止）', result.turnId);
             return;
         }
         const bot = this.botWithId(botId);
         if (bot === undefined) {
-            this.finishLoop(botId, 'blocked', '成员不存在', result.turnId);
+            await this.finishLoop(botId, 'blocked', '成员不存在', result.turnId);
             return;
         }
         // 重试要重发本轮**基础指令**：快照没有就翻这一轮的 notice 原文兜底
-        const notice = loop.noticeId === undefined ? undefined : this.deps.store.itemOf(this.id, loop.noticeId);
+        const notice = loop.noticeId === undefined ? undefined : await this.deps.store.itemOf(this.id, loop.noticeId);
         const baseInstruction =
             loop.instruction ??
             (notice?.type === 'notice' && typeof notice.data.text === 'string' ? notice.data.text : undefined) ??
@@ -3659,16 +3788,16 @@ export class BotRuntime {
             instruction: baseInstruction,
             retries: retries + 1,
         };
-        this.enqueueLoopTurn(bot, next, `${baseInstruction}${note}`);
+        await this.enqueueLoopTurn(bot, next, `${baseInstruction}${note}`);
     }
 
     /** 结束 / 暂停当前 loop：删内存态 + 落一条自读 notice（时间线看得到「循环完成 / 受阻 / 暂停」） */
-    private finishLoop(
+    private async finishLoop(
         botId: string,
         outcome: 'complete' | 'blocked' | 'handoff' | 'exited',
         reason: string,
         turnId: string,
-    ): void {
+    ): Promise<void> {
         const loop = this.loops.get(botId);
         if (loop === undefined) return;
         this.loops.delete(botId);
@@ -3683,9 +3812,10 @@ export class BotRuntime {
                   : outcome === 'exited'
                     ? '已退出循环'
                     : '循环受阻';
+        const seq = (await this.deps.store.seqOf(this.id)) + 1;
         const notice: Item = {
             id: `n-${now.toString(36)}-${this.order + 1}`,
-            seq: this.deps.store.seqOf(this.id) + 1,
+            seq,
             order: this.nextOrder(),
             turnId,
             at: now,
@@ -3696,7 +3826,7 @@ export class BotRuntime {
             target: { how: 'explicit', recipients: [botId], reason: 'owner' },
             data: { text: reason, kind: 'loop-end', botId, outcome },
         };
-        this.deps.emit({ kind: 'item', item: this.deps.store.appendItem(this.id, notice) });
+        this.deps.emit({ kind: 'item', item: await this.deps.store.appendItem(this.id, notice) });
         this.publishLoopState();
     }
 
@@ -3706,8 +3836,8 @@ export class BotRuntime {
      * 首投的 envelope 来自已删的 `scheduleNextTurn` 的 `notify:{kind:'step-next',text,note?}`；
      * 重投走 `recover()` —— 旧库里还挂着 pending 的 step-next 投递仍按原样还原重投。
      */
-    private stepNextNotifyOf(itemId: string): NotifyItem | undefined {
-        const item = this.deps.store.itemOf(this.id, itemId);
+    private async stepNextNotifyOf(itemId: string): Promise<NotifyItem | undefined> {
+        const item = await this.deps.store.itemOf(this.id, itemId);
         if (item?.type !== 'notice' || item.data.kind !== 'step-next') return undefined;
         const note = item.data.note;
         return {

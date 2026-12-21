@@ -105,7 +105,7 @@ async function openScenario(options: ScenarioOptions = {}) {
     const cwd = mkdtempSync(join(tmpdir(), 'ctx-scenario-'));
     writeFileSync(join(cwd, 'AGENTS.md'), '规则：改代码先开 worktree。\n');
     const faults = makeFaultDigest();
-    const h = makeChat({
+    const h = await makeChat({
         realAgent: true,
         cwd,
         mockReply: '好',
@@ -120,8 +120,8 @@ async function openScenario(options: ScenarioOptions = {}) {
     const say = async (text: string): Promise<void> => {
         const before = h.modelCalls.length;
         await h.chat.say({ text: `@diy ${text}`, author: HUMAN });
-        await waitFor(() => h.modelCalls.length > before, 8_000);
-        await waitFor(() => !h.chat.busy(), 8_000);
+        await waitFor(async () => h.modelCalls.length > before, 8_000);
+        await waitFor(async () => !h.chat.busy(), 8_000);
         readNew(before);
     };
     const resets = () => h.store.sessionJournal(BOT_A.id).loadContextState?.()?.resets ?? [];
@@ -129,8 +129,8 @@ async function openScenario(options: ScenarioOptions = {}) {
 }
 
 /** 模拟「重启」：同一个 store 重建 BotRuntime（保留 cwd/策略/故障注入） */
-function restartOf(opts: Awaited<ReturnType<typeof openScenario>>, extra: ScenarioOptions = {}) {
-    return makeChat({
+async function restartOf(opts: Awaited<ReturnType<typeof openScenario>>, extra: ScenarioOptions = {}) {
+    return await makeChat({
         realAgent: true,
         cwd: opts.cwd,
         mockReply: '好',
@@ -186,10 +186,10 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         const s = await openScenario({ strategy });
         await s.say('第一句');
         const before = s.firstRequest();
-        const restarted = restartOf(s, { strategy });
+        const restarted = await restartOf(s, { strategy });
         await restarted.chat.say({ text: '@diy 重启后第一句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 1, 8_000);
-        await waitFor(() => !restarted.chat.busy(), 8_000);
+        await waitFor(async () => restarted.modelCalls.length >= 1, 8_000);
+        await waitFor(async () => !restarted.chat.busy(), 8_000);
         const after = requestOf(restarted.modelCalls[0]!);
         expect(after.system).toBe(before.system);
         expect(() => assertWireContinuity(before.wire, after.wire, { maxAdded: 6 })).not.toThrow();
@@ -240,9 +240,9 @@ describe('typed 故障注入（ContextFaultDigest）', () => {
         await s.say('第一句');
         s.faults.breakNextRequest();
         // 打开面板 / 刷新上下文预估：都不应消费这次 one-shot（2026-12-19 用户 report）
-        s.h.chat.compactEstimate(BOT_A.id);
-        await s.h.chat.nextRequestEstimate();
-        s.h.chat.compactEstimate(BOT_A.id);
+        (await s.h.chat.compactEstimate(BOT_A.id));
+        await (await s.h.chat.nextRequestEstimate());
+        (await s.h.chat.compactEstimate(BOT_A.id));
         await s.say('第二句');
         expect(s.lastRequest().system).toContain('# chaos: undetected-prefix-break');
     });

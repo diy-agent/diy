@@ -26,7 +26,7 @@ function run(events: AgentEvent[]): Item[] {
 }
 
 describe('Projector', () => {
-    it('思考单独成条（reasoning），与正文分开，message.completed 时一起收口', () => {
+    it('思考单独成条（reasoning），与正文分开，message.completed 时一起收口', async () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'reasoning.delta', messageId: 'm1', delta: '先看依赖。' },
@@ -44,7 +44,7 @@ describe('Projector', () => {
         expect(reasoning?.status).toBe('done');
     });
 
-    it('工具前后两段文本各自成一条 item（text → tool → text）', () => {
+    it('工具前后两段文本各自成一条 item（text → tool → text）', async () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'text.delta', messageId: 'm1', delta: '我先看看文件。' },
@@ -66,7 +66,7 @@ describe('Projector', () => {
         expect(ordered[2]?.status).toBe('done');
     });
 
-    it('工具产出的附件 ref 写进 item.data.attachments（read_image 的图给人看）', () => {
+    it('工具产出的附件 ref 写进 item.data.attachments（read_image 的图给人看）', async () => {
         const ref = {
             type: 'stored' as const,
             id: 'ref-img-1',
@@ -110,7 +110,7 @@ describe('Projector', () => {
         if (part?.kind === 'tool') expect(part.attachments).toEqual([ref]);
     });
 
-    it('时间线把三段还原成 text → tool → text（而不是文本全排在工具前）', () => {
+    it('时间线把三段还原成 text → tool → text（而不是文本全排在工具前）', async () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'text.delta', messageId: 'm1', delta: '先说一句' },
@@ -125,7 +125,7 @@ describe('Projector', () => {
         expect(timeline[0]?.parts.map((part) => part.kind)).toEqual(['text', 'tool', 'text']);
     });
 
-    it('工具失败：原因落进 data.error（截断成一行），且不留空 result', () => {
+    it('工具失败：原因落进 data.error（截断成一行），且不留空 result', async () => {
         // 2026-11-27：模型吐坏 JSON 时工具是 AI_JSONParseError、根本没有 result，
         // 只存 `state: 'error'` 的话界面上只剩一行「失败 requirement_upsert」，原因得去翻 session_state。
         const long = 'AI_JSONParseError: JSON parsing failed:\n' + 'x'.repeat(2000);
@@ -154,7 +154,7 @@ describe('Projector', () => {
         expect(message.endsWith('…')).toBe(true);
     });
 
-    it('run.failed：所有还在 streaming 的条目（含工具）都收尾', () => {
+    it('run.failed：所有还在 streaming 的条目（含工具）都收尾', async () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'text.delta', messageId: 'm1', delta: '先看下文件' },
@@ -168,7 +168,7 @@ describe('Projector', () => {
         expect(items.every((item) => item.status !== 'streaming')).toBe(true);
     });
 
-    it('只有工具、没有文本时，不产生空消息气泡', () => {
+    it('只有工具、没有文本时，不产生空消息气泡', async () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' },
@@ -179,7 +179,7 @@ describe('Projector', () => {
         expect(items.filter((item) => item.type === 'chat')).toHaveLength(0);
     });
 
-    it('工具结果超过外置阈值 ⇒ 条目只留 output.ref，正文进文件（与 history 裁剪同源）', () => {
+    it('工具结果超过外置阈值 ⇒ 条目只留 output.ref，正文进文件（与 history 裁剪同源）', async () => {
         // 账本 tool-fulltext 的回归钉：以前只有 >64KB 才外置，120 字 ~ 64KB 那一段
         // 既没落盘、又被 history 裁掉 → 全文没有任何入口能取回。
         const root = mkdtempSync(join(tmpdir(), 'diy-proj-'));
@@ -211,7 +211,7 @@ describe('Projector', () => {
 
     // all() 零生产调用方，但它是「产出序 ≠ seq 序」这条不变量的唯一可执行处：
     // 让这段注释有人守，而不是只有一段话。（见 projection.ts 的 all()）
-    it('all() 按产出序返回：同号不能靠 seq 排', () => {
+    it('all() 按产出序返回：同号不能靠 seq 排', async () => {
         const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         const events: AgentEvent[] = [
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
@@ -227,7 +227,7 @@ describe('Projector', () => {
     });
     // 卡上那一行要「cwd: 意图 305ms」（2026-12-13 用户）。耗时只有落库这一刻拿得到：
     // 外置输出的 preview 到客户端会截短，前端 parse 不出来（实测 19/19 条失败）。
-    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', () => {
+    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', async () => {
         const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
@@ -253,7 +253,7 @@ describe('Projector', () => {
 
     // u10：bash 输出实时流式展示——运行中的 tool 条目要把输出块拼进 data.result（status: streaming），
     // 界面才能一边跑一边看到内容；工具完成时被完整结果覆盖。
-    it('appendToolOutput：流式追加到运行中 tool 条目；tool.completed 用完整结果覆盖', () => {
+    it('appendToolOutput：流式追加到运行中 tool 条目；tool.completed 用完整结果覆盖', async () => {
         const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         projector.apply(
@@ -296,7 +296,7 @@ describe('Projector', () => {
         expect(projector.appendToolOutput('c1', 'x')).toBeUndefined();
     });
 
-    it('appendToolOutput：输出先于 tool.started 到达时先缓存，tool.started 时补上', () => {
+    it('appendToolOutput：输出先于 tool.started 到达时先缓存，tool.started 时补上', async () => {
         const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: TOOL_STREAM_MAX_CHARS });
         projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         expect(projector.appendToolOutput('c1', 'early ')).toBeUndefined();
@@ -311,7 +311,7 @@ describe('Projector', () => {
         expect(next?.type === 'tool' && next.data.result).toBe('early more');
     });
 
-    it('appendToolOutput：超上限保留尾部 + 前置折叠标记', () => {
+    it('appendToolOutput：超上限保留尾部 + 前置折叠标记', async () => {
         const projector = new Projector(AUTHOR, 1, { streamOutputMaxChars: 40 });
         projector.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         projector.apply({ seq: 2, type: 'tool.started', turnId: 't1', toolCallId: 'c1', name: 'bash' }, 1000);
@@ -325,7 +325,7 @@ describe('Projector', () => {
         expect(text.endsWith('9'.repeat(5))).toBe(true);
     });
 
-    it('appendToolOutput：先到的待补输出也受上限约束；上限小于折叠标记时退化成纯截断', () => {
+    it('appendToolOutput：先到的待补输出也受上限约束；上限小于折叠标记时退化成纯截断', async () => {
         const tiny = new Projector(AUTHOR, 1, { streamOutputMaxChars: 30 });
         tiny.apply({ seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' }, 1000);
         for (let i = 0; i < 10; i += 1) tiny.appendToolOutput('c1', `${String(i).repeat(5)}`);
@@ -345,7 +345,7 @@ describe('Projector', () => {
         expect(small.data.result).toBe('defgh');
     });
 
-    it('appendToolOutput：截尾不切代理对、也不切在 ANSI 转义中间（复审建议）', () => {
+    it('appendToolOutput：截尾不切代理对、也不切在 ANSI 转义中间（复审建议）', async () => {
         const hasLoneSurrogate = (s: string): boolean => {
             for (let i = 0; i < s.length; i += 1) {
                 const c = s.charCodeAt(i);
