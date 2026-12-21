@@ -92,7 +92,7 @@ import {
     verifySessionStorage,
     type SessionLog,
 } from '@diy-agent/agent/session-journal';
-import { appendJournalLine, taskDirOf as taskDirAt, trashTaskDir, writeTaskDoc } from './task-dir';
+import { appendJournalLine, sweepTaskDocs, taskDirOf as taskDirAt, trashTaskDir } from './task-dir';
 import {
     PLACEHOLDER_MODEL_KEY,
     REHOUSE_PROJECT,
@@ -950,8 +950,6 @@ function chatToTask(chat: Chat): TaskInput {
     return {
         id: chat.id,
         title: dataText(chat, 'title'),
-        summary: dataText(chat, 'desc'),
-        body: dataText(chat, 'body'),
         // 缺 projectId 在这里就报：这一层知道是哪个 chat，报错能指名；
         // 传个 null 下去只会在 writeTask 里抛一句「任务『』没有所属项目」，看不出是谁。
         projectId: projectIdOf(chat),
@@ -981,8 +979,6 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
     if (task.workspace !== null) data['dir'] = task.workspace;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
-    if (task.summary !== '') data['desc'] = task.summary;
-    if (task.body !== '') data['body'] = task.body;
     // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
     data['title'] = task.title;
     // 只读：产物目录由创建日派生（不落库、不参与保存）
@@ -1563,6 +1559,8 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
             id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
             number INTEGER NOT NULL UNIQUE,
             title TEXT NOT NULL,
+            -- 两列在 134（drop-task-fields）删：003 是「当前 schema 落地」但更早的迁移（093）
+            -- 重建 tasks 时要拷它们，所以建表语句里留着；跑完 134 后任何库都没有这两列。
             summary TEXT NOT NULL DEFAULT '',
             body TEXT NOT NULL DEFAULT '',
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -1921,10 +1919,6 @@ export function openStore(file: string, options: OpenStoreOptions = {}): Store {
     const taskStoreDeps = {
         transaction,
         writeLegacyIdentity,
-        onTaskSaved: (record: TaskRecord, changed: boolean) => {
-            // 导出物：task.md（DB 仍是真源；文件失败只记日志）
-            if (changed && dataRoot !== undefined) mirror(() => writeTaskDoc(dataRoot, record));
-        },
     };
     const taskStore = createTaskStore(db, taskStoreDeps);
     // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 之前，表还叫 tasks / projects / counters
@@ -2128,8 +2122,6 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
                 legacyTaskStore.writeTask({
                     id,
                     title: String(row['name']),
-                    summary: text('desc'),
-                    body: text('body'),
                     projectId: alive ? declared : ensureRehouseProject(),
                     workspace: text('dir') || null,
                     // 老库的 data.status 可能是三态 / 脏值：搬家的这一趟负责归一，
@@ -2600,6 +2592,8 @@ const insertBotMessages = (botId: string, kind: BotMessageKind, entries: readonl
 
     // 会话存储迁移（024）在 applyMigrations 里跑：文件 IO 由本 runtime 提供。
     // 这里**不再**隐式迁移 —— 迁移页负责备份 / 校验 / 失败回滚，启动路径不再偷跑。
+    // 磁盘卫生：一次性清掉存量 `task.md` 导出物（2026-12-21 用户裁：值全在库里，文件没用）。
+    if (dataRoot !== undefined) mirror(() => sweepTaskDocs(dataRoot));
 
     return {
         db,

@@ -327,8 +327,6 @@ export interface RequirementStorageView {
     batches: Array<Record<string, unknown>>;
     /** `work_tasks` 的行（任务数据；没有 = null） */
     task?: Record<string, unknown> | null;
-    /** `task.md` 原文（YAML frontmatter + 正文，与导出文件同源；空串 = 没有任务） */
-    taskDoc?: string;
 }
 
 /** 一条草稿（服务端 chats/drafts 的返回项） */
@@ -475,7 +473,6 @@ export class RpcChatClient implements ChatClient {
             projectId: string;
             title: string;
             dir?: string;
-            body?: string;
         }): Promise<Chat> => this.call('tasks.create', input),
         update: (input: {
             id: string;

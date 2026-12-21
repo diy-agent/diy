@@ -5,12 +5,13 @@
 //      改状态 / 改 workspace 都不搬目录，也不需要额外存一列 —— 路径由 (createdAt, id) 推出来。
 //   2. **平铺日期段**，不用 `YYYY/MM/DD`：最后一级都是「当日任务数」，扇出一样；
 //      平铺路径更短，一年 365 个目录一眼可浏览，`rm -rf tasks/2025-*` 也能归档。
-//   3. **DB 是写入口真源**，这里的文件是导出物：人读、grep、备份用。
-//      手改 `task.md` 会在下一次保存时被覆盖 —— 不要把它当第二个真源。
+//   3. **DB 是唯一真源**。目录里只留 `journal.jsonl`（append-only 日志）与 `artifacts/`（产物）；
+//      2026-12-21 用户裁：`task.md` 导出物已删（值全在 `work_tasks` 里，再导一份只会漂）。
+//      存量 `task.md` 用 `sweepTaskDocs()` 一次性清掉（存 `tasks/.task-md-swept` 记号，之后不扫）。
 //
 // 写文件失败只记日志、不影响 DB：磁盘满 / 权限不对不该让任务存不下去。
 
-import { appendFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { JournalEntry, TaskRecord } from './db';
@@ -36,36 +37,34 @@ export function taskDirOf(root: string, task: { id: string; createdAt: number })
     return join(root, 'tasks', dayOf(task.createdAt), safeSegment(task.id));
 }
 
-/** `task.md` 的内容：frontmatter + 正文。字符串一律走 JSON 双引号，避免 `:` / 引号把 YAML 打断 */
-export function renderTaskDoc(task: TaskRecord): string {
-    const field = (key: string, value: string | number | null): string =>
-        value === null ? `${key}:` : `${key}: ${typeof value === 'number' ? value : JSON.stringify(value)}`;
-    return [
-        '---',
-        field('id', task.id),
-        field('number', task.number),
-        field('title', task.title),
-        field('summary', task.summary),
-        field('project', task.projectId),
-        field('workspace', task.workspace),
-        field('status', task.status),
-        field('created', new Date(task.createdAt).toISOString()),
-        field('updated', new Date(task.updatedAt).toISOString()),
-        '---',
-        '',
-        task.body,
-        '',
-    ].join('\n');
-}
-
-/** 写 `task.md`（原子写：临时文件 + rename，避免半截文件被 agent 读到） */
-export function writeTaskDoc(root: string, task: TaskRecord): void {
-    const dir = taskDirOf(root, task);
-    mkdirSync(join(dir, 'artifacts'), { recursive: true });
-    const target = join(dir, 'task.md');
-    const temp = `${target}.tmp`;
-    writeFileSync(temp, renderTaskDoc(task), 'utf8');
-    renameSync(temp, target);
+/** 清掉存量 `task.md`（2026-12-21 删导出物）：扫每天的每个任务目录删掉，留记号后下次不再扫。
+ *
+ * `_trash/` 跳过（删任务挪过去的目录不动）；单文件删失败只跳过（下次还会再扫）。
+ */
+export function sweepTaskDocs(root: string): void {
+    const tasksRoot = join(root, 'tasks');
+    const marker = join(tasksRoot, '.task-md-swept');
+    if (existsSync(marker) || !existsSync(tasksRoot)) return;
+    let removed = 0;
+    for (const day of readdirSync(tasksRoot, { withFileTypes: true })) {
+        if (!day.isDirectory() || day.name.startsWith('_') || day.name.startsWith('.')) continue;
+        for (const entry of readdirSync(join(tasksRoot, day.name), { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const file = join(tasksRoot, day.name, entry.name, 'task.md');
+            if (!existsSync(file)) continue;
+            try {
+                unlinkSync(file);
+                removed += 1;
+            } catch {
+                // 删不掉就留着：下次启动再试
+            }
+        }
+    }
+    try {
+        writeFileSync(marker, `${new Date().toISOString()} removed=${String(removed)}\n`, 'utf8');
+    } catch {
+        // 记号写不下也不影响（只是下次再扫一遍）
+    }
 }
 
 /** 追加一条日志（append-only；文件不存在就创建 —— 目录由第一次保存建好） */

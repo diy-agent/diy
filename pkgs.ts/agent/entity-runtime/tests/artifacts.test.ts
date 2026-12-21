@@ -17,8 +17,6 @@ function task(id: string) {
     return {
         id,
         title: id,
-        summary: '',
-        body: '',
         projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',

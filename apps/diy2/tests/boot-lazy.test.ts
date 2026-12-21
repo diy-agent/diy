@@ -46,8 +46,6 @@ beforeEach(async () => {
     fixture.saveTask({
         id: newEntityId(),
         title: '懒建验证用任务',
-        summary: '',
-        body: '',
         projectId: 'proj:diy',
         workspace: '/tmp',
         status: 'open',

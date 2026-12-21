@@ -91,8 +91,6 @@ describe('rooms → entities + tasks / projects', () => {
                 id: 'task-b',
                 status: 'closed', // done → closed
                 closedAt: 9_000,
-                summary: '一句话',
-                body: '正文',
                 workspace: null,
             });
 
@@ -674,8 +672,6 @@ function input(id: string) {
     return {
         id,
         title: id,
-        summary: '',
-        body: '',
         projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
@@ -1314,8 +1310,6 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
         first.saveTask({
             id: 'task:t1',
             title: 't1',
-            summary: '',
-            body: '',
             projectId: 'proj:p1',
             workspace: null,
             status: 'open',

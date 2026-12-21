@@ -16,8 +16,6 @@ function setup(taskId = 'task:1'): Store {
     store.saveTask({
         id: taskId,
         title: '任务',
-        summary: '',
-        body: '',
         projectId: TEST_PROJECT_ID,
         workspace: null,
         status: 'open',
@@ -179,8 +177,6 @@ describe('批次（work_batches）', () => {
         store.saveTask({
             id: 'task:1',
             title: '任务',
-            summary: '',
-            body: '',
             projectId: TEST_PROJECT_ID,
             workspace: null,
             status: 'open',

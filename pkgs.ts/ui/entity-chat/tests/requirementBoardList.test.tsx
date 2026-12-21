@@ -92,7 +92,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('工作 ');
     });
 
-    it('未关闭批次都画出来（状态派生）；按最近活动排（最近在做置顶）', () => {
+    it('未关闭批次都画出来（状态派生）；按最后更新倒序排', () => {
         board.value = boardOf([requirement('a', { number: 1 }), requirement('b', { number: 2 })]);
         batches.value = [
             batchFull({ id: '1', title: '批次一', requirements: ['a'], status: 'not_started', updatedAt: 100 }),
@@ -106,7 +106,8 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('未开始');
         expect(html).toContain('进行中');
         expect(html).toContain('待验收');
-        expect(html).toContain('最近在做');
+        // 2026-12-21：去掉「最近在做」焦点标签（卡片上改显示最后更新相对时间）
+        expect(html).not.toContain('最近在做');
         // 最近活动（updatedAt 最大）排在最上面
         expect(html.indexOf('批 2')).toBeLessThan(html.indexOf('批 3'));
         expect(html.indexOf('批 3')).toBeLessThan(html.indexOf('批 1'));

@@ -73,7 +73,7 @@ function fixture(): Env {
         spec: {
             id: 'task:t-1',
             type: 'task',
-            data: { title: '任务一', status: 'open', body: '第一版正文', dir: repo, module: 'm1' },
+            data: { title: '任务一', status: 'open', dir: repo, module: 'm1' },
         },
         members: [{ id: 'b1', name: '甲', key: 'b1', main: true }],
         journal: [{ seq: 1, at: 1, kind: 'decision', text: '第一条决定' }],
@@ -133,12 +133,6 @@ const CASES: Case[] = [
         mutate: (env) => (env.spec.data['status'] = 'closed'),
         revert: (env) => (env.spec.data['status'] = 'open'),
         expect: 'closed',
-    },
-    {
-        name: 'task.body',
-        mutate: (env) => (env.spec.data['body'] = '第二版正文'),
-        revert: (env) => (env.spec.data['body'] = '第一版正文'),
-        expect: '第二版正文',
     },
     {
         name: 'task.parent',

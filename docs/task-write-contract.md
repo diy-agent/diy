@@ -1,7 +1,8 @@
 # 任务正文写入契约（`task edit` / `task create` / `task drafts set`）
 
 > 二次披露文档：`AGENTS.md::rule.task-write` 只留一行结论。
-> 契约原文以现行任务写入实现（`api.tasks.update` / `task.md` 写入契约）为准；旧 `diy task` 客户端已删（#73）——本文是索引与来由，不是权威。
+> 契约原文以现行任务写入实现（`api.tasks.update`）为准；旧 `diy task` 客户端已删（#73）——本文是索引与来由，不是权威。
+> 2026-12-21：任务不再导 `task.md`，`summary` / `body` 两列已删 —— 下文说的「正文」写入通道已退役，任务只留标题。
 
 ## 一、任务文件头是权威（##322）
 

@@ -182,41 +182,41 @@ describe('模版节 guard（u28 找回；rules 按 u21 分流进 ~/AGENTS.md，d
     });
 });
 
-describe('createChatContext：任务字段是变量单元（改正文不重建 system）', () => {
-    it('任务 body/state 进 system；改一个字段只走 user 增量', () => {
+describe('createChatContext：任务字段是变量单元（改字段不重建 system）', () => {
+    it('任务 module/state 进 system；改一个字段只走 user 增量', () => {
         const repo = tmp();
         seedAgents(repo, '仓库规则：改代码先开 worktree。');
         const skillsRoot = join(tmp(), 'skills');
         const spec = {
             id: 'task:t-1',
             type: 'task',
-            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+            data: { title: '任务一', status: 'open', module: '第一版模块' } as Record<string, unknown>,
         };
         const ctx = createChatContext({ spec, cwd: repo, skillsRoot });
 
         const open = ctx.open();
         expect(open.system).toContain('task:');
-        expect(open.system).toContain('第一版正文');
+        expect(open.system).toContain('第一版模块');
         expect(open.system).toContain('state: open');
 
         // 首轮：没有变化 ⇒ 不产增量（system 里已经是全量）
         expect(ctx.step().user).toBe('');
         ctx.commit();
 
-        spec.data['body'] = '第二版正文';
+        spec.data['module'] = '第二版模块';
         const step = ctx.step();
-        expect(step.delta?.paths).toContain('task.body');
-        expect(step.user).toContain('第二版正文');
+        expect(step.delta?.paths).toContain('task.module');
+        expect(step.user).toContain('第二版模块');
         expect(ctx.system).toBe(open.system); // system 逐字不动
         ctx.commit();
     });
 
-    it('改回去也成立：title/body 往返两次，system 始终逐字不变、每次增量都非空（u3 c2）', () => {
+    it('改回去也成立：title/module 往返两次，system 始终逐字不变、每次增量都非空（u3 c2）', () => {
         const repo = tmp();
         const spec = {
             id: 'task:t-1',
             type: 'task',
-            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+            data: { title: '任务一', status: 'open', module: '第一版模块' } as Record<string, unknown>,
         };
         const ctx = createChatContext({ spec, cwd: repo, skillsRoot: join(tmp(), 'skills') });
         const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -225,9 +225,9 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
         ctx.step();
         ctx.commit();
 
-        // title + body 一起改（两个单元，一次增量）
+        // title + module 一起改（两个单元，一次增量）
         spec.data['title'] = '任务二';
-        spec.data['body'] = '第二版正文';
+        spec.data['module'] = '第二版模块';
         const forward = ctx.step();
         expect(forward.user).not.toBe('');
         expect(forward.user).toContain('任务二');
@@ -236,7 +236,7 @@ describe('createChatContext：任务字段是变量单元（改正文不重建 s
 
         // 改回去：同样不重算 system，且增量非空（不能因为「值回到原样」就吞掉）
         spec.data['title'] = '任务一';
-        spec.data['body'] = '第一版正文';
+        spec.data['module'] = '第一版模块';
         const back = ctx.step();
         expect(back.user).not.toBe('');
         expect(back.user).toContain('任务一');

@@ -54,7 +54,7 @@ updated: 2026-12-16
 
 `<数据根>/tasks/2026-11-21/<id>/` —— 日期取**创建日**（本地时区），之后永不移动：
 
-- `task.md`：frontmatter + 正文。**DB 才是真源**，手改会在下次保存时被覆盖。
+（2026-12-21：`task.md` 导出物已删 —— `work_tasks` 是唯一真源；存量文件首次启动时清掉。）
 - `journal.jsonl`：append-only，一行 `{seq,at,kind,text}`。
 - `artifacts/`：截图 / 日志等产物。
 - 删任务 → 整个目录挪进 `tasks/_trash/<日期>-<id>`，**不删产物**。

@@ -26,6 +26,7 @@ import { CheckCircle2, ChevronRight, Circle, GitBranch, Package, Pencil, Trash2 
 import type { RequirementBatchView, RequirementItem } from '@diy-agent/chat-transport-rpc';
 
 import { Markdown } from './Markdown';
+import { formatActivityAgo, formatAtAbsolute } from '../model';
 
 function membersOf(batch: RequirementBatchView, requirements: readonly RequirementItem[]): RequirementItem[] {
     return batch.requirements
@@ -359,8 +360,6 @@ const STATUS_LABEL: Record<RequirementBatchView['status'], string> = {
 export interface BatchCardProps {
     batch: RequirementBatchView;
     requirements: readonly RequirementItem[];
-    /** 最近活动的批（「最近在做」焦点标记；自动派生，不排他） */
-    recent?: boolean;
     /** 展开的需求（点需求行展开全文；折叠态 line-clamp-2） */
     expanded: ReadonlySet<string>;
     onToggleRequirement: (id: string) => void;
@@ -396,7 +395,6 @@ export interface BatchCardProps {
 export function BatchCard({
     batch,
     requirements,
-    recent = false,
     expanded,
     onToggleRequirement,
     editingRequirement,
@@ -423,6 +421,8 @@ export function BatchCard({
     // 未关闭的批都能验收（看需求是否全 done + 批注收没收）；closed 不显示验收
     const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
+    // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
+    const updatedAgo = formatActivityAgo(batch.updatedAt);
     const [recordsOpen, setRecordsOpen] = React.useState(false);
     const todosDone = batch.todos.filter((todo) => todo.done).length;
 
@@ -447,9 +447,12 @@ export function BatchCard({
                 >
                     {STATUS_LABEL[batch.status]}
                 </span>
-                {recent && (
-                    <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground" title="最近有活动（需求更新 / 写盘）的批">
-                        最近在做
+                {updatedAgo !== undefined && (
+                    <span
+                        className="shrink-0 text-muted-foreground"
+                        title={`最后更新 ${formatAtAbsolute(batch.updatedAt) ?? ''}`}
+                    >
+                        {updatedAgo}
                     </span>
                 )}
                 {isClosed && closedAt !== '' && (

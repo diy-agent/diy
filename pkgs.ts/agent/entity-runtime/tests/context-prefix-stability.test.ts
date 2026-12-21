@@ -75,7 +75,7 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
             botId: BOT_A.id,
             data: {
                 title: '稳定性任务',
-                body: '正文一',
+                module: '模块一',
                 status: 'open',
                 dir: cwd,
                 created: '2026-12-18',
@@ -91,10 +91,10 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         await waitFor(() => !h.chat.busy(), 5000);
         const p1 = promptOf(h.modelCalls[0]!);
         const sys1 = systemOf(p1);
-        expect(sys1).toContain('正文一');
+        expect(sys1).toContain('模块一');
 
-        // 各种受控内容变化：任务正文 / 状态 / 更新时间 + AGENTS.md + journal
-        h.spec.data['body'] = '正文二';
+        // 各种受控内容变化：任务模块 / 状态 / 更新时间 + AGENTS.md + journal
+        h.spec.data['module'] = '模块二';
         writeFileSync(join(cwd, 'AGENTS.md'), '规则 v2\n');
         clearWatchCache();
         h.spec.data['status'] = 'closed';
@@ -114,14 +114,14 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         // 尾部只有一条新的 vars 增量，且只含变化值（不是全量重发）
         const delta2 = deltaTextsOf(p2).at(-1)!;
         const parsed2 = load(delta2) as { vars?: Record<string, unknown> };
-        expect(delta2).toContain('正文二');
+        expect(delta2).toContain('模块二');
         expect(delta2).toContain('closed');
         expect(delta2).toContain('决定甲');
         expect(delta2).toContain('规则 v2');
-        expect(JSON.stringify(parsed2)).not.toContain('正文一');
+        expect(JSON.stringify(parsed2)).not.toContain('模块一');
 
         // ── 重启：离开期间继续改变量 → 前缀仍是 p2 的纯扩展 ──────────
-        h.spec.data['body'] = '正文三';
+        h.spec.data['module'] = '模块三';
         writeFileSync(join(cwd, 'AGENTS.md'), '规则 v3\n');
         clearWatchCache();
         h.store.appendJournal(h.spec.id, { kind: 'pitfall', text: '决定乙' });
@@ -136,7 +136,7 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         expect(p3.slice(p2.length)).toHaveLength(3);
         expect(deltaTextsOf(p3).length - deltaTextsOf(p2).length).toBe(1);
         const delta3 = deltaTextsOf(p3).at(-1)!;
-        expect(delta3).toContain('正文三');
+        expect(delta3).toContain('模块三');
         expect(delta3).toContain('决定乙');
         expect(delta3).toContain('规则 v3');
 
@@ -151,13 +151,13 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         const sys4 = systemOf(p4);
         expect(sys4).not.toBe(sys1);
         // 新段 system 收进当前全量变量
-        expect(sys4).toContain('正文三');
+        expect(sys4).toContain('模块三');
         expect(sys4).toContain('决定乙');
         expect(sys4).toContain('规则 v3');
         expect(JSON.stringify(p4)).toContain('已折叠');
 
         // ── 压缩之后：新的前缀再次稳定（只追加）───────────────────────
-        restarted.spec.data['body'] = '正文四';
+        restarted.spec.data['module'] = '模块四';
         restarted.store.appendJournal(restarted.spec.id, { kind: 'progress', text: '决定丙' });
         await restarted.chat.say({ text: '@diy 第五句', author: HUMAN });
         await waitFor(() => restarted.modelCalls.length >= 3, 5000);
@@ -168,7 +168,7 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         expect(p5.slice(p4.length)).toHaveLength(3);
         expect(deltaTextsOf(p5).length - deltaTextsOf(p4).length).toBe(1);
         const delta5 = deltaTextsOf(p5).at(-1)!;
-        expect(delta5).toContain('正文四');
+        expect(delta5).toContain('模块四');
         expect(delta5).toContain('决定丙');
     });
 });

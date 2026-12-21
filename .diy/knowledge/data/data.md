@@ -39,7 +39,7 @@ updated: 2026-11-22
 
 ## tasks
 
-`<数据根>/tasks/<创建日>/<id>/`（id 里的 `:` 换 `-`）——`task.md`（DB 才是真源，手改会被覆盖）・ `journal.jsonl`(append-only) ・ `artifacts/`（产物）；删任务整目录挪 `tasks/_trash/`。细节见 `chat/entities.md`。
+`<数据根>/tasks/<创建日>/<id>/`（id 里的 `:` 换 `-`）—— `journal.jsonl`(append-only) ・ `artifacts/`（产物）；`task.md` 导出物 2026-12-21 已删（DB 是唯一真源）。删任务整目录挪 `tasks/_trash/`。细节见 `chat/entities.md`。
 
 ## workspace
 

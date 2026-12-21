@@ -669,14 +669,14 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
             params.push(input.to);
         }
         if (input.topic !== undefined && input.topic.trim() !== '') {
-            conds.push("COALESCE(title,'') LIKE ? ESCAPE '\\' OR COALESCE(body,'') LIKE ? ESCAPE '\\'");
+            conds.push("COALESCE(title,'') LIKE ? ESCAPE '\\'");
             const pat = `%${escapeLike(input.topic.trim())}%`;
-            params.push(pat, pat);
+            params.push(pat);
         }
         const whereSql = conds.length === 0 ? '' : ` WHERE ${conds.join(' AND ')}`;
         const rows = db
             .prepare(
-                `SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks${whereSql} ` +
+                `SELECT id, number, title, status, updated_at, created_at FROM work_tasks${whereSql} ` +
                     'ORDER BY updated_at DESC LIMIT ? OFFSET ?',
             )
             .all(...params, limit + 1, offset) as Array<Record<string, unknown>>;
@@ -689,7 +689,7 @@ function overviewWork(db: DatabaseSync, input: HistoryOverviewInput, id?: string
                 number: num(row['number']),
                 title: str(row['title']),
                 topic: str(row['title']),
-                userIntent: titleOf(str(row['body']), ''),
+                userIntent: '',
                 result: '',
                 status: str(row['status']),
                 sources: ['work'],
@@ -1487,19 +1487,19 @@ function searchWork(
             where.push(`t.status IN (${input.filters.status.map(() => '?').join(',')})`);
             params.push(...input.filters.status);
         }
-        if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(t.title,'') || ' ' || COALESCE(t.body,'') || ' ' || COALESCE(t.id,'')", params));
+        if (terms.length > 0) where.push('1=1' + likeSql("COALESCE(t.title,'') || ' ' || COALESCE(t.id,'')", params));
         const cur = beforeCondExpr(RANK.task, cursor, 'COALESCE(t.updated_at, t.created_at)', 't.rowid');
         withWhere(where, cur);
         params.push(...cur.params);
         const rows = db
             .prepare(
-                `SELECT t.id, t.number, t.title, t.body, t.status, COALESCE(t.updated_at, t.created_at) AS at, t.rowid AS seq ` +
+                `SELECT t.id, t.number, t.title, t.status, COALESCE(t.updated_at, t.created_at) AS at, t.rowid AS seq ` +
                     `FROM work_tasks t WHERE ${where.join(' AND ')} ORDER BY at DESC, t.rowid DESC LIMIT ?`,
             )
             .all(...params, limit + 1) as Array<Record<string, unknown>>;
         for (const row of rows) {
             const id = str(row['id']);
-            const text = `${str(row['title'])}\n${str(row['body'])}`;
+            const text = str(row['title']);
             addCommon(
                 buildRef('work', 'task', id),
                 'work',
@@ -2059,10 +2059,10 @@ export function historyGet(
     if (p.source === 'task') {
         const taskId = p.segments[2] ?? '';
         const row = db
-            .prepare('SELECT id, number, title, body, status, updated_at, created_at FROM work_tasks WHERE id = ?')
+            .prepare('SELECT id, number, title, status, updated_at, created_at FROM work_tasks WHERE id = ?')
             .get(taskId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
-        const text = `#${String(row['number'])} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['body'])}`.trim();
+        const text = `#${String(row['number'])} [${str(row['status'])}] ${str(row['title'])}`.trim();
         const sl = sliceText(text, offset, maxChars);
         return { ...sliceBase, category: 'work', source: 'task', at: num(row['updated_at']) ?? 0, kind: 'task', ...sl };
     }

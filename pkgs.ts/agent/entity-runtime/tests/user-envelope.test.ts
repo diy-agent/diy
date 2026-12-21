@@ -280,7 +280,7 @@ describe('a2：变量增量到得了请求体（有变化才注入）', () => {
 });
 
 describe('a2：改一条能被 provider 投影出来的值，下一个 step 的请求体带得出来', () => {
-    it('任务正文改写 ⇒ user 消息里出现该 path 的新值；没变化则不注入', async () => {
+    it('任务模块改写 ⇒ user 消息里出现该 path 的新值；没变化则不注入', async () => {
         const { createChatContext } = await import('../src/system-context');
         const { mkdtempSync, writeFileSync } = await import('node:fs');
         const { tmpdir } = await import('node:os');
@@ -291,15 +291,15 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
         const spec = {
             id: 'task:t-1',
             type: 'task',
-            data: { title: '任务一', status: 'open', body: '第一版正文' } as Record<string, unknown>,
+            data: { title: '任务一', status: 'open', module: '第一版模块' } as Record<string, unknown>,
         };
         const ctx = createChatContext({ spec, cwd: repo, skillsRoot: join(repo, '__no_skills__') });
         ctx.open();
         ctx.step(); // 首步（无变化，基准=system 全量）
         ctx.commit();
 
-        // 改一条 provider 真的会投影出来的值（任务正文随文件/库里那份变）
-        spec.data['body'] = '第二版正文';
+        // 改一条 provider 真的会投影出来的值（任务模块随文件/库里那份变）
+        spec.data['module'] = '第二版模块';
         const step = ctx.step();
 
         // 拿它当 takeDelta 喂进真实 run —— 请求体里必须出现该 path 的新值
@@ -320,12 +320,12 @@ describe('a2：改一条能被 provider 投影出来的值，下一个 step 的�
             /* 吃完 */
         }
         const texts = userTexts(model.doStreamCalls[0]!.prompt as unknown[]);
-        const delta = texts.find((text) => text.includes('第二版正文'));
+        const delta = texts.find((text) => text.includes('第二版模块'));
         expect(delta).toBeDefined();
-        const parsed = asEnvelope(delta!) as { vars?: { task?: { body?: string } } };
-        expect(parsed.vars?.task?.body).toBe('第二版正文');
-        // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个正文）
-        expect(delta).not.toContain('第一版正文');
+        const parsed = asEnvelope(delta!) as { vars?: { task?: { module?: string } } };
+        expect(parsed.vars?.task?.module).toBe('第二版模块');
+        // 新值就位，旧值不再以「当前值」的形态出现（同一段里不该同时有两个模块）
+        expect(delta).not.toContain('第一版模块');
 
         // 再走一步、什么都不改 ⇒ 空串（调用方不注入；a2 的「不该出现时不注入空段」）
         ctx.commit();

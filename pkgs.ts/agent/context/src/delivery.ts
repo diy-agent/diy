@@ -80,7 +80,6 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 给不出来，模型就无法自查"我上一步到底发出去了什么"。
     // 值只有 `file`（纯数据）；路径规则/定位命令在 `.describe()` → 信封的 `help.reqlog`。
     { path: 'reqlog', reason: '真发请求的流量日志在哪：文件名按天变；只是定位信息、本就不常查' },
-    { path: 'task.body', reason: '任务正文：每次编辑正文就变；散文，与结构化单元分开' },
     { path: 'skills', reason: '技能清单：安装/升级技能就变' },
     // 可挂载上下文资源（u15）：顶层 `mounts` map（键 = `namespace:key`）；宿主用 units 回调时
     // 会按项拆成动态单元（`mounts['skill:名']`），不走这里的静态单元
@@ -92,9 +91,8 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     { path: 'chat.members', reason: '对话成员：低频（改成员才变）' },
     { path: 'chat.recent', reason: '对话近期发言：高频（有人说话就变）' },
     // 事实库投影（##404 待办 4）：它是"任务当前的真身"，随 submit 变（稀疏）；
-    // 与 `task.body` 分开：body 是 prose、facts 是结构化键值，混在一起既不能按 claim diff，
-    // 也没法在页面上分开看。
-    { path: 'facts', reason: '事实库投影：随 submit 变（稀疏）；结构化，与 body 的散文分开' },
+    // 结构化键值，不能并进别的散文单元（混在一起既不能按 claim diff，也没法在页面上分开看）。
+    { path: 'facts', reason: '事实库投影：随 submit 变（稀疏）；结构化键值' },
     // 知识库索引（##404 待办 1）：agent 靠它知道**库里有什么**。
     // 为什么单列而不并进 facts：二者字节量与变化频率差一个量级，合并后"改一个主题名"会把
     // 4 KB 投影整段重发。
@@ -102,8 +100,8 @@ export const PLACE_CANDIDATES: PlaceCandidate[] = [
     // 仓库文档索引（##5 第 11 轮 B）：`docs/` 不在 AGENTS.md 链上，不列出来 agent 就不知道
     // 有哪些设计稿。与 kb 同样：真源不同（文件树 vs 事实库），变更频率也不同。
     { path: 'docs', reason: '仓库文档索引（docs 根下一级目录/文件）：随文档增删变（低频；每项一个动态单元）' },
-    // 任务日志：append-only 的事件句（决策 / 踩坑 / 评审），与 body 的散文分开
-    { path: 'journal', reason: '任务日志：追加才变（低频）；事件句，与 body 的散文分开' },
+    // 任务日志：append-only 的事件句（决策 / 踩坑 / 评审）
+    { path: 'journal', reason: '任务日志：追加才变（低频）；事件句' },
     // 任务的需求账本树：**状态**（要做成哪些东西、现在能挑哪几条），与 journal 的**事件**分开——
     // 同一份变化若两边都投，等于模型每轮读两遍（设计见 2026-11-24-task-units-dag.md §6，
     // 2026-11-25 已收窄成纯树：执行规划不进账本）。

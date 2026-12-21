@@ -30,8 +30,6 @@ function taskInput(id: string, projectId?: string): TaskInput {
     return {
         id,
         title: id,
-        summary: '',
-        body: '',
         ...(projectId === undefined ? {} : { projectId }),
         workspace: null,
         status: 'open',

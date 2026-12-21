@@ -117,7 +117,6 @@ export const AssembleGlobalsSchema = z.object({
             // TASK_HEAD_FIELDS 派生（##322 review R3）—— 三处手抄必漏一处。它们是任务文件
             // frontmatter 的同一份；空串 = 文件头里没有这个键。
             ...TASK_HEAD_SHAPE,
-            body: z.string().describe('正文（文件里 frontmatter 之后的部分，首尾空白已去）'),
             dir: z.string().describe('任务目录'),
         })
         .optional()
