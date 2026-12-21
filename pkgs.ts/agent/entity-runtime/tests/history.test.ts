@@ -21,6 +21,8 @@ import {
     historyRelated,
     historySearch,
     historySessionHistory,
+    historyTimeline,
+    historyTimelineConfigOf,
     parseRef,
 } from '../src/history';
 import { openTestStore, seedBot, TEST_PROJECT_ID } from './test-store';
@@ -620,6 +622,129 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
         expect(onlyProduced.items.some((i) => i.relation === 'discussed_in')).toBe(false);
         const all = historyRelated(store.db, { ref });
         expect(all.items.some((i) => i.relation === 'discussed_in')).toBe(true);
+        store.db.close();
+    });
+});
+
+describe('history.timeline：两档预算历史找回（u13）', () => {
+    const noticeItem = (id: string, at: number, text: string, turn = 1) => ({
+        id,
+        seq: 0,
+        at,
+        order: 1,
+        turn,
+        turnId: `turn-${String(turn)}`,
+        type: 'notice' as const,
+        status: 'done' as const,
+        data: { kind: 'compact-result', text },
+    });
+    const reasoningItem = (id: string, at: number, turn = 1) => ({
+        id,
+        seq: 0,
+        at,
+        order: 1,
+        turn,
+        turnId: `turn-${String(turn)}`,
+        type: 'reasoning' as const,
+        status: 'done' as const,
+        data: { text: '想了想' },
+    });
+
+    function seedTimeline(): { store: Store; chatId: string } {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-tl1';
+        store.appendItem(chatId, chatItem('u-1', 1000, '第一轮的人话', { turn: 1 }) as never);
+        store.appendItem(chatId, reasoningItem('r-1', 1010, 1) as never);
+        store.appendItem(chatId, toolItem('t-1', 1020, 'bash', 'grep 结果', 1) as never);
+        store.appendItem(chatId, toolItem('t-2', 1030, 'read', 'file 内容', 1) as never);
+        store.appendItem(chatId, chatItem('b-1', 1040, '第一轮的结论', { role: 'agent', turn: 1 }) as never);
+        store.appendItem(chatId, noticeItem('n-1', 1050, '压缩完成', 1) as never);
+        store.appendItem(chatId, chatItem('u-2', 2000, '第二轮的人话', { turn: 2 }) as never);
+        store.appendItem(chatId, chatItem('b-2', 2100, '第二轮的结论', { role: 'agent', turn: 2 }) as never);
+        return { store, chatId };
+    }
+
+    it('tier1：user/agent/notice 逐条，连续 tool/reasoning 折成一行 steps-index（带 ref 可 get）', () => {
+        const { store, chatId } = seedTimeline();
+        const res = historyTimeline(store.db, { id: chatId });
+        expect(res.tier1.budgetTokens).toBe(30000);
+        expect(res.tier2.budgetTokens).toBe(10000);
+        expect(res.tier1.items.map((i) => i.kind)).toEqual(['user', 'steps', 'agent', 'notice', 'user', 'agent']);
+        const steps = res.tier1.items[1]!;
+        expect(steps.toolCount).toBe(2);
+        expect(steps.reasoningCount).toBe(1);
+        expect(steps.tools).toEqual(['bash', 'read']);
+        expect(steps.seqTo ?? 0).toBeGreaterThan(steps.seq);
+        expect(steps.text).toContain('[steps]');
+        expect(steps.text).toContain('turnFrom: 1');
+        expect(steps.ref).toBeDefined();
+        // ref 指向段首条目，可直接 history.get（段内其余条目用 seqFrom..seqTo 再查）
+        const got = historyGet(store.db, { ref: steps.ref! });
+        expect(got.seq).toBe(steps.seq);
+        expect(got.content.length).toBeGreaterThan(0);
+        // 时间正序，且 token 估算有值
+        const seqs = res.tier1.items.map((i) => i.seq);
+        expect([...seqs].sort((a, b) => a - b)).toEqual(seqs);
+        expect(res.tier1.items.every((i) => i.tokens > 0)).toBe(true);
+        expect(res.tier1.omittedBefore).toBe(0);
+        expect(res.tier1.truncated).toBe(false);
+        expect(res.older.hint).toBe('');
+        store.db.close();
+    });
+
+    it('预算看完：tier1 只保最近的（omittedBefore / older 提示），tier2 向前接更早的 user 发言', () => {
+        const { store, chatId } = seedTimeline();
+        const tiny = historyTimeline(store.db, { id: chatId, timelineTokens: 10, olderUserTokens: 10000 });
+        expect(tiny.tier1.items).toHaveLength(1);
+        expect(tiny.tier1.items[0]!.kind).toBe('agent');
+        expect(tiny.tier1.items[0]!.text).toBe('第二轮的结论');
+        expect(tiny.tier1.truncated).toBe(true);
+        expect(tiny.tier1.omittedBefore).toBeGreaterThan(0);
+        // tier2 接 tier1 之前更早的 user 发言（两条：u-1 / u-2），全是 user 且按时间正序
+        expect(tiny.tier2.items.every((i) => i.kind === 'user')).toBe(true);
+        expect(tiny.tier2.items.map((i) => i.text)).toEqual(['第一轮的人话', '第二轮的人话']);
+        expect(tiny.older.hint).toContain('api.history.search');
+        expect(tiny.older.remainingEntries).toBeGreaterThan(0);
+        expect(tiny.older.oldestSeq).toBe(tiny.tier2.items[0]!.seq);
+
+        // tier2 也卡预算：olderUserTokens 只够一条 → 更早的那条进 omittedBefore + remainingUserMessages > 0
+        const two = historyTimeline(store.db, { id: chatId, timelineTokens: 10, olderUserTokens: 8 });
+        expect(two.tier2.items.map((i) => i.text)).toEqual(['第二轮的人话']);
+        expect(two.tier2.truncated).toBe(true);
+        expect(two.tier2.omittedBefore).toBe(1);
+        expect(two.older.remainingUserMessages).toBeGreaterThan(0);
+        store.db.close();
+    });
+
+    it('单条超长截断并标 truncated（全文用 ref 取）；<home>/history.json 可覆盖两档预算', () => {
+        const store = openTestStore(':memory:');
+        const chatId = 'task-tl2';
+        store.appendItem(chatId, chatItem('u-1', 1000, 'A'.repeat(80), { turn: 1 }) as never);
+        const cut = historyTimeline(store.db, { id: chatId, maxItemChars: 20 });
+        expect(cut.tier1.items[0]!.truncated).toBe(true);
+        expect(cut.tier1.items[0]!.chars).toBe(80);
+        expect(cut.tier1.items[0]!.text).toContain('+60 字');
+        const got = historyGet(store.db, { ref: cut.tier1.items[0]!.ref! });
+        expect(got.content).toBe('A'.repeat(80));
+
+        const home = mkdtempSync(join(tmpdir(), 'diy-history-cfg-'));
+        writeFileSync(join(home, 'history.json'), JSON.stringify({ timelineTokens: 1234, olderUserTokens: 567 }));
+        expect(historyTimelineConfigOf(home)).toEqual({ timelineTokens: 1234, olderUserTokens: 567 });
+        const cfg = historyTimeline(store.db, { id: chatId }, { home });
+        expect(cfg.tier1.budgetTokens).toBe(1234);
+        expect(cfg.tier2.budgetTokens).toBe(567);
+        // 没配 / 坏 JSON → 缺省
+        expect(historyTimelineConfigOf(join(home, 'nope'))).toEqual({ timelineTokens: 30000, olderUserTokens: 10000 });
+        store.db.close();
+    });
+
+    it('空房间不抛，两档空、older 无提示', () => {
+        const store = openTestStore(':memory:');
+        const res = historyTimeline(store.db, { id: 'no-such-chat' });
+        expect(res.tier1.items).toEqual([]);
+        expect(res.tier2.items).toEqual([]);
+        expect(res.older.hint).toBe('');
+        expect(res.older.oldestSeq).toBeNull();
         store.db.close();
     });
 });

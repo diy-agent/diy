@@ -11,9 +11,10 @@
 //   · 搜索只返回片段 + 坐标 + contentLength；全文由 get 分片续读（nextOffset 不断链）。
 //   · 搜索无结果 ≠ 不存在：响应带 coverage（哪些源查了 / 索引状态 / 是否还有更多）。
 
+import { estimateTokensOf } from '@diy-agent/compaction';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
-import { isAbsolute, normalize, resolve, sep } from 'node:path';
+import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
 import {
@@ -2652,6 +2653,339 @@ export function historyRawMessages(db: DatabaseSync, input: HistoryRawMessagesIn
             ...(origin === '' ? {} : { origin }),
         });
     }
+    return result;
+}
+
+// ─── history.timeline：两档预算历史找回（u13，2026-12-21） ─────────────────
+//
+// 压缩后「找回状态」的默认入口：一次调用给两档 ——
+//   tier1 = 房间主时间线（`chat_entries` 最近段：user 发言 + agent 结论 + notice；
+//           tool / reasoning 连续段折成一行 **steps-index**，带 ref 指向可 `history.get` 的条目）
+//   tier2 = 更早的 user 发言（`author_role='human'` 的 chat 条目，向前追溯）
+// 两档各带 token 预算（`estimateTokensOf` 口径；缺省 30K / 10K，可被 `<home>/history.json`
+// 的 `{ timelineTokens, olderUserTokens }` 或入参覆盖）。超预算时保住**最近**的顺延一段，
+// 报 omittedBefore + older 提示（不静默截断）。
+
+export const HISTORY_TIMELINE_DEFAULT_TIMELINE_TOKENS = 30000;
+export const HISTORY_TIMELINE_DEFAULT_OLDER_USER_TOKENS = 10000;
+const HISTORY_TIMELINE_DEFAULT_MAX_ITEM_CHARS = 3000;
+const HISTORY_TIMELINE_ROW_LIMIT = 4000;
+
+export interface HistoryTimelineInput {
+    id: string;
+    timelineTokens?: number;
+    olderUserTokens?: number;
+    maxItemChars?: number;
+}
+
+export type HistoryTimelineKind = 'user' | 'agent' | 'notice' | 'error' | 'steps';
+
+export interface HistoryTimelineItem {
+    kind: HistoryTimelineKind;
+    seq: number;
+    /** steps-index 段的末 seq（其余 kind 缺席） */
+    seqTo?: number;
+    at: number;
+    turn: number | null;
+    text: string;
+    chars: number;
+    tokens: number;
+    truncated?: boolean;
+    /** 可直接传给 `api.history.get` 的 ref（steps-index 指向段首条目） */
+    ref?: string;
+    tools?: string[];
+    toolCount?: number;
+    reasoningCount?: number;
+}
+
+export interface HistoryTimelineTier {
+    budgetTokens: number;
+    usedTokens: number;
+    items: HistoryTimelineItem[];
+    /** 更早没装下的条目数（tier1）/ user 发言数（tier2）；0 = 全装下了 */
+    omittedBefore: number;
+    truncated: boolean;
+}
+
+export interface HistoryTimelineOlder {
+    /** 两档之外还剩下的更早条目 / user 发言条数 */
+    remainingEntries: number;
+    remainingUserMessages: number;
+    /** 目前装到的最早 seq（null = 没有可装的） */
+    oldestSeq: number | null;
+    hint: string;
+}
+
+export interface HistoryTimelineResult {
+    id: string;
+    tier1: HistoryTimelineTier;
+    tier2: HistoryTimelineTier;
+    older: HistoryTimelineOlder;
+}
+
+function positiveIntOf(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+}
+
+/** `<home>/history.json` 的 timeline 预算覆盖（`{ timelineTokens, olderUserTokens }`；读失败当没配） */
+export function historyTimelineConfigOf(home: string | undefined): { timelineTokens: number; olderUserTokens: number } {
+    const out = {
+        timelineTokens: HISTORY_TIMELINE_DEFAULT_TIMELINE_TOKENS,
+        olderUserTokens: HISTORY_TIMELINE_DEFAULT_OLDER_USER_TOKENS,
+    };
+    if (home === undefined) return out;
+    try {
+        const parsed = JSON.parse(readFileSync(join(home, 'history.json'), 'utf8')) as Record<string, unknown>;
+        const t = positiveIntOf(parsed['timelineTokens']);
+        const o = positiveIntOf(parsed['olderUserTokens']);
+        if (t !== undefined) out.timelineTokens = t;
+        if (o !== undefined) out.olderUserTokens = o;
+    } catch {
+        /* 没配 / JSON 坏了 → 缺省 */
+    }
+    return out;
+}
+
+function capTimelineText(text: string, maxChars: number): { text: string; truncated: boolean } {
+    if (text.length <= maxChars) return { text, truncated: false };
+    return { text: `${text.slice(0, maxChars)}… (+${String(text.length - maxChars)} 字)`, truncated: true };
+}
+
+interface TimelineStepRun {
+    seqFrom: number;
+    seqTo: number;
+    at: number;
+    turn: number | null;
+    turnId: string;
+    toolNames: Map<string, number>;
+    toolCount: number;
+    reasoningCount: number;
+}
+
+/** 连续 tool / reasoning 段 → 一行 steps-index（带 ref，不占预算） */
+function stepsItemOf(run: TimelineStepRun, chatId: string): HistoryTimelineItem {
+    const parts: string[] = [];
+    if (run.toolCount > 0) {
+        const named = [...run.toolNames.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .slice(0, 6);
+        const summary = named.map(([n, c]) => (c > 1 ? `${n}×${String(c)}` : n)).join(', ');
+        parts.push(
+            `工具 ${String(run.toolCount)} 次${summary === '' ? '' : `（${summary}${run.toolNames.size > named.length ? ' …' : ''}）`}`,
+        );
+    }
+    if (run.reasoningCount > 0) parts.push(`思考 ${String(run.reasoningCount)} 条`);
+    const range =
+        run.seqFrom === run.seqTo ? `seq ${String(run.seqFrom)}` : `seq ${String(run.seqFrom)}–${String(run.seqTo)}`;
+    const look =
+        run.turn === null
+            ? `api.history.search({ filters: { chatId: '${chatId}', seqFrom: ${String(run.seqFrom)}, seqTo: ${String(run.seqTo)} } })`
+            : `api.history.messages({ id: '${chatId}', turnFrom: ${String(run.turn)}, turnTo: ${String(run.turn)}, include: ['tools','reasoning'] })`;
+    const text = `[steps] ${parts.join(' · ')} · ${range} · 细看：${look}`;
+    return {
+        kind: 'steps',
+        seq: run.seqFrom,
+        seqTo: run.seqTo,
+        at: run.at,
+        turn: run.turn,
+        text,
+        chars: text.length,
+        tokens: estimateTokensOf(text),
+        ref: buildRef('execution', 'chat', chatId, 'entry', run.seqFrom),
+        tools: [...run.toolNames.keys()],
+        toolCount: run.toolCount,
+        reasoningCount: run.reasoningCount,
+    };
+}
+
+/** 从尾部向前装（保住最近的）；最后一条无论如何都留下（否则整包空） */
+function fillTimelineTail(
+    list: HistoryTimelineItem[],
+    budget: number,
+): { kept: HistoryTimelineItem[]; used: number } {
+    let used = 0;
+    let keepFrom = list.length;
+    for (let i = list.length - 1; i >= 0; i--) {
+        const cost = list[i]!.tokens + 4; // 每行结构开销（kind / seq / at 等标注）
+        if (used + cost > budget && keepFrom < list.length) break;
+        used += cost;
+        keepFrom = i;
+    }
+    const kept = list.slice(keepFrom);
+    return { kept, used: kept.reduce((n, it) => n + it.tokens, 0) };
+}
+
+export function historyTimeline(
+    db: DatabaseSync,
+    input: HistoryTimelineInput,
+    options: { home?: string } = {},
+): HistoryTimelineResult {
+    const cfg = historyTimelineConfigOf(options.home);
+    const tier1Budget = positiveIntOf(input.timelineTokens) ?? cfg.timelineTokens;
+    const tier2Budget = positiveIntOf(input.olderUserTokens) ?? cfg.olderUserTokens;
+    const maxItemChars = ceilLimit(input.maxItemChars, HISTORY_TIMELINE_DEFAULT_MAX_ITEM_CHARS, 8000);
+    const result: HistoryTimelineResult = {
+        id: input.id,
+        tier1: { budgetTokens: tier1Budget, usedTokens: 0, items: [], omittedBefore: 0, truncated: false },
+        tier2: { budgetTokens: tier2Budget, usedTokens: 0, items: [], omittedBefore: 0, truncated: false },
+        older: { remainingEntries: 0, remainingUserMessages: 0, oldestSeq: null, hint: '' },
+    };
+    if (!tableExists(db, 'chat_entries')) return result;
+
+    const chatId = input.id;
+    const rows = db
+        .prepare(
+            `SELECT seq, type, author_role, turn, turn_id, at, item FROM chat_entries ` +
+                `WHERE chat_id = ? ORDER BY seq DESC LIMIT ?`,
+        )
+        .all(chatId, HISTORY_TIMELINE_ROW_LIMIT) as Array<Record<string, unknown>>;
+    rows.reverse();
+
+    // ── tier1：房间主时间线（tool / reasoning 连续段折成 steps-index）──
+    const items: HistoryTimelineItem[] = [];
+    let run: TimelineStepRun | null = null;
+    const flush = (): void => {
+        if (run !== null) {
+            items.push(stepsItemOf(run, chatId));
+            run = null;
+        }
+    };
+    for (const row of rows) {
+        const seq = num(row['seq']) ?? 0;
+        const type = str(row['type']);
+        const at = num(row['at']) ?? 0;
+        const turn = row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']);
+        const turnId = str(row['turn_id']);
+        if (type === 'tool' || type === 'reasoning') {
+            if (run !== null && (run.turnId !== turnId || run.turn !== turn)) flush();
+            if (run === null) {
+                run = {
+                    seqFrom: seq,
+                    seqTo: seq,
+                    at,
+                    turn,
+                    turnId,
+                    toolNames: new Map(),
+                    toolCount: 0,
+                    reasoningCount: 0,
+                };
+            }
+            run.seqTo = seq;
+            if (type === 'reasoning') run.reasoningCount += 1;
+            else {
+                run.toolCount += 1;
+                const item = asRecord(parseJson(row['item']));
+                const name = str(asRecord(item['data'])['name']) || 'tool';
+                run.toolNames.set(name, (run.toolNames.get(name) ?? 0) + 1);
+            }
+            continue;
+        }
+        flush();
+        if (type !== 'chat' && type !== 'notice' && type !== 'error') continue;
+        const itemText = extractItemText(parseJson(row['item']), false).trim();
+        if (itemText === '') continue;
+        const capped = capTimelineText(itemText, maxItemChars);
+        const authorRole = str(row['author_role']);
+        const kind: HistoryTimelineKind =
+            type === 'chat'
+                ? authorRole === 'human'
+                    ? 'user'
+                    : 'agent'
+                : type === 'notice'
+                  ? 'notice'
+                  : 'error';
+        items.push({
+            kind,
+            seq,
+            at,
+            turn,
+            text: capped.text,
+            chars: itemText.length,
+            tokens: estimateTokensOf(capped.text),
+            ...(capped.truncated ? { truncated: true as const } : {}),
+            ref: buildRef(kind === 'error' ? 'execution' : 'conversation', 'chat', chatId, 'entry', seq),
+        });
+    }
+    flush();
+
+    const countEntriesBefore = (beforeSeq: number | null): number => {
+        const row =
+            beforeSeq === null
+                ? db.prepare('SELECT COUNT(*) AS n FROM chat_entries WHERE chat_id = ?').get(chatId)
+                : db
+                      .prepare('SELECT COUNT(*) AS n FROM chat_entries WHERE chat_id = ? AND seq < ?')
+                      .get(chatId, beforeSeq);
+        return num(asRecord(row)['n']) ?? 0;
+    };
+    const countUserBefore = (beforeSeq: number | null): number => {
+        const where = "chat_id = ? AND type = 'chat' AND author_role = 'human'";
+        const row =
+            beforeSeq === null
+                ? db.prepare(`SELECT COUNT(*) AS n FROM chat_entries WHERE ${where}`).get(chatId)
+                : db.prepare(`SELECT COUNT(*) AS n FROM chat_entries WHERE ${where} AND seq < ?`).get(chatId, beforeSeq);
+        return num(asRecord(row)['n']) ?? 0;
+    };
+
+    const t1 = fillTimelineTail(items, tier1Budget);
+    result.tier1.items = t1.kept;
+    result.tier1.usedTokens = t1.used;
+    const tier1FromSeq = t1.kept.length > 0 ? t1.kept[0]!.seq : null;
+    result.tier1.omittedBefore = tier1FromSeq === null ? 0 : countEntriesBefore(tier1FromSeq);
+    result.tier1.truncated = result.tier1.omittedBefore > 0 || t1.kept.some((it) => it.truncated === true);
+
+    // ── tier2：向前追溯更早的 user 发言（只取 author_role='human' 的 chat 条目）──
+    const userWhere = "chat_id = ? AND type = 'chat' AND author_role = 'human'";
+    const userRows = (
+        tier1FromSeq === null
+            ? db.prepare(`SELECT seq, turn, at, item FROM chat_entries WHERE ${userWhere} ORDER BY seq DESC LIMIT 500`).all(chatId)
+            : db
+                  .prepare(`SELECT seq, turn, at, item FROM chat_entries WHERE ${userWhere} AND seq < ? ORDER BY seq DESC LIMIT 500`)
+                  .all(chatId, tier1FromSeq)
+    ) as Array<Record<string, unknown>>;
+    const tier2Items: HistoryTimelineItem[] = [];
+    for (const row of userRows) {
+        const seq = num(row['seq']) ?? 0;
+        const itemText = extractItemText(parseJson(row['item']), false).trim();
+        if (itemText === '') continue;
+        const capped = capTimelineText(itemText, maxItemChars);
+        tier2Items.push({
+            kind: 'user',
+            seq,
+            at: num(row['at']) ?? 0,
+            turn: row['turn'] === null || row['turn'] === undefined ? null : Number(row['turn']),
+            text: capped.text,
+            chars: itemText.length,
+            tokens: estimateTokensOf(capped.text),
+            ...(capped.truncated ? { truncated: true as const } : {}),
+            ref: buildRef('conversation', 'chat', chatId, 'entry', seq),
+        });
+    }
+    tier2Items.sort((a, b) => a.seq - b.seq);
+    const t2 = fillTimelineTail(tier2Items, tier2Budget);
+    result.tier2.items = t2.kept;
+    result.tier2.usedTokens = t2.used;
+    const tier2FromSeq = t2.kept.length > 0 ? t2.kept[0]!.seq : null;
+    result.tier2.omittedBefore = tier2FromSeq === null ? 0 : countUserBefore(tier2FromSeq);
+    result.tier2.truncated = result.tier2.omittedBefore > 0 || t2.kept.some((it) => it.truncated === true);
+
+    // ── older：两档之外还剩多少、怎么继续查 ──
+    // tier1 之外（seq < tier1FromSeq）的条目里，tier2 只捞走了 user 发言 —— 剩下的（工具 / 结论 / 通知等）两档都没装。
+    const boundarySeq = tier2FromSeq ?? tier1FromSeq;
+    const entriesBeforeTier1 = tier1FromSeq === null ? 0 : countEntriesBefore(tier1FromSeq);
+    const usersBeforeTier1 = tier1FromSeq === null ? 0 : countUserBefore(tier1FromSeq);
+    const remainingEntries = Math.max(0, entriesBeforeTier1 - result.tier2.items.length);
+    const remainingUserMessages = Math.max(0, usersBeforeTier1 - result.tier2.items.length);
+    result.older = {
+        remainingEntries,
+        remainingUserMessages,
+        oldestSeq: boundarySeq,
+        hint:
+            remainingEntries > 0
+                ? `两档之外还有 ${String(remainingEntries)} 条更早条目（其中 ${String(remainingUserMessages)} 条 user 发言）没装下：` +
+                  `api.history.search({ q: '关键词', filters: { chatId: '${chatId}' } }) 定位 → api.history.get({ ref }) 取原文；` +
+                  `或 api.history.messages({ id: '${chatId}', turnFrom, turnTo })`
+                : '',
+    };
     return result;
 }
 
