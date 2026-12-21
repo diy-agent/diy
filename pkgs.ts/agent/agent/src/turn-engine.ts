@@ -715,6 +715,11 @@ export class TurnEngine {
         return toolsFingerprintOf(this.deps.tools);
     }
 
+    /** 逐工具摘要（工具名 → 定义指纹）：失配时算 diff，说清楚「哪个工具变了」（诊断用） */
+    toolsDigest(): Record<string, string> | undefined {
+        return toolsDigestOf(this.deps.tools);
+    }
+
     /** 每次请求读一次（压缩 / 换段后 ContextSession.system 会变）；`purpose='estimate'` = 纯读不消费 */
     private systemContextOf(purpose: 'estimate' | 'request'): string | undefined {
         const ctx = this.deps.systemContext;
@@ -2715,29 +2720,29 @@ const COMPACT_WRAP_UP_TOKENS = 200;
  * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
  * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
  */
+/** 一个工具的定义取值（描述 + JSON schema）：toolDefsOf / toolsDigestOf 共用同一份口径 */
+function toolFunctionOf(name: string, item: unknown): { name: string; description: string; parameters?: unknown } {
+    const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
+    let parameters: unknown;
+    try {
+        parameters = typeof tool.inputSchema?.toJSONSchema === 'function' ? tool.inputSchema.toJSONSchema() : undefined;
+    } catch {
+        parameters = undefined;
+    }
+    return {
+        name,
+        description: typeof tool.description === 'string' ? tool.description : '',
+        ...(parameters === undefined ? {} : { parameters }),
+    };
+}
+
 /** 工具声明投影（名字 / 描述 / JSON schema）：估算与指纹共用同一份，避免两套口径 */
 function toolDefsOf(tools: ToolSet | undefined): unknown[] {
     if (tools === undefined) return [];
     const defs: unknown[] = [];
     // 保序（不 sort）：指纹要跟着「真发给模型的那份顺序」走 —— 顺序变了就是前缀变了。
     for (const name of Object.keys(tools)) {
-        const item = tools[name];
-        const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
-        let parameters: unknown;
-        try {
-            parameters =
-                typeof tool.inputSchema?.toJSONSchema === 'function' ? tool.inputSchema.toJSONSchema() : undefined;
-        } catch {
-            parameters = undefined;
-        }
-        defs.push({
-            type: 'function',
-            function: {
-                name,
-                description: typeof tool.description === 'string' ? tool.description : '',
-                ...(parameters === undefined ? {} : { parameters }),
-            },
-        });
+        defs.push({ type: 'function', function: toolFunctionOf(name, tools[name]) });
     }
     return defs;
 }
@@ -2781,6 +2786,60 @@ export function toolsFingerprintOf(tools: ToolSet | undefined): string {
     } catch {
         return 'unserializable';
     }
+}
+
+/**
+ * 逐工具摘要（工具名 → 该工具定义的指纹）：**只给诊断用**，不参与换段判据。
+ *
+ * 为什么要它（2026-12-21，u14）：那天的「工具定义变了」5 连发只能看到 `tools-changed`，
+ * 无从判断是 `canonicalToolsOf` 非确定性还是部署真的换了工具定义（事后查证是后者）。
+ * 把上一次的逐工具摘要落盘，失配时算 diff，才能说出「新增 / 删了 / 改了哪些工具」。
+ */
+export function toolsDigestOf(tools: ToolSet | undefined): Record<string, string> | undefined {
+    if (tools === undefined) return undefined;
+    const out: Record<string, string> = {};
+    for (const name of Object.keys(tools)) {
+        try {
+            out[name] = fingerprint(JSON.stringify(toolFunctionOf(name, tools[name])));
+        } catch {
+            out[name] = 'unserializable';
+        }
+    }
+    return out;
+}
+
+/** 两份逐工具摘要的差：新增 / 删掉 / 改了的工具名（各按字典序） */
+export interface ToolsDigestDiff {
+    added: string[];
+    removed: string[];
+    changed: string[];
+}
+
+export function diffToolsDigest(
+    prev: Record<string, string> | undefined,
+    next: Record<string, string> | undefined,
+): ToolsDigestDiff {
+    const a = prev ?? {};
+    const b = next ?? {};
+    const added = Object.keys(b)
+        .filter((n) => !Object.hasOwn(a, n))
+        .sort();
+    const removed = Object.keys(a)
+        .filter((n) => !Object.hasOwn(b, n))
+        .sort();
+    const changed = Object.keys(b)
+        .filter((n) => Object.hasOwn(a, n) && a[n] !== b[n])
+        .sort();
+    return { added, removed, changed };
+}
+
+/** 差 → 一句人话（没差 = 空串）：`新增 run_code；删了 job；改了 bash、history` */
+export function describeToolsDiff(diff: ToolsDigestDiff): string {
+    const parts: string[] = [];
+    if (diff.added.length > 0) parts.push(`新增 ${diff.added.join('、')}`);
+    if (diff.removed.length > 0) parts.push(`删了 ${diff.removed.join('、')}`);
+    if (diff.changed.length > 0) parts.push(`改了 ${diff.changed.join('、')}`);
+    return parts.join('；');
 }
 
 function collapsedLabel(count: number): string {

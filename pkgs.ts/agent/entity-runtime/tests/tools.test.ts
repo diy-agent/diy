@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ToolSet } from 'ai';
 
-import { canonicalToolsOf, toolsFingerprintOf } from '@diy-agent/agent';
+import { canonicalToolsOf, describeToolsDiff, diffToolsDigest, toolsDigestOf, toolsFingerprintOf } from '@diy-agent/agent';
 import { askStopWhen, buildChatTools, chatToolsStopWhen, DEFAULT_BASH_TIMEOUT_MS } from '../../chat-tools/src/index';
 import { buildWorkTools } from '../../work-tools/src/index';
 import { JOURNAL_KINDS } from '../src/db';
@@ -52,6 +52,21 @@ describe('工具集规范化与指纹（缓存前缀）', () => {
         const ba = { b: mk('b'), a: mk('a') } as ToolSet;
         expect(Object.keys(canonicalToolsOf(ba) ?? {})).toEqual(['a', 'b']);
         expect(toolsFingerprintOf(canonicalToolsOf(ab))).toBe(toolsFingerprintOf(canonicalToolsOf(ba)));
+    });
+
+    it('toolsDigestOf / diffToolsDigest：说清楚「哪个工具变了」（诊断用；不进去指纹判据）', () => {
+        const before = { a: mk('a'), b: mk('b') } as ToolSet;
+        const added = { a: mk('a'), b: mk('b'), c: mk('c') } as ToolSet;
+        const changed = { a: mk('a2'), b: mk('b') } as ToolSet;
+        const removed = { b: mk('b') } as ToolSet;
+        // 逐工具摘要跟内容走，与插入顺序无关
+        expect(toolsDigestOf(before)).toEqual(toolsDigestOf({ b: mk('b'), a: mk('a') } as ToolSet));
+        expect(describeToolsDiff(diffToolsDigest(toolsDigestOf(before), toolsDigestOf(added)))).toBe('新增 c');
+        expect(describeToolsDiff(diffToolsDigest(toolsDigestOf(before), toolsDigestOf(changed)))).toBe('改了 a');
+        expect(describeToolsDiff(diffToolsDigest(toolsDigestOf(before), toolsDigestOf(removed)))).toBe('删了 a');
+        expect(describeToolsDiff(diffToolsDigest(toolsDigestOf(before), toolsDigestOf(before)))).toBe('');
+        // 没存过逐工具摘要（老盘）→ 不比它、不报错
+        expect(describeToolsDiff(diffToolsDigest(undefined, toolsDigestOf(before)))).toBe('新增 a、b');
     });
 });
 
