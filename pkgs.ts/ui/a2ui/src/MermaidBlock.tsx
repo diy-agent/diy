@@ -18,6 +18,7 @@ import { CodeIcon, EyeIcon } from 'lucide-react';
 import { Button, MediaZoom } from '@diy-agent/ui-shadcn';
 
 import { normalizeMermaid } from './mermaidNormalize';
+import { isStaleChunkError, reloadForStaleChunk } from './staleChunk';
 
 /**
  * 惰性加载 mermaid（动态 import 放在组件外）：React Compiler 不编译模块级函数，
@@ -63,6 +64,7 @@ export function MermaidBlock({
     const id = `mermaid-${rawId.replace(/[^A-Za-z0-9_]/g, '')}`;
     const [svg, setSvg] = React.useState<string | undefined>(undefined);
     const [error, setError] = React.useState<string | undefined>(undefined);
+    const [reloading, setReloading] = React.useState(false);
     const [view, setView] = React.useState<'graph' | 'source'>('graph');
     const [dark, setDark] = React.useState<boolean>(() =>
         typeof document === 'undefined' ? false : document.documentElement.classList.contains('dark'),
@@ -85,12 +87,19 @@ export function MermaidBlock({
         const runId = `${id}-${++runRef.current}`;
         setSvg(undefined);
         setError(undefined);
+        setReloading(false);
         void (async () => {
             try {
                 const svgText = await renderMermaid(code, runId, dark);
                 if (!cancelled) setSvg(svgText);
             } catch (cause) {
-                if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+                if (cancelled) return;
+                // 发版 / 重建后旧页面的 chunk 没了：自动刷新一次（冷却中 / storage 不可用则照常报错）
+                if (isStaleChunkError(cause) && reloadForStaleChunk()) {
+                    setReloading(true);
+                    return;
+                }
+                setError(cause instanceof Error ? cause.message : String(cause));
             }
         })();
         return () => {
@@ -133,11 +142,23 @@ export function MermaidBlock({
                 <div className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-destructive/50 bg-destructive/5 px-2 py-1.5 text-xs text-destructive">
                     Mermaid 渲染失败：{error}
                 </div>
+                {isStaleChunkError(error) && (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <span>页面可能已更新（旧资源失效），刷新页面即可恢复。</span>
+                        <Button variant="outline" size="xs" onClick={() => window.location.reload()}>
+                            刷新页面
+                        </Button>
+                    </div>
+                )}
                 {fallback}
             </div>
         );
     } else if (svg === undefined) {
-        body = <div className="p-3 text-xs text-muted-foreground">渲染图形中…</div>;
+        body = (
+            <div className="p-3 text-xs text-muted-foreground">
+                {reloading ? '页面已更新，正在刷新…' : '渲染图形中…'}
+            </div>
+        );
     } else {
         const graph = (
             <div data-slot="mermaid-graph" className="overflow-x-auto p-3" title="双击放大查看">

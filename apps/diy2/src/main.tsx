@@ -7,6 +7,8 @@
 
 import './a2ui-extensions';
 
+import { installStaleChunkGuard } from '@diy-agent/a2ui';
+
 import { MockChatClient } from '@diy-agent/chat-core';
 import { bootstrapStore, setDiy2Client } from '@diy-agent/entity-chat';
 import { StrictMode, useEffect, useState } from 'react';
@@ -25,6 +27,10 @@ import { type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate'
 bootstrapStore();
 // 触控板 pinch 放大后用滚轮/双指滑动平移放大画面（否则滚轮被内层滚动容器吃掉、卡在放大焦点）
 installPinchPan();
+
+// 发版 / 重建后旧页面的 lazy chunk 失效（如 mermaid 报 Failed to fetch dynamically
+// imported module）：未被组件接住的那些也自动刷新一次恢复（见 @diy-agent/a2ui 的 staleChunk.ts）
+installStaleChunkGuard();
 
 /**
  * 前端监控（u58）：配置由服务端 `/api/info` 下发（`DIY_SENTRY_DSN` 配了才启用）。
