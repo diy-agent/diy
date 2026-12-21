@@ -2,7 +2,8 @@
 //
 // 2026-12-09 分工改过一次：运行中的状态行搬到 `LiveStatusLine`（宿主固定在列表末尾，
 // 见那里的测试），这一行只在结束后出现。这里钉住：
-//   1. 结束时是结算：`完成 · 耗时 · tokens · 步数 · 工具次数` + `结束于 HH:MM`；
+//   1. 结束时是结算：`<完成图标>·耗时·tokens·金额·YYYY-MM-DD HH:MM`（2026-12-21 紧凑化；
+//      步数 / 工具次数只在悬停 title）；
 //   2. 异常收尾说清是什么停的；
 //   3. **还在跑时这一行不出现**（不然同一轮就有两份状态）；
 //   4. 既没在跑也没有结算事实时也不占位置（老数据 / 快照重放）。
@@ -44,11 +45,12 @@ describe('TurnFooter', () => {
     });
 
     it('结束：结算片段 + 结束时刻，标签用页脚那套文案', () => {
-        // 用**今天**的 22:28 起算：`formatClock` 当天只写 HH:MM、跳天会补日期，
-        // 固定写死 2026-11-24 的话，跑到第二天这条就变成「11-24 22:31」了（2026-11-25 真踩到）。
+        // 用**今天**的 22:28 起算：结束时刻写完整年月日+时间（2026-12-21 用户裁）
         const startedAt = new Date();
         startedAt.setHours(22, 28, 0, 0);
         const endedAt = startedAt.getTime() + 192_000;
+        const pad = (n: number): string => String(n).padStart(2, '0');
+        const absTime = `${startedAt.getFullYear()}-${pad(startedAt.getMonth() + 1)}-${pad(startedAt.getDate())} 22:31`;
         const html = renderToStaticMarkup(
             <TurnFooter
                 entry={entry({
@@ -63,12 +65,14 @@ describe('TurnFooter', () => {
                 chatId="r1"
             />,
         );
-        expect(html).toContain('完成');
-        expect(html).toContain('3m12s');
-        expect(html).toContain('12.4k tokens');
+        // 完成状态图标带 aria-label「完成」（不再占可见文字）
+        expect(html).toContain('aria-label="完成"');
+        // 可见行紧凑：`·3m12s·12.4k·<年月日 时:分>`（无 `tokens` 后缀、无空格）
+        expect(html).toContain(`·3m12s·12.4k·${absTime}`);
+        expect(html).not.toContain('结束于 22:31');
+        // 步数 / 工具次数只在悬停 title
         expect(html).toContain('7 步');
         expect(html).toContain('2 次工具');
-        expect(html).toContain('结束于 22:31');
         expect(html).not.toContain('已用');
     });
 
@@ -90,9 +94,9 @@ describe('TurnFooter', () => {
         vi.useRealTimers();
     });
 
-    it('跨过零点还开着的页面：结束时刻仍写 HH:MM，不因为「现在」是次日就补日期', () => {
+    it('跨过零点还开着的页面：结束时刻仍写完整年月日+时间（基准是 endedAt 自己，不是「现在」）', () => {
         // 旧实现拿 `useNow(false)` 的值当基准 —— 它停在挂载那一刻，跨天后判「不是今天」
-        // 于是把「22:31」写成「11-24 22:31」。基准只能是 endedAt 自己。
+        // 于是把「22:31」写成「11-24 22:31」。现在一律写完整年月日+时间，不依赖 now。
         const endedAt = new Date(2026, 10, 24, 22, 31, 0).getTime();
         vi.useFakeTimers();
         vi.setSystemTime(new Date(2026, 10, 25, 9, 0, 0));
@@ -104,8 +108,7 @@ describe('TurnFooter', () => {
                 chatId="r1"
             />,
         );
-        expect(html).toContain('结束于 22:31');
-        // 注意只看**可见文案**：`title` 里的绝对时间（2026-11-24 22:31）本来就该带日期
+        expect(html).toContain('·3m12s·2026-11-24 22:31');
         expect(html).not.toContain('结束于 11-24');
     });
 });

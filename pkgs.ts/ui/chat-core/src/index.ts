@@ -55,6 +55,7 @@ export {
     endFooterOf,
     liveUsageFactsOf,
     moneyText,
+    settleCompactFactsOf,
     settleFactsOf,
     tokenText,
     turnSettleOf,
