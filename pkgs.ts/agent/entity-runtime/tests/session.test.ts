@@ -645,6 +645,19 @@ describe('TurnEngine', () => {
         expect(JSON.stringify(h.session.context())).toContain('系统自动压了一次');
     });
 
+    it('多个不可控原因落盘不丢（2026-12-21 u14 审查）：重复调不重复拼', async () => {
+        const h = makeSession({ seed: compressibleSeed });
+        h.session.noteUncontrolledChange('help 段变了（重启重建 system）');
+        h.session.noteUncontrolledChange('help 段变了（重启重建 system）');
+        h.session.noteUncontrolledChange('tools-changed（改了 bash）');
+        await h.session.post({ messageId: 'm1', text: '你好' });
+
+        const reason = h.session.compactions()[0]?.reason ?? '';
+        expect(reason).toContain('help 段变了');
+        expect(reason).toContain('tools-changed（改了 bash）');
+        expect(reason.split('help 段变了').length - 1).toBe(1);
+    });
+
     it('只靠事件观察输出：条目 / 投递 / 回合结束，且不自己分配展示顺序', async () => {
         const h = makeSession();
         await h.session.post({ messageId: 'm1', text: '你好' });

@@ -705,9 +705,17 @@ export class TurnEngine {
     /**
      * 不可控前缀变化（如 tools 定义变了）：AI SDK 自己拼 tools 定义，我们无法把它写进 user 增量。
      * 记下原因，下一轮开跑前自动压缩换段（重建 system 快照 + 清旧 cursor）。
+     *
+     * 多个原因（同一次重启里 help 变了又一 tools 变了）**并列不丢**：后到的与已记的不同就拼上（
+     * 重复调用按同一句判重）—— 否则第一句会默默盖掉第二句（2026-12-21 u14 审查）。
      */
     noteUncontrolledChange(reason: string): void {
-        if (this.uncontrolledReason === null) this.uncontrolledReason = reason;
+        if (reason === '') return;
+        if (this.uncontrolledReason === null) {
+            this.uncontrolledReason = reason;
+            return;
+        }
+        if (!this.uncontrolledReason.includes(reason)) this.uncontrolledReason = `${this.uncontrolledReason} + ${reason}`;
     }
 
     /** 当前这份（上次 setTools 进来的）工具定义的指纹 —— 宿主据此保存「真发过的 tools」 */
@@ -2713,13 +2721,6 @@ const SUMMARY_DRAFT_TOKENS = 1_500;
 /** 同轮收尾请求里除了旧上下文外多出来的少量开销（工具结果 + 收尾回复） */
 const COMPACT_WRAP_UP_TOKENS = 200;
 
-/**
- * 工具声明的 token 估算（每请求固定带上，compactEstimate 用）。
- *
- * 与 runAgent 的 systemTokens 互补：那边只算了 system 文本（没算 tools）；这里把每个工具
- * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
- * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
- */
 /** 一个工具的定义取值（描述 + JSON schema）：toolDefsOf / toolsDigestOf 共用同一份口径 */
 function toolFunctionOf(name: string, item: unknown): { name: string; description: string; parameters?: unknown } {
     const tool = item as { description?: unknown; inputSchema?: { toJSONSchema?: () => unknown } };
@@ -2747,6 +2748,13 @@ function toolDefsOf(tools: ToolSet | undefined): unknown[] {
     return defs;
 }
 
+/**
+ * 工具声明的 token 估算（每请求固定带上，compactEstimate 用）。
+ *
+ * 与 runAgent 的 systemTokens 互补：那边只算了 system 文本（没算 tools）；这里把每个工具
+ * 的名字 / 描述 / 参数 JSON schema 投影后再估 —— `inputSchema` 是 zod schema 时优先用它
+ * 自己的 `toJSONSchema()`。估个量级给固定开销，不做精确对账。
+ */
 function estimateToolsTokens(tools: ToolSet | undefined): number {
     if (tools === undefined) return 0;
     try {

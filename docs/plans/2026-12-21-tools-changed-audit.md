@@ -48,6 +48,12 @@
   - 已有 pending（help-changed / strategy-changed）时**不再覆盖**：`detail = 旧 + 新`（原因并列，不丢）。
 - 测试：`entity-runtime/tests/tools.test.ts` 新增 `toolsDigestOf / diffToolsDigest / describeToolsDiff` 四条断言。
 
+**合 main 前自审补的两处**：
+- `TurnEngine.noteUncontrolledChange` 由 first-wins 改成「后续不同原因并列」（同一句判重）—— 之前
+  `syncTools` 先记了 tools 那句，`applyPendingDrift` 的合并 detail 就会被默默丢掉；
+  `tests/session.test.ts` 补一条用例锁住（重复调不重复拼）。
+- `turn-engine.ts` 里被新函数挤掉位的注释归位（token 估算注释移到 `estimateToolsTokens` 上）。
+
 ## 5. 没做（待用户定）
 
 - **`tools-changed` 的换段是否保留历史**：目前 `keepTurns=0`（全清 + 自查，省 token 但丢上下文）。
@@ -58,5 +64,5 @@
 ## 6. 验证
 
 - `./sha.sh check all` → 0 违规（tsc / oxlint / 护栏）。
-- `entity-runtime`：`tests/tools.test.ts` 16 passed；`tests/context-scenarios.test.ts` 13 passed。
+- `entity-runtime`：`tests/tools.test.ts` 16 passed；`tests/context-scenarios.test.ts` 13 passed；`tests/session.test.ts` 46 passed（含新用例）。
 - `apps/diy2`：`tests/context-chaos.test.ts` 2 passed。
