@@ -17,7 +17,7 @@ import { Bubble, BubbleContent } from '@diy-agent/ui-shadcn';
 
 import { CompactRequestCard, CompactResultCard } from '../compact-card';
 import { CopyButton } from '../copy-button';
-import { MessageSourceButton } from '../message-source-button';
+import { MessageSourceButton, MessageSourcePanel } from '../message-source-button';
 import { ErrorCard as SharedErrorCard } from '../error-card';
 import { Time } from './format';
 import { useChatViewPorts } from './ports';
@@ -214,6 +214,8 @@ export function EntryView({
 }) {
     void onStopBot;
     const ports = useChatViewPorts();
+    // 「看源码」内联展开态（u43：不再弹层，文本块挂在消息下方）
+    const [sourceOpen, setSourceOpen] = React.useState(false);
     const JobCard = ports.JobCard;
     const ErrorCard = ports.ErrorCard ?? SharedErrorCard;
     const MessageAttachments = ports.MessageAttachments;
@@ -308,9 +310,12 @@ export function EntryView({
                             </span>
                         )}
                         <Time at={entry.at} />
-                        {messageSource !== undefined && <MessageSourceButton source={messageSource} />}
+                        {messageSource !== undefined && (
+                            <MessageSourceButton open={sourceOpen} onToggle={() => setSourceOpen((open) => !open)} />
+                        )}
                         {text !== '' && <CopyButton text={text} title="复制这条消息" />}
                     </div>
+                    {sourceOpen && messageSource !== undefined && <MessageSourcePanel source={messageSource} />}
                 </MessageContent>
             </Message>
         );
