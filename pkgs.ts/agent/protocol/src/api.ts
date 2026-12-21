@@ -1599,6 +1599,8 @@ export const historyApi = RpcSchema.group({
                         batchId: z.string().optional().describe('只查这个批次'),
                         requirementId: z.string().optional().describe('只查这条需求'),
                         tool: z.string().optional().describe('只查这个工具名的调用 / 输出'),
+                        seqFrom: z.number().int().optional().describe('条目 seq 下限（含；按 seq 段定位，如 timeline 的 steps-index）'),
+                        seqTo: z.number().int().optional().describe('条目 seq 上限（含）'),
                     })
                     .optional()
                     .describe('结构化过滤（与 q 可组合）'),

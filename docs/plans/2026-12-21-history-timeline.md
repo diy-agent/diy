@@ -44,5 +44,5 @@
 
 - 批 4（`agent_thread_contexts` 数据模型重构）落地后，tier1 的「主时间线」改读 thread 上下文段（含压缩结算行），
   现在只读 `chat_entries`（不依赖批 4 的表）。
-- `older.hint` 里 `api.history.search` 只按 `chatId` 过滤（search 的 RPC schema 还没暴露 `seqFrom/seqTo`，
-  TS 层 `HistorySearchInput` 已有）；需要按 seq 定位时补 schema。
+- （已补）`history.search` 的 RPC `filters` 加了 `seqFrom / seqTo`：steps-index 的
+  `api.history.search({ filters: { chatId, seqFrom, seqTo } })` 提示可直接照调。
