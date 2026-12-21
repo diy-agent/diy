@@ -414,6 +414,25 @@ export async function createMigrateModeApp(opts: {
                 }
             },
         }),
+        guide_page: tool({
+            description:
+                '在用户页面上指路：按可见文字 / aria-label / placeholder 找到目标元素 → 滚到视野中央 → ' +
+                '高亮框 + 悬浮箭头气泡提示（可带一句 note）。用户问「在哪点 / 怎么操作」或要引导他点某处时用；' +
+                '找不到会返回 found:false（换更准的文字或直接文字说明）。',
+            inputSchema: z.object({
+                text: z.string().min(1).describe('目标元素的可见文字 / aria-label / placeholder（可写一部分）'),
+                note: z.string().optional().describe('悬浮气泡里给用户的提示（缺省「点这里」）'),
+            }),
+            execute: async ({ text, note }) => {
+                try {
+                    return await pageBridge.guide({ text, ...(note === undefined ? {} : { note }) }, 8000);
+                } catch (error) {
+                    throw new Error(error instanceof Error ? error.message : String(error), {
+                        cause: { code: 'migrate/page-guide-failed' },
+                    });
+                }
+            },
+        }),
     };
     const migrateContext = (): string => {
         const version = snapshot['version'] as { applied: number; total: number } | undefined;
@@ -624,17 +643,17 @@ export async function createMigrateModeApp(opts: {
                 json(res, 202, { ok: true });
                 return;
             }
-            // ── 页面可访问性桥（服务端 ↔ 迁移屏浏览器）：长轮询取请求 / 回谱快照 ────
+            // ── 页面桥（服务端 ↔ 迁移屏浏览器）：长轮询领命令 / 回传结果 ────
             if (url.pathname === '/api/migrate/page/poll' && req.method === 'GET') {
                 const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
                 const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
-                const requestId = await pageBridge.poll(timeoutMs);
-                if (requestId === null) {
+                const command = await pageBridge.poll(timeoutMs);
+                if (command === null) {
                     res.writeHead(204, { 'cache-control': 'no-store' });
                     res.end();
                     return;
                 }
-                json(res, 200, { requestId });
+                json(res, 200, { requestId: command.id, method: command.method, params: command.params });
                 return;
             }
             if (url.pathname === '/api/migrate/page/reply' && req.method === 'POST') {
@@ -644,11 +663,10 @@ export async function createMigrateModeApp(opts: {
                     json(res, 400, { error: '缺 requestId' });
                     return;
                 }
-                const snapshot = typeof body['snapshot'] === 'string' ? body['snapshot'] : undefined;
                 const error = typeof body['error'] === 'string' ? body['error'] : undefined;
                 const accepted = pageBridge.reply({
                     requestId,
-                    ...(snapshot === undefined ? {} : { snapshot }),
+                    ...(body['result'] === undefined ? {} : { result: body['result'] }),
                     ...(error === undefined ? {} : { error }),
                 });
                 json(res, accepted ? 200 : 404, { ok: accepted });

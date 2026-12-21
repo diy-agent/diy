@@ -217,7 +217,11 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
         const dbPath = join(dir, 'diy2.db');
         const previousModelConfig = process.env['DIY_MODEL_CONFIG'];
         process.env['DIY_MODEL_CONFIG'] = join(modelHome, 'model.yaml');
-        const model = scriptedModel([() => toolCallReply('read_page'), () => textReply('页面上有「开始迁移」按钮')]);
+        const model = scriptedModel([
+            () => toolCallReply('read_page'),
+            () => toolCallReply('guide_page', { text: '开始迁移', note: '点这里' }),
+            () => textReply('页面上有「开始迁移」按钮，已帮你高亮'),
+        ]);
         const app = await createMigrateModeApp({
             config: {
                 dbPath,
@@ -244,6 +248,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
         });
         let pageLoopStopped = false;
         let pagePolled = 0;
+        const pageCommands: string[] = [];
         let pageLoop: Promise<void> | undefined;
         try {
             const port = (server.address() as { port: number }).port;
@@ -256,13 +261,22 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                         const polled = await fetch(`${base}/api/migrate/page/poll?timeoutMs=500`);
                         if (pageLoopStopped) return;
                         if (polled.status !== 200) continue;
-                        const { requestId } = (await polled.json()) as { requestId?: string };
-                        if (typeof requestId !== 'string' || pageLoopStopped) return;
+                        const body = (await polled.json()) as {
+                            requestId?: string;
+                            method?: string;
+                            params?: Record<string, unknown>;
+                        };
+                        if (typeof body.requestId !== 'string' || pageLoopStopped) return;
                         pagePolled += 1;
+                        pageCommands.push(body.method ?? '');
+                        const result =
+                            body.method === 'page.guide'
+                                ? { found: true, matched: String(body.params?.['text'] ?? '') }
+                                : '- main:\n  - button "开始迁移"';
                         await fetch(`${base}/api/migrate/page/reply`, {
                             method: 'POST',
                             headers: { 'content-type': 'application/json' },
-                            body: JSON.stringify({ requestId, snapshot: '- main:\n  - button "开始迁移"' }),
+                            body: JSON.stringify({ requestId: body.requestId, result }),
                         });
                     } catch {
                         if (pageLoopStopped) return;
@@ -310,6 +324,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                 'migrate_state',
                 'migrate_start',
                 'read_page',
+                'guide_page',
                 'run_code',
             ]) {
                 expect(toolNames).toContain(name);
@@ -319,10 +334,14 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                 expect(toolNames).not.toContain(name);
             }
 
-            // 模型调 read_page → 页面桥取回 aria 快照 → 第二次请求的 prompt 里带着它
-            expect(pagePolled).toBe(1);
+            // 模型调 read_page → 页面桥取回 aria 快照 → 第二次请求的 prompt 里带着它；
+            // 再调 guide_page → 下发 page.guide 命令 → 拿到 {found, matched}
+            expect(pagePolled).toBe(2);
+            expect(pageCommands).toEqual(['a11y.snapshot', 'page.guide']);
             const secondPrompt = JSON.stringify(model.doStreamCalls[1]?.prompt ?? []);
             expect(secondPrompt).toContain('开始迁移');
+            const thirdPrompt = JSON.stringify(model.doStreamCalls[2]?.prompt ?? []);
+            expect(thirdPrompt).toContain('found');
 
             // 硬边界：没开过 sqlite（dbPath 根本不存在）
             expect(existsSync(dbPath)).toBe(false);

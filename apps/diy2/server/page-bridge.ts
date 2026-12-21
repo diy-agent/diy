@@ -1,44 +1,61 @@
-// page-bridge.ts —— 服务端「页面可访问性桥」：按需向浏览器要当前页面的可访问性快照。
+// page-bridge.ts —— 服务端「页面桥」：按需向浏览器下发页面命令（取可访问性快照 / 指路高亮）。
 //
 // 与页面侧 `usePageBridge`（@diy-agent/agent-ui）配对（长轮询，不依赖 CDP / Playwright）：
-//   ① 页面循环 GET poll → 拿到一个 requestId；
-//   ② 服务端 tool 调 snapshot() → 挂一个 requestId（有页面试着等就立刻回给它）；
-//   ③ 页面算完 aria 树 → POST reply {requestId, snapshot}；
-//   ④ snapshot() 把文本 resolve 给 tool。页面不在 / 已关 → 超时并说清楚。
+//   ① 页面循环 GET poll → 领到一条命令 {id, method, params}；
+//   ② 服务端 tool 调 snapshot() / guide() → 挂一条命令（有页面试着等就立刻回给它）；
+//   ③ 页面执行完 → POST reply {requestId, result}；
+//   ④ 服务端把 result resolve 给 tool。页面不在 / 已关 → 超时并说清楚。
+//
+// 命令：
+//   · a11y.snapshot —— 页面算当前 DOM 的可访问性树文本（snapshotA11yTree）
+//   · page.guide    —— 页面把目标元素滚到中央 + 高亮 + 悬浮箭头气泡（guidePage）
 
 import { randomUUID } from 'node:crypto';
 
+export interface PageCommand {
+    id: string;
+    method: string;
+    params: Record<string, unknown>;
+}
+
 export interface PageBridgeReply {
     requestId: string;
-    snapshot?: string;
+    result?: unknown;
     error?: string;
 }
 
+export interface PageGuideResult {
+    found: boolean;
+    matched?: string;
+}
+
 export interface PageA11yBridge {
-    /** 页面长轮询：等到一个取快照请求（返回 requestId）或超时（null） */
-    poll(timeoutMs: number): Promise<string | null>;
-    /** 页面回谱；requestId 不认识（已超时 / 重复）返回 false */
+    /** 页面长轮询：领一条命令或超时（null） */
+    poll(timeoutMs: number): Promise<PageCommand | null>;
+    /** 页面回包（result 或 error）；requestId 不认识（已超时 / 重复）返回 false */
     reply(reply: PageBridgeReply): boolean;
-    /** 服务端取一次快照（tool 用）：超时抛错 */
+    /** 取一次当前页面可访问性快照（超时 / 回包不对抛错） */
     snapshot(timeoutMs?: number): Promise<string>;
+    /** 让页面把某个元素滚动 + 高亮 + 气泡提示 */
+    guide(input: { text: string; note?: string }, timeoutMs?: number): Promise<PageGuideResult>;
 }
 
 interface WaitingRequest {
-    resolve: (text: string) => void;
+    resolve: (value: unknown) => void;
     reject: (error: Error) => void;
 }
 
 export function createPageA11yBridge(): PageA11yBridge {
     const waiting = new Map<string, WaitingRequest>();
-    const polls: Array<(requestId: string | null) => void> = [];
-    const queued: string[] = [];
+    const polls: Array<(command: PageCommand | null) => void> = [];
+    const queued: PageCommand[] = [];
 
-    const poll = (timeoutMs: number): Promise<string | null> => {
+    const poll = (timeoutMs: number): Promise<PageCommand | null> => {
         const next = queued.shift();
         if (next !== undefined) return Promise.resolve(next);
         return new Promise((resolve) => {
             let done = false;
-            const settle = (value: string | null): void => {
+            const settle = (value: PageCommand | null): void => {
                 if (done) return;
                 done = true;
                 clearTimeout(timer);
@@ -46,35 +63,35 @@ export function createPageA11yBridge(): PageA11yBridge {
                 if (index >= 0) polls.splice(index, 1);
                 resolve(value);
             };
-            const timer = setTimeout(() => {
-                settle(null);
-            }, Math.max(0, timeoutMs));
+            const timer = setTimeout(
+                () => {
+                    settle(null);
+                },
+                Math.max(0, timeoutMs),
+            );
             polls.push(settle);
         });
     };
 
-    const reply = ({ requestId, snapshot, error }: PageBridgeReply): boolean => {
+    const reply = ({ requestId, result, error }: PageBridgeReply): boolean => {
         const entry = waiting.get(requestId);
         if (entry === undefined) return false;
         waiting.delete(requestId);
         if (error !== undefined && error !== '') {
-            entry.reject(new Error(`页面算快照失败：${error}`, { cause: { code: 'page-bridge/page-error' } }));
+            entry.reject(new Error(`页面处理失败：${error}`, { cause: { code: 'page-bridge/page-error' } }));
             return true;
         }
-        if (snapshot === undefined) {
-            entry.reject(new Error('页面回包缺 snapshot', { cause: { code: 'page-bridge/empty-reply' } }));
-            return true;
-        }
-        entry.resolve(snapshot);
+        entry.resolve(result);
         return true;
     };
 
-    const snapshot = (timeoutMs = 8000): Promise<string> => {
-        const requestId = randomUUID();
+    const send = (method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> => {
+        const id = randomUUID();
+        const command: PageCommand = { id, method, params };
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
-                waiting.delete(requestId);
-                const index = queued.indexOf(requestId);
+                waiting.delete(id);
+                const index = queued.findIndex((item) => item.id === id);
                 if (index >= 0) queued.splice(index, 1);
                 reject(
                     new Error('页面没有响应（迁移页没打开 / 页面桥没连上）', {
@@ -82,10 +99,10 @@ export function createPageA11yBridge(): PageA11yBridge {
                     }),
                 );
             }, timeoutMs);
-            waiting.set(requestId, {
-                resolve: (text) => {
+            waiting.set(id, {
+                resolve: (value) => {
                     clearTimeout(timer);
-                    resolve(text);
+                    resolve(value);
                 },
                 reject: (error) => {
                     clearTimeout(timer);
@@ -93,10 +110,34 @@ export function createPageA11yBridge(): PageA11yBridge {
                 },
             });
             const settle = polls.shift();
-            if (settle !== undefined) settle(requestId);
-            else queued.push(requestId);
+            if (settle !== undefined) settle(command);
+            else queued.push(command);
         });
     };
 
-    return { poll, reply, snapshot };
+    const snapshot = async (timeoutMs = 8000): Promise<string> => {
+        const result = await send('a11y.snapshot', {}, timeoutMs);
+        if (typeof result !== 'string') {
+            throw new Error('页面回包缺 snapshot', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        return result;
+    };
+
+    const guide = async (
+        input: { text: string; note?: string },
+        timeoutMs = 8000,
+    ): Promise<PageGuideResult> => {
+        const result = await send(
+            'page.guide',
+            { text: input.text, ...(input.note === undefined ? {} : { note: input.note }) },
+            timeoutMs,
+        );
+        if (result === null || typeof result !== 'object' || typeof (result as { found?: unknown }).found !== 'boolean') {
+            throw new Error('页面回包缺 guide 结果', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        const { found, matched } = result as { found: boolean; matched?: unknown };
+        return { found, ...(typeof matched === 'string' ? { matched } : {}) };
+    };
+
+    return { poll, reply, snapshot, guide };
 }

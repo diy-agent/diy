@@ -1,43 +1,60 @@
-// page-bridge.test.ts —— 服务端「页面可访问性桥」（长轮询取请求 / 回谱快照）。
+// page-bridge.test.ts —— 服务端「页面桥」（长轮询下发页面命令 / 回收结果）。
 
 import { describe, expect, it } from 'vitest';
 
 import { createPageA11yBridge } from '../server/page-bridge';
 
 describe('createPageA11yBridge', () => {
-    it('poll 拿到 requestId → reply 解掉 snapshot；重复 reply 返回 false', async () => {
+    it('snapshot：poll 领到 a11y.snapshot 命令 → reply result 解掉快照；重复 reply 返回 false', async () => {
         const bridge = createPageA11yBridge();
         const pollPromise = bridge.poll(1000);
         const snapshotPromise = bridge.snapshot(1000);
-        const requestId = await pollPromise;
-        expect(requestId).toBeTruthy();
-        expect(bridge.reply({ requestId: requestId ?? '', snapshot: '- main:\n  - button "开始迁移"' })).toBe(true);
+        const command = await pollPromise;
+        expect(command?.method).toBe('a11y.snapshot');
+        expect(bridge.reply({ requestId: command?.id ?? '', result: '- main:\n  - button "开始迁移"' })).toBe(true);
         await expect(snapshotPromise).resolves.toBe('- main:\n  - button "开始迁移"');
-        expect(bridge.reply({ requestId: requestId ?? '', snapshot: 'x' })).toBe(false);
+        expect(bridge.reply({ requestId: command?.id ?? '', result: 'x' })).toBe(false);
     });
 
-    it('页面先挂着 poll → 服务端 snapshot 一来就回给它（不排队）', async () => {
+    it('guide：poll 领到 page.guide（带 text / note）→ reply {found, matched}', async () => {
         const bridge = createPageA11yBridge();
         const pollPromise = bridge.poll(1000);
-        const snapshotPromise = bridge.snapshot(1000);
-        const requestId = await pollPromise;
-        expect(typeof requestId).toBe('string');
-        bridge.reply({ requestId: requestId ?? '', snapshot: 'ok' });
-        await expect(snapshotPromise).resolves.toBe('ok');
+        const guidePromise = bridge.guide({ text: '开始迁移', note: '点这里' }, 1000);
+        const command = await pollPromise;
+        expect(command?.method).toBe('page.guide');
+        expect(command?.params).toEqual({ text: '开始迁移', note: '点这里' });
+        expect(bridge.reply({ requestId: command?.id ?? '', result: { found: true, matched: '开始迁移' } })).toBe(true);
+        await expect(guidePromise).resolves.toEqual({ found: true, matched: '开始迁移' });
     });
 
-    it('没有页面：snapshot 超时报错；poll 超时返回 null', async () => {
+    it('guide 回 found:false 原样返回', async () => {
+        const bridge = createPageA11yBridge();
+        const pollPromise = bridge.poll(1000);
+        const guidePromise = bridge.guide({ text: '不存在的按钮' }, 1000);
+        const command = await pollPromise;
+        bridge.reply({ requestId: command?.id ?? '', result: { found: false } });
+        await expect(guidePromise).resolves.toEqual({ found: false });
+    });
+
+    it('没有页面：超时报错；poll 超时返回 null', async () => {
         const bridge = createPageA11yBridge();
         await expect(bridge.snapshot(30)).rejects.toThrow('页面没有响应');
+        await expect(bridge.guide({ text: 'x' }, 30)).rejects.toThrow('页面没有响应');
         await expect(bridge.poll(10)).resolves.toBeNull();
     });
 
-    it('页面回 error → snapshot 拒绝并带上原因', async () => {
+    it('页面回 error → 拒绝并带上原因；回包形状不对也要报', async () => {
         const bridge = createPageA11yBridge();
         const pollPromise = bridge.poll(1000);
         const snapshotPromise = bridge.snapshot(1000);
-        const requestId = await pollPromise;
-        expect(bridge.reply({ requestId: requestId ?? '', error: 'boom' })).toBe(true);
-        await expect(snapshotPromise).rejects.toThrow('页面算快照失败：boom');
+        const command = await pollPromise;
+        expect(bridge.reply({ requestId: command?.id ?? '', error: 'boom' })).toBe(true);
+        await expect(snapshotPromise).rejects.toThrow('页面处理失败：boom');
+
+        const poll2 = bridge.poll(1000);
+        const snapshot2 = bridge.snapshot(1000);
+        const command2 = await poll2;
+        bridge.reply({ requestId: command2?.id ?? '', result: 123 });
+        await expect(snapshot2).rejects.toThrow('页面回包缺 snapshot');
     });
 });

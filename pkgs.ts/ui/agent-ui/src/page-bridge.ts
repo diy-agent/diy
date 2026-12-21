@@ -1,15 +1,17 @@
-// page-bridge.ts —— 页面侧「可访问性桥」：长轮询接服务端的取快照请求 → 算 aria 树 → 回传。
+// page-bridge.ts —— 页面侧「页面桥」：长轮询领服务端下发的页面命令 → 执行 → 回传结果。
 //
 // 为什么长轮询而不是 CDP / Playwright：页面本身就是最好的观察点（框架无关、任何浏览器都行），
 // 也不要求浏览器开调试端口。协议（服务端 `createPageA11yBridge` 对应实现）：
-//   GET  {endpoint}/poll?timeoutMs=…  → 200 {requestId}（或有请求） / 204（超时空手）
-//   POST {endpoint}/reply             ← {requestId, snapshot}（或 {requestId, error}）
+//   GET  {endpoint}/poll?timeoutMs=…  → 200 {requestId, method, params} / 204（超时空手）
+//   POST {endpoint}/reply             ← {requestId, result}（或 {requestId, error}）
+// 命令：`a11y.snapshot`（算 aria 树）/ `page.guide`（滚动 + 高亮 + 气泡）。
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/migrate/page' })`（只挂一次）。
 
 import { useEffect } from 'react';
 
 import { snapshotA11yTree } from './a11y-snapshot';
+import { guidePage } from './page-guide';
 
 export interface PageBridgeOptions {
     /** 桥的基路径：`<endpoint>/poll` 与 `<endpoint>/reply` */
@@ -47,12 +49,32 @@ export function usePageBridge(options: PageBridgeOptions): void {
                         await wait(500);
                         continue;
                     }
-                    const body = (await response.json()) as { requestId?: unknown };
+                    const body = (await response.json()) as {
+                        requestId?: unknown;
+                        method?: unknown;
+                        params?: unknown;
+                    };
                     if (typeof body.requestId !== 'string') continue;
                     const requestId = body.requestId;
-                    let payload: { requestId: string; snapshot?: string; error?: string };
+                    const method = typeof body.method === 'string' ? body.method : 'a11y.snapshot';
+                    const params =
+                        body.params !== null && typeof body.params === 'object'
+                            ? (body.params as Record<string, unknown>)
+                            : {};
+                    let payload: { requestId: string; result?: unknown; error?: string };
                     try {
-                        payload = { requestId, snapshot: takeSnapshot() };
+                        if (method === 'page.guide') {
+                            const text = typeof params['text'] === 'string' ? params['text'] : '';
+                            const note = typeof params['note'] === 'string' ? params['note'] : undefined;
+                            payload = {
+                                requestId,
+                                result: guidePage({ text, ...(note === undefined ? {} : { note }) }),
+                            };
+                        } else if (method === 'a11y.snapshot') {
+                            payload = { requestId, result: takeSnapshot() };
+                        } else {
+                            payload = { requestId, error: `未知页面命令：${method}` };
+                        }
                     } catch (error) {
                         payload = { requestId, error: error instanceof Error ? error.message : String(error) };
                     }
