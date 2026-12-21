@@ -199,9 +199,9 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                       };
                             const modelKey = input.model?.modelKey ?? options.modelKey ?? bot.modelKey;
                             const reasoningEffort = input.model?.reasoningEffort;
-                            const windowTokens = contextWindowOf(modelKey);
-                            // 空串 = 跟随数据根缺省模型：算钱 / 事件里的模型键都按实际生效的那个
+                            // 空串 = 跟随数据根缺省模型：算钱 / 窗口 / 事件里的模型键都按实际生效的那个
                             const effectiveModelKey = effectiveModelKeyOf(modelKey) ?? modelKey;
+                            const windowTokens = contextWindowOf(effectiveModelKey);
                             // 轮内进展事实（与 diy2 同一套 ProgressWatch / ProgressBroadcast）：
                             // 只在事实变了时发（awaiting / alive / stage），UI 拿 idleMs 自走。
                             // 档位阈值与看门狗同一套 stallTimeouts（否则自定义超时下界面档位不匹配）。
@@ -310,7 +310,9 @@ export function createSafeAgent(options: SafeAgentOptions): AgentAdapter {
                                     });
                                     steps.push({
                                         step: info.step,
-                                        ...(info.modelKey === '' ? {} : { modelKey: info.modelKey }),
+                                        ...(stepCost === undefined ? {} : { cost: stepCost }),
+                                        // 实际生效的模型键（空串的默认模型已解成 effectiveModelKey）
+                                        ...(stepModelKey === '' ? {} : { modelKey: stepModelKey }),
                                         ...(info.status === undefined ? {} : { status: info.status }),
                                         ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
                                         ...(info.durationMs === undefined ? {} : { durationMs: info.durationMs }),

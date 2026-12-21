@@ -284,4 +284,121 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
             app.close();
         }
     });
+
+    it('模型选择与压缩：model.set 改线程模型 / effort；compact 折叠历史；快照带 defaultModelKey', async () => {
+        const dir = tempDir();
+        const workDir = join(dir, 'work');
+        const home = join(dir, 'home');
+        const modelHome = join(dir, 'model-home');
+        mkdirSync(workDir, { recursive: true });
+        mkdirSync(home, { recursive: true });
+        mkdirSync(modelHome, { recursive: true });
+        writeFileSync(join(modelHome, 'model.yaml'), MODEL_YAML, 'utf8');
+        writeFileSync(join(modelHome, 'providers.custom.yaml'), PROVIDERS_CUSTOM_YAML, 'utf8');
+        const dbPath = join(dir, 'diy2.db');
+        const previousModelConfig = process.env['DIY_MODEL_CONFIG'];
+        process.env['DIY_MODEL_CONFIG'] = join(modelHome, 'model.yaml');
+        const seen: Array<Record<string, unknown> | undefined> = [];
+        let index = 0;
+        const replies = ['第一答', '第二答', '第三答'];
+        const model = new MockLanguageModelV3({
+            provider: 'stub',
+            modelId: 'm',
+            doStream: (options) => {
+                seen.push(options.providerOptions as Record<string, unknown> | undefined);
+                const text = replies[Math.min(index, replies.length - 1)]!;
+                index += 1;
+                return Promise.resolve(textReply(text));
+            },
+        });
+        const app = await createMigrateModeApp({
+            config: {
+                dbPath,
+                webDir: undefined,
+                workDir,
+                home,
+                deviceHome: undefined,
+                repoRoot: null,
+                tools: 'shell',
+            } as unknown as Diy2Config,
+            port: () => null,
+            info: () => ({ app: 'diy2' }),
+            probe: { applied: 5, total: 7, pending: true, missing: ['demo-step-a'], unknown: [], drift: [] },
+            onDone: async () => {},
+            botModel: model,
+        });
+        const server = createServer((req, res) => {
+            void app.handle(req, res);
+        });
+        await new Promise<void>((resolve) => {
+            server.listen(0, '127.0.0.1', () => {
+                resolve();
+            });
+        });
+        try {
+            const port = (server.address() as { port: number }).port;
+            const base = `http://127.0.0.1:${String(port)}`;
+            const snapshotOf = async (): Promise<{
+                items: Array<{ type?: string; text?: string; data?: Record<string, unknown> }>;
+                model?: { modelKey?: string; reasoningEffort?: string; defaultModelKey?: string; options?: unknown[] };
+            }> =>
+                (await (await fetch(`${base}/api/migrate/agent/snapshot?threadId=migrate`)).json()) as {
+                    items: Array<{ type?: string; text?: string; data?: Record<string, unknown> }>;
+                    model?: { modelKey?: string; reasoningEffort?: string; defaultModelKey?: string; options?: unknown[] };
+                };
+            const command = async (body: Record<string, unknown>): Promise<AgentEvent[]> => {
+                const response = await fetch(`${base}/api/migrate/agent/command`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ threadId: 'migrate', command: body }),
+                });
+                expect(response.status).toBe(200);
+                return (await response.text())
+                    .split('\n')
+                    .map(decodeNdjson)
+                    .filter((event): event is AgentEvent => event !== undefined);
+            };
+
+            // 快照里带默认模型键（空串 modelKey = 跟它；模型的 effort 档位按它查）
+            expect((await snapshotOf()).model?.defaultModelKey).toBe('main@acme/fast');
+
+            // model.set：切换模型 + 推理强度，回 model.changed，快照可见
+            const changed = await command({ type: 'model.set', modelKey: 'main@acme/fast', reasoningEffort: 'high' });
+            const modelChanged = changed.find((event) => event.type === 'model.changed');
+            expect(modelChanged?.type === 'model.changed' && modelChanged.model.modelKey).toBe('main@acme/fast');
+            expect(modelChanged?.type === 'model.changed' && modelChanged.model.reasoningEffort).toBe('high');
+            const afterSet = await snapshotOf();
+            expect(afterSet.model?.modelKey).toBe('main@acme/fast');
+            expect(afterSet.model?.reasoningEffort).toBe('high');
+
+            // 下一轮请求带上 effort（providerOptions 键 = 模型键里的 provider）
+            await command({ type: 'user.message', text: '在吗' });
+            expect(seen[0]).toEqual({ acme: { reasoningEffort: 'high' } });
+
+            // 压缩：折叠历史，落 compact 条目；压缩后还能继续对话
+            const compactEvents = await command({ type: 'compact', keepTurns: 0 });
+            expect(compactEvents.some((event) => event.type === 'notice' && event.kind === 'compacted')).toBe(true);
+            const afterCompact = await snapshotOf();
+            expect(afterCompact.items.some((item) => item.type === 'compact')).toBe(true);
+            // 较早的对话被折叠掉了（只剩压缩后的 summary 条目）
+            expect(afterCompact.items.filter((item) => item.type === 'chat')).toHaveLength(0);
+
+            await command({ type: 'user.message', text: '压缩后再问' });
+            expect(seen).toHaveLength(2);
+            const afterNext = await snapshotOf();
+            expect(afterNext.items.some((item) => item.type === 'chat' && item.text === '压缩后再问')).toBe(true);
+
+            // 硬边界：没开过 sqlite
+            expect(existsSync(dbPath)).toBe(false);
+        } finally {
+            if (previousModelConfig === undefined) delete process.env['DIY_MODEL_CONFIG'];
+            else process.env['DIY_MODEL_CONFIG'] = previousModelConfig;
+            await new Promise<void>((resolve) => {
+                server.close(() => {
+                    resolve();
+                });
+            });
+            app.close();
+        }
+    });
 });

@@ -11,12 +11,30 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { Bot, Minus } from 'lucide-react';
+
 import { createHttpClient } from '@diy-agent/agent-client';
-import { AgentProvider } from '@diy-agent/agent-ui';
-import { AgentChatShadcn } from '@diy-agent/agent-ui-shadcn';
-import { Badge } from '@diy-agent/ui-shadcn';
-import { Button } from '@diy-agent/ui-shadcn';
-import { Card } from '@diy-agent/ui-shadcn';
+import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import { AgentProvider, useAgent } from '@diy-agent/agent-ui';
+import {
+    AgentChatShadcn,
+    CompactPanel,
+    ModelConfigChip,
+    type ModelSelectOption,
+} from '@diy-agent/agent-ui-shadcn';
+import { moneyText, tokenText } from '@diy-agent/chat-core';
+import {
+    Badge,
+    Button,
+    Card,
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+    Slider,
+    cn,
+} from '@diy-agent/ui-shadcn';
 
 /** 一条计划项（服务端 `migrationPlan()` 的输出；只在「要看详情」时才有） */
 interface PlanItem {
@@ -470,21 +488,11 @@ export function MigrationScreen(): React.JSX.Element {
 
                 {/* 迁移助手：迁移态里主程序还没起，只有这一个内存会话能问 / 能查（上下文 / 技能 / 文件工具与主 app 同款） */}
                 {botAvailable === null ? null : (
-                    <Card className="space-y-3 p-3">
-                        <div className="flex items-baseline justify-between">
-                            <span className="text-sm font-medium">迁移助手</span>
-                            <span className="text-xs text-muted-foreground">内存会话 · 可用文件 / 命令工具（不读库）</span>
-                        </div>
-                        {botAvailable ? (
-                            <AgentProvider client={agentClient} threadId="migrate">
-                                <AgentChatShadcn placeholder="问迁移助手…" />
-                            </AgentProvider>
-                        ) : (
-                            <div className="text-sm text-muted-foreground">
-                                {botReason ?? '模型不可用'}
-                            </div>
-                        )}
-                    </Card>
+                    <FloatingAssistant available={botAvailable} {...(botReason === undefined ? {} : { reason: botReason })}>
+                        <AgentProvider client={agentClient} threadId="migrate">
+                            <MigrateAssistantChat />
+                        </AgentProvider>
+                    </FloatingAssistant>
                 )}
 
                 {/* 历史只留一行计数：这次要做什么已经在上面了，把 86 条平铺出来只是噪音 */}
@@ -518,4 +526,465 @@ export function MigrationScreen(): React.JSX.Element {
 
 function Shell({ children }: { children: React.ReactNode }): React.JSX.Element {
     return <div className="flex min-h-screen items-center justify-center bg-background p-6">{children}</div>;
+}
+
+// ── 迁移助手：悬浮头像助手（默认展开在右侧 / 可拖动；模型选择 / 压缩 / 金额）──────
+
+const ASSIST_POS_KEY = 'diy2:migrate-assistant.pos';
+
+interface AssistantPos {
+    x: number;
+    y: number;
+}
+
+function readAssistantPos(): AssistantPos | null {
+    try {
+        const raw = localStorage.getItem(ASSIST_POS_KEY);
+        if (raw === null) return null;
+        const parsed = JSON.parse(raw) as Partial<AssistantPos>;
+        return typeof parsed.x === 'number' && typeof parsed.y === 'number' ? { x: parsed.x, y: parsed.y } : null;
+    } catch {
+        return null;
+    }
+}
+
+function clampAssistantPos(x: number, y: number, w: number, h: number): AssistantPos {
+    const maxX = Math.max(0, window.innerWidth - Math.min(w, window.innerWidth));
+    const maxY = Math.max(0, window.innerHeight - Math.min(h, window.innerHeight));
+    return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) };
+}
+
+/**
+ * 悬浮外壳：默认展开、贴右垂直居中；标题栏（或折叠态头像）可拖动，脱手记位置（localStorage）；
+ * 标题栏右侧收起成头像球（点击展开）。
+ */
+function FloatingAssistant({
+    available,
+    reason,
+    children,
+}: {
+    available: boolean;
+    reason?: string;
+    children: React.ReactNode;
+}): React.JSX.Element {
+    const [open, setOpen] = useState(true);
+    const [pos, setPos] = useState<AssistantPos | null>(() => readAssistantPos());
+    const [dragging, setDragging] = useState(false);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const dragRef = useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(null);
+    const suppressClickRef = useRef(false);
+    const endDragRef = useRef<(() => void) | null>(null);
+
+    // 卸载时把挂着的拖动监听摘掉
+    useEffect(() => () => endDragRef.current?.(), []);
+
+    // 位置写盘（拖动中不写，脱手后再落）
+    useEffect(() => {
+        if (dragging) return;
+        try {
+            if (pos === null) localStorage.removeItem(ASSIST_POS_KEY);
+            else localStorage.setItem(ASSIST_POS_KEY, JSON.stringify(pos));
+        } catch {
+            /* 存储不可用：本次会话仍生效 */
+        }
+    }, [pos, dragging]);
+
+    // 视口变小 → 夹回可视区
+    useEffect(() => {
+        if (pos === null) return;
+        const onResize = (): void => {
+            const el = rootRef.current;
+            if (el === null) return;
+            const rect = el.getBoundingClientRect();
+            setPos((prev) => {
+                if (prev === null) return prev;
+                const next = clampAssistantPos(prev.x, prev.y, rect.width, rect.height);
+                return next.x === prev.x && next.y === prev.y ? prev : next;
+            });
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, [pos]);
+
+    // 拖动：pointermove/up 挂 window（不依赖指针留在框内）；不用 setPointerCapture
+    //（pointerdown 就捕获会抢掉内部的 click，拖太快又会漏 move —— 同 ChaosDock 的经验）
+    const beginDrag = (event: React.PointerEvent<HTMLElement>): void => {
+        if (event.button !== 0) return;
+        const target = event.target as HTMLElement;
+        if (target.closest('input,textarea,select,a,[data-no-drag]') !== null) return;
+        const el = rootRef.current;
+        if (el === null) return;
+        suppressClickRef.current = false;
+        const rect = el.getBoundingClientRect();
+        const size = { w: rect.width, h: rect.height };
+        const drag = {
+            dx: event.clientX - rect.left,
+            dy: event.clientY - rect.top,
+            moved: false,
+            startX: event.clientX,
+            startY: event.clientY,
+        };
+        dragRef.current = drag;
+        setDragging(true);
+        const onMove = (e: PointerEvent): void => {
+            if (dragRef.current !== drag) return;
+            if (!drag.moved && (Math.abs(e.clientX - drag.startX) > 4 || Math.abs(e.clientY - drag.startY) > 4)) {
+                drag.moved = true;
+            }
+            if (!drag.moved) return;
+            setPos(clampAssistantPos(e.clientX - drag.dx, e.clientY - drag.dy, size.w, size.h));
+        };
+        const finish = (): void => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', finish);
+            window.removeEventListener('pointercancel', finish);
+            endDragRef.current = null;
+            dragRef.current = null;
+            setDragging(false);
+            if (drag.moved) suppressClickRef.current = true;
+        };
+        endDragRef.current = finish;
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+    };
+
+    const anchorClass = pos === null ? 'right-4 top-1/2 -translate-y-1/2' : '';
+    const posStyle: React.CSSProperties = pos === null ? {} : { left: pos.x, top: pos.y };
+
+    if (!open) {
+        return (
+            <div
+                ref={rootRef}
+                data-migrate-assistant
+                className={cn('fixed z-40 select-none', anchorClass, dragging ? 'cursor-grabbing' : 'cursor-grab')}
+                style={posStyle}
+                onPointerDown={beginDrag}
+            >
+                <button
+                    type="button"
+                    className="flex size-12 items-center justify-center rounded-full border border-border bg-background shadow-lg hover:bg-muted"
+                    title="迁移助手（可拖动 · 点击展开）"
+                    aria-label="展开迁移助手"
+                    onClick={() => {
+                        if (suppressClickRef.current) {
+                            suppressClickRef.current = false;
+                            return;
+                        }
+                        setOpen(true);
+                    }}
+                >
+                    <Bot className="size-5 text-primary" aria-hidden />
+                </button>
+            </div>
+        );
+    }
+
+    return (
+        <div
+            ref={rootRef}
+            data-migrate-assistant
+            className={cn(
+                'fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background text-sm shadow-2xl',
+                anchorClass,
+                dragging && 'select-none',
+            )}
+            style={{ ...posStyle, width: 'min(384px, calc(100vw - 1rem))', height: 'min(640px, calc(100vh - 2rem))' }}
+        >
+            <div
+                className={cn(
+                    'flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 select-none',
+                    dragging ? 'cursor-grabbing' : 'cursor-grab',
+                )}
+                title="拖动移动悬浮框"
+                onPointerDown={(event) => {
+                    if ((event.target as HTMLElement).closest('button') !== null) return;
+                    beginDrag(event);
+                }}
+            >
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <Bot className="size-3.5" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                    <div className="font-medium">迁移助手</div>
+                    <div className="truncate text-xs text-muted-foreground">内存会话 · 可用文件 / 命令工具（不读库）</div>
+                </div>
+                <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="ml-auto text-muted-foreground"
+                    title="收起成头像"
+                    aria-label="收起迁移助手"
+                    onClick={() => {
+                        setOpen(false);
+                    }}
+                >
+                    <Minus aria-hidden />
+                </Button>
+            </div>
+            <div className="migrate-assistant min-h-0 flex-1 overflow-hidden">
+                {available ? (
+                    children
+                ) : (
+                    <div className="p-3 text-sm text-muted-foreground">{reason ?? '模型不可用'}</div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+interface UsageTurnRow {
+    index: number;
+    inputTokens: number;
+    outputTokens: number;
+    cost: number;
+    priced: boolean;
+    steps: number;
+}
+
+/** 按轮汇总用量与金额（同主 app 口径：只累加有价目的步，USD 原生价） */
+function summarizeUsage(items: readonly AgentItem[]): UsageTurnRow[] {
+    const turns: UsageTurnRow[] = [];
+    let cur: UsageTurnRow | undefined;
+    for (const item of items) {
+        if (item.type === 'chat' && item.author?.role === 'human') {
+            cur = { index: turns.length + 1, inputTokens: 0, outputTokens: 0, cost: 0, priced: false, steps: 0 };
+            turns.push(cur);
+            continue;
+        }
+        if (item.type !== 'step') continue;
+        const info = item.data?.['stepInfo'] as AgentStepInfo | undefined;
+        if (info === undefined) continue;
+        if (cur === undefined) {
+            cur = { index: turns.length + 1, inputTokens: 0, outputTokens: 0, cost: 0, priced: false, steps: 0 };
+            turns.push(cur);
+        }
+        cur.steps += 1;
+        cur.inputTokens += info.usage?.inputTokens ?? 0;
+        cur.outputTokens += info.usage?.outputTokens ?? 0;
+        if (info.cost !== undefined) {
+            cur.cost += info.cost;
+            cur.priced = true;
+        }
+    }
+    return turns.filter((turn) => turn.steps > 0);
+}
+
+/** 输入框底栏的「金额统计」chip：累计 tokens/金额 + 点击弹层看每轮明细 */
+function CostSummary({
+    items,
+    liveTurnCost,
+    liveUsage,
+}: {
+    items: readonly AgentItem[];
+    liveTurnCost?: number;
+    liveUsage?: { inputTokens?: number; outputTokens?: number };
+}): React.JSX.Element | null {
+    const [open, setOpen] = useState(false);
+    const rows = useMemo(() => summarizeUsage(items), [items]);
+    const totalSteps = rows.reduce((sum, row) => sum + row.steps, 0);
+    const liveTokens = (liveUsage?.inputTokens ?? 0) + (liveUsage?.outputTokens ?? 0);
+    if (totalSteps === 0 && liveTurnCost === undefined && liveTokens === 0) return null;
+    const inputTokens = rows.reduce((sum, row) => sum + row.inputTokens, 0);
+    const outputTokens = rows.reduce((sum, row) => sum + row.outputTokens, 0);
+    const totalTokens = inputTokens + outputTokens + liveTokens;
+    const totalCost = rows.reduce((sum, row) => sum + row.cost, 0) + (liveTurnCost ?? 0);
+    const priced = rows.some((row) => row.priced) || liveTurnCost !== undefined;
+    const costLabel = priced ? moneyText(totalCost) : '未定价';
+    return (
+        <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger
+                render={
+                    <Button
+                        variant="outline"
+                        size="xs"
+                        className="gap-1 text-muted-foreground tabular-nums"
+                        title={`本次助手会话累计: ${tokenText(totalTokens)} tokens · ${costLabel}（同主 app 口径：USD 原生价）—— 点击看每轮明细`}
+                        aria-label="查看用量与金额"
+                    />
+                }
+            >
+                <span>{tokenText(totalTokens)} tokens</span>
+                <span>·</span>
+                <span>{costLabel}</span>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-lg">
+                <DialogHeader>
+                    <DialogTitle>迁移助手 · 用量与金额</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-3 text-sm">
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <div className="text-muted-foreground">累计 tokens</div>
+                            <div className="tabular-nums">
+                                {tokenText(totalTokens)}（in {tokenText(inputTokens)} / out {tokenText(outputTokens)}）
+                            </div>
+                        </div>
+                        <div>
+                            <div className="text-muted-foreground">累计金额</div>
+                            <div className="tabular-nums">{costLabel}</div>
+                        </div>
+                    </div>
+                    {rows.length > 0 ? (
+                        <table className="w-full border-collapse text-xs">
+                            <thead>
+                                <tr>
+                                    <th className="border border-border px-1.5 py-1 text-left font-medium">轮</th>
+                                    <th className="border border-border px-1.5 py-1 text-left font-medium">tokens</th>
+                                    <th className="border border-border px-1.5 py-1 text-left font-medium">金额</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {rows.map((row) => (
+                                    <tr key={row.index}>
+                                        <td className="border border-border px-1.5 py-1">#{row.index}</td>
+                                        <td className="border border-border px-1.5 py-1 tabular-nums">
+                                            {tokenText(row.inputTokens + row.outputTokens)}（{row.steps} 步）
+                                        </td>
+                                        <td className="border border-border px-1.5 py-1 tabular-nums">
+                                            {row.priced ? moneyText(row.cost) : '未定价'}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    ) : null}
+                    <div className="text-xs text-muted-foreground">
+                        口径同主 app：models.dev 原生价（USD），只累加有价目的步；没有价目的标「未定价」。
+                    </div>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/** 悬浮窗里的对话：AgentChatShadcn + 底栏 extras（模型选择 / 压缩 / 金额统计） */
+function MigrateAssistantChat(): React.JSX.Element {
+    const { model, models, skills, contextUsage, compact, setModel, items, liveTurn } = useAgent();
+    const [ctxTab, setCtxTab] = useState<'recall' | 'summary' | 'reset'>('recall');
+    const [keepTurns, setKeepTurns] = useState(2);
+    const [compacting, setCompacting] = useState(false);
+    const [compactError, setCompactError] = useState<string | undefined>(undefined);
+
+    const currentKey = model?.modelKey ?? '';
+    const defaultKey = model?.defaultModelKey ?? '';
+    const effectiveKey = currentKey === '' ? defaultKey : currentKey;
+    const selectedModel =
+        models.find((option) => option.modelKey === effectiveKey) ??
+        models.find((option) => option.modelKey === currentKey);
+    const efforts = selectedModel?.efforts ?? [];
+
+    const modelOptions = useMemo<ModelSelectOption[]>(
+        () =>
+            models.map((option) => ({
+                key: option.modelKey,
+                providerId: option.provider,
+                providerName: option.providerName ?? option.provider,
+                account: option.account ?? '',
+                modelId: option.model,
+                modelName: option.label ?? option.model,
+                enabled: true,
+                ...(option.contextWindow === undefined ? {} : { contextWindow: option.contextWindow }),
+            })),
+        [models],
+    );
+
+    const runCompact = async (): Promise<void> => {
+        setCompacting(true);
+        setCompactError(undefined);
+        try {
+            if (ctxTab === 'reset') {
+                await compact({ reset: true });
+            } else {
+                await compact({ keepTurns, ...(ctxTab === 'summary' ? { summarize: true } : {}) });
+            }
+        } catch (error) {
+            setCompactError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setCompacting(false);
+        }
+    };
+
+    const composerExtras = (
+        <div className="flex flex-wrap items-center gap-1.5">
+            <CostSummary
+                items={items}
+                {...(liveTurn?.cost === undefined ? {} : { liveTurnCost: liveTurn.cost })}
+                {...(liveTurn?.usage === undefined ? {} : { liveUsage: liveTurn.usage })}
+            />
+            <CompactPanel
+                variant="popover"
+                side="up"
+                rows={
+                    contextUsage?.tokens === undefined
+                        ? []
+                        : [
+                              {
+                                  key: 'migrate',
+                                  tokens: contextUsage.tokens,
+                                  ...(contextUsage.windowTokens === undefined
+                                      ? {}
+                                      : { windowTokens: contextUsage.windowTokens }),
+                              },
+                          ]
+                }
+                tabs={[
+                    { id: 'recall', label: '找回记忆' },
+                    { id: 'summary', label: '摘要' },
+                    { id: 'reset', label: '清零' },
+                ]}
+                tab={ctxTab}
+                onTabChange={(value) => {
+                    setCtxTab(value === 'reset' ? 'reset' : value === 'summary' ? 'summary' : 'recall');
+                }}
+                onRun={() => {
+                    void runCompact();
+                }}
+                runLabel="运行"
+                runDisabled={compacting}
+                busy={compacting}
+                {...(compactError === undefined ? {} : { note: compactError })}
+            >
+                {ctxTab !== 'reset' ? (
+                    <div className="mt-2 space-y-2 text-xs text-muted-foreground">
+                        <div className="flex items-baseline justify-between">
+                            <span>
+                                保留 <span className="font-medium text-foreground tabular-nums">{keepTurns}</span> 轮
+                            </span>
+                            <span className="opacity-60">按轮次折叠更早消息</span>
+                        </div>
+                        <Slider
+                            min={0}
+                            max={10}
+                            step={1}
+                            value={keepTurns}
+                            onValueChange={(value) => {
+                                if (typeof value === 'number') setKeepTurns(value);
+                            }}
+                            aria-label="压缩时保留最近几轮"
+                        />
+                    </div>
+                ) : null}
+            </CompactPanel>
+            <ModelConfigChip
+                modelValue={currentKey}
+                modelLabel={
+                    selectedModel?.label ?? (currentKey !== '' ? currentKey : defaultKey !== '' ? defaultKey : '缺省模型')
+                }
+                effort={model?.reasoningEffort ?? ''}
+                efforts={efforts}
+                options={modelOptions}
+                onPickModel={(key) => {
+                    void setModel({ modelKey: key });
+                }}
+                onChangeEffort={(effort) => {
+                    void setModel({ reasoningEffort: effort });
+                }}
+                effortTitle="迁移助手"
+                effortHint="模型与推理强度按本页会话保存（内存）；「缺省」= 交给模型/服务商。"
+            />
+        </div>
+    );
+
+    return <AgentChatShadcn placeholder="问迁移助手…" composerExtras={composerExtras} skills={skills} />;
 }

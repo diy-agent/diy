@@ -103,6 +103,8 @@ export interface AgentRuntimeOptions {
     models?: readonly AgentModelOption[];
     /** 可选模型存储实例（宿主注入）；优先于 models */
     modelStore?: import('./model-store').AgentModelStore;
+    /** 宿主/数据根默认模型键（可选；快照 model.defaultModelKey 来自它，客户端据此显示缺省模型的 effort 档位） */
+    defaultModelKey?: string;
     /** 可选技能源（宿主注入；快照 skills / skill.load 命令 / `/skill:<名>` 解析用） */
     skills?: AgentSkillProvider;
     /** 可选结构化上下文快照（vars / mounts）：进快照并在每轮结束后发 context.changed；按 threadId 现算（线程级隔离） */

@@ -42,6 +42,7 @@ import {
     type AgentSkillProvider,
 } from '@diy-agent/agent-runtime';
 import { buildChatTools } from '@diy-agent/chat-tools';
+import { defaultModelKeyOf } from '@diy-agent/model-runtime';
 import { createChatContext, skillCatalogOf } from '@diy-agent/entity-runtime/system-context';
 import { skillLookupOf } from '@diy-agent/entity-runtime/skill-lookup';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
@@ -505,6 +506,8 @@ export async function createMigrateModeApp(opts: {
         },
         // 模型目录走主 app 同一份文件（model.yaml / DIY_MODEL_CONFIG）；只读
         modelStore: createFileModelStore(),
+        // 缺省模型键进快照：客户端在 modelKey 为空时据此显示缺省模型名与 effort 档位
+        ...(defaultModelKeyOf() === undefined ? {} : { defaultModelKey: defaultModelKeyOf() }),
         skills: skillProvider,
         context: (threadId) => {
             const vars = migrateContextOf(threadId).snapshot();

@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { ListTree as ListTreeIcon } from 'lucide-react';
 
 import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
+import { moneyText } from '@diy-agent/chat-core';
 import {
     Badge,
     Trace,
@@ -44,6 +45,9 @@ export function StepCard({ info, className }: StepCardProps): ReactNode {
                             <span className="shrink-0 text-muted-foreground">
                                 in {usage.inputTokens ?? '?'} / out {usage.outputTokens ?? '?'} tokens
                             </span>
+                        ) : null}
+                        {info.cost !== undefined ? (
+                            <span className="shrink-0 text-muted-foreground">{moneyText(info.cost)}</span>
                         ) : null}
                         {info.durationMs !== undefined ? (
                             <span className="shrink-0 text-muted-foreground">{info.durationMs}ms</span>
