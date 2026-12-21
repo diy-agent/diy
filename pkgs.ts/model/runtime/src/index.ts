@@ -353,13 +353,9 @@ export function modelOf(modelKey: string, options: ModelOptions = {}): LanguageM
     /**
      * 请求体摘要（u142）：在 **fetch 层**读请求体。
      *
-     * ⚠️ 这里踩过一个坑，写下来免得再犯：`providers.ts` 用的是
-     * **`@ai-sdk/openai-compatible`** 的 `createOpenAICompatible`，它**没有 `traffic` 参数**。
-     * 我先照着 `@diy-agent/llm-provider` 的同名函数加了 `traffic: {...}` —— TS 没报错
-     * （多传的属性被静默丢掉），于是 `push` 永远不会被调用，真机几次一条记录都没有。
-     * 探针打出 P0=1（modelOf 收到）/ P1=1（sink 建了）/ **P2=0（sink 从没被调）** 才定位到。
-     *
-     * 正确做法与本文件已有的 `onTiming` 一致：**包 fetch**。ai-sdk 真正调用的就是它。
+     * ⚠️ 这里踩过一个坑，写下来免得再犯：`@ai-sdk/openai-compatible` 的
+     * `createOpenAICompatible` 只认真实调用的 `fetch`；多传的自定义字段被静默丢掉（TS 也不报错）。
+     * 所以摘要 / onTiming / 故障注入都**包 fetch**。
      */
     // 最底层：dev 的故障注入（不传就还是 `globalThis.fetch` 本身，逐字节同一个引用）
     const baseFetch = options.decorateFetch === undefined ? globalThis.fetch : options.decorateFetch(globalThis.fetch);

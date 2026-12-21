@@ -1,18 +1,17 @@
 import * as React from 'react';
 
-import { SURFACES } from './surfaces/registry';
-import { ChatMenu, SurfaceTabs } from './components/ConversationBar';
+import { ChatMenu } from './components/ConversationBar';
 import { ComposerBar } from './components/ComposerBar';
 import { Sidebar } from './components/Sidebar';
 import { type Chat } from './model';
 import { actions, useError, useLoaded, useMarkChatRead, useSelectedChat } from './store';
-import { useSurfaceId } from './surface';
+import { ShadcnSurface } from './surfaces/shadcn/Surface';
 import { useChatDialogs } from './useChatDialogs';
 import type { ConversationView } from './view';
 import { Diy2AgentSurface, Diy2TraceView } from './agent-surface';
 
 /**
- * 对话区的**唯一一行头**（用户 2026-11-24）：左侧表面切换，右侧能力入口。
+ * 对话区的**唯一一行头**：右侧能力入口。
  *
  * 删掉的两样（用户原话「项目、diy 这两个字符串删掉，三点操作按钮上移」）：
  * · 类型标签（`☑ 项目`）—— 侧栏那行已经在用图标/位置说同一件事；
@@ -36,7 +35,6 @@ const ConversationBar = React.memo(function ConversationBar({
 }) {
     return (
         <div className="flex items-center gap-1 border-b px-4 py-1.5">
-            <SurfaceTabs />
             <span className="ml-auto flex shrink-0 items-center gap-1">
                 <ChatMenu chat={chat} onAddMember={onAddMember} onOpenSettings={onOpenSettings} />
             </span>
@@ -113,8 +111,6 @@ export function App({
     // 弹窗（新建项目 / 建任务 / 加成员 / 设置 / 删房间 / 换模型）整体在 useChatDialogs 里：
     // 工作台要用同一套，状态不能长在这一层。
     const dialogs = useChatDialogs();
-    // 选哪一面：状态在 `surface.ts` 的模块 store（宿主也要画那几颗 tab，见那里的注释）
-    const [surfaceId] = useSurfaceId();
 
     React.useEffect(() => {
         actions.bootstrap();
@@ -136,11 +132,7 @@ export function App({
     const onRequestDelete = requestDelete;
     const onOpenSettings = openSettings;
 
-    /**
-     * 输入框底栏那一行。**必须 memo**：它是 `SurfaceHost` 的 prop，而 `SurfaceHost` 是
-     * `React.memo` 的（切 tab 只有 `visible` 该变）—— 每次 App 重渲都新建一个元素，
-     * 那个 memo 就白写了，隐藏着的表面会跟着整块重画。
-     */
+    /** 输入框底栏那一行（memo：避免每次 App 重渲都新建元素） */
     const composerExtras = React.useMemo(
         () =>
             chat === undefined ? undefined : (
@@ -239,8 +231,7 @@ export function App({
                                     />
                                 </div>
                             ) : (
-                                <SurfaceViews
-                                    surfaceId={surfaceId}
+                                <ShadcnSurface
                                     targetId={chat.id}
                                     composerExtras={composerExtras}
                                     {...(view === undefined ? {} : { view })}
@@ -263,75 +254,3 @@ export function App({
     );
 }
 
-/**
- * 三个表面**都挂载**，只把非当前项隐藏。
- * 之前每次切 tab 都卸载再挂载，长会话要重新渲染几百条 markdown —— 这就是切换卡顿的来源。
- * 用 `display: contents` 让当前项不额外包一层盒子，布局和其他 flex 子项一致。
- */
-/** 已挂载的表面用 memo 包住：切 tab 只改显示，不让隐藏的表面跟着重渲染 */
-const SurfaceHost = React.memo(function SurfaceHost({
-    visible,
-    Component,
-    targetId,
-    composerExtras,
-    view,
-    onOpenModelSettings,
-}: {
-    visible: boolean;
-    Component: React.FC<{
-        targetId: string;
-        composerExtras?: React.ReactNode;
-        view?: ConversationView;
-        onOpenModelSettings?: () => void;
-    }>;
-    targetId: string;
-    composerExtras?: React.ReactNode;
-    view?: ConversationView;
-    onOpenModelSettings?: () => void;
-}) {
-    return (
-        <div className={visible ? 'contents' : 'hidden'}>
-            <Component
-                targetId={targetId}
-                composerExtras={composerExtras}
-                {...(view === undefined ? {} : { view })}
-                {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
-            />
-        </div>
-    );
-});
-
-function SurfaceViews({
-    surfaceId,
-    targetId,
-    composerExtras,
-    view,
-    onOpenModelSettings,
-}: {
-    surfaceId: string;
-    targetId: string;
-    composerExtras?: React.ReactNode;
-    view?: ConversationView;
-    onOpenModelSettings?: () => void;
-}) {
-    const [visited, setVisited] = React.useState<ReadonlySet<string>>(() => new Set([surfaceId]));
-    React.useEffect(() => {
-        setVisited((current) => (current.has(surfaceId) ? current : new Set([...current, surfaceId])));
-    }, [surfaceId]);
-
-    return (
-        <>
-            {SURFACES.filter((surface) => visited.has(surface.id)).map((surface) => (
-                <SurfaceHost
-                    key={`${surface.id}:${targetId}`}
-                    visible={surface.id === surfaceId}
-                    Component={surface.Component}
-                    targetId={targetId}
-                    composerExtras={composerExtras}
-                    {...(view === undefined ? {} : { view })}
-                    {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
-                />
-            ))}
-        </>
-    );
-}

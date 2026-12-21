@@ -1,9 +1,7 @@
-// nav.ts —— 侧栏导航的插槽：壳只认注册表，不写「项目树 / 历史 / 未归属」这些具体块。
+// nav.ts —— 侧栏导航块的契约类型（内建四块共享，见 `nav/` 目录）。
 //
-// 与 `surfaces/registry.tsx` 同一个原则（那里是聊天面板，这里是导航区）：**能注册的东西
-// 才能被壳渲染**，壳里不出现 `if (block === 'history')`。内建的三块自己也是注册项
-// （见 `nav/` 目录），所以「插件贡献的条目」和「内建条目」走的是同一条路 —— 否则那条路
-// 只有插件在走，一年后没人知道它还能不能用。
+// 2026-12-21：公开的 `registerNavSource` 插槽（注册表 / 订阅 / 排序）已删 —— 全仓只有内建
+// 四块，没有外部贡献者；`nav/index.ts` 现在是一个按顺序排好的常量数组 `NAV_SOURCES`。
 //
 // 每一项只做一件事：`render(context)` 返回一段节点。壳不假设它画的是什么，也不给它
 // 开洞 —— 要用地址就用 `context.address`，要知道展开态就用 `context.open`。
@@ -19,13 +17,7 @@ export interface NavContext {
     open: boolean;
     /** 当前的地址 —— 判断「选中」必须用它，`selectedId` 只是 chat 页上的投影 */
     address: NavAddress;
-    /**
-     * 壳提供的容器动作（新建项目 / 新建任务 / 请求删除，对话框归 App 所有）。
-     *
-     * 内建的项目树要用它们；插件来源通常用不到，忽略即可。**不要**在这里加
-     * 「查询房间」之类的读能力 —— 那是 `useStore()` 的事，塞进 context 只会让这里
-     * 变成一个越长越大的杂物袋。
-     */
+    /** 壳提供的容器动作（新建项目 / 新建任务 / 请求删除，对话框归 App 所有） */
     host: NavHost;
 }
 
@@ -38,56 +30,7 @@ export interface NavHost {
 }
 
 export interface NavSource {
-    /** 稳定 id：重复注册时后者覆盖前者（热更新 / 插件重载的常态） */
+    /** 稳定 id（React key / 调试用） */
     id: string;
-    /** 排在前面的先渲染，缺省 100；内建用 10 / 20 / 30 */
-    order?: number;
     render(context: NavContext): React.ReactNode;
-}
-
-const sources = new Map<string, NavSource>();
-const listeners = new Set<() => void>();
-
-/** 当前快照。`useSyncExternalStore` 要求同一版本返回同一引用，所以只在变更时重建 */
-let snapshot: readonly NavSource[] = [];
-
-const DEFAULT_ORDER = 100;
-
-function rebuild(): void {
-    snapshot = [...sources.values()].sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER));
-    for (const listener of listeners) listener();
-}
-
-export function registerNavSource(source: NavSource): void {
-    if (source.id === '') throw new Error('NavSource.id 不能为空（它是去重键）');
-    sources.set(source.id, source);
-    rebuild();
-}
-
-export function unregisterNavSource(id: string): void {
-    if (sources.delete(id)) rebuild();
-}
-
-/** 已注册的来源（按 order 排好）—— 测试与调试用；界面里请用 `useNavSources` */
-export function navSources(): readonly NavSource[] {
-    return snapshot;
-}
-
-function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-}
-
-/**
- * 订阅注册表。
- *
- * 为什么不是「模块加载时读一次数组」：插件可以晚于壳注册（懒加载），固定数组会让它们在
- * 注册完成之后仍然不显示，而这件事没有任何报错。
- */
-export function useNavSources(): readonly NavSource[] {
-    return React.useSyncExternalStore(
-        subscribe,
-        () => snapshot,
-        () => snapshot,
-    );
 }

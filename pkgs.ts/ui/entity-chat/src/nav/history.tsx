@@ -230,6 +230,5 @@ const HistoryRow = React.memo(HistoryRowView);
 
 export const historySource: NavSource = {
     id: 'core:history',
-    order: 20,
     render: (context) => <HistoryBlock context={context} />,
 };

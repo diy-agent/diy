@@ -1,11 +1,11 @@
 /**
- * dev-paths.test.ts — 目录真源与一次性搬迁
+ * dev-paths.test.ts — 目录真源
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { devRoot, ensureRegistryDir, legacyRegistryDir, migrateLegacyRegistry, registryDir } from '../src/index.js';
+import { devRoot, ensureRegistryDir, registryDir } from '../src/index.js';
 
 let dir: string;
 beforeEach(() => {
@@ -25,15 +25,5 @@ describe('registryDir', () => {
         const env = { DIY_DEV_HOME: dir };
         expect(ensureRegistryDir(env)).toBe(join(dir, 'apps'));
         expect(() => ensureRegistryDir(env)).not.toThrow();
-    });
-});
-
-describe('migrateLegacyRegistry', () => {
-    it('本机没有旧目录时是空操作（幂等）', () => {
-        const result = migrateLegacyRegistry({ DIY_DEV_HOME: dir });
-        expect(result.moved).toBe(0);
-        expect(result.from).toBe(legacyRegistryDir());
-        expect(result.to).toBe(join(dir, 'apps'));
-        expect(migrateLegacyRegistry({ DIY_DEV_HOME: dir }).moved).toBe(0);
     });
 });

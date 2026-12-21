@@ -548,19 +548,6 @@
         "vitest": "^4.1.10",
       },
     },
-    "pkgs.ts/core/traffic": {
-      "name": "@diy-agent/traffic",
-      "version": "0.1.0",
-      "dependencies": {
-        "js-yaml": "^5.5.0",
-      },
-      "devDependencies": {
-        "oxfmt": "^0.57.0",
-        "oxlint": "^1.72.0",
-        "typescript": "^6.0.3",
-        "vitest": "^4.1.10",
-      },
-    },
     "pkgs.ts/model/catalog": {
       "name": "@diy-agent/model-catalog",
       "version": "0.1.1",
@@ -936,8 +923,6 @@
     "@diy-agent/time": ["@diy-agent/time@workspace:pkgs.ts/core/time"],
 
     "@diy-agent/tools": ["@diy-agent/tools@workspace:pkgs.ts/agent/tools"],
-
-    "@diy-agent/traffic": ["@diy-agent/traffic@workspace:pkgs.ts/core/traffic"],
 
     "@diy-agent/ui-shadcn": ["@diy-agent/ui-shadcn@workspace:pkgs.ts/ui/shadcn"],
 
@@ -2256,8 +2241,6 @@
     "@diy-agent/test-llm/@ai-sdk/provider": ["@ai-sdk/provider@3.0.19", "https://registry.npmmirror.com/@ai-sdk/provider/-/provider-3.0.19.tgz", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-5lWq7zSfRaU5ylDESn3sDQjgGl2AI1vjZKO/6JY3aFW70ct4zcP1kN+ZUYOuTXr28fVsYbyu2YFhddLdIgQFZQ=="],
 
     "@diy-agent/test-llm/ai": ["ai@6.0.323", "https://registry.npmmirror.com/ai/-/ai-6.0.323.tgz", { "dependencies": { "@ai-sdk/gateway": "3.0.229", "@ai-sdk/provider": "3.0.19", "@ai-sdk/provider-utils": "4.0.64", "@opentelemetry/api": "^1.9.0" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-cdU/Cmzs4PYI6TPiCQytv5p54Bb1wVHVFhfVIEYbZA2aE2HfuCK1H1dzRapqOmbwN76cyNe0nU5zxxzesTBVjw=="],
-
-    "@diy-agent/traffic/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@img/sharp-wasm32/@emnapi/runtime": ["@emnapi/runtime@1.11.3", "https://registry.npmmirror.com/@emnapi/runtime/-/runtime-1.11.3.tgz", { "dependencies": { "tslib": "^2.4.0" } }, ""],
 

@@ -21,6 +21,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Chat } from '../src/model';
+import type { NavSource } from '../src/nav';
 
 declare global {
     // eslint-disable-next-line no-var
@@ -58,7 +59,7 @@ vi.mock('../src/components/ChatRow', async () => {
 
 const { Sidebar } = await import('../src/components/Sidebar');
 const { actions, setDiy2Client, useIsCurrentChat, useChats } = await import('../src/store');
-const { registerNavSource } = await import('../src/nav');
+const { NAV_SOURCES } = await import('../src/nav/index');
 
 const chats: Chat[] = [
     ({
@@ -125,10 +126,9 @@ function ChatsProbe() {
     return <span data-probe="rooms">{list.length}</span>;
 }
 
-/** 一个来源，只为了证明「父级真的重渲了」—— 它的 render 每轮都会被调一次 */
-registerNavSource({
+/** 一个来源，只为了证明「父级真的重渲了」—— 它的 render 每轮都会被调一次（追加在末尾） */
+(NAV_SOURCES as NavSource[]).push({
     id: 'test:probe',
-    order: 999,
     render: () => {
         tally.bump('probe:source');
         return <span data-probe="source" />;

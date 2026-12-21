@@ -109,6 +109,5 @@ function PinnedBlock({ context }: { context: NavContext }) {
 
 export const pinnedSource: NavSource = {
     id: 'core:pinned',
-    order: 5,
     render: (context) => <PinnedBlock context={context} />,
 };

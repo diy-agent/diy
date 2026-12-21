@@ -46,9 +46,7 @@ export type AutoCompactIssue = {
 
 export const DEFAULT_AUTO_COMPACT: AutoCompactConfig = {
     policy: {
-        mode: 'budget',
         modeData: { toolResult: DEFAULT_TOOL_RESULT_POLICY },
-        summary: false,
     },
     history: { limit: { summary: { mode: 'model' } } },
 };

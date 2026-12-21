@@ -165,8 +165,8 @@ export function Diy2ChatView({
             ...(fenceAction === undefined ? {} : { fenceAction }),
             takeLocate,
             registerAskJumper: (jumper) => {
-                registerAskJumper('shadcn', jumper);
-                return () => registerAskJumper('shadcn', undefined);
+                registerAskJumper(jumper);
+                return () => registerAskJumper(undefined);
             },
             flashAskCard: flashAskCardWhenRendered,
             Markdown: ChatViewMarkdown,
@@ -335,7 +335,7 @@ export function Diy2ChatView({
                     ? { top: <ErrorBar error={state.error} onRetry={conversation.reload} /> }
                     : {})}
                 queued={queued}
-                status={<ChatStatusBar chatId={chatId} surfaceId="shadcn" />}
+                status={<ChatStatusBar chatId={chatId} />}
                 composer={composer}
                 {...(composerAbove === undefined ? {} : { composerAbove })}
             />

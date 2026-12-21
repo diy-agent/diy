@@ -1,53 +1,15 @@
-// ConversationBar.tsx —— 对话区那一条「表面切换 + 房间能力」。
+// ConversationBar.tsx —— 对话区的房间能力（菜单 / 操作）。
 //
-// 原来它是 `App` 里的一行（`ChatHeader` + `SurfaceTabs` 两行合并来的）。2026-11-24 用户
-// 要求「Astryx / shadcn 这俩 tab 上移为 view 级别」—— 于是这一条不再必然画在对话内容上方：
-// 工作台把 `SurfaceTabs` / `ChatMenu` 摆进自己的区域标题栏（`wb-area-bar`），
-// 整页形态（`EntityChatApp` 单独挂）仍然由 `App` 自己摆一行。
-//
-// 两个组件无状态、无副作用：tab 选中在 `surface.ts` 的模块 store 里，房间能力由调用方给
-// （整页形态来自 `useChatDialogs()`，工作台来自 `DialogsProvider`）。
+// 曾经还画过「表面切换」tab（Astryx / shadcn）—— 2026-12-21 只剩 shadcn 一面，
+// 注册表与 tab 一并删了（`surface.ts` / `surfaces/registry.tsx` 已删）。
+// 无状态、无副作用：房间能力由调用方给（整页形态来自 `useChatDialogs()`，工作台来自 `DialogsProvider`）。
 
 import { CheckCircle2, Plus, Settings } from 'lucide-react';
 import * as React from 'react';
 
 import { taskStatusOf, type Chat } from '../model';
 import { actions } from '../store';
-import { useSurfaceId } from '../surface';
-import { SURFACES } from '../surfaces/registry';
 import { MenuButton, type MenuItem } from './Menu';
-import { Button } from '@diy-agent/ui-shadcn';
-
-/**
- * 表面切换：只是几颗 tab（壳 / 边框 / 内边距归调用方那一行）。
- *
- * 注：「对话 / 执行」不在这里 —— 它们是宿主的**区域视图**（`pages.tsx` 的
- * `defineView({ area: 'conversation' })`，标题栏自动出 tab）。这里曾经也长过一组
- * `ViewTabs`，结果同一行出现两个「对话」（用户 2026-12-09 指出）。
- */
-export function SurfaceTabs() {
-    const [value, set] = useSurfaceId();
-    // 只剩一面时不画 tab：一颗永远选中的按钮不提供任何选择，只是噪音
-    if (SURFACES.length < 2) return null;
-    return (
-        <div className="flex items-center gap-1">
-            {SURFACES.map((surface) => (
-                <Button
-                    key={surface.id}
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => set(surface.id)}
-                    title={surface.hint}
-                    aria-pressed={value === surface.id}
-                    // 选中态手写（ghost 没有 aria-pressed 的默认样式）
-                    className={`${value === surface.id ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}
-                >
-                    {surface.name}
-                </Button>
-            ))}
-        </div>
-    );
-}
 
 /**
  * 房间级能力：加成员 / 房间设置 / 关闭任务。

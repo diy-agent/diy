@@ -9,10 +9,10 @@
 //   · 不写进任何 DIY_HOME（lab 的 build/lab/home）：注册表描述的是**本机有哪些实例**，
 //     跨数据根，属于设备级，不属于某个实例的数据根。
 //
-// 旧位置 `~/.diy-instances` 保留一次性搬移：**只在读侧触发**（写侧只写新目录），
-// 搬完就没人再读旧的；搬不动（权限）只告警，不影响继续跑。
+// 2026-12-21：旧位置 `~/.diy-instances` 的一次性搬家函数（`legacyRegistryDir` /
+// `migrateLegacyRegistry`）已删 —— 运行时零调用，只有单测在调。
 
-import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,66 +39,9 @@ export function registryDir(env: NodeJS.ProcessEnv = process.env): string {
     return join(devRoot(env), 'apps');
 }
 
-/** 旧位置（一次性搬迁的来源）：`~/.diy-instances` */
-export function legacyRegistryDir(_env: NodeJS.ProcessEnv = process.env): string {
-    return join(realHomeDir(), '.diy-instances');
-}
-
 /** 确保注册表目录存在（写侧调用） */
 export function ensureRegistryDir(env: NodeJS.ProcessEnv = process.env): string {
     const dir = registryDir(env);
     mkdirSync(dir, { recursive: true });
     return dir;
-}
-
-/**
- * 把旧目录里的记录搬到新目录（一次性、幂等）。
- *
- * `.json` 文件按 pid 命名，新目录已有同名文件时**不覆盖**（新目录一定更新）。
- * 搬完旧目录即删（空目录也删）——避免下次再扫一遍。
- */
-export function migrateLegacyRegistry(env: NodeJS.ProcessEnv = process.env): {
-    moved: number;
-    skipped: number;
-    from: string;
-    to: string;
-} {
-    const from = legacyRegistryDir(env);
-    const to = registryDir(env);
-    const result = { moved: 0, skipped: 0, from, to };
-    if (from === to || !existsSync(from)) return result;
-    let names: string[];
-    try {
-        names = readdirSync(from);
-    } catch {
-        return result;
-    }
-    try {
-        mkdirSync(to, { recursive: true });
-    } catch {
-        return result;
-    }
-    for (const name of names) {
-        if (!name.endsWith('.json')) continue;
-        const target = join(to, name);
-        if (existsSync(target)) {
-            result.skipped++;
-            continue;
-        }
-        try {
-            renameSync(join(from, name), target);
-            result.moved++;
-        } catch {
-            result.skipped++;
-        }
-    }
-    // 旧目录清空即删（非空 = 还有搬不动的，留着）
-    try {
-        if (readdirSync(from).length === 0) {
-            renameSync(from, `${from}.migrated`);
-        }
-    } catch {
-        /* 删不掉就算了 */
-    }
-    return result;
 }

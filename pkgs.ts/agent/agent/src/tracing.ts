@@ -188,24 +188,6 @@ function attributesOf(attrs: TurnSpanAttrs): Record<string, string> {
     if (attrs.modelKey !== undefined) out['diy2.model.key'] = attrs.modelKey;
     return out;
 }
-
-/** 给「不在 turn 里」的独立操作开 span（P2 的 RPC / DB 用；现在只有测试与将来预留） */
-export async function withSpan<T>(
-    name: string,
-    attrs: Record<string, string | number | boolean>,
-    fn: () => Promise<T>,
-): Promise<T> {
-    const span = tracer.startSpan(name, { attributes: attrs });
-    try {
-        return await contextWithSpan(span, fn);
-    } catch (error) {
-        span.recordException(error instanceof Error ? error : String(error));
-        throw error;
-    } finally {
-        span.end();
-    }
-}
-
 /** 当前 active span 的 trace id（日志 / 结果里想带一句「这次的 trace 是哪个」时用） */
 export function activeTraceId(): string | undefined {
     const span = trace.getSpan(context.active());

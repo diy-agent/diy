@@ -183,7 +183,8 @@ cd apps/diy2 && npm link
 
 UI 表面只剩 **shadcn** 一份（裸 Tailwind + 自己的 `Markdown` / `BotAvatar`）。历史上的三面
 （assistant-ui 2026-11-23 删、Astryx 2026-11-26 删）与删除理由见
-`~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7；注册表 `ChatSurface[]` 的形状刻意保留多面能力。
+`~/.diy2/docs-archive/plans/2026-11-24-surface-parity.md` §7；多面注册表（`ChatSurface[]` /
+`surfaceId`）已于 2026-12-21 删掉。
 
 数据：`<数据根>/diy2.db`（node:sqlite；生产数据根 `~/.diy2`，lab 见上表）。落盘的东西：
 
