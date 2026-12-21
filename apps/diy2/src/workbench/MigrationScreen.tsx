@@ -10,12 +10,20 @@
 // 按需向 `/api/migrate/plan` 取 —— 它对大库要几秒，不该挡首屏。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Bot, Minus } from 'lucide-react';
 
 import { createHttpClient } from '@diy-agent/agent-client';
 import type { AgentItem, AgentStepInfo } from '@diy-agent/agent-protocol';
-import { AgentProvider, useAgent, useAgentContext, usePageBridge } from '@diy-agent/agent-ui';
+import {
+    AgentProvider,
+    formatQuotedMessage,
+    normalizeQuoteText,
+    useAgent,
+    useAgentContext,
+    usePageBridge,
+} from '@diy-agent/agent-ui';
 import {
     BotAvatar as ShadcnBotAvatar,
     ChatViewMarkdown,
@@ -1001,6 +1009,51 @@ function MigrateAssistantChat(): React.JSX.Element {
     const [keepTurns, setKeepTurns] = useState(2);
     const [compacting, setCompacting] = useState(false);
     const [compactError, setCompactError] = useState<string | undefined>(undefined);
+    /** 选中的页面文字（引用给助手的暂存；发送时拼成 markdown 引用块带上问题） */
+    const [quote, setQuote] = useState<string | null>(null);
+    /** 当前选区上的「引用给助手」按钮（null = 不显示） */
+    const [selectionQuote, setSelectionQuote] = useState<{ text: string; x: number; y: number } | null>(null);
+
+    // 选中页面文字 → 选区旁弹「引用给助手」（输入框 / 编辑区里的选区不算）
+    useEffect(() => {
+        const update = (): void => {
+            const selection = window.getSelection();
+            if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) {
+                setSelectionQuote(null);
+                return;
+            }
+            const text = normalizeQuoteText(selection.toString());
+            if (text === undefined) {
+                setSelectionQuote(null);
+                return;
+            }
+            const anchor = selection.anchorNode;
+            const anchorEl =
+                anchor === null ? null : anchor.nodeType === 1 ? (anchor as Element) : anchor.parentElement;
+            if (anchorEl !== null && anchorEl.closest('input, textarea, [contenteditable="true"]') !== null) {
+                setSelectionQuote(null);
+                return;
+            }
+            const rect = selection.getRangeAt(0).getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) {
+                setSelectionQuote(null);
+                return;
+            }
+            setSelectionQuote({
+                text,
+                x: Math.min(Math.max(rect.left, 8), Math.max(8, window.innerWidth - 120)),
+                y: Math.max(rect.top - 36, 8),
+            });
+        };
+        document.addEventListener('mouseup', update);
+        document.addEventListener('keyup', update);
+        document.addEventListener('selectionchange', update);
+        return () => {
+            document.removeEventListener('mouseup', update);
+            document.removeEventListener('keyup', update);
+            document.removeEventListener('selectionchange', update);
+        };
+    }, []);
 
     const currentKey = model?.modelKey ?? '';
     const defaultKey = model?.defaultModelKey ?? '';
@@ -1152,28 +1205,79 @@ function MigrateAssistantChat(): React.JSX.Element {
         </div>
     );
 
+    const composerAbove =
+        quote === null ? undefined : (
+            <div
+                className="mb-2 flex items-start gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs"
+                data-quote-preview
+            >
+                <span className="shrink-0 font-medium text-muted-foreground">引用</span>
+                <span className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap text-muted-foreground">{quote}</span>
+                <button
+                    type="button"
+                    className="shrink-0 text-muted-foreground hover:text-foreground"
+                    title="取消引用"
+                    aria-label="取消引用"
+                    onClick={() => {
+                        setQuote(null);
+                    }}
+                >
+                    ×
+                </button>
+            </div>
+        );
+
     return (
-        <ChatViewProvider ports={MIGRATE_PORTS}>
-            <ChatViewSurface
-                chatId={agentContext.threadId}
-                entries={entries}
-                onStopBot={() => {
-                    void agentContext.stop();
-                }}
-                composer={{
-                    running,
-                    extras: composerExtras,
-                    draft,
-                    skills,
-                    mentionCandidates: [],
-                    attachments,
-                    placeholder: '问迁移助手…',
-                    send: (text, refs) => agentContext.send(text, refs),
-                    cancel: () => {
+        <>
+            <ChatViewProvider ports={MIGRATE_PORTS}>
+                <ChatViewSurface
+                    chatId={agentContext.threadId}
+                    entries={entries}
+                    onStopBot={() => {
                         void agentContext.stop();
-                    },
-                }}
-            />
-        </ChatViewProvider>
+                    }}
+                    composerAbove={composerAbove}
+                    composer={{
+                        running,
+                        extras: composerExtras,
+                        draft,
+                        skills,
+                        mentionCandidates: [],
+                        attachments,
+                        placeholder: '问迁移助手…',
+                        send: (text, refs) => {
+                            const body = quote === null ? text : formatQuotedMessage(quote, text);
+                            return agentContext.send(body, refs).then(() => {
+                                setQuote(null);
+                            });
+                        },
+                        cancel: () => {
+                            void agentContext.stop();
+                        },
+                    }}
+                />
+            </ChatViewProvider>
+            {selectionQuote === null
+                ? null
+                : createPortal(
+                      <button
+                          type="button"
+                          data-quote-selection
+                          className="fixed z-50 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md hover:bg-muted"
+                          style={{ left: selectionQuote.x, top: selectionQuote.y }}
+                          onMouseDown={(event) => {
+                              event.preventDefault();
+                          }}
+                          onClick={() => {
+                              setQuote(selectionQuote.text);
+                              setSelectionQuote(null);
+                              window.getSelection()?.removeAllRanges();
+                          }}
+                      >
+                          引用给助手
+                      </button>,
+                      document.body,
+                  )}
+        </>
     );
 }

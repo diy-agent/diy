@@ -77,3 +77,4 @@ export {
 } from './fences';
 export { snapshotA11yTree, type PageSnapshotOptions } from './a11y-snapshot';
 export { usePageBridge, type PageBridgeOptions } from './page-bridge';
+export { QUOTE_MAX_CHARS, formatQuotedMessage, normalizeQuoteText } from './quote';
