@@ -54,6 +54,7 @@
 | `migration-checksums` | 指纹表过期后，「迁移文件被事后改过」就查不出来 | `build-and-deps.md#migration-checksums` | 机器强判 | `scripts/check-migration-checksums.mjs` |
 | `migration-order` | 迁移在中间插入/删旧文件 = 库的执行顺序与记账再也对不上（只能追加） | `build-and-deps.md#migration-order` | 机器强判 | `scripts/check-migration-order.mjs` |
 | `migration-gate` | 源码态全绿、产物态 spawn 不了 migrate-worker（真事故） | `build-and-deps.md#migration-gate` | 机器强判 | `scripts/check-migration-gate.mjs` |
+| `migration-rehearsal` | 合成单测长不出真实库形状：135 改写到同址产物的两种旧写法在 prod 撞 UNIQUE(chat_id,url)（真事故） | `build-and-deps.md#migration-rehearsal` | 机器强判 | `scripts/check-migration-rehearsal.mjs` |
 | `exec-bit` | Windows 提交静默丢可执行位，新 worktree 上 `./sha.sh` 直接 Permission denied | `build-and-deps.md#exec-bit` | 机器强判 | `scripts/check-exec-bit.sh` |
 | `git-state` | 坏 hooksPath 让钩子静默全失效；本地 main 漂移别人看不见 | `build-and-deps.md#git-state` | 机器强判 | `scripts/check-git-state.sh` |
 | `doc-status` | 草稿自称「唯一口径」把三个错数字当事实（真事故） | `docs.md#doc-status` | 棘轮存量 | `scripts/check-docs.mjs` |

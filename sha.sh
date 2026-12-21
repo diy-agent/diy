@@ -589,6 +589,10 @@ _check_full_body() {
   # 迁移只能追加（2026-12-11）：编号必须 001..N 连续、index-list 顺序与编号一致。
   # 在中间插入 / 删旧文件 = 库的执行顺序与 schema_migrations 再也对不上。
     "node scripts/check-migration-order.mjs"
+  # 迁移演练护栏（2026-12-21 事故）：改了迁移面（migration/src、entity-runtime db.ts）却没在 prod 副本上
+  # 演练过 → 红（合成 fixture 长不出真实库形状，135 撞 UNIQUE(chat_id,url) 回滚）。
+  # 过法：npx tsx scripts/verify-migration-prod.mts（成功写戳 node_modules/.cache/migration-rehearsal.json）
+    "node scripts/check-migration-rehearsal.mjs"
   # 产物态迁移闸门 e2e 是**慢**护栏（起三次真服务），在数组末尾按 fast 档排除，见下方。
   # 同步 IO 护栏（##408 刀 16）：主进程 / shared / preload 里新增 `*Sync` 的磁盘或子进程调用一律 ✗
   #（实现见 scripts/check-sync-io.sh；用户口径「app 不允许有 sync 的 io 操作」；存量按
