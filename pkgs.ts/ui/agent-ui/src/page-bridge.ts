@@ -64,11 +64,33 @@ export function usePageBridge(options: PageBridgeOptions): void {
                     let payload: { requestId: string; result?: unknown; error?: string };
                     try {
                         if (method === 'page.guide') {
-                            const text = typeof params['text'] === 'string' ? params['text'] : '';
+                            const text = typeof params['text'] === 'string' ? params['text'] : undefined;
                             const note = typeof params['note'] === 'string' ? params['note'] : undefined;
+                            const focus = typeof params['focus'] === 'number' ? params['focus'] : undefined;
+                            const rawSteps = Array.isArray(params['steps']) ? params['steps'] : undefined;
+                            const steps = rawSteps?.flatMap((item) => {
+                                if (item === null || typeof item !== 'object') return [];
+                                const rec = item as Record<string, unknown>;
+                                const stepText = typeof rec['text'] === 'string' ? rec['text'] : '';
+                                if (stepText === '') return [];
+                                const stepNote = typeof rec['note'] === 'string' ? rec['note'] : undefined;
+                                const stepBadge = typeof rec['badge'] === 'string' ? rec['badge'] : undefined;
+                                return [
+                                    {
+                                        text: stepText,
+                                        ...(stepNote === undefined ? {} : { note: stepNote }),
+                                        ...(stepBadge === undefined ? {} : { badge: stepBadge }),
+                                    },
+                                ];
+                            });
                             payload = {
                                 requestId,
-                                result: guidePage({ text, ...(note === undefined ? {} : { note }) }),
+                                result: guidePage({
+                                    ...(text === undefined ? {} : { text }),
+                                    ...(note === undefined ? {} : { note }),
+                                    ...(steps === undefined ? {} : { steps }),
+                                    ...(focus === undefined ? {} : { focus }),
+                                }),
                             };
                         } else if (method === 'a11y.snapshot') {
                             payload = { requestId, result: takeSnapshot() };

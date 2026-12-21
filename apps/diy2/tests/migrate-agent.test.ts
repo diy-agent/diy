@@ -219,7 +219,13 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
         process.env['DIY_MODEL_CONFIG'] = join(modelHome, 'model.yaml');
         const model = scriptedModel([
             () => toolCallReply('read_page'),
-            () => toolCallReply('guide_page', { text: '开始迁移', note: '点这里' }),
+            () =>
+                toolCallReply('guide_page', {
+                    steps: [
+                        { text: '开始迁移', note: '第 1 步：点这里开始' },
+                        { text: '看详情', note: '第 2 步：看计划' },
+                    ],
+                }),
             () => textReply('页面上有「开始迁移」按钮，已帮你高亮'),
         ]);
         const app = await createMigrateModeApp({
@@ -271,7 +277,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                         pageCommands.push(body.method ?? '');
                         const result =
                             body.method === 'page.guide'
-                                ? { found: true, matched: String(body.params?.['text'] ?? '') }
+                                ? { found: true, matched: '开始迁移', steps: [] }
                                 : '- main:\n  - button "开始迁移"';
                         await fetch(`${base}/api/migrate/page/reply`, {
                             method: 'POST',

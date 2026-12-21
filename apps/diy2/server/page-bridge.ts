@@ -27,6 +27,17 @@ export interface PageBridgeReply {
 export interface PageGuideResult {
     found: boolean;
     matched?: string;
+    steps?: Array<{ badge: string; found: boolean; matched?: string }>;
+}
+
+export interface PageGuideInput {
+    /** 单步目标文字 */
+    text?: string;
+    note?: string;
+    /** 多步（长页面）：按顺序 1、2、3… 标多个焦点 */
+    steps?: readonly { text: string; note?: string; badge?: string }[];
+    /** 多步时先滚到第几步（0 起） */
+    focus?: number;
 }
 
 export interface PageA11yBridge {
@@ -36,8 +47,8 @@ export interface PageA11yBridge {
     reply(reply: PageBridgeReply): boolean;
     /** 取一次当前页面可访问性快照（超时 / 回包不对抛错） */
     snapshot(timeoutMs?: number): Promise<string>;
-    /** 让页面把某个元素滚动 + 高亮 + 气泡提示 */
-    guide(input: { text: string; note?: string }, timeoutMs?: number): Promise<PageGuideResult>;
+    /** 让页面把元素滚动 + 高亮 + 气泡提示（单步 text / 多步 steps + focus） */
+    guide(input: PageGuideInput, timeoutMs?: number): Promise<PageGuideResult>;
 }
 
 interface WaitingRequest {
@@ -123,20 +134,46 @@ export function createPageA11yBridge(): PageA11yBridge {
         return result;
     };
 
-    const guide = async (
-        input: { text: string; note?: string },
-        timeoutMs = 8000,
-    ): Promise<PageGuideResult> => {
-        const result = await send(
-            'page.guide',
-            { text: input.text, ...(input.note === undefined ? {} : { note: input.note }) },
-            timeoutMs,
-        );
+    const guide = async (input: PageGuideInput, timeoutMs = 8000): Promise<PageGuideResult> => {
+        const params: Record<string, unknown> = {};
+        if (input.text !== undefined) params['text'] = input.text;
+        if (input.note !== undefined) params['note'] = input.note;
+        if (input.focus !== undefined) params['focus'] = input.focus;
+        if (input.steps !== undefined) {
+            params['steps'] = input.steps.map((step) => ({
+                text: step.text,
+                ...(step.note === undefined ? {} : { note: step.note }),
+                ...(step.badge === undefined ? {} : { badge: step.badge }),
+            }));
+        }
+        const result = await send('page.guide', params, timeoutMs);
         if (result === null || typeof result !== 'object' || typeof (result as { found?: unknown }).found !== 'boolean') {
             throw new Error('页面回包缺 guide 结果', { cause: { code: 'page-bridge/empty-reply' } });
         }
-        const { found, matched } = result as { found: boolean; matched?: unknown };
-        return { found, ...(typeof matched === 'string' ? { matched } : {}) };
+        const { found, matched, steps } = result as {
+            found: boolean;
+            matched?: unknown;
+            steps?: unknown;
+        };
+        const stepsOut = Array.isArray(steps)
+            ? steps.flatMap((item) => {
+                  if (item === null || typeof item !== 'object') return [];
+                  const rec = item as { badge?: unknown; found?: unknown; matched?: unknown };
+                  if (typeof rec.badge !== 'string' || typeof rec.found !== 'boolean') return [];
+                  return [
+                      {
+                          badge: rec.badge,
+                          found: rec.found,
+                          ...(typeof rec.matched === 'string' ? { matched: rec.matched } : {}),
+                      },
+                  ];
+              })
+            : undefined;
+        return {
+            found,
+            ...(typeof matched === 'string' ? { matched } : {}),
+            ...(stepsOut === undefined ? {} : { steps: stepsOut }),
+        };
     };
 
     return { poll, reply, snapshot, guide };

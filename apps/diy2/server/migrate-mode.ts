@@ -416,16 +416,46 @@ export async function createMigrateModeApp(opts: {
         }),
         guide_page: tool({
             description:
-                '在用户页面上指路：按可见文字 / aria-label / placeholder 找到目标元素 → 滚到视野中央 → ' +
-                '高亮框 + 悬浮箭头气泡提示（可带一句 note）。用户问「在哪点 / 怎么操作」或要引导他点某处时用；' +
-                '找不到会返回 found:false（换更准的文字或直接文字说明）。',
+                '在用户页面上指路（支持长页面多步 + 反馈式）：按可见文字 / aria-label / placeholder 找目标元素 → ' +
+                '滚到视野中央 → 高亮框 + 大号 1/2/3 序号 + 悬浮箭头气泡提示。' +
+                '· 单步：{text, note?}；· 多步：{steps:[{text, note?}], focus?}（一次标出多个焦点，页面滚动时标注跟着走）；' +
+                '· 反馈式：先只标第 1 步，等用户做完 / 回话后，用 read_page 看新状态再给下一步。' +
+                '找不到的步骤会跳过并回报 found:false。',
             inputSchema: z.object({
-                text: z.string().min(1).describe('目标元素的可见文字 / aria-label / placeholder（可写一部分）'),
-                note: z.string().optional().describe('悬浮气泡里给用户的提示（缺省「点这里」）'),
+                text: z
+                    .string()
+                    .min(1)
+                    .optional()
+                    .describe('单步：目标元素的可见文字 / aria-label / placeholder（可写一部分）'),
+                note: z.string().optional().describe('单步气泡提示（缺省「点这里」）'),
+                steps: z
+                    .array(
+                        z.object({
+                            text: z.string().min(1).describe('该步目标的可见文字 / aria-label / placeholder'),
+                            note: z.string().optional().describe('该步气泡提示（缺省「第 N 步」）'),
+                            badge: z.string().optional().describe('自定义徽标文字（缺省按顺序 1、2、3…）'),
+                        }),
+                    )
+                    .optional()
+                    .describe('多步：按顺序标出多个焦点（大号 1/2/3 序号 + 各自气泡）'),
+                focus: z.number().int().min(0).optional().describe('多步时先滚到第几步（0 起，缺省 0）'),
             }),
-            execute: async ({ text, note }) => {
+            execute: async ({ text, note, steps, focus }) => {
+                if ((steps === undefined || steps.length === 0) && (text === undefined || text.trim() === '')) {
+                    throw new Error('guide_page 需要 text 或非空 steps', {
+                        cause: { code: 'migrate/page-guide-input' },
+                    });
+                }
                 try {
-                    return await pageBridge.guide({ text, ...(note === undefined ? {} : { note }) }, 8000);
+                    return await pageBridge.guide(
+                        {
+                            ...(text === undefined ? {} : { text }),
+                            ...(note === undefined ? {} : { note }),
+                            ...(steps === undefined ? {} : { steps }),
+                            ...(focus === undefined ? {} : { focus }),
+                        },
+                        8000,
+                    );
                 } catch (error) {
                     throw new Error(error instanceof Error ? error.message : String(error), {
                         cause: { code: 'migrate/page-guide-failed' },

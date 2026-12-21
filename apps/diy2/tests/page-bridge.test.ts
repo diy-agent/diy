@@ -27,6 +27,36 @@ describe('createPageA11yBridge', () => {
         await expect(guidePromise).resolves.toEqual({ found: true, matched: '开始迁移' });
     });
 
+    it('guide 多步：steps + focus 原样透传，结果带 steps', async () => {
+        const bridge = createPageA11yBridge();
+        const pollPromise = bridge.poll(1000);
+        const guidePromise = bridge.guide(
+            {
+                steps: [
+                    { text: '开始迁移', note: '第 1 步' },
+                    { text: '看详情' },
+                ],
+                focus: 1,
+            },
+            1000,
+        );
+        const command = await pollPromise;
+        expect(command?.method).toBe('page.guide');
+        expect(command?.params).toEqual({
+            steps: [{ text: '开始迁移', note: '第 1 步' }, { text: '看详情' }],
+            focus: 1,
+        });
+        bridge.reply({
+            requestId: command?.id ?? '',
+            result: { found: true, matched: '开始迁移', steps: [{ badge: '1', found: true }] },
+        });
+        await expect(guidePromise).resolves.toEqual({
+            found: true,
+            matched: '开始迁移',
+            steps: [{ badge: '1', found: true }],
+        });
+    });
+
     it('guide 回 found:false 原样返回', async () => {
         const bridge = createPageA11yBridge();
         const pollPromise = bridge.poll(1000);

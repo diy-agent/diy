@@ -56,6 +56,40 @@ describe('guidePage（滚动 + 高亮 + 悬浮箭头气泡）', () => {
         expect(document.querySelector('[data-page-guide]')).toBeNull();
     });
 
+    it('多步（长页面）：steps 每步一个高亮框 + 大号 1/2/3 徽标 + 各自气泡；缺的跳过并回报', () => {
+        document.body.innerHTML = `<button>开始迁移</button><button>看详情</button>`;
+        const result = guidePage({
+            steps: [
+                { text: '开始迁移', note: '先点这里开始跑' },
+                { text: '不存在的焦点', note: '找不到' },
+                { text: '看详情', note: '展开看具体计划' },
+            ],
+            durationMs: 0,
+        });
+        expect(result.found).toBe(true);
+        expect(result.steps?.map((step) => `${step.badge}:${String(step.found)}`)).toEqual([
+            '1:true',
+            '2:false',
+            '3:true',
+        ]);
+        expect(document.querySelectorAll('[data-page-guide-box]')).toHaveLength(2);
+        const badges = Array.from(document.querySelectorAll('[data-page-guide-badge]')).map((el) => el.textContent);
+        expect(badges).toEqual(['1', '3']);
+        const notes = Array.from(document.querySelectorAll('[data-page-guide-note]')).map((el) => el.textContent);
+        expect(notes).toEqual(['先点这里开始跑', '展开看具体计划']);
+    });
+
+    it('多步缺省气泡「第 N 步」；全部找不到时 found:false', () => {
+        document.body.innerHTML = `<button>开始迁移</button>`;
+        const ok = guidePage({ steps: [{ text: '开始迁移' }], durationMs: 0 });
+        expect(ok.steps).toEqual([{ badge: '1', found: true, matched: '开始迁移' }]);
+        expect(document.querySelector('[data-page-guide-note]')?.textContent).toBe('第 1 步');
+
+        const none = guidePage({ steps: [{ text: '根本没有' }] });
+        expect(none.found).toBe(false);
+        expect(document.querySelector('[data-page-guide]')).toBeNull();
+    });
+
     it('新的一次指导会替换旧的（同页只留一份）；dismiss 可清掉', () => {
         document.body.innerHTML = `<button>甲</button><button>乙</button>`;
         guidePage({ text: '甲', durationMs: 0 });

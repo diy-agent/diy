@@ -83,5 +83,7 @@ export {
     guidePage,
     type PageGuideOptions,
     type PageGuideResult,
+    type PageGuideStep,
+    type PageGuideStepResult,
 } from './page-guide';
 export { QUOTE_MAX_CHARS, formatQuotedMessage, normalizeQuoteText } from './quote';
