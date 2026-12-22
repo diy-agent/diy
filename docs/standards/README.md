@@ -46,6 +46,7 @@
 | `ui-enter-ime` | 输入框 Enter 提交不判 IME 组合态 = 中文选词的回车把半截话提交了（用户实测 PR #1049） | `ui-tokens.md#ui-enter-ime` | 靠 review | `scripts/check-standards.mjs` |
 | `build-config-generated` | tsconfig 的 composite/references 是生成物，手改 = 构建图与真实依赖脱节 | `build-and-deps.md#build-config-generated` | 机器强判 | `scripts/gen-tsconfig-build-all.mjs --check` |
 | `dist-fresh` | 30+ 个包运行时读 dist，dist 落后 = 本地跑几周前的产物（真事故） | `build-and-deps.md#dist-fresh` | 机器强判 | `scripts/check-dist-fresh.mjs` |
+| `build-warnings` | build 告警不让 vite 退出非零 ⇒ 每次 build 刷千行日志（烧 token）、新告警悄悄长出来没人发现 | `build-and-deps.md#build-warnings` | 机器强判 | `scripts/check-build-warnings.mjs` |
 | `pkg-visibility` | 对外只有 rpc/ui；内部包一旦被对外包依赖就等于被迫发布 | `build-and-deps.md#pkg-visibility` | 机器强判 | `scripts/check-pkg-visibility.mjs` |
 | `pkg-imports` | 少声明一个依赖，装完 npm 后类型 / 在干净环境里直接炸（tsc 因 hoist 看不出来） | `build-and-deps.md#pkg-imports` | 机器强判 | `scripts/check-pkg-imports.mjs` |
 | `barrel-closure` | barrel 值闭包拖进域包（如 `node:sqlite`），通用入口就没法独立使用 | `build-and-deps.md#barrel-closure` | 机器强判 | `scripts/check-barrel-closure.mjs` |

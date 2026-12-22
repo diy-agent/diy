@@ -828,9 +828,9 @@ function MigrateAssistantChat(): React.JSX.Element {
             }
         } catch (error) {
             setCompactError(error instanceof Error ? error.message : String(error));
-        } finally {
-            setCompacting(false);
         }
+        // 不用 try/finally：React Compiler 不支持 finally（跳过该组件优化、每次 build 报一条诊断）
+        setCompacting(false);
     };
 
     const composerExtras = (
