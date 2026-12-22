@@ -75,7 +75,7 @@ export {
     type FenceRendererProps,
     type TextFenceBlock,
 } from './fences';
-export { usePageBridge, type PageBridgeOptions } from './page-bridge';
+export { usePageBridge, type PageBridgeOptions, type PageConfirmRequest } from './page-bridge';
 export {
     createCapabilityRegistry,
     defineTool,

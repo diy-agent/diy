@@ -34,9 +34,16 @@ import {
     useChatDialogsContext,
     useChats,
     useSelectedChat,
+    Modal,
 } from '@diy-agent/entity-chat';
-import { defineTool, usePageBridge, type PageCapabilityDefinition } from '@diy-agent/agent-ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    defineTool,
+    usePageBridge,
+    type PageCapabilityDefinition,
+    type PageConfirmRequest,
+} from '@diy-agent/agent-ui';
+import { Button } from '@diy-agent/ui-shadcn';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
@@ -486,12 +493,38 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
 export function WorkbenchApp() {
     // 主题应用在最外层：任何页都拿到同一套明暗与配色
     useThemeBootstrap();
+    // 页面能力确认（批 21 / u49）：页面内非阻塞弹窗（不用 window.confirm：阻塞 JS 会把页面锁死）
+    const [capConfirm, setCapConfirm] = useState<PageConfirmRequest | null>(null);
+    const capConfirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
+    const requestCapabilityConfirm = useCallback((request: PageConfirmRequest): Promise<boolean> => {
+        // 同一时刻只挂一个确认：旧请求按取消结掉
+        capConfirmResolveRef.current?.(false);
+        return new Promise<boolean>((resolve) => {
+            capConfirmResolveRef.current = resolve;
+            setCapConfirm(request);
+        });
+    }, []);
+    const settleCapabilityConfirm = useCallback((confirmed: boolean) => {
+        const resolve = capConfirmResolveRef.current;
+        capConfirmResolveRef.current = null;
+        setCapConfirm(null);
+        resolve?.(confirmed);
+    }, []);
+    useEffect(
+        () => () => {
+            // 卸载时还挂着的确认：按取消结掉，不让页面桥悬着
+            capConfirmResolveRef.current?.(false);
+            capConfirmResolveRef.current = null;
+        },
+        [],
+    );
     // 全局页面桥（批 12 / u22）：任意页面都能被页面助手 read_page / guide_page / act_page 读到
     // （dev mock 模式没有服务端桥，关掉轮询）
     const mock = import.meta.env.DEV && new URLSearchParams(window.location.search).has('mock');
     usePageBridge({
         endpoint: '/api/page',
         capabilities: APP_PAGE_CAPABILITIES,
+        requestConfirm: requestCapabilityConfirm,
         ...(mock ? { enabled: false } : {}),
     });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
@@ -505,6 +538,26 @@ export function WorkbenchApp() {
                 <Host />
             </div>
             <PageAssistant />
+            {capConfirm !== null && (
+                <Modal title="确认页面能力" onClose={() => settleCapabilityConfirm(false)}>
+                    <div className="space-y-3 text-sm">
+                        <p>{capConfirm.prompt}</p>
+                        {capConfirm.input === undefined ? undefined : (
+                            <pre className="overflow-auto rounded-lg border bg-muted/40 px-2 py-1.5 font-mono text-xs">
+                                {JSON.stringify(capConfirm.input, null, 2)}
+                            </pre>
+                        )}
+                    </div>
+                    <div className="mt-4 flex justify-end gap-2">
+                        <Button variant="outline" size="lg" onClick={() => settleCapabilityConfirm(false)}>
+                            取消
+                        </Button>
+                        <Button variant="default" size="lg" onClick={() => settleCapabilityConfirm(true)}>
+                            确认执行
+                        </Button>
+                    </div>
+                </Modal>
+            )}
         </div>
     );
 }

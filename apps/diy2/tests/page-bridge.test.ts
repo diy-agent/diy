@@ -248,3 +248,12 @@ describe('createPageA11yBridge', () => {
         await expect(snapshot2).rejects.toThrow('页面回包缺 snapshot');
     });
 });
+
+describe('createPageA11yBridge：能力确认超时', () => {
+    it('callCapability 等用户确认超时 → 报「未在 N 秒内确认」，不是「页面没连上」', async () => {
+        const bridge = createPageA11yBridge();
+        await expect(
+            bridge.callCapability({ name: 'diy2.open-settings', input: { section: 'model' } }, 20),
+        ).rejects.toThrow('页面能力「diy2.open-settings」没拿到结果：页面没响应，或用户未在 1 秒内确认');
+    });
+});

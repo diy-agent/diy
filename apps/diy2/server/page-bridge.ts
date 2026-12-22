@@ -421,11 +421,24 @@ export function createPageA11yBridge(): PageA11yBridge {
     };
 
     const callCapability = async (input: PageCapabilityCallInput, timeoutMs = 8000): Promise<PageCapabilityCallResult> => {
-        const result = await send(
-            'cap.call',
-            { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },
-            timeoutMs,
-        );
+        let result: unknown;
+        try {
+            result = await send(
+                'cap.call',
+                { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },
+                timeoutMs,
+            );
+        } catch (error) {
+            // 等用户点击确认的时间占大头：别把「还没确认」说成「页面没连上」
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.startsWith('页面没有响应')) {
+                throw new Error(
+                    `页面能力「${input.name}」没拿到结果：页面没响应，或用户未在 ${Math.ceil(timeoutMs / 1000)} 秒内确认`,
+                    { cause: { code: 'page-bridge/no-page' } },
+                );
+            }
+            throw error;
+        }
         if (result === null || typeof result !== 'object' || typeof (result as { status?: unknown }).status !== 'string') {
             throw new Error('页面回包缺能力调用结果', { cause: { code: 'page-bridge/empty-reply' } });
         }
