@@ -289,6 +289,7 @@ export function EntryView({
                                         text={text}
                                         skills={entry.skills}
                                         mentions={entry.mentions}
+                                        refs={entry.refs}
                                     />
                                 ) : (
                                     text

@@ -18,10 +18,11 @@ import * as React from 'react';
 import { Code2, FolderOpen, Maximize2, Minimize2 } from 'lucide-react';
 
 import {
-    mentionLinkTokensOf,
-    taskMentionTokensOf,
+    refTokensOf,
     type ChatMentionRef,
+    type ChatRef,
     type ChatSkillRef,
+    type RefToken,
 } from '@diy-agent/protocol';
 import {
     Button,
@@ -34,7 +35,7 @@ import {
 } from '@diy-agent/ui-shadcn';
 
 import { CodePane } from './CodePane';
-import { MentionChip, TaskMentionChip } from './TaskMentionChip';
+import { RefChip } from './RefChip';
 
 const CARD_MIN_HEIGHT = 160;
 const CARD_DEFAULT_HEIGHT = 320;
@@ -66,7 +67,7 @@ export function SkillInlineCitation({
     label,
 }: {
     skill: ChatSkillRef;
-    label: string;
+    label: React.ReactNode;
 }): React.JSX.Element {
     const [mode, setMode] = React.useState<'info' | 'editor'>('info');
     const [maximized, setMaximized] = React.useState(false);
@@ -185,90 +186,94 @@ export function SkillInlineCitation({
     );
 }
 
-const SKILL_TOKEN_SOURCE = '(^|[^A-Za-z0-9_/:.-])(\\/skills?:([A-Za-z0-9_.-]+))';
+/** 从旧快照（mentions / skills）或统一 refs 里找这条 token 的数据（找不到 = 让卡片自己现查） */
+function snapshotOfToken(
+    token: RefToken,
+    refs: readonly ChatRef[],
+    mentions: readonly ChatMentionRef[],
+    skills: readonly ChatSkillRef[],
+): ChatRef | undefined {
+    if (token.id !== undefined) {
+        const found = refs.find((ref) => ref.type === token.type && ref.id === token.id);
+        if (found !== undefined) return found;
+    }
+    if (token.number !== undefined) {
+        const found = refs.find((ref) => ref.type === token.type && ref.number === token.number);
+        if (found !== undefined) return found;
+    }
+    if (token.type === 'skill' && token.id !== undefined) {
+        const skill = skills.find((item) => item.name === token.id);
+        if (skill !== undefined) {
+            return {
+                type: 'skill',
+                id: skill.name,
+                label: token.label,
+                ...(skill.desc === undefined ? {} : { desc: skill.desc }),
+                ...(skill.path === undefined ? {} : { path: skill.path }),
+                ...(skill.content === undefined ? {} : { content: skill.content }),
+                ...(skill.source === undefined ? {} : { source: skill.source }),
+            };
+        }
+    }
+    if (token.type === 'task' || token.type === 'project') {
+        const mention = mentions.find((item) =>
+            token.id !== undefined
+                ? item.id === token.id
+                : token.number !== undefined && item.number === token.number,
+        );
+        if (mention !== undefined) {
+            return {
+                type: mention.kind,
+                id: mention.id,
+                label: token.label,
+                ...(mention.number === undefined ? {} : { number: mention.number }),
+                ...(mention.title === undefined ? {} : { title: mention.title }),
+                ...(mention.status === undefined ? {} : { status: mention.status }),
+            };
+        }
+    }
+    return undefined;
+}
 
-/** 正文里的 `/skill:<名>` → inline 技能块；`@<n>` → 任务 chip（u34）。两者可同句混用 */
+/**
+ * 用户消息正文：统一引用记号（`refTokensOf`：新 `ref:` 链接 + 旧 mention:/requirement: +
+ * 旧裸文本 `#R3` / `#B2` / `@1` / `/skill:<名>` 等）→ 全部交给 `RefChip`（u94）。
+ */
 export function UserMessageText({
     text,
     skills,
     mentions,
+    refs,
 }: {
     text: string;
     skills?: readonly ChatSkillRef[];
     mentions?: readonly ChatMentionRef[];
+    refs?: readonly ChatRef[];
 }): React.JSX.Element {
-    const tokens: Array<{ index: number; length: number; node: React.ReactNode }> = [];
-    // ① `/skill:<名>`（匹配到的技能才换；没匹配的保持原文）
-    if (skills !== undefined && skills.length > 0) {
-        const byName = new Map(skills.map((skill) => [skill.name, skill]));
-        for (const match of text.matchAll(new RegExp(SKILL_TOKEN_SOURCE, 'g'))) {
-            const prefix = match[1] ?? '';
-            const label = match[2] ?? '';
-            const name = match[3] ?? '';
-            const skill = byName.get(name);
-            if (skill === undefined) continue;
-            const index = (match.index ?? 0) + prefix.length;
-            tokens.push({
-                index,
-                length: label.length,
-                node: <SkillInlineCitation key={`skill-${name}-${String(index)}`} skill={skill} label={label} />,
-            });
-        }
-    }
-    // ② 提及：新富文本记号 `[显示](mention:<type>:<id>)`（u41）→ chip（按 kind+id 现查 / 快照）
-    const mentionList = mentions ?? [];
-    const linkTokens = mentionLinkTokensOf(text);
-    const byKey = new Map(mentionList.map((mention) => [`${mention.kind}:${mention.id}`, mention]));
-    for (const token of linkTokens) {
-        const mention = byKey.get(`${token.kind}:${token.id}`);
-        tokens.push({
-            index: token.index,
-            length: token.text.length,
-            node: (
-                <MentionChip
-                    key={`mention-${String(token.index)}`}
-                    kind={token.kind}
-                    id={token.id}
-                    label={token.label}
-                    {...(mention === undefined ? {} : { mention })}
-                />
-            ),
-        });
-    }
-    // ③ 旧 `@<n>` 任务提及（2026-12-20 u34，保留兼容）：认得的任务才画 chip
-    // （落在 mention link 内部的 `@12` 已由上面覆盖，不重复切）
-    const insideLink = (index: number): boolean =>
-        linkTokens.some((token) => index >= token.index && index < token.index + token.text.length);
-    const taskByNumber = new Map(
-        mentionList
-            .filter((mention) => mention.kind === 'task' && mention.number !== undefined)
-            .map((mention) => [mention.number as number, mention] as const),
-    );
-    for (const token of taskMentionTokensOf(text)) {
-        if (insideLink(token.index)) continue;
-        const mention = taskByNumber.get(token.number);
-        tokens.push({
-            index: token.index,
-            length: token.text.length,
-            node: (
-                <TaskMentionChip
-                    key={`mention-${String(token.index)}`}
-                    number={token.number}
-                    label={token.text}
-                    {...(mention === undefined ? {} : { mention })}
-                />
-            ),
-        });
-    }
+    const tokens = refTokensOf(text);
     if (tokens.length === 0) return <>{text}</>;
-    tokens.sort((left, right) => left.index - right.index);
+    const refList = refs ?? [];
+    const mentionList = mentions ?? [];
+    const skillList = skills ?? [];
     const nodes: React.ReactNode[] = [];
     let last = 0;
     for (const token of tokens) {
         if (token.index < last) continue;
+        const ref = snapshotOfToken(token, refList, mentionList, skillList);
+        // 技能：没匹配到（不在 skills / refs 里）→ 保持原文（u65 口径：不假装认得出）
+        if (token.type === 'skill' && ref === undefined) continue;
         if (token.index > last) nodes.push(text.slice(last, token.index));
-        nodes.push(token.node);
-        last = token.index + token.length;
+        nodes.push(
+            <RefChip
+                key={`ref-${String(token.index)}`}
+                type={token.type}
+                {...(token.id === undefined ? {} : { id: token.id })}
+                {...(token.number === undefined ? {} : { number: token.number })}
+                label={token.label}
+                {...(ref === undefined ? {} : { ref })}
+            />,
+        );
+        last = token.index + token.text.length;
     }
     if (last < text.length) nodes.push(text.slice(last));
     return <>{nodes}</>;
