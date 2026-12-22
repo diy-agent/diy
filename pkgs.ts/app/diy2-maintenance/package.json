@@ -1,0 +1,40 @@
+{
+    "name": "@diy-agent/diy2-maintenance",
+    "version": "0.0.2",
+    "private": true,
+    "description": "diy2 维护与迁移：维护任务调度 / 迁移模式与 worker / 恢复 / 延迟重启 / dev 混沌与样例数据",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/agent-runtime": "*",
+        "@diy-agent/chat-tools": "*",
+        "@diy-agent/code-runtime": "*",
+        "@diy-agent/context": "*",
+        "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/llm-provider": "*",
+        "@diy-agent/migration": "*",
+        "@diy-agent/model-runtime": "*",
+        "@diy-agent/protocol": "*",
+        "@diy-agent/sqlite": "*",
+        "@diy-agent/test-llm": "*",
+        "ai": "^7.0.173",
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

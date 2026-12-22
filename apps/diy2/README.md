@@ -54,7 +54,7 @@ curl -s "http://127.0.0.1:$PORT/api/chats"  # 数据面
 worktree（每个 worktree 有自己的 `build/`），不靠 `<variant>/` 子目录。
 
 参数面**只有 argv**（不读 `DIY2_*` 环境变量：谁都能改、看不见、还会继承），裁决只有一处
-（`server/config.ts`），声明只有一处（`src/cli/options.ts`，zod + `.cliOption()`，与 CLI
+（`pkgs.ts/app/diy2-runtime/src/config.ts`），声明只有一处（`pkgs.ts/app/diy2-runtime/src/options.ts`，zod + `.cliOption()`，与 CLI
 同一个解析器 —— 服务端入口 / dev 入口 / 每个 CLI 命令读的是同一份形状）：
 
 ```
@@ -134,7 +134,7 @@ diy2 docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs �
 | 落点                                                                            | 谁写                                                              | 是什么                                                                                                             |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `log/app/YYYY-MM-DD.log`                                                        | 服务端 OTel 装配（`server/log.ts`）                               | **结构化主账**（jsonl；按天切 + 10MB×5 份 + 留 14 天）                                                             |
-| `log/stdout.log`                                                                | `web --detach` 把子进程 fd1/fd2 接到这（`src/cli/detach-log.ts`） | 人读终端行 ⊕ 裸 stderr（未捕获异常 / 第三方 console）；超 10MB 滚 `.1`                                             |
+| `log/stdout.log`                                                                | `web --detach` 把子进程 fd1/fd2 接到这（`pkgs.ts/app/diy2-cli/src/detach-log.ts`） | 人读终端行 ⊕ 裸 stderr（未捕获异常 / 第三方 console）；超 10MB 滚 `.1`                                             |
 | `log/trace/YYYY-MM-DD.jsonl`                                                    | 服务端 trace 装配（`server/trace.ts` · `FileSpanExporter`）       | **调用链**（一行一个 span：trace_id / span_id / parent_id / name / duration_ms / attrs）；与 `log/app/` 同轮转口径 |
 | `log/job/runs/<日期>/<id>/out.log`                                              | 后台作业                                                          | 每条 run 自己的输出（`jobs.tail` RPC 能读尾巴）                                                                    |
 | `log/network/` · `log/error/` · `log/main.log` · `log/cli.log` · `log/crashes/` | **diy-app**（Electron 侧，共用数据根时）                          | 不是 diy2 server 写的；排查 Electron 侧才看                                                                        |

@@ -30,7 +30,13 @@ import { maskNonCode, matchingParen } from "./lib/source-scan.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // 2026-12-14（#73）：diy-app 已删 —— 扫描对象收回到 diy2 服务端（前端 throw 不进用户可见的
 // unknown 统计，不扫）。基线随之用 `--by-file` 重算。
-const SCAN_DIR = join(ROOT, "apps/diy2/server");
+// 2026-12-22：diy2 服务端拆包 → 扫描面 = 壳的 apps/diy2/server + 新包 pkgs.ts/app/diy2-*/src
+const SCAN_DIRS = [
+  join(ROOT, "apps/diy2/server"),
+  ...readdirSync(join(ROOT, "pkgs.ts/app"), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name.startsWith("diy2-"))
+    .map((e) => join(ROOT, "pkgs.ts/app", e.name, "src")),
+];
 /** 豁免文件（错误码定义处自己抛裸 throw 合理）；diy2 没有等价物，留空 */
 const SELF = null;
 
@@ -53,13 +59,21 @@ const LITERAL_RE = /^["'`]([^"'`$]*)["'`]$/;
  */
 const LEGACY_THROW_BASELINE = new Map(Object.entries({
   // 2026-12-14（#73）：diy-app 已删，扫描对象换成 diy2 服务端；数字由 `--by-file` 重算（37 处 / 7 文件）。
-  // 改好一处就把数字调小（护栏会提示），**不要往上调**。
+  // 2026-12-22：diy2 服务端拆包（apps/diy2 → pkgs.ts/app/diy2-*）→ 扫描面扩到新包 + CLI；数字按 `--by-file` 重算
+  // （42 处 / 13 文件：老条目搬家 + 新增 CLI 6 个文件 9 处 + main 新增 docs 挂载 3 处）。改好一处就把数字调小，**不要往上调**。
   "apps/diy2/server/app.ts": 23,
-  "apps/diy2/server/restart-after.ts": 3,
-  "apps/diy2/server/migrate-worker.ts": 2,
-  "apps/diy2/server/probe.ts": 2,
-  "apps/diy2/server/rpc.ts": 1,
-  "apps/diy2/server/spool.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/web.ts": 4,
+  "pkgs.ts/app/diy2-maintenance/src/restart-after.ts": 3,
+  "pkgs.ts/app/diy2-maintenance/src/migrate-worker.ts": 2,
+  "pkgs.ts/app/diy2-runtime/src/probe.ts": 2,
+  "pkgs.ts/app/diy2-cli/src/instance.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/prod-guard.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/services.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/sessions.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/traces.ts": 1,
+  "pkgs.ts/app/diy2-cli/src/usage.ts": 1,
+  "pkgs.ts/app/diy2-runtime/src/rpc.ts": 1,
+  "pkgs.ts/app/diy2-storage/src/spool.ts": 1,
 }));
 
 /** 掩码文本上的 `throw new X(` —— 注释/字符串里的 `throw new` 天然不算 */
@@ -139,7 +153,7 @@ function walk(dir) {
 /** 扫全量 → `[{ file, line, name, snippet, why? }]` */
 export function scanAll() {
   const out = [];
-  for (const abs of walk(SCAN_DIR)) {
+  for (const abs of SCAN_DIRS.flatMap(walk)) {
     // 基线键用 `/`：`relative()` 在 Windows 上给 `\`，不归一化会让全部条目失配（同 check-sync-io）
     const rel = relative(ROOT, abs).split(sep).join("/");
     const src = readFileSync(abs, "utf-8");

@@ -5,7 +5,7 @@ updated: 2026-12-21
 
 ## system
 
-迁移真源 = `@diy-agent/migration`（`pkgs.ts/core/migration`）：`schema_migrations` 版本表是「库版本」唯一真源。`applyMigrations`（src/run.ts）对**已记账**迁移 `continue` 跳过 `up()`；`probeMigration`（apps/diy2/server/migrate-mode.ts）也只按版本表判 pending（不靠 `done()` 体检）。⇒ **版本表说「N/N 迁完」≠ 库里表真齐。**
+迁移真源 = `@diy-agent/migration`（`pkgs.ts/core/migration`）：`schema_migrations` 版本表是「库版本」唯一真源。`applyMigrations`（src/run.ts）对**已记账**迁移 `continue` 跳过 `up()`；`probeMigration`（pkgs.ts/app/diy2-maintenance/src/migrate-mode.ts）也只按版本表判 pending（不靠 `done()` 体检）。⇒ **版本表说「N/N 迁完」≠ 库里表真齐。**
 
 （见 pkgs.ts/core/migration/src/run.ts:1）
 

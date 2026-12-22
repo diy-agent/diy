@@ -1,0 +1,36 @@
+{
+    "name": "@diy-agent/diy2-storage",
+    "version": "0.0.2",
+    "private": true,
+    "description": "diy2 存储与查询：内容存储 / spool / 只读查库 worker 池 / 保留与导出护栏",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        },
+        "./worker": {
+            "types": "./src/db-query-worker.ts",
+            "default": "./dist/db-query-worker.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/diy2-runtime": "*",
+        "@diy-agent/log": "*",
+        "@diy-agent/sqlite": "*",
+        "@opentelemetry/core": "^3.1.1",
+        "@opentelemetry/otlp-transformer": "^0.301.2",
+        "@opentelemetry/sdk-trace": "^3.1.1",
+        "tinypool": "^2.1.0"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

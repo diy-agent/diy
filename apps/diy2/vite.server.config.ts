@@ -1,7 +1,7 @@
 import { builtinModules } from 'node:module';
 import { defineConfig, type UserConfig } from 'vite';
 
-import { buildIdentityOf } from './server/version';
+import { buildIdentityOf } from '../../pkgs.ts/app/diy2-runtime/src/version';
 
 // 服务端产物：把 server/index.ts（含 @diy-agent/* 工作区包）打成单个 ESM 文件，
 // 给 `bin/diy2` 用。node: 内建保持 external，其余依赖一律打进来 ——
@@ -33,7 +33,7 @@ export default defineConfig(async () => {
                 // 因为 tinypool 用 `fork()` 起子进程去 `import()` 它）。
                 entry: {
                     index: 'server/index.ts',
-                    'db-query-worker': 'server/db-query-worker.ts',
+                    'db-query-worker': '../../pkgs.ts/app/diy2-storage/src/db-query-worker.ts',
                     // 异步 DB 端口（@diy-agent/sqlite isolated 模式）的 tinypool worker 模块
                     'sqlite-worker': '../../pkgs.ts/core/sqlite/src/worker-entry.ts',
                     // AsyncStore isolated 模式（u11）的 Store 工作进程（child_process.fork 的入口）

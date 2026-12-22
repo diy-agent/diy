@@ -1,0 +1,32 @@
+{
+    // 发布构建：src/ → dist/（ESM + .d.ts，跟随本包 tsconfig.json 的设置）。
+    // 与 tsconfig.json（noEmit 类型检查）并存：check 用那份，构建用这份，别合并。
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "composite": true,
+        "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo/tsconfig.build.tsbuildinfo",
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "dist",
+        "declaration": true,
+        "sourceMap": true
+    },
+    "include": ["src/**/*"],
+    "exclude": ["tests/**/*"]
+,
+  "references": [
+    { "path": "../../agent/agent/tsconfig.build.json" },
+    { "path": "../../agent/agent-runtime/tsconfig.build.json" },
+    { "path": "../../agent/chat-tools/tsconfig.build.json" },
+    { "path": "../../agent/code-runtime/tsconfig.build.json" },
+    { "path": "../../agent/context/tsconfig.build.json" },
+    { "path": "../diy2-runtime/tsconfig.build.json" },
+    { "path": "../../agent/entity-runtime/tsconfig.build.json" },
+    { "path": "../../model/provider/tsconfig.build.json" },
+    { "path": "../../core/migration/tsconfig.build.json" },
+    { "path": "../../model/runtime/tsconfig.build.json" },
+    { "path": "../../agent/protocol/tsconfig.build.json" },
+    { "path": "../../core/sqlite/tsconfig.build.json" },
+    { "path": "../../test/llm/tsconfig.build.json" }
+  ]
+}

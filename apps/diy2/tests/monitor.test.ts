@@ -9,8 +9,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { longTaskMessage, monitorConfigOf, shouldReportHang } from '../src/lib/monitor';
-import { liveMonitorConfig, monitorConfigOf as serverMonitorConfigOf } from '../server/monitor-config';
-import type { Diy2Config } from '../server/config';
+import { liveMonitorConfig, monitorConfigOf as serverMonitorConfigOf } from '@diy-agent/diy2-runtime';
+import type { Diy2Config } from '@diy-agent/diy2-runtime';
 
 const config = { env: 'dev', launch: 'lab' } as unknown as Diy2Config;
 

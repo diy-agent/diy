@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 
 import { chaosCategoriesOf, chaosCategoryLabelOf } from '@diy-agent/entity-chat';
 
-import { CONTEXT_CHAOS_PRESETS } from '../server/context-chaos';
-import { CHAOS_PRESETS } from '../server/dev-chaos';
+import { CONTEXT_CHAOS_PRESETS } from '@diy-agent/diy2-maintenance';
+import { CHAOS_PRESETS } from '@diy-agent/diy2-maintenance';
 
 describe('故障注入分类', () => {
     const all = [...CHAOS_PRESETS, ...CONTEXT_CHAOS_PRESETS];

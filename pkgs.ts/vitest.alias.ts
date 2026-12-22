@@ -70,6 +70,12 @@ const LOCATIONS: Record<string, { dir: string; entry: string }> = {
     '@diy-agent/work-tools': { dir: 'pkgs.ts/agent/work-tools', entry: 'src/index.ts' },
     '@diy-agent/models-dev-snapshot': { dir: 'pkgs.ts/model/models-dev-snapshot', entry: 'src/index.ts' },
     '@diy-agent/ui-shadcn': { dir: 'pkgs.ts/ui/shadcn', entry: 'src/index.ts' },
+    // 2026-12-22 拆包：diy2 服务端 / CLI（apps/diy2 瘦成装配壳）
+    '@diy-agent/diy2-runtime': { dir: 'pkgs.ts/app/diy2-runtime', entry: 'src/index.ts' },
+    '@diy-agent/diy2-storage': { dir: 'pkgs.ts/app/diy2-storage', entry: 'src/index.ts' },
+    '@diy-agent/diy2-maintenance': { dir: 'pkgs.ts/app/diy2-maintenance', entry: 'src/index.ts' },
+    '@diy-agent/diy2-observability': { dir: 'pkgs.ts/app/diy2-observability', entry: 'src/index.ts' },
+    '@diy-agent/diy2-cli': { dir: 'pkgs.ts/app/diy2-cli', entry: 'src/index.ts' },
 };
 
 /**

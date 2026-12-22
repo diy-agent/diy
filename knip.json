@@ -15,8 +15,6 @@
         "src/blank.tsx",
         "server/index.ts",
         "server/dev.ts",
-        "server/migrate-mode.ts",
-        "src/cli/index.ts",
         "vite.config.ts",
         "vite.server.config.ts",
         "vite.cli.config.ts"

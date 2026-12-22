@@ -1,0 +1,42 @@
+{
+    "name": "@diy-agent/diy2-runtime",
+    "version": "0.0.2",
+    "private": true,
+    "description": "diy2 运行底座：配置裁决 / 实例注册表与探活 / HTTP+RPC 服务面 / 日志与外送（otlp·redact·guard）/ 内容保留策略",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./src/index.ts",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./dist/index.js"
+        }
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.build.json",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@diy-agent/agent": "*",
+        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/log": "*",
+        "@diy-agent/protocol": "*",
+        "@diy-agent/rpc": "*",
+        "@diy-agent/service": "*",
+        "@diy-agent/sqlite": "*",
+        "@opentelemetry/api": "^1.10.0",
+        "@opentelemetry/api-logs": "^0.223.0",
+        "@opentelemetry/core": "^3.1.1",
+        "@opentelemetry/exporter-logs-otlp-http": "^0.301.2",
+        "@opentelemetry/resources": "^3.1.1",
+        "@opentelemetry/sdk-logs": "^3.1.1",
+        "@opentelemetry/sdk-trace": "^3.1.1",
+        "ai": "^7.0.173",
+        "ws": "^8.21.0",
+        "zod": "^4.4.3"
+    },
+    "devDependencies": {
+        "typescript": "^7.0.2",
+        "vitest": "^4.1.10"
+    }
+}

@@ -8,7 +8,7 @@
 // 现在：一个端口、同源、无代理；UI 走 vite transform（HMR 仍由 vite 的 WS 提供，
 // 复用同一个 HTTP server 的 upgrade 通道），/api 走同一个进程内的 handler。
 //
-// 参数面同生产入口（src/cli/options 的 devOptions，缺省 mode = development），
+// 参数面同生产入口（diy2-runtime 的 devOptions，缺省 mode = development），
 // **不读** `DIY2_*` 环境变量：dev 入口的环境写死在代码里（development），
 // 于是「外层 shell 漏出 production → 一次实验写脏真库」这条路从根上没了。
 //
@@ -21,22 +21,22 @@ import { join } from 'node:path';
 
 import { createServer as createViteServer } from 'vite';
 
-import { describeConfig, modelConfigHint, resolveConfig } from './config';
-import { declareRuntimeEnv } from './runtime-env';
-import { markAgentHosted } from './agent-hosted';
+import { describeConfig, modelConfigHint, resolveConfig } from '@diy-agent/diy2-runtime';
+import { declareRuntimeEnv } from '@diy-agent/diy2-runtime';
+import { markAgentHosted } from '@diy-agent/diy2-runtime';
 import { contentCapturePlanOf } from '@diy-agent/agent';
-import { installAppLog } from './log';
-import { installTracing, traceCapText } from './trace';
-import { announce, retract } from './registry';
+import { installAppLog } from '@diy-agent/diy2-runtime';
+import { installTracing, traceCapText } from '@diy-agent/diy2-observability';
+import { announce, retract } from '@diy-agent/diy2-runtime';
 import { createDiy2App } from './app';
-import { resumeIfEnabled, resumeNotice } from './resume';
-import { createMigrateModeApp, probeMigration } from './migrate-mode';
-import { listenWithStickyPort } from './listen';
-import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from './services';
-import { liveMonitorConfig } from './monitor-config';
-import { devOptions, parseEntryOptions, toOverrides } from '../src/cli/options';
-import { createDevChaos } from './dev-chaos';
-import { createContextChaos } from './context-chaos';
+import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy2-maintenance';
+import { createMigrateModeApp, probeMigration } from '@diy-agent/diy2-maintenance';
+import { listenWithStickyPort } from '@diy-agent/diy2-runtime';
+import { autoStartOnBoot, formatServiceStatus, superviseOnBoot } from '@diy-agent/diy2-runtime';
+import { liveMonitorConfig } from '@diy-agent/diy2-runtime';
+import { devOptions, parseEntryOptions, toOverrides } from '@diy-agent/diy2-runtime';
+import { createDevChaos } from '@diy-agent/diy2-maintenance';
+import { createContextChaos } from '@diy-agent/diy2-maintenance';
 
 /** 看护循环约定的「请重启」退出码（`sysexits.h` 的 EX_TEMPFAIL） */
 export const RESTART_CODE = 75;

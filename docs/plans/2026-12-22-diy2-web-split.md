@@ -36,7 +36,7 @@
 
 | 组 | 文件 | 行数 | 主要内容 |
 |---|---:|---:|---|
-| 观测 / 诊断 | 30 | 8,491 | trace/span/otlp/prom/health/inspect(1,102)/cost-analysis(743)/loop-lag/profile/raw-request/redact/retention/spool/content-store/export-guard/db-query-* /version/log/monitor-config/system-chunks |
+| 观测 / 诊断 | 31 | 8,491 | trace/span/otlp/prom/health/inspect(1,102)/cost-analysis(743)/loop-lag/profile/raw-request/redact/retention/spool/content-store/export-guard/db-query-* /version/log/monitor-config/system-chunks |
 | 实例 / 服务面 | 20 | 3,303 | config(590)/index(440)/registry(374)/listen/probe/static/rpc/page-bridge(364)/page-tools/tool-output-read/repo-files/git-repo/cwd/bot-identities/agent-bridge/loop-modes/next-request/runtime-env/agent-hosted/open-dir |
 | 维护 / 迁移 | 9 | 2,345 | maintenance(594)/maintenance-worker/migrate-mode(737)/migrate-worker/migrate-bot/resume/restart-after/services |
 | dev 混沌 | 5 | 921 | dev(363)/dev-chaos/context-chaos/sample-chats/sample-gate |
@@ -142,3 +142,30 @@ UI 侧放 `pkgs.ts/ui/`。
 2. **落点**：新包放 `pkgs.ts/app/diy2-*`（新一级目录），还是并进 `core/` / `ui/`（按领域）？名字用 `diy2-*` 前缀吗？
 3. **粒度**：10 个包（本稿）还是更粗（5–6 个：runtime / observability+storage / maintenance+dev / cli / web-ui / core）？
 4. **第 6 步（app.ts 切片）**是否本轮就做，还是先做完 S1–S5 看效果再定？
+
+## 7. 落地记录（2026-12-22，同一天按你的裁定执行）
+
+裁定：**只拆 server（含 CLI）**；**更粗粒度（5 个包）**；**app.ts 本轮不动**；直接开工。
+
+实际落的 5 个包（均在 `pkgs.ts/app/`，共 75 个源模块 + 1 个新增 info + 5 个 barrel = 77 文件、68 个测试文件迁入）：
+
+| 包 | 内容 | 源文件 | 行数 | 测试 |
+|---|---|---:|---:|---:|
+| `@diy-agent/diy2-runtime` | 实例/配置/服务面/日志与外送 + `options.ts`（原 `src/cli/options`） + `info.ts`（`Diy2AppInfo` 从 app.ts 抽出，解 probe 对 app 的类型环） | 31 | ~3.1k | 23 |
+| `@diy-agent/diy2-storage` | spool / content-store / db-* | 7 | ~2.2k | 5 |
+| `@diy-agent/diy2-maintenance` | maintenance / migrate-* / resume / restart-after / dev 混沌 / sample | 11 | ~2.3k | 9 |
+| `@diy-agent/diy2-observability` | trace* / span / otlp（配置在 runtime）/ prom / health / inspect / cost-analysis / loop-lag / boot-history | 15 | ~6.3k | 22 |
+| `@diy-agent/diy2-cli` | 原 `src/cli` 13 个模块（`options` 进 runtime；入口仍叫 `src/index.ts`，**无 barrel**） | 13 | ~2.6k | 9 |
+
+壳 `apps/diy2/server/` 只剩 **`app.ts`（4,439，本轮不动）+ `index.ts`（装配入口）+ `dev.ts`（dev 入口）**；`src/cli/` 目录已删；`tests/` 剩 22 个（依赖 app.ts / 前端 / 壳内部件的）。
+
+登记面（都改了）：`tsconfig.all.json` references ×5、`pkgs.ts/vitest.alias.ts` LOCATIONS ×5、`apps/diy2/package.json` deps ×5、`node_modules` 软链（bun install + package-lock 同步）、`vite.server.config.ts`（version → runtime src、db-query-worker → storage src）、`vite.cli.config.ts`（CLI 入口 → diy2-cli src）、`knip.json`（去掉已搬走的 entry）、`apps/diy2/tsconfig.json`（显式 include runtime 的 version.ts，因为 vite 配置相对 import 它）。
+
+护栏改动（拆包造成，已同步维护）：
+
+- `check-error-code.mjs` 扫描面 `apps/diy2/server` → 加上 `pkgs.ts/app/diy2-*/src`；`LEGACY_THROW_BASELINE` 路径换新（20 + 20 处 / 14 文件，含新覆盖的 CLI）
+- `check-barrel-closure.mjs` `DOMAIN_PACKAGES` 加进 5 个 diy2 服务端库（它们本就是 app 域侧库；别包的 barrel 仍不得拉它们），`docs/standards/build-and-deps.md` 同步
+- `config.ts` 的 `findAppRoot` 认仓库布局（`diy.yaml` + `apps/diy2`）：CLI 搬出 `apps/diy2` 后源码态往上走不到 app 根
+- 文档/知识库里的旧路径（`apps/diy2/server/*.ts`）批量改成新包路径
+
+验证：`tsc -b tsconfig.all.json` ✓；`./sha.sh check all` ✓（仅 `check-migration-rehearsal` 因分支落后 main 一条迁移提交，rebase 后消失）；`./sha.sh build dev` ✓；6 个 workspace 的 vitest 全绿（apps/diy2 22 files/131 tests、runtime 23/219、storage 5/55、maintenance 9/72、observability 22/150、cli 9/45）。

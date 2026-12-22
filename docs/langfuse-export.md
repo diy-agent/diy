@@ -7,7 +7,7 @@
 ## 1. 结论先说
 
 **diy2 侧零代码改动。** Langfuse 就是一个标准 OTLP 后端，diy2 本来就是正规 OTel 装配
-（`apps/diy2/server/trace.ts`，业务包只 import `@opentelemetry/api`），所以「换后端」
+（`pkgs.ts/app/diy2-observability/src/trace.ts`，业务包只 import `@opentelemetry/api`），所以「换后端」
 只是换两个环境变量：
 
 | 变量 | 值 |
@@ -44,7 +44,7 @@ export LANGFUSE_BASE_URL=https://jp.cloud.langfuse.com   # 区域域名；LANGFU
 ./sha.sh lab --app diy2        # 起来就直接推，不需要 OTEL_* 变量
 ```
 
-diy2 会自己算（`apps/diy2/server/otlp.ts`）：
+diy2 会自己算（`pkgs.ts/app/diy2-runtime/src/otlp.ts`）：
 
 - 端点 = `<LANGFUSE_BASE_URL>/api/public/otel` → 再按 OTel 规范拼 `/v1/traces`
 - 头 = `Authorization: Basic base64("<publicKey>:<secretKey>")` + `x-langfuse-ingestion-version: 4`
@@ -143,7 +143,7 @@ diy2 traces replay                    # 手动补（启动时也会自动补一�
 ```
 
 **隐私口径**（与 `docs/observability-privacy.md` 同一份）：出本机前所有绝对路径会被削成
-`<abs>/<末段>`（`apps/diy2/server/redact.ts`），所以 Langfuse 上看到的 `diy2.home` 是
+`<abs>/<末段>`（`pkgs.ts/app/diy2-runtime/src/redact.ts`），所以 Langfuse 上看到的 `diy2.home` 是
 `<abs>/lab`，不会是真机路径。
 
 ## 5. 两个已经修掉的坑（都实测踩过）
@@ -168,7 +168,7 @@ diy2 traces replay                    # 手动补（启动时也会自动补一�
 | Langfuse（云） | §2 | `<home>/langfuse.json` 或 `LANGFUSE_*` |
 | Logfire（云） | `<home>/logfire.json` 里**同时**给 `token` 与 `endpoint` | `<home>/logfire.json` |
 
-规则（`apps/diy2/server/otlp.ts` 的 `otlpExportsOf`）：
+规则（`pkgs.ts/app/diy2-runtime/src/otlp.ts` 的 `otlpExportsOf`）：
 
 - **配了几个就推几个**，去重按 endpoint（同地址不重复推）
 - 每条出口**各自一个队列、各自一个 spool 目录**（`spool/<名字>/`）—— 这是「一个后端挂了
@@ -205,7 +205,7 @@ usage 里只有 total input，扣不了 cache 折扣，别把这个数当「精�
 没有熔断时：trace 外送每批写 spool → 发失败留着 → 3 小时顶满 200 批，每来一批丢最老一条 + 刷一行日志；
 日志外送也一直往后端推。用户看不到「外送早停了」，只看到日志被刷爆。
 
-现在的口径（`apps/diy2/server/export-guard.ts`）：
+现在的口径（`pkgs.ts/app/diy2-runtime/src/export-guard.ts`）：
 
 - **永久拒绝**（HTTP 4xx，408 / 429 除外）→ 一次就挂起；**暂态失败**（网络 / 5xx / 超时）→ 连续 3 次挂起。
 - 挂起期间：**不发、不写 spool**（永久拒绝的那一批连盘都不留），不再刷日志；只在状态迁移时喊一句。
