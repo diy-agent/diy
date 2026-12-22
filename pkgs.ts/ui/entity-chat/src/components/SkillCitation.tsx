@@ -61,13 +61,16 @@ function startResize(event: React.PointerEvent<HTMLDivElement>, onHeight: (heigh
     window.addEventListener('pointerup', stop);
 }
 
-/** 一条内联技能块：hover 弹出的信息卡（bar + 模式切换 + 打开目录 + 最大化 + 下缘拖高） */
-export function SkillInlineCitation({
+/**
+ * 技能卡片（消息历史与输入框 hover 共用**同一个组件**）：
+ * bar（技能名 + 源码模式 + 打开目录 + 最大化）+ 信息 / 源码两模式 + 下缘拖高。
+ */
+export function SkillCard({
     skill,
-    label,
+    className,
 }: {
     skill: ChatSkillRef;
-    label: React.ReactNode;
+    className?: string;
 }): React.JSX.Element {
     const [mode, setMode] = React.useState<'info' | 'editor'>('info');
     const [maximized, setMaximized] = React.useState(false);
@@ -97,7 +100,98 @@ export function SkillInlineCitation({
     const bodyStyle: React.CSSProperties = maximized
         ? { width: '90vw', maxWidth: '90vw', height: '75vh' }
         : { height: `${String(height ?? CARD_DEFAULT_HEIGHT)}px` };
+    const widthClass = maximized ? '' : 'w-80 max-w-full';
 
+    return (
+        <div
+            data-slot="skill-card"
+            className={`flex flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 ${widthClass} ${className ?? ''}`}
+            style={bodyStyle}
+        >
+            {/* 顶部 bar：技能名 + 源码模式 + 打开目录 + 最大化 */}
+            <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
+                <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                    技能 {skill.name}
+                </span>
+                <Button
+                    variant="ghost"
+                    size="icon-2xs"
+                    title={mode === 'editor' ? '切回信息模式' : '源码 / 编辑器模式'}
+                    aria-label={mode === 'editor' ? '切回信息模式' : '源码 / 编辑器模式'}
+                    aria-pressed={mode === 'editor'}
+                    onClick={() => setMode((value) => (value === 'editor' ? 'info' : 'editor'))}
+                >
+                    <Code2 />
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="icon-2xs"
+                    title={skill.path === undefined ? '没有 path，打不开目录' : '打开所在目录'}
+                    aria-label="打开所在目录"
+                    disabled={skill.path === undefined || opening}
+                    onClick={() => void openDirectory()}
+                >
+                    <FolderOpen />
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="icon-2xs"
+                    title={maximized ? '还原' : '最大化（大半屏）'}
+                    aria-label={maximized ? '还原' : '最大化'}
+                    aria-pressed={maximized}
+                    onClick={() => setMaximized((value) => !value)}
+                >
+                    {maximized ? <Minimize2 /> : <Maximize2 />}
+                </Button>
+            </div>
+            {openError === undefined ? null : (
+                <div className="shrink-0 px-2 py-1 text-xs text-destructive">{openError}</div>
+            )}
+            {mode === 'editor' ? (
+                <div className="flex min-h-0 flex-1 flex-col p-1">
+                    <CodePane
+                        text={skill.source ?? skill.content ?? ''}
+                        empty="（这条消息没有源码可看：旧消息或技能文件当时读不了）"
+                        height="min-h-0 flex-1"
+                    />
+                </div>
+            ) : (
+                <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+                    <InlineCitationSource
+                        title={`技能 ${skill.name}`}
+                        description={skill.desc ?? '技能引用（悬停查看 SKILL.md 与正文）'}
+                    />
+                    {skill.path === undefined ? null : (
+                        <div className="border-t px-3 py-2 font-mono text-xs break-all text-muted-foreground">
+                            {skill.path}
+                        </div>
+                    )}
+                    <InlineCitationQuote className="max-h-none overflow-visible whitespace-pre-wrap break-words font-mono text-foreground">
+                        {skill.content ?? '（这条消息没有存正文：旧消息或技能文件当时读不了）'}
+                    </InlineCitationQuote>
+                </div>
+            )}
+            {/* 下边缘拖拽条：只能在这里调高，不挡正文滚动 */}
+            <div
+                title="拖动调节高度"
+                className="h-1.5 shrink-0 cursor-row-resize touch-none bg-border/60 hover:bg-border"
+                onPointerDown={(event) => {
+                    setMaximized(false);
+                    startResize(event, setHeight);
+                }}
+            />
+        </div>
+    );
+}
+
+/** 一条内联技能块：hover 弹出的信息卡（内容就是共用的 SkillCard） */
+export function SkillInlineCitation({
+    skill,
+    label,
+}: {
+    skill: ChatSkillRef;
+    label: React.ReactNode;
+}): React.JSX.Element {
     return (
         <InlineCitation>
             <InlineCitationCard>
@@ -107,79 +201,8 @@ export function SkillInlineCitation({
                 >
                     {label}
                 </InlineCitationCardTrigger>
-                <InlineCitationCardBody className="flex flex-col overflow-hidden p-0" style={bodyStyle}>
-                    {/* 顶部 bar：技能名 + 源码模式 + 打开目录 + 最大化 */}
-                    <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                            技能 {skill.name}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            size="icon-2xs"
-                            title={mode === 'editor' ? '切回信息模式' : '源码 / 编辑器模式'}
-                            aria-label={mode === 'editor' ? '切回信息模式' : '源码 / 编辑器模式'}
-                            aria-pressed={mode === 'editor'}
-                            onClick={() => setMode((value) => (value === 'editor' ? 'info' : 'editor'))}
-                        >
-                            <Code2 />
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="icon-2xs"
-                            title={skill.path === undefined ? '没有 path，打不开目录' : '打开所在目录'}
-                            aria-label="打开所在目录"
-                            disabled={skill.path === undefined || opening}
-                            onClick={() => void openDirectory()}
-                        >
-                            <FolderOpen />
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="icon-2xs"
-                            title={maximized ? '还原' : '最大化（大半屏）'}
-                            aria-label={maximized ? '还原' : '最大化'}
-                            aria-pressed={maximized}
-                            onClick={() => setMaximized((value) => !value)}
-                        >
-                            {maximized ? <Minimize2 /> : <Maximize2 />}
-                        </Button>
-                    </div>
-                    {openError === undefined ? null : (
-                        <div className="shrink-0 px-2 py-1 text-xs text-destructive">{openError}</div>
-                    )}
-                    {mode === 'editor' ? (
-                        <div className="flex min-h-0 flex-1 flex-col p-1">
-                            <CodePane
-                                text={skill.source ?? skill.content ?? ''}
-                                empty="（这条消息没有源码可看：旧消息或技能文件当时读不了）"
-                                height="min-h-0 flex-1"
-                            />
-                        </div>
-                    ) : (
-                        <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-                            <InlineCitationSource
-                                title={`技能 ${skill.name}`}
-                                description={skill.desc ?? '技能引用（悬停查看 SKILL.md 与正文）'}
-                            />
-                            {skill.path === undefined ? null : (
-                                <div className="border-t px-3 py-2 font-mono text-xs break-all text-muted-foreground">
-                                    {skill.path}
-                                </div>
-                            )}
-                            <InlineCitationQuote className="max-h-none overflow-visible whitespace-pre-wrap break-words font-mono text-foreground">
-                                {skill.content ?? '（这条消息没有存正文：旧消息或技能文件当时读不了）'}
-                            </InlineCitationQuote>
-                        </div>
-                    )}
-                    {/* 下边缘拖拽条：只能在这里调高，不挡正文滚动 */}
-                    <div
-                        title="拖动调节高度"
-                        className="h-1.5 shrink-0 cursor-row-resize touch-none bg-border/60 hover:bg-border"
-                        onPointerDown={(event) => {
-                            setMaximized(false);
-                            startResize(event, setHeight);
-                        }}
-                    />
+                <InlineCitationCardBody className="w-auto max-w-none border-0 bg-transparent p-0 shadow-none ring-0">
+                    <SkillCard skill={skill} />
                 </InlineCitationCardBody>
             </InlineCitationCard>
         </InlineCitation>

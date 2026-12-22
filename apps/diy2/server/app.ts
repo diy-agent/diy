@@ -3772,6 +3772,35 @@ export async function createDiy2App(opts: {
                     if (input.chatId !== undefined) watchSkillsForChat(input.chatId, cwd);
                     return skillsOfCwd(cwd);
                 },
+                /**
+                 * 单条技能正文（输入框 skill chip 悬停卡片用）：按需读 SKILL.md，
+                 * 与消息历史 SkillInlineCitation 同一个卡片（打开目录 / 看源码）。
+                 */
+                read: async ({ input }) => {
+                    const spec =
+                        input.chatId === undefined
+                            ? undefined
+                            : (await store.listChats()).find((chat) => chat.id === input.chatId);
+                    const cwd = spec === undefined ? config.workDir : ((await cwdOf(spec)) ?? config.workDir);
+                    if (input.chatId !== undefined) watchSkillsForChat(input.chatId, cwd);
+                    const skill = skillsOfCwd(cwd, { all: true }).rows.find((row) => row.name === input.name);
+                    if (skill === undefined) throw new Error(`没有这个技能：${input.name}`);
+                    let raw: string | undefined;
+                    try {
+                        raw = await readFile(skill.path, 'utf8');
+                    } catch {
+                        /* 读不了：卡片只能看 desc / path */
+                    }
+                    const content = raw === undefined ? undefined : readBody(raw);
+                    return {
+                        name: skill.name,
+                        desc: skill.desc,
+                        source: skill.source,
+                        path: skill.path,
+                        ...(content === undefined ? {} : { content }),
+                        ...(raw === undefined ? {} : { raw }),
+                    };
+                },
             },
             requirements: {
                 /**

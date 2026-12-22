@@ -13,6 +13,7 @@ import * as React from 'react';
 
 import { mentionLabelOf } from '@diy-agent/chat-core';
 
+import { locateRequirement } from '../requirementLocate';
 import { diy2 } from '../store';
 import { useSelectedChat } from '../store';
 import { batchIdOfRequirement, ensureBatchesLoaded } from './CiteChip';
@@ -78,6 +79,14 @@ export function RequirementRefChip({
         <span className="relative inline-block">
             <span
                 tabIndex={0}
+                role="button"
+                onClick={() => locateRequirement(requirementId)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        locateRequirement(requirementId);
+                    }
+                }}
                 onMouseEnter={() => {
                     setHover(true);
                     load();
@@ -88,8 +97,8 @@ export function RequirementRefChip({
                     load();
                 }}
                 onBlur={() => setHover(false)}
-                title={failed ? `没有这条需求：${requirementId}` : `需求 ${requirementId}`}
-                className="inline-flex cursor-help items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
+                title={failed ? `没有这条需求：${requirementId}` : '点击在左栏定位这条需求'}
+                className="inline-flex cursor-pointer items-baseline gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0 text-xs leading-5 text-foreground hover:border-sky-500/50 hover:text-sky-500"
             >
                 {detail !== null && (
                     <span
@@ -110,7 +119,7 @@ export function RequirementRefChip({
                                 {`${crumbOf(detail.number)} ${shortRequirement(detail.requirement, 40)}`}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                                {requirementStatusMeta(detail.status, false).label} · {requirementId}
+                                {requirementStatusMeta(detail.status, false).label} · #R{detail.number}
                             </span>
                         </span>
                     )}

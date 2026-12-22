@@ -31,12 +31,12 @@ import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
 import { displayNameRanges, searchSkillHits, type MatchRange } from './fuzzy-match';
 import { hoverCandidateOf } from './mention-hover';
+import { PickerFilterBar, PickerSheet, type PickerKind } from './picker-sheet';
 import {
-    clampSlashSheetHeight,
+    PICKER_SHEET_SPLIT_KEY,
+    PICKER_SPLIT_DEFAULT,
     skillCommand,
-    SLASH_SHEET_BOTTOM_GAP,
     SLASH_SHEET_HEIGHT_KEY,
-    SLASH_SHEET_MIN_HEIGHT,
 } from './slash-sheet';
 import { slashTriggerOf } from '../slash-trigger';
 
@@ -51,9 +51,66 @@ const BATCH_STATUS_TEXT: Record<string, string> = {
 
 function hoverStatusTextOf(candidate: MentionCandidate): string {
     if (candidate.kind === 'project') return '项目';
+    if (candidate.kind === 'global') return '全局';
     if (candidate.kind === 'requirement') return `需求 · ${REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     if (candidate.kind === 'batch') return `批 · ${BATCH_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     return candidate.status === 'closed' ? 'closed' : 'open';
+}
+
+/** u104：@ 候选的类别筛选（任务 / 项目 / 全局） */
+const MENTION_FILTERS = [
+    { value: 'all', label: '全部' },
+    { value: 'task', label: '任务' },
+    { value: 'project', label: '项目' },
+    { value: 'global', label: '全局' },
+] as const;
+type MentionFilter = (typeof MENTION_FILTERS)[number]['value'];
+
+/** u104：# 候选的类别筛选（需求 / 需求批次） */
+const REF_FILTERS = [
+    { value: 'all', label: '全部' },
+    { value: 'requirement', label: '需求' },
+    { value: 'batch', label: '需求批次' },
+] as const;
+type RefFilter = (typeof REF_FILTERS)[number]['value'];
+
+/** @ / # 选中项的右侧详情（u103：与 slash 同一个半屏分栏模式） */
+function MentionDetailPane({ candidate }: { candidate: MentionCandidate | null }): React.JSX.Element {
+    if (candidate === null) {
+        return (
+            <div className="flex h-full min-h-0 flex-col gap-2" data-mention-detail>
+                <div className="text-xs text-muted-foreground">没有匹配项</div>
+                <div className="shrink-0 text-xs text-muted-foreground">Enter / Tab 插入 · ↑↓ 切换 · Esc 收起</div>
+            </div>
+        );
+    }
+    const label = mentionLabelOf(candidate);
+    const showTitle = candidate.kind === 'task' ? candidate.parent === undefined : true;
+    return (
+        <div className="flex h-full min-h-0 flex-col gap-2" data-mention-detail>
+            <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+                <span className="font-mono text-sm text-foreground">{label}</span>
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                    {hoverStatusTextOf(candidate)}
+                </span>
+            </div>
+            {showTitle && candidate.title !== undefined && candidate.title !== '' && (
+                <div className="shrink-0 break-words text-sm text-foreground">{candidate.title}</div>
+            )}
+            {candidate.kind === 'requirement' && candidate.parent !== undefined && candidate.parent !== '' && (
+                <div className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {`所在批 #B${candidate.parent}`}
+                </div>
+            )}
+            {candidate.kind === 'task' && candidate.parent !== undefined && candidate.parent !== '' && (
+                <div className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {`所属项目 ${candidate.parent}`}
+                </div>
+            )}
+            <div className="min-h-0 flex-1" />
+            <div className="shrink-0 text-xs text-muted-foreground">Enter / Tab 插入 · ↑↓ 切换 · Esc 收起</div>
+        </div>
+    );
 }
 
 /**
@@ -184,20 +241,10 @@ export function MentionMenu({
             ?.scrollIntoView({ block: 'nearest' });
     }, [activeIndex]);
     if (candidates.length === 0) {
-        return (
-            <div className="absolute inset-x-0 bottom-full mb-1 rounded-md border bg-popover px-2.5 py-1.5 text-xs text-muted-foreground shadow-md">
-                没有匹配的任务、项目或成员
-            </div>
-        );
+        return <div className="px-3 py-2 text-xs text-muted-foreground">没有匹配项</div>;
     }
     return (
-        <ul
-            ref={listRef}
-            role="listbox"
-            /* 与输入框同宽（2026-12-12 用户：选项卡列表要和输入框一样宽）——
-               `left-0 right-0` 对着外层那个 `relative`（整个输入区），不是这里的小盒子。 */
-            className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
-        >
+        <ul ref={listRef} role="listbox" className="min-w-full">
             {candidates.map((candidate, index) => {
                 // 2026-12-22 批 31 修改要求：task / requirement 的 label 是面包屑（项目-任务 / 批-需求），
                 // 任务的面包屑已经含标题，不再重复显示一列；需求 / 批的标题另列一行方便认。
@@ -235,11 +282,13 @@ export function MentionMenu({
                                             : 'open'}
                                 </span>
                             </>
-                        ) : candidate.kind === 'project' ? (
+                        ) : candidate.kind === 'project' || candidate.kind === 'global' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">@{candidate.name}</span>
                                 <span className="min-w-0 truncate">{candidate.title ?? candidate.name}</span>
-                                <span className="ml-auto shrink-0 text-xs text-muted-foreground">项目</span>
+                                <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                                    {candidate.kind === 'global' ? '全局' : '项目'}
+                                </span>
                             </>
                         ) : (
                             <>
@@ -309,6 +358,16 @@ export interface ChatViewComposerProps {
      * 不传 = chip 不可点（共享演示面没有任务域）。
      */
     openTask?: (taskId: string) => void;
+    /**
+     * 点击输入框里任意引用 chip 的导航：任务/项目/全局打开对应页面，需求/批次定位账本条目。
+     * 不传就退回只看 task/project 的 openTask。
+     */
+    navigateMention?: (candidate: MentionCandidate) => void;
+    /**
+     * 输入框 skill chip 的悬停卡片（u100）：宿主注入与消息历史同一个 SkillCard 组件；
+     * 不传就不弹。
+     */
+    renderSkillCard?: (name: string) => React.ReactNode;
 }
 
 /** 输入区（批 19 / u63-c：从 legacy Surface 原样提取；域能力经 props 注入） */
@@ -329,6 +388,8 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         cancel,
         reportMentions,
         openTask,
+        navigateMention,
+        renderSkillCard,
     } = props;
     const [submitting, setSubmitting] = React.useState(false);
     /**
@@ -347,10 +408,12 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      * 这里只留两件 UI 自己的事：高亮第几个、以及「用户按过 Esc 就先别弹了」。
      */
     const query = mentionQuery(draft.text);
-    const matches = React.useMemo(
-        () => (query === null ? [] : filterMentionCandidates(candidates, query)),
-        [candidates, query],
-    );
+    const [mentionFilter, setMentionFilter] = React.useState<MentionFilter>('all');
+    const matches = React.useMemo(() => {
+        if (query === null) return [];
+        const list = filterMentionCandidates(candidates, query);
+        return mentionFilter === 'all' ? list : list.filter((candidate) => candidate.kind === mentionFilter);
+    }, [candidates, query, mentionFilter]);
     /** 正在敲的 `@…` 整段长度（选中任务后 insertTask 要把它先删掉） */
     const mentionTokenLength = query === null ? 0 : query.length + 1;
     const [active, setActive] = React.useState(0);
@@ -362,6 +425,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         setActive(0);
         setDismissed(false);
     }, [query]);
+    React.useEffect(() => {
+        setActive(0);
+    }, [mentionFilter]);
 
     /**
      * `#` 引用补全（u95）：任务 / 需求 / 批 —— 选中插入统一引用 chip（`[显示](ref:<type>:<id>)`）。
@@ -372,18 +438,23 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         () => (query === null ? refQuery(draft.text) : null),
         [query, draft.text],
     );
-    const refMatches = React.useMemo(
-        () => (refTrigger === null ? [] : filterMentionCandidates(refCandidates, refTrigger)),
-        [refCandidates, refTrigger],
-    );
+    const [refFilter, setRefFilter] = React.useState<RefFilter>('all');
+    const refMatches = React.useMemo(() => {
+        if (refTrigger === null) return [];
+        const list = filterMentionCandidates(refCandidates, refTrigger);
+        return refFilter === 'all' ? list : list.filter((candidate) => candidate.kind === refFilter);
+    }, [refCandidates, refTrigger, refFilter]);
     const refTokenLength = refTrigger === null ? 0 : refTrigger.length + 1;
     const [refActive, setRefActive] = React.useState(0);
     const [refDismissed, setRefDismissed] = React.useState(false);
-    const refMenuOpen = refTrigger !== null && !refDismissed && refMatches.length > 0;
+    const refMenuOpen = refTrigger !== null && !refDismissed;
     React.useEffect(() => {
         setRefActive(0);
         setRefDismissed(false);
     }, [refTrigger]);
+    React.useEffect(() => {
+        setRefActive(0);
+    }, [refFilter]);
 
     /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选。
      *
@@ -419,9 +490,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      */
     const slashOpen = !menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
     /**
-     * 弹层高度（u88）：null = 默认 50%（上半屏）；拖底边改成 px，记 localStorage。
+     * 半屏选择器的高度（u88/u103）：null = 默认 50%（上半屏）；拖底边改成 px，
+     * 所有选择器（slash / @ / # / + 技能屏）**共用这一份状态与同一个 localStorage key**。
      */
-    const [slashSheetHeight, setSlashSheetHeight] = React.useState<number | null>(() => {
+    const [sheetHeight, setSheetHeight] = React.useState<number | null>(() => {
         if (typeof localStorage === 'undefined') return null;
         try {
             const raw = localStorage.getItem(SLASH_SHEET_HEIGHT_KEY);
@@ -432,13 +504,35 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         }
     });
     React.useEffect(() => {
-        if (slashSheetHeight === null || typeof localStorage === 'undefined') return;
+        if (sheetHeight === null || typeof localStorage === 'undefined') return;
         try {
-            localStorage.setItem(SLASH_SHEET_HEIGHT_KEY, String(slashSheetHeight));
+            localStorage.setItem(SLASH_SHEET_HEIGHT_KEY, String(sheetHeight));
         } catch {
             // 隐私模式写不了：高度只在本次会话有效
         }
-    }, [slashSheetHeight]);
+    }, [sheetHeight]);
+    /** 中线宽度（u105）：左列表宽 px；所有选择器共用一份记忆 */
+    const [splitWidth, setSplitWidth] = React.useState<number>(() => {
+        if (typeof localStorage === 'undefined') return PICKER_SPLIT_DEFAULT;
+        try {
+            const raw = localStorage.getItem(PICKER_SHEET_SPLIT_KEY);
+            const parsed = raw === null ? Number.NaN : Number(raw);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : PICKER_SPLIT_DEFAULT;
+        } catch {
+            return PICKER_SPLIT_DEFAULT;
+        }
+    });
+    React.useEffect(() => {
+        if (typeof localStorage === 'undefined') return;
+        try {
+            localStorage.setItem(PICKER_SHEET_SPLIT_KEY, String(splitWidth));
+        } catch {
+            // 同上：写不了就只在本次会话有效
+        }
+    }, [splitWidth]);
+    const activePicker: PickerKind | null = slashOpen ? 'slash' : refMenuOpen ? 'ref' : menuOpen ? 'mention' : null;
+    const activeMentionCandidate = matches[Math.min(active, Math.max(0, matches.length - 1))] ?? null;
+    const activeRefCandidate = refMatches[Math.min(refActive, Math.max(0, refMatches.length - 1))] ?? null;
     /**
      * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
      *
@@ -491,6 +585,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         if (
             (candidate.kind === 'task' ||
                 candidate.kind === 'project' ||
+                candidate.kind === 'global' ||
                 candidate.kind === 'requirement' ||
                 candidate.kind === 'batch') &&
             candidate.id !== ''
@@ -529,6 +624,12 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         left: number;
         bottom: number;
     } | null>(null);
+    /** 输入框 skill chip 悬停卡片（u100：与消息历史共用 SkillCard） */
+    const [skillHover, setSkillHover] = React.useState<{
+        name: string;
+        left: number;
+        bottom: number;
+    } | null>(null);
     const hideTimer = React.useRef<number | null>(null);
     const cancelHide = React.useCallback(() => {
         if (hideTimer.current !== null) {
@@ -538,9 +639,22 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     }, []);
     const scheduleHide = React.useCallback(() => {
         cancelHide();
-        hideTimer.current = window.setTimeout(() => setTaskHover(null), 220);
+        hideTimer.current = window.setTimeout(() => {
+            setTaskHover(null);
+            setSkillHover(null);
+        }, 220);
     }, [cancelHide]);
     React.useEffect(() => () => cancelHide(), [cancelHide]);
+
+    const skillChipAt = (
+        target: EventTarget | null,
+    ): { name: string; element: HTMLElement } | undefined => {
+        if (!(target instanceof Element)) return undefined;
+        const element = target.closest<HTMLElement>('[data-skill-name]');
+        if (element === null) return undefined;
+        const name = element.dataset.skillName ?? '';
+        return name === '' ? undefined : { name, element };
+    };
 
     const taskChipAt = (
         target: EventTarget | null,
@@ -559,6 +673,19 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     };
 
     const onComposerMouseOver = (event: React.MouseEvent): void => {
+        if (renderSkillCard !== undefined) {
+            const skill = skillChipAt(event.target);
+            if (skill !== undefined) {
+                cancelHide();
+                const rect = skill.element.getBoundingClientRect();
+                setSkillHover({
+                    name: skill.name,
+                    left: Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 340)),
+                    bottom: window.innerHeight - rect.top + 6,
+                });
+                return;
+            }
+        }
         const found = taskChipAt(event.target);
         if (found === undefined) return;
         cancelHide();
@@ -571,14 +698,19 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     };
     const onComposerMouseOut = (event: React.MouseEvent): void => {
         if (taskChipAt(event.target) !== undefined) scheduleHide();
+        else if (renderSkillCard !== undefined && skillChipAt(event.target) !== undefined) scheduleHide();
     };
     const onComposerClick = (event: React.MouseEvent): void => {
         const found = taskChipAt(event.target);
-        if (found === undefined || openTask === undefined) return;
+        if (found === undefined) return;
+        if (navigateMention === undefined && openTask === undefined) return;
         event.preventDefault();
         cancelHide();
         setTaskHover(null);
-        openTask(found.candidate.id);
+        if (navigateMention !== undefined) navigateMention(found.candidate);
+        else if (found.candidate.kind === 'task' || found.candidate.kind === 'project') {
+            openTask?.(found.candidate.id);
+        }
     };
 
     const send = () => {
@@ -665,12 +797,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
                     const picked = refMatches[refActive];
-                    if (picked !== undefined) {
-                        event.preventDefault();
-                        pick(picked, refTokenLength);
-                        return true;
-                    }
+                    if (picked !== undefined) pick(picked, refTokenLength);
+                    return true;
                 }
             }
             // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
@@ -687,12 +817,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
                     const picked = matches[active];
-                    if (picked !== undefined) {
-                        event.preventDefault();
-                        pick(picked);
-                        return true;
-                    }
+                    if (picked !== undefined) pick(picked);
+                    return true;
                 }
             }
             // IME 组字中的 Enter 是上屏，不是发送（上面已经 return 过；这里再挡一次原生事件）
@@ -789,36 +917,34 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     attachments.addFiles(files);
                 }}
             >
-                {menuOpen && (
-                    <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
-                )}
-                {refMenuOpen && (
-                    <MentionMenu
-                        candidates={refMatches}
-                        activeIndex={refActive}
-                        onPick={(candidate) => pick(candidate, refTokenLength)}
-                        onHover={setRefActive}
-                    />
-                )}
-                {slashOpen && (
-                    /* u86：占满上半屏 —— 从视口顶到 50vh、横向铺满；u88 底边可拖调高度；左右分栏：左列表 / 右详情 */
-                    <div
-                        data-slash-sheet
-                        role="dialog"
-                        aria-label="slash 命令"
-                        className="fixed inset-x-0 top-0 z-50 flex flex-col bg-popover shadow-lg"
-                        style={{
-                            height:
-                                slashSheetHeight === null
-                                    ? '50%'
-                                    : `min(${String(Math.max(SLASH_SHEET_MIN_HEIGHT, slashSheetHeight))}px, calc(100vh - ${String(SLASH_SHEET_BOTTOM_GAP)}px))`,
-                        }}
-                    >
-                        <div className="flex min-h-0 flex-1">
-                            <div className="w-80 shrink-0 overflow-y-auto border-r border-border py-1">
+                {activePicker !== null && (
+                    <PickerSheet
+                        kind={activePicker}
+                        label={activePicker === 'slash' ? 'slash 命令' : activePicker === 'ref' ? '引用' : '提及'}
+                        height={sheetHeight}
+                        onHeight={setSheetHeight}
+                        splitWidth={splitWidth}
+                        onSplitWidth={setSplitWidth}
+                        filters={
+                            activePicker === 'mention' ? (
+                                <PickerFilterBar
+                                    options={MENTION_FILTERS}
+                                    value={mentionFilter}
+                                    onChange={(next) => setMentionFilter(next as MentionFilter)}
+                                />
+                            ) : activePicker === 'ref' ? (
+                                <PickerFilterBar
+                                    options={REF_FILTERS}
+                                    value={refFilter}
+                                    onChange={(next) => setRefFilter(next as RefFilter)}
+                                />
+                            ) : undefined
+                        }
+                        list={
+                            activePicker === 'slash' ? (
                                 <ul ref={slashListRef} role="listbox" className="min-w-full">
                                     {slashItems.map((item, index) => (
-                                        <li key={item.value}>
+                                        <li key={item.value} className="w-max min-w-full">
                                             <button
                                                 role="option"
                                                 data-slash-index={index}
@@ -842,7 +968,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                                         ranges={item.nameRanges}
                                                     />
                                                 </span>
-                                                <span className="min-w-0 truncate text-muted-foreground">
+                                                <span className="shrink-0 text-muted-foreground">
                                                     <HighlightedText
                                                         text={item.hint}
                                                         ranges={item.descRanges}
@@ -852,9 +978,29 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                         </li>
                                     ))}
                                 </ul>
-                            </div>
-                            <div className="min-w-0 flex-1 overflow-y-auto p-4">
-                                {activeSlashItem !== null ? (
+                            ) : activePicker === 'mention' ? (
+                                <MentionMenu
+                                    candidates={matches}
+                                    activeIndex={active}
+                                    onPick={(candidate) => pick(candidate)}
+                                    onHover={setActive}
+                                />
+                            ) : (
+                                <MentionMenu
+                                    candidates={refMatches}
+                                    activeIndex={refActive}
+                                    onPick={(candidate) => pick(candidate, refTokenLength)}
+                                    onHover={setRefActive}
+                                />
+                            )
+                        }
+                        onClose={() => {
+                            if (activePicker === 'ref') setRefDismissed(true);
+                            else setDismissed(true);
+                        }}
+                        detail={
+                            activePicker === 'slash' ? (
+                                activeSlashItem !== null ? (
                                     <SkillDetailPane
                                         skill={activeSlashItem.skill}
                                         nameRanges={activeSlashItem.nameRanges}
@@ -862,47 +1008,25 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                     />
                                 ) : (
                                     <div className="text-xs text-muted-foreground">没有匹配的技能</div>
-                                )}
-                            </div>
-                        </div>
-                        {/* u88：拖这条底边改弹层高度（弹层贴视口顶，clientY 就是高度）；↑↓ 也能调 */}
-                        <div
-                            data-slash-sheet-resize
-                            role="separator"
-                            aria-orientation="horizontal"
-                            aria-label="拖动调节高度"
-                            tabIndex={0}
-                            title="拖动调节高度（↑↓ 也可调）"
-                            onPointerDown={(event) => {
-                                event.preventDefault();
-                                event.currentTarget.setPointerCapture(event.pointerId);
-                            }}
-                            onPointerMove={(event) => {
-                                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-                                setSlashSheetHeight(
-                                    clampSlashSheetHeight(event.clientY, window.innerHeight),
-                                );
-                            }}
-                            onPointerUp={(event) => {
-                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-                                    event.currentTarget.releasePointerCapture(event.pointerId);
-                                }
-                            }}
-                            onKeyDown={(event) => {
-                                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-                                event.preventDefault();
-                                const base = slashSheetHeight ?? window.innerHeight / 2;
-                                setSlashSheetHeight(
-                                    clampSlashSheetHeight(
-                                        base + (event.key === 'ArrowDown' ? 24 : -24),
-                                        window.innerHeight,
-                                    ),
-                                );
-                            }}
-                            className="flex h-2 shrink-0 cursor-row-resize touch-none items-center justify-center border-t border-border bg-muted/60 hover:bg-primary/15 focus-visible:bg-primary/15 focus-visible:outline-none"
-                        >
-                            <div className="h-0.5 w-8 rounded-full bg-muted-foreground/60" />
-                        </div>
+                                )
+                            ) : (
+                                <MentionDetailPane
+                                    candidate={activePicker === 'mention' ? activeMentionCandidate : activeRefCandidate}
+                                />
+                            )
+                        }
+                    />
+                )}
+                {skillHover !== null && renderSkillCard !== undefined && (
+                    <div
+                        data-skill-hover-card
+                        className="fixed z-50"
+                        style={{ left: skillHover.left, bottom: skillHover.bottom }}
+                        onMouseEnter={cancelHide}
+                        onMouseLeave={scheduleHide}
+                        onMouseDown={(event) => event.preventDefault()}
+                    >
+                        {renderSkillCard(skillHover.name)}
                     </div>
                 )}
                 {taskHover !== null && (
@@ -927,15 +1051,27 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         </div>
                         <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
                             <span>{hoverStatusTextOf(taskHover.candidate)}</span>
-                            {openTask !== undefined &&
-                            (taskHover.candidate.kind === 'task' || taskHover.candidate.kind === 'project') ? (
+                            {navigateMention !== undefined ||
+                            (openTask !== undefined &&
+                                (taskHover.candidate.kind === 'task' || taskHover.candidate.kind === 'project')) ? (
                                 <Button
                                     variant="ghost"
                                     size="xs"
                                     className="ml-auto"
-                                    onClick={() => openTask(taskHover.candidate.id)}
+                                    onClick={() => {
+                                        if (navigateMention !== undefined) navigateMention(taskHover.candidate);
+                                        else openTask?.(taskHover.candidate.id);
+                                    }}
                                 >
-                                    {taskHover.candidate.kind === 'project' ? '打开项目' : '打开任务'}
+                                    {taskHover.candidate.kind === 'project'
+                                        ? '打开项目'
+                                        : taskHover.candidate.kind === 'global'
+                                          ? '打开全局'
+                                          : taskHover.candidate.kind === 'requirement'
+                                            ? '定位需求'
+                                            : taskHover.candidate.kind === 'batch'
+                                              ? '定位批次'
+                                              : '打开任务'}
                                 </Button>
                             ) : null}
                         </div>
@@ -954,6 +1090,15 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                 attachDisabled={!attachments.supported || submitting}
                                 onAttach={() => fileInputRef.current?.click()}
                                 onInsert={insertCommand}
+                                sheetHeight={sheetHeight}
+                                onSheetHeight={setSheetHeight}
+                                splitWidth={splitWidth}
+                                onSplitWidth={setSplitWidth}
+                                externalOpen={activePicker !== null}
+                                onOpen={() => {
+                                    setDismissed(true);
+                                    setRefDismissed(true);
+                                }}
                             />
                         </InputGroupAddon>
                         <ComposerEditor
@@ -1027,12 +1172,26 @@ export function PlusMenu({
     attachDisabled,
     onInsert,
     skills,
+    sheetHeight,
+    onSheetHeight,
+    splitWidth,
+    onSplitWidth,
+    externalOpen,
+    onOpen,
 }: {
     onAttach: () => void;
     attachDisabled: boolean;
     onInsert: (text: string) => void;
     /** 当前房间能用的技能（`+` 菜单是发现路径，斜杠是熟练后的快路） */
     skills: readonly ChatSkill[];
+    /** u103：与 slash/@/# 共用的半屏弹层高度 / 中线宽度 */
+    sheetHeight: number | null;
+    onSheetHeight: (next: number) => void;
+    splitWidth: number;
+    onSplitWidth: (next: number) => void;
+    /** 别的选择器（@/#/slash）开着时关掉 + 技能弹层（同一个时刻只开一个） */
+    externalOpen: boolean;
+    onOpen: () => void;
 }): React.JSX.Element {
     const [open, setOpen] = React.useState(false);
     const [stage, setStage] = React.useState<'main' | 'skills'>('main');
@@ -1051,6 +1210,18 @@ export function PlusMenu({
      */
     const [hovered, setHovered] = React.useState<ChatSkill | null>(null);
     const detail = hovered ?? skillHits[0]?.skill ?? null;
+    const detailHit = detail === null ? undefined : skillHits.find((hit) => hit.skill.name === detail.name);
+    React.useEffect(() => {
+        if (!open) return;
+        const onKey = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape') setOpen(false);
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open]);
+    React.useEffect(() => {
+        if (externalOpen) setOpen(false);
+    }, [externalOpen]);
 
     return (
         /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
@@ -1061,110 +1232,132 @@ export function PlusMenu({
                 size="icon-sm"
                 title="添加（附件 / 技能 / 工作流）"
                 onClick={() => {
-                    setOpen((value) => !value);
-                    setStage('main');
-                    // 收起/重开时清掉上一轮悬停：卡片该回到「第一条」，不是上次那行
-                    setHovered(null);
+                    const next = !open;
+                    setOpen(next);
+                    if (next) {
+                        setStage('main');
+                        // 收起/重开时清掉上一轮悬停：卡片该回到「第一条」，不是上次那行
+                        setHovered(null);
+                        onOpen();
+                    }
                 }}
             >
                 <Plus className="size-4" />
             </InputGroupButton>
-            {open && (
-                /* 与输入框同宽（2026-12-12 用户）；技能那一屏行不折行，长了横着滚 */
-                <div className="absolute inset-x-0 bottom-full z-30 mb-1 rounded-lg border bg-popover p-1 shadow-md">
-                    {stage === 'main' ? (
-                        <>
+            {open && stage === 'skills' ? (
+                /* u103：技能选择器也用半屏弹层（与 slash/@/# 同一块壳、共用高度与中线宽度） */
+                <PickerSheet
+                    kind="skill"
+                    label="技能"
+                    height={sheetHeight}
+                    onHeight={onSheetHeight}
+                    splitWidth={splitWidth}
+                    onSplitWidth={onSplitWidth}
+                    filters={
+                        <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
                             <button
                                 type="button"
-                                disabled={attachDisabled}
-                                onClick={() => {
-                                    onAttach();
-                                    setOpen(false);
-                                }}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60 disabled:opacity-50"
-                            >
-                                <Paperclip className="size-3.5" />
-                                添加附件
-                            </button>
-                            {skills.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={() => setStage('skills')}
-                                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                                >
-                                    <Sparkles className="size-3.5" />
-                                    使用技能
-                                    <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
-                                </button>
-                            )}
-                        </>
-                    ) : stage === 'skills' ? (
-                        <>
-                            <button
-                                type="button"
+                                onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => setStage('main')}
-                                className="flex w-full items-center gap-1 rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:bg-muted/60"
+                                className="shrink-0 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted/60"
                             >
                                 ‹ 返回
                             </button>
-                            {/* 过滤框：照 shadcn 的 input，但只占一行高（菜单里不做带框的大控件） */}
                             <input
                                 value={skillQuery}
                                 onChange={(event) => setSkillQuery(event.target.value)}
                                 placeholder="过滤技能…"
-                                className="mb-1 w-full rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
+                                className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring"
                             />
-                            {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
-                            <div className="max-h-64 overflow-auto">
-                                {skillHits.length === 0 ? (
-                                    <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                                        {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
-                                    </div>
-                                ) : (
-                                    skillHits.map((hit) => {
-                                        const skill = hit.skill;
-                                        return (
-                                            <button
-                                                key={skill.name}
-                                                type="button"
-                                                // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
-                                                onClick={() => {
-                                                    onInsert(skillCommand(skill.name));
-                                                    setOpen(false);
-                                                }}
-                                                title={`${skill.path}\n（${skill.source}）`}
-                                                onMouseEnter={() => setHovered(skill)}
-                                                onFocus={() => setHovered(skill)}
-                                                className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                                            >
-                                                <span className="font-mono">
+                        </div>
+                    }
+                    list={
+                        skillHits.length === 0 ? (
+                            <div className="px-3 py-2 text-xs text-muted-foreground">
+                                {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
+                            </div>
+                        ) : (
+                            <div className="min-w-0">
+                                {skillHits.map((hit) => {
+                                    const skill = hit.skill;
+                                    return (
+                                        <button
+                                            key={skill.name}
+                                            type="button"
+                                            // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
+                                            onClick={() => {
+                                                onInsert(skillCommand(skill.name));
+                                                setOpen(false);
+                                            }}
+                                            title={`${skill.path}\n（${skill.source}）`}
+                                            onMouseEnter={() => setHovered(skill)}
+                                            onFocus={() => setHovered(skill)}
+                                            className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-xs hover:bg-muted/60"
+                                        >
+                                            <span className="font-mono">
+                                                <HighlightedText
+                                                    text={skill.name}
+                                                    ranges={displayNameRanges(hit)}
+                                                />
+                                            </span>
+                                            {skill.desc !== '' && (
+                                                <span className="shrink-0 text-xs text-muted-foreground">
                                                     <HighlightedText
-                                                        text={skill.name}
-                                                        ranges={displayNameRanges(hit)}
+                                                        text={skill.desc}
+                                                        ranges={hit.descRanges}
                                                     />
                                                 </span>
-                                                {skill.desc !== '' && (
-                                                    <span className="text-xs text-muted-foreground">
-                                                        <HighlightedText
-                                                            text={skill.desc}
-                                                            ranges={hit.descRanges}
-                                                        />
-                                                    </span>
-                                                )}
-                                                <span className="shrink-0 text-xs text-muted-foreground">
-                                                    {skill.source}
-                                                </span>
-                                            </button>
-                                        );
-                                    })
-                                )}
+                                            )}
+                                            <span className="shrink-0 text-xs text-muted-foreground">
+                                                {skill.source}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
                             </div>
-                            {/* 详情在**列表下方**（2026-12-12 用户：list 放上面、detail 放下面） */}
-                            {detail !== null && <SkillDetailCard skill={detail} />}
-                        </>
-                    ) : null}
+                        )
+                    }
+                    onClose={() => setOpen(false)}
+                    detail={
+                        detail !== null ? (
+                            <SkillDetailPane
+                                skill={detail}
+                                nameRanges={detailHit === undefined ? [] : displayNameRanges(detailHit)}
+                                descRanges={detailHit?.descRanges ?? []}
+                            />
+                        ) : (
+                            <div className="text-xs text-muted-foreground">没有匹配的技能</div>
+                        )
+                    }
+                />
+            ) : open ? (
+                /* 与输入框同宽（2026-12-12 用户）的二级菜单（附件 / 使用技能入口） */
+                <div className="absolute inset-x-0 bottom-full z-30 mb-1 rounded-lg border bg-popover p-1 shadow-md">
+                    <button
+                        type="button"
+                        disabled={attachDisabled}
+                        onClick={() => {
+                            onAttach();
+                            setOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60 disabled:opacity-50"
+                    >
+                        <Paperclip className="size-3.5" />
+                        添加附件
+                    </button>
+                    {skills.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setStage('skills')}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                        >
+                            <Sparkles className="size-3.5" />
+                            使用技能
+                            <span className="ml-auto text-muted-foreground">{skills.length} ›</span>
+                        </button>
+                    )}
                 </div>
-            )}
+            ) : null}
         </div>
     );
 }

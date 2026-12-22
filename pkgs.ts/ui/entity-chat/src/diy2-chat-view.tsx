@@ -7,7 +7,13 @@
 import * as React from 'react';
 
 import type { AgentAttachmentRef } from '@diy-agent/agent-protocol';
-import { botDisplayName, buildTimeline, type AttachmentRef, type LoopModeView } from '@diy-agent/chat-core';
+import {
+    botDisplayName,
+    buildTimeline,
+    type AttachmentRef,
+    type LoopModeView,
+    type MentionCandidate,
+} from '@diy-agent/chat-core';
 import {
     ChatViewProvider,
     ChatViewSurface,
@@ -31,6 +37,7 @@ import { BotAvatar } from './components/BotAvatar';
 import { ScopeBadge } from './components/ScopeBadge';
 import { OriginTag } from './components/OriginTag';
 import { UserMessageText } from './components/SkillCitation';
+import { ComposerSkillCard } from './components/ComposerSkillCard';
 import { NextRequestView } from './components/NextRequestView';
 import { SessionMessagesView } from './components/SessionMessagesView';
 import { TraceLedger } from './components/TraceLedger';
@@ -39,6 +46,7 @@ import { useComposerAttachments } from './components/useComposerAttachments';
 import { DEFAULT_CONVERSATION_VIEW, type ConversationView } from './view';
 import { acceptsImages, modelLabel } from './models';
 import { takeLocate } from './originLocate';
+import { locateBatch, locateRequirement } from './requirementLocate';
 import { flashAskCardWhenRendered, registerAskJumper } from './askJump';
 import { openLinkInNewWindow } from './links';
 import { useDraft } from './drafts';
@@ -222,6 +230,15 @@ export function Diy2ChatView({
     const openTask = React.useCallback((taskId: string) => {
         actions.select(taskId);
     }, []);
+    /**
+     * 输入框里任何引用 chip 的导航（u99）：任务/项目/全局打开对应页面；
+     * 需求/批次没有自己的页面 → 聚焦左栏账本条目并高亮。
+     */
+    const navigateMention = React.useCallback((candidate: MentionCandidate) => {
+        if (candidate.kind === 'requirement') locateRequirement(candidate.id);
+        else if (candidate.kind === 'batch') locateBatch(candidate.id);
+        else if (candidate.id !== '') actions.select(candidate.id);
+    }, []);
 
     // 停某个成员：入口在「那一轮的底行」（房间状态条不再重复谁在跑）
     const stopBot = React.useCallback((botId: string) => conversation.stop(botId), [conversation]);
@@ -321,6 +338,9 @@ export function Diy2ChatView({
         mentionCandidates,
         refCandidates,
         openTask,
+        navigateMention,
+        // u100：输入框 skill chip 悬停卡片（与消息历史同一个 SkillCard）
+        renderSkillCard: (name) => <ComposerSkillCard name={name} />,
         attachments,
         noVision,
         placeholder,

@@ -488,7 +488,7 @@ export function BatchCard({
                 <span
                     className={`shrink-0 font-medium ${active ? 'text-sm text-foreground' : 'text-sm text-foreground/80'}`}
                 >
-                    {`批 ${batch.id}`}
+                    {`#B${batch.id}`}
                 </span>
                 <span
                     className={`shrink-0 rounded-sm px-1.5 py-0.5 ${
@@ -617,7 +617,7 @@ export function BatchCard({
                                         </span>
                                         {requirement.number > 0 && (
                                             <span className="mt-0.5 shrink-0 font-mono text-muted-foreground">
-                                                {`#${String(requirement.number)}`}
+                                                {`#R${String(requirement.number)}`}
                                             </span>
                                         )}
                                         <div

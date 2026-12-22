@@ -8,6 +8,19 @@ export const SLASH_SHEET_HEIGHT_KEY = 'diy2:slash-sheet-height';
 export const SLASH_SHEET_MIN_HEIGHT = 160;
 export const SLASH_SHEET_BOTTOM_GAP = 120;
 
+/** 半屏选择器中线（左列表宽）的记忆（u105）——所有选择器共用一份 */
+export const PICKER_SHEET_SPLIT_KEY = 'diy2:picker-sheet-split';
+export const PICKER_SPLIT_MIN = 220;
+export const PICKER_SPLIT_DEFAULT = 320;
+/** 右侧详情至少留这么宽（不要把详情挤成一条缝） */
+export const PICKER_SPLIT_DETAIL_MIN = 240;
+
+/** 中线调宽的范围：[220, 视口宽 - 240]（极小视口下限优先） */
+export function clampPickerSplitWidth(width: number, viewportWidth: number): number {
+    const max = Math.max(PICKER_SPLIT_MIN, viewportWidth - PICKER_SPLIT_DETAIL_MIN);
+    return Math.round(Math.min(max, Math.max(PICKER_SPLIT_MIN, width)));
+}
+
 /**
  * slash 弹层高度（u88）：默认上半屏（50%），拖底边可调。
  * 最小 160px；向下最多留 120px（别把整个屏幕吃满）。

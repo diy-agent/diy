@@ -75,8 +75,12 @@ export class SkillChipNode extends TextNode {
         const dom = super.createDOM(config);
         dom.classList.add(CHIP_CLASS);
         // 悬停看全串（chip 长了会被输入区宽度截断）
-        dom.setAttribute('title', this.getTextContent());
-        dom.setAttribute('data-skill', this.getTextContent());
+        const raw = super.getTextContent();
+        const name = /^\/skills?:([A-Za-z0-9_.-]+)$/.exec(raw)?.[1] ?? raw;
+        dom.setAttribute('title', raw);
+        dom.setAttribute('data-skill', name);
+        // 输入框 skill chip 悬停卡片（u100）：宿主按名字取技能正文，与消息历史同一个卡片
+        dom.setAttribute('data-skill-name', name);
         return dom;
     }
 
