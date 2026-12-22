@@ -430,6 +430,7 @@ export const A2UI_HINT_BODY =
     '**形状是 v1.0**：`version` 必须是 `"1.0"`；Text 的 `variant` 只有 `caption` / `body`，**没有加粗/字重字段**' +
     '（`weight` 是 Row/Column 里的弹性权重，不是 font-weight）；按钮 action 必须写 ' +
     '`"action":{"event":{"name":"…","context":{…}}}`；Button 用 `child` 指向一个 Text 组件。' +
+    '**JSON 字符串里不能直接断行**：`text` 要换行写 `\\n`（裸换行是非法 JSON，围栏不渲染）。' +
     '更省的写法：围栏语言写 **`a2ui-express`**，用官方 Express DSL（一行一个组件，token 约省一半）：' +
     '`root = Column([t1])` / `t1 = Text("你好", "body")` / `b1 = Button(b1t, "primary", Event("ping"))`；' +
     '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +

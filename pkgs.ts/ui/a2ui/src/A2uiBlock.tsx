@@ -16,6 +16,7 @@
 
 import * as React from 'react';
 import { A2uiSurface, MarkdownContext, type ReactCatalogComponent } from '@a2ui/react';
+import { DirectJsonParser } from '@a2ui/agent';
 import { renderMarkdown } from '@a2ui/markdown-it';
 import { MessageProcessor, type SurfaceModel } from '@a2ui/web_core';
 import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
@@ -79,20 +80,32 @@ const ENVELOPE_KEYS = [
 ] as const;
 
 /**
+ * 官方 Direct JSON 解析器（`@a2ui/agent` 的 `DirectJsonParser`，专为模型输出设计）：
+ * 容得下模型常见的「不严格」写法（字符串里裸换行 / 尾逗号），不像 `JSON.parse` 一下就挂。
+ * 无状态，可复用一个实例。
+ */
+let jsonParser: DirectJsonParser | undefined;
+function directJsonParser(): DirectJsonParser {
+    jsonParser ??= new DirectJsonParser([basicCatalog]);
+    return jsonParser;
+}
+
+/**
  * 解析一个 a2ui 围栏的正文为 A2UI 1.0 消息数组。
  *
  * 接受两种形状：消息数组 `[{version, createSurface}, …]`，或单条消息对象。
- * 不是合法 JSON / 不是 v1.0 信封 → 返回 undefined（调用方退回普通代码块）。
+ * 解析走官方 `DirectJsonParser.compile`（容错：裸换行 / 尾逗号），不用手写 JSON.parse + 修补；
+ * compile 不校验版本 / 信封（v0.9 / 随便的 `{foo:1}` 也会放过），版本与信封还是这里筛。
+ * 不是 JSON / 不是 v1.0 信封 → 返回 undefined（调用方退回普通代码块）。
  */
 export function parseA2uiMessages(source: string): AgentToRendererMessage[] | undefined {
-    let parsed: unknown;
+    let list: unknown;
     try {
-        parsed = JSON.parse(source);
+        list = directJsonParser().compile(source, true);
     } catch {
         return undefined;
     }
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    if (list.length === 0) return undefined;
+    if (!Array.isArray(list) || list.length === 0) return undefined;
     for (const item of list) {
         if (item === null || typeof item !== 'object' || Array.isArray(item)) return undefined;
         const record = item as Record<string, unknown>;

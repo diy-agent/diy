@@ -41,6 +41,29 @@ describe('parseA2uiMessages（A2UI 1.0）', () => {
         expect(parseA2uiMessages('{"foo":1}')).toBeUndefined();
         expect(parseA2uiMessages('[{"version":"v0.9","createSurface":{}}]')).toBeUndefined();
     });
+
+    it('JSON 字符串里带裸换行 / Tab、尾逗号（模型常见手滑）走官方 DirectJsonParser 也能解析并渲染', () => {
+        // 真实现场：task 01a22fd2 的 Text.text 里直接断行 → 非法 JSON → 围栏退回原代码块。
+        const raw =
+            '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
+            '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
+            '{"id":"root","component":"Column","children":["t1"]},' +
+            '{"id":"t1","component":"Text","text":"第一行\n第二行\tTab"}]}}]';
+        expect(() => JSON.parse(raw)).toThrow();
+        const messages = parseA2uiMessages(raw);
+        expect(messages).toHaveLength(2);
+        const comps = (messages![1] as any).updateComponents.components as Array<{ id: string; text?: string }>;
+        expect(comps[1]!.text).toBe('第一行\n第二行\tTab');
+
+        const html = render(<A2uiJsonFence code={raw} language="a2ui" fallback={<pre>FALLBACK</pre>} />);
+        expect(html).toContain('data-slot="a2ui-block"');
+        expect(html).not.toContain('FALLBACK');
+
+        // 尾逗号也是模型常写错的；JSON.parse 不认，DirectJsonParser 认
+        const trailing = VALID.replace(/\]$/, ',]');
+        expect(() => JSON.parse(trailing)).toThrow();
+        expect(parseA2uiMessages(trailing)).toHaveLength(3);
+    });
 });
 
 describe('围栏组件（宿主注册表只认 FenceProps）', () => {

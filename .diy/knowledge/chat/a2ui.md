@@ -115,6 +115,7 @@ Input 6：`Button` `TextField` `CheckBox` `ChoicePicker` `Slider` `DateTimeInput
 - **Modal 的 `trigger` 用 Row / Text**（不要用 Button，否则点一下既开弹层又发一条消息）。
 - **媒体 `url` 只收 `http(s):` 与 `data:`**；演示别用 ffmpeg 造素材再 base64 内嵌（占围栏约 1/3 token），用外链或跳过媒体。
 - 同一个 `surfaceId` 不能二次 `createSurface`（要改就用 `updateComponents` / `updateDataModel`）。
+- **JSON 字符串里不能直接断行**：Text 的 `text` 要换行写成 `\n`（Tab 同理写 `\t`）。裸换行 = 非法 JSON；前端用官方 `@a2ui/agent` 的 `DirectJsonParser` 解析（容得下裸换行 / 尾逗号），但仍建议一开始就写对。
 - `A2uiBlock` 外层有 `.a2ui-scope`（已把 A2UI 色板对齐 diy 主题明暗）；组件内部配色不用自己操心。
 
 ## 发之前校验（可选，几行代码）

@@ -32,4 +32,8 @@ describe('A2UI_HINT_BODY（聊天吐 UI · 1.0）', () => {
     it('例子本身带合法 catalogId 与 root（抄了就能画）', async () => {
         expect(A2UI_HINT_BODY).toContain('"id":"root"');
     });
+
+    it('提醒 JSON 字符串里不能直接断行（裸换行 = 非法 JSON）', async () => {
+        expect(A2UI_HINT_BODY).toContain('不能直接断行');
+    });
 });
