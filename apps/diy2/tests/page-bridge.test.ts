@@ -84,6 +84,67 @@ describe('createPageA11yBridge', () => {
         await expect(act2).resolves.toEqual({ ok: false, error: '找不到' });
     });
 
+    it('act target：稳定目标透传（空键裁掉、within 一层）；回包带 status / matched / ambiguousCount', async () => {
+        const bridge = createPageA11yBridge();
+        const poll = bridge.poll(1000, ['snapshot', 'guide', 'act']);
+        const act = bridge.act(
+            {
+                action: 'click',
+                target: { role: 'button', name: '编辑', within: { role: 'listitem', name: '项目 B' } },
+            },
+            1000,
+        );
+        const command = await poll;
+        expect(command?.method).toBe('page.act');
+        expect(command?.params).toEqual({
+            action: 'click',
+            target: { role: 'button', name: '编辑', within: { role: 'listitem', name: '项目 B' } },
+        });
+        bridge.reply({
+            requestId: command?.id ?? '',
+            result: { ok: false, status: 'ambiguous', error: '2 个候选', ambiguousCount: 2 },
+        });
+        await expect(act).resolves.toEqual({
+            ok: false,
+            status: 'ambiguous',
+            error: '2 个候选',
+            ambiguousCount: 2,
+        });
+
+        const poll2 = bridge.poll(1000, ['snapshot', 'guide', 'act']);
+        const act2 = bridge.act({ action: 'click', target: { agentId: 'form.save' } }, 1000);
+        const command2 = await poll2;
+        expect(command2?.params).toEqual({ action: 'click', target: { agentId: 'form.save' } });
+        bridge.reply({
+            requestId: command2?.id ?? '',
+            result: { ok: true, status: 'found', matched: 'button 「保存」(form.save)' },
+        });
+        await expect(act2).resolves.toEqual({
+            ok: true,
+            status: 'found',
+            matched: 'button 「保存」(form.save)',
+        });
+    });
+
+    it('页面断开（signal abort）：死 poll 立刻摘掉，下一条命令不会发给死连接', async () => {
+        const bridge = createPageA11yBridge();
+        const ac = new AbortController();
+        const deadPoll = bridge.poll(5000, ['snapshot', 'guide', 'act'], {
+            tabId: 'T',
+            visible: true,
+            signal: ac.signal,
+        });
+        ac.abort();
+        await expect(deadPoll).resolves.toBeNull();
+        // 发命令：不应立刻被死连接领走；活的新 poll 才拿得到
+        const actPromise = bridge.act({ action: 'click', target: { agentId: 'x' } }, 1000);
+        const livePoll = bridge.poll(1000, ['snapshot', 'guide', 'act'], { tabId: 'T', visible: true });
+        const command = await livePoll;
+        expect(command?.method).toBe('page.act');
+        bridge.reply({ requestId: command?.id ?? '', result: { ok: true, status: 'found' } });
+        await expect(actPromise).resolves.toEqual({ ok: true, status: 'found' });
+    });
+
     it('没有页面：超时报错；poll 超时返回 null', async () => {
         const bridge = createPageA11yBridge();
         await expect(bridge.snapshot(30)).rejects.toThrow('页面没有响应');

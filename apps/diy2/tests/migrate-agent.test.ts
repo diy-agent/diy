@@ -226,7 +226,7 @@ describe('migrate-mode 的助手：上下文 / 技能 / 工具 / 模型目录与
                         { text: '看详情', note: '第 2 步：看计划' },
                     ],
                 }),
-            () => toolCallReply('act_page', { action: 'click', text: '展开' }),
+            () => toolCallReply('act_page', { action: 'click', target: { text: '展开' } }),
             () => textReply('页面上有「开始迁移」按钮，已帮你高亮'),
         ]);
         const app = await createMigrateModeApp({

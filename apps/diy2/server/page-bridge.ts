@@ -7,9 +7,10 @@
 //   ④ 服务端把 result resolve 给 tool。页面不在 / 已关 → 超时并说清楚。
 //
 // 命令与能力（caps，页面在 poll 里自报；没报 = 不领任何命令——旧版页面不会抢它不认识的命令）：
-//   · a11y.snapshot ← snapshot —— 页面用 @page-agent/page-controller 取简化 HTML + 可交互编号
+//   · a11y.snapshot ← snapshot —— 页面用 @smidge/sightline 取 a11y 大纲（role / 名称 / 状态 / [ref=eN]）
 //   · page.guide    ← guide    —— 页面用 driver.js 高亮 + 气泡（单步 / 多步 tour）
-//   · page.act      ← act      —— 页面用 page-controller 按编号真执行 click / input / select / scroll
+//   · page.act      ← act      —— 页面按稳定目标（agentId / role+name+within / text / ref）执行 click / input / select；
+//                                旧 `index`（快照编号）保留兼容；scroll 按屏
 //
 // 多标签页：页面在 poll 里带 tabId + visible（document.visibilityState）。**只把命令发给前台可见的
 // 那个标签页**（最近一次 visible=1 的 poll 的 tabId = 活跃 tab）；后台标签 / 旧版本页面不领命令。
@@ -35,16 +36,46 @@ export interface PageGuideResult {
     steps?: Array<{ badge: string; found: boolean; matched?: string }>;
 }
 
-export type PageActInput =
-    | { action: 'click'; index: number }
-    | { action: 'input'; index: number; text: string }
-    | { action: 'select'; index: number; option: string }
-    | { action: 'scroll'; down?: boolean; pages?: number };
+export interface PageActInput {
+    action: 'click' | 'input' | 'select' | 'scroll';
+    /** 稳定目标（批 15）：agentId → role+name(+within) → text → ref；不给则用旧 index */
+    target?: PageActTarget;
+    /** 旧快照编号（兼容；快照换 Sightline 后不再产生编号，建议用 target.ref / target） */
+    index?: number;
+    /** input：要填的文字 */
+    text?: string;
+    /** select：选项文字 */
+    option?: string;
+    /** scroll：true 向下（缺省）/ false 向上 */
+    down?: boolean;
+    /** scroll：几屏 */
+    pages?: number;
+}
+
+/** 稳定寻址条件（页面里按 page-target.ts 同一套语义解析） */
+export interface PageActTarget {
+    agentId?: string;
+    role?: string;
+    name?: string;
+    text?: string;
+    /** 观察引用：read_page 快照里的 `[ref=eN]`（短命） */
+    ref?: string;
+    /** 语境限定（只支持一层） */
+    within?: Omit<PageActTarget, 'within'>;
+}
+
+export type PageActStatus = 'found' | 'not-found' | 'ambiguous' | 'stale' | 'not-actionable';
 
 export interface PageActResult {
     ok: boolean;
+    /** 寻址结果（target 路径给；index / scroll 路径不给） */
+    status?: PageActStatus;
     message?: string;
     error?: string;
+    /** 命中元素的一句描述（role 「name」(agentId)） */
+    matched?: string;
+    /** ambiguous：几个候选 */
+    ambiguousCount?: number;
 }
 
 export interface PageGuideInput {
@@ -62,6 +93,12 @@ export interface PagePollOptions {
     tabId?: string;
     /** 该页此刻是否前台可见（document.visibilityState === 'visible'）；缺省 = true */
     visible?: boolean;
+    /**
+     * 客户端断开（标签页关了 / 重载 / effect 被 StrictMode 重跑 abort 了旧的 fetch）：
+     * 立刻把这个 waiter 从队列里摘掉，否则下一条命令会发给这个死连接、白等 8s 超时
+     * （2026-12-22 实测：lab 里刷新后第一条 act_page/read_page 必报「页面没有响应」）。
+     */
+    signal?: AbortSignal;
 }
 
 export interface PageA11yBridge {
@@ -73,7 +110,7 @@ export interface PageA11yBridge {
     snapshot(timeoutMs?: number): Promise<string>;
     /** 让页面把元素滚动 + 高亮 + 气泡提示（单步 text / 多步 steps + focus） */
     guide(input: PageGuideInput, timeoutMs?: number): Promise<PageGuideResult>;
-    /** 让页面真执行一个动作（click / input / select 按编号；scroll 按屏） */
+    /** 让页面执行一个动作（target 稳定寻址；旧 index 兼容；scroll 按屏） */
     act(input: PageActInput, timeoutMs?: number): Promise<PageActResult>;
 }
 
@@ -95,6 +132,30 @@ function capabilityOf(method: string): string {
     if (method === 'page.guide') return 'guide';
     if (method === 'page.act') return 'act';
     return method;
+}
+
+const ACT_STATUSES: readonly PageActStatus[] = ['found', 'not-found', 'ambiguous', 'stale', 'not-actionable'];
+function isActStatus(value: unknown): value is PageActStatus {
+    return typeof value === 'string' && (ACT_STATUSES as readonly string[]).includes(value);
+}
+
+/** 把 target 里非空白的字段透传给页面（只留约定的 6 个键；within 一层） */
+function cleanTarget(target: PageActTarget): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const key of ['agentId', 'role', 'name', 'text', 'ref'] as const) {
+        const value = target[key];
+        if (typeof value === 'string' && value.trim() !== '') out[key] = value;
+    }
+    const within = target.within;
+    if (within !== undefined) {
+        const inner: Record<string, unknown> = {};
+        for (const key of ['agentId', 'role', 'name', 'text', 'ref'] as const) {
+            const value = within[key];
+            if (typeof value === 'string' && value.trim() !== '') inner[key] = value;
+        }
+        if (Object.keys(inner).length > 0) out['within'] = inner;
+    }
+    return out;
 }
 
 export function createPageA11yBridge(): PageA11yBridge {
@@ -137,15 +198,20 @@ export function createPageA11yBridge(): PageA11yBridge {
             // 刚到的前台页可以领走排队命令，同时把它新登记为活跃页
             return Promise.resolve(queuedHit);
         }
+        if (opts?.signal?.aborted === true) return Promise.resolve(null);
         return new Promise((resolve) => {
             let done = false;
             waiter.settle = (command) => {
                 if (done) return;
                 done = true;
                 clearTimeout(timer);
+                opts?.signal?.removeEventListener('abort', onAbort);
                 const at = polls.indexOf(waiter);
                 if (at >= 0) polls.splice(at, 1);
                 resolve(command);
+            };
+            const onAbort = (): void => {
+                waiter.settle(null);
             };
             const timer = setTimeout(
                 () => {
@@ -153,6 +219,7 @@ export function createPageA11yBridge(): PageA11yBridge {
                 },
                 Math.max(0, timeoutMs),
             );
+            opts?.signal?.addEventListener('abort', onAbort, { once: true });
             polls.push(waiter);
         });
     };
@@ -255,27 +322,41 @@ export function createPageA11yBridge(): PageA11yBridge {
     };
 
     const act = async (input: PageActInput, timeoutMs = 8000): Promise<PageActResult> => {
-        const params: Record<string, unknown> =
-            input.action === 'click'
-                ? { action: 'click', index: input.index }
-                : input.action === 'input'
-                  ? { action: 'input', index: input.index, text: input.text }
-                  : input.action === 'select'
-                    ? { action: 'select', index: input.index, option: input.option }
-                    : {
-                          action: 'scroll',
-                          ...(input.down === undefined ? {} : { down: input.down }),
-                          ...(input.pages === undefined ? {} : { pages: input.pages }),
-                      };
+        let params: Record<string, unknown>;
+        if (input.action === 'scroll') {
+            params = {
+                action: 'scroll',
+                ...(input.down === undefined ? {} : { down: input.down }),
+                ...(input.pages === undefined ? {} : { pages: input.pages }),
+            };
+        } else {
+            params = {
+                action: input.action,
+                ...(input.target === undefined ? {} : { target: cleanTarget(input.target) }),
+                ...(input.index === undefined ? {} : { index: input.index }),
+                ...(input.text === undefined ? {} : { text: input.text }),
+                ...(input.option === undefined ? {} : { option: input.option }),
+            };
+        }
         const result = await send('page.act', params, timeoutMs);
         if (result === null || typeof result !== 'object' || typeof (result as { ok?: unknown }).ok !== 'boolean') {
             throw new Error('页面回包缺 act 结果', { cause: { code: 'page-bridge/empty-reply' } });
         }
-        const { ok, message, error } = result as { ok: boolean; message?: unknown; error?: unknown };
+        const { ok, status, message, error, matched, ambiguousCount } = result as {
+            ok: boolean;
+            status?: unknown;
+            message?: unknown;
+            error?: unknown;
+            matched?: unknown;
+            ambiguousCount?: unknown;
+        };
         return {
             ok,
+            ...(isActStatus(status) ? { status } : {}),
             ...(typeof message === 'string' ? { message } : {}),
             ...(typeof error === 'string' ? { error } : {}),
+            ...(typeof matched === 'string' ? { matched } : {}),
+            ...(typeof ambiguousCount === 'number' ? { ambiguousCount } : {}),
         };
     };
 

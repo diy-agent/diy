@@ -1,0 +1,240 @@
+[
+  {
+    "scenario": "S1 重挂载（同结构重建）",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "success",
+        "detail": "点到了 save",
+        "ms": 20.400000035762787,
+        "chars": 18
+      },
+      {
+        "strategy": "Sightline(resolve ref)",
+        "outcome": "stale",
+        "detail": "resolve(e1) = null",
+        "ms": 3,
+        "chars": 122
+      },
+      {
+        "strategy": "Sightline(find name)",
+        "outcome": "success",
+        "detail": "find → save; recapture chars=122",
+        "ms": 3,
+        "chars": 122
+      },
+      {
+        "strategy": "Locator(agentId)",
+        "outcome": "success",
+        "detail": "解析到 save",
+        "ms": 0.30000001192092896
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "success",
+        "detail": "解析到 save",
+        "ms": 2.200000047683716
+      }
+    ]
+  },
+  {
+    "scenario": "S2 列表重排 + 插入新行",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "mis-target",
+        "detail": "点到了 edit-C",
+        "ms": 3.300000011920929,
+        "chars": 71
+      },
+      {
+        "strategy": "Sightline(resolve ref)",
+        "outcome": "success",
+        "detail": "resolve(e2) → edit-B connected=true shown=true",
+        "ms": 0.9000000357627869,
+        "chars": 164
+      },
+      {
+        "strategy": "Sightline(find name)",
+        "outcome": "mis-target",
+        "detail": "find → edit-D; recapture chars=185",
+        "ms": 0.9000000357627869,
+        "chars": 164
+      },
+      {
+        "strategy": "Locator(agentId)",
+        "outcome": "success",
+        "detail": "解析到 edit-B",
+        "ms": 0.30000001192092896
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "ambiguous",
+        "detail": "初始解析 ambiguous",
+        "ms": 0.30000001192092896
+      },
+      {
+        "strategy": "Locator(role+name+within)",
+        "outcome": "success",
+        "detail": "解析到 edit-B",
+        "ms": 0.5
+      }
+    ]
+  },
+  {
+    "scenario": "S3 重名按钮（两张卡片各一个「删除」）",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "success",
+        "detail": "点到了 del-2",
+        "ms": 3.699999988079071,
+        "chars": 47
+      },
+      {
+        "strategy": "Sightline(resolve ref)",
+        "outcome": "success",
+        "detail": "resolve(e2) → del-2 connected=true shown=true",
+        "ms": 0.5,
+        "chars": 163
+      },
+      {
+        "strategy": "Sightline(find name)",
+        "outcome": "mis-target",
+        "detail": "find → del-1; recapture chars=163",
+        "ms": 0.5,
+        "chars": 163
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "ambiguous",
+        "detail": "初始解析 ambiguous",
+        "ms": 0.19999998807907104
+      },
+      {
+        "strategy": "Locator(role+name+within)",
+        "outcome": "success",
+        "detail": "解析到 del-2",
+        "ms": 0.2999999523162842
+      }
+    ]
+  },
+  {
+    "scenario": "S4 弹窗打开（背景被 aria-hidden）",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "mis-target",
+        "detail": "点到了 close",
+        "ms": 0.800000011920929,
+        "chars": 18
+      },
+      {
+        "strategy": "Sightline(resolve ref)",
+        "outcome": "stale",
+        "detail": "resolve(e1) → save connected=true shown=false",
+        "ms": 0.30000001192092896,
+        "chars": 129
+      },
+      {
+        "strategy": "Sightline(find name)",
+        "outcome": "not-found",
+        "detail": "find(保存, button) = null; recapture chars=148",
+        "ms": 0.30000001192092896,
+        "chars": 129
+      },
+      {
+        "strategy": "Locator(agentId)",
+        "outcome": "stale",
+        "detail": "元素存在但不可见（aria-hidden/inert）",
+        "ms": 0.19999998807907104
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "not-found",
+        "detail": "重解析找不到",
+        "ms": 0.10000002384185791
+      }
+    ]
+  },
+  {
+    "scenario": "S5 异步插入新按钮（150ms）",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "mis-target",
+        "detail": "点到了 new",
+        "ms": 0.699999988079071,
+        "chars": 18
+      },
+      {
+        "strategy": "Sightline(resolve ref)",
+        "outcome": "success",
+        "detail": "resolve(e1) → submit connected=true shown=true",
+        "ms": 0.30000001192092896,
+        "chars": 122
+      },
+      {
+        "strategy": "Sightline(find name)",
+        "outcome": "success",
+        "detail": "find → submit; recapture chars=144",
+        "ms": 0.30000001192092896,
+        "chars": 122
+      },
+      {
+        "strategy": "Locator(agentId)",
+        "outcome": "success",
+        "detail": "解析到 submit",
+        "ms": 0.699999988079071
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "success",
+        "detail": "解析到 submit",
+        "ms": 0.19999998807907104
+      }
+    ]
+  },
+  {
+    "scenario": "S6 ARIA 不全（无 role 的 div，onclick，文字「生成」）",
+    "results": [
+      {
+        "strategy": "PageController-index",
+        "outcome": "success",
+        "detail": "点到了 gen",
+        "ms": 0.699999988079071,
+        "chars": 15
+      },
+      {
+        "strategy": "Sightline",
+        "outcome": "not-found",
+        "detail": "capture 返回 null"
+      },
+      {
+        "strategy": "Sightline(infer:true)",
+        "outcome": "success",
+        "detail": "列了「生成」",
+        "ms": 1.5,
+        "chars": 125
+      },
+      {
+        "strategy": "Locator(agentId)",
+        "outcome": "success",
+        "detail": "解析到 gen",
+        "ms": 0.19999998807907104
+      },
+      {
+        "strategy": "Locator(role+name)",
+        "outcome": "not-found",
+        "detail": "初始解析 not-found",
+        "ms": 0.10000002384185791
+      },
+      {
+        "strategy": "Locator(text)",
+        "outcome": "success",
+        "detail": "解析到 gen",
+        "ms": 1
+      }
+    ]
+  }
+]

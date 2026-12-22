@@ -1719,9 +1719,16 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
                 .filter((item) => item !== '');
             const tabId = url.searchParams.get('tabId') ?? undefined;
             const visibleParam = url.searchParams.get('visible');
+            // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉，
+            // 否则下一条命令会发给这个死连接、白等 8s 超时
+            const pollAbort = new AbortController();
+            res.on('close', () => {
+                if (!res.writableEnded) pollAbort.abort();
+            });
             const command = await pageBridge.poll(timeoutMs, caps, {
                 ...(tabId === undefined ? {} : { tabId }),
                 ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                signal: pollAbort.signal,
             });
             if (command === null) {
                 res.writeHead(204, { 'cache-control': 'no-store' });

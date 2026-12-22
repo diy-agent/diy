@@ -19,6 +19,7 @@
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@page-agent/page-controller": "^1.12.4",
+        "@smidge/sightline": "^0.2.1",
         "driver.js": "^1.14.0",
         "react": "^19.3.1"
     },

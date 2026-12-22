@@ -5,17 +5,25 @@
 //   GET  {endpoint}/poll?timeoutMs=…&caps=snapshot,guide,act&tabId=…&visible=0|1
 //        → 200 {requestId, method, params} / 204（超时空手）
 //   POST {endpoint}/reply             ← {requestId, result}（或 {requestId, error}）
-// 命令（批 12 / u25：读 + 做交给 @page-agent/page-controller，指路交给 driver.js）：
-//   · `a11y.snapshot` → PageController.getBrowserState() 的文本（url/标题/页面信息/带编号的元素）
-//   · `page.act`      → clickElement(index) / inputText / selectOption / scroll
+//
+// 命令（批 15：观察换 Sightline、执行换稳定锚 Locator；对应批 14 决策报告）：
+//   · `a11y.snapshot` → Sightline `capture()` 的 a11y 大纲（Page / Title / Viewport + role/名称/状态 + [ref=eN]）
+//   · `page.act`      → target 稳定寻址（agentId → role+name(+within) → text → ref；唯一性 + 可见性校验）
+//                        或旧 `index`（兼容：act 前 updateTree 再按编号点）；scroll 仍按屏
 //   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
 import { useEffect, useMemo } from 'react';
-import { PageController } from '@page-agent/page-controller';
+// 只 import 类型：@page-agent/page-controller 在模块顶层读 window（SSR / node 测试 import 即报错），
+// 真模块在 effect 里用动态 import 拿（usePageBridge 只在浏览器跑）。
+import type { PageController } from '@page-agent/page-controller';
+import { createSightline, type Sightline } from '@smidge/sightline';
 
 import { guidePage } from './page-guide';
+import { isDisabled, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
+
+type PageControllerModule = typeof import('@page-agent/page-controller');
 
 export interface PageBridgeOptions {
     /** 桥的基路径：`<endpoint>/poll` 与 `<endpoint>/reply` */
@@ -37,39 +45,45 @@ function wait(ms: number): Promise<void> {
     });
 }
 
-/** 悬浮助手自己的 DOM 不参与页面快照（否则 agent 会读到自己的对话内容） */
-function assistantRoots(): HTMLElement[] {
-    return Array.from(document.querySelectorAll<HTMLElement>('[data-page-assistant-root]'));
-}
-
-async function snapshotOf(controller: PageController): Promise<string> {
-    const roots = assistantRoots();
-    const previous = roots.map((el) => el.style.visibility);
-    for (const el of roots) el.style.visibility = 'hidden';
-    try {
-        const state = await controller.getBrowserState();
-        return [state.header, state.content, state.footer].filter((line) => line !== '').join('\n');
-    } finally {
-        roots.forEach((el, index) => {
-            el.style.visibility = previous[index] ?? '';
-        });
-    }
-}
+/** 助手自己的 UI 不进快照（Sightline 的 skip：按这棵子树整枝跳过） */
+const ASSISTANT_SELECTOR = '[data-page-assistant-root]';
 
 interface PageActReply {
     ok: boolean;
+    /** 寻址结果（found / not-found / ambiguous / stale / not-actionable）；index 兼容路径不给 */
+    status?: PageTargetStatus;
     message?: string;
     error?: string;
+    /** 命中元素的一句描述（给模型核对） */
+    matched?: string;
+    /** ambiguous 时：几个候选 */
+    ambiguousCount?: number;
 }
 
-async function actOn(controller: PageController, params: Record<string, unknown>): Promise<PageActReply> {
+function matchedLabel(match: { agentId?: string; role?: string; name?: string } | undefined): string | undefined {
+    if (match === undefined) return undefined;
+    const parts = [
+        match.role === undefined ? undefined : match.role,
+        match.name === undefined ? undefined : `「${match.name}」`,
+        match.agentId === undefined ? undefined : `(${match.agentId})`,
+    ].filter((part): part is string => part !== undefined);
+    return parts.length === 0 ? undefined : parts.join(' ');
+}
+
+interface ActContext {
+    controller: () => Promise<PageController>;
+    sightline: () => Sightline;
+    actions: () => Promise<PageControllerModule>;
+}
+
+async function actOn({ controller, sightline, actions }: ActContext, params: Record<string, unknown>): Promise<PageActReply> {
     try {
         const action = params['action'];
         if (action === 'scroll') {
             const down = params['down'] !== false;
             const rawPages = typeof params['pages'] === 'number' ? params['pages'] : 1;
             const numPages = Math.min(Math.max(rawPages, 0.1), 50);
-            const result = await controller.scroll({ down, numPages });
+            const result = await (await controller()).scroll({ down, numPages });
             return result.success
                 ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
                 : { ok: false, error: result.message };
@@ -77,18 +91,60 @@ async function actOn(controller: PageController, params: Record<string, unknown>
         if (action !== 'click' && action !== 'input' && action !== 'select') {
             return { ok: false, error: `未知动作：${String(action)}` };
         }
+
+        // ── 稳定锚寻址（批 15）：target 条件 → 现解析 → 校验唯一性 / 可见性 → 按元素执行 ──
+        const rawTarget = params['target'];
+        if (rawTarget !== null && typeof rawTarget === 'object') {
+            const resolution = resolvePageTarget(rawTarget as PageTarget, {
+                resolveRef: (ref) => sightline().resolve(ref),
+            });
+            if (resolution.status !== 'found' || resolution.element === undefined) {
+                return {
+                    ok: false,
+                    status: resolution.status,
+                    error: resolution.reason ?? '目标没解析出来',
+                    ...(resolution.count === undefined ? {} : { ambiguousCount: resolution.count }),
+                };
+            }
+            const element = resolution.element;
+            const mod = await actions();
+            if (action === 'click') {
+                if (isDisabled(element)) {
+                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                }
+                await mod.clickElement(element);
+            } else if (action === 'input') {
+                if (isDisabled(element)) {
+                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                }
+                await mod.inputTextElement(element, typeof params['text'] === 'string' ? params['text'] : '');
+            } else {
+                if (element.tagName.toLowerCase() !== 'select') {
+                    return { ok: false, status: 'not-actionable', error: '目标不是下拉框（select）' };
+                }
+                await mod.selectOptionElement(
+                    element as HTMLSelectElement,
+                    typeof params['option'] === 'string' ? params['option'] : '',
+                );
+            }
+            const matched = matchedLabel(resolution.match);
+            return { ok: true, status: 'found', ...(matched === undefined ? {} : { matched }) };
+        }
+
+        // ── 旧 index 兼容路径（快照编号）：act 前 updateTree 重排后按 index 点 ──
         const index = typeof params['index'] === 'number' ? params['index'] : undefined;
         if (index === undefined) {
-            return { ok: false, error: `${action} 需要 index（来自 read_page 快照里的 [编号]）` };
+            return { ok: false, error: `${action} 需要 target（agentId / role+name / text / ref）或 index` };
         }
+        const pc = await controller();
         // 先刷新一次树：编号按文档顺序稳定；页面刚加载 / 刚变过时也能操作
-        await controller.updateTree();
+        await pc.updateTree();
         const result =
             action === 'click'
-                ? await controller.clickElement(index)
+                ? await pc.clickElement(index)
                 : action === 'input'
-                  ? await controller.inputText(index, typeof params['text'] === 'string' ? params['text'] : '')
-                  : await controller.selectOption(index, typeof params['option'] === 'string' ? params['option'] : '');
+                  ? await pc.inputText(index, typeof params['text'] === 'string' ? params['text'] : '')
+                  : await pc.selectOption(index, typeof params['option'] === 'string' ? params['option'] : '');
         return result.success
             ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
             : { ok: false, error: result.message };
@@ -107,9 +163,29 @@ export function usePageBridge(options: PageBridgeOptions): void {
         const abort = new AbortController();
         let stopped = false;
         let pageController: PageController | undefined;
-        const controller = (): PageController => {
-            if (pageController === undefined) pageController = new PageController({});
+        let sightline: Sightline | undefined;
+        let pcModule: Promise<PageControllerModule> | undefined;
+        const actions = (): Promise<PageControllerModule> => {
+            if (pcModule === undefined) pcModule = import('@page-agent/page-controller');
+            return pcModule;
+        };
+        const controller = async (): Promise<PageController> => {
+            if (pageController === undefined) {
+                const mod = await actions();
+                pageController = new mod.PageController({});
+            }
             return pageController;
+        };
+        const sight = (): Sightline => {
+            if (sightline === undefined) {
+                sightline = createSightline({
+                    skip: ASSISTANT_SELECTOR,
+                    refs: true,
+                    viewport: true,
+                    maxChars: 6000,
+                });
+            }
+            return sightline;
         };
 
         const loop = async (): Promise<void> => {
@@ -171,9 +247,13 @@ export function usePageBridge(options: PageBridgeOptions): void {
                                 }),
                             };
                         } else if (method === 'page.act') {
-                            payload = { requestId, result: await actOn(controller(), params) };
+                            payload = {
+                                requestId,
+                                result: await actOn({ controller, sightline: sight, actions }, params),
+                            };
                         } else if (method === 'a11y.snapshot') {
-                            payload = { requestId, result: await snapshotOf(controller()) };
+                            // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
+                            payload = { requestId, result: sight().capture()?.text ?? '' };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }

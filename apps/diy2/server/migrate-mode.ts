@@ -494,7 +494,7 @@ export async function createMigrateModeApp(opts: {
                 },
                 {
                     path: 'page.snapshot',
-                    desc: '读当前页面可访问性快照（playwright-cli 风格 aria 树文本）',
+                    desc: '读当前页面可访问性快照（Sightline a11y 大纲：role / 名称 / 状态 / [ref=eN]）',
                     mode: 'unary',
                     sig: '{}',
                     ret: '{ snapshot: string }',
@@ -629,9 +629,15 @@ export async function createMigrateModeApp(opts: {
                 // 多标签页：只给前台可见的标签页发命令
                 const tabId = url.searchParams.get('tabId') ?? undefined;
                 const visibleParam = url.searchParams.get('visible');
+                // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉
+                const pollAbort = new AbortController();
+                res.on('close', () => {
+                    if (!res.writableEnded) pollAbort.abort();
+                });
                 const command = await pageBridge.poll(timeoutMs, caps, {
                     ...(tabId === undefined ? {} : { tabId }),
                     ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                    signal: pollAbort.signal,
                 });
                 if (command === null) {
                     res.writeHead(204, { 'cache-control': 'no-store' });

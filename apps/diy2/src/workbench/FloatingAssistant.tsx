@@ -233,6 +233,7 @@ export function FloatingAssistant({
             >
                 <button
                     type="button"
+                    data-agent-id="page-assistant.toggle"
                     className="flex size-12 items-center justify-center rounded-full border border-border bg-background shadow-lg hover:bg-muted"
                     title={`${title}（可拖动 · 点击展开）`}
                     aria-label={`展开${title}`}
@@ -286,6 +287,7 @@ export function FloatingAssistant({
                 <Button
                     variant="ghost"
                     size="icon-xs"
+                    data-agent-id="page-assistant.minimize"
                     className="ml-auto text-muted-foreground"
                     title="收起成头像"
                     aria-label={`收起${title}`}

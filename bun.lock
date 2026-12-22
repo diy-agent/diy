@@ -668,6 +668,7 @@
         "@diy-agent/agent-client": "*",
         "@diy-agent/agent-protocol": "*",
         "@page-agent/page-controller": "^1.12.4",
+        "@smidge/sightline": "^0.2.1",
         "driver.js": "^1.14.0",
         "react": "^19.3.1",
       },
@@ -1456,6 +1457,8 @@
     "@shikijs/types": ["@shikijs/types@4.4.3", "https://registry.npmmirror.com/@shikijs/types/-/types-4.4.3.tgz", { "dependencies": { "@shikijs/vscode-textmate": "^10.0.2", "@types/hast": "^3.0.5" } }, "sha512-UEJxmRR++MAGR6hugn0vgVS2W/6lWAts84FFSrnlH9sP0LNol7E5+NQ792pH8liWUhyMyjhTgSUH3k7iD7tc5g=="],
 
     "@shikijs/vscode-textmate": ["@shikijs/vscode-textmate@10.0.2", "https://registry.npmmirror.com/@shikijs/vscode-textmate/-/vscode-textmate-10.0.2.tgz", {}, "sha512-83yeghZ2xxin3Nj8z1NMd/NCuca+gsYXswywDy5bHvwlWL8tpTQmzGeUuHd9FC3E/SBEMvzJRwWEOz5gGes9Qg=="],
+
+    "@smidge/sightline": ["@smidge/sightline@0.2.1", "https://registry.npmmirror.com/@smidge/sightline/-/sightline-0.2.1.tgz", {}, "sha512-ZaWWoFAAE0GJBm858UaiK+V4yOeRidbP9MXVnPlTaa6MpFR50TE59EO+IcGcPjFrM29q+xAv9n0QmhKJsxWPuQ=="],
 
     "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "https://registry.npmmirror.com/@standard-schema/spec/-/spec-1.1.0.tgz", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
 

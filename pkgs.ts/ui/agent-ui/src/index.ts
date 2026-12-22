@@ -77,6 +77,20 @@ export {
 } from './fences';
 export { usePageBridge, type PageBridgeOptions } from './page-bridge';
 export {
+    accessibleNameOf,
+    isDisabled,
+    isShown,
+    resolvePageTarget,
+    roleOf,
+    sameWords,
+    spokenWords,
+    type PageTarget,
+    type PageTargetMatch,
+    type PageTargetResolution,
+    type PageTargetStatus,
+    type ResolvePageTargetOptions,
+} from './page-target';
+export {
     dismissPageGuide,
     findGuideTarget,
     guidePage,
