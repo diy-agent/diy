@@ -1,7 +1,7 @@
 // slash-sheet-height.test.ts —— slash 弹层高度可调（u88）的 clamp 规则。
 import { describe, expect, it } from 'vitest';
 
-import { clampSlashSheetHeight, SLASH_SHEET_MIN_HEIGHT } from '../src/chat-view/composer';
+import { clampSlashSheetHeight, SLASH_SHEET_MIN_HEIGHT } from '../src/chat-view/slash-sheet';
 
 describe('clampSlashSheetHeight', () => {
     it('范围 [160, 视口高 - 120]：太小抬到最小、太大留出底部空间', () => {

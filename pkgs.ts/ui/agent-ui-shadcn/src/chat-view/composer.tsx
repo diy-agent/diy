@@ -29,8 +29,15 @@ import {
 import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '../attachments';
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
-import { displayNameRanges, searchSkillHits, searchSkills, type MatchRange } from './fuzzy-match';
+import { displayNameRanges, searchSkillHits, type MatchRange } from './fuzzy-match';
 import { hoverCandidateOf } from './mention-hover';
+import {
+    clampSlashSheetHeight,
+    skillCommand,
+    SLASH_SHEET_BOTTOM_GAP,
+    SLASH_SHEET_HEIGHT_KEY,
+    SLASH_SHEET_MIN_HEIGHT,
+} from './slash-sheet';
 import { slashTriggerOf } from '../slash-trigger';
 
 /** 悬停卡片底部那行状态字（与 entity-chat 的词表对齐；共享包不引业务包，这里直写） */
@@ -51,7 +58,7 @@ function hoverStatusTextOf(candidate: MentionCandidate): string {
 
 /**
  * 搜索词高亮（u87）：把命中区间渲染成 <mark>。
- * ranges 是闭区间、已排序合并（fuzzy-match.ts 保证）。
+ * ranges 是闭区间、已排序合并（fuzzy-match.ts 保证；u87）。
  */
 export function HighlightedText({
     text,
@@ -80,26 +87,6 @@ export function HighlightedText({
     }
     if (cursor < text.length) parts.push(text.slice(cursor));
     return <>{parts}</>;
-}
-
-/** 技能命令（与服务端展开同一串） */
-export function skillCommand(name: string): string {
-    return `/skill:${name} `;
-}
-
-export { searchSkills };
-
-/**
- * slash 弹层高度（u88）：默认上半屏（50%），拖底边可调，拖完记 localStorage。
- * 最小 160px；向下最多留 120px（别把整个屏幕吃满）。
- */
-const SLASH_SHEET_HEIGHT_KEY = 'diy2:slash-sheet-height';
-export const SLASH_SHEET_MIN_HEIGHT = 160;
-const SLASH_SHEET_BOTTOM_GAP = 120;
-
-export function clampSlashSheetHeight(height: number, viewportHeight: number): number {
-    const max = Math.max(SLASH_SHEET_MIN_HEIGHT, viewportHeight - SLASH_SHEET_BOTTOM_GAP);
-    return Math.round(Math.min(max, Math.max(SLASH_SHEET_MIN_HEIGHT, height)));
 }
 
 /**
