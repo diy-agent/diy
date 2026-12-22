@@ -1,6 +1,6 @@
 ---
 desc: A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验
-updated: 2026-12-15
+updated: 2026-12-22
 ---
 
 ## 怎么发
@@ -37,7 +37,7 @@ $/stock = {name: "苹果 · AAPL", price: "332.67 USD"}
 
 语法要点：
 
-- 一行一个赋值：`变量 = 组件(位置参数…, 关键字=值)`；保留变量 `root` 是根；组件变量名即组件 id（UAX31 标识符）。
+- 一行一个赋值：`变量 = 组件(位置参数…, 关键字=值)`；保留变量 `root` 是根；变量名（UAX31 标识符）随意起 —— 前端编译后会统一规范化组件 id（`root` 保留，其余按出现顺序改成 `c1`、`c2`…，引用一并改），模型起的名字不进渲染层。
   **`root` 必须直接写成组件**（`root = Column([...])`）—— 写别名 `root = col` 会被编译器当成 update 作用域（没有 id 为 `root` 的组件）；前端会兜底补 createSurface 并把 `col` 改名为 `root`，但别依赖它。
 - 参数按 catalog 签名**位置传**（`Text(text, variant?)`、`Button(child, variant?, action)`、`Column(children, justify?, align?)`），也可用关键字；中间想跳过写 `_`。
 - 数据绑定 `$/path`（绝对）或 `$path`（相对，列表模板里）；初始化数据 `$/path = 值`。
