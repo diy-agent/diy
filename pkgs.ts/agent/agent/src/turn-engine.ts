@@ -131,6 +131,22 @@ export interface CompactOptions {
 /** @deprecated 用 DEFAULT_BUDGET；保留导出避免调用方一次改太多 */
 export const DEFAULT_COMPACT = DEFAULT_BUDGET;
 
+/**
+ * 「发前预检未过」的静默重建上限（**不是重试**）。
+ *
+ * 预检拦下的请求根本没发出去（fetch 出口抛的）：换段重建后重发不算一次「失败后重试」，
+ * 不该占 5 次重试预算、也不该广播 `retry` 事件（界面那行「第 N/5 次重试」只给真重试）。
+ * 但仍要限次：重建完还破就别无限转圈，按正常失败收尾。
+ */
+export const MAX_PREFIX_REBUILDS = 2;
+
+/**
+ * 换段的两种调用方约定（`SessionDeps.onSegmentReset(reason)`）：
+ *   · 传这个字串 = 普通压缩（bot-runtime 的消息链已换完段并登记，收到它不再重复重置）；
+ *   · 其他字串 = 不可控变更的原因（uncontrolled-change 的 detail）。
+ */
+export const COMPACT_SEGMENT_REASON = 'compact';
+
 export interface Turn {
     turn: number;
     turnId: string;
@@ -1778,7 +1794,11 @@ export class TurnEngine {
                     ? {}
                     : { force: true, budget: this.budgetWith({ keepTurns: forcedKeepTurns }) }),
             });
+            // 压缩 = 换段：必须**等换段落地**（重建 system + 登记 known-reset）再发请求。
+            // 以前只有 uncontrolled 才 await，轮首自动压缩靠异步事件链登记，和紧接着的发前预检
+            // 赛跑输了就被误判成 unexpected（2026-12-22 用户报「每次发消息黄色 1/5 一闪而过」）。
             if (uncontrolled !== null) await this.deps.onSegmentReset?.(uncontrolled);
+            else if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
             /*
              * 自动压缩压完要**和手动一样**让 bot 把状态找回来（2026-12-09 用户：
              * 「自动压缩也需要达到手工压缩的 0 轮不摘要的效果」）。
@@ -1867,6 +1887,8 @@ export class TurnEngine {
         const maxRetries = this.deps.maxRetries;
         /** 已经重试过几次（**不含**第一次尝试） */
         let retriesUsed = 0;
+        /** 发前预检未过的静默重建次数（不占重试预算、不广播 retry 事件） */
+        let prefixRebuilds = 0;
         const retryLog: TurnRetry[] = [];
         /** 上一次退避等了多少（测试里用 0 跳过真等；生产按 `MAX_BACKOFF_MS` 封顶） */
         const backoffBaseMs = this.deps.stallRetryBackoffMs;
@@ -1964,6 +1986,8 @@ export class TurnEngine {
                 finished = false;
                 finishReason = undefined;
                 let retry = false;
+                /** 这次重试前要等多久（预检重建 / 超窗 = 0；不依赖 retryLog，静默重建没有条目） */
+                let retryWaitMs = 0;
                 const systemContextNow = this.systemContextOf('request');
                 for await (const event of run({
                     bot: this.deps.bot,
@@ -1996,7 +2020,7 @@ export class TurnEngine {
                      */
                     onWatermark: async () => {
                         try {
-                            await this.compact({
+                            const compacted = await this.compact({
                                 turn: turn.turn,
                                 turnId: turn.turnId,
                                 force: true,
@@ -2004,6 +2028,8 @@ export class TurnEngine {
                                 reason: '轮内水位超线（context-guard 折不动 → 真压一次）',
                                 source: 'context-guard',
                             });
+                            // 压完先等换段落地再发下一步请求（否则预检按旧段比对会误判 unexpected）
+                            if (compacted !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
                         } catch {
                             // 静默：真发不出去的错会由本步的请求自己报
                         }
@@ -2118,7 +2144,14 @@ export class TurnEngine {
                         // 安全性：只有「本次尝试一个字都没发出去」才重发（超窗除外 —— 请求被拒了，
                         // 没有产出可重复）。已经吐过字还重发，时间线上会出现同一段话两遍。
                         const safeToResend = decision === undefined || decision.cause === 'overflow' || !attemptEmitted;
-                        let canGo = decision !== undefined && safeToResend && canRetry(retriesUsed, maxRetries);
+                        // prefix/break = 预检拦下、请求根本没发出去：内部换段重建，不占 5 次重试预算
+                        // （单独一份上限，重建完还破就别无限转圈）
+                        let canGo =
+                            decision !== undefined &&
+                            safeToResend &&
+                            (decision.cause === 'prefix'
+                                ? prefixRebuilds < MAX_PREFIX_REBUILDS
+                                : canRetry(retriesUsed, maxRetries));
                         if (canGo && decision?.cause === 'overflow') {
                             /**
                              * 超窗：**先压再决定**。压不动（上下文一点没变小）就不重试 ——
@@ -2143,6 +2176,8 @@ export class TurnEngine {
                                 watch.settle('compact');
                             }
                             canGo = compressed !== null && compressed.after.tokens < compressed.before.tokens;
+                            // 换段重建要先落地（登记 known-reset）再重发
+                            if (compressed !== null) await this.deps.onSegmentReset?.(COMPACT_SEGMENT_REASON);
                             if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
                                 this.appendSelfcheckNote(
                                     selfcheckInstruction(
@@ -2185,16 +2220,23 @@ export class TurnEngine {
                                 watch.settle('compact');
                             }
                             // 记换段：预检白名单看「上一条发出后登记的换段」—— 不记会再被拦一次
-                            this.deps.onSegmentReset?.(event.message);
+                            await this.deps.onSegmentReset?.(event.message);
                         }
                         if (canGo && decision !== undefined) {
                             retryCause = decision.cause;
-                            // 超窗 / 预检阻断不等：重发前不需要退避（不是上游的错）
-                            const delayMs =
-                                decision.cause === 'overflow' || decision.cause === 'prefix'
-                                    ? 0
-                                    : backoffMsOf(retriesUsed + 1, backoffBaseMs);
-                            noteRetry(decision, delayMs, Date.now());
+                            if (decision.cause === 'prefix') {
+                                // 预检拦截 = 请求根本没发出去：静默换段重建后重发，**不广播 retry 事件、
+                                // 不占重试预算**（2026-12-22 用户报黄色「1/5」一闪而过就是这里被当成重试）。
+                                prefixRebuilds += 1;
+                                retryWaitMs = 0;
+                            } else {
+                                // 超窗不等：重发前不需要退避（不是上游的错）
+                                retryWaitMs =
+                                    decision.cause === 'overflow'
+                                        ? 0
+                                        : backoffMsOf(retriesUsed + 1, backoffBaseMs);
+                                noteRetry(decision, retryWaitMs, Date.now());
+                            }
                             // 失败原文仍由 Projector 落成条目，但**这一条**要扣住 ——
                             // 一轮马上要重跑，人现在看到「本轮失败」是假的。
                             retry = true;
@@ -2266,9 +2308,8 @@ export class TurnEngine {
                 if (!retry) break;
                 // 重试前的那段等待：**超窗不等**（压完立刻重发），其余按退避
                 // （等待时长已经在 `noteRetry` 里广播给界面了，这里只是真等）。
-                const retryAt = retryLog[retryLog.length - 1];
-                if (retryAt !== undefined && retryAt.delayMs > 0) {
-                    await sleepUnlessAborted(retryAt.delayMs, abort.signal);
+                if (retryWaitMs > 0) {
+                    await sleepUnlessAborted(retryWaitMs, abort.signal);
                 }
                 // 重试不继承「上一把停摆」的事实：否则重试成功后这一轮还会被报成 `stalled`
                 stallFact = undefined;
@@ -2289,9 +2330,11 @@ export class TurnEngine {
                                 ? 'stall-retry'
                                 : 'retry',
                     text:
-                        last === undefined
-                            ? '重新发起这一轮'
-                            : `${last.reason}：已重新发起（第 ${String(last.attempt)}/${String(last.max)} 次）。`,
+                        retryCause === 'prefix'
+                            ? '缓存前缀预检未过：换段重建后重发（静默，不计重试）。'
+                            : last === undefined
+                              ? '重新发起这一轮'
+                              : `${last.reason}：已重新发起（第 ${String(last.attempt)}/${String(last.max)} 次）。`,
                 });
             }
         } catch (error) {
