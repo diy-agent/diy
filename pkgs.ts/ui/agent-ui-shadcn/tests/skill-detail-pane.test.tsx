@@ -26,6 +26,23 @@ describe('SkillDetailPane', () => {
         expect(html).toContain('Enter / Tab 插入');
     });
 
+    it('带搜索词命中区间时 name / desc 都高亮（u89）', () => {
+        const html = renderToStaticMarkup(
+            <SkillDetailPane
+                skill={{
+                    name: 'diy-spike',
+                    desc: '试探性开发（可选步骤）',
+                    source: 'global',
+                    path: '/x/SKILL.md',
+                }}
+                nameRanges={[[0, 2]]}
+                descRanges={[[0, 2]]}
+            />,
+        );
+        expect(html).toMatch(/<mark[^>]*>diy<\/mark>/);
+        expect(html).toMatch(/<mark[^>]*>试探性<\/mark>/);
+    });
+
     it('没有描述时给占位文案', () => {
         const html = renderToStaticMarkup(<SkillDetailPane skill={{ name: 'empty', desc: '' }} />);
         expect(html).toContain('这个技能没有写描述');

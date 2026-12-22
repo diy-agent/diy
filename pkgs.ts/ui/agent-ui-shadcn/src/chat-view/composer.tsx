@@ -90,6 +90,19 @@ export function skillCommand(name: string): string {
 export { searchSkills };
 
 /**
+ * slash 弹层高度（u88）：默认上半屏（50%），拖底边可调，拖完记 localStorage。
+ * 最小 160px；向下最多留 120px（别把整个屏幕吃满）。
+ */
+const SLASH_SHEET_HEIGHT_KEY = 'diy2:slash-sheet-height';
+export const SLASH_SHEET_MIN_HEIGHT = 160;
+const SLASH_SHEET_BOTTOM_GAP = 120;
+
+export function clampSlashSheetHeight(height: number, viewportHeight: number): number {
+    const max = Math.max(SLASH_SHEET_MIN_HEIGHT, viewportHeight - SLASH_SHEET_BOTTOM_GAP);
+    return Math.round(Math.min(max, Math.max(SLASH_SHEET_MIN_HEIGHT, height)));
+}
+
+/**
  * 技能详情卡（主从结构里的「详情」）。
  *
  * 2026-12-12 用户：「每个选择能否在 list 顶部再显示一个详细信息卡片，包括其所在目录
@@ -129,11 +142,23 @@ export function SkillDetailCard({ skill }: { skill: ChatSkill }): React.JSX.Elem
  * 与 SkillDetailCard 分开：那张是 `+` 菜单里跟列表挤在一起的小卡（固定高 h-30）；
  * 这张占满右栏（半屏高），描述区可以滚完整个 desc。
  */
-export function SkillDetailPane({ skill }: { skill: ChatSkill }): React.JSX.Element {
+export function SkillDetailPane({
+    skill,
+    nameRanges = [],
+    descRanges = [],
+}: {
+    skill: ChatSkill;
+    /** u89：搜索词命中区间（u87 的 searchSkillHits 给的）—— 右侧详情页也高亮 */
+    nameRanges?: readonly MatchRange[];
+    descRanges?: readonly MatchRange[];
+}): React.JSX.Element {
     return (
         <div className="flex h-full min-h-0 flex-col gap-2" data-skill-detail>
             <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
-                <span className="font-mono text-sm text-foreground">{skillCommand(skill.name).trim()}</span>
+                <span className="font-mono text-sm text-foreground">
+                    /skill:
+                    <HighlightedText text={skill.name} ranges={nameRanges} />
+                </span>
                 {skill.source !== undefined && skill.source !== '' && (
                     <span className="ml-auto shrink-0 text-xs text-muted-foreground">{skill.source}</span>
                 )}
@@ -142,7 +167,11 @@ export function SkillDetailPane({ skill }: { skill: ChatSkill }): React.JSX.Elem
                 <div className="shrink-0 break-all font-mono text-xs text-muted-foreground">{skill.path}</div>
             )}
             <p className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
-                {skill.desc !== '' ? skill.desc : '（这个技能没有写描述）'}
+                {skill.desc !== '' ? (
+                    <HighlightedText text={skill.desc} ranges={descRanges} />
+                ) : (
+                    '（这个技能没有写描述）'
+                )}
             </p>
             <div className="shrink-0 text-xs text-muted-foreground">Enter / Tab 插入 · ↑↓ 切换 · Esc 收起</div>
         </div>
@@ -403,6 +432,27 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      */
     const slashOpen = !menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
     /**
+     * 弹层高度（u88）：null = 默认 50%（上半屏）；拖底边改成 px，记 localStorage。
+     */
+    const [slashSheetHeight, setSlashSheetHeight] = React.useState<number | null>(() => {
+        if (typeof localStorage === 'undefined') return null;
+        try {
+            const raw = localStorage.getItem(SLASH_SHEET_HEIGHT_KEY);
+            const parsed = raw === null ? Number.NaN : Number(raw);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+        } catch {
+            return null;
+        }
+    });
+    React.useEffect(() => {
+        if (slashSheetHeight === null || typeof localStorage === 'undefined') return;
+        try {
+            localStorage.setItem(SLASH_SHEET_HEIGHT_KEY, String(slashSheetHeight));
+        } catch {
+            // 隐私模式写不了：高度只在本次会话有效
+        }
+    }, [slashSheetHeight]);
+    /**
      * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
      *
      * `block: 'nearest'`：只滚到「刚好可见」，不会把整段对话一起带下去；
@@ -416,10 +466,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     React.useEffect(() => {
         setSlashActive(0);
     }, [slashQuery]);
-    /** 当前高亮那条如果是技能就在上方给一张详情卡 */
-    const activeSlashSkill: ChatSkill | null = React.useMemo(() => {
+    /** 当前高亮那条（含命中区间）：右侧详情 + 搜索词高亮都用它 */
+    const activeSlashItem = React.useMemo(() => {
         const picked = slashItems[Math.min(slashActive, Math.max(0, slashItems.length - 1))];
-        return picked?.skill ?? null;
+        return picked ?? null;
     }, [slashItems, slashActive]);
     /**
      * 把一串命令放进输入框。
@@ -764,14 +814,20 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     />
                 )}
                 {slashOpen && (
-                    /* u86：占满上半屏 —— 从视口顶到 50vh、横向铺满；左右分栏：左列表 / 右详情 */
+                    /* u86：占满上半屏 —— 从视口顶到 50vh、横向铺满；u88 底边可拖调高度；左右分栏：左列表 / 右详情 */
                     <div
                         data-slash-sheet
                         role="dialog"
                         aria-label="slash 命令"
-                        className="fixed inset-x-0 top-0 z-50 h-1/2 border-b border-border bg-popover shadow-lg"
+                        className="fixed inset-x-0 top-0 z-50 flex flex-col bg-popover shadow-lg"
+                        style={{
+                            height:
+                                slashSheetHeight === null
+                                    ? '50%'
+                                    : `min(${String(Math.max(SLASH_SHEET_MIN_HEIGHT, slashSheetHeight))}px, calc(100vh - ${String(SLASH_SHEET_BOTTOM_GAP)}px))`,
+                        }}
                     >
-                        <div className="flex h-full min-h-0">
+                        <div className="flex min-h-0 flex-1">
                             <div className="w-80 shrink-0 overflow-y-auto border-r border-border py-1">
                                 <ul ref={slashListRef} role="listbox" className="min-w-full">
                                     {slashItems.map((item, index) => (
@@ -811,12 +867,54 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                 </ul>
                             </div>
                             <div className="min-w-0 flex-1 overflow-y-auto p-4">
-                                {activeSlashSkill !== null ? (
-                                    <SkillDetailPane skill={activeSlashSkill} />
+                                {activeSlashItem !== null ? (
+                                    <SkillDetailPane
+                                        skill={activeSlashItem.skill}
+                                        nameRanges={activeSlashItem.nameRanges}
+                                        descRanges={activeSlashItem.descRanges}
+                                    />
                                 ) : (
                                     <div className="text-xs text-muted-foreground">没有匹配的技能</div>
                                 )}
                             </div>
+                        </div>
+                        {/* u88：拖这条底边改弹层高度（弹层贴视口顶，clientY 就是高度）；↑↓ 也能调 */}
+                        <div
+                            data-slash-sheet-resize
+                            role="separator"
+                            aria-orientation="horizontal"
+                            aria-label="拖动调节高度"
+                            tabIndex={0}
+                            title="拖动调节高度（↑↓ 也可调）"
+                            onPointerDown={(event) => {
+                                event.preventDefault();
+                                event.currentTarget.setPointerCapture(event.pointerId);
+                            }}
+                            onPointerMove={(event) => {
+                                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                                setSlashSheetHeight(
+                                    clampSlashSheetHeight(event.clientY, window.innerHeight),
+                                );
+                            }}
+                            onPointerUp={(event) => {
+                                if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                                    event.currentTarget.releasePointerCapture(event.pointerId);
+                                }
+                            }}
+                            onKeyDown={(event) => {
+                                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                                event.preventDefault();
+                                const base = slashSheetHeight ?? window.innerHeight / 2;
+                                setSlashSheetHeight(
+                                    clampSlashSheetHeight(
+                                        base + (event.key === 'ArrowDown' ? 24 : -24),
+                                        window.innerHeight,
+                                    ),
+                                );
+                            }}
+                            className="flex h-2 shrink-0 cursor-row-resize touch-none items-center justify-center border-t border-border bg-muted/60 hover:bg-primary/15 focus-visible:bg-primary/15 focus-visible:outline-none"
+                        >
+                            <div className="h-0.5 w-8 rounded-full bg-muted-foreground/60" />
                         </div>
                     </div>
                 )}
