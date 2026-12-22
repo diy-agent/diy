@@ -7,8 +7,10 @@ import {
     dismissMention,
     filterMentionCandidates,
     mentionCandidatesOf,
+    mentionLabelOf,
     mentionQuery,
     moveActive,
+    refQuery,
 } from '../src/mention';
 import type { MentionCandidate } from '../src/mention';
 import type { Bot } from '../src/types';
@@ -102,5 +104,21 @@ describe('补全', () => {
         expect(moveActive(1, 1, 2)).toBe(0);
         expect(moveActive(0, -1, 2)).toBe(1);
         expect(moveActive(3, 1, 0)).toBe(0);
+    });
+});
+
+describe('u95 统一引用入口：refQuery / mentionLabelOf', () => {
+    it('refQuery：行首或空白后的 `#` 查询；URL / 紧贴字母的不算', () => {
+        expect(refQuery('#')).toBe('');
+        expect(refQuery('看 #R')).toBe('R');
+        expect(refQuery('x #B2 后面')).toBeNull();
+        expect(refQuery('a#b')).toBeNull();
+        expect(refQuery('#R3 ')).toBeNull();
+    });
+
+    it('mentionLabelOf：任务 #12、需求 #R3、批 #B2', () => {
+        expect(mentionLabelOf({ kind: 'task', name: '12', number: 12 })).toBe('#12');
+        expect(mentionLabelOf({ kind: 'requirement', name: '3', number: 3 })).toBe('#R3');
+        expect(mentionLabelOf({ kind: 'batch', name: '2', number: 2 })).toBe('#B2');
     });
 });

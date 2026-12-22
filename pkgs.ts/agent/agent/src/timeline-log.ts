@@ -13,7 +13,7 @@ import type { ModelMessage } from 'ai';
 import type { AttachmentRef } from '@diy-agent/attachment/types';
 import type { NotifyItem } from '@diy-agent/context/envelope';
 
-import type { ChatSkillRef, ChatMentionRef, Item } from '@diy-agent/protocol';
+import type { ChatSkillRef, ChatMentionRef, ChatRef, Item } from '@diy-agent/protocol';
 import { orderedByAppearance } from '@diy-agent/protocol';
 
 import { envelopeOf, renderParts, type EnvelopeParts } from './user-envelope';
@@ -54,6 +54,8 @@ export type TimelineEntry =
            * 也过给 UI 画 chip。
            */
           mentions?: readonly ChatMentionRef[];
+          /** 统一引用（u93）：`item.data.refs` 进信封 `chat[].refs` */
+          refs?: readonly ChatRef[];
           /**
            * 这条“发言”其实是一件**机器事件**（账本变更 / 写日志 / 压缩完成…）。
            *
@@ -81,6 +83,7 @@ export type TimelineEntryInput =
           attachments?: readonly AttachmentRef[];
           skills?: readonly ChatSkillRef[];
           mentions?: readonly ChatMentionRef[];
+          refs?: readonly ChatRef[];
           notify?: NotifyItem;
           origin?: EventOrigin;
           turn?: number;
@@ -148,6 +151,7 @@ export function entriesFromItems(items: readonly Item[]): TimelineEntry[] {
             ...(item.data.mentions === undefined || item.data.mentions.length === 0
                 ? {}
                 : { mentions: item.data.mentions }),
+            ...(item.data.refs === undefined || item.data.refs.length === 0 ? {} : { refs: item.data.refs }),
             ...(item.notify === undefined ? {} : { notify: item.notify }),
             ...(item.origin === undefined ? {} : { origin: item.origin }),
         } satisfies TimelineEntry;
@@ -204,6 +208,7 @@ export function envelopePartsOf(entry: TimelineEntry, selfId: string): EnvelopeP
                 notify: entry.notify,
                 origin: entry.origin,
                 mentions: entry.mentions,
+                refs: entry.refs,
             });
         case 'conclusion':
             // 自己的结论已经在 assistant 产出里，再塞一次就重复了

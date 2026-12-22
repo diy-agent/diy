@@ -83,6 +83,7 @@ export interface ChatViewPorts {
         text: string;
         skills?: TimelineEntry['skills'];
         mentions?: TimelineEntry['mentions'];
+        refs?: TimelineEntry['refs'];
     }>;
     /** 消息「看源码」（用户消息 / 跨 bot 消息）：返回发给模型的实际文本（信封 YAML）；不传 = 不画那颗按钮 */
     userMessageSource?: (entry: TimelineEntry) => string | undefined;

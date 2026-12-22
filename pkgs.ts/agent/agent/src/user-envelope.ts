@@ -17,7 +17,7 @@
 
 import { userEnvelope, type ChatItem, type NotifyItem } from '@diy-agent/context/envelope';
 
-import type { ChatMentionRef } from '@diy-agent/protocol';
+import type { ChatMentionRef, ChatRef } from '@diy-agent/protocol';
 
 import type { Author, EventOrigin } from './types';
 
@@ -45,6 +45,8 @@ export function chatItemOf(input: {
     origin?: EventOrigin | undefined;
     /** 正文里提及记号的结构化引用（u35 → u41 泛化）：进信封让模型直接读结构，不用猜符号 */
     mentions?: readonly ChatMentionRef[] | undefined;
+    /** 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/requirement/batch/skill/gh/path） */
+    refs?: readonly ChatRef[] | undefined;
 }): ChatItem {
     const chat = input.origin?.name ?? input.origin?.chatId ?? input.origin?.roomId;
     return {
@@ -52,6 +54,7 @@ export function chatItemOf(input: {
         text: input.text,
         ...(chat === undefined || chat === '' ? {} : { chat }),
         ...(input.mentions === undefined || input.mentions.length === 0 ? {} : { mentions: [...input.mentions] }),
+        ...(input.refs === undefined || input.refs.length === 0 ? {} : { refs: [...input.refs] }),
     };
 }
 
@@ -72,10 +75,19 @@ export function promptOf(input: {
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
     mentions?: readonly ChatMentionRef[] | undefined;
+    refs?: readonly ChatRef[] | undefined;
 }): string {
     if (input.notify !== undefined) return userEnvelope({ notify: [input.notify] });
     return userEnvelope({
-        chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin, mentions: input.mentions })],
+        chat: [
+            chatItemOf({
+                author: input.author,
+                text: input.text,
+                origin: input.origin,
+                mentions: input.mentions,
+                refs: input.refs,
+            }),
+        ],
     });
 }
 
@@ -86,10 +98,19 @@ export function envelopeOf(input: {
     notify?: NotifyItem | undefined;
     origin?: EventOrigin | undefined;
     mentions?: readonly ChatMentionRef[] | undefined;
+    refs?: readonly ChatRef[] | undefined;
 }): EnvelopeParts {
     if (input.notify !== undefined) return { notify: [input.notify] };
     return {
-        chat: [chatItemOf({ author: input.author, text: input.text, origin: input.origin, mentions: input.mentions })],
+        chat: [
+            chatItemOf({
+                author: input.author,
+                text: input.text,
+                origin: input.origin,
+                mentions: input.mentions,
+                refs: input.refs,
+            }),
+        ],
     };
 }
 

@@ -475,3 +475,23 @@ describe('老条目（信封之前）读时升级成信封（u222 c1）', () => 
         expect(resets3.filter((r) => r.detail === 'legacy-unwrap')).toHaveLength(0);
     });
 });
+
+describe('u93 统一引用 refs 进信封', () => {
+    it('chat[].refs 原样进 YAML；没给 refs 的省略该键（不写空数组）', () => {
+        const refs = [
+            {
+                type: 'requirement' as const,
+                id: 'u-1',
+                label: '#R3 统一引用',
+                number: 3,
+                requirement: '统一引用',
+                status: 'open',
+            },
+        ];
+        const text = promptOf({ text: '看 [#R3 统一引用](ref:requirement:u-1)', author: HUMAN, refs });
+        const parsed = load(text) as { chat: Array<{ refs?: unknown[] }> };
+        expect(parsed.chat[0]?.refs).toEqual(refs);
+        const plain = promptOf({ text: '没引用', author: HUMAN });
+        expect((load(plain) as { chat: Array<Record<string, unknown>> }).chat[0]?.refs).toBeUndefined();
+    });
+});

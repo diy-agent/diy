@@ -32,7 +32,7 @@ import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import { OnChangePlugin } from '@lexical/react/LexicalOnChangePlugin';
 import { PlainTextPlugin } from '@lexical/react/LexicalPlainTextPlugin';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
-import { mentionLinkOf, mentionLinkTokensOf, type MentionKind } from '@diy-agent/chat-core';
+import { isRefType, refLinkOf, refTokensOf, type RefType } from '@diy-agent/chat-core';
 import {
     $createParagraphNode,
     $createTextNode,
@@ -87,6 +87,20 @@ export class SkillChipNode extends TextNode {
         // 历史恢复 / 粘贴回来时按 chip 重建（不是普通文本），否则一次 undo 就丢了「整体删」
         return $createSkillChipNode(json.text);
     }
+
+    /**
+     * 序列化（u95）：写进正文的是统一引用链接 `[/skill:<名>](ref:skill:<名>)`；
+     * DOM 里仍显示节点自身的 `/skill:<名>`（`__text` 不变）。
+     */
+    getTextContent(): string {
+        const raw = super.getTextContent();
+        const name = /^\/skills?:([A-Za-z0-9_.-]+)$/.exec(raw)?.[1] ?? raw;
+        return refLinkOf('skill', name, raw);
+    }
+
+    getTextContentSize(): number {
+        return this.getTextContent().length;
+    }
 }
 
 /** 建一个 chip（`/skill:<名>`，不带尾空格 —— 空格是后一个普通文本节点） */
@@ -99,7 +113,7 @@ const MENTION_CHIP_CLASS = 'cn-mention-chip';
 
 /** DecoratorNode 序列化形状（文档状态存 kind/id/label；正文序列化由 getTextContent 给） */
 export type SerializedMentionChipNode = SerializedLexicalNode & {
-    kind: MentionKind;
+    kind: RefType;
     id: string;
     label: string;
 };
@@ -115,11 +129,11 @@ export type SerializedMentionChipNode = SerializedLexicalNode & {
  * 悬停卡片 / 点击导航由宿主（ChatViewComposer）通过 `[data-mention-kind]` 代理事件。
  */
 export class MentionChipNode extends DecoratorNode<React.ReactElement> {
-    __kind: MentionKind;
+    __kind: RefType;
     __id: string;
     __label: string;
 
-    constructor(kind: MentionKind, id: string, label: string, key?: string) {
+    constructor(kind: RefType, id: string, label: string, key?: string) {
         super(key);
         this.__kind = kind;
         this.__id = id;
@@ -134,7 +148,7 @@ export class MentionChipNode extends DecoratorNode<React.ReactElement> {
         return new MentionChipNode(node.__kind, node.__id, node.__label, node.__key);
     }
 
-    getKind(): MentionKind {
+    getKind(): RefType {
         return this.getLatest().__kind;
     }
 
@@ -161,7 +175,7 @@ export class MentionChipNode extends DecoratorNode<React.ReactElement> {
 
     /** 整段序列化 = markdown 提及记号（发出去存进消息正文的就是它） */
     getTextContent(): string {
-        return mentionLinkOf(this.getKind(), this.getId(), this.getLabel());
+        return refLinkOf(this.getKind(), this.getId(), this.getLabel());
     }
 
     getTextContentSize(): number {
@@ -193,7 +207,7 @@ export class MentionChipNode extends DecoratorNode<React.ReactElement> {
     }
 
     static importJSON(json: SerializedLexicalNode & { kind?: unknown; id?: unknown; label?: unknown }): MentionChipNode {
-        const kind: MentionKind = json.kind === 'project' ? 'project' : 'task';
+        const kind: RefType = typeof json.kind === 'string' && isRefType(json.kind) ? json.kind : 'task';
         const id = typeof json.id === 'string' ? json.id : '';
         const label = typeof json.label === 'string' ? json.label : id;
         return new MentionChipNode(kind, id, label);
@@ -201,7 +215,7 @@ export class MentionChipNode extends DecoratorNode<React.ReactElement> {
 }
 
 /** 建一个提及 chip（不带尾空格） */
-export function $createMentionChipNode(kind: MentionKind, id: string, label: string): MentionChipNode {
+export function $createMentionChipNode(kind: RefType, id: string, label: string): MentionChipNode {
     return new MentionChipNode(kind, id, label);
 }
 
@@ -210,7 +224,7 @@ export interface ComposerEditorHandle {
     /** 插一个技能标签（整块，退格一次删掉）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度 */
     insertSkill: (name: string, replaceTail: number) => void;
     /** 插一个提及 chip（`[显示](mention:<type>:<id>)`，整块）+ 尾空格；replaceTail = 先删掉末尾正在敲的 `@…` 查询长度 */
-    insertMention: (kind: MentionKind, id: string, label: string, replaceTail: number) => void;
+    insertMention: (kind: RefType, id: string, label: string, replaceTail: number) => void;
     /** 插纯文本（不是 chip 的命令；replaceTail = 先删掉末尾正在敲的 `/…` 查询长度） */
     insertText: (text: string, replaceTail: number) => void;
     /** 清空文档（命令选完后要把「敲 `/…` 的那串查询」抹掉，否则会剩下 `/` + chip 两块） */
@@ -271,7 +285,7 @@ function HandlePlugin({
                 });
                 editor.focus();
             },
-            insertMention: (kind: MentionKind, id: string, label: string, replaceTail: number) => {
+            insertMention: (kind: RefType, id: string, label: string, replaceTail: number) => {
                 editor.update(() => {
                     const root = $getRoot();
                     $stripTail(replaceTail);
@@ -322,12 +336,24 @@ function ValueSyncPlugin({ value }: { value: string }): null {
             const root = $getRoot();
             root.clear();
             const paragraph = $createParagraphNode();
-            // 恢复草稿时把 `[显示](mention:<type>:<id>)` 重建回 chip（不是整段当纯文本）
-            const tokens = mentionLinkTokensOf(value);
+            // 恢复草稿时把统一引用记号（`[显示](ref:<type>:<id>)` 与旧写法）重建回 chip（u95）
+            const tokens = refTokensOf(value);
             let cursor = 0;
             for (const token of tokens) {
+                const chip =
+                    token.type === 'skill' && token.id !== undefined
+                        ? $createSkillChipNode(`/skill:${token.id}`)
+                        : token.id !== undefined &&
+                            (token.type === 'task' ||
+                                token.type === 'project' ||
+                                token.type === 'global' ||
+                                token.type === 'requirement' ||
+                                token.type === 'batch')
+                          ? $createMentionChipNode(token.type, token.id, token.label)
+                          : undefined;
+                if (chip === undefined) continue;
                 if (token.index > cursor) paragraph.append($createTextNode(value.slice(cursor, token.index)));
-                paragraph.append($createMentionChipNode(token.kind, token.id, token.label));
+                paragraph.append(chip);
                 cursor = token.index + token.text.length;
             }
             if (cursor < value.length) paragraph.append($createTextNode(value.slice(cursor)));

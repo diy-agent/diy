@@ -9,10 +9,16 @@
 // 原先还有一层 React context 给 assistant-ui 的模板代码取值，那一面删掉后成了死件。
 
 import { mentionCandidatesOf, type MentionCandidate } from '@diy-agent/chat-core';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-import { useChats, useStore } from './store';
-import { entityMentionCandidatesOf } from './taskMentions';
+import { diy2, useChats, useStore } from './store';
+import {
+    batchMentionCandidatesOf,
+    entityMentionCandidatesOf,
+    requirementMentionCandidatesOf,
+    taskMentionCandidatesOf,
+} from './taskMentions';
+import { useRequirementBatches } from './useRequirementBatches';
 
 export { entityMentionCandidatesOf, mentionLabelOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from './taskMentions';
 
@@ -40,4 +46,45 @@ export function useRoomBotMentionCandidates(chatId: string): MentionCandidate[] 
 export function useTaskMentionCandidates(): MentionCandidate[] {
     const chats = useChats();
     return useMemo(() => entityMentionCandidatesOf(chats), [chats]);
+}
+
+/**
+ * `#` 引用候选（u95）：任务 + 需求 + 批。
+ * 需求 / 批按当前房间账本拉一份（批次跟着 `ledger.changed` 重拉；需求在 chatId 变化时重拉）。
+ */
+export function useRefCandidates(chatId: string): MentionCandidate[] {
+    const chats = useChats();
+    const { batches } = useRequirementBatches(chatId);
+    const [requirements, setRequirements] = useState<
+        Array<{ id: string; number: number; requirement: string; status?: string }>
+    >([]);
+    useEffect(() => {
+        let alive = true;
+        void diy2.requirements
+            .list(chatId)
+            .then((body) => {
+                if (alive) {
+                    setRequirements(
+                        (body.rows ?? []) as Array<{
+                            id: string;
+                            number: number;
+                            requirement: string;
+                            status?: string;
+                        }>,
+                    );
+                }
+            })
+            .catch(() => undefined);
+        return () => {
+            alive = false;
+        };
+    }, [chatId]);
+    return useMemo(
+        () => [
+            ...taskMentionCandidatesOf(chats),
+            ...requirementMentionCandidatesOf(requirements),
+            ...batchMentionCandidatesOf(batches),
+        ],
+        [chats, requirements, batches],
+    );
 }

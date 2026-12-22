@@ -20,10 +20,16 @@ export {
     mentionLinkTokensOf,
     mentionQuery,
     moveActive,
+    refQuery,
+    refLinkOf,
+    refTokensOf,
+    isRefType,
     stripMentionLinks,
     type MentionCandidate,
     type MentionKind,
     type MentionLinkToken,
+    type RefToken,
+    type RefType,
 } from './mention';
 export { MockChatClient, type MockOptions, type MockStep } from './mock';
 export { applyEvent, emptyState, fromSnapshot, type ConversationState, type TurnRetryState } from './reduce';

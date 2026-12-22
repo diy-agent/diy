@@ -39,6 +39,7 @@ import {
     stripMentionLinks,
     type ChatSkillRef,
     type ChatMentionRef,
+    type ChatRef,
     type CompactEstimate,
     type CompactNotice,
     type EventOrigin,
@@ -223,6 +224,8 @@ interface LoopCommandEntry {
     skills?: readonly ChatSkillRef[];
     /** 结构化任务提及（`@<n>`，u35）：起始命令原文里带的引用也照原样留痕 */
     mentions?: readonly ChatMentionRef[];
+    /** 统一引用（u93）：起始命令原文里带的引用也照原样留痕 */
+    refs?: readonly ChatRef[];
     origin?: EventOrigin;
     kind?: MessageKind;
     quietReason?: string;
@@ -1006,6 +1009,11 @@ export class BotRuntime {
          */
         mentions?: readonly ChatMentionRef[];
         /**
+         * 统一引用（u93）：`refTokensOf` 解析出的结构化引用（task/project/global/requirement/batch/skill/gh/path）——
+         * 存进 `item.data.refs`，并进模型 user 信封的 `chat[].refs`。
+         */
+        refs?: readonly ChatRef[];
+        /**
          * 这条是从别的房间转过来的（`post_message`）：记来源房间 + 来源条目。
          * 存成字段而不是正文前缀 —— 前缀会被模型当正文复述，界面也没法从文本里可靠拆出来做跳转。
          */
@@ -1043,6 +1051,7 @@ export class BotRuntime {
         const attachments = input.attachments ?? [];
         const skills = input.skills ?? [];
         const mentions = input.mentions ?? [];
+        const refs = input.refs ?? [];
         if (text === '' && attachments.length === 0 && skills.length === 0) {
             throw new Error('text or attachments required');
         }
@@ -1084,6 +1093,7 @@ export class BotRuntime {
                 ...(attachments.length === 0 ? {} : { attachments }),
                 ...(skills.length === 0 ? {} : { skills }),
                 ...(mentions.length === 0 ? {} : { mentions }),
+                ...(refs.length === 0 ? {} : { refs }),
                 ...(input.origin === undefined ? {} : { origin: input.origin }),
                 ...(input.kind === undefined ? {} : { kind: input.kind }),
                 quietReason: '已进入 Loop 模式（按消息起循环）',
@@ -1132,6 +1142,7 @@ export class BotRuntime {
                 ...(attachments.length === 0 ? {} : { attachments }),
                 ...(skills.length === 0 ? {} : { skills }),
                 ...(mentions.length === 0 ? {} : { mentions }),
+                ...(refs.length === 0 ? {} : { refs }),
             },
             ...(input.origin === undefined ? {} : { origin: input.origin }),
             // 机器事件跟着 item 走（2026-12-09）：读端将来要能从 items 重建 room_entries，
@@ -1153,6 +1164,8 @@ export class BotRuntime {
                 ...(skills.length === 0 ? {} : { skills }),
                 // 任务提及跟着条目走（u35）：模型信封 + UI 芯片都靠它
                 ...(mentions.length === 0 ? {} : { mentions }),
+                // 统一引用跟着条目走（u93）：模型信封 chat[].refs + UI chip 都靠它
+                ...(refs.length === 0 ? {} : { refs }),
                 // 投递 / 公共条目对得上的唯一钥匙：崩溃恢复要靠它问 session「你读过这句没有」
                 messageId: saved.id,
                 turn: turn.turn,
@@ -3534,6 +3547,7 @@ export class BotRuntime {
                 ...(entry.attachments === undefined ? {} : { attachments: entry.attachments }),
                 ...(entry.skills === undefined ? {} : { skills: entry.skills }),
                 ...(entry.mentions === undefined ? {} : { mentions: entry.mentions }),
+                ...(entry.refs === undefined ? {} : { refs: entry.refs }),
                 ...(entry.origin === undefined ? {} : { origin: entry.origin }),
                 ...(entry.kind === undefined ? {} : { kind: entry.kind }),
                 quiet: true,

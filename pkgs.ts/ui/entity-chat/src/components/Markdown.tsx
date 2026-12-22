@@ -18,8 +18,7 @@ import { normalizeFences } from '@diy-agent/agent-ui';
 import { normalizeUrls } from '../normalizeUrls';
 import { remarkCitations } from '../markdown/citationRefs';
 import { getFenceRenderer, type FenceAction } from '../extensions/fences';
-import { CiteChip, refTargetOf } from './CiteChip';
-import { MentionChip, TaskMentionChip } from './TaskMentionChip';
+import { RefChip, refFromHref } from './RefChip';
 import {
     CodeBlock,
     CodeBlockActions,
@@ -31,7 +30,6 @@ import {
     MediaZoom,
     useHighlightedCode,
 } from '@diy-agent/ui-shadcn';
-import { RequirementRefChip } from './RequirementRefChip';
 
 /**
  * 「这段 code 处在 <pre> 里」= 块级代码块。
@@ -136,6 +134,7 @@ export const Markdown = React.memo(function Markdown({
                 // 那样 chip 就永远拿不到 id。只给自定义 scheme 放行，其余照旧走默认变换（防 XSS）。
                 // 2026-12-10：`task:` / `gh:` / `path:` 是引用记号的 scheme（见 markdown/citationRefs.ts）。
                 urlTransform={(url) =>
+                    url.startsWith('ref:') ||
                     url.startsWith('requirement:') ||
                     url.startsWith('goal:') ||
                     url.startsWith('batch:') ||
@@ -156,36 +155,17 @@ export const Markdown = React.memo(function Markdown({
                     ol: ({ children }) => <ol className="my-1.5 list-decimal pl-5">{children}</ol>,
                     li: ({ children }) => <li className="my-0.5">{children}</li>,
                     a: ({ children, href }) => {
-                        // `[标题](requirement:ID)` —— 需求引用：渲染成 chip（悬停看状态/验收，点开跳过去）。
-                        // 仍然是**标准链接语法**，只是 scheme 自定义（见 components/RequirementRefChip.tsx 头注）。
-                        if (href !== undefined && href.startsWith('requirement:')) {
-                            return <RequirementRefChip requirementId={href.slice('requirement:'.length)} label={children} />;
-                        }
-                        // 提及记号：新 `[显示](mention:<type>:<id>)`（u41）或旧 `@1`（remarkCitations
-                        // 拆成 `mention:1`，2026-12-20 u34）
-                        if (href !== undefined && href.startsWith('mention:')) {
-                            const rest = href.slice('mention:'.length);
-                            const legacy = /^(\d+)$/.exec(rest);
-                            if (legacy !== null) return <TaskMentionChip number={Number(legacy[1])} label={children} />;
-                            const sep = rest.indexOf(':');
-                            if (sep > 0) {
-                                const kind = rest.slice(0, sep);
-                                if (kind === 'task' || kind === 'project') {
-                                    const raw = rest.slice(sep + 1);
-                                    let id = raw;
-                                    try {
-                                        id = decodeURIComponent(raw);
-                                    } catch {
-                                        /* 坏的编码：按原文当 id。 */
-                                    }
-                                    return <MentionChip kind={kind} id={id} label={children} />;
-                                }
-                            }
-                        }
-                        // `#23` / `PR #787` / `docs/x.md` —— 引用记号（remarkCitations 拆出来的）
-                        const target = refTargetOf(href);
-                        if (target !== undefined) {
-                            return <CiteChip target={target} label={children} />;
+                        // 统一引用（u94）：ref: 链接 / 旧 mention: / requirement: / remark 拆出的 scheme → 都走 RefChip
+                        const ref = refFromHref(href);
+                        if (ref !== undefined) {
+                            return (
+                                <RefChip
+                                    type={ref.type}
+                                    {...(ref.id === undefined ? {} : { id: ref.id })}
+                                    {...(ref.number === undefined ? {} : { number: ref.number })}
+                                    label={children}
+                                />
+                            );
                         }
                         // 颜色用语义变量（docs/standards/design.md §1），不写 sky-400 这类固定值。
                         return (

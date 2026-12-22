@@ -25,13 +25,15 @@ import {
 import { chatTitle, taskNumberOf, taskStatusOf } from '../model';
 import { actions, useChats } from '../store';
 
+type MentionKind = ChatMentionRef['kind'] | 'global';
+
 function MentionChipView({
     kind,
     id,
     label,
     mention,
 }: {
-    kind: ChatMentionRef['kind'];
+    kind: MentionKind;
     id: string;
     label?: React.ReactNode;
     mention?: ChatMentionRef | undefined;
@@ -52,7 +54,11 @@ function MentionChipView({
             ? `任务 ${displayTitle}`
             : `任务 #${number}${title === undefined || title === '' ? '' : ` ${title}`}`
         : `项目 ${title ?? id}`;
-    const description = isTask ? `${statusLabel} · 点击打开任务` : '项目 · 点击打开';
+    const description = isTask
+        ? `${statusLabel} · 点击打开任务`
+        : kind === 'global'
+          ? '全局 · 点击打开'
+          : '项目 · 点击打开';
     const open = (): void => {
         actions.select(id);
     };
@@ -77,7 +83,7 @@ export function MentionChip({
     label,
     mention,
 }: {
-    kind: ChatMentionRef['kind'];
+    kind: MentionKind;
     id: string;
     label?: React.ReactNode;
     mention?: ChatMentionRef | undefined;

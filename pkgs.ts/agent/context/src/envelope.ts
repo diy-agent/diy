@@ -147,6 +147,28 @@ export const ChatItemSchema = z
             .describe(
                 '正文里提及记号（`[显示](mention:<type>:<id>)`，旧 `@<n>` 仍兼容）的结构化引用——直接知道指哪个实体，不用猜符号；没带 = 这条消息没有提及',
             ),
+        refs: z
+            .array(
+                z.object({
+                    type: z
+                        .string()
+                        .describe('引用概念类型：task / project / global / requirement / batch / skill / gh / path'),
+                    id: z.string().describe('实体 id（skill = 技能名；gh = PR 号；path = 仓库相对路径）'),
+                    label: z.string().describe('显示快照（正文 `[显示]` 里那段）'),
+                    number: z.number().optional().describe('裸号（任务号 / 需求号 / 批号 / PR 号）'),
+                    title: z.string().optional().describe('名称快照（任务 / 项目 / global / 批）'),
+                    status: z.string().optional().describe('状态快照'),
+                    requirement: z.string().optional().describe('需求全文快照（type=requirement）'),
+                    desc: z.string().optional().describe('技能说明（type=skill）'),
+                    path: z.string().optional().describe('路径（skill 的 SKILL.md / type=path）'),
+                    content: z.string().optional().describe('技能正文（type=skill）'),
+                    source: z.string().optional().describe('技能原文（type=skill）'),
+                }),
+            )
+            .optional()
+            .describe(
+                '正文里统一引用记号（`[显示快照](ref:<type>:<id>)`，旧写法兼容）的结构化引用：直接知道指哪个实体；没带 = 这条消息没有引用',
+            ),
     })
     .describe('一条可见发言');
 

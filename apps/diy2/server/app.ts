@@ -145,7 +145,13 @@ import {
     runtimeSnapshotAge,
     startSnapshotRefresh,
 } from '@diy-agent/models-dev-snapshot';
-import { botPhaseOf, mentionLinkTokensOf, needsAttentionOutcome, taskMentionTokensOf } from '@diy-agent/protocol';
+import {
+    botPhaseOf,
+    mentionLinkTokensOf,
+    needsAttentionOutcome,
+    refTokensOf,
+    taskMentionTokensOf,
+} from '@diy-agent/protocol';
 import type {
     ActivityFrame,
     AskAnswer,
@@ -155,6 +161,7 @@ import type {
     BotRow,
     BotPhase,
     ChatMentionRef,
+    ChatRef,
     ChatSkillRef,
     Item,
     JobRunRow,
@@ -830,6 +837,133 @@ async function mentionTargetsOf(): Promise<MentionTargets> {
     return { tasks, projects };
 }
 
+/** 统一引用（u93）解析可用的实体快照 */
+export interface RefTargets {
+    readonly tasks: readonly { id: string; number: number; title: string; status: string }[];
+    readonly projects: readonly { id: string; name: string }[];
+    readonly globals: readonly { id: string; name: string }[];
+    readonly requirements: readonly { id: string; number: number; requirement: string; status: string }[];
+    readonly batches: readonly { id: string; title: string }[];
+    readonly skills: readonly ChatSkillRef[];
+}
+
+/**
+ * 正文里的全部引用记号（u93：`refTokensOf`）→ 统一的结构化引用 `ChatRef[]`。
+ * 认不出的实体（库里没有的 id / 号）不进结果——原文照旧，模型当普通文本看。
+ */
+export function parseChatRefs(text: string, targets: RefTargets): readonly ChatRef[] {
+    const out: ChatRef[] = [];
+    const seen = new Set<string>();
+    const push = (ref: ChatRef): void => {
+        const key = `${ref.type}:${ref.id}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(ref);
+    };
+    for (const token of refTokensOf(text)) {
+        if (token.type === 'task') {
+            const task =
+                token.id !== undefined
+                    ? targets.tasks.find((item) => item.id === token.id)
+                    : targets.tasks.find((item) => item.number === token.number);
+            if (task === undefined) continue;
+            push({
+                type: 'task',
+                id: task.id,
+                label: token.label,
+                number: task.number,
+                title: task.title,
+                status: task.status,
+            });
+            continue;
+        }
+        if (token.type === 'project') {
+            const project =
+                token.id === undefined
+                    ? undefined
+                    : targets.projects.find((item) => item.id === token.id);
+            if (project === undefined) continue;
+            push({ type: 'project', id: project.id, label: token.label, title: project.name });
+            continue;
+        }
+        if (token.type === 'global') {
+            const global = token.id === undefined ? undefined : targets.globals.find((item) => item.id === token.id);
+            if (global === undefined) continue;
+            push({ type: 'global', id: global.id, label: token.label, title: global.name });
+            continue;
+        }
+        if (token.type === 'requirement') {
+            const requirement =
+                token.id !== undefined
+                    ? targets.requirements.find((item) => item.id === token.id)
+                    : targets.requirements.find((item) => item.number === token.number);
+            if (requirement === undefined) continue;
+            push({
+                type: 'requirement',
+                id: requirement.id,
+                label: token.label,
+                number: requirement.number,
+                requirement: requirement.requirement,
+                status: requirement.status,
+            });
+            continue;
+        }
+        if (token.type === 'batch') {
+            const batch =
+                token.id !== undefined
+                    ? targets.batches.find((item) => item.id === token.id)
+                    : targets.batches.find((item) => item.id === String(token.number));
+            if (batch === undefined) continue;
+            const number = Number(batch.id);
+            push({
+                type: 'batch',
+                id: batch.id,
+                label: token.label,
+                ...(Number.isFinite(number) ? { number } : {}),
+                title: batch.title,
+            });
+            continue;
+        }
+        if (token.type === 'skill') {
+            const skill = token.id === undefined ? undefined : targets.skills.find((item) => item.name === token.id);
+            if (skill === undefined) continue;
+            push({
+                type: 'skill',
+                id: skill.name,
+                label: token.label,
+                ...(skill.desc === undefined ? {} : { desc: skill.desc }),
+                ...(skill.path === undefined ? {} : { path: skill.path }),
+                ...(skill.content === undefined ? {} : { content: skill.content }),
+                ...(skill.source === undefined ? {} : { source: skill.source }),
+            });
+            continue;
+        }
+        if (token.type === 'gh') {
+            if (token.id === undefined) continue;
+            push({ type: 'gh', id: token.id, label: token.label });
+            continue;
+        }
+        if (token.id === undefined) continue;
+        push({ type: 'path', id: token.id, label: token.label, path: token.id });
+    }
+    return out;
+}
+
+/** 统一引用解析的目标快照（tasks / projects / globals / 本房账本 / 本次调用技能的 catalog） */
+async function refTargetsOf(chatId: string, skills: readonly ChatSkillRef[]): Promise<RefTargets> {
+    const [tasks, projects, chats, requirements, batches] = await Promise.all([
+        store.listTasks(),
+        store.listProjects(),
+        store.listChats(),
+        store.listRequirements(chatId),
+        store.listBatches(chatId),
+    ]);
+    const globals = chats
+        .filter((chat) => chat.type === 'global')
+        .map((chat) => ({ id: chat.id, name: chatTitleOf(chat) }));
+    return { tasks, projects, globals, requirements, batches, skills };
+}
+
 /** 房间的工具默认目录（回退链在 `cwd.ts`，那里是纯函数、有单测） */
 async function cwdOf(spec: Chat): Promise<string | undefined> {
     const projectId = typeof spec.data['projectId'] === 'string' ? spec.data['projectId'] : '';
@@ -1179,10 +1313,12 @@ async function sendAsBot(input: {
         return { ok: false, error: '这条消息的来源 bot 已不在' };
     }
     const mentions = parseMentions(input.text, await mentionTargetsOf());
+    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, []));
     const item = await target.say({
         text: input.text,
         author: { id: bot.id, name: bot.name, color: bot.color, role: 'bot' },
         ...(mentions.length === 0 ? {} : { mentions }),
+        ...(refs.length === 0 ? {} : { refs }),
         // kind:'bot' —— 不许 steer 进对方的当前轮，也让人/模型看得出是另一个参与者
         kind: 'bot',
         origin: { chatId: fromChatId, botId: bot.id, name: chatTitleOf(source.spec) },
@@ -2987,6 +3123,8 @@ export async function createDiy2App(opts: {
                     );
                     // 正文里提及记号 → 结构化实体引用（u41；旧 `@<n>` 仍兼容）：存储 + 模型信封都带
                     const taskMentions = parseMentions(parsed.text, await mentionTargetsOf());
+                    // 统一引用（u93）：正文里的全部引用记号（含 `/skill:`）→ item.data.refs + 信封 chat[].refs
+                    const refs = parseChatRefs(input.text, await refTargetsOf(input.chatId, parsed.skills));
                     // 附件在 zod 层已验过形状；这里再走一遍真源校验（防“zod 宽了、ref 却不对”）
                     // —— 网络边界上是最后一道，宁可炸在发消息时，也不要存进 db 后才发现。
                     const attachments =
@@ -2997,10 +3135,12 @@ export async function createDiy2App(opts: {
                         throw new Error('text or attachments required');
                     }
                     // 挂载技能：失败要说出来（不静默丢掉用户要用的技能；挂上后正文随下一步 vars 增量去模型）
-                    for (const skill of parsed.skills) {
-                        const mounted = actor.mounts.mount(`skill:${skill.name}`);
+                    // u93：技能挂载从统一 refs（type=skill）触发，不再单独扫 parsed.skills
+                    for (const ref of refs) {
+                        if (ref.type !== 'skill') continue;
+                        const mounted = actor.mounts.mount(`skill:${ref.id}`);
                         if (!mounted.ok)
-                            throw new Error(`挂载技能失败：${skill.name} —— ${mounted.reason ?? '未知原因'}`, {
+                            throw new Error(`挂载技能失败：${ref.id} —— ${mounted.reason ?? '未知原因'}`, {
                                 cause: { code: 'chat/skill-mount-failed' },
                             });
                     }
@@ -3011,6 +3151,7 @@ export async function createDiy2App(opts: {
                         attachments,
                         ...(parsed.skills.length === 0 ? {} : { skills: parsed.skills }),
                         ...(taskMentions.length === 0 ? {} : { mentions: taskMentions }),
+                        ...(refs.length === 0 ? {} : { refs }),
                         awaitRecipients: false,
                         onDeliveryError: (error: unknown) => {
                             broadcast(input.chatId, {
