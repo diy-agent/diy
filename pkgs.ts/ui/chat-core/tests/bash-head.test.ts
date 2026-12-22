@@ -7,13 +7,7 @@ const SAMPLE = `---
 ok: true
 exit_code: 0
 duration_ms: 2978
-timeout_ms: 0
-timed_out: false
-killed: false
 truncated: false
-stdout_bytes: 125
-stderr_bytes: 0
-cwd: /Users/ccc/git/diy/diy
 ---
 hello
 world
@@ -24,7 +18,7 @@ describe('parseBashHead', () => {
         const view = parseBashHead(SAMPLE);
         expect(view).toBeDefined();
         expect(view?.fields.ok).toBe('true');
-        expect(view?.fields.cwd).toBe('/Users/ccc/git/diy/diy');
+        expect(view?.fields.exit_code).toBe('0');
         expect(view?.fields.duration_ms).toBe('2978');
         expect(view?.body).toBe('hello\nworld\n');
     });
@@ -38,9 +32,10 @@ describe('parseBashHead', () => {
         expect(parseBashHead('---\nok: true\n---\n')?.body).toBe('');
     });
 
-    it('引号形式的 cwd（含空格）还原成裸路径 —— 卡片上不带那对引号', () => {
-        const view = parseBashHead('---\nok: true\ncwd: "/Users/x/my dir"\n---\n');
-        expect(view?.fields.cwd).toBe('/Users/x/my dir');
+    it('引号形式的标量（含空格）还原成裸值 —— 卡片上不带那对引号', () => {
+        // 头里今天没有带空格的字段（cwd 已删，2026-12-22），但解析规则保留
+        const view = parseBashHead('---\nok: true\nsignal: "SIG KILL"\n---\n');
+        expect(view?.fields.signal).toBe('SIG KILL');
     });
 
     it('正文外置时只有预览开头：照样拆得出头，body 是截断后的那段', () => {
@@ -52,10 +47,11 @@ describe('parseBashHead', () => {
     });
 
     it('真值标记留着（卡片要把「超时 / 被杀 / 被截断」画成 chips）', () => {
-        const view = parseBashHead('---\nok: false\ntimed_out: true\nkilled: true\ntruncated: true\n---\n');
+        const view = parseBashHead('---\nok: false\ntimed_out: true\ntruncated: true\n---\n');
         expect(view?.fields.ok).toBe('false');
         expect(view?.fields.timed_out).toBe('true');
         expect(view?.fields.truncated).toBe('true');
+        expect(parseBashHead('---\nok: false\nkilled: true\n---\n')?.fields.killed).toBe('true');
     });
 });
 

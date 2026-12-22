@@ -14,7 +14,10 @@ import type { createOutputStore } from './output-store';
 let counter = 0;
 export const nextId = (prefix: string): string => `${prefix}-${++counter}`;
 
-/** 失败原因进库的上限：错误里常带整段 stack / 坏 JSON 原文，全存会把条目撑爆 */
+/**
+ * 失败原因进库的上限（**只给非 shell 工具**）：错误里常带整段 stack / 坏 JSON 原文，全存会把条目撑爆。
+ * shell（bash / pwsh）的失败跟成功同形（YAML 头 + 正文）：不压平、不截 600，走同一条 result / 外置通道。
+ */
 const TOOL_ERROR_MAX_CHARS = 600;
 
 /** 压成一行再按码点截断（不切断 emoji / 生僻字；超了标 `…`） */
@@ -395,20 +398,24 @@ export class Projector {
                 const current = this.items.get(id);
                 if (current === undefined || current.type !== 'tool') return [];
                 const failed = event.error !== undefined;
-                // 结果正文超阈值 → 落库外，条目只留引用 + 头尾预览（2026-11-28）。
-                // 只在成功、且原文是**字符串**时外置：结构化结果（图片 / 对象）本来就小，搬走只会更麻烦。
-                const offloaded =
-                    !failed &&
-                    typeof event.result === 'string' &&
-                    this.meta.output !== undefined &&
-                    this.meta.chatId !== undefined
-                        ? this.meta.output.put(this.meta.chatId, Date.now(), event.toolCallId, event.result)
-                        : undefined;
                 // 卡上那行要「cwd: 意图 305ms」：耗时只有落库这一刻拿得到（外置预览到前端会截短）。
                 // 只对 shell 认：别的工具的结果里恰好有 `duration_ms:` 不该被当成执行耗时
                 const shellRun = event.name === 'bash' || event.name === 'pwsh';
-                const durationMs = shellRun ? bashNumberField(event.result, 'duration_ms') : undefined;
-                const exitCode = shellRun ? bashNumberField(event.result, 'exit_code') : undefined;
+                // shell 的失败文本就是「YAML 头 + 正文」（`event.error`）：与成功同一条 result 通道
+                const shellFailure = failed && shellRun;
+                const body = shellFailure ? (event.error ?? '') : event.result;
+                // 结果正文超阈值 → 落库外，条目只留引用 + 头尾预览（2026-11-28）。
+                // 只在原文是**字符串**时外置：结构化结果（图片 / 对象）本来就小，搬走只会更麻烦。
+                // shell 失败与成功同形，照样外置（长文本可回取全文）。
+                const offloaded =
+                    (failed && !shellRun) ||
+                    typeof body !== 'string' ||
+                    this.meta.output === undefined ||
+                    this.meta.chatId === undefined
+                        ? undefined
+                        : this.meta.output.put(this.meta.chatId, Date.now(), event.toolCallId, body);
+                const durationMs = shellRun ? bashNumberField(body, 'duration_ms') : undefined;
+                const exitCode = shellRun ? bashNumberField(body, 'exit_code') : undefined;
                 const next: Item = {
                     ...current,
                     seq,
@@ -416,14 +423,16 @@ export class Projector {
                     data: {
                         name: event.name,
                         args: current.data.args,
-                        // 失败时**不留** result：坏入参解析失败时它本来就是空的，
-                        // 留个空壳只会让人以为「跑过了、没输出」
-                        ...(failed || offloaded !== undefined ? {} : { result: event.result }),
+                        // 失败的非 shell 工具**不留** result：坏入参解析失败时它本来就是空的，
+                        // 留个空壳只会让人以为「跑过了、没输出」；shell 失败与成功同形（见上）
+                        ...((failed && !shellRun) || offloaded !== undefined ? {} : { result: body }),
                         ...(offloaded === undefined ? {} : { output: offloaded }),
                         state: failed ? 'error' : 'ok',
                         ...(durationMs === undefined ? {} : { durationMs }),
                         ...(exitCode === undefined ? {} : { exitCode }),
-                        ...(failed ? { error: { message: clipError(event.error ?? '') } } : {}),
+                        // shell 失败不写 error.message（头里已解析成 durationMs / exitCode，正文在 result）；
+                        // 其余工具的失败原因仍压成一行短文案
+                        ...(failed && !shellRun ? { error: { message: clipError(event.error ?? '') } } : {}),
                         // 工具产出的附件 ref（read_image 看过的图）：只存 ref，UI 据此画出来
                         ...(failed || event.attachments === undefined || event.attachments.length === 0
                             ? {}

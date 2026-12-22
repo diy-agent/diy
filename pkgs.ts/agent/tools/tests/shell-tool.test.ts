@@ -34,13 +34,26 @@ describe('makeShellTool（搬包后的工具语义，##515）', () => {
         expect(out).toContain('ok: true');
     });
 
-    it('② 失败必须抛（不能 return 成正常结果）', async () => {
+    it('② 失败必须抛，且抛出的文本就是「YAML 头 + 正文」（不带 Error: 前缀）', async () => {
         const tool = makeShellTool(FALLBACK_SHELL, {
             cwd: process.cwd(),
             limits: { bashTimeoutMs: 5_000 },
         }) as unknown as Executable;
 
-        await expect(tool.execute({ command: 'echo boom >&2; exit 4', cwd: process.cwd() })).rejects.toThrow(/boom/);
+        const err = await tool.execute({ command: 'echo boom >&2; exit 4', cwd: process.cwd() }).then(
+            () => undefined,
+            (e: unknown) => e,
+        );
+        expect(err).toBeDefined();
+        // SDK 取模型文本走 error.toString()：必须是头开头的同一份（否则模型/UI 都 parse 不出头）
+        const shown = String(err);
+        expect(shown.startsWith('---\n')).toBe(true);
+        expect(shown).toContain('ok: false');
+        expect(shown).toContain('exit_code: 4');
+        expect(shown).toContain('boom');
+        expect(shown).not.toContain('Error: ');
+        // 完整原文另存（ops / UI 用）
+        expect((err as { toolResultText?: string }).toolResultText).toBe(shown);
     });
 
     it('③ 没有 background 能力：schema 不含 background，描述里也不提', () => {
@@ -156,14 +169,14 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         expect(out).toContain('[工作目录必填]');
     });
 
-    it('给了 cwd：命令就在那个目录里跑，结果头里的 cwd 是它', async () => {
+    it('给了 cwd：命令就在那个目录里跑（头里不再写 cwd —— 2026-12-22）', async () => {
         const tool = makeShellTool(FALLBACK_SHELL, {
             cwd: process.cwd(),
             limits: { bashTimeoutMs: 5_000 },
         }) as unknown as Executable;
 
         const out = String(await tool.execute({ command: 'pwd', cwd: '/tmp' }));
-        expect(out).toContain('cwd: /tmp');
+        expect(out).not.toContain('cwd:');
         // macOS 的 /tmp 是 /private/tmp 的符号链接：pwd 可能给任一个，两种都认
         expect(out).toMatch(/(^|\n)(\/tmp|\/private\/tmp)\s*$/m);
     });
@@ -177,7 +190,8 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
         }) as unknown as Executable;
 
         const out = String(await tool.execute({ command: 'pwd', cwd: 'sub' }));
-        expect(out).toContain(`cwd: ${join(base, 'sub')}`);
+        // pwd 吐的是物理路径（macOS 的 /var → /private/var）：以 /sub 结尾即可
+        expect(out).toMatch(/\/sub\s*$/m);
         rmSync(base, { recursive: true, force: true });
     });
 
@@ -192,7 +206,7 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
 
         // 参数给的是房间目录（很多人就是填个常量），真正想去的是命令里的 sub
         const out = String(await tool.execute({ command: `cd ${sub} && pwd`, cwd: base }));
-        expect(out).toContain(`cwd: ${sub}`);
+        expect(out).toContain(realpathSync(sub));
         // pwd 吐的是物理路径（macOS 的 /var → /private/var），两种都认
         expect(out).toContain(realpathSync(sub) + '\n');
         rmSync(base, { recursive: true, force: true });
@@ -253,15 +267,15 @@ describe('`cwd` 参数（2026-12-08 加；2026-12-12 收成必填）', () => {
     });
 });
 
-describe('投递层：先截断、再瘦身（2026-12-12 review）', () => {
-    it('宿主收到的是完整头（落盘原文不许少字段）；发给模型的那份已瘦身', async () => {
+describe('投递层：成功与失败走同一条流水线（截断落盘、同一份头）', () => {
+    it('成功：宿主截断后的那一份就是发给模型的那一份（不再另做瘦身）', async () => {
         const seen: string[] = [];
         const tool = makeShellTool(FALLBACK_SHELL, {
             cwd: process.cwd(),
             limits: { bashTimeoutMs: 5_000 },
             toModelOutput: (text) => {
                 seen.push(text);
-                return text;
+                return `${text}\n[已截断]`;
             },
         }) as unknown as Executable & {
             toModelOutput: (input: { toolCallId: string; output: unknown }) => Promise<{ value: string }>;
@@ -270,15 +284,38 @@ describe('投递层：先截断、再瘦身（2026-12-12 review）', () => {
         const full = await tool.execute({ command: 'echo hi', cwd: process.cwd(), description: '打招呼' });
         const { value } = await tool.toModelOutput({ toolCallId: 't1', output: full });
 
-        // 顺序：宿主先拿到**完整**头（它落盘的「原文可 read 回取」就是这一份）
         expect(seen).toHaveLength(1);
         expect(seen[0]).toContain('duration_ms');
-        expect(seen[0]).toContain('stdout_bytes');
-        // 模型那一份：删掉了耗时 / 字节数，留下的照样够判断怎么结束的
-        expect(value).not.toContain('duration_ms');
-        expect(value).not.toContain('stdout_bytes');
-        expect(value).toContain('ok: true');
-        expect(value).toContain('cwd: ');
-        expect(value).toContain('hi');
+        expect(seen[0]).toContain('ok: true');
+        expect(seen[0]).not.toContain('cwd');
+        expect(value.endsWith('[已截断]')).toBe(true);
+        expect(value).toContain('duration_ms');
+    });
+
+    it('失败：也过宿主截断；模型看截断版，toolResultText 留完整原文', async () => {
+        const seen: string[] = [];
+        const tool = makeShellTool(FALLBACK_SHELL, {
+            cwd: process.cwd(),
+            limits: { bashTimeoutMs: 5_000 },
+            toModelOutput: (text) => {
+                seen.push(text);
+                return `${text}\n[已截断]`;
+            },
+        }) as unknown as Executable;
+
+        const err = await tool
+            .execute({ command: 'echo boom >&2; exit 4', cwd: process.cwd() }, { toolCallId: 'c9' })
+            .then(
+                () => undefined,
+                (e: unknown) => e,
+            );
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toContain('exit_code: 4');
+        const shown = String(err);
+        expect(shown.startsWith('---\n')).toBe(true);
+        expect(shown.endsWith('[已截断]')).toBe(true);
+        const full = (err as { toolResultText?: string }).toolResultText ?? '';
+        expect(full.endsWith('[已截断]')).toBe(false);
+        expect(full).toContain('boom');
     });
 });
