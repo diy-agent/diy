@@ -1115,7 +1115,11 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 case 'tool-error': {
                     const failedId = (part as { toolCallId?: string }).toolCallId;
                     const failedName = (part as { toolName?: string }).toolName ?? 'tool';
-                    const failedText = String((part as { error?: unknown }).error ?? 'tool error');
+                    const rawError = (part as { error?: unknown }).error;
+                    // shell 的失败带着**完整原文**（`ShellFailure.toolResultText`）：SDK 给模型的那份是
+                    // 截断版（`toString()`），ops / UI 存的应该是完整原文（与成功同一条 result 通道）。
+                    const fullText = (rawError as { toolResultText?: unknown } | null | undefined)?.toolResultText;
+                    const failedText = typeof fullText === 'string' ? fullText : String(rawError ?? 'tool error');
                     /*
                      * 入参没过校验的调用**根本不会触发 `onToolExecutionStart`**（`execute` 没跑），
                      * 所以瀑布图 / 执行日志里一条痕迹都没有 —— 而它确实是一次失败（2026-12-13 用户：

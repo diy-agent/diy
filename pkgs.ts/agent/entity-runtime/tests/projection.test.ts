@@ -154,7 +154,35 @@ describe('Projector', () => {
         expect(message.endsWith('…')).toBe(true);
     });
 
-    it('run.failed：所有还在 streaming 的条目（含工具）都收尾', async () => {
+    it('shell 失败：与成功同形（留 result、头不压平、不截 600），并解析出耗时 / 退出码', () => {
+        const failedText =
+            '---\nok: false\nexit_code: 2\nduration_ms: 123\ntruncated: false\n---\nTraceback (most recent call last):\n  line 1\n  line 2\n';
+        const items = run([
+            { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
+            {
+                seq: 2,
+                type: 'tool.started',
+                turnId: 't1',
+                toolCallId: 'c1',
+                name: 'bash',
+                args: { command: 'false', cwd: '/tmp' },
+            },
+            { seq: 3, type: 'tool.completed', turnId: 't1', toolCallId: 'c1', name: 'bash', error: failedText },
+        ]);
+        const tool = items.find((item) => item.type === 'tool');
+        expect(tool?.status).toBe('failed');
+        expect(tool?.data).toMatchObject({ state: 'error' });
+        const data = tool?.data as
+            | { result?: string; error?: unknown; durationMs?: number; exitCode?: number }
+            | undefined;
+        // 不压平、不截断：原文逐字存进 result；失败不再走 error.message
+        expect(data?.result).toBe(failedText);
+        expect(data?.error).toBeUndefined();
+        expect(data?.durationMs).toBe(123);
+        expect(data?.exitCode).toBe(2);
+    });
+
+    it('run.failed：所有还在 streaming 的条目（含工具）都收尾', () => {
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             { seq: 2, type: 'text.delta', messageId: 'm1', delta: '先看下文件' },
@@ -227,8 +255,8 @@ describe('Projector', () => {
     });
     // 卡上那一行要「cwd: 意图 305ms」（2026-12-13 用户）。耗时只有落库这一刻拿得到：
     // 外置输出的 preview 到客户端会截短，前端 parse 不出来（实测 19/19 条失败）。
-    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', async () => {
-        const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntimed_out: false\n---\nhello\n';
+    it('bash 结果头里的耗时 / 退出码落成 durationMs 与 exitCode（非 bash 不落）', () => {
+        const head = '---\nok: false\nexit_code: 1\nduration_ms: 305\ntruncated: false\n---\nhello\n';
         const items = run([
             { seq: 1, type: 'run.started', turnId: 't1', messageId: 'm1' },
             {

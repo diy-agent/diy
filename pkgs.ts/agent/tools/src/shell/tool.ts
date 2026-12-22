@@ -18,7 +18,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { renderFieldDocs } from '@diy-agent/context/schema/schema-doc';
 import { foldCdPrefix } from './cd-prefix.js';
-import { BASH_RESULT_HEAD_SCHEMA, renderBashHead, slimBashHead } from './result.js';
+import { BASH_RESULT_HEAD_SCHEMA, renderBashHead } from './result.js';
 import { runBash, type BashControl, type ShellLimits, type ShellRuntime } from './run.js';
 import type { ShellSpec } from './spec.js';
 
@@ -171,13 +171,26 @@ function defaultEffectiveArgs(raw: {
 }
 
 /**
- * 头字段说明后面那句「你看到的那份更短」：`slimBashHead` 只作用于投递层，
- * 说明书里 `renderFieldDocs` 列的是**完整头**的全部字段 ——
- * 不点明这层差，等于告诉模型几个它永远收不到的键（2026-12-12 review 抓到）。
+ * shell 失败时抛出的错误。
+ *
+ * 为什么不是普通 `Error`：SDK 取错误文本走 `getErrorMessage` → `error.toString()`，普通 Error 会
+ * 多一个 `Error: ` 前缀（头就不是第 0 行了，`parseBashHead` 认不出来）。
+ *   · `toString()` = **给模型看的那一份**（已经过投递截断，与成功同形）；
+ *   · `toolResultText` = **完整原文**（agent.ts 取它当 `event.error`，ops / UI 与成功同一条 result 通道存）。
  */
-const SLIM_HEAD_NOTE =
-    '（注意：**发给你的这一份头更短** —— `duration_ms` / `timeout_ms` / `stdout_bytes` / `stderr_bytes` 已省略，' +
-    '`timed_out: false` / `killed: false` 也不出现，缺席即正常；这些事实在界面卡片上。判断怎么结束的看 `ok` / `exit_code` / `timed_out` / `killed` / `truncated`。）';
+export class ShellFailure extends Error {
+    readonly toolResultText: string;
+    private readonly shown: string;
+    constructor(shown: string, full: string) {
+        super(shown);
+        this.name = 'ShellFailure';
+        this.shown = shown;
+        this.toolResultText = full;
+    }
+    override toString(): string {
+        return this.shown;
+    }
+}
 
 /**
  * 造一个 shell 工具（`bash` 或 `pwsh`，由 `spec.kind` 定）。
@@ -212,7 +225,6 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   '· `{"description": "跑工具包单测", "command": "npx vitest run", "cwd": "/abs/path/pkgs.ts/agent/tools"}` —— 换目录就换 `cwd`，**不写** `cd /abs/… && npx vitest run`。',
                   '结果 = YAML 头 + 正文原文（正文逐字不动）。头的字段：',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
-                  SLIM_HEAD_NOTE,
               ]
             : [
                   '**何时用**：要跑命令（构建 / 测试 / git / 搜索 / 起服务）时用。',
@@ -232,7 +244,6 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                   'stdin 已接 /dev/null：`Read-Host` / 无参命令会立刻拿到 EOF，不会挂住等输入。',
                   '后台（`background: true`）起的是服务时：本轮回复必须给全地址（带端口）+ 用途 + 怎么停 —— 只说「已启动」等于没说。',
                   ...renderFieldDocs(BASH_RESULT_HEAD_SCHEMA, '#   '),
-                  SLIM_HEAD_NOTE,
               ]
         ).join('\n'),
         inputSchema: z.object({
@@ -279,13 +290,10 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
         // 仍是全文（落进 ops 的原文永不动）。截断实现归宿主（见 services/tool-output.ts）。
         toModelOutput: async ({ toolCallId, output }) => {
             const text = String(output);
-            // 顺序要紧：**先交宿主截断，再瘦身**。
-            // 反过来（先瘦身）会让宿主落盘的「原文」变成被删过字段的那一份 ——
-            // `capToolOutput` 存下的就是它收到的 `text`，`read` 回取原始输出的人会少 4 个字段。
-            // 两件事都只改「发给模型的那一份」：`execute` 的返回值、落 ops 的原文仍是完整头
-            // （界面卡片靠它画耗时 / 字节数）。
+            // 截断只改「发给模型的那一份」：`execute` 的返回值、落 ops 的原文仍是完整文本。
+            // （头已经没有模型用不上的字段，不再另做瘦身。）
             const value = host.toModelOutput === undefined ? text : await host.toModelOutput(text, toolCallId);
-            return { type: 'text' as const, value: slimBashHead(value) };
+            return { type: 'text' as const, value };
         },
         execute: async ({ command, timeout, background, cwd: rawCwd }, opts) => {
             const execOpts = opts as { abortSignal?: AbortSignal; toolCallId?: string } | undefined;
@@ -310,13 +318,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                     renderBashHead({
                         ok: false,
                         duration_ms: 0,
-                        timeout_ms: 0,
-                        timed_out: false,
-                        killed: false,
                         truncated: false,
-                        stdout_bytes: 0,
-                        stderr_bytes: 0,
-                        cwd,
                     }) +
                     `[工作目录必填] 这次调用没给 \`cwd\`，命令未执行（本房间目录 = ${cwd}）。\n` +
                     `每条命令都要写明 cwd：本目录就给 \`${cwd}\`，别的目录给绝对路径或 \`~/…\`。`
@@ -339,13 +341,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                         renderBashHead({
                             ok: false,
                             duration_ms: 0,
-                            timeout_ms: 0,
-                            timed_out: false,
-                            killed: false,
                             truncated: false,
-                            stdout_bytes: 0,
-                            stderr_bytes: 0,
-                            cwd: dir,
                         }) +
                         `[工作目录不可用] ${dir}：${problem}。\n` +
                         `（这条 cwd 按房间目录 ${cwd} 解析；要给绝对路径或用 ~/…）`
@@ -362,13 +358,7 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
                     renderBashHead({
                         ok: false,
                         duration_ms: 0,
-                        timeout_ms: 0,
-                        timed_out: false,
-                        killed: false,
                         truncated: false,
-                        stdout_bytes: 0,
-                        stderr_bytes: 0,
-                        cwd: dir,
                     }) + `[已拦截] ${verdict.reason}`
                 );
             }
@@ -444,9 +434,17 @@ export function makeShellTool(spec: ShellSpec, host: ShellToolHost) {
             // **抛，不 return**（##353，与 read 的 ##329 同口径）：catch-and-return 的字符串是
             // **正常工具结果** → SDK 走 tool-result 分支 → patch status:"done" → UI 画 ✓（就是
             // 「✓ + Command failed」那种自相矛盾）；抛出 → SDK 发 tool-error → status:"error"
-            // → ✗ 且恒展开。失败文案随 error.message 落进 ops —— 模型侧照旧看得到（它要靠
-            // 退出码/诊断改命令）。判据（① 非零退出 + 有错误输出 · ③ spawn/IO 失败）全在 runBash 头注。
-            if (run.failed) throw new Error(run.text);
+            // → ✗ 且恒展开。
+            // 2026-12-22：失败与成功**走同一条投递流水线**（同一份 YAML 头 + 同一套截断落盘）——
+            // 模型看到的是截断后的那一份（ShellFailure.toString），ops/UI 拿的是完整原文
+            // （ShellFailure.toolResultText）；抛的就是这个错误而不是裸 `run.text`。
+            if (run.failed) {
+                const value =
+                    host.toModelOutput === undefined
+                        ? run.text
+                        : await host.toModelOutput(run.text, execOpts?.toolCallId ?? '');
+                throw new ShellFailure(value, run.text);
+            }
             return run.text;
         },
     });

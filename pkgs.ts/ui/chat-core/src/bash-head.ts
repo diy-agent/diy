@@ -1,8 +1,10 @@
 // @diy-agent/chat-core/src/bash-head.ts — 拆「YAML 头 + 正文」（纯函数，无 IO）
 //
 // 与 `@diy-agent/tools/src/shell/result.ts::renderBashHead` 对称：那边写、这边读。
-// 为什么 UI 要拆：完整头里的事实（耗时 / 字节数 / 退出码）不该在正文块里再占 10 行，
+// 为什么 UI 要拆：头里的事实（执行时长 / 退出码 / 异常位）不该在正文块里再占几行，
 // 而是变成卡片上的一行 chips（2026-12-12 用户：「这些…剩下的在 bash 卡上体现」）。
+// 字段口径 2026-12-22：ok / exit_code / duration_ms / truncated 常驻，
+// timed_out / killed / signal 只在 true / 有值时出现（cwd 已删）。
 
 /** 头里的字段（字符串原样；数值调用方自己转）+ 头之后的正文 */
 export interface BashHeadView {
@@ -12,8 +14,8 @@ export interface BashHeadView {
 }
 
 /**
- * YAML 标量 → 字符串：`renderBashHead` 对含空格 / 引号的 cwd 会写成 JSON 引号形式
- * （`cwd: "/Users/x/my dir"`），卡片上不该带着那对引号。
+ * YAML 标量 → 字符串：`renderBashHead` 对含空格 / 引号的值写成 JSON 引号形式
+ * （如 `signal: "SIG KILL"`），卡片上不该带着那对引号。
  */
 function unquoteYaml(v: string): string {
     if (v.length < 2 || !v.startsWith('"') || !v.endsWith('"')) return v;

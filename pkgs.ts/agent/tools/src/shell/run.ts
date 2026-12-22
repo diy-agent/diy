@@ -141,8 +141,8 @@ function fmtTimeout(ms: number): string {
  *   ① **命令级非零退出**（`err.code` 是数字 ⇒ 命令确实跑起来了）：
  *        · **有错误输出**（stderr 非空）⇒ **失败**（`failed: true`：命令报了错，✗ 且恒展开）；
  *        · **无错误输出** ⇒ **数据**（`grep`/`fd`/`rg`/`test` 未命中 = 退出 1 且静默 —— 这不是
- *          "失败"，是"没查到"；模型仍靠 `[退出码 N]` 改命令 ⇒ 保持 ✓）。
- *        · 正文一律 `[退出码 N]` + 输出，**不再兜底塞 `err.message`**：`Command failed: /bin/bash -c …`
+ *          "失败"，是"没查到"；模型仍靠头里的 `exit_code` 改命令 ⇒ 保持 ✓）。
+ *        · 正文就是输出本身（退出码只在头里，2026-12-22），**不兜底塞 `err.message`**：`Command failed: /bin/bash -c …`
  *          正是「✓ + Command failed」自相矛盾的来源（无输出时把 Node 的报错文案当成了命令输出）。
  *   ② **超时 / 取消**（`err.killed` / AbortError）⇒ 当数据（**保持现状**，见 ##332 ②）——
  *      **取消另有"真杀"这一半（##375）**：AbortError 只保证**直接子进程**（`/bin/bash`）被 kill，
@@ -183,19 +183,13 @@ export function runBash(
         /** 本次生效的超时：0 = 不设（`setTimeout(0)` 会立刻开火，故 0 必须跳过而不是照传） */
         const effectiveTimeoutMs = timeoutMs === undefined ? limits.bashTimeoutMs : Math.max(0, Math.floor(timeoutMs));
         if (signal?.aborted) {
-            // 还没起进程就取消了：头照给（字段齐全），耗时 / 字节都是 0
+            // 还没起进程就取消了：头照给（常驻字段齐全）
             resolve({
                 text:
                     renderBashHead({
                         ok: false,
                         duration_ms: 0,
-                        timeout_ms: effectiveTimeoutMs,
-                        timed_out: false,
-                        killed: false,
                         truncated: false,
-                        stdout_bytes: 0,
-                        stderr_bytes: 0,
-                        cwd,
                     }) + '[已取消]',
                 failed: false,
                 outcome: 'canceled',
@@ -210,13 +204,7 @@ export function runBash(
                     renderBashHead({
                         ok: false,
                         duration_ms: 0,
-                        timeout_ms: effectiveTimeoutMs,
-                        timed_out: false,
-                        killed: false,
                         truncated: false,
-                        stdout_bytes: 0,
-                        stderr_bytes: 0,
-                        cwd,
                     }) + `[命令未能启动] ${noShellHint([shell])}（工作目录：${cwd}）`,
                 failed: true,
                 outcome: 'fail',
@@ -229,7 +217,7 @@ export function runBash(
         let timeoutId: NodeJS.Timeout | undefined;
         /** 孤儿断管宽限定时器（settle 时清掉）：命令已退出、孙进程仍握着写端时的那一段等待 */
         let orphanId: ReturnType<typeof setTimeout> | undefined;
-        /** 断管说明：settle 拼进正文最前面（`[退出码 …]` 之后），如实交代「输出被断开了」 */
+        /** 断管说明：settle 拼进正文最前面，如实交代「输出被断开了」 */
         let orphanNote: string | undefined;
         /** 起跑时刻（`duration_ms` 的起点）：放在 spawn 之前，含建进程的开销 */
         const startedAt = Date.now();
@@ -292,16 +280,13 @@ export function runBash(
                     ok: h.ok,
                     exit_code: h.exitCode,
                     duration_ms: Date.now() - startedAt,
-                    timeout_ms: effectiveTimeoutMs,
-                    timed_out: timedOut,
-                    killed: killed || err?.killed === true,
                     // 投递层（toModelOutput + markBashTruncated）按 capToolOutput 的结果改写成 true；
                     // 这一份是**原文**，原文就是完整的 ⇒ 恒 false
                     truncated: false,
-                    stdout_bytes: len.out,
-                    stderr_bytes: len.err,
-                    cwd,
-                    signal: h.signal ?? undefined,
+                    // 异常位只在 true 时出现（缺席即正常）；超时已由 timed_out 表达，不再重复 killed
+                    ...(timedOut ? { timed_out: true } : {}),
+                    ...(!timedOut && (killed || err?.killed === true) ? { killed: true } : {}),
+                    ...(h.signal === undefined || h.signal === null ? {} : { signal: h.signal }),
                 });
             // ⚠️ 这里一律返回**完整**文本（不 clip）：发给模型的那一份由 `capToolOutput` 在
             //    投递层现算（##127）—— 在 execute 里裁 = 落进 ops 的原文当场丢。
@@ -329,10 +314,9 @@ export function runBash(
                 });
             else if (typeof err?.code === 'number')
                 // 命令级非零退出（##353）：有 stderr = 失败，无 stderr = 查询未命中（数据）
+                // 退出码只由头里的 `exit_code` 表达（2026-12-22 用户：正文不再重复 [退出码 N]）。
                 resolve({
-                    text:
-                        head({ ok: err.code === 0, exitCode: err.code, signal: sig }) +
-                        `[退出码 ${err.code}]\n${out || '(无输出)'}`,
+                    text: head({ ok: err.code === 0, exitCode: err.code, signal: sig }) + (out || '(无输出)'),
                     failed: stderr.trim().length > 0,
                     outcome: err.code === 0 ? 'ok' : 'fail',
                     exitCode: err.code,

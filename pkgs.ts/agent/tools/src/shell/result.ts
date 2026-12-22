@@ -26,20 +26,20 @@ export const BASH_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
  * bash 结果的 **YAML 头**（##419）—— **唯一真源**：渲染（`renderBashHead`）与工具 description 的
  * 字段说明都由它派生（`shared/schema-doc.ts::fieldNames / renderFieldDocs`）。加字段只改这里。
  *
- * 为什么要有头：模型和人都得**一眼看清这一步是怎么结束的**（耗时 / 超没超时 / 被杀没有 / 退出码）——
+ * 为什么要有头：模型和人都得**一眼看清这一步是怎么结束的**（执行时长 / 退出码 / 超没超时 / 被杀没有）——
  * 以前这些信息散在正文的自然语言里，而「永挂」那几条（##419）连自然语言都没有。
+ *
+ * 字段口径（2026-12-22 用户定）：只留真用得上的（`ok` / `exit_code` / `duration_ms` / `truncated` 常驻；
+ * `timed_out` / `killed` / `signal` 只在异常时出现，缺席即正常）；`cwd` 不写（调用参数里已有）、
+ * `timeout_ms` / `stdout_bytes` / `stderr_bytes` 删（模型用不上，界面也没人读）。
  */
 export const BASH_RESULT_HEAD_SCHEMA = z.object({
-    ok: z.boolean().describe('是否正常结束（退出码 0，且没超时 / 没被杀 / 没因输出溢出被终止）'),
+    ok: z.boolean().describe('是否正常结束（退出码 0，且没超时 / 被杀 / 没因输出溢出被终止）'),
     exit_code: z.number().optional().describe('退出码；超时 / 取消 / 命令没跑起来时整行缺席'),
-    duration_ms: z.number().describe('墙钟耗时（毫秒）：从 spawn 前到收尾'),
-    timeout_ms: z.number().describe('本次生效的超时（毫秒）；0 = 不设超时（缺省，##454）'),
-    timed_out: z.boolean().describe('是否因超时被终止'),
-    killed: z.boolean().describe('是否被我们主动杀掉（超时 / 取消 / 输出溢出）'),
+    duration_ms: z.number().describe('执行时长（毫秒）：从 spawn 前到收尾'),
     truncated: z.boolean().describe('投递层是否截断了正文（超 2000 行 / 64KB）；原文可 read 回取'),
-    stdout_bytes: z.number().describe('stdout 原始字节数（截断前）'),
-    stderr_bytes: z.number().describe('stderr 原始字节数（截断前）'),
-    cwd: z.string().describe('命令的工作目录（相对路径的基准）'),
+    timed_out: z.boolean().optional().describe('因超时被终止（只在 true 时出现）'),
+    killed: z.boolean().optional().describe('被我们主动杀掉（取消 / 输出溢出；只在 true 时出现）'),
     signal: z.string().optional().describe('子进程收到的信号名（SIGKILL / SIGTERM…），没有则整行缺席'),
 });
 
@@ -96,38 +96,6 @@ export interface BashRun {
     exitCode?: number;
     signal?: string;
 }
-
-/**
- * 模型那一份的**精简头**（2026-12-12 用户：「bash 输出太多了…这些如果没必要给 llm 就精减掉一些字段，
- * 剩下的在 bash 卡上体现」）。
- *
- * 只删**模型用不上**的：耗时 / 超时值 / 字节数（它要判断的只是「跑成没有、在哪跑、被没被裁」）；
- * `timed_out: false` / `killed: false` 也省略（「没超时」不提供信息，缺席即正常）。
- *
- * **不删 `truncated`**：投递层截断后才把它改成 true（`markBashTruncated` 改的就是这一行），
- * 删了就没法表达「正文被裁过」。
- *
- * 只作用于**投递层**（`toModelOutput`）；`execute` 的返回值与落 ops 的原文仍是完整头 ——
- * 界面卡片靠完整头画「耗时 / 字节数」这些事实。
- */
-export function slimBashHead(text: string): string {
-    const end = text.indexOf('\n---\n', 4);
-    if (!text.startsWith('---\n') || end < 0) return text;
-    const kept = text
-        .slice(4, end)
-        .split('\n')
-        .filter((line) => {
-            const m = /^([a-z_]+):\s?(.*)$/.exec(line);
-            if (m === null) return true;
-            const [, key, value] = m;
-            if (SLIM_DROP_KEYS.has(key)) return false;
-            return !(SLIM_FALSE_KEYS.has(key) && value === 'false');
-        });
-    return `---\n${kept.join('\n')}\n---\n${text.slice(end + 5)}`;
-}
-
-const SLIM_DROP_KEYS = new Set(['duration_ms', 'timeout_ms', 'stdout_bytes', 'stderr_bytes']);
-const SLIM_FALSE_KEYS = new Set(['timed_out', 'killed']);
 
 /** 人类可读字节数（与 compaction 的 fmtBytes 同口径：只用于文案） */
 export function fmtBytes(n: number): string {

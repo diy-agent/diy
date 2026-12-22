@@ -45,11 +45,16 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(body).toBe('a\nb\n');
         expect(head['ok']).toBe('true');
         expect(head['exit_code']).toBe('0');
-        expect(head['timeout_ms']).toBe('2000');
-        expect(head['timed_out']).toBe('false');
-        expect(head['killed']).toBe('false');
+        expect(Number(head['duration_ms'])).toBeGreaterThanOrEqual(0);
         expect(head['truncated']).toBe('false');
-        expect(head['cwd']).toBe(cwd);
+        // 删掉的字段不许回来；异常位缺席即正常
+        expect(head['timeout_ms']).toBeUndefined();
+        expect(head['stdout_bytes']).toBeUndefined();
+        expect(head['stderr_bytes']).toBeUndefined();
+        expect(head['cwd']).toBeUndefined();
+        expect(head['timed_out']).toBeUndefined();
+        expect(head['killed']).toBeUndefined();
+        expect(head['signal']).toBeUndefined();
     });
 
     it('② 非零退出：有 stderr 才 ✗（无 stderr = 查询未命中，仍是数据）', async () => {
@@ -63,6 +68,12 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(loud.exitCode).toBe(7);
         expect(loud.failed).toBe(true);
         expect(loud.text).toContain('boom');
+        // 退出码只在头里（正文不再重复 [退出码 N]），与成功同一个头形状
+        const { head, body } = splitHead(loud.text);
+        expect(head['ok']).toBe('false');
+        expect(head['exit_code']).toBe('7');
+        expect(body).not.toContain('[退出码');
+        expect(body.startsWith('boom')).toBe(true);
     });
 
     it('③ 超时：已收到的输出照样返回，不抛错', async () => {
@@ -71,7 +82,9 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(run.outcome).toBe('timeout');
         expect(run.failed).toBe(false); // 超时当数据（##332 ②）
         expect(head['timed_out']).toBe('true');
-        expect(head['killed']).toBe('true');
+        // 超时已由 timed_out 表达，不再重复 killed；没有退出码
+        expect(head['killed']).toBeUndefined();
+        expect(head['exit_code']).toBeUndefined();
         expect(body).toContain('started');
         expect(body).toContain('[命令超时被杀]');
     });
@@ -115,7 +128,7 @@ describe('runBash（搬包后的行为，##515）', () => {
         expect(ms, `收尾耗时 ${ms}ms（应 ~1.5s 宽限，而非等孙进程）`).toBeLessThan(2_800);
         const { head, body } = splitHead(run.text);
         expect(head.exit_code).toBe('0'); // 命令本身确实 exit 0（不是超时、不是被杀）
-        expect(head.timed_out).toBe('false');
+        expect(head.timed_out).toBeUndefined();
         expect(run.outcome).toBe('ok');
         // 断管必须**如实告诉模型**（否则它以为输出是全的）
         expect(body).toContain('已断开后代进程');

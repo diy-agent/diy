@@ -218,4 +218,99 @@ describe('ToolRow 交互：点击展开才解析（u21）；源码图标看调�
         expect(term!.textContent).toContain('真正的正文');
         expect(term!.textContent).not.toContain('exit_code');
     });
+
+    it('失败态 shell 卡：与成功态同等解析结果头（耗时 / 退出码徽标 / 多行正文）', async () => {
+        await act(async () => {
+            root.render(
+                <ChatViewProvider ports={{}}>
+                    <ToolRow
+                        live={false}
+                        tool={{
+                            kind: 'tool',
+                            id: 'tool-fail',
+                            name: 'bash',
+                            args: { command: 'python3 x.py', cwd: '/tmp', description: '跑脚本' },
+                            result:
+                                '---\nok: false\nexit_code: 1\nduration_ms: 2978\ntruncated: false\n---\nTraceback (most recent call last):\n  File "x.py", line 1\nZeroDivisionError\n',
+                            state: 'error',
+                            durationMs: 2978,
+                            exitCode: 1,
+                        }}
+                    />
+                </ChatViewProvider>,
+            );
+        });
+        const trigger = container.querySelector('[data-slot="trace-collapsible-trigger"]');
+        // 失败卡默认展开（或点一下）：两种都兼容
+        let term = container.querySelector('[data-slot="shell-term"]');
+        if (term === null) {
+            await click(trigger!);
+            term = container.querySelector('[data-slot="shell-term"]');
+        }
+        expect(term).not.toBeNull();
+        // 头部那行：耗时 + 退出码徽标（和成功态同一套字段）
+        expect(container.textContent).toContain('3.0s');
+        expect(container.textContent).toContain('退出 1');
+        // 正文：多行 Traceback 完整可见，不吐 YAML 头字段
+        expect(term!.textContent).toContain('Traceback (most recent call last):');
+        expect(term!.textContent).toContain('ZeroDivisionError');
+        expect(term!.textContent).not.toContain('exit_code');
+        expect(term!.textContent).not.toContain('duration_ms');
+    });
+
+    it('失败态超长结果外置：预览 + 可点「加载全文」（与成功态同一条通道）', async () => {
+        let loaded = 0;
+        await act(async () => {
+            root.render(
+                <ChatViewProvider
+                    ports={{
+                        loadToolOutput: async () => {
+                            loaded += 1;
+                            return '---\nok: false\nexit_code: 2\nduration_ms: 50\ntruncated: true\n---\n全文尾巴\n';
+                        },
+                    }}
+                >
+                    <ToolRow
+                        live={false}
+                        tool={{
+                            kind: 'tool',
+                            id: 'tool-big-fail',
+                            name: 'bash',
+                            args: { command: 'cat big', cwd: '/tmp' },
+                            state: 'error',
+                            durationMs: 50,
+                            exitCode: 2,
+                            output: {
+                                ref: 'runs/tool/2026-12-22/chat/tool-big-fail.txt',
+                                bytes: 50_000,
+                                lines: 1000,
+                                truncated: true,
+                                preview: {
+                                    head: '---\nok: false\nexit_code: 2\nduration_ms: 50\ntruncated: true\n---\n预览开头',
+                                    tail: '预览尾巴',
+                                },
+                            },
+                        }}
+                    />
+                </ChatViewProvider>,
+            );
+        });
+        const trigger = container.querySelector('[data-slot="trace-collapsible-trigger"]');
+        let term = container.querySelector('[data-slot="shell-term"]');
+        if (term === null) {
+            await click(trigger!);
+            term = container.querySelector('[data-slot="shell-term"]');
+        }
+        expect(term).not.toBeNull();
+        expect(term!.textContent).toContain('预览开头');
+        expect(term!.textContent).toContain('预览尾巴');
+        expect(term!.textContent).not.toContain('exit_code');
+        const loadButton = Array.from(term!.querySelectorAll('button')).find((b) =>
+            (b.textContent ?? '').includes('加载全文'),
+        );
+        expect(loadButton).toBeDefined();
+        await click(loadButton!);
+        expect(loaded).toBe(1);
+        expect(term!.textContent).toContain('全文尾巴');
+    });
 });
