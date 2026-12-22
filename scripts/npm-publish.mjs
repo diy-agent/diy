@@ -19,7 +19,7 @@
 //     tsconfig.build.json 的 outDir 一致 —— 一端 lib 一端 dist 就是「✗ lib 不存在」的假错（##522）。
 //
 // 认证 / registry / 内部依赖版本都在 ./npm-publish-common.mjs（与 app 发布共用一份）。
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
@@ -59,17 +59,38 @@ if (!pkg.exports || typeof pkg.exports !== 'object') {
 }
 
 const distExports = {};
+/** 需要拷进 dist 的非 TS 资源（CSS 等）：输出路径（相对 dist）→ 源文件绝对路径 */
+const assetCopies = new Map();
 for (const [key, value] of Object.entries(pkg.exports)) {
     // 兼容两种仓内形态：老的字符串形式（`./src/index.ts`）与新的条件对象（`{types, default}`）
     const spec = typeof value === 'string' ? value : value?.default;
     if (typeof spec !== 'string') {
         throw new Error(`exports["${key}"] 取不到出口路径（当前：${JSON.stringify(value)}）`);
     }
+    // 非 TS/JS 出口（CSS 等，如 `./styles.css` → `./src/styles.css`）：发行物里同路径原样出口，
+    // 文件从 src 拷进 dist（tsc 不搬非 TS 文件）。
+    if (!/\.(ts|tsx|js|mjs|cjs)$/.test(spec)) {
+        const rel = spec.replace(/^\.\//, '').replace(/^(?:src|dist)\//, '');
+        distExports[key] = `./${rel}`;
+        if (spec.startsWith('./src/')) assetCopies.set(rel, path.join(pkgDir, spec));
+        continue;
+    }
     distExports[key] = {
         types: toDistPath(spec, '.d.ts'),
         import: toDistPath(spec, '.js'),
         default: toDistPath(spec, '.js'),
     };
+}
+for (const [rel, src] of assetCopies) {
+    const dest = path.join(distDir, rel);
+    mkdirSync(path.dirname(dest), { recursive: true });
+    cpSync(src, dest);
+}
+// 包自带的非 TS 资源目录（如 @diy-agent/skills 的 skills/）：跟 dist 一起分发（摊平后包根/skills）。
+const skillsDir = path.join(pkgDir, 'skills');
+if (existsSync(skillsDir)) {
+    rmSync(path.join(distDir, 'skills'), { recursive: true, force: true });
+    cpSync(skillsDir, path.join(distDir, 'skills'), { recursive: true });
 }
 
 // 仓根**不能**用 `path.resolve(pkgDir, '../..')` 推：##512 把包布局改成 pkgs.ts/<组>/<包>（两层）后，

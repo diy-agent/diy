@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { streamText } from 'ai';
 import { replay } from '../src/replay.js';
-import * as fx from './fixtures/llm/index.js';
+import * as fx from '@diy-agent/test-llm/fixtures';
 
 type ErrPart = { error: { statusCode: number; isRetryable: boolean } };
 const errOf = (parts: readonly { type: string }[]): ErrPart | undefined =>

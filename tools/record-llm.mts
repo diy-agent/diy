@@ -24,7 +24,7 @@ import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { testLlm, testLlmConfig, missingEnvText } from "../pkgs.ts/test/llm/src/env.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const FIXTURE_DIR = join(HERE, "../pkgs.ts/test/llm/tests/fixtures/llm/gen");
+const FIXTURE_DIR = join(HERE, "../pkgs.ts/test/llm/src/fixtures/llm/gen");
 
 interface Scenario {
     /** 文件里的导出名（camelCase） */

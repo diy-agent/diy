@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/kb",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "知识库目录：多级 markdown + yaml 头，文件名即索引（写 + 整理 + 只读投影）",
     "files": [

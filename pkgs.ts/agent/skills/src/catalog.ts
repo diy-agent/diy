@@ -160,11 +160,16 @@ function gitRootsOf(dir: string): { root: string; mainRoot?: string } | undefine
 /**
  * diy 内置技能目录 —— 跟着 npm 包一起发布的那一份（dsh 叫 `bundled`）。
  *
- * 位置 = `<包根>/skills`：`import.meta.url` 在 src 下是 `src/catalog.ts`、在发布产物里是
- * `dist/catalog.js`，两者往上都是包根，所以这一个式子两头都对。
+ * 两种布局：
+ *   · 源码态 / 仓内 dist/：`import.meta.url` 是 `src/catalog.ts` 或 `dist/catalog.js`，
+ *     往上都是包根 → `<包根>/skills`（`<here>/../skills`）。
+ *   · npm 发行物（`npm-publish.mjs` 把 dist 内容摊成包根）：`<here>/skills`（目录已拷进 dist）。
  */
 export function bundledSkillsDir(): string {
-    return join(dirname(fileURLToPath(import.meta.url)), '..', 'skills');
+    const here = dirname(fileURLToPath(import.meta.url));
+    const repoLayout = join(here, '..', 'skills');
+    const publishedLayout = join(here, 'skills');
+    return existsSync(repoLayout) ? repoLayout : existsSync(publishedLayout) ? publishedLayout : repoLayout;
 }
 
 /**

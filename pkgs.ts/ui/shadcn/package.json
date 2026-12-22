@@ -1,18 +1,18 @@
 {
     "name": "@diy-agent/ui-shadcn",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "shadcn（base-nova / Base UI）组件层：纯展示、props 进 DOM 出；同时是 cn 工具与语义变量（styles.css）的唯一真源",
     "files": [
         "src"
     ],
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         },
         "./styles.css": "./src/styles.css",
         "./themes.css": "./src/themes.css"

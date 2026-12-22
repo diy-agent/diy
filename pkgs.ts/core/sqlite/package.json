@@ -1,18 +1,18 @@
 {
     "name": "@diy-agent/sqlite",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "SQLite 访问端口：DbReader / DbWriter 接口 + openDb（唯一开库口：busy_timeout/WAL 默认 + 查询埋点钩子）",
     "files": [
         "src/"
     ],
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "scripts": {

@@ -1,15 +1,15 @@
 {
     "name": "@diy-agent/cost-monitor",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "private": true,
     "description": "花费监控包：逐请求花费分析（时序圈选 → 剖面：散点 / 归因流向 / 花费构成 → 数据行详情）",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "dependencies": {

@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/time",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "时间格式约定（##483）：本地时区 ISO 串（带偏移）/ 本地日期键 / 按时刻比较（偏移不同不能比字典序），零依赖零 IO",
     "files": [

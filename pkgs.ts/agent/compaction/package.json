@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/compaction",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "压缩决策（纯算不写盘）：保留边界、触发线、保留量、压缩策略与压缩后形态范例",
     "files": [
@@ -23,7 +23,7 @@
         "build": "tsc -p tsconfig.build.json"
     },
     "dependencies": {
-        "@diy-agent/context": "^0.1.0",
+        "@diy-agent/context": "^0.1.1",
         "@diy-agent/rpc": "*",
         "@diy-agent/time": "*",
         "zod": "^4.4.3"

@@ -1,15 +1,15 @@
 {
     "name": "@diy-agent/entity-chat",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "private": true,
     "description": "实体即对话的 UI 包：项目/任务/bot 都是对话对象；含实体专属 bot 与模型选择（实验）",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         },
         "./styles.css": "./src/styles.css"
     },

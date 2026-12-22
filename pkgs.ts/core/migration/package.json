@@ -1,15 +1,15 @@
 {
     "name": "@diy-agent/migration",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "数据库迁移机制与 diy2 库的全部迁移：一个迁移一个文件 + migration_history 版本表 + 只读计划。零领域依赖，能力由宿主通过 MigrationRuntime 提供",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "dependencies": {

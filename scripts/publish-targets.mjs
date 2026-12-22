@@ -6,11 +6,53 @@
 //
 // 判据：不是「所有 workspace 包」，而是**做过 npm 分发准备**的那些（有 build-artifact /
 // dist 发行形态），其余包只 `private: true` 留在仓内。
+//
+// 2026-12-22（批 26）：quant 脱离本地 diy 软链 + 全局 `diy2` 安装 —— 把 quant 与
+// app-diy2 的 @diy-agent/* 依赖闭包全部补齐发行形态并列入本清单（43 个包）。
 export const PUBLISH_TARGETS = [
-    'pkgs.ts/core/rpc',
-    'pkgs.ts/model/catalog',
-    'pkgs.ts/model/provider',
+    'pkgs.ts/agent/agent',
+    'pkgs.ts/agent/agent-client',
+    'pkgs.ts/agent/agent-protocol',
+    'pkgs.ts/agent/agent-runtime',
+    'pkgs.ts/agent/agent-store',
+    'pkgs.ts/agent/agent-tools-contracts',
+    'pkgs.ts/agent/agents-chain',
+    'pkgs.ts/agent/attachment',
+    'pkgs.ts/agent/chat-tools',
+    'pkgs.ts/agent/code-runtime',
+    'pkgs.ts/agent/compaction',
+    'pkgs.ts/agent/context',
+    'pkgs.ts/agent/entity-runtime',
+    'pkgs.ts/agent/jobs',
+    'pkgs.ts/agent/orchestrator',
+    'pkgs.ts/agent/protocol',
+    'pkgs.ts/agent/skills',
+    'pkgs.ts/agent/tools',
+    'pkgs.ts/agent/work',
+    'pkgs.ts/agent/work-tools',
     'pkgs.ts/core/dev-paths',
+    'pkgs.ts/core/kb',
+    'pkgs.ts/core/log',
+    'pkgs.ts/core/migration',
+    'pkgs.ts/core/rpc',
+    'pkgs.ts/core/service',
+    'pkgs.ts/core/sqlite',
+    'pkgs.ts/core/template',
+    'pkgs.ts/core/time',
+    'pkgs.ts/model/catalog',
+    'pkgs.ts/model/models-dev-snapshot',
+    'pkgs.ts/model/provider',
+    'pkgs.ts/model/runtime',
+    'pkgs.ts/test/llm',
+    'pkgs.ts/ui/a2ui',
+    'pkgs.ts/ui/agent-ui',
+    'pkgs.ts/ui/agent-ui-shadcn',
+    'pkgs.ts/ui/chat-core',
+    'pkgs.ts/ui/chat-transport-rpc',
+    'pkgs.ts/ui/cost-monitor',
+    'pkgs.ts/ui/entity-chat',
+    'pkgs.ts/ui/shadcn',
+    'pkgs.ts/ui/workbench-shell',
 ];
 
 // `node scripts/publish-targets.mjs` ⇒ 一行一个（给 bash 的 mapfile 用）

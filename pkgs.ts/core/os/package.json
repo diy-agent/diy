@@ -19,6 +19,6 @@
         "build": "tsc -p tsconfig.build.json"
     },
     "dependencies": {
-        "@diy-agent/tools": "0.1.0"
+        "@diy-agent/tools": "0.1.1"
     }
 }

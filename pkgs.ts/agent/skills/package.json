@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/skills",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "skills：从各级 .agents/skills 收集技能清单（纯 IO，只取名字+描述）",
     "license": "MIT",

@@ -1,15 +1,15 @@
 {
     "name": "@diy-agent/chat-core",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "private": true,
     "description": "UI 与后端之间的契约 + 无框架会话状态（types/reduce/store/mock）；传输在独立 transport 包",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "scripts": {

@@ -13,9 +13,15 @@ import { fileURLToPath } from 'node:url';
 export const SOURCE_URL = process.env['MODELS_DEV_URL'] ?? 'https://models.dev/api.json';
 export const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-/** 包内快照路径。源码态与 dist 态都指向 <包根>/dist。 */
+/**
+ * 包内快照路径。
+ *   · 仓内（src/ 或 dist/）：`<包根>/dist/models.dev.json`（`../dist/...`）
+ *   · npm 发行物（dist 内容摊成包根）：`<包根>/models.dev.json`（`./models.dev.json`）
+ */
 export function bundledSnapshotPath(): string {
-    return fileURLToPath(new URL('../dist/models.dev.json', import.meta.url));
+    const repo = fileURLToPath(new URL('../dist/models.dev.json', import.meta.url));
+    const published = fileURLToPath(new URL('./models.dev.json', import.meta.url));
+    return existsSync(repo) ? repo : existsSync(published) ? published : repo;
 }
 
 /** 包内快照在不在；没生成 / 没下载到时 catalog 照旧报「缺快照」。 */
