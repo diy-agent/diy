@@ -298,7 +298,7 @@ export const AssembleGlobalsSchema = z.object({
             entries: z
                 .array(
                     z.object({
-                        at: z.string().describe('发生时刻（本地 ISO，带偏移）'),
+                        at: z.string().describe('发生时刻（本地时区，`YYYY-MM-DD HH:mm`）'),
                         kind: z.enum(['decision', 'pitfall', 'review', 'progress', 'learn']).describe('日志种类'),
                         text: z.string().describe('一句结论（事件句；不是流水账）'),
                     }),

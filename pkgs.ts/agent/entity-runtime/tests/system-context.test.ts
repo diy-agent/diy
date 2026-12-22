@@ -296,6 +296,9 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         const open = ctx.open();
         expect(open.system).toContain('选了 A');
         expect(open.system).toContain('kind: decision');
+        // 2026-12-21 用户：日志时间要是用户时区可读时间（`YYYY-MM-DD HH:mm`），不是 ISO 数字串
+        expect(open.system).toMatch(/at: \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+        expect(open.system).not.toMatch(/at: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
 
         ctx.step();
         ctx.commit();

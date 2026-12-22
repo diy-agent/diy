@@ -32,7 +32,7 @@ import {
 } from '@diy-agent/context';
 import { foldKbIndex, deviceKbRoot, KB_INDEX_FOLD_MIN_GROUP, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
-import { localISOString } from '@diy-agent/time';
+import { localISOString, localTimeText } from '@diy-agent/time';
 import { guardProvider } from '@diy-agent/tools';
 
 import type { ApiHelpItem } from '@diy-agent/code-runtime';
@@ -295,7 +295,8 @@ function journalProvider(get?: () => readonly JournalEntry[]): ContextProvider {
             if (entries.length === 0) return undefined;
             return {
                 entries: entries.map((entry) => ({
-                    at: localISOString(new Date(entry.at)),
+                    // 2026-12-21 用户：日志里的时间要人能直接读懂（本地时区）—— 不用 ISO 数字串
+                    at: localTimeText(new Date(entry.at)),
                     kind: entry.kind,
                     text: entry.text,
                 })),
