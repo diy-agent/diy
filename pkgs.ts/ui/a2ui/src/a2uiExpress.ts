@@ -83,6 +83,99 @@ function collectComponentRefs(component: UnknownRecord): { field: string; id: st
     return refs;
 }
 
+/** Express 里「别名根」：`root = col`（root 变量指向另一个组件变量，而不是直接写组件） */
+const ROOT_ALIAS_RE = /^[ \t]*root[ \t]*=[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:#|\/\/|--)?.*$/m;
+
+/** 把一处「指向组件 id」的值（字符串 / {path, componentId}）从 from 改成 to */
+function renameRefValue(value: unknown, from: string, to: string): unknown {
+    if (value === from) return to;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const record = value as UnknownRecord;
+        if (record.componentId === from) return { ...record, componentId: to };
+    }
+    return value;
+}
+
+/** 组件 id 改名（含所有引用它的字段：children / child / tabs[].child / trigger / content） */
+function renameComponentId(components: UnknownRecord[], from: string, to: string): void {
+    for (const component of components) {
+        if (component.id === from) component.id = to;
+        if (Array.isArray(component.children)) {
+            component.children = (component.children as unknown[]).map((child) => renameRefValue(child, from, to));
+        } else if (component.children !== undefined) {
+            component.children = renameRefValue(component.children, from, to);
+        }
+        for (const key of ['child', 'trigger', 'content'] as const) {
+            if (component[key] !== undefined) component[key] = renameRefValue(component[key], from, to);
+        }
+        if (Array.isArray(component.tabs)) {
+            component.tabs = (component.tabs as unknown[]).map((tab) => {
+                if (tab === null || typeof tab !== 'object') return tab;
+                const record = tab as UnknownRecord;
+                return record.child === undefined ? record : { ...record, child: renameRefValue(record.child, from, to) };
+            });
+        }
+    }
+}
+
+/**
+ * 独立围栏永远是「新建一个 surface」。Express 编译器遇到没有 id 为 `root` 的组件的作用域
+ * （如模型写成别名 `root = col`）会当成 update 作用域，只产出 updateComponents、不带 createSurface，
+ * 直接校验会报 `Surface not found for message: <surfaceId>`。这里补齐 createSurface，
+ * 并把别名根指到的组件改名为 `root`。
+ */
+function ensureSurfacesCreated(
+    messages: AgentToRendererMessage[],
+    source: string,
+): { messages: AgentToRendererMessage[] } | { error: string } {
+    const created = new Set<string>();
+    const surfaceOrder: string[] = [];
+    const componentsBySurface = new Map<string, UnknownRecord[]>();
+    for (const message of messages) {
+        const record = message as unknown as UnknownRecord;
+        for (const key of ['createSurface', 'updateComponents'] as const) {
+            const holder = record[key];
+            if (holder === null || typeof holder !== 'object') continue;
+            const { surfaceId: sid, components } = holder as UnknownRecord;
+            if (typeof sid !== 'string') continue;
+            let list = componentsBySurface.get(sid);
+            if (list === undefined) {
+                list = [];
+                componentsBySurface.set(sid, list);
+                surfaceOrder.push(sid);
+            }
+            if (key === 'createSurface') created.add(sid);
+            if (Array.isArray(components)) {
+                for (const item of components) {
+                    if (item !== null && typeof item === 'object') list.push(item as UnknownRecord);
+                }
+            }
+        }
+    }
+
+    const aliasRoot = ROOT_ALIAS_RE.exec(source)?.[1];
+    const prefix: AgentToRendererMessage[] = [];
+    for (const sid of surfaceOrder) {
+        if (created.has(sid)) continue;
+        const components = componentsBySurface.get(sid) ?? [];
+        if (!components.some((component) => component.id === 'root')) {
+            if (aliasRoot === undefined || !components.some((component) => component.id === aliasRoot)) {
+                return {
+                    error:
+                        'Express 需要 id 为 "root" 的根组件：写成 `root = Column([...])`（不能只写 `root = 变量` 别名）',
+                };
+            }
+            renameComponentId(components, aliasRoot, 'root');
+        }
+        prefix.push({
+            version: '1.0',
+            createSurface: { surfaceId: sid, catalogId: basicCatalog.id },
+        } as AgentToRendererMessage);
+    }
+    if (prefix.length === 0) return { messages };
+    return { messages: [...prefix, ...messages] };
+}
+
 /** 按 surfaceId 收集组件定义（createSurface / updateComponents 都可能带 components） */
 function collectComponentsBySurface(messages: AgentToRendererMessage[]): Map<string, Map<string, UnknownRecord>> {
     const surfaces = new Map<string, Map<string, UnknownRecord>>();
@@ -118,6 +211,7 @@ function validateComponentTree(messages: AgentToRendererMessage[]): string | und
     const problems: string[] = [];
     for (const [surfaceId, components] of surfaces) {
         const surfaceProblems: string[] = [];
+        if (!components.has('root')) surfaceProblems.push('缺少 id 为 "root" 的根组件（写成 `root = Column([...])`）');
         const refsByTarget = new Map<string, ComponentRef[]>();
         for (const [owner, component] of components) {
             for (const ref of collectComponentRefs(component)) {
@@ -153,16 +247,20 @@ function validateComponentTree(messages: AgentToRendererMessage[]): string | und
  */
 export function compileA2uiExpress(source: string, surfaceId: string): ExpressCompileResult {
     try {
-        const processor = processorFor(surfaceId);
+        const parser = processorFor(surfaceId).parser;
+        // 不用 processor.parseResponse：它拿空的 RendererState 做校验，别名根（`root = col`）
+        // 只产出 updateComponents → 直接报 `Surface not found`。这里自己编译 → 补齐 surface → 再校验。
         // SDK 的 wrapped 模式要求 <a2ui> 哨兵标签；围栏本身就是边界，这里套上。
-        const parts = processor.parseResponse(`<a2ui>\n${source}\n</a2ui>`);
-        const messages = parts.flatMap((part) => (part.type === 'a2ui' ? part.a2ui : []));
+        const parts = parser.unwrap(`<a2ui>\n${source}\n</a2ui>`);
+        const messages = parts.flatMap((part) => (part.type === 'a2ui' ? parser.compile(part.a2uiRaw, part.isFinal) : []));
         if (messages.length === 0) {
             return { error: 'Express 没有编译出任何消息（需要一行 `root = …`）' };
         }
-        const treeError = validateComponentTree(messages);
+        const ensured = ensureSurfacesCreated(messages, source);
+        if ('error' in ensured) return ensured;
+        const treeError = validateComponentTree(ensured.messages);
         if (treeError !== undefined) return { error: treeError };
-        return { messages };
+        return { messages: ensured.messages };
     } catch (cause) {
         return { error: cause instanceof Error ? cause.message : String(cause) };
     }

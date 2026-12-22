@@ -38,6 +38,7 @@ $/stock = {name: "苹果 · AAPL", price: "332.67 USD"}
 语法要点：
 
 - 一行一个赋值：`变量 = 组件(位置参数…, 关键字=值)`；保留变量 `root` 是根；组件变量名即组件 id（UAX31 标识符）。
+  **`root` 必须直接写成组件**（`root = Column([...])`）—— 写别名 `root = col` 会被编译器当成 update 作用域（没有 id 为 `root` 的组件）；前端会兜底补 createSurface 并把 `col` 改名为 `root`，但别依赖它。
 - 参数按 catalog 签名**位置传**（`Text(text, variant?)`、`Button(child, variant?, action)`、`Column(children, justify?, align?)`），也可用关键字；中间想跳过写 `_`。
 - 数据绑定 `$/path`（绝对）或 `$path`（相对，列表模板里）；初始化数据 `$/path = 值`。
 - 事件 `Event("name", {键: $/path})`；校验规则前缀 `?`（如 `?required`）。

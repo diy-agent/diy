@@ -445,6 +445,7 @@ export const A2UI_HINT_BODY =
     '**JSON 字符串里不能直接断行**：`text` 要换行写 `\\n`（裸换行是非法 JSON，围栏不渲染）。' +
     '更省的写法：围栏语言写 **`a2ui-express`**，用官方 Express DSL（一行一个组件，token 约省一半）：' +
     '`root = Column([t1])` / `t1 = Text("你好", "body")` / `b1 = Button(b1t, "primary", Event("ping"))`；' +
+    '**`root` 必须直接写成组件**（`root = Column([...])`），别写别名 `root = col`；' +
     '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +
     '两种围栏（`a2ui` = JSON、`a2ui-express` = Express）任选一种，效果一样。' +
     '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`diy2 facts get chat/a2ui`）。' +
