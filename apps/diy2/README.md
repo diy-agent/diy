@@ -93,7 +93,7 @@ cd apps/diy2 && ./sha.sh build     # 同上（在包目录里的简写）
 ./sha.sh link                      # 根入口：build prod + npm link（装完即可用）
 
 diy2 web                # 起服务（前台，Ctrl-C 停）；已有同数据根实例 → 复用。别名 `diy2 start`
-diy2 web --open         # 就绪后打开浏览器（缺省不开）
+diy2 web --open         # 就绪后打开浏览器（缺省不开；macOS 有副屏优先落到副屏，无副屏/其它 OS 走系统默认）
 diy2 web -p 6000        # 换端口（0 = 内核分配）
 diy2 web --restart      # 先停同数据根实例再起
 diy2 web --after 20     # 20 秒后停旧起新（**已有实例时先返回**，不杀调用者；agent / 脚本用）

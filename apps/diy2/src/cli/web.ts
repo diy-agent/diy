@@ -33,6 +33,7 @@ import {
 } from '../../server/config';
 import { probe, probeMine } from '../../server/probe';
 import { closeDetachLog, detachLogPath, openDetachLog } from './detach-log';
+import { openBrowser } from './open-browser';
 import { configShape, toArgv, toOverrides } from './options';
 import {
     RESTART_AFTER_FLAG,
@@ -51,17 +52,6 @@ const delay = (ms: number): Promise<void> => new Promise((done) => setTimeout(do
 
 function urlOf(port: number): string {
     return `http://127.0.0.1:${port}`;
-}
-
-/** 打开浏览器：打不开就算了（不影响服务本身） */
-function openBrowser(target: string): void {
-    const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-    const args = process.platform === 'win32' ? ['/c', 'start', '', target] : [target];
-    try {
-        spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
-    } catch {
-        /* 无桌面环境 */
-    }
 }
 
 /** web 的入参形状（单独一段：`WebInput` 要能精确推导，`inputSchema` 的类型是宽的 `z.ZodType`） */
@@ -285,7 +275,7 @@ export function webHandler(moduleDir: string) {
         }
         if (mine !== null) {
             console.log(`diy2 已在运行：${urlOf(mine.port)}（pid=${mine.pid} home=${mine.home}）`);
-            if (input.open === true) openBrowser(urlOf(mine.port));
+            if (input.open === true) openBrowser(urlOf(mine.port), { repoRoot: config.repoRoot });
             return { port: mine.port, pid: mine.pid, home: mine.home, reused: true };
         }
 
@@ -309,7 +299,7 @@ export function webHandler(moduleDir: string) {
             console.log(
                 `diy2 后台已起：${urlOf(info.port)}（pid=${info.pid} home=${info.home} 日志 ${detachLogPath(info.home)}）`,
             );
-            if (input.open === true) openBrowser(urlOf(info.port));
+            if (input.open === true) openBrowser(urlOf(info.port), { repoRoot: config.repoRoot });
             return { port: info.port, pid: info.pid, home: info.home, reused: false };
         }
 
@@ -318,7 +308,7 @@ export function webHandler(moduleDir: string) {
         const info = await waitForInstance(config);
         if (info !== null) {
             console.log(`[diy2] ${urlOf(info.port)}`);
-            if (input.open === true) openBrowser(urlOf(info.port));
+            if (input.open === true) openBrowser(urlOf(info.port), { repoRoot: config.repoRoot });
         }
         const [code] = (await once(child, 'exit')) as [number | null, unknown];
         if (code !== 0 && code !== null) throw new Error(`服务端退出码 ${code}`);
