@@ -52,6 +52,25 @@ describe('CodeMirror 6 挂载', () => {
         cleanup();
     });
 
+    it('Cmd/Ctrl+F 打开 CM 搜索面板（搜整份文档，不只 DOM 可见行，u83）', () => {
+        const { container, cleanup } = mount(<CodePane text={YAML} empty="" yaml />);
+        const content = container.querySelector('.cm-content') as HTMLElement;
+        expect(content).not.toBeNull();
+        // 只读编辑器也要能聚焦，否则浏览器里 Cmd+F 到不了 CM keymap（happy-dom focus 不挑这个）
+        expect(content.getAttribute('tabindex')).toBe('0');
+        act(() => {
+            content.focus();
+            content.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+        });
+        if (container.querySelector('.cm-search') === null) {
+            act(() => {
+                content.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }));
+            });
+        }
+        expect(container.querySelector('.cm-search')).not.toBeNull();
+        cleanup();
+    });
+
     it('foldLevel=0 把顶层可折叠行折起（出现折叠占位符）', () => {
         const { container, cleanup } = mount(<CodePane text={YAML} empty="" foldLevel={0} yaml />);
         expect(container.querySelector('.cm-foldGutter')).not.toBeNull();

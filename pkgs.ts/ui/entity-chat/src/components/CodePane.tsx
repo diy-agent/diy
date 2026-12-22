@@ -13,8 +13,9 @@
 import { yaml } from '@codemirror/lang-yaml';
 import { HighlightStyle, foldEffect, foldGutter, foldService, foldedRanges, syntaxHighlighting, unfoldEffect } from '@codemirror/language';
 import { Chunk, MergeView, unifiedMergeView } from '@codemirror/merge';
+import { search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, Text, type Extension, type StateEffect } from '@codemirror/state';
-import { EditorView, lineNumbers } from '@codemirror/view';
+import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import * as React from 'react';
 
@@ -52,6 +53,16 @@ const cmPhrases = EditorState.phrases.of({
     'Unfold line': '展开',
     'folded code': '已折叠',
     unfold: '展开',
+    Find: '搜索',
+    next: '下一个',
+    previous: '上一个',
+    all: '全选匹配',
+    'match case': '区分大小写',
+    regexp: '正则',
+    'by word': '整词',
+    close: '关闭',
+    'current match': '当前匹配',
+    'on line': '位于第',
 });
 
 /**
@@ -109,6 +120,35 @@ const cmTheme = EditorView.theme({
     },
     '.cm-lineNumbers .cm-gutterElement': { padding: '0 6px 0 4px', minWidth: '30px' },
     '.cm-foldGutter .cm-gutterElement': { padding: '0 2px', cursor: 'pointer' },
+    // 搜索面板（Mod-f）：配色同样走语义变量 / --cm-*，暗色下不压白底
+    '.cm-panels-top': {
+        borderBottom: '1px solid var(--border)',
+        backgroundColor: 'var(--background)',
+        color: 'var(--foreground)',
+    },
+    '.cm-search': {
+        padding: '4px 6px',
+        fontSize: '12px',
+    },
+    '.cm-search .cm-textfield': {
+        backgroundColor: 'var(--background)',
+        color: 'var(--foreground)',
+        border: '1px solid var(--border)',
+        borderRadius: '4px',
+        padding: '2px 6px',
+        fontSize: '12px',
+    },
+    '.cm-search .cm-button': {
+        backgroundColor: 'var(--muted)',
+        backgroundImage: 'none',
+        color: 'var(--foreground)',
+        border: '1px solid var(--border)',
+        borderRadius: '4px',
+        padding: '2px 6px',
+        fontSize: '12px',
+    },
+    '.cm-searchMatch': { backgroundColor: 'var(--cm-search-match)' },
+    '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--cm-search-match-selected)' },
     '.cm-collapsedLines': {
         cursor: 'pointer',
         color: 'var(--muted-foreground)',
@@ -218,11 +258,18 @@ function baseExtensions(yamlMode: boolean): Extension[] {
         indentFoldService,
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
+        // editable=false 会把 contenteditable 拿掉，但内容区默认又没有 tabindex —— 浏览器里
+        // 点不进去、也拿不到焦点，CM 的 keymap（Cmd+F 开搜索面板）就成了摆设（Playwright 实测）。
+        EditorView.contentAttributes.of({ tabindex: '0' }),
         ...(yamlMode ? [yaml()] : []),
         syntaxHighlighting(cmHighlightStyle, { fallback: true }),
         themeLightDark.of(EditorView.darkTheme.of(darkNow())),
         cmPhrases,
         cmTheme,
+        // 文档内搜索（Cmd+F）：CodeMirror 视口只渲染可见行，浏览器原生查找只能搜到 DOM 里
+        // 那几行；开 CM 自带 search 面板搜整份文档（命中不在视口时会滚过去）。
+        search({ top: true }),
+        keymap.of(searchKeymap),
     ];
 }
 
