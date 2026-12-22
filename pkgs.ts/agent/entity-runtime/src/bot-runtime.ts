@@ -22,7 +22,16 @@
 // 提问 / 结局 六条轴各有唯一所有者。**磁盘的 `turns.ended_at IS NULL` 只给崩溃兜底**：
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
-import type { RawRequestSink, RunStopWhen } from '@diy-agent/agent';
+import {
+    compareRequestBodyDigest,
+    digestOfRequestBody,
+    judgeRequestBodyBreak,
+    PrefixBreakBlockedError,
+    type PersistedRequestBodyDigest,
+    type RawRequestCapture,
+    type RawRequestSink,
+    type RunStopWhen,
+} from '@diy-agent/agent';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -593,6 +602,8 @@ export class BotRuntime {
     private readonly knownToolsDigest = new Map<string, Record<string, string>>();
     /** 换段语义记录（known reset；跟 context_state 一起落盘，成本归因靠它区分 bug） */
     private readonly segmentResets = new Map<string, SegmentResetRecord[]>();
+    /** 每会话上一条**真正发出去的**整请求摘要（u9；跟 context_state 一起落盘） */
+    private readonly lastRequestDigest = new Map<string, PersistedRequestBodyDigest>();
     /** 等下一次「引擎换段回调」时使用的语义（tools / help / strategy / chaos 分别标） */
     private readonly pendingResetKind = new Map<string, { kind: SegmentResetKind; detail?: string }>();
     /** 系统自己的身份：「你的提问被挤掉了」这类通知的作者（不能冒充用户） */
@@ -2558,6 +2569,7 @@ export class BotRuntime {
         } else {
             this.segmentResets.set(bot.id, []);
         }
+        if (persisted?.requestDigest !== undefined) this.lastRequestDigest.set(bot.id, persisted.requestDigest);
         const presentation = this.desiredPresentation();
         const ctx = createChatContext({
             spec: this.deps.spec,
@@ -2666,6 +2678,7 @@ export class BotRuntime {
         const toolsHash = this.knownToolsHash.get(botId);
         const toolsDigest = this.knownToolsDigest.get(botId);
         const resets = this.segmentResets.get(botId) ?? [];
+        const requestDigest = this.lastRequestDigest.get(botId);
         const saved = this.deps.store.sessionJournal(botId).saveContextState?.({
             system: ctx.system,
             initialUser: ctx.initialUser,
@@ -2675,8 +2688,59 @@ export class BotRuntime {
             ...(toolsHash === undefined ? {} : { toolsHash }),
             ...(toolsDigest === undefined ? {} : { toolsDigest }),
             ...(resets.length === 0 ? {} : { resets: resets.slice(-20) }),
+            ...(requestDigest === undefined ? {} : { requestDigest }),
         });
         return Promise.resolve(saved);
+    }
+
+    /**
+     * 发前预检（u10）：真 body 的摘要与上一条比，**意外破坏就抛**（请求不发出）。
+     *
+     * 放行条件：没有上一条 / 纯追加；或者是已知换段（上一条发出后登记了换段）。
+     * 抛了不更新 `lastRequestDigest`（那份 body 确实没发出去）—— 上层换段重建后再发时，
+     * 「刚登记的换段」就在白名单里了，于是放行。
+     */
+    private precheckRequestBody(botId: string, body: string): void {
+        const prev = this.lastRequestDigest.get(botId);
+        if (prev === undefined) return;
+        const digest = digestOfRequestBody(body);
+        if (digest === undefined) return;
+        const cmp = compareRequestBodyDigest(prev.digest, digest);
+        const resetsSincePrev = (this.segmentResets.get(botId) ?? []).filter((r) => r.at > prev.at);
+        const verdict = judgeRequestBodyBreak(cmp, { resetsSincePrev });
+        if (verdict.kind === 'unexpected') throw new PrefixBreakBlockedError(verdict);
+    }
+
+    /**
+     * 每请求落一条「整请求摘要」（u9）：把**真发出去的** body 算成规范化摘要，存作这个会话的上一条。
+     *
+     * 不是发前预检（那是 u10）：这里只负责「留下上一份」，比对在发出去之前用它比。
+     * 观测是旁路 —— 解析失败 / 没有上下文会话都只是不记，绝不抛。
+     */
+    private noteRequestDigest(botId: string, capture: RawRequestCapture): void {
+        try {
+            const digest = digestOfRequestBody(capture.body);
+            if (digest === undefined) return;
+            const prev = this.lastRequestDigest.get(botId);
+            let verdict: PersistedRequestBodyDigest['verdict'];
+            if (prev !== undefined) {
+                const cmp = compareRequestBodyDigest(prev.digest, digest);
+                // 上一条发出之后登记的换段算「已知换段」；更早的不算（口径与花费归因的时间窗一样）
+                const resetsSincePrev = (this.segmentResets.get(botId) ?? []).filter((r) => r.at > prev.at);
+                verdict = judgeRequestBodyBreak(cmp, { resetsSincePrev });
+            }
+            this.lastRequestDigest.set(botId, {
+                at: capture.at,
+                digest,
+                ...(verdict === undefined ? {} : { verdict }),
+            });
+            // 把判定交给引擎，随本步的 usage 落请求账（u11：花费归因直接读它）
+            if (verdict !== undefined) this.engineOf(botId)?.noteRequestVerdict(verdict);
+            const ctx = this.contexts.get(botId);
+            if (ctx !== undefined) void this.persistContextState(botId, ctx, false);
+        } catch {
+            /* 观测是旁路：永不抛 */
+        }
     }
 
     /** 换段：压缩 / 不可控变更 / help 变 / 策略切换 / 清零 —— 唯一入口；记得语义（known reset） */
@@ -2838,7 +2902,13 @@ export class BotRuntime {
             ...(this.deps.run === undefined ? {} : { run: this.deps.run }),
             ...(this.deps.compactor === undefined ? {} : { compactor: this.deps.compactor }),
             ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
-            ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
+            // raw 请求体旁路：先记「整请求摘要」（u9，总是记），再交给宿主的 raw 落盘（若有）
+            onRawRequest: (capture) => {
+                this.noteRequestDigest(bot.id, capture);
+                this.deps.onRawRequest?.(capture);
+            },
+            // 发前预检（u10）：真 body 与上一条摘要比 —— 意外破坏就抛（请求不发出）
+            onBeforeRequest: (body) => this.precheckRequestBody(bot.id, body),
             ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
             ...(this.deps.compactTriggerTokens === undefined
                 ? {}
@@ -2872,13 +2942,14 @@ export class BotRuntime {
                           ctx.commit();
                           await this.persistContextState(bot.id, ctx, true);
                       },
-                      onSegmentReset: async () => {
+                      onSegmentReset: async (reason) => {
                           // 先让事件链上排着的 compact 处理跑完（它也会换段、记 'compact'），
                           // 再记本次真正的换段原因（uncontrolled-change / strategy-changed / tools-changed）
                           await this.eventChain;
                           const pending = this.pendingResetKind.get(bot.id);
                           this.pendingResetKind.delete(bot.id);
-                          await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change' });
+                          // 没预定原因（如预检未过的 0 轮换段）就把传进来的那句话写成 detail
+                          await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change', detail: reason });
                       },
                   }),
             ...(this.readAttachment === undefined ? {} : { readAttachment: this.readAttachment }),

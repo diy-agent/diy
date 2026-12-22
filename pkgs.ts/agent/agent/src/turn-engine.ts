@@ -43,6 +43,7 @@ import { endItems, endReasonOf } from './end-reason';
 import { scrubMedia } from './media-scrub';
 import { capturePlanOf, fingerprint } from './llm-content';
 import type { RawRequestSink } from './raw-capture';
+import type { RequestBreakVerdict } from './request-digest';
 import { friendlyError } from './errors';
 import {
     backoffMsOf,
@@ -375,6 +376,8 @@ export interface SessionDeps {
     systemNote?: string;
     /** 每次模型请求的原始请求体（u49）：交给宿主落 raw 日志；不传 = 不记 */
     onRawRequest?: RawRequestSink;
+    /** 发前预检（u10）：fetch 出口拿真 body，抛错 = 不发送；不传 = 不预检 */
+    onBeforeRequest?: (body: string) => void;
     /** 每步的变量增量（由房间的 ContextSession 提供；与触发时机无关） */
     takeDelta?: () => string | Promise<string>;
     /** 该步成功收尾后推进快照 */
@@ -535,6 +538,8 @@ export class TurnEngine {
     private modelKey: string;
     /** 不可控前缀（tools）变了：下一轮开跑前先自动压缩换段 */
     private uncontrolledReason: string | null = null;
+    /** 上一条真请求的整请求摘要预检判定（BotRuntime 交来）；随下一条 usage 落请求账（u11） */
+    private pendingRequestVerdict: RequestBreakVerdict | undefined;
     /**
      * 构造时 legacy 升级里「content 已是信封 → 直接透传」的条目数（#141）。
      * >0 = 本次 load 相对上次请求的字节变了（把包错的 legacy 信封还原回去）→
@@ -718,6 +723,11 @@ export class TurnEngine {
         if (!this.uncontrolledReason.includes(reason)) this.uncontrolledReason = `${this.uncontrolledReason} + ${reason}`;
     }
 
+    /** 发前预检 / 摘要比对的判定（BotRuntime 每次真请求后交来）：随下一条 usage 落请求账（u11） */
+    noteRequestVerdict(verdict: RequestBreakVerdict): void {
+        this.pendingRequestVerdict = verdict;
+    }
+
     /** 当前这份（上次 setTools 进来的）工具定义的指纹 —— 宿主据此保存「真发过的 tools」 */
     toolsFingerprint(): string {
         return toolsFingerprintOf(this.deps.tools);
@@ -873,6 +883,9 @@ export class TurnEngine {
         const key = effectiveModelKeyOf(modelKey);
         const priced = this.turnCostOf(usage, Date.now(), key);
         const active = this.activeTurn;
+        // 本请求的预检判定在入口就消费掉：轮外丢弃、轮内随这条 usage 落账（u11）
+        const prefixVerdict = this.pendingRequestVerdict;
+        this.pendingRequestVerdict = undefined;
         // 轮外（没有归属的轮）：只记在内存里给下一轮的结算求和，**不落盘也不广播** ——
         // 没有 turnId 的事件到不了任何一条轮次下，硬发一个空 turnId 只会在界面状态里
         // 造出一条无主的轮（`\u0000<botId>` 键），永远不消失。
@@ -899,6 +912,7 @@ export class TurnEngine {
             ...(meta?.durationMs === undefined ? {} : { durationMs: meta.durationMs }),
             ...(meta?.finishReason === undefined ? {} : { finishReason: meta.finishReason, status: 'ok' as const }),
             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
+            ...(prefixVerdict === undefined ? {} : { prefixVerdict }),
         });
         this.emit({
             type: 'usage',
@@ -1997,6 +2011,7 @@ export class TurnEngine {
                     ...(this.deps.commitDelta === undefined ? {} : { commitDelta: this.deps.commitDelta }),
                     ...(this.deps.decorateFetch === undefined ? {} : { decorateFetch: this.deps.decorateFetch }),
                     ...(this.deps.onRawRequest === undefined ? {} : { onRawRequest: this.deps.onRawRequest }),
+                    ...(this.deps.onBeforeRequest === undefined ? {} : { onBeforeRequest: this.deps.onBeforeRequest }),
                     onToolStart: async (call) => {
                         await this.deps.journal?.toolStart({
                             turn: turn.turn,
@@ -2037,6 +2052,9 @@ export class TurnEngine {
                             ...(priced?.cost === undefined ? {} : { cost: priced.cost }),
                             ...(priced?.pricing === undefined ? {} : { pricing: priced.pricing }),
                         });
+                        // 本步真发的那一次请求的预检判定（有就落，没就不写）
+                        const prefixVerdict = this.pendingRequestVerdict;
+                        this.pendingRequestVerdict = undefined;
                         await this.deps.journal?.usage({
                             turn: turn.turn,
                             turnId: turn.turnId,
@@ -2048,6 +2066,7 @@ export class TurnEngine {
                             ...(info.status === undefined ? {} : { status: info.status }),
                             ...(info.finishReason === undefined ? {} : { finishReason: info.finishReason }),
                             ...(this.deps.appVersion === undefined ? {} : { appVersion: this.deps.appVersion }),
+                            ...(prefixVerdict === undefined ? {} : { prefixVerdict }),
                         });
                         this.emit({
                             type: 'usage',
@@ -2085,6 +2104,9 @@ export class TurnEngine {
                         // 明确信号）→ `facts` 那一份（网络 / 429 / 5xx）→ 老的 `transport` 布尔（兼容）。
                         // 前三者都是 agent 层给的**事实**，这里不自己看错误文案。
                         const decision =
+                            (event.prefixBreak === true
+                                ? ({ cause: 'prefix', code: 'prefix/break' } as const)
+                                : undefined) ??
                             stallRetryCauseOf(event.stall) ??
                             (event.overflow === true
                                 ? ({ cause: 'overflow', code: 'context/overflow' } as const)
@@ -2132,11 +2154,46 @@ export class TurnEngine {
                                 );
                             }
                         }
+                        if (canGo && decision?.cause === 'prefix') {
+                            /*
+                             * 发前预检未过（u10）：这份请求字节**根本没发出去**（fetch 出口拦的），
+                             * 没有产出要重放；旧前缀已破 ⇒ 压 0 轮换段 + 记一条换段（白名单）再重发。
+                             */
+                            this.deps.journal?.step({
+                                turn: turn.turn,
+                                turnId: turn.turnId,
+                                step: 'prefix-break',
+                                text: event.message,
+                            });
+                            watch.enter('compact');
+                            try {
+                                const compressed = await this.compact({
+                                    turn: turn.turn,
+                                    turnId: turn.turnId,
+                                    force: true,
+                                    origin: 'auto',
+                                    reason: '缓存前缀预检未过（先不发，换段重建再发）',
+                                    source: 'turn-engine',
+                                    budget: this.budgetWith({ keepTurns: 0 }),
+                                });
+                                if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
+                                    this.appendSelfcheckNote(
+                                        selfcheckInstruction(0, compressed.dropped, 'auto', this.deps.chatId),
+                                    );
+                                }
+                            } finally {
+                                watch.settle('compact');
+                            }
+                            // 记换段：预检白名单看「上一条发出后登记的换段」—— 不记会再被拦一次
+                            this.deps.onSegmentReset?.(event.message);
+                        }
                         if (canGo && decision !== undefined) {
                             retryCause = decision.cause;
-                            // 超窗不等：压已经花掉时间了，等待对「请求太大」毫无帮助，只是白让人坐着
+                            // 超窗 / 预检阻断不等：重发前不需要退避（不是上游的错）
                             const delayMs =
-                                decision.cause === 'overflow' ? 0 : backoffMsOf(retriesUsed + 1, backoffBaseMs);
+                                decision.cause === 'overflow' || decision.cause === 'prefix'
+                                    ? 0
+                                    : backoffMsOf(retriesUsed + 1, backoffBaseMs);
                             noteRetry(decision, delayMs, Date.now());
                             // 失败原文仍由 Projector 落成条目，但**这一条**要扣住 ——
                             // 一轮马上要重跑，人现在看到「本轮失败」是假的。
@@ -2226,9 +2283,11 @@ export class TurnEngine {
                     step:
                         retryCause === 'overflow'
                             ? 'context-overflow'
-                            : retryCause === 'stall'
-                              ? 'stall-retry'
-                              : 'retry',
+                            : retryCause === 'prefix'
+                              ? 'prefix-break'
+                              : retryCause === 'stall'
+                                ? 'stall-retry'
+                                : 'retry',
                     text:
                         last === undefined
                             ? '重新发起这一轮'

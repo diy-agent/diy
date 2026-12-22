@@ -120,6 +120,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'turn-pricing': 'b5d056c240e556d3', /* 032-turn-pricing.ts */
     'turn-request-app-version': '52b68f60352bf0b1', /* 127-turn-request-app-version.ts */
     'turn-request-facts': '87b25d94d1eafb51', /* 121-turn-request-facts.ts */
+    'turn-request-prefix-verdict': '286f73bdad9656d4', /* 138-turn-request-prefix-verdict.ts */
     'turn-requests': '2f17c494c120463d', /* 117-turn-requests.ts */
     'turn-retries': '0712351d686e6776', /* 058-turn-retries.ts */
     'turn-settlements': '73efebec96546c6e', /* 033-turn-settlements.ts */

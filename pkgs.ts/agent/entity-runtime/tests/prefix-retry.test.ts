@@ -1,0 +1,132 @@
+// prefix-retry.test.ts —— 发前预检未过（u10）的自愈路径。
+//
+// 现场：真请求体与上一条摘要相比是「意外破坏」（无已知换段借口）⇒ fetch 出口拦下不发。
+// 这里锁两条：
+//   · 认得出（run.failed 带 prefixBreak）⇒ 压 0 轮换段 + 记一条换段 + 整轮重发，用户看不到失败条目；
+//   · 没带这个事实（别的失败）⇒ 不因为一句话就重试（认不出来别乱压）。
+import { describe, expect, it } from 'vitest';
+
+import type { RunOptions } from '@diy-agent/agent';
+import { BASE_BACKOFF_MS, DEFAULT_MAX_STEPS, MAX_RETRIES, simpleCompactor } from '@diy-agent/agent';
+import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
+import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
+
+const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
+
+/** 一份能真的压出东西的种子（早期历史 + 工具输出） */
+const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
+    entries: [
+        { message: { role: 'user' as const, content: '早期需求' }, origin: 'public' as const, turn: 1 },
+        {
+            message: {
+                role: 'assistant' as const,
+                content: [{ type: 'tool-call' as const, toolCallId: 't1', toolName: 'read', input: {} }],
+            },
+            origin: 'self' as const,
+            turn: 1,
+        },
+        {
+            message: {
+                role: 'tool' as const,
+                content: [
+                    {
+                        type: 'tool-result' as const,
+                        toolCallId: 't1',
+                        toolName: 'read',
+                        output: { type: 'text' as const, value: '工具输出'.repeat(500) },
+                    },
+                ],
+            },
+            origin: 'self' as const,
+            turn: 1,
+        },
+        { message: { role: 'assistant' as const, content: [{ type: 'text' as const, text: '结论' }] }, origin: 'self' as const, turn: 1 },
+    ],
+};
+
+function makeSession(prefixTimes: number, opts: { flag?: boolean } = {}) {
+    const runs: RunOptions['messages'][] = [];
+    const items: Item[] = [];
+    const events: SessionEvent[] = [];
+    const resets: string[] = [];
+    let turn = 0;
+
+    const run = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
+        const turnId = input.turnId ?? 'turn';
+        runs.push(input.messages);
+        yield { seq: 1, type: 'run.started', turnId, messageId: `msg-${runs.length}` };
+        if (runs.length <= prefixTimes) {
+            yield {
+                seq: 2,
+                type: 'run.failed',
+                turnId,
+                message: '缓存前缀预检未过（未发送）：params: reasoning_effort',
+                ...(opts.flag === false ? {} : { prefixBreak: true as const }),
+                facts: { origin: 'app', code: 'app/unknown', retryable: false } as never,
+            };
+            return;
+        }
+        yield { seq: 2, type: 'text.delta', messageId: `msg-${runs.length}`, delta: `reply-${runs.length}` };
+        input.onStepTranscript?.([{ role: 'assistant', content: [{ type: 'text', text: `reply-${runs.length}` }] }]);
+        yield {
+            seq: 3,
+            type: 'run.finished',
+            turnId,
+            finishReason: 'stop',
+            steps: 1,
+            maxOutputTokens: input.maxOutputTokens ?? 0,
+        };
+        yield { seq: 4, type: 'run.completed', turnId };
+    } as (input: RunOptions) => AsyncIterable<AgentEvent>;
+
+    const session = new TurnEngine({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
+        bot: BOT,
+        modelKey: 'm',
+        seed: () => SEED,
+        windowTokens: 1_000_000,
+        compactor: simpleCompactor,
+        allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
+        stallRetryBackoffMs: BASE_BACKOFF_MS,
+        run,
+        onSegmentReset: (reason) => resets.push(reason),
+    });
+    session.subscribe((event) => {
+        events.push(event);
+        if (event.type === 'item') items.push(event.item);
+    });
+    return { session, runs, items, events, resets };
+}
+
+describe('发前预检未过的自愈', () => {
+    it('第一次被预检拦下 ⇒ 压 0 轮换段 + 记一条换段 + 整轮重发，最终成功', async () => {
+        const h = makeSession(1);
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        expect(h.runs).toHaveLength(2);
+        // 重发那次历史更短（0 轮换段压掉了旧历史）
+        expect(h.runs[1]!.length).toBeLessThan(h.runs[0]!.length);
+        // 记了换段（BotRuntime 的预检白名单靠它放行重发）
+        expect(h.resets).toHaveLength(1);
+        expect(h.resets[0]).toContain('缓存前缀预检未过');
+        // 重试事件带上了人话原因
+        const retries = h.events.flatMap((event) => (event.type === 'retry' ? [event.retry] : []));
+        expect(retries).toHaveLength(1);
+        expect(retries[0]!.reason).toContain('缓存前缀预检未过');
+        // 最终收尾成功（失败条目没有冒出来）
+        const ends = h.events.filter((event) => event.type === 'turn.end');
+        expect(ends).toHaveLength(1);
+        expect(ends[0]!.type === 'turn.end' && ends[0]!.result.failed).toBe(false);
+    });
+
+    it('没有 prefixBreak 这个事实 ⇒ 不重试（认不出来别乱压）', async () => {
+        const h = makeSession(1, { flag: false });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+        expect(h.runs).toHaveLength(1);
+        expect(h.resets).toHaveLength(0);
+    });
+});

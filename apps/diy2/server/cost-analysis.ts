@@ -297,6 +297,37 @@ export function attributeOf(
     return 'self';
 }
 
+/** 请求账里存的整请求摘要预检判定（`prefix_verdict` JSON） */
+export interface PrefixVerdictRecord {
+    readonly kind: 'append' | 'known-reset' | 'unexpected';
+    readonly reason?: string;
+    readonly text?: string;
+}
+
+/** `agent_turn_requests.prefix_verdict` → 判定；老行 NULL / 坏 JSON ⇒ null（归因退回 manifest 自算） */
+export function parsePrefixVerdict(raw: unknown): PrefixVerdictRecord | null {
+    if (typeof raw !== 'string' || raw === '') return null;
+    try {
+        const parsed = JSON.parse(raw) as { kind?: unknown; reason?: unknown; text?: unknown };
+        if (parsed.kind !== 'append' && parsed.kind !== 'known-reset' && parsed.kind !== 'unexpected') return null;
+        return {
+            kind: parsed.kind,
+            ...(typeof parsed.reason === 'string' ? { reason: parsed.reason } : {}),
+            ...(typeof parsed.text === 'string' ? { text: parsed.text } : {}),
+        };
+    } catch {
+        return null;
+    }
+}
+
+/** 有预检判定时直接按它归因（u11）：append → 服务商侧；known-reset → 已知换段；unexpected → 我们破坏缓存 */
+export function attributeOfVerdict(kind: 'hit' | 'partial' | 'miss', verdict: PrefixVerdictRecord): CostAttr {
+    if (kind === 'hit') return 'hit';
+    if (verdict.kind === 'append') return 'provider';
+    if (verdict.kind === 'known-reset') return 'known-reset';
+    return 'self';
+}
+
 export function kindOf(hitRatio: number): 'hit' | 'partial' | 'miss' {
     if (hitRatio >= 0.8) return 'hit';
     if (hitRatio >= 0.3) return 'partial';
@@ -333,6 +364,8 @@ interface DbRow {
     readonly finish_reason: string | null;
     readonly at: number;
     readonly app_version?: string | null;
+    /** 整请求摘要的预检判定（u11）：JSON `{kind, reason?, text}`；旧行为 NULL */
+    readonly prefix_verdict?: string | null;
 }
 
 function parseModelKey(modelKey: string | null): { account: string; provider: string; model: string } {
@@ -469,18 +502,28 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
 
+    // 老 fixture / 还没跑迁移 138 的表没有 prefix_verdict 列：没有就只读旧列（归因退回 manifest 自算）
+    const hasPrefixVerdict = (() => {
+        try {
+            const cols = db.prepare('PRAGMA table_info(agent_turn_requests)').all() as Array<{ name?: unknown }>;
+            return cols.some((col) => col.name === 'prefix_verdict');
+        } catch {
+            return false;
+        }
+    })();
+    const verdictColumn = hasPrefixVerdict ? ', prefix_verdict' : '';
     const rows = (await (scope === 'chat'
         ? db
               .prepare(
                   'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                      'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
+                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${verdictColumn} ` +
                       'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
               )
               .all(chatId)
         : db
               .prepare(
                   'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                      'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
+                      `cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version${verdictColumn} ` +
                       'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
               )
               .all())) as unknown as DbRow[];
@@ -548,8 +591,10 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         const hitRatio = inputTokens > 0 ? cacheReadTokens / inputTokens : 0;
         const kind = kindOf(hitRatio);
 
+        // 整请求摘要的预检判定（u11）：有它就直接用它，不再拿 manifest 另算一套
+        const verdict = parsePrefixVerdict(row.prefix_verdict);
         let cmp: ManifestCompare | null = null;
-        if (kind !== 'hit' && prevRow !== null) {
+        if (verdict === null && kind !== 'hit' && prevRow !== null) {
             const cur = await summaryOf(row);
             if (cur !== null) {
                 const prev = await summaryOf(prevRow);
@@ -579,7 +624,10 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             usedResets.add(`${row.bot_id}\u0000${String(matchedReset.at)}\u0000${matchedReset.kind}`);
         }
         const knownResetKind = matchedReset === undefined ? null : `${matchedReset.kind}${matchedReset.detail === undefined ? '' : ` · ${matchedReset.detail}`}`;
-        const attr = attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp, knownResetKind);
+        const attr =
+            verdict === null
+                ? attributeOf(kind, kind === 'hit' || prevRow === null ? null : cmp, knownResetKind)
+                : attributeOfVerdict(kind, verdict);
 
         // 命中本该花多少：按模型价目、把输入全算成 cacheRead（同口径成本，峰谷倍率按当时时刻）
         const rates = ratesOf(row.model_key);
@@ -628,11 +676,11 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
             at: row.at,
             hitRatio,
             attr,
-            ...(attr === 'known-reset' && knownResetKind !== null ? { knownReset: knownResetKind } : {}),
+            ...(attr === 'known-reset' ? { knownReset: knownResetKind ?? verdict?.reason ?? 'known-reset' } : {}),
             ...(attr === 'known-reset' && matchedReset !== undefined ? { knownResetKind: matchedReset.kind } : {}),
             ...(typeof row.app_version === 'string' && row.app_version !== '' ? { appVersion: row.app_version } : {}),
-            cmpState: cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown'),
-            diffText: diffTextOf(cmp),
+            cmpState: verdict !== null ? verdict.kind : (cmp?.state ?? (kind === 'hit' ? 'hit' : 'unknown')),
+            diffText: verdict !== null ? (verdict.text ?? '') : diffTextOf(cmp),
             gapMin: gapMin === null ? null : Math.round(gapMin * 10) / 10,
             sameTurn: prevRow !== null && prevRow.turn_id === row.turn_id,
             appended: cmp?.appended ?? null,
