@@ -262,12 +262,14 @@ describe('BotRuntime', () => {
 
         const samples: number[] = [];
         const timer = setInterval(() => {
-            void h.chat.queuedByBot().then((queued) => { samples.push(queued.get(bot) ?? 0); console.log('DBG', JSON.stringify(samples), JSON.stringify(h.store.listDeliveries('chat:1').map((d) => [d.messageId, d.state]))); });
+            void h.chat.queuedByBot().then((queued) => {
+                samples.push(queued.get(bot) ?? 0);
+            });
         }, 15);
         // kind:'system' 不走 steer（steer 会直接并进当前轮 = working）→ 真进队列当 pending
         void h.chat.say({ text: 'a', author: HUMAN, kind: 'system' });
-        void h.chat.say({ text: 'b', author: HUMAN, kind: 'system' }).catch((e) => console.log('SAYERR b', e));
-        void h.chat.say({ text: 'c', author: HUMAN, kind: 'system' }).catch((e) => console.log('SAYERR c', e));
+        void h.chat.say({ text: 'b', author: HUMAN, kind: 'system' });
+        void h.chat.say({ text: 'c', author: HUMAN, kind: 'system' });
         await waitFor(async () => (await h.chat.runningBots()).length === 0 && (await h.chat.queuedByBot()).size === 0, 5000);
         clearInterval(timer);
 
