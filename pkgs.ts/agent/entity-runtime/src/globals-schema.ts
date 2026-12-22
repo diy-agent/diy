@@ -349,9 +349,9 @@ export const AssembleGlobalsSchema = z.object({
                 accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
                 invariant: z.string().optional().describe('跨条硬约束（这批里任何一条都不能破）'),
                 git: z
-                    .object({ worktree: z.string(), branch: z.string(), pr: z.string() })
+                    .array(z.object({ worktree: z.string(), branch: z.string(), pr: z.string() }))
                     .optional()
-                    .describe('这批活落在哪个 git 现场'),
+                    .describe('这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）'),
                 notes: z
                     .array(
                         z.object({

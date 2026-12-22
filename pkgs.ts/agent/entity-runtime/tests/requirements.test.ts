@@ -41,7 +41,7 @@ describe('requirementBoard：一本平铺的账本', () => {
             todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
             accept: '',
             invariant: '',
-            git: { worktree: '', branch: '', pr: '' },
+            git: [],
             status: 'active',
             createdAt: 0,
             closedAt: null,

@@ -331,7 +331,7 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
         ...(b.memo === '' ? {} : { memo: b.memo }),
         ...(b.accept === '' ? {} : { accept: b.accept }),
         ...(b.invariant === '' ? {} : { invariant: b.invariant }),
-        ...(b.git.worktree === '' && b.git.branch === '' && b.git.pr === '' ? {} : { git: b.git }),
+        ...(b.git.length === 0 ? {} : { git: b.git }),
         ...(b.notes.filter((note) => note.state !== 'done').length === 0
             ? {}
             : {

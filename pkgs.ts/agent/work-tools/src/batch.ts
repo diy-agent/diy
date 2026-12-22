@@ -50,7 +50,7 @@ async function summarize(batch: BatchRecord, statusOf: (id: string) => string | 
         ...(batch.memo === '' ? {} : { memo: batch.memo }),
         ...(batch.accept === '' ? {} : { accept: batch.accept }),
         ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
-        ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+        ...(batch.git.length === 0 ? {} : { git: batch.git }),
         closed: batch.status === 'closed',
     };
 }
@@ -84,7 +84,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '',
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
-                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo`）；',
+                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
                 '· `reply`  —— 回应人写的批注：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
@@ -114,13 +114,15 @@ export function batchTools(host: RequirementHost): ToolSet {
                 accept: z.string().optional().describe('验收场景（怎么做才算过）'),
                 invariant: z.string().optional().describe('跨条硬约束：这批里任何一条都不能破的那句'),
                 git: z
-                    .object({
-                        worktree: z.string().optional(),
-                        branch: z.string().optional(),
-                        pr: z.string().optional(),
-                    })
+                    .array(
+                        z.object({
+                            worktree: z.string().optional(),
+                            branch: z.string().optional(),
+                            pr: z.string().optional(),
+                        }),
+                    )
                     .optional()
-                    .describe('这批活落在哪个 git 现场（缺省的部分沿用旧值）'),
+                    .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
                 memo: z.string().optional().describe('bot 的记事本：关键结论 / 卡点 / 下一步（防压缩忘事）'),
                 noteId: z.string().optional().describe('`reply` 用：要回应的批注 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),

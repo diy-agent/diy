@@ -62,7 +62,7 @@ function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchV
         accept: '',
         invariant: '',
         memo: '',
-        git: { worktree: '', branch: '', pr: '' },
+        git: [],
         notes: [],
         status: 'in_progress',
         createdAt: 0,

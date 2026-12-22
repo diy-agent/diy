@@ -101,7 +101,7 @@ const DECOMPOSE =
  */
 export const LEDGER_SHAPE =
     '**账本以批次为中心**（2026-12-16 用户裁）：未关闭批次在 `vars.batches`（map，key = 批号），' +
-    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`。' +
+    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`（现场列表，可多条）。' +
     '**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）。' +
     '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
     '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**人验收后自动关**）。' +

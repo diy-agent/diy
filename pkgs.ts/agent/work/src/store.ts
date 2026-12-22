@@ -162,12 +162,15 @@ export type RequirementInput = Omit<
 const BATCH_STATUSES = ['not_started', 'in_progress', 'awaiting_accept', 'closed'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];
 
-/** 这批活落在哪个 git 现场（可空：开批时还不知道，边做边填） */
+/** 批次的一个 git 现场（三个空串 = 还没填） */
 export interface BatchGit {
     worktree: string;
     branch: string;
     pr: string;
 }
+
+/** 写批时的现场项：字段缺省按空串归一（整列替换） */
+export type BatchGitInput = Partial<BatchGit>;
 
 /**
  * 当前工作包（`task_batches` 一行）—— **批级内容的唯一落脚处**（2026-12-12 用户定）。
@@ -211,7 +214,8 @@ export interface BatchRecord {
     accept: string;
     /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
     invariant: string;
-    git: BatchGit;
+    /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空数组 = 还没填 */
+    git: BatchGit[];
     /** bot 的记事本（2026-12-16 用户裁：防压缩忘事，随时写一两句在这） */
     memo: string;
     /** 人的意见（一批一份；按写的时间正序）。没收掉的会挡住收批 */
@@ -239,7 +243,8 @@ export interface BatchInput {
     todos?: RequirementTodo[];
     accept?: string;
     invariant?: string;
-    git?: Partial<BatchGit>;
+    /** 整列替换；空项（三字段全空）会被丢掉 */
+    git?: readonly BatchGitInput[];
     memo?: string;
     closedAt?: number | null;
     createdAt?: number;
@@ -448,20 +453,40 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
     };
 
-    const parseBatchGit = (value: unknown): BatchGit => {
-        const empty: BatchGit = { worktree: '', branch: '', pr: '' };
-        if (typeof value !== 'string' || value.trim() === '') return empty;
-        let raw: unknown;
-        try {
-            raw = JSON.parse(value);
-        } catch {
-            return empty;
-        }
-        if (typeof raw !== 'object' || raw === null) return empty;
-        const row = raw as Record<string, unknown>;
+    /** 一个现场项：非对象 / 三字段全空 → undefined（丢掉） */
+    const readGitSite = (value: unknown): BatchGit | undefined => {
+        if (typeof value !== 'object' || value === null) return undefined;
+        const row = value as Record<string, unknown>;
         const pick = (key: string): string => (typeof row[key] === 'string' ? String(row[key]) : '');
-        return { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
+        const site = { worktree: pick('worktree'), branch: pick('branch'), pr: pick('pr') };
+        return site.worktree === '' && site.branch === '' && site.pr === '' ? undefined : site;
     };
+
+    /**
+     * 库里的 git JSON → 现场列表。
+     * **兼容旧数据**：2026-12-22 之前存的是单个对象 `{worktree,branch,pr}` → 读成单元素数组。
+     */
+    const parseBatchGit = (value: unknown): BatchGit[] => {
+        if (value === undefined || value === null) return [];
+        let raw: unknown = value;
+        if (typeof value === 'string') {
+            if (value.trim() === '') return [];
+            try {
+                raw = JSON.parse(value);
+            } catch {
+                return [];
+            }
+        }
+        const items = Array.isArray(raw) ? raw : [raw];
+        const out: BatchGit[] = [];
+        for (const item of items) {
+            const site = readGitSite(item);
+            if (site !== undefined) out.push(site);
+        }
+        return out;
+    };
+
+    const normalizeBatchGit = (sites: readonly BatchGitInput[]): BatchGit[] => parseBatchGit(sites);
 
     const readBatchNotes = (raw: unknown): BatchNote[] => {
         if (typeof raw !== 'string' || raw === '') return [];
@@ -594,7 +619,7 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             todos: input.todos ?? previous?.todos ?? [],
             accept: input.accept ?? previous?.accept ?? '',
             invariant: input.invariant ?? previous?.invariant ?? '',
-            git: { ...(previous?.git ?? { worktree: '', branch: '', pr: '' }), ...input.git },
+            git: input.git === undefined ? previous?.git ?? [] : normalizeBatchGit(input.git),
             memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
             status: deriveBatchStatus(closedAt, requirements, requirementStatusMap(input.taskId)),
