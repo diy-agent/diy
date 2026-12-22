@@ -37,6 +37,7 @@ import { LoopModesView } from './LoopModesView';
 import { ServicesView } from './ServicesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
+import { DocsMountsCard } from './DocsMountsCard';
 import { area, definePage, defineView, type PageDef } from '@diy-agent/workbench-shell';
 import { SETTINGS_PAGE, SETTINGS_SECTIONS, sectionOf, visibleSettingsSections } from './settings';
 import { STATUS_PAGE } from './status';
@@ -420,7 +421,13 @@ function InfoCard({ chat }: { chat: Chat }) {
 function DetailArea() {
     const chat = useSelectedChat();
     if (!chat) return <Empty>没有选中房间</Empty>;
-    return <InfoCard chat={chat} />;
+    return (
+        <>
+            {/* 项目页：文档挂载（2026-12-22 批 10）—— 挂载目录 → vars.docs 文档树 */}
+            {chat.type === 'project' ? <DocsMountsCard projectId={chat.id} /> : null}
+            <InfoCard chat={chat} />
+        </>
+    );
 }
 
 /** 诊断：这一页是谁、区域怎么开、偏好在哪 —— 排错时第一眼要看的东西 */
