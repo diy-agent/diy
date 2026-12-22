@@ -112,6 +112,7 @@ function DockAssistant({ pin }: { pin: AssistantPin }): React.JSX.Element {
 export function PageAssistant(): React.JSX.Element {
     const pin = useAssistantPin();
     if (pin === 'dock') return <DockAssistant pin={pin} />;
+    // 全局助手 float 态默认收成头像球（批 23 u54）；drawer 态靠自己的 hover 展开，保持展开
     return (
         <FloatingAssistant
             title="页面助手"
@@ -119,6 +120,7 @@ export function PageAssistant(): React.JSX.Element {
             storageKey="diy2:page-assistant.pos"
             pin={pin}
             headerExtra={<PinSwitch pin={pin} />}
+            defaultOpen={pin !== 'float'}
         >
             <AssistantBody />
         </FloatingAssistant>

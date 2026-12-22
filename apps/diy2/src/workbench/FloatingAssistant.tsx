@@ -66,6 +66,8 @@ export interface FloatingAssistantProps {
     pin?: 'float' | 'drawer';
     /** 标题栏右侧附加内容（如形态切换器）；画在收起按钮左边 */
     headerExtra?: React.ReactNode;
+    /** 初始是不是展开态（缺省 true）；主 app 的全局页面助手 float 态传 false —— 默认收成头像球 */
+    defaultOpen?: boolean;
     /** z-index 等额外类 */
     className?: string;
     children: React.ReactNode;
@@ -81,12 +83,13 @@ export function FloatingAssistant({
     available = true,
     reason,
     storageKey,
+    defaultOpen = true,
     className,
     children,
     pin = 'float',
     headerExtra,
 }: FloatingAssistantProps): React.JSX.Element {
-    const [open, setOpen] = useState(true);
+    const [open, setOpen] = useState(defaultOpen);
     const [layout, setLayout] = useState<AssistantLayout | null>(() => readAssistantLayout(storageKey));
     const [dragging, setDragging] = useState(false);
     const [resizing, setResizing] = useState(false);
