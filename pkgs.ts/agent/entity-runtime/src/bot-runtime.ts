@@ -2724,7 +2724,7 @@ export class BotRuntime {
             // 把判定交给引擎，随本步的 usage 落请求账（u11：花费归因直接读它）
             if (verdict !== undefined) this.engineOf(botId)?.noteRequestVerdict(verdict);
             const ctx = this.contexts.get(botId);
-            if (ctx !== undefined) this.persistContextState(botId, ctx);
+            if (ctx !== undefined) void this.persistContextState(botId, ctx, false);
         } catch {
             /* 观测是旁路：永不抛 */
         }

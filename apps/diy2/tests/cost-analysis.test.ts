@@ -386,7 +386,14 @@ describe('整请求摘要 verdict 归因（u11）', () => {
             row(3, JSON.stringify({ kind: 'unexpected', text: 'params: reasoning_effort' }));
 
             clearCostAnalysisCache();
-            const data = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+            const data = await readCostAnalysis({
+                pricing,
+                db,
+                home,
+                scope: 'chat',
+                chatId: 'c1',
+                env: {} as NodeJS.ProcessEnv,
+            });
             expect(data.requests.map((r) => r.attr)).toEqual(['unknown', 'provider', 'known-reset', 'self']);
             expect(data.requests[2]?.knownReset).toContain('compact');
             expect(data.requests[2]?.cmpState).toBe('known-reset');

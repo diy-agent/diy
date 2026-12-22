@@ -7,9 +7,10 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunOptions } from '@diy-agent/agent';
-import { simpleCompactor } from '@diy-agent/agent';
+import { BASE_BACKOFF_MS, DEFAULT_MAX_STEPS, MAX_RETRIES, simpleCompactor } from '@diy-agent/agent';
 import { TurnEngine, type SessionDeps, type SessionEvent, type Turn } from '@diy-agent/agent';
 import type { AgentEvent, Bot, Item } from '@diy-agent/agent';
+import { testPricing, testProviderStrategies } from './support/inject';
 
 const BOT: Bot = { id: 'chat:1', name: 'diy', color: '#111', persona: '', homeChatId: 'chat:1', modelKey: 'm' };
 
@@ -80,12 +81,17 @@ function makeSession(prefixTimes: number, opts: { flag?: boolean } = {}) {
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
     const session = new TurnEngine({
+        pricing: testPricing,
+        providerStrategies: testProviderStrategies,
         bot: BOT,
         modelKey: 'm',
         seed: () => SEED,
         windowTokens: 1_000_000,
         compactor: simpleCompactor,
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
+        maxSteps: DEFAULT_MAX_STEPS,
+        maxRetries: MAX_RETRIES,
+        stallRetryBackoffMs: BASE_BACKOFF_MS,
         run,
         onSegmentReset: (reason) => resets.push(reason),
     });
