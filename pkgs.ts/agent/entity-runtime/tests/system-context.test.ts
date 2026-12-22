@@ -243,7 +243,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         // 没配 → kb 不挂
         expect(varsOf(buildChatSystemContext({ cwd: repo }))).not.toContain('.diy/knowledge');
         writeDocMountPaths(repo, ['.diy/knowledge']);
-        clearWatchCache();
+        // 不调 clearWatchCache：挂载签名变了 → provider 自己丢旧缓存 / 换 watcher（批 10 自审补）
         const text = buildChatSystemContext({ cwd: repo });
         const vars = load(varsOf(text).replace(/^\s*\n/, '')) as {
             vars: { docs?: Record<string, Record<string, { size: number; desc: string }>> };

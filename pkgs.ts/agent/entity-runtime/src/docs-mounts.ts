@@ -22,7 +22,7 @@ import { dump as dumpYaml, load as loadYaml } from 'js-yaml';
 import { readFrontmatter } from '@diy-agent/kb';
 import type { ContextProvider } from '@diy-agent/context';
 
-import { watchedValue } from './watch-cache';
+import { dropWatchCache, watchedValue } from './watch-cache';
 
 /** 默认挂载的挂载根 path（相对项目目录） */
 export const DEFAULT_DOC_MOUNT = 'docs';
@@ -248,13 +248,33 @@ function watchedPathsOf(projectDir: string): string[] {
     return [...paths];
 }
 
-/** context provider：顶层键 `docs`（每项挂载根一个动态单元，见 MAP_SECTIONS） */
+/** 上一次算过的挂载签名（挂载根变了 → 旧缓存 / watcher 得换到新根上） */
+const lastSignatures = new Map<string, string>();
+
+/**
+ * context provider：顶层键 `docs`（每项挂载根一个动态单元，见 MAP_SECTIONS）。
+ *
+ * key 带挂载签名：加 / 删挂载目录后签名变 → 丢旧缓存，新 watcher 挂到新的挂载根上
+ * （不然新加的目录里的 md 改动不会触发重算 —— watcher 是建缓存那一刻定死的）。
+ */
 export function docsMountsProvider(projectDir: string): ContextProvider {
-    const cached = watchedValue(
-        `docs-mounts:${projectDir}`,
-        watchedPathsOf(projectDir),
-        () => docsMountsValue(projectDir),
-        { recursive: true },
-    );
-    return { key: 'docs', provide: () => cached() };
+    return {
+        key: 'docs',
+        provide: () => {
+            const signature = docMountsOf(projectDir)
+                .map((mount) => `${mount.path}=${mount.dir}`)
+                .join('|');
+            if (lastSignatures.get(projectDir) !== signature) {
+                lastSignatures.set(projectDir, signature);
+                dropWatchCache(`docs-mounts:${projectDir}:`);
+            }
+            const cached = watchedValue(
+                `docs-mounts:${projectDir}:${signature}`,
+                watchedPathsOf(projectDir),
+                () => docsMountsValue(projectDir),
+                { recursive: true },
+            );
+            return cached();
+        },
+    };
 }
