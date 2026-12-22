@@ -107,6 +107,36 @@ describe('补全', () => {
     });
 });
 
+describe('2026-12-22 批 31 修改要求：字母前缀搜索 + 面包屑', () => {
+    const refs: MentionCandidate[] = [
+        { id: 'u89', name: '89', isOwner: false, kind: 'requirement', number: 89, title: '统一引用形式', parent: '31' },
+        { id: 'u9', name: '9', isOwner: false, kind: 'requirement', number: 9, title: 'skill 列表', parent: '21' },
+        { id: '31', name: '31', isOwner: false, kind: 'batch', number: 31, title: '统一引用' },
+        { id: '2', name: '2', isOwner: false, kind: 'batch', number: 2, title: '旧批' },
+    ];
+
+    it('filterMentionCandidates：需求按 R / D / u 前缀搜得到，批按 B 前缀搜得到（带不带 # 都行）', () => {
+        expect(filterMentionCandidates(refs, 'R89').map((c) => c.id)).toEqual(['u89']);
+        expect(filterMentionCandidates(refs, '#R89').map((c) => c.id)).toEqual(['u89']);
+        expect(filterMentionCandidates(refs, 'D89').map((c) => c.id)).toEqual(['u89']);
+        expect(filterMentionCandidates(refs, '#D89').map((c) => c.id)).toEqual(['u89']);
+        expect(filterMentionCandidates(refs, 'u89').map((c) => c.id)).toEqual(['u89']);
+        expect(filterMentionCandidates(refs, 'B31').map((c) => c.id)).toEqual(['31']);
+        expect(filterMentionCandidates(refs, '#B31').map((c) => c.id)).toEqual(['31']);
+        expect(filterMentionCandidates(refs, 'b2').map((c) => c.id)).toEqual(['2']);
+    });
+
+    it('mentionLabelOf：任务面包屑 项目-任务，需求面包屑 批-需求，批仍是 #B', () => {
+        expect(mentionLabelOf({ kind: 'task', name: '55', number: 55, title: 'skills', parent: 'diy' })).toBe(
+            'diy-skills',
+        );
+        expect(mentionLabelOf({ kind: 'task', name: '55', number: 55, parent: 'diy' })).toBe('diy-#55');
+        expect(mentionLabelOf({ kind: 'requirement', name: '89', number: 89, parent: '31' })).toBe('#B31-#R89');
+        expect(mentionLabelOf({ kind: 'requirement', name: '89', number: 89 })).toBe('#R89');
+        expect(mentionLabelOf({ kind: 'batch', name: '31', number: 31 })).toBe('#B31');
+    });
+});
+
 describe('u95 统一引用入口：refQuery / mentionLabelOf', () => {
     it('refQuery：行首或空白后的 `#` 查询；URL / 紧贴字母的不算', () => {
         expect(refQuery('#')).toBe('');

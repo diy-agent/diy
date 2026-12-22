@@ -16,11 +16,17 @@ export { mentionLabelOf };
  * 顺序：进行中（open）在前、已关闭在后；同类按编号倒序（越新的越靠前）。
  */
 export function taskMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
+    // 面包屑上层（2026-12-22 批 31 修改要求）：@ 任务的显示是「项目-任务」
+    const projectNames = new Map<string, string>();
+    for (const chat of chats) {
+        if (chat.type === 'project') projectNames.set(chat.id, chatTitle(chat));
+    }
     const items: MentionCandidate[] = [];
     for (const chat of chats) {
         if (chat.type !== 'task') continue;
         const number = taskNumberOf(chat);
         if (number === undefined) continue;
+        const projectName = typeof chat.projectId === 'string' ? projectNames.get(chat.projectId) : undefined;
         items.push({
             id: chat.id,
             name: String(number),
@@ -29,6 +35,7 @@ export function taskMentionCandidatesOf(chats: readonly Chat[]): MentionCandidat
             number,
             title: chatTitle(chat),
             status: taskStatusOf(chat),
+            ...(projectName === undefined ? {} : { parent: projectName }),
         });
     }
     items.sort((left, right) => {
@@ -62,23 +69,39 @@ export function entityMentionCandidatesOf(chats: readonly Chat[]): MentionCandid
     return [...taskMentionCandidatesOf(chats), ...projectMentionCandidatesOf(chats)];
 }
 
-/** 需求 → `#` 候选（u95）：编号 / 标题都可搜 */
+/**
+ * 需求 → `#` 候选（u95）：编号 / 标题都可搜。
+ * 2026-12-22 批 31 修改要求：标题（candidate.parent）取所在批号，显示面包屑 `#B31-#R89`。
+ */
 export function requirementMentionCandidatesOf(
     requirements: readonly { id: string; number: number; requirement: string; status?: string }[],
+    batches: readonly { id: string; requirements?: readonly string[] }[] = [],
 ): MentionCandidate[] {
-    return requirements.map((item) => ({
-        id: item.id,
-        name: String(item.number),
-        isOwner: false,
-        kind: 'requirement' as const,
-        number: item.number,
-        title: (item.requirement.trim().split('\n')[0] ?? '').slice(0, 60),
-        ...(item.status === undefined ? {} : { status: item.status }),
-    }));
+    const batchOf = new Map<string, string>();
+    for (const batch of batches) {
+        for (const requirementId of batch.requirements ?? []) {
+            if (!batchOf.has(requirementId)) batchOf.set(requirementId, batch.id);
+        }
+    }
+    return requirements.map((item) => {
+        const parent = batchOf.get(item.id);
+        return {
+            id: item.id,
+            name: String(item.number),
+            isOwner: false,
+            kind: 'requirement' as const,
+            number: item.number,
+            title: (item.requirement.trim().split('\n')[0] ?? '').slice(0, 60),
+            ...(item.status === undefined ? {} : { status: item.status }),
+            ...(parent === undefined ? {} : { parent }),
+        };
+    });
 }
 
-/** 批 → `#` 候选（u95）：批号就是 id */
-export function batchMentionCandidatesOf(batches: readonly { id: string; title: string }[]): MentionCandidate[] {
+/** 批 → `#` 候选（u95）：批号就是 id（带状态，悬停卡片用） */
+export function batchMentionCandidatesOf(
+    batches: readonly { id: string; title: string; status?: string }[],
+): MentionCandidate[] {
     return batches.map((item) => {
         const number = Number(item.id);
         return {
@@ -88,6 +111,18 @@ export function batchMentionCandidatesOf(batches: readonly { id: string; title: 
             kind: 'batch' as const,
             ...(Number.isFinite(number) ? { number } : {}),
             title: item.title,
+            ...(item.status === undefined ? {} : { status: item.status }),
         };
     });
+}
+
+/**
+ * `#` 引用候选（2026-12-22 批 31 修改要求）：只给需求 + 批。
+ * 任务本身是 bot，归 `@`（原来 `#` 里也放了一份任务，搜 `#R89` 时容易被任务号抢走）。
+ */
+export function refMentionCandidatesOf(
+    requirements: readonly { id: string; number: number; requirement: string; status?: string }[],
+    batches: readonly { id: string; title: string; requirements?: readonly string[]; status?: string }[],
+): MentionCandidate[] {
+    return [...requirementMentionCandidatesOf(requirements, batches), ...batchMentionCandidatesOf(batches)];
 }

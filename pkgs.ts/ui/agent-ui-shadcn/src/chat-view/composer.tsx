@@ -30,7 +30,24 @@ import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
 import { fuzzyMatch } from './fuzzy-match';
+import { hoverCandidateOf } from './mention-hover';
 import { slashTriggerOf } from '../slash-trigger';
+
+/** 悬停卡片底部那行状态字（与 entity-chat 的词表对齐；共享包不引业务包，这里直写） */
+const REQUIREMENT_STATUS_TEXT: Record<string, string> = { open: '未开始', done: '已完成', closed: '已验收' };
+const BATCH_STATUS_TEXT: Record<string, string> = {
+    not_started: '未开始',
+    in_progress: '进行中',
+    awaiting_accept: '待验收',
+    closed: '已收',
+};
+
+function hoverStatusTextOf(candidate: MentionCandidate): string {
+    if (candidate.kind === 'project') return '项目';
+    if (candidate.kind === 'requirement') return `需求 · ${REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
+    if (candidate.kind === 'batch') return `批 · ${BATCH_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
+    return candidate.status === 'closed' ? 'closed' : 'open';
+}
 
 /** 技能命令（与服务端展开同一串） */
 export function skillCommand(name: string): string {
@@ -106,7 +123,12 @@ export function MentionMenu({
                `left-0 right-0` 对着外层那个 `relative`（整个输入区），不是这里的小盒子。 */
             className="absolute inset-x-0 bottom-full mb-1 max-h-56 overflow-y-auto rounded-md border bg-popover py-1 shadow-md"
         >
-            {candidates.map((candidate, index) => (
+            {candidates.map((candidate, index) => {
+                // 2026-12-22 批 31 修改要求：task / requirement 的 label 是面包屑（项目-任务 / 批-需求），
+                // 任务的面包屑已经含标题，不再重复显示一列；需求 / 批的标题另列一行方便认。
+                const label = mentionLabelOf(candidate);
+                const showTitle = candidate.kind === 'task' ? candidate.parent === undefined : true;
+                return (
                 <li key={candidate.id}>
                     <button
                         role="option"
@@ -126,13 +148,11 @@ export function MentionMenu({
                         candidate.kind === 'requirement' ||
                         candidate.kind === 'batch' ? (
                             <>
-                                <span className="shrink-0 font-mono text-muted-foreground">
-                                    {mentionLabelOf(candidate)}
-                                </span>
-                                <span className="min-w-0 truncate">{candidate.title ?? ''}</span>
+                                <span className="shrink-0 font-mono text-muted-foreground">{label}</span>
+                                {showTitle && <span className="min-w-0 truncate">{candidate.title ?? ''}</span>}
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                                     {candidate.kind === 'requirement'
-                                        ? (candidate.status ?? '')
+                                        ? (REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '')
                                         : candidate.kind === 'batch'
                                           ? '批'
                                           : candidate.status === 'closed'
@@ -159,7 +179,8 @@ export function MentionMenu({
                         )}
                     </button>
                 </li>
-            ))}
+                );
+            })}
         </ul>
     );
 }
@@ -426,10 +447,12 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         if (!(target instanceof Element)) return undefined;
         const element = target.closest<HTMLElement>('[data-mention-kind]');
         if (element === null) return undefined;
-        const kind = element.dataset.mentionKind;
-        const id = element.dataset.mentionId;
-        const candidate = candidates.find(
-            (item) => (item.kind === 'task' || item.kind === 'project') && item.kind === kind && item.id === id,
+        // 2026-12-22 批 31 修改要求：批 / 需求 chip 也要有悬停卡片（两套候选一起找）
+        const candidate = hoverCandidateOf(
+            candidates,
+            refCandidates,
+            element.dataset.mentionKind,
+            element.dataset.mentionId,
         );
         return candidate === undefined ? undefined : { candidate, element };
     };
@@ -718,23 +741,18 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     >
                         <div className="flex items-baseline gap-2">
                             <span className="shrink-0 font-mono text-muted-foreground">
-                                {taskHover.candidate.kind === 'task'
-                                    ? `#${String(taskHover.candidate.number ?? taskHover.candidate.name)}`
-                                    : `@${taskHover.candidate.name}`}
+                                {mentionLabelOf(taskHover.candidate)}
                             </span>
-                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                {taskHover.candidate.title ?? taskHover.candidate.name}
-                            </span>
+                            {taskHover.candidate.kind !== 'task' && (
+                                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                    {taskHover.candidate.title ?? taskHover.candidate.name}
+                                </span>
+                            )}
                         </div>
                         <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
-                            <span>
-                                {taskHover.candidate.kind === 'project'
-                                    ? '项目'
-                                    : taskHover.candidate.status === 'closed'
-                                      ? 'closed'
-                                      : 'open'}
-                            </span>
-                            {openTask !== undefined ? (
+                            <span>{hoverStatusTextOf(taskHover.candidate)}</span>
+                            {openTask !== undefined &&
+                            (taskHover.candidate.kind === 'task' || taskHover.candidate.kind === 'project') ? (
                                 <Button
                                     variant="ghost"
                                     size="xs"

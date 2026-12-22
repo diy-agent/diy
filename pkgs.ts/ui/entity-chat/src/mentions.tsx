@@ -13,9 +13,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { diy2, useChats, useStore } from './store';
 import {
-    batchMentionCandidatesOf,
     entityMentionCandidatesOf,
-    requirementMentionCandidatesOf,
+    refMentionCandidatesOf,
     taskMentionCandidatesOf,
 } from './taskMentions';
 import { useRequirementBatches } from './useRequirementBatches';
@@ -49,11 +48,10 @@ export function useTaskMentionCandidates(): MentionCandidate[] {
 }
 
 /**
- * `#` 引用候选（u95）：任务 + 需求 + 批。
+ * `#` 引用候选（u95）：需求 + 批（2026-12-22 批 31 修改要求：任务归 `@`，不再进 `#`）。
  * 需求 / 批按当前房间账本拉一份（批次跟着 `ledger.changed` 重拉；需求在 chatId 变化时重拉）。
  */
 export function useRefCandidates(chatId: string): MentionCandidate[] {
-    const chats = useChats();
     const { batches } = useRequirementBatches(chatId);
     const [requirements, setRequirements] = useState<
         Array<{ id: string; number: number; requirement: string; status?: string }>
@@ -79,12 +77,5 @@ export function useRefCandidates(chatId: string): MentionCandidate[] {
             alive = false;
         };
     }, [chatId]);
-    return useMemo(
-        () => [
-            ...taskMentionCandidatesOf(chats),
-            ...requirementMentionCandidatesOf(requirements),
-            ...batchMentionCandidatesOf(batches),
-        ],
-        [chats, requirements, batches],
-    );
+    return useMemo(() => refMentionCandidatesOf(requirements, batches), [requirements, batches]);
 }
