@@ -4,7 +4,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { entityMentionCandidatesOf, projectMentionCandidatesOf, taskMentionCandidatesOf } from '../src/taskMentions';
+import {
+    batchMentionCandidatesOf,
+    entityMentionCandidatesOf,
+    projectMentionCandidatesOf,
+    refMentionCandidatesOf,
+    requirementMentionCandidatesOf,
+    taskMentionCandidatesOf,
+} from '../src/taskMentions';
 
 function task(input: { id: string; number?: number; title?: string; status?: string; type?: string }): Chat {
     return {
@@ -55,6 +62,43 @@ describe('taskMentionCandidatesOf', () => {
             task({ id: 'task:1', number: 1, title: '一', status: 'closed' }),
         ];
         expect(taskMentionCandidatesOf(chats).map((c) => c.number)).toEqual([5, 3, 9, 1]);
+    });
+});
+
+describe('2026-12-22 批 31 修改要求：面包屑上层 + # 不再收任务', () => {
+    const chats = [
+        { id: 'proj:diy', type: 'project', name: 'diy', botId: 'bot' },
+        { id: 'task:55', type: 'task', projectId: 'proj:diy', number: 55, title: 'skills', status: 'open', botId: 'bot' },
+        { id: 'task:56', type: 'task', projectId: 'proj:missing', number: 56, title: '孤儿任务', status: 'open', botId: 'bot' },
+    ] as unknown as Chat[];
+
+    it('任务候选带所属项目名（parent）：找得到项目才有', () => {
+        const got = taskMentionCandidatesOf(chats);
+        expect(got.find((c) => c.id === 'task:55')?.parent).toBe('diy');
+        expect(got.find((c) => c.id === 'task:56')?.parent).toBeUndefined();
+    });
+
+    it('需求候选带所在批号（parent），不在批里的没有；批候选带状态', () => {
+        const requirements = [
+            { id: 'u89', number: 89, requirement: '统一引用形式\n细节', status: 'open' },
+            { id: 'u1', number: 1, requirement: '孤儿需求', status: 'open' },
+        ];
+        const batches = [
+            { id: '31', title: '统一引用', requirements: ['u89'], status: 'awaiting_accept' },
+        ];
+        const reqs = requirementMentionCandidatesOf(requirements, batches);
+        expect(reqs[0]).toMatchObject({ kind: 'requirement', number: 89, parent: '31', title: '统一引用形式' });
+        expect(reqs[1]?.parent).toBeUndefined();
+        const batchesOut = batchMentionCandidatesOf(batches);
+        expect(batchesOut[0]).toMatchObject({ kind: 'batch', number: 31, title: '统一引用', status: 'awaiting_accept' });
+    });
+
+    it('refMentionCandidatesOf 只给需求 + 批，不再收任务（任务走 @）', () => {
+        const refs = refMentionCandidatesOf(
+            [{ id: 'u89', number: 89, requirement: '统一引用形式', status: 'open' }],
+            [{ id: '31', title: '统一引用', requirements: ['u89'], status: 'awaiting_accept' }],
+        );
+        expect(refs.map((c) => `${c.kind}:${c.id}`)).toEqual(['requirement:u89', 'batch:31']);
     });
 });
 

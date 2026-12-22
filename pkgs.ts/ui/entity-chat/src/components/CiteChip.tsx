@@ -127,6 +127,8 @@ interface BatchDetail {
     id: string;
     title: string;
     status: string;
+    /** 这批里是哪几条需求（id）—— 需求 chip 反查所在批的面包屑用（2026-12-22 批 31 修改要求） */
+    requirements: string[];
 }
 
 const batchCache = new Map<string, Map<string, BatchDetail>>();
@@ -149,7 +151,12 @@ function ensureBatches(chatId: string, onLoaded: () => void): void {
         .then((body) => {
             const map = new Map<string, BatchDetail>();
             for (const batch of body.batches ?? []) {
-                map.set(batch.id, { id: batch.id, title: batch.title, status: batch.status });
+                map.set(batch.id, {
+                    id: batch.id,
+                    title: batch.title,
+                    status: batch.status,
+                    requirements: batch.requirements ?? [],
+                });
             }
             batchCache.set(chatId, map);
         })
@@ -161,6 +168,21 @@ function ensureBatches(chatId: string, onLoaded: () => void): void {
             for (const cb of done) cb();
         });
     batchLoading.set(chatId, loading);
+}
+
+/** 预取 / 监听批次表（RequirementRefChip 也要用它反查需求所在批） */
+export function ensureBatchesLoaded(chatId: string, onLoaded: () => void): void {
+    ensureBatches(chatId, onLoaded);
+}
+
+/** 需求所在批号（缓存的 batches.list 反查；批表还没加载完 / 未入批 → undefined） */
+export function batchIdOfRequirement(chatId: string, requirementId: string): string | undefined {
+    const batches = batchCache.get(chatId);
+    if (batches === undefined) return undefined;
+    for (const batch of batches.values()) {
+        if (batch.requirements.includes(requirementId)) return batch.id;
+    }
+    return undefined;
 }
 
 /**

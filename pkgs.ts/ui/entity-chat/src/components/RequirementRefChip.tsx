@@ -11,8 +11,11 @@
 // 现在它只是一枚**带悬停卡片的标签**：悬停 / 聚焦看详情，要改就去左栏「目标」，正文这块不再长出 tab。
 import * as React from 'react';
 
+import { mentionLabelOf } from '@diy-agent/chat-core';
+
 import { diy2 } from '../store';
 import { useSelectedChat } from '../store';
+import { batchIdOfRequirement, ensureBatchesLoaded } from './CiteChip';
 import { requirementStatusMeta } from './requirementStatus';
 
 /** 需求首行截断 —— 没有 title 字段之后，指代用的短形态一律现截（2026-12-09） */
@@ -38,6 +41,13 @@ export function RequirementRefChip({
     const [detail, setDetail] = React.useState<Detail | null>(null);
     const [failed, setFailed] = React.useState(false);
     const [hover, setHover] = React.useState(false);
+    const [, force] = React.useState(0);
+
+    // 批表预取：需求 chip 的面包屑要显示「所在批」（2026-12-22 批 31 修改要求）
+    React.useEffect(() => {
+        if (chat === undefined) return;
+        ensureBatchesLoaded(chat.id, () => force((value) => value + 1));
+    }, [chat?.id]);
 
     const load = (): void => {
         if (detail !== null || failed || chat === undefined) return;
@@ -50,7 +60,15 @@ export function RequirementRefChip({
             .catch(() => setFailed(true));
     };
 
-    const shown = detail === null ? label : `#${detail.number} ${shortRequirement(detail.requirement, 40)}`;
+    const batchId = chat === undefined ? undefined : batchIdOfRequirement(chat.id, requirementId);
+    const crumbOf = (number: number): string =>
+        mentionLabelOf({
+            kind: 'requirement',
+            name: String(number),
+            number,
+            ...(batchId === undefined ? {} : { parent: batchId }),
+        });
+    const shown = detail === null ? label : `${crumbOf(detail.number)} ${shortRequirement(detail.requirement, 40)}`;
 
     // 悬停卡片自己画（不引 HoverCard：这版的 shadcn 面接的是 Base UI 的 PreviewCard，
     // 它的 Trigger 不接受 asChild —— 为一个 chip 去迁就那套 API 不值）。卡片是纯读数，不可点。
@@ -89,7 +107,7 @@ export function RequirementRefChip({
                     ) : (
                         <span className="flex flex-col gap-1.5">
                             <span className="font-medium">
-                                {`#${detail.number} ${shortRequirement(detail.requirement, 40)}`}
+                                {`${crumbOf(detail.number)} ${shortRequirement(detail.requirement, 40)}`}
                             </span>
                             <span className="text-xs text-muted-foreground">
                                 {requirementStatusMeta(detail.status, false).label} · {requirementId}

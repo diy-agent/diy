@@ -34,6 +34,13 @@ export interface MentionCandidate {
     title?: string;
     /** 任务候选：状态（open / closed） */
     status?: string;
+    /**
+     * 面包屑上层（2026-12-22 批 31 修改要求：`@` 显示 项目-任务，`#` 显示 批-需求）：
+     *   · task：所属项目名（如 `diy`）
+     *   · requirement：所在批号数字串（如 `31` → `#B31`）
+     * 没有就不显示上层。
+     */
+    parent?: string;
 }
 
 /** 当前正在输入的 @ 查询；不在 mention 状态返回 null。规则：行首或空白后的 @，且其后无空白 */
@@ -61,7 +68,27 @@ export function filterMentionCandidates(candidates: readonly MentionCandidate[],
         if (candidate.kind === 'task') {
             const number = candidate.number === undefined ? '' : String(candidate.number);
             const title = (candidate.title ?? '').toLowerCase();
-            return number.includes(bare) || title.includes(lower) || (bare !== '' && title.includes(bare));
+            // 面包屑（项目-任务）也当搜索键：2026-12-22 批 31 修改要求
+            const crumb =
+                candidate.parent === undefined || candidate.parent === ''
+                    ? ''
+                    : `${candidate.parent}-${candidate.title ?? ''}`.toLowerCase();
+            return (
+                number.includes(bare) ||
+                title.includes(lower) ||
+                (bare !== '' && title.includes(bare)) ||
+                (crumb !== '' && (crumb.includes(lower) || (bare !== '' && crumb.includes(bare))))
+            );
+        }
+        if (candidate.kind === 'requirement' || candidate.kind === 'batch') {
+            // 2026-12-22 批 31 修改要求：`#R89` / `#D89` / `#B31` 这种带字母的写法也能搜到
+            const number = candidate.number === undefined ? candidate.name : String(candidate.number);
+            const prefixes = candidate.kind === 'requirement' ? ['r', 'd', 'u'] : ['b'];
+            const keys = [number, ...prefixes.map((prefix) => `${prefix}${number}`), (candidate.title ?? '').toLowerCase()];
+            if (candidate.kind === 'requirement' && candidate.parent !== undefined && candidate.parent !== '') {
+                keys.push(`${candidate.parent}-${number}`);
+            }
+            return keys.some((key) => key !== '' && (key.includes(bare) || key.includes(lower)));
         }
         const name = candidate.name.toLowerCase();
         const title = (candidate.title ?? '').toLowerCase();
@@ -80,14 +107,31 @@ export function dismissMention(text: string): string {
 }
 
 /**
- * 候选在输入框 / 正文里显示的文本（u95 统一显示规范）：
- * 任务 `#12`、需求 `#R3`、批 `#B2`、项目 / bot `@名字`。
+ * 候选在输入框 / 正文里显示的文本（u95 统一显示规范；2026-12-22 批 31 修改要求加面包屑）：
+ *   · 任务：有项目（parent）时 `项目-任务名`（没标题退 `项目-#号`），否则旧写法 `#12`
+ *   · 需求：所在批 + 需求号 `#B31-#R89`（不在批里只显示 `#R3`）
+ *   · 批：`#B2`
+ *   · 项目 / bot：`@名字`
  */
-export function mentionLabelOf(candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number'>): string {
-    if (candidate.kind === 'task') return candidate.number === undefined ? `#${candidate.name}` : `#${candidate.number}`;
-    if (candidate.kind === 'requirement' && candidate.number !== undefined) return `#R${candidate.number}`;
-    if (candidate.kind === 'batch' && candidate.number !== undefined) return `#B${candidate.number}`;
-    if (candidate.kind === 'batch') return `#B${candidate.name}`;
+export function mentionLabelOf(
+    candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number' | 'title' | 'parent'>,
+): string {
+    if (candidate.kind === 'task') {
+        const parent = candidate.parent ?? '';
+        if (parent !== '') {
+            const title = (candidate.title ?? '').trim();
+            return title === ''
+                ? `${parent}-#${candidate.number === undefined ? candidate.name : String(candidate.number)}`
+                : `${parent}-${title}`;
+        }
+        return candidate.number === undefined ? `#${candidate.name}` : `#${candidate.number}`;
+    }
+    if (candidate.kind === 'requirement') {
+        const number = candidate.number === undefined ? candidate.name : String(candidate.number);
+        const own = `#R${number}`;
+        return candidate.parent !== undefined && candidate.parent !== '' ? `#B${candidate.parent}-${own}` : own;
+    }
+    if (candidate.kind === 'batch') return candidate.number === undefined ? `#B${candidate.name}` : `#B${candidate.number}`;
     return `@${candidate.name}`;
 }
 
