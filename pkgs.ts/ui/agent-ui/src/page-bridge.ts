@@ -11,6 +11,7 @@
 //   · `page.act`      → target 稳定寻址（agentId → role+name(+within) → text → ref；唯一性 + 可见性校验）
 //                        或旧 `index`（兼容：act 前 updateTree 再按编号点）；scroll 仍按屏
 //   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
+//   · `cap.list` / `cap.call` → 页面 CapabilityRegistry（批 21）：列能力 / 调能力（需确认的能力先弹 window.confirm）
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
@@ -20,6 +21,7 @@ import { useEffect, useMemo } from 'react';
 import type { PageController } from '@page-agent/page-controller';
 import { createSightline, type Sightline } from '@smidge/sightline';
 
+import { createCapabilityRegistry, type CapabilityRegistry, type PageCapabilityDefinition } from './page-capabilities';
 import { guidePage } from './page-guide';
 import { isDisabled, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
 
@@ -32,6 +34,8 @@ export interface PageBridgeOptions {
     pollTimeoutMs?: number;
     /** 关掉轮询（缺省 true；dev mock 模式没有服务端桥时用） */
     enabled?: boolean;
+    /** 这个页面注册的业务能力（CapabilityRegistry；批 21）——传给服务端 cap.list / cap.call 用；数组要稳定引用 */
+    capabilities?: readonly PageCapabilityDefinition[];
 }
 
 /** 本标签页的桥 id（服务端靠它 + visible 选「前台可见页」领命令） */
@@ -58,6 +62,19 @@ interface PageActReply {
     matched?: string;
     /** ambiguous 时：几个候选 */
     ambiguousCount?: number;
+}
+
+/** 页面能力调用：需要确认的能力先在这个页面上弹确认框，用户点确定才重入执行（取消 → denied） */
+async function callCapability(registry: CapabilityRegistry, params: Record<string, unknown>) {
+    const name = typeof params['name'] === 'string' ? params['name'] : '';
+    if (name === '') return { status: 'error' as const, name, error: 'cap.call 缺 name' };
+    const input = params['input'];
+    const first = await registry.call(name, input);
+    if (first.status !== 'confirm-required') return first;
+    const prompt = first.prompt ?? `页面能力「${name}」要执行，确认吗？`;
+    const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(prompt);
+    if (!confirmed) return { status: 'denied' as const, name, error: '用户取消了确认，未执行' };
+    return registry.call(name, input, { confirmed: true });
 }
 
 function matchedLabel(match: { agentId?: string; role?: string; name?: string } | undefined): string | undefined {
@@ -155,8 +172,13 @@ async function actOn({ controller, sightline, actions }: ActContext, params: Rec
 
 /** 挂上页面桥（在浏览器里循环长轮询）；组件卸载时自动断开 */
 export function usePageBridge(options: PageBridgeOptions): void {
-    const { endpoint, pollTimeoutMs = 10_000, enabled = true } = options;
+    const { endpoint, pollTimeoutMs = 10_000, enabled = true, capabilities } = options;
     const tabId = useMemo(() => makeTabId(), []);
+    const registry = useMemo(() => {
+        const created = createCapabilityRegistry();
+        for (const definition of capabilities ?? []) created.register(definition);
+        return created;
+    }, [capabilities]);
     useEffect(() => {
         if (!enabled) return undefined;
         const base = endpoint.replace(/\/+$/, '');
@@ -194,7 +216,7 @@ export function usePageBridge(options: PageBridgeOptions): void {
                     // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act` +
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap` +
                             `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
                         { signal: abort.signal, cache: 'no-store' },
                     );
@@ -254,6 +276,10 @@ export function usePageBridge(options: PageBridgeOptions): void {
                         } else if (method === 'a11y.snapshot') {
                             // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
                             payload = { requestId, result: sight().capture()?.text ?? '' };
+                        } else if (method === 'cap.list') {
+                            payload = { requestId, result: registry.list() };
+                        } else if (method === 'cap.call') {
+                            payload = { requestId, result: await callCapability(registry, params) };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }
@@ -278,5 +304,5 @@ export function usePageBridge(options: PageBridgeOptions): void {
             abort.abort();
             pageController?.dispose();
         };
-    }, [endpoint, pollTimeoutMs, tabId, enabled]);
+    }, [endpoint, pollTimeoutMs, tabId, enabled, registry]);
 }

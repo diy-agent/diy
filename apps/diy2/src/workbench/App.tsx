@@ -35,7 +35,7 @@ import {
     useChats,
     useSelectedChat,
 } from '@diy-agent/entity-chat';
-import { usePageBridge } from '@diy-agent/agent-ui';
+import { defineTool, usePageBridge, type PageCapabilityDefinition } from '@diy-agent/agent-ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import '../index.css';
@@ -54,7 +54,7 @@ import {
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
-import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
+import { SETTINGS_ADDRESS, SETTINGS_PAGE, SETTINGS_SECTIONS } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
 import { STATUS_PAGE } from './status';
 import { USAGE_PAGE } from './usage';
@@ -443,6 +443,45 @@ function Host() {
     );
 }
 
+/**
+ * 页面助手可调用的 app 级能力（批 21 / CapabilityRegistry 的第一批真实能力）。
+ * 数组在模块级：usePageBridge 按引用建注册表，每渲染新数组会让长轮询重起。
+ */
+const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
+    defineTool({
+        name: 'diy2.where-am-i',
+        description: '读当前页面地址（path + 文档标题）——只读，用来回答「我现在在哪个页面」',
+        annotations: { readOnlyHint: true },
+        execute: () => ({
+            url: window.location.href,
+            path: `${window.location.pathname}${window.location.search}`,
+            title: document.title,
+        }),
+    }),
+    defineTool({
+        name: 'diy2.open-settings',
+        description:
+            '在工作台里打开设置页的某一节（不刷新页面）：model 模型 / compact 压缩 / loop 模式 / services 外部服务 / maintenance 维护任务 / dev 故障注入',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                section: { type: 'string', enum: Object.keys(SETTINGS_SECTIONS) },
+            },
+            required: ['section'],
+        },
+        execute: (input) => {
+            const section = (input as { section?: unknown } | undefined)?.section;
+            const key = typeof section === 'string' ? section : '';
+            if (!Object.prototype.hasOwnProperty.call(SETTINGS_SECTIONS, key)) {
+                throw new Error(`没有这个设置分节：${String(section)}（可用：${Object.keys(SETTINGS_SECTIONS).join(' / ')}）`);
+            }
+            const entry = SETTINGS_SECTIONS[key as keyof typeof SETTINGS_SECTIONS];
+            navigate(entry.address);
+            return { opened: `/settings/${entry.id}` };
+        },
+    }),
+];
+
 /** 工作台 = 主题壳 + 标题栏 + 全局导航 + 一页区域树 */
 export function WorkbenchApp() {
     // 主题应用在最外层：任何页都拿到同一套明暗与配色
@@ -450,7 +489,11 @@ export function WorkbenchApp() {
     // 全局页面桥（批 12 / u22）：任意页面都能被页面助手 read_page / guide_page / act_page 读到
     // （dev mock 模式没有服务端桥，关掉轮询）
     const mock = import.meta.env.DEV && new URLSearchParams(window.location.search).has('mock');
-    usePageBridge({ endpoint: '/api/page', ...(mock ? { enabled: false } : {}) });
+    usePageBridge({
+        endpoint: '/api/page',
+        capabilities: APP_PAGE_CAPABILITIES,
+        ...(mock ? { enabled: false } : {}),
+    });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。

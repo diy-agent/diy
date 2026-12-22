@@ -77,6 +77,17 @@ export {
 } from './fences';
 export { usePageBridge, type PageBridgeOptions } from './page-bridge';
 export {
+    createCapabilityRegistry,
+    defineTool,
+    type CapabilityAnnotations,
+    type CapabilityCallOptions,
+    type CapabilityCallResult,
+    type CapabilityCallStatus,
+    type CapabilityRegistry,
+    type PageCapabilityDefinition,
+    type PageCapabilitySummary,
+} from './page-capabilities';
+export {
     accessibleNameOf,
     isDisabled,
     isShown,

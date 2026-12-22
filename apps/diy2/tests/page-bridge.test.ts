@@ -190,6 +190,49 @@ describe('createPageA11yBridge', () => {
         await expect(snapshot2).resolves.toBe('state-B');
     });
 
+    it('cap.list / cap.call：只发给报了 cap 的页面；清单与调用结果按形状归一', async () => {
+        const bridge = createPageA11yBridge();
+        // 没报 cap 的 poll 不领能力命令（旧页面不会抢它不认识的命令）
+        await expect(bridge.poll(10, ['snapshot', 'guide', 'act'])).resolves.toBeNull();
+
+        const pollPromise = bridge.poll(1000, ['snapshot', 'guide', 'act', 'cap']);
+        const capabilitiesPromise = bridge.capabilities(1000);
+        const command = await pollPromise;
+        expect(command?.method).toBe('cap.list');
+        bridge.reply({
+            requestId: command?.id ?? '',
+            result: [
+                {
+                    name: 'diy2.where-am-i',
+                    description: '读当前地址',
+                    annotations: { readOnlyHint: true },
+                    needsConfirm: false,
+                },
+                { name: 'diy2.open-settings', description: '打开设置页', needsConfirm: true },
+                { name: 123 },
+            ],
+        });
+        await expect(capabilitiesPromise).resolves.toEqual([
+            { name: 'diy2.where-am-i', description: '读当前地址', annotations: { readOnlyHint: true }, needsConfirm: false },
+            { name: 'diy2.open-settings', description: '打开设置页', needsConfirm: true },
+        ]);
+
+        const poll2 = bridge.poll(1000, ['snapshot', 'guide', 'act', 'cap']);
+        const callPromise = bridge.callCapability({ name: 'diy2.open-settings', input: { section: 'model' } }, 1000);
+        const command2 = await poll2;
+        expect(command2?.method).toBe('cap.call');
+        expect(command2?.params).toEqual({ name: 'diy2.open-settings', input: { section: 'model' } });
+        bridge.reply({
+            requestId: command2?.id ?? '',
+            result: { status: 'denied', name: 'diy2.open-settings', error: '用户取消了确认，未执行' },
+        });
+        await expect(callPromise).resolves.toEqual({
+            status: 'denied',
+            name: 'diy2.open-settings',
+            error: '用户取消了确认，未执行',
+        });
+    });
+
     it('页面回 error → 拒绝并带上原因；回包形状不对也要报', async () => {
         const bridge = createPageA11yBridge();
         const pollPromise = bridge.poll(1000, ['snapshot', 'guide', 'act']);
