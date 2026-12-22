@@ -146,6 +146,34 @@ export const projectsApi = RpcSchema.group({
 });
 
 /**
+ * 项目文档挂载（2026-12-22 批 10）：把目录挂成上下文的文档树（`vars.docs`）。
+ *
+ * 真源 = `<项目目录>/.diy/mounts.yaml`（`mounts: [path...]`）；默认只挂项目 `docs`（不写进配置）。
+ */
+export const docsApi = RpcSchema.group({
+    children: {
+        list: RpcSchema.unary({
+            input: { projectId: Id.describe('项目 id') },
+            output: Any,
+        }),
+        add: RpcSchema.unary({
+            input: {
+                projectId: Id.describe('项目 id'),
+                path: z.string().min(1).describe('要挂的目录（相对项目目录 / 绝对路径 / ~ 开头）'),
+            },
+            output: Any,
+        }),
+        remove: RpcSchema.unary({
+            input: {
+                projectId: Id.describe('项目 id'),
+                path: z.string().min(1).describe('要移除的挂载目录（配置里写的原样；默认 docs 删不掉）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
+/**
  * 角色（原 bots）：**全局表**，每行 = 某个工作对象类型上的固定席位。
  *
  * 改一个角色 ⇒ 该类型的所有房间同时变（成员是派生的，没有「加入/退出房间」这回事）。
@@ -1157,6 +1185,9 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
     'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
     'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
+    'docs.list': '项目文档挂载根列表（path / 目录 / 文档数 / 是否默认）',
+    'docs.add': '加一个文档挂载目录（写 .diy/mounts.yaml），回整张挂载列表',
+    'docs.remove': '删一个自定义文档挂载目录（默认 docs 删不掉），回整张挂载列表',
     'models.list': '可选模型目录（按 provider 分组，带能力位）',
     'models.config': '配置页整页快照（含目录里还没接的 provider）',
     'models.saveProvider': '写 provider 段（端点 / 模型覆盖 / 白名单），回整页快照',
@@ -1201,6 +1232,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     maintenance: '系统维护任务：列 / 运行 / 停止 / 开关与周期',
     models: '模型配置：目录 / provider / 账号 / 默认 / 视觉模型',
     projects: '项目：建 / 改 / 删',
+    docs: '项目文档挂载：列 / 加 / 删（挂载根 → vars.docs 文档树）',
     recovery: '启动时可恢复的房间：清单 / 恢复',
     services: '受管服务：列 / 配置 / 起停 / 重启 / 日志',
     skills: '技能清单：列（名字 + 说明）',
@@ -1712,6 +1744,7 @@ export const diy2Api = RpcSchema.group({
     children: {
         tasks: tasksApi,
         projects: projectsApi,
+        docs: docsApi,
         chat: chatApi,
         asks: asksApi,
         drafts: draftsApi,

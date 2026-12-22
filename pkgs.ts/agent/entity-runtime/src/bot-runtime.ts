@@ -331,11 +331,6 @@ export interface BotRuntimeDeps {
      */
     home?: string;
     /**
-     * 设备根（diy2 = 生产 home `~/.diy2`）：设备级知识库 `<设备根>/knowledge`。
-     * 不传 = 不投设备库（与 `home` 分开：lab 实例的应用根是 `run/diy2/lab`，设备库仍在生产根）。
-     */
-    deviceHome?: string;
-    /**
      * 代码执行（`run_code`）：引擎 + 进程内 RPC client。不传 = 没这个工具。
      *
      * 为什么拿 `RunCodeHost` 而不是自己 import 引擎：引擎是可换的策略（进程内 vm /
@@ -2598,7 +2593,6 @@ export class BotRuntime {
             ...(this.deps.code === undefined ? {} : { apiHelp: () => this.deps.code?.(bot.id)?.apiHelp }),
             ...(this.deps.home === undefined ? {} : { home: this.deps.home }),
             ...(this.deps.skillsRoot === undefined ? {} : { skillsRoot: this.deps.skillsRoot }),
-            ...(this.deps.deviceHome === undefined ? {} : { deviceHome: this.deps.deviceHome }),
             mounts: this.mounts,
             journal: () => this.journalContextCache,
             ...(this.deps.spec.type === 'task'

@@ -105,6 +105,9 @@ import {
     newEntityId,
     openAsyncStore,
     skillCatalogOf,
+    addDocMount,
+    docMountInfos,
+    removeDocMount,
     type AsyncStore,
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
@@ -1144,8 +1147,6 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
-            // 设备库住生产根（`~/.diy2/knowledge`），不跟着 lab 的实例根漂
-            deviceHome: config.deviceHome,
             // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
             code: (botId) => codeHostFor?.(botId),
             shell: config.tools !== 'files',
@@ -2920,6 +2921,17 @@ export async function createDiy2App(opts: {
             return { id: input.id, deleted: victims };
         };
 
+        /** 项目 id → 项目目录（文档挂载 / 任何按项目读写目录的域共用）；没目录就报一句人话 */
+        const projectDirOfId = async (projectId: string): Promise<string> => {
+            const project = await store.projectOf(projectId);
+            if (project === undefined) throw new Error(`项目不存在：${projectId}`);
+            const dir = project.dir ?? '';
+            if (dir === '') {
+                throw new Error(`项目「${project.name}」没有目录（dir 未设），不能配文档挂载`);
+            }
+            return dir;
+        };
+
         const handlers: Diy2Handlers = {
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
@@ -3014,6 +3026,24 @@ export async function createDiy2App(opts: {
                         ...(input.data === undefined ? {} : { data: input.data }),
                     }),
                 remove: async ({ input }) => removeDomainBot({ id: input.id }),
+            },
+            /**
+             * 项目文档挂载（2026-12-22 批 10）：真源 = `<项目目录>/.diy/mounts.yaml`。
+             * 每个写方法都回整张挂载列表（界面一次刷新到位）。
+             */
+            docs: {
+                list: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { mounts: docMountInfos(dir) };
+                },
+                add: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { added: addDocMount(dir, input.path), mounts: docMountInfos(dir) };
+                },
+                remove: async ({ input }) => {
+                    const dir = await projectDirOfId(input.projectId);
+                    return { removed: removeDocMount(dir, input.path), mounts: docMountInfos(dir) };
+                },
             },
             chat: {
                 /*
