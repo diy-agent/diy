@@ -34,6 +34,8 @@
     --cm-diff-del-bg: rgba(239, 68, 68, 0.12);
     --cm-diff-del-gutter: #dc2626;
     --cm-diff-del-inline: rgba(239, 68, 68, 0.42);
+    --cm-search-match: rgba(250, 204, 21, 0.35);
+    --cm-search-match-selected: rgba(249, 115, 22, 0.55);
 }
 
 :root.dark {
@@ -48,6 +50,8 @@
     --cm-diff-del-bg: rgba(248, 81, 73, 0.16);
     --cm-diff-del-gutter: #f85149;
     --cm-diff-del-inline: rgba(248, 81, 73, 0.45);
+    --cm-search-match: rgba(250, 204, 21, 0.3);
+    --cm-search-match-selected: rgba(249, 115, 22, 0.5);
 }
 
 @layer base {

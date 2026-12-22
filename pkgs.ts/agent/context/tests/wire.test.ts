@@ -79,3 +79,20 @@ describe('plain scalar 的安全判据：正文里出现「冒号+空格」也�
         expect(roundTrip('把导出修一下')).toEqual({ text: '把导出修一下' });
     });
 });
+
+describe('YAML key 的安全判据：中文 / 非合法 plain key 加单引号（u82）', () => {
+    it('中文 key（如技能名「挖需求」）加单引号，回读恒等', () => {
+        const text = toYaml({ skills: { 挖需求: '挖需求 / 理解需求' } }, 0);
+        expect(text).toBe("skills:\n  '挖需求': \"挖需求 / 理解需求\"");
+        expect(load(text)).toEqual({ skills: { 挖需求: '挖需求 / 理解需求' } });
+    });
+
+    it('保留字 / 数字形 key 也加引号；普通 ASCII key（含路径）保持不加引号', () => {
+        const text = toYaml({ obj: { true: 'a', '123': 'b', '/Users/ccc/AGENTS.md': 'c', agent_md_chain: 'd' } }, 0);
+        expect(text).toBe(
+            // JS 对象把整数形 key 排最前（'123' 在 'true' 前）
+            ["obj:", "  '123': b", "  'true': a", "  /Users/ccc/AGENTS.md: c", "  agent_md_chain: d"].join('\n'),
+        );
+        expect(load(text)).toEqual({ obj: { true: 'a', '123': 'b', '/Users/ccc/AGENTS.md': 'c', agent_md_chain: 'd' } });
+    });
+});

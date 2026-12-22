@@ -25,8 +25,20 @@ const YAML_RESERVED = new Set(['true', 'false', 'null', 'yes', 'no', 'on', 'off'
  *  不满足的（如带冒号的路径、首字符 `-`）用单引号包裹 —— 否则整份 YAML 会被读成两种意思。 */
 const YAML_PLAIN_KEY_RE = /^[^\s:[\]{},#&*!|>'"%@`][^\s:[\]{},#&*!|>'"%@`]*$/;
 
+/** 看似数字 / 保留字的 key 也得加引号（否则回读成 number / bool / null） */
+const YAML_NUMBERISH_RE = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 function yamlKey(k: string): string {
-    if (YAML_PLAIN_KEY_RE.test(k) && !k.startsWith('-') && !k.startsWith('?')) return k;
+    const plain =
+        k !== '' &&
+        YAML_PLAIN_KEY_RE.test(k) &&
+        !k.startsWith('-') &&
+        !k.startsWith('?') &&
+        // 免引号只留 ASCII：中文 / 非 ASCII 键（如 skill 名「挖需求」）一律单引号（2026-12-22 用户报）
+        /^[\x20-\x7E]+$/.test(k) &&
+        !YAML_RESERVED.has(k.toLowerCase()) &&
+        !YAML_NUMBERISH_RE.test(k);
+    if (plain) return k;
     return `'${k.replace(/'/g, "''")}'`;
 }
 
