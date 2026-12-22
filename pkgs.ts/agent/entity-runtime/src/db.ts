@@ -2963,6 +2963,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             db.prepare('DELETE FROM chat_entries WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turns WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM agent_turn_requests WHERE chat_id = ?').run(chatId);
+            db.prepare('DELETE FROM agent_context_compactions WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_asks WHERE chat_id = ?').run(chatId);
             db.prepare('DELETE FROM chat_deliveries WHERE chat_id = ?').run(chatId);
             /*

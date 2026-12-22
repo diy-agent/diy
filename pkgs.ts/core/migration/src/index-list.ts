@@ -149,6 +149,7 @@ import { migration as m136 } from './136-session-message-indexes.js';
 import { migration as m137 } from './137-task-dir.js';
 import { migration as m138 } from './138-turn-request-prefix-verdict.js';
 import { migration as m139 } from './139-merge-batch-fields.js';
+import { migration as m140 } from './140-context-compactions.js';
 import type { Migration } from './types.js';
 
 /**
@@ -298,6 +299,7 @@ export const migrations: readonly Migration[] = [
     m137,
     m138,
     m139,
+    m140,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */
