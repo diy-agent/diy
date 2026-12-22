@@ -3,10 +3,10 @@
 // 2026-12-16 批次为中心：写入一律走新 `batches.*` 域（u22）——
 //   · 验收是人点的动作：`batches.accept`（需求全部由 bot 标 `done` 之后才通过）；
 //   · 取消批：`batches.close`（未关闭的批都能取消，成员留在批上）；恢复：`batches.restore`；
-//   · 意见：`batches.annotate` / `batches.resolveNote`（只挂批次）。
+//   · 修改要求：`batches.annotate` / `batches.resolveNote`（只挂批次）。
 //
 // 2026-12-20（u39）：改为**订阅房间事件** `ledger.changed`（服务端在 store 写钩子上广播），
-// 不再 5 秒轮询。写完仍立刻重拉一次而不是本地猜状态 —— 校验（能不能验收 / 批注收没收）由服务端说了算；
+// 不再 5 秒轮询。写完仍立刻重拉一次而不是本地猜状态 —— 校验（能不能验收 / 修改要求收没收）由服务端说了算；
 // 收到事件 / 重连 ready 也再拉一次。
 import * as React from 'react';
 
@@ -32,17 +32,17 @@ export function useRequirementBoard(chatId: string): {
     error: string | null;
     /** 人自己关闭 / 重开一条（`closed = false` 重开）—— 关闭权在人 */
     setClosed: (requirement: string, closed: boolean) => void;
-    /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收批注会挡） */
+    /** 人验收整批：需求全部 done → 全部 closed + 批 closed（有未收修改要求会挡） */
     acceptBatch: (batchId: string) => Promise<boolean>;
     /** 取消这批（prep / active 都能取消；成员不动） */
     closeBatch: (batchId: string) => Promise<boolean>;
     /** 恢复取消的批（closed → prep；成员原样还在） */
     restoreBatch: (batchId: string) => Promise<boolean>;
-    /** 写一条批注（对整批）；没收掉会挡住验收 */
+    /** 写一条修改要求（对整批）；没收掉会挡住验收 */
     annotate: (batchId: string, text: string) => Promise<boolean>;
-    /** 收掉一条批注（复查通过：`check → done`） */
+    /** 收掉一条修改要求（复查通过：`check → done`） */
     resolveNote: (batchId: string, noteId: string) => Promise<boolean>;
-    /** 删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+    /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
     removeNote: (batchId: string, noteId: string) => Promise<boolean>;
     /** 改批（git 现场等） */
     saveBatch: (input: BatchSaveInput) => Promise<boolean>;

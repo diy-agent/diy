@@ -60,7 +60,7 @@ describe('三档措辞', () => {
         expect(LEDGER_SHAPE).not.toContain('requirement_update');
         // 2026-12-17 用户：人界面没有勾选能力，勾选只有 AI 能做（不能只说「你只负责标 done」）
         expect(LEDGER_SHAPE).toContain('人界面没有打勾');
-        expect(LEDGER_SHAPE).toContain('人只写意见');
+        expect(LEDGER_SHAPE).toContain('人只写修改要求');
         expect(LEDGER_SHAPE).toContain('没标 done = 人无法验收');
     });
 

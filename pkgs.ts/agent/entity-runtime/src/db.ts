@@ -511,7 +511,7 @@ export interface Store {
      */
     acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] };
     /**
-     * 人写一条批注（2026-12-13 用户裁：只挂在批次上，永远对整批）。
+     * 人写一条修改要求（2026-12-13 用户裁：只挂在批次上，永远对整批）。
      * 写手只有人；bot 只能 `replyBatchNote` 盖章。
      */
     annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord;
@@ -519,7 +519,7 @@ export interface Store {
     replyBatchNote(taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord;
     /** 人收掉：`check → done`（收掉是人的动作） */
     resolveBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
-    /** 人删掉一条批注（作废）：写错了 / 不需要了；删掉后不再挡验收 */
+    /** 人删掉一条修改要求（作废）：写错了 / 不需要了；删掉后不再挡验收 */
     removeBatchNote(taskId: string, noteId: string, batchId?: string): BatchRecord;
     /** 踢出：把一条从 `requirements` 移走（批照常交付，该条回待选池）；返回改后的批 */
     dropBatchRequirement(taskId: string, requirementId: string, batchId?: string): BatchRecord;
@@ -1579,7 +1579,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             /*
              * 下面这 8 列是**退役列**（2026-12-13 起代码不读）：
              * parent_id / kind（一级账本前）、accept / plan / todos（批级内容）、
-             * review_notes（意见归批次）、owner（暂时删掉）、batch（批次成实体）。
+             * review_notes（修改要求归批次）、owner（暂时删掉）、batch（批次成实体）。
              *
              * 为什么还留在建表语句里：老迁移（065 / 067 / 073 / 081）在**新库**上也会跑，
              * 它们仍然读这些列；建表少一列，那些迁移就会 no such column。
@@ -1622,7 +1622,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             git          TEXT NOT NULL DEFAULT '{}',
             -- bot 记事本（2026-12-16，迁移 117）：防压缩忘事，随时写一两句
             memo         TEXT NOT NULL DEFAULT '',
-            -- 人的意见（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
+            -- 人的修改要求（2026-12-13）：一批一份，三态一条（todo 等 bot 改 / check 等人复查 / done 收掉）
             notes        TEXT NOT NULL DEFAULT '[]',
             status       TEXT NOT NULL DEFAULT 'active',
             created_at   INTEGER NOT NULL,

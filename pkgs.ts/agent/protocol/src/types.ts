@@ -923,7 +923,7 @@ export type StreamEvent =
     | { kind: 'delivery'; delivery: Delivery }
     | { kind: 'error'; message: string }
     /**
-     * 账本 / 批次有变化（需求增删改、批状态 / 批注 / 验收等）—— 房间级事实广播。
+     * 账本 / 批次有变化（需求增删改、批状态 / 修改要求 / 验收等）—— 房间级事实广播。
      *
      * 2026-12-20：账本界面以前靠 5 秒轮询刷新（浏览器还会节流后台定时器）；改成这条推送，
      * 收到就重拉 requirements.list / batches.list。**不带内容** —— 拉一次只要几毫秒，

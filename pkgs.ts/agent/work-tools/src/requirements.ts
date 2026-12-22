@@ -56,9 +56,9 @@ export const ACCOUNT_FLOW = [
     '1. `batch({ action: "create", title })` —— 先显式建一批（**不会自动建批**）；',
     '2. `requirement_upsert({ batch, items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出，**batch 必填**；',
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
-    '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写意见（notes）和点验收**；没标 done = 人无法验收；',
+    '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）和点验收**；没标 done = 人无法验收；',
     '   批的 `plan` / `todos` / `memo` 是你自己的内部记录（`batch update`）；',
-    '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写批注；',
+    '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
     '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
     '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收）：没有手工「开始」动作，多条批可同时进行中。',
 ].join('\n');

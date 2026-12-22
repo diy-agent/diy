@@ -348,7 +348,7 @@ describe('/rpc 房间事件流', () => {
         }
     });
 
-    it('批注（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡验收', async () => {
+    it('修改要求（挂在批次上）：写 → bot 盖章 → 人收掉；没收掉挡验收', async () => {
         const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
         const binding = new ChannelClientBinding(transport);
         try {
@@ -363,16 +363,16 @@ describe('/rpc 房间事件流', () => {
                 input: { id: 'task:t-001', title: '这批', requirements: [requirementId] },
             });
 
-            // ① 人写一条批注（RPC：写库、回批次）
+            // ① 人写一条修改要求（RPC：写库、回批次）
             const written = await binding.invoke<unknown, { ok: boolean; batch: { notes?: Array<{ id: string; state: string }> } }>(
                 'diy2.batches.annotate',
                 { input: { id: 'task:t-001', batch: '1', text: '文件名不对' } },
             );
             expect(written.batch.notes).toEqual([expect.objectContaining({ id: 'n1', state: 'todo' })]);
 
-            // ② 还有批注没收 ⇒ 验收被拒
+            // ② 还有修改要求没收 ⇒ 验收被拒
             await expect(binding.invoke('diy2.batches.accept', { input: { id: 'task:t-001', batch: '1' } })).rejects.toThrow(
-                /批注/,
+                /修改要求/,
             );
 
             // ③ bot 盖章（工具那条路，这里直接改库模拟）→ 人收掉，从 check 变 done
@@ -389,7 +389,7 @@ describe('/rpc 房间事件流', () => {
             );
             expect(resolved.batch.notes?.[0]?.state).toBe('done');
 
-            // 2026-12-20：人写的意见可删（作废）—— 删后不再挡验收
+            // 2026-12-20：人写的修改要求可删（作废）—— 删后不再挡验收
             const added = await binding.invoke<unknown, { batch: { notes?: Array<{ id: string }> } }>('diy2.batches.annotate', {
                 input: { id: 'task:t-001', batch: '1', text: '写错了' },
             });
@@ -400,7 +400,7 @@ describe('/rpc 房间事件流', () => {
             );
             expect(removed.batch.notes?.some((note) => note.id === 'n2')).toBe(false);
 
-            // ④ 收掉之后：批注清空 + 需求全 done ⇒ 验收通过
+            // ④ 收掉之后：修改要求清空 + 需求全 done ⇒ 验收通过
             const accepted = await binding.invoke<unknown, { closed: string[] }>('diy2.batches.accept', {
                 input: { id: 'task:t-001', batch: '1' },
             });

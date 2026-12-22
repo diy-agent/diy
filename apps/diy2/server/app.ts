@@ -3627,7 +3627,7 @@ export async function createDiy2App(opts: {
                     if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
                     const requirement = input.requirement.trim();
                     if (requirement === '') throw new Error('需求正文不能为空（要删就取消这条）');
-                    // 只动 requirement 一格（plan / todos / 意见都不在 requirement 上了，2026-12-13 清了这些列）
+                    // 只动 requirement 一格（plan / todos / 修改要求都不在 requirement 上了，2026-12-13 清了这些列）
                     await store.saveRequirement({
                         taskId: input.id,
                         id: current.id,
@@ -3649,7 +3649,7 @@ export async function createDiy2App(opts: {
                 accept: async ({ input }) => {
                     const current = await store.requirementOf(input.id, input.requirementId);
                     if (current === undefined) throw new Error(`没有这条需求：${input.requirementId}`);
-                    // 批注归批次（2026-12-13）：单条「完成」不再收批注 —— 批注只在批次卡上收
+                    // 修改要求归批次（2026-12-13）：单条「完成」不再收修改要求 —— 修改要求只在批次卡上收
                     await store.saveRequirement({
                         taskId: input.id,
                         id: current.id,
@@ -3716,7 +3716,7 @@ export async function createDiy2App(opts: {
                         };
                     },
                     /**
-                     * 人写一条批注（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
+                     * 人写一条修改要求（2026-12-13 用户裁：**只在批次卡上写，永远对整批**）。
                      *
                      * 为什么不在条目上写：bot 一轮干的是一整批，两份记录它要读两处；
                      * 而且「这几条都不行 / 这批方向错了」这类话没有单条可以挂。
@@ -3725,7 +3725,7 @@ export async function createDiy2App(opts: {
                         ok: true,
                         batch: await store.annotateBatchNote(input.id, input.text, input.batchId),
                     }),
-                    /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                    /** 人收掉一条修改要求：`check → done`（bot 只能盖章，收掉必须是人） */
                     resolveNote: async ({ input }) => ({
                         ok: true,
                         batch: await store.resolveBatchNote(input.id, input.noteId, input.batchId),
@@ -3833,7 +3833,7 @@ export async function createDiy2App(opts: {
                     ok: true,
                     batch: await store.resolveBatchNote(input.id, input.noteId, input.batch),
                 }),
-                /** 人删掉一条批注（作废）：删掉后不再挡验收 */
+                /** 人删掉一条修改要求（作废）：删掉后不再挡验收 */
                 removeNote: async ({ input }) => ({
                     ok: true,
                     batch: await store.removeBatchNote(input.id, input.noteId, input.batch),

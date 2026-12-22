@@ -73,19 +73,19 @@ export function batchTools(host: RequirementHost): ToolSet {
     return {
         batch: tool({
             description: [
-                '**何时用**：建 / 改 / 开始 / 放弃一个批次，或回应人的批注时用（批级内容的唯一写入口）。',
+                '**何时用**：建 / 改 / 开始 / 放弃一个批次，或回应人的修改要求时用（批级内容的唯一写入口）。',
                 '**别拿它干什么**：不要在这里写需求正文（那是 `requirement_upsert`）；也不要收批 / 验收（那是人点的）。',
                 '',
                 ACCOUNT_FLOW,
                 '',
                 '**批状态是派生的**（按内容算：未开始 / 进行中 / 待验收 / 已收）—— 没有「开始」动作，也没有单独的状态字段。',
                 '**你的内部记录（人只看批次）**：`plan`（怎么做）/ `todos`（步骤勾，不挡验收）/ `memo`（**记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写）。',
-                '**人的意见（notes）**：人写在批上的批注 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
+                '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
                 '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
-                '· `reply`  —— 回应人写的批注：`noteId` + 一句「改在哪」；',
+                '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
             ].join('\n'),
@@ -124,7 +124,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     .optional()
                     .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
                 memo: z.string().optional().describe('bot 的记事本：关键结论 / 卡点 / 下一步（防压缩忘事）'),
-                noteId: z.string().optional().describe('`reply` 用：要回应的批注 id'),
+                noteId: z.string().optional().describe('`reply` 用：要回应的修改要求 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),
             }),
             execute: async (input) => {
@@ -164,7 +164,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                 }
 
                 if (action === 'reply') {
-                    if (input.noteId === undefined || input.noteId === '') throw new Error('reply 要给 noteId：回哪一条批注');
+                    if (input.noteId === undefined || input.noteId === '') throw new Error('reply 要给 noteId：回哪一条修改要求');
                     if ((input.reply ?? '').trim() === '') throw new Error('reply 要写一句「改在哪」');
                     const updated = await host.store.replyBatchNote(host.taskId, input.noteId, input.reply ?? '', input.batch);
                     return after(updated);

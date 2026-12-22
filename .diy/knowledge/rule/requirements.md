@@ -6,7 +6,7 @@ updated: 2026-12-20
 ## 两层，一句话各自管什么
 
 - **需求（requirement）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
-- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo`（bot 记事本）/ `accept` / `invariant` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes` / `updatedAt`。
+- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo`（bot 记事本）/ `accept` / `invariant` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes`（人的修改要求，未收掉会挡验收） / `updatedAt`。
 - **需求必属某一批**：没有「待选池」。**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填；**不再自动建批**）。
 
 ## 批次状态（按内容派生，2026-12-20 用户裁）
@@ -26,19 +26,19 @@ updated: 2026-12-20
 - `requirement_upsert({ batch, items })`：新建 / 修改，一次多条；**新建必须给 `batch`**（不给就报错，指路 `batch create`）；改已有需求（给了 `id`）可省 `batch`；做完一条**立刻**把它的 `status` 标 `"done"`（可一次多条）。
 - `requirement_get({ ids? | batch? })` / `requirement_list({ batch?, status? })`：查询也能一次多条 / 按批取。
 - `requirement_drop({ ids, reason })`：一次删多条（从所在批移走 + journal 记原因）。
-- `batch({ action })`：`create` / `update` / `reply`（给人批注盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
+- `batch({ action })`：`create` / `update` / `reply`（给人提的修改要求盖章）/ `close`（取消）/ `restore`（恢复取消的批）。
 - **没有 `accept`**：验收是人点的（RPC `batches.accept` / `requirements.acceptBatch`）。
 - **没有 `start`**：状态是派生的，不用手工开始。
 
 ## 勾选与验收（2026-12-17 用户：全 AI 负责）
 
-- **需求勾选只有 bot / AI 能做**：人界面**没有打勾 / 勾选按钮**；人只写意见（`notes`）和点「验收」。
-- 人写错的意见 / 作废的批注可以**删掉**（批注行上的删除按钮 / RPC `batches.removeNote`）：删掉后不再挡验收（2026-12-20）。
+- **需求勾选只有 bot / AI 能做**：人界面**没有打勾 / 勾选按钮**；人只写修改要求（`notes`）和点「验收」。
+- 人写错的修改要求 / 作废的可以**删掉**（修改要求行上的删除按钮 / RPC `batches.removeNote`）：删掉后不再挡验收（2026-12-20）。
 - bot 没标 `done` = 人无法验收 = 活没交付；不要没标 `done` 就说「等你验收」。
-- 任何未关闭的批都能直接验收：需求全 done + 批注全收掉即可。
+- 任何未关闭的批都能直接验收：需求全 done + 修改要求全收掉即可。
 
 1. 批里**需求全部标成 `done`**（bot 标注的完成）；
-2. 人的批注全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；
+2. 人的修改要求全部收掉（`notes` 里还有 `todo` / `check` 会被拒）；
 3. 人点验收 → `requirements` 里还 open 的 `done` 一次全关成 `closed`、这批 `closed`。
 
 `todos` 不挡验收（它只是 bot 的内部记录）；`plan` / `todos` / `memo` 不是给验收看的。

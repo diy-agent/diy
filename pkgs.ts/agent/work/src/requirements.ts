@@ -58,7 +58,7 @@ export interface BatchTodoFacts {
     readonly done: boolean;
 }
 
-/** 批上的一条人的意见 */
+/** 批上的一条人的修改要求 */
 export interface BatchNoteFacts {
     readonly id: string;
     readonly text: string;
@@ -155,8 +155,8 @@ export interface RequirementBoard {
      */
     batch?: BatchFacts;
     /**
-     * @deprecated 2026-12-13：批注搬去批次（`batch.notes`）之后，按**单条**算的
-     * 「待改 / 待复查」没有意义了（意见永远对整批）。两列留空一版给老前端兜底。
+     * @deprecated 2026-12-13：修改要求搬去批次（`batch.notes`）之后，按**单条**算的
+     * 「待改 / 待复查」没有意义了（修改要求永远对整批）。两列留空一版给老前端兜底。
      */
     toFix: string[];
     toCheck: string[];
@@ -205,7 +205,7 @@ export function requirementBoard(
         rows,
         ready: rows.filter((row) => row.status === 'open' && !members.has(row.id)).map((row) => row.id),
         ...(batchList.length === 1 ? { batch: batchList[0] } : {}),
-        // 意见归批次：按单条算的两档恒空（字段留一版给老前端）
+        // 修改要求归批次：按单条算的两档恒空（字段留一版给老前端）
         toFix: [],
         toCheck: [],
         /*
@@ -294,8 +294,8 @@ export function withSourceQuotes(board: RequirementBoard, quotes: ReadonlyMap<st
  *   · 进批的 → `batch.requirements`（带状态）；
  *   · 已关闭的 → 只进 `counts.closed`（要名单用 `requirement_list`）。
  *
- * 每行：`- [>] #号 需求首行 (id)`。**不接批注尾巴**（2026-12-13：意见只挂在批次上，
- * 批注在 `batch.notes` 里，池子里的条目没有可说的意见）。
+ * 每行：`- [>] #号 需求首行 (id)`。**不接修改要求尾巴**（2026-12-13：修改要求只挂在批次上，
+ * 修改要求在 `batch.notes` 里，池子里的条目没有可说的修改要求）。
  */
 export function requirementPoolLines(board: RequirementBoard): string[] {
     const requirements = new Set(board.batch?.requirements ?? []);
@@ -333,11 +333,11 @@ export interface RequirementsBatchHead {
     /** 这批活落在哪些 git 现场（空的不出这个键；可多个） */
     git?: readonly BatchGitFacts[];
     /**
-     * 人的意见（2026-12-13 用户裁：**只挂在批次上**，永远对整批）：
+     * 人的修改要求（2026-12-13 用户裁：**只挂在批次上**，永远对整批）：
      * 只给没收掉的（`todo` 等 bot 改 / `check` 等人复查），收掉的只进计数。
      */
     notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
-    /** 还没收掉的批注条数（收批会被它挡住，所以模型要能一眼看到） */
+    /** 还没收掉的修改要求条数（收批会被它挡住，所以模型要能一眼看到） */
     notesPending?: number;
 }
 
@@ -374,7 +374,7 @@ export interface RequirementsContextValue {
  * 而事实是「这批没这条内容」。`requirements` 的顺序就是做的顺序，所以不去重也不重排。
  */
 function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): RequirementsBatchHead {
-    // 收掉的批注不进上下文（历史；人想看整批的批注记录在界面里翻）
+    // 收掉的修改要求不进上下文（历史；人想看整批的修改要求记录在界面里翻）
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
     const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements = batch.requirements.map((id) => {

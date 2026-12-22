@@ -535,8 +535,8 @@ export const requirementsApi = RpcSchema.group({
                     output: Any,
                 }),
                 /**
-                 * 人写一条批注：**只挂在批次上、永远对整批**（2026-12-13 用户裁）。
-                 * 未收掉的批注会挡住收批。
+                 * 人写一条修改要求：**只挂在批次上、永远对整批**（2026-12-13 用户裁）。
+                 * 未收掉的修改要求会挡住收批。
                  */
                 annotate: RpcSchema.unary({
                     input: {
@@ -546,11 +546,11 @@ export const requirementsApi = RpcSchema.group({
                     },
                     output: Any,
                 }),
-                /** 人收掉一条批注：`check → done`（bot 只能盖章，收掉必须是人） */
+                /** 人收掉一条修改要求：`check → done`（bot 只能盖章，收掉必须是人） */
                 resolveNote: RpcSchema.unary({
                     input: {
                         id: Id.describe('任务房间 id'),
-                        noteId: Id.describe('批注 id（`n1` / `n2`…）'),
+                        noteId: Id.describe('修改要求 id（`n1` / `n2`…）'),
                         batchId: z.string().describe('哪一批（必填：没有「当前批」了）'),
                     },
                     output: Any,
@@ -613,9 +613,9 @@ export const requirementsApi = RpcSchema.group({
             output: Any,
         }),
         /**
-         * 人写一条批注（「不满意，哪里不行」）—— 条目回 `open`，批注挂在上面等人复查。
+         * 人写一条修改要求（「不满意，哪里不行」）—— 条目回 `open`，修改要求挂在上面等人复查。
          *
-         * 与 `todos` 分开：todo 只有 bot 写，批注只有人写；bot 只能盖「我改完了」，收必须是人。
+         * 与 `todos` 分开：todo 只有 bot 写，修改要求只有人写；bot 只能盖「我改完了」，收必须是人。
          */
         /**
          * 人改需求正文（2026-12-10 用户裁：「需求变为可以人工修改」）。
@@ -728,7 +728,7 @@ export const batchesApi = RpcSchema.group({
             },
             output: Any,
         }),
-        /** 人验收：批里需求全 done → 全部 closed + 批 closed（没收掉的批注会挡住） */
+        /** 人验收：批里需求全 done → 全部 closed + 批 closed（没收掉的修改要求会挡住） */
         accept: RpcSchema.unary({
             input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') },
             output: Any,
@@ -737,7 +737,7 @@ export const batchesApi = RpcSchema.group({
         close: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
         /** 恢复取消的批（重新打开，变为未关闭；成员原样还在批上） */
         restore: RpcSchema.unary({ input: { id: Id.describe('任务房间 id'), batch: Id.describe('批号') }, output: Any }),
-        /** 人写一条批注（对整批）；未收掉的批注会挡住验收 */
+        /** 人写一条修改要求（对整批）；未收掉的修改要求会挡住验收 */
         annotate: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
@@ -746,21 +746,21 @@ export const batchesApi = RpcSchema.group({
             },
             output: Any,
         }),
-        /** 人收掉一条批注：`check → done` */
+        /** 人收掉一条修改要求：`check → done` */
         resolveNote: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
-                noteId: Id.describe('批注 id'),
+                noteId: Id.describe('修改要求 id'),
             },
             output: Any,
         }),
-        /** 人删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+        /** 人删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
         removeNote: RpcSchema.unary({
             input: {
                 id: Id.describe('任务房间 id'),
                 batch: Id.describe('批号'),
-                noteId: Id.describe('批注 id'),
+                noteId: Id.describe('修改要求 id'),
             },
             output: Any,
         }),
@@ -1123,22 +1123,22 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'journal.list': '这个房间的日志（决策 / 踩坑 / 评审 / 进度）',
     'requirements.list': '任务账本树（哪些做完、哪些现在能做）',
     'batches.list': '这个任务的批次（含已收）；可按状态筛',
-    'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 记事本 / 批注）',
+    'batches.get': '一个批次的全文（需求 / 做法 / 待办 / 记事本 / 修改要求）',
     'batches.upsert': '开批 / 改批（整列替换 requirements / todos；一次可多条）',
     'batches.accept': '人验收：需求全标 done 的这一批 → 全部关闭 + 批 closed',
     'batches.close': '取消这批（未关闭的批都能取消；成员不动）',
     'batches.restore': '恢复取消的批（重新打开）',
-    'batches.annotate': '人写一条批注（对整批）：没收掉会挡住验收',
-    'batches.resolveNote': '人收掉一条批注（复查通过）',
-    'batches.removeNote': '人删掉一条批注（作废：写错了 / 不需要了）：删掉后不再挡验收',
+    'batches.annotate': '人写一条修改要求（对整批）：没收掉会挡住验收',
+    'batches.resolveNote': '人收掉一条修改要求（复查通过）',
+    'batches.removeNote': '人删掉一条修改要求（作废：写错了 / 不需要了）：删掉后不再挡验收',
     'requirements.get': '一条需求的全貌：本身 + 步骤 + 挂在上面的决策与日志',
     'requirements.text': '账本的纯文本渲染（进提示词用）',
     'requirements.storage': '库里那几行原样（work_requirements / work_batches / work_tasks），给人核对存储用',
     'requirements.setRequirement': '人改需求正文（只动 requirement 一格）',
-    'requirements.batch.annotate': '人写一条批注（针对整批）：没收掉会挡住收批',
-    'requirements.batch.resolveNote': '人收掉一条批注（复查通过）',
+    'requirements.batch.annotate': '人写一条修改要求（针对整批）：没收掉会挡住收批',
+    'requirements.batch.resolveNote': '人收掉一条修改要求（复查通过）',
     'requirements.accept': '完成：人验收并收口（todo 只有一个 bot 的勾，人点一次就够）',
-    'requirements.acceptBatch': '人验收：需求全标 done 的这一批一次关掉（有 open 需求 / 未收批注会被拒）',
+    'requirements.acceptBatch': '人验收：需求全标 done 的这一批一次关掉（有 open 需求 / 未收修改要求会被拒）',
     'requirements.batch.list': '这个任务的批（含已关）；状态按内容派生（2026-12-20 起可多批同时进行）',
     'requirements.batch.save': '开批 / 改批：这批是哪几条、怎么做、统一的勾、验收场景、worktree 与 PR',
     'requirements.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
@@ -1211,7 +1211,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     history: '历史检索与还原：最近会话消息（messages）/ 目录（overview）/ 定位（search）/ 取原文（get）/ 追关联（related）—— bot 找历史的统一入口',
     tasks: '任务：建 / 改 / 删',
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
-    requirements: '需求账本：条目 / 批 / 批注 / 产物 / 收批',
+    requirements: '需求账本：条目 / 批 / 修改要求 / 产物 / 收批',
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
 };
 

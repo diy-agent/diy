@@ -183,7 +183,7 @@ export type BatchGitInput = Partial<BatchGit>;
  *   · 引用**单向**：批次持有 `requirements`（requirement id，有序 = 做的顺序），requirement 不存 batch。
  *   · 批次不是父节点，requirement 不升级成容器（账本仍然只有一级）。
  */
-/** 批次上一条「人的意见」的三态（2026-12-13 用户裁：批注只挂在批次上） */
+/** 批次上一条「人的修改要求」的三态（2026-12-13 用户裁：修改要求只挂在批次上） */
 export type BatchNoteState = 'todo' | 'check' | 'done';
 
 export interface BatchNote {
@@ -218,7 +218,7 @@ export interface BatchRecord {
     git: BatchGit[];
     /** bot 的记事本（2026-12-16 用户裁：防压缩忘事，随时写一两句在这） */
     memo: string;
-    /** 人的意见（一批一份；按写的时间正序）。没收掉的会挡住收批 */
+    /** 人的修改要求（一批一份；按写的时间正序）。没收掉的会挡住收批 */
     notes: BatchNote[];
     status: BatchStatus;
     createdAt: number;
@@ -235,7 +235,7 @@ export interface BatchRecord {
 export interface BatchInput {
     taskId: string;
     id?: string;
-    /** 整列替换（只有批注的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
+    /** 整列替换（只有修改要求的写手该动它：`annotateBatchNote` / `replyBatchNote` / `resolveBatchNote`） */
     notes?: BatchNote[];
     title?: string;
     requirements?: readonly string[];
@@ -676,18 +676,18 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     /**
      * 验收收批（2026-12-16 用户裁：**人只对整批点验收**）：
      *   · 这道闸看的是**需求是否都被 bot 标成 `done`**（不再看 todo —— todo 是 bot 的内部记录）；
-     *   · 没收掉的批注仍挡收批（人的意见没闭环）；
+     *   · 没收掉的修改要求仍挡收批（人的修改要求没闭环）；
      *   · 通过后把 `done` 的条目全部 `closed`、这批 `closed`。
      */
     const acceptBatchRequirements = (taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } => {
         const batch = batchOrThrow(taskId, batchId);
         if (batch.status === 'closed') throw new Error(`批 ${batch.id} 已经收过了`);
-        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按需求是否全 done + 批注是否收掉两道闸判。
+        // 任何未关闭的批都能直接验收（2026-12-17 用户）—— 只按需求是否全 done + 修改要求是否收掉两道闸判。
         const pendingNotes = batch.notes.filter((note) => note.state !== 'done');
         if (pendingNotes.length > 0) {
             throw new Error(
-                `批 ${batch.id} 还有 ${String(pendingNotes.length)} 条批注没收掉（「${(pendingNotes[0]?.text ?? '').slice(0, 40)}」）` +
-                    '——先按批注改完、人复查收掉，再收批',
+                `批 ${batch.id} 还有 ${String(pendingNotes.length)} 条修改要求没收掉（「${(pendingNotes[0]?.text ?? '').slice(0, 40)}」）` +
+                    '——先按修改要求改完、人复查收掉，再收批',
             );
         }
         const pendingRequirements = batch.requirements.filter((requirementId) => {
@@ -712,20 +712,20 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
         return { batch: next, closed };
     };
 
-    /** 批内下一个批注号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
+    /** 批内下一个修改要求号（`n1` / `n2`…）：号不回收，已收掉的也占着 */
     const nextBatchNoteId = (notes: readonly BatchNote[]): string =>
         `n${String(notes.reduce((max, note) => Math.max(max, Number(note.id.replace(/\D/g, '') || 0)), 0) + 1)}`;
 
     /**
-     * 人写一条批注（2026-12-13 用户裁：只在批次卡上写，永远对整批）。
+     * 人写一条修改要求（2026-12-13 用户裁：只在批次卡上写，永远对整批）。
      *
-     * 顺手把批里**还 open 的条目**退回去？不退 —— 批注是「这批的活没验收通过」，
+     * 顺手把批里**还 open 的条目**退回去？不退 —— 修改要求是「这批的活没验收通过」，
      * 收批本来就被它挡着；单条状态只跟着「做没做完」，不跟「验收过没过」。
      */
     const annotateBatchNoteRow = (taskId: string, text: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
         const body = text.trim();
-        if (body === '') throw new Error('批注不能为空 —— 说清楚哪里不行');
+        if (body === '') throw new Error('修改要求不能为空 —— 说清楚哪里不行');
         const note: BatchNote = {
             id: nextBatchNoteId(batch.notes),
             text: body,
@@ -740,8 +740,8 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     const replyBatchNoteRow = (taskId: string, noteId: string, reply: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
         const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
-        if (note.state !== 'todo') throw new Error(`这条批注不在「待改」状态（现在是 ${note.state}），不用再盖章`);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
+        if (note.state !== 'todo') throw new Error(`这条修改要求不在「待改」状态（现在是 ${note.state}），不用再盖章`);
         const body = reply.trim();
         if (body === '') throw new Error('盖章要写一句「改在哪」—— 人抬头才知道回来复查什么');
         return writeBatch({
@@ -755,8 +755,8 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     const resolveBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
         const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
-        if (note.state === 'done') throw new Error('这条批注已经收掉了');
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
+        if (note.state === 'done') throw new Error('这条修改要求已经收掉了');
         return writeBatch({
             taskId,
             id: batch.id,
@@ -765,13 +765,13 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
     };
 
     /**
-     * 人删掉一条批注（2026-12-20 用户裁）：自己提的意见作废了（写错 / 不需要了）就删掉，
+     * 人删掉一条修改要求（2026-12-20 用户裁）：自己提的修改要求作废了（写错 / 不需要了）就删掉，
      * 不再挡验收。只删这一条，批里其他内容不动。
      */
     const removeBatchNoteRow = (taskId: string, noteId: string, batchId?: string): BatchRecord => {
         const batch = batchOrThrow(taskId, batchId);
         const note = batch.notes.find((item) => item.id === noteId);
-        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条批注：${noteId}`);
+        if (note === undefined) throw new Error(`批 ${batch.id} 没有这条修改要求：${noteId}`);
         return writeBatch({
             taskId,
             id: batch.id,
