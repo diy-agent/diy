@@ -131,6 +131,7 @@ function TbButton({ item, wide = false }: { item: ButtonContribution; wide?: boo
     return (
         <button
             type="button"
+            data-agent-id={`window.${item.id}`}
             className={[
                 'wb-tb-btn',
                 // 活动入口带常显文字与数字，宽度得跟着内容走（不靠按钮 id 认，免得加一个漏一个）

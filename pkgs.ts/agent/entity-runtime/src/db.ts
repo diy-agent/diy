@@ -3155,13 +3155,16 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         listChats(): Chat[] {
             const chatBots = readChatBotIds();
             const out: Array<{ createdAt: number; chat: Chat }> = [];
+            const known = new Set<string>();
             for (const project of taskStore.listProjects()) {
+                known.add(project.id);
                 out.push({
                     createdAt: project.createdAt,
                     chat: projectToChat(project, chatBots[project.id] ?? project.id),
                 });
             }
             for (const task of taskStore.listTasks()) {
+                known.add(task.id);
                 out.push({
                     createdAt: task.createdAt,
                     chat: taskToChat(
@@ -3169,6 +3172,21 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                         chatBots[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
+                });
+            }
+            // 内置「页面助手」房间（批 12 / u24）：没有域表，存在性由 agent_bots 行（type = assistant）
+            // 与 entries 构成。只收这一类内置房；阶段 / 插件 bot 不是房间，不能混进来。
+            const builtinRows = db
+                .prepare(
+                    "SELECT id, domain_id, type FROM agent_bots WHERE type = 'assistant' AND domain_id IS NOT NULL AND deleted_at IS NULL",
+                )
+                .all() as Array<Record<string, unknown>>;
+            for (const row of builtinRows) {
+                const id = String(row['domain_id']);
+                if (known.has(id)) continue;
+                out.push({
+                    createdAt: 0,
+                    chat: { id, type: String(row['type']), data: {}, botId: String(row['id']) },
                 });
             }
             return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.chat);

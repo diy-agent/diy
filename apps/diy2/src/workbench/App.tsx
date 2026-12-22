@@ -35,6 +35,7 @@ import {
     useChats,
     useSelectedChat,
 } from '@diy-agent/entity-chat';
+import { usePageBridge } from '@diy-agent/agent-ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import '../index.css';
@@ -51,6 +52,7 @@ import {
 } from '@diy-agent/workbench-shell';
 
 import { globalContributions } from './global';
+import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
 import { SETTINGS_ADDRESS, SETTINGS_PAGE } from './settings';
 import { RecoveryNotice } from './RecoveryNotice';
@@ -445,8 +447,17 @@ function Host() {
 export function WorkbenchApp() {
     // 主题应用在最外层：任何页都拿到同一套明暗与配色
     useThemeBootstrap();
+    // 全局页面桥（批 12 / u22）：任意页面都能被页面助手 read_page / guide_page / act_page 读到
+    // （dev mock 模式没有服务端桥，关掉轮询）
+    const mock = import.meta.env.DEV && new URLSearchParams(window.location.search).has('mock');
+    usePageBridge({ endpoint: '/api/page', ...(mock ? { enabled: false } : {}) });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。
-    return <Host />;
+    return (
+        <>
+            <Host />
+            <PageAssistant />
+        </>
+    );
 }

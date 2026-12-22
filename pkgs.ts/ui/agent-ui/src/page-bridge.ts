@@ -2,25 +2,41 @@
 //
 // 为什么长轮询而不是 CDP / Playwright：页面本身就是最好的观察点（框架无关、任何浏览器都行），
 // 也不要求浏览器开调试端口。协议（服务端 `createPageA11yBridge` 对应实现）：
-//   GET  {endpoint}/poll?timeoutMs=…  → 200 {requestId, method, params} / 204（超时空手）
+//   GET  {endpoint}/poll?timeoutMs=…&caps=snapshot,guide,act&tabId=…&visible=0|1
+//        → 200 {requestId, method, params} / 204（超时空手）
 //   POST {endpoint}/reply             ← {requestId, result}（或 {requestId, error}）
-// 命令：`a11y.snapshot`（算 aria 树）/ `page.guide`（滚动 + 高亮 + 气泡）。
 //
-// 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/migrate/page' })`（只挂一次）。
+// 命令（批 15：观察换 Sightline、执行换稳定锚 Locator；对应批 14 决策报告）：
+//   · `a11y.snapshot` → Sightline `capture()` 的 a11y 大纲（Page / Title / Viewport + role/名称/状态 + [ref=eN]）
+//   · `page.act`      → target 稳定寻址（agentId → role+name(+within) → text → ref；唯一性 + 可见性校验）
+//                        或旧 `index`（兼容：act 前 updateTree 再按编号点）；scroll 仍按屏
+//   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
+//
+// 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
+// 只 import 类型：@page-agent/page-controller 在模块顶层读 window（SSR / node 测试 import 即报错），
+// 真模块在 effect 里用动态 import 拿（usePageBridge 只在浏览器跑）。
+import type { PageController } from '@page-agent/page-controller';
+import { createSightline, type Sightline } from '@smidge/sightline';
 
-import { snapshotA11yTree } from './a11y-snapshot';
-import { runPageAction } from './page-actions';
 import { guidePage } from './page-guide';
+import { isDisabled, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
+
+type PageControllerModule = typeof import('@page-agent/page-controller');
 
 export interface PageBridgeOptions {
     /** 桥的基路径：`<endpoint>/poll` 与 `<endpoint>/reply` */
     endpoint: string;
-    /** 快照取法（缺省 snapshotA11yTree(document.body)；测试可注） */
-    snapshot?: () => string;
     /** 长轮询单次等待（毫秒，缺省 10000） */
     pollTimeoutMs?: number;
+    /** 关掉轮询（缺省 true；dev mock 模式没有服务端桥时用） */
+    enabled?: boolean;
+}
+
+/** 本标签页的桥 id（服务端靠它 + visible 选「前台可见页」领命令） */
+function makeTabId(): string {
+    return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function wait(ms: number): Promise<void> {
@@ -29,27 +45,158 @@ function wait(ms: number): Promise<void> {
     });
 }
 
+/** 助手自己的 UI 不进快照（Sightline 的 skip：按这棵子树整枝跳过） */
+const ASSISTANT_SELECTOR = '[data-page-assistant-root]';
+
+interface PageActReply {
+    ok: boolean;
+    /** 寻址结果（found / not-found / ambiguous / stale / not-actionable）；index 兼容路径不给 */
+    status?: PageTargetStatus;
+    message?: string;
+    error?: string;
+    /** 命中元素的一句描述（给模型核对） */
+    matched?: string;
+    /** ambiguous 时：几个候选 */
+    ambiguousCount?: number;
+}
+
+function matchedLabel(match: { agentId?: string; role?: string; name?: string } | undefined): string | undefined {
+    if (match === undefined) return undefined;
+    const parts = [
+        match.role === undefined ? undefined : match.role,
+        match.name === undefined ? undefined : `「${match.name}」`,
+        match.agentId === undefined ? undefined : `(${match.agentId})`,
+    ].filter((part): part is string => part !== undefined);
+    return parts.length === 0 ? undefined : parts.join(' ');
+}
+
+interface ActContext {
+    controller: () => Promise<PageController>;
+    sightline: () => Sightline;
+    actions: () => Promise<PageControllerModule>;
+}
+
+async function actOn({ controller, sightline, actions }: ActContext, params: Record<string, unknown>): Promise<PageActReply> {
+    try {
+        const action = params['action'];
+        if (action === 'scroll') {
+            const down = params['down'] !== false;
+            const rawPages = typeof params['pages'] === 'number' ? params['pages'] : 1;
+            const numPages = Math.min(Math.max(rawPages, 0.1), 50);
+            const result = await (await controller()).scroll({ down, numPages });
+            return result.success
+                ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
+                : { ok: false, error: result.message };
+        }
+        if (action !== 'click' && action !== 'input' && action !== 'select') {
+            return { ok: false, error: `未知动作：${String(action)}` };
+        }
+
+        // ── 稳定锚寻址（批 15）：target 条件 → 现解析 → 校验唯一性 / 可见性 → 按元素执行 ──
+        const rawTarget = params['target'];
+        if (rawTarget !== null && typeof rawTarget === 'object') {
+            const resolution = resolvePageTarget(rawTarget as PageTarget, {
+                resolveRef: (ref) => sightline().resolve(ref),
+            });
+            if (resolution.status !== 'found' || resolution.element === undefined) {
+                return {
+                    ok: false,
+                    status: resolution.status,
+                    error: resolution.reason ?? '目标没解析出来',
+                    ...(resolution.count === undefined ? {} : { ambiguousCount: resolution.count }),
+                };
+            }
+            const element = resolution.element;
+            const mod = await actions();
+            if (action === 'click') {
+                if (isDisabled(element)) {
+                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                }
+                await mod.clickElement(element);
+            } else if (action === 'input') {
+                if (isDisabled(element)) {
+                    return { ok: false, status: 'not-actionable', error: '目标不可操作（disabled）' };
+                }
+                await mod.inputTextElement(element, typeof params['text'] === 'string' ? params['text'] : '');
+            } else {
+                if (element.tagName.toLowerCase() !== 'select') {
+                    return { ok: false, status: 'not-actionable', error: '目标不是下拉框（select）' };
+                }
+                await mod.selectOptionElement(
+                    element as HTMLSelectElement,
+                    typeof params['option'] === 'string' ? params['option'] : '',
+                );
+            }
+            const matched = matchedLabel(resolution.match);
+            return { ok: true, status: 'found', ...(matched === undefined ? {} : { matched }) };
+        }
+
+        // ── 旧 index 兼容路径（快照编号）：act 前 updateTree 重排后按 index 点 ──
+        const index = typeof params['index'] === 'number' ? params['index'] : undefined;
+        if (index === undefined) {
+            return { ok: false, error: `${action} 需要 target（agentId / role+name / text / ref）或 index` };
+        }
+        const pc = await controller();
+        // 先刷新一次树：编号按文档顺序稳定；页面刚加载 / 刚变过时也能操作
+        await pc.updateTree();
+        const result =
+            action === 'click'
+                ? await pc.clickElement(index)
+                : action === 'input'
+                  ? await pc.inputText(index, typeof params['text'] === 'string' ? params['text'] : '')
+                  : await pc.selectOption(index, typeof params['option'] === 'string' ? params['option'] : '');
+        return result.success
+            ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
+            : { ok: false, error: result.message };
+    } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+}
+
 /** 挂上页面桥（在浏览器里循环长轮询）；组件卸载时自动断开 */
 export function usePageBridge(options: PageBridgeOptions): void {
-    const { endpoint, snapshot, pollTimeoutMs = 10_000 } = options;
+    const { endpoint, pollTimeoutMs = 10_000, enabled = true } = options;
+    const tabId = useMemo(() => makeTabId(), []);
     useEffect(() => {
+        if (!enabled) return undefined;
         const base = endpoint.replace(/\/+$/, '');
-        const controller = new AbortController();
+        const abort = new AbortController();
         let stopped = false;
-        // 带「当前位置」头（url/视口/滚动进度/聚焦/视口内可见）—— agent 看得到用户滚到哪了
-        const takeSnapshot = snapshot ?? ((): string => snapshotA11yTree(undefined, { withPageState: true }));
+        let pageController: PageController | undefined;
+        let sightline: Sightline | undefined;
+        let pcModule: Promise<PageControllerModule> | undefined;
+        const actions = (): Promise<PageControllerModule> => {
+            if (pcModule === undefined) pcModule = import('@page-agent/page-controller');
+            return pcModule;
+        };
+        const controller = async (): Promise<PageController> => {
+            if (pageController === undefined) {
+                const mod = await actions();
+                pageController = new mod.PageController({});
+            }
+            return pageController;
+        };
+        const sight = (): Sightline => {
+            if (sightline === undefined) {
+                sightline = createSightline({
+                    skip: ASSISTANT_SELECTOR,
+                    refs: true,
+                    viewport: true,
+                    maxChars: 6000,
+                });
+            }
+            return sightline;
+        };
 
         const loop = async (): Promise<void> => {
             while (!stopped) {
                 try {
-                    // 声明本页面能处理哪些命令（snapshot / guide / act）：服务端只把对应命令发给兼容的页面
-                    //（多标签页 / 旧版本页面共存时，旧页面不会抢走它不认识的命令）
+                    // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
+                    const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act`,
-                        {
-                            signal: controller.signal,
-                            cache: 'no-store',
-                        },
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act` +
+                            `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
+                        { signal: abort.signal, cache: 'no-store' },
                     );
                     if (response.status === 204) continue;
                     if (!response.ok) {
@@ -100,28 +247,13 @@ export function usePageBridge(options: PageBridgeOptions): void {
                                 }),
                             };
                         } else if (method === 'page.act') {
-                            const action =
-                                params['action'] === 'click' || params['action'] === 'scroll'
-                                    ? params['action']
-                                    : undefined;
-                            const text = typeof params['text'] === 'string' ? params['text'] : undefined;
-                            const to = params['to'] === 'top' || params['to'] === 'bottom' ? params['to'] : undefined;
-                            if (action === undefined) {
-                                payload = { requestId, error: 'page.act 缺 action（click / scroll）' };
-                            } else if (action === 'click') {
-                                payload = { requestId, result: runPageAction({ action: 'click', text: text ?? '' }) };
-                            } else {
-                                payload = {
-                                    requestId,
-                                    result: runPageAction({
-                                        action: 'scroll',
-                                        ...(text === undefined ? {} : { text }),
-                                        ...(to === undefined ? {} : { to }),
-                                    }),
-                                };
-                            }
+                            payload = {
+                                requestId,
+                                result: await actOn({ controller, sightline: sight, actions }, params),
+                            };
                         } else if (method === 'a11y.snapshot') {
-                            payload = { requestId, result: takeSnapshot() };
+                            // Sightline 大纲（a11y 语义 + 预算 + 不读输入值）；capture 返回 null → 空串
+                            payload = { requestId, result: sight().capture()?.text ?? '' };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }
@@ -132,10 +264,10 @@ export function usePageBridge(options: PageBridgeOptions): void {
                         method: 'POST',
                         headers: { 'content-type': 'application/json' },
                         body: JSON.stringify(payload),
-                        signal: controller.signal,
+                        signal: abort.signal,
                     });
                 } catch {
-                    if (stopped || controller.signal.aborted) return;
+                    if (stopped || abort.signal.aborted) return;
                     await wait(500);
                 }
             }
@@ -143,7 +275,8 @@ export function usePageBridge(options: PageBridgeOptions): void {
         void loop();
         return () => {
             stopped = true;
-            controller.abort();
+            abort.abort();
+            pageController?.dispose();
         };
-    }, [endpoint, snapshot, pollTimeoutMs]);
+    }, [endpoint, pollTimeoutMs, tabId, enabled]);
 }

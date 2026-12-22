@@ -54,6 +54,7 @@ import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
 import { bridgeAgentRequest } from './agent-bridge';
 import { createPageA11yBridge } from './page-bridge';
+import { createPageTools } from './page-tools';
 
 import type { Diy2Config } from './config';
 import { MIGRATE_BOT, MIGRATE_BOT_TOOLS_HINT, createMigrateBot, migrateBotAvailability } from './migrate-bot';
@@ -403,105 +404,8 @@ export async function createMigrateModeApp(opts: {
                 return { ok: true, message: '已开始迁移 —— 进度看页面上的步骤列表' };
             },
         }),
-        read_page: tool({
-            description:
-                '读当前页面（浏览器里打开的迁移屏）的可访问性快照：playwright-cli 风格的 aria 树文本' +
-                '（role / 可读名 / 状态）。回答「页面上现在显示什么 / 某个按钮在不在 / 进度到哪」时先调它，别凭空猜。',
-            inputSchema: z.object({}),
-            execute: async () => {
-                try {
-                    return { snapshot: await pageBridge.snapshot(8000) };
-                } catch (error) {
-                    throw new Error(error instanceof Error ? error.message : String(error), {
-                        cause: { code: 'migrate/page-unreachable' },
-                    });
-                }
-            },
-        }),
-        guide_page: tool({
-            description:
-                '在用户页面上指路（支持长页面多步 + 反馈式）：按可见文字 / aria-label / placeholder 找目标元素 → ' +
-                '滚到视野中央 → 高亮框 + 大号 1/2/3 序号 + 悬浮箭头气泡提示。' +
-                '· 单步：{text, note?}；· 多步：{steps:[{text, note?}], focus?}（一次标出多个焦点，页面滚动时标注跟着走）；' +
-                '· 反馈式：先只标第 1 步，等用户做完 / 回话后，用 read_page 看新状态再给下一步。' +
-                '找不到的步骤会跳过并回报 found:false。',
-            inputSchema: z.object({
-                text: z
-                    .string()
-                    .min(1)
-                    .optional()
-                    .describe('单步：目标元素的可见文字 / aria-label / placeholder（可写一部分）'),
-                note: z.string().optional().describe('单步气泡提示（缺省「点这里」）'),
-                steps: z
-                    .array(
-                        z.object({
-                            text: z.string().min(1).describe('该步目标的可见文字 / aria-label / placeholder'),
-                            note: z.string().optional().describe('该步气泡提示（缺省「第 N 步」）'),
-                            badge: z.string().optional().describe('自定义徽标文字（缺省按顺序 1、2、3…）'),
-                        }),
-                    )
-                    .optional()
-                    .describe('多步：按顺序标出多个焦点（大号 1/2/3 序号 + 各自气泡）'),
-                focus: z.number().int().min(0).optional().describe('多步时先滚到第几步（0 起，缺省 0）'),
-            }),
-            execute: async ({ text, note, steps, focus }) => {
-                if ((steps === undefined || steps.length === 0) && (text === undefined || text.trim() === '')) {
-                    throw new Error('guide_page 需要 text 或非空 steps', {
-                        cause: { code: 'migrate/page-guide-input' },
-                    });
-                }
-                try {
-                    return await pageBridge.guide(
-                        {
-                            ...(text === undefined ? {} : { text }),
-                            ...(note === undefined ? {} : { note }),
-                            ...(steps === undefined ? {} : { steps }),
-                            ...(focus === undefined ? {} : { focus }),
-                        },
-                        8000,
-                    );
-                } catch (error) {
-                    throw new Error(error instanceof Error ? error.message : String(error), {
-                        cause: { code: 'migrate/page-guide-failed' },
-                    });
-                }
-            },
-        }),
-        act_page: tool({
-            description:
-                '在用户页面上真执行操作（和 guide_page 只高亮不同）：' +
-                '· click：按可见文字 / aria-label 点击元素（如展开「已迁移 132 项」）；' +
-                '· scroll：按文字滚到视野中央；不传 text 时按 to 滚到页顶 / 页底。' +
-                '可多次调用组合（先 click「已迁移」展开 → 再 scroll 到具体项或页底 → read_page 核对）。找不到返回 ok:false。',
-            inputSchema: z.object({
-                action: z.enum(['click', 'scroll']).describe('动作'),
-                text: z.string().optional().describe('click 必填；scroll 可选：目标元素文字（可写一部分）'),
-                to: z.enum(['top', 'bottom']).optional().describe('scroll 且不传 text 时：滚到页顶 / 页底（缺省 bottom）'),
-            }),
-            execute: async ({ action, text, to }) => {
-                if (action === 'click' && (text === undefined || text.trim() === '')) {
-                    throw new Error('act_page click 需要 text', {
-                        cause: { code: 'migrate/page-act-input' },
-                    });
-                }
-                try {
-                    return await pageBridge.act(
-                        action === 'click'
-                            ? { action: 'click', text: text ?? '' }
-                            : {
-                                  action: 'scroll',
-                                  ...(text === undefined ? {} : { text }),
-                                  ...(to === undefined ? {} : { to }),
-                              },
-                        8000,
-                    );
-                } catch (error) {
-                    throw new Error(error instanceof Error ? error.message : String(error), {
-                        cause: { code: 'migrate/page-act-failed' },
-                    });
-                }
-            },
-        }),
+        // 页面工具（read_page / guide_page / act_page）走共享工厂 —— 与主 app 的页面助手同一份
+        ...createPageTools(pageBridge),
     };
     const migrateContext = (): string => {
         const version = snapshot['version'] as { applied: number; total: number } | undefined;
@@ -590,7 +494,7 @@ export async function createMigrateModeApp(opts: {
                 },
                 {
                     path: 'page.snapshot',
-                    desc: '读当前页面可访问性快照（playwright-cli 风格 aria 树文本）',
+                    desc: '读当前页面可访问性快照（Sightline a11y 大纲：role / 名称 / 状态 / [ref=eN]）',
                     mode: 'unary',
                     sig: '{}',
                     ret: '{ snapshot: string }',
@@ -722,7 +626,19 @@ export async function createMigrateModeApp(opts: {
                     .split(',')
                     .map((item) => item.trim())
                     .filter((item) => item !== '');
-                const command = await pageBridge.poll(timeoutMs, caps);
+                // 多标签页：只给前台可见的标签页发命令
+                const tabId = url.searchParams.get('tabId') ?? undefined;
+                const visibleParam = url.searchParams.get('visible');
+                // 页面断开（刷新 / 关页 / StrictMode 重跑 effect abort 旧 fetch）→ 立刻把 waiter 摘掉
+                const pollAbort = new AbortController();
+                res.on('close', () => {
+                    if (!res.writableEnded) pollAbort.abort();
+                });
+                const command = await pageBridge.poll(timeoutMs, caps, {
+                    ...(tabId === undefined ? {} : { tabId }),
+                    ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+                    signal: pollAbort.signal,
+                });
                 if (command === null) {
                     res.writeHead(204, { 'cache-control': 'no-store' });
                     res.end();

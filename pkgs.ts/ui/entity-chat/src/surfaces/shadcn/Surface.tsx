@@ -16,8 +16,14 @@ export function ShadcnSurface({
     locate,
     view,
     onOpenModelSettings,
+    placeholder,
+    emptyPrompt,
 }: {
     targetId: string;
+    /** 输入框占位（各 app 可传） */
+    placeholder?: string;
+    /** 空对话提示（各 app 可传） */
+    emptyPrompt?: React.ReactNode;
     /** 会话区看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给，理由见 `../../view.ts` */
     view?: ConversationView;
     /** 打开宿主的「设置 → 模型」页（错卡的「模型设置」链接用） */
@@ -31,6 +37,8 @@ export function ShadcnSurface({
     return (
         <Diy2ChatView
             chatId={targetId}
+            {...(placeholder === undefined ? {} : { placeholder })}
+            {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
             {...(composerExtras === undefined ? {} : { composerExtras })}
             {...(composerAbove === undefined ? {} : { composerAbove })}
             {...(locate === undefined ? {} : { locate })}

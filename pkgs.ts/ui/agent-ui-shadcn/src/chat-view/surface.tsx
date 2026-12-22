@@ -32,6 +32,8 @@ export interface ChatViewSurfaceProps {
     locate?: { itemId: string; seq: number } | undefined;
     /** 更早消息提示（滚动内容第一条） */
     olderHint?: React.ReactNode;
+    /** 空对话提示（可配：各 app 需求不一样；缺省「还没有消息。发一句，或 @ 一个 bot。」） */
+    emptyPrompt?: React.ReactNode;
     /** 原始条目索引（系统卡「源代码」用） */
     rawItems?: ReadonlyMap<string, Item>;
     /** 替换消息区的内容（执行视图 / 下一步请求），缺省 = 聊天滚动视口 */
@@ -49,7 +51,7 @@ export interface ChatViewSurfaceProps {
 }
 
 export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element {
-    const { chatId, entries, onStopBot, locate, olderHint, rawItems, content, top, queued, status, composer, composerAbove } =
+    const { chatId, entries, onStopBot, locate, olderHint, emptyPrompt, rawItems, content, top, queued, status, composer, composerAbove } =
         props;
     const ports = useChatViewPorts();
     const LiveStatusLine = ports.LiveStatusLine;
@@ -84,6 +86,7 @@ export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element 
                             {...(onStopBot === undefined ? {} : { onStopBot })}
                             locate={locate}
                             olderHint={olderHint}
+                            emptyPrompt={emptyPrompt}
                         />
                     ) : (
                         <RawItemsContext.Provider value={rawItems}>
@@ -93,6 +96,7 @@ export function ChatViewSurface(props: ChatViewSurfaceProps): React.JSX.Element 
                                 {...(onStopBot === undefined ? {} : { onStopBot })}
                                 locate={locate}
                                 olderHint={olderHint}
+                                emptyPrompt={emptyPrompt}
                             />
                         </RawItemsContext.Provider>
                     )}

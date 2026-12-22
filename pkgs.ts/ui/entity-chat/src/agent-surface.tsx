@@ -61,6 +61,8 @@ export interface Diy2AgentSurfaceProps {
     chatId: string;
     /** 输入框占位 */
     placeholder?: string;
+    /** 空对话提示（各 app 可传） */
+    emptyPrompt?: ReactNode;
     /** 输入框底栏 extras（模型 chip / 压缩面板 / 工作方式…） */
     composerExtras?: ReactNode;
     /** 输入框上方块（运行状态行 / 工作流参数卡） */
@@ -84,13 +86,14 @@ export interface Diy2AgentSurfaceProps {
  * 数据与域能力由 Diy2ChatView 走 diy2 store（与 legacy 面完全同一份）；`deps` 不再需要。
  */
 export function Diy2AgentSurface(props: Diy2AgentSurfaceProps): ReactNode {
-    const { chatId, placeholder, composerExtras, composerAbove, status, onOpenModelSettings, ...rest } = props;
+    const { chatId, placeholder, emptyPrompt, composerExtras, composerAbove, status, onOpenModelSettings, ...rest } = props;
     return (
         <AgentChatWorkspace
             chat={
                 <Diy2ChatView
                     chatId={chatId}
                     {...(placeholder === undefined ? {} : { placeholder })}
+                    {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
                     {...(composerExtras === undefined ? {} : { composerExtras })}
                     {...(composerAbove === undefined ? {} : { composerAbove })}
                     {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}
