@@ -8,6 +8,7 @@
 // 附件形状只有一份定义 —— 协议层再抄一遍就必然漂移（`relPath` 抄成 `relpath` 那种）。
 
 import type { AttachmentRef } from '@diy-agent/attachment/types';
+import type { ChatRef } from './refs';
 
 /** 附件 ref 的**形状**由 @diy-agent/attachment 独占定义；这里只做再导出，方便 UI 侧只装一个包 */
 export type { AttachmentRef };
@@ -479,6 +480,11 @@ export type Item =
               attachments?: readonly AttachmentRef[];
               skills?: readonly ChatSkillRef[];
               mentions?: readonly ChatMentionRef[];
+              /**
+               * 统一引用（u93）：正文里 `refTokensOf` 解析出来的结构化引用
+               * （task/project/global/requirement/batch/skill/gh/path）—— 消息落库 + 模型信封都带。
+               */
+              refs?: readonly ChatRef[];
           };
       })
     /**
