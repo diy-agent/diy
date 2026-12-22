@@ -167,7 +167,7 @@ export const DIR_OWNERSHIP =
 const _REQUIREMENT_NARRATION =
     '**对人复述需求时用「标题（#3）」**：`#3` 是给人看的号（创建时分配、永不复用），标题是中文句子；' +
     '`id`（`chaos-cases-drop` 这种 slug）只在工具参数里用，不要直接说给人听。' +
-    '正文里要指向某条需求时写 `[标题](requirement:ID)`（宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';
+    '正文里要指向某条需求时写 `[#R3 需求首行](ref:requirement:<需求id>)`（统一引用形式；宿主会渲染成可点的 chip，悬停能看状态与验收口径）。';
 
 /** A：常驻提示词（接在 toolsHint 末尾；`mode.prompt` 关着返回空串） */
 export function promptReminder(mode: RemindMode): string {

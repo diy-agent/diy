@@ -122,14 +122,22 @@ export function MentionMenu({
                             index === activeIndex ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
                         }`}
                     >
-                        {candidate.kind === 'task' ? (
+                        {candidate.kind === 'task' ||
+                        candidate.kind === 'requirement' ||
+                        candidate.kind === 'batch' ? (
                             <>
                                 <span className="shrink-0 font-mono text-muted-foreground">
-                                    @{candidate.number ?? candidate.name}
+                                    {mentionLabelOf(candidate)}
                                 </span>
                                 <span className="min-w-0 truncate">{candidate.title ?? ''}</span>
                                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                                    {candidate.status === 'closed' ? 'closed' : 'open'}
+                                    {candidate.kind === 'requirement'
+                                        ? (candidate.status ?? '')
+                                        : candidate.kind === 'batch'
+                                          ? '批'
+                                          : candidate.status === 'closed'
+                                            ? 'closed'
+                                            : 'open'}
                                 </span>
                             </>
                         ) : candidate.kind === 'project' ? (
@@ -253,9 +261,10 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     const [dismissed, setDismissed] = React.useState(false);
     const menuOpen = query !== null && !dismissed;
 
-    // query 一变（继续打字 / 重打一个 @）高亮回到第一个
+    // query 一变（继续打字 / 重打一个 @）高亮回到第一个；Esc 后重新打字重新弹
     React.useEffect(() => {
         setActive(0);
+        setDismissed(false);
     }, [query]);
 
     /**
@@ -277,6 +286,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     const refMenuOpen = refTrigger !== null && !refDismissed && refMatches.length > 0;
     React.useEffect(() => {
         setRefActive(0);
+        setRefDismissed(false);
     }, [refTrigger]);
 
     /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选。

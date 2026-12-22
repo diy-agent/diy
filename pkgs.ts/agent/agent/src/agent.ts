@@ -281,10 +281,11 @@ export const OUTPUT_CONVENTIONS = [
     '输出约定（产品级；与上面的风格冲突时以这里为准）：',
     '· 给地址：裸 URL 单独一行；不要用 **、反引号、中文括号包住（那样点不开）。',
     '· 代码 / 命令 / 文件路径用反引号；仓库内文件给相对路径，不贴绝对路径。',
-    '· 引用（统一写法，宿主会渲染成可悬停芯片）：任务 `t23` · 批 `#B2` · 需求 `#R3` · GitHub PR/issue `#2`（或 `PR #787`）·',
-    '  仓库文件直接写相对路径（`docs/testing.md`）—— 不要自己拼 markdown 链接（拼了反而点不开）。',
-    '· 提及任务 / 项目：`[显示](mention:task:<id>)` / `[显示](mention:project:<id>)`（输入框 `@` 选中形成的 chip；',
-    '  旧 `@1` 仍认）。',
+    '· 引用（**唯一形式**，宿主会渲染成可悬停芯片）：`[显示快照](ref:<type>:<id>)`。type = task / project /',
+    '  global / requirement / batch / skill / gh / path；id 用实体 id（skill = 技能名、gh = PR 号、path = 仓库相对路径）。',
+    '  例：`[#12 修崩溃](ref:task:<taskId>)` · `[#R3 需求首行](ref:requirement:<需求id>)` ·',
+    '  `[#B2 批标题](ref:batch:<批id>)` · `[PR #787](ref:gh:787)` · `[docs/testing.md](ref:path:docs/testing.md)`。',
+    '  旧写法（`t23` / `#R3` / `#B2` / `@1` / `PR #787` / 路径 / `/skill:<名>`）仍认，但新写一律用 ref 链接。',
     '· 服务地址后面补一句用途与怎么停。',
 ].join('\n');
 

@@ -79,9 +79,12 @@ export function dismissMention(text: string): string {
     return text.replace(/@([^\s@]*)$/, '');
 }
 
-/** 候选在输入框 / 正文里显示的文本：任务 `@12`、项目 / bot `@名字` */
+/**
+ * 候选在输入框 / 正文里显示的文本（u95 统一显示规范）：
+ * 任务 `#12`、需求 `#R3`、批 `#B2`、项目 / bot `@名字`。
+ */
 export function mentionLabelOf(candidate: Pick<MentionCandidate, 'kind' | 'name' | 'number'>): string {
-    if (candidate.kind === 'task' && candidate.number !== undefined) return `@${candidate.number}`;
+    if (candidate.kind === 'task') return candidate.number === undefined ? `#${candidate.name}` : `#${candidate.number}`;
     if (candidate.kind === 'requirement' && candidate.number !== undefined) return `#R${candidate.number}`;
     if (candidate.kind === 'batch' && candidate.number !== undefined) return `#B${candidate.number}`;
     if (candidate.kind === 'batch') return `#B${candidate.name}`;
