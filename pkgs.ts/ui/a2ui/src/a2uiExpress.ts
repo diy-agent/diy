@@ -86,35 +86,56 @@ function collectComponentRefs(component: UnknownRecord): { field: string; id: st
 /** Express 里「别名根」：`root = col`（root 变量指向另一个组件变量，而不是直接写组件） */
 const ROOT_ALIAS_RE = /^[ \t]*root[ \t]*=[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:#|\/\/|--)?.*$/m;
 
-/** 把一处「指向组件 id」的值（字符串 / {path, componentId}）从 from 改成 to */
-function renameRefValue(value: unknown, from: string, to: string): unknown {
-    if (value === from) return to;
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-        const record = value as UnknownRecord;
-        if (record.componentId === from) return { ...record, componentId: to };
-    }
-    return value;
-}
-
-/** 组件 id 改名（含所有引用它的字段：children / child / tabs[].child / trigger / content） */
-function renameComponentId(components: UnknownRecord[], from: string, to: string): void {
+/** 按 mapping 一次性改写组件 id 及其所有引用字段（children / child / tabs[].child / trigger / content） */
+function rewriteComponentIds(components: Iterable<UnknownRecord>, mapping: Map<string, string>): void {
+    const rewriteRef = (value: unknown): unknown => {
+        if (typeof value === 'string') return mapping.get(value) ?? value;
+        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+            const record = value as UnknownRecord;
+            const componentId = record.componentId;
+            if (typeof componentId === 'string' && mapping.has(componentId)) {
+                return { ...record, componentId: mapping.get(componentId) };
+            }
+        }
+        return value;
+    };
     for (const component of components) {
-        if (component.id === from) component.id = to;
+        if (typeof component.id === 'string') {
+            const renamed = mapping.get(component.id);
+            if (renamed !== undefined) component.id = renamed;
+        }
         if (Array.isArray(component.children)) {
-            component.children = (component.children as unknown[]).map((child) => renameRefValue(child, from, to));
+            component.children = (component.children as unknown[]).map(rewriteRef);
         } else if (component.children !== undefined) {
-            component.children = renameRefValue(component.children, from, to);
+            component.children = rewriteRef(component.children);
         }
         for (const key of ['child', 'trigger', 'content'] as const) {
-            if (component[key] !== undefined) component[key] = renameRefValue(component[key], from, to);
+            if (component[key] !== undefined) component[key] = rewriteRef(component[key]);
         }
         if (Array.isArray(component.tabs)) {
             component.tabs = (component.tabs as unknown[]).map((tab) => {
                 if (tab === null || typeof tab !== 'object') return tab;
                 const record = tab as UnknownRecord;
-                return record.child === undefined ? record : { ...record, child: renameRefValue(record.child, from, to) };
+                return record.child === undefined ? record : { ...record, child: rewriteRef(record.child) };
             });
         }
+    }
+}
+
+/**
+ * 规范化组件 id：渲染层不认模型起的名字 —— 根固定 `root`，其余按出现顺序改成 `c1`、`c2`…
+ * （引用一并改）。模型乱起名 / 撞到保留名都不影响渲染。
+ */
+function normalizeComponentIds(messages: AgentToRendererMessage[]): void {
+    for (const components of collectComponentsBySurface(messages).values()) {
+        if (!components.has('root')) continue;
+        const mapping = new Map<string, string>();
+        let next = 1;
+        for (const id of components.keys()) {
+            if (id === 'root') continue;
+            mapping.set(id, `c${next++}`);
+        }
+        if (mapping.size > 0) rewriteComponentIds(components.values(), mapping);
     }
 }
 
@@ -165,7 +186,7 @@ function ensureSurfacesCreated(
                         'Express 需要 id 为 "root" 的根组件：写成 `root = Column([...])`（不能只写 `root = 变量` 别名）',
                 };
             }
-            renameComponentId(components, aliasRoot, 'root');
+            rewriteComponentIds(components, new Map([[aliasRoot, 'root']]));
         }
         prefix.push({
             version: '1.0',
@@ -260,6 +281,8 @@ export function compileA2uiExpress(source: string, surfaceId: string): ExpressCo
         if ('error' in ensured) return ensured;
         const treeError = validateComponentTree(ensured.messages);
         if (treeError !== undefined) return { error: treeError };
+        // 校验用模型自己的名字报错（好定位）；过了校验再统一改成 root / c1… 交付渲染
+        normalizeComponentIds(ensured.messages);
         return { messages: ensured.messages };
     } catch (cause) {
         return { error: cause instanceof Error ? cause.message : String(cause) };

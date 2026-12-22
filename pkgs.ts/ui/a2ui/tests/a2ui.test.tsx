@@ -1,6 +1,9 @@
 // a2ui.test.tsx —— A2UI 渲染包自测（解析 / 围栏组件 / 富组件 / 图表 / Mermaid 占位）
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import type { ReactCatalogComponent } from '@a2ui/react';
+import { MessageProcessor } from '@a2ui/web_core';
+import { basicCatalog } from '@a2ui/web_core/catalogs/basic/v1';
 
 import { parseA2uiMessages } from '../src/A2uiBlock';
 import { compileA2uiExpress } from '../src/a2uiExpress';
@@ -142,6 +145,86 @@ describe('围栏组件（宿主注册表只认 FenceProps）', () => {
         if (!('error' in result)) throw new Error('应当编译失败');
         expect(result.error).toContain('root');
         expect(result.error).not.toContain('Surface not found');
+    });
+});
+
+describe('compileA2uiExpress 组件 id 规范化', () => {
+    const componentIds = (messages: unknown[]): string[] =>
+        messages.flatMap((message) => {
+            const record = message as Record<string, unknown>;
+            for (const key of ['createSurface', 'updateComponents']) {
+                const holder = record[key] as { components?: { id?: string }[] } | undefined;
+                if (Array.isArray(holder?.components)) return holder.components.map((c) => c.id ?? '');
+            }
+            return [];
+        });
+
+    it('根固定 root，其余按出现顺序改成 c1、c2…，引用一并改', () => {
+        const result = compileA2uiExpress(
+            'root = Column([title, card])\ntitle = Text("标题")\ncard = Card(body)\nbody = Text("正文")',
+            'exp_norm',
+        );
+        if ('error' in result) throw new Error(result.error);
+        expect(componentIds(result.messages)).toEqual(['root', 'c1', 'c2', 'c3']);
+        const json = JSON.stringify(result.messages);
+        expect(json).not.toContain('"title"');
+        expect(json).not.toContain('"card"');
+        expect(json).not.toContain('"body"');
+        expect(json).toContain('"c1"');
+    });
+
+    it('List 模板的 componentId 与 Tabs 的 child 也跟着改', () => {
+        const list = compileA2uiExpress(
+            'root = Column([list])\nlist = List(_template($/items, row))\nrow = Row([label])\nlabel = Text($label)\n$/items = [{label: "a"}]',
+            'exp_norm_list',
+        );
+        if ('error' in list) throw new Error(list.error);
+        expect(componentIds(list.messages)).toEqual(['root', 'c1', 'c2', 'c3']);
+        const listJson = JSON.stringify(list.messages);
+        expect(listJson).not.toContain('"row"');
+        expect(listJson).toContain('"componentId":"c2"');
+
+        const tabs = compileA2uiExpress(
+            'root = Tabs([{title: "一", child: t1}, {title: "二", child: t2}])\nt1 = Text("A")\nt2 = Text("B")',
+            'exp_norm_tabs',
+        );
+        if ('error' in tabs) throw new Error(tabs.error);
+        expect(componentIds(tabs.messages)).toEqual(['root', 'c1', 'c2']);
+        const tabsJson = JSON.stringify(tabs.messages);
+        expect(tabsJson).not.toContain('"t1"');
+        expect(tabsJson).not.toContain('"t2"');
+    });
+
+    it('校验报错仍用模型自己的名字；别名根也一并规范化', () => {
+        const dup = compileA2uiExpress(
+            'root = Column([h, c1, t1])\nh = Text("标题")\nc1 = Card(t1)\nt1 = Text("正文")',
+            'exp_norm_dup',
+        );
+        if (!('error' in dup)) throw new Error('重复引用应当编译失败');
+        expect(dup.error).toContain('t1');
+
+        const alias = compileA2uiExpress('root = col\ncol = Column([t1])\nt1 = Text("你好")', 'exp_norm_alias');
+        if ('error' in alias) throw new Error(alias.error);
+        expect(componentIds(alias.messages)).toEqual(['root', 'c1']);
+        const aliasJson = JSON.stringify(alias.messages);
+        expect(aliasJson).not.toContain('"col"');
+        expect(aliasJson).toContain('"c1"');
+    });
+
+    it('规范化后围栏照常渲染，消息能过官方 MessageProcessor（= A2uiBlock 渲染前那一步）', () => {
+        const src = 'root = Column([title, btn])\ntitle = Text($/title)\nbtn = Button(btnText, "primary", Event("ping"))\nbtnText = Text("点我")\n$/title = "hello"';
+        const html = render(<A2uiExpressFence code={src} language="a2ui-express" fallback={<pre>FALLBACK</pre>} />);
+        expect(html).toContain('data-slot="a2ui-block"');
+        expect(html).not.toContain('A2UI Express 编译失败');
+
+        const result = compileA2uiExpress(src, 'exp_norm_processor');
+        if ('error' in result) throw new Error(result.error);
+        const processor = new MessageProcessor<ReactCatalogComponent>([basicCatalog], () => {});
+        expect(() => processor.processMessages(result.messages)).not.toThrow();
+        const surfaces = [...processor.model.surfacesMap.values()];
+        expect(surfaces).toHaveLength(1);
+        expect(surfaces[0]!.rootId).toBe('root');
+        expect([...surfaces[0]!.componentsModel.keys]).toEqual(['root', 'c1', 'c2', 'c3']);
     });
 });
 

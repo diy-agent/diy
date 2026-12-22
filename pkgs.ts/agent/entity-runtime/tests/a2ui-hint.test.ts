@@ -36,4 +36,9 @@ describe('A2UI_HINT_BODY（聊天吐 UI · 1.0）', () => {
     it('提醒 JSON 字符串里不能直接断行（裸换行 = 非法 JSON）', async () => {
         expect(A2UI_HINT_BODY).toContain('不能直接断行');
     });
+
+    it('说明 Express 组件变量名随意（前端统一规范化成 root + c1、c2…）', async () => {
+        expect(A2UI_HINT_BODY).toContain('组件变量名随意');
+        expect(A2UI_HINT_BODY).toContain('规范化');
+    });
 });
