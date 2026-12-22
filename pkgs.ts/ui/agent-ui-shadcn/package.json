@@ -27,7 +27,8 @@
         "react": "^19.3.1",
         "react-markdown": "^10.1.0",
         "remark-gfm": "^4.0.1",
-        "pinyin-pro": "^3.29.5"
+        "pinyin-pro": "^3.29.5",
+        "fuse.js": "^7.5.0"
     },
     "devDependencies": {
         "@types/react": "^19.3.0",

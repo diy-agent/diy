@@ -5,6 +5,7 @@
 export * from './agent-timeline';
 export * from './ansi';
 export * from './composer';
+export * from './slash-sheet';
 export * from './entry';
 export * from './format';
 export * from './live-status';
