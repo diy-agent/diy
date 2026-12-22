@@ -741,6 +741,55 @@ describe('TurnEngine', () => {
         expect(JSON.stringify(h.session.context())).not.toContain('工具输出');
     });
 
+    it('压缩账带上 origin / reason / source / contextId（任务 #179）', async () => {
+        const recorded: Array<Record<string, unknown>> = [];
+        const journal = {
+            load: () => undefined,
+            begin: () => undefined,
+            append: () => undefined,
+            toolStart: () => undefined,
+            step: () => undefined,
+            usage: () => undefined,
+            commit: () => undefined,
+            recordCompact: (detail: Record<string, unknown>) => {
+                recorded.push(detail);
+            },
+        };
+        // 自动（轮首水位）：origin=auto + reason + source（种子要真越过 20k 窗口的触发线）
+        const longText = '工具输出'.repeat(200);
+        const autoSeed = () => ({
+            entries: [
+                { message: { role: 'user', content: '麻烦修改 bug 并提交' }, origin: 'public' as const, turn: 1 },
+                {
+                    message: { role: 'assistant', content: [{ type: 'text' as const, text: longText }] },
+                    origin: 'self' as const,
+                    turn: 1,
+                },
+                {
+                    message: { role: 'user', content: '人: '.concat('最新一句'.repeat(900)) },
+                    origin: 'public' as const,
+                    turn: 2,
+                },
+            ],
+        });
+        const auto = makeSession({ seed: autoSeed, windowTokens: 20_000, journal });
+        await auto.session.post({ messageId: 'm1', text: '继续' });
+        // 手动：origin=manual（不给 reason / source）
+        const manual = makeSession({ seed: compressibleSeed, journal });
+        await manual.session.forceCompact({ keepTurns: 1 });
+
+        expect(recorded).toHaveLength(2);
+        expect(recorded[0]).toMatchObject({
+            origin: 'auto',
+            reason: '轮首水位到触发线',
+            source: 'turn-engine',
+            contextId: expect.stringMatching(/^ctx-/),
+        });
+        expect(recorded[1]).toMatchObject({ origin: 'manual', contextId: expect.stringMatching(/^ctx-/) });
+        // 两次压缩的上下文段 id 不相同（每次压缩一个段）
+        expect(recorded[0]!['contextId']).not.toBe(recorded[1]!['contextId']);
+    });
+
     it('手动 forceCompact：保留 0 轮 = 压到头（一条不留）', async () => {
         const h = makeSession({ seed: compressibleSeed });
         const before = h.session.stats().entries;

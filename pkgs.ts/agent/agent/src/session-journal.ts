@@ -181,6 +181,20 @@ export interface CompactJournalDetail {
     retainedFromSeq?: number;
     turnFrom?: number;
     turnTo?: number;
+    /** 谁发起的：`auto` = 轮首水位 / 超窗自救；`manual` = 面板 / compress 工具 */
+    origin?: 'auto' | 'manual';
+    /** 自动压缩的原因（给人看的一句话） */
+    reason?: string;
+    /** 触发这次压缩的模块名（如 `turn-engine` / `context-guard`） */
+    source?: string;
+    /**
+     * 被这次压缩**关闭的上下文段**的标识。
+     *
+     * 批 12 的 `agent_thread_contexts` 还没落地，现阶段由压缩侧代发（`ctx-…`）；
+     * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy2.compact.context_id`
+     * 共用同一个值，两边据此对号。
+     */
+    contextId?: string;
 }
 
 /** 从日志还原出来的快照（加载单位；旧 `SessionSnapshot` 已随 `session_state` 退役）。 */

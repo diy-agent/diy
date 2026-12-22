@@ -314,9 +314,12 @@ export function syncRowsToSnapshot(
  * 升级时把历史 jsonl 一次搬进 `bot_messages` / `bot_session_state`，之后运行时不再读写任何文件
  *（用户 2026-12-12：「都先改掉，先放弃文件，再看看什么东西真的需要文件」）。
  *
- * 三个旁证（`toolStart` / `step` / `recordCompact`）**先降为 no-op**：它们本来就只给排查看
- * （工具调用留痕 / 重试过程 / 压缩明细），不进上下文、不影响任何判断。搬到 otel span 之后再补；
+ * 三个旁证里的 `toolStart` / `step` **先降为 no-op**：它们本来就只给排查看
+ * （工具调用留痕 / 重试过程），不进上下文、不影响任何判断。搬到 otel span 之后再补；
  * 现在写进文件反而会让人以为「文件还在用」。
+ *
+ * `recordCompact` 不再是 no-op（2026-12-22，任务 #179）：压缩价得查 —— 每次压缩（= 关一个
+ * 上下文段）落一行 `agent_context_compactions`（位置 / 预算 / 来源 / 原因 / 丢了多少 / 摘要）。
  */
 export function createTableSessionJournal(db: DbWriter, botId: string): SessionLog {
     const insert = db.prepare(
@@ -447,7 +450,65 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                 SESSION_TABLES,
             );
         },
-        recordCompact(_detail: CompactJournalDetail): void {},
+        recordCompact(detail: CompactJournalDetail): void {
+            /*
+             * 一次压缩（= 关闭一个上下文段）= 一行结算（任务 #179）。
+             *
+             * 字段口径与 `CompactJournalDetail` 一一对应：
+             *   · context_id / chat_id / bot_id / turn / turn_id：归属与对号（span 同值）；
+             *   · strategy / origin / reason / source：谁因为什么触发；
+             *   · dropped + before/after：压了多少；
+             *   · summarized / summaryChars / summaryError / summary*：摘要成没成 + 它自己花的量
+             *     （不存摘要全文 —— 全文在 checkpoint 首条 note 里，避免两份真源）；
+             *   · budget_keep_turns / retained_from_seq / turn_from / turn_to：预算与位置。
+             *
+             * 写失败不挡对话（压缩已经生效，账只是审计）—— 与 saveContextState 同一个口径。
+             */
+            const parsed = Date.parse(detail.at);
+            const at = Number.isFinite(parsed) ? parsed : Date.now();
+            const usage = detail.summaryUsage;
+            try {
+                db.prepare(
+                    'INSERT INTO agent_context_compactions (' +
+                        'context_id, chat_id, bot_id, turn, turn_id, at, strategy, origin, reason, source, ' +
+                        'dropped, before_entries, before_chars, after_entries, after_chars, duration_ms, summarized, ' +
+                        'summary_chars, summary_error, summary_input_tokens, summary_output_tokens, ' +
+                        'summary_cache_read_tokens, summary_cache_write_tokens, budget_keep_turns, ' +
+                        'retained_from_seq, turn_from, turn_to' +
+                        ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                ).run(
+                    detail.contextId ?? `ctx-${detail.turnId}-${at}`,
+                    chatIdOf(),
+                    botId,
+                    detail.turn,
+                    detail.turnId,
+                    at,
+                    detail.strategy,
+                    detail.origin ?? null,
+                    detail.reason ?? null,
+                    detail.source ?? null,
+                    detail.dropped,
+                    detail.before.entries,
+                    detail.before.chars,
+                    detail.after.entries,
+                    detail.after.chars,
+                    detail.durationMs,
+                    detail.summarized ? 1 : 0,
+                    detail.summaryChars ?? null,
+                    detail.summaryError ?? null,
+                    usage?.inputTokens ?? null,
+                    usage?.outputTokens ?? null,
+                    usage?.cacheReadTokens ?? null,
+                    usage?.cacheWriteTokens ?? null,
+                    detail.budget?.keepTurns ?? null,
+                    detail.retainedFromSeq ?? null,
+                    detail.turnFrom ?? null,
+                    detail.turnTo ?? null,
+                );
+            } catch (error) {
+                console.warn(`[compact-accounting] 压缩结算行写入失败 bot=${botId} turn=${detail.turnId}:`, error);
+            }
+        },
         loadContextState(): PersistedContextState | undefined {
             try {
                 const row = db

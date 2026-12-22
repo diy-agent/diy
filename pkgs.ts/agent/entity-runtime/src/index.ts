@@ -120,6 +120,14 @@ export {
     type TurnRequestsQuery,
 } from './turn-requests';
 export {
+    aggregateContextCompactions,
+    readContextCompactions,
+    type ContextCompactionAggregate,
+    type ContextCompactionRow,
+    type ContextCompactionSummaryUsage,
+    type ContextCompactionsQuery,
+} from './context-compactions';
+export {
     buildRef,
     describeRef,
     HISTORY_REF_PREFIX,

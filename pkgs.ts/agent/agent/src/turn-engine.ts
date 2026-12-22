@@ -2511,6 +2511,12 @@ export class TurnEngine {
         const startedAt = Date.now();
         const compactId = options.compactId ?? `c-${startedAt.toString(36)}`;
         /*
+         * 被这次压缩**关闭的上下文段**的 id（任务 #179）：压缩 = 关一个上下文段，
+         * 结算行（`agent_context_compactions.context_id`）与 span 属性 `diy2.compact.context_id`
+         * 共用这一个值。批 12 的 `agent_thread_contexts` 落地前由压缩侧代发（`ctx-…`）。
+         */
+        const contextId = `ctx-${compactId.replace(/^c-/, '')}`;
+        /*
          * **默认不生成摘要**（用户 2026-12-09：压缩默认不取摘要，统一走「折叠 + 自查」）。
          *
          * 什么时候才用摘要策略：
@@ -2527,6 +2533,10 @@ export class TurnEngine {
         // 属性只用标量（OTel 的 attributes 不收对象）：策略 / 前后条数 / 预算水位。
         const span = startChildSpan('diy2.compact', {
             'diy2.compact.id': compactId,
+            'diy2.compact.context_id': contextId,
+            'diy2.compact.origin': options.origin ?? 'manual',
+            ...(options.reason === undefined ? {} : { 'diy2.compact.reason': options.reason }),
+            ...(options.source === undefined ? {} : { 'diy2.compact.source': options.source }),
             'diy2.compact.before.entries': before.entries,
             'diy2.compact.force': options.force === true,
         });
@@ -2637,6 +2647,10 @@ export class TurnEngine {
             turn: event.turn,
             turnId: event.turnId,
             strategy: event.strategy,
+            origin: event.origin ?? 'manual',
+            ...(event.reason === undefined ? {} : { reason: event.reason }),
+            ...(event.source === undefined ? {} : { source: event.source }),
+            contextId,
             dropped: event.dropped,
             before: { entries: event.before.entries, chars: event.before.chars },
             after: { entries: event.after.entries, chars: event.after.chars },
