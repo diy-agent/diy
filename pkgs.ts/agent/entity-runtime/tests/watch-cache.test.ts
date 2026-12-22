@@ -22,7 +22,7 @@ const sleep = (ms: number): Promise<void> =>
     });
 
 describe('watchedValue：provider 自己的缓存', () => {
-    it('同一个 key 只算一次；clear 后重算', () => {
+    it('同一个 key 只算一次；clear 后重算', async () => {
         const dir = tmp();
         let calls = 0;
         const value = watchedValue(
@@ -62,7 +62,7 @@ describe('watchedValue：provider 自己的缓存', () => {
         expect(value()).toBeGreaterThanOrEqual(2);
     });
 
-    it('没有可 watch 的路径 ⇒ 不缓存（安全退化）', () => {
+    it('没有可 watch 的路径 ⇒ 不缓存（安全退化）', async () => {
         const missing = join(tmp(), 'nope');
         let calls = 0;
         const value = watchedValue(`t3:${missing}`, [missing], () => {

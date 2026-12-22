@@ -43,11 +43,11 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
     it('重启后 system 逐字不变；离开期间改的 variables 走 user 增量', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 'ctx-snapshot-'));
         writeFileSync(join(cwd, 'AGENTS.md'), '规则：改代码先开 worktree。\n');
-        const h = makeChat({ realAgent: true, cwd, mockReply: '好' });
+        const h = await makeChat({ realAgent: true, cwd, mockReply: '好' });
 
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
         const firstSystem = sysOf(promptMessages(h.modelCalls[0]!));
 
         const persisted = h.store.sessionJournal(BOT_A.id).loadContextState?.();
@@ -58,9 +58,9 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         // 重启期间发生变量变化（任务日志追加一条）—— 不是 tools（受控内容）
         h.store.appendJournal(h.spec.id, { kind: 'decision', text: '重启期间的新决定' });
 
-        const restarted = makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec });
+        const restarted = await makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec });
         await restarted.chat.say({ text: '@diy 第二句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 1, 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 1, 5000);
 
         const prompt = promptMessages(restarted.modelCalls[0]!);
         // ① system 逐字沿用上次发出的那份（前缀缓存不破）
@@ -77,11 +77,11 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
     it('tools 指纹变了（不可控前缀）→ 自动压缩换段，新 system 收进当前变量', async () => {
         const cwd = mkdtempSync(join(tmpdir(), 'ctx-snapshot-tools-'));
         writeFileSync(join(cwd, 'AGENTS.md'), '规则：改代码先开 worktree。\n');
-        const h = makeChat({ realAgent: true, cwd, mockReply: '好' });
+        const h = await makeChat({ realAgent: true, cwd, mockReply: '好' });
 
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
         const firstSystem = sysOf(promptMessages(h.modelCalls[0]!));
 
         // 伪造「上次记录的工具指纹和当前不同」（等价于代码部署后 tools 定义被改）
@@ -91,9 +91,9 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         journal.saveContextState?.({ ...persisted!, toolsHash: 'stale-tools-hash' });
 
         h.store.appendJournal(h.spec.id, { kind: 'decision', text: '工具变更后的新决定' });
-        const restarted = makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec });
+        const restarted = await makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec });
         await restarted.chat.say({ text: '@diy 第二句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 1, 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 1, 5000);
 
         const prompt = promptMessages(restarted.modelCalls[0]!);
         const newSystem = sysOf(prompt);
@@ -111,7 +111,7 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         expect(packed).toContain('系统自动压了一次');
         // 自查指令随历史保留进 transcript（2026-12-19 修：以前只进当轮请求 → 下一轮少一条 →
         // 前缀断、无 reset 记录 → 成本归因误判 self）
-        await waitFor(() => !restarted.chat.busy(), 5000);
+        await waitFor(async () => !restarted.chat.busy(), 5000);
         const loaded = h.store.sessionJournal(BOT_A.id).load();
         expect(JSON.stringify(loaded?.entries)).toContain('压缩已完成');
     });
@@ -120,16 +120,16 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         const cwd = mkdtempSync(join(tmpdir(), 'ctx-snapshot-tools-keep-'));
         writeFileSync(join(cwd, 'AGENTS.md'), '规则：改代码先开 worktree。\n');
         const budget = { keepTurns: 2 };
-        const h = makeChat({ realAgent: true, cwd, mockReply: '好', budget });
+        const h = await makeChat({ realAgent: true, cwd, mockReply: '好', budget });
 
         // 两轮历史（若按配置 keepTurns=2 会全部留下 —— 真正验证「强制 0 轮」）
         await h.chat.say({ text: '@diy 第一句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 1, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 1, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
         const firstSystem = sysOf(promptMessages(h.modelCalls[0]!));
         await h.chat.say({ text: '@diy 第二句', author: HUMAN });
-        await waitFor(() => h.modelCalls.length >= 2, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.modelCalls.length >= 2, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
 
         // 伪造「上次记录的工具指纹和当前不同」
         const journal = h.store.sessionJournal(BOT_A.id);
@@ -138,9 +138,9 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         journal.saveContextState?.({ ...persisted!, toolsHash: 'stale-tools-hash' });
         h.store.appendJournal(h.spec.id, { kind: 'decision', text: '工具变更后的新决定' });
 
-        const restarted = makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec, budget });
+        const restarted = await makeChat({ realAgent: true, cwd, mockReply: '好', store: h.store, spec: h.spec, budget });
         await restarted.chat.say({ text: '@diy 第三句', author: HUMAN });
-        await waitFor(() => restarted.modelCalls.length >= 1, 5000);
+        await waitFor(async () => restarted.modelCalls.length >= 1, 5000);
 
         const prompt = promptMessages(restarted.modelCalls[0]!);
         const packed = JSON.stringify(prompt);
@@ -157,7 +157,7 @@ describe('会话级 system 快照：重启恢复 + tools 不可控变更', () =>
         expect(packed).toContain('压缩已完成');
         expect(packed).toContain('系统自动压了一次');
         // 会话账里的这次压缩也是 0 轮 + 不摘要
-        await waitFor(() => !restarted.chat.busy(), 5000);
+        await waitFor(async () => !restarted.chat.busy(), 5000);
         const last = restarted.chat.sessionInfo()?.compactions.at(-1);
         expect(last?.budget.keepTurns).toBe(0);
         expect(last?.summarized).toBe(false);

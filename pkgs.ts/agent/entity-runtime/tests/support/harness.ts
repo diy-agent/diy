@@ -54,9 +54,12 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
  * 折中：缺省放宽到 5 秒（CI 上仍远小于整体超时），并在超时信息里带上等了多久 ——
  * 真的挂了时，报错里能看出是「一直没动」还是「差一点」。
  */
-export async function waitFor(check: () => boolean, timeout = 5000): Promise<void> {
+export async function waitFor(
+    check: () => boolean | Promise<boolean>,
+    timeout = 5000,
+): Promise<void> {
     const startedAt = Date.now();
-    while (!check()) {
+    while (!(await check())) {
         const waited = Date.now() - startedAt;
         if (waited > timeout) throw new Error(`waitFor timeout（等了 ${waited}ms，上限 ${timeout}ms）`);
         await sleep(5);
@@ -82,7 +85,7 @@ export interface Harness {
     /** 直接订阅房间事件（无网络传输用） */
     subscribe(listener: (event: ChatEvent) => void): () => void;
     /** 用同一个 sqlite 重建房间（等价于重启进程） */
-    rebuild(): Harness;
+    rebuild(): Promise<Harness>;
 }
 
 /** 与 apps/diy2 同一份装配：通用工具（chat-tools）+ 域工具（work-tools，注入域枚举） */
@@ -103,7 +106,7 @@ function buildHarnessTools(options: ChatToolsOptions): ToolSet {
 /** 夹具任务的编号：`tasks.number` 有 UNIQUE，多个房间要各占一个 */
 let HARNESS_TASK_NUMBER = 1;
 
-export function makeChat(
+export async function makeChat(
     options: {
         hang?: boolean;
         reply?: (bot: Bot) => string;
@@ -308,7 +311,7 @@ export function makeChat(
     } as (input: RunOptions) => AsyncIterable<AgentEvent>;
     const run = options.run ?? (options.realAgent === true ? realRun : scripted);
 
-    const chat = new BotRuntime({
+    const chat = await BotRuntime.create({
         spec,
         pricing: testPricing,
         providerStrategies: testProviderStrategies,

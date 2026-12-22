@@ -29,12 +29,12 @@ function chatSpec(id: string): Chat {
 describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () => {
     it('两个房间各说一句（各自 seq 都是 1）→ 自己房那句必须进得了上下文', async () => {
         // 房间 A：说一句，bot 跑完一轮（这条 seq=1 进了 transcript / 水位）
-        const a = makeChat({ reply: () => '收到 A' });
+        const a = await makeChat({ reply: () => '收到 A' });
         await a.chat.say({ text: 'A 房第一句', author: HUMAN });
         expect(a.runs).toHaveLength(1);
 
         // 房间 B：同一个 bot、同一个 store —— 它的这句也是 seq=1
-        const b = makeChat({ store: a.store, spec: chatSpec('chat:2'), reply: () => '收到 B' });
+        const b = await makeChat({ store: a.store, spec: chatSpec('chat:2'), reply: () => '收到 B' });
         await b.chat.say({ text: 'B 房第一句', author: HUMAN });
         expect(b.runs).toHaveLength(1);
 
@@ -46,13 +46,13 @@ describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () 
     });
 
     it('三个房间轮着说：每一轮都能看见自己房刚说的那句', async () => {
-        const first = makeChat({ reply: () => '收到 1' });
+        const first = await makeChat({ reply: () => '收到 1' });
         await first.chat.say({ text: '第一房', author: HUMAN });
 
-        const second = makeChat({ store: first.store, spec: chatSpec('chat:2'), reply: () => '收到 2' });
+        const second = await makeChat({ store: first.store, spec: chatSpec('chat:2'), reply: () => '收到 2' });
         await second.chat.say({ text: '第二房', author: HUMAN });
 
-        const third = makeChat({ store: first.store, spec: chatSpec('chat:3'), reply: () => '收到 3' });
+        const third = await makeChat({ store: first.store, spec: chatSpec('chat:3'), reply: () => '收到 3' });
         await third.chat.say({ text: '第三房', author: HUMAN });
 
         const seenThird = JSON.stringify(third.seen[0] ?? []);
@@ -62,12 +62,12 @@ describe('同一个 bot 在多个房间：seq 不能撞号（2026-12-09）', () 
     });
 
     it('同一房间重启后回放：那句话不会因为水位算错而重复两遍', async () => {
-        const h = makeChat({ reply: () => '嗯' });
+        const h = await makeChat({ reply: () => '嗯' });
         await h.chat.say({ text: '只该出现一次', author: HUMAN });
         expect(h.runs).toHaveLength(1);
 
         // 重启（同一个 store 重新装配）→ 再说一句，回放不该把上一句再塞一遍
-        const again = h.rebuild();
+        const again = await h.rebuild();
         await again.chat.say({ text: '第二句', author: HUMAN });
         const seen = JSON.stringify(again.seen[0] ?? []);
         expect(seen).toContain('第二句');

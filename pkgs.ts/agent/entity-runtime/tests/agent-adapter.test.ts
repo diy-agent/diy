@@ -13,7 +13,7 @@ import {
 import { BOT_A, makeChat, waitFor } from './support/harness';
 
 describe('botItemToAgentItem：diy2 Item → 通用 AgentItem', () => {
-    it('chat / reasoning / notice / tool / error 都映射；域字段进 data', () => {
+    it('chat / reasoning / notice / tool / error 都映射；域字段进 data', async () => {
         const chat = botItemToAgentItem({
             id: 'i-1',
             seq: 1,
@@ -53,7 +53,7 @@ describe('botItemToAgentItem：diy2 Item → 通用 AgentItem', () => {
 });
 
 describe('botAskToAgentAsk：diy2 AskRequest → AgentAskRequest', () => {
-    it('id = askId；questions 保留通用字段', () => {
+    it('id = askId；questions 保留通用字段', async () => {
         const ask = botAskToAgentAsk({
             askId: 'a1',
             at: 1,
@@ -90,7 +90,7 @@ describe('createBotRuntimeAgentAdapter', () => {
         });
 
     it('user.message → runtime.say 跑一轮 → item 事件（跳过人类 user 条目，回复在）→ complete', async () => {
-        const harness = makeChat({ reply: () => '你好呀' });
+        const harness = await makeChat({ reply: () => '你好呀' });
         const adapter = createBotRuntimeAgentAdapter({
             runtime: harness.chat,
             subscribe: harness.subscribe,
@@ -106,7 +106,7 @@ describe('createBotRuntimeAgentAdapter', () => {
     });
 
     it('createBotRuntimeAgentStore：load 读 BotRuntime.items() 映射；append 是 no-op', async () => {
-        const harness = makeChat({ reply: () => '库存测试' });
+        const harness = await makeChat({ reply: () => '库存测试' });
         const store = createBotRuntimeAgentStore({
             resolve: (threadId) => (threadId === harness.spec.id ? harness.chat : undefined),
         });
@@ -125,7 +125,7 @@ describe('createBotRuntimeAgentAdapter', () => {
     });
 
     it('abort → runtime.cancel：挂着的这一轮被取消，run 也能收尾', async () => {
-        const harness = makeChat({ hang: true });
+        const harness = await makeChat({ hang: true });
         const adapter = createBotRuntimeAgentAdapter({
             runtime: harness.chat,
             subscribe: harness.subscribe,
@@ -133,7 +133,7 @@ describe('createBotRuntimeAgentAdapter', () => {
         });
         const ac = new AbortController();
         const done = runToCompletion(adapter, harness, ac.signal);
-        await waitFor(() => harness.runs.length > 0);
+        await waitFor(async () => harness.runs.length > 0);
         ac.abort();
         const events = await Promise.race([
             done,

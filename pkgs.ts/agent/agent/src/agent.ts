@@ -116,9 +116,9 @@ export interface RunOptions {
      *
      * 由房间的 `ContextSession` 提供（`step().user`）；session 只负责在 step 边界调用。
      */
-    takeDelta?: () => string;
+    takeDelta?: () => string | Promise<string>;
     /** 该步已经成功收尾 ⇒ 推进快照（`ContextSession.commit()`）；失败 / 重试不推进 */
-    commitDelta?: () => void;
+    commitDelta?: () => void | Promise<void>;
     /** 测试注入模型（缺省按 modelKey 解析） */
     model?: LanguageModel;
     /** 测试注入：modelKey → 模型实例（缺省走目录 `modelOf`；per-step 换模型也走它） */
@@ -144,14 +144,14 @@ export interface RunOptions {
      * `info.contextDelta` 是那条 `vars:` 增量消息的引用：宿主据此把它标成 `verbatim`（原字节重放，
      * 载入时不要当老消息升级成信封）。
      */
-    onStepTranscript?: (messages: ModelMessage[], info?: { contextDelta?: ModelMessage }) => void;
+    onStepTranscript?: (messages: ModelMessage[], info?: { contextDelta?: ModelMessage }) => void | Promise<void>;
     /**
      * 顶层工具**真正执行之前**回传这次调用（`onToolExecutionStart`）。
      *
      * 给会话日志用：有副作用的工具（起后台进程 / 写文件 / 发消息）必须在执行前就落盘，
      * 进程死在工具中间时，恢复侧才知道「这次调用发生过、结果未知」，不会当没发生过。
      */
-    onToolStart?: (call: { toolCallId: string; toolName: string; input: unknown }) => void;
+    onToolStart?: (call: { toolCallId: string; toolName: string; input: unknown }) => void | Promise<void>;
     /**
      * **每一步**的真实用量（token）—— 请求级计费口径，一产生就回传。
      *
@@ -178,8 +178,7 @@ export interface RunOptions {
         status?: 'ok' | 'error';
         /** 模型收尾原因（stop / tool-calls / length …） */
         finishReason?: string;
-    }) => void;
-    /**
+    }) => void | Promise<void>;    /**
      * 本轮**全部步**的真实用量（token）—— 计费口径（多步时是各步之和）。
      * 不要拿它当上下文水位：40 步 × 20 万会把「20 万上下文」报成 800 万，
      * 压缩判据会因此误触发（2026-11-28 实证：turn=102 一启动就压）。
@@ -459,13 +458,13 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
      * 所以结束时把**已发出的那份增量**连同 cursor 一起落 transcript（只落它，本步响应不落）：
      * `commitDelta` 让下一次 takeDelta 只拿失败之后的新变化，重试 / 下一轮都在原前缀之后纯追加。
      */
-    const flushUncommittedDelta = (): void => {
+    const flushUncommittedDelta = async (): Promise<void> => {
         if (pendingDeltaText === undefined) return;
         const content = pendingDeltaText;
         pendingDeltaText = undefined;
         const contextDelta: ModelMessage = { role: 'user', content };
         options.onStepTranscript?.([contextDelta], { contextDelta });
-        options.commitDelta?.();
+        await options.commitDelta?.();
     };
     const forwardAbort = (): void => stall.abort();
     if (options.signal.aborted) stall.abort();
@@ -706,7 +705,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             }
             const base = guarded === null ? messages : guarded.messages;
             // ② 变量增量（不折它：它是本步的新信息，而且很小）
-            const delta = options.takeDelta?.() ?? '';
+            const delta = (await options.takeDelta?.()) ?? '';
             pendingDeltaText = delta === '' ? undefined : delta;
             if (delta !== '') patch.messages = [...base, { role: 'user', content: delta }];
             else if (guarded !== null) patch.messages = base;
@@ -810,7 +809,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                     stepSpan,
                 ),
             );
-            options.onToolStart?.({
+            void options.onToolStart?.({
                 toolCallId: toolCall.toolCallId,
                 toolName: toolCall.toolName,
                 input: toolCall.input,
@@ -938,13 +937,13 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             callOutputText = '';
             callOutputBody = '';
         },
-        onStepFinish: (step) => {
+        onStepFinish: async (step) => {
             // 最后一步的用量 = 这一轮结束时的上下文占用（压缩水位）。多步之和是计费口径，
             // 见 RunOptions.onContextUsage —— 两者不能混。
             lastStepUsage = step.usage;
             // 本步用量当场回传：会话层每步落盘 + 实时广播。**放在收尾之前** ——
             // 这一轮后面以失败 / 中断结束也照样已经报过，失败轮的花费不再凭空为 0。
-            options.onStepUsage?.({
+            await options.onStepUsage?.({
                 step: stepIndex,
                 modelKey: currentModelKey,
                 usage: tokenUsageOf(step.usage),
@@ -967,7 +966,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                 callOutputBody = '';
             }
             // 这一步成功收尾 ⇒ 快照前移（失败 / 重试不进这里，下一轮会重新算同一份增量）
-            options.commitDelta?.();
+            await options.commitDelta?.();
             // 本步注入的 vars 增量 user 消息要跟本步产物一起落 transcript（下一轮重建 messages
             // 才看得到；它不在 step.response.messages 里）。取走就清掉，失败/重试重进 prepareStep
             // 会重新写入同一份，本步只会交出去一次。
@@ -978,7 +977,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             // `step.response.messages` 就是模型实际收到的版本，不需要再裁开。
             const contextDelta =
                 injectedDelta === undefined ? undefined : { role: 'user' as const, content: injectedDelta };
-            options.onStepTranscript(
+            await options.onStepTranscript(
                 [
                     ...(step.experimental_steeringMessages ?? []),
                     ...(contextDelta === undefined ? [] : [contextDelta]),
@@ -1233,7 +1232,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     } finally {
         watchdog.stop();
         options.signal.removeEventListener('abort', forwardAbort);
-        flushUncommittedDelta();
+        await flushUncommittedDelta();
     }
 
     // 流在正常路径上结束（被 abort 时 ai-sdk 可能给一个 `abort` part 而不是抛）：
@@ -1257,7 +1256,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             stall: { ...stallInfo, emittedInCall: emittedAtStall ?? false },
             facts: stallFactsOf(stallInfo),
         };
-        flushUncommittedDelta();
+        await flushUncommittedDelta();
         return;
     }
 
@@ -1284,7 +1283,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     // 第 200 步刚好自然说完（finish=stop）不改写 —— 那不是掐停，别把正常收尾降级成未完成。
     if (hitStepCap && finishReason === 'tool-calls') finishReason = 'max-steps';
 
-    flushUncommittedDelta();
+    await flushUncommittedDelta();
     yield { seq: ++seq, type: 'run.finished', turnId, finishReason, steps, maxOutputTokens, maxSteps };
     yield { seq: ++seq, type: 'message.completed', messageId };
     yield { seq: ++seq, type: 'run.completed', turnId };

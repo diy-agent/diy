@@ -41,13 +41,13 @@ describe('工具集规范化与指纹（缓存前缀）', () => {
     const mk = (name: string): ToolSet[string] =>
         ({ description: name, inputSchema: { toJSONSchema: () => ({ type: 'object' }) } }) as unknown as ToolSet[string];
 
-    it('原始指纹对顺序敏感：a→b 与 b→a 不同', () => {
+    it('原始指纹对顺序敏感：a→b 与 b→a 不同', async () => {
         const ab = { a: mk('a'), b: mk('b') } as ToolSet;
         const ba = { b: mk('b'), a: mk('a') } as ToolSet;
         expect(toolsFingerprintOf(ab)).not.toBe(toolsFingerprintOf(ba));
     });
 
-    it('canonicalToolsOf 规范化为按名字升序：不同装配顺序指纹一致', () => {
+    it('canonicalToolsOf 规范化为按名字升序：不同装配顺序指纹一致', async () => {
         const ab = { a: mk('a'), b: mk('b') } as ToolSet;
         const ba = { b: mk('b'), a: mk('a') } as ToolSet;
         expect(Object.keys(canonicalToolsOf(ba) ?? {})).toEqual(['a', 'b']);
@@ -137,7 +137,7 @@ describe('房间工具', () => {
         ).rejects.toThrow(/找不到/);
     });
 
-    it('bash 缺省带执行预算（不是"不设超时"）：值抄 diy1 的 300s', () => {
+    it('bash 缺省带执行预算（不是"不设超时"）：值抄 diy1 的 300s', async () => {
         // 回归钉子：这里曾经是 `?? 0`（= 不限），一条卡死的命令能把整轮挂到人来看，
         // 而步数刹车管不到它。要放开只能显式传 0。
         expect(DEFAULT_BASH_TIMEOUT_MS).toBe(300_000);

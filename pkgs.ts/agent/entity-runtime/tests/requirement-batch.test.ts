@@ -35,7 +35,7 @@ function seedRequirements(store: Store, taskId: string, count: number, status: '
 }
 
 describe('批次（work_batches）', () => {
-    it('开批：状态按内容派生（无需求 = not_started / 有 open 需求 = in_progress）；多条批可同时进行中（不再唯一）', () => {
+    it('开批：状态按内容派生（无需求 = not_started / 有 open 需求 = in_progress）；多条批可同时进行中（不再唯一）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
@@ -51,7 +51,7 @@ describe('批次（work_batches）', () => {
         expect(store.listBatches(taskId).filter((b) => b.status === 'in_progress')).toHaveLength(2);
     });
 
-    it('派生状态：需求全 done → awaiting_accept；改回 open → in_progress；验收后 closed', () => {
+    it('派生状态：需求全 done → awaiting_accept；改回 open → in_progress；验收后 closed', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1);
@@ -79,12 +79,12 @@ describe('批次（work_batches）', () => {
         expect(store.batchOf(taskId, batch.id)?.updatedAt).toBeGreaterThan(stamp);
     });
 
-    it('requirements 引用不存在的 requirement 直接报错（不落一条脏引用）', () => {
+    it('requirements 引用不存在的 requirement 直接报错（不落一条脏引用）', async () => {
         const store = setup();
         expect(() => store.saveBatch({ taskId: 'task:1', requirements: ['u99'] })).toThrow(/不存在的需求/);
     });
 
-    it('memo 持久化（bot 记事本）；git 部分字段合并', () => {
+    it('memo 持久化（bot 记事本）；git 部分字段合并', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1);
@@ -102,7 +102,7 @@ describe('批次（work_batches）', () => {
         expect(again.git.worktree).toBe('/tmp/wt');
     });
 
-    it('验收：prep 批不必先 start 也能验收；需求还有 open 被拒；全部 done 才一次关掉', () => {
+    it('验收：prep 批不必先 start 也能验收；需求还有 open 被拒；全部 done 才一次关掉', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
@@ -122,7 +122,7 @@ describe('批次（work_batches）', () => {
         expect(result.batch.closedAt).not.toBeNull();
     });
 
-    it('验收：任何未关闭的批都走同一道闸；没有 batchId 直接报错（没有「当前批」了）', () => {
+    it('验收：任何未关闭的批都走同一道闸；没有 batchId 直接报错（没有「当前批」了）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
@@ -133,7 +133,7 @@ describe('批次（work_batches）', () => {
         expect(result.batch.status).toBe('closed');
     });
 
-    it('验收被没收掉的批注挡住（人的意见没闭环）', () => {
+    it('验收被没收掉的批注挡住（人的意见没闭环）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
@@ -145,7 +145,7 @@ describe('批次（work_batches）', () => {
         expect(result.closed).toEqual([u1]);
     });
 
-    it('批注可删：人删掉自己写的批注后不再挡验收；删不存在的报错', () => {
+    it('批注可删：人删掉自己写的批注后不再挡验收；删不存在的报错', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
@@ -158,7 +158,7 @@ describe('批次（work_batches）', () => {
         expect(() => store.removeBatchNote(taskId, 'n99', batch.id)).toThrow(/没有这条批注/);
     });
 
-    it('踢出：从 requirements 移走，那条自己没被关', () => {
+    it('踢出：从 requirements 移走，那条自己没被关', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1, u2] = seedRequirements(store, taskId, 2);
@@ -170,7 +170,7 @@ describe('批次（work_batches）', () => {
         expect(() => store.dropBatchRequirement(taskId, u1!, batch.id)).toThrow(/不在批/);
     });
 
-    it('写钩子 onLedgerChange：写需求 / 删需求 / 写批都会回调 taskId（用来广播 ledger.changed）', () => {
+    it('写钩子 onLedgerChange：写需求 / 删需求 / 写批都会回调 taskId（用来广播 ledger.changed）', async () => {
         const seen: string[] = [];
         const store = openStore(':memory:', { onLedgerChange: (taskId) => seen.push(taskId) });
         store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', workspace: null, createdAt: 0 });
@@ -194,7 +194,7 @@ describe('批次（work_batches）', () => {
         expect(seen.every((id) => id === 'task:1')).toBe(true);
     });
 
-    it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）；留档表也已被 132 删除', () => {
+    it('老列已在下一期清掉：work_requirements 没有 plan / todos / batch（u14）；留档表也已被 132 删除', async () => {
         const store = setup();
         const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
             (row) => row.name,

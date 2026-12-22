@@ -18,12 +18,12 @@ function requirement(id: string, status: RequirementFacts['status'] = 'open', se
 }
 
 describe('requirementBoard：一本平铺的账本', () => {
-    it('顺序 = 书写顺序（seq），与输入顺序无关', () => {
+    it('顺序 = 书写顺序（seq），与输入顺序无关', async () => {
         const board = requirementBoard([requirement('u3'), requirement('u1'), requirement('u2')]);
         expect(board.rows.map((row) => row.id)).toEqual(['u1', 'u2', 'u3']);
     });
 
-    it('ready = open 且不在当前批里（账本没有前置判定，还没做的就能挑）', () => {
+    it('ready = open 且不在当前批里（账本没有前置判定，还没做的就能挑）', async () => {
         const board = requirementBoard([requirement('u1'), requirement('u2')]);
         expect(board.ready).toEqual(['u1', 'u2']);
         expect(board.closed).toEqual([]);
@@ -31,7 +31,7 @@ describe('requirementBoard：一本平铺的账本', () => {
         expect('focus' in board).toBe(false);
     });
 
-    it('进了当前批的条目只在 batch 里列：池子行里不再出现它（同一条不在两处）', () => {
+    it('进了当前批的条目只在 batch 里列：池子行里不再出现它（同一条不在两处）', async () => {
         const batch: BatchRecord = {
             taskId: 't',
             id: '1',
@@ -62,13 +62,13 @@ describe('requirementBoard：一本平铺的账本', () => {
         expect(requirementPoolLines(board).join('\n')).not.toContain('plan:');
     });
 
-    it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', () => {
+    it('closed 自己说了算：没有「由子派生」—— 落库什么就是什么', async () => {
         const board = requirementBoard([requirement('u1', 'closed'), requirement('u2', 'open', 2)]);
         expect(board.closed).toEqual(['u1']);
         expect(board.rows[0]!.status).toBe('closed');
     });
 
-    it('行上只有「要什么」：没有 accept / plan / todos / reviewNotes / batch 这些格（u14 删列后）', () => {
+    it('行上只有「要什么」：没有 accept / plan / todos / reviewNotes / batch 这些格（u14 删列后）', async () => {
         const board = requirementBoard([{ id: 'u1', requirement: 'A', status: 'open', seq: 1 }]);
         const row = board.rows[0]! as Record<string, unknown>;
         for (const gone of ['accept', 'plan', 'todos', 'reviewNotes', 'batch', 'owner']) {
@@ -79,12 +79,12 @@ describe('requirementBoard：一本平铺的账本', () => {
 });
 
 describe('requirementPoolLines：模型读到的待选池', () => {
-    it('只列 open 的（已关闭的只进 counts）', () => {
+    it('只列 open 的（已关闭的只进 counts）', async () => {
         const board = requirementBoard([requirement('a', 'closed'), requirement('b', 'open', 2), requirement('c', 'open', 3)]);
         expect(requirementPoolLines(board)).toEqual(['- [>] 标题 b (b)', '- [>] 标题 c (c)']);
     });
 
-    it('行尾不接任何东西：意见只在批次上（`batch.notes`），池子里的条目没有可说的批注', () => {
+    it('行尾不接任何东西：意见只在批次上（`batch.notes`），池子里的条目没有可说的批注', async () => {
         const board = requirementBoard([
             {
                 id: 'a',
@@ -101,7 +101,7 @@ describe('requirementPoolLines：模型读到的待选池', () => {
 });
 
 describe('历史顺序：按最后关闭时间倒序（2026-12-10 用户：「一完成/取消就找不到了」）', () => {
-    it('后关的排最前，与书写顺序无关', () => {
+    it('后关的排最前，与书写顺序无关', async () => {
         const board = requirementBoard([
             { id: 'a', requirement: 'A', status: 'closed', seq: 1, updatedAt: 100 },
             { id: 'b', requirement: 'B', status: 'closed', seq: 2, updatedAt: 300 },

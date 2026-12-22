@@ -19,7 +19,7 @@
 // 本函数只动 DB（同步）；文件清理在调用方（server retention.ts）按返回的
 // `toolPurgedChatIds` 做 —— 盘上删文件要走异步 IO（server 的 check-sync-io 护栏）。
 
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 
 export interface ExecutionRetentionOptions {
     /** 现在（毫秒，测试注入） */
@@ -108,7 +108,7 @@ export function stripReasoningFromMessage(message: unknown): { value: unknown; r
  * 测试可直接调本函数。
  */
 export function pruneExecutionContent(
-    db: DatabaseSync,
+    db: DbWriter,
     options: ExecutionRetentionOptions,
 ): ExecutionRetentionResult {
     const { now, archiveIdleMs, toolKeepMs } = options;
@@ -254,7 +254,7 @@ const yieldToEventLoop = (): Promise<void> => new Promise<void>((resolve) => set
  * 幂等性与同步版一致：取消只是没做完，下一次接着删不会多删。
  */
 export async function pruneExecutionContentChunked(
-    db: DatabaseSync,
+    db: DbWriter,
     options: ExecutionRetentionChunkOptions,
 ): Promise<ExecutionRetentionChunkedResult> {
     const { now, archiveIdleMs, toolKeepMs } = options;

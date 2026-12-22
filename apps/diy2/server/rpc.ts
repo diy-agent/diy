@@ -71,7 +71,7 @@ export interface RpcSocketOptions {
      */
     attachActivity?: (sink: (frame: Frame) => void) => () => void;
     /** 房间当前是否存在（删掉的房间不该再被订阅） */
-    hasChat: (chatId: string) => boolean;
+    hasChat: (chatId: string) => boolean | Promise<boolean>;
     /** 宿主在这里挂自己的 RPC 面（命令面：chats / bots / chat / …） */
     bind?: (server: ChannelServerBinding) => void;
     /** RPC 路径（组合根传 `/rpc`） */
@@ -146,7 +146,7 @@ export function createRpcSocket(options: RpcSocketOptions): RpcSocket {
 
         binding._on('chat', eventsApi.chat, async function* ({ input, signal }) {
             const chat = input.chat;
-            if (!options.hasChat(chat)) throw new Error(`会话不存在：${chat}`);
+            if (!(await options.hasChat(chat))) throw new Error(`会话不存在：${chat}`);
             state.chats.add(chat);
             try {
                 yield* chatFrames(chat, signal, options.attach);

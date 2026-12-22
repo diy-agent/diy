@@ -60,6 +60,10 @@ export const configShape = {
         placeholder: 'dir',
         desc: 'UI 产物目录（缺省 <buildRoot>/web；调试用）',
     }),
+    dbMode: z.enum(['isolated', 'inline']).optional().cliOption({
+        placeholder: 'isolated|inline',
+        desc: 'Store 跑哪（isolated = 子进程托管，慢查询不卡主线程；inline = 同进程；缺省：生产 isolated，其余 inline）',
+    }),
 } as const;
 
 /** 完整配置对象（CLI 各命令把它并进自己的 input） */
@@ -105,6 +109,7 @@ export function toOverrides(input: Partial<ConfigOptions>): ConfigOverrides {
         allowProdHome: input.allowProdHome === true ? true : undefined,
         resume: input.resume,
         webDir: input.webDir,
+        dbMode: input.dbMode,
     };
 }
 
@@ -128,6 +133,7 @@ export function toArgv(overrides: ConfigOverrides): string[] {
     push('--max-steps', overrides.maxSteps);
     push('--bash-timeout-ms', overrides.bashTimeoutMs);
     push('--web-dir', overrides.webDir);
+    push('--db-mode', overrides.dbMode);
     if (overrides.allowProdHome === true) out.push('--allow-prod-home');
     push('--resume', overrides.resume);
     return out;

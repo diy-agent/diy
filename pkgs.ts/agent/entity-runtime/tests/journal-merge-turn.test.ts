@@ -35,7 +35,7 @@ const checkpoint = (turn: number, text: string): string =>
     });
 
 describe('撞名合并：按文件里最大的 turn 判断新旧', () => {
-    it('from 首行是老 checkpoint、尾部已 append 到 turn 300：保留 from', () => {
+    it('from 首行是老 checkpoint、尾部已 append 到 turn 300：保留 from', async () => {
         const dataRoot = dataRootWithSessions();
         const sessions = join(dataRoot, 'sessions');
         writeFileSync(
@@ -53,7 +53,7 @@ describe('撞名合并：按文件里最大的 turn 判断新旧', () => {
         expect(kept).not.toContain('"turn":2,');
     });
 
-    it('反过来：from 首行新、尾部没再 append ⇒ 保留 to', () => {
+    it('反过来：from 首行新、尾部没再 append ⇒ 保留 to', async () => {
         const dataRoot = dataRootWithSessions();
         const sessions = join(dataRoot, 'sessions');
         writeFileSync(join(sessions, 'bot-a.jsonl'), checkpoint(2, '二') + '\n');

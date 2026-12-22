@@ -16,7 +16,8 @@ import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@open
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { instrumentDb } from '../src/db-tracing';
+import { createSlowQueryObserver } from '../src/db-tracing';
+import { openDb, type DbWriter } from '@diy-agent/sqlite';
 import { contextWithSpan, startTurnSpan } from '@diy-agent/agent';
 
 const spans = new InMemorySpanExporter();
@@ -44,8 +45,8 @@ async function insideTurn<T>(fn: () => T): Promise<T> {
 }
 
 /** 造一个只服务于本测试的库（内存），返回包好埋点的句柄 */
-function dbWith(slowMs: number): DatabaseSync {
-    const db = instrumentDb(new DatabaseSync(':memory:'), { slowMs });
+function dbWith(slowMs: number): DbWriter {
+    const db = openDb(':memory:', { onQuery: createSlowQueryObserver({ slowMs }) });
     // 建表 / 插种子**不在轮里** ⇒ 本来就不该出 span；但阈值 0 时 `exec` 也会走计时分支
     // （D4 已证明无 context 时不开），这里照旧清一次，免得用例之间的残留互相干扰
     db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
@@ -149,13 +150,13 @@ describe('D4 没有 active turn 时不冒 span', () => {
 
 describe('D5 包一层之后行为不变', () => {
     it('读到的值一样、异常照旧抛、instanceof 仍成立', async () => {
-        const raw = new DatabaseSync(':memory:');
-        raw.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
-        const wrapped = instrumentDb(raw, { slowMs: 0 });
+        const wrapped = openDb(':memory:', { onQuery: createSlowQueryObserver({ slowMs: 0 }) });
         expect(wrapped instanceof DatabaseSync).toBe(true);
+        wrapped.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
         wrapped.prepare('INSERT INTO t (v) VALUES (?)').run('hello');
         expect(wrapped.prepare('SELECT v FROM t').get()).toEqual({ v: 'hello' });
         expect(() => wrapped.prepare('SELECT * FROM nope').all()).toThrow();
+        wrapped.close();
     });
 
     it('`openStore` 真的接上了（不是只造了个没人用的模块）', async () => {

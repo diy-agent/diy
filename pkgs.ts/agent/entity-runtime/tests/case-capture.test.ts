@@ -26,7 +26,7 @@ const FACTS = {
 };
 
 describe('captureCase', () => {
-    it('落到 <home>/cases/<code>/<turnId>.json，带四时刻与响应帧开头', () => {
+    it('落到 <home>/cases/<code>/<turnId>.json，带四时刻与响应帧开头', async () => {
         const root = home();
         const path = captureCase(root, {
             at: 1_700_000_000_000,
@@ -57,11 +57,11 @@ describe('captureCase', () => {
         expect(timing['head']).toContain('data:');
     });
 
-    it('没有数据根 / 写失败：返回 undefined，不抛', () => {
+    it('没有数据根 / 写失败：返回 undefined，不抛', async () => {
         expect(captureCase(undefined, { at: 1, turnId: 't', modelKey: 'm', facts: FACTS })).toBeUndefined();
     });
 
-    it('超量淘汰：只留最近 N 份', () => {
+    it('超量淘汰：只留最近 N 份', async () => {
         const root = home();
         const dir = join(root, 'cases', 'x');
         mkdirSync(dir, { recursive: true });

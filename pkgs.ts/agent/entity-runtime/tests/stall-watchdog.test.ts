@@ -69,7 +69,7 @@ function watchdogOf(
 }
 
 describe('首包超时', () => {
-    it('一直没有数据 ⇒ 按 first 判停摆', () => {
+    it('一直没有数据 ⇒ 按 first 判停摆', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -79,7 +79,7 @@ describe('首包超时', () => {
         expect(stalls).toEqual([{ phase: 'first', waitedMs: 100 }]);
     });
 
-    it('第一个数据块到了就转成“块间隔”计时（不再按 3 分钟算首包）', () => {
+    it('第一个数据块到了就转成“块间隔”计时（不再按 3 分钟算首包）', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -91,7 +91,7 @@ describe('首包超时', () => {
         expect(stalls).toEqual([{ phase: 'stream', waitedMs: 50 }]);
     });
 
-    it('持续有数据就永不触发', () => {
+    it('持续有数据就永不触发', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -104,7 +104,7 @@ describe('首包超时', () => {
 });
 
 describe('每次模型调用重新等首包（beginFirst）', () => {
-    it('已在流中（idleMs=50）时，beginFirst 把判据换回 firstMs=100', () => {
+    it('已在流中（idleMs=50）时，beginFirst 把判据换回 firstMs=100', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50 });
         watchdog.start();
@@ -121,7 +121,7 @@ describe('每次模型调用重新等首包（beginFirst）', () => {
 });
 
 describe('工具执行期', () => {
-    it('toolMs 给 0 = 这一段不设上限（豁免名单外的长等待也放行）', () => {
+    it('toolMs 给 0 = 这一段不设上限（豁免名单外的长等待也放行）', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -134,7 +134,7 @@ describe('工具执行期', () => {
 
     // ##560：缺省 toolMs 原本是 0（不设）⇒ 工具自己永不返回时整轮无结局（实测卡 15 分钟、
     // 无任何超时可察觉）。改成「缺省 30 分钟兑底 + 按名单豁免」。
-    it('缺省有上限：名单内（`ask`）不计，名单外受 toolMs 兑底并报出工具名', () => {
+    it('缺省有上限：名单内（`ask`）不计，名单外受 toolMs 兑底并报出工具名', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { toolMs: 50 });
         watchdog.start();
@@ -154,7 +154,7 @@ describe('工具执行期', () => {
         expect(stallMessage({ phase: 'tool', waitedMs: 50, toolName: 'bash' })).toContain('bash');
     });
 
-    it('显式给了 toolMs 就按它算', () => {
+    it('显式给了 toolMs 就按它算', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { toolMs: 30 });
         watchdog.start();
@@ -163,7 +163,7 @@ describe('工具执行期', () => {
         expect(stalls).toEqual([{ phase: 'tool', waitedMs: 30 }]);
     });
 
-    it('工具都收口 ⇒ 回到块间隔计时', () => {
+    it('工具都收口 ⇒ 回到块间隔计时', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -178,7 +178,7 @@ describe('工具执行期', () => {
 // 兄弟一返回就把 30 分钟的 tool 段换成 60 秒的块间线 ⇒ 还在跑的工具被当成「上游停摆」掐掉，
 // 文案还写成「等模型回话时」。下面四条锁住修好后的判据。
 describe('同一步并发多个工具', () => {
-    it('兄弟返回时还有工具在跑 ⇒ 留在 tool 段，不被 idleMs 判死', () => {
+    it('兄弟返回时还有工具在跑 ⇒ 留在 tool 段，不被 idleMs 判死', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 1000 });
         watchdog.start();
@@ -194,7 +194,7 @@ describe('同一步并发多个工具', () => {
         expect(stalls).toEqual([{ phase: 'tool', waitedMs: 1000, toolName: 'bash' }]);
     });
 
-    it('工具还在跑时 touch() 不降级（有数据来 ≠ 上游在等的就是它）', () => {
+    it('工具还在跑时 touch() 不降级（有数据来 ≠ 上游在等的就是它）', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 50 });
         watchdog.start();
@@ -207,7 +207,7 @@ describe('同一步并发多个工具', () => {
         expect(stalls).toEqual([{ phase: 'tool', waitedMs: 50, toolName: 'bash' }]);
     });
 
-    it('全收口后的第一批数据回到块间线（下一条请求由 beginFirst 接）', () => {
+    it('全收口后的第一批数据回到块间线（下一条请求由 beginFirst 接）', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 1000 });
         watchdog.start();
@@ -218,7 +218,7 @@ describe('同一步并发多个工具', () => {
         expect(stalls).toEqual([{ phase: 'stream', waitedMs: 50 }]);
     });
 
-    it('工具结果晚于下一条请求到达：不把 300s 的等首包降成 60s 块间线', () => {
+    it('工具结果晚于下一条请求到达：不把 300s 的等首包降成 60s 块间线', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50, toolMs: 1000 });
         watchdog.start();
@@ -233,7 +233,7 @@ describe('同一步并发多个工具', () => {
         expect(stalls[0]).toMatchObject({ phase: 'first', waitedMs: 100 });
     });
 
-    it('beginFirst 清掉残渣：上一步没收口的工具不再把这一段锁在 tool', () => {
+    it('beginFirst 清掉残渣：上一步没收口的工具不再把这一段锁在 tool', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { firstMs: 100, idleMs: 50, toolMs: 1000 });
         watchdog.start();
@@ -245,7 +245,7 @@ describe('同一步并发多个工具', () => {
         expect(stalls[0]).toMatchObject({ phase: 'first', waitedMs: 100 });
     });
 
-    it('有界 + 无界混跑：报有界的那个；只剩无界的 ⇒ 这一段不设上限', () => {
+    it('有界 + 无界混跑：报有界的那个；只剩无界的 ⇒ 这一段不设上限', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { idleMs: 50, toolMs: 50 });
         watchdog.start();
@@ -264,7 +264,7 @@ describe('同一步并发多个工具', () => {
 });
 
 describe('关掉与收尾', () => {
-    it('时长 0 = 那一段不设上限', () => {
+    it('时长 0 = 那一段不设上限', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock, { firstMs: 0, idleMs: 0 });
         watchdog.start();
@@ -272,7 +272,7 @@ describe('关掉与收尾', () => {
         expect(stalls).toEqual([]);
     });
 
-    it('stop 之后不再触发（下一轮不该被上一轮的定时器掐）', () => {
+    it('stop 之后不再触发（下一轮不该被上一轮的定时器掐）', async () => {
         const clock = fakeClock();
         const { watchdog, stalls } = watchdogOf(clock);
         watchdog.start();
@@ -286,7 +286,7 @@ describe('关掉与收尾', () => {
 describe('缺省值（改之前先看这里）', () => {
     // `toolMs` 是 ##560 的核心改动，但下面那些用例都**显式**传 toolMs（helper 的缺省就是 0），
     // 于是没人锁住「生产缺省到底是多少」—— 改回 0 也能全绿，而那正是卡 15 分钟的根因。
-    it('toolMs 缺省 = 30 分钟，不是 0；ask 在豁免名单里', () => {
+    it('toolMs 缺省 = 30 分钟，不是 0；ask 在豁免名单里', async () => {
         expect(DEFAULT_STALL.toolMs).toBe(1_800_000);
         expect(DEFAULT_STALL.toolMs).toBeGreaterThan(0); // 0 = 不设上限，就是原来的 bug
         expect([...DEFAULT_UNBOUNDED_TOOLS]).toContain('ask');
@@ -294,11 +294,11 @@ describe('缺省值（改之前先看这里）', () => {
 });
 
 describe('环境变量', () => {
-    it('缺省值', () => {
+    it('缺省值', async () => {
         expect(stallTimeoutsFromEnv({})).toEqual(DEFAULT_STALL);
     });
 
-    it('能改，0 = 关掉，非法值退回缺省', () => {
+    it('能改，0 = 关掉，非法值退回缺省', async () => {
         expect(
             stallTimeoutsFromEnv({
                 DIY2_LLM_STALL_FIRST_MS: '10',
@@ -308,7 +308,7 @@ describe('环境变量', () => {
         ).toEqual({ firstMs: 10, idleMs: 0, toolMs: DEFAULT_STALL.toolMs });
     });
 
-    it('豁免名单：未设置 = 缺省名单；显式给空串 = 没有豁免', () => {
+    it('豁免名单：未设置 = 缺省名单；显式给空串 = 没有豁免', async () => {
         expect([...unboundedToolsFromEnv({})]).toEqual(['ask']);
         expect([...unboundedToolsFromEnv({ DIY2_LLM_STALL_TOOL_UNBOUNDED: '' })]).toEqual([]);
         expect([...unboundedToolsFromEnv({ DIY2_LLM_STALL_TOOL_UNBOUNDED: 'ask, job wait' })]).toEqual([
@@ -319,7 +319,7 @@ describe('环境变量', () => {
 });
 
 describe('停滞文案', () => {
-    it('说清是超时判定、不是用户操作', () => {
+    it('说清是超时判定、不是用户操作', async () => {
         const text = stallMessage({ phase: 'stream', waitedMs: 120_000 });
         expect(text).toContain('上游停摆');
         expect(text).toContain('120s');

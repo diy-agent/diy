@@ -12,7 +12,9 @@
             "default": "./src/index.ts"
         }
     },
-    "dependencies": {},
+    "dependencies": {
+        "@diy-agent/sqlite": "*"
+    },
     "devDependencies": {
         "@types/node": "^26.1.0",
         "typescript": "^7.0.2",

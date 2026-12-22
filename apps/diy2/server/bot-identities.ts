@@ -20,7 +20,6 @@
 
 import { botOf } from '@diy-agent/protocol';
 import { defaultBotTraitsOf } from '@diy-agent/entity-runtime';
-import type { Store } from '@diy-agent/entity-runtime';
 import type { Bot, Chat } from '@diy-agent/protocol';
 
 /** 容器自己持有的名字（Chat 没有 name：任务在 `data.title`、项目在 `data.name`） */
@@ -37,9 +36,27 @@ function chatLabel(chat: Chat | undefined): string {
  * 现算身份表（不做缓存）：改名 / 新建实例都该立刻可见，缓存反而要维护失效点。
  * 行数很少（实例几十个），每次成员解析多一条小查询可以接受。
  */
-export function botIdentitiesOf(store: Store): Bot[] {
-    const chats = new Map(store.listChats().map((chat) => [chat.id, chat] as const));
-    return store.listBots().map((row) => {
+/** bot 行里身份表要读的字段（与 entity-runtime 的 `BotRow` 同形；不引包类型免得多开出口） */
+export interface BotSourceRow {
+    readonly id: string;
+    readonly domainType: string;
+    readonly domainId?: string;
+    readonly modelKey?: string;
+    readonly color?: string;
+    readonly instructions?: string;
+    readonly reasoningEffort?: string;
+}
+
+/** 只需要「列房间 / 列 bot」两个读者（同步 Store 与异步 AsyncStore 都吃；u11） */
+export interface BotIdentityStore {
+    listChats(): Chat[] | Promise<Chat[]>;
+    listBots(): readonly BotSourceRow[] | Promise<readonly BotSourceRow[]>;
+}
+
+export async function botIdentitiesOf(store: BotIdentityStore): Promise<Bot[]> {
+    const [chatRows, botRows] = await Promise.all([store.listChats(), store.listBots()]);
+    const chats = new Map(chatRows.map((chat) => [chat.id, chat] as const));
+    return botRows.map((row) => {
         const fallback = defaultBotTraitsOf(row.domainType);
         // 阶段 bot 的 domainId 是 `${runId}:${stageId}`，不是一个房间 ⇒ 取不到名字，退成 `bot`
         const name = chatLabel(chats.get(row.domainId ?? '')) || 'bot';

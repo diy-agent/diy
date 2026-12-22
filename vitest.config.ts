@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     projects: [
         'pkgs.ts/core/time',
+        'pkgs.ts/core/sqlite',
         'pkgs.ts/core/log',
         'apps/diy2',
         'apps/agent-demo',

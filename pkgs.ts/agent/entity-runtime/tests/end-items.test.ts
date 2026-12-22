@@ -13,7 +13,7 @@ const ctx = { turn: 7, turnId: 'turn-1', at: 1_700_000_000_000, botId: 'chat:1' 
 const reason = (over: Partial<TurnEndReason>): TurnEndReason => ({ type: 'completed', ...over }) as TurnEndReason;
 
 describe('endItems', () => {
-    it('人按的停止：落一条 notice（kind=interrupted），说清谁停的 / 停在哪 / 对上游的影响', () => {
+    it('人按的停止：落一条 notice（kind=interrupted），说清谁停的 / 停在哪 / 对上游的影响', async () => {
         const items = endItems(reason({ type: 'interrupted', steps: 2 }), ctx);
         expect(items).toHaveLength(1);
         const item = items[0]!;
@@ -31,7 +31,7 @@ describe('endItems', () => {
         expect(item.data.text).toContain('已产出的内容保留');
     });
 
-    it('会话自己的事实一律标 scope=ui（人看得见、模型读不到），并记明是这个 bot 的', () => {
+    it('会话自己的事实一律标 scope=ui（人看得见、模型读不到），并记明是这个 bot 的', async () => {
         // 判据是「谁需要据此改变行为」：失联 / 截断 / 撞步数墙 / 被拦 / 工具没回来
         // 都只是它自己的运行状态 —— 别的 bot 不需要因「你限流了」做任何事。
         for (const over of [
@@ -48,12 +48,12 @@ describe('endItems', () => {
         }
     });
 
-    it('没有步数信息时不硬编「第 0 步」', () => {
+    it('没有步数信息时不硬编「第 0 步」', async () => {
         const items = endItems(reason({ type: 'interrupted' }), ctx);
         expect(items[0]?.type === 'notice' ? items[0].data.text : '').not.toContain('第 0 步');
     });
 
-    it('正常完成不落条目（没话可说）', () => {
+    it('正常完成不落条目（没话可说）', async () => {
         expect(endItems(reason({ type: 'completed' }), ctx)).toEqual([]);
     });
 });

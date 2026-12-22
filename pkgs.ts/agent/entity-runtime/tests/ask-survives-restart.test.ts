@@ -36,13 +36,13 @@ const askRowsOf = (store: ReturnType<typeof makeChat>['store'], chatId: string):
     ).map((row) => [row.ask_id, row.state]);
 
 describe('未结提问扛得住重启（u233）', () => {
-    it('重启后卡片还在，且**不会**再问一遍（表里不多出第二行）', () => {
-        const h = makeChat({ reply: () => '好' });
+    it('重启后卡片还在，且**不会**再问一遍（表里不多出第二行）', async () => {
+        const h = await makeChat({ reply: () => '好' });
         h.store.putAsk({ askId: REQUEST.askId, entityId: h.spec.id, at: 1, request: REQUEST, state: 'pending' });
         expect(askRowsOf(h.store, h.spec.id)).toEqual([[REQUEST.askId, 'pending']]);
 
         // 重建房间 = 重启（同一个 store，重新装配 BotRuntime → 走 asksOf → gate.restore）
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
 
         expect(restarted.chat.pendingAsks()).toBe(1);
         // `pendingAskRequests()` 直接给 `AskRequest[]`（卡片按它渲染）
@@ -56,11 +56,11 @@ describe('未结提问扛得住重启（u233）', () => {
         expect(askRowsOf(restarted.store, h.spec.id)).toEqual([[REQUEST.askId, 'pending']]);
     });
 
-    it('重启后回答：结局写进表，再重启仍然记得（不丢）', () => {
-        const h = makeChat({ reply: () => '好' });
+    it('重启后回答：结局写进表，再重启仍然记得（不丢）', async () => {
+        const h = await makeChat({ reply: () => '好' });
         h.store.putAsk({ askId: REQUEST.askId, entityId: h.spec.id, at: 1, request: REQUEST, state: 'pending' });
 
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         const outcome = restarted.chat.answerAsk(REQUEST.askId, {
             answers: [
                 { id: 'q1', values: ['a'] },
@@ -70,7 +70,7 @@ describe('未结提问扛得住重启（u233）', () => {
         expect(outcome).toEqual({ ok: true });
         expect(restarted.chat.pendingAsks()).toBe(0);
 
-        const again = restarted.rebuild();
+        const again = await restarted.rebuild();
         const answered = again.chat.answeredAskRequests();
         expect(answered).toHaveLength(1);
         expect(answered[0]!.request.askId).toBe(REQUEST.askId);

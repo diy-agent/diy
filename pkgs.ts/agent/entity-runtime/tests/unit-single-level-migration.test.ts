@@ -121,7 +121,7 @@ function rows(): Array<{ id: string; requirement: string; parent_id: string | nu
 }
 
 describe('064 unit-single-level', () => {
-    it('子项并进父条的 requirement（列表项），子行删除，parent_id 归零', () => {
+    it('子项并进父条的 requirement（列表项），子行删除，parent_id 归零', async () => {
         seed([
             { id: 'g', title: '导出能用', requirement: '用户原话：导出得能用\n\n- 旧的一条' },
             { id: 'a', title: '点一下真落文件', parent: 'g' },
@@ -147,7 +147,7 @@ describe('064 unit-single-level', () => {
         );
     });
 
-    it('孙辈先并进儿子，儿子带着孙子的文字再并进父 —— 一个字不丢', () => {
+    it('孙辈先并进儿子，儿子带着孙子的文字再并进父 —— 一个字不丢', async () => {
         seed([
             { id: 'g', title: '父' },
             { id: 'c', title: '子', parent: 'g' },
@@ -161,7 +161,7 @@ describe('064 unit-single-level', () => {
         expect(left[0]!.requirement).toContain('- 孙');
     });
 
-    it('子项的验收追加到父的 checks（note 标来源子项，id 重排不撞车）', () => {
+    it('子项的验收追加到父的 checks（note 标来源子项，id 重排不撞车）', async () => {
         // 2026-12-09 复审 A 条：只并文字会让 531 条人写的验收凭空消失 —— 这里钉住它们要搬过去
         seed([
             { id: 'g', title: '父', number: 1, checks: [{ text: '父自己的验收' }] },
@@ -191,7 +191,7 @@ describe('064 unit-single-level', () => {
         expect(checks[1]!.note).not.toContain('#2');
     });
 
-    it('子项名下的产物改挂到父上（不留指向已删行的 unit_id）', () => {
+    it('子项名下的产物改挂到父上（不留指向已删行的 unit_id）', async () => {
         seed([
             { id: 'g', title: '父' },
             { id: 'a', title: '子', parent: 'g' },
@@ -203,7 +203,7 @@ describe('064 unit-single-level', () => {
         expect(artifact!.unit_id).toBe('g');
     });
 
-    it('删子行之前把身份留档：status / source / plan / checks 都在 unit.dropped 事件里', () => {
+    it('删子行之前把身份留档：status / source / plan / checks 都在 unit.dropped 事件里', async () => {
         // 2026-12-09 复审：子项并进父条后，它的状态（473 条已完成）、来源（528 条）、
         // 计划（255 条）原来一并消失 —— 完成事实变成一行无状态文字。
         seed([{ id: 'g', title: '父', number: 1 }, { id: 'a', title: '子事项', parent: 'g', number: 2 }]);
@@ -219,7 +219,7 @@ describe('064 unit-single-level', () => {
         expect(data).toMatchObject({ id: 'a', title: '子事项', status: 'closed', source: 'u-abc', plan: '先改导出再补测试' });
     });
 
-    it('父行不存在的子项：不静默删，拍平成顶层留着', () => {
+    it('父行不存在的子项：不静默删，拍平成顶层留着', async () => {
         seed([
             { id: 'g', title: '正常的父' },
             { id: 'a', title: '正常的子', parent: 'g' },
@@ -236,7 +236,7 @@ describe('064 unit-single-level', () => {
         expect(logs.join('\n')).toMatch(/1 条子项父行不存在/);
     });
 
-    it('补 owner 列（空 = 待认领），并且幂等：再跑一次不改数据', () => {
+    it('补 owner 列（空 = 待认领），并且幂等：再跑一次不改数据', async () => {
         seed([
             { id: 'g', title: '父' },
             { id: 'a', title: '子', parent: 'g' },
@@ -252,7 +252,7 @@ describe('064 unit-single-level', () => {
         expect(columns).toContain('owner');
     });
 
-    it('父链成环的脏数据：不删行，拍平成顶层，且日志只点这一条（不误报正常并入的）', () => {
+    it('父链成环的脏数据：不删行，拍平成顶层，且日志只点这一条（不误报正常并入的）', async () => {
         seed([
             { id: 'g', title: '正常的父' },
             { id: 'a', title: '正常的子', parent: 'g' },
@@ -271,7 +271,7 @@ describe('064 unit-single-level', () => {
         expect(logs.join('\n')).toMatch(/2 行父链成环/);
     });
 
-    it('新库（没有 parent_id 列）什么都不做：done 直接成立', () => {
+    it('新库（没有 parent_id 列）什么都不做：done 直接成立', async () => {
         db.exec('DROP TABLE task_units; CREATE TABLE task_units (task_id TEXT, id TEXT, title TEXT, owner TEXT)');
         expect(m64!.done(runtime())).toBe(true);
         expect(() => m64!.up(runtime())).not.toThrow();

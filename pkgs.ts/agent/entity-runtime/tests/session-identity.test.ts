@@ -103,7 +103,7 @@ describe('S4 调用方给的 attrs 不被身份覆盖', () => {
 });
 
 describe('S5 不在 turn 里的 span 不强加身份', () => {
-    it('裸 startChildSpan 没有 conversation.id（它本来就没有会话线）', () => {
+    it('裸 startChildSpan 没有 conversation.id（它本来就没有会话线）', async () => {
         endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'chat.list' }));
         const span = spans.getFinishedSpans()[0]!;
         expect(span.attributes['gen_ai.conversation.id']).toBeUndefined();
@@ -120,10 +120,10 @@ describe('S6 trace 级 input/output（Langfuse 基线第 7 条）', () => {
         process.env['DIY_ENV'] = 'test';
         const { HUMAN, makeChat, waitFor } = await import('./support/harness');
         // `realAgent: true` = 走真 runAgent + 真 span，只把底层模型换成 mock（不出网）
-        const h = makeChat({ realAgent: true, mockReply: '好了' });
+        const h = await makeChat({ realAgent: true, mockReply: '好了' });
         await h.chat.say({ text: '请回一个「好了」', author: HUMAN });
         // 真 agent 路径（mock 只是底层模型）：全量并行时一轮可能 > 1s，默认 1000ms 会假红
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => !h.chat.busy(), 15_000);
         const turn = spans.getFinishedSpans().find((span) => span.name === 'diy2.turn');
         expect(turn).toBeDefined();
         // 开关在 `test` 环境缺省开（`contentCapturePlanOf` 的第三级）
@@ -150,7 +150,7 @@ describe('S7 每条 span 都带 `diy2.turn.id`（按「轮」筛的前提）', (
         }
     });
 
-    it('turn 之外的裸 span 不会被塞上 turnId（它们本来就不属于任何一轮）', () => {
+    it('turn 之外的裸 span 不会被塞上 turnId（它们本来就不属于任何一轮）', async () => {
         endChildSpan(startChildSpan('diy2.rpc', { 'diy2.rpc.method': 'chat.list' }));
         const span = spans.getFinishedSpans()[0]!;
         expect(span.attributes['diy2.turn.id']).toBeUndefined();

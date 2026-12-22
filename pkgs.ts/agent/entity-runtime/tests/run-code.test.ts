@@ -64,7 +64,7 @@ describe('run_code 工具', () => {
         );
     });
 
-    it('没有 api 时说明书写明"没有挂 RPC"', () => {
+    it('没有 api 时说明书写明"没有挂 RPC"', async () => {
         const withoutApi = runCodeTool({ runtime });
         const withApi = runCodeTool({ runtime, api: {} });
         expect(withoutApi.description).toContain('没有挂 RPC');
@@ -79,7 +79,7 @@ describe('run_code 工具', () => {
         expect(schema.safeParse({ description: '算个数', code: 'return 1;' }).success).toBe(true);
     });
 
-    it('缺省预算不是 0（= 不设超时那个坑）', () => {
+    it('缺省预算不是 0（= 不设超时那个坑）', async () => {
         expect(DEFAULT_RUN_CODE_TIMEOUT_MS).toBeGreaterThan(0);
         expect(DEFAULT_RUN_CODE_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
     });

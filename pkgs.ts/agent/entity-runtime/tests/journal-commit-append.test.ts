@@ -77,7 +77,7 @@ describe('轮末 commit：小文件只 append', () => {
 });
 
 describe('轮末 commit：文件超过阈值时整份压缩', () => {
-    it('只剩一条 checkpoint，且已结算轮的 usage 被裁掉、未闭合轮的保留', () => {
+    it('只剩一条 checkpoint，且已结算轮的 usage 被裁掉、未闭合轮的保留', async () => {
         const file = tempFile();
         const big = 'x'.repeat(9 * 1024 * 1024);
         writeFileSync(
@@ -107,7 +107,7 @@ describe('轮末 commit：文件超过阈值时整份压缩', () => {
         expect(journal.load()?.turn).toBe(2);
     });
 
-    it('压缩前的重放结果与压缩后一致（条目 / 轮号 / 水位）', () => {
+    it('压缩前的重放结果与压缩后一致（条目 / 轮号 / 水位）', async () => {
         const file = tempFile();
         const big = 'x'.repeat(9 * 1024 * 1024);
         writeFileSync(

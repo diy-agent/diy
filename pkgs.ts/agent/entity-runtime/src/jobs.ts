@@ -63,7 +63,7 @@ export interface ChatJobsHost {
      * `delivered: false` 并写进 run 目录的 `done.json` —— 否则结局静默消失，
      * 只剩盘上一堆没人认领的产物。
      */
-    onDone: (event: JobDoneEvent, owner: JobOwner) => boolean | void;
+    onDone: (event: JobDoneEvent, owner: JobOwner) => boolean | void | Promise<boolean | void>;
     /**
      * 账本变了（新起一条 / 收口一条）—— 给宿主的「全局活动」推导用。
      * 不传 = 没人关心（agent 自己的 `job` 工具就是工具调用式的，不需要推）。

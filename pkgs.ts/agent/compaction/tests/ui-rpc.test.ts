@@ -67,8 +67,8 @@ function portOf(options: {
     };
 }
 
-describe('compactRequestPoints（柱状图历史柱口径）', () => {
-    it('只取有金额的行，按 (at, id) 升序，留最近 MAX_BARS 根', () => {
+describe('compactRequestPoints（柱状图历史柱口径）', async () => {
+    it('只取有金额的行，按 (at, id) 升序，留最近 MAX_BARS 根', async () => {
         const rows: CompactUiRequestRow[] = [
             rowOf(2, { at: 20 }),
             rowOf(1, { at: 20 }),
@@ -85,9 +85,9 @@ describe('compactRequestPoints（柱状图历史柱口径）', () => {
     });
 });
 
-describe('compactPanelSnapshot（面板语义快照）', () => {
-    it('信息区：占用 token 求和、百分比按第一个 bot 的窗口算、每 bot 一行', () => {
-        const snapshot = compactPanelSnapshot(
+describe('compactPanelSnapshot（面板语义快照）', async () => {
+    it('信息区：占用 token 求和、百分比按第一个 bot 的窗口算、每 bot 一行', async () => {
+        const snapshot = await compactPanelSnapshot(
             portOf({
                 sessions: [
                     sessionOf('b1', { tokens: 10_000, turns: 5, windowTokens: 200_000 }),
@@ -110,22 +110,22 @@ describe('compactPanelSnapshot（面板语义快照）', () => {
         expect(snapshot.tab).toBe('recall');
     });
 
-    it('滑条：缺省 = 服务端预算；显式 keepTurns 夹到 [0, maxKeep]（上限 = 各会话最大轮数）', () => {
+    it('滑条：缺省 = 服务端预算；显式 keepTurns 夹到 [0, maxKeep]（上限 = 各会话最大轮数）', async () => {
         const sessions = [sessionOf('b1', { turns: 3 }), sessionOf('b2', { turns: 8 })];
-        const byDefault = compactPanelSnapshot(portOf({ sessions }), { id: 'c' });
+        const byDefault = await compactPanelSnapshot(portOf({ sessions }), { id: 'c' });
         expect(byDefault.keepTurns).toEqual({ value: 1, max: 8, default: 1 });
 
-        const clampedLow = compactPanelSnapshot(portOf({ sessions }), { id: 'c', keepTurns: 0 });
+        const clampedLow = await compactPanelSnapshot(portOf({ sessions }), { id: 'c', keepTurns: 0 });
         expect(clampedLow.keepTurns.value).toBe(0);
 
-        const clampedHigh = compactPanelSnapshot(portOf({ sessions }), { id: 'c', keepTurns: 99 });
+        const clampedHigh = await compactPanelSnapshot(portOf({ sessions }), { id: 'c', keepTurns: 99 });
         expect(clampedHigh.keepTurns.value).toBe(8);
 
-        const noBudget = compactPanelSnapshot(portOf({ sessions: [sessionOf('b1', { turns: 0 })] }), { id: 'c' });
+        const noBudget = await compactPanelSnapshot(portOf({ sessions: [sessionOf('b1', { turns: 0 })] }), { id: 'c' });
         expect(noBudget.keepTurns).toEqual({ value: 1, max: 1, default: 1 });
     });
 
-    it('请求的 keepTurns / summarize 原样传给预估端口（与 chat.compactEstimate 同源）', () => {
+    it('请求的 keepTurns / summarize 原样传给预估端口（与 chat.compactEstimate 同源）', async () => {
         const calls: Array<{ botId: string; keepTurns: number; summarize: boolean }> = [];
         const port: CompactUiPort = {
             ...portOf(),
@@ -134,26 +134,26 @@ describe('compactPanelSnapshot（面板语义快照）', () => {
                 return estimateFixture();
             },
         };
-        compactPanelSnapshot(port, { id: 'c', keepTurns: 2, summarize: true });
+        await compactPanelSnapshot(port, { id: 'c', keepTurns: 2, summarize: true });
         expect(calls).toEqual([{ botId: 'b1', keepTurns: 2, summarize: true }]);
     });
 
-    it('预估虚柱：默认有缓存取 cached 档，开关关掉取 uncached 档，另一档进 other', () => {
-        const cached = compactPanelSnapshot(portOf(), { id: 'c' });
+    it('预估虚柱：默认有缓存取 cached 档，开关关掉取 uncached 档，另一档进 other', async () => {
+        const cached = await compactPanelSnapshot(portOf(), { id: 'c' });
         expect(cached.chart.useCached).toBe(true);
         expect(cached.chart.forecast.compress).toEqual({ tokens: 0, value: 0, other: 0 });
         expect(cached.chart.forecast.after).toEqual({ tokens: 40_000, value: 0.004, other: 0.02 });
 
-        const uncached = compactPanelSnapshot(portOf(), { id: 'c', useCached: false, summarize: true });
+        const uncached = await compactPanelSnapshot(portOf(), { id: 'c', useCached: false, summarize: true });
         expect(uncached.chart.useCached).toBe(false);
         expect(uncached.chart.optionLabel).toBe('摘要');
         expect(uncached.chart.forecast.after).toEqual({ tokens: 40_000, value: 0.02, other: 0.004 });
         expect(uncached.tab).toBe('summary');
     });
 
-    it('柱状图：带最近 32 根历史柱，缺省 useCached；没有价目时不给 value', () => {
+    it('柱状图：带最近 32 根历史柱，缺省 useCached；没有价目时不给 value', async () => {
         const rows = Array.from({ length: 40 }, (_, index) => rowOf(index + 1));
-        const snapshot = compactPanelSnapshot(
+        const snapshot = await compactPanelSnapshot(
             portOf({ rows, estimate: estimateFixture({ after: { tokens: 5000 } }) }),
             { id: 'c' },
         );
@@ -163,20 +163,20 @@ describe('compactPanelSnapshot（面板语义快照）', () => {
         expect(snapshot.chart.forecast.after).toEqual({ tokens: 5000 });
     });
 
-    it('房间没有会话 / 指名的 bot 不在房间里 → 明确报错', () => {
-        expect(() => compactPanelSnapshot(portOf({ sessions: [] }), { id: 'c' })).toThrow('还没有会话');
-        expect(() => compactPanelSnapshot(portOf(), { id: 'c', botId: 'nobody' })).toThrow('没有 bot nobody');
+    it('房间没有会话 / 指名的 bot 不在房间里 → 明确报错', async () => {
+        await expect(compactPanelSnapshot(portOf({ sessions: [] }), { id: 'c' })).rejects.toThrow('还没有会话');
+        await expect(compactPanelSnapshot(portOf(), { id: 'c', botId: 'nobody' })).rejects.toThrow('没有 bot nobody');
     });
 });
 
-describe('createCompactUiRpc（贡献形状）', () => {
+describe('createCompactUiRpc（贡献形状）', async () => {
     it('namespace = compact（挂成 compact.ui.contextPanel），handler 直接返回快照', async () => {
         const piece = createCompactUiRpc(portOf());
         expect(piece.namespace).toBe('compact');
         const handler = piece.handlers as {
             contextPanel: (opts: { input: { id: string } }) => ReturnType<typeof compactPanelSnapshot>;
         };
-        const snapshot = handler.contextPanel({ input: { id: 'c' } });
+        const snapshot = await handler.contextPanel({ input: { id: 'c' } });
         expect(snapshot.info.rows).toHaveLength(1);
         expect(snapshot.chart.forecast.after.value).toBe(0.004);
     });

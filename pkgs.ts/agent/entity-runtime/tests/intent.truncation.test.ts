@@ -134,14 +134,14 @@ describe('收尾事实：截断不能长得像「完成」', () => {
 
 describe('截断的 notice 要能落库（刷新后还在）', () => {
     it('房间层：notice 进 items() 且重启后可读', async () => {
-        const h = makeChat({ run: runEndingWith('length') as SessionDeps['run'] });
+        const h = await makeChat({ run: runEndingWith('length') as SessionDeps['run'] });
         await h.chat.say({ text: '开始干', author: HUMAN });
 
-        await waitFor(() => h.items().some((item) => item.type === 'notice'));
+        await waitFor(async () => h.items().some((item) => item.type === 'notice'));
         expect(h.items().some((item) => item.type === 'notice' && item.data.kind === 'max-tokens')).toBe(true);
+        const restarted = await h.rebuild();
         expect(
-            h
-                .rebuild()
+            restarted
                 .items()
                 .some((item) => item.type === 'notice'),
         ).toBe(true);
@@ -161,20 +161,20 @@ describe('max_tokens 必须显式算出来', () => {
         delete process.env.DIY_LOCAL_MAX_OUTPUT_TOKENS;
     });
 
-    it('取目录里该模型的 limit.output', () => {
+    it('取目录里该模型的 limit.output', async () => {
         expect(maxOutputTokensOf('main@acme/fast')).toBe(4096);
     });
 
-    it('provider 也参与匹配（同一个 modelId 挂在两个 provider 上，上限各是各的）', () => {
+    it('provider 也参与匹配（同一个 modelId 挂在两个 provider 上，上限各是各的）', async () => {
         expect(maxOutputTokensOf('main@other/fast')).toBe(512);
     });
 
-    it('目录里没有这个模型 ⇒ 场景缺省（对齐老路径 16384）', () => {
+    it('目录里没有这个模型 ⇒ 场景缺省（对齐老路径 16384）', async () => {
         expect(maxOutputTokensOf('main@acme/nope')).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
         expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(16_384);
     });
 
-    it('调用方显式值优先于目录；env 又优先于调用方（线上可临时收窄）', () => {
+    it('调用方显式值优先于目录；env 又优先于调用方（线上可临时收窄）', async () => {
         expect(maxOutputTokensOf('main@acme/fast', 4321)).toBe(4321);
         process.env.DIY_LOCAL_MAX_OUTPUT_TOKENS = '999';
         try {
@@ -184,14 +184,14 @@ describe('max_tokens 必须显式算出来', () => {
         }
     });
 
-    it('非法值不往下发（SDK 会直接拒 0 / 负数）', () => {
+    it('非法值不往下发（SDK 会直接拒 0 / 负数）', async () => {
         // 非法 → 落到目录那一档（不是把 0 / 负数发给上游）
         expect(maxOutputTokensOf('main@acme/fast', 0)).toBe(4096);
         expect(maxOutputTokensOf('main@acme/fast', -5)).toBe(4096);
         expect(maxOutputTokensOf('main@acme/nope', 0)).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
     });
 
-    it('modelKey 是占位串（测试 / 无目录房间）⇒ 不抛，用场景缺省', () => {
+    it('modelKey 是占位串（测试 / 无目录房间）⇒ 不抛，用场景缺省', async () => {
         expect(maxOutputTokensOf('m')).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
         expect(maxOutputTokensOf('deepseek-v4.1-flash')).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
     });

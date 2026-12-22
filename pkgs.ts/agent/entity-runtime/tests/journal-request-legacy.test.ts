@@ -34,13 +34,13 @@ const LEGACY_REQUEST = JSON.stringify({
 });
 
 describe('老 request 记录：可读、但 commit 后清掉', () => {
-    it('L1 解析器仍认它（历史文件还能被 inspect / 迁移读）', () => {
+    it('L1 解析器仍认它（历史文件还能被 inspect / 迁移读）', async () => {
         const records = parseJournal(`${LEGACY_REQUEST}\n`);
         expect(records).toHaveLength(1);
         expect(records[0]?.type).toBe('request');
     });
 
-    it('L2 commit 后 request 一条不剩；checkpoint 还在', () => {
+    it('L2 commit 后 request 一条不剩；checkpoint 还在', async () => {
         dir = mkdtempSync(join(tmpdir(), 'jreq-legacy-'));
         const file = join(dir, 'bot-x.jsonl');
         writeFileSync(
@@ -74,7 +74,7 @@ describe('老 request 记录：可读、但 commit 后清掉', () => {
         expect(parseJournal(text).filter((record) => record.type === 'checkpoint')).toHaveLength(1);
     });
 
-    it('L3 写入入口已不存在（防止有人把它加回来）', () => {
+    it('L3 写入入口已不存在（防止有人把它加回来）', async () => {
         dir = mkdtempSync(join(tmpdir(), 'jreq-legacy-'));
         const journal = createSessionJournal(join(dir, 'bot-x.jsonl'));
         expect('request' in journal).toBe(false);

@@ -33,7 +33,7 @@ const tool = (id: string, seq: number, order: number, turn: number): Record<stri
 });
 
 describe('条目读取只碰该碰的行（u248）', () => {
-    it('chatEntries 与「全量派生」结果一致，且工具条目不影响它', () => {
+    it('chatEntries 与「全量派生」结果一致，且工具条目不影响它', async () => {
         const store = openStore(':memory:');
         const chatId = 'task:t1';
         store.appendItem(chatId, chat('u-1', 0, 1, 1, '第一句') as never);
@@ -45,7 +45,7 @@ describe('条目读取只碰该碰的行（u248）', () => {
         store.db.close();
     });
 
-    it('maxOrderTurnOf 与全量取 max 相等', () => {
+    it('maxOrderTurnOf 与全量取 max 相等', async () => {
         const store = openStore(':memory:');
         const chatId = 'task:t2';
         store.appendItem(chatId, chat('u-1', 0, 1, 1, 'a') as never);
@@ -64,7 +64,7 @@ describe('条目读取只碰该碰的行（u248）', () => {
         store.db.close();
     });
 
-    it('空房间：两个最大值都是 0（不抛）', () => {
+    it('空房间：两个最大值都是 0（不抛）', async () => {
         const store = openStore(':memory:');
         expect(store.maxOrderTurnOf('task:none')).toEqual({ order: 0, turn: 0 });
         expect(store.chatEntries('task:none')).toEqual([]);

@@ -30,19 +30,19 @@ afterEach(() => {
 });
 
 describe('启动路径的迁移前备份（u241）', () => {
-    it('全新库不备份（还没数据可毁）', () => {
+    it('全新库不备份（还没数据可毁）', async () => {
         const store = openStore(file);
         store.db.close();
         expect(existsSync(join(dir, 'migration', 'run'))).toBe(false);
     });
 
-    it('内存库不备份', () => {
+    it('内存库不备份', async () => {
         const store = openStore(':memory:');
         expect(store.listBots()).toEqual([]);
         store.db.close();
     });
 
-    it('有待跑的迁移：先备份 DB 与 sessions，再跑迁移', () => {
+    it('有待跑的迁移：先备份 DB 与 sessions，再跑迁移', async () => {
         // ① 先建一个「已经迁移过」的库，再删掉最后一条迁移记录 → 制造一条待跑
         const first = openStore(file);
         const last = first.db

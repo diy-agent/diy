@@ -12,7 +12,7 @@
 
 import { open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { AsyncDbReader, DbReader } from '@diy-agent/sqlite';
 
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
 import { decompressZstdFrame } from '@diy-agent/log';
@@ -151,7 +151,8 @@ export interface CostAnalysis {
 export interface CostAnalysisOptions {
     /** 算价器（实例注入；组合根 `builtinModelPricing()` / 自建一份） */
     readonly pricing: ModelPricing;
-    readonly db: DatabaseSync;
+    /** 同步读口（CLI / 单测）或异步读口（u11：装配点的 store.db）：两边都 await */
+    readonly db: DbReader | AsyncDbReader;
     readonly home: string;
     readonly scope: 'chat' | 'all';
     readonly chatId?: string;
@@ -454,36 +455,35 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     const chatId = scope === 'chat' ? (options.chatId ?? '') : '';
     if (scope === 'chat' && chatId === '') throw new Error('scope=chat 需要 chatId', { cause: { code: 'cost-analysis/chat-required' } });
 
-    const sigRow = (
-        scope === 'chat'
-            ? db
-                  .prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ?')
-                  .get(chatId)
-            : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL').get()
-    ) as { n: number; m: number };
+    const sigRow = (await (scope === 'chat'
+        ? db
+              .prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ?')
+              .get(chatId)
+        : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_turn_requests WHERE cost IS NOT NULL').get())) as {
+        n: number;
+        m: number;
+    };
     // appVersion / buildCommit 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
     const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
     const cacheKey = `${scope}:${chatId}`;
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
 
-    const rows = (
-        scope === 'chat'
-            ? db
-                  .prepare(
-                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
-                          'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
-                  )
-                  .all(chatId)
-            : db
-                  .prepare(
-                      'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
-                          'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
-                          'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
-                  )
-                  .all()
-    ) as unknown as DbRow[];
+    const rows = (await (scope === 'chat'
+        ? db
+              .prepare(
+                  'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                      'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
+                      'FROM agent_turn_requests WHERE cost IS NOT NULL AND chat_id = ? ORDER BY chat_id, at, id',
+              )
+              .all(chatId)
+        : db
+              .prepare(
+                  'SELECT id, chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                      'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, app_version ' +
+                      'FROM agent_turn_requests WHERE cost IS NOT NULL ORDER BY chat_id, at, id',
+              )
+              .all())) as unknown as DbRow[];
 
     const store = new ManifestStore(home, new Set(rows.map((r) => r.turn_id)));
     await store.loadIndex();
@@ -491,9 +491,9 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     // 换段记录（known reset）读自 `agent_session_state.context_state.resets`（按 bot 分组）
     const resetsByBot = new Map<string, readonly ResetRecord[]>();
     try {
-        const stateRows = db
+        const stateRows = (await db
             .prepare('SELECT bot_id, context_state FROM agent_session_state WHERE context_state IS NOT NULL')
-            .all() as Array<{ bot_id: string; context_state: string }>;
+            .all()) as Array<{ bot_id: string; context_state: string }>;
         for (const stateRow of stateRows) {
             try {
                 const parsed = JSON.parse(stateRow.context_state) as { resets?: unknown };
@@ -647,14 +647,21 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
     // 房间名：任务 `#号 标题` / 项目名（与 demo 同口径）
     const nameById = new Map<string, string>();
     try {
-        for (const r of db.prepare('SELECT id, number, title FROM work_tasks').all() as Array<{ id: string; number: number; title: string }>) {
+        for (const r of (await db.prepare('SELECT id, number, title FROM work_tasks').all()) as Array<{
+            id: string;
+            number: number;
+            title: string;
+        }>) {
             nameById.set(String(r.id), `#${String(r.number)} ${r.title}`);
         }
     } catch {
         /* 空库 / 单测里没有任务表：名字退回 id */
     }
     try {
-        for (const r of db.prepare('SELECT id, name FROM work_projects').all() as Array<{ id: string; name: string }>) {
+        for (const r of (await db.prepare('SELECT id, name FROM work_projects').all()) as Array<{
+            id: string;
+            name: string;
+        }>) {
             if (typeof r.id === 'string' && typeof r.name === 'string') nameById.set(r.id, r.name);
         }
     } catch {

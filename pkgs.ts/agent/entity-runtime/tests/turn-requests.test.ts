@@ -8,7 +8,7 @@ import { readTurnRequests } from '../src/turn-requests';
 import { openTestStore, seedBot } from './test-store';
 
 describe('agent_turn_requests（每请求一条）', () => {
-    it('journal.usage 写一行：归属 / step / token / cost / vision / 缺省 NULL；收尾不清账', () => {
+    it('journal.usage 写一行：归属 / step / token / cost / vision / 缺省 NULL；收尾不清账', async () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: 'bot-r', type: 'task', domainId: 'task-r' });
         const journal = store.sessionJournal('bot-r');
@@ -121,7 +121,7 @@ describe('agent_turn_requests（每请求一条）', () => {
         expect(readTurnRequests(store.db, { chatId: 'task-r', limit: 1 }).map((row) => row.kind)).toEqual(['vision']);
     });
 
-    it('deleteChat 连带清掉这个房的请求账', () => {
+    it('deleteChat 连带清掉这个房的请求账', async () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: 'bot-d', type: 'project', domainId: 'proj:d' });
         const journal = store.sessionJournal('bot-d');

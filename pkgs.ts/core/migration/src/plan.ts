@@ -1,4 +1,4 @@
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbReader } from '@diy-agent/sqlite';
 
 import { migrations } from './index-list.js';
 import type { MigrationRuntime } from './types.js';
@@ -19,7 +19,7 @@ export interface MigrationVersion {
 }
 
 /** 库里记了账的迁移 id（没有版本表 = 空集，不报错） */
-function recordedIds(db: DatabaseSync): Set<string> {
+function recordedIds(db: DbReader): Set<string> {
     try {
         // 2026-12-16 表名迁移：116 之前叫 schema_migrations，之后叫 migration_history
         const has = (name: string): boolean =>
@@ -38,7 +38,7 @@ function recordedIds(db: DatabaseSync): Set<string> {
  * 没有这张表（从没跑过迁移的老库）当 0 算，不报错。
  * 只数**代码里认得的 id**：库里多出来的账不算「已迁」（否则会出现 17/16 这种数）。
  */
-export function migrationVersion(db: DatabaseSync): MigrationVersion {
+export function migrationVersion(db: DbReader): MigrationVersion {
     const total = migrations.length;
     const recorded = recordedIds(db);
     const known = new Set(migrations.map((migration) => migration.id));
@@ -61,7 +61,7 @@ export function migrationVersion(db: DatabaseSync): MigrationVersion {
  *   · converge 类（不变量）本来就该每次启动复查，它永远不该卡启动。
  * 所以：**版本表管「要不要拦」，`done()` 只管「划线要不要重放」（见 run.ts 的基线）。
  */
-export function missingMigrations(db: DatabaseSync): string[] {
+export function missingMigrations(db: DbReader): string[] {
     const recorded = recordedIds(db);
     return migrations.filter((migration) => !recorded.has(migration.id)).map((migration) => migration.id);
 }
@@ -119,12 +119,13 @@ export interface MigrationPlanOptions {
  * 状态的真源是库本身，不是「点了没点过按钮」：一个早就迁完的库，
  * 打开页面就该显示「已经是迁移后的状态」。
  */
-export function migrationPlan(db: DatabaseSync, options: MigrationPlanOptions): MigrationPlanItem[] {
+export function migrationPlan(db: DbReader, options: MigrationPlanOptions): MigrationPlanItem[] {
     const notForRead = (): never => {
         throw new Error('迁移计划是只读的：这里不该调写操作');
     };
     const runtime: MigrationRuntime = {
-        db,
+        // 计划只调只读的 done()/rows()：写口能力已全换成 notForRead；读口形状兼容写口这里只作类型桥
+        db: db as unknown as MigrationRuntime['db'],
         transaction: <T>(fn: () => T): T => fn(),
         hasTable: (name: string): boolean =>
             db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name = ?").get(name) !== undefined,

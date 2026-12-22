@@ -219,7 +219,7 @@ function rollbackTablePrefix(db: DatabaseSync): void {
 }
 
 describe('chats 持久化', () => {
-    it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', () => {
+    it('置顶时刻进库、能回来（任 = `tasks.pinned_at`，`data.pinnedAt` 只是它的投影）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
         const pinned = store.listChats().find((item) => item.id === 't');
@@ -227,7 +227,7 @@ describe('chats 持久化', () => {
         expect(store.taskOf('t')?.pinnedAt).toBe(1_700_000_000_000);
     });
 
-    it('取消置顶清成 NULL（不是留个 0），重存后 `data.pinnedAt` 整个消失', () => {
+    it('取消置顶清成 NULL（不是留个 0），重存后 `data.pinnedAt` 整个消失', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t', { pinnedAt: 1_700_000_000_000 }));
         store.saveTask(taskInput('t', { pinnedAt: null }));
@@ -235,7 +235,7 @@ describe('chats 持久化', () => {
         expect(store.listChats().find((item) => item.id === 't')?.data['pinnedAt']).toBeUndefined();
     });
 
-    it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', () => {
+    it('saveChat（Chat.data 那条路）也带得动置顶 —— UI 走的正是它', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, data: { ...chat.data, pinnedAt: 1_700_000_000_500 } });
         expect(store.taskOf('task-abc')?.pinnedAt).toBe(1_700_000_000_500);
@@ -243,7 +243,7 @@ describe('chats 持久化', () => {
         expect(store.taskOf('task-abc')?.pinnedAt).toBeNull();
     });
 
-    it('saveChat → listChats 回到同样的元数据（成员从 bots.domain_id 派生）', () => {
+    it('saveChat → listChats 回到同样的元数据（成员从 bots.domain_id 派生）', async () => {
         const store = openTestStore(':memory:');
         // 成员不再是写进去的一份拷贝（2026-12-10 删了 room_members）：先建出这个房自己的 bot
         const instanceId = store.ensureBot('task', chat.id);
@@ -256,7 +256,7 @@ describe('chats 持久化', () => {
         expect(saved?.data['number']).toBe(1);
     });
 
-    it('成员是实例 id 时，listChats 原样返回它（成员 = domain_id 指向这个房的 bot）', () => {
+    it('成员是实例 id 时，listChats 原样返回它（成员 = domain_id 指向这个房的 bot）', async () => {
         const store = openTestStore(':memory:');
         const instanceId = store.ensureBot('project', 'proj:demo');
         // 2026-12-16（#11）：bot id 与领域 id 脱钩 —— 新 bot 拿自己的 UUIDv7，不再是 `proj:demo`
@@ -271,7 +271,7 @@ describe('chats 持久化', () => {
         expect(store.listBots().find((row) => row.id === instanceId)?.domainId).toBe('proj:demo');
     });
 
-    it('改名是 upsert，不会多出一行', () => {
+    it('改名是 upsert，不会多出一行', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.saveChat({ ...chat, data: { ...chat.data, title: '改名后' } });
@@ -280,7 +280,7 @@ describe('chats 持久化', () => {
         expect(chats[0]).toMatchObject({ data: { title: '改名后' } });
     });
 
-    it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', () => {
+    it('Chat.data 里的未知键不再被存回去（core 已无开放袋子）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, data: { ...chat.data, parent: 'task-other', legacy: 'diy1 残留' } });
         const saved = store.listChats().find((item) => item.type === 'task');
@@ -290,7 +290,7 @@ describe('chats 持久化', () => {
 });
 
 describe('删除容器', () => {
-    it('deleteChat 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', () => {
+    it('deleteChat 连带清掉消息 / 日志 / 会话 / 投递（不留孤儿行）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendItem(chat.id, {
@@ -321,7 +321,7 @@ describe('删除容器', () => {
         expect(store.listBots()).toEqual([]);
     });
 
-    it('软删 bot 之后 listBots 不再返回它（行还在，会话也还在）', () => {
+    it('软删 bot 之后 listBots 不再返回它（行还在，会话也还在）', async () => {
         /*
          * 2026-12-09：`deleteBotProfile` 随出生模板一起删了 —— 角色这个概念没了。
          * 现在「让一个 bot 消失」只有一种动作：软删（059），行留着、会话留着，
@@ -356,7 +356,7 @@ function _role(id: string, type: string, name: string) {
 }
 
 describe('草稿', () => {
-    it('putDraft → listDrafts 原样读回，重复写是覆盖不是新增', () => {
+    it('putDraft → listDrafts 原样读回，重复写是覆盖不是新增', async () => {
         const store = openTestStore(':memory:');
         store.putDraft(chat.id, 'composer', { text: '打到一半' });
         store.putDraft(chat.id, 'composer', { text: '改了一版' });
@@ -365,7 +365,7 @@ describe('草稿', () => {
         ]);
     });
 
-    it('空内容 = 删除；显式 deleteDraft 也删', () => {
+    it('空内容 = 删除；显式 deleteDraft 也删', async () => {
         const store = openTestStore(':memory:');
         store.putDraft(chat.id, 'composer', { text: 'x' });
         store.putDraft(chat.id, 'composer', { text: '   ' });
@@ -376,7 +376,7 @@ describe('草稿', () => {
         expect(store.listDrafts(chat.id)).toEqual([]);
     });
 
-    it('draftOwnersByKind 只列真正有内容的容器，且把 ask 与输入分开', () => {
+    it('draftOwnersByKind 只列真正有内容的容器，且把 ask 与输入分开', async () => {
         const store = openTestStore(':memory:');
         store.putDraft('proj:a', 'composer', { text: '没发出去' });
         store.putDraft('proj:b', 'composer', { text: '' });
@@ -385,7 +385,7 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind()).toEqual({ input: ['proj:a'], ask: ['proj:a'] });
     });
 
-    it('deleteChat 连带清掉草稿', () => {
+    it('deleteChat 连带清掉草稿', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.putDraft(chat.id, 'composer', { text: 'x' });
@@ -394,7 +394,7 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind()).toEqual({ input: [], ask: [] });
     });
 
-    it('pruneAskDrafts 只清「时间线上不再等回答」的旧 ask 草稿', () => {
+    it('pruneAskDrafts 只清「时间线上不再等回答」的旧 ask 草稿', async () => {
         const store = openTestStore(':memory:');
         const old = Date.now() - 60 * 60 * 1000;
         const fresh = Date.now();
@@ -418,7 +418,7 @@ describe('草稿', () => {
         expect(fresh).toBeGreaterThan(0);
     });
 
-    it('pruneDraftOwners 按前缀 + 时间清 synthetic scope（不碰真实房间）', () => {
+    it('pruneDraftOwners 按前缀 + 时间清 synthetic scope（不碰真实房间）', async () => {
         const store = openTestStore(':memory:');
         const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
         store.putDraft('dlg:create-task:proj:diy', 'desc', { text: '忘了关的对话框' });
@@ -431,7 +431,7 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:cops', chat.id]);
     });
 
-    it('deleteChat 连带清掉挂在这个房间后面的对话框草稿', () => {
+    it('deleteChat 连带清掉挂在这个房间后面的对话框草稿', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.putDraft('dlg:create-task:' + chat.id, 'desc', { text: '写了一半' });
@@ -440,7 +440,7 @@ describe('草稿', () => {
         expect(store.draftOwnersByKind().input).toEqual(['dlg:create-task:proj:other']);
     });
 
-    it('坏 JSON 行跳过，不影响同房间其他草稿', () => {
+    it('坏 JSON 行跳过，不影响同房间其他草稿', async () => {
         const store = openTestStore(':memory:');
         store.putDraft(chat.id, 'composer', { text: '好行' });
         store.db
@@ -466,7 +466,7 @@ describe('lastItemAtByChat —— 每个容器的最后活动', () => {
         };
     }
 
-    it('取每个容器最大的 at；没聊过的容器不出现在结果里', () => {
+    it('取每个容器最大的 at；没聊过的容器不出现在结果里', async () => {
         const store = openTestStore(':memory:');
         store.appendItem('task-a', msg('a1', 1_000));
         store.appendItem('task-a', msg('a2', 3_000));
@@ -474,14 +474,14 @@ describe('lastItemAtByChat —— 每个容器的最后活动', () => {
         expect(store.lastItemAtByChat()).toEqual({ 'task-a': 3_000, 'task-b': 2_000 });
     });
 
-    it('后写的 item 时刻更早也不影响（取 MAX 而不是最后一行）', () => {
+    it('后写的 item 时刻更早也不影响（取 MAX 而不是最后一行）', async () => {
         const store = openTestStore(':memory:');
         store.appendItem('task-a', msg('a1', 9_000));
         store.appendItem('task-a', msg('a2', 1_000));
         expect(store.lastItemAtByChat()).toEqual({ 'task-a': 9_000 });
     });
 
-    it('删掉容器后它的活动也跟着消失', () => {
+    it('删掉容器后它的活动也跟着消失', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, id: 'task-a' });
         store.appendItem('task-a', msg('a1', 5_000));
@@ -491,7 +491,7 @@ describe('lastItemAtByChat —— 每个容器的最后活动', () => {
 });
 
 describe('任务日志（journal）', () => {
-    it('append 自增；journalOf 时间正序、limit 取最近 N 条', () => {
+    it('append 自增；journalOf 时间正序、limit 取最近 N 条', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         const a = store.appendJournal(chat.id, { kind: 'decision', text: '选了 A' });
@@ -506,7 +506,7 @@ describe('任务日志（journal）', () => {
         expect(last[0]!.text).toBe('B 会炸');
     });
 
-    it('journal 落自己的表：kind / text / requirement 直接可读，不再写事件（u252）', () => {
+    it('journal 落自己的表：kind / text / requirement 直接可读，不再写事件（u252）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'decision', text: '选了 A', requirement: 'u1' });
@@ -522,7 +522,7 @@ describe('任务日志（journal）', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('删房间连带清掉它名下所有的行（items / journal / asks / deliveries）', () => {
+    it('删房间连带清掉它名下所有的行（items / journal / asks / deliveries）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'progress', text: 'x' });
@@ -564,7 +564,7 @@ describe('任务日志（journal）', () => {
 });
 
 describe('实体 + 域表', () => {
-    it('saveTask 分配递增编号；同一 id 再存仍是原号', () => {
+    it('saveTask 分配递增编号；同一 id 再存仍是原号', async () => {
         const store = openTestStore(':memory:');
         const a = store.saveTask(taskInput('t-a'));
         const b = store.saveTask(taskInput('t-b'));
@@ -573,14 +573,14 @@ describe('实体 + 域表', () => {
         expect(store.taskOf('t-a')?.title).toBe('改名');
     });
 
-    it('删掉任务后编号不回收（counters 独立于任务行）', () => {
+    it('删掉任务后编号不回收（counters 独立于任务行）', async () => {
         const store = openTestStore(':memory:');
         const a = store.saveTask(taskInput('t-a'));
         store.deleteChat(a.id);
         expect(store.saveTask(taskInput('t-b')).number).toBe(2);
     });
 
-    it('身份行与域行 1:1；删实体带走域行，不碰别的实体', () => {
+    it('身份行与域行 1:1；删实体带走域行，不碰别的实体', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t-a'));
         store.saveProject({ id: 'p-a', name: 'p', workspace: null, modelKey: 'm' });
@@ -593,12 +593,12 @@ describe('实体 + 域表', () => {
         expect(store.entityOf('p-a')).toBeDefined();
     });
 
-    it('Chat 只承载 project / task；别的类型要报错（不静默丢数据）', () => {
+    it('Chat 只承载 project / task；别的类型要报错（不静默丢数据）', async () => {
         const store = openTestStore(':memory:');
         expect(() => store.saveChat({ ...chat, type: 'stock' })).toThrow(/project \/ task/);
     });
 
-    it('项目只是任务的字段：改项目不动任务的工作目录', () => {
+    it('项目只是任务的字段：改项目不动任务的工作目录', async () => {
         const store = openTestStore(':memory:');
         store.saveProject({ id: 'p', name: 'p', workspace: '~/a', modelKey: 'm' });
         store.saveTask(taskInput('t', { projectId: 'p', workspace: '~/worktree' }));
@@ -607,7 +607,7 @@ describe('实体 + 域表', () => {
         expect(store.projectOf('p')?.workspace).toBe('~/b');
     });
 
-    it('bot id 与领域 id 脱钩（#11）：id 是独立 UUIDv7，归属看 domain_id；实体只有 task / project', () => {
+    it('bot id 与领域 id 脱钩（#11）：id 是独立 UUIDv7，归属看 domain_id；实体只有 task / project', async () => {
         const store = openTestStore(':memory:');
         const id = store.ensureBot('task', 'task-b1');
         // 新 bot 的 id 是自己的 UUIDv7，不再等于领域 id
@@ -626,7 +626,7 @@ describe('实体 + 域表', () => {
         expect(store.listBots().find((row) => row.id === 'b1')?.domainId).toBe('proj:b1');
     });
 
-    it('updated_at 只在内容变了才动（启动时的重复保存不算）', () => {
+    it('updated_at 只在内容变了才动（启动时的重复保存不算）', async () => {
         const store = openTestStore(':memory:');
         expect(store.saveTask(taskInput('t', { updatedAt: 1_000 })).updatedAt).toBe(1_000);
         // 同样的内容再存一遍（botOf 每次启动都这么干）：不盖时间
@@ -636,7 +636,7 @@ describe('实体 + 域表', () => {
 });
 
 describe('实体关系（替代父子）', () => {
-    it('link / linksOf：出边入边都算（不要求手写反向）', () => {
+    it('link / linksOf：出边入边都算（不要求手写反向）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('a'));
         store.saveTask(taskInput('b'));
@@ -646,7 +646,7 @@ describe('实体关系（替代父子）', () => {
         expect(store.linksOf('b')).toEqual({ out: [], in: [{ from: 'a', to: 'b', kind: 'related' }] });
     });
 
-    it('重复建边幂等；unlink 返回是否真删了', () => {
+    it('重复建边幂等；unlink 返回是否真删了', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('a'));
         store.saveTask(taskInput('b'));
@@ -658,7 +658,7 @@ describe('实体关系（替代父子）', () => {
         expect(store.unlink('a', 'b', 'related')).toBe(false);
     });
 
-    it('kind：core 三种之外必须带插件命名空间', () => {
+    it('kind：core 三种之外必须带插件命名空间', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('a'));
         store.saveTask(taskInput('b'));
@@ -666,7 +666,7 @@ describe('实体关系（替代父子）', () => {
         expect(store.link('a', 'b', '@acme/github/implements')).toMatchObject({ kind: '@acme/github/implements' });
     });
 
-    it('自连 / 实体不存在 / blocks 成环都拒绝', () => {
+    it('自连 / 实体不存在 / blocks 成环都拒绝', async () => {
         const store = openTestStore(':memory:');
         for (const id of ['a', 'b', 'c']) store.saveTask(taskInput(id));
 
@@ -680,7 +680,7 @@ describe('实体关系（替代父子）', () => {
         store.link('b', 'a', 'related');
     });
 
-    it('删实体带走它的关系（from / to 两个方向）', () => {
+    it('删实体带走它的关系（from / to 两个方向）', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('a'));
         store.saveTask(taskInput('b'));
@@ -697,7 +697,7 @@ describe('提问（asks）持久化', () => {
         at,
     });
 
-    it('putAsk → asksOf 原样读回；收尾后状态与答案都在', () => {
+    it('putAsk → asksOf 原样读回；收尾后状态与答案都在', async () => {
         const store = openTestStore(':memory:');
         // 提问要挂在实体上（`events.subject` 有外键）—— 真实场景里房间必然是实体
         store.saveChat({ ...chat, botId: '' });
@@ -720,7 +720,7 @@ describe('提问（asks）持久化', () => {
         expect(store.asksOf(chat.id)[0]).toMatchObject({ state: 'answered', answer, settledAt: 200 });
     });
 
-    it('投递只把**异常终态**落成事件（成功的那几步是投递自己的账）', () => {
+    it('投递只把**异常终态**落成事件（成功的那几步是投递自己的账）', async () => {
         /*
          * 2026-12-10 用户裁：「投递 session 的意思就是持久化参与会话，你只是个中间状态，
          * 为啥要参与会话的持久事件」—— 判据是「需不需要投递到会话」，不是「是不是临时态」。
@@ -744,7 +744,7 @@ describe('提问（asks）持久化', () => {
      * 侧栏的「未送达」也读它（事件那份既没人读、又要在每次推进时判 `readEntity`）。
      * 所以这两条用例改成断言「表里是什么」，顺带钉住事件流不再长行。
      */
-    it('坏掉的那条落进 deliveries（state = failed），不再落事件', () => {
+    it('坏掉的那条落进 deliveries（state = failed），不再落事件', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         store.setDelivery({ chatId: chat.id, messageId: 'msg-2', botId: 'chat:1', state: 'failed' });
@@ -753,7 +753,7 @@ describe('提问（asks）持久化', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', () => {
+    it('撤回（cancelled）同样是终态：进 deliveries，不进事件流', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         store.setDelivery({ chatId: chat.id, messageId: 'msg-3', botId: 'chat:1', state: 'cancelled' });
@@ -761,7 +761,7 @@ describe('提问（asks）持久化', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('提问只写状态表：每次转换都更新同一行，events 里没有 ask.*（2026-12-11 反向改回）', () => {
+    it('提问只写状态表：每次转换都更新同一行，events 里没有 ask.*（2026-12-11 反向改回）', async () => {
         /*
          * u233 曾经把提问合进 `ask.*` 事件流（「少一张表」）；2026-12-11 用户定了新口径：
          * **只存 UI 要的，页面要的是状态** —— 提问卡片要回答的只有「这张卡现在怎么样」。
@@ -794,7 +794,7 @@ describe('提问（asks）持久化', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('作废也写进表，且带着「为什么」（撤回 vs 过期分得清）', () => {
+    it('作废也写进表，且带着「为什么」（撤回 vs 过期分得清）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         const request = askOf('ask-2', 100);
@@ -817,7 +817,7 @@ describe('提问（asks）持久化', () => {
         expect(row).toMatchObject({ state: 'expired', reason: '被新提问顶掉', settled_at: 300 });
     });
 
-    it('双写不改表的真源地位：asksOf 读回来跟以前一模一样', () => {
+    it('双写不改表的真源地位：asksOf 读回来跟以前一模一样', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         const request = askOf('ask-3', 100);
@@ -827,7 +827,7 @@ describe('提问（asks）持久化', () => {
         ]);
     });
 
-    it('asksOf 直接读表；表在（不再是「事件流是唯一真源」那套）', () => {
+    it('asksOf 直接读表；表在（不再是「事件流是唯一真源」那套）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         const request = askOf('ask-1', 100);
@@ -856,7 +856,7 @@ describe('提问（asks）持久化', () => {
         });
     });
 
-    it('派生读得清 expired 与 cancelled（不读 data.state 会把过期当撤回）', () => {
+    it('派生读得清 expired 与 cancelled（不读 data.state 会把过期当撤回）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         for (const [id, state] of [
@@ -886,7 +886,7 @@ describe('提问（asks）持久化', () => {
         expect(byId.get('a-exp')?.reason).toBe('被新提问顶掉');
     });
 
-    it('已收尾只留最近 50 条：读时截断，不是删数据', () => {
+    it('已收尾只留最近 50 条：读时截断，不是删数据', async () => {
         const store = openTestStore(':memory:');
         store.saveChat({ ...chat, botId: '' });
         for (let index = 0; index < 55; index += 1) {
@@ -914,7 +914,7 @@ describe('提问（asks）持久化', () => {
         expect(Number(rows.n)).toBe(56);
     });
 
-    it('删房间连带清掉提问', () => {
+    it('删房间连带清掉提问', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.putAsk({ askId: 'ask-1', entityId: chat.id, at: 1, request: askOf('ask-1', 1), state: 'pending' });
@@ -924,7 +924,7 @@ describe('提问（asks）持久化', () => {
 });
 
 describe('requirement（需求账本树的节点）', () => {
-    it('表里没有 title / body 两列（2026-12-10 用户：「都删除了吧，不用兼容」）', () => {
+    it('表里没有 title / body 两列（2026-12-10 用户：「都删除了吧，不用兼容」）', async () => {
         const store = openTestStore(':memory:');
         const columns = (store.db.prepare('PRAGMA table_info(work_requirements)').all() as Array<{ name: string }>).map(
             (row) => row.name,
@@ -946,7 +946,7 @@ describe('requirement（需求账本树的节点）', () => {
     const add = (store: ReturnType<typeof openStore>, taskId: string, requirement: string) =>
         store.saveRequirement({ taskId, requirement, status: 'open' });
 
-    it('新 requirement 分配 u1 / u2…（task 内递增，删掉的号不回收）', () => {
+    it('新 requirement 分配 u1 / u2…（task 内递增，删掉的号不回收）', async () => {
         const store = openTestStore(':memory:');
         expect(add(store, 't1', 'a').id).toBe('u1');
         expect(add(store, 't1', 'b').id).toBe('u2');
@@ -956,7 +956,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(add(store, 't2', '别的任务').id).toBe('u1');
     });
 
-    it('listRequirements 按创建序；更新保留 seq / createdAt 与 id', () => {
+    it('listRequirements 按创建序；更新保留 seq / createdAt 与 id', async () => {
         const store = openTestStore(':memory:');
         const first = add(store, 't1', 'a');
         add(store, 't1', 'b');
@@ -974,7 +974,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(store.requirementOf('t1', 'u1')?.status).toBe('closed');
     });
 
-    it('老库里的退役列：迁移 108 先把它们留档再删列（u14）；留档表后来由 132 删除', () => {
+    it('老库里的退役列：迁移 108 先把它们留档再删列（u14）；留档表后来由 132 删除', async () => {
         /*
          * 2026-12-13：`task_units` 的 plan / todos / accept / review_notes / owner / batch /
          * parent_id / kind 八列退役 —— 但里面有真数据（lab plan 639 行、生产 706 行），
@@ -1058,7 +1058,7 @@ describe('requirement（需求账本树的节点）', () => {
         }
     });
 
-    it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', () => {
+    it('journalOf：未知 kind 归位成 progress（一条脏数据不该崩掉整轮上下文）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         // 2026-11-27 实测：lab 里 bot 把步骤写成 kind: "step" → context 的枚举校验
@@ -1074,7 +1074,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(entries.at(-1)?.requirement).toBe('cells');
     });
 
-    it('itemsByIds：按条目 id 批量取（跨房间也认），未知 id 静默缺席', () => {
+    it('itemsByIds：按条目 id 批量取（跨房间也认），未知 id 静默缺席', async () => {
         const store = openTestStore(':memory:');
         const r1: Chat = { ...chat, id: 'r1' };
         const r2: Chat = { ...chat, id: 'r2' };
@@ -1101,7 +1101,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(store.itemsByIds(['', ''])).toEqual([]);
     });
 
-    it('itemsByIds 走表达式索引，不是全表扫（真库 4.4 万行：0.9s → 0.01s）', () => {
+    it('itemsByIds 走表达式索引，不是全表扫（真库 4.4 万行：0.9s → 0.01s）', async () => {
         const store = openTestStore(':memory:');
         // 判据只看查询计划：`SEARCH ... USING INDEX items_item_id` = 索引寻址；
         // `SCAN entity_items` = 又退回全表扫（这条断言就是防回退）。
@@ -1116,7 +1116,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(plan).not.toMatch(/^SCAN chat_entries$/m);
     });
 
-    it('source（来自哪句人话）落库；缺省空串，更新时不会被抹掉', () => {
+    it('source（来自哪句人话）落库；缺省空串，更新时不会被抹掉', async () => {
         const store = openTestStore(':memory:');
         const requirement = store.saveRequirement({
             taskId: 't1',
@@ -1138,14 +1138,14 @@ describe('requirement（需求账本树的节点）', () => {
         expect(bare.source).toBe('');
     });
 
-    it('显式 id 但不存在 → 抛（新号只能由 counters 发）', () => {
+    it('显式 id 但不存在 → 抛（新号只能由 counters 发）', async () => {
         const store = openTestStore(':memory:');
         expect(() => store.saveRequirement({ taskId: 't1', id: 'u9', requirement: 'x', status: 'open' })).toThrow(
             /不存在/,
         );
     });
 
-    it('换字段不换身份：改 requirement / status 之后 id、seq、createdAt 都不动', () => {
+    it('换字段不换身份：改 requirement / status 之后 id、seq、createdAt 都不动', async () => {
         // 2026-12-09 一级账本之后没有「换挂点」这回事了（parent 退役），
         // 但「搬动不是新建」这条判据还在别的形态上：改字段不该让条目换号。
         const store = openTestStore(':memory:');
@@ -1161,7 +1161,7 @@ describe('requirement（需求账本树的节点）', () => {
         expect(store.removeRequirement('t1', first.id)).toBe(false);
     });
 
-    it('deleteChat 连带清掉节点 / 发号游标（requirement 没有外键可跟，没人替它清）', () => {
+    it('deleteChat 连带清掉节点 / 发号游标（requirement 没有外键可跟，没人替它清）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         add(store, chat.id, 'a');
@@ -1179,7 +1179,7 @@ describe('requirement（需求账本树的节点）', () => {
 
 describe('撤掉中断事实（deleteInterruptedFacts）', () => {
     // 只撤「那一轮、那个 bot」的：turnId 是房间级的，@all 时两个 bot 共享一个 turnId
-    it('按 turnId + botId 精确删，不误伤同轮的别人、也不误伤别的轮', () => {
+    it('按 turnId + botId 精确删，不误伤同轮的别人、也不误伤别的轮', async () => {
         const store = openTestStore(':memory:');
         const notice = (idi: string, turnId: string, botId: string) =>
             store.appendItem(chat.id, {
@@ -1219,7 +1219,7 @@ describe('分组查询走表达式索引', () => {
             .map((row) => String(row['detail']))
             .join(' | ');
 
-    it('lastItemPerBot 走 chat_entries_author_seq', () => {
+    it('lastItemPerBot 走 chat_entries_author_seq', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, {
             id: 'm1',
@@ -1237,7 +1237,7 @@ describe('分组查询走表达式索引', () => {
     const DELETE_INTERRUPTED =
         "DELETE FROM chat_entries WHERE chat_id = ? AND json_extract(item, '$.data.kind') = 'interrupted' AND turn_id = ? AND json_extract(item, '$.data.botId') = ?";
 
-    it('lastFactPerTurn 走 chat_entries_fact_owner_seq', () => {
+    it('lastFactPerTurn 走 chat_entries_fact_owner_seq', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, {
             id: 'n1',
@@ -1253,7 +1253,7 @@ describe('分组查询走表达式索引', () => {
 
     // 两条调用点（重启时不报误报、续跑收尾时撤掉旧误报）都在启动 / 每轮收尾的路径上，
     // 全表扫 118MB 的 json 会让它们变成肉眼可见的卡顿；命中部分索引时表里只有个位数的行。
-    it('deleteInterruptedFacts 走 chat_entries_interrupted', () => {
+    it('deleteInterruptedFacts 走 chat_entries_interrupted', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, {
             id: 'n1',
@@ -1291,7 +1291,7 @@ describe('未读水位（entity_read，原 room_read）', () => {
         data: { text: '这一轮被截断了', kind: 'max-tokens' },
     });
 
-    it('没有水位记录的房间算 0（历史不算未读，否则老房间一上来就 99+）', () => {
+    it('没有水位记录的房间算 0（历史不算未读，否则老房间一上来就 99+）', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, chatItem('b1', 'bot'));
         store.appendItem(chat.id, chatItem('b2', 'bot'));
@@ -1303,7 +1303,7 @@ describe('未读水位（entity_read，原 room_read）', () => {
         expect(store.unreadByChat()).toEqual({ [chat.id]: 1 });
     });
 
-    it('未读只数**结论**（bot 的发言）：我自己说的、工具步骤、轮级事实都不算', () => {
+    it('未读只数**结论**（bot 的发言）：我自己说的、工具步骤、轮级事实都不算', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, chatItem('b0', 'bot'));
         store.markRead(chat.id); // 先把历史推平，只看之后的
@@ -1324,7 +1324,7 @@ describe('未读水位（entity_read，原 room_read）', () => {
         expect(store.unreadByChat()).toEqual({ [chat.id]: 1 });
     });
 
-    it('markRead 不传 seq = 推到最后一条，清零', () => {
+    it('markRead 不传 seq = 推到最后一条，清零', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, chatItem('b1', 'bot'));
         store.markRead(chat.id);
@@ -1332,7 +1332,7 @@ describe('未读水位（entity_read，原 room_read）', () => {
         expect(store.readSeqOf(chat.id)).toBe(store.maxSeqOf(chat.id));
     });
 
-    it('只前进不后退：迟到的旧上报不能把水位拉回去', () => {
+    it('只前进不后退：迟到的旧上报不能把水位拉回去', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, chatItem('b1', 'bot'));
         const first = store.maxSeqOf(chat.id)!;
@@ -1341,7 +1341,7 @@ describe('未读水位（entity_read，原 room_read）', () => {
         expect(store.readSeqOf(chat.id)).toBe(first);
     });
 
-    it('读到某一条为止：之后的还算未读', () => {
+    it('读到某一条为止：之后的还算未读', async () => {
         const store = openTestStore(':memory:');
         const a = store.appendItem(chat.id, chatItem('b1', 'bot'));
         store.markRead(chat.id, a.seq);
@@ -1365,7 +1365,7 @@ describe('lastItemsOf / countItemsOf —— 历史分页', () => {
         data: { text: id },
     });
 
-    it('取最后 n 条（仍按 seq 升序），count 是全量条数', () => {
+    it('取最后 n 条（仍按 seq 升序），count 是全量条数', async () => {
         const store = openTestStore(':memory:');
         for (let i = 1; i <= 10; i += 1) store.appendItem(chat.id, botChat(`m${i}`));
         expect(store.countItemsOf(chat.id)).toBe(10);
@@ -1376,7 +1376,7 @@ describe('lastItemsOf / countItemsOf —— 历史分页', () => {
         expect(tail[tail.length - 1]?.seq).toBe(store.seqOf(chat.id));
     });
 
-    it('n 大于总条数时给全部（不报错、不重复）', () => {
+    it('n 大于总条数时给全部（不报错、不重复）', async () => {
         const store = openTestStore(':memory:');
         store.appendItem(chat.id, botChat('m1'));
         store.appendItem(chat.id, botChat('m2'));
@@ -1385,7 +1385,7 @@ describe('lastItemsOf / countItemsOf —— 历史分页', () => {
 });
 
 describe('投递自带正文 + 保留策略（2026-11-28）', () => {
-    it('正文跟着投递走：pendingDeliveries 拿得到，不必回 items 查', () => {
+    it('正文跟着投递走：pendingDeliveries 拿得到，不必回 items 查', async () => {
         const store = openTestStore(':memory:');
         store.setDelivery({
             chatId: 'r1',
@@ -1399,14 +1399,14 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
         expect(store.pendingDeliveries('r1')[0]?.text).toBe('这句要送到');
     });
 
-    it('老行兜底不覆盖新正文：第二次写不带 text 时保留原来的', () => {
+    it('老行兜底不覆盖新正文：第二次写不带 text 时保留原来的', async () => {
         const store = openTestStore(':memory:');
         store.setDelivery({ chatId: 'r1', messageId: 'm1', botId: 'b1', state: 'pending', text: '原文' });
         store.setDelivery({ chatId: 'r1', messageId: 'm1', botId: 'b1', state: 'working' });
         expect(store.pendingDeliveries('r1')[0]?.text).toBe('原文');
     });
 
-    it('清理只动终态：过期的清正文留元数据，更早的整行删，待投递一条不动', () => {
+    it('清理只动终态：过期的清正文留元数据，更早的整行删，待投递一条不动', async () => {
         const store = openTestStore(':memory:');
         const now = Date.now();
         const day = 24 * 60 * 60 * 1000;
@@ -1451,7 +1451,7 @@ describe('投递自带正文 + 保留策略（2026-11-28）', () => {
 });
 
 describe('会话增量日志（sessionJournal）', () => {
-    it('有数据根 ⇒ 按 chat+bot 落 jsonl；另一个进程打开能读回未收尾的轮', () => {
+    it('有数据根 ⇒ 按 chat+bot 落 jsonl；另一个进程打开能读回未收尾的轮', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'diy2-journal-'));
         try {
             const store = openTestStore(join(dir, 'diy2.db'));
@@ -1472,7 +1472,7 @@ describe('会话增量日志（sessionJournal）', () => {
         }
     });
 
-    it('没有数据根（:memory:）⇒ 内存日志，语义与文件版一致', () => {
+    it('没有数据根（:memory:）⇒ 内存日志，语义与文件版一致', async () => {
         const store = openTestStore(':memory:');
         const journal = store.sessionJournal('bot:1');
         journal.begin({ turn: 1, turnId: 't1' });
@@ -1484,7 +1484,7 @@ describe('会话增量日志（sessionJournal）', () => {
 });
 
 describe('旧会话格式迁移（session_state / .json → .jsonl）', () => {
-    it('表内联正文与 .json 都迁成 .jsonl，旧表与 .json 退役', () => {
+    it('表内联正文与 .json 都迁成 .jsonl，旧表与 .json 退役', async () => {
         const dir = mkdtempSync(join(tmpdir(), 'diy2-legacy-session-'));
         const file = join(dir, 'diy2.db');
         try {
@@ -1554,7 +1554,7 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
      * 这两个查询就是那批状态的库侧真源。判据写在「有/没有」两种房间上，
      * 而不是钉具体实现，因为调用方的取舍（未激活时用哪个数）会变。
      */
-    it('queuedByChat 只数还在排队的（pending），working / 已完结不算', () => {
+    it('queuedByChat 只数还在排队的（pending），working / 已完结不算', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.saveChat({ id: 'task-quiet', type: 'task', data: { ...chat.data }, botId: '' });
@@ -1570,7 +1570,7 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
         expect(queued['task-quiet']).toBeUndefined();
     });
 
-    it('pendingAsksByChat 只收待答的，并带第一题题干', () => {
+    it('pendingAsksByChat 只收待答的，并带第一题题干', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         const request = {
@@ -1598,7 +1598,7 @@ describe('侧栏的库侧聚合（2026-12-08 懒建之后，列表不能依赖 a
 //
 // 判据：openStore 之后 `busy_timeout` 是 5000ms（缺省 0 = 另一个写者一提交就当场失败）。
 describe('撞锁先等 5 秒，不是立刻报 database is locked', () => {
-    it('busy_timeout = 5000', () => {
+    it('busy_timeout = 5000', async () => {
         const store = openStore(':memory:');
         // 通过同一个连接问一次 PRAGMA（内存库同样支持）
         expect(store.db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });

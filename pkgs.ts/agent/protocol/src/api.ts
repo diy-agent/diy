@@ -1074,7 +1074,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'history.messages': '拉回发给 LLM 的消息历史：按房间 + 最近 N 轮直接回可读消息文本（user / assistant 正文；include 加 reasoning / tools / deltas）',
     'history.timeline': '压缩/老历史找回的第一个调用口：两档预算（tier1 房间主时间线：user 发言 + agent 结论 + notice，工具/思考折成 steps-index 带 ref，缺省 30K token；tier2 向前更早的 user 发言，缺省 10K）',
     // —— 只读查库 ——
-    'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限）',
+    'db.query': '只读 SQL 查库（单条 SELECT/WITH/EXPLAIN/PRAGMA；行数/体积有上限；子进程执行，>2s 超时强杀；大表全文搜索走 *_fts 表，别对基表 search_text 做 LIKE）',
     // —— 房间 ——
     'chat.list': '侧栏要的一切：名字 / 未读 / 在跑 / 等回答 / 坏没坏 / 最后活动时间',
     'chat.markRead': '告诉服务端「我看到第几条了」；只前进不后退',
@@ -1436,9 +1436,11 @@ export const skillsApi = RpcSchema.group({
  * 为什么进 RPC 而不是让模型拼 sqlite3：`run_code` 里没有 `process`、也不保证机器上有命令。
  * 护栏在 `apps/diy2/server/db-read.ts`：独立只读连接（`readOnly: true`）+ 单条语句 +
  * 行数/体积上限；库内写操作会被 sqlite 自己拒。
+ * 执行在独立子进程（`apps/diy2/server/db-query-worker.ts`，默认 2s 超时强杀）—— 2026-12-21 事故：
+ * 主线程同步跑大表 `search_text LIKE '%…%'` 全表扫，事件循环卡死十几分钟。
  */
 export const dbApi = RpcSchema.group({
-    desc: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
+    desc: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口；独立子进程执行，>2s 超时强杀。大表全文搜索走对应的 *_fts 表（FTS trigram 索引），别对基表 search_text 做 LIKE 全表扫）',
     children: {
         query: RpcSchema.unary({
             input: {

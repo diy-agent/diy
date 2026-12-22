@@ -20,7 +20,7 @@ const OUTCOMES: Array<BotOutcome | undefined> = [
 ];
 
 describe('轮次结局 → 三类', () => {
-    it('正常 / 人按停 / 可继续 / 失败，各归各位', () => {
+    it('正常 / 人按停 / 可继续 / 失败，各归各位', async () => {
         expect(outcomeClassOf(undefined)).toBe('ok');
         expect(outcomeClassOf('done')).toBe('ok');
         expect(outcomeClassOf('interrupted')).toBe('user-stopped');
@@ -31,7 +31,7 @@ describe('轮次结局 → 三类', () => {
         expect(outcomeClassOf('failed')).toBe('failure');
     });
 
-    it('「要你看」= 可继续 + 失败；用户自己按停的不算', () => {
+    it('「要你看」= 可继续 + 失败；用户自己按停的不算', async () => {
         expect(needsAttentionOutcome(undefined)).toBe(false);
         expect(needsAttentionOutcome('done')).toBe(false);
         expect(needsAttentionOutcome('interrupted')).toBe(false); // ← 这是本次修的口径
@@ -44,7 +44,7 @@ describe('轮次结局 → 三类', () => {
 });
 
 describe('席位相位（botPhaseOf）', () => {
-    it('优先级 running > asking > needs-attention > idle：每个组合都穷举', () => {
+    it('优先级 running > asking > needs-attention > idle：每个组合都穷举', async () => {
         for (const running of [true, false]) {
             for (const asking of [true, false]) {
                 for (const outcome of OUTCOMES) {
@@ -62,28 +62,28 @@ describe('席位相位（botPhaseOf）', () => {
         }
     });
 
-    it('在跑时哪怕上一轮是错的，也不标 needs-attention（它自己会接着干）', () => {
+    it('在跑时哪怕上一轮是错的，也不标 needs-attention（它自己会接着干）', async () => {
         expect(botPhaseOf({ running: true, asking: false, outcome: 'failed' })).toBe('running');
         expect(botPhaseOf({ running: true, asking: true, outcome: 'failed' })).toBe('running');
     });
 
-    it('用户按停之后回到 idle，而不是一直红着', () => {
+    it('用户按停之后回到 idle，而不是一直红着', async () => {
         expect(botPhaseOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
     });
 
-    it('从没跑过的席位是 idle（不是 needs-attention）', () => {
+    it('从没跑过的席位是 idle（不是 needs-attention）', async () => {
         expect(botPhaseOf({ running: false, asking: false, outcome: undefined })).toBe('idle');
     });
 });
 
 describe('失联（stalled）必须是出错状态，不是正常', () => {
-    it('stalled 归 failure 类，占「要你看」名额', () => {
+    it('stalled 归 failure 类，占「要你看」名额', async () => {
         expect(outcomeClassOf('stalled')).toBe('failure');
         expect(needsAttentionOutcome('stalled')).toBe(true);
         expect(botPhaseOf({ running: false, asking: false, outcome: 'stalled' })).toBe('needs-attention');
     });
 
-    it('人按的停不占名额（事实，不是故障）', () => {
+    it('人按的停不占名额（事实，不是故障）', async () => {
         expect(needsAttentionOutcome('interrupted')).toBe(false);
         expect(botPhaseOf({ running: false, asking: false, outcome: 'interrupted' })).toBe('idle');
     });

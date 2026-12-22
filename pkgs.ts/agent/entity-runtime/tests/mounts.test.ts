@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe('R1 mounts 节走动态单元', () => {
-    it('挂载 ⇒ 增量只发那一条；卸载 ⇒ null；system help 里说明 mounts 节', () => {
+    it('挂载 ⇒ 增量只发那一条；卸载 ⇒ null；system help 里说明 mounts 节', async () => {
         const layer = createMountLayer();
         layer.register('skill', { entries: () => [{ key: 'demo', read: () => '技能正文 v1' }] });
         const ctx = createChatContext({
@@ -66,14 +66,14 @@ describe('R1 mounts 节走动态单元', () => {
 });
 
 describe('R2 挂载集落盘', () => {
-    it('写回再读回原样；路径在 <home>/mounts/<房间>.json', () => {
+    it('写回再读回原样；路径在 <home>/mounts/<房间>.json', async () => {
         const home = tmp();
         saveMountedIds(home, 'chat:1', ['skill:demo', 'file:a.md']);
         expect(readFileSync(mountsFileOf(home, 'chat:1'), 'utf-8')).toContain('skill:demo');
         expect(loadMountedIds(home, 'chat:1')).toEqual(['skill:demo', 'file:a.md']);
     });
 
-    it('坏文件 / 不存在 → 空数组；没有 home → 空且不落盘', () => {
+    it('坏文件 / 不存在 → 空数组；没有 home → 空且不落盘', async () => {
         const home = tmp();
         expect(loadMountedIds(home, 'chat:none')).toEqual([]);
         const file = mountsFileOf(home, 'chat:bad');
@@ -89,7 +89,7 @@ describe('R2 挂载集落盘', () => {
 });
 
 describe('R3 skill 命名空间（u16）', () => {
-    it('可挂项 = catalog；挂载后的值 = 纯 YAML 结构化 { path, dir, content }（无 XML 块）', () => {
+    it('可挂项 = catalog；挂载后的值 = 纯 YAML 结构化 { path, dir, content }（无 XML 块）', async () => {
         const root = tmp();
         const dir = join(root, '.agents', 'skills', 'demo');
         mkdirSync(dir, { recursive: true });

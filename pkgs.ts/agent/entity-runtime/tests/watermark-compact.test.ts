@@ -52,7 +52,7 @@ const sayAndStop = (text: string): LanguageModelV3StreamResult => ({
 describe('轮内首次超线：折叠之外还真压一次', () => {
     it('一轮多步把请求顶过触发线 ⇒ 真压一次并落一张带 auto 的结论卡', async () => {
         let round = 0;
-        const h = makeChat({
+        const h = await makeChat({
             realAgent: true,
             cwd: tmpdir(),
             // 20k 窗口 ⇒ 触发线 4k / 折到 3.2k：40k 字符的工具输出一进来就顶过线
@@ -74,13 +74,13 @@ describe('轮内首次超线：折叠之外还真压一次', () => {
         // 先垫两轮历史（轮内压缩压的正是「本轮之前」的东西；只有一轮时切点会落在
         // 第一条 user 上，《压到 ≤ 上限》的判据会说无可切）
         await h.chat.say({ text: '记住：紫色', author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => !h.chat.busy(), 15_000);
         await h.chat.say({ text: `背景：${'x'.repeat(4000)}`, author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => !h.chat.busy(), 15_000);
         // 第二轮：一步工具输出就超线 ⇒ 该步折叠 + 真压一次
         round = 1;
         await h.chat.say({ text: '跑一个大的', author: HUMAN });
-        await waitFor(() => !h.chat.busy(), 15_000);
+        await waitFor(async () => !h.chat.busy(), 15_000);
 
         const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
         expect(result).toBeDefined();

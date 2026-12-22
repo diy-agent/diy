@@ -82,7 +82,7 @@ function item(id: string, at: number, kind: 'reasoning' | 'tool') {
 const policy = (archiveIdleMs: number, toolKeepMs: number) => ({ now: NOW, archiveIdleMs, toolKeepMs });
 
 describe('stripReasoningFromMessage', () => {
-    it('剥掉 content 数组里的 reasoning part 与顶层 reasoning_content；text / 工具入参不动', () => {
+    it('剥掉 content 数组里的 reasoning part 与顶层 reasoning_content；text / 工具入参不动', async () => {
         const before = {
             role: 'assistant',
             reasoning_content: '完整思考',
@@ -106,7 +106,7 @@ describe('stripReasoningFromMessage', () => {
 });
 
 describe('#15 执行内容清理策略', () => {
-    it('防御：关闭的任务聊天也不清当前会话（retired_at IS NULL 的 reasoning 原样不动）；只清历史', () => {
+    it('防御：关闭的任务聊天也不清当前会话（retired_at IS NULL 的 reasoning 原样不动）；只清历史', async () => {
         const store = openTestStore();
         addTask(store, 'task-closed', { status: 'closed', closedAt: NOW - 2 * DAY, at: NOW - 2 * DAY });
         seedBot(store, { id: 'bot-c', type: 'task', domainId: 'task-closed' });
@@ -145,7 +145,7 @@ describe('#15 执行内容清理策略', () => {
         expect(result.reasoningParts).toBe(1);
     });
 
-    it('关闭超过 toolKeepDays：删 tool 行、返回 chatId；当前会话仍保护', () => {
+    it('关闭超过 toolKeepDays：删 tool 行、返回 chatId；当前会话仍保护', async () => {
         const store = openTestStore();
         addTask(store, 'task-old', { status: 'closed', closedAt: NOW - 31 * DAY, at: NOW - 31 * DAY });
         seedBot(store, { id: 'bot-old', type: 'task', domainId: 'task-old' });
@@ -168,7 +168,7 @@ describe('#15 执行内容清理策略', () => {
         expect(after).toBe(before); // 即便关闭超过 30 天，当前会话也不清
     });
 
-    it('无活动归档（idle）：归档即清 reasoning；tool 到 toolKeepDays 才删', () => {
+    it('无活动归档（idle）：归档即清 reasoning；tool 到 toolKeepDays 才删', async () => {
         const store = openTestStore();
         addTask(store, 'task-idle', { status: 'open', at: NOW - 10 * DAY });
         seedBot(store, { id: 'bot-i', type: 'task', domainId: 'task-idle' });
@@ -254,7 +254,7 @@ describe('#15 执行内容清理策略', () => {
         ).toBe(0);
     });
 
-    it('活跃会话：不归档、时间线 reasoning/tool 不动；但历史（retired）reasoning 清掉', () => {
+    it('活跃会话：不归档、时间线 reasoning/tool 不动；但历史（retired）reasoning 清掉', async () => {
         const store = openTestStore();
         addTask(store, 'task-live', { status: 'open', at: NOW - DAY });
         seedBot(store, { id: 'bot-l', type: 'task', domainId: 'task-live' });

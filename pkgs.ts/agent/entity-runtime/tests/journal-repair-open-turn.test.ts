@@ -66,7 +66,7 @@ function crashScene(extra: string[] = []): string {
 }
 
 describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', () => {
-    it('修复写回后，新句柄仍读得到 openTurnUsage（崩溃轮的花费补账）', () => {
+    it('修复写回后，新句柄仍读得到 openTurnUsage（崩溃轮的花费补账）', async () => {
         const file = crashScene([usageLine(2, 't2'), usageLine(2, 't2')]);
 
         // 第一次 load：补 assistant + tool 结果，整份写回
@@ -80,7 +80,7 @@ describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', 
         expect(reopened?.openTurnUsage?.requests).toBe(2);
     });
 
-    it('修复写回幂等：第二次 load 不再改文件，内容与第一次一致', () => {
+    it('修复写回幂等：第二次 load 不再改文件，内容与第一次一致', async () => {
         const file = crashScene([usageLine(2, 't2')]);
         const first = createSessionJournal(file).load();
         const size = statSync(file).size;
@@ -91,7 +91,7 @@ describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', 
         expect(second?.openTurnUsage).toEqual(first?.openTurnUsage);
     });
 
-    it('写回不会把 usage 累加两遍（文件里仍是 2 条，不是 4 条）', () => {
+    it('写回不会把 usage 累加两遍（文件里仍是 2 条，不是 4 条）', async () => {
         const file = crashScene([usageLine(2, 't2'), usageLine(2, 't2')]);
         createSessionJournal(file).load();
 
@@ -100,7 +100,7 @@ describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', 
         expect(createSessionJournal(file).load()?.openTurnUsage?.usage.inputTokens).toBe(2);
     });
 
-    it('死在第一个请求之前（一条 usage 都没有）：不造出 0 的假账', () => {
+    it('死在第一个请求之前（一条 usage 都没有）：不造出 0 的假账', async () => {
         const file = crashScene();
         createSessionJournal(file).load();
 
@@ -109,7 +109,7 @@ describe('load() 修复悬空工具调用：未闭合轮的事实必须留下', 
         expect(reopened?.openTurnUsage).toBeUndefined();
     });
 
-    it('未闭合轮的 usage 已结算（轮已收尾）时不该被强行保留：只有 checkpoint 之后的那批留下', () => {
+    it('未闭合轮的 usage 已结算（轮已收尾）时不该被强行保留：只有 checkpoint 之后的那批留下', async () => {
         const file = tempFile();
         writeFileSync(
             file,

@@ -31,13 +31,14 @@ export interface RecoverableActor {
  * 「上次重启断掉的」只有 `interruptedByChat` 分得清。
  * 宿主 `actorOf` 按 chatId 懒建 actor（没活的房间不构造）；取不到（房间已删）的跳过。
  */
-export function recoverTargets(
+export async function recoverTargets(
     interrupted: Record<string, number>,
-    actorOf: (chatId: string) => RecoverableActor | undefined,
-): Array<readonly [string, RecoverableActor]> {
+    /** u11 起 actorOf 可异步（store 是异步门面，avatar 懒建要读库） */
+    actorOf: (chatId: string) => RecoverableActor | undefined | Promise<RecoverableActor | undefined>,
+): Promise<Array<readonly [string, RecoverableActor]>> {
     const entries: Array<readonly [string, RecoverableActor]> = [];
     for (const chatId of Object.keys(interrupted)) {
-        const actor = actorOf(chatId);
+        const actor = await actorOf(chatId);
         if (actor !== undefined) entries.push([chatId, actor]);
     }
     return entries;

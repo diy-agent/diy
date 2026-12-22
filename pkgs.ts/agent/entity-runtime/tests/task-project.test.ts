@@ -38,19 +38,19 @@ function taskInput(id: string, projectId?: string): TaskInput {
 }
 
 describe('写入路径：没有有效归属就不落库', () => {
-    it('saveTask 不带 projectId → 抛错，且一行都没写进去', () => {
+    it('saveTask 不带 projectId → 抛错，且一行都没写进去', async () => {
         const store = openTestStore(':memory:');
         expect(() => store.saveTask(taskInput('t1'))).toThrow(/没有所属项目/);
         expect(store.listTasks()).toHaveLength(0);
     });
 
-    it('saveTask 指向不存在的项目 → 抛错（不能挂在已删的项目下）', () => {
+    it('saveTask 指向不存在的项目 → 抛错（不能挂在已删的项目下）', async () => {
         const store = openTestStore(':memory:');
         expect(() => store.saveTask(taskInput('t1', 'proj:gone'))).toThrow(/不存在/);
         expect(store.listTasks()).toHaveLength(0);
     });
 
-    it('saveChat（Chat.data 那条路）同样拦：UI / 旧调用都走它', () => {
+    it('saveChat（Chat.data 那条路）同样拦：UI / 旧调用都走它', async () => {
         const store = openTestStore(':memory:');
         expect(() =>
             store.saveChat({ id: 'task-x', type: 'task', data: { title: 'x', status: 'open' }, members: [] }),
@@ -115,7 +115,7 @@ describe('升级路径：老库里的孤儿任务', () => {
         return file;
     }
 
-    it('孤儿与悬空引用都归到收容项目，列变成 NOT NULL，自检通过', () => {
+    it('孤儿与悬空引用都归到收容项目，列变成 NOT NULL，自检通过', async () => {
         const file = legacyDb();
         const store = openStore(file);
         try {
@@ -141,7 +141,7 @@ describe('升级路径：老库里的孤儿任务', () => {
         }
     });
 
-    it('库里已经有收容项目时不重复建，也不覆盖它的名字（人可能改过）', () => {
+    it('库里已经有收容项目时不重复建，也不覆盖它的名字（人可能改过）', async () => {
         const file = legacyDb();
         const first = openStore(file);
         first.saveProject({ id: REHOUSE_PROJECT.id, name: '真的要领的项目', workspace: null, createdAt: 0 });
@@ -158,7 +158,7 @@ describe('升级路径：老库里的孤儿任务', () => {
 
 /** 给 `verifyDatabase` 用的最小 runtime（它只用 db） */
 describe('收容项目是唯一入口', () => {
-    it('重开不抛：孤儿已经归位，不会每次启动都重跑收容', () => {
+    it('重开不抛：孤儿已经归位，不会每次启动都重跑收容', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t1', TEST_PROJECT_ID));
         expect(store.taskOf('t1')?.projectId).toBe(TEST_PROJECT_ID);
@@ -166,7 +166,7 @@ describe('收容项目是唯一入口', () => {
 });
 
 describe('任务状态只有两态（2026-12-06）', () => {
-    it('写入只认 open / closed：todo / doing / done 与脏值都被拒', () => {
+    it('写入只认 open / closed：todo / doing / done 与脏值都被拒', async () => {
         const store = openTestStore(':memory:');
         for (const status of ['todo', 'doing', 'done', '', 'OPEN']) {
             expect(() => store.saveTask({ ...taskInput('t1', TEST_PROJECT_ID), status })).toThrow(/不是合法值/);
@@ -174,7 +174,7 @@ describe('任务状态只有两态（2026-12-06）', () => {
         expect(store.listTasks()).toHaveLength(0);
     });
 
-    it('表上有 CHECK：绕过 writeTask 直连 SQL 也写不进脏值', () => {
+    it('表上有 CHECK：绕过 writeTask 直连 SQL 也写不进脏值', async () => {
         const store = openTestStore(':memory:');
         expect(() =>
             store.db
@@ -185,7 +185,7 @@ describe('任务状态只有两态（2026-12-06）', () => {
         ).toThrow();
     });
 
-    it('老库里的三态由迁移 040 归一，认不出的落 open', () => {
+    it('老库里的三态由迁移 040 归一，认不出的落 open', async () => {
         const file = join(dir, `status-${String(Date.now())}.db`);
         const legacy = new DatabaseSync(file);
         legacy.exec(`

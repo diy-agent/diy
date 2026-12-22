@@ -38,7 +38,7 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbWriter } from '@diy-agent/sqlite';
 
 import { localISOString } from '@diy-agent/time';
 import type { DeltaSnapshot, PresentationStrategy } from '@diy-agent/context';
@@ -297,6 +297,18 @@ export interface SessionLog {
     /** 落一份上下文快照（语义见 `PersistedContextState`） */
     saveContextState?(state: PersistedContextState): void;
 }
+
+/**
+ * 可同步也可异步的 SessionLog（u11）。
+ *
+ * 同进程（inline / 测试）的日志是同步的；宿主把 Store 放进独立子进程（isolated）后，
+ * journal 经 IPC 实现，每个方法返回 Promise。调用方（TurnEngine）一律 `await`，两者都吃。
+ */
+export type SessionJournalLike = {
+    [K in keyof SessionLog]: NonNullable<SessionLog[K]> extends (...args: infer A) => infer R
+        ? (...args: A) => R | Promise<R>
+        : SessionLog[K];
+};
 
 /**
  * 日志路径：**一个 bot 一个文件**（2026-11-30 起，此前是 `<房间>__<bot>`）。
@@ -1302,7 +1314,7 @@ export function removeSessionJournalsOfBot(dataRoot: string, botId: string): num
  * 旧会话计数（迁移计划的「还有多少」）：表行 + `.json` 文件。
  * 只读，允许在迁移前调用。
  */
-export function legacySessionCount(db: DatabaseSync, dataRoot: string): { rows: number; files: number } {
+export function legacySessionCount(db: DbWriter, dataRoot: string): { rows: number; files: number } {
     let rows = 0;
     try {
         const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'").get();
@@ -1325,7 +1337,7 @@ export function legacySessionCount(db: DatabaseSync, dataRoot: string): { rows: 
  * 迁移后校验（只读）：旧表必须消失；每份 `.jsonl` 第一行必须是可解析的 checkpoint；
  * 旧 `.json` 不允许残留。
  */
-export function verifySessionStorage(db: DatabaseSync, dataRoot: string): { ok: string; problems: string[] } {
+export function verifySessionStorage(db: DbWriter, dataRoot: string): { ok: string; problems: string[] } {
     const problems: string[] = [];
     try {
         const has = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='session_state'").get();
@@ -1434,7 +1446,7 @@ function legacySnapshotPath(dataRoot: string, chatId: string, botId: string): st
  * 迁移判据：journal 已存在 ⇒ 跳过（新格式优先）；表里有正文 ⇒ 用它；否则读 `.json`。
  * 写成功才删 `.json`；坏 JSON 保留成 `.broken`（不静默丢）。
  */
-export function migrateLegacySessionState(db: DatabaseSync, dataRoot: string): LegacySessionMigration {
+export function migrateLegacySessionState(db: DbWriter, dataRoot: string): LegacySessionMigration {
     const hasTable = db
         .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'session_state'")
         .get();

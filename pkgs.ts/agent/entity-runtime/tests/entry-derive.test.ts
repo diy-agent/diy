@@ -30,7 +30,7 @@ const item = (patch: Partial<ChatItem> & { id: string; seq: number; at: number; 
 });
 
 describe('entriesFromItems（u240：一份日志、两种投影）', () => {
-    it('say 与结论都从 items 来，bot 轮内产出（msg-*）不进日志', () => {
+    it('say 与结论都从 items 来，bot 轮内产出（msg-*）不进日志', async () => {
         const entries = entriesFromItems([
             item({ id: 'u-1', seq: 1, at: 10, text: '跑一下' }),
             item({ id: 'msg-t#1', seq: 2, at: 20, text: '这是 bot 的轮内产出' }),
@@ -49,7 +49,7 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
         expect(entries[1]).toMatchObject({ kind: 'conclusion', botId: 'chat:1', name: 'diy', text: '做完了', seq: 2 });
     });
 
-    it('scope:trace 的 say 不进日志（迁移 084 标的早期孤儿条目），结论不受影响', () => {
+    it('scope:trace 的 say 不进日志（迁移 084 标的早期孤儿条目），结论不受影响', async () => {
         const entries = entriesFromItems([
             item({ id: 'u-1', seq: 1, at: 10, text: '这句进过日志' }),
             { ...item({ id: 'u-2', seq: 2, at: 20, text: '这句从没进过日志' }), scope: 'trace' },
@@ -66,7 +66,7 @@ describe('entriesFromItems（u240：一份日志、两种投影）', () => {
         expect(entries.map((entry) => entry.seq)).toEqual([1, 2]);
     });
 
-    it('顺序按出现顺序（order 优先，缺 order 的按 at 插值）：结论的 at 可能早于前一句话', () => {
+    it('顺序按出现顺序（order 优先，缺 order 的按 at 插值）：结论的 at 可能早于前一句话', async () => {
         const entries = entriesFromItems([
             item({ id: 'u-1', seq: 1, at: 10, text: '第一句' }),
             item({ id: 'u-2', seq: 2, at: 20, text: '第二句' }),

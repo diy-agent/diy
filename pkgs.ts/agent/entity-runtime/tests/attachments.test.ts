@@ -15,7 +15,7 @@ import type { AttachmentRef } from '@diy-agent/attachment/types';
 
 import type { AgentEvent, RunOptions } from '@diy-agent/agent';
 import type { Item } from '@diy-agent/agent';
-import { HUMAN, makeChat } from './support/harness';
+import { HUMAN, makeChat, waitFor } from './support/harness';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]);
 
@@ -62,7 +62,7 @@ const chatOf = (items: readonly Item[]): Extract<Item, { type: 'chat' }>[] =>
 
 describe('附件随消息进房间', () => {
     it('落在 item.data.attachments（原始形状一字不改）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT, REPORT] });
 
         const human = chatOf(h.items()).find((item) => item.author.role === 'human');
@@ -71,18 +71,18 @@ describe('附件随消息进房间', () => {
     });
 
     it('只贴图不打字也允许；两样都空才报错', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '   ', author: HUMAN, attachments: [SHOT] });
         const human = chatOf(h.items()).find((item) => item.author.role === 'human');
         expect(human?.data.text).toBe('');
         expect(human?.data.attachments).toHaveLength(1);
 
-        const empty = makeChat();
+        const empty = await makeChat();
         await expect(empty.chat.say({ text: '   ', author: HUMAN })).rejects.toThrow(/attachments/);
     });
 
     it('附件也进公共日志 —— 别的 bot 靠 ref 把图送进自己的模型', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
 
         const entry = h.chat.entries().find((item) => item.kind === 'say');
@@ -90,10 +90,10 @@ describe('附件随消息进房间', () => {
     });
 
     it('重启后还在（db 存 json，字段不能悄悄丢）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT, REPORT] });
 
-        const rebuilt = h.rebuild();
+        const rebuilt = await h.rebuild();
         const human = chatOf(rebuilt.items()).find((item) => item.author.role === 'human');
         expect(human?.data.attachments).toEqual([SHOT, REPORT]);
     });
@@ -101,13 +101,14 @@ describe('附件随消息进房间', () => {
     it('用户图只进描述 + path，不进 file part；模型调 read_image 再读', async () => {
         const seen: ModelMessage[][] = [];
         const path = '/tmp/diy-test/shot.png';
-        const h = makeChat({
+        const h = await makeChat({
             readAttachment: async () => PNG,
             hasVision: () => true,
             attachmentPath: () => path,
             run: captureRun(seen),
         });
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
+        await waitFor(async () => seen.length > 0);
 
         const user = seen[0]?.find((message) => message.role === 'user');
         const text = String(user?.content);
@@ -120,12 +121,13 @@ describe('附件随消息进房间', () => {
 
     it('没有视觉模型 ⇒ 明说无法读取，不诱导调工具', async () => {
         const seen: ModelMessage[][] = [];
-        const h = makeChat({
+        const h = await makeChat({
             readAttachment: async () => PNG,
             hasVision: () => false,
             run: captureRun(seen),
         });
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
+        await waitFor(async () => seen.length > 0);
 
         const text = String(seen[0]?.find((message) => message.role === 'user')?.content);
         expect(text).toContain('当前没有可用视觉模型');
@@ -134,15 +136,16 @@ describe('附件随消息进房间', () => {
 
     it('没有路径时明说路径不可用，不编一个路径', async () => {
         const seen: ModelMessage[][] = [];
-        const h = makeChat({ readAttachment: async () => PNG, hasVision: () => true, run: captureRun(seen) });
+        const h = await makeChat({ readAttachment: async () => PNG, hasVision: () => true, run: captureRun(seen) });
         await h.chat.say({ text: '看这张', author: HUMAN, attachments: [SHOT] });
+        await waitFor(async () => seen.length > 0);
 
         const text = String(seen[0]?.find((message) => message.role === 'user')?.content);
         expect(text).toContain('路径不可用');
     });
 
     it('不带附件的老消息形状不变（`attachments` 缺省而不是空数组）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '一句普通的话', author: HUMAN });
 
         const human = chatOf(h.items()).find((item) => item.author.role === 'human');

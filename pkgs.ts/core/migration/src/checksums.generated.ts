@@ -101,6 +101,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'scope-room-to-public': '27fdac94c8dd21fc', /* 111-scope-room-to-public.ts */
     'session-bot-column': 'b5dd28d2fef08c94', /* 007-session-bot-column.ts */
     'session-log-seq': '36b84280f5c2d270', /* 006-session-log-seq.ts */
+    'session-message-indexes': '2c230eb28e034f6f', /* 136-session-message-indexes.ts */
     'session-per-bot': 'c564b1bbf88813cf', /* 035-session-per-bot.ts */
     'session-storage': 'f68da89bcb555497', /* 024-session-storage.ts */
     'step-run-input': 'bf326cb1eb6198dd', /* 045-step-run-input.ts */

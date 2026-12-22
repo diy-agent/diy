@@ -29,16 +29,24 @@ export default defineConfig(async () => {
             minify: false,
             sourcemap: true,
             lib: {
-                entry: 'server/index.ts',
+                // 两个入口：服务端主体 + api.db.query 的 tinypool worker 模块（它必须是一个真的文件，
+                // 因为 tinypool 用 `fork()` 起子进程去 `import()` 它）。
+                entry: {
+                    index: 'server/index.ts',
+                    'db-query-worker': 'server/db-query-worker.ts',
+                    // 异步 DB 端口（@diy-agent/sqlite isolated 模式）的 tinypool worker 模块
+                    'sqlite-worker': '../../pkgs.ts/core/sqlite/src/worker-entry.ts',
+                    // AsyncStore isolated 模式（u11）的 Store 工作进程（child_process.fork 的入口）
+                    'store-worker': '../../pkgs.ts/agent/entity-runtime/src/store-worker.ts',
+                },
                 formats: ['es'],
-                fileName: () => 'index.mjs',
             },
             rollupOptions: {
-                external: (id: string) => builtins.has(id) || id.startsWith('node:'),
-                // 单文件产物：`diy2 web` 只认 build/prod/server/index.mjs。
-                // 依赖内部有动态 import（token 工具等），不关掉代码分割就会在旁边多出几个 chunk 文件
-                // —— 发布形态的 `files` 只带整个 build/prod/，技术上也能跑，但「一个入口文件」更省心。
-                output: { entryFileNames: 'index.mjs', codeSplitting: false },
+                // tinypool 不能打进 bundle：它按 `import.meta.url` 找自己的 `dist/entry/process.js`
+                // （fork 的入口）—— 被内联后 `import.meta.url` 就变成 index.mjs，路径直接断。
+                // 放 external，靠 apps/diy2/package.json 的 dependencies 在运行时装上。
+                external: (id: string) => builtins.has(id) || id.startsWith('node:') || id === 'tinypool',
+                output: { entryFileNames: '[name].mjs', chunkFileNames: 'chunks/[name]-[hash].mjs' },
             },
         },
         // 第三方依赖也打进来：发布形态里只留 bin/ + build/prod/，运行时不需要 npm install

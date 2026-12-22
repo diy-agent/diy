@@ -22,7 +22,7 @@ function makeTool(outcome: CompressOutcome) {
 }
 
 describe('compress 工具', () => {
-    it('没有宿主就没有这个工具（而不是给了再失败）', () => {
+    it('没有宿主就没有这个工具（而不是给了再失败）', async () => {
         expect(compressTool(undefined)).toBeUndefined();
     });
 

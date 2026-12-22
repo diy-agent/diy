@@ -48,7 +48,7 @@ function toolCompleted(seq: number, name = 'bash', toolCallId = 'call-1'): Agent
 }
 
 describe('progress：模型流挂死', () => {
-    it('100s 进 slow、200s 进 stalled，**过了 300s 斩杀线也不自己动手**（杀归 StallWatchdog）', () => {
+    it('100s 进 slow、200s 进 stalled，**过了 300s 斩杀线也不自己动手**（杀归 StallWatchdog）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -68,7 +68,7 @@ describe('progress：模型流挂死', () => {
         expect(stage(watch)).toBe('stalled');
     });
 
-    it('流中静默：吐过字后停住，20s 进 slow、40s 进 stalled', () => {
+    it('流中静默：吐过字后停住，20s 进 slow、40s 进 stalled', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -90,7 +90,7 @@ describe('progress：模型流挂死', () => {
         expect(stage(watch)).toBe('stalled');
     });
 
-    it('档位必然早于斩杀线（否则 UI 那一档提示窗口为零）', () => {
+    it('档位必然早于斩杀线（否则 UI 那一档提示窗口为零）', async () => {
         const p = DEFAULT_PROGRESS_POLICY;
         expect(p.firstByteWarnMs).toBeLessThan(p.firstByteStalledMs);
         expect(p.firstByteStalledMs).toBeLessThan(DEFAULT_STALL.firstMs);
@@ -103,14 +103,14 @@ describe('progress：模型流挂死', () => {
         expect(p.streamStalledMs).toBe(40_000);
     });
 
-    it('斩杀线关了（env 设 0）时档位永远 quiet：不会空报警', () => {
+    it('斩杀线关了（env 设 0）时档位永远 quiet：不会空报警', async () => {
         const p = progressPolicyFromStall({ firstMs: 0, idleMs: 0 });
         expect(p.streamWarnMs).toBe(Number.POSITIVE_INFINITY);
         expect(p.firstByteStalledMs).toBe(Number.POSITIVE_INFINITY);
         expect(stageOf({ awaiting: 'model-stream', idleMs: 10 ** 9 }, p)).toBe('quiet');
     });
 
-    it('正常说完不被干扰：持续吐字永远停在 quiet', () => {
+    it('正常说完不被干扰：持续吐字永远停在 quiet', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -123,7 +123,7 @@ describe('progress：模型流挂死', () => {
 });
 
 describe('progress：工具挂住', () => {
-    it('有心跳的 12 分钟 bash 永远 quiet（demo 场景②）', () => {
+    it('有心跳的 12 分钟 bash 永远 quiet（demo 场景②）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -141,7 +141,7 @@ describe('progress：工具挂住', () => {
         expect(snapshot?.pending.at(-1)?.heartbeat?.from).toBe('tool-output');
     });
 
-    it('无心跳：300s 只进 slow，再久也不报 stalled（工具可能合法长跑）', () => {
+    it('无心跳：300s 只进 slow，再久也不报 stalled（工具可能合法长跑）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -159,7 +159,7 @@ describe('progress：工具挂住', () => {
         expect(stage(watch)).toBe('slow');
     });
 
-    it('tool.completed 之后回到等模型（不是空栈）', () => {
+    it('tool.completed 之后回到等模型（不是空栈）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -178,7 +178,7 @@ describe('progress：工具挂住', () => {
         expect(stage(watch)).toBe('slow');
     });
 
-    it('同名工具并发时按 toolCallId 拔对那一根', () => {
+    it('同名工具并发时按 toolCallId 拔对那一根', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -192,7 +192,7 @@ describe('progress：工具挂住', () => {
         expect(pending[0]?.ref).toBe('call-b');
     });
 
-    it('压缩慢只进 slow 档', () => {
+    it('压缩慢只进 slow 档', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -204,7 +204,7 @@ describe('progress：工具挂住', () => {
 });
 
 describe('progress：收尾', () => {
-    it('run.finished 之后不再有任何事实（收尾判据归 end-reason）', () => {
+    it('run.finished 之后不再有任何事实（收尾判据归 end-reason）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -221,7 +221,7 @@ describe('progress：收尾', () => {
         expect(stage(watch)).toBe('none');
     });
 
-    it('reset / 未 start 时没有事实（不会误报）', () => {
+    it('reset / 未 start 时没有事实（不会误报）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         expect(stage(watch)).toBe('none');
@@ -231,7 +231,7 @@ describe('progress：收尾', () => {
         expect(stage(watch)).toBe('none');
     });
 
-    it('阈值可覆盖（每 bot 可配）', () => {
+    it('阈值可覆盖（每 bot 可配）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: { ...DEFAULT_PROGRESS_POLICY, firstByteWarnMs: 10 }, now: fake.now });
         watch.start('turn-1');
@@ -244,7 +244,7 @@ describe('progress：收尾', () => {
 });
 
 describe('progress：对外事实（progress 事件的内容）', () => {
-    it('fact：工具有心跳时 idleMs 从心跳算（不是从挂上那一刻）', () => {
+    it('fact：工具有心跳时 idleMs 从心跳算（不是从挂上那一刻）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -266,7 +266,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
 
     // 2026-12-13 用户指出：同名工具并发时心跳不能按名字插手 —— 一长一短两个 bash，
     // 短的那个还在吐，「有进展 3s 前」会标到已经不动的那根上。
-    it('同名工具并发：心跳按 toolCallId 认人（不会标到另一根上）', () => {
+    it('同名工具并发：心跳按 toolCallId 认人（不会标到另一根上）', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -284,7 +284,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(watch.fact()?.alive).toBe(false);
     });
 
-    it('fact 报 awaiting / idleMs / alive；未 start 或已收尾时为 undefined', () => {
+    it('fact 报 awaiting / idleMs / alive；未 start 或已收尾时为 undefined', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         expect(watch.fact()).toBeUndefined();
@@ -313,7 +313,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(watch.fact()).toBeUndefined();
     });
 
-    it('工具回完 ⇒ after-tool + 进位到下一步；吐字后回到 model-stream', () => {
+    it('工具回完 ⇒ after-tool + 进位到下一步；吐字后回到 model-stream', async () => {
         const fake = clock();
         const watch = new ProgressWatch({ policy: DEFAULT_PROGRESS_POLICY, now: fake.now });
         watch.start('turn-1');
@@ -335,7 +335,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(watch.fact()).toMatchObject({ awaiting: 'after-tool', step: 3 });
     });
 
-    it('stageOf 分档：首字节前 100s/200s、流中 20s/40s；工具只到 slow', () => {
+    it('stageOf 分档：首字节前 100s/200s、流中 20s/40s；工具只到 slow', async () => {
         // 首字节前（`sawContent` 未置）：斩杀线 300s
         expect(stageOf({ awaiting: 'model-stream', idleMs: 99_999 }, DEFAULT_PROGRESS_POLICY)).toBe('quiet');
         expect(stageOf({ awaiting: 'model-stream', idleMs: 100_000 }, DEFAULT_PROGRESS_POLICY)).toBe('slow');
@@ -355,7 +355,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(stageOf({ awaiting: 'tool:bash', idleMs: 300_000 }, DEFAULT_PROGRESS_POLICY)).toBe('slow');
     });
 
-    it('ProgressBroadcast：事实没变不发（否则每 5s 一次整壳重渲）', () => {
+    it('ProgressBroadcast：事实没变不发（否则每 5s 一次整壳重渲）', async () => {
         const broadcast = new ProgressBroadcast(DEFAULT_PROGRESS_POLICY);
         // 第一条：前 60s 完全安静也要先让 UI 知道「在等模型」
         expect(broadcast.shouldSend({ awaiting: 'model-stream', idleMs: 0, alive: false })).toBe('quiet');
@@ -369,7 +369,7 @@ describe('progress：对外事实（progress 事件的内容）', () => {
         expect(broadcast.shouldSend({ awaiting: 'tool:bash', idleMs: 0, alive: false })).toBe('quiet');
     });
 
-    it('有心跳时最多每 5s 刷新一次基准（否则「有进展 Ns 前」会跟着本地时钟涨）', () => {
+    it('有心跳时最多每 5s 刷新一次基准（否则「有进展 Ns 前」会跟着本地时钟涨）', async () => {
         const broadcast = new ProgressBroadcast(DEFAULT_PROGRESS_POLICY);
         expect(broadcast.shouldSend({ awaiting: 'tool:bash', idleMs: 0, alive: true }, 0)).toBe('quiet');
         // 3s 后：不到刷新周期，不发

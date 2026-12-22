@@ -16,6 +16,7 @@
         "prepublishOnly": "./sha.sh build"
     },
     "dependencies": {
+        "@diy-agent/sqlite": "*",
         "@diy-agent/a2ui": "*",
         "@diy-agent/agent": "*",
         "@diy-agent/agent-client": "*",
@@ -67,6 +68,7 @@
         "lucide-react": "^0.545.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
+        "tinypool": "^2.1.0",
         "ws": "^8.21.0",
         "zod": "^4.4.3"
     },

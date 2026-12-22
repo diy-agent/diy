@@ -44,45 +44,45 @@ describe('BotRuntime', () => {
         // 回归：2026-11-29 把成员换成实例 id 后，身份表仍只给 profile，
         // `members()` 全部落空 → 发消息抛 `chat has no bot`。
         const instanceId = 'bot-chat:1';
-        const h = makeChat({
+        const h = await makeChat({
             botId: instanceId,
             // 2026-12-09：身份就是 `bots` 行（没有出生模板了），这里直接给一行
             bots: () => [{ ...BOT_A, id: instanceId }],
         });
 
-        expect(h.chat.bot()?.id).toBe(instanceId);
+        expect((await h.chat.bot())?.id).toBe(instanceId);
         // quiet：只留痕、不叫醒模型 —— 成员为空时这一步就会抛错
         await h.chat.say({ text: '记一笔', author: HUMAN, quiet: true });
         expect(h.items()).toHaveLength(1);
     });
 
     it('没有 @：只有默认应答跑', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '一句话说说', author: HUMAN });
 
         expect(h.runs).toEqual(['diy']);
-        expect(h.chat.deliveries().map((d) => d.botId)).toEqual([BOT_A.id]);
-        expect(h.chat.deliveries()[0]?.state).toBe('delivered');
+        expect((await h.chat.deliveries()).map((d) => d.botId)).toEqual([BOT_A.id]);
+        expect((await h.chat.deliveries())[0]?.state).toBe('delivered');
     });
 
     it.skip('', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '@cops 看下这个设计', author: HUMAN });
 
         expect(h.runs).toEqual(['cops']);
-        expect(h.chat.deliveries().map((d) => d.botId)).toEqual([BOT_B.id]);
+        expect((await h.chat.deliveries()).map((d) => d.botId)).toEqual([BOT_B.id]);
     });
 
     it.skip('', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '@all 都说说', author: HUMAN });
 
         expect(h.runs.sort()).toEqual(['cops', 'diy']);
-        expect(h.chat.deliveries()).toHaveLength(2);
+        expect((await h.chat.deliveries())).toHaveLength(2);
     });
 
     it.skip('', async () => {
-        const h = makeChat({ reply: (bot) => `${bot.name} 的结论` });
+        const h = await makeChat({ reply: (bot) => `${bot.name} 的结论` });
         await h.chat.say({ text: '你先说', author: HUMAN });
 
         // 只有 A 跑过
@@ -98,7 +98,7 @@ describe('BotRuntime', () => {
     });
 
     it('运行中再发消息：沿用当前 turn，时间线不乱', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         const first = h.chat.say({ text: '第一句', author: HUMAN });
         await sleep(2);
         const second = h.chat.say({ text: '第二句', author: HUMAN });
@@ -112,8 +112,8 @@ describe('BotRuntime', () => {
         expect(new Set(turns).size).toBe(1);
     });
 
-    it.skip(' > bot 覆盖；模型恒等于 bot 自己的（2026-11-27 裁：模型真源 = 人设）', () => {
-        const h = makeChat({
+    it.skip(' > bot 覆盖；模型恒等于 bot 自己的（2026-11-27 裁：模型真源 = 人设）', async () => {
+        const h = await makeChat({
             members: [
                 { botId: BOT_A.id, primary: true, modelKey: 'm-member', persona: '借用视角' },
                 { botId: BOT_B.id },
@@ -121,23 +121,23 @@ describe('BotRuntime', () => {
         });
 
         // 成员/房间的 modelKey 已退役：模型只认角色（bot）自己的
-        expect(h.chat.bot()?.modelKey).toBe('m-default');
-        expect(h.chat.bot()?.persona).toBe('借用视角');
-        expect(h.chat.bot()?.modelKey).toBe('m-default');
-        expect(h.chat.bot()?.persona).toBe('产品视角');
+        expect((await h.chat.bot())?.modelKey).toBe('m-default');
+        expect((await h.chat.bot())?.persona).toBe('借用视角');
+        expect((await h.chat.bot())?.modelKey).toBe('m-default');
+        expect((await h.chat.bot())?.persona).toBe('产品视角');
     });
 
-    it("空的 modelKey（''）不再有继承链 —— 模型恒等于 bot 自己的", () => {
-        const h = makeChat({
+    it("空的 modelKey（''）不再有继承链 —— 模型恒等于 bot 自己的", async () => {
+        const h = await makeChat({
             modelKey: 'm-chat',
             members: [{ botId: BOT_A.id, primary: true, modelKey: '' }],
         });
 
-        expect(h.chat.bot()?.modelKey).toBe('m-default');
+        expect((await h.chat.bot())?.modelKey).toBe('m-default');
     });
 
     it('cancel：在跑的会话被中止，投递仍算已送达（失败体现在 bot 的回复上）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const running = h.chat.say({ text: '会被取消', author: HUMAN });
         await sleep(3);
         h.chat.cancel();
@@ -145,50 +145,50 @@ describe('BotRuntime', () => {
 
         expect(h.chat.busy()).toBe(false);
         // 消息确实送到了 bot 手里；被取消的是"它的回复"，不是投递
-        expect(h.chat.deliveries()[0]?.state).toBe('delivered');
+        expect((await h.chat.deliveries())[0]?.state).toBe('delivered');
     });
 
     it('快照是「它在干什么」的唯一读端：五个投影都是它的薄投影（u262）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const running = h.chat.say({ text: '在跑', author: HUMAN });
-        await waitFor(() => h.chat.busy());
+        await waitFor(async () => h.chat.busy());
 
         const snap = h.chat.snapshotOf(BOT_A.id);
         expect(snap.running).toBe(true);
         expect(snap.hasWork).toBe(true);
         expect(snap.turn).toBeDefined();
         // 三个旧投影必须与快照逐项一致，不能各算各的
-        expect(h.chat.runningBots()).toEqual([BOT_A.id]);
-        expect(h.chat.runningTurns()).toEqual([{ botId: BOT_A.id, ...snap.turn! }]);
-        expect(h.chat.snapshots().find((item) => item.botId === BOT_A.id)?.queued).toBe(0);
+        expect((await h.chat.runningBots())).toEqual([BOT_A.id]);
+        expect((await h.chat.runningTurns())).toEqual([{ botId: BOT_A.id, ...snap.turn! }]);
+        expect((await h.chat.snapshots()).find((item) => item.botId === BOT_A.id)?.queued).toBe(0);
 
         h.chat.cancel();
         await running;
         expect(h.chat.snapshotOf(BOT_A.id).running).toBe(false);
-        expect(h.chat.runningBots()).toEqual([]);
+        expect((await h.chat.runningBots())).toEqual([]);
     });
 
     it.skip('', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '没有 at 的一段话', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
 
         expect(h.runs.sort()).toEqual(['cops', 'diy']);
     });
 
     it('重启：公共日志、会话上下文都能恢复', async () => {
-        const first = makeChat();
+        const first = await makeChat();
         await first.chat.say({ text: '先讨论一轮', author: HUMAN });
         const entries = first.chat.entries().length;
 
         // 同一个库，新建一个 actor = 模拟重启
-        const second = makeChat({ store: first.store });
+        const second = await makeChat({ store: first.store });
         expect(second.chat.entries()).toHaveLength(entries);
         expect(second.runs).toEqual([]); // 恢复本身不该触发运行
         // 上下文也回来了（含自己的回复和别人的结论）
         expect(JSON.stringify(second.chat.contextOf(BOT_A.id) ?? [])).toContain('diy 的回复');
     });
 
-    it('queuedByBot：排队中的投递按成员计数（queued + delivering，给 UI 画「排队中」）', () => {
+    it('queuedByBot：排队中的投递按成员计数（queued + delivering，给 UI 画「排队中」）', async () => {
         // 刀 2 的服务端那一半：以前 `deliveries` 的排队态在界面完全看不见，
         // 重启后的待续跑尤其 —— 房间看着没事，其实排着队
         const store = openTestStore(':memory:');
@@ -218,24 +218,24 @@ describe('BotRuntime', () => {
         store.appendItem('chat:1', item('u-4', 4));
         store.setDelivery({ chatId: 'chat:1', messageId: 'u-4', botId: BOT_B.id, state: 'delivered' });
 
-        const h = makeChat({ store });
-        expect(Object.fromEntries(h.chat.queuedByBot())).toEqual({ [BOT_A.id]: 2, [BOT_B.id]: 1 });
+        const h = await makeChat({ store });
+        expect(Object.fromEntries(await h.chat.queuedByBot())).toEqual({ [BOT_A.id]: 2, [BOT_B.id]: 1 });
 
         // 跑完一条就少一条（UI 的灰旋转跟着灭）
         store.setDelivery({ chatId: 'chat:1', messageId: 'u-1', botId: BOT_A.id, state: 'delivered' });
-        expect(Object.fromEntries(h.chat.queuedByBot())).toEqual({ [BOT_A.id]: 1, [BOT_B.id]: 1 });
+        expect(Object.fromEntries(await h.chat.queuedByBot())).toEqual({ [BOT_A.id]: 1, [BOT_B.id]: 1 });
     });
 
     it('正在跑的那条 working 不算排队（“在跑”不该被写成“排队中”）', async () => {
         // 用户 2026-11-26 报的表里一行：状态写「排队中」、结局写「中断（上一轮没跑完）」。
         // 原因：该 bot 正在跑（投递 = delivering），而 `queuedByBot` 把 delivering 也算排队。
         // 2026-11-27 状态收成 3 个后结构上不可能：`working` 就是不数。
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         void h.chat.say({ text: '跑着', author: HUMAN });
-        await waitFor(() => h.chat.runningBots().length > 0);
-        const runner = h.chat.runningBots()[0];
+        await waitFor(async () => (await h.chat.runningBots()).length > 0);
+        const runner = (await h.chat.runningBots())[0];
         expect(runner).toBeDefined();
-        expect(h.chat.queuedByBot().get(runner!) ?? 0).toBe(0);
+        expect((await h.chat.queuedByBot()).get(runner!) ?? 0).toBe(0);
         h.chat.cancel();
     });
 
@@ -250,27 +250,32 @@ describe('BotRuntime', () => {
         const slow = async function* (input: RunOptions): AsyncIterable<AgentEvent> {
             const turnId = input.turnId ?? 'turn';
             yield { seq: 1, type: 'run.started', turnId, messageId: 'm-slow' };
-            await sleep(120);
+            await sleep(150);
             yield { seq: 2, type: 'run.finished', turnId, finishReason: 'stop', steps: 1, maxOutputTokens: 0 };
             yield { seq: 3, type: 'run.completed', turnId };
         };
-        const h = makeChat({ run: slow });
+        const h = await makeChat({ run: slow });
         // 第一条：让它先跑起来
         void h.chat.say({ text: '第一条', author: HUMAN });
-        await waitFor(() => h.chat.runningBots().length > 0);
-        const bot = h.chat.runningBots()[0]!;
+        await waitFor(async () => (await h.chat.runningBots()).length > 0);
+        const bot = (await h.chat.runningBots())[0]!;
 
         const samples: number[] = [];
-        const timer = setInterval(() => samples.push(h.chat.queuedByBot().get(bot) ?? 0), 15);
-        void h.chat.say({ text: 'a', author: HUMAN });
-        void h.chat.say({ text: 'b', author: HUMAN });
-        void h.chat.say({ text: 'c', author: HUMAN });
-        await waitFor(() => h.chat.runningBots().length === 0 && h.chat.queuedByBot().size === 0, 5000);
+        const timer = setInterval(() => {
+            void h.chat.queuedByBot().then((queued) => {
+                samples.push(queued.get(bot) ?? 0);
+            });
+        }, 15);
+        // kind:'system' 不走 steer（steer 会直接并进当前轮 = working）→ 真进队列当 pending
+        void h.chat.say({ text: 'a', author: HUMAN, kind: 'system' });
+        void h.chat.say({ text: 'b', author: HUMAN, kind: 'system' });
+        void h.chat.say({ text: 'c', author: HUMAN, kind: 'system' });
+        await waitFor(async () => (await h.chat.runningBots()).length === 0 && (await h.chat.queuedByBot()).size === 0, 5000);
         clearInterval(timer);
 
         expect(samples.filter((n) => n === 1 || n === 2)).toEqual([]);
         // 而且确实看到过「3 条在等」——否否则上面那条断言就成了空转
-        expect(samples.some((n) => n >= 3)).toBe(true);
+        expect(samples.some((n) => n >= 3), JSON.stringify(samples)).toBe(true);
     });
 
     it('崩溃恢复：未送达的投递重新投一遍', async () => {
@@ -301,10 +306,10 @@ describe('BotRuntime', () => {
             turnId: 'turn-crash',
         });
 
-        const h = makeChat({ store });
+        const h = await makeChat({ store });
         expect(h.runs).toEqual([]);
-        void h.chat.recover();
-        await waitFor(() => h.chat.deliveries()[0]?.state === 'delivered');
+        void (await h.chat.recover());
+        await waitFor(async () => (await h.chat.deliveries())[0]?.state === 'delivered');
         expect(h.runs).toEqual(['diy']);
     });
 
@@ -323,9 +328,9 @@ describe('BotRuntime', () => {
             turnId: 'turn-self',
         });
 
-        const h = makeChat({ store });
-        void h.chat.recover();
-        await waitFor(() => h.chat.deliveries()[0]?.state === 'delivered');
+        const h = await makeChat({ store });
+        void (await h.chat.recover());
+        await waitFor(async () => (await h.chat.deliveries())[0]?.state === 'delivered');
         expect(h.runs).toEqual(['diy']);
     });
 
@@ -385,30 +390,33 @@ describe('BotRuntime', () => {
             yield { seq: 5, type: 'run.completed', turnId };
         } as (input: RunOptions) => AsyncIterable<AgentEvent>;
 
-        const h = makeChat({ store, run });
-        void h.chat.recover();
-        await waitFor(() => started.length === 1);
+        const h = await makeChat({ store, run });
+        void (await h.chat.recover());
+        await waitFor(async () => started.length === 1);
         await sleep(5);
         expect(started).toHaveLength(1); // 第一个还卡着，第二个没动
 
         release!();
-        await waitFor(() => started.length === 2);
+        await waitFor(async () => started.length === 2);
         expect(started).toEqual(['diy', 'cops']);
     });
 
     it('running 事件：谁在说话由房间广播，结束时清空', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '说一句', author: HUMAN });
 
-        const running = h.events
-            .filter((event) => event.kind === 'running')
-            .map((event) => (event as { botIds: string[] }).botIds);
+        const runningNow = (): string[][] =>
+            h.events
+                .filter((event) => event.kind === 'running')
+                .map((event) => (event as { botIds: string[] }).botIds);
+        await waitFor(() => (runningNow().at(-1) ?? []).length === 0);
+        const running = runningNow();
         expect(running[0]).toEqual([BOT_A.id]);
         expect(running.at(-1)).toEqual([]);
     });
 
     it('turn.end 事件：把「这一轮为什么结束」广播给客户端（页脚用它）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '说一句', author: HUMAN });
 
         const ends = h.events.filter((event) => event.kind === 'turn.end');
@@ -421,7 +429,7 @@ describe('BotRuntime', () => {
 
     it('turn.end 也广播"被截断"：页脚与时间线都据此说话', async () => {
         // 脚本 run 直接给 length：判据要在这里说出真话（不是"完成"）
-        const h = makeChat({
+        const h = await makeChat({
             run: async function* (input) {
                 const turnId = input.turnId ?? 'turn';
                 yield { seq: 1, type: 'run.started', turnId, messageId: 'msg-1' };
@@ -450,7 +458,7 @@ describe('BotRuntime', () => {
     });
 
     it('开轮广播开始时刻，收轮给同一对时刻（消息头与结算行不许各算一次）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '你好', author: HUMAN });
 
         const start = h.events.find((event) => event.kind === 'turn.start') as
@@ -466,71 +474,71 @@ describe('BotRuntime', () => {
     });
 
     it('runningTurns 只用在跑的成员（收轮后不留残留）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         void h.chat.say({ text: '跑一会', author: HUMAN });
-        await waitFor(() => h.chat.runningBots().length > 0);
+        await waitFor(async () => (await h.chat.runningBots()).length > 0);
 
-        const live = h.chat.runningTurns();
+        const live = (await h.chat.runningTurns());
         expect(live.length).toBeGreaterThan(0);
         expect(live.every((row) => row.startedAt <= Date.now())).toBe(true);
 
         h.chat.cancel();
-        await waitFor(() => h.chat.runningBots().length === 0);
-        expect(h.chat.runningTurns()).toEqual([]);
+        await waitFor(async () => (await h.chat.runningBots()).length === 0);
+        expect((await h.chat.runningTurns())).toEqual([]);
     });
 
     it.skip('', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         const turn = h.chat.say({ text: '@all 都说说', author: HUMAN });
         await sleep(5);
-        expect(h.chat.runningBots().sort()).toEqual([BOT_A.id, BOT_B.id].sort());
+        expect((await h.chat.runningBots()).sort()).toEqual([BOT_A.id, BOT_B.id].sort());
 
         h.chat.cancel({ botId: BOT_A.id });
         await sleep(5);
         // A 已停，B 还在跑
-        expect(h.chat.runningBots()).toEqual([BOT_B.id]);
+        expect((await h.chat.runningBots())).toEqual([BOT_B.id]);
 
         h.chat.cancel();
         await turn;
-        expect(h.chat.runningBots()).toEqual([]);
+        expect((await h.chat.runningBots())).toEqual([]);
     });
 
-    it('改 data：浅合并并落库（重启后任务状态 / 工作目录还在）', () => {
-        const h = makeChat({ spec: taskSpec() });
+    it('改 data：浅合并并落库（重启后任务状态 / 工作目录还在）', async () => {
+        const h = await makeChat({ spec: taskSpec() });
         // 2026-12-06 起 status 只认 open / closed（三态的 doing 会被 writeTask 拒掉），
         // 这条用例本来测的是「data 浅合并 + 落库」，换个合法值即可，语义不变。
         // 2026-12-21：summary / body 已删（模块 / 描述不再是任务列，不落库）→ 用 dir
         // （task.workspace）这个真落库的字段钉同一件事。
-        h.chat.update({ data: { status: 'closed', dir: '/tmp/做到能跑' } });
+        (await h.chat.update({ data: { status: 'closed', dir: '/tmp/做到能跑' } }));
 
         expect(h.chat.spec.data).toMatchObject({ status: 'closed', dir: '/tmp/做到能跑' });
         // 重启：status / workspace 已经是 tasks 的列，拼回 Chat 时同名同义
-        const again = h.rebuild();
+        const again = await h.rebuild();
         expect(again.chat.spec.data).toMatchObject({ status: 'closed', dir: '/tmp/做到能跑' });
     });
 
-    it('改 data：null = 删掉这个键（列有缺省值，重载后回到 open）', () => {
-        const h = makeChat({ spec: taskSpec() });
-        h.chat.update({ data: { status: 'closed' } });
-        h.chat.update({ data: { status: null } });
+    it('改 data：null = 删掉这个键（列有缺省值，重载后回到 open）', async () => {
+        const h = await makeChat({ spec: taskSpec() });
+        (await h.chat.update({ data: { status: 'closed' } }));
+        (await h.chat.update({ data: { status: null } }));
         expect('status' in h.chat.spec.data).toBe(false);
         // status 是 NOT NULL 列：删键 = 回到缺省，而不是留个空
-        const again = h.rebuild();
+        const again = await h.rebuild();
         expect(again.chat.spec.data['status']).toBe('open');
     });
 
     it('stop：删容前把还在跑的会话停掉（不往已删的房间里写）', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         void h.chat.say({ text: '跑一会', author: HUMAN });
-        await waitFor(() => h.chat.runningBots().length > 0);
+        await waitFor(async () => (await h.chat.runningBots()).length > 0);
 
         h.chat.stop();
-        await waitFor(() => !h.chat.busy());
-        expect(h.chat.runningBots()).toEqual([]);
+        await waitFor(async () => !h.chat.busy());
+        expect((await h.chat.runningBots())).toEqual([]);
     });
 
     it.skip('（能读到此前结论）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '先讨论一轮', author: HUMAN });
         await sleep(0);
 
@@ -542,7 +550,7 @@ describe('BotRuntime', () => {
         it('落一条 compact-request + 叫醒 bot，不走手动压缩路径', async () => {
             /** force = 手动/工具执行路径；轮首的自动水位压不归受理管（那条保持原样） */
             const manualForces: boolean[] = [];
-            const h = makeChat({
+            const h = await makeChat({
                 compactor: {
                     name: 'test-count',
                     compact: (input) => {
@@ -554,7 +562,7 @@ describe('BotRuntime', () => {
 
             // 2026-12-09：压缩默认**不取摘要** ⇒ 走「先压 + 叫醒自查」；
             // 要验旧的「发指令让 bot 写检查点」那条路，就得显式把摘要打开
-            const { requestId } = await h.chat.compact(BOT_A.id, { keepTurns: 3, summarize: true });
+            const { requestId } = await (await h.chat.compact(BOT_A.id, { keepTurns: 3, summarize: true }));
             expect(requestId).not.toBe('');
 
             const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
@@ -571,23 +579,23 @@ describe('BotRuntime', () => {
             // 受理本身不压缩：force 手动路径一次都不许走（压缩在 bot 后面那一轮里由工具做）
             expect(manualForces).toEqual([]);
             // 与 job-done 同一条投递路：bot 被叫醒、指令进了它的上下文
-            await waitFor(() => h.runs.length > 0);
-            await waitFor(() => JSON.stringify(h.chat.contextOf(BOT_A.id) ?? []).includes('要开始压缩了'));
+            await waitFor(async () => h.runs.length > 0);
+            await waitFor(async () => JSON.stringify(h.chat.contextOf(BOT_A.id) ?? []).includes('要开始压缩了'));
             // 被叫醒的那一轮里也没有人走「force 手动压」—— 那条路只属于 compress 工具
             expect(manualForces).toEqual([]);
         });
 
         it('自动压缩（轮首水位）也落一张结论卡，与手动同形、带 auto 标记', async () => {
             // 触发线调到 2000：默认 1M 窗口下永远摸不到（与 compact-trigger-override 同一旋钮）
-            const h = makeChat({ compactTriggerTokens: () => 2000 });
+            const h = await makeChat({ compactTriggerTokens: () => 2000 });
             // 前两轮把 transcript 堆过触发线（只有 1 轮时切点会落到第一条 user ⇒ 压不动）
             await h.chat.say({ text: `第零轮：${'x'.repeat(6000)}`, author: HUMAN });
-            await waitFor(() => h.runs.length >= 1);
+            await waitFor(async () => h.runs.length >= 1);
             await h.chat.say({ text: `第一轮：${'y'.repeat(6000)}`, author: HUMAN });
-            await waitFor(() => h.runs.length >= 2);
+            await waitFor(async () => h.runs.length >= 2);
             // 第三轮在轮首自动压（没人点过压缩按钮）
             await h.chat.say({ text: `第二轮：${'z'.repeat(6000)}`, author: HUMAN });
-            await waitFor(() => h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'));
+            await waitFor(async () => h.items().some((item) => item.type === 'notice' && item.data.kind === 'compact-result'));
 
             const result = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-result');
             expect(result).toBeDefined();
@@ -604,13 +612,13 @@ describe('BotRuntime', () => {
         }, 15_000);
 
         it('summarize=false：先压（卡立即落）再发自查指令，不用原历史再跑一次请求', async () => {
-            const h = makeChat();
+            const h = await makeChat();
             // 先造几轮历史，让折叠真能发生
             await h.chat.say({ text: '第零轮', author: HUMAN });
             await h.chat.say({ text: '第一轮', author: HUMAN });
             await h.chat.say({ text: '第二轮', author: HUMAN });
 
-            await h.chat.compact(BOT_A.id, { keepTurns: 1, summarize: false });
+            await (await h.chat.compact(BOT_A.id, { keepTurns: 1, summarize: false }));
 
             // 时序：结论卡（折叠已生效）先落，自查指令后落
             const items = h.items();
@@ -640,17 +648,17 @@ describe('BotRuntime', () => {
             expect(notice.data.text).toContain('原样保留');
             expect(notice.data.compact?.summarize).toBe(false);
             // bot 仍被叫醒（自查那一轮）
-            await waitFor(() => h.runs.length > 0);
+            await waitFor(async () => h.runs.length > 0);
         });
 
         it('**默认**就是不取摘要（不传 summarize 也走「折叠 + 自查」那条路，2026-12-09）', async () => {
-            const h = makeChat();
+            const h = await makeChat();
             // 先造几轮历史，让折叠真能发生（受理本身不压，压的是受理那一瞬的会话）
             await h.chat.say({ text: '第零轮', author: HUMAN });
             await h.chat.say({ text: '第一轮', author: HUMAN });
             await h.chat.say({ text: '第二轮', author: HUMAN });
 
-            await h.chat.compact(BOT_A.id, { keepTurns: 0 });
+            await (await h.chat.compact(BOT_A.id, { keepTurns: 0 }));
 
             const notice = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-request');
             expect(notice).toBeDefined();
@@ -662,9 +670,9 @@ describe('BotRuntime', () => {
         });
 
         it('summarize=false 且没东西可压：只落一条「没有可压缩的内容」，不叫醒', async () => {
-            const h = makeChat();
+            const h = await makeChat();
 
-            await h.chat.compact(BOT_A.id, { keepTurns: 5, summarize: false });
+            await (await h.chat.compact(BOT_A.id, { keepTurns: 5, summarize: false }));
 
             const none = h.items().find((item) => item.type === 'notice' && item.data.kind === 'compact-none');
             expect(none).toBeDefined();
@@ -672,10 +680,10 @@ describe('BotRuntime', () => {
         });
 
         it('compactEstimate：只读，对比预测（不压缩 vs 当前选项）含固定开销', async () => {
-            const h = makeChat();
+            const h = await makeChat();
             await h.chat.say({ text: '一句话', author: HUMAN });
 
-            const estimate = h.chat.compactEstimate(BOT_A.id, { keepTurns: 2 });
+            const estimate = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 2 }));
 
             expect(estimate.tokens).toBeGreaterThan(0);
             expect(estimate.retainedTokens).toBeLessThanOrEqual(estimate.tokens);
@@ -685,25 +693,25 @@ describe('BotRuntime', () => {
             expect(estimate.noCompress.tokens).toBe(estimate.fixedTokens + estimate.tokens);
             expect(estimate.nextTokens).toBeGreaterThan(estimate.fixedTokens + estimate.retainedTokens);
             // 保留 0 轮：retained 0，但仍有一笔固定开销 + 说明/指令（不再是 0 tok ≈ $0）
-            const off = h.chat.compactEstimate(BOT_A.id, { keepTurns: 0 });
+            const off = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 0 }));
             expect(off.retainedTokens).toBe(0);
             expect(off.nextTokens).toBeGreaterThan(off.fixedTokens);
             // 摘要选项的整体预估算 2 次全上下文请求（旧预估漏了收尾请求）
-            const summary = h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true });
+            const summary = (await h.chat.compactEstimate(BOT_A.id, { keepTurns: 2, summarize: true }));
             expect(summary.compress.tokens).toBeGreaterThan(2 * (summary.fixedTokens + summary.tokens));
         });
 
         it('清零（reset:true）：上下文清空、不摘要、不发自查指令、不叫醒 bot（2026-12-16）', async () => {
-            const h = makeChat();
+            const h = await makeChat();
             await h.chat.say({ text: '第零轮', author: HUMAN });
             await h.chat.say({ text: '第一轮', author: HUMAN });
-            expect(h.chat.sessionInfo()?.stats.entries ?? 0).toBeGreaterThan(0);
+            expect((await h.chat.sessionInfo())?.stats.entries ?? 0).toBeGreaterThan(0);
             const runsBefore = h.runs.length;
 
-            await h.chat.compact(BOT_A.id, { reset: true });
+            await (await h.chat.compact(BOT_A.id, { reset: true }));
 
             // 截断：上下文一条不留（也不留「已折叠」说明），下一轮从零开始
-            expect(h.chat.sessionInfo()?.stats.entries ?? 0).toBe(0);
+            expect((await h.chat.sessionInfo())?.stats.entries ?? 0).toBe(0);
             expect(h.chat.contextOf(BOT_A.id) ?? []).toEqual([]);
             const items = h.items();
             expect(items.some((item) => item.type === 'notice' && item.data.kind === 'compact-reset')).toBe(true);
@@ -714,7 +722,7 @@ describe('BotRuntime', () => {
         });
 
         it('bot 不在房间 ⇒ 抛（RPC 侧转成 error 广播）', async () => {
-            const h = makeChat();
+            const h = await makeChat();
             await expect(h.chat.compact('bot:gone')).rejects.toThrow('bot not in chat');
         });
     });
@@ -724,25 +732,25 @@ describe('中断的轮次', () => {
     // 「这一轮开了、还没收尾」靠 turn_open 表记：turn.start 写一行、turn.end 销掉。
     // 进程在这中间被杀，磁盘上就只剩那行标记 —— 重启时据此补一条轮级事实。
     it('跑完一轮：turn_open 不留痕', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '一句话', author: HUMAN });
         expect(h.store.openTurns(h.spec.id)).toEqual([]);
     });
 
     it('跑着的时候有标记，openTurns 能读到它', async () => {
-        const h = makeChat({ hang: true });
+        const h = await makeChat({ hang: true });
         void h.chat.say({ text: '跑着', author: HUMAN });
-        await waitFor(() => h.store.openTurns(h.spec.id).length > 0);
+        await waitFor(async () => h.store.openTurns(h.spec.id).length > 0);
         const opens = h.store.openTurns(h.spec.id);
         expect(opens.map((open) => open.botId)).toEqual([BOT_A.id]);
         expect(opens[0]?.turnId).toBeTruthy();
         h.chat.cancel();
     });
 
-    it('重启时残留的开轮补一条 interrupted 事实并销标记', () => {
-        const h = makeChat();
+    it('重启时残留的开轮补一条 interrupted 事实并销标记', async () => {
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-crashed', at: 1_700_000_000_000 });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
 
         const facts = restarted.items().filter((it) => it.type === 'notice' && it.data.kind === 'interrupted');
         expect(facts).toHaveLength(1);
@@ -757,10 +765,10 @@ describe('中断的轮次', () => {
         expect(restarted.store.openTurns(h.spec.id)).toEqual([]);
     });
 
-    it('成员已不在房间：只销标记，不补事实', () => {
-        const h = makeChat();
+    it('成员已不在房间：只销标记，不补事实', async () => {
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: 'bot:gone', turn: 1, turnId: 'turn-x', at: 1 });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
 
         expect(restarted.items().filter((it) => it.type === 'notice' && it.data.kind === 'interrupted')).toHaveLength(
             0,
@@ -768,10 +776,10 @@ describe('中断的轮次', () => {
         expect(restarted.store.openTurns(h.spec.id)).toEqual([]);
     });
 
-    it('没有残留标记时重启不写任何事实', () => {
-        const h = makeChat();
+    it('没有残留标记时重启不写任何事实', async () => {
+        const h = await makeChat();
         const before = h.items().length;
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
         expect(restarted.items()).toHaveLength(before);
     });
 
@@ -779,8 +787,8 @@ describe('中断的轮次', () => {
     // queued / delivering 的投递（见 BotRuntime.recover），那一轮马上就续跑了。
     // 对它报「没跑完」会得到一条与自己后面内容矛盾的提示，而且因为续跑完成不产条目，
     // 这条 notice 会永远坐在「该轮最后一条轮级事实」的位置上，把 bot 永久标成中断。
-    it('还挂着待重放投递的轮不算中断：不补事实、标记留给续跑收口', () => {
-        const h = makeChat();
+    it('还挂着待重放投递的轮不算中断：不补事实、标记留给续跑收口', async () => {
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-resume', at: 1_700_000_000_000 });
         h.store.setDelivery({
             chatId: h.spec.id,
@@ -790,7 +798,7 @@ describe('中断的轮次', () => {
             turn: 3,
             turnId: 'turn-resume',
         });
-        const restarted = h.rebuild();
+        const restarted = await h.rebuild();
 
         expect(interruptedOf(restarted)).toHaveLength(0);
         // 标记不销：由续跑的 turn.end 销；万一续跑没成（投递变 failed）就不在 pending 里了，
@@ -798,8 +806,8 @@ describe('中断的轮次', () => {
         expect(restarted.store.openTurns(h.spec.id).map((open) => open.turnId)).toEqual(['turn-resume']);
     });
 
-    it('续跑的轮：上次启动误报的那条被撤掉', () => {
-        const h = makeChat();
+    it('续跑的轮：上次启动误报的那条被撤掉', async () => {
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-resume', at: 1_700_000_000_000 });
         h.store.appendItem(h.spec.id, {
             id: 'n-stale',
@@ -821,14 +829,14 @@ describe('中断的轮次', () => {
             turnId: 'turn-resume',
         });
 
-        expect(interruptedOf(h.rebuild())).toHaveLength(0);
+        expect(interruptedOf(await h.rebuild())).toHaveLength(0);
     });
 
     // 续跑开新轮（2026-12-12 用户裁 ##83）：旧轮先按中断收口，那条「没跑完」不再当误报撤掉 ——
     // 以前续跑沿用原 turnId，断点前后隔十几小时的条目并进同一条回复，位置取首条 item，
     // 而页脚时间读 turns.started_at（续跑收尾又覆盖成新时刻）—— 页面上就成了「晚的卡排在前面」。
     it('续跑开新轮：旧轮的事实保留，回答落在新 turnId 上', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         h.store.appendItem(h.spec.id, {
             id: 'msg-resume',
             seq: 0,
@@ -861,9 +869,9 @@ describe('中断的轮次', () => {
             turnId: 'turn-resume',
         });
 
-        const restarted = h.rebuild();
-        void restarted.chat.recover();
-        await waitFor(() => restarted.chat.deliveries().every((d) => d.state === 'delivered'));
+        const restarted = await h.rebuild();
+        void (await restarted.chat.recover());
+        await waitFor(async () => (await restarted.chat.deliveries()).every((d) => d.state === 'delivered'));
 
         // 旧轮确实没跑完：那条事实留着（新语义下它不再被当成「误报」）
         expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-resume']);
@@ -879,7 +887,7 @@ describe('中断的轮次', () => {
     // 真实现场（##83）：10:12 开跑的一轮 10:19 卡死，进程 23:45 被杀、重启后 recover 重投。
     // 以前重投沿用旧 turnId → 23:47 之后的条目挂在 10:12 那一轮下面。
     it('续跑前把旧轮按中断收口：落事实、销标记，新轮不复用旧 turnId', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-old', at: 1_700_000_000_000 });
         h.store.setDelivery({
             chatId: h.spec.id,
@@ -891,9 +899,9 @@ describe('中断的轮次', () => {
             text: '崩溃前已经开始跑的那句',
         });
 
-        const restarted = h.rebuild();
-        await restarted.chat.recover();
-        await waitFor(() => restarted.chat.deliveries().every((d) => d.state === 'delivered'));
+        const restarted = await h.rebuild();
+        await (await restarted.chat.recover());
+        await waitFor(async () => (await restarted.chat.deliveries()).every((d) => d.state === 'delivered'));
 
         // 旧轮：一条中断事实 + 标记销掉
         expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-old']);
@@ -909,7 +917,7 @@ describe('中断的轮次', () => {
     // 两份 recover 各给同一个旧轮收口 → 两条中断事实 + 两条队列项，先到的那条带着
     // **已被收口的旧轮**再跑一遍。这里锁“只跑一遍”。
     it('并发 recover：同一个房间只跑一遍，旧轮不重复收口', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         h.store.openTurn(h.spec.id, { botId: BOT_A.id, turn: 3, turnId: 'turn-race', at: 1_700_000_000_000 });
         h.store.setDelivery({
             chatId: h.spec.id,
@@ -921,9 +929,9 @@ describe('中断的轮次', () => {
             text: '并发恢复时只该被投一次',
         });
 
-        const restarted = h.rebuild();
-        await Promise.all([restarted.chat.recover(), restarted.chat.recover()]);
-        await waitFor(() => restarted.chat.deliveries().every((d) => d.state === 'delivered'));
+        const restarted = await h.rebuild();
+        await Promise.all([(await restarted.chat.recover()), (await restarted.chat.recover())]);
+        await waitFor(async () => (await restarted.chat.deliveries()).every((d) => d.state === 'delivered'));
 
         // 中断事实只有一条（收口一遍）
         expect(interruptedOf(restarted).map((it) => it.turnId)).toEqual(['turn-race']);
@@ -934,7 +942,7 @@ describe('中断的轮次', () => {
     });
 
     it('真中断的轮不会因为别的轮收尾被误删', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         h.store.appendItem(h.spec.id, {
             id: 'n-crashed',
             seq: 0,
@@ -957,7 +965,7 @@ describe('中断的轮次', () => {
 // 不再靠消费方看 type 去猜「谁能读得到」。
 describe('事件信封（产生侧）', () => {
     it.skip('', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '@cops 看下这个', author: HUMAN });
 
         const item = h.items().find((entry) => entry.type === 'chat');
@@ -968,7 +976,7 @@ describe('事件信封（产生侧）', () => {
     });
 
     it('quiet 消息 ⇒ 同样全房可见，但 target.recipients 为空（谁也不叫醒）', async () => {
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '记一笔', author: HUMAN, quiet: true });
 
         const item = h.items().find((entry) => entry.type === 'chat');
@@ -989,11 +997,11 @@ describe('作业收口（notifyJobDone）', () => {
         } as unknown as JobDoneEvent;
     }
 
-    it('起它的成员已不在房间 ⇒ 返回 false，且不落任何房间条目', () => {
-        const h = makeChat();
+    it('起它的成员已不在房间 ⇒ 返回 false，且不落任何房间条目', async () => {
+        const h = await makeChat();
         const before = h.items().length;
 
-        const ok = h.chat.notifyJobDone({ chatId: h.chat.id, botId: 'bot:gone' }, doneEvent());
+        const ok = (await h.chat.notifyJobDone({ chatId: h.chat.id, botId: 'bot:gone' }, doneEvent()));
 
         expect(ok).toBe(false);
         expect(h.items()).toHaveLength(before);
@@ -1001,12 +1009,12 @@ describe('作业收口（notifyJobDone）', () => {
     });
 
     it('有归属 ⇒ 落一条 job-done 并叫醒它', async () => {
-        const h = makeChat();
+        const h = await makeChat();
 
-        const ok = h.chat.notifyJobDone({ chatId: h.chat.id, botId: BOT_A.id }, doneEvent());
+        const ok = (await h.chat.notifyJobDone({ chatId: h.chat.id, botId: BOT_A.id }, doneEvent()));
 
         expect(ok).toBe(true);
-        await waitFor(() => h.runs.length > 0);
+        await waitFor(async () => h.runs.length > 0);
         const notices = h.items().filter((item) => item.type === 'notice' && item.data.kind === 'job-done');
         expect(notices).toHaveLength(1);
         expect(h.runs).toEqual(['diy']);
@@ -1025,7 +1033,7 @@ describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）',
         // 这是真正能暴露 bug 的场景（2026-12-05 工作流卡死就是它）：
         // 先让 A 跑起来并**保持跑着**（假 run 每轮 sleep(5)，中间只等 2ms），
         // 这时房间是 busy 的 —— 旧代码 `busy()` 为真就复用 A 的 turn，于是 B 拿到 A 的 turnId。
-        const h = makeChat();
+        const h = await makeChat();
         const first = h.chat.say({ text: '给 A 的', author: HUMAN, recipients: [BOT_A.id] });
         await sleep(2);
         const second = h.chat.say({ text: '给 B 的', author: HUMAN, recipients: [BOT_B.id] });
@@ -1039,7 +1047,7 @@ describe('每个成员各开各的轮（2026-12-05 工作流卡死的根因）',
 
     it.skip('', async () => {
         // 注意：不带 recipients 时 `route()` 只选 owner（第一个成员），所以这里必须显式点名
-        const h = makeChat();
+        const h = await makeChat();
         await h.chat.say({ text: '一起看', author: HUMAN, recipients: [BOT_A.id, BOT_B.id] });
         expect(new Set(h.runs)).toEqual(new Set(['diy', 'cops']));
     });
@@ -1065,13 +1073,13 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         store.appendItem('chat:1', item as never);
         store.setDelivery({ chatId: 'chat:1', messageId: 'msg-paused', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
-        const h = makeChat({ store });
+        const h = await makeChat({ store });
         h.chat.pause();
         expect(store.chatStatusOf('chat:1')).toBe('paused');
-        await h.chat.recover();
+        await (await h.chat.recover());
 
         expect(h.runs).toEqual([]);
-        expect(h.chat.deliveries()[0]?.state).toBe('cancelled');
+        expect((await h.chat.deliveries())[0]?.state).toBe('cancelled');
     });
 
     it('resume 之后照常续跑（状态回 active）', async () => {
@@ -1081,12 +1089,12 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         store.appendItem('chat:1', item as never);
         store.setDelivery({ chatId: 'chat:1', messageId: 'msg-resume', botId: BOT_A.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
-        const h = makeChat({ store });
+        const h = await makeChat({ store });
         h.chat.pause();
         h.chat.resume();
         expect(store.chatStatusOf('chat:1')).toBe('active');
-        void h.chat.recover();
-        await waitFor(() => h.chat.deliveries()[0]?.state === 'delivered');
+        void (await h.chat.recover());
+        await waitFor(async () => (await h.chat.deliveries())[0]?.state === 'delivered');
         expect(h.runs).toEqual(['diy']);
     });
 
@@ -1102,24 +1110,24 @@ describe('生命周期状态在 bot 上（u239 / u57：room_status 退役）', (
         store.appendItem('chat:1', item as never);
         store.setDelivery({ chatId: 'chat:1', messageId: 'msg-botstate', botId: BOT_B.id, state: 'pending', mode: 'human', turn: 1, turnId: 't1' });
 
-        const h = makeChat({ store, members: [{ botId: BOT_B.id }] });
+        const h = await makeChat({ store, members: [{ botId: BOT_B.id }] });
         store.setChatStatus(BOT_B.id, 'paused'); // 房间仍 active，只有这个 bot 被停
         expect(store.chatStatusOf('chat:1')).toBe('active');
 
-        await h.chat.recover();
+        await (await h.chat.recover());
         expect(h.runs).toEqual([]);
-        expect(h.chat.deliveries()[0]?.state).toBe('cancelled');
+        expect((await h.chat.deliveries())[0]?.state).toBe('cancelled');
     });
 
     it('halt：记成 stopped（重启同样不续跑）', async () => {
         const store = openTestStore(':memory:');
         seedBot(store, { id: BOT_A.id, type: 'project', domainId: 'chat:1', color: BOT_A.color, instructions: BOT_A.persona, modelKey: BOT_A.modelKey, reasoningEffort: null });
-        const h = makeChat({ store });
+        const h = await makeChat({ store });
         h.chat.halt();
         expect(store.chatStatusOf('chat:1')).toBe('stopped');
     });
 
-    it('没有 bot 行 ⇒ active（没起过的东西谈不上停）', () => {
+    it('没有 bot 行 ⇒ active（没起过的东西谈不上停）', async () => {
         const store = openTestStore(':memory:');
         expect(store.chatStatusOf('chat:nowhere')).toBe('active');
     });

@@ -25,7 +25,7 @@ const HUMAN = { id: 'human:我', name: '我', color: '', role: 'human' as const 
 
 describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     it('跑完一轮后：items 里有结论，且与 room_entries 那条逐字一致', async () => {
-        const h = makeChat({ reply: () => '结论正文：foo.ts 少了锁' });
+        const h = await makeChat({ reply: () => '结论正文：foo.ts 少了锁' });
         await h.chat.say({ text: '看一下', author: HUMAN });
 
         const conclusions = h.chat.entries().filter((entry) => entry.kind === 'conclusion');
@@ -43,7 +43,7 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     });
 
     it('这条 item 不进 UI 的 chat 段：没有 author、scope 是 trace', async () => {
-        const h = makeChat({ reply: () => '一段结论' });
+        const h = await makeChat({ reply: () => '一段结论' });
         await h.chat.say({ text: '说点什么', author: HUMAN });
 
         const items = h.store.itemsOf(h.spec.id, 0) as Item[];
@@ -57,7 +57,7 @@ describe('结论同时落一条 item（room_entries 降级的前提）', () => {
     });
 
     it('同一轮重复发布不会积出两条（id 由 turnId + botId 决定，天然幂等）', async () => {
-        const h = makeChat({ reply: () => '只该有一条' });
+        const h = await makeChat({ reply: () => '只该有一条' });
         await h.chat.say({ text: '第一次', author: HUMAN });
 
         const items = h.store.itemsOf(h.spec.id, 0) as Item[];

@@ -11,7 +11,7 @@ import { openTestStore } from './test-store';
 const CHAT = 'task-cost';
 
 describe('turn_settlements.cost', () => {
-    it('saveSettlement 落金额，turnSettlements 原样读回', () => {
+    it('saveSettlement 落金额，turnSettlements 原样读回', async () => {
         const store = openTestStore(':memory:');
         store.saveSettlement(CHAT, {
             botId: 'bot-1',
@@ -27,7 +27,7 @@ describe('turn_settlements.cost', () => {
         expect(fact?.usage).toEqual({ inputTokens: 1000, outputTokens: 100, cacheReadTokens: 800 });
     });
 
-    it('计价快照一起落：模型 / 价目 / 峰谷倍率都能读回来（解释旧账的依据）', () => {
+    it('计价快照一起落：模型 / 价目 / 峰谷倍率都能读回来（解释旧账的依据）', async () => {
         const store = openTestStore(':memory:');
         const pricing = {
             providerId: 'deepseek',
@@ -48,7 +48,7 @@ describe('turn_settlements.cost', () => {
         expect(store.turnSettlements(CHAT)[0]?.pricing).toEqual(pricing);
     });
 
-    it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', () => {
+    it('没金额（模型无价目）⇒ 读回来是缺席，不是 0', async () => {
         const store = openTestStore(':memory:');
         store.saveSettlement(CHAT, {
             botId: 'bot-1',
@@ -61,7 +61,7 @@ describe('turn_settlements.cost', () => {
         expect(fact?.cost).toBeUndefined();
     });
 
-    it('同一轮重收（续跑后再收一次）后写的金额覆盖前一次', () => {
+    it('同一轮重收（续跑后再收一次）后写的金额覆盖前一次', async () => {
         const store = openTestStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-1', turn: 1, endedAt: 1 };
         store.saveSettlement(CHAT, { ...base, cost: 0.1 });
@@ -75,7 +75,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
     // 报错 / 被中断的轮次两样都没有 → 模型名跟着丢。实测一次工作流 98 个请求，
     // `usage/cost/pricing` 全 NULL，一个模型名都查不到，只能去 grep 进程日志 ——
     // 而用户刚踩过「换模型没生效」，正是最需要对账的时候。
-    it('没有 usage（报错轮）也照样记下模型名', () => {
+    it('没有 usage（报错轮）也照样记下模型名', async () => {
         const store = openTestStore(':memory:');
         store.saveSettlement(CHAT, {
             botId: 'bot-1',
@@ -92,7 +92,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
         expect(fact?.pricing).toBeUndefined();
     });
 
-    it('老数据没有模型名 → 读回来是 undefined（不是空串，也不拿默认模型顶替）', () => {
+    it('老数据没有模型名 → 读回来是 undefined（不是空串，也不拿默认模型顶替）', async () => {
         const store = openTestStore(':memory:');
         store.saveSettlement(CHAT, {
             botId: 'bot-1',
@@ -105,7 +105,7 @@ describe('turn_settlements.model_key —— 每轮实际用的模型（2026-12-0
         expect(fact?.modelKey).toBeUndefined();
     });
 
-    it('同一轮被收尾两次：后一次没带模型名，不能把已知值抹掉', () => {
+    it('同一轮被收尾两次：后一次没带模型名，不能把已知值抹掉', async () => {
         const store = openTestStore(':memory:');
         const base = { botId: 'bot-1', turnId: 'turn-x', turn: 3, endedAt: 1_700_000_003_000 };
         store.saveSettlement(CHAT, { ...base, modelKey: 'gh@commandcode/deepseek/deepseek-v4.1-flash' });

@@ -35,17 +35,17 @@ function toolPair(id: string, chars: number): ModelMessage[] {
 }
 
 describe('guardMessages', () => {
-    it('没超水位 ⇒ null（不改任何字节）', () => {
+    it('没超水位 ⇒ null（不改任何字节）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '你好' }, ...toolPair('t1', 4_000)];
         expect(guardMessages(messages, { windowTokens: 1_000_000 })).toBeNull();
     });
 
-    it('窗口未知 ⇒ null（不猜窗口）', () => {
+    it('窗口未知 ⇒ null（不猜窗口）', async () => {
         const messages = toolPair('t1', 400_000);
         expect(guardMessages(messages, { windowTokens: 0 })).toBeNull();
     });
 
-    it('超水位 ⇒ 只折工具输出，toolCallId 与消息条数不变', () => {
+    it('超水位 ⇒ 只折工具输出，toolCallId 与消息条数不变', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 400_000)];
         const guard = guardMessages(messages, { windowTokens: 100_000 });
         expect(guard).not.toBeNull();
@@ -64,7 +64,7 @@ describe('guardMessages', () => {
         expect(original.content[0]!.output.value).toHaveLength(400_000);
     });
 
-    it('越早的工具输出越先被折（后面的步骤还在用最近的）', () => {
+    it('越早的工具输出越先被折（后面的步骤还在用最近的）', async () => {
         const messages: ModelMessage[] = [...toolPair('t1', 300_000), ...toolPair('t2', 300_000)];
         const guard = guardMessages(messages, { windowTokens: 100_000 });
         expect(guard).not.toBeNull();
@@ -72,7 +72,7 @@ describe('guardMessages', () => {
         expect(first.output.value).toContain('已折叠');
     });
 
-    it('system + tools 也算进水位（diy1 预检的三段之和）', () => {
+    it('system + tools 也算进水位（diy1 预检的三段之和）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 20_000)];
         // 只看 messages 时在线下（2 万字符 ≈ 5k token，窗口 10 万的触发线是 8.4 万）
         expect(guardMessages(messages, { windowTokens: 100_000 })).toBeNull();
@@ -80,7 +80,7 @@ describe('guardMessages', () => {
         expect(guardMessages(messages, { windowTokens: 100_000, fixedTokens: 80_000 })).not.toBeNull();
     });
 
-    it('小输出不折（折了只是噪音）', () => {
+    it('小输出不折（折了只是噪音）', async () => {
         const messages: ModelMessage[] = [
             { role: 'user', content: '开始' },
             ...toolPair('t1', 300),
@@ -90,7 +90,7 @@ describe('guardMessages', () => {
         expect(guardMessages(messages, { windowTokens: 10 })).toBeNull();
     });
 
-    it('估算口径与压缩判据同源（CJK 1 字 1 token）', () => {
+    it('估算口径与压缩判据同源（CJK 1 字 1 token）', async () => {
         expect(estimateMessagesTokens([{ role: 'user', content: '中文中文' }])).toBeGreaterThanOrEqual(4);
     });
 
@@ -100,7 +100,7 @@ describe('guardMessages', () => {
      * 2026-12-07 那次 1.38M token 超窗就是死在这里：水位量到了 4MB，但只认 text 型，
      * 一条都折不动 ⇒ 返回 null ⇒ 原样发 ⇒ 上游 400。
      */
-    it('content 型的文本块也折，tool-result 结构保留', () => {
+    it('content 型的文本块也折，tool-result 结构保留', async () => {
         const messages: ModelMessage[] = [
             { role: 'user', content: '开始' },
             {
@@ -126,7 +126,7 @@ describe('guardMessages', () => {
         expect(output.value[0]!.text).toContain('已折叠');
     });
 
-    it('超线但一条都折不动 ⇒ result 为 null，但诊断说得出「量到了」「没东西可折」', () => {
+    it('超线但一条都折不动 ⇒ result 为 null，但诊断说得出「量到了」「没东西可折」', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: big(400_000) }];
         const { result, diagnosis } = watermarkOf(messages, { windowTokens: 100_000 });
         expect(result).toBeNull();
@@ -134,13 +134,13 @@ describe('guardMessages', () => {
         expect(diagnosis.foldableChars).toBe(0);
     });
 
-    it('诊断与折叠同口径（折得动时 foldableChars > 0）', () => {
+    it('诊断与折叠同口径（折得动时 foldableChars > 0）', async () => {
         const messages: ModelMessage[] = [{ role: 'user', content: '开始' }, ...toolPair('t1', 400_000)];
         expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).foldableChars).toBe(400_000);
         expect(diagnoseWatermark(messages, { windowTokens: 100_000 }).trigger).toBe(84_000);
     });
 
-    it('content 型里只有媒体块（没有长文本）⇒ 不假装折了', () => {
+    it('content 型里只有媒体块（没有长文本）⇒ 不假装折了', async () => {
         const messages: ModelMessage[] = [
             { role: 'user', content: '开始' },
             {

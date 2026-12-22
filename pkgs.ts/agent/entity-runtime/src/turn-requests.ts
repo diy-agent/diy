@@ -3,7 +3,7 @@
 // 表是每模型请求一条账（117 建 + 119 补 duration/status/finish_reason）；执行视图的
 // 「模型请求」行以这里的行作骨架 / 指标主源（花费统计不依赖 trace），trace span 只补
 // 增量 / 正文构成等重详情。历史轮次（117 前）没有行，调用方按空数组回退 span。
-import type { DatabaseSync } from 'node:sqlite';
+import type { DbReader } from '@diy-agent/sqlite';
 
 export interface TurnRequestRow {
     readonly id: number;
@@ -32,7 +32,7 @@ export interface TurnRequestsQuery {
 }
 
 /** 读某个 chat 最近的模型请求行（按发生顺序 = id 升序返回） */
-export function readTurnRequests(db: DatabaseSync, query: TurnRequestsQuery): TurnRequestRow[] {
+export function readTurnRequests(db: DbReader, query: TurnRequestsQuery): TurnRequestRow[] {
     const requested = query.limit ?? 500;
     const limit = Number.isFinite(requested) ? Math.max(1, Math.min(Math.floor(requested), 2000)) : 500;
     const rows = db

@@ -32,6 +32,7 @@
         "test": "vitest run"
     },
     "dependencies": {
+        "@diy-agent/sqlite": "*",
         "@diy-agent/attachment": "*",
         "@diy-agent/compaction": "*",
         "@diy-agent/context": "*",

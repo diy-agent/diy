@@ -63,7 +63,7 @@ function setup(taskId = 't1') {
 }
 
 describe('batch 工具', () => {
-    it('没有 accept / start 动作：验收是人点的，开始也不是手工动作（状态派生）', () => {
+    it('没有 accept / start 动作：验收是人点的，开始也不是手工动作（状态派生）', async () => {
         const { tools } = setup();
         const batch = toolOf(tools, 'batch') as unknown as {
             inputSchema: { shape: { action: { options: string[] } } };

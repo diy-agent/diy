@@ -21,7 +21,7 @@ import {
     readdirSync,
     statSync,
 } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { openDb } from '@diy-agent/sqlite';
 import { basename, dirname, join } from 'node:path';
 
 import {
@@ -136,7 +136,7 @@ function verifySessions(store: ReturnType<typeof openStore>, dataRoot: string): 
 function vacuum(dbPath: string): { before: number; after: number } | undefined {
     // sync-io-ok: 同上（VACUUM 前后量体积）
     const before = statSync(dbPath).size;
-    const db = new DatabaseSync(dbPath);
+    const db = openDb(dbPath);
     try {
         const pageSize = Number((db.prepare('PRAGMA page_size').get() as { page_size: number }).page_size);
         const free = Number((db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count);

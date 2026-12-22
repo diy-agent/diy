@@ -22,12 +22,12 @@ afterEach(() => {
 });
 
 describe('模型接入只看目录', () => {
-    it('modelHome = model.yaml 所在目录（目录包按目录读三个文件）', () => {
+    it('modelHome = model.yaml 所在目录（目录包按目录读三个文件）', async () => {
         expect(modelConfigPath()).toBe(modelHomeDir.configPath);
         expect(modelHome()).toBe(modelHomeDir.home);
     });
 
-    it('按 account@provider/model 建出模型，端点取自目录 spec', () => {
+    it('按 account@provider/model 建出模型，端点取自目录 spec', async () => {
         const model = modelOf('main@acme/fast', { providerStrategies: testProviderStrategies }) as unknown as {
             modelId?: string;
             provider?: string;
@@ -37,19 +37,19 @@ describe('模型接入只看目录', () => {
         expect(model.provider).toContain('acme');
     });
 
-    it('目录里没有这个模型 ⇒ 报错并指出数据根', () => {
+    it('目录里没有这个模型 ⇒ 报错并指出数据根', async () => {
         expect(() => modelOf('main@acme/nope', { providerStrategies: testProviderStrategies })).toThrow(
             /模型目录里没有 acme\/nope/,
         );
     });
 
-    it('目录里没有这个 provider ⇒ 同样是这条错（不是偷偷用别人的端点）', () => {
+    it('目录里没有这个 provider ⇒ 同样是这条错（不是偷偷用别人的端点）', async () => {
         expect(() => modelOf('main@ghost/fast', { providerStrategies: testProviderStrategies })).toThrow(
             /模型目录里没有 ghost\/fast/,
         );
     });
 
-    it('模型在目录里但被 filter.exclude 关了 ⇒ 说「未启用、禁止使用」，不是「目录里没有」', () => {
+    it('模型在目录里但被 filter.exclude 关了 ⇒ 说「未启用、禁止使用」，不是「目录里没有」', async () => {
         modelHomeDir.restore();
         modelHomeDir = useModelHome({
             modelYaml: `defaultModel: main@acme/fast
@@ -83,7 +83,7 @@ customProviders:
         }
     });
 
-    it('不在 filter.include 白名单里 ⇒ 同样是「未启用」（原因不同）', () => {
+    it('不在 filter.include 白名单里 ⇒ 同样是「未启用」（原因不同）', async () => {
         modelHomeDir.restore();
         modelHomeDir = useModelHome({
             modelYaml: `defaultModel: main@acme/fast
@@ -103,13 +103,13 @@ customProviders:
         );
     });
 
-    it('provider 有、账号没有 ⇒ 报错并带数据根（不静默退回第一个账号）', () => {
+    it('provider 有、账号没有 ⇒ 报错并带数据根（不静默退回第一个账号）', async () => {
         expect(() => modelOf('nobody@acme/fast', { providerStrategies: testProviderStrategies })).toThrow(
             /取不到 acme\/nobody 的 key/,
         );
     });
 
-    it('空 key = 用目录的 defaultModel（房间没选过模型也发得出去）', () => {
+    it('空 key = 用目录的 defaultModel（房间没选过模型也发得出去）', async () => {
         // 行里只存「人选过的」，没选过就是空串 —— 缺省在发送时现算。这条锁的是
         // 「配置后补能自愈」：先建房间（当时没配置）→ 后来配上 model.yaml → 不用改行。
         expect(defaultModelKeyOf()).toBe('main@acme/fast');
@@ -117,7 +117,7 @@ customProviders:
         expect(model.modelId).toBe('fast');
     });
 
-    it('空 key 且目录没有 defaultModel ⇒ 报错并指出数据根（不拿空 key 去发）', () => {
+    it('空 key 且目录没有 defaultModel ⇒ 报错并指出数据根（不拿空 key 去发）', async () => {
         modelHomeDir.restore();
         modelHomeDir = useModelHome({ modelYaml: 'customProviders: {}\n' });
         expect(defaultModelKeyOf()).toBeUndefined();
@@ -125,7 +125,7 @@ customProviders:
         expect(() => modelOf('', { providerStrategies: testProviderStrategies })).toThrow(/model\.yaml/);
     });
 
-    it('会话 id 只影响请求头，不影响解析（不给也不炸）', () => {
+    it('会话 id 只影响请求头，不影响解析（不给也不炸）', async () => {
         const withoutSession = modelOf('main@acme/fast', { providerStrategies: testProviderStrategies }) as unknown as {
             modelId?: string;
         };

@@ -40,9 +40,9 @@ describe('resumeNotice', () => {
 });
 
 describe('recoverTargets：只认领「上次重启断掉的」那些房间（#119）', () => {
-    it('只对清单里的 chatId 取 actor（清单外的不建 actor）；取到的都被列上', () => {
+    it('只对清单里的 chatId 取 actor（清单外的不建 actor）；取到的都被列上', async () => {
         const asked: string[] = [];
-        const entries = recoverTargets({ 'chat-a': 2, 'chat-b': 1 }, (chatId) => {
+        const entries = await recoverTargets({ 'chat-a': 2, 'chat-b': 1 }, (chatId) => {
             asked.push(chatId);
             return { recover: async () => {} };
         });
@@ -50,8 +50,8 @@ describe('recoverTargets：只认领「上次重启断掉的」那些房间（#1
         expect(entries.map(([id]) => id).sort()).toEqual(['chat-a', 'chat-b']);
     });
 
-    it('actor 取不到（房间已删）的跳过，不炸也不占名单', () => {
-        const entries = recoverTargets({ gone: 1, alive: 1 }, (chatId) =>
+    it('actor 取不到（房间已删）的跳过，不炸也不占名单', async () => {
+        const entries = await recoverTargets({ gone: 1, alive: 1 }, (chatId) =>
             chatId === 'alive' ? { recover: async () => {} } : undefined,
         );
         expect(entries.map(([id]) => id)).toEqual(['alive']);
@@ -60,7 +60,7 @@ describe('recoverTargets：只认领「上次重启断掉的」那些房间（#1
     it('认领到的房间真会跑 recover（接上 recoverAll 那条道）', async () => {
         const ran: string[] = [];
         await recoverAll(
-            recoverTargets({ 'chat-a': 1 }, () => ({
+            await recoverTargets({ 'chat-a': 1 }, () => ({
                 recover: async () => {
                     ran.push('chat-a');
                 },

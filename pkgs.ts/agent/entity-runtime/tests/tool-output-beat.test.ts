@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { throttleToolOutput } from '../../chat-tools/src/index';
 
 describe('throttleToolOutput', () => {
-    it('同一个工具调用：1s 内只放一次，过了窗口再放', () => {
+    it('同一个工具调用：1s 内只放一次，过了窗口再放', async () => {
         let now = 1_000;
         const got: string[] = [];
         const beat = throttleToolOutput((info) => got.push(info.toolCallId ?? '?'), () => now, 1_000);
@@ -23,7 +23,7 @@ describe('throttleToolOutput', () => {
         expect(got).toEqual(['call-A', 'call-A']);
     });
 
-    it('不同 toolCallId 各算各的（同名工具并发不互相吃掉心跳）', () => {
+    it('不同 toolCallId 各算各的（同名工具并发不互相吃掉心跳）', async () => {
         let now = 1_000;
         const got: string[] = [];
         const beat = throttleToolOutput((info) => got.push(info.toolCallId ?? '?'), () => now);

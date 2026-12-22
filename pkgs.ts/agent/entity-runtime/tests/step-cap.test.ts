@@ -97,7 +97,7 @@ async function runWith(replies: Array<() => LanguageModelV3StreamResult>, maxSte
 }
 
 describe('runAgent：步数刹车', () => {
-    it('缺省上限是 200（与 diy1 同值，不是「不限」）', () => {
+    it('缺省上限是 200（与 diy1 同值，不是「不限」）', async () => {
         expect(DEFAULT_MAX_STEPS).toBe(200);
     });
 

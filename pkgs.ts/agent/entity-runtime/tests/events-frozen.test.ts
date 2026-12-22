@@ -22,7 +22,7 @@ const countOf = (store: ReturnType<typeof openTestStore>, table: string): number
     (store.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
 describe('事件流停写（u254）', () => {
-    it('日志 / 投递失败都落各自的表，events 一行不长', () => {
+    it('日志 / 投递失败都落各自的表，events 一行不长', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
 
@@ -43,7 +43,7 @@ describe('事件流停写（u254）', () => {
         expect(eventsRowCount(store)).toBe(0);
     });
 
-    it('删房间会连带清掉日志（没有级联可依赖，得逐张点名）', () => {
+    it('删房间会连带清掉日志（没有级联可依赖，得逐张点名）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(chat);
         store.appendJournal(chat.id, { kind: 'progress', text: 'x' });

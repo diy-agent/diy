@@ -42,7 +42,7 @@ function executeOf(tool: ReturnType<typeof readImageTool>) {
 }
 
 describe('read_image', () => {
-    it('question 必填（空串在 schema 层就挡掉）', () => {
+    it('question 必填（空串在 schema 层就挡掉）', async () => {
         const tool = readImageTool({
             pricing: testPricing,
             providerStrategies: testProviderStrategies,

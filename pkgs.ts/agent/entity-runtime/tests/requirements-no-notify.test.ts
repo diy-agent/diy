@@ -71,7 +71,7 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
 
-        const h = makeChat({
+        const h = await makeChat({
             realAgent: true,
             spec: taskChat(),
             store,
@@ -92,8 +92,8 @@ describe('账本 / 日志不投递进会话窗口（##236）', () => {
         });
 
         await h.chat.say({ text: '按你思考的去做吧', author: HUMAN });
-        await waitFor(() => h.runs.length > 0, 5000);
-        await waitFor(() => !h.chat.busy(), 5000);
+        await waitFor(async () => h.runs.length > 0, 5000);
+        await waitFor(async () => !h.chat.busy(), 5000);
 
         // 真源都在：账本一条、日志一条
         expect(store.listRequirements('chat:1')).toHaveLength(1);
