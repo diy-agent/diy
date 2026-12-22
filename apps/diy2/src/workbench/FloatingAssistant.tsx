@@ -84,6 +84,7 @@ export function FloatingAssistant({
     const rootRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(null);
     const resizeRef = useRef<{ startX: number; startY: number; x: number; y: number; w: number; h: number } | null>(null);
+    const leftResizeRef = useRef<{ startX: number; right: number; x: number; y: number; w: number; h: number } | null>(null);
     const suppressClickRef = useRef(false);
     const endDragRef = useRef<(() => void) | null>(null);
 
@@ -170,7 +171,9 @@ export function FloatingAssistant({
         window.addEventListener('pointercancel', finish);
     };
 
-    // 调大小（拖右下角）：pointer capture 在把手上，move/up 走把手的事件
+    // 调大小（拖右下角）：pointer capture 在把手上，move/up 走把手的事件。
+    // 贴右边 / 贴底时那块已经顶到视口边，再往右（下）没有余量（默认停靠右边时只有 16px）：
+    // 改成**右边（下边）钉住、往左（上）长** —— 否则「宽度可调」在停靠态等于只能加 16px。
     const beginResize = (event: React.PointerEvent<HTMLElement>): void => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -199,14 +202,68 @@ export function FloatingAssistant({
         if (r === null) return;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
-        const w = Math.max(ASSIST_MIN_W, Math.min(r.w + (event.clientX - r.startX), vw - r.x));
-        const h = Math.max(ASSIST_MIN_H, Math.min(r.h + (event.clientY - r.startY), vh - r.y));
-        setLayout({ x: r.x, y: r.y, w, h });
+        const right = r.x + r.w;
+        const bottom = r.y + r.h;
+        const dockRight = right >= vw - 1;
+        const dockBottom = bottom >= vh - 1;
+        const wantW = r.w + (event.clientX - r.startX);
+        const wantH = r.h + (event.clientY - r.startY);
+        const w = Math.round(Math.max(ASSIST_MIN_W, Math.min(wantW, dockRight ? right : vw - r.x)));
+        const h = Math.round(Math.max(ASSIST_MIN_H, Math.min(wantH, dockBottom ? bottom : vh - r.y)));
+        setLayout({
+            x: dockRight ? Math.max(0, right - w) : r.x,
+            y: dockBottom ? Math.max(0, bottom - h) : r.y,
+            w,
+            h,
+        });
     };
 
     const endResize = (event: React.PointerEvent<HTMLElement>): void => {
         if (resizeRef.current === null) return;
         resizeRef.current = null;
+        setResizing(false);
+        try {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        } catch {
+            /* 已释放 */
+        }
+    };
+
+    // 调宽度（拖左边缘）：停靠在右边时右下角已顶到视口边，往左拖才是直觉的「拉宽」
+    const beginResizeLeft = (event: React.PointerEvent<HTMLElement>): void => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const el = rootRef.current;
+        if (el === null) return;
+        const rect = el.getBoundingClientRect();
+        leftResizeRef.current = {
+            startX: event.clientX,
+            right: rect.right,
+            x: rect.left,
+            y: rect.top,
+            w: rect.width,
+            h: rect.height,
+        };
+        try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+            /* 已释放 */
+        }
+        setResizing(true);
+    };
+
+    const moveResizeLeft = (event: React.PointerEvent<HTMLElement>): void => {
+        const r = leftResizeRef.current;
+        if (r === null) return;
+        const wantW = r.w - (event.clientX - r.startX);
+        const w = Math.round(Math.max(ASSIST_MIN_W, Math.min(wantW, r.right)));
+        setLayout({ x: Math.max(0, r.right - w), y: r.y, w, h: r.h });
+    };
+
+    const endResizeLeft = (event: React.PointerEvent<HTMLElement>): void => {
+        if (leftResizeRef.current === null) return;
+        leftResizeRef.current = null;
         setResizing(false);
         try {
             event.currentTarget.releasePointerCapture(event.pointerId);
@@ -305,6 +362,18 @@ export function FloatingAssistant({
                     <div className="p-3 text-sm text-muted-foreground">{reason ?? '模型不可用'}</div>
                 )}
             </div>
+            {/* 左边缘：拖动调宽度（贴右停靠时右下角已到视口边，向左拖才是拉宽） */}
+            <div
+                data-no-drag
+                role="separator"
+                aria-label="拖动调整悬浮窗宽度"
+                title="拖动调整宽度"
+                className="absolute top-9 bottom-4 left-0 z-10 w-1.5 cursor-ew-resize"
+                onPointerDown={beginResizeLeft}
+                onPointerMove={moveResizeLeft}
+                onPointerUp={endResizeLeft}
+                onPointerCancel={endResizeLeft}
+            />
             {/* 右下角：拖动调宽高（含最小尺寸，夹在视口内） */}
             <div
                 data-no-drag
