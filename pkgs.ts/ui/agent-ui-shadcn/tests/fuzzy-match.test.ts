@@ -4,7 +4,14 @@
 // 拼音（全拼 / 首字母 / 混合 / 带空格）能命中、按描述能搜、无关查询不给噪音。
 import { describe, expect, it } from 'vitest';
 
-import { pinyinVariantsOf, searchSkills, skillQueryOf } from '../src/chat-view/fuzzy-match';
+import {
+    displayNameRanges,
+    pinyinVariantsOf,
+    searchSkillHits,
+    searchSkills,
+    skillQueryOf,
+    type MatchRange,
+} from '../src/chat-view/fuzzy-match';
 import type { ChatSkill } from '../src/chat-view/shared';
 
 const craft = (name: string, desc: string): ChatSkill => ({
@@ -49,6 +56,48 @@ describe('searchSkills', () => {
     it('按描述也能搜（用户记得的是用途，不是 kebab 名）', () => {
         expect(names(searchSkills(skills, '理解需求'))[0]).toBe('挖需求');
         expect(names(searchSkills(skills, '重启后验证'))[0]).toBe('diy-ship');
+    });
+});
+
+const marked = (text: string, ranges: readonly MatchRange[]): string =>
+    ranges.map(([start, end]) => text.slice(start, end + 1)).join('|');
+
+describe('searchSkillHits（u87 搜索词高亮）', () => {
+    it('名字命中：nameRanges 指向原文里的命中片段', () => {
+        const hit = searchSkillHits(skills, 'skill diy spike')[0]!;
+        expect(hit.skill.name).toBe('diy-spike');
+        expect(marked(hit.skill.name, hit.nameRanges)).toContain('diy');
+        expect(marked(hit.skill.name, hit.nameRanges)).toContain('spike');
+        expect(hit.descRanges).toEqual([]);
+    });
+
+    it('中文名命中：nameRanges 指回中文原字符', () => {
+        const hit = searchSkillHits(skills, '挖')[0]!;
+        expect(hit.skill.name).toBe('挖需求');
+        expect(marked(hit.skill.name, hit.nameRanges)).toContain('挖');
+    });
+
+    it('拼音命中：pinyinHit=true，displayNameRanges 整名高亮', () => {
+        const hit = searchSkillHits(skills, 'waxuqiu')[0]!;
+        expect(hit.skill.name).toBe('挖需求');
+        expect(hit.pinyinHit).toBe(true);
+        expect(displayNameRanges(hit)).toEqual([[0, 2]]);
+    });
+
+    it('描述命中：descRanges 指向 desc 原文', () => {
+        const hit = searchSkillHits(skills, '理解需求')[0]!;
+        expect(hit.skill.name).toBe('挖需求');
+        expect(marked(hit.skill.desc, hit.descRanges)).toContain('理解需求');
+    });
+
+    it('空查询：列全部、无高亮区间', () => {
+        const hits = searchSkillHits(skills, '');
+        expect(hits).toHaveLength(3);
+        for (const hit of hits) {
+            expect(hit.nameRanges).toEqual([]);
+            expect(hit.descRanges).toEqual([]);
+            expect(hit.pinyinHit).toBe(false);
+        }
     });
 });
 

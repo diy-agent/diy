@@ -29,7 +29,7 @@ import {
 import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '../attachments';
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
-import { searchSkills } from './fuzzy-match';
+import { displayNameRanges, searchSkillHits, searchSkills, type MatchRange } from './fuzzy-match';
 import { hoverCandidateOf } from './mention-hover';
 import { slashTriggerOf } from '../slash-trigger';
 
@@ -47,6 +47,39 @@ function hoverStatusTextOf(candidate: MentionCandidate): string {
     if (candidate.kind === 'requirement') return `需求 · ${REQUIREMENT_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     if (candidate.kind === 'batch') return `批 · ${BATCH_STATUS_TEXT[candidate.status ?? ''] ?? '未开始'}`;
     return candidate.status === 'closed' ? 'closed' : 'open';
+}
+
+/**
+ * 搜索词高亮（u87）：把命中区间渲染成 <mark>。
+ * ranges 是闭区间、已排序合并（fuzzy-match.ts 保证）。
+ */
+export function HighlightedText({
+    text,
+    ranges,
+}: {
+    text: string;
+    ranges: readonly MatchRange[];
+}): React.JSX.Element {
+    if (ranges.length === 0 || text === '') return <>{text}</>;
+    const parts: React.ReactNode[] = [];
+    let cursor = 0;
+    for (const [start, end] of ranges) {
+        const from = Math.max(cursor, Math.min(start, text.length));
+        const to = Math.min(end, text.length - 1);
+        if (to < from) continue;
+        if (from > cursor) parts.push(text.slice(cursor, from));
+        parts.push(
+            <mark
+                key={`${String(from)}-${String(to)}`}
+                className="rounded-sm bg-primary/30 text-foreground"
+            >
+                {text.slice(from, to + 1)}
+            </mark>,
+        );
+        cursor = to + 1;
+    }
+    if (cursor < text.length) parts.push(text.slice(cursor));
+    return <>{parts}</>;
 }
 
 /** 技能命令（与服务端展开同一串） */
@@ -351,36 +384,24 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
          * 用户记得的是「那个查日志的技能」、或拼音、或打错一个字母也能命中。
          */
         // `/loop:` 命令候选已随「loop 是状态不是指令」的实验移除（切模式走底栏 modeChip，由宿主注入）
-        return searchSkills(skills, slashQuery).map((skill) => ({
-            value: skillCommand(skill.name),
-            label: `/skill:${skill.name}`,
-            hint: skill.desc,
+        return searchSkillHits(skills, slashQuery).map((hit) => ({
+            value: skillCommand(hit.skill.name),
+            hint: hit.skill.desc,
             kind: 'skill' as const,
             // 挂着原行：选中项要在右侧详情区显示（名字 / 来源 / 完整 desc / 路径）
-            skill,
+            skill: hit.skill,
+            // u87 搜索词高亮：命中区间指向 name / desc 原文
+            nameRanges: displayNameRanges(hit),
+            descRanges: hit.descRanges,
         }));
     }, [slashQuery, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     const slashListRef = React.useRef<HTMLUListElement | null>(null);
     /**
-     * slash 半屏弹层（u84）：fixed 贴着输入区上沿 + 横向铺满整个视口。
-     * bottom 是量出来的（输入区上沿到视口底的距离）—— 高度固定 50vh，
-     * 不靠父级定位上下文（那个 relative 只包住输入区，宽不是整屏）。
+     * slash 弹层（u86）：占满上半屏 —— 从视口顶到 50vh、横向铺满整个视口。
+     * fixed 相对视口定位（不靠父级的 relative 上下文，那层只包住输入区、宽不是整屏）。
      */
-    const slashAnchorRef = React.useRef<HTMLDivElement | null>(null);
     const slashOpen = !menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
-    const [slashBottom, setSlashBottom] = React.useState(0);
-    React.useLayoutEffect(() => {
-        if (!slashOpen) return;
-        const measure = (): void => {
-            const anchor = slashAnchorRef.current;
-            if (anchor === null) return;
-            setSlashBottom(Math.max(0, window.innerHeight - anchor.getBoundingClientRect().top + 4));
-        };
-        measure();
-        window.addEventListener('resize', measure);
-        return () => window.removeEventListener('resize', measure);
-    }, [slashOpen]);
     /**
      * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
      *
@@ -691,7 +712,6 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 <div className="pb-1 text-xs text-destructive">{attachments.error}</div>
             )}
             <div
-                ref={slashAnchorRef}
                 className="relative"
                 onMouseOver={onComposerMouseOver}
                 onMouseOut={onComposerMouseOut}
@@ -744,13 +764,12 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     />
                 )}
                 {slashOpen && (
-                    /* u84：半屏弹层 —— 贴着输入区上沿、横向铺满整个视口；左右分栏：左列表 / 右详情 */
+                    /* u86：占满上半屏 —— 从视口顶到 50vh、横向铺满；左右分栏：左列表 / 右详情 */
                     <div
                         data-slash-sheet
                         role="dialog"
                         aria-label="slash 命令"
-                        className="fixed inset-x-0 z-50 border-t border-border bg-popover shadow-lg"
-                        style={{ bottom: `${String(slashBottom)}px`, height: '50vh' }}
+                        className="fixed inset-x-0 top-0 z-50 h-1/2 border-b border-border bg-popover shadow-lg"
                     >
                         <div className="flex h-full min-h-0">
                             <div className="w-80 shrink-0 overflow-y-auto border-r border-border py-1">
@@ -773,9 +792,18 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                                                         : 'hover:bg-muted/60'
                                                 }`}
                                             >
-                                                <span className="shrink-0 font-mono">{item.label}</span>
+                                                <span className="shrink-0 font-mono">
+                                                    /skill:
+                                                    <HighlightedText
+                                                        text={item.skill.name}
+                                                        ranges={item.nameRanges}
+                                                    />
+                                                </span>
                                                 <span className="min-w-0 truncate text-muted-foreground">
-                                                    {item.hint}
+                                                    <HighlightedText
+                                                        text={item.hint}
+                                                        ranges={item.descRanges}
+                                                    />
                                                 </span>
                                             </button>
                                         </li>
@@ -925,8 +953,9 @@ export function PlusMenu({
     const [stage, setStage] = React.useState<'main' | 'skills'>('main');
     /** 技能那一屏的过滤词（技能动辄几十个，不给人一个输入框就只能滚） */
     const [skillQuery, setSkillQuery] = React.useState('');
-    const skillMatches = React.useMemo(
-        () => searchSkills(skills, skillQuery),
+    // 搜索结果带命中区间（u87：过滤框的查询词在名字 / 描述里高亮）
+    const skillHits = React.useMemo(
+        () => searchSkillHits(skills, skillQuery),
         [skills, skillQuery],
     );
     /*
@@ -936,7 +965,7 @@ export function PlusMenu({
      * `hovered` 由鼠标悬停给；没有悬停时就用过滤后的第一条 —— 卡片永远有东西可看。
      */
     const [hovered, setHovered] = React.useState<ChatSkill | null>(null);
-    const detail = hovered ?? skillMatches[0] ?? null;
+    const detail = hovered ?? skillHits[0]?.skill ?? null;
 
     return (
         /* 不在这里开 `relative`：菜单要跟输入框**同宽**（2026-12-12 用户），
@@ -1002,34 +1031,47 @@ export function PlusMenu({
                             />
                             {/* 横竖都能滚：行**不折行**（一折就把每行撑成两行，列表变一坨） */}
                             <div className="max-h-64 overflow-auto">
-                                {skillMatches.length === 0 ? (
+                                {skillHits.length === 0 ? (
                                     <div className="px-2 py-1.5 text-xs text-muted-foreground">
                                         {skills.length === 0 ? '这个目录下没有技能' : '没有匹配的技能'}
                                     </div>
                                 ) : (
-                                    skillMatches.map((skill) => (
-                                        <button
-                                            key={skill.name}
-                                            type="button"
-                                            // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
-                                            onClick={() => {
-                                                onInsert(skillCommand(skill.name));
-                                                setOpen(false);
-                                            }}
-                                            title={`${skill.path}\n（${skill.source}）`}
-                                            onMouseEnter={() => setHovered(skill)}
-                                            onFocus={() => setHovered(skill)}
-                                            className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
-                                        >
-                                            <span className="font-mono">{skill.name}</span>
-                                            {skill.desc !== '' && (
-                                                <span className="text-xs text-muted-foreground">{skill.desc}</span>
-                                            )}
-                                            <span className="shrink-0 text-xs text-muted-foreground">
-                                                {skill.source}
-                                            </span>
-                                        </button>
-                                    ))
+                                    skillHits.map((hit) => {
+                                        const skill = hit.skill;
+                                        return (
+                                            <button
+                                                key={skill.name}
+                                                type="button"
+                                                // 插进去的是 `/skill:<名> `：与服务端认的命令完全同一串
+                                                onClick={() => {
+                                                    onInsert(skillCommand(skill.name));
+                                                    setOpen(false);
+                                                }}
+                                                title={`${skill.path}\n（${skill.source}）`}
+                                                onMouseEnter={() => setHovered(skill)}
+                                                onFocus={() => setHovered(skill)}
+                                                className="flex w-max min-w-full items-baseline gap-2 whitespace-nowrap rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted/60"
+                                            >
+                                                <span className="font-mono">
+                                                    <HighlightedText
+                                                        text={skill.name}
+                                                        ranges={displayNameRanges(hit)}
+                                                    />
+                                                </span>
+                                                {skill.desc !== '' && (
+                                                    <span className="text-xs text-muted-foreground">
+                                                        <HighlightedText
+                                                            text={skill.desc}
+                                                            ranges={hit.descRanges}
+                                                        />
+                                                    </span>
+                                                )}
+                                                <span className="shrink-0 text-xs text-muted-foreground">
+                                                    {skill.source}
+                                                </span>
+                                            </button>
+                                        );
+                                    })
                                 )}
                             </div>
                             {/* 详情在**列表下方**（2026-12-12 用户：list 放上面、detail 放下面） */}
