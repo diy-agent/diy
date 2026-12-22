@@ -60,8 +60,14 @@ export function App({
     onOpenCompactSettings,
     view,
     surface = 'default',
+    emptyPrompt,
+    placeholder,
 }: {
     sidebar?: boolean;
+    /** 空对话提示（各 app 可传；缺省 agent-ui-shadcn 的 DEFAULT_EMPTY_PROMPT） */
+    emptyPrompt?: React.ReactNode;
+    /** 输入框占位（各 app 可传；缺省 Diy2ChatView 的默认文案） */
+    placeholder?: string;
     /**
      * 聊天面用哪一套（批 18 / u56 阶段 1f）：
      *   · `default` = 现有 `Surface`（ShadcnSurface 自家渲染；格式完整，默认走它）；
@@ -214,6 +220,8 @@ export function App({
                                 <div className="flex min-h-0 flex-1 flex-col">
                                     <Diy2AgentSurface
                                         chatId={chat.id}
+                                        {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
+                                        {...(placeholder === undefined ? {} : { placeholder })}
                                         {...(bar === 'self'
                                             ? {
                                                   views: [
@@ -233,6 +241,8 @@ export function App({
                             ) : (
                                 <ShadcnSurface
                                     targetId={chat.id}
+                                    {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
+                                    {...(placeholder === undefined ? {} : { placeholder })}
                                     composerExtras={composerExtras}
                                     {...(view === undefined ? {} : { view })}
                                     {...(onOpenModelSettings === undefined ? {} : { onOpenModelSettings })}

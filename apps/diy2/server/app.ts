@@ -26,6 +26,8 @@ import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
 import { githubRepoOf } from './git-repo';
 import { createStaticHandler, type StaticHandler } from './static';
 import { botIdentitiesOf } from './bot-identities';
+import { createPageA11yBridge, type PageA11yBridge } from './page-bridge';
+import { createPageTools } from './page-tools';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
     buildChatTools,
@@ -433,6 +435,15 @@ let stopSnapshotRefresh: (() => void) | undefined;
 
 /** chatId → 聚合根（房间的领域对象） */
 let bots = new Map<string, BotRuntime>();
+/**
+ * 全局页面桥（批 12 / u22）：浏览器里的全局壳 usePageBridge 长轮询领命令、回结果。
+ * app 级一份（/api/page/poll|reply）；「页面助手」会话的三个页面工具走它。
+ */
+let pageBridge: PageA11yBridge = createPageA11yBridge();
+/** 内置「页面助手」会话（批 12 / u24）：全局悬浮助手的大脑——落库、有历史、不出现在会话侧栏 */
+const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
+const PAGE_ASSISTANT_TYPE = 'assistant';
+const PAGE_ASSISTANT_TITLE = '页面助手';
 /**
  * 本 app 的装配时刻：恢复清单（`diy2.recovery.list`）与自动续跑（`resume()`）只认**早于它**的账
  * （`store.interruptedByChat`）。
@@ -1094,8 +1105,12 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             // 同一个对象：核心逻辑走 `store`（CoreStore 视图），工具装配走 `domainStore`
             domainStore: store,
             // 工具是**装配出来的**（核心不 import tools 的实现，见 BotRuntimeDeps.buildTools）：
-            // 通用工具（chat-tools）+ 域工具（work-tools）在下面拼成一个 ToolSet
-            buildTools: buildDiy2Tools,
+            // 通用工具（chat-tools）+ 域工具（work-tools）在下面拼成一个 ToolSet；
+            // 页面助手会话再加三个页面工具（read_page / guide_page / act_page，只给它）
+            buildTools: (options) => ({
+                ...buildDiy2Tools(options),
+                ...(spec.id === PAGE_ASSISTANT_CHAT_ID ? createPageTools(pageBridge) : {}),
+            }),
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步
@@ -1475,6 +1490,26 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     res.end(JSON.stringify(body));
 }
 
+/** 读一个小 JSON 请求体（超过 64KB 直接抛；页面桥回包这类小请求用） */
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+        const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+        size += buffer.length;
+        if (size > 64 * 1024) throw new Error('请求体过大', { cause: { code: 'rpc/body-too-large' } });
+        chunks.push(buffer);
+    }
+    const text = Buffer.concat(chunks).toString('utf8').trim();
+    if (text === '') return {};
+    try {
+        const parsed = JSON.parse(text) as unknown;
+        return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
 /** 单条草稿上限：超了宁可拒（413）也不静默截断用户打的字 */
 function tooLargeDraft(value: unknown): boolean {
     const serialized = JSON.stringify(value);
@@ -1507,6 +1542,27 @@ async function chatBotIdOf(chatId: string, type: string): Promise<string> {
     const own = (await store.listBots()).find((bot) => bot.domainId === chatId);
     if (own !== undefined) return own.id;
     return store.ensureBot(type, chatId);
+}
+
+/**
+ * 内置「页面助手」会话（批 12 / u24）：主 app 启动时保证它在库里（没有就建）。
+ *
+ * 它和其他房间一样落库（对话有历史、可换模型 / 压缩），但不出现在会话侧栏；
+ * 只由主壳的全局悬浮助手访问。页面工具（read_page / guide_page / act_page）只注入它。
+ */
+async function ensurePageAssistantChat(): Promise<void> {
+    const existing = await store.listChats();
+    if (existing.some((chat) => chat.id === PAGE_ASSISTANT_CHAT_ID)) return;
+    const botId = await store.ensureBot(PAGE_ASSISTANT_TYPE, PAGE_ASSISTANT_CHAT_ID);
+    const initialModel = persistedDefaultModelKey();
+    if (initialModel !== '') await store.setBotModel(botId, initialModel);
+    const spec: Chat = {
+        id: PAGE_ASSISTANT_CHAT_ID,
+        type: PAGE_ASSISTANT_TYPE,
+        data: { title: PAGE_ASSISTANT_TITLE },
+        botId: await chatBotIdOf(PAGE_ASSISTANT_CHAT_ID, PAGE_ASSISTANT_TYPE),
+    };
+    await store.saveChat(spec);
 }
 
 /**
@@ -1648,6 +1704,47 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
         // 而且探针本来是正常流程的一环，不是「找不到」。
         if (req.method === 'GET' && url.pathname === '/api/migrate/state') {
             json(res, 200, { mode: 'ready' });
+            return;
+        }
+
+        // ── 全局页面桥（服务端 ↔ 浏览器全局壳）：长轮询领命令 / 回传结果（批 12 / u22）──
+        // 与迁移态的 /api/migrate/page/* 同一个 bridge 协议：页面侧 usePageBridge 循环 poll，
+        // 服务端工具 read_page / guide_page / act_page 下发命令；多标签只给前台可见页发。
+        if (req.method === 'GET' && url.pathname === '/api/page/poll') {
+            const asked = Number(url.searchParams.get('timeoutMs') ?? 10_000);
+            const timeoutMs = Number.isFinite(asked) ? Math.min(Math.max(asked, 0), 20_000) : 10_000;
+            const caps = (url.searchParams.get('caps') ?? '')
+                .split(',')
+                .map((item) => item.trim())
+                .filter((item) => item !== '');
+            const tabId = url.searchParams.get('tabId') ?? undefined;
+            const visibleParam = url.searchParams.get('visible');
+            const command = await pageBridge.poll(timeoutMs, caps, {
+                ...(tabId === undefined ? {} : { tabId }),
+                ...(visibleParam === null ? {} : { visible: visibleParam === '1' }),
+            });
+            if (command === null) {
+                res.writeHead(204, { 'cache-control': 'no-store' });
+                res.end();
+                return;
+            }
+            json(res, 200, { requestId: command.id, method: command.method, params: command.params });
+            return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api/page/reply') {
+            const body = await readJsonBody(req);
+            const requestId = typeof body['requestId'] === 'string' ? body['requestId'] : '';
+            if (requestId === '') {
+                json(res, 400, { error: '缺 requestId' });
+                return;
+            }
+            const error = typeof body['error'] === 'string' ? body['error'] : undefined;
+            const accepted = pageBridge.reply({
+                requestId,
+                ...(body['result'] === undefined ? {} : { result: body['result'] }),
+                ...(error === undefined ? {} : { error }),
+            });
+            json(res, accepted ? 200 : 404, { ok: accepted });
             return;
         }
 
@@ -2400,6 +2497,7 @@ export async function createDiy2App(opts: {
     stopSnapshotRefresh = startSnapshotRefresh(config.home, DEFAULT_INTERVAL_MS);
     configureSlowLog((line) => log.warn(line));
     bots = new Map();
+    pageBridge = createPageA11yBridge();
     subscribers = new Map();
     activitySinks = new Set();
     lastActivityKey = '';
@@ -2501,6 +2599,7 @@ export async function createDiy2App(opts: {
     );
 
     await bootStageAsync('bootstrap', bootstrapBots);
+    await bootStageAsync('page-assistant', ensurePageAssistantChat);
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
@@ -2956,6 +3055,8 @@ export async function createDiy2App(opts: {
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
                     const rows: Array<Record<string, unknown>> = [];
                     for (const chat of allChats) {
+                        // 内置页面助手会话不列进会话侧栏（只由全局悬浮窗访问，批 12 / u24）
+                        if (chat.id === PAGE_ASSISTANT_CHAT_ID) continue;
                         const id = chat.id;
                         const at = lastItemAt[id];
                         /*

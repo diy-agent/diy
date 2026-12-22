@@ -263,6 +263,8 @@ function ChatWorkspace(): React.JSX.Element {
             <ChatViewSurface
                 chatId={agentContext.threadId}
                 entries={entries}
+                // 空对话提示与输入框 placeholder 各 app 各传（批 12 / u26）：demo 用自己的文案
+                emptyPrompt="还没有消息 —— 试试问「现在几点」或让它画个卡片。"
                 onStopBot={() => {
                     void agentContext.stop();
                 }}

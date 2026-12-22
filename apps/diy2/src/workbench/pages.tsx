@@ -30,6 +30,7 @@ import {
 } from '@diy-agent/entity-chat';
 
 import { useWb } from '@diy-agent/workbench-shell';
+import { DIY2_CHAT_COPY } from './chat-copy';
 import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { LoopModesView } from './LoopModesView';
@@ -220,6 +221,8 @@ function ChatBody() {
                 {...(sharedSurfaceOn() ? { surface: 'shared' as const } : {})}
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
+                emptyPrompt={DIY2_CHAT_COPY.emptyPrompt}
+                placeholder={DIY2_CHAT_COPY.placeholder}
             />
         </div>
     );
@@ -245,6 +248,8 @@ function TraceBody() {
                 view="trace"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
+                emptyPrompt={DIY2_CHAT_COPY.emptyPrompt}
+                placeholder={DIY2_CHAT_COPY.placeholder}
             />
         </div>
     );
@@ -260,6 +265,8 @@ function DebugBody() {
                 view="debug"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
+                emptyPrompt={DIY2_CHAT_COPY.emptyPrompt}
+                placeholder={DIY2_CHAT_COPY.placeholder}
             />
         </div>
     );
@@ -275,6 +282,8 @@ function NextRequestBody() {
                 view="next"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
+                emptyPrompt={DIY2_CHAT_COPY.emptyPrompt}
+                placeholder={DIY2_CHAT_COPY.placeholder}
             />
         </div>
     );
@@ -290,6 +299,8 @@ function MessagesBody() {
                 view="messages"
                 onOpenModelSettings={openModelSettings}
                 onOpenCompactSettings={openCompactSettings}
+                emptyPrompt={DIY2_CHAT_COPY.emptyPrompt}
+                placeholder={DIY2_CHAT_COPY.placeholder}
             />
         </div>
     );

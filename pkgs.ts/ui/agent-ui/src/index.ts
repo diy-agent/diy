@@ -75,7 +75,6 @@ export {
     type FenceRendererProps,
     type TextFenceBlock,
 } from './fences';
-export { pageStateOf, snapshotA11yTree, type PageSnapshotOptions, type PageState } from './a11y-snapshot';
 export { usePageBridge, type PageBridgeOptions } from './page-bridge';
 export {
     dismissPageGuide,
@@ -87,4 +86,3 @@ export {
     type PageGuideStepResult,
 } from './page-guide';
 export { QUOTE_MAX_CHARS, formatQuotedMessage, normalizeQuoteText } from './quote';
-export { runPageAction, type PageActionInput, type PageActionResult } from './page-actions';

@@ -40,6 +40,12 @@ const TRAITS: Readonly<Record<string, BotTraits>> = {
         label: '任务助手',
     },
     global: { color: DEFAULT_COLOR, instructions: '', label: '助手' },
+    // 内置「页面助手」房间（主 app 的全局悬浮助手，批 12）：能读 / 指路 / 操作当前页面
+    assistant: {
+        color: '#c084fc',
+        instructions: '页面助手：先读当前页面再说话，能高亮指路、按编号操作页面。',
+        label: '页面助手',
+    },
 };
 
 export function defaultBotTraitsOf(domainType: string): BotTraits {

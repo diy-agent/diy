@@ -16,6 +16,9 @@ import {
 import { EntryView } from './entry';
 import { useChatViewPorts } from './ports';
 
+/** 空对话缺省提示（各 app 可经 `ChatViewSurface.emptyPrompt` 换成自己的） */
+export const DEFAULT_EMPTY_PROMPT = '还没有消息。发一句，或 @ 一个 bot。';
+
 export const MessageList = React.memo(function MessageList({
     entries,
     chatId,
@@ -120,12 +123,15 @@ export function ThreadViewport({
     chatId,
     onStopBot,
     olderHint,
+    emptyPrompt,
 }: {
     entries: readonly TimelineEntry[];
     chatId: string;
     onStopBot?: (botId: string) => void;
     locate?: { itemId: string; seq: number } | undefined;
     olderHint?: React.ReactNode;
+    /** 空对话提示（可配；缺省 DEFAULT_EMPTY_PROMPT） */
+    emptyPrompt?: React.ReactNode;
 }) {
     const ports = useChatViewPorts();
     const scroller = useMessageScroller();
@@ -165,7 +171,7 @@ export function ThreadViewport({
             <MessageScrollerContent>
                 {entries.length === 0 ? (
                     <div className="mt-16 text-center text-sm text-muted-foreground">
-                        还没有消息。发一句，或 @ 一个 bot。
+                        {emptyPrompt ?? DEFAULT_EMPTY_PROMPT}
                     </div>
                 ) : (
                     <MessageList

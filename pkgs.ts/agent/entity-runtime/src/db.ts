@@ -3148,20 +3148,22 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                 writeTask(chatToTask(chat));
                 return;
             }
-            throw new Error(
-                `Chat 只承载 project / task；${chat.type} 是实体类型，payload 应放插件自己的存储（见 ~/.diy2/docs-archive/plans/2026-11-21-identity.md）`,
-            );
+            // 其余类型是**内置 / 插件房间**（非域表房间，例如主 app 的「页面助手」）：
+            // 没有域表可写 —— 存在性由 agent_bots 行（ensureBot）与 entries 决定，这里什么也不做。
         },
         listChats(): Chat[] {
             const chatBots = readChatBotIds();
             const out: Array<{ createdAt: number; chat: Chat }> = [];
+            const known = new Set<string>();
             for (const project of taskStore.listProjects()) {
+                known.add(project.id);
                 out.push({
                     createdAt: project.createdAt,
                     chat: projectToChat(project, chatBots[project.id] ?? project.id),
                 });
             }
             for (const task of taskStore.listTasks()) {
+                known.add(task.id);
                 out.push({
                     createdAt: task.createdAt,
                     chat: taskToChat(
@@ -3169,6 +3171,19 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                         chatBots[task.id] ?? task.id,
                         dataRoot === undefined ? undefined : taskDirAt(dataRoot, task),
                     ),
+                });
+            }
+            // 内置 / 插件房间：agent_bots 里有一行（domain_id 指向房间）但不在 projects / tasks 里。
+            // 它们没有域表，房间身份由 bot 行 (type) + entries 构成（2026-12-22，批 12）。
+            const builtinRows = db
+                .prepare('SELECT id, domain_id, type FROM agent_bots WHERE domain_id IS NOT NULL AND deleted_at IS NULL')
+                .all() as Array<Record<string, unknown>>;
+            for (const row of builtinRows) {
+                const id = String(row['domain_id']);
+                if (known.has(id)) continue;
+                out.push({
+                    createdAt: 0,
+                    chat: { id, type: String(row['type']), data: {}, botId: String(row['id']) },
                 });
             }
             return out.sort((a, b) => a.createdAt - b.createdAt).map((entry) => entry.chat);

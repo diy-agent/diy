@@ -19,6 +19,8 @@
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 @import 'tailwindcss/utilities.css' layer(utilities);
+/* 指路高亮 / 气泡（driver.js，批 12 / u25）：页面桥的 page.guide 用它画遮罩与气泡 */
+@import 'driver.js/dist/driver.css';
 @import '@diy-agent/entity-chat/styles.css';
 @import '@diy-agent/a2ui/styles.css';
 /* 12 套主题（shadcn 官方 themes.css，已把 HSL 三段值转成 hsl(...) 完整值）：
@@ -89,15 +91,15 @@
     }
 }
 
-/* 迁移页悬浮助手：固定高度面板里装 ChatViewSurface（与主 app 同一份聊天渲染）——
+/* 悬浮助手（迁移页 / 主 app 全局同一份壳）：固定高度面板里装 ChatViewSurface（与主 app 同一份聊天渲染）——
    flex 栏 + min-h-0 链条靠这两条撑开，消息区才能在面板内滚动、输入区贴底。 */
-.migrate-assistant {
+.floating-assistant {
     display: flex;
     flex-direction: column;
     min-height: 0;
 }
 
-.migrate-assistant > * {
+.floating-assistant > * {
     flex: 1;
     min-height: 0;
 }

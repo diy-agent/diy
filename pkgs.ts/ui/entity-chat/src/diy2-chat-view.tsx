@@ -84,7 +84,12 @@ export interface Diy2ChatViewProps {
     chatId: string;
     composerExtras?: React.ReactNode;
     composerAbove?: React.ReactNode;
+    /** 输入框占位（各 app / 宿主可传；缺省见下） */
     placeholder?: string;
+    /** 空对话提示（各 app 可传；缺省走 ChatViewSurface 的 DEFAULT_EMPTY_PROMPT） */
+    emptyPrompt?: React.ReactNode;
+    /** 发送前处理文本（宿主在发送前统一加前缀 / 改写的口子，如带当前页面地址） */
+    transformSend?: (text: string) => string;
     locate?: { itemId: string; seq: number } | undefined;
     /** 「对话 / 执行 / 下一步请求」看哪一面（缺省「对话」）；由宿主（工作台的区域视图）给 */
     view?: ConversationView;
@@ -118,6 +123,8 @@ export function Diy2ChatView({
     composerExtras,
     composerAbove,
     placeholder = '和这个实体对话…（@ 选 bot、粘贴/拖入图片）',
+    emptyPrompt,
+    transformSend,
     locate,
     view,
     onOpenModelSettings,
@@ -318,7 +325,8 @@ export function Diy2ChatView({
         noVision,
         placeholder,
         // 共享 composer 的 ref 是 AgentAttachmentRef 最小形状；diy2 运行时它就是完整 AttachmentRef（上传口产出）
-        send: (text, refs) => conversation.send(text, refs as readonly AttachmentRef[] | undefined),
+        send: (text, refs) =>
+            conversation.send(transformSend === undefined ? text : transformSend(text), refs as readonly AttachmentRef[] | undefined),
         cancel: () => conversation.cancel(),
         reportMentions,
     };
@@ -331,6 +339,7 @@ export function Diy2ChatView({
                 onStopBot={stopBot}
                 locate={locate}
                 olderHint={olderHint}
+                {...(emptyPrompt === undefined ? {} : { emptyPrompt })}
                 rawItems={rawItemById}
                 {...(conversationView === 'trace'
                     ? {
