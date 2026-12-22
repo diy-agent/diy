@@ -31,11 +31,13 @@ if (!existsSync(plan)) {
     process.exit(0);
 }
 
-const tsc = path.join(root, 'node_modules/.bin/tsc');
-const run = spawnSync(existsSync(tsc) ? tsc : 'npx', [...(existsSync(tsc) ? [] : ['tsc']), '-b', plan, '--dry'], {
-    cwd: root,
-    encoding: 'utf8',
-});
+// Windows 上 `node_modules/.bin/tsc` 是无扩展名的 sh 脚本，spawnSync 直接执行会 ENOENT
+// （要找 `tsc.cmd` 才行）；直接用 node 跑 typescript 自己的 bin，两边一致。
+const tscJs = path.join(root, 'node_modules/typescript/bin/tsc');
+const useNode = existsSync(tscJs);
+const run = useNode
+    ? spawnSync(process.execPath, [tscJs, '-b', plan, '--dry'], { cwd: root, encoding: 'utf8' })
+    : spawnSync('npx', ['tsc', '-b', plan, '--dry'], { cwd: root, encoding: 'utf8' });
 
 if (run.status !== 0) {
     console.error('[dist] tsc -b --dry 失败，无法判定产物新旧：');
