@@ -18,7 +18,7 @@ function task(id: string) {
         id,
         title: id,
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         modelKey: 'm',

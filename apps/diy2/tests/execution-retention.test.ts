@@ -16,10 +16,10 @@ const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date(2026, 11, 17, 12, 0, 0).getTime();
 
 function seedOldTask(store: ReturnType<typeof openStore>, id: string, closedAt: number): void {
-    store.saveProject({ id: 'proj:p', name: 'p', workspace: null, createdAt: 0 });
+    store.saveProject({ id: 'proj:p', name: 'p', dir: null, createdAt: 0 });
     store.db
         .prepare(
-            'INSERT INTO work_tasks (id, number, title, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
         )
         .run(id, 1, id, 'proj:p', null, 'closed', closedAt, null, closedAt, closedAt);
 }

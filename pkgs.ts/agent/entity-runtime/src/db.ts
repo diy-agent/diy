@@ -956,7 +956,7 @@ function chatToTask(chat: Chat): TaskInput {
         // 缺 projectId 在这里就报：这一层知道是哪个 chat，报错能指名；
         // 传个 null 下去只会在 writeTask 里抛一句「任务『』没有所属项目」，看不出是谁。
         projectId: projectIdOf(chat),
-        workspace: dataText(chat, 'dir') || null,
+        dir: dataText(chat, 'dir') || null,
         status: dataText(chat, 'status') || 'open',
         closedAt: typeof closedAt === 'number' ? closedAt : null,
         // 非正数 / 非数一律当没置顶（与 UI 侧 `pinnedAtOf` 同一判据，手改库也不会多出脏行）
@@ -969,7 +969,7 @@ function chatToProject(chat: Chat): ProjectInput {
     return {
         id: chat.id,
         name: dataText(chat, 'name'),
-        workspace: dataText(chat, 'dir') || null,
+        dir: dataText(chat, 'dir') || null,
     };
 }
 
@@ -979,7 +979,7 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
         number: task.number,
         projectId: task.projectId,
     };
-    if (task.workspace !== null) data['dir'] = task.workspace;
+    if (task.dir !== null) data['dir'] = task.dir;
     if (task.closedAt !== null) data['closedAt'] = task.closedAt;
     if (task.pinnedAt !== null) data['pinnedAt'] = task.pinnedAt;
     // 容器名跟着容器走：任务的标题就在 data.title（Chat 本身没有 name）
@@ -991,7 +991,7 @@ function taskToChat(task: TaskRecord, botId: string, taskDir?: string): Chat {
 
 function projectToChat(project: ProjectRecord, botId: string): Chat {
     const data: Record<string, unknown> = { name: project.name };
-    if (project.workspace !== null) data['dir'] = project.workspace;
+    if (project.dir !== null) data['dir'] = project.dir;
     return { id: project.id, type: 'project', data, botId };
 }
 
@@ -1534,6 +1534,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
+            -- 旧名 workspace：137（task-dir）改名成 dir；003 是给老迁移用的，不能改
             workspace TEXT,
             created_at INTEGER NOT NULL
         );
@@ -1550,6 +1551,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             summary TEXT NOT NULL DEFAULT '',
             body TEXT NOT NULL DEFAULT '',
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            -- 旧名 workspace：137（task-dir）改名成 dir，理由同上
             workspace TEXT,
             -- 只有两态（2026-12-06）：CHECK 与写入校验一起，让脏值根本落不了库
             status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
@@ -1907,11 +1909,13 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         writeLegacyIdentity,
     };
     const taskStore = createTaskStore(db, taskStoreDeps, TASK_STORE_TABLES);
-    // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 之前，表还叫 tasks / projects / counters
+    // 迁移期的老库搬家（013/014 等）跑在表名迁移 116 与目录列改名 137 之前：
+    // 表还叫 tasks / projects / counters，目录列还叫 workspace
     const legacyTaskStore = createTaskStore(db, taskStoreDeps, {
         tasks: 'tasks',
         projects: 'projects',
         counters: 'counters',
+        dirColumn: 'workspace',
     });
     const { readTask, writeTask, writeProject } = taskStore;
     /**
@@ -2052,7 +2056,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             legacyTaskStore.writeProject({
                 id: REHOUSE_PROJECT.id,
                 name: REHOUSE_PROJECT.name,
-                workspace: null,
+                dir: null,
                 createdAt: Date.now(),
             });
         }
@@ -2088,7 +2092,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             legacyTaskStore.writeProject({
                 id: String(row['id']),
                 name: String(row['name']),
-                workspace: typeof data['dir'] === 'string' ? data['dir'] : null,
+                dir: typeof data['dir'] === 'string' ? data['dir'] : null,
                 createdAt: Number(row['created_at']) || Date.now(),
             });
         }
@@ -2118,7 +2122,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
                     id,
                     title: String(row['name']),
                     projectId: alive ? declared : ensureRehouseProject(),
-                    workspace: text('dir') || null,
+                    dir: text('dir') || null,
                     // 老库的 data.status 可能是三态 / 脏值：搬家的这一趟负责归一，
                     // 归不了就落 open 并**念出来**（写入路径已经只认两态，脏值进不去）
                     status: normalizeLegacyStatus(id, rawStatus, String(row['name'])),

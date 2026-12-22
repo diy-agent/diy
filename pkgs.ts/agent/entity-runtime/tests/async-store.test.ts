@@ -21,10 +21,10 @@ afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-const project = { id: 'proj:test', name: '测试项目', workspace: null, createdAt: 0 };
+const project = { id: 'proj:test', name: '测试项目', dir: null, createdAt: 0 };
 
 function taskInput(id: string, projectId = 'proj:test'): TaskInput {
-    return { id, title: id, projectId, workspace: null, status: 'open', closedAt: null };
+    return { id, title: id, projectId, dir: null, status: 'open', closedAt: null };
 }
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {

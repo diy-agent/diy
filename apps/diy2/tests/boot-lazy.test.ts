@@ -47,7 +47,7 @@ beforeEach(async () => {
         id: newEntityId(Date.now()),
         title: '懒建验证用任务',
         projectId: 'proj:diy',
-        workspace: '/tmp',
+        dir: '/tmp',
         status: 'open',
         closedAt: null,
         pinnedAt: null,

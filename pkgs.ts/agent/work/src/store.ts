@@ -835,8 +835,8 @@ export interface TaskRecord {
      * 「没归属」这种状态**根本写不出来**，而不是写在注释里靠人记。
      */
     projectId: string;
-    /** 工具 cwd；与项目解耦，可指向任意 worktree */
-    workspace: string | null;
+    /** 工作目录（项目目录的覆盖，可指向任意 worktree）；列名 `dir` */
+    dir: string | null;
     status: string;
     closedAt: number | null;
     /**
@@ -868,8 +868,8 @@ export type TaskInput = Omit<TaskRecord, 'number' | 'createdAt' | 'updatedAt'> &
 export interface ProjectRecord {
     id: string;
     name: string;
-    /** 项目的默认工作目录；任务新建时可继承，但不是外键关系 */
-    workspace: string | null;
+    /** 项目目录；任务新建时可继承，但不是外键关系 */
+    dir: string | null;
     createdAt: number;
 }
 
@@ -882,6 +882,8 @@ export interface TaskStoreTables {
     tasks: string;
     projects: string;
     counters: string;
+    /** 目录列名；默认 `dir`（老库搬家 013 在 137 改名之前，表里还叫 `workspace`） */
+    dirColumn?: string;
 }
 
 /** 运行时表名（`work_*`）；老库迁移途中由调用方显式传旧名 */
@@ -892,6 +894,7 @@ export const TASK_STORE_TABLES: TaskStoreTables = {
 };
 
 export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskStoreTables) {
+    const dirColumn = tables.dirColumn ?? 'dir';
     const allocateTaskNumber = (): number => {
         const row = db
             .prepare(
@@ -907,7 +910,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
         number: Number(row['number']),
         title: String(row['title']),
         projectId: String(row['project_id']),
-        workspace: row['workspace'] === null ? null : String(row['workspace']),
+        dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         status: String(row['status']),
         closedAt: row['closed_at'] === null ? null : Number(row['closed_at']),
         // `pinned_at` 可空（NULL = 没置顶），不是老库兜底：023 之后这一列一直在
@@ -919,7 +922,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
     const readProjectRow = (row: Record<string, unknown>): ProjectRecord => ({
         id: String(row['id']),
         name: String(row['name']),
-        workspace: row['workspace'] === null ? null : String(row['workspace']),
+        dir: row[dirColumn] === null ? null : String(row[dirColumn]),
         createdAt: Number(row['created_at']),
     });
 
@@ -932,7 +935,7 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
     const sameTaskContent = (a: TaskRecord, b: TaskRecord): boolean =>
         a.title === b.title &&
         a.projectId === b.projectId &&
-        a.workspace === b.workspace &&
+        a.dir === b.dir &&
         a.status === b.status &&
         a.closedAt === b.closedAt &&
         // 置顶也算内容：不改这里的话，pin 落库后 `updatedAt` 不动（看着像没生效），
@@ -982,17 +985,17 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             // 同 writeProject：老库搬家期补一行身份（新库里没有那张表，直接跳过）
             deps.writeLegacyIdentity(task.id, 'task', createdAt);
             db.prepare(
-                `INSERT INTO ${tables.tasks} (id, number, title, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ` +
+                `INSERT INTO ${tables.tasks} (id, number, title, project_id, ${dirColumn}, status, closed_at, pinned_at, created_at, updated_at) ` +
                     'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ' +
-                    'title=excluded.title, project_id=excluded.project_id, ' +
-                    'workspace=excluded.workspace, status=excluded.status, closed_at=excluded.closed_at, ' +
+                    `title=excluded.title, project_id=excluded.project_id, ` +
+                    `${dirColumn}=excluded.${dirColumn}, status=excluded.status, closed_at=excluded.closed_at, ` +
                     'pinned_at=excluded.pinned_at, updated_at=excluded.updated_at',
             ).run(
                 task.id,
                 number,
                 task.title,
                 projectId,
-                task.workspace ?? null,
+                task.dir ?? null,
                 task.status,
                 task.closedAt ?? null,
                 task.pinnedAt ?? null,
@@ -1013,9 +1016,9 @@ export function createTaskStore(db: DbWriter, deps: TaskStoreDeps, tables: TaskS
             // 老库的外键还指着 `entities`（093 才删它）—— 搬家期先补身份，新库里这句是空操作
             deps.writeLegacyIdentity(project.id, 'project', createdAt);
             db.prepare(
-                `INSERT INTO ${tables.projects} (id, name, workspace, created_at) VALUES (?,?,?,?) ` +
-                    'ON CONFLICT(id) DO UPDATE SET name=excluded.name, workspace=excluded.workspace',
-            ).run(project.id, project.name, project.workspace ?? null, createdAt);
+                `INSERT INTO ${tables.projects} (id, name, ${dirColumn}, created_at) VALUES (?,?,?,?) ` +
+                    `ON CONFLICT(id) DO UPDATE SET name=excluded.name, ${dirColumn}=excluded.${dirColumn}`,
+            ).run(project.id, project.name, project.dir ?? null, createdAt);
         });
         return { ...project, createdAt };
     };

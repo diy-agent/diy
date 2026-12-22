@@ -508,11 +508,11 @@ describe('BotRuntime', () => {
         // 2026-12-06 起 status 只认 open / closed（三态的 doing 会被 writeTask 拒掉），
         // 这条用例本来测的是「data 浅合并 + 落库」，换个合法值即可，语义不变。
         // 2026-12-21：summary / body 已删（模块 / 描述不再是任务列，不落库）→ 用 dir
-        // （task.workspace）这个真落库的字段钉同一件事。
+        // （task.dir，旧名 workspace）这个真落库的字段钉同一件事。
         (await h.chat.update({ data: { status: 'closed', dir: '/tmp/做到能跑' } }));
 
         expect(h.chat.spec.data).toMatchObject({ status: 'closed', dir: '/tmp/做到能跑' });
-        // 重启：status / workspace 已经是 tasks 的列，拼回 Chat 时同名同义
+        // 重启：status / dir 已经是 tasks 的列，拼回 Chat 时同名同义
         const again = await h.rebuild();
         expect(again.chat.spec.data).toMatchObject({ status: 'closed', dir: '/tmp/做到能跑' });
     });

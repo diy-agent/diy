@@ -17,7 +17,7 @@ function setup(taskId = 'task:1'): Store {
         id: taskId,
         title: '任务',
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         modelKey: 'm',
@@ -173,12 +173,12 @@ describe('批次（work_batches）', () => {
     it('写钩子 onLedgerChange：写需求 / 删需求 / 写批都会回调 taskId（用来广播 ledger.changed）', async () => {
         const seen: string[] = [];
         const store = openStore(':memory:', { onLedgerChange: (taskId) => seen.push(taskId) });
-        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', workspace: null, createdAt: 0 });
+        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', dir: null, createdAt: 0 });
         store.saveTask({
             id: 'task:1',
             title: '任务',
             projectId: TEST_PROJECT_ID,
-            workspace: null,
+            dir: null,
             status: 'open',
             closedAt: null,
             modelKey: 'm',

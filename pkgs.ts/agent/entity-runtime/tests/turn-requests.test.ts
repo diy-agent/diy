@@ -127,7 +127,7 @@ describe('agent_turn_requests（每请求一条）', () => {
         const journal = store.sessionJournal('bot-d');
         journal.begin({ turn: 1, turnId: 'td' });
         journal.usage({ turn: 1, turnId: 'td', step: 0, modelKey: 'm', usage: { inputTokens: 1, outputTokens: 1 } });
-        store.saveProject({ id: 'proj:d', name: 'd', workspace: null, createdAt: 1 });
+        store.saveProject({ id: 'proj:d', name: 'd', dir: null, createdAt: 1 });
 
         store.deleteChat('proj:d');
         const left = store.db.prepare('SELECT COUNT(*) AS n FROM agent_turn_requests').get() as { n: number };

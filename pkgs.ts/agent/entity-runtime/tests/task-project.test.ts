@@ -31,7 +31,7 @@ function taskInput(id: string, projectId?: string): TaskInput {
         id,
         title: id,
         ...(projectId === undefined ? {} : { projectId }),
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
     };
@@ -144,7 +144,7 @@ describe('升级路径：老库里的孤儿任务', () => {
     it('库里已经有收容项目时不重复建，也不覆盖它的名字（人可能改过）', async () => {
         const file = legacyDb();
         const first = openStore(file);
-        first.saveProject({ id: REHOUSE_PROJECT.id, name: '真的要领的项目', workspace: null, createdAt: 0 });
+        first.saveProject({ id: REHOUSE_PROJECT.id, name: '真的要领的项目', dir: null, createdAt: 0 });
         first.db.close();
 
         const second = openStore(file);
