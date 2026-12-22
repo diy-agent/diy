@@ -102,14 +102,11 @@ export function TurnFooter({
     /*
      * 「重试」这一颗跟着**底行**走，不另起一张卡（2026-12-10 用户：失败与成功的底栏要同构，
      * 按钮位置固定放左边、文本放右边）。判据在 chat-core 的 `shouldOfferRetry`：
-     * 额度不足 / 429 / 超窗这类「再点也一样」的错不给按钮。
+     * 失败轮次只要这一轮有可重发的人话就给按钮（2026-12-22 用户：报错都给重试）
      */
-    const errorPart = entry.parts.find((part) => part.kind === 'error');
-    const errorText = errorPart !== undefined && errorPart.kind === 'error' ? errorPart.message : '';
-    // 只有**失败**的轮次才谈得上重试（成功轮也挂着就是纯噪音 —— 第一版漏了这个条件）
-    const canRetry =
-        settle.tone === 'bad' &&
-        shouldOfferRetry(errorPart?.kind === 'error' ? errorPart.facts : undefined, errorText, retryText);
+    // 只有**失败**的轮次才谈得上重试（成功轮也挂着就是纯噪音 —— 第一版漏了这个条件）；
+    // 判据只关「有没有可重发的人话」，不再按错误类型排除（2026-12-22 用户：报错都给重试按钮）
+    const canRetry = settle.tone === 'bad' && shouldOfferRetry(retryText);
 
     return (
         <>

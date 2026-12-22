@@ -53,7 +53,8 @@ export function RetryButton({
     return (
         <Button
             type="button"
-            variant="outline"
+            // 2026-12-22 用户：重试按钮用设计 token 一级主行动档（实心 primary）
+            variant="default"
             size="xs"
             onClick={click}
             disabled={state === 'sending' || state === 'sent'}
