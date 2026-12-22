@@ -3829,8 +3829,6 @@ export async function createDiy2App(opts: {
                             ...(input.title === undefined ? {} : { title: input.title }),
                             ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                             ...(input.plan === undefined ? {} : { plan: input.plan }),
-                            ...(input.accept === undefined ? {} : { accept: input.accept }),
-                            ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
                             ...(input.git === undefined ? {} : { git: input.git }),
                             ...(input.todos === undefined
                                 ? {}
@@ -3924,8 +3922,6 @@ export async function createDiy2App(opts: {
                                       note: todo.note ?? '',
                                   })),
                               }),
-                        ...(input.accept === undefined ? {} : { accept: input.accept }),
-                        ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                         ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });

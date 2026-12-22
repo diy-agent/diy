@@ -9,7 +9,7 @@
 //
 // 所以这一版：
 //   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + 需求行（打勾与否） + 修改要求 + 可折叠的「内部记录」；
-//   · plan / todos / accept / invariant / memo / git 全收在「内部记录」里（默认折叠）；
+//   · plan / todos / memo / git 全收在「内部记录」里（默认折叠）；
 //   · 人的动作只有两个：**验收**（整批）与**提修改要求**（不满意时写一条要求更改）。
 import * as React from 'react';
 
@@ -92,8 +92,6 @@ function InternalRecords({
                 </div>
             )}
             {block('做法', batch.plan)}
-            {block('验收场景', batch.accept)}
-            {block('不变量', batch.invariant)}
             {block('记事本', batch.memo)}
             <div className="flex flex-col gap-1">
                 <span className="flex items-center gap-1 text-muted-foreground">
@@ -696,7 +694,6 @@ export function BatchCard({
                             {[
                                 batch.todos.length > 0 ? `待办 ${String(todosDone)}/${String(batch.todos.length)}` : '',
                                 batch.plan.trim() === '' ? '' : '做法',
-                                batch.accept.trim() === '' ? '' : '验收场景',
                                 batch.memo.trim() === '' ? '' : '记事本',
                             ]
                                 .filter((part) => part !== '')

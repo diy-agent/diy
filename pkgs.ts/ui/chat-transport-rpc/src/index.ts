@@ -254,10 +254,6 @@ export interface RequirementBatchView {
     plan: string;
     /** 整批统一的勾 */
     todos: RequirementTodoView[];
-    /** 一次把这几条都验掉的那段操作 */
-    accept: string;
-    /** 跨条硬约束 */
-    invariant: string;
     /** bot 的记事本（2026-12-16：防压缩忘事） */
     memo: string;
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
@@ -745,8 +741,6 @@ export class RpcChatClient implements ChatClient {
                     requirements?: string[];
                     plan?: string;
                     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-                    accept?: string;
-                    invariant?: string;
                     git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
                 },
             ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('requirements.batch.save', { id, ...input }),
@@ -792,8 +786,6 @@ export class RpcChatClient implements ChatClient {
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
                 memo?: string;
-                accept?: string;
-                invariant?: string;
                 git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),

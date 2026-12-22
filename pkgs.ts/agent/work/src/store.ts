@@ -210,10 +210,6 @@ export interface BatchRecord {
     plan: string;
     /** 整批统一的勾（形状同 requirement 的 todos）：bot 勾完、人一次验收 */
     todos: RequirementTodo[];
-    /** 一次把这几条都验掉的那段操作（可空） */
-    accept: string;
-    /** 跨条硬约束（可空）：「基座不认识插件」这类整批不能破的约束 */
-    invariant: string;
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空数组 = 还没填 */
     git: BatchGit[];
     /** bot 的记事本（2026-12-16 用户裁：防压缩忘事，随时写一两句在这） */
@@ -241,8 +237,6 @@ export interface BatchInput {
     requirements?: readonly string[];
     plan?: string;
     todos?: RequirementTodo[];
-    accept?: string;
-    invariant?: string;
     /** 整列替换；空项（三字段全空）会被丢掉 */
     git?: readonly BatchGitInput[];
     memo?: string;
@@ -550,8 +544,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             requirements,
             plan: String(row['plan'] ?? ''),
             todos: parseRequirementTodos(row['todos']),
-            accept: String(row['accept'] ?? ''),
-            invariant: String(row['invariant'] ?? ''),
             git: parseBatchGit(row['git']),
             memo: String(row['memo'] ?? ''),
             notes: readBatchNotes(row['notes']),
@@ -617,8 +609,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             requirements,
             plan: input.plan ?? previous?.plan ?? '',
             todos: input.todos ?? previous?.todos ?? [],
-            accept: input.accept ?? previous?.accept ?? '',
-            invariant: input.invariant ?? previous?.invariant ?? '',
             git: input.git === undefined ? previous?.git ?? [] : normalizeBatchGit(input.git),
             memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
@@ -628,10 +618,10 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             closedAt,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, accept, invariant, git, memo, notes, status, created_at, closed_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
-                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, accept=?, ' +
-                'invariant=?, git=?, memo=?, notes=?, status=?, closed_at=?, updated_at=?',
+            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, git, memo, notes, status, created_at, closed_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+                'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, ' +
+                'git=?, memo=?, notes=?, status=?, closed_at=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -639,8 +629,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             JSON.stringify(record.requirements),
             record.plan,
             JSON.stringify(record.todos),
-            record.accept,
-            record.invariant,
             JSON.stringify(record.git),
             record.memo,
             JSON.stringify(record.notes),
@@ -652,8 +640,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             JSON.stringify(record.requirements),
             record.plan,
             JSON.stringify(record.todos),
-            record.accept,
-            record.invariant,
             JSON.stringify(record.git),
             record.memo,
             JSON.stringify(record.notes),

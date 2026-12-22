@@ -1617,6 +1617,7 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
             requirements TEXT NOT NULL DEFAULT '[]',
             plan         TEXT NOT NULL DEFAULT '',
             todos        TEXT NOT NULL DEFAULT '[]',
+            -- 旧列：138（merge-batch-fields）并入 plan 后删；003 建表留着给 103/119/120 老迁移用
             accept       TEXT NOT NULL DEFAULT '',
             invariant    TEXT NOT NULL DEFAULT '',
             git          TEXT NOT NULL DEFAULT '{}',

@@ -329,8 +329,6 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
             ? {}
             : { todos: b.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
         ...(b.memo === '' ? {} : { memo: b.memo }),
-        ...(b.accept === '' ? {} : { accept: b.accept }),
-        ...(b.invariant === '' ? {} : { invariant: b.invariant }),
         ...(b.git.length === 0 ? {} : { git: b.git }),
         ...(b.notes.filter((note) => note.state !== 'done').length === 0
             ? {}

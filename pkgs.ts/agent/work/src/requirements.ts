@@ -77,8 +77,6 @@ export interface BatchFacts {
     readonly requirements: readonly string[];
     readonly plan: string;
     readonly todos: readonly BatchTodoFacts[];
-    readonly accept: string;
-    readonly invariant: string;
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空 = 还没填 */
     readonly git: readonly BatchGitFacts[];
     /** bot 记事本（2026-12-16） */
@@ -328,8 +326,6 @@ export interface RequirementsBatchHead {
     requirements: Array<{ id: string; number: number; requirement: string; status: RequirementStatus }>;
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
-    accept?: string;
-    invariant?: string;
     /** 这批活落在哪些 git 现场（空的不出这个键；可多个） */
     git?: readonly BatchGitFacts[];
     /**
@@ -394,8 +390,6 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoar
         ...(batch.todos.length === 0
             ? {}
             : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
-        ...(batch.accept === '' ? {} : { accept: batch.accept }),
-        ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
         ...(git.length === 0 ? {} : { git }),
         ...(openNotes.length === 0
             ? {}
@@ -498,8 +492,6 @@ export interface BatchContextValue {
     plan?: string;
     todos?: Array<{ id: string; text: string; done: boolean }>;
     memo?: string;
-    accept?: string;
-    invariant?: string;
     git?: readonly BatchGitFacts[];
     notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
     notesPending?: number;
@@ -533,8 +525,6 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
             ? {}
             : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
         ...((batch.memo ?? '') === '' ? {} : { memo: batch.memo ?? '' }),
-        ...(batch.accept === '' ? {} : { accept: batch.accept }),
-        ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
         ...(git.length === 0 ? {} : { git }),
         ...(openNotes.length === 0
             ? {}

@@ -1493,7 +1493,7 @@ function searchWork(
             where.push(
                 '1=1' +
                     likeSql(
-                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.accept,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.invariant,'') || ' ' || COALESCE(b.notes,'')",
+                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.notes,'')",
                         params,
                     ),
             );
@@ -2200,7 +2200,7 @@ export function historyGet(
         const batchId = p.segments[3] ?? '';
         const row = db
             .prepare(
-                'SELECT task_id, id, title, plan, memo, status, accept, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?',
+                'SELECT task_id, id, title, plan, memo, status, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?',
             )
             .get(taskId, batchId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);

@@ -346,8 +346,6 @@ export const AssembleGlobalsSchema = z.object({
                     .optional()
                     .describe('bot 的内部待办（内部记录，不挡验收）'),
                 memo: z.string().optional().describe('bot 的记事本（防压缩忘事，随时写一两句）'),
-                accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
-                invariant: z.string().optional().describe('跨条硬约束（这批里任何一条都不能破）'),
                 git: z
                     .array(z.object({ worktree: z.string(), branch: z.string(), pr: z.string() }))
                     .optional()

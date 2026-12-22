@@ -48,8 +48,6 @@ async function summarize(batch: BatchRecord, statusOf: (id: string) => string | 
               }),
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
         ...(batch.memo === '' ? {} : { memo: batch.memo }),
-        ...(batch.accept === '' ? {} : { accept: batch.accept }),
-        ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
         ...(batch.git.length === 0 ? {} : { git: batch.git }),
         closed: batch.status === 'closed',
     };
@@ -84,7 +82,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '',
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
-                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `accept` / `invariant` / `git` / `memo`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
+                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `git` / `memo`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
@@ -100,7 +98,7 @@ export function batchTools(host: RequirementHost): ToolSet {
                     .array(z.string())
                     .optional()
                     .describe('这批是哪几条需求（id，**有序 = 做的顺序**；整列替换）'),
-                plan: z.string().optional().describe('这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验）'),
+                plan: z.string().optional().describe('这几条怎么做（整批一份：步骤 / 改哪片代码 / 怎么验 / 验收场景 / 约束）'),
                 todos: z
                     .array(
                         z.object({
@@ -111,8 +109,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                     )
                     .optional()
                     .describe('bot 的内部待办（整列替换）—— 不挡验收'),
-                accept: z.string().optional().describe('验收场景（怎么做才算过）'),
-                invariant: z.string().optional().describe('跨条硬约束：这批里任何一条都不能破的那句'),
                 git: z
                     .array(
                         z.object({
@@ -138,8 +134,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
-                        ...(input.accept === undefined ? {} : { accept: input.accept }),
-                        ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                         ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });
@@ -155,8 +149,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
-                        ...(input.accept === undefined ? {} : { accept: input.accept }),
-                        ...(input.invariant === undefined ? {} : { invariant: input.invariant }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                         ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });
