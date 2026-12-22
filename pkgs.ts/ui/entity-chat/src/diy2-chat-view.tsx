@@ -45,7 +45,7 @@ import { useDraft } from './drafts';
 import { userMessageSourceOf } from './messageSource';
 import { useSkills } from './skills';
 import { mentionIdsOf, setComposerMentions } from './composerMentions';
-import { useMentionCandidates, useRoomBotMentionCandidates } from './mentions';
+import { useMentionCandidates, useRefCandidates, useRoomBotMentionCandidates } from './mentions';
 import {
     actions,
     conversationOf,
@@ -196,6 +196,7 @@ export function Diy2ChatView({
     // u40：输入框 `@` 候选覆盖全部任务 / 项目 bot（不只当前房间的）；本房间 bot 另算一份
     // 给底栏「发给谁」指示器（reportMentions 只认纯文本 `@名字`）
     const mentionCandidates = useMentionCandidates();
+    const refCandidates = useRefCandidates(chatId);
     const botMentionCandidates = useRoomBotMentionCandidates(chatId);
     const attachments = useComposerAttachments(conversation, chatId);
     const chats = useChats();
@@ -311,6 +312,7 @@ export function Diy2ChatView({
         draft,
         skills,
         mentionCandidates,
+        refCandidates,
         openTask,
         attachments,
         noVision,

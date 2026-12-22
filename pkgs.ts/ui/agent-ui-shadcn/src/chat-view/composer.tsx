@@ -13,9 +13,10 @@ import {
     completeMention,
     filterMentionCandidates,
     mentionLabelOf,
-    mentionLinkOf,
     mentionQuery,
     moveActive,
+    refLinkOf,
+    refQuery,
     type MentionCandidate,
 } from '@diy-agent/chat-core';
 import {
@@ -187,6 +188,11 @@ export interface ChatViewComposerProps {
     };
     skills: readonly ChatSkill[];
     mentionCandidates: readonly MentionCandidate[];
+    /**
+     * `#` 引用候选（u95：任务 / 需求 / 批）—— 选中后插入统一引用 chip `[显示](ref:<type>:<id>)`。
+     * 不传 = 没有 `#` 补全（共享 demo 面）。
+     */
+    refCandidates?: readonly MentionCandidate[];
     attachments: ChatComposerAttachments;
     noVision?: boolean;
     placeholder: string;
@@ -211,6 +217,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         draft,
         skills,
         mentionCandidates: candidates,
+        refCandidates: refCandidateList,
         attachments,
         noVision,
         placeholder,
@@ -250,6 +257,27 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     React.useEffect(() => {
         setActive(0);
     }, [query]);
+
+    /**
+     * `#` 引用补全（u95）：任务 / 需求 / 批 —— 选中插入统一引用 chip（`[显示](ref:<type>:<id>)`）。
+     * 规则同 `@`：`@` 正在弹时不让它抢；Esc 收起；查询变回空时自动重开。
+     */
+    const refCandidates = refCandidateList ?? [];
+    const refTrigger = React.useMemo(
+        () => (query === null ? refQuery(draft.text) : null),
+        [query, draft.text],
+    );
+    const refMatches = React.useMemo(
+        () => (refTrigger === null ? [] : filterMentionCandidates(refCandidates, refTrigger)),
+        [refCandidates, refTrigger],
+    );
+    const refTokenLength = refTrigger === null ? 0 : refTrigger.length + 1;
+    const [refActive, setRefActive] = React.useState(0);
+    const [refDismissed, setRefDismissed] = React.useState(false);
+    const refMenuOpen = refTrigger !== null && !refDismissed && refMatches.length > 0;
+    React.useEffect(() => {
+        setRefActive(0);
+    }, [refTrigger]);
 
     /** 斜杠命令（2026-12-03）：输入 `/` 弹命令 —— 技能子命令 `/skill:<名>` 平铺成候选。
      *
@@ -326,19 +354,27 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         insertCommand(value, { replace: true });
     };
 
-    const pick = (candidate: MentionCandidate) => {
-        // 任务 / 项目候选 ⇒ 形成富文本 chip（u41：序列化成 `[显示](mention:<type>:<id>)`）
-        if ((candidate.kind === 'task' || candidate.kind === 'project') && candidate.id !== '') {
+    const pick = (candidate: MentionCandidate, tokenLength: number = mentionTokenLength) => {
+        // 任务 / 项目 / 需求 / 批候选 ⇒ 形成统一引用 chip（u95：`[显示](ref:<type>:<id>)`）
+        if (
+            (candidate.kind === 'task' ||
+                candidate.kind === 'project' ||
+                candidate.kind === 'requirement' ||
+                candidate.kind === 'batch') &&
+            candidate.id !== ''
+        ) {
             const editor = editorRef.current;
             const label = mentionLabelOf(candidate);
             if (editor !== null) {
-                editor.insertMention(candidate.kind, candidate.id, label, mentionTokenLength);
+                editor.insertMention(candidate.kind, candidate.id, label, tokenLength);
             } else {
-                const link = mentionLinkOf(candidate.kind, candidate.id, label);
-                draft.setText(draft.text.replace(/@([^\s@]*)$/, `${link} `));
+                const link = refLinkOf(candidate.kind, candidate.id, label);
+                draft.setText(`${draft.text.slice(0, Math.max(0, draft.text.length - tokenLength))}${link} `);
             }
             setDismissed(false);
             setActive(0);
+            setRefDismissed(false);
+            setRefActive(0);
             requestAnimationFrame(() => editorRef.current?.focus());
             return;
         }
@@ -478,6 +514,29 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     }
                 }
             }
+            // `#` 引用候选（u95）：上下选、Enter/Tab 确认、Esc 关
+            if (refMenuOpen) {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setRefDismissed(true);
+                    return;
+                }
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setRefActive((current) =>
+                        moveActive(current, event.key === 'ArrowDown' ? 1 : -1, refMatches.length),
+                    );
+                    return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                    const picked = refMatches[refActive];
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pick(picked, refTokenLength);
+                        return;
+                    }
+                }
+            }
             // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
             if (menuOpen) {
                 if (event.key === 'Escape') {
@@ -506,7 +565,21 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 send();
             }
         },
-        [menuOpen, dismissed, slashItems, slashActive, matches, active, pickSlash, pick, send],
+        [
+            menuOpen,
+            dismissed,
+            slashItems,
+            slashActive,
+            matches,
+            active,
+            refMenuOpen,
+            refMatches,
+            refActive,
+            refTokenLength,
+            pickSlash,
+            pick,
+            send,
+        ],
     );
 
     return (
@@ -580,6 +653,14 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             >
                 {menuOpen && (
                     <MentionMenu candidates={matches} activeIndex={active} onPick={pick} onHover={setActive} />
+                )}
+                {refMenuOpen && (
+                    <MentionMenu
+                        candidates={refMatches}
+                        activeIndex={refActive}
+                        onPick={(candidate) => pick(candidate, refTokenLength)}
+                        onHover={setRefActive}
+                    />
                 )}
                 {!menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0 && (
                     /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */

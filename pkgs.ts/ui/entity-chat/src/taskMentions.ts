@@ -61,3 +61,33 @@ export function projectMentionCandidatesOf(chats: readonly Chat[]): MentionCandi
 export function entityMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
     return [...taskMentionCandidatesOf(chats), ...projectMentionCandidatesOf(chats)];
 }
+
+/** 需求 → `#` 候选（u95）：编号 / 标题都可搜 */
+export function requirementMentionCandidatesOf(
+    requirements: readonly { id: string; number: number; requirement: string; status?: string }[],
+): MentionCandidate[] {
+    return requirements.map((item) => ({
+        id: item.id,
+        name: String(item.number),
+        isOwner: false,
+        kind: 'requirement' as const,
+        number: item.number,
+        title: (item.requirement.trim().split('\n')[0] ?? '').slice(0, 60),
+        ...(item.status === undefined ? {} : { status: item.status }),
+    }));
+}
+
+/** 批 → `#` 候选（u95）：批号就是 id */
+export function batchMentionCandidatesOf(batches: readonly { id: string; title: string }[]): MentionCandidate[] {
+    return batches.map((item) => {
+        const number = Number(item.id);
+        return {
+            id: item.id,
+            name: item.id,
+            isOwner: false,
+            kind: 'batch' as const,
+            ...(Number.isFinite(number) ? { number } : {}),
+            title: item.title,
+        };
+    });
+}
