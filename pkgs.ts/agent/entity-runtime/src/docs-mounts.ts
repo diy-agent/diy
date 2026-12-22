@@ -55,9 +55,16 @@ export interface DocMount {
     readonly isDefault: boolean;
 }
 
+/** 项目目录展开：`~` 开头 → 家目录（项目目录可能是 `~/git/x` 这种存法） */
+function expandHome(dir: string): string {
+    if (dir === '~') return homedir();
+    if (dir.startsWith('~/')) return join(homedir(), dir.slice(2));
+    return dir;
+}
+
 /** 项目挂载配置文件路径 */
 export function docMountsConfigPath(projectDir: string): string {
-    return join(projectDir, DOC_MOUNTS_FILE);
+    return join(expandHome(projectDir), DOC_MOUNTS_FILE);
 }
 
 /** 读配置里的挂载列表（`mounts: [path...]`）；没有文件 / 坏文件 / 非数组 → `[]` */
@@ -94,7 +101,7 @@ export function resolveDocMountPath(projectDir: string, path: string): string {
     if (path === '~') return homedir();
     if (path.startsWith('~/')) return join(homedir(), path.slice(2));
     if (isAbsolute(path)) return path;
-    return resolve(projectDir, path);
+    return resolve(expandHome(projectDir), path);
 }
 
 /**
@@ -240,7 +247,7 @@ export function removeDocMount(projectDir: string, path: string): boolean {
 /** 要 watch 的路径：配置目录 + 现有挂载根（目录不存在就跳过） */
 function watchedPathsOf(projectDir: string): string[] {
     const paths = new Set<string>();
-    const diyDir = join(projectDir, '.diy');
+    const diyDir = join(expandHome(projectDir), '.diy');
     if (existsSync(diyDir)) paths.add(diyDir);
     for (const mount of docMountsOf(projectDir)) {
         if (existsSync(mount.dir)) paths.add(mount.dir);

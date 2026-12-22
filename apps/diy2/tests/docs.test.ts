@@ -10,6 +10,9 @@ import { z } from 'zod';
 import '@diy-agent/rpc';
 import { CliApp } from '@diy-agent/rpc/cli';
 
+import { homedir } from 'node:os';
+import { docMountsConfigPath, resolveDocMountPath } from '@diy-agent/entity-runtime';
+
 import { docsApi, docsHandlers } from '../src/cli/docs';
 
 const dirs: string[] = [];
@@ -70,6 +73,11 @@ describe('docs handlers（项目文档挂载）', () => {
         expect(removed.mounts.map((mount) => mount.path)).toEqual(['docs']);
         expect(docs.remove({ input: { path: 'docs' } }).removed).toBe(false);
         expect(docs.remove({ input: { path: 'nope' } }).removed).toBe(false);
+    });
+
+    it('项目目录写成 ~/x（未展开）时按家目录展开（不能落到相对 cwd 的 ~/ 目录）', () => {
+        expect(docMountsConfigPath('~/git/diy')).toBe(join(homedir(), 'git/diy', '.diy', 'mounts.yaml'));
+        expect(resolveDocMountPath('~/git/diy', 'docs')).toBe(join(homedir(), 'git/diy', 'docs'));
     });
 
     it('CLI：diy2 docs list / add / remove 命令树在域层下，缺参数 → 退出码 2', async () => {
