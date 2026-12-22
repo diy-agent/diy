@@ -326,7 +326,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 todos: [{ id: 'c1', text: '表建好', done: false }],
                 accept: '',
                 invariant: '',
-                git: { worktree: '', branch: '', pr: '' },
+                git: [],
                 memo: '记一笔',
                 notes: [],
             },
@@ -339,7 +339,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 todos: [],
                 accept: '',
                 invariant: '',
-                git: { worktree: '', branch: '', pr: '' },
+                git: [],
                 notes: [],
             },
             {
@@ -351,7 +351,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 todos: [],
                 accept: '',
                 invariant: '',
-                git: { worktree: '', branch: '', pr: '' },
+                git: [],
                 notes: [],
             },
         ];
@@ -404,7 +404,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 todos: [],
                 accept: '',
                 invariant: '',
-                git: { worktree: '', branch: '', pr: '' },
+                git: [],
                 notes: [],
             },
         ];

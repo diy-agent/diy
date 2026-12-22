@@ -88,7 +88,7 @@ function fixture(): Env {
                 todos: [],
                 accept: '',
                 invariant: '',
-                git: { worktree: '', branch: '', pr: '' },
+                git: [],
                 notes: [],
             },
         ],

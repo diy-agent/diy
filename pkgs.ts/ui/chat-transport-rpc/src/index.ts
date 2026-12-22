@@ -260,7 +260,8 @@ export interface RequirementBatchView {
     invariant: string;
     /** bot 的记事本（2026-12-16：防压缩忘事） */
     memo: string;
-    git: { worktree: string; branch: string; pr: string };
+    /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
+    git: Array<{ worktree: string; branch: string; pr: string }>;
     /**
      * 人的意见（2026-12-13 用户裁：**批注只挂在批次上、永远对整批**）。
      * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
@@ -746,7 +747,7 @@ export class RpcChatClient implements ChatClient {
                     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
                     accept?: string;
                     invariant?: string;
-                    git?: { worktree?: string; branch?: string; pr?: string };
+                    git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
                 },
             ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('requirements.batch.save', { id, ...input }),
             remove: (
@@ -793,7 +794,7 @@ export class RpcChatClient implements ChatClient {
                 memo?: string;
                 accept?: string;
                 invariant?: string;
-                git?: { worktree?: string; branch?: string; pr?: string };
+                git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),
         accept: (id: string, batch: string): Promise<{ ok: boolean; batch: RequirementBatchView; closed: string[] }> =>

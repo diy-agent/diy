@@ -522,13 +522,15 @@ export const requirementsApi = RpcSchema.group({
                         accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
                         invariant: z.string().optional().describe('跨条硬约束'),
                         git: z
-                            .object({
-                                worktree: z.string().optional(),
-                                branch: z.string().optional(),
-                                pr: z.string().optional(),
-                            })
+                            .array(
+                                z.object({
+                                    worktree: z.string().optional(),
+                                    branch: z.string().optional(),
+                                    pr: z.string().optional(),
+                                }),
+                            )
                             .optional()
-                            .describe('这批活落在哪个 git 现场（缺省的部分沿用旧值）'),
+                            .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
                     },
                     output: Any,
                 }),
@@ -714,9 +716,15 @@ export const batchesApi = RpcSchema.group({
                 accept: z.string().optional().describe('验收场景'),
                 invariant: z.string().optional().describe('跨条硬约束'),
                 git: z
-                    .object({ worktree: z.string().optional(), branch: z.string().optional(), pr: z.string().optional() })
+                    .array(
+                        z.object({
+                            worktree: z.string().optional(),
+                            branch: z.string().optional(),
+                            pr: z.string().optional(),
+                        }),
+                    )
                     .optional()
-                    .describe('这批活落在哪个 git 现场（缺省部分沿用旧值）'),
+                    .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
             },
             output: Any,
         }),

@@ -6,7 +6,7 @@ updated: 2026-12-20
 ## 两层，一句话各自管什么
 
 - **需求（requirement）= 一句能被验收的需求**：`requirement`（全文，唯一的名字）+ `status`：`open`（没做完）/ `done`（**bot 标注完成**）/ `closed`（**人验收后**）+ 来源。步骤 / 做法 / 验收口径**不写在需求上**。
-- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo`（bot 记事本）/ `accept` / `invariant` / `git{worktree,branch,pr}` / `notes` / `updatedAt`。
+- **批次（batch）= 这批是怎么回事**：`title` / `status`（派生）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo`（bot 记事本）/ `accept` / `invariant` / `git`（现场列表，每项 `{worktree, branch, pr}`，可多条） / `notes` / `updatedAt`。
 - **需求必属某一批**：没有「待选池」。**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填；**不再自动建批**）。
 
 ## 批次状态（按内容派生，2026-12-20 用户裁）

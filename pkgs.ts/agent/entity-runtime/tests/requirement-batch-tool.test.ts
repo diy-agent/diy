@@ -100,12 +100,12 @@ describe('batch 工具', () => {
             plan: '先改数据层',
             todos: [{ text: '表建好', done: true }, { text: '迁移跑通' }],
             memo: '卡在迁移 117',
-            git: { worktree: '/tmp/wt' },
+            git: [{ worktree: '/tmp/wt' }],
         })) as {
             plan: string;
             todos: Array<{ text: string; done: boolean }>;
             memo: string;
-            git: { worktree: string };
+            git: Array<{ worktree: string }>;
         };
         expect(updated.plan).toBe('先改数据层');
         expect(updated.todos.map((todo) => [todo.text, todo.done])).toEqual([
@@ -113,7 +113,7 @@ describe('batch 工具', () => {
             ['迁移跑通', false],
         ]);
         expect(updated.memo).toBe('卡在迁移 117');
-        expect(updated.git.worktree).toBe('/tmp/wt');
+        expect(updated.git).toEqual([{ worktree: '/tmp/wt', branch: '', pr: '' }]);
 
         // 只改 memo：别的字段原样留着
         const memoOnly = (await toolOf(tools, 'batch').execute({ action: 'update', batch: created.id, memo: '更新了' })) as {

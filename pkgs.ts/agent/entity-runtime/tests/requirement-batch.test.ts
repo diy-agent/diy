@@ -84,7 +84,7 @@ describe('批次（work_batches）', () => {
         expect(() => store.saveBatch({ taskId: 'task:1', requirements: ['u99'] })).toThrow(/不存在的需求/);
     });
 
-    it('memo 持久化（bot 记事本）；git 部分字段合并', async () => {
+    it('memo 持久化；git 现场列表（整列替换 + 兼容旧单对象）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1);
@@ -93,13 +93,26 @@ describe('批次（work_batches）', () => {
             title: '一批',
             requirements: [u1!],
             memo: '先做数据层；卡在迁移 117',
-            git: { worktree: '/tmp/wt', branch: '94-batch-center' },
+            git: [
+                { worktree: '/tmp/wt', branch: '94-batch-center' },
+                { worktree: '/tmp/other', pr: 'PR #1206' },
+            ],
         });
         expect(batch.memo).toBe('先做数据层；卡在迁移 117');
-        expect(batch.git).toEqual({ worktree: '/tmp/wt', branch: '94-batch-center', pr: '' });
+        expect(batch.git).toEqual([
+            { worktree: '/tmp/wt', branch: '94-batch-center', pr: '' },
+            { worktree: '/tmp/other', branch: '', pr: 'PR #1206' },
+        ]);
         const again = store.saveBatch({ taskId, id: batch.id, memo: '更新：117 过了' });
         expect(again.memo).toBe('更新：117 过了');
-        expect(again.git.worktree).toBe('/tmp/wt');
+        expect(again.git).toEqual(batch.git);
+        // 整列替换：空项丢掉；传 [] = 清空
+        expect(store.saveBatch({ taskId, id: batch.id, git: [{ worktree: '', branch: '', pr: '' }] }).git).toEqual([]);
+        // 旧库单对象（2026-12-22 之前）：读成单元素数组
+        store.db
+            .prepare('UPDATE work_batches SET git = ? WHERE task_id = ? AND id = ?')
+            .run(JSON.stringify({ worktree: '/old/wt', branch: 'old-br', pr: 'PR #1' }), taskId, batch.id);
+        expect(store.batchOf(taskId, batch.id)?.git).toEqual([{ worktree: '/old/wt', branch: 'old-br', pr: 'PR #1' }]);
     });
 
     it('验收：prep 批不必先 start 也能验收；需求还有 open 被拒；全部 done 才一次关掉', async () => {

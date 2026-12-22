@@ -24,7 +24,7 @@ export interface BatchSaveInput {
     memo?: string;
     accept?: string;
     invariant?: string;
-    git?: { worktree?: string; branch?: string; pr?: string };
+    git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
 }
 
 export function useRequirementBoard(chatId: string): {

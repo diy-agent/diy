@@ -38,25 +38,30 @@ function statsOf(members: readonly RequirementItem[]): { total: number; checked:
     };
 }
 
+export type GitSite = { worktree: string; branch: string; pr: string };
+
+const cloneGitSites = (sites: readonly GitSite[]): GitSite[] => sites.map((site) => ({ ...site }));
+
+function gitSiteLabel(site: GitSite): string {
+    const parts = [site.worktree, site.branch === '' ? '' : `分支 ${site.branch}`, site.pr].filter(
+        (part) => part !== '',
+    );
+    return parts.length === 0 ? '没填' : parts.join(' · ');
+}
+
 /** 待办 / 做法 / 验收 / 不变量 / 记事本 / 现场 —— 全收在「内部记录」里 */
 function InternalRecords({
     batch,
     onSaveGit,
 }: {
     batch: RequirementBatchView;
-    onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
+    onSaveGit: (git: GitSite[]) => Promise<boolean>;
 }): React.JSX.Element {
     const todosDone = batch.todos.filter((todo) => todo.done).length;
-    const git = [batch.git.worktree, batch.git.branch === '' ? '' : `分支 ${batch.git.branch}`, batch.git.pr].filter(
-        (part) => part !== '',
-    );
     const [gitOpen, setGitOpen] = React.useState(false);
-    const [gitDraft, setGitDraft] = React.useState(batch.git);
+    const [gitDraft, setGitDraft] = React.useState<GitSite[]>(() => cloneGitSites(batch.git));
     const [gitBusy, setGitBusy] = React.useState(false);
-    const gitDirty =
-        gitDraft.worktree !== batch.git.worktree ||
-        gitDraft.branch !== batch.git.branch ||
-        gitDraft.pr !== batch.git.pr;
+    const gitDirty = JSON.stringify(gitDraft) !== JSON.stringify(batch.git);
     const saveGit = (): void => {
         if (gitBusy) return;
         setGitBusy(true);
@@ -90,13 +95,14 @@ function InternalRecords({
             {block('验收场景', batch.accept)}
             {block('不变量', batch.invariant)}
             {block('记事本', batch.memo)}
-            <div className="flex flex-col gap-0.5">
+            <div className="flex flex-col gap-1">
                 <span className="flex items-center gap-1 text-muted-foreground">
                     现场
+                    {batch.git.length > 1 && <span>{`${String(batch.git.length)} 个`}</span>}
                     <button
                         type="button"
                         onClick={() => {
-                            setGitDraft(batch.git);
+                            setGitDraft(cloneGitSites(batch.git));
                             setGitOpen((prev) => !prev);
                         }}
                         aria-expanded={gitOpen}
@@ -108,23 +114,60 @@ function InternalRecords({
                     </button>
                 </span>
                 {gitOpen ? (
-                    <div className="flex flex-col gap-1">
-                        {(
-                            [
-                                ['worktree', 'worktree 路径'],
-                                ['branch', '分支'],
-                                ['pr', 'PR（#123）'],
-                            ] as const
-                        ).map(([key, label]) => (
-                            <input
-                                key={key}
-                                value={gitDraft[key]}
-                                onChange={(event) => setGitDraft((prev) => ({ ...prev, [key]: event.target.value }))}
-                                placeholder={label}
-                                aria-label={label}
-                                className="min-w-0 rounded-md border border-input bg-background px-1.5 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:outline-none"
-                            />
+                    <div className="flex flex-col gap-1.5">
+                        {gitDraft.map((site, index) => (
+                            <div
+                                key={index}
+                                className="flex flex-col gap-1 rounded-md border border-border/60 p-1.5"
+                            >
+                                <span className="flex items-center justify-between text-muted-foreground">
+                                    <span>{`现场 ${String(index + 1)}`}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setGitDraft((prev) => prev.filter((_, at) => at !== index))}
+                                        aria-label={`删掉现场 ${String(index + 1)}`}
+                                        title="删掉这个现场"
+                                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                    >
+                                        <Trash2 className="size-3" aria-hidden />
+                                    </button>
+                                </span>
+                                {(
+                                    [
+                                        ['worktree', 'worktree 路径'],
+                                        ['branch', '分支'],
+                                        ['pr', 'PR（#123）'],
+                                    ] as const
+                                ).map(([key, label]) => (
+                                    <input
+                                        key={key}
+                                        value={site[key]}
+                                        onChange={(event) =>
+                                            setGitDraft((prev) =>
+                                                prev.map((item, at) =>
+                                                    at === index ? { ...item, [key]: event.target.value } : item,
+                                                ),
+                                            )
+                                        }
+                                        placeholder={label}
+                                        aria-label={`现场 ${String(index + 1)} ${label}`}
+                                        className="min-w-0 rounded-md border border-input bg-background px-1.5 py-1 font-mono text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:outline-none"
+                                    />
+                                ))}
+                            </div>
                         ))}
+                        <span className="flex items-center gap-1">
+                            <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() =>
+                                    setGitDraft((prev) => [...prev, { worktree: '', branch: '', pr: '' }])
+                                }
+                                className="text-muted-foreground"
+                            >
+                                加一个现场
+                            </Button>
+                        </span>
                         <span className="flex items-center gap-1">
                             <Button
                                 variant="outline"
@@ -139,7 +182,7 @@ function InternalRecords({
                                 variant="ghost"
                                 size="xs"
                                 onClick={() => {
-                                    setGitDraft(batch.git);
+                                    setGitDraft(cloneGitSites(batch.git));
                                     setGitOpen(false);
                                 }}
                                 className="text-muted-foreground"
@@ -148,10 +191,16 @@ function InternalRecords({
                             </Button>
                         </span>
                     </div>
+                ) : batch.git.length === 0 ? (
+                    <span className="text-foreground/90">没填</span>
                 ) : (
-                    <span className="flex min-w-0 items-center gap-1 text-foreground/90">
-                        <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{git.length === 0 ? '没填' : git.join(' · ')}</span>
+                    <span className="flex min-w-0 flex-col gap-0.5 text-foreground/90">
+                        {batch.git.map((site, index) => (
+                            <span key={index} className="flex min-w-0 items-center gap-1">
+                                <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+                                <span className="truncate">{gitSiteLabel(site)}</span>
+                            </span>
+                        ))}
                     </span>
                 )}
             </div>
@@ -378,8 +427,8 @@ export interface BatchCardProps {
     onResolveNote: (noteId: string) => Promise<boolean>;
     /** 删掉一条批注（作废；删掉后不再挡验收） */
     onRemoveNote: (noteId: string) => Promise<boolean>;
-    /** 人改 git 现场（worktree / 分支 / PR） */
-    onSaveGit: (git: { worktree: string; branch: string; pr: string }) => Promise<boolean>;
+    /** 人改 git 现场列表（每项 worktree / 分支 / PR，可多条） */
+    onSaveGit: (git: GitSite[]) => Promise<boolean>;
 }
 
 /**

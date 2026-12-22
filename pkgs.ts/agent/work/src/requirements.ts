@@ -44,7 +44,7 @@ export interface RequirementFacts {
     readonly updatedAt?: number;
 }
 
-/** 批次的 git 现场（三个空串 = 还没填） */
+/** 批次的**一个** git 现场（三个空串 = 还没填） */
 export interface BatchGitFacts {
     readonly worktree: string;
     readonly branch: string;
@@ -79,7 +79,8 @@ export interface BatchFacts {
     readonly todos: readonly BatchTodoFacts[];
     readonly accept: string;
     readonly invariant: string;
-    readonly git: BatchGitFacts;
+    /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空 = 还没填 */
+    readonly git: readonly BatchGitFacts[];
     /** bot 记事本（2026-12-16） */
     readonly memo?: string;
     readonly notes: readonly BatchNoteFacts[];
@@ -329,8 +330,8 @@ export interface RequirementsBatchHead {
     todos?: Array<{ id: string; text: string; done: boolean }>;
     accept?: string;
     invariant?: string;
-    /** 这批活落在哪个 git 现场（空的不出这个键） */
-    git?: { worktree: string; branch: string; pr: string };
+    /** 这批活落在哪些 git 现场（空的不出这个键；可多个） */
+    git?: readonly BatchGitFacts[];
     /**
      * 人的意见（2026-12-13 用户裁：**只挂在批次上**，永远对整批）：
      * 只给没收掉的（`todo` 等 bot 改 / `check` 等人复查），收掉的只进计数。
@@ -375,6 +376,7 @@ export interface RequirementsContextValue {
 function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): RequirementsBatchHead {
     // 收掉的批注不进上下文（历史；人想看整批的批注记录在界面里翻）
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
+    const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements = batch.requirements.map((id) => {
         const row = rowOf.get(id);
         return {
@@ -394,7 +396,7 @@ function batchHead(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoar
             : { todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
         ...(batch.accept === '' ? {} : { accept: batch.accept }),
         ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
-        ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+        ...(git.length === 0 ? {} : { git }),
         ...(openNotes.length === 0
             ? {}
             : {
@@ -498,7 +500,7 @@ export interface BatchContextValue {
     memo?: string;
     accept?: string;
     invariant?: string;
-    git?: BatchGitFacts;
+    git?: readonly BatchGitFacts[];
     notes?: Array<{ id: string; text: string; state: string; reply?: string }>;
     notesPending?: number;
 }
@@ -510,6 +512,7 @@ export interface RequirementsContextSource {
 
 function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, RequirementBoardRow>): BatchContextValue {
     const openNotes = batch.notes.filter((note) => note.state !== 'done');
+    const git = batch.git.filter((site) => site.worktree !== '' || site.branch !== '' || site.pr !== '');
     const requirements: BatchContextRequirement[] = [];
     for (const id of batch.requirements) {
         const row = rowOf.get(id);
@@ -532,7 +535,7 @@ function batchContextValue(batch: BatchFacts, rowOf: ReadonlyMap<string, Require
         ...((batch.memo ?? '') === '' ? {} : { memo: batch.memo ?? '' }),
         ...(batch.accept === '' ? {} : { accept: batch.accept }),
         ...(batch.invariant === '' ? {} : { invariant: batch.invariant }),
-        ...(batch.git.worktree === '' && batch.git.branch === '' && batch.git.pr === '' ? {} : { git: batch.git }),
+        ...(git.length === 0 ? {} : { git }),
         ...(openNotes.length === 0
             ? {}
             : {

@@ -22,7 +22,7 @@ function batch(id: string, status: BatchFacts['status'], requirements: string[])
         todos: [{ id: 'c1', text: '表建好', done: false }],
         accept: '',
         invariant: '',
-        git: { worktree: '', branch: '', pr: '' },
+        git: [],
         memo: '记一笔',
         notes: [],
     };
