@@ -1,0 +1,27 @@
+{
+    // 发布构建：src/ → dist/（ESM + .d.ts，跟随本包 tsconfig.json 的 lib/jsx 设置）。
+    // 与 tsconfig.json（noEmit 类型检查）并存：check 用那份，构建用这份，别合并。
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "composite": true,
+        "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo/tsconfig.build.tsbuildinfo",
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "dist",
+        "declaration": true,
+        "sourceMap": true
+    },
+    "include": ["src/**/*"],
+    "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
+,
+  "references": [
+    { "path": "../agent/tsconfig.build.json" },
+    { "path": "../agent-store/tsconfig.build.json" },
+    { "path": "../agent-protocol/tsconfig.build.json" },
+    { "path": "../context/tsconfig.build.json" },
+    { "path": "../../model/provider/tsconfig.build.json" },
+    { "path": "../../model/runtime/tsconfig.build.json" },
+    { "path": "../protocol/tsconfig.build.json" },
+    { "path": "../skills/tsconfig.build.json" }
+  ]
+}

@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/service",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "受管外部服务（登记 / 启停 / 健康 / 自愈 / 日志）：一台机器一份，设备级；不认识「应用」，日志靠注入",
     "files": [

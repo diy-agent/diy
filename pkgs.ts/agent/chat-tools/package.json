@@ -1,54 +1,54 @@
 {
     "name": "@diy-agent/chat-tools",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "房间通用工具集（read / write / edit / bash / ask / compress / mount / post_message / loop_report / run_code / read_image / skill …）：宿主契约在中立包 @diy-agent/agent-tools-contracts；域工具（journal / requirement_* / batch / work_artifact）在 @diy-agent/work-tools。每个工具都有子路径 exports，消费者只拿一个时不拉起整棵依赖",
     "files": [
         "src/"
     ],
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         },
         "./ask": {
             "types": "./src/ask.ts",
-            "default": "./src/ask.ts"
+            "default": "./dist/ask.js"
         },
         "./run-code": {
             "types": "./src/run-code.ts",
-            "default": "./src/run-code.ts"
+            "default": "./dist/run-code.js"
         },
         "./read-image": {
             "types": "./src/read-image.ts",
-            "default": "./src/read-image.ts"
+            "default": "./dist/read-image.js"
         },
         "./compress": {
             "types": "./src/compress.ts",
-            "default": "./src/compress.ts"
+            "default": "./dist/compress.js"
         },
         "./mounts": {
             "types": "./src/mounts.ts",
-            "default": "./src/mounts.ts"
+            "default": "./dist/mounts.js"
         },
         "./post-message": {
             "types": "./src/post-message.ts",
-            "default": "./src/post-message.ts"
+            "default": "./dist/post-message.js"
         },
         "./loop-report": {
             "types": "./src/loop-report.ts",
-            "default": "./src/loop-report.ts"
+            "default": "./dist/loop-report.js"
         },
         "./skills": {
             "types": "./src/skills.ts",
-            "default": "./src/skills.ts"
+            "default": "./dist/skills.js"
         },
         "./delivery": {
             "types": "./src/delivery.ts",
-            "default": "./src/delivery.ts"
+            "default": "./dist/delivery.js"
         }
     },
     "dependencies": {

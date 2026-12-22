@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/log",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "应用日志文件导出器：OTel LogRecord → jsonl（按天切 + 按大小轮转 + trace 关联）；不自研日志 API",
     "files": [

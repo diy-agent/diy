@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/agents-chain",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "AGENTS.md 链：从工作目录逐层向上收集规则文件，外层在前、最深处在后（纯 IO，无业务概念）",
     "license": "MIT",

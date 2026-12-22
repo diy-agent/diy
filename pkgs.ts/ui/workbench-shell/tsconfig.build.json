@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "composite": false,
+    // tsc -b 需要 composite；增量信息落 node_modules/.cache（不污染包目录、不进 git）
+    "composite": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo/tsconfig.build.tsbuildinfo",
     "noEmit": false,
     "rootDir": "src",
     "outDir": "dist",
@@ -9,4 +11,8 @@
     "sourceMap": true
   },
   "include": ["src/**/*"]
+,
+  "references": [
+    { "path": "../shadcn/tsconfig.build.json" }
+  ]
 }

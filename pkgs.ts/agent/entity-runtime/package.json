@@ -1,35 +1,35 @@
 {
     "name": "@diy-agent/entity-runtime",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "private": true,
     "description": "实体对话运行时（切片）：Inbox(sqlite) + Agent 事件 + Projection + 消息持久化",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         },
         "./end-reason": {
             "types": "./src/end-reason.ts",
-            "default": "./src/end-reason.ts"
+            "default": "./dist/end-reason.js"
         },
         "./stop-scenarios": {
             "types": "./src/stop-scenarios.ts",
-            "default": "./src/stop-scenarios.ts"
+            "default": "./dist/stop-scenarios.js"
         },
         "./chat-scenarios": {
             "types": "./src/chat-scenarios.ts",
-            "default": "./src/chat-scenarios.ts"
+            "default": "./dist/chat-scenarios.js"
         },
         "./system-context": {
             "types": "./src/system-context.ts",
-            "default": "./src/system-context.ts"
+            "default": "./dist/system-context.js"
         },
         "./skill-lookup": {
             "types": "./src/skill-lookup.ts",
-            "default": "./src/skill-lookup.ts"
+            "default": "./dist/skill-lookup.js"
         }
     },
     "scripts": {
@@ -68,7 +68,7 @@
     },
     "devDependencies": {
         "@ai-sdk/provider": "^4.0.38",
-        "@diy-agent/test-llm": "0.1.0",
+        "@diy-agent/test-llm": "0.1.1",
         "@opentelemetry/context-async-hooks": "^3.1.1",
         "@opentelemetry/sdk-trace": "^3.1.1",
         "@types/node": "^26.1.0",

@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/tools",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "diy 工具层内核：read / write / edit + 原子写 / 文件窗口 / 局部替换 / unified diff（不依赖任务系统）",
     "files": [
@@ -23,8 +23,8 @@
         "build": "tsc -p tsconfig.build.json"
     },
     "dependencies": {
-        "@diy-agent/compaction": "^0.1.0",
-        "@diy-agent/context": "^0.1.0",
+        "@diy-agent/compaction": "^0.1.1",
+        "@diy-agent/context": "^0.1.1",
         "ai": "^7.0.113",
         "zod": "^4.4.3"
     },

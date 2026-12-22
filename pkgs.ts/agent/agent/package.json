@@ -1,31 +1,31 @@
 {
     "name": "@diy-agent/agent",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "private": true,
     "description": "最小 agent 组核心：对话循环 / 会话日志 / 上下文 / 压缩 / 投影（不依赖域与工具实现）",
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         },
         "./output-store": {
             "types": "./src/output-store.ts",
-            "default": "./src/output-store.ts"
+            "default": "./dist/output-store.js"
         },
         "./session-journal": {
             "types": "./src/session-journal.ts",
-            "default": "./src/session-journal.ts"
+            "default": "./dist/session-journal.js"
         },
         "./timeline-log": {
             "types": "./src/timeline-log.ts",
-            "default": "./src/timeline-log.ts"
+            "default": "./dist/timeline-log.js"
         },
         "./case-capture": {
             "types": "./src/case-capture.ts",
-            "default": "./src/case-capture.ts"
+            "default": "./dist/case-capture.js"
         }
     },
     "scripts": {

@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/models-dev-snapshot",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "models.dev 规格快照：data/models.dev.json 由 gen 脚本生成，不进 git；包内快照是目录的离线兜底",
     "type": "module",

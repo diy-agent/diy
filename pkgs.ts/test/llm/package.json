@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/test-llm",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "测试用 LLM：按 DIY_TEST_LLM_* 环境变量装配真模型 + 录制/回放事件流（黄金 fixture 是源码，不是数据文件）",
     "files": [
@@ -19,8 +19,8 @@
             "default": "./dist/env.js"
         },
         "./fixtures": {
-            "types": "./tests/fixtures/llm/index.ts",
-            "default": "./tests/fixtures/llm/index.ts"
+            "types": "./src/fixtures/llm/index.ts",
+            "default": "./dist/fixtures/llm/index.js"
         }
     },
     "scripts": {

@@ -2,9 +2,10 @@
 // scripts/npm-publish-app.mjs — 把 apps/* 的**运行产物**组装成发行形态并发布（##478）。
 //
 // 与 scripts/npm-publish.mjs（能力包）的区别：
-//   · 能力包发的是 lib/（`tsc` 产物，`exports` 指 `*.js`）；
-//   · app 发的是 `build/prod/` 三份 esbuild 产物 + `bin/` 入口，没有 `exports`，
-//     `main` 指 `build/main/index.mjs`，`bin` 指 `bin/<app>.mjs`。
+//   · 能力包发的是 dist/（`tsc` 产物，`exports` 指 `*.js`）；
+//   · app 发的是 `build/prod/{web,server,cli}`（vite 产物，自包含 bundle）+ `bin/` 入口，
+//     没有 `exports`，`main` 指 `build/prod/server/index.mjs`，`bin` 指 `bin/diy2`（2026-12-22：
+//     对齐 diy2 现行产物根；旧 Electron 的 main/preload/renderer 形态已随 diy-app 删除）。
 // 共同部分（认证 / registry / 内部依赖版本）走 ./npm-publish-common.mjs。
 //
 // 为什么非要脚本（2026-10-30 事故）：app-chat@0.1.0 是**手工**攒 dist/ 发出去的 ——
@@ -41,7 +42,7 @@ const stageDir = path.join(appDir, opt('out', 'dist'));
 // 产物根固定 build/prod（变体轴已废：一份产物跑所有实例；设计见归档 ~/.diy2/docs-archive/plans/2026-11-23-build-run-layout.md）
 const buildDir = path.join(appDir, 'build', 'prod');
 
-const required = ['main/index.mjs', 'preload/index.cjs', 'renderer/index.html', 'renderer/index.js'];
+const required = ['server/index.mjs', 'cli/index.mjs', 'web/index.html'];
 const missing = required.filter((f) => !existsSync(path.join(buildDir, f)));
 if (missing.length) {
     console.error(`✗ build/prod 不完整（缺 ${missing.join(' / ')}）—— 先 ./sha.sh build`);
@@ -55,7 +56,7 @@ if (!existsSync(path.join(appDir, 'bin'))) {
 // ── 组装 ────────────────────────────────────────────────
 rmSync(stageDir, { recursive: true, force: true });
 cpSync(path.join(appDir, 'bin'), path.join(stageDir, 'bin'), { recursive: true });
-cpSync(buildDir, path.join(stageDir, 'build'), { recursive: true });
+cpSync(buildDir, path.join(stageDir, 'build', 'prod'), { recursive: true });
 
 // bin 必须可执行：npm 会按 package.json 的 bin 建软链，但 tarball 里丢了 +x 就只能 `node 路径`
 for (const entry of Object.values(pkg.bin ?? {})) {
@@ -67,9 +68,9 @@ for (const entry of Object.values(pkg.bin ?? {})) {
 // 同 npm-publish.mjs：仓根用唯一口径 REPO_ROOT，不靠 `../..` 推（##512 两层布局后不可靠）
 const versions = workspacePackages(REPO_ROOT);
 const manifest = releaseManifest(pkg, versions);
-manifest.main = './build/main/index.mjs';
+manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
 manifest.bin = pkg.bin;
-manifest.files = ['bin/', 'build/'];
+manifest.files = ['bin/', 'build/prod/'];
 
 const outFile = path.join(stageDir, 'package.json');
 writeFileSync(outFile, `${JSON.stringify(manifest, null, 2)}\n`);

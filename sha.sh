@@ -1086,7 +1086,8 @@ ci() {
 
 # 发布到 npm（@diy-agent scope）。清单**只在一处**（scripts/publish-targets.mjs）：
 # 发版工具 release.mjs 也要用它挑 bump 对象，两份必漂。
-# 为什么不用 _ws_run：只有做过 npm 分发准备的包才有 publish 子命令，其余包会「未知命令」中止。
+# 先 build-pkgs（全部目标的 dist/ 由 tsconfig.build-all 一次编），再逐个包走 npm-publish.mjs ——
+# 不再依赖每包自己的 sha.sh publish（43 个目标逐个加子命令只会漂）。
 
 # 发版工具（##522）：bump 版本 + 同步仓内引用 + 看谁还没发。改文件不提交，发布仍走 publish。
 sha.def "release" --desc "发版工具：status | bump patch|minor|major [--only a,b] [--set 包=版本] [--dry-run] | self-test"
@@ -1101,12 +1102,10 @@ publish() {
     echo "${warning}跳过 npm 发布：未找到 NPM_PUBLISH_TOKEN（环境变量或 ~/.bashrc）${reset}"
     return 0
   fi
+  build-pkgs || return $?
   for ws in "${_npm_publish_pkgs[@]}"; do
-    (
-      cd "$ws"
-      echo "${info}publish: $ws${reset}"
-      run ./sha.sh publish "$@"
-    )
+    echo "${info}publish: $ws${reset}"
+    run node scripts/npm-publish.mjs "$ws" --out=dist "$@" || return $?
   done
 }
 

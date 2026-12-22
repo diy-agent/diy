@@ -1,18 +1,18 @@
 {
     "name": "@diy-agent/model-runtime",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "模型运行时：把 model-catalog 的目录数据变成可用的 LanguageModel（provider 实例 / fetch 装饰 / 四时刻观测）—— 不依赖任何 store，所以内存 bot 只带「模型配置 + 内存 store」两样就能跑",
     "files": [
         "src/"
     ],
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "dependencies": {

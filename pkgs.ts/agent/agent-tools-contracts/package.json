@@ -1,18 +1,18 @@
 {
     "name": "@diy-agent/agent-tools-contracts",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "private": true,
     "description": "房间工具集的通用宿主契约（纯类型/接口，不放运行时代码）：工具包（chat-tools）与装配方（entity-runtime / apps）之间的中立依赖。域端口（RequirementHost / BotsHost 等）仍留域侧",
     "files": [
         "src/"
     ],
     "type": "module",
-    "main": "./src/index.ts",
+    "main": "./dist/index.js",
     "types": "./src/index.ts",
     "exports": {
         ".": {
             "types": "./src/index.ts",
-            "default": "./src/index.ts"
+            "default": "./dist/index.js"
         }
     },
     "dependencies": {
