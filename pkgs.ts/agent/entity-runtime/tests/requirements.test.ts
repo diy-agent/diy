@@ -39,8 +39,6 @@ describe('requirementBoard：一本平铺的账本', () => {
             requirements: ['a', 'b'],
             plan: '改数据层',
             todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
-            accept: '',
-            invariant: '',
             git: [],
             status: 'active',
             createdAt: 0,

@@ -489,7 +489,7 @@ export const requirementsApi = RpcSchema.group({
          *
          * 2026-12-20 用户裁：批状态**按内容派生**（未开始 / 进行中 / 待验收 / 已收），
          * 删 prep / active 二态与「唯一进行中」槽位 —— 多条批可同时进行中。
-         * 批级的 plan / todos / accept / invariant / git 只落在这里一份 —— requirement 只回答「要什么」。
+         * 批级的 plan（含验收 / 约束）/ todos / notes / git 只落在这里一份 —— requirement 只回答「要什么」。
          */
         batch: RpcSchema.group({
             children: {
@@ -507,7 +507,7 @@ export const requirementsApi = RpcSchema.group({
                             .array(Id)
                             .optional()
                             .describe('这批是哪几条 requirement（有序 = 做的顺序；整列替换）'),
-                        plan: z.string().optional().describe('这几条怎么做（整批一份）'),
+                        plan: z.string().optional().describe('这几条怎么做（整批一份；验收场景、跨条约束也写这里）'),
                         todos: z
                             .array(
                                 z.object({
@@ -519,8 +519,6 @@ export const requirementsApi = RpcSchema.group({
                             )
                             .optional()
                             .describe('整批统一的勾（整列替换）'),
-                        accept: z.string().optional().describe('一次把这几条都验掉的那段操作'),
-                        invariant: z.string().optional().describe('跨条硬约束'),
                         git: z
                             .array(
                                 z.object({
@@ -713,8 +711,6 @@ export const batchesApi = RpcSchema.group({
                     .optional()
                     .describe('bot 的内部待办（整列替换）'),
                 memo: z.string().optional().describe('bot 记事本'),
-                accept: z.string().optional().describe('验收场景'),
-                invariant: z.string().optional().describe('跨条硬约束'),
                 git: z
                     .array(
                         z.object({

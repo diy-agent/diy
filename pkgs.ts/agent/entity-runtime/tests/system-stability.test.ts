@@ -86,8 +86,6 @@ function fixture(): Env {
                 requirements: ['u1'],
                 plan: '',
                 todos: [],
-                accept: '',
-                invariant: '',
                 git: [],
                 notes: [],
             },

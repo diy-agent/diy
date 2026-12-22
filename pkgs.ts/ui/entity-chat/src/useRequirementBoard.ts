@@ -22,8 +22,6 @@ export interface BatchSaveInput {
     plan?: string;
     todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
     memo?: string;
-    accept?: string;
-    invariant?: string;
     git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
 }
 

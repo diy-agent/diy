@@ -20,8 +20,6 @@ function batch(id: string, status: BatchFacts['status'], requirements: string[])
         requirements,
         plan: '先改数据层',
         todos: [{ id: 'c1', text: '表建好', done: false }],
-        accept: '',
-        invariant: '',
         git: [],
         memo: '记一笔',
         notes: [],

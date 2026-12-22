@@ -290,8 +290,6 @@ describe('/rpc 房间事件流', () => {
                         plan: '改 TraceLedger.tsx',
                         todos: [{ text: '列做完' }],
                         memo: '记一笔',
-                        accept: '打开执行视图看一眼',
-                        invariant: '基座不认识插件',
                         git: [{ worktree: '/tmp/wt', branch: 'requirement-batch' }],
                     },
                 },

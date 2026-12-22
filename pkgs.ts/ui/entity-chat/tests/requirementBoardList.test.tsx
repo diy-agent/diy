@@ -59,8 +59,6 @@ function batchFull(extra: Partial<RequirementBatchView> = {}): RequirementBatchV
         requirements: [],
         plan: '',
         todos: [],
-        accept: '',
-        invariant: '',
         memo: '',
         git: [],
         notes: [],
@@ -116,16 +114,14 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('需求 b');
     });
 
-    it('内部记录默认折叠：待办 / 做法 / 验收场景 / 记事本都不在折叠外面（标题行给摘要）', () => {
+    it('内部记录默认折叠：待办 / 做法 / 记事本都不在折叠外面（标题行给摘要）', () => {
         board.value = boardOf([requirement('a', { number: 1 })]);
         batches.value = [
             batchFull({
                 id: '1',
                 requirements: ['a'],
                 plan: '做法正文不展开',
-                accept: '验收场景不展开',
                 memo: '记事本不展开',
-                invariant: '不变量不展开',
                 todos: [{ id: 'c1', text: '待办一件', done: false, note: '' }],
             }),
         ];
@@ -133,10 +129,11 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).toContain('内部记录');
         expect(html).toContain('待办 0/1');
         expect(html).not.toContain('做法正文不展开');
-        expect(html).not.toContain('验收场景不展开');
         expect(html).not.toContain('记事本不展开');
-        expect(html).not.toContain('不变量不展开');
         expect(html).not.toContain('待办一件');
+        // 2026-12-22（u58）：accept / invariant 已并入 plan，卡片不再有这两块
+        expect(html).not.toContain('验收场景');
+        expect(html).not.toContain('不变量');
         // 「统一的勾」这个词退役了
         expect(html).not.toContain('统一的勾');
     });
