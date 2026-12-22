@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-// batchNotesIme.test.tsx —— 需求批次的「提意见」输入框：中文输入法组合态回车不许提交。
+// batchNotesIme.test.tsx —— 需求批次的「提修改要求」输入框：中文输入法组合态回车不许提交。
 //
-// 2026-12-17 用户：「需求批次的意见栏输入有bug，输入中文会跳，自己就提交了」——
+// 2026-12-17 用户：「需求批次的修改要求栏输入有bug，输入中文会跳，自己就提交了」——
 // 根因是 Textarea 的 onKeyDown 只看 key === 'Enter'，输入法上屏（选词）那一次回车
 // 也落进 submit()（之后 setDraft('') / 收起输入框 → 光标跳、半截话自己提交了）。
 //
@@ -91,8 +91,8 @@ async function openDraftAndType(text: string): Promise<HTMLTextAreaElement> {
     await act(async () => {
         root.render(<RequirementBoardView chat={chat} />);
     });
-    const open = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '提意见');
-    expect(open, '「提意见」按钮没渲染出来').toBeDefined();
+    const open = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '提修改要求');
+    expect(open, '「提修改要求」按钮没渲染出来').toBeDefined();
     await act(async () => {
         open!.click();
     });
@@ -106,7 +106,7 @@ async function openDraftAndType(text: string): Promise<HTMLTextAreaElement> {
     return textarea!;
 }
 
-describe('批次意见输入框：IME 组合态回车', () => {
+describe('批次修改要求输入框：IME 组合态回车', () => {
     it('组合态回车只上屏，不提交也不丢掉输入框和文案', async () => {
         const textarea = await openDraftAndType('界面跳了');
         await act(async () => {

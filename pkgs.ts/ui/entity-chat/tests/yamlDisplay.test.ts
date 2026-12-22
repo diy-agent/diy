@@ -39,7 +39,7 @@ describe('工具输出用 YAML 展示（不是 JSON）', () => {
         expect(text).toContain('seq: 12');
     });
 
-    it('humanizeTimestamps：嵌套（批注 at / 批的 createdAt）都换成可读时间，不改原对象', () => {
+    it('humanizeTimestamps：嵌套（修改要求 at / 批的 createdAt）都换成可读时间，不改原对象', () => {
         const raw = {
             id: '1',
             createdAt: 1797815691194,

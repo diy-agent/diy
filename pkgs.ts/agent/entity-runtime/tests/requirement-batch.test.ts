@@ -3,7 +3,7 @@
 // 钉的是这几条地基：
 //   · 批三态：prep（准备，可多条）→ active（进行中，同一任务最多一条）→ closed（已收）；
 //   · 引用单向：批持有 requirements（有序），requirement 不存 batch；
-//   · 验收 = **批里需求全标 done（bot 标注）** + 没收掉的批注为 0 → 一次关掉全部需求 → 批 closed；
+//   · 验收 = **批里需求全标 done（bot 标注）** + 没收掉的修改要求为 0 → 一次关掉全部需求 → 批 closed；
 //   · memo（bot 记事本）持久化；
 //   · 老列已在上一期清掉（u14）。
 import { describe, expect, it } from 'vitest';
@@ -146,29 +146,29 @@ describe('批次（work_batches）', () => {
         expect(result.batch.status).toBe('closed');
     });
 
-    it('验收被没收掉的批注挡住（人的意见没闭环）', async () => {
+    it('验收被没收掉的修改要求挡住（人的修改要求没闭环）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
         const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
         store.annotateBatchNote(taskId, '文件名不对', batch.id);
-        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/批注/);
+        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/修改要求/);
         store.resolveBatchNote(taskId, 'n1', batch.id);
         const result = store.acceptBatch(taskId, batch.id);
         expect(result.closed).toEqual([u1]);
     });
 
-    it('批注可删：人删掉自己写的批注后不再挡验收；删不存在的报错', async () => {
+    it('修改要求可删：人删掉自己写的修改要求后不再挡验收；删不存在的报错', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1, 'done');
         const batch = store.saveBatch({ taskId, title: '一批', requirements: [u1!] });
         store.annotateBatchNote(taskId, '写错了', batch.id);
-        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/批注/);
+        expect(() => store.acceptBatch(taskId, batch.id)).toThrow(/修改要求/);
         const after = store.removeBatchNote(taskId, 'n1', batch.id);
         expect(after.notes).toEqual([]);
         expect(store.acceptBatch(taskId, batch.id).batch.status).toBe('closed');
-        expect(() => store.removeBatchNote(taskId, 'n99', batch.id)).toThrow(/没有这条批注/);
+        expect(() => store.removeBatchNote(taskId, 'n99', batch.id)).toThrow(/没有这条修改要求/);
     });
 
     it('踢出：从 requirements 移走，那条自己没被关', async () => {

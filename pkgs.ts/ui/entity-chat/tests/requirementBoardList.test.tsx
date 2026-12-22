@@ -6,7 +6,7 @@
 //   3. 内部记录（待办 / 做法 / 验收场景 / 不变量 / 记事本 / 现场）默认折叠
 //   4. 需求全部打勾 → 卡上「验收」可点（不再另画一套横幅）；未打完 → 按钮禁用
 //   5. 历史批次折叠在最下面
-//   6. 意见区：默认只列已有意见（输入框收起），点「提意见」才开；不写「我的意见」标签；内部记录放在卡片最下面
+//   6. 修改要求区：默认只列已有修改要求（输入框收起），点「提修改要求」才开；不写「我的修改要求」标签；内部记录放在卡片最下面
 //
 // 判据只认渲染出来的 html：这些是布局决定，不是纯函数。
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -158,7 +158,7 @@ describe('批次中心（2026-12-16）', () => {
         expect(pending).toContain('还差 1 条需求没打勾');
     });
 
-    it('意见区：输入框默认不显示（只列已有意见），点「提意见」才开；不写「我的意见」；内部记录放在卡片最下面', () => {
+    it('修改要求区：输入框默认不显示（只列已有修改要求），点「提修改要求」才开；不写「我的修改要求」；内部记录放在卡片最下面', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [
             batchFull({
@@ -171,28 +171,28 @@ describe('批次中心（2026-12-16）', () => {
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).not.toContain('条没收');
         expect(html).toContain('这里不对');
-        expect(html).toContain('提意见');
-        // 意见行不包框、状态不用文字（「已收」/「等 bot 改」/「意见没收」都删了）
+        expect(html).toContain('提修改要求');
+        // 修改要求行不包框、状态不用文字（「已收」/「等 bot 改」/「修改要求没收」都删了）
         expect(html).not.toContain('等 bot 改');
         expect(html).not.toContain('已收');
-        expect(html).not.toContain('意见没收');
+        expect(html).not.toContain('修改要求没收');
         // 输入框默认收起（没有 textarea）
         expect(html).not.toContain('<textarea');
-        // 2026-12-20：未收掉的批注有删除按钮（作废了能自己删掉，不再挡验收）
-        expect(html).toContain('aria-label="删除意见"');
-        // 意见区域在内部记录之前（内部记录放卡片最下面）
-        expect(html).not.toContain('我的意见');
-        expect(html.indexOf('提意见')).toBeLessThan(html.indexOf('内部记录'));
+        // 2026-12-20：未收掉的修改要求有删除按钮（作废了能自己删掉，不再挡验收）
+        expect(html).toContain('aria-label="删除修改要求"');
+        // 修改要求区域在内部记录之前（内部记录放卡片最下面）
+        expect(html).not.toContain('我的修改要求');
+        expect(html.indexOf('提修改要求')).toBeLessThan(html.indexOf('内部记录'));
     });
 
-    it('意见区：空态提示与「提意见」同行；待复查的「收掉」是主行动档（实心 primary）', () => {
+    it('修改要求区：空态提示与「提修改要求」同行；待复查的「收掉」是主行动档（实心 primary）', () => {
         board.value = boardOf([requirement('a', { number: 1, status: 'done' })]);
         batches.value = [batchFull({ id: '1', requirements: ['a'], status: 'in_progress', notes: [] })];
         const empty = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
-        const from = empty.indexOf('还没有意见');
+        const from = empty.indexOf('还没有修改要求');
         expect(from).toBeGreaterThan(-1);
         // 两者之间没有关掉容器 → 同一个 flex 行（2026-12-21 用户：之前分两行）
-        expect(empty.slice(from, empty.indexOf('提意见', from))).not.toContain('</div>');
+        expect(empty.slice(from, empty.indexOf('提修改要求', from))).not.toContain('</div>');
 
         batches.value = [
             batchFull({
@@ -248,7 +248,7 @@ describe('批次中心（2026-12-16）', () => {
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('历史批次 1');
         expect(html).toContain('最近 批 1');
-        // 默认收起，成员与意见不在外面
+        // 默认收起，成员与修改要求不在外面
         expect(html).not.toContain('把表导出来');
 
         const { BatchCard } = await import('../src/components/BatchPanel');
@@ -278,8 +278,8 @@ describe('批次中心（2026-12-16）', () => {
         expect(panel).toContain('文件名不对');
         expect(panel).toContain('改成 export.csv');
         expect(panel).toContain('#4');
-        expect(panel).not.toContain('我的意见');
-        expect(panel).toContain('提意见');
+        expect(panel).not.toContain('我的修改要求');
+        expect(panel).toContain('提修改要求');
         expect(panel).toContain('内部记录');
         expect(panel).toContain('line-clamp-2');
         expect(panel).not.toContain('已完成 1 / 1');

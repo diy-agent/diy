@@ -355,15 +355,15 @@ export const AssembleGlobalsSchema = z.object({
                 notes: z
                     .array(
                         z.object({
-                            id: z.string().describe('批注 id（`n1` / `n2`…）'),
+                            id: z.string().describe('修改要求 id（`n1` / `n2`…）'),
                             text: z.string().describe('人写的「哪里不行」'),
                             state: z.enum(['todo', 'check']).describe('todo = 等你改；check = 你改完了、等人复查'),
                             reply: z.string().optional().describe('bot 的答复（改在哪）'),
                         }),
                     )
                     .optional()
-                    .describe('人的意见（只给没收掉的）：批注挂整批；没收掉会挡住验收'),
-                notesPending: z.number().int().optional().describe('还没收掉的批注条数（>0 时验收会被拒）'),
+                    .describe('人的修改要求（只给没收掉的）：修改要求挂整批；没收掉会挡住验收'),
+                notesPending: z.number().int().optional().describe('还没收掉的修改要求条数（>0 时验收会被拒）'),
             }),
         )
         .optional()

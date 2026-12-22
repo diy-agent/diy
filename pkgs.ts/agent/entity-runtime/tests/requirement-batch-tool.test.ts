@@ -154,7 +154,7 @@ describe('batch 工具', () => {
         expect(store.batchOf(taskId, '1')?.status).toBe('closed');
     });
 
-    it('reply：bot 给人写的批注盖章（todo → check）；没收掉会挡验收', async () => {
+    it('reply：bot 给人写的修改要求盖章（todo → check）；没收掉会挡验收', async () => {
         const { store, tools, add, createBatch } = setup();
         await createBatch('一批');
         await add(['A'], '1');

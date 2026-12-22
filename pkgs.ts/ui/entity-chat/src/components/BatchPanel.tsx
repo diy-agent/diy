@@ -8,9 +8,9 @@
 //    『验收』与当前批次用更强层次的设计 token 强调（不新增颜色，只用设计层级）」
 //
 // 所以这一版：
-//   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + 需求行（打勾与否） + 意见 + 可折叠的「内部记录」；
+//   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + 需求行（打勾与否） + 修改要求 + 可折叠的「内部记录」；
 //   · plan / todos / accept / invariant / memo / git 全收在「内部记录」里（默认折叠）；
-//   · 人的动作只有两个：**验收**（整批）与**给意见**（不满意时写一条批注）。
+//   · 人的动作只有两个：**验收**（整批）与**提修改要求**（不满意时写一条要求更改）。
 import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
@@ -209,9 +209,9 @@ function InternalRecords({
 }
 
 /**
- * 批次上的「人的意见」（2026-12-13 用户裁：批注只在这里写、永远对整批）。
+ * 批次上的「人的修改要求」（2026-12-13 用户裁：只在这里写、永远对整批）。
  *
- * 三态一条批注：人写 → 待改（bot 的活）；bot 盖章 → 待复查（人的活）；人点「收掉」→ done。
+ * 三态一条修改要求：人写 → 待改（bot 的活）；bot 盖章 → 待复查（人的活）；人点「收掉」→ done。
  * 没收掉的会挡住验收（服务端也挡）。
  */
 function BatchNotes({
@@ -225,7 +225,7 @@ function BatchNotes({
     onResolveNote: (noteId: string) => Promise<boolean>;
     onRemoveNote: (noteId: string) => Promise<boolean>;
 }): React.JSX.Element {
-    // 2026-12-16 用户批注：输入框默认不显示 —— 只列已有意见；点「提意见」再开输入
+    // 2026-12-16 用户修改要求：输入框默认不显示 —— 只列已有修改要求；点「提修改要求」再开输入
     const [draftOpen, setDraftOpen] = React.useState(false);
     const [draft, setDraft] = React.useState('');
     const [busy, setBusy] = React.useState(false);
@@ -246,22 +246,22 @@ function BatchNotes({
     return (
         <section className="flex flex-col gap-1.5 border-t border-border pt-2 text-xs">
             <div className="flex items-center gap-2">
-                {/* 2026-12-21 用户：空态提示与「提意见」同一行（之前分两行） */}
+                {/* 2026-12-21 用户：空态提示与「提修改要求」同一行（之前分两行） */}
                 {notes.length === 0 && !draftOpen && (
-                    <span className="text-muted-foreground/70">还没有意见</span>
+                    <span className="text-muted-foreground/70">还没有修改要求</span>
                 )}
                 <Button
                     variant="ghost"
                     size="xs"
                     onClick={() => setDraftOpen((prev) => !prev)}
                     aria-expanded={draftOpen}
-                    title={draftOpen ? '收起' : '写一条意见（对整批）'}
+                    title={draftOpen ? '收起' : '写一条修改要求（对整批）'}
                     className="ml-auto shrink-0 text-muted-foreground"
                 >
-                    {draftOpen ? '收起' : '提意见'}
+                    {draftOpen ? '收起' : '提修改要求'}
                 </Button>
             </div>
-            {/* 2026-12-16 用户批注：意见就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
+            {/* 2026-12-16 用户修改要求：修改要求就是需求的补充形式 —— 不包框，图标/勾选状态与需求行一致，
                 去掉「已收」「等 bot 改」文字（只有待复查那条还留一颗「收掉」动作） */}
             {notes.map((note) => {
                 const done = note.state === 'done';
@@ -299,20 +299,20 @@ function BatchNotes({
                                 variant="default"
                                 size="xs"
                                 onClick={() => void onResolveNote(note.id)}
-                                title="复查通过：收掉这条意见"
+                                title="复查通过：收掉这条修改要求"
                                 className="shrink-0"
                             >
                                 收掉
                             </Button>
                         )}
-                        {/* 2026-12-20 用户：自己提的意见作废了（写错 / 不需要）就删掉，不再挡验收 */}
+                        {/* 2026-12-20 用户：自己提的修改要求作废了（写错 / 不需要）就删掉，不再挡验收 */}
                         {!done && (
                             <Button
                                 variant="ghost"
                                 size="xs"
                                 onClick={() => void onRemoveNote(note.id)}
-                                aria-label="删除意见"
-                                title="删除这条意见（作废；删掉后不再挡验收）"
+                                aria-label="删除修改要求"
+                                title="删除这条修改要求（作废；删掉后不再挡验收）"
                                 className="shrink-0 px-1 text-muted-foreground"
                             >
                                 <Trash2 className="size-3.5" aria-hidden />
@@ -332,7 +332,7 @@ function BatchNotes({
                         className="min-h-8 min-w-0 flex-1 resize-y text-xs"
                     />
                     <Button variant="outline" size="xs" onClick={submit} disabled={busy || draft.trim() === ''}>
-                        提意见
+                        提修改要求
                     </Button>
                 </div>
             )}
@@ -421,11 +421,11 @@ export interface BatchCardProps {
     onClose: () => void;
     /** 恢复取消的批（重新打开） */
     onRestore: () => void;
-    /** 写一条批注（对整批） */
+    /** 写一条修改要求（对整批） */
     onAnnotate: (text: string) => Promise<boolean>;
-    /** 收掉一条批注（复查通过） */
+    /** 收掉一条修改要求（复查通过） */
     onResolveNote: (noteId: string) => Promise<boolean>;
-    /** 删掉一条批注（作废；删掉后不再挡验收） */
+    /** 删掉一条修改要求（作废；删掉后不再挡验收） */
     onRemoveNote: (noteId: string) => Promise<boolean>;
     /** 人改 git 现场列表（每项 worktree / 分支 / PR，可多条） */
     onSaveGit: (git: GitSite[]) => Promise<boolean>;
@@ -465,7 +465,7 @@ export function BatchCard({
     // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
     const emphasized = batch.status === 'awaiting_accept';
     const active = batch.status === 'in_progress' || emphasized;
-    // 未关闭的批都能验收（看需求是否全 done + 批注收没收）；closed 不显示验收
+    // 未关闭的批都能验收（看需求是否全 done + 修改要求收没收）；closed 不显示验收
     const canAccept = !isClosed && allChecked && notesPending === 0;
     const closedAt = fmtClosedAt(batch.closedAt);
     // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
@@ -522,7 +522,7 @@ export function BatchCard({
                                     ? '验收整批：需求全关闭、这批收口'
                                     : !allChecked
                                       ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
-                                      : '还不能验收：有未处理的意见'
+                                      : '还不能验收：有未处理的修改要求'
                             }
                             className={`shrink-0 ${
                                 canAccept
@@ -557,7 +557,7 @@ export function BatchCard({
                 </span>
             </div>
 
-            {/* 2026-12-16 用户批注：批次标题放单独一行、在需求上面 */}
+            {/* 2026-12-16 用户修改要求：批次标题放单独一行、在需求上面 */}
             {batch.title !== '' && (
                 <div
                     className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
@@ -668,7 +668,7 @@ export function BatchCard({
                 <div className="px-1 text-xs text-muted-foreground">这一批还没有需求。</div>
             )}
 
-            {/* 人的意见（独立区域）：默认只列已有意见，点「提意见」才开输入框 */}
+            {/* 人的修改要求（独立区域）：默认只列已有修改要求，点「提修改要求」才开输入框 */}
             <BatchNotes
                 notes={notes}
                 onAnnotate={onAnnotate}

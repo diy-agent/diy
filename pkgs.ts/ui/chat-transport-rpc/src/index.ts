@@ -263,7 +263,7 @@ export interface RequirementBatchView {
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
     git: Array<{ worktree: string; branch: string; pr: string }>;
     /**
-     * 人的意见（2026-12-13 用户裁：**批注只挂在批次上、永远对整批**）。
+     * 人的修改要求（2026-12-13 用户裁：**修改要求只挂在批次上、永远对整批**）。
      * `todo` = 等 bot 改；`check` = bot 说改完了、等人复查；`done` = 人收掉（留在记录里）。
      */
     notes?: Array<{ id: string; text: string; state: 'todo' | 'check' | 'done'; reply: string; at: number }>;
@@ -294,7 +294,7 @@ export interface RequirementBoardView {
     batch?: RequirementBatchView | null;
     /** 现在能挑的：open 且**不在任何批里**（新模型下需求都进批，通常为空） */
     ready: string[];
-    /** 待改（人提了意见、bot 还没说自己改完） */
+    /** 待改（人提了修改要求、bot 还没说自己改完） */
     /** @deprecated 2026-12-13：按单条算的「待改」已退役，恒为空 */
     toFix: string[];
     /** 待复查（bot 说改完了、人还没复查） */
@@ -762,10 +762,10 @@ export class RpcChatClient implements ChatClient {
                 }),
             close: (id: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
                 this.call('requirements.batch.close', { id, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 写一条批注（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
+            /** 写一条修改要求（**对整批**，2026-12-13 用户裁）；没收掉会挡住收批 */
             annotate: (id: string, text: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
                 this.call('requirements.batch.annotate', { id, text, ...(batchId === undefined ? {} : { batchId }) }),
-            /** 收掉一条批注（按批注改完、复查通过） */
+            /** 收掉一条修改要求（按修改要求改完、复查通过） */
             resolveNote: (id: string, noteId: string, batchId?: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
                 this.call('requirements.batch.resolveNote', { id, noteId, ...(batchId === undefined ? {} : { batchId }) }),
         },
@@ -808,7 +808,7 @@ export class RpcChatClient implements ChatClient {
             this.call('batches.annotate', { id, batch, text }),
         resolveNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.resolveNote', { id, batch, noteId }),
-        /** 删掉一条批注（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
+        /** 删掉一条修改要求（作废：写错了 / 不需要了）—— 删掉后不再挡验收 */
         removeNote: (id: string, batch: string, noteId: string): Promise<{ ok: boolean; batch: RequirementBatchView }> =>
             this.call('batches.removeNote', { id, batch, noteId }),
     };

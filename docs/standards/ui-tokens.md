@@ -68,7 +68,7 @@ node scripts/check-ui-tokens.mjs --self-test
 **为什么**：这两条是 design.md §4 / §6 的机器视角。控件高度散落在多个组件文件里，靠人记必然漏。
 
 **按钮层级**（review，口径见 design.md §1.5）：`default` 主行动只给「一屏/一行唯一的那颗」
-（对话框确认、批注行的「收掉」）；列表项一般动作走 `outline`；放弃类（取消/收起）走 `ghost`。
+（对话框确认、修改要求行的「收掉」）；列表项一般动作走 `outline`；放弃类（取消/收起）走 `ghost`。
 **不要给 `outline` / `ghost` 按钮叠 `text-muted-foreground`** —— 叠了字被压灰，看起来像禁用；
 低权重靠 variant 本身表达（ghost 已带 hover 变深）。
 
@@ -91,7 +91,7 @@ rg -n '<(div|span)[^>]*onClick' apps/ pkgs.ts/ui --glob '!**/dist/**'
 **判据**（靠 review）：输入框的 `onKeyDown` 用 `Enter` 提交（含 `Esc` 取消、`Cmd/Ctrl+Enter` 保存）时，必须先排除输入法组合态 —— 用公共 hook `useEnterSubmit`（`@diy-agent/agent-ui`）。
 手写的 `if (event.key === 'Enter') submit()` 而不判 `isComposing` 即违反：中文拼音选词时的回车是「上屏」，会被当成提交，半截话被自动发出 / 输入框收起（2026-12-17 用户实测，PR #1049）。
 
-行为约定：对话输入区用 `useComposer`（Enter 发送 / Shift+Enter 换行）；单行输入 / 行内改名 Enter 提交 / Esc 取消 / 失焦提交；多行意见 Enter 提交 / Shift+Enter 换行（`multiline: true`）；只认修饰键的用 `modifierOnly: true`（`Cmd/Ctrl+Enter`）。全仓盘点与抽象结论见 [`docs/ui-inputs.md`](../ui-inputs.md)。
+行为约定：对话输入区用 `useComposer`（Enter 发送 / Shift+Enter 换行）；单行输入 / 行内改名 Enter 提交 / Esc 取消 / 失焦提交；多行修改要求 Enter 提交 / Shift+Enter 换行（`multiline: true`）；只认修饰键的用 `modifierOnly: true`（`Cmd/Ctrl+Enter`）。全仓盘点与抽象结论见 [`docs/ui-inputs.md`](../ui-inputs.md)。
 
 **正例**：
 

@@ -11,7 +11,7 @@
 // 批次里的 plan / todos / accept / invariant / git 全部收进「内部记录」折叠区（默认收起）。
 //
 // 为什么仍然只读：writer 只有 agent 的 `requirement_*` / `batch` 工具；
-// 人只做两个动作 —— 点「验收」整批收口、写意见（批注）。意见永远挂在批次上。
+// 人只做两个动作 —— 点「验收」整批收口、提修改要求。修改要求永远挂在批次上。
 //
 // 为什么还留「源码」开关：这一页所有形态都从同一份数据算，但「模型到底读到了什么」只能看原文
 // （`requirements.text`），核对上下文预算时离不开它。
@@ -117,7 +117,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
     } = useRequirementBoard(chat.id);
     const { batches, reload: reloadBatches } = useRequirementBatches(chat.id);
     /**
-     * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/意见完只 load() 了 board，
+     * 写操作之后立刻把批次也重拉一次（u36，2026-12-20）：以前验收/取消/修改要求完只 load() 了 board，
      * 卡片读的 batches 要等 5 秒轮询（后台还会被节流）才变 —— 点了验收半天没反应。
      */
     const withReload = <T,>(action: Promise<T>): Promise<T> => {
@@ -311,12 +311,12 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                         <div className="font-medium text-foreground">还没有工作</div>
                         <p className="leading-relaxed">
                             跟 agent 说一句「这件事要解决成什么样」，批次会长在这里：一批一张卡； 需求打勾由 AI
-                            完成，全部打勾后你点一下「验收」（人只写意见和验收）。
+                            完成，全部打勾后你点一下「验收」（人只写修改要求和验收）。
                         </p>
                     </div>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-auto bg-muted p-1.5">
-                        {/* 未关闭的批（按最近活动倒序）；验收/意见都在各自的批次卡上（不再另画横幅） */}
+                        {/* 未关闭的批（按最近活动倒序）；验收/修改要求都在各自的批次卡上（不再另画横幅） */}
                         <div className="flex flex-col gap-2">
                             {openBatches.map((batch) => (
                                 <BatchCard
