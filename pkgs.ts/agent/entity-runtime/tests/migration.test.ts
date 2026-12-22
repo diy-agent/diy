@@ -80,7 +80,7 @@ describe('rooms → entities + tasks / projects', () => {
             expect(store.listProjects().find((item) => item.id === 'proj:x')).toEqual({
                 id: 'proj:x',
                 name: 'x',
-                workspace: '~/git/x',
+                dir: '~/git/x',
                 createdAt: 1_000,
             });
 
@@ -89,7 +89,7 @@ describe('rooms → entities + tasks / projects', () => {
                 id: 'task-a',
                 title: 'A',
                 projectId: 'proj:x',
-                workspace: '~/git/x',
+                dir: '~/git/x',
                 status: 'open', // todo 是历史值，迁成规范的两态
                 closedAt: null,
                 createdAt: 2_000,
@@ -98,7 +98,7 @@ describe('rooms → entities + tasks / projects', () => {
                 id: 'task-b',
                 status: 'closed', // done → closed
                 closedAt: 9_000,
-                workspace: null,
+                dir: null,
             });
 
             expect(store.entityOf('proj:x')).toEqual({ id: 'proj:x', type: 'project', createdAt: 1_000 });
@@ -152,7 +152,7 @@ describe('rooms → entities + tasks / projects', () => {
 
         const store = openTestStore(file);
         try {
-            expect(store.taskOf('task-bad')).toMatchObject({ title: '坏数据', status: 'open', workspace: null });
+            expect(store.taskOf('task-bad')).toMatchObject({ title: '坏数据', status: 'open', dir: null });
         } finally {
             store.db.close();
         }
@@ -711,7 +711,7 @@ function input(id: string) {
         id,
         title: id,
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         modelKey: 'm',
@@ -1406,12 +1406,12 @@ describe('114-bot-id-decouple：bots.id 与领域 id 脱钩（#11）', () => {
      */
     it('bots 换 UUIDv7 + domain_id 指回旧 id；活状态列 / items 结构化字段 / 正文不动', async () => {
         const first = openStore(file);
-        first.saveProject({ id: 'proj:p1', name: 'p1', workspace: null, createdAt: 1 });
+        first.saveProject({ id: 'proj:p1', name: 'p1', dir: null, createdAt: 1 });
         first.saveTask({
             id: 'task:t1',
             title: 't1',
             projectId: 'proj:p1',
-            workspace: null,
+            dir: null,
             status: 'open',
             closedAt: null,
             pinnedAt: null,

@@ -50,15 +50,15 @@ describe('project-id-uuid 迁移', () => {
         if (migration === undefined) return;
 
         // ── 造旧数据（迁移已跑过的库里再种回旧 id，模拟升前库）────────────────
-        store.saveProject({ id: 'proj:diy', name: 'diy', workspace: '~/git/diy/diy', createdAt: 100 });
-        store.saveProject({ id: 'proj:cops', name: 'cops', workspace: '~/git/cops', createdAt: 200 });
+        store.saveProject({ id: 'proj:diy', name: 'diy', dir: '~/git/diy/diy', createdAt: 100 });
+        store.saveProject({ id: 'proj:cops', name: 'cops', dir: '~/git/cops', createdAt: 200 });
         store.saveTask({
             id: 'task:t-001',
             title: '任务树与多会话',
             summary: '',
             body: '',
             projectId: 'proj:diy',
-            workspace: null,
+            dir: null,
             status: 'open',
             closedAt: null,
             pinnedAt: null,
@@ -69,7 +69,7 @@ describe('project-id-uuid 迁移', () => {
             summary: '',
             body: '',
             projectId: 'proj:cops',
-            workspace: null,
+            dir: null,
             status: 'open',
             closedAt: null,
             pinnedAt: null,
@@ -171,19 +171,23 @@ describe('project-id-uuid 迁移', () => {
             );
 
         // ── 跑迁移 ─────────────────────────────────────────────────────────
+        // 135 发生在 137（workspace → dir 改名）之前：把项目表列名临时还原成当时的样子，
+        // 模拟真实顺序（先 135，后 137）。
+        store.db.exec('ALTER TABLE work_projects RENAME COLUMN dir TO workspace');
         const rt = runtimeOf(store);
         expect(migration.done(rt)).toBe(false);
         migration.up(rt);
+        store.db.exec('ALTER TABLE work_projects RENAME COLUMN workspace TO dir');
         expect(migration.done(rt)).toBe(true);
 
-        // 新项目 id：UUIDv7；旧行消失；name / workspace / createdAt 保留
+        // 新项目 id：UUIDv7；旧行消失；name / dir / createdAt 保留
         expect(store.projectOf('proj:diy')).toBeUndefined();
         expect(store.projectOf('proj:cops')).toBeUndefined();
         const diy = store.listProjects().find((project) => project.name === 'diy');
         const cops = store.listProjects().find((project) => project.name === 'cops');
         expect(diy?.id).toMatch(UUID_V7);
         expect(cops?.id).toMatch(UUID_V7);
-        expect(diy?.workspace).toBe('~/git/diy/diy');
+        expect(diy?.dir).toBe('~/git/diy/diy');
         expect(diy?.createdAt).toBe(100);
         const diyId = diy!.id;
         const copsId = cops!.id;
@@ -271,7 +275,9 @@ describe('project-id-uuid 迁移', () => {
 
         // ── 幂等：再跑一次不炸、不再改 id ─────────────────────────────────
         const before = store.listProjects().map((project) => project.id).sort();
+        store.db.exec('ALTER TABLE work_projects RENAME COLUMN dir TO workspace');
         migration.up(rt);
+        store.db.exec('ALTER TABLE work_projects RENAME COLUMN workspace TO dir');
         expect(store.listProjects().map((project) => project.id).sort()).toEqual(before);
         expect(migration.done(rt)).toBe(true);
         store.db.close();

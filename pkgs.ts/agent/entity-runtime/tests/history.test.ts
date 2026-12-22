@@ -583,7 +583,7 @@ describe('codex review 4 项修复（2026-12-19，PR #1135）', () => {
             id,
             title: id,
             projectId: TEST_PROJECT_ID,
-            workspace: null,
+            dir: null,
             status: 'open',
             closedAt: null,
             modelKey: 'm',

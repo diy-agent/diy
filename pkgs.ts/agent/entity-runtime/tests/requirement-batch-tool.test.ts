@@ -44,7 +44,7 @@ function setup(taskId = 't1') {
         id: taskId,
         title: '任务',
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         modelKey: 'm',

@@ -15,7 +15,7 @@ export const TEST_PROJECT_ID = 'proj:test';
 export function openTestStore(file = ':memory:'): Store {
     const store = openStore(file);
     if (store.projectOf(TEST_PROJECT_ID) === undefined) {
-        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', workspace: null, createdAt: 0 });
+        store.saveProject({ id: TEST_PROJECT_ID, name: '测试项目', dir: null, createdAt: 0 });
     }
     return store;
 }

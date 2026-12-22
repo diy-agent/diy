@@ -23,9 +23,9 @@ export interface CwdDeps {
     launchDir?: string;
     /** 读一个房间的 `data`（工作流房要拿 owner 的房间目录） */
     botData: (chatId: string) => { readonly data: Record<string, unknown> } | undefined;
-    /** 项目目录（`projects.workspace`） */
+    /** 项目目录（`projects.dir`） */
     projectDir: (projectId: string) => string | undefined;
-    /** 任务的工作目录（`tasks.workspace`） */
+    /** 任务的工作目录（`tasks.dir`） */
     taskDir: (taskId: string) => string | undefined;
 }
 

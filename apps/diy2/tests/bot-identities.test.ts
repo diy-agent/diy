@@ -31,7 +31,7 @@ describe('房间身份表', () => {
 
     it('名字从依附对象来：任务 bot 叫任务名，项目 bot 叫项目名', async () => {
         const store = openStore(':memory:');
-        store.saveProject({ id: 'proj:1', name: '项目', workspace: '/tmp' });
+        store.saveProject({ id: 'proj:1', name: '项目', dir: '/tmp' });
         store.saveChat({
             id: 'task-demo',
             type: 'task',

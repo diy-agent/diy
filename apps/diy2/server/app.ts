@@ -838,8 +838,8 @@ async function cwdOf(spec: Chat): Promise<string | undefined> {
     return cwdOfChat(spec, {
         launchDir: config.workDir,
         botData: () => undefined,
-        // `workspace` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
-        projectDir: () => project?.workspace ?? undefined,
+        // `dir` 是 `string | null`，而 CwdDeps 只说「没有」= undefined（null 归一掉）
+        projectDir: () => project?.dir ?? undefined,
         taskDir: () => undefined,
     });
 }
@@ -892,7 +892,7 @@ async function adoptRepo(spec: Chat): Promise<void> {
     let repoDir = typeof spec.data['dir'] === 'string' && spec.data['dir'] !== '' ? spec.data['dir'] : undefined;
     if (repoDir === undefined && spec.type === 'task') {
         const projectId = spec.data['projectId'];
-        if (typeof projectId === 'string') repoDir = (await store.projectOf(projectId))?.workspace ?? undefined;
+        if (typeof projectId === 'string') repoDir = (await store.projectOf(projectId))?.dir ?? undefined;
     }
     if (repoDir === undefined) return;
     if (!repoByDir.has(repoDir)) learnRepoOf(repoDir);

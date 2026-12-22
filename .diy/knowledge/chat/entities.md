@@ -9,7 +9,7 @@ updated: 2026-12-16
 
 - **存在性由四张域表回答**：`tasks` / `projects` / `flow_runs` / `bots`。一个 id 能不能被引用，
   就是「这四张里有一行」—— 没有单独的「身份表」要先写一行。
-- **`tasks` / `projects` / `flow_runs`**：真源。标题、编号、正文、状态、`workspace` 都是真列。
+- **`tasks` / `projects` / `flow_runs`**：真源。标题、编号、状态、`dir`（项目目录 / 任务工作目录）都是真列。
 - **`entity_links(from_id, to_id, kind)`**：关系（替代父子）。`linksOf(id)` 同时给 `out` 与 `in`
   （不写反向）。core kind：`related` / `blocks` / `duplicate`；插件自定义必须 `<plugin_id>/<kind>`。
   `blocks` 建边前查环（A→B→…→A 会让两边永远等对方）；`related` 不查。自连、任一端认不出 → 拒绝。
@@ -66,7 +66,7 @@ updated: 2026-12-16
 2026-12-13（u267）之后协议里叫 `Chat`（`Room` 系全改）：`{ id, type, data, botId }` ——
 2026-12-14 #73 把 `members: ChatMember[]` 换成**单值 `botId`**（一个对话一个 bot，成员表没有了），
 `ChatView` 是下发给 UI 的摊平形状（没有 `data`）。服务端 `store` 仍做单向映射
-（`title↔data.title`、`name↔data.name`、`summary↔data.desc`、`workspace↔data.dir`、
+（`title↔data.title`、`name↔data.name`、`summary↔data.desc`、`dir↔data.dir`、
 `project_id↔data.projectId`、`status/closed_at↔data.status/closedAt`）。
 
 `Chat` 本身**没有 `name`**（2026-11-22 裁）：房是虚拟概念，显示名来自容器 ——

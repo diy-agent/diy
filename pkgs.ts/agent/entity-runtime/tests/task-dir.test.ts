@@ -2,7 +2,7 @@
 //
 // 钉四件事：
 //   1. 日期取**本地时区**的创建日（晚上建的任务不能跑到「昨天」）。
-//   2. 路径只由 (createdAt, id) 决定 —— 改标题 / 状态 / workspace 都不换目录。
+//   2. 路径只由 (createdAt, id) 决定 —— 改标题 / 状态 / dir 都不换目录。
 //   3. DB 是唯一真源：目录里只留 journal.jsonl（日志）与 artifacts/（产物），不再导 task.md
 //      （2026-12-21 用户裁）；删任务只把目录挪进 _trash。
 //   4. 存量 task.md 由 `sweepTaskDocs` 一次性清掉（留记号后不再扫）。
@@ -25,7 +25,7 @@ function input(id: string, extra: Record<string, unknown> = {}) {
         id,
         title: id,
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         modelKey: 'm',
@@ -65,12 +65,12 @@ describe('任务目录', () => {
         expect(existsSync(join(dir, 'task.md'))).toBe(false);
     });
 
-    it('改标题 / 状态 / workspace 不换目录（日期只认 createdAt）', async () => {
+    it('改标题 / 状态 / dir 不换目录（日期只认 createdAt）', async () => {
         const createdAt = new Date(2026, 10, 21, 10).getTime();
         store.saveTask(input('t-1', { createdAt }));
         const before = store.taskDirOf('t-1');
 
-        store.saveTask(input('t-1', { createdAt, title: '改名', status: 'closed', workspace: '~/w' }));
+        store.saveTask(input('t-1', { createdAt, title: '改名', status: 'closed', dir: '~/w' }));
         expect(store.taskDirOf('t-1')).toBe(before);
     });
 
@@ -134,7 +134,7 @@ describe('任务目录', () => {
         // 身份表 2026-12-11（u249）删了：任务行本身就是身份
         store.db
             .prepare(
-                'INSERT INTO work_tasks (id, number, title, project_id, workspace, status, closed_at, created_at) ' +
+                'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, created_at) ' +
                     'VALUES (?,?,?,?,?,?,?,?)',
             )
             .run('ghost', 99, 'ghost', TEST_PROJECT_ID, null, 'open', null, createdAt);

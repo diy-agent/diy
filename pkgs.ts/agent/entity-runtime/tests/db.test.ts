@@ -22,7 +22,7 @@ function taskInput(id: string, extra: Partial<TaskInput> = {}): TaskInput {
         id,
         title: id,
         projectId: TEST_PROJECT_ID,
-        workspace: null,
+        dir: null,
         status: 'open',
         closedAt: null,
         pinnedAt: null,
@@ -583,7 +583,7 @@ describe('实体 + 域表', () => {
     it('身份行与域行 1:1；删实体带走域行，不碰别的实体', async () => {
         const store = openTestStore(':memory:');
         store.saveTask(taskInput('t-a'));
-        store.saveProject({ id: 'p-a', name: 'p', workspace: null, modelKey: 'm' });
+        store.saveProject({ id: 'p-a', name: 'p', dir: null, modelKey: 'm' });
         expect(store.entityOf('t-a')).toMatchObject({ type: 'task' });
         expect(store.entityOf('p-a')).toMatchObject({ type: 'project' });
 
@@ -600,11 +600,11 @@ describe('实体 + 域表', () => {
 
     it('项目只是任务的字段：改项目不动任务的工作目录', async () => {
         const store = openTestStore(':memory:');
-        store.saveProject({ id: 'p', name: 'p', workspace: '~/a', modelKey: 'm' });
-        store.saveTask(taskInput('t', { projectId: 'p', workspace: '~/worktree' }));
-        store.saveProject({ id: 'p', name: 'p', workspace: '~/b', modelKey: 'm' });
-        expect(store.taskOf('t')?.workspace).toBe('~/worktree');
-        expect(store.projectOf('p')?.workspace).toBe('~/b');
+        store.saveProject({ id: 'p', name: 'p', dir: '~/a', modelKey: 'm' });
+        store.saveTask(taskInput('t', { projectId: 'p', dir: '~/worktree' }));
+        store.saveProject({ id: 'p', name: 'p', dir: '~/b', modelKey: 'm' });
+        expect(store.taskOf('t')?.dir).toBe('~/worktree');
+        expect(store.projectOf('p')?.dir).toBe('~/b');
     });
 
     it('bot id 与领域 id 脱钩（#11）：id 是独立 UUIDv7，归属看 domain_id；实体只有 task / project', async () => {

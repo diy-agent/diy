@@ -28,7 +28,7 @@ function addTask(
     ).n;
     store.db
         .prepare(
-            'INSERT INTO work_tasks (id, number, title, project_id, workspace, status, closed_at, pinned_at, created_at, updated_at) ' +
+            'INSERT INTO work_tasks (id, number, title, project_id, dir, status, closed_at, pinned_at, created_at, updated_at) ' +
                 'VALUES (?,?,?,?,?,?,?,?,?,?)',
         )
         .run(id, number, id, TEST_PROJECT_ID, null, opts.status ?? 'open', opts.closedAt ?? null, null, opts.at, opts.at);

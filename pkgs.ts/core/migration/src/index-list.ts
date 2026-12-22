@@ -146,6 +146,7 @@ import { migration as m133 } from './133-batch-derived-status.js';
 import { migration as m134 } from './134-drop-task-fields.js';
 import { migration as m135 } from './135-project-id-uuid.js';
 import { migration as m136 } from './136-session-message-indexes.js';
+import { migration as m137 } from './137-task-dir.js';
 import type { Migration } from './types.js';
 
 /**
@@ -292,6 +293,7 @@ export const migrations: readonly Migration[] = [
     m134,
     m135,
     m136,
+    m137,
 ];
 
 /** 迁移步骤清单（给迁移页画总进度条用：分母得先知道） */

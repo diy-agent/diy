@@ -107,6 +107,7 @@ export const MIGRATION_CHECKSUMS: Readonly<Record<string, string>> = {
     'step-run-input': 'bf326cb1eb6198dd', /* 045-step-run-input.ts */
     'table-prefix': 'ab23bbbeef065edd', /* 116-table-prefix.ts */
     'target-recipients': '33f19741579d49a3', /* 115-target-recipients.ts */
+    'task-dir-rename': '3330d95ab690399e', /* 137-task-dir.ts */
     'task-project-required': 'ca495e1f4c00a247', /* 060-task-project-required.ts */
     'task-status-two-states': '82f0a40a8f7332d5', /* 061-task-status-two-states.ts */
     'task-units-kind': 'e697d0ea1d3cfc9d', /* 018-task-units-kind.ts */

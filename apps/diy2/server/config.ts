@@ -113,10 +113,10 @@ export interface Diy2Config {
     /**
      * 启动时所在的目录（`./sha.sh lab` 跑在哪个目录里，就是哪个）。
      *
-     * 用途：房间没自己的 dir、任务也没有 workspace 时，bot 干活的地方。
+     * 用途：房间没自己的 dir、任务也没有 dir 时，bot 干活的地方。
      * 2026-12-05 用户定：「worktree 工作目录的事先按 sha lab 的启动目录」——
      * 在 `~/git/diy/diy.worktrees/<某个分支>` 里起 lab，bot 就该在这儿干活，
-     * 而不是 `tasks.workspace` 指的 prod main。
+     * 而不是 `tasks.dir` 指的 prod main。
      *
      * **注意它是进程级的**：同一个 lab 服务多个房间时，没法按 run 区分「我这次在哪」。
      * 需要那样的时候要升级成显式参数（例如建实体时显式给 `dir`），不是改这里。
