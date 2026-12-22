@@ -443,7 +443,6 @@ let pageBridge: PageA11yBridge = createPageA11yBridge();
 /** 内置「页面助手」会话（批 12 / u24）：全局悬浮助手的大脑——落库、有历史、不出现在会话侧栏 */
 const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
 const PAGE_ASSISTANT_TYPE = 'assistant';
-const PAGE_ASSISTANT_TITLE = '页面助手';
 /**
  * 本 app 的装配时刻：恢复清单（`diy2.recovery.list`）与自动续跑（`resume()`）只认**早于它**的账
  * （`store.interruptedByChat`）。
@@ -1174,7 +1173,8 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
         actor = await BotRuntime.create(deps);
         bots.set(spec.id, actor);
         // 运行时新建的容器也要落库：不落的话重启后侧栏里就没了（消息还在，只是没入口）
-        await store.saveChat(spec);
+        // 内置页面助手会话没有域表（存在性由 bot 行 + entries 构成），不写 saveChat
+        if (spec.id !== PAGE_ASSISTANT_CHAT_ID) await store.saveChat(spec);
         // 落库之后派生值才存在（见上）：内存 spec 是这次 list 的来源，必须当场补齐
         await adoptDerived(spec);
     }
@@ -1271,7 +1271,12 @@ function logCompact(chatId: string, bot: Bot, event: CompactEvent): void {
 async function chatOf(id: string): Promise<BotRuntime | undefined> {
     const hot = bots.get(id);
     if (hot !== undefined) return hot;
-    const spec = (await store.listChats()).find((chat) => chat.id === id);
+    let spec = (await store.listChats()).find((chat) => chat.id === id);
+    // 内置页面助手会话懒建：不靠启动期种房间，第一次真用到才落 bot 行（见 ensurePageAssistantBot）
+    if (spec === undefined && id === PAGE_ASSISTANT_CHAT_ID) {
+        const botId = await ensurePageAssistantBot();
+        spec = { id, type: PAGE_ASSISTANT_TYPE, data: {}, botId };
+    }
     /*
      * 成员得现派生（2026-12-10，`room_members` 已删）：`listChats()` 只给任务 / 项目房派生成员，
      * 工作流房的名单得由宿主按 `flow_runs` 拼 —— 直接拿库里那份当 spec，工作流房会是零成员。
@@ -1545,24 +1550,22 @@ async function chatBotIdOf(chatId: string, type: string): Promise<string> {
 }
 
 /**
- * 内置「页面助手」会话（批 12 / u24）：主 app 启动时保证它在库里（没有就建）。
+ * 内置「页面助手」会话的 bot（批 12 / u24）：**懒建** —— 第一次真的用到它（聊天 / 订阅校验）才落 bot 行。
  *
- * 它和其他房间一样落库（对话有历史、可换模型 / 压缩），但不出现在会话侧栏；
- * 只由主壳的全局悬浮助手访问。页面工具（read_page / guide_page / act_page）只注入它。
+ * 不在启动期建：空数据根必须保持零房间零 bot（seed-boot 回归网）。
+ * 它按 type=assistant 的 bot 行进入 `listChats()`（没有域表），对话进 chat_entries 落库有历史；
+ * 不进会话侧栏（`chat.list` 过滤），页面工具（read_page / guide_page / act_page）只注入它。
  */
-async function ensurePageAssistantChat(): Promise<void> {
-    const existing = await store.listChats();
-    if (existing.some((chat) => chat.id === PAGE_ASSISTANT_CHAT_ID)) return;
+async function ensurePageAssistantBot(): Promise<string> {
+    const existing = (await store.listBots()).some(
+        (bot) => bot.domainType === PAGE_ASSISTANT_TYPE && bot.domainId === PAGE_ASSISTANT_CHAT_ID,
+    );
     const botId = await store.ensureBot(PAGE_ASSISTANT_TYPE, PAGE_ASSISTANT_CHAT_ID);
-    const initialModel = persistedDefaultModelKey();
-    if (initialModel !== '') await store.setBotModel(botId, initialModel);
-    const spec: Chat = {
-        id: PAGE_ASSISTANT_CHAT_ID,
-        type: PAGE_ASSISTANT_TYPE,
-        data: { title: PAGE_ASSISTANT_TITLE },
-        botId: await chatBotIdOf(PAGE_ASSISTANT_CHAT_ID, PAGE_ASSISTANT_TYPE),
-    };
-    await store.saveChat(spec);
+    if (!existing) {
+        const initialModel = persistedDefaultModelKey();
+        if (initialModel !== '') await store.setBotModel(botId, initialModel);
+    }
+    return botId;
 }
 
 /**
@@ -2606,7 +2609,6 @@ export async function createDiy2App(opts: {
     );
 
     await bootStageAsync('bootstrap', bootstrapBots);
-    await bootStageAsync('page-assistant', ensurePageAssistantChat);
 
     // 对话框草稿的 owner 是 synthetic scope（`dlg:<用途>:<chatId>`）：删项目时已级联，
     // 剩下的（用户再也不打开那个对话框 / 房间 id 早就换掉）靠 TTL 收，别让库只增不减。
@@ -4378,7 +4380,8 @@ export async function createDiy2App(opts: {
          * 就把 actor 建出来，等于「打开侧栏里每个房间的流」= 全量构造，懒建白做。
          * 判据查库就行（一次主键点查）。
          */
-        hasChat: async (chatId) => (await store.listChats()).some((chat) => chat.id === chatId),
+        hasChat: async (chatId) =>
+            chatId === PAGE_ASSISTANT_CHAT_ID || (await store.listChats()).some((chat) => chat.id === chatId),
         bind: bindDiy2Api,
     });
 
