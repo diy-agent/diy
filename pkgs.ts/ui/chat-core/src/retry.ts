@@ -137,26 +137,15 @@ export function canManualRetry(retryText: string | undefined): boolean {
 }
 
 /**
- * 这颗「重试」到底该不该出现 —— 在 `canManualRetry` 之上再加**这条错值不值得重发**。
+ * 这颗「重试」到底该不该出现 —— 判据只有一条：**这一轮有没有可重发的人话**。
  *
- * 用户 2026-12-10：「有些失败不需要重试，直接失败，比如额度不足 / 429 本来就是访问太多了」。
- * 这些情况下按钮点了也是同样的错：额度要等重置、429 要等退避 —— 给按钮等于教人撞墙。
- *
- * 不重发的三类（其余一律给，含 `app/unknown`：人可能比判据拿得准，见 `canManualRetry`）：
- *   · 429 / 上游限流 —— 是「等一等」不是「再试一次」
- *   · 额度不足 —— 要换模型 / 等重置，重发不会好
- *   · 上下文超窗（`origin === 'context'`）—— 重发还是同一份超长上下文
+ * 用户 2026-12-22：「报错后有的不能重试，都给重试按钮」——
+ * 不再按错误类型排除（429 限流 / 额度不足 402 / 上下文超窗 也一律给）：
+ * 人可能已经换了模型、充了余额、等到了重置或改了配置，删掉按钮等于把人堵在错误上。
+ * 自动重试的 `facts.retryable` 不受这里影响。
  */
-export function shouldOfferRetry(
-    facts: { readonly code: string; readonly origin: string; readonly httpStatus?: number } | undefined,
-    message: string,
-    retryText: string | undefined,
-): boolean {
-    if (!canManualRetry(retryText)) return false;
-    if (facts?.httpStatus === 429 || facts?.code === 'gateway/429') return false;
-    if (facts?.origin === 'context') return false;
-    if (/额度|配额不足|quota|insufficient[_-]?quota|balance/i.test(message)) return false;
-    return true;
+export function shouldOfferRetry(retryText: string | undefined): boolean {
+    return canManualRetry(retryText);
 }
 
 /*
