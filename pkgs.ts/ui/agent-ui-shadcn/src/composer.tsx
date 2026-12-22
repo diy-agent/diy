@@ -143,26 +143,27 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
         requestAnimationFrame(() => handleRef.current?.focus());
     };
 
-    const onKey = (event: KeyboardEvent): void => {
+    // 返回 true = 这个键已吃掉（ComposerEditor 会交给 Lexical 吃掉命令，不再跑默认快捷键）
+    const onKey = (event: KeyboardEvent): boolean => {
         // @ 菜单优先于 slash 菜单（浮层开着时，这几键不能落到发送上）
         if (mentionOpen) {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 setDismissed(true);
-                return;
+                return true;
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                if (matches.length === 0) return;
+                if (matches.length === 0) return false;
                 event.preventDefault();
                 setMentionActive((current) => moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length));
-                return;
+                return true;
             }
             if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
                 const picked = matches[mentionIndex];
                 if (picked !== undefined) {
                     event.preventDefault();
                     pickMention(picked.name);
-                    return;
+                    return true;
                 }
             }
         }
@@ -170,22 +171,22 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
             if (event.key === 'ArrowDown') {
                 event.preventDefault();
                 setActive((activeIndex + 1) % items.length);
-                return;
+                return true;
             }
             if (event.key === 'ArrowUp') {
                 event.preventDefault();
                 setActive((activeIndex - 1 + items.length) % items.length);
-                return;
+                return true;
             }
             if (event.key === 'Escape') {
                 event.preventDefault();
                 setDismissed(true);
-                return;
+                return true;
             }
             if ((event.key === 'Enter' || event.key === 'Tab') && !event.isComposing) {
                 event.preventDefault();
                 pick(items[activeIndex] ?? items[0]!);
-                return;
+                return true;
             }
         }
         if (props.disabled !== true && props.running !== true) {
@@ -193,11 +194,13 @@ export function AgentComposerShadcn(props: AgentComposerShadcnProps): ReactNode 
                 event.preventDefault();
                 if (attachments.busy) {
                     attachments.warn('图还在上传，等缩略图出来再发（就一下）');
-                    return;
+                    return true;
                 }
                 composer.submit();
+                return true;
             }
         }
+        return false;
     };
 
     return (

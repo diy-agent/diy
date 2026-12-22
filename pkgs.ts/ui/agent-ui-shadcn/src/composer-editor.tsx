@@ -45,6 +45,7 @@ import {
     TextNode,
     type EditorConfig,
     type EditorState,
+    type LexicalEditor,
     type SerializedLexicalNode,
     type SerializedTextNode,
 } from 'lexical';
@@ -364,23 +365,31 @@ function ValueSyncPlugin({ value }: { value: string }): null {
     return null;
 }
 
-/** 全部的按键决策都交给外面那个 handler（菜单开合 / Enter 发送 / IME 保护都在 Surface 里） */
-function KeyDownPlugin({ onKey }: { onKey: (event: KeyboardEvent) => void }): null {
-    const [editor] = useLexicalComposerContext();
-    React.useEffect(
-        () =>
-            editor.registerCommand(
-                KEY_DOWN_COMMAND,
-                (event: KeyboardEvent) => {
-                    onKey(event);
-                    // 永不「吃掉」命令：是否阻止默认行为由 onKey 自己决定（它调 preventDefault）。
-                    // 返回 false 的好处是 Lexical 的其它命令（输入法、选区移动）照常工作。
-                    return false;
-                },
-                COMMAND_PRIORITY_HIGH,
-            ),
-        [editor, onKey],
+/**
+ * 把原生 keydown 接给外面那个 handler（菜单开合 / Enter 发送 / IME 保护都在 Surface 里）。
+ *
+ * `onKey` 返回 `true` = 这个键已经被吃掉，**必须原样交给 Lexical**（`dispatchCommand` 就此
+ * 提前返回）—— 只调 `event.preventDefault()` 不够：Lexical 的默认快捷键在 `COMMAND_PRIORITY_EDITOR`
+ * 上另跑一遍（`$handleKeyDown` → Enter 快捷键 → `KEY_ENTER_COMMAND`），`PlainTextPlugin` 会照样
+ * `INSERT_LINE_BREAK_COMMAND` 在光标处插一个换行。
+ *
+ * 2026-12-21 用户报的 bug 就是它：多行文本**中间**按回车发送时，文本先被插了一个换行、
+ * 草稿因此变成另一个值 → 发送成功后 `clearIfMatches` 对不上 → 文本留在输入框里不消失。
+ */
+export function registerComposerKeyDown(
+    editor: LexicalEditor,
+    onKey: (event: KeyboardEvent) => boolean,
+): () => void {
+    return editor.registerCommand(
+        KEY_DOWN_COMMAND,
+        (event: KeyboardEvent) => onKey(event) === true,
+        COMMAND_PRIORITY_HIGH,
     );
+}
+
+function KeyDownPlugin({ onKey }: { onKey: (event: KeyboardEvent) => boolean }): null {
+    const [editor] = useLexicalComposerContext();
+    React.useEffect(() => registerComposerKeyDown(editor, onKey), [editor, onKey]);
     return null;
 }
 
@@ -411,8 +420,8 @@ function ChangePlugin({ onChange }: { onChange: (text: string) => void }): React
 export interface ComposerEditorProps {
     value: string;
     onChange: (text: string) => void;
-    /** 原生 keydown（不是 React 合成事件）：菜单与发送的判定全在外面 */
-    onKey: (event: KeyboardEvent) => void;
+    /** 原生 keydown（不是 React 合成事件）：菜单与发送的判定全在外面；返回 true = 这个键已吃掉（Lexical 不再走默认快捷键） */
+    onKey: (event: KeyboardEvent) => boolean;
     placeholder: string;
     handleRef: React.RefObject<ComposerEditorHandle | null>;
     className?: string;

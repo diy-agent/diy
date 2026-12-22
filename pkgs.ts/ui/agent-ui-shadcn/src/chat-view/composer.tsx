@@ -516,16 +516,18 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
      * 命令系统（插件里注册 `KEY_DOWN_COMMAND`），拿到的是原生事件 —— 判定只留一处，
      * 才不会出现「原来的 textarea 里能用、换编辑器后失灵」。
      */
+    // 返回 true = 这个键已吃掉：ComposerEditor 会把它交给 Lexical 吃掉命令（只 preventDefault
+    // 不够 —— 默认快捷键还会跑，Enter 会被 PlainTextPlugin 插成换行，草稿对不上清不掉）。
     const handleKey = React.useCallback(
-        (event: KeyboardEvent): void => {
+        (event: KeyboardEvent): boolean => {
             // IME 组合态：这里的回车 / Tab / 方向键都是输入法自己的，先让它上屏 / 选词
-            if (event.isComposing) return;
+            if (event.isComposing) return false;
             // 斜杠菜单：上下选、Enter/Tab 确认、Esc 收起（不把前面已经写好的正文清掉）
             if (!menuOpen && !dismissed && slashItems.length > 0) {
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     setDismissed(true);
-                    return;
+                    return true;
                 }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                     event.preventDefault();
@@ -536,14 +538,14 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         if (next >= slashItems.length) return 0;
                         return next;
                     });
-                    return;
+                    return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
                     const picked = slashItems[slashActive];
                     if (picked !== undefined) {
                         event.preventDefault();
                         pickSlash(picked.value);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -552,21 +554,21 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     setRefDismissed(true);
-                    return;
+                    return true;
                 }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                     event.preventDefault();
                     setRefActive((current) =>
                         moveActive(current, event.key === 'ArrowDown' ? 1 : -1, refMatches.length),
                     );
-                    return;
+                    return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
                     const picked = refMatches[refActive];
                     if (picked !== undefined) {
                         event.preventDefault();
                         pick(picked, refTokenLength);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -575,20 +577,20 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 if (event.key === 'Escape') {
                     event.preventDefault();
                     setDismissed(true);
-                    return;
+                    return true;
                 }
                 if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                    if (matches.length === 0) return;
+                    if (matches.length === 0) return false;
                     event.preventDefault();
                     setActive((current) => moveActive(current, event.key === 'ArrowDown' ? 1 : -1, matches.length));
-                    return;
+                    return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
                     const picked = matches[active];
                     if (picked !== undefined) {
                         event.preventDefault();
                         pick(picked);
-                        return;
+                        return true;
                     }
                 }
             }
@@ -596,7 +598,9 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
             if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
                 event.preventDefault();
                 send();
+                return true;
             }
+            return false;
         },
         [
             menuOpen,
