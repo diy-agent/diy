@@ -7,10 +7,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
     attributeOf,
+    attributeOfVerdict,
     clearCostAnalysisCache,
     compareManifests,
     diffTextOf,
     kindOf,
+    parsePrefixVerdict,
     readCostAnalysis,
     summarizeSegments,
     type ManifestSummary,
@@ -334,5 +336,65 @@ describe('readCostAnalysis 端到端', () => {
             lastAt: null,
         });
         expect(older.byVersion.map((v) => v.version)).toEqual(['v3', 'v2', 'v1', null]);
+    });
+});
+
+describe('整请求摘要 verdict 归因（u11）', () => {
+    it('parsePrefixVerdict：合法 JSON 认；NULL / 坏 JSON / 未知 kind → null', () => {
+        expect(parsePrefixVerdict('{"kind":"known-reset","reason":"compact · 自动压缩","text":"params: a"}')).toEqual({
+            kind: 'known-reset',
+            reason: 'compact · 自动压缩',
+            text: 'params: a',
+        });
+        expect(parsePrefixVerdict(null)).toBeNull();
+        expect(parsePrefixVerdict('')).toBeNull();
+        expect(parsePrefixVerdict('not json')).toBeNull();
+        expect(parsePrefixVerdict('{"kind":"whatever"}')).toBeNull();
+    });
+
+    it('attributeOfVerdict：命中仍是 hit；append → provider；known-reset → known-reset；unexpected → self', () => {
+        expect(attributeOfVerdict('hit', { kind: 'unexpected' })).toBe('hit');
+        expect(attributeOfVerdict('miss', { kind: 'append' })).toBe('provider');
+        expect(attributeOfVerdict('miss', { kind: 'known-reset', reason: 'compact' })).toBe('known-reset');
+        expect(attributeOfVerdict('miss', { kind: 'unexpected', text: 'params: x' })).toBe('self');
+    });
+
+    it('请求账有 prefix_verdict 时直接按它归因（不再看 manifest）', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'diy2-cost-verdict-'));
+        try {
+            const db = new DatabaseSync(':memory:');
+            db.exec(`CREATE TABLE agent_turn_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+                step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+                cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+                status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT, prefix_verdict TEXT
+            )`);
+            const ins = db.prepare(
+                'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                    'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at, prefix_verdict) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+            );
+            const t0 = 1797590000000;
+            const row = (i: number, verdict: string | null) =>
+                ins.run('c1', 'b1', 1, `t${i}`, 0, 'main', null, 1000, 100, 0, 0, 0.01, 100, 'ok', 'stop', t0 + i * 1000, verdict);
+            // 第一条无判定 → unknown（没有上一条可比）
+            row(0, null);
+            // 纯追加 → provider
+            row(1, JSON.stringify({ kind: 'append', text: '' }));
+            // 已知换段 → known-reset（人话直接来自 verdict.reason）
+            row(2, JSON.stringify({ kind: 'known-reset', reason: 'compact · 自动压缩', text: 'compact：messages 缩了' }));
+            // 意外破坏 → self（diffText 就是 verdict.text）
+            row(3, JSON.stringify({ kind: 'unexpected', text: 'params: reasoning_effort' }));
+
+            clearCostAnalysisCache();
+            const data = await readCostAnalysis({ db, home, scope: 'chat', chatId: 'c1', env: {} as NodeJS.ProcessEnv });
+            expect(data.requests.map((r) => r.attr)).toEqual(['unknown', 'provider', 'known-reset', 'self']);
+            expect(data.requests[2]?.knownReset).toContain('compact');
+            expect(data.requests[2]?.cmpState).toBe('known-reset');
+            expect(data.requests[3]?.diffText).toBe('params: reasoning_effort');
+            expect(data.requests[3]?.cmpState).toBe('unexpected');
+        } finally {
+            clearCostAnalysisCache();
+            rmSync(home, { recursive: true, force: true });
+        }
     });
 });

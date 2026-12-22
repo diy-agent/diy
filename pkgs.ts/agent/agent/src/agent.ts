@@ -33,7 +33,8 @@ import {
     type ContentCapturePlan,
     type RequestDigest,
 } from './llm-content';
-import { withRawCapture, type RawRequestSink } from './raw-capture';
+import { withPreSendCheck, withRawCapture, type RawRequestSink } from './raw-capture';
+import { isPrefixBreakBlocked } from './request-digest';
 import {
     effectiveModelKeyOf,
     maxOutputTokensOf,
@@ -137,6 +138,13 @@ export interface RunOptions {
      * 不传 = 不记（产品路径零成本）；传了也只读 `init.body` 那个字符串，不改请求。
      */
     onRawRequest?: RawRequestSink;
+    /**
+     * **发前预检**（u10）：在 fetch 出口、字节尚未发出时拿到真 `init.body` 字符串。
+     *
+     * 抛错 = **不发送**（错误会变成本次调用的失败）；返回 = 正常发。与 `onRawRequest` 的分工：
+     * 那个是旁路（只读，错了也照发），这个是阻断点。
+     */
+    onBeforeRequest?: (body: string) => void;
     /**
      * 每一步结束时回传"本步新增的消息"，按 step 顺序拼接就是这一轮的完整增量：
      *   本步被插入的 steering 用户消息 + 每步注入的 vars 变量增量（`contextDelta`）+ 模型产出的 assistant / tool 消息。
@@ -563,12 +571,20 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
     /** 本轮第几次 HTTP 请求（raw 日志的 seq；重试也算一次） */
     let rawSeq = 0;
     const rawSink: RawRequestSink | undefined = options.onRawRequest;
-    const decorateFetch =
+    const withRaw =
         rawSink === undefined
             ? options.decorateFetch
             : withRawCapture(options.decorateFetch, (input) => {
                   rawSeq += 1;
                   rawSink({ at: Date.now(), turnId, seq: rawSeq, ...input });
+              });
+    // 发前预检包在最外层：阻断时连 raw 日志也不写（那份 body 没发出去）
+    const beforeRequest = options.onBeforeRequest;
+    const decorateFetch =
+        beforeRequest === undefined
+            ? withRaw
+            : withPreSendCheck(withRaw, (input) => {
+                  beforeRequest(input.body);
               });
     let lastContentDigest: RequestDigest | undefined;
     /** 本次调用攒下的正文（`gen_ai.output.messages` 用）；每次调用开始时清空 */
@@ -1176,6 +1192,8 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
                         ...(isContextOverflow(failure) ? { overflow: true as const } : {}),
                         // 请求没送达（EPIPE 一类）：模型一个字没生成 ⇒ 可以安全重发
                         ...(isTransportFailure(failure) ? { transport: true as const } : {}),
+                        // 发前预检阻断（u10）：请求根本没发出去 ⇒ 换段重建后可重发
+                        ...(isPrefixBreakBlocked(failure) ? { prefixBreak: true as const } : {}),
                         // 机器可读的失败事实（界面据此渲错误卡：code / 归因 / 可重试 / 原始错误）
                         facts: errorFactsOf(failure),
                     };
@@ -1230,6 +1248,7 @@ export async function* runAgent(options: RunOptions): AsyncIterable<AgentEvent> 
             message: friendlyError(error),
             ...(isContextOverflow(error) ? { overflow: true as const } : {}),
             ...(isTransportFailure(error) ? { transport: true as const } : {}),
+            ...(isPrefixBreakBlocked(error) ? { prefixBreak: true as const } : {}),
             facts: errorFactsOf(error),
         };
         return;

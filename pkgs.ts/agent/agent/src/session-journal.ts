@@ -44,6 +44,7 @@ import { localISOString } from '@diy-agent/time';
 import type { DeltaSnapshot, PresentationStrategy } from '@diy-agent/context';
 
 import type { TranscriptEntry, TokenUsage } from './compaction';
+import type { PersistedRequestBodyDigest, RequestBreakVerdict } from './request-digest';
 import { repairDanglingToolCalls, toolCallsOf } from './journal-repair';
 
 // 纯修复函数已挪到 `journal-repair.ts`（不碰 node:fs，turn-engine 可直接 import）——
@@ -69,7 +70,9 @@ export interface SegmentResetRecord {
  * · `toolsHash`：上次真发的 tools 定义指纹 —— tools 是 AI SDK 拼进请求前缀的**不可控内容**，
  *   变了必须识别并触发自动压缩换段；
  * · `presentation` / `helpSig`：呈现策略 + help 指纹（重启复用判据）；
- * · `resets`：最近的换段记录（成本归因 known-reset）。
+ * · `resets`：最近的换段记录（成本归因 known-reset）；
+ * · `requestDigest`：上一条**真正发出去的**整请求摘要（u9，`request-digest.ts`）—— 下次请求前
+ *   拿它一次性比对（纯追加 / 破在哪），不再分散存 tools / help / 静态头几套指纹。
  */
 export interface PersistedContextState {
     readonly system: string;
@@ -83,6 +86,8 @@ export interface PersistedContextState {
     readonly initialUser?: string | null;
     /** 最近的换段记录（append-only，上限由写侧控；成本归因 known-reset 靠它） */
     readonly resets?: readonly SegmentResetRecord[];
+    /** 上一条真正发出去的整请求摘要（每会话一份，u9） */
+    readonly requestDigest?: PersistedRequestBodyDigest;
 }
 
 /** 日志里的一行。判别键 = `type`。 */
@@ -218,6 +223,8 @@ export interface JournalUsageRecord {
     finishReason?: string;
     /** 记录这次请求时运行的 app 版本（花费分析按版本收敛 bug 提示；2026-12-19 用户） */
     appVersion?: string;
+    /** 整请求摘要的预检判定（u11）：花费归因直接读它，不再拿 manifest segments 另算一套 */
+    prefixVerdict?: RequestBreakVerdict;
 }
 
 /** 一轮的累计用量（请求求和） */

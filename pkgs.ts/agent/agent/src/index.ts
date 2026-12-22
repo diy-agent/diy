@@ -26,6 +26,7 @@ export * from './output-budget';
 export * from './progress';
 export * from './projection';
 export * from './raw-capture';
+export * from './request-digest';
 export * from './retry-policy';
 export * from './safe-bot';
 export * from './self-value';

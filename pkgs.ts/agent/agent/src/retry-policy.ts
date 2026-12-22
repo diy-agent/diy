@@ -49,7 +49,7 @@ export const BASE_BACKOFF_MS = 2_000;
 export const MAX_BACKOFF_MS = BASE_BACKOFF_MS * 2 ** (MAX_RETRIES - 1);
 
 /** 这一轮为什么重试（也决定 UI 那句人话，见 `retryReasonText`） */
-export type RetryCause = 'network' | 'gateway' | 'rate-limit' | 'overflow' | 'stall';
+export type RetryCause = 'network' | 'gateway' | 'rate-limit' | 'overflow' | 'prefix' | 'stall';
 
 /** 上次失败的可重试事实（None = 不要重试） */
 export interface RetryDecision {
@@ -136,6 +136,8 @@ export function retryReasonText(cause: RetryCause): string {
             return '上游服务端错误';
         case 'overflow':
             return '上下文超窗（压完重发）';
+        case 'prefix':
+            return '缓存前缀预检未过（换段重建后重发）';
         case 'stall':
             return '上游没有响应';
     }

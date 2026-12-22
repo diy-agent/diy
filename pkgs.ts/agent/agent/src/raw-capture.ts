@@ -25,6 +25,32 @@ export interface RawRequestCapture {
 export type RawRequestSink = (capture: RawRequestCapture) => void;
 
 /**
+ * 造一个 fetch 装饰器：在调用真 fetch 之前把 body 交给 `check`；**`check` 抛错就等于不发送**。
+ *
+ * 与 `withRawCapture` 的分工：那个是旁路（错照样发、错只吞），这个是**发前预检**（抛了就阻断）。
+ * 所以要包在 raw capture 的**外层**：阻断时连 raw 日志也不写（那份 body 没发出去）。
+ *
+ * @param base 已有的装饰器：保持它在里层，语义不变
+ */
+export function withPreSendCheck(
+    base: ((next: typeof globalThis.fetch) => typeof globalThis.fetch) | undefined,
+    check: (input: { url: string; method: string; body: string }) => void,
+): (next: typeof globalThis.fetch) => typeof globalThis.fetch {
+    return (next) => {
+        const inner = base === undefined ? next : base(next);
+        return async (input, init) => {
+            const body = init?.body;
+            if (typeof body === 'string') {
+                const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+                // 不 try：check 抛出的错就是「不发送」的承诺
+                check({ url, method: init?.method ?? 'POST', body });
+            }
+            return inner(input, init);
+        };
+    };
+}
+
+/**
  * 造一个 fetch 装饰器：在调用真 fetch 之前把 body 交给 `sink`。
  *
  * @param base 已有的装饰器（dev 的故障注入）：保持它在里层，语义不变
