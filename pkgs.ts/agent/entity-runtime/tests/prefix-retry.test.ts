@@ -1,8 +1,11 @@
 // prefix-retry.test.ts —— 发前预检未过（u10）的自愈路径。
 //
 // 现场：真请求体与上一条摘要相比是「意外破坏」（无已知换段借口）⇒ fetch 出口拦下不发。
-// 这里锁两条：
+// 这里锁三条：
 //   · 认得出（run.failed 带 prefixBreak）⇒ 压 0 轮换段 + 记一条换段 + 整轮重发，用户看不到失败条目；
+//   · 预检拦截**不是重试**（请求根本没发出去）⇒ 不发 retry 事件、不记进 retries 账
+//     （2026-12-22 用户报「每次发消息黄色 1/5 重试提示一闪而过」）；
+//   · 真正的失败（gateway/500）仍广播「第 1/5 次重试」并记进 retries 账；
 //   · 没带这个事实（别的失败）⇒ 不因为一句话就重试（认不出来别乱压）。
 import { describe, expect, it } from 'vitest';
 
@@ -45,7 +48,10 @@ const SEED: NonNullable<ReturnType<NonNullable<SessionDeps['seed']>>> = {
     ],
 };
 
-function makeSession(prefixTimes: number, opts: { flag?: boolean } = {}) {
+function makeSession(
+    prefixTimes: number,
+    opts: { flag?: boolean; gatewayTimes?: number; backoffMs?: number } = {},
+) {
     const runs: RunOptions['messages'][] = [];
     const items: Item[] = [];
     const events: SessionEvent[] = [];
@@ -64,6 +70,16 @@ function makeSession(prefixTimes: number, opts: { flag?: boolean } = {}) {
                 message: '缓存前缀预检未过（未发送）：params: reasoning_effort',
                 ...(opts.flag === false ? {} : { prefixBreak: true as const }),
                 facts: { origin: 'app', code: 'app/unknown', retryable: false } as never,
+            };
+            return;
+        }
+        if (opts.gatewayTimes !== undefined && runs.length <= prefixTimes + opts.gatewayTimes) {
+            yield {
+                seq: 2,
+                type: 'run.failed',
+                turnId,
+                message: '上游服务端错误（500）',
+                facts: { origin: 'gateway', code: 'gateway/500', retryable: true, httpStatus: 500 } as never,
             };
             return;
         }
@@ -91,7 +107,7 @@ function makeSession(prefixTimes: number, opts: { flag?: boolean } = {}) {
         allocateTurn: (): Turn => ({ turn: ++turn, turnId: `turn-${turn}` }),
         maxSteps: DEFAULT_MAX_STEPS,
         maxRetries: MAX_RETRIES,
-        stallRetryBackoffMs: BASE_BACKOFF_MS,
+        stallRetryBackoffMs: opts.backoffMs ?? BASE_BACKOFF_MS,
         run,
         onSegmentReset: (reason) => resets.push(reason),
     });
@@ -113,14 +129,32 @@ describe('发前预检未过的自愈', () => {
         // 记了换段（BotRuntime 的预检白名单靠它放行重发）
         expect(h.resets).toHaveLength(1);
         expect(h.resets[0]).toContain('缓存前缀预检未过');
-        // 重试事件带上了人话原因
+        // 预检拦截不是重试：请求根本没发出去 ⇒ 不发 retry 事件、不记进重试账
+        // （2026-12-22 用户报「每次发消息黄色 1/5 重试提示一闪而过」）
         const retries = h.events.flatMap((event) => (event.type === 'retry' ? [event.retry] : []));
-        expect(retries).toHaveLength(1);
-        expect(retries[0]!.reason).toContain('缓存前缀预检未过');
+        expect(retries).toHaveLength(0);
         // 最终收尾成功（失败条目没有冒出来）
         const ends = h.events.filter((event) => event.type === 'turn.end');
         expect(ends).toHaveLength(1);
         expect(ends[0]!.type === 'turn.end' && ends[0]!.result.failed).toBe(false);
+        expect(ends[0]!.type === 'turn.end' ? ends[0]!.result.retries : undefined).toBeUndefined();
+    });
+
+    it('真正的失败重试仍广播「第 1/5 次重试」并记进 retries 账', async () => {
+        const h = makeSession(0, { gatewayTimes: 1, backoffMs: 0 });
+        await h.session.post({ messageId: 'm1', text: '继续干活' });
+
+        expect(h.runs).toHaveLength(2);
+        const retries = h.events.flatMap((event) => (event.type === 'retry' ? [event.retry] : []));
+        expect(retries).toHaveLength(1);
+        expect(retries[0]!.attempt).toBe(1);
+        expect(retries[0]!.max).toBe(MAX_RETRIES);
+        expect(retries[0]!.reason).toBe('上游服务端错误');
+        const ends = h.events.filter((event) => event.type === 'turn.end');
+        expect(ends).toHaveLength(1);
+        const fact = ends[0]!.type === 'turn.end' ? ends[0]!.result.retries : undefined;
+        expect(fact?.used).toBe(1);
+        expect(fact?.items).toHaveLength(1);
     });
 
     it('没有 prefixBreak 这个事实 ⇒ 不重试（认不出来别乱压）', async () => {

@@ -23,6 +23,7 @@
 // 这个文件里只有 `reportOpenTurns()`（构造）与续跑 `settleOpenTurn()` 读它，别处一律读内存。
 
 import {
+    COMPACT_SEGMENT_REASON,
     compareRequestBodyDigest,
     digestOfRequestBody,
     judgeRequestBodyBreak,
@@ -2944,11 +2945,13 @@ export class BotRuntime {
                           await this.persistContextState(bot.id, ctx, true);
                       },
                       onSegmentReset: async (reason) => {
-                          // 先让事件链上排着的 compact 处理跑完（它也会换段、记 'compact'），
+                          // 先让事件链上排着的 compact 处理跑完（它会把上下文重置 + 记 'compact'），
                           // 再记本次真正的换段原因（uncontrolled-change / strategy-changed / tools-changed）
                           await this.eventChain;
                           const pending = this.pendingResetKind.get(bot.id);
                           this.pendingResetKind.delete(bot.id);
+                          // 普通压缩（引擎传 COMPACT_SEGMENT_REASON）：上面的事件链已换完段并登记，不再重置一遍
+                          if (pending === undefined && reason === COMPACT_SEGMENT_REASON) return;
                           // 没预定原因（如预检未过的 0 轮换段）就把传进来的那句话写成 detail
                           await this.resetContextSegment(bot.id, pending ?? { kind: 'uncontrolled-change', detail: reason });
                       },
