@@ -105,6 +105,44 @@ describe('围栏组件（宿主注册表只认 FenceProps）', () => {
         expect(json).toContain('"@path":"/title"');
         expect(json).toContain('"name":"ping"');
     });
+
+    it('别名根（root = col）：补齐 createSurface、目标组件改名为 root，不再报 Surface not found', () => {
+        const src =
+            'root = col\ncol = Column([card])\ncard = Card(inner)\ninner = Column([t1, row])\nt1 = Text("你好")\nrow = Row([t2])\nt2 = Text("世界")';
+        const result = compileA2uiExpress(src, 'exp_alias');
+        if ('error' in result) throw new Error(result.error);
+        const json = JSON.stringify(result.messages);
+        expect(json).toContain('"createSurface"');
+        expect(json).toContain('"id":"root"');
+        expect(json).not.toContain('"id":"col"');
+        const html = render(<A2uiExpressFence code={src} language="a2ui-express" fallback={<pre>FALLBACK</pre>} />);
+        expect(html).toContain('data-slot="a2ui-block"');
+        expect(html).not.toContain('A2UI Express 编译失败');
+    });
+
+    it('别名根原样本（任务 01a298ce）可编译', () => {
+        const src = [
+            'root = col',
+            'col = Column([card])',
+            'card = Card(inner)',
+            'inner = Column([t1, t2, row])',
+            't1 = Text("A2UI 输出示例", "body")',
+            't2 = Text("a2ui-express：一行一个组件，宿主渲染成真组件", "caption")',
+            'row = Row([b])',
+            'b = Button(b1t, "primary", Event("ping"))',
+            'b1t = Text("点我", "caption")',
+        ].join('\n');
+        const result = compileA2uiExpress(src, 'expr__r_3i7_');
+        if ('error' in result) throw new Error(result.error);
+        expect(result.messages.some((m) => 'createSurface' in (m as unknown as Record<string, unknown>))).toBe(true);
+    });
+
+    it('根本没有 root 组件（也没别名）时报清楚的错', () => {
+        const result = compileA2uiExpress('t1 = Text("hi")', 'exp_noroot');
+        if (!('error' in result)) throw new Error('应当编译失败');
+        expect(result.error).toContain('root');
+        expect(result.error).not.toContain('Surface not found');
+    });
 });
 
 const RICH_MESSAGES = [
