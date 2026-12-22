@@ -1,27 +1,66 @@
-// fuzzy-match.test.ts —— slash 命令 / 技能补全的模糊匹配（u80）：
-// 原样保留「query 是 target 的子序列」；再加拼音（全拼 / 首字母 / 混合）。
+// fuzzy-match.test.ts —— 技能搜索（u85：Fuse.js 模糊搜索 + pinyin-pro 拼音）。
+//
+// 判据：slash 输入的文本能正确匹配到 skill —— 精确名排第一、打错字能纠、
+// 拼音（全拼 / 首字母 / 混合 / 带空格）能命中、按描述能搜、无关查询不给噪音。
 import { describe, expect, it } from 'vitest';
 
-import { fuzzyMatch } from '../src/chat-view/fuzzy-match';
+import { pinyinVariantsOf, searchSkills, skillQueryOf } from '../src/chat-view/fuzzy-match';
+import type { ChatSkill } from '../src/chat-view/shared';
 
-describe('fuzzyMatch', () => {
-    it('空查询一律命中；普通子序列与原规则一致', () => {
-        expect(fuzzyMatch('', 'skill diy-dev')).toBe(true);
-        expect(fuzzyMatch('   ', 'skill diy-dev')).toBe(true);
-        expect(fuzzyMatch('diydv', 'skill diy-dev')).toBe(true);
-        expect(fuzzyMatch('SKILL DEV', 'skill diy-dev')).toBe(true);
-        expect(fuzzyMatch('zzz', 'skill diy-dev')).toBe(false);
+const craft = (name: string, desc: string): ChatSkill => ({
+    name,
+    desc,
+    source: 'global',
+    path: `/skills/${name}/SKILL.md`,
+});
+
+const skills: ChatSkill[] = [
+    craft('diy-spike', '试探性开发（可选步骤）'),
+    craft('diy-ship', '要 PR / merge main / 重启后验证时用'),
+    craft('挖需求', '挖需求 / 理解需求 / 定方案时用'),
+];
+const names = (list: readonly ChatSkill[]): string[] => list.map((item) => item.name);
+
+describe('searchSkills', () => {
+    it('空查询 / 未写完的 /skill 列全部', () => {
+        expect(names(searchSkills(skills, ''))).toEqual(['diy-spike', 'diy-ship', '挖需求']);
+        expect(names(searchSkills(skills, '   '))).toEqual(['diy-spike', 'diy-ship', '挖需求']);
+        expect(names(searchSkills(skills, 'skill'))).toEqual(['diy-spike', 'diy-ship', '挖需求']);
     });
 
-    it('拼音：全拼 / 首字母 / 混合都能命中中文技能', () => {
-        expect(fuzzyMatch('waxuqiu', '挖需求')).toBe(true);
-        expect(fuzzyMatch('wxq', '挖需求')).toBe(true);
-        expect(fuzzyMatch('waxq', '挖需求')).toBe(true);
-        expect(fuzzyMatch('xuqiu', '挖需求')).toBe(true);
-        // slash 查询串形如 `skill waxuqiu`（冒号/斜杠被 slashTriggerOf 归一回空格）
-        expect(fuzzyMatch('skill waxuqiu', 'skill 挖需求 理解需求与方案')).toBe(true);
-        expect(fuzzyMatch('skill wxq', 'skill 挖需求 理解需求与方案')).toBe(true);
-        // 不匹配的拼音不该中
-        expect(fuzzyMatch('waxuhou', '挖需求')).toBe(false);
+    it('/skill:<名> 查询：去掉 skill 命令词，精确名排第一、且不带噪音', () => {
+        expect(names(searchSkills(skills, 'skill diy spike'))).toEqual(['diy-spike']);
+        expect(names(searchSkills(skills, 'skill diy ship'))[0]).toBe('diy-ship');
+        expect(names(searchSkills(skills, 'skill waxuqiu'))[0]).toBe('挖需求');
+    });
+
+    it('打错字也能命中（Fuse 模糊匹配）', () => {
+        expect(names(searchSkills(skills, 'skill diy spiek'))[0]).toBe('diy-spike');
+        expect(names(searchSkills(skills, 'spiek'))[0]).toBe('diy-spike');
+        expect(searchSkills(skills, 'zzzz')).toEqual([]);
+    });
+
+    it('拼音：全拼 / 首字母 / 混合 / 带空格都能命中中文技能', () => {
+        for (const query of ['waxuqiu', 'wxq', 'waxq', 'wa xu qiu', '挖']) {
+            expect(names(searchSkills(skills, query))[0]).toBe('挖需求');
+        }
+    });
+
+    it('按描述也能搜（用户记得的是用途，不是 kebab 名）', () => {
+        expect(names(searchSkills(skills, '理解需求'))[0]).toBe('挖需求');
+        expect(names(searchSkills(skills, '重启后验证'))[0]).toBe('diy-ship');
+    });
+});
+
+describe('pinyinVariantsOf / skillQueryOf', () => {
+    it('拼音变体包含全拼、首字母、带空格、混合', () => {
+        const variants = pinyinVariantsOf('挖需求');
+        for (const part of ['waxuqiu', 'wxq', 'wa xu qiu', 'waxq']) expect(variants).toContain(part);
+    });
+
+    it('skillQueryOf 去掉开头 skill 命令词并小写化', () => {
+        expect(skillQueryOf('Skill  DIY ')).toBe('diy');
+        expect(skillQueryOf('skill')).toBe('');
+        expect(skillQueryOf('诊断')).toBe('诊断');
     });
 });

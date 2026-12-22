@@ -29,7 +29,7 @@ import {
 import { AttachmentsRow as SharedAttachmentsRow, type PendingAttachment } from '../attachments';
 import { ComposerEditor, type ComposerEditorHandle } from '../composer-editor';
 import type { ChatSkill } from './shared';
-import { fuzzyMatch } from './fuzzy-match';
+import { searchSkills } from './fuzzy-match';
 import { hoverCandidateOf } from './mention-hover';
 import { slashTriggerOf } from '../slash-trigger';
 
@@ -54,7 +54,7 @@ export function skillCommand(name: string): string {
     return `/skill:${name} `;
 }
 
-export { fuzzyMatch };
+export { searchSkills };
 
 /**
  * 技能详情卡（主从结构里的「详情」）。
@@ -86,6 +86,32 @@ export function SkillDetailCard({ skill }: { skill: ChatSkill }): React.JSX.Elem
             <div className="mt-1 shrink-0 truncate font-mono text-xs text-muted-foreground" title={skill.path}>
                 {skill.path}
             </div>
+        </div>
+    );
+}
+
+/**
+ * slash 半屏弹层右侧的详情区（u84）：命令 / 来源 / 路径 / 完整描述。
+ *
+ * 与 SkillDetailCard 分开：那张是 `+` 菜单里跟列表挤在一起的小卡（固定高 h-30）；
+ * 这张占满右栏（半屏高），描述区可以滚完整个 desc。
+ */
+export function SkillDetailPane({ skill }: { skill: ChatSkill }): React.JSX.Element {
+    return (
+        <div className="flex h-full min-h-0 flex-col gap-2" data-skill-detail>
+            <div className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+                <span className="font-mono text-sm text-foreground">{skillCommand(skill.name).trim()}</span>
+                {skill.source !== undefined && skill.source !== '' && (
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">{skill.source}</span>
+                )}
+            </div>
+            {skill.path !== undefined && skill.path !== '' && (
+                <div className="shrink-0 break-all font-mono text-xs text-muted-foreground">{skill.path}</div>
+            )}
+            <p className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+                {skill.desc !== '' ? skill.desc : '（这个技能没有写描述）'}
+            </p>
+            <div className="shrink-0 text-xs text-muted-foreground">Enter / Tab 插入 · ↑↓ 切换 · Esc 收起</div>
         </div>
     );
 }
@@ -321,23 +347,40 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
         if (slashQuery === null) return [];
         /*
          * 技能是**子命令**（`/skill:<名>`，2026-12-12 用户定，照 pi / dsh 的口径）。
-         * 匹配串里带上 description：用户记得的是「那个查日志的技能」，不是它的 kebab 名字，
-         * 所以 `/log`、`/诊断` 也得能命中（子序列匹配）。
+         * `searchSkills` 是 Fuse.js 模糊搜索（按分数排序；名字 + 拼音 + 描述都进索引），
+         * 用户记得的是「那个查日志的技能」、或拼音、或打错一个字母也能命中。
          */
-        const skillItems = skills.map((skill) => ({
+        // `/loop:` 命令候选已随「loop 是状态不是指令」的实验移除（切模式走底栏 modeChip，由宿主注入）
+        return searchSkills(skills, slashQuery).map((skill) => ({
             value: skillCommand(skill.name),
             label: `/skill:${skill.name}`,
-            match: `skill ${skill.name} ${skill.desc}`,
             hint: skill.desc,
             kind: 'skill' as const,
-            // 挂着原行：选中项要在列表上方弹一张详情卡（名字 / 来源 / 完整 desc / 路径）
+            // 挂着原行：选中项要在右侧详情区显示（名字 / 来源 / 完整 desc / 路径）
             skill,
         }));
-        // `/loop:` 命令候选已随「loop 是状态不是指令」的实验移除（切模式走底栏 modeChip，由宿主注入）
-        return skillItems.filter((item) => fuzzyMatch(slashQuery, item.match));
     }, [slashQuery, skills]);
     const [slashActive, setSlashActive] = React.useState(0);
     const slashListRef = React.useRef<HTMLUListElement | null>(null);
+    /**
+     * slash 半屏弹层（u84）：fixed 贴着输入区上沿 + 横向铺满整个视口。
+     * bottom 是量出来的（输入区上沿到视口底的距离）—— 高度固定 50vh，
+     * 不靠父级定位上下文（那个 relative 只包住输入区，宽不是整屏）。
+     */
+    const slashAnchorRef = React.useRef<HTMLDivElement | null>(null);
+    const slashOpen = !menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0;
+    const [slashBottom, setSlashBottom] = React.useState(0);
+    React.useLayoutEffect(() => {
+        if (!slashOpen) return;
+        const measure = (): void => {
+            const anchor = slashAnchorRef.current;
+            if (anchor === null) return;
+            setSlashBottom(Math.max(0, window.innerHeight - anchor.getBoundingClientRect().top + 4));
+        };
+        measure();
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+    }, [slashOpen]);
     /**
      * 高亮跟看滚动（2026-12-12 用户报：按下键到底时列表不自动滚，高亮那行跑出可视区）。
      *
@@ -354,7 +397,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
     }, [slashQuery]);
     /** 当前高亮那条如果是技能就在上方给一张详情卡 */
     const activeSlashSkill: ChatSkill | null = React.useMemo(() => {
-        const picked = slashItems[slashActive] as { skill?: ChatSkill } | undefined;
+        const picked = slashItems[Math.min(slashActive, Math.max(0, slashItems.length - 1))];
         return picked?.skill ?? null;
     }, [slashItems, slashActive]);
     /**
@@ -648,6 +691,7 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                 <div className="pb-1 text-xs text-destructive">{attachments.error}</div>
             )}
             <div
+                ref={slashAnchorRef}
                 className="relative"
                 onMouseOver={onComposerMouseOver}
                 onMouseOut={onComposerMouseOut}
@@ -699,38 +743,53 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                         onHover={setRefActive}
                     />
                 )}
-                {!menuOpen && !dismissed && slashQuery !== null && slashItems.length > 0 && (
-                    /* 主从：**列表在上、详情在下**（2026-12-12 用户第二轮：list 放上面、detail 放下面） */
-                    <div className="absolute inset-x-0 bottom-full mb-1 flex flex-col gap-1">
-                        <ul
-                            ref={slashListRef}
-                            role="listbox"
-                            /* 与输入框**同宽** + 横竖都能滚（2026-12-12 用户：行不折行、列表跟输入框一样宽）。
-                           不靠 `w-max`：那会让菜单比输入框宽/窄 —— 宽度只有输入区说了算。 */
-                            className="max-h-56 overflow-auto rounded-md border bg-popover py-1 shadow-md"
-                        >
-                            {slashItems.map((item, index) => (
-                                <li key={item.value}>
-                                    <button
-                                        role="option"
-                                        data-slash-index={index}
-                                        aria-selected={index === slashActive}
-                                        onMouseEnter={() => setSlashActive(index)}
-                                        onMouseDown={(event) => {
-                                            event.preventDefault();
-                                            pickSlash(item.value);
-                                        }}
-                                        className={`flex w-full items-baseline gap-2 whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
-                                            index === slashActive ? 'bg-accent text-foreground' : 'hover:bg-muted/60'
-                                        }`}
-                                    >
-                                        <span className="font-mono">{item.label}</span>
-                                        <span className="text-muted-foreground">{item.hint}</span>
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                        {activeSlashSkill !== null && <SkillDetailCard skill={activeSlashSkill} />}
+                {slashOpen && (
+                    /* u84：半屏弹层 —— 贴着输入区上沿、横向铺满整个视口；左右分栏：左列表 / 右详情 */
+                    <div
+                        data-slash-sheet
+                        role="dialog"
+                        aria-label="slash 命令"
+                        className="fixed inset-x-0 z-50 border-t border-border bg-popover shadow-lg"
+                        style={{ bottom: `${String(slashBottom)}px`, height: '50vh' }}
+                    >
+                        <div className="flex h-full min-h-0">
+                            <div className="w-80 shrink-0 overflow-y-auto border-r border-border py-1">
+                                <ul ref={slashListRef} role="listbox" className="min-w-full">
+                                    {slashItems.map((item, index) => (
+                                        <li key={item.value}>
+                                            <button
+                                                role="option"
+                                                data-slash-index={index}
+                                                aria-selected={index === slashActive}
+                                                title={item.hint}
+                                                onMouseEnter={() => setSlashActive(index)}
+                                                onMouseDown={(event) => {
+                                                    event.preventDefault();
+                                                    pickSlash(item.value);
+                                                }}
+                                                className={`flex w-full items-baseline gap-2 whitespace-nowrap px-3 py-1.5 text-left text-xs ${
+                                                    index === slashActive
+                                                        ? 'bg-accent text-foreground'
+                                                        : 'hover:bg-muted/60'
+                                                }`}
+                                            >
+                                                <span className="shrink-0 font-mono">{item.label}</span>
+                                                <span className="min-w-0 truncate text-muted-foreground">
+                                                    {item.hint}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            <div className="min-w-0 flex-1 overflow-y-auto p-4">
+                                {activeSlashSkill !== null ? (
+                                    <SkillDetailPane skill={activeSlashSkill} />
+                                ) : (
+                                    <div className="text-xs text-muted-foreground">没有匹配的技能</div>
+                                )}
+                            </div>
+                        </div>
                     </div>
                 )}
                 {taskHover !== null && (
@@ -867,7 +926,7 @@ export function PlusMenu({
     /** 技能那一屏的过滤词（技能动辄几十个，不给人一个输入框就只能滚） */
     const [skillQuery, setSkillQuery] = React.useState('');
     const skillMatches = React.useMemo(
-        () => skills.filter((skill) => fuzzyMatch(skillQuery, `${skill.name} ${skill.desc}`)),
+        () => searchSkills(skills, skillQuery),
         [skills, skillQuery],
     );
     /*
