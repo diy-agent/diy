@@ -14,4 +14,4 @@
 export { TimeError } from './errors.js';
 export type { TimeErrorCode } from './errors.js';
 
-export { compareInstant, instantOf, localDateKey, localISOString, localOffset } from './local.js';
+export { compareInstant, instantOf, localDateKey, localISOString, localOffset, localTimeText } from './local.js';

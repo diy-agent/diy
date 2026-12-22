@@ -8,7 +8,8 @@
 /** 简单到不用加引号的字符串？其余一律 JSON 转义（读起来无歧义，也不会被 YAML 语义曲解） */
 function plainSafe(s: string): boolean {
     if (s === '') return false;
-    // 本地时间戳（`2026-12-09T16:17:18+08:00`）不加引号更像时间、也不至于被当成数字
+    // 可读本地时间（`2026-12-09 15:11`）不加引号更像时间、也不至于被当成数字
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(s)) return true;
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(s)) return true;
     if (/^[-+.\d]/.test(s)) return false; // 看起来像数字 / 布尔 / null
     if (/^(true|false|null|yes|no|on|off|y|n|~)$/i.test(s)) return false;
@@ -132,17 +133,13 @@ function pad2(n: number): string {
     return String(n).padStart(2, '0');
 }
 
-/** epoch ms → `2026-12-09T15:11:01+08:00`（本地时区，带偏移；裸数字看不出是哪天） */
-export function isoLocal(ms: number): string {
+/** epoch ms → `2026-12-09 15:11`（本地时区，到分钟）
+ *
+ * 2026-12-21 用户：「日志改为用户时区的时间形式，不要用数字，看不懂是啥」——
+ * 之前输出的是 ISO 串（带 T/毫秒/偏移），现在直接用本地时区给人看的那一种。 */
+export function localTimeText(ms: number): string {
     const d = new Date(ms);
-    const off = -d.getTimezoneOffset();
-    const sign = off >= 0 ? '+' : '-';
-    const abs = Math.abs(off);
-    return (
-        `${String(d.getFullYear())}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` +
-        `T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}` +
-        `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`
-    );
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 /** 人打开「源码」先看什么：账本字段按关心程度排，内部 id / 时间垫底 */
@@ -191,8 +188,37 @@ export function toYamlDisplay(value: unknown): string {
     return toYamlText(decode(value));
 }
 
+/** 像时间戳的字段名：`at` / `*_at` / `*At`（camelCase）/ `created` / `updated` */
+function isTimeKey(key: string): boolean {
+    return key === 'at' || key === 'created' || key === 'updated' || key.endsWith('_at') || /At$/.test(key);
+}
+
+/** 是不是 epoch 毫秒（> 2001 年的毫秒数；小数字不是时间） */
+function isEpochMs(v: unknown): v is number {
+    return typeof v === 'number' && Number.isFinite(v) && v > 1_000_000_000_000;
+}
+
+/**
+ * 展示用：把对象里的 epoch-ms 时间字段换成可读本地时间（`2026-12-21 15:43`）。
+ *
+ * 源码 JSON 面板（需求存储 / 任务行）用 —— 原来 `at: 1797824795048` 那种裸数字人看不懂。
+ * 只用于展示（不改入参）；键名不是时间字段的数字原样保留。
+ */
+export function humanizeTimestamps(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(humanizeTimestamps);
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+                key,
+                isEpochMs(item) && isTimeKey(key) ? localTimeText(item) : humanizeTimestamps(item),
+            ]),
+        );
+    }
+    return value;
+}
+
 function decodeCell(key: string, v: unknown): unknown {
-    if (typeof v === 'number' && key.endsWith('_at') && v > 1_000_000_000_000) return isoLocal(v);
+    if (isEpochMs(v) && isTimeKey(key)) return localTimeText(v);
     if (typeof v !== 'string' || !JSON_COLUMNS.has(key)) return v;
     const t = v.trim();
     if (!t.startsWith('[') && !t.startsWith('{')) return v;

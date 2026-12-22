@@ -65,6 +65,18 @@ export function localDateKey(d: Date): string {
 }
 
 /**
+ * 给人看的时间文本：`2026-10-31 11:29`（本地时区，到分钟）。
+ *
+ * 与 `localISOString` 的分工：那个是**记录 / 排序**用的时间戳（带毫秒与偏移，机器读）；
+ * 这个是**界面上给人看**的那些（日志栏、源码 JSON、工具卡）—— 用户 2026-12-21：
+ * 「日志都改为 用户时区的时间形式，不要用数字，看不懂是啥」。两处都不带 UTC 换算。
+ */
+export function localTimeText(d: Date): string {
+    assertValid(d);
+    return `${localDateKey(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
  * ISO 串 → epoch 毫秒（任意偏移 / `Z` 都认；**无偏移按本地**，与 `new Date()` 同口径）。
  * 非法串 → `NaN`（不抛：比较链路上抛会把整张表带崩，交给调用方判 `Number.isFinite`）。
  */

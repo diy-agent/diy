@@ -22,6 +22,7 @@ import { TooltipProvider } from '@diy-agent/ui-shadcn';
 import type { RequirementItem, RequirementStorageView } from '@diy-agent/chat-transport-rpc';
 import { BatchCard } from './BatchPanel';
 import { CodePane } from './CodePane';
+import { humanizeTimestamps } from '../lib/yaml';
 import { type Chat } from '../model';
 import { useRequirementsSource } from '../requirementsSource';
 import { Markdown } from './Markdown';
@@ -267,7 +268,11 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                 // 与 TraceLedger 同一套 CodePane，不再裸 <pre>
                                 <CodePane
                                     text={JSON.stringify(
-                                        { work_batches: storage.batches, work_requirements: storage.requirements },
+                                        // 时间字段展示成本地可读时间（2026-12-21 用户：不要裸数字）
+                                        humanizeTimestamps({
+                                            work_batches: storage.batches,
+                                            work_requirements: storage.requirements,
+                                        }),
                                         null,
                                         2,
                                     )}
@@ -283,7 +288,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     text={
                                         storage.task === undefined || storage.task === null
                                             ? ''
-                                            : JSON.stringify(storage.task, null, 2)
+                                            : JSON.stringify(humanizeTimestamps(storage.task), null, 2)
                                     }
                                     empty="还没有任务行。"
                                     height="min-h-0 flex-1"

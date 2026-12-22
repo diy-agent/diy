@@ -14,7 +14,15 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import { compareInstant, instantOf, localDateKey, localISOString, localOffset, TimeError } from '../src/index.js';
+import {
+    compareInstant,
+    instantOf,
+    localDateKey,
+    localISOString,
+    localOffset,
+    localTimeText,
+    TimeError,
+} from '../src/index.js';
 
 /** 判据①的形状：毫秒三位 + 偏移四位（不带冒号） */
 const SHAPE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{4}$/;
@@ -71,6 +79,18 @@ describe('localDateKey', () => {
 
     it('T5 月 / 日补零', () => {
         expect(localDateKey(new Date(2026, 0, 5, 12, 0, 0, 0))).toBe('2026-01-05');
+    });
+});
+
+describe('localTimeText（给人看的时间）', () => {
+    it('本地时区 `YYYY-MM-DD HH:mm`（2026-12-21 用户：不要数字 / ISO 串）', () => {
+        const d = new Date(2026, 9, 31, 11, 29, 25, 403);
+        expect(localTimeText(d)).toBe('2026-10-31 11:29');
+    });
+
+    it('月 / 日 / 时 / 分补零；坏 Date 抛 TimeError', () => {
+        expect(localTimeText(new Date(2026, 0, 5, 3, 4, 0, 0))).toBe('2026-01-05 03:04');
+        expect(() => localTimeText(new Date(Number.NaN))).toThrow(TimeError);
     });
 });
 
