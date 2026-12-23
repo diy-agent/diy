@@ -360,7 +360,8 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                         {/* 历史批次（已收 / 已取消）：视图最下面、默认收起；
                             2026-12-16 用户：历史批与非历史批**同构**（同一张 BatchCard，只是无验收、多一颗「恢复」） */}
                         {closedBatches.length > 0 && (
-                            <div className="mt-2 flex flex-col gap-1.5">
+                            // 2026-12-22（u10 用户）：历史批次区用下沉底色 + 边框圈起来，与上面活动批次隔开。
+                            <div className="mt-3 flex flex-col gap-1.5 rounded-lg border border-border bg-muted/40 p-2">
                                 <FoldHeader
                                     open={historyOpen}
                                     onToggle={() => setHistoryOpen((prev) => !prev)}

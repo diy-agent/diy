@@ -8,9 +8,15 @@
 //     （批 16：之前只挂了 Diy2ChatView 的 modeChip，这几枚漏挂；page-assistant 不在 chat.list
 //      里，拿不到 Chat 行，所以给 ComposerBar 一个只含 id / type / botId 的合成 Chat ——
 //      chips 只读这三个字段，bot 配置按 type='assistant' 反查）。
+//
+// pin 形态（lab 试探）：float（悬浮窗，可拖可调）/ drawer（右侧抽屉，满高盖住内容）/
+// dock（挤占屏幕的侧边栏位置：flex 兄弟，主区让宽，见 WorkbenchApp 的 flex 行）。
 
 import { ComposerBar, Diy2ChatView, navigate, type Chat } from '@diy-agent/entity-chat';
+import { Button } from '@diy-agent/ui-shadcn';
 
+import { AssistantWidthGrip } from './AssistantWidthGrip';
+import { setAssistantPin, useAssistantPin, useAssistantWidth, type AssistantPin } from './assistantPin';
 import { FloatingAssistant } from './FloatingAssistant';
 import { SETTINGS_SECTIONS } from './settings';
 
@@ -20,6 +26,12 @@ export const PAGE_ASSISTANT_CHAT_ID = 'page-assistant';
 /** 页面助手不进 chat.list（不进侧栏）：给底栏 chips 的最小 Chat 骨架（它们只读 id / type / botId） */
 const PAGE_ASSISTANT_CHAT: Chat = { id: PAGE_ASSISTANT_CHAT_ID, type: 'assistant', botId: '' };
 
+const PIN_OPTIONS: ReadonlyArray<readonly [AssistantPin, string]> = [
+    ['float', '悬浮'],
+    ['drawer', '抽屉'],
+    ['dock', '停靠'],
+];
+
 function openModelSettings(): void {
     navigate(SETTINGS_SECTIONS.model.address);
 }
@@ -28,26 +40,87 @@ function openCompactSettings(): void {
     navigate(SETTINGS_SECTIONS.compact.address);
 }
 
+function AssistantBody(): React.JSX.Element {
+    return (
+        <Diy2ChatView
+            chatId={PAGE_ASSISTANT_CHAT_ID}
+            placeholder="问页面助手…（想在这个页面做什么）"
+            emptyPrompt="问页面助手：它能读当前页面、指路高亮、按稳定目标帮你点。"
+            composerExtras={
+                <ComposerBar
+                    chat={PAGE_ASSISTANT_CHAT}
+                    onOpenModelSettings={openModelSettings}
+                    onOpenCompactSettings={openCompactSettings}
+                />
+            }
+            transformSend={(text) => `当前页面：${window.location.href}\n\n${text}`}
+        />
+    );
+}
+
+function PinSwitch({ pin }: { pin: AssistantPin }): React.JSX.Element {
+    return (
+        <div className="flex shrink-0 items-center gap-0.5" data-no-drag>
+            {PIN_OPTIONS.map(([value, label]) => (
+                <Button
+                    key={value}
+                    variant="ghost"
+                    size="xs"
+                    aria-pressed={pin === value}
+                    data-agent-id={`page-assistant.pin.${value}`}
+                    className={`h-6 gap-1 px-1.5 text-xs ${
+                        pin === value ? 'bg-primary/20 font-medium text-foreground ring-1 ring-primary/40' : 'text-muted-foreground'
+                    }`}
+                    title={`页面助手形态：${label}`}
+                    onClick={() => {
+                        setAssistantPin(value);
+                    }}
+                >
+                    {label}
+                </Button>
+            ))}
+        </div>
+    );
+}
+
+/** dock：挤占屏幕的侧边栏位置（占据布局，不是浮层；底色同侧栏，与主面板拉开层次） */
+function DockAssistant({ pin }: { pin: AssistantPin }): React.JSX.Element {
+    const width = useAssistantWidth();
+    return (
+        <aside
+            data-page-assistant-root
+            className="relative flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm"
+            style={{ width }}
+        >
+            <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
+                <div className="min-w-0">
+                    <div className="font-medium">页面助手</div>
+                    <div className="truncate text-xs text-muted-foreground">读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚</div>
+                </div>
+                <div className="ml-auto">
+                    <PinSwitch pin={pin} />
+                </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+                <AssistantBody />
+            </div>
+            <AssistantWidthGrip />
+        </aside>
+    );
+}
+
 export function PageAssistant(): React.JSX.Element {
+    const pin = useAssistantPin();
+    if (pin === 'dock') return <DockAssistant pin={pin} />;
     return (
         <FloatingAssistant
             title="页面助手"
             subtitle="读当前页面 · 指路高亮 · 按稳定目标点 / 填 / 滚"
             storageKey="diy2:page-assistant.pos"
+            pin={pin}
+            headerExtra={<PinSwitch pin={pin} />}
         >
-            <Diy2ChatView
-                chatId={PAGE_ASSISTANT_CHAT_ID}
-                placeholder="问页面助手…（想在这个页面做什么）"
-                emptyPrompt="问页面助手：它能读当前页面、指路高亮、按稳定目标帮你点。"
-                composerExtras={
-                    <ComposerBar
-                        chat={PAGE_ASSISTANT_CHAT}
-                        onOpenModelSettings={openModelSettings}
-                        onOpenCompactSettings={openCompactSettings}
-                    />
-                }
-                transformSend={(text) => `当前页面：${window.location.href}\n\n${text}`}
-            />
+            <AssistantBody />
         </FloatingAssistant>
     );
 }

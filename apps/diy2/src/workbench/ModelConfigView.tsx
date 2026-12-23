@@ -459,14 +459,18 @@ function ProviderDetail({
                 <button
                     type="button"
                     onClick={() => onTab('accounts')}
-                    className={`rounded-md px-2 py-1 ${tab === 'accounts' ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'}`}
+                    className={`rounded-md px-2 py-1 ${tab === 'accounts'
+                            ? 'bg-primary/20 font-medium text-foreground ring-1 ring-primary/40'
+                            : 'text-muted-foreground hover:bg-muted/60'}`}
                 >
                     账号
                 </button>
                 <button
                     type="button"
                     onClick={() => onTab('models')}
-                    className={`rounded-md px-2 py-1 ${tab === 'models' ? 'bg-muted font-medium' : 'text-muted-foreground hover:bg-muted/60'}`}
+                    className={`rounded-md px-2 py-1 ${tab === 'models'
+                            ? 'bg-primary/20 font-medium text-foreground ring-1 ring-primary/40'
+                            : 'text-muted-foreground hover:bg-muted/60'}`}
                 >
                     模型{accounts > 0 ? ` · 已启用 ${String(enabledCount)}/${String(provider.models.length)}` : ''}
                 </button>

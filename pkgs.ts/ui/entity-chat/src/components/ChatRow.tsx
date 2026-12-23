@@ -195,13 +195,19 @@ export function ChatRowView({
                 title={`${chat.type}：${chatTitle(chat)}${broken > 0 ? `（${broken} 个成员上一轮出错）` : ''}${running ? '（正在运行）' : ''}${queued > 0 ? `（排队 ${queued} 条）` : ''}${pendingAsk > 0 ? `（${askHint}）` : ''}${unread > 0 ? `（${unread} 条未读）` : ''}`}
                 className={`relative flex w-full items-center justify-center rounded-lg py-2 ${
                     active
-                        ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                        ? 'bg-primary/20 font-medium text-sidebar-accent-foreground ring-1 ring-primary/40'
                         : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
                 }`}
             >
                 <span className="relative inline-flex shrink-0">
                     <StatusGlyph chat={chat} iconClass="size-4" running={running} broken={broken > 0} />
                     {unread > 0 && <UnreadBadge count={unread} />}
+                    {/* 提问等你答：与标题栏同一颗 ? 角标（u8） */}
+                    {pendingAsk > 0 && (
+                        <span title={askHint} aria-label="有提问等你回答" className="absolute -right-1 -top-1">
+                            <HelpCircle className="size-3.5 rounded-full bg-sidebar text-sky-500" strokeWidth={2.5} aria-hidden />
+                        </span>
+                    )}
                 </span>
                 {/* 排队：灰**沙漏**（用户 2026-11-26：转圈会被读成「正在跑」，跟聊天窗口那颗
                     Bot N（真在跑）对不上 —— 两个词说的是两件事）。
@@ -227,14 +233,7 @@ export function ChatRowView({
                     <span
                         title={`${unread} 条未读`}
                         aria-label="有未读消息"
-                        className="absolute left-1 top-1 size-1.5 rounded-full bg-blue-400"
-                    />
-                )}
-                {pendingAsk > 0 && (
-                    <span
-                        title={askHint}
-                        aria-label="有提问等你回答"
-                        className="absolute bottom-1 right-1 size-1.5 rounded-full bg-sky-400"
+                        className="absolute left-1 top-1 size-1.5 rounded-full bg-sky-500"
                     />
                 )}
             </a>
@@ -247,7 +246,7 @@ export function ChatRowView({
                 // 底色只表「当前在看哪一行」。**运行态不碰底色**（2026-11-25 用户报「选中状态错乱」：
                 // 两行共用 bg-accent，一列里看着都像选中）—— 运行只画在状态图标那颗呼吸点上。
                 active
-                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    ? 'bg-primary/20 font-medium text-sidebar-accent-foreground ring-1 ring-primary/40'
                     : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}
         >
@@ -282,6 +281,12 @@ export function ChatRowView({
                 {/* 未读挂在**图标上**（用户 2026-11-26）：它属于“这个房间”，不属于某一行文字位置；
                     单独占一列会把每一行都拉宽，而它大多数时候是 0。 */}
                 {unread > 0 && <UnreadBadge count={unread} />}
+                {/* 提问等你答：2026-12-22（u11 用户）也挂到主图标右上角，与标题栏那颗 ? 角标同位 */}
+                {pendingAsk > 0 && (
+                    <span title={askHint} aria-label="有提问等你回答" className="absolute -right-1 -top-1">
+                        <HelpCircle className="size-3.5 rounded-full bg-sidebar text-sky-500" strokeWidth={2.5} aria-hidden />
+                    </span>
+                )}
             </span>
             {/* 排队（与 compact 态同一颗：灰沙漏）—— 重启后待续跑的投递在这一行看得见了。
                 用沙漏不用转圈：转圈与「正在跑」同形，用户会以为这行在干活（2026-11-26 报）。 */}
@@ -335,19 +340,6 @@ export function ChatRowView({
             {hasDraft && (
                 <span title="有未提交的草稿" aria-label="有未提交的草稿" className="shrink-0 text-amber-500">
                     <PenLine className="size-3" />
-                </span>
-            )}
-
-            {/* 提问在等你答：颜色跟提问卡上的 HelpCircle 一致（天蓝），形状也一样 ——
-                看见行上的 ? 就知道房间里那张卡长什么样。数字只在多于一个时显示。 */}
-            {pendingAsk > 0 && (
-                <span
-                    title={askHint}
-                    aria-label="有提问等你回答"
-                    className="flex shrink-0 items-center gap-0.5 text-sky-400"
-                >
-                    <HelpCircle className="size-3" />
-                    {pendingAsk > 1 && <span className="text-xs tabular-nums">{pendingAsk}</span>}
                 </span>
             )}
 

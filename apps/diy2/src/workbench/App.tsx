@@ -454,10 +454,14 @@ export function WorkbenchApp() {
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
     // 主题现在是 shadcn 的 `.dark` 变量（styles.css 的 `:root.dark` 段）+ workbench 自己的
     // `--wb-*`；两者都是 CSS 变量，不需要 React 侧的 provider。
+    // 外层 flex 行：页面助手在 dock 形态（挤占侧栏位置）时是真实布局子项，主区自动让宽；
+    // float / drawer 是 fixed，不占这一行的地方。
     return (
-        <>
-            <Host />
+        <div className="flex h-screen min-h-0">
+            <div className="min-w-0 flex-1">
+                <Host />
+            </div>
             <PageAssistant />
-        </>
+        </div>
     );
 }

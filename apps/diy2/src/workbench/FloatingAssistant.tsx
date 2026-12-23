@@ -10,6 +10,9 @@ import { Bot, Minus } from 'lucide-react';
 
 import { Button, cn } from '@diy-agent/ui-shadcn';
 
+import { AssistantWidthGrip } from './AssistantWidthGrip';
+import { useAssistantWidth } from './assistantPin';
+
 const ASSIST_DEFAULT_W = 384;
 const ASSIST_DEFAULT_H = 640;
 const ASSIST_MIN_W = 320;
@@ -59,6 +62,10 @@ export interface FloatingAssistantProps {
     reason?: string;
     /** localStorage 键（位置 / 尺寸）—— 各宿主各存各的 */
     storageKey: string;
+    /** 形态：float = 悬浮窗（可拖可调）；drawer = 右侧抽屉（满高、盖在内容上） */
+    pin?: 'float' | 'drawer';
+    /** 标题栏右侧附加内容（如形态切换器）；画在收起按钮左边 */
+    headerExtra?: React.ReactNode;
     /** z-index 等额外类 */
     className?: string;
     children: React.ReactNode;
@@ -76,11 +83,15 @@ export function FloatingAssistant({
     storageKey,
     className,
     children,
+    pin = 'float',
+    headerExtra,
 }: FloatingAssistantProps): React.JSX.Element {
     const [open, setOpen] = useState(true);
     const [layout, setLayout] = useState<AssistantLayout | null>(() => readAssistantLayout(storageKey));
     const [dragging, setDragging] = useState(false);
     const [resizing, setResizing] = useState(false);
+    const drawerWidth = useAssistantWidth();
+    const [drawerHover, setDrawerHover] = useState(false);
     const rootRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{ dx: number; dy: number; moved: boolean; startX: number; startY: number } | null>(null);
     const resizeRef = useRef<{ startX: number; startY: number; x: number; y: number; w: number; h: number } | null>(null);
@@ -272,12 +283,33 @@ export function FloatingAssistant({
         }
     };
 
-    const anchorClass = layout === null ? 'right-4 top-1/2 -translate-y-1/2' : '';
-    const layoutStyle: React.CSSProperties = layout === null ? {} : { left: layout.x, top: layout.y };
-    const panelStyle: React.CSSProperties =
-        layout === null
-            ? { width: 'min(384px, calc(100vw - 1rem))', height: 'min(640px, calc(100vh - 2rem))' }
-            : { left: layout.x, top: layout.y, width: layout.w, height: layout.h };
+    const drawer = pin === 'drawer';
+    const anchorClass = layout === null && !drawer ? 'right-4 top-1/2 -translate-y-1/2' : '';
+    const layoutStyle: React.CSSProperties = layout === null || drawer ? {} : { left: layout.x, top: layout.y };
+    const panelStyle: React.CSSProperties = drawer
+        ? { width: drawerWidth }
+        : layout === null
+          ? { width: 'min(384px, calc(100vw - 1rem))', height: 'min(640px, calc(100vh - 2rem))' }
+          : { left: layout.x, top: layout.y, width: layout.w, height: layout.h };
+
+    // drawer 的收起态（hover-float，同导航栏）：只留右侧一条窄轨道，鼠标移上去展开、移走缩回。
+    if (drawer && !drawerHover) {
+        return (
+            <aside
+                ref={rootRef}
+                data-page-assistant-root
+                data-drawer-collapsed="true"
+                className="fixed inset-y-0 right-0 z-40 flex w-8 flex-col items-center border-l border-sidebar-border bg-sidebar pt-2 text-sidebar-foreground shadow-xl"
+                onPointerEnter={() => {
+                    setDrawerHover(true);
+                }}
+            >
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                    <Bot className="size-3.5" aria-hidden />
+                </span>
+            </aside>
+        );
+    }
 
     if (!open) {
         return (
@@ -314,20 +346,39 @@ export function FloatingAssistant({
             ref={rootRef}
             data-page-assistant-root
             className={cn(
-                'fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-background text-sm shadow-2xl',
+                drawer
+                    ? 'fixed inset-y-0 right-0 z-40 flex flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm shadow-xl'
+                    : 'fixed z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground text-sm shadow-2xl',
+                // ui-token-ok: 抽屉 hover 展开/收起过渡宽度（与 EntityChat Sidebar 浮层的 transition-[width] 同一套）
+                drawer && !resizing && 'transition-[width] duration-200 ease-out',
                 anchorClass,
                 (dragging || resizing) && 'select-none',
                 className,
             )}
             style={panelStyle}
+            onPointerEnter={
+                drawer
+                    ? () => {
+                          setDrawerHover(true);
+                      }
+                    : undefined
+            }
+            onPointerLeave={
+                drawer
+                    ? () => {
+                          setDrawerHover(false);
+                      }
+                    : undefined
+            }
         >
             <div
                 className={cn(
                     'flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 select-none',
-                    dragging ? 'cursor-grabbing' : 'cursor-grab',
+                    !drawer && (dragging ? 'cursor-grabbing' : 'cursor-grab'),
                 )}
-                title="拖动移动悬浮框"
+                title={drawer ? undefined : '拖动移动悬浮框'}
                 onPointerDown={(event) => {
+                    if (drawer) return;
                     if ((event.target as HTMLElement).closest('button') !== null) return;
                     beginDrag(event);
                 }}
@@ -341,19 +392,27 @@ export function FloatingAssistant({
                         <div className="truncate text-xs text-muted-foreground">{subtitle}</div>
                     )}
                 </div>
-                <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    data-agent-id="page-assistant.minimize"
-                    className="ml-auto text-muted-foreground"
-                    title="收起成头像"
-                    aria-label={`收起${title}`}
-                    onClick={() => {
-                        setOpen(false);
-                    }}
-                >
-                    <Minus aria-hidden />
-                </Button>
+                <div className="ml-auto flex shrink-0 items-center gap-1" data-no-drag>
+                    {headerExtra}
+                    {headerExtra === undefined || drawer ? null : (
+                        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
+                    )}
+                    {drawer ? null : (
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            data-agent-id="page-assistant.minimize"
+                            className="text-muted-foreground"
+                            title="收起成头像"
+                            aria-label={`收起${title}`}
+                            onClick={() => {
+                                setOpen(false);
+                            }}
+                        >
+                            <Minus aria-hidden />
+                        </Button>
+                    )}
+                </div>
             </div>
             <div className="floating-assistant min-h-0 flex-1 overflow-hidden">
                 {available ? (
@@ -362,35 +421,41 @@ export function FloatingAssistant({
                     <div className="p-3 text-sm text-muted-foreground">{reason ?? '模型不可用'}</div>
                 )}
             </div>
-            {/* 左边缘：拖动调宽度（贴右停靠时右下角已到视口边，向左拖才是拉宽） */}
-            <div
-                data-no-drag
-                role="separator"
-                aria-label="拖动调整悬浮窗宽度"
-                title="拖动调整宽度"
-                className="absolute top-9 bottom-4 left-0 z-10 w-1.5 cursor-ew-resize"
-                onPointerDown={beginResizeLeft}
-                onPointerMove={moveResizeLeft}
-                onPointerUp={endResizeLeft}
-                onPointerCancel={endResizeLeft}
-            />
-            {/* 右下角：拖动调宽高（含最小尺寸，夹在视口内） */}
-            <div
-                data-no-drag
-                role="separator"
-                aria-label="拖动调整悬浮窗大小"
-                title="拖动调整宽高"
-                className="absolute right-0 bottom-0 z-10 flex size-4 cursor-nwse-resize items-end justify-end p-0.5 text-muted-foreground"
-                onPointerDown={beginResize}
-                onPointerMove={moveResize}
-                onPointerUp={endResize}
-                onPointerCancel={endResize}
-            >
-                <span
-                    className="pointer-events-none block size-2 rounded-br-sm border-r-2 border-b-2 border-current"
-                    aria-hidden
+            {/* 左边缘：drawer = 共享宽度的竖条手柄（拖左缘改宽）；float = 调宽度（贴右时向左拖才拉得开） */}
+            {drawer ? (
+                <AssistantWidthGrip onDraggingChange={setResizing} />
+            ) : (
+                <div
+                    data-no-drag
+                    role="separator"
+                    aria-label="拖动调整悬浮窗宽度"
+                    title="拖动调整宽度"
+                    className="absolute top-9 bottom-4 left-0 z-10 w-1.5 cursor-ew-resize"
+                    onPointerDown={beginResizeLeft}
+                    onPointerMove={moveResizeLeft}
+                    onPointerUp={endResizeLeft}
+                    onPointerCancel={endResizeLeft}
                 />
-            </div>
+            )}
+            {/* 右下角：拖动调宽高（含最小尺寸，夹在视口内） */}
+            {drawer ? null : (
+                <div
+                    data-no-drag
+                    role="separator"
+                    aria-label="拖动调整悬浮窗大小"
+                    title="拖动调整宽高"
+                    className="absolute right-0 bottom-0 z-10 flex size-4 cursor-nwse-resize items-end justify-end p-0.5 text-muted-foreground"
+                    onPointerDown={beginResize}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                >
+                    <span
+                        className="pointer-events-none block size-2 rounded-br-sm border-r-2 border-b-2 border-current"
+                        aria-hidden
+                    />
+                </div>
+            )}
         </div>
     );
 }

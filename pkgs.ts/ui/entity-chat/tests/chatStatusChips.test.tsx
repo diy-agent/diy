@@ -1,17 +1,15 @@
 // @vitest-environment happy-dom
-// chatStatusChips.test.tsx —— 标题栏那四颗「图标 + 数字」：数房间，不数席位。
+// chatStatusChips.test.tsx —— 标题栏那颗「实例状态」图标（2026-12-22 版）。
 //
-// 用户 2026-11-29 定的口径：「指示器应该指出的是 chat 状态，因为 chat 有页面实体 url，
-// 可以导航过去；投递状态/bot 都太小太细了」。这条测试就钉两件事：
-//   1. 数字 = **房间数**（一个房间 2 个席位在跑，也只算 1）；
-//   2. 点开 = 该类别的**房间列表**，点一行真的导航过去。
+// 口径：一颗图标按状态着色 + 两个角标（? = 等你答 / 蓝点 = 未读）；数字不常驻，点开弹层看
+// 四类各几个房间。计数仍按 **chat**（一个房间 2 个席位在跑也只算 1 个房间）。
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Chat } from '../src/model';
-import { actions, setDiy2Client, shellSnapshot } from '../src/store';
+import { actions, setDiy2Client } from '../src/store';
 
 import { ChatStatusChips } from '../src/components/ChatStatusChips';
 
@@ -57,7 +55,6 @@ beforeEach(async () => {
                 // 乙：有未读 + 上一轮出错
                 { ...chats[1], unread: 3, broken: 1 },
             ],
-            // 二级面板里每个房间的「继续 / 取消 ask」要读席位行（`chat.botRows`）
             bots: async () => [],
             botRows: async () => ({ rows: [] }),
         },
@@ -84,49 +81,50 @@ afterEach(() => {
     container.remove();
 });
 
-const chip = (label: string): HTMLElement => {
-    const el = [...container.querySelectorAll('button')].find((button) =>
-        (button.getAttribute('aria-label') ?? '').startsWith(label),
-    );
-    if (el === undefined) throw new Error(`没找到「${label}」那一颗`);
+const statusButton = (): HTMLElement => {
+    const el = container.querySelector<HTMLElement>('button[aria-label^="房间状态"]');
+    if (el === null) throw new Error('没找到标题栏状态图标');
     return el;
 };
 
-describe('标题栏的房间状态四颗', () => {
-    it('四颗按房间数计数：2 个席位在跑也只算 1 个房间', async () => {
-        expect(chip('等你回答').getAttribute('aria-label')).toBe('等你回答 1 个房间');
-        expect(chip('上一轮出错').getAttribute('aria-label')).toBe('上一轮出错 1 个房间');
-        // ← 关键：running=2 是**两个席位**，房间数仍然是 1
-        expect(chip('在跑').getAttribute('aria-label')).toBe('在跑 1 个房间');
-        expect(chip('有未读').getAttribute('aria-label')).toBe('有未读 1 个房间');
+describe('标题栏状态图标（一颗）', () => {
+    it('按房间计数：2 个席位在跑也只算 1 个房间', () => {
+        expect(statusButton().getAttribute('aria-label')).toBe(
+            '房间状态：等你回答 1 · 上一轮出错 1 · 在跑 1 · 有未读 1 个房间',
+        );
     });
 
-    it('四颗常显（含 0），lucide 图标 + 数字并排，没有符号也没有图标角标叠层', async () => {
-        for (const label of ['等你回答', '上一轮出错', '在跑', '有未读']) {
-            const el = chip(label);
-            expect(el.querySelector('svg')).not.toBeNull();
-            expect(el.textContent ?? '').toMatch(/\d/);
-            expect(el.textContent ?? '').not.toMatch(/[?!▶●]/);
-        }
+    it('颜色按优先级：有出错 → 红（压过在跑）', () => {
+        expect(statusButton().className).toContain('text-destructive');
     });
 
-    it('点开某颗 = 该类别的房间列表；点一行真的导航过去', async () => {
-        await act(async () => {
-            chip('等你回答').click();
-        });
-        await flush();
-        const panel = document.querySelector('[aria-label="等你回答的房间"]');
-        if (panel === null) throw new Error('没打开房间列表');
-        expect(panel.textContent).toContain('甲任务');
-        expect(panel.textContent).not.toContain('乙项目');
+    it('图标 + ? 角标 + 未读蓝点，不常驻数字', () => {
+        const btn = statusButton();
+        expect(btn.textContent ?? '').toBe('');
+        // Activity + CircleHelp（? 角标）
+        expect(btn.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
+        const dot = [...btn.querySelectorAll('span')].find((s) => s.className.includes('bg-sky-500'));
+        expect(dot).toBeDefined();
+    });
 
-        const row = [...panel.querySelectorAll('button')].find((button) => button.textContent?.includes('甲任务'));
-        if (row === undefined) throw new Error('列表里没有甲任务');
+    it('点开弹层 = 四类房间数；点「所有房间」回调宿主导航', async () => {
+        const onOpenAll = vi.fn();
         await act(async () => {
-            row.click();
+            root.render(<ChatStatusChips onOpenAll={onOpenAll} />);
+        });
+        await act(async () => {
+            statusButton().click();
         });
         await flush();
-        // 导航真的改变了地址（chat 页 + 这个房间 id）
-        expect(shellSnapshot().address.id).toBe('task:a');
+        const panel = document.querySelector('[aria-label="房间状态汇总"]');
+        if (panel === null) throw new Error('没打开弹层');
+        expect(panel.textContent).toContain('等你回答');
+        expect(panel.textContent).toContain('1 个房间');
+        const all = [...panel.querySelectorAll('button')].find((b) => b.textContent?.includes('所有房间'));
+        if (all === undefined) throw new Error('没有所有房间入口');
+        await act(async () => {
+            all.click();
+        });
+        expect(onOpenAll).toHaveBeenCalledOnce();
     });
 });

@@ -10,6 +10,7 @@ import * as React from 'react';
 
 import { useEnterSubmit } from '@diy-agent/agent-ui';
 import { navInkOf, statusMeta, taskStatusOf, type Chat } from '../model';
+import { StatusMotionMark } from '../statusMotion';
 import { isPlainLeftClick } from './link';
 import { Button, Input } from '@diy-agent/ui-shadcn';
 
@@ -225,26 +226,19 @@ export function StatusGlyph({
      * 颜色：**全部容器共用一套口径**（`navInkOf`）—— 本色是次要色，只有「要人管」才上色。
      * 种类只靠**形状**说（文件夹 / 圆点），颜色只留给两种事：出错（rose）与等你处理（amber）。
      */
-    const ink = navInkOf(chat, broken);
+    // 2026-12-22（u8）：颜色 + 动效与顶部标题栏那颗状态图标同一套：
+    // 出错红 > 在跑绿（呼吸/扩散/旋转用 Theme 面板里选的那份）> 常态灰。
+    const ink = navInkOf(chat, broken, running);
     const kindText = isProject ? '项目' : `状态：${meta?.label ?? 'open'}`;
     return (
         <span
             className={`relative inline-flex shrink-0 ${ink} ${className}`}
             title={`${broken ? '上一轮出错 · ' : ''}${running ? '正在运行 · ' : ''}${kindText}`}
         >
-            <Icon className={iconClass} strokeWidth={2.4} />
-            {running && (
-                <>
-                    {/* 光晕：6px 的点在已经高亮（选中）的行上根本看不见（2026-11-25 用户报「新任务没有
-                        轮次中的效果」—— 点其实画了，只是没人看得见）。一个扩散的光环 + 一颗带背景环的点，
-                        不动行底色、不动图标形状，也不占行里新的格子。 */}
-                    <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 size-2 animate-ping rounded-full bg-emerald-400/70" />
-                    <span
-                        aria-label="正在运行"
-                        title="正在运行"
-                        className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-400 ring-2 ring-background"
-                    />
-                </>
+            {running ? (
+                <StatusMotionMark icon={Icon} iconClass={iconClass} strokeWidth={2.4} />
+            ) : (
+                <Icon className={iconClass} strokeWidth={2.4} />
             )}
         </span>
     );

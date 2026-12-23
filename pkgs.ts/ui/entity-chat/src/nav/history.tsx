@@ -85,7 +85,7 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
             data-task-number={number === undefined ? undefined : String(number)}
             className={`group flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
                 active
-                    ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                    ? 'bg-primary/20 font-medium text-sidebar-accent-foreground ring-1 ring-primary/40'
                     : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/60'
             }`}
         >
@@ -169,7 +169,11 @@ function HistoryBlock({ context }: { context: NavContext }) {
     return (
         // 历史任务：已关闭的任务从项目树里收起（用户：closed 的藏起来），但“看不见”不等于“没了”
         // —— 它们就在这里，按关闭时间倒序，行上带项目 tag。
-        <div className={open ? 'mt-1 border-t pt-2' : 'mt-1'} data-sidebar-history>
+        // 2026-12-22（u10 用户）：历史区用另一层底色 + 边框圈起来，与上面「在用的任务」隔开。
+        <div
+            className={open ? 'mt-2 rounded-lg border border-sidebar-border bg-sidebar-accent/60 p-1' : 'mt-1'}
+            data-sidebar-history
+        >
             {open ? (
                 <Button
                     variant="ghost"
