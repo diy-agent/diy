@@ -89,7 +89,7 @@ function DockAssistant({ pin }: { pin: AssistantPin }): React.JSX.Element {
     return (
         <aside
             data-page-assistant-root
-            className="relative flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm"
+            className="relative z-60 flex h-full shrink-0 flex-col overflow-hidden border-l border-sidebar-border bg-sidebar text-sidebar-foreground text-sm"
             style={{ width }}
         >
             <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
@@ -101,7 +101,8 @@ function DockAssistant({ pin }: { pin: AssistantPin }): React.JSX.Element {
                     <PinSwitch pin={pin} />
                 </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden">
+            {/* `floating-assistant`：与浮窗同一套高度链（flex 栏 + min-h-0），否则消息区不滚、被 overflow-hidden 裁死 */}
+            <div className="floating-assistant min-h-0 flex-1 overflow-hidden">
                 <AssistantBody />
             </div>
             <AssistantWidthGrip />
