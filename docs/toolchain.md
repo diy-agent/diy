@@ -30,7 +30,7 @@
 
 ## sync — 新开 worktree 第一件事
 
-`./sha.sh sync` = `bun install` + 各包 sync + electron 二进制收成共享软链。
+`./sha.sh sync` = `bun install` + 各包 sync + electron 二进制收成共享软链 → 模型快照（`gen-models`，24h 内跳过）→ 真配置投影（`seed-run-home.sh`）。**顺序固定：先装依赖再干活** —— 后两步要 `node_modules` 里的东西（`npm run gen`、`seed-test-llm.mjs` 的 `js-yaml`），新 worktree 依赖没装时先跑投影会直接挂在 `Cannot find module 'js-yaml'`。幂等命中只跳 `bun install`，快照与投影仍每次过（幂等 / 24h 检查）。
 
 - **装依赖走 bun**（2026-11-28 起，##44）：本机实测清空 `node_modules` 重装 4.5s（npm 45s）、幂等重跑 0.34s（npm 5.9s），且 bun 的 hoisted 布局与 npm 一致，`scripts/check-sync.mjs` 那套读 `package-lock.json` 的判据不用改。没装 bun 的机器回落 `npm i --workspaces --include-workspace-root`。
 - 历史坑（npm 时代）：`--include-workspace-root` **不能省** —— 光 `npm i --workspaces` 只装 workspace、漏装根 `package.json` 依赖（`remark-gfm` 等），干净 worktree 上必现 build 解析失败。bun 按 workspaces 装且根依赖一起装，不存在这个问题。

@@ -184,26 +184,33 @@ sha.def "sync" \
   --desc "依赖同步：bun install + workspace 链接 + 测试数据根（run/<app>/lab）建与真配置填充"
 
 sync()  {
-    # 真配置**填充**进 run/<app>/<label>（毫秒级、幂等；与 sync 的幂等短路无关，先跑）。
+    # 先校验参数（副作用之前）；错参数不能先写数据根再报错。
+    local force=0
+    case "${1:-}" in
+        --force|-f) force=1 ;;
+        "") ;;
+        *) echo "${error}用法：./sha.sh sync [--force]${reset}" >&2; return 2 ;;
+    esac
+
+    # **先装依赖，再干活**：后面的 gen-models（`npm run gen`）与真配置投影
+    # （`scripts/seed-test-llm.mjs` 要根依赖 js-yaml）都要求 node_modules 就位。
+    # 新 worktree 一开始没有 node_modules，若先投影会在 bun install 之前就挂
+    # （Cannot find module 'js-yaml'）。幂等时跳过安装，但后面两步仍跑（见下）。
+    if ((force == 1)) || ! _sync_uptodate; then
+        sync-deps
+    else
+        echo "${info}依赖未变（stamp 命中、workspace 链接齐全）→ 跳过依赖安装${reset}"
+    fi
+    # 装完依赖再补快照（fresh worktree 的 dist 是空的；bun 也会跑 workspace 的 prepare，但不能靠）。
+    # 幂等短路也过一遍：一天内的快照直接跳过，超过 24h 要能在普通 sync 里自动重拉。
+    gen-models
+    # 真配置**填充**进 run/<app>/<label>（幂等；与依赖的幂等短路无关，每次都跑）。
     # `--defaults`：每个 app 的默认开发数据根 `run/<app>/lab` 也在这一步**建出来** —— 新 worktree
     # 里跑一次 sync 就能直接 `./sha.sh lab`，不必先起一次空实例再补配置。
     # 拷而不是直读：测试实例必须完整依赖自己的数据根（理由见 scripts/seed-run-home.sh 头注）。
     if [[ "${DIY_SYNC_HOME:-1}" != "0" ]]; then
         run bash scripts/seed-run-home.sh --defaults
     fi
-
-    case "${1:-}" in
-        --force|-f) ;;
-        "")        if _sync_uptodate; then
-                       echo "${info}依赖未变（stamp 命中、workspace 链接齐全）→ 跳过依赖安装${reset}"
-                       return 0
-                   fi ;;
-        *) echo "${error}用法：./sha.sh sync [--force]${reset}" >&2; return 2 ;;
-    esac
-
-    sync-deps
-    # 装完依赖再补快照（fresh worktree 的 dist 是空的；bun 也会跑 workspace 的 prepare，但不能靠）
-    gen-models
 }
 
 # sync 的幂等快判：**只读、不写任何东西**，ms 级（sync 自己不能挂 ensure-sync，故这里自判）
