@@ -62,6 +62,7 @@ import {
     useProviders,
     useQueuedOf,
     useChats,
+    useConversationOf,
     useVisionModelKey,
     useStore,
     useBots,
@@ -140,7 +141,7 @@ export function Diy2ChatView({
     const shell = useStore();
     const conversationView = view ?? DEFAULT_CONVERSATION_VIEW;
     const queued = useQueuedOf(chatId);
-    const conversation = conversationOf(chatId);
+    const conversation = useConversationOf(chatId);
     const state = React.useSyncExternalStore(conversation.subscribe, conversation.get, conversation.get);
     // Loop 工作模式清单（内置 + 自定义）：底栏模式菜单列它们；菜单打开时重拉（设置页改完立即看见）
     const [loopModes, setLoopModes] = React.useState<readonly LoopModeView[] | undefined>(undefined);
