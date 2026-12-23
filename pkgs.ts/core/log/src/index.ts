@@ -32,7 +32,7 @@
 export { LogError } from './errors.js';
 export type { LogErrorCode } from './errors.js';
 
-export { FileLogRecordExporter } from './file-exporter.js';
+export { FileLogRecordExporter, formatLocalTime, levelOf, recordAtOf, validSpanContext } from './file-exporter.js';
 export { FileSpanExporter, spanEntryOf, type ExportedSpan } from './file-span-exporter.js';
 export {
     compressZstdFrame,

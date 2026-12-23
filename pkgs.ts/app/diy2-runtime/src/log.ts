@@ -3,7 +3,10 @@
 // 落地两处：
 //   · `<home>/log/app/YYYY-MM-DD.log` —— jsonl，一行一条 FileLogEntry（按天切、按大小轮转，
 //     可 grep、跨重启留存）
-//   · 终端 —— 一行 `[source] msg k=v`（启动期人要看端口 / UI 路径；ERROR 走 stderr）
+//   · 终端 —— 一行 `<at> <LEVEL> [source] msg k=v  trace_id=… span_id=…`（启动期人要看端口 / UI 路径；
+//     ERROR 走 stderr）。**时间 / 级别 / trace 与 jsonl 同一套口径**（`recordAtOf` / `levelOf` /
+//     `validSpanContext` 都从 @diy-agent/log 取，不在这里再算一份）：
+//     2026-12-23 用户：「控制台日志没有时间，需要和 otel 对齐」。
 //
 // 为什么还要终端 exporter 而不是继续用 `console.*`：**一处写日志、两处落地**。
 // 之前 `console.error(error)` 把 SDK 的整棵 RetryError 树（errors[3] 每层都带 responseBody /
@@ -30,8 +33,12 @@ import {
 import {
     child,
     FileLogRecordExporter,
+    formatLocalTime,
     isLogLevel,
+    levelOf,
+    recordAtOf,
     severityOf,
+    validSpanContext,
     type ChildLogger,
     type ExportResultCallback,
     type ExportedLogRecord,
@@ -42,21 +49,36 @@ import { DEFAULT_COOLDOWN_MS, DEFAULT_MAX_FAILURES, ExportGuard, registerExportG
 
 export type { ChildLogger };
 
-/** 终端一行：`[source] msg  key=value`；长值截断（终端不是给机器读的） */
+/**
+ * 终端一行：`<at> <LEVEL> [source] msg  key=value  trace_id=… span_id=…`
+ *
+ * `at` / `LEVEL` / `trace_id` / `span_id` 与落盘 jsonl **同一套口径**（取自 @diy-agent/log，
+ * 不是这里再拼一份）—— 否则控制台看到的时刻与 `log/app/*.log` 对不上，也没法拿它去 grep trace。
+ * 长值截断（终端不是给机器读的）。
+ */
+export function terminalLineOf(record: ExportedLogRecord): { readonly line: string; readonly error: boolean } {
+    const at = recordAtOf(record);
+    const level = levelOf(record);
+    const source = record.instrumentationScope.name;
+    const body = typeof record.body === 'string' ? record.body : JSON.stringify(record.body);
+    const data = record.attributes ?? {};
+    const pairs = Object.entries(data)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => `${key}=${clip(value)}`)
+        .join(' ');
+    const span = validSpanContext(record.spanContext);
+    const trace = span === undefined ? '' : `  trace_id=${span.trace_id} span_id=${span.span_id}`;
+    const line = `${at} ${level.toUpperCase().padEnd(5)} [${source}] ${body ?? ''}${pairs === '' ? '' : `  ${pairs}`}${trace}`;
+    return { line, error: (record.severityNumber ?? 0) >= 17 };
+}
+
+/** 终端出口：把 OTel 记录写成人看的一行（error 走 stderr，其余 stdout） */
 class TerminalLogRecordExporter {
     export(records: readonly ExportedLogRecord[], resultCallback: ExportResultCallback): void {
         for (const record of records) {
-            const source = record.instrumentationScope.name;
-            const body = typeof record.body === 'string' ? record.body : JSON.stringify(record.body);
-            const data = record.attributes ?? {};
-            const pairs = Object.entries(data)
-                .filter(([, value]) => value !== undefined && value !== null && value !== '')
-                .map(([key, value]) => `${key}=${clip(value)}`)
-                .join(' ');
-            const line = `[${source}] ${body ?? ''}${pairs === '' ? '' : `  ${pairs}`}`;
             // error 走 stderr（`diy2 web` 会把子进程 stderr 标红，一眼能看见）；
             // 其余走 stdout —— 与改造前 `console.log` / `console.error` 的分工一致。
-            const error = (record.severityNumber ?? 0) >= 17;
+            const { line, error } = terminalLineOf(record);
             const stream = error ? process.stderr : process.stdout;
             stream.write(`${line}\n`);
         }
@@ -82,7 +104,7 @@ function clip(value: unknown): string {
 function exportLogOf(): (level: 'info' | 'warn', message: string, detail?: Record<string, unknown>) => void {
     return (level, message, detail) => {
         process.stderr.write(
-            `[diy2:export] ${level === 'warn' ? 'warn ' : ''}${message} ${JSON.stringify(detail ?? {})}\n`,
+            `${formatLocalTime(new Date())} ${level === 'warn' ? 'WARN ' : 'INFO '} [diy2:export] ${message} ${JSON.stringify(detail ?? {})}\n`,
         );
     };
 }
