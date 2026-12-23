@@ -70,6 +70,12 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
 
 它只打包、不上传；上传仍走 `./sha.sh publish` / app 的 `npm-publish-app.mjs`。
 
+## 数据根迁移（diy2 → diy，2026-12-23）
+
+- 生产数据根从 `~/.diy2` 改回 `~/.diy`（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`）。
+- 迁移脚本：`./scripts/migrate-home-to-diy.sh`（**实例外**跑；停实例 → 构建 → 归档旧 `~/.diy` → 搬 `~/.diy2` 到 `~/.diy` → 起实例探活；支持 `DRY_RUN=1`）。
+- `~/.diy2/migration/` 保留原地作为历史迁移备份区（`old-diy` 也在里面）；`~/.diy/migration` 留兼容软链。
+
 ## publish — npm（`@diy-agent` scope）
 
 - 根 `./sha.sh publish [--dry-run]` → 清单 **`scripts/publish-targets.mjs`**（唯一来源；`release` 工具共用；别在文档里抄包名）（应用不在这个清单里，见下面 app publish）。
