@@ -26,8 +26,8 @@ import { WsTransport, connectWs } from '@diy-agent/rpc/ws/browser';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createDiy2App, type Diy2App } from '../server/app';
-import { resolveConfig } from '../server/config';
-import { seedSampleChats } from '../server/sample-chats';
+import { resolveConfig } from '@diy-agent/diy2-runtime';
+import { seedSampleChats } from '@diy-agent/diy2-maintenance';
 
 const moduleDir = join(import.meta.dirname, '..');
 let home = '';

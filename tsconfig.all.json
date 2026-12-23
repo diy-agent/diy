@@ -114,6 +114,21 @@
     },
     {
       "path": "pkgs.ts/core/migration"
+    },
+    {
+      "path": "pkgs.ts/app/diy2-runtime"
+    },
+    {
+      "path": "pkgs.ts/app/diy2-storage"
+    },
+    {
+      "path": "pkgs.ts/app/diy2-maintenance"
+    },
+    {
+      "path": "pkgs.ts/app/diy2-observability"
+    },
+    {
+      "path": "pkgs.ts/app/diy2-cli"
     }
   ]
 }

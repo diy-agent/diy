@@ -1,7 +1,7 @@
 // server/index.ts —— **生产入口**（也是 `diy2 web` 拉起的那个产物）。
 //
 // 只做编排，不含领域逻辑、不含路由：
-//   读参数（src/cli/options 的声明 + config 的裁决） → 装配（./app） → 监听 127.0.0.1
+//   读参数（diy2-runtime 的 options 声明 + config 裁决） → 装配（./app） → 监听 127.0.0.1
 //   → 落 app.port（下次沿用的端口）+ 注册表 → 优雅退出。
 //
 // 「import 即 listen」在这里是**有意**的：这个文件就是可执行入口（node build/prod/server/index.mjs
@@ -14,24 +14,24 @@
 import { createServer } from 'node:http';
 
 import { createDiy2App } from './app';
-import { resumeIfEnabled, resumeNotice } from './resume';
-import { MAINTENANCE_WORKER_FLAG, runMaintenanceWorker } from './maintenance-worker';
-import { createMigrateModeApp, probeMigration } from './migrate-mode';
-import { MIGRATE_WORKER_FLAG, runMigrationWorker } from './migrate-worker';
-import { describeConfig, modelConfigHint, resolveConfig } from './config';
-import { installAppLog } from './log';
-import { installTracing, replayTraceSpools, traceCapText } from './trace';
-import { declareRuntimeEnv } from './runtime-env';
-import { markAgentHosted } from './agent-hosted';
+import { resumeIfEnabled, resumeNotice } from '@diy-agent/diy2-maintenance';
+import { MAINTENANCE_WORKER_FLAG, runMaintenanceWorker } from '@diy-agent/diy2-maintenance';
+import { createMigrateModeApp, probeMigration } from '@diy-agent/diy2-maintenance';
+import { MIGRATE_WORKER_FLAG, runMigrationWorker } from '@diy-agent/diy2-maintenance';
+import { describeConfig, modelConfigHint, resolveConfig } from '@diy-agent/diy2-runtime';
+import { installAppLog } from '@diy-agent/diy2-runtime';
+import { installTracing, replayTraceSpools, traceCapText } from '@diy-agent/diy2-observability';
+import { declareRuntimeEnv } from '@diy-agent/diy2-runtime';
+import { markAgentHosted } from '@diy-agent/diy2-runtime';
 import { contentCapturePlanOf } from '@diy-agent/agent';
-import { announce, retract, snapshotChain } from './registry';
-import { probe } from './probe';
-import { listenWithStickyPort } from './listen';
-import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from './services';
-import { liveMonitorConfig } from './monitor-config';
-import { parseEntryOptions, serverOptions, toOverrides } from '../src/cli/options';
-import { STORM_BAD_COUNT, STORM_WARN_COUNT, STORM_WINDOW_MS, readBoots, recordBoot, stormOf } from './boot-history';
-import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from './restart-after';
+import { announce, retract, snapshotChain } from '@diy-agent/diy2-runtime';
+import { probe } from '@diy-agent/diy2-runtime';
+import { listenWithStickyPort } from '@diy-agent/diy2-runtime';
+import { autoStartOnBoot, formatServiceStatus, stopWithAppServices, superviseOnBoot } from '@diy-agent/diy2-runtime';
+import { liveMonitorConfig } from '@diy-agent/diy2-runtime';
+import { parseEntryOptions, serverOptions, toOverrides } from '@diy-agent/diy2-runtime';
+import { STORM_BAD_COUNT, STORM_WARN_COUNT, STORM_WINDOW_MS, readBoots, recordBoot, stormOf } from '@diy-agent/diy2-observability';
+import { describeLauncher, runDelayedRestart, takeRestartAfter, type RestartAfterPlan } from '@diy-agent/diy2-maintenance';
 
 // ── 迁移子进程（2026-11-27）────────────────────────────────────
 // 生产产物只有 index.mjs 一个文件，没有单独的 migrate-worker 可 spawn ——

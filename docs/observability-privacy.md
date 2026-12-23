@@ -13,12 +13,12 @@
 | **C 绝对路径**（永不出本机） | 真机上的路径（数据根、worktree、工具输出路径、异常栈里的调用点） | **削成 `<abs>`** | 出（全路径留着排障） | 出（全路径，同文件出口） |
 
 **第四列（内存出口）为什么要单列**：`GET /api/traces/recent` 读的是进程内存里最近 500 条 span
-（`apps/diy2/server/span-ring.ts`）。这份数据**不出本机**（内存 → 本机 HTTP → 本机界面），
+（`pkgs.ts/app/diy2-observability/src/span-ring.ts`）。这份数据**不出本机**（内存 → 本机 HTTP → 本机界面），
 所以它和「本地文件」同档：保留完整路径，正文因为体量太大被压成 `<省略 N 字节>` 占位串
 （压了哪几个键记在 `diy2.attrs.truncated` 里）。
 
 **这条边界必须写在代码里**：谁要把内存出口的数据往外发（做上报、导出、贴给同事），
-**必须自己过一遍 `apps/diy2/server/redact.ts`** —— 「内存里没人看得见」是这类泄漏最常见的理由。
+**必须自己过一遍 `pkgs.ts/app/diy2-runtime/src/redact.ts`** —— 「内存里没人看得见」是这类泄漏最常见的理由。
 
 三档的判据都是「落在哪个字段」，不是「谁的意图」—— 所以每条都能对到代码。
 
@@ -45,7 +45,7 @@
 | `diy2.step.number` / `text_chars` / `tool_calls` | 一步的刻度 | `agent.ts` |
 | `diy2.tool.ms` | 工具耗时 | `agent.ts` |
 | `diy2.compact.*` | 压缩的丢弃数 / 摘要数 / 结局 | `session.ts` |
-| `service.name` / `service.version` / `service.instance.id` / `deployment.environment.name` / `diy2.launch` | 实例身份 | `apps/diy2/server/trace.ts` 的 `installTracing` |
+| `service.name` / `service.version` / `service.instance.id` / `deployment.environment.name` / `diy2.launch` | 实例身份 | `pkgs.ts/app/diy2-observability/src/trace.ts` 的 `installTracing` |
 
 > `diy2.home` 也在 resource 里，但它**是路径** —— 归 C 档（见 §3）。
 
@@ -66,7 +66,7 @@
 3. 都没给 ⇒ `development` / `test` 开、`production` 关
 
 **关着时怎么做到「本地有、出本机没有」**：捕获只做一次（span 属性里带全文），
-导出侧按出口分别处理 —— 外部出口外面包了一层 `apps/diy2/server/content-policy.ts`，
+导出侧按出口分别处理 —— 外部出口外面包了一层 `pkgs.ts/app/diy2-runtime/src/content-policy.ts`，
 把 `gen_ai.input.messages` / `gen_ai.output.messages` / `gen_ai.system_instructions` /
 `langfuse.observation.*` 剔掉，**元数据（字节数 / 指纹 / 条数 / 工具名）照发**；
 本地文件出口拿的是原 span，全文照写。
@@ -81,7 +81,7 @@
 能命中；`apps/diy2/tests/content-policy.test.ts` 钉住「外送剔正文、本地不动」，
 `llm-content-span.test.ts` 钉住「生产环境 span 上照样有正文」。
 
-**本地这份的体积上限**（`apps/diy2/server/trace.ts` 的 `traceRotateOf`）：
+**本地这份的体积上限**（`pkgs.ts/app/diy2-observability/src/trace.ts` 的 `traceRotateOf`）：
 缺省 **10MB × 6 份 × 14 天**（≈60MB），env 可调：
 `DIY2_TRACE_MAX_BYTES` / `DIY2_TRACE_MAX_FILES` / `DIY2_TRACE_MAX_DAYS`（0 = 该项不限）。
 启动行会打出 `cap: 10MB × 6 份 × 14 天`，不用去猜。
@@ -99,7 +99,7 @@
 **判据**：外部 OTLP 收端收到的字节里**不出现真机路径**（`apps/diy2/tests/redact.test.ts` 起本地
 收端实测，断言 `not.toContain('/Users/ccc')`）。
 
-**怎么做的**：`apps/diy2/server/redact.ts` 包一层 exporter，削成 `<abs>/<最后一段>`：
+**怎么做的**：`pkgs.ts/app/diy2-runtime/src/redact.ts` 包一层 exporter，削成 `<abs>/<最后一段>`：
 
 - `/Users/ccc/.diy2` → `<abs>/.diy2`（末段留着才分辨得出是哪个数据根）
 - `/Users/ccc/git/diy/pkgs.ts/core/log/src/file-span-exporter.ts` → `<abs>/file-span-exporter.ts`
@@ -126,7 +126,7 @@ B 档的第三级裁决是「按模式推」：`development` / `test` **缺省�
 两个入口都写了 `DIY_HOME` / `DIY_MODEL_CONFIG`，唯独漏了 `DIY_ENV`，于是每个 lab 实例都被
 当成生产，观测正文**缺省是关的**（与「dev 下不设任何变量就有正文」相反）。
 
-修法：`apps/diy2/server/runtime-env.ts` 的 `declareRuntimeEnv`，两个入口共用一处。
+修法：`pkgs.ts/app/diy2-runtime/src/runtime-env.ts` 的 `declareRuntimeEnv`，两个入口共用一处。
 判据：`apps/diy2/tests/runtime-env.test.ts` 的 E4 ——「只保留入口会写的那三个变量，`development`
 下 `contentCapturePlanOf().enabled === true`」。
 
@@ -138,7 +138,7 @@ B 档的第三级裁决是「按模式推」：`development` / `test` **缺省�
 
 - **绝对路径**（§3）
 - **凭证**：`<home>/logfire.json` 的 token 只在 `OTLPLogExporter` / `OTLPTraceExporter` 的
-  header 里，不进任何属性（`rg "token" apps/diy2/server/otlp.ts` 可见它只走 `headers`）。
+  header 里，不进任何属性（`rg "token" pkgs.ts/app/diy2-runtime/src/otlp.ts` 可见它只走 `headers`）。
 - **图片 / 文件字节**：落库前就被 `media-scrub.ts` 换成一行说明；span 上只有文件名与类型。
 
 ## 5. 怎么自查（一条命令判「现在是什么配置」）
@@ -157,7 +157,7 @@ rg '"gen_ai.input.messages"' ~/.diy2/log/trace/$(date +%F).jsonl | head -1
 
 ## 5.5 离线不丢（与脱敏的交界）
 
-开了外部出口时，**发不出去的批次不会丢**（`apps/diy2/server/spool.ts`）：
+开了外部出口时，**发不出去的批次不会丢**（`pkgs.ts/app/diy2-storage/src/spool.ts`）：
 
 - 每次 export 先把**真实的 OTLP 请求体**写到 `<home>/log/trace/spool/`，下游报成功就删、报失败就留；
 - 实例启动时自动补一次；也可以手动 `diy2 traces replay`（不必重启）；

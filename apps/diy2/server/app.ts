@@ -20,14 +20,15 @@ import { cpus, homedir, loadavg } from 'node:os';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { cwdOfChat } from './cwd';
+import { cwdOfChat } from '@diy-agent/diy2-runtime';
+import type { Diy2AppInfo } from '@diy-agent/diy2-runtime';
 import { readBody, skillRoots } from '@diy-agent/skills';
-import { createRepoFileHandler, type RepoFileHandler } from './repo-files';
-import { githubRepoOf } from './git-repo';
-import { createStaticHandler, type StaticHandler } from './static';
-import { botIdentitiesOf } from './bot-identities';
-import { createPageA11yBridge, type PageA11yBridge } from './page-bridge';
-import { createPageTools } from './page-tools';
+import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy2-runtime';
+import { githubRepoOf } from '@diy-agent/diy2-runtime';
+import { createStaticHandler, type StaticHandler } from '@diy-agent/diy2-runtime';
+import { botIdentitiesOf } from '@diy-agent/diy2-runtime';
+import { createPageA11yBridge, type PageA11yBridge } from '@diy-agent/diy2-runtime';
+import { createPageTools } from '@diy-agent/diy2-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
     buildChatTools,
@@ -39,17 +40,17 @@ import { buildWorkTools } from '@diy-agent/work-tools';
 import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
 import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
 import type { LoopPolicy } from '@diy-agent/orchestrator';
-import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from './loop-modes';
-import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from './rpc';
-import type { RecentSpanEntry } from './span-ring';
-import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from './loop-lag';
-import { startCpuProfileWatch, type CpuProfileWatch } from './profile-watch';
-import { httpRouteOf, recordHttpRequest, renderPrometheus } from './prom-metrics';
-import { inspectTurn } from './inspect';
-import { nextRequestPreview } from './next-request';
-import { openDirectoryOf } from './open-dir';
-import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from './traces-read';
-import { monitorConfigOf, type MonitorConfig } from './monitor-config';
+import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from '@diy-agent/diy2-runtime';
+import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
+import type { RecentSpanEntry } from '@diy-agent/diy2-observability';
+import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy2-observability';
+import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy2-observability';
+import { httpRouteOf, recordHttpRequest, renderPrometheus } from '@diy-agent/diy2-observability';
+import { inspectTurn } from '@diy-agent/diy2-observability';
+import { nextRequestPreview } from '@diy-agent/diy2-runtime';
+import { openDirectoryOf } from '@diy-agent/diy2-runtime';
+import { seriesOf, stepOf, turnOf as readTurnOf, turnsOf } from '@diy-agent/diy2-observability';
+import { monitorConfigOf, type MonitorConfig } from '@diy-agent/diy2-runtime';
 import {
     listServices,
     logPath,
@@ -58,22 +59,22 @@ import {
     startService,
     stopService,
     updateServiceConfig,
-} from './services';
-import { listExportStatuses } from './export-guard';
-import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from './health';
-import { restartStats } from './boot-history';
+} from '@diy-agent/diy2-runtime';
+import { listExportStatuses } from '@diy-agent/diy2-runtime';
+import { footprintOf, healthLine, healthOf, isContainerSpan, type SlowItem } from '@diy-agent/diy2-observability';
+import { restartStats } from '@diy-agent/diy2-observability';
 import {
     DEFAULT_FILES,
     DEFAULT_LIMIT,
     DEFAULT_MAX_BYTES as TRACE_DISK_MAX_BYTES,
     recentSpansFromDisk,
-} from './trace-disk';
-import { readRawRequest } from './raw-request-log';
-import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from './content-store';
-import { readCostAnalysis } from './cost-analysis';
+} from '@diy-agent/diy2-observability';
+import { readRawRequest } from '@diy-agent/diy2-observability';
+import { loadContentConfig, recordRequest as recordContentRequest, sweepContent } from '@diy-agent/diy2-storage';
+import { readCostAnalysis } from '@diy-agent/diy2-observability';
 import { builtinModelPricing } from '@diy-agent/llm-provider/cost';
 import { builtinProviderStrategies } from '@diy-agent/llm-provider/strategies';
-import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from './retention';
+import { DEBUG_LOG_KEEP_DAYS, pruneDebugLogs } from '@diy-agent/diy2-runtime';
 import {
     createMaintenanceScheduler,
     DEFAULT_BUSY_BUDGET_MS,
@@ -81,20 +82,20 @@ import {
     DEFAULT_DEFER_MS,
     DEFAULT_KEEP_RUNS,
     type MaintenanceScheduler,
-} from './maintenance';
+} from '@diy-agent/diy2-maintenance';
 // 调度器（./maintenance）的 lastRun/recentRuns → health / metrics 读的那张表（2026-12-18）
-import { maintenanceStatsFromTasks } from './maintenance-stats';
-import { runRetentionSweepInWorker } from './maintenance-worker';
-import { dbHoldersOf, describeDbHolders, probeWriteLock } from './db-holder';
-import type { Tracing } from './trace';
-import { serveInlineText, serveToolOutput } from './tool-output-read';
-import { createDbQueryRunner } from './db-query-runner';
-import { CHAOS_PRESETS, type DevChaos } from './dev-chaos';
-import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from './context-chaos';
-import { recordDuration, wrapHandlers } from './metrics-registry';
-import { APP_ID, type Diy2Config } from './config';
-import { buildIdentityOf } from './version';
-import { openLog } from './log';
+import { maintenanceStatsFromTasks } from '@diy-agent/diy2-maintenance';
+import { runRetentionSweepInWorker } from '@diy-agent/diy2-maintenance';
+import { dbHoldersOf, describeDbHolders, probeWriteLock } from '@diy-agent/diy2-storage';
+import type { Tracing } from '@diy-agent/diy2-observability';
+import { serveInlineText, serveToolOutput } from '@diy-agent/diy2-runtime';
+import { createDbQueryRunner } from '@diy-agent/diy2-storage';
+import { CHAOS_PRESETS, type DevChaos } from '@diy-agent/diy2-maintenance';
+import { CONTEXT_CHAOS_PRESETS, isContextFaultLine, type ContextChaos } from '@diy-agent/diy2-maintenance';
+import { recordDuration, wrapHandlers } from '@diy-agent/diy2-observability';
+import { APP_ID, type Diy2Config } from '@diy-agent/diy2-runtime';
+import { buildIdentityOf } from '@diy-agent/diy2-runtime';
+import { openLog } from '@diy-agent/diy2-runtime';
 
 import {
     BotRuntime,
@@ -185,7 +186,7 @@ import {
     saveVisionModel as writeVisionModel,
     saveProvider as writeProvider,
 } from '@diy-agent/model-catalog';
-import { recoverAll, recoverTargets } from './resume';
+import { recoverAll, recoverTargets } from '@diy-agent/diy2-maintenance';
 
 /** 装配层（index / dev）已经装好 provider；这里取句柄。未装时是 noop，不报错。 */
 const log = openLog('app');
@@ -2175,26 +2176,9 @@ const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> 
 
 // ─── 装配入口（唯一） ──────────────────────────────────────────────
 
-/** `/api/info` 的回包；`port` 为 null = 还没监听（dev 的 SSR 预装配阶段） */
-export interface Diy2AppInfo {
-    app: typeof APP_ID;
-    pid: number;
-    port: number | null;
-    home: string;
-    env: string;
-    /** 入口名（老字段名 variant 仍然保留给读者，值 = launch） */
-    variant: string;
-    launch: string | null;
-    name: string | null;
-    tools: 'shell' | 'files';
-    /**
-     * 前端监控配置（u58）：`DIY_SENTRY_DSN` 配了才给，否则 null = 前端不启用。
-     *
-     * 为什么由服务端下发而不是前端读 `import.meta.env`：DSN 是运行期配置（换后端不用重新构建），
-     * 而且前端构建产物是**同一个**给所有实例用的 —— 打包时写死就变成「所有实例推同一个 DSN」。
-     */
-    monitor: MonitorConfig | null;
-}
+// `Diy2AppInfo`（`/api/info` 的回包形状）已搬到 `@diy-agent/diy2-runtime`（probe.ts 要它，留在 app 会成环）。
+// 这里 re-export，老调用方 `import { Diy2AppInfo } from './app'` 不受影响。
+export type { Diy2AppInfo } from '@diy-agent/diy2-runtime';
 
 export interface Diy2App {
     /** 静态资源要 await 磁盘，所以是 Promise —— 错误已在内部 try/catch 收掉，不会 reject */

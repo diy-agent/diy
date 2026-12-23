@@ -3,9 +3,16 @@
     "compilerOptions": {
         "composite": true,
         "noEmit": true,
-        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "lib": [
+            "ES2022",
+            "DOM",
+            "DOM.Iterable"
+        ],
         "jsx": "react-jsx",
-        "types": ["node", "vite/client"]
+        "types": [
+            "node",
+            "vite/client"
+        ]
     },
     "include": [
         "src/**/*",
@@ -14,6 +21,7 @@
         "bin/**/*",
         "vite.config.ts",
         "vite.server.config.ts",
-        "vite.cli.config.ts"
+        "vite.cli.config.ts",
+        "../../pkgs.ts/app/diy2-runtime/src/version.ts"
     ]
 }

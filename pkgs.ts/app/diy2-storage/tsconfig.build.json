@@ -1,0 +1,22 @@
+{
+    // 发布构建：src/ → dist/（ESM + .d.ts，跟随本包 tsconfig.json 的设置）。
+    // 与 tsconfig.json（noEmit 类型检查）并存：check 用那份，构建用这份，别合并。
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "composite": true,
+        "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo/tsconfig.build.tsbuildinfo",
+        "noEmit": false,
+        "rootDir": "src",
+        "outDir": "dist",
+        "declaration": true,
+        "sourceMap": true
+    },
+    "include": ["src/**/*"],
+    "exclude": ["tests/**/*"]
+,
+  "references": [
+    { "path": "../diy2-runtime/tsconfig.build.json" },
+    { "path": "../../core/log/tsconfig.build.json" },
+    { "path": "../../core/sqlite/tsconfig.build.json" }
+  ]
+}

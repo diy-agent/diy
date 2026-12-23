@@ -1,7 +1,7 @@
 import { builtinModules } from 'node:module';
 import { defineConfig } from 'vite';
 
-// CLI 产物：把 src/cli/index.ts（含 @diy-agent/rpc 与工作区包）打成单个 ESM 文件，
+// CLI 产物：把 @diy-agent/diy2-cli 的入口（含 @diy-agent/rpc 与工作区包）打成单个 ESM 文件，
 // 给 `bin/diy2` 直接 import。为什么不是 tsx 直跑源码：
 //   · 发布形态只带 `bin/` + `build/prod/`，不能指望源码与 node_modules；
 //   · 工作区包是 private，必须内联（与 vite.server.config.ts 同一条理由）。
@@ -18,7 +18,7 @@ export default defineConfig({
         minify: false,
         sourcemap: false,
         lib: {
-            entry: 'src/cli/index.ts',
+            entry: '../../pkgs.ts/app/diy2-cli/src/index.ts',
             formats: ['es'],
             fileName: () => 'index.mjs',
         },

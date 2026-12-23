@@ -1,7 +1,7 @@
 # 实例三态：谁来跑、跑哪份数据、看谁的 UI
 
 > 二次披露：`AGENTS.md` 与知识库只留一行结论，机制细节住这里。
-> 代码真源：`apps/diy2/server/runtime-env.ts`（`DIY_ENV` 契约）· `apps/diy2/sha.sh`（入口与数据根）· `diy2 --help` / `apiHelp()`。
+> 代码真源：`pkgs.ts/app/diy2-runtime/src/runtime-env.ts`（`DIY_ENV` 契约）· `apps/diy2/sha.sh`（入口与数据根）· `diy2 --help` / `apiHelp()`。
 
 ## 一、一份产物，数据根显式给
 
