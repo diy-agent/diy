@@ -57,6 +57,10 @@ function collectComponentRefs(component: UnknownRecord): { field: string; id: st
             if (value !== '') refs.push({ field, id: value });
             return;
         }
+        if (Array.isArray(value)) {
+            value.forEach((entry, index) => addValue(`${field}[${index}]`, entry));
+            return;
+        }
         // 动态列表模板：{ path, componentId }
         if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
             const componentId = (value as UnknownRecord).componentId;
@@ -81,6 +85,68 @@ function collectComponentRefs(component: UnknownRecord): { field: string; id: st
     addValue('trigger', component.trigger);
     addValue('content', component.content);
     return refs;
+}
+
+/** 单值组件引用字段（Basic Catalog：Card.child / Modal.trigger / Modal.content） */
+const SINGLE_REF_FIELDS = ['child', 'trigger', 'content'] as const;
+
+/**
+ * `Card([t1, t2])` 这类写法：单值引用字段吃了数组（catalog 里 child 只能是单个组件 id）。
+ * 不兜底的话 t1/t2 从 root 连不上，报错是「组件定义了但没人引用」——看不出是 Card 写错了。
+ * 这里兜底成 Column：1 个元素直接取那一项；多个元素新建一个 Column 挂进去。
+ */
+function repairArrayRefs(messages: AgentToRendererMessage[]): void {
+    for (const message of messages) {
+        const record = message as unknown as UnknownRecord;
+        for (const key of ['createSurface', 'updateComponents'] as const) {
+            const holder = record[key];
+            if (holder === null || typeof holder !== 'object') continue;
+            const components = (holder as UnknownRecord).components;
+            if (!Array.isArray(components)) continue;
+            const usedIds = new Set<string>();
+            for (const item of components) {
+                if (item !== null && typeof item === 'object' && typeof (item as UnknownRecord).id === 'string') {
+                    usedIds.add((item as UnknownRecord).id as string);
+                }
+            }
+            const created: UnknownRecord[] = [];
+            let next = 1;
+            const freshId = (): string => {
+                let id: string;
+                do id = `col${next++}`;
+                while (usedIds.has(id));
+                usedIds.add(id);
+                return id;
+            };
+            const repairRecord = (target: UnknownRecord, field: string): void => {
+                const value = target[field];
+                if (!Array.isArray(value)) return;
+                const ids = value.filter((entry): entry is string => typeof entry === 'string');
+                if (ids.length === 1) {
+                    target[field] = ids[0];
+                    return;
+                }
+                if (ids.length === 0) {
+                    delete target[field];
+                    return;
+                }
+                const id = freshId();
+                created.push({ id, component: 'Column', children: ids });
+                target[field] = id;
+            };
+            for (const item of components) {
+                if (item === null || typeof item !== 'object') continue;
+                const component = item as UnknownRecord;
+                for (const field of SINGLE_REF_FIELDS) repairRecord(component, field);
+                if (Array.isArray(component.tabs)) {
+                    for (const tab of component.tabs) {
+                        if (tab !== null && typeof tab === 'object') repairRecord(tab as UnknownRecord, 'child');
+                    }
+                }
+            }
+            components.push(...created);
+        }
+    }
 }
 
 /** Express 里「别名根」：`root = col`（root 变量指向另一个组件变量，而不是直接写组件） */
@@ -279,6 +345,7 @@ export function compileA2uiExpress(source: string, surfaceId: string): ExpressCo
         }
         const ensured = ensureSurfacesCreated(messages, source);
         if ('error' in ensured) return ensured;
+        repairArrayRefs(ensured.messages);
         const treeError = validateComponentTree(ensured.messages);
         if (treeError !== undefined) return { error: treeError };
         // 校验用模型自己的名字报错（好定位）；过了校验再统一改成 root / c1… 交付渲染

@@ -109,6 +109,7 @@ Input 6：`Button` `TextField` `CheckBox` `ChoicePicker` `Slider` `DateTimeInput
 
 ## 避坑（实测踩过）
 
+- **Card 只吃单个 `child`**（catalog 里 `child` 是单个组件 id，不是 `children`）：多个块要 `inner = Column([t1, t2])` 再 `Card(inner)`。模型写成 `Card([t1, t2])` 时前端编译会兜底包成 `Column`（2026-12-22 修，之前报「组件定义了但没人引用」）—— 别依赖它，写对更省事。
 - **Column 只列顶层块；每个组件只能被一个父引用**：`c1 = Card(t1)` 之后别再把 `t1` 写进 Column（或任何第二个父组件）—— 前端会渲染两遍；`a2ui-express` 编译期直接报错（`组件 "t1" 被重复引用 2 次（root.children[2]、c1.child）`），不渲染。
 - **别写 `weight:700` 当加粗**：它不是字重（只影响 Row/Column 里的 flex 权重）；Text 没有加粗字段。
 - **Button 的 `action` 必填**，形状只能是 `{"event":{"name":"…","context":{…}}}`（写 `{"name":…}` 会校验失败）。
