@@ -260,6 +260,7 @@ dev() {
   # 为什么不在服务端做：网页没有移动窗口的权限，窗口开在哪块屏只有启动器侧能定（见
   # scripts/open-on-sidecar.sh 的文件头）。等端口就绪再开 —— 不然浏览器先打开就是一片白。
   # 缺省就开；`--sidecar` 显式同义；要关用 `DIY2_LAB_NO_BROWSER=1`（CI / 远程 / 不想弹窗）。
+  # 非 macOS（Windows Git Bash / Linux）由脚本自己退回本平台打开方式，不碰 osascript。
   if [[ ${DIY2_LAB_NO_BROWSER:-0} != "1" ]]; then
     (
       local p=""
