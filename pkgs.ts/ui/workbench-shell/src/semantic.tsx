@@ -9,7 +9,7 @@
 //      view 内部再通过 `useSemanticView(...)` 声明领域化的 form / list / item / action。
 //   3. 渐进发现：骨架始终在（页面 → 区域 → 视图），view 的业务节点按需展开。
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import type { WbApi } from './AreaHost';
@@ -93,18 +93,15 @@ export function useSemanticView(declaration: SemanticNode | SemanticNode[] | nul
         [declaration],
     );
     const key = JSON.stringify(nodes);
-    const latest = useRef(nodes);
-    latest.current = nodes;
+
+    // 按 JSON key 去重注册（同 key 时 registry.register 是 no-op，不会引起循环渲染）
+    useEffect(() => {
+        if (registry === null || viewId === null) return;
+        registry.register(viewId, key, nodes);
+    }, [registry, viewId, key, nodes]);
 
     useEffect(() => {
         if (registry === null || viewId === null) return undefined;
-        registry.register(viewId, key, latest.current);
-        return undefined;
-    }, [registry, viewId, key]);
-
-    useEffect(() => {
-        if (registry === null || viewId === null) return undefined;
-        registry.register(viewId, key, latest.current);
         return () => {
             registry.unregister(viewId);
         };
