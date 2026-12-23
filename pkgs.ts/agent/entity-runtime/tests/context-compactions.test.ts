@@ -509,6 +509,19 @@ describe('压缩后召回指标（readCompactionRecallMetrics）', () => {
         ins.run('bot-r', t0 + 3_601_000, 11, 'out', call('run_code', { code: "api.history.messages({ id: 'task-r' })" }));
         // ctx-3：turn 21 out 调别的工具；turn 24（超出 3 轮窗口）才调 timeline
         ins.run('bot-r', t0 + 7_201_000, 21, 'out', text);
+        // 假阳性防线：tool-result 的输出文本里出现 history.timeline 字样（search 回显自查指令等）不算调过
+        ins.run(
+            'bot-r',
+            t0 + 7_202_000,
+            21,
+            'out',
+            JSON.stringify({
+                role: 'tool',
+                content: [
+                    { type: 'tool-result', toolName: 'run_code', output: { type: 'text', value: '调 `api.history.timeline` 必做' } },
+                ],
+            }),
+        );
         ins.run('bot-r', t0 + 7_209_000, 24, 'out', call('run_code', { code: 'api.history.timeline({})' }));
 
         const report = readCompactionRecallMetrics(store.db, { chatId: 'task-r' });

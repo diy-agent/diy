@@ -257,9 +257,12 @@ export function CostMonitorPanel({
         }
         return local;
     }, [provider, model, range, data, versionRows, currentVersion]);
-    /** 压缩记录：按段（段尾有压缩的段），最近的在前 */
+    /** 压缩记录：按段（段尾有压缩的段），全局按压缩时刻最近在前（scope=all 多房间也按时间排） */
     const compactionSegments = React.useMemo(
-        () => (data?.byContext ?? []).filter((seg) => seg.compaction !== null).slice().reverse(),
+        () =>
+            (data?.byContext ?? [])
+                .filter((seg) => seg.compaction !== null)
+                .sort((a, b) => (b.compaction?.at ?? 0) - (a.compaction?.at ?? 0)),
         [data],
     );
     const gapStats = React.useMemo(() => aggregateByGap(inRange).filter((s) => s.n > 0), [inRange]);

@@ -726,7 +726,12 @@ export interface CompactionRecallQuery {
     readonly withinTurns?: number;
 }
 
-/** 从一条会话消息里取全部 tool-call 片段的可读串（toolName + 入参） */
+/**
+ * 从一条会话消息里取全部 tool-call 片段的可读串（toolName + 入参）。
+ *
+ * 只看 `tool-call`，**不看 `tool-result`**：结果文本里出现 `history.timeline` 字样
+ * （例如 search 回显了自查指令 / 文档）不代表调过它 —— 否则指标会假阳性。
+ */
 function toolCallTextsOfMessage(message: unknown): string[] {
     let parsed: unknown = message;
     if (typeof message === 'string') {
@@ -743,7 +748,7 @@ function toolCallTextsOfMessage(message: unknown): string[] {
     for (const part of content) {
         if (part === null || typeof part !== 'object') continue;
         const rec = part as Record<string, unknown>;
-        if (rec['type'] !== 'tool-call' && rec['type'] !== 'tool-result') continue;
+        if (rec['type'] !== 'tool-call') continue;
         try {
             out.push(JSON.stringify(rec));
         } catch {
