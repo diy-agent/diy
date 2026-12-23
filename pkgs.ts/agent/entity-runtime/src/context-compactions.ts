@@ -411,3 +411,208 @@ export function aggregateContextCompactions(
         };
     });
 }
+
+
+// ---------- 压缩策略只读诊断（strategy-tuning，任务 #179 后续 ④） ----------
+//
+// 给人拿主意用：哪个 bot 压得最频繁、因为什么（origin / reason / source 分布）、
+// 每次压掉多少、摘要自己花了多少。**只读，不自动改任何配置**（触发线 / keepTurns 仍由人定）。
+
+export interface CompactionDiagnosisBot {
+    readonly chatId: string;
+    readonly botId: string;
+    readonly compactions: number;
+    /** 窗口内频率（次/小时；窗口 = 最早到最晚一次压缩，最短按 1 分钟算） */
+    readonly perHour: number;
+    readonly auto: number;
+    readonly manual: number;
+    readonly avgDropped: number;
+    readonly avgBeforeEntries: number;
+    readonly avgAfterEntries: number;
+    readonly avgDurationMs: number;
+    readonly summaryInputTokens: number;
+    readonly summaryOutputTokens: number;
+    readonly lastAt: number | null;
+}
+
+export interface CompactionDiagnosisCount {
+    readonly key: string;
+    readonly compactions: number;
+}
+
+export interface CompactionDiagnosis {
+    /** 窗口：最早 / 最晚压缩时刻 + 小时数（空 = null） */
+    readonly window: { readonly from: number | null; readonly to: number | null; readonly hours: number | null };
+    readonly total: number;
+    readonly auto: number;
+    readonly manual: number;
+    /** origin 分布（auto / manual / unknown） */
+    readonly byOrigin: readonly CompactionDiagnosisCount[];
+    /** reason 分布（缺省归 `(无)`），按次数降序 */
+    readonly byReason: readonly CompactionDiagnosisCount[];
+    /** source 分布（触发模块），按次数降序 */
+    readonly bySource: readonly CompactionDiagnosisCount[];
+    /** 每 (chat, bot) 一行，按压缩次数降序 */
+    readonly perBot: readonly CompactionDiagnosisBot[];
+    readonly avgDropped: number;
+    readonly avgBeforeEntries: number;
+    readonly avgAfterEntries: number;
+    readonly summarized: number;
+    readonly summaryInputTokens: number;
+    readonly summaryOutputTokens: number;
+    /** 给人看的建议（只读：不自动改配置） */
+    readonly advice: readonly string[];
+}
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+/** 纯函数：压缩结算行 → 只读诊断（不查库、不改配置，可单测） */
+export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): CompactionDiagnosis {
+    const sorted = [...rows].sort((a, b) => a.at - b.at || a.id - b.id);
+    const total = sorted.length;
+    const originCount = new Map<string, number>();
+    const reasonCount = new Map<string, number>();
+    const sourceCount = new Map<string, number>();
+    const botAgg = new Map<
+        string,
+        {
+            chatId: string;
+            botId: string;
+            compactions: number;
+            auto: number;
+            manual: number;
+            dropped: number;
+            before: number;
+            after: number;
+            durationMs: number;
+            summaryInputTokens: number;
+            summaryOutputTokens: number;
+            lastAt: number | null;
+        }
+    >();
+    let auto = 0;
+    let manual = 0;
+    let dropped = 0;
+    let before = 0;
+    let after = 0;
+    let summarized = 0;
+    let summaryInputTokens = 0;
+    let summaryOutputTokens = 0;
+    for (const row of sorted) {
+        const originKey = row.origin ?? 'unknown';
+        originCount.set(originKey, (originCount.get(originKey) ?? 0) + 1);
+        if (row.origin === 'auto') auto += 1;
+        if (row.origin === 'manual') manual += 1;
+        const reasonKey = row.reason ?? '(无)';
+        reasonCount.set(reasonKey, (reasonCount.get(reasonKey) ?? 0) + 1);
+        const sourceKey = row.source ?? '(无)';
+        sourceCount.set(sourceKey, (sourceCount.get(sourceKey) ?? 0) + 1);
+        dropped += row.dropped;
+        before += row.before.entries;
+        after += row.after.entries;
+        if (row.summarized) summarized += 1;
+        summaryInputTokens += row.summaryUsage?.inputTokens ?? 0;
+        summaryOutputTokens += row.summaryUsage?.outputTokens ?? 0;
+        const botKey = groupKeyOf(row);
+        const existing = botAgg.get(botKey);
+        if (existing === undefined) {
+            botAgg.set(botKey, {
+                chatId: row.chatId,
+                botId: row.botId,
+                compactions: 1,
+                auto: row.origin === 'auto' ? 1 : 0,
+                manual: row.origin === 'manual' ? 1 : 0,
+                dropped: row.dropped,
+                before: row.before.entries,
+                after: row.after.entries,
+                durationMs: row.durationMs,
+                summaryInputTokens: row.summaryUsage?.inputTokens ?? 0,
+                summaryOutputTokens: row.summaryUsage?.outputTokens ?? 0,
+                lastAt: row.at,
+            });
+        } else {
+            botAgg.set(botKey, {
+                ...existing,
+                compactions: existing.compactions + 1,
+                auto: existing.auto + (row.origin === 'auto' ? 1 : 0),
+                manual: existing.manual + (row.origin === 'manual' ? 1 : 0),
+                dropped: existing.dropped + row.dropped,
+                before: existing.before + row.before.entries,
+                after: existing.after + row.after.entries,
+                durationMs: existing.durationMs + row.durationMs,
+                summaryInputTokens: existing.summaryInputTokens + (row.summaryUsage?.inputTokens ?? 0),
+                summaryOutputTokens: existing.summaryOutputTokens + (row.summaryUsage?.outputTokens ?? 0),
+                lastAt: existing.lastAt === null ? row.at : Math.max(existing.lastAt, row.at),
+            });
+        }
+    }
+    const from = sorted.length === 0 ? null : sorted[0]!.at;
+    const to = sorted.length === 0 ? null : sorted[sorted.length - 1]!.at;
+    const hours = from === null || to === null ? null : Math.max(1 / 60, (to - from) / 3_600_000);
+    const countList = (map: Map<string, number>): CompactionDiagnosisCount[] =>
+        [...map.entries()]
+            .map(([key, compactions]) => ({ key, compactions }))
+            .sort((a, b) => b.compactions - a.compactions || a.key.localeCompare(b.key));
+    const perBot: CompactionDiagnosisBot[] = [...botAgg.values()]
+        .map((entry) => ({
+            chatId: entry.chatId,
+            botId: entry.botId,
+            compactions: entry.compactions,
+            perHour: round2(hours === null ? 0 : entry.compactions / hours),
+            auto: entry.auto,
+            manual: entry.manual,
+            avgDropped: round2(entry.dropped / entry.compactions),
+            avgBeforeEntries: round2(entry.before / entry.compactions),
+            avgAfterEntries: round2(entry.after / entry.compactions),
+            avgDurationMs: round2(entry.durationMs / entry.compactions),
+            summaryInputTokens: entry.summaryInputTokens,
+            summaryOutputTokens: entry.summaryOutputTokens,
+            lastAt: entry.lastAt,
+        }))
+        .sort((a, b) => b.compactions - a.compactions || a.chatId.localeCompare(b.chatId) || a.botId.localeCompare(b.botId));
+    const avgDropped = total === 0 ? 0 : round2(dropped / total);
+    const avgBeforeEntries = total === 0 ? 0 : round2(before / total);
+    const avgAfterEntries = total === 0 ? 0 : round2(after / total);
+
+    const advice: string[] = [];
+    if (total === 0) {
+        advice.push('窗口内没有压缩记录（压缩后这里会给出诊断）');
+    } else {
+        for (const bot of perBot.slice(0, 3)) {
+            if (bot.perHour >= 3 || bot.compactions >= 10) {
+                advice.push(
+                    `${bot.botId} 压缩偏频繁（${String(bot.compactions)} 次 / ${bot.perHour} 次每小时）：可检查触发线 triggerTokens 或 keepTurns`,
+                );
+            }
+        }
+        if (avgDropped < 2) {
+            advice.push(`平均每次只压掉 ${String(avgDropped)} 条：触发线可能偏低 / keepTurns 偏大（压缩收益小但代价照付）`);
+        }
+        if (summarized > 0) {
+            advice.push(
+                `有 ${String(summarized)} 次生成过摘要，累计 ${String(summaryInputTokens)} 输入 / ${String(summaryOutputTokens)} 输出 token（评估默认不摘要是否够用）`,
+            );
+        }
+        const manualShare = manual / total;
+        if (manualShare >= 0.5 && total >= 2) {
+            advice.push(`手动压缩占 ${String(Math.round(manualShare * 100))}%：多为轮内水位 / 超窗前的主动干预，可看原因分布调触发线`);
+        }
+    }
+    return {
+        window: { from, to, hours: hours === null ? null : round2(hours) },
+        total,
+        auto,
+        manual,
+        byOrigin: countList(originCount),
+        byReason: countList(reasonCount),
+        bySource: countList(sourceCount),
+        perBot,
+        avgDropped,
+        avgBeforeEntries,
+        avgAfterEntries,
+        summarized,
+        summaryInputTokens,
+        summaryOutputTokens,
+        advice,
+    };
+}

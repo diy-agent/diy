@@ -739,6 +739,9 @@ export class RpcChatClient implements ChatClient {
             contextId?: string;
             limit?: number;
         } = {}): Promise<{ compactions: ContextCompactionPayload[] }> => this.call('compactions.list', input),
+        /** 只读诊断（不自动改配置） */
+        diagnose: (input: { chatId?: string; botId?: string; limit?: number } = {}): Promise<unknown> =>
+            this.call('compactions.diagnose', input),
     };
 
     /**

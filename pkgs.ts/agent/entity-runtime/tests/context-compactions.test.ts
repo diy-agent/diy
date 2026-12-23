@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
     aggregateContextCompactions,
     aggregateRequestsByContext,
+    diagnoseCompactions,
     parseContextCompactionRow,
     readContextCompactions,
     segmentRequestsByContext,
@@ -330,5 +331,95 @@ describe('cost-by-context（请求按压缩切段聚合）', () => {
         ]);
         expect(segments[1]?.compaction?.dropped).toBe(7);
         expect(segments[2]?.hitRatio).toBe(0.9);
+    });
+});
+
+
+describe('压缩策略只读诊断（diagnoseCompactions，strategy-tuning）', () => {
+    const row = (id: number, at: number, chatId: string, botId: string, over: Record<string, unknown> = {}) =>
+        parseContextCompactionRow({
+            id,
+            context_id: `ctx-${id}`,
+            chat_id: chatId,
+            bot_id: botId,
+            turn: 1,
+            turn_id: `t${id}`,
+            at,
+            strategy: 'simple-compactor',
+            origin: 'auto',
+            reason: '轮首水位到触发线',
+            source: 'turn-engine',
+            dropped: 2,
+            before_entries: 10,
+            before_chars: 1000,
+            after_entries: 8,
+            after_chars: 800,
+            duration_ms: 100,
+            summarized: 0,
+            summary_chars: null,
+            summary_error: null,
+            summary_input_tokens: null,
+            summary_output_tokens: null,
+            summary_cache_read_tokens: null,
+            summary_cache_write_tokens: null,
+            budget_keep_turns: 0,
+            retained_from_seq: null,
+            turn_from: 1,
+            turn_to: 1,
+            ...over,
+        });
+
+    it('分布（origin/reason/source）+ 每 bot 频率 + 平均 dropped + 摘要用量 + 建议', () => {
+        const rows = [
+            row(1, 0, 'chat-a', 'bot-a', { dropped: 1 }),
+            row(2, 600_000, 'chat-a', 'bot-a', {
+                dropped: 2,
+                summarized: 1,
+                summary_chars: 40,
+                summary_input_tokens: 100,
+                summary_output_tokens: 20,
+            }),
+            row(3, 1_200_000, 'chat-a', 'bot-a', { dropped: 3, origin: 'manual', reason: '手动', source: 'compress-tool' }),
+            row(4, 3_600_000, 'chat-b', 'bot-b', { dropped: 5, origin: 'manual', reason: '手动', source: 'compress-tool' }),
+        ];
+        const d = diagnoseCompactions(rows);
+        expect(d.total).toBe(4);
+        expect(d.auto).toBe(2);
+        expect(d.manual).toBe(2);
+        const counts = (list: readonly { key: string; compactions: number }[]) =>
+            Object.fromEntries(list.map((item) => [item.key, item.compactions]));
+        expect(counts(d.byOrigin)).toEqual({ auto: 2, manual: 2 });
+        expect(counts(d.byReason)).toEqual({ 轮首水位到触发线: 2, 手动: 2 });
+        expect(counts(d.bySource)).toEqual({ 'turn-engine': 2, 'compress-tool': 2 });
+        expect(d.window).toEqual({ from: 0, to: 3_600_000, hours: 1 });
+        expect(d.perBot.map((b) => [b.botId, b.compactions, b.avgDropped, b.summaryInputTokens])).toEqual([
+            ['bot-a', 3, 2, 100],
+            ['bot-b', 1, 5, 0],
+        ]);
+        expect(d.perBot[0]?.perHour).toBe(3);
+        expect(d.avgDropped).toBe(2.75);
+        expect(d.avgBeforeEntries).toBe(10);
+        expect(d.avgAfterEntries).toBe(8);
+        expect(d.summarized).toBe(1);
+        expect(d.summaryInputTokens).toBe(100);
+        expect(d.summaryOutputTokens).toBe(20);
+        // 建议是文字（只读，不自动改配置）：高频 bot / 摘要用量都点到了
+        expect(d.advice.some((line) => line.includes('bot-a') && line.includes('频繁'))).toBe(true);
+        expect(d.advice.some((line) => line.includes('摘要'))).toBe(true);
+    });
+
+    it('空窗口：全 0、window null、给一句提示', () => {
+        const d = diagnoseCompactions([]);
+        expect(d).toMatchObject({
+            total: 0,
+            auto: 0,
+            manual: 0,
+            byOrigin: [],
+            byReason: [],
+            perBot: [],
+            avgDropped: 0,
+            window: { from: null, to: null, hours: null },
+        });
+        expect(d.advice).toHaveLength(1);
     });
 });

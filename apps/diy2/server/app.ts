@@ -128,6 +128,7 @@ import {
     removeDocMount,
     defaultBotTraitsOf,
     type AsyncStore,
+    diagnoseCompactions,
 } from '@diy-agent/entity-runtime';
 import { DEFAULT_BUDGET, type ChatEvent, type CompactEvent } from '@diy-agent/agent';
 import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
@@ -3054,6 +3055,14 @@ export async function createDiy2App(opts: {
             compactions: {
                 // 压缩结算账（每次压缩一行；读口与读取/聚合同源，见 entity-runtime/context-compactions.ts）
                 list: async ({ input }) => ({ compactions: await store.reads.contextCompactions(input) }),
+                diagnose: async ({ input }) => {
+                    const { limit, ...filter } = input;
+                    const rows = await store.reads.contextCompactions({
+                        ...filter,
+                        ...(limit === undefined ? { limit: 500 } : { limit }),
+                    });
+                    return diagnoseCompactions(rows);
+                },
             },
             // 只读查库：没有现成 RPC 时的 SQL 检索口（护栏在 ./db-read；tinypool 常驻 worker 在 ./db-query-runner）
             db: {
