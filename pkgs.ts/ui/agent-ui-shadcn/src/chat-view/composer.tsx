@@ -797,10 +797,14 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
-                    event.preventDefault();
                     const picked = refMatches[refActive];
-                    if (picked !== undefined) pick(picked, refTokenLength);
-                    return true;
+                    // 空候选不吞键（下面 @ 同一口径）：没得选就让 Enter 落到发送，
+                    // 否则按下去什么都不发生，看着就是「没效果」
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pick(picked, refTokenLength);
+                        return true;
+                    }
                 }
             }
             // 浮层开着时：上下选、Enter/Tab 确认、Esc 关。这几键不能落到「发送」上。
@@ -817,10 +821,13 @@ export function ChatViewComposer(props: ChatViewComposerProps): React.ReactEleme
                     return true;
                 }
                 if (event.key === 'Enter' || event.key === 'Tab') {
-                    event.preventDefault();
                     const picked = matches[active];
-                    if (picked !== undefined) pick(picked);
-                    return true;
+                    // 空候选不吞 Enter/Tab：没得选就放行（Enter 落到发送）
+                    if (picked !== undefined) {
+                        event.preventDefault();
+                        pick(picked);
+                        return true;
+                    }
                 }
             }
             // IME 组字中的 Enter 是上屏，不是发送（上面已经 return 过；这里再挡一次原生事件）

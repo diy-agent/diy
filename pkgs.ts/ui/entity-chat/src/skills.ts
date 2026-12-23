@@ -50,7 +50,13 @@ function refreshSkills(chatId: string): Promise<readonly SkillRow[]> {
             cache.set(chatId, list);
             return list;
         })
-        .catch(() => cache.get(chatId) ?? [])
+        .catch((error: unknown) => {
+            // 有旧清单就保留它（重拉失败不抹掉已经能用的那份）；没有就 reject，让调用方退避重试
+            //（2026-12-23 批 29 / u63：拉挂一次就一直空清单、只能刷新页面才好）
+            const cached = cache.get(chatId);
+            if (cached !== undefined) return cached;
+            throw error;
+        })
         .finally(() => {
             pending.delete(chatId);
         });
@@ -75,27 +81,47 @@ export function useSkills(chatId: string | undefined): readonly SkillRow[] {
             return;
         }
         let alive = true;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+        let attempt = 0;
+        const scheduleRetry = (): void => {
+            if (!alive || retryTimer !== undefined) return;
+            attempt += 1;
+            const wait = Math.min(30_000, 1_000 * 2 ** Math.min(attempt - 1, 5));
+            retryTimer = setTimeout(() => {
+                retryTimer = undefined;
+                load();
+            }, wait);
+        };
         const load = (): void => {
             const hit = cache.get(chatId);
             if (hit !== undefined) {
                 setRows(hit);
                 return;
             }
-            void refreshSkills(chatId).then((list) => {
-                if (alive) setRows(list);
-            });
+            void refreshSkills(chatId).then(
+                (list) => {
+                    attempt = 0;
+                    if (alive) setRows(list);
+                },
+                // 拉失败（后端重启 / 连接刚断）：空清单不是终态 —— 退避重试，别等刷新页面
+                () => scheduleRetry(),
+            );
         };
         load();
         const off = diy2.watch?.(chatId, (event) => {
             if (event.kind !== 'skills.changed' && event.kind !== 'ready') return;
             // 不先删 cache：拉失败时保留旧清单（refreshSkills 的 catch 返回它）
-            void refreshSkills(chatId).then((list) => {
-                if (alive) setRows(list);
-            });
+            void refreshSkills(chatId).then(
+                (list) => {
+                    if (alive) setRows(list);
+                },
+                () => undefined,
+            );
         });
         return () => {
             alive = false;
             off?.();
+            if (retryTimer !== undefined) clearTimeout(retryTimer);
         };
     }, [chatId]);
     return rows;
