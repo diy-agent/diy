@@ -260,6 +260,16 @@ describe('/rpc 房间事件流', () => {
                 input: { id: 'task:t-001' },
             });
             expect(afterReopen.ready).toContain(first);
+
+            // 人删掉一条需求（真删：从账本里消失）
+            const removed = await binding.invoke<unknown, { ok: boolean }>('diy2.requirements.remove', {
+                input: { id: 'task:t-001', requirementId: second },
+            });
+            expect(removed.ok).toBe(true);
+            const afterRemove = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: 'task:t-001' },
+            });
+            expect(afterRemove.rows.map((row) => row.id)).not.toContain(second);
         } finally {
             transport.close();
         }

@@ -714,6 +714,16 @@ export const requirementsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 人删掉一条需求（2026-12-23 用户：需求板加删除按钮）。
+         *
+         * 真删（从所在批移走 + 删行）；与 `close` 只打 closed 标记留底不同 ——
+         * 用来删误记 / 不做 / 重复的条目。
+         */
+        remove: RpcSchema.unary({
+            input: { id: Id.describe('任务房间 id'), requirementId: Id.describe('需求 id') },
+            output: Any,
+        }),
     },
 });
 
@@ -1239,6 +1249,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'requirements.batch.remove': '踢出：把一条从这批移走（那条回待选池，自己没被关）',
     'requirements.batch.close': '放弃这批（条目回池、不关）——与「收批」是两件事',
     'requirements.close': '人自己关闭 / 重开一条（关掉未完成的条目 = 取消）',
+    'requirements.remove': '人删掉一条需求（真删，并从所在批移走）',
     'requirements.artifacts': '账本的产物清单（lab 地址 / 阶段文档 / PR / 截图）',
     // —— 引用 ——
     'links.list': '一条记录的引用关系',

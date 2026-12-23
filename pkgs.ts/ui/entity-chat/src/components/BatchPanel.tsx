@@ -424,6 +424,8 @@ export interface BatchCardProps {
     onEditRequirement: (id: string) => void;
     onEndEdit: () => void;
     onSaveRequirement: (requirementId: string, text: string) => Promise<boolean>;
+    /** 人删掉一条需求（真删，并从所在批移走） */
+    onRemoveRequirement: (requirementId: string) => Promise<boolean>;
     /** 人验收整批（需求全打勾才可以点） */
     onAccept: () => void;
     /** 打回整批（批 22 / u68）：flow 打回到 `to` 步骤（级联清勾 + 留打回记录） */
@@ -463,6 +465,7 @@ export function BatchCard({
     onEditRequirement,
     onEndEdit,
     onSaveRequirement,
+    onRemoveRequirement,
     onAccept,
     onReject,
     typeOptions,
@@ -866,6 +869,19 @@ export function BatchCard({
                                             className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
                                         >
                                             <Pencil className="size-3" aria-hidden />
+                                        </button>
+                                        {/* 删除需求：真删 + 从所在批移走（误记 / 不做了 / 重复） */}
+                                        <button
+                                            type="button"
+                                            onClick={(event) => {
+                                                event.stopPropagation();
+                                                void onRemoveRequirement(requirement.id);
+                                            }}
+                                            title="删除这条需求（真删，并从批里移走）"
+                                            aria-label="删除需求"
+                                            className="mt-0.5 shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted hover:text-foreground"
+                                        >
+                                            <Trash2 className="size-3" aria-hidden />
                                         </button>
                                         <ChevronRight
                                             aria-hidden

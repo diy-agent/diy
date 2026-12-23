@@ -116,6 +116,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
         removeNote,
         saveBatch,
         saveRequirement,
+        removeRequirement,
     } = useRequirementBoard(chat.id);
     const { batches, reload: reloadBatches } = useRequirementBatches(chat.id);
     /**
@@ -331,6 +332,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     onEditRequirement={editRequirement}
                                     onEndEdit={() => setEditingRequirement(null)}
                                     onSaveRequirement={saveRequirement}
+                                    onRemoveRequirement={removeRequirement}
                                     onAccept={() => void withReload(acceptBatch(batch.id))}
                                     onReject={(to, reason) => withReload(rejectBatch(batch.id, to, reason))}
                                     typeOptions={flowTypes}
@@ -386,6 +388,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                                 onEditRequirement={editRequirement}
                                                 onEndEdit={() => setEditingRequirement(null)}
                                                 onSaveRequirement={saveRequirement}
+                                                onRemoveRequirement={removeRequirement}
                                                 onAccept={() => void withReload(acceptBatch(item.id))}
                                                 onReject={(to, reason) => withReload(rejectBatch(item.id, to, reason))}
                                                 typeOptions={flowTypes}
