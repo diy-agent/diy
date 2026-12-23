@@ -10,13 +10,16 @@ import './a2ui-extensions';
 import { installStaleChunkGuard } from '@diy-agent/a2ui';
 
 import { MockChatClient } from '@diy-agent/chat-core';
-import { bootstrapStore, setDiy2Client } from '@diy-agent/entity-chat';
+import { bootstrapStore, diy2, setDiy2Client } from '@diy-agent/entity-chat';
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { RootErrorBoundary } from './root-error-boundary';
 import { WorkbenchApp } from './workbench/App';
 import { MigrationScreen } from './workbench/MigrationScreen';
+import { DomInterferenceNotice } from './lib/DomInterferenceNotice';
+import { installDomForensics } from './lib/dom-forensics';
+import { configureDomIncidentTelemetry } from './lib/dom-incidents';
 import { initMonitor, monitorConfigOf } from './lib/monitor';
 import { installPinchPan } from './lib/pinch-pan';
 import { GATE_POLL_MS, type GateMode, probeGateMode, watchGateMode } from './lib/migrate-gate';
@@ -26,6 +29,12 @@ import { GATE_POLL_MS, type GateMode, probeGateMode, watchGateMode } from './lib
 //   点侧栏 / 页内跳转       → pushState
 //   刷新 / 贴链接 / 前进后退 → 落到地址里那个房间（store 的 pickAddress 负责）
 bootstrapStore();
+// DOM 干扰取证（第三方扩展 / 翻译改写 React 管的节点）：render 前开始盯原生的 childList 变更；
+// 遥测走已有 /rpc（服务端落 OTel 日志 + /metrics counter，attribution 分开外部干扰 / app 错误）。
+installDomForensics();
+configureDomIncidentTelemetry((payload) => {
+    void diy2.telemetry.domIncident(payload).catch(() => undefined);
+});
 // 触控板 pinch 放大后用滚轮/双指滑动平移放大画面（否则滚轮被内层滚动容器吃掉、卡在放大焦点）
 installPinchPan();
 
@@ -107,6 +116,8 @@ function Root(): React.JSX.Element | null {
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
         <RootErrorBoundary>
+            {/* 归因提示（顶部障碍 banner / 左下角非障碍角标）；与 Root 平级，不被页面错误带走 */}
+            <DomInterferenceNotice />
             <Root />
         </RootErrorBoundary>
     </StrictMode>,

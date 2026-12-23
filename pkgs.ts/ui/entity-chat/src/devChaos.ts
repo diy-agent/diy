@@ -64,8 +64,25 @@ export const devChaos = {
 export const CHAOS_CATEGORY_LABEL: Record<string, string> = {
     network: '网络 / 上游',
     context: '上下文 / 缓存',
+    dom: 'DOM / 外部干扰',
     other: '其他',
 };
+
+/**
+ * 前端本地执行的混沌源（2026-12-23）：`dom:` 前缀的剧本不走服务端（打 /metrics / 模型 fetch），
+ * 而是在浏览器里真实改 DOM + 触发判定 / 告警管线。预设也由它给，面板把它们拼进同一个列表与分类。
+ */
+export interface ChaosLocalSource {
+    readonly presets: readonly ChaosPreset[];
+    state(): Promise<ChaosState>;
+    apply(faults: readonly string[]): Promise<ChaosApplyResult>;
+    off(): Promise<ChaosState>;
+}
+
+/** 一行剧本是不是浏览器本地注入（`dom:` 前缀） */
+export function isLocalChaosLine(line: string): boolean {
+    return line.trim().startsWith('dom:');
+}
 
 export function chaosCategoryLabelOf(category: string): string {
     return CHAOS_CATEGORY_LABEL[category] ?? category;

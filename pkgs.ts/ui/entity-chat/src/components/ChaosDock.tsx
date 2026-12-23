@@ -24,6 +24,8 @@ import {
     chaosViewLabel,
     devChaos,
     filterChaosPresets,
+    isLocalChaosLine,
+    type ChaosLocalSource,
     type ChaosPreset,
     type ChaosState,
 } from '../devChaos';
@@ -126,11 +128,18 @@ function hitsText(state: ChaosState | undefined): string {
         : `已命中 ${String(state.hits)} 次`;
 }
 
-export function ChaosDock({ view }: { view: string }) {
+function localText(state: ChaosState | undefined): string {
+    if (state === undefined) return '';
+    if (!state.enabled) return 'DOM 注入已关';
+    return state.hits === 0 ? 'DOM 注入已开（等触发）' : `DOM 注入已命中 ${String(state.hits)} 次`;
+}
+
+export function ChaosDock({ view, localChaos }: { view: string; localChaos?: ChaosLocalSource }) {
     const dev = import.meta.env.DEV;
     const [open, setOpen] = React.useState(false);
     const [state, setState] = React.useState<ChaosState | undefined>(undefined);
     const [presets, setPresets] = React.useState<readonly ChaosPreset[]>([]);
+    const [localState, setLocalState] = React.useState<ChaosState | undefined>(undefined);
     const [category, setCategory] = React.useState('all');
     const [allViews, setAllViews] = React.useState(false);
     const [manual, setManual] = React.useState('');
@@ -295,7 +304,11 @@ export function ChaosDock({ view }: { view: string }) {
             .state()
             .then(setState)
             .catch((cause: unknown) => setError(errorOf(cause)));
-    }, []);
+        localChaos
+            ?.state()
+            .then(setLocalState)
+            .catch((cause: unknown) => setError(errorOf(cause)));
+    }, [localChaos]);
 
     React.useEffect(() => {
         if (!dev || !open) return;
@@ -315,6 +328,25 @@ export function ChaosDock({ view }: { view: string }) {
             .then(() => reload())
             .catch((cause: unknown) => setError(errorOf(cause)))
             .finally(() => setBusy(false));
+    };
+
+    /** 按前缀分流：`dom:` 走浏览器本地注入器，其余照旧发出服务端 dev.apply */
+    const applyFaults = (faults: readonly string[]): Promise<unknown> => {
+        const domLines = faults.filter(isLocalChaosLine);
+        const rest = faults.filter((line) => !isLocalChaosLine(line));
+        const jobs: Promise<unknown>[] = [];
+        if (rest.length > 0) jobs.push(devChaos.apply(rest));
+        if (domLines.length > 0) {
+            if (localChaos === undefined) return Promise.reject(new Error('当前页面没有挂 DOM 混沌注入器'));
+            jobs.push(localChaos.apply(domLines));
+        }
+        return Promise.all(jobs);
+    };
+
+    const offAll = (): Promise<unknown> => {
+        const jobs: Promise<unknown>[] = [devChaos.off()];
+        if (localChaos !== undefined) jobs.push(localChaos.off());
+        return Promise.all(jobs);
     };
 
     const floatingStyle: React.CSSProperties =
@@ -352,9 +384,11 @@ export function ChaosDock({ view }: { view: string }) {
         );
     }
 
-    const categories = ['all', ...chaosCategoriesOf(presets)];
-    const visible = filterChaosPresets(presets, { view, category, includeAllViews: allViews });
-    const hiddenCount = filterChaosPresets(presets, { view, category, includeAllViews: true }).length - visible.length;
+    const allPresets = [...presets, ...(localChaos?.presets ?? [])];
+    const categories = ['all', ...chaosCategoriesOf(allPresets)];
+    const visible = filterChaosPresets(allPresets, { view, category, includeAllViews: allViews });
+    const hiddenCount = filterChaosPresets(allPresets, { view, category, includeAllViews: true }).length - visible.length;
+    const anyEnabled = state?.enabled === true || localState?.enabled === true;
 
     const rootClass = `fixed z-50 ${floatingAnchorClass} flex flex-col overflow-hidden rounded-lg border border-border bg-background text-sm shadow-2xl`;
     const rootStyle: React.CSSProperties = { ...floatingStyle, width: layout.size.w, height: layout.size.h };
@@ -401,13 +435,13 @@ export function ChaosDock({ view }: { view: string }) {
                             {new Date(state.last.at).toLocaleTimeString()} · {state.last.fault}
                         </span>
                     )}
-                    {state?.enabled === true && (
+                    {anyEnabled && (
                         <Button
                             variant="outline"
                             size="xs"
                             className="ml-auto"
                             disabled={busy}
-                            onClick={() => run(() => devChaos.off())}
+                            onClick={() => run(offAll)}
                         >
                             关掉注入
                         </Button>
@@ -421,6 +455,16 @@ export function ChaosDock({ view }: { view: string }) {
                             </li>
                         ))}
                     </ul>
+                )}
+                {localChaos !== undefined && localState !== undefined && (
+                    <div className="mt-1 text-xs">
+                        <span className={localState.enabled ? 'text-amber-500' : 'text-muted-foreground'}>
+                            {localText(localState)}
+                        </span>
+                        {localState.description.length > 0 && (
+                            <span className="text-muted-foreground"> · {localState.description.join(' / ')}</span>
+                        )}
+                    </div>
                 )}
             </div>
 
@@ -482,7 +526,7 @@ export function ChaosDock({ view }: { view: string }) {
                                     size="xs"
                                     className="ml-auto shrink-0"
                                     disabled={busy}
-                                    onClick={() => run(() => devChaos.apply(preset.faults))}
+                                    onClick={() => run(() => applyFaults(preset.faults))}
                                 >
                                     用这个
                                 </Button>
@@ -497,7 +541,7 @@ export function ChaosDock({ view }: { view: string }) {
             <div className="flex items-center gap-2 border-t border-border p-2">
                 <Input
                     value={manual}
-                    placeholder="自定义：status=503,ctx:uncontrolled"
+                    placeholder="自定义：status=503,ctx:uncontrolled,dom:translate"
                     className="h-8 text-xs"
                     onChange={(event) => setManual(event.target.value)}
                 />
@@ -505,7 +549,7 @@ export function ChaosDock({ view }: { view: string }) {
                     variant="outline"
                     size="xs"
                     disabled={busy || manual.trim() === ''}
-                    onClick={() => run(() => devChaos.apply(manual.split(',').map((line) => line.trim())))}
+                    onClick={() => run(() => applyFaults(manual.split(',').map((line) => line.trim())))}
                 >
                     应用
                 </Button>

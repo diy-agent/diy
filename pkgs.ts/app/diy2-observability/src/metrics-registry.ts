@@ -45,6 +45,41 @@ function define(name: string, help: string, labelNames: readonly string[]): Hist
 define('diy2_op_duration_seconds', '同步重活（timed/timedAsync）耗时，全量采样', ['op']);
 define('diy2_rpc_server_duration_seconds', 'RPC 方法耗时（unary）', ['rpc_method', 'rpc_status']);
 
+interface Counter {
+    help: string;
+    /** label 名顺序固定，渲染时按此顺序输出 */
+    labelNames: readonly string[];
+    /** key = label 值按 `\x00` 拼；value = 累计值 */
+    series: Map<string, number>;
+}
+
+const counters = new Map<string, Counter>();
+
+/** 声明一个 counter（与 histogram 分开存；渲染时 TYPE counter） */
+export function defineCounter(name: string, help: string, labelNames: readonly string[]): void {
+    if (counters.has(name)) return;
+    counters.set(name, { help, labelNames, series: new Map() });
+}
+
+/**
+ * 给 counter 加一笔；labels 按声明时的 labelNames 顺序给值。
+ * 未声明的名字不记（与 recordDuration 同一条纪律：拼错名字不该悄悄建 series）。
+ */
+export function recordCounter(name: string, labels: readonly string[], delta = 1): void {
+    const c = counters.get(name);
+    if (c === undefined) return;
+    const key = labels.join('\x00');
+    c.series.set(key, (c.series.get(key) ?? 0) + delta);
+}
+
+// 前端 DOM 干扰事件（2026-12-23）：attribution 分开「外部干扰」与「未知 / app 错误」，
+// 否则扩展 / 翻译改写造成的报错会被算进 app 自身的错误率。
+defineCounter('diy2_client_dom_incidents_total', '前端 DOM 干扰事件（按归因 / 来源 / 严重度）', [
+    'attribution',
+    'source',
+    'severity',
+]);
+
 /** 记录一次耗时；labels 按声明时的 labelNames 顺序给值 */
 export function recordDuration(name: string, labels: readonly string[], seconds: number): void {
     const h = histograms.get(name);
@@ -168,6 +203,14 @@ export function renderMetricsRegistry(): string {
                 `${name}_sum{${pairs}} ${String(entry.sum)}`,
                 `${name}_count{${pairs}} ${String(entry.count)}`,
             );
+        }
+    }
+    for (const [name, c] of counters) {
+        lines.push(`# HELP ${name} ${c.help}`, `# TYPE ${name} counter`);
+        for (const [key, value] of c.series) {
+            const values = key.split('\x00');
+            const pairs = c.labelNames.map((label, i) => `${label}="${values[i] ?? ''}"`).join(',');
+            lines.push(`${name}${pairs === '' ? '' : `{${pairs}}`} ${String(value)}`);
         }
     }
     return lines.length === 0 ? '' : `${lines.join('\n')}\n`;

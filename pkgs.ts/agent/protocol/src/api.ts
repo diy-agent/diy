@@ -1207,6 +1207,8 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
     'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
+    // —— 前端遥测 ——
+    'telemetry.domIncident': '前端 DOM 干扰事件上报（归类 / 归因 / 证据）→ OTel 日志 + /metrics 计数（attribution 区分外部干扰与 app 错误）',
 };
 
 /**
@@ -1240,6 +1242,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     traces: '观测：最近 span / 每轮每步原文 / 段字节与 system 指纹',
     requirements: '需求账本：条目 / 批 / 修改要求 / 产物 / 收批',
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
+    telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
 };
 
 /**
@@ -1738,6 +1741,35 @@ export const historyApi = RpcSchema.group({
     },
 });
 
+/**
+ * 前端遥测（2026-12-23）：浏览器侧发现的异常活动上报到服务端，落两处：
+ *   · OTel 应用日志（结构化字段，走 `log.*`）
+ *   · `/metrics` 计数（`diy2_client_dom_incidents_total`，按 attribution 分外部干扰 / app 错误）
+ *
+ * 为什么不让浏览器直接打 OTel：浏览器里没有 OTel SDK，实际落盘 / 外送都在服务端；
+ * 走已有的 `/rpc` 一条连接，无新增 HTTP 路由（传输面纪律见 knowledge chat/transport）。
+ */
+export const telemetryApi = RpcSchema.group({
+    desc: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
+    children: {
+        domIncident: RpcSchema.unary({
+            input: {
+                signature: z.string().min(1).describe('同类签名（错误消息归一后的串）'),
+                attribution: z
+                    .enum(['external_interference', 'unknown', 'app_error'])
+                    .describe('external_interference = 确认外部干扰；unknown = 来源不明（按 app 问题排查）'),
+                source: z.enum(['translate', 'extension', 'unknown']).describe('疑似来源'),
+                severity: z.enum(['blocking', 'non-blocking']).describe('是否障碍性'),
+                occurrences: z.number().int().positive().optional().describe('同类事件窗口内累计次数'),
+                message: z.string().optional().describe('错误原文（截断）'),
+                componentStack: z.string().optional().describe('React componentStack（截断）'),
+                evidence: Data.optional().describe('取证摘要（节点 / 资源 / 痕迹，不含正文）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1760,6 +1792,7 @@ export const diy2Api = RpcSchema.group({
         recovery: recoveryApi,
         attachment: attachmentApi,
         dev: devApi,
+        telemetry: telemetryApi,
         services: servicesApi,
         maintenance: maintenanceApi,
         traces: tracesApi,

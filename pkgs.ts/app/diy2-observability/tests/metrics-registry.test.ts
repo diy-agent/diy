@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { recordDuration, renderMetricsRegistry, wrapHandlers } from '../src/metrics-registry';
+import { recordCounter, recordDuration, renderMetricsRegistry, wrapHandlers } from '../src/metrics-registry';
 
 describe('recordDuration / renderMetricsRegistry', () => {
     it('同名不同 label 分成两条 series，带 HELP/TYPE', () => {
@@ -50,5 +50,19 @@ describe('wrapHandlers', () => {
         const wrapped = wrapHandlers({ x: async () => Promise.reject(new Error('boom')) });
         await expect(wrapped.x()).rejects.toThrow('boom');
         expect(renderMetricsRegistry()).toContain('rpc_method="x",rpc_status="error"');
+    });
+});
+
+describe('recordCounter', () => {
+    it('counter 独立 TYPE counter，同一 series 累加；未声明的不悄悄建 series', () => {
+        recordCounter('diy2_client_dom_incidents_total', ['external_interference', 'translate', 'blocking']);
+        recordCounter('diy2_client_dom_incidents_total', ['external_interference', 'translate', 'blocking']);
+        recordCounter('not_declared_metric', ['x']);
+        const text = renderMetricsRegistry();
+        expect(text).toContain('# TYPE diy2_client_dom_incidents_total counter');
+        expect(text).toContain(
+            'diy2_client_dom_incidents_total{attribution="external_interference",source="translate",severity="blocking"} 2',
+        );
+        expect(text).not.toContain('not_declared_metric');
     });
 });

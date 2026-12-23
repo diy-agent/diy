@@ -58,6 +58,7 @@ import {
     type WindowContribution,
 } from '@diy-agent/workbench-shell';
 
+import { domChaos } from '../lib/dom-chaos';
 import { globalContributions } from './global';
 import { PageAssistant } from './PageAssistant';
 import { pageFor, settingsPage, statusPage, usagePage, wbViews } from './pages';
@@ -245,7 +246,7 @@ function PageShell({
                 }
             />
             {/* dev 全局悬浮故障注入（按当前页面 view 筛预设 + 分类过滤；生产摇掉） */}
-            {import.meta.env.DEV ? <ChaosDock view={chaosView} /> : null}
+            {import.meta.env.DEV ? <ChaosDock view={chaosView} localChaos={domChaos} /> : null}
         </>
     );
 }
@@ -421,7 +422,7 @@ function Host() {
                             {loaded ? '还没有房间 —— 用左边的「新建」开一个' : '正在连接 diy2 …'}
                         </div>
                     </div>
-                    {import.meta.env.DEV ? <ChaosDock view="other" /> : null}
+                    {import.meta.env.DEV ? <ChaosDock view="other" localChaos={domChaos} /> : null}
                 </ShellFrame>
                 {dialogs.element}
                 {jobsOpen && <JobsPanel onClose={() => setJobsOpen(false)} />}
