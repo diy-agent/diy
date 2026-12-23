@@ -33,6 +33,24 @@ mtime 判法会永久假红。`tsc -b --dry` 才是权威。
 
 **怎么查**：`node scripts/check-dist-fresh.mjs`；`--build` 顺手增量重建（dev 入口会自动带）。
 
+## build-warnings：build prod 不许有构建告警
+
+**判据**：`node scripts/check-build-warnings.mjs` 在 `apps/diy2` 跑三次 vite build（web / server / cli，
+`--logLevel warn`，产物写临时 outDir、**不碰 `build/prod`**）：退出码非 0（构建失败）或仍然输出任何文本
+（warn 级别下 vite 只吐告警）⇒ 违反。
+
+**为什么**：构建告警（react-compiler 对着 `pkgs.ts/*/dist` 的 tsc 产物再编译一遍吐几十条
+「Cannot access refs during render」、第三方 direct eval 等）**不会让 vite 退出非零** ⇒ 每次 build 刷
+千行日志（烧 token）却没人发现它在长。清干净后把它当护栏挂进 check all（慢护栏，fast 跳过），
+PR 前就能拦住新告警。根因修法见 `apps/diy2/vite.config.ts`：react 插件 exclude
+`pkgs.ts/<组>/<包>/dist`（dist 是 tsc 产物、不是 JSX 源）；node_modules 里的第三方 direct eval 用
+`onwarn` 只吞那一种（自己源码里的 eval 照报）。
+
+**正例**：清了告警再提交；新告警出现时改掉根因（确实来自第三方 node_modules 才做窄豁免）。
+**反例**：把新 warning 当背景噪音，或调 logLevel / 吞掉所有 warning 混过去。
+
+**怎么查**：`node scripts/check-build-warnings.mjs`（约 9s；check all 里自动跑）。
+
 ## pkg-visibility：对外只有 rpc / ui
 
 **判据**（三条）：

@@ -625,11 +625,14 @@ _check_full_body() {
   # 实现见 scripts/check-standards.mjs（只查索引，不重跑任何判据）
   guards+=("node scripts/check-standards.mjs")
   if [[ "$mode" != "fast" ]]; then
-    # 两条**慢**护栏（fast 档跳过）：迁移产物 e2e 起三次真服务（6~10s）；
-    # 规范总表要解析家目录那 5 份链文件（~2s，且跨机器会 skip）
+    # 三条**慢**护栏（fast 档跳过）：迁移产物 e2e 起三次真服务（6~10s）；
+    # 构建告警护栏跑三次 vite build（~9s）；规范总表要解析家目录那 5 份链文件（~2s，且跨机器会 skip）
     # 产物态迁移闸门 e2e（2026-11-27 事故：源码态全绿、产物态 spawn 不了 migrate-worker）：
     # 用 build/prod 起真服务，验「老库拦 / 迁完直进 / 真缺才拦」。产物没构建时自己跳过。
     guards+=("node scripts/check-migration-gate.mjs")
+    # 构建告警护栏（2026-12-22 用户）：build prod 的 react-compiler / rolldown 告警（56 条、日志 1350 行）
+    # 不让 vite 退出非零 ⇒ 不会有人发现；这里把「构建带告警 / 失败」变成红。实现见 scripts/check-build-warnings.mjs
+    guards+=("node scripts/check-build-warnings.mjs")
     # 各领域规范索引护栏（##388）：~/SPECS.md 的 key 唯一 / 指针可解析 / 链上新增未收录
     #（ratchet：存量基线 scripts/specs-unindexed.txt；实现见 scripts/check-specs.mts）
     guards+=("npx tsx scripts/check-specs.mts")

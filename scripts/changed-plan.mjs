@@ -416,6 +416,16 @@ guards.push({
       : '没碰任何 AGENTS.md、也没删文件（它是按链扫的）',
 });
 
+// 构建告警：凡是能让 bundle 变样 / 变大的改动（diy2 前端源码 / vite 配置 / pkgs.ts 源码）
+// 都可能长出新的构建告警（react-compiler 诊断、chunk 过大、eval……）
+const buildWarnTouched = fileList.filter((f) => f.startsWith('apps/diy2/') || f.startsWith('pkgs.ts/'));
+guards.push({
+  id: 'build-warnings',
+  script: 'node scripts/check-build-warnings.mjs',
+  run: buildWarnTouched.length > 0,
+  why: buildWarnTouched.length ? `${buildWarnTouched.length} 个 apps/diy2 / pkgs.ts 文件改动` : '没碰 apps/diy2 / pkgs.ts',
+});
+
 const full = mode === 'full';
 const plan = {
   base: baseRef,

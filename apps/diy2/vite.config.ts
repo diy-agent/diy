@@ -19,7 +19,16 @@ export default defineConfig({
     plugins: [
         // React Compiler（React 19 的自动 memo 是**编译期**能力，默认不开）
         // v6 的原生入口走 oxc-transform-react；logDiagnostics 把"跳过优化"打出来
-        react({ compiler: { target: '19', logDiagnostics: true } }),
+        //
+        // exclude：**pkgs.ts 的 dist 产物不许再进 react 插件**。workspace 包（entity-chat 等）的
+        // `main` 指 `dist/*.js`（tsc 产物、已编译完，不是 JSX 源）—— 默认 exclude 只挡
+        // `/node_modules/`，而实路径解析到 `pkgs.ts/<组>/<包>/dist/`，plugin-react v6 的
+        // react-compiler 会对着这些编译产物再跑一遍，每次 build 吐 56 条
+        // 「Cannot access refs during render」诊断（build 日志多出 ~1000 行，烧 token 且盖住真问题）。
+        react({
+            compiler: { target: '19', logDiagnostics: true },
+            exclude: [/\/node_modules\//, /\/pkgs\.ts\/[^/]+\/[^/]+\/dist\//],
+        }),
         tailwindcss(),
     ],
     resolve: {
@@ -46,6 +55,12 @@ export default defineConfig({
             // 不在这里列 —— 列了就是要随产物发，那得先想清楚谁在用。
             input: {
                 main: 'index.html',
+            },
+            // 第三方 page-agent 里有一处 direct eval（改不了）；它是 node_modules 里的，
+            // 不是我们代码里的问题 —— 只吞这一种（自己源码里的 eval 照报）。
+            onwarn(warning, defaultHandler) {
+                if (warning.code === 'EVAL' && warning.id?.includes('/node_modules/')) return;
+                defaultHandler(warning);
             },
         },
     },
