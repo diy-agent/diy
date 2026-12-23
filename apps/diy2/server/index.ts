@@ -107,6 +107,7 @@ options:
       --tools <shell|files>              工具面
       --web-dir <dir>                    UI 产物目录（缺省 <buildRoot>/web）
       --allow-prod-home                  显式放行生产数据根
+      --page-eval                        启用页面内 JS 执行（opt-in，缺省关；页面助手的 api.page.eval / eval_page）
   -h, --help                             本帮助`;
 
 const options = parseEntryOptions(serverOptions, entryArgv, USAGE);

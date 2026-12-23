@@ -27,7 +27,7 @@ import { createRepoFileHandler, type RepoFileHandler } from '@diy-agent/diy2-run
 import { githubRepoOf } from '@diy-agent/diy2-runtime';
 import { createStaticHandler, type StaticHandler } from '@diy-agent/diy2-runtime';
 import { botIdentitiesOf } from '@diy-agent/diy2-runtime';
-import { createPageA11yBridge, type PageA11yBridge } from '@diy-agent/diy2-runtime';
+import { createPageA11yBridge, type PageA11yBridge, type PageActInput } from '@diy-agent/diy2-runtime';
 import { createPageTools } from '@diy-agent/diy2-runtime';
 import { acceptsImagesOf } from '@diy-agent/model-runtime';
 import {
@@ -334,11 +334,13 @@ const HUMAN: Author = { id: 'human:我', name: '我', color: '#9ca3af', role: 'h
 /**
  * bot 环境里的 `api`：**按 bot 身份封装**。
  *
- * 今天只有 `chat.send` 需要 —— 它的 `source` 必传（没有缺省值），bot 侧由这里自动注入
- * `{kind:'bot', botId}`：模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
+ * · `chat.send` 的 `source` 必传（没有缺省值），bot 侧由这里自动注入 `{kind:'bot', botId}`：
+ *   模型只填 `chatId` / `text`；模型硬传的 `source` 被后写覆盖。
+ * · `page` 调用面（批 5）只给页面助手会话：`allowPage = false` 时 `api.page` 直接是 undefined
+ *   （普通房间的 run_code 不该能读 / 操作用户当前页面）；apiHelp 同步过滤（见 botApiHelpOf）。
  * 以后要有「带身份的 bot API」，就在这里包一层（宿主契约的字段不动）。
  */
-function botScopedApi(baseApi: unknown, botId: string): unknown {
+export function botScopedApi(baseApi: unknown, botId: string, allowPage = false): unknown {
     const wrapChat = (chat: object): object =>
         new Proxy(chat, {
             get(target, prop, receiver) {
@@ -353,6 +355,7 @@ function botScopedApi(baseApi: unknown, botId: string): unknown {
         });
     return new Proxy(baseApi as object, {
         get(target, prop, receiver) {
+            if (prop === 'page' && !allowPage) return undefined;
             const value: unknown = Reflect.get(target, prop, receiver);
             return prop === 'chat' && typeof value === 'object' && value !== null ? wrapChat(value as object) : value;
         },
@@ -364,9 +367,22 @@ function botScopedApi(baseApi: unknown, botId: string): unknown {
  * `source` 由环境注入（必传但模型不用填，也不能填）；`attachments` 只给 human 发可带。
  *
  * 契约里 `source` 仍是必传（无缺省）；人 / UI 那边在参数表里看得见它。
+ *
+ * 页面助手调用面（批 5）：`page.*` 只给页面助手会话；`page.eval` 还要实例开了 `--page-eval`
+ * （`allowEval`）才列 —— 不给非页面助手看一个调不到的域。
  */
-function botApiHelpOf(items: readonly ApiHelpItem[]): ApiHelpItem[] {
-    return items.map((item) => {
+export function botApiHelpOf(
+    items: readonly ApiHelpItem[],
+    opts: { allowPage?: boolean; allowEval?: boolean } = {},
+): ApiHelpItem[] {
+    const allowPage = opts.allowPage === true;
+    const allowEval = opts.allowEval === true;
+    return items
+        .filter((item) => {
+            if (item.path.startsWith('page.') && !allowPage) return false;
+            return allowEval || item.path !== 'page.eval';
+        })
+        .map((item) => {
         if (item.path !== 'chat.send') return item;
         const params = (item.params ?? []).filter((p) => p.name !== 'source' && p.name !== 'attachments');
         const sig =
@@ -529,7 +545,7 @@ let jobs: ReturnType<typeof createJobRegistry>;
  * 房间的工具集是惰性装配的（第一次 turn 才 `toolsFor`），所以这里只要在首个 turn 之前
  * 赋值就够——赋值点在建完 handlers 之后（那时才拿得到 `bindDiy2Api`）。
  */
-let codeHostFor: ((botId: string) => RunCodeHost) | undefined;
+let codeHostFor: ((botId: string, allowPage?: boolean) => RunCodeHost) | undefined;
 /**
  * 话题上推的帧：房间领域事件 + 传输层的收尾帧 + 观测的 span。
  *
@@ -1524,7 +1540,9 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             // 页面助手会话再加三个页面工具（read_page / guide_page / act_page，只给它）
             buildTools: (options) => ({
                 ...buildDiy2Tools(options),
-                ...(spec.id === PAGE_ASSISTANT_CHAT_ID ? createPageTools(pageBridge) : {}),
+                ...(spec.id === PAGE_ASSISTANT_CHAT_ID
+                    ? createPageTools(pageBridge, { evalEnabled: config.pageEval })
+                    : {}),
             }),
             // 工具循环的停止条件与工具本身同装配在这里：核心引擎不认识具体工具（依赖倒置）
             stopWhen: chatToolsStopWhen,
@@ -1584,7 +1602,7 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             ...(cwd === undefined ? {} : { cwd }),
             home: config.home,
             // 传 thunk 不传值：`bootstrapBots()` 建 actor 时 `codeHostFor` 还没赋值（见 `BotRuntimeDeps.code`）
-            code: (botId) => codeHostFor?.(botId),
+            code: (botId) => codeHostFor?.(botId, spec.id === PAGE_ASSISTANT_CHAT_ID),
             shell: config.tools !== 'files',
             jobs: { registry: jobs },
             // 跨 bot 发消息（`post_message` 工具）：一个 bot 只知道自己的会话，世界地图在这里
@@ -3426,6 +3444,88 @@ export async function createDiy2App(opts: {
 
         const handlers: Diy2Handlers = {
             /**
+             * 页面助手调用面（批 5 / u20）：与页面工具（read_page / guide_page / act_page /
+             * list_capabilities / call_capability）同一个 pageBridge；多步 / 循环 / 条件编排
+             * 在 run_code 里串起来（api.page.* 只对页面助手会话暴露，见 botScopedApi / botApiHelpOf）。
+             *
+             * `eval` 是 opt-in：`--page-eval` 才启用（否则报错），且只对页面助手会话暴露；
+             * 页面内还会再弹一次确认，执行结果有字符预算并记审计日志。
+             */
+            page: {
+                snapshot: async () => ({ snapshot: await pageBridge.snapshot(8000) }),
+                guide: async ({ input }) => {
+                    const steps = input.steps?.map((step) => ({
+                        text: step.text,
+                        ...(step.note === undefined ? {} : { note: step.note }),
+                        ...(step.badge === undefined ? {} : { badge: step.badge }),
+                    }));
+                    return pageBridge.guide(
+                        {
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.note === undefined ? {} : { note: input.note }),
+                            ...(steps === undefined ? {} : { steps }),
+                            ...(input.focus === undefined ? {} : { focus: input.focus }),
+                        },
+                        8000,
+                    );
+                },
+                act: async ({ input }) => {
+                    let actInput: PageActInput;
+                    if (input.action === 'scroll') {
+                        actInput = {
+                            action: 'scroll',
+                            ...(input.down === undefined ? {} : { down: input.down }),
+                            ...(input.pages === undefined ? {} : { pages: input.pages }),
+                        };
+                    } else if (input.target !== undefined) {
+                        actInput = {
+                            action: input.action,
+                            target: input.target,
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.option === undefined ? {} : { option: input.option }),
+                        };
+                    } else {
+                        if (input.index === undefined) {
+                            throw new Error('page.act 需要 target 或 index', { cause: { code: 'page/act-input' } });
+                        }
+                        actInput = {
+                            action: input.action,
+                            index: input.index,
+                            ...(input.text === undefined ? {} : { text: input.text }),
+                            ...(input.option === undefined ? {} : { option: input.option }),
+                        };
+                    }
+                    return pageBridge.act(actInput, 8000);
+                },
+                capabilities: async () => ({ capabilities: await pageBridge.capabilities(8000) }),
+                callCapability: async ({ input }) =>
+                    pageBridge.callCapability(
+                        { name: input.name, ...(input.input === undefined ? {} : { input: input.input }) },
+                        60_000,
+                    ),
+                eval: async ({ input }) => {
+                    if (!config.pageEval) {
+                        throw new Error('page.eval 未开启：实例启动时加 --page-eval 才启用', {
+                            cause: { code: 'page/eval-disabled' },
+                        });
+                    }
+                    const result = await pageBridge.evalPage({
+                        code: input.code,
+                        ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+                    });
+                    log.info('page.eval 审计', {
+                        ok: result.ok,
+                        codeChars: input.code.length,
+                        ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
+                        ...(result.timedOut === true ? { timedOut: true } : {}),
+                        ...(result.denied === true ? { denied: true } : {}),
+                        ...(result.truncated === true ? { truncated: true, chars: result.chars ?? 0 } : {}),
+                        ...(result.error === undefined ? {} : { error: result.error.slice(0, 300) }),
+                    });
+                    return result;
+                },
+            },
+            /**
              * 通用等待（批 4）：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）。
              * 三件套与 chat.wait 共用一个变更核（./wait-bus）：同一份 cursor、同一套唤醒 / 清理。
              */
@@ -5186,12 +5286,15 @@ export async function createDiy2App(opts: {
             // 域摘要（vars.api 用）：与 API_DOMAIN_DESC 同一份表，域存在与否由单测钉住
             groupDescOf: (group) => API_DOMAIN_DESC[group],
         });
-        // api 按 bot 封装（身份 / 来源）；apiHelp 也换成 bot 视角的（chat.send 不列 source）
-        const apiHelp = botApiHelpOf(baseApiHelp);
-        codeHostFor = (botId: string) => ({
+        // api / apiHelp 按 bot 封装（chat.send 的 source、页面助手调用面 page.* 只给页面助手）
+        const apiHelpAllowEval = config.pageEval;
+        codeHostFor = (botId: string, allowPage = false) => ({
             runtime: defaultCodeRuntime,
-            api: botScopedApi(baseApi, botId),
-            apiHelp,
+            api: botScopedApi(baseApi, botId, allowPage),
+            apiHelp: botApiHelpOf(baseApiHelp, {
+                allowPage,
+                allowEval: allowPage && apiHelpAllowEval,
+            }),
             timeoutMs: DEFAULT_RUN_CODE_TIMEOUT_MS,
         });
     }

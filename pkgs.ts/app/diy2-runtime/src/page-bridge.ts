@@ -12,12 +12,16 @@
 //   · page.act      ← act      —— 页面按稳定目标（agentId / role+name+within / text / ref）执行 click / input / select；
 //                                旧 `index`（快照编号）保留兼容；scroll 按屏
 //   · cap.list / cap.call ← capabilities / callCapability —— 页面 CapabilityRegistry：列能力 / 调能力（确认在页面里弹）
+//   · page.eval       ← evalPage —— opt-in 的浏览器内 JS（Playwright evaluate 形状）：
+//                                页面自报 `eval` 能力才发；页面内先确认，执行后回 JSON 结果（有结果预算）
 //
 // 多标签页：页面在 poll 里带 tabId + visible（document.visibilityState）。**只把命令发给前台可见的
 // 那个标签页**（最近一次 visible=1 的 poll 的 tabId = 活跃 tab）；后台标签 / 旧版本页面不领命令。
 // 批 10 踩过「命令被旧页抢走」的坑（caps 协商 + 活跃 tab 一起兜住）。
 
 import { randomUUID } from 'node:crypto';
+
+import { PAGE_EVAL_LIMITS } from '@diy-agent/protocol';
 
 export interface PageCommand {
     id: string;
@@ -78,7 +82,6 @@ export interface PageActResult {
     /** ambiguous：几个候选 */
     ambiguousCount?: number;
 }
-
 export interface PageGuideInput {
     /** 单步目标文字 */
     text?: string;
@@ -114,6 +117,33 @@ export interface PageCapabilityCallResult {
     error?: string;
 }
 
+/** 页面内 JS 执行入参（opt-in；仅在实例 --page-eval 且页面自报 eval 能力时可用） */
+export interface PageEvalInput {
+    code: string;
+    /** 最多等多久（毫秒；含页面确认与执行；缺省 15s） */
+    timeoutMs?: number;
+}
+
+export interface PageEvalResult {
+    ok: boolean;
+    /** 返回值（JSON 可序列化且未超字符预算时） */
+    value?: unknown;
+    /** 结果超过字符预算 → 只给 preview */
+    truncated?: boolean;
+    preview?: string;
+    /** 截断时原 JSON 的字符数 */
+    chars?: number;
+    error?: string;
+    /** 页面内执行超时（同步死循环无法被中断） */
+    timedOut?: boolean;
+    /** 用户取消页面确认 */
+    denied?: boolean;
+    /** 从进入命令到回包的耗时 */
+    durationMs?: number;
+    /** 脚本内 console 输出（截断后） */
+    logs?: string[];
+}
+
 export interface PagePollOptions {
     /** 标签页 id（页面生成，同一标签页固定）；缺省 = 不做活跃 tab 过滤 */
     tabId?: string;
@@ -144,6 +174,8 @@ export interface PageA11yBridge {
     callCapability(input: PageCapabilityCallInput, timeoutMs?: number): Promise<PageCapabilityCallResult>;
     /** 取当前页面的语义树快照（workbench page → area → view → view 声明的业务节点；只读） */
     semantics(timeoutMs?: number): Promise<unknown>;
+    /** 在页面主世界执行一段 JS（opt-in；页面内先弹确认，结果有字符预算） */
+    evalPage(input: PageEvalInput, timeoutMs?: number): Promise<PageEvalResult>;
 }
 
 interface WaitingRequest {
@@ -165,6 +197,7 @@ function capabilityOf(method: string): string {
     if (method === 'page.act') return 'act';
     if (method === 'cap.list' || method === 'cap.call') return 'cap';
     if (method === 'semantic.snapshot') return 'semantic';
+    if (method === 'page.eval') return 'eval';
     return method;
 }
 
@@ -485,5 +518,60 @@ export function createPageA11yBridge(): PageA11yBridge {
         return await send('semantic.snapshot', {}, timeoutMs);
     };
 
-    return { poll, reply, snapshot, guide, act, capabilities, callCapability, semantics };
+    /**
+     * 在页主世界执行一段 JS（opt-in）：
+     *   · 页面侧先弹确认（用户可取消 → denied），再以 async 函数体执行原代码，回 JSON 结果；
+     *   · 结果超字符预算 → truncated + preview（不把 16KB+ 塞进上下文）；
+     *   · 服务端等待 = 页面执行预算 + 1.5s（让页面自己的超时回包先到达，报错才说得出「超时」）。
+     */
+    const evalPage = async (
+        input: PageEvalInput,
+        timeoutMs = input.timeoutMs ?? PAGE_EVAL_LIMITS.defaultTimeoutMs,
+    ): Promise<PageEvalResult> => {
+        const code = input.code;
+        if (code.length > PAGE_EVAL_LIMITS.maxCodeChars) {
+            throw new Error(`page.eval 脚本过长（${code.length} 字，上限 ${PAGE_EVAL_LIMITS.maxCodeChars}）`, {
+                cause: { code: 'page-bridge/code-too-long' },
+            });
+        }
+        const requested = Math.min(Math.max(timeoutMs, 1000), PAGE_EVAL_LIMITS.maxTimeoutMs);
+        const waitMs = requested + 1500;
+        let raw: unknown;
+        try {
+            raw = await send(
+                'page.eval',
+                { code, timeoutMs: requested, maxResultChars: PAGE_EVAL_LIMITS.maxResultChars },
+                waitMs,
+            );
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.startsWith('页面没有响应')) {
+                throw new Error(
+                    `页面 eval 没拿到结果：页面没响应（未开 --page-eval / 页面桥没连上 / 不在前台），或用户未在 ${Math.ceil(requested / 1000)} 秒内确认`,
+                    { cause: { code: 'page-bridge/no-page' } },
+                );
+            }
+            throw error;
+        }
+        if (raw === null || typeof raw !== 'object' || typeof (raw as { ok?: unknown }).ok !== 'boolean') {
+            throw new Error('页面回包缺 eval 结果', { cause: { code: 'page-bridge/empty-reply' } });
+        }
+        const rec = raw as Record<string, unknown>;
+        const out: PageEvalResult = { ok: rec['ok'] === true };
+        if (rec['value'] !== undefined) out.value = rec['value'];
+        if (rec['truncated'] === true) out.truncated = true;
+        if (typeof rec['preview'] === 'string') out.preview = rec['preview'];
+        if (typeof rec['chars'] === 'number') out.chars = rec['chars'];
+        if (typeof rec['error'] === 'string') out.error = rec['error'];
+        if (rec['timedOut'] === true) out.timedOut = true;
+        if (rec['denied'] === true) out.denied = true;
+        if (typeof rec['durationMs'] === 'number') out.durationMs = rec['durationMs'];
+        if (Array.isArray(rec['logs'])) {
+            const logs = rec['logs'].filter((line): line is string => typeof line === 'string');
+            if (logs.length > 0) out.logs = logs;
+        }
+        return out;
+    };
+
+    return { poll, reply, snapshot, guide, act, capabilities, callCapability, semantics, evalPage };
 }

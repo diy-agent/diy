@@ -64,6 +64,9 @@ export const configShape = {
         placeholder: 'isolated|inline',
         desc: 'Store 跑哪（isolated = 子进程托管，慢查询不卡主线程；inline = 同进程；缺省：生产 isolated，其余 inline）',
     }),
+    pageEval: z.boolean().optional().cliOption({
+        desc: '开启页面内 JS 执行（opt-in，缺省关）：页面助手的 api.page.eval / eval_page + 页面内确认 + 结果预算 + 审计',
+    }),
 } as const;
 
 /** 完整配置对象（CLI 各命令把它并进自己的 input） */
@@ -110,6 +113,7 @@ export function toOverrides(input: Partial<ConfigOptions>): ConfigOverrides {
         resume: input.resume,
         webDir: input.webDir,
         dbMode: input.dbMode,
+        pageEval: input.pageEval === true ? true : undefined,
     };
 }
 
@@ -134,6 +138,7 @@ export function toArgv(overrides: ConfigOverrides): string[] {
     push('--bash-timeout-ms', overrides.bashTimeoutMs);
     push('--web-dir', overrides.webDir);
     push('--db-mode', overrides.dbMode);
+    if (overrides.pageEval === true) out.push('--page-eval');
     if (overrides.allowProdHome === true) out.push('--allow-prod-home');
     push('--resume', overrides.resume);
     return out;

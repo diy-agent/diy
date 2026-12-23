@@ -278,3 +278,67 @@ describe('createPageA11yBridge：能力确认超时', () => {
         ).rejects.toThrow('页面能力「diy2.open-settings」没拿到结果：页面没响应，或用户未在 1 秒内确认');
     });
 });
+
+describe('createPageA11yBridge：page.eval（opt-in）', () => {
+    it('只发给自报 eval 能力的页面；下发 code / timeoutMs / maxResultChars，回包归一成 PageEvalResult', async () => {
+        const bridge = createPageA11yBridge();
+        // 没报 eval 的页领不到 page.eval 命令（命令挂在队列里等会 eval 的页）
+        const noEvalPoll = bridge.poll(15, ['snapshot', 'guide', 'act', 'cap']);
+        expect(await noEvalPoll).toBeNull();
+
+        const pollPromise = bridge.poll(1000, ['snapshot', 'eval']);
+        const evalPromise = bridge.evalPage({ code: 'return document.title' }, 2000);
+        const command = await pollPromise;
+        expect(command?.method).toBe('page.eval');
+        expect(command?.params).toEqual({
+            code: 'return document.title',
+            timeoutMs: 2000,
+            maxResultChars: 16_000,
+        });
+        expect(
+            bridge.reply({
+                requestId: command?.id ?? '',
+                result: {
+                    ok: true,
+                    value: 'diy2',
+                    durationMs: 12,
+                    logs: ['[log] hi', 42],
+                },
+            }),
+        ).toBe(true);
+        await expect(evalPromise).resolves.toEqual({
+            ok: true,
+            value: 'diy2',
+            durationMs: 12,
+            logs: ['[log] hi'],
+        });
+    });
+
+    it('用户取消 / 超时标记原样回传；回包形状不对报错', async () => {
+        const bridge = createPageA11yBridge();
+        const pollPromise = bridge.poll(1000, ['eval']);
+        const evalPromise = bridge.evalPage({ code: 'return 1' }, 1000);
+        const command = await pollPromise;
+        bridge.reply({
+            requestId: command?.id ?? '',
+            result: { ok: false, denied: true, timedOut: true, error: '用户取消了确认，未执行' },
+        });
+        await expect(evalPromise).resolves.toEqual({
+            ok: false,
+            denied: true,
+            timedOut: true,
+            error: '用户取消了确认，未执行',
+        });
+
+        const poll2 = bridge.poll(1000, ['eval']);
+        const eval2 = bridge.evalPage({ code: 'return 2' }, 1000);
+        const command2 = await poll2;
+        bridge.reply({ requestId: command2?.id ?? '', result: { nope: true } });
+        await expect(eval2).rejects.toThrow('页面回包缺 eval 结果');
+    });
+
+    it('脚本超字符上限 → 直接拒（不发命令）', async () => {
+        const bridge = createPageA11yBridge();
+        await expect(bridge.evalPage({ code: 'x'.repeat(16_001) }, 1000)).rejects.toThrow(/脚本过长/);
+    });
+});

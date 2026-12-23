@@ -525,6 +525,8 @@ export function WorkbenchApp() {
         capabilities: APP_PAGE_CAPABILITIES,
         requestConfirm: requestCapabilityConfirm,
         semanticSnapshot: readSemanticSnapshot,
+        // 页面 eval（opt-in）：页面侧允许报 eval 能力；服务端还要 --page-eval 才发命令，且每次先弹确认
+        evalEnabled: true,
         ...(mock ? { enabled: false } : {}),
     });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
@@ -543,8 +545,11 @@ export function WorkbenchApp() {
                     <div className="space-y-3 text-sm">
                         <p>{capConfirm.prompt}</p>
                         {capConfirm.input === undefined ? undefined : (
-                            <pre className="overflow-auto rounded-lg border bg-muted/40 px-2 py-1.5 font-mono text-xs">
-                                {JSON.stringify(capConfirm.input, null, 2)}
+                            <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/40 px-2 py-1.5 font-mono text-xs">
+                                {capConfirm.name === 'page.eval' &&
+                                typeof (capConfirm.input as { code?: unknown }).code === 'string'
+                                    ? (capConfirm.input as { code: string }).code
+                                    : JSON.stringify(capConfirm.input, null, 2)}
                             </pre>
                         )}
                     </div>

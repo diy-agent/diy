@@ -13,6 +13,8 @@
 //   · `page.guide`    → driver.js 高亮 + 气泡（guidePage）
 //   · `cap.list` / `cap.call` → 页面 CapabilityRegistry（批 21）：列能力 / 调能力（需确认的能力先经 `requestConfirm`
 //     在页面内弹确认 —— 非阻塞；没给 `requestConfirm` 才退回阻塞的 window.confirm 兜底）
+//   · `page.eval`     → 页面内 JS 执行（批 5 / opt-in）：`evalEnabled` 才自报 eval 能力；先经 `requestConfirm`
+//     在页面内确认，再在主世界以 async 函数体执行（结果 JSON + 字符预算，见 page-eval.ts）
 //
 // 用法：在页面顶层组件里 `usePageBridge({ endpoint: '/api/page' })`（只挂一次）。
 
@@ -23,6 +25,7 @@ import type { PageController } from '@page-agent/page-controller';
 import { createSightline, type Sightline } from '@smidge/sightline';
 
 import { createCapabilityRegistry, type CapabilityRegistry, type PageCapabilityDefinition } from './page-capabilities';
+import { evaluatePageInBrowser } from './page-eval';
 import { guidePage } from './page-guide';
 import { isDisabled, obstructionOf, resolvePageTarget, type PageTarget, type PageTargetStatus } from './page-target';
 
@@ -37,6 +40,12 @@ export interface PageBridgeOptions {
     enabled?: boolean;
     /** 这个页面注册的业务能力（CapabilityRegistry；批 21）——传给服务端 cap.list / cap.call 用；数组要稳定引用 */
     capabilities?: readonly PageCapabilityDefinition[];
+    /**
+     * 开启页面内 JS 执行（opt-in 的 page.eval）：仅在「这个页面支持」时报上 eval 能力。
+     * 服务端还要 `--page-eval` 才会真的发命令，且每次执行前都会在页面内弹确认（非阻塞）。
+     * 缺省 false（迁移屏 / 其它嵌入方不应暴露脚本执行）。
+     */
+    evalEnabled?: boolean;
     /**
      * 需确认的能力：在页面内弹确认（非阻塞；return true = 执行 / false = 取消 → denied）。
      * 用 ref 读最新值，换函数不会重起长轮询；不传则退回 window.confirm（阻塞系统框，仅兜底）。
@@ -211,6 +220,7 @@ export function usePageBridge(options: PageBridgeOptions): void {
         pollTimeoutMs = 10_000,
         enabled = true,
         capabilities,
+        evalEnabled = false,
         requestConfirm,
         semanticSnapshot,
     } = options;
@@ -275,7 +285,7 @@ export function usePageBridge(options: PageBridgeOptions): void {
                     // 自报能力 + 标签页身份 + 是否前台可见：服务端只把命令发给前台可见的那个标签页
                     const visible = document.visibilityState === 'visible' ? '1' : '0';
                     const response = await fetch(
-                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic` +
+                        `${base}/poll?timeoutMs=${String(pollTimeoutMs)}&caps=snapshot,guide,act,cap,semantic${evalEnabled ? ',eval' : ''}` +
                             `&tabId=${encodeURIComponent(tabId)}&visible=${visible}`,
                         { signal: abort.signal, cache: 'no-store' },
                     );
@@ -341,6 +351,24 @@ export function usePageBridge(options: PageBridgeOptions): void {
                             payload = { requestId, result: await callCapability(registry, params, askConfirm) };
                         } else if (method === 'semantic.snapshot') {
                             payload = { requestId, result: semanticRef.current?.() ?? null };
+                        } else if (method === 'page.eval') {
+                            const code = typeof params['code'] === 'string' ? params['code'] : '';
+                            const requestedTimeout =
+                                typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
+                                    ? params['timeoutMs']
+                                    : 15_000;
+                            const maxResultChars =
+                                typeof params['maxResultChars'] === 'number' && Number.isFinite(params['maxResultChars'])
+                                    ? params['maxResultChars']
+                                    : 16_000;
+                            payload = {
+                                requestId,
+                                result: await evaluatePageInBrowser(code, {
+                                    timeoutMs: requestedTimeout,
+                                    maxResultChars,
+                                    askConfirm,
+                                }),
+                            };
                         } else {
                             payload = { requestId, error: `未知页面命令：${method}` };
                         }
@@ -365,5 +393,5 @@ export function usePageBridge(options: PageBridgeOptions): void {
             abort.abort();
             pageController?.dispose();
         };
-    }, [endpoint, pollTimeoutMs, tabId, enabled, registry]);
+    }, [endpoint, pollTimeoutMs, tabId, enabled, evalEnabled, registry]);
 }
