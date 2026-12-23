@@ -139,10 +139,12 @@ async function actOn(
             const down = params['down'] !== false;
             const rawPages = typeof params['pages'] === 'number' ? params['pages'] : 1;
             const numPages = Math.min(Math.max(rawPages, 0.1), 50);
-            const result = await (await controller()).scroll({ down, numPages });
-            return result.success
-                ? { ok: true, ...(result.message === '' ? {} : { message: result.message }) }
-                : { ok: false, error: result.message };
+            // 不走 PageController.scroll：它开头 assertIndexed()，而页面桥用 Sightline 观察、从不 updateTree()
+            // 建 DOM 索引 ⇒ 必报「DOM tree not indexed yet」。按屏滚动本来就不需要索引，直接调导出的 scrollVertically。
+            const mod = await actions();
+            const dy = numPages * window.innerHeight * (down ? 1 : -1);
+            const message = await mod.scrollVertically(dy, null);
+            return { ok: true, ...(message === '' ? {} : { message }) };
         }
         if (action !== 'click' && action !== 'input' && action !== 'select') {
             return { ok: false, error: `未知动作：${String(action)}` };
