@@ -21,7 +21,7 @@ function userEntry(over: Partial<TimelineEntry> = {}): TimelineEntry {
 }
 
 describe('userMessageSourceOf', () => {
-    it('带 mentions 时输出与模型信封一致的 YAML', () => {
+    it('带 mentions 时输出展示用 YAML（与模型信封结构一致；缺省视图）', () => {
         const source = userMessageSourceOf(
             userEntry({
                 mentions: [
@@ -38,13 +38,13 @@ describe('userMessageSourceOf', () => {
         expect(source).toBe(
             [
                 'chat:',
-                '  - from: "human:我"',
+                '  - from: human:我',
                 '    text: "@3 发给他消息 给他打个招呼"',
                 '    mentions:',
                 '      - kind: task',
                 '        number: 3',
                 '        id: task:t-003',
-                '        title: "已关闭的旧任务"',
+                '        title: 已关闭的旧任务',
                 '        status: closed',
             ].join('\n'),
         );
@@ -58,8 +58,8 @@ describe('userMessageSourceOf', () => {
                 origin: { chatId: 'task:t-001', name: '任务树与多会话' },
             }),
         );
-        expect(source).toContain('from: "agent:任务树与多会话"');
-        expect(source).toContain('chat: "任务树与多会话"');
+        expect(source).toContain('from: agent:任务树与多会话');
+        expect(source).toContain('chat: 任务树与多会话');
         expect(source).not.toContain('mentions');
     });
 

@@ -257,26 +257,26 @@ export const AssembleGlobalsSchema = z.object({
     /**
      * **文档挂载树**（2026-12-22 批 10）：`vars.docs` = 挂载根 path → 该目录的 md 元数据。
      *
-     * 形状：`{ "<挂载根 path>": { "<相对路径>": { size, desc } } }`
-     *   · 顶层 key = 挂载根 path（配置 `.diy/mounts.yaml` 里写的原样；默认挂项目 `docs`）
-     *   · 只收 `.md`；递归全量平铺；`desc` 只取 frontmatter（截 60 字），没有就空串
+     * 形状：`{ "<挂载根目录 key>": { "<相对路径>": { size, desc? } } }`
+     *   · 顶层 key = **从家目录算的目录路径**（`~/git/diy/diy/docs` → `git/diy/diy/docs`；不在家目录下 → 绝对路径）
+     *   · 只收 `.md`；递归全量平铺；`desc` 只取 frontmatter（截 60 字），**没有就不输出该字段**
      *   · 以后要挂别的扩展内容也是「加一个挂载目录 → 一棵文档树」，不再有专用索引
      *
      * 缺席（`undefined`）= 一个挂载根都算不出（默认 `docs` 不存在且没配自定义挂载）。
      */
     docs: z
         .record(
-            z.string().describe('挂载根 path（配置里写的原样，如 `docs` / `.diy/knowledge`）'),
+            z.string().describe('挂载根目录 key（从家目录算的路径，如 `git/diy/diy/docs`）'),
             z.record(
                 z.string().describe('相对挂载根的 md 路径（posix，如 `plans/x.md`）'),
                 z.object({
                     size: z.number().describe('字节数'),
-                    desc: z.string().describe('frontmatter 的 desc（截 60 字）；没有就是空串'),
+                    desc: z.string().optional().describe('frontmatter 的 desc（截 60 字）；没有这个字段 = 没写 desc'),
                 }),
             ),
         )
         .optional()
-        .describe('文档挂载树：挂载根 path →（md 相对路径 → { size, desc }）'),
+        .describe('文档挂载树：挂载根目录 key →（md 相对路径 → { size, desc? }）'),
     journal: z
         .object({
             entries: z

@@ -12,6 +12,7 @@ import { addDocMount, docMountInfos, removeDocMount } from '@diy-agent/entity-ru
 
 const DocMountInfo = z.object({
     path: z.string(),
+    key: z.string(),
     dir: z.string(),
     isDefault: z.boolean(),
     exists: z.boolean(),

@@ -32,6 +32,16 @@
  * help 段里的同名说明是**缩进**的，`^` 不会命中。
  */
 export function hasTopLevelVars(text: string): boolean {
+    // 现行形态：紧凑 JSON 信封（顶层有 vars 键）；legacy：YAML 的顶格 `vars:` 行
+    const t = text.trim();
+    if (t.startsWith('{')) {
+        try {
+            const v = JSON.parse(t) as unknown;
+            return v !== null && typeof v === 'object' && !Array.isArray(v) && 'vars' in v;
+        } catch {
+            return false;
+        }
+    }
     return /^vars:/m.test(text);
 }
 

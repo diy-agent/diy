@@ -19,7 +19,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { MockLanguageModelV3 } from 'ai/test';
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import type { Chat } from '@diy-agent/agent';
@@ -55,7 +54,14 @@ function deltaTextsOf(prompt: readonly unknown[]): string[] {
             const record = message as { role?: unknown; content?: unknown };
             return record.role === 'user' ? textOfContent(record.content) : '';
         })
-        .filter((text) => text.startsWith('vars:'));
+        .filter((text) => {
+            try {
+                const v = JSON.parse(text) as Record<string, unknown>;
+                return v !== null && typeof v === 'object' && 'vars' in v;
+            } catch {
+                return false;
+            }
+        });
 }
 
 function systemOf(prompt: readonly unknown[]): string {
@@ -113,7 +119,7 @@ describe('BotRuntime 集成：请求前缀只追加（system 不变 + 只有 var
         expect(deltaTextsOf(p2).length - deltaTextsOf(p1).length).toBe(1);
         // 尾部只有一条新的 vars 增量，且只含变化值（不是全量重发）
         const delta2 = deltaTextsOf(p2).at(-1)!;
-        const parsed2 = load(delta2) as { vars?: Record<string, unknown> };
+        const parsed2 = JSON.parse(delta2) as { vars?: Record<string, unknown> };
         expect(delta2).toContain('模块二');
         expect(delta2).toContain('closed');
         expect(delta2).toContain('决定甲');

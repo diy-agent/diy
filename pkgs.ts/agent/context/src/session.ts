@@ -27,16 +27,9 @@ import type { z } from 'zod';
 import { buildDelivery, type Delivery } from './delivery.js';
 import { assembleFromProviders, helpsOf, type ContextProvider } from './provider.js';
 import { describeSchema, type SchemaDoc } from './schema/schema-doc.js';
-import { hasTopLevelVars } from './snapshot.js';
 import { presentOpen, type PresentationStrategy } from './presentation.js';
 import { stepDeltaOf, type DeltaSnapshot, type StepDelta } from './step-delta.js';
 import type { ContextPath } from './types.js';
-
-/** 信封里 `vars:` 之前的部分（help 段）：它进 system，逐字冻结的判据之一 */
-function helpPartOf(text: string): string | undefined {
-    const at = text.search(/(^|\n)vars:\n/);
-    return at < 0 ? undefined : text.slice(0, at);
-}
 
 /**
  * 每个 provider 的**结构说明**：声明的优先，缺的按 schema 补。
@@ -199,19 +192,14 @@ export function createContextSession<T extends z.ZodObject<z.ZodRawShape>>(
             const { delivery, snapshot } = assemble();
             const prelude = (opts.instructions ?? '').trim();
             const live = presentOpen({ strategy, prelude, delivery });
-            const liveSystem = [prelude, delivery.text.text].filter((part) => part !== '').join('\n\n');
             /*
              * 重启恢复：同段（策略一致 + help 指纹一致）→ 逐字沿用上次的 system / 首条 user /
              * cursor（离开期间的变化走 user 增量）；否则新建段，全部取当前全量。
-             * 老落盘只存了 system（envelope-in-system 时代）：按旧判据（顶格 vars + help 段相同）兼容。
+             * 老落盘（YAML 时代没存 presentation / helpSig）不再兼容：wire 格式变了（WIRE_VERSION）
+             * 本来就得 rebaseline → 重建段。
              */
             const reused =
-                resumePresentation !== undefined
-                    ? resumePresentation === strategy && resumeHelpSig === live.helpSig
-                    : strategy === 'envelope-in-system' &&
-                      resumeSystem !== '' &&
-                      hasTopLevelVars(resumeSystem) &&
-                      helpPartOf(resumeSystem) === helpPartOf(liveSystem);
+                resumePresentation !== undefined && resumePresentation === strategy && resumeHelpSig === live.helpSig;
             if (reused) {
                 system = resumeSystem;
                 initialUser = resumeInitialUser ?? live.initialUser;

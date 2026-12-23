@@ -20,7 +20,6 @@
 
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 
-import { toYaml } from '@diy-agent/context';
 import { defaultModelKeyOf, modelHome } from '@diy-agent/model-runtime';
 
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
@@ -95,7 +94,7 @@ export function identityContextOf(bot: Bot): string | undefined {
     if (name === '' && persona === '') return undefined;
     const head = name === '' ? '' : `你是「${name}」，这个实体的专属 bot。`;
     const identity = [head, persona].filter((part) => part !== '').join('\n');
-    return toYaml({ vars: { identity } }, 0);
+    return JSON.stringify({ vars: { identity } });
 }
 
 /**

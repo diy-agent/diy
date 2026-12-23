@@ -15,6 +15,7 @@
 //   同一策略下 help 段变了也必须换段（`helpSig` 是复用判据，见 session.ts::open）。
 
 import type { Delivery } from './delivery.js';
+import { parseEnvelopeObject } from './envelope.js';
 
 export type PresentationStrategy = 'envelope-in-system' | 'help-in-system' | 'all-in-first-user';
 
@@ -52,6 +53,24 @@ function joinParts(...parts: string[]): string {
     return parts.filter((part) => part !== '').join('\n\n');
 }
 
+/**
+ * system 是**一份可解析的 JSON 对象**（wire = 紧凑 JSON）：prelude（静态段）与信封各是一个 JSON 对象，
+ * 两者合到一个对象里（不能拿 `\n\n` 拼 —— 拼出的是两个对象、不是合法 JSON）。
+ * 任一段不是 JSON 对象（宿主给了普通文本）→ 退回拼接。
+ */
+function mergeSystem(...parts: string[]): string {
+    const filtered = parts.filter((part) => part.trim() !== '');
+    if (filtered.length === 0) return '';
+    if (filtered.length === 1) return filtered[0]!;
+    const objs = filtered.map((p) => parseEnvelopeObject(p));
+    if (objs.every((o) => o !== null)) {
+        const merged: Record<string, unknown> = {};
+        for (const o of objs) for (const [k, v] of Object.entries(o!)) merged[k] = v;
+        return JSON.stringify(merged);
+    }
+    return filtered.join('\n\n');
+}
+
 /** 段首布局：内容 → (system 片段, 首条 user 消息, help 指纹) */
 export function presentOpen(input: PresentOpenInput): PresentOpenOutput {
     const { strategy, prelude, delivery } = input;
@@ -59,17 +78,17 @@ export function presentOpen(input: PresentOpenInput): PresentOpenOutput {
     const helpSig = joinParts(prelude, delivery.help.text);
     switch (strategy) {
         case 'envelope-in-system':
-            return { system: joinParts(prelude, delivery.text.text), initialUser: null, helpSig };
+            return { system: mergeSystem(prelude, delivery.text.text), initialUser: null, helpSig };
         case 'help-in-system':
             return {
-                system: joinParts(prelude, delivery.help.text),
+                system: mergeSystem(prelude, delivery.help.text),
                 initialUser: delivery.vars.text.trim() === '' ? null : delivery.vars.text,
                 helpSig,
             };
         case 'all-in-first-user':
             return {
                 system: '',
-                initialUser: joinParts(prelude, delivery.text.text),
+                initialUser: mergeSystem(prelude, delivery.text.text),
                 helpSig,
             };
     }

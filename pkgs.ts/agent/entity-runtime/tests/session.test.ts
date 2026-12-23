@@ -524,9 +524,12 @@ describe('TurnEngine', () => {
         expect(h.runs).toEqual([]);
         expect(h.session.pumping).toBe(false);
 
-        const content = JSON.stringify(h.session.context());
+        const content = h.session
+            .context()
+            .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+            .join('\n');
         // 结论现在是 chat 信封：发言人写在 from 里，不是糊在正文前的方括号标签
-        expect(content).toContain('from: agent:cops');
+        expect(content).toContain('"from":"agent:cops"');
         expect(content).toContain('review 过，foo.ts:42 少了锁');
         expect(content).not.toContain('[cops 的结论]');
         expect(content).not.toContain('我自己的结论别重复');

@@ -35,6 +35,22 @@ function openFor(strategy: PresentationStrategy, overrides: { initial?: Record<s
     return { state, ctx, open };
 }
 
+/** 文本里出现的 JSON 对象顶层键（system / 首条 user 都是紧凑 JSON 信封） */
+function topKeysOf(text: string): Set<string> {
+    const keys = new Set<string>();
+    for (const chunk of text.split('\n')) {
+        const t = chunk.trim();
+        if (!t.startsWith('{')) continue;
+        try {
+            const v = JSON.parse(t) as Record<string, unknown>;
+            for (const k of Object.keys(v)) keys.add(k);
+        } catch {
+            /* 非 JSON 片段 */
+        }
+    }
+    return keys;
+}
+
 /** 模拟宿主把内容装成一条真实请求（system + messages；空 system 直接缺席） */
 function wireOf(system: string, messages: readonly unknown[]): WireStep {
     return {
@@ -47,24 +63,29 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
     it('首布局：内容落在该策略的位置上（不丢内容）', () => {
         const { ctx, open } = openFor(strategy);
         const all = `${open.system}\n${open.initialUser ?? ''}`;
-        expect(all).toContain('help:');
-        expect(all).toContain('vars:');
+        const allKeys = topKeysOf(all);
+        expect(allKeys.has('help')).toBe(true);
+        expect(allKeys.has('vars')).toBe(true);
         expect(all).toContain('标题样例甲');
         if (strategy === 'envelope-in-system') {
-            expect(open.system).toContain('help:');
-            expect(open.system).toContain('vars:');
+            const keys = topKeysOf(open.system);
+            expect(keys.has('help')).toBe(true);
+            expect(keys.has('vars')).toBe(true);
             expect(open.initialUser).toBeNull();
         } else if (strategy === 'help-in-system') {
             // system 只拿到 help 段（变量树的值不在 system 里）；变量树全量在首条 user
-            expect(open.system).toContain('help:');
+            expect(topKeysOf(open.system).has('help')).toBe(true);
+            expect(topKeysOf(open.system).has('vars')).toBe(false);
             expect(open.system).not.toContain('标题样例甲');
-            expect(open.initialUser).toContain('vars:');
+            const userKeys = topKeysOf(open.initialUser ?? '');
+            expect(userKeys.has('vars')).toBe(true);
+            expect(userKeys.has('help')).toBe(false);
             expect(open.initialUser).toContain('标题样例甲');
-            expect(open.initialUser).not.toContain('help:');
         } else {
             expect(open.system).toBe('');
-            expect(open.initialUser).toContain('help:');
-            expect(open.initialUser).toContain('vars:');
+            const userKeys = topKeysOf(open.initialUser ?? '');
+            expect(userKeys.has('help')).toBe(true);
+            expect(userKeys.has('vars')).toBe(true);
         }
         expect(ctx.presentation).toBe(strategy);
     });
@@ -171,7 +192,7 @@ describe.each(PRESENTATION_STRATEGIES)('呈现策略 = %s', (strategy) => {
         expect(reopened.system).not.toBe(opened.system);
         // help-in-system：system 里只有 help（没有变量树的值）；变量树在 initialUser
         expect(reopened.system).not.toContain('标题样例甲');
-        expect(reopened.initialUser).toContain('vars:');
+        expect(topKeysOf(reopened.initialUser ?? '').has('vars')).toBe(true);
         expect(reopened.initialUser).toContain('标题样例甲');
     });
 

@@ -11,7 +11,6 @@
 // 不会破坏「段内 system 不变 / 只追加 user 增量」；宿主级等价断言在
 // `entity-runtime/tests/context-prefix-stability.test.ts`。
 
-import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
 import { buildDelivery } from '../src/delivery.js';
@@ -29,8 +28,8 @@ const deliveryOf = (task: Record<string, unknown> = {}, extra: Record<string, un
     buildDelivery(globalsOf(task, extra), undefined, UNITS);
 
 describe('段首快照判据：什么时候复用、什么时候重建', () => {
-    const snap = 'help:\n  x: y\nvars:\n  a: 1\n';
-    const live = 'help:\n  x: y\nvars:\n  a: 999\n';
+    const snap = JSON.stringify({ help: { x: 'y' }, vars: { a: 1 } });
+    const live = JSON.stringify({ help: { x: 'y' }, vars: { a: 999 } });
 
     it('首轮没有快照 → 用现算那份（first）', () => {
         expect(segmentSystemTextOf({ liveText: live })).toBe(live);
@@ -54,17 +53,20 @@ describe('段首快照判据：什么时候复用、什么时候重建', () => {
         ).toBe(live);
     });
 
-    it('老格式（没有顶格 vars:）→ 重建（legacy-format）；缩进的 help 说明不算', () => {
+    it('老格式（YAML 信封 / 没有顶层 vars）→ 重建（legacy-format）；缩进的 help 说明不算', () => {
         const old = 'help:\n  vars:\n    desc: 缩进的说明\nsystem:\n  a: 1\n';
+        const oldJson = JSON.stringify({ help: { vars: { desc: '缩进的说明' } }, system: { a: 1 } });
+        expect(hasTopLevelVars(oldJson)).toBe(false);
+        expect(segmentSystemSnapshotOf({ liveText: live, lastText: oldJson }).reason).toBe('legacy-format');
         expect(hasTopLevelVars(old)).toBe(false);
         expect(segmentSystemSnapshotOf({ liveText: live, lastText: old }).reason).toBe('legacy-format');
         expect(segmentSystemTextOf({ liveText: live, lastText: old })).toBe(live);
     });
 
-    it('变量树为空 ⇒ `vars: {}` 仍是新格式，必须复用', () => {
+    it('变量树为空 ⇒ `"vars":{}` 仍是新格式，必须复用', () => {
         const empty = buildDelivery({}, undefined, []);
         expect(hasTopLevelVars(empty.text.text)).toBe(true);
-        expect(empty.text.text).toContain('\nvars: {}');
+        expect(empty.text.text).toContain('"vars":{}');
         expect(segmentSystemTextOf({ liveText: live, lastText: empty.text.text })).toBe(empty.text.text);
     });
 });
@@ -75,9 +77,9 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = deliveryOf({ body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toEqual(['task.body']);
-        expect(delta.text).toBe('vars:\n  task:\n    body: "正文二"');
+        expect(delta.text).toBe('{"vars":{"task":{"body":"正文二"}}}');
         expect(delta.text).not.toContain('正文一');
-        expect(delta.text).not.toContain('state:');
+        expect(delta.text).not.toContain('"state"');
         expect(next.text.text).not.toBe(prev.text.text); // 全量渲染会变，但段首由快照冻结
     });
 
@@ -86,8 +88,8 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = deliveryOf({ state: 'closed', body: '正文二' });
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toEqual(['task.body', 'task.state']);
-        expect(delta.text.startsWith('vars:\n')).toBe(true);
-        expect(delta.text).not.toContain('\n\n');
+        expect(delta.text.startsWith('{"vars":{')).toBe(true);
+        expect(delta.text).not.toContain('\n');
     });
 
     it('什么都没变 → 空串（不注入、不加字节、前缀不动）', () => {
@@ -102,21 +104,21 @@ describe('变量增量：只发变化的原子单元，不改 system / 历史', 
         const next = buildDelivery({ task: { state: 'open', body: '正文一' } }, undefined, UNITS);
         const delta = stepDeltaOf(prev, next, UNITS);
         expect(delta.paths).toContain('self');
-        expect(delta.text).toContain('self: null');
+        expect(delta.text).toContain('"self":null');
     });
 
-    it('增量 + 当轮发言拼一份合法 YAML；历史消息一条不变、只追加尾部', () => {
+    it('增量 + 当轮发言都是合法 JSON 信封，可合成一份；历史消息一条不变、只追加尾部', () => {
         const prev = deliveryOf();
         const delta = stepDeltaOf(prev, deliveryOf({ body: '正文二' }), UNITS);
         const inbound = userEnvelope({ chat: [{ from: 'human:我', text: '下一句' }] });
         const history = [{ role: 'user', content: '第一句' }, { role: 'assistant', content: '好' }];
-        const nextMessages = [...history, { role: 'user', content: `${delta.text}\n${inbound}` }];
-        expect(nextMessages.slice(0, history.length)).toEqual(history);
-        const parsed = load(nextMessages.at(-1)!.content) as {
-            vars?: { task?: { body?: string } };
-            chat?: Array<{ text: string }>;
-        };
+        const parsed = {
+            ...(JSON.parse(delta.text) as Record<string, unknown>),
+            ...(JSON.parse(inbound) as Record<string, unknown>),
+        } as { vars?: { task?: { body?: string } }; chat?: Array<{ text: string }> };
         expect(parsed.vars?.task?.body).toBe('正文二');
         expect(parsed.chat?.[0]?.text).toBe('下一句');
+        const nextMessages = [...history, { role: 'user', content: JSON.stringify(parsed) }];
+        expect(nextMessages.slice(0, history.length)).toEqual(history);
     });
 });

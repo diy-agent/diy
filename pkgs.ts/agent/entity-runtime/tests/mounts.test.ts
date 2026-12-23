@@ -55,7 +55,7 @@ describe('R1 mounts 节走动态单元', () => {
             mounts: layer,
         }).open().system;
         expect(rebuilt).toContain('挂载的上下文资源');
-        expect(rebuilt).toContain("'skill:demo':");
+        expect(rebuilt).toContain('"skill:demo":');
         expect(rebuilt).toContain('技能正文 v1');
 
         layer.unmount('skill:demo');
