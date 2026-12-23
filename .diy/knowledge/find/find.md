@@ -33,7 +33,7 @@ updated: 2026-12-20
 
 ## kb
 
-知识库：项目 `.diy/knowledge/**/*.md`（读 `diy2 facts`）· 设备 `~/.diy2/knowledge`（兜底）。yaml 事实库已退役，`facts/` 只作历史档案。
+知识库：项目 `.diy/knowledge/**/*.md`（读：`vars.docs` 挂载树 + `fd` / `rg` / `read`）· 设备 `~/.diy2/knowledge`（要挂载才进上下文）。yaml 事实库已退役，`facts/` 只作历史档案。
 
 ## docs
 

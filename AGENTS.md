@@ -16,15 +16,15 @@
 | `model` | 本地 agent 测试用什么模型 | `model/*.md` · 7（2 文件） |
 | `observability` | **实例慢/卡/前端崩了怎么查**（`diy2 ops health` · `/api/health` · `/metrics` · 前端 RUM 与 DSN · 数据预算 · 「观测不许进业务存储」判据） | `app/observability.md` · 8 |
 
-> 数字会漂：以 `diy2 facts status`（总数）与 `diy2 facts brief <目录>` 实测为准；全量索引在 `.diy/knowledge/INDEX.md`。
+> 数字会漂：以 `fd .diy/knowledge -e md | wc -l` 实测为准；全量索引在 `.diy/knowledge/INDEX.md`。
 
-**取法**（在仓内任意目录跑 —— `diy2 facts` 按 **cwd 找库**，仓外只看到设备库）：
+**取法**（项目知识库 `.diy/knowledge` 挂在 `vars.docs` 的 `.diy/knowledge` 根下；旧 `diy2 facts` 已退役）：
 
-- `diy2 facts brief <目录>` — 该目录下**全部条目 + 每条首句（≤80 字）**，据此决定展开哪条（如 `brief rule` 列 rule/ 全部 6 文件）
-- `diy2 facts get find/find#app` — 单节正文（`<路径>#<小节>`；路径可省 `.md`）
-- `diy2 facts find 关键词` — 不知道属于哪个主题时用（多词逗号分隔 = 与）
+- `fd .diy/knowledge -e md` — 列全部条目（路径即索引；`vars.docs` 里每条带 `size` + frontmatter `desc`）
+- `rg 关键词 .diy/knowledge` — 不知道属于哪个主题时用
+- `read .diy/knowledge/find/find.md` — 看正文（每篇 md 的 yaml 头有 `desc`）
 
-⚠️ **开工前至少 brief 一次 `find/find`（这功能在哪）与 `rule`（硬约束，破了要返工）** —— 这两节原本每轮自动在眼前，现在改成你主动取。漏取的代价是不知道有这条约束，不是查不到（单主题 1~3 KB，索引本身每轮常驻）。
+⚠️ **开工前至少看一次 `find/find.md`（这功能在哪）与 `rule/*.md`（硬约束，破了要返工）** —— 这两节原本每轮自动在眼前，现在改成你主动取。漏取的代价是不知道有这条约束，不是查不到（单主题 1~3 KB，索引本身每轮常驻）。
 
 ## 验证红线（🔴 最高优先级 —— 破了就是烧钱）
 

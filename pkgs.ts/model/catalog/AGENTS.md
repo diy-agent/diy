@@ -20,4 +20,4 @@ models.dev 的**谷价**；峰时段翻倍是模型策略（`src/strategies/mode
 
 ## 取法
 
-- `diy2 facts brief rule` — 全局硬约束
+- `fd .diy/knowledge/rule -e md` — 全局硬约束（`read` 看正文）

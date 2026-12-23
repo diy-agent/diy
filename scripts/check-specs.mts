@@ -221,7 +221,7 @@ for (const e of entries) {
     const [subj, aspect] = claim.split('#');
     const segs = (subj ?? '').split('.');
     const mdRel = segs.length > 1 ? [...segs.slice(0, -1), `${segs.at(-1)}.md`].join('/') : `${subj}/${subj}.md`;
-    // 两库都查：项目库优先、设备级库兜底 —— 与 `diy2 facts get` 同一解析面。
+    // 两库都查：项目库优先、设备级库兜底 —— 与 `@diy-agent/kb` 的读取同一解析面。
     // 通用硬约束（rule/* tool/tool dev/* ref/ref …）的真源在设备库，项目库 2026-11-22 删了
     // 逐字节相同的副本，只查项目库会把这些指针全判成悬空。
     // 设备库从 2026-11-26 起住 diy2 的 home `~/.diy2/knowledge`；`~/.diy/knowledge` 是给

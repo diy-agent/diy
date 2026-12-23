@@ -1,11 +1,18 @@
 ---
-desc: 知识库的读入口（diy2 facts）与写侧（直接改 md + writeIndex）
-updated: 2026-12-20
+desc: 知识库的读法（vars.docs 挂载树 + fd / rg / read）与写侧（直接改 md + writeIndex）
+updated: 2026-12-22
 ---
 
 ## read
 
-`diy2 facts brief <主题>` · `get <路径>#<小节>` · `find <词,...>` · `status` —— 真源 `.diy/knowledge/**/*.md`（项目库优先，`~/.diy2/knowledge` 兜底）；**只读投影**，不建索引、不引入 claim / evidence。实现：`pkgs.ts/core/kb/src/query.ts` + `apps/diy2/src/cli/facts.ts`。
+知识库真源 = `.diy/knowledge/**/*.md`（项目库；设备库 `~/.diy2/knowledge` 要挂载才进上下文）。
+
+- 索引：`vars.docs` 里挂载根 → 相对路径 → `{ size, desc }`（desc 只取 frontmatter，截 60 字）
+- 列目录：`fd .diy/knowledge -e md`
+- 搜：`rg <词> .diy/knowledge`
+- 看正文：`read .diy/knowledge/<目录>/<文件>.md`
+
+旧的 `diy2 facts brief|get|find|status` 已退役（2026-12-22 批 10）；挂载配置走 `diy2 docs list|add|remove`（真源 `.diy/mounts.yaml`，默认只挂项目 `docs`）。
 
 ## write
 

@@ -35,5 +35,5 @@ ref 因此有两支：`stored`（有 `relPath`）/ `linked`（有 `path`）。�
 
 ## 取法
 
-- `diy2 facts brief rule` / `brief tool` — 全局硬约束与工具偏好
+- `fd .diy/knowledge/rule .diy/knowledge/tool -e md` — 全局硬约束与工具偏好（`read` 看正文）
 - 需求真源：本包 `tests/store.test.ts`（磁盘形状 / 拷 vs 引用 / 安全与上限）

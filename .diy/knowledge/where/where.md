@@ -9,11 +9,11 @@ updated: 2026-12-20
 
 ## cmd
 
-「这命令怎么用 / 有什么能力」→ `apiHelp()`（`run_code` 里后台 RPC 的全量签名，唯一真源）· 运维命令行看 `diy2 --help`（list / stop / port / home / web / facts / runs / usage / sessions / traces / ops / service）。
+「这命令怎么用 / 有什么能力」→ `apiHelp()`（`run_code` 里后台 RPC 的全量签名，唯一真源）· 运维命令行看 `diy2 --help`（list / stop / port / home / web / docs / runs / usage / sessions / traces / ops / service）。
 
 ## code
 
-「这功能在哪 / 怎么实现」→ `diy2 facts brief find`（各包定位）+ `rg`/`fd`（排 `.venv` `node_modules` `dist`）；扫前先 `du -d 1 -h` 看体量。
+「这功能在哪 / 怎么实现」→ `read .diy/knowledge/find/find.md`（各包定位）+ `rg`/`fd`（排 `.venv` `node_modules` `dist`）；扫前先 `du -d 1 -h` 看体量。
 
 ## config
 
@@ -25,11 +25,11 @@ updated: 2026-12-20
 
 ## doc
 
-「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）或 `docs/plans/`（开篇 `> 状态：草稿|候选|定稿`，`scripts/check-docs.mjs` 查）；2026-12-16 迁出的旧稿在 `~/.diy2/docs-archive/plans/`。`docs/standards/` 是代码规范真源、`docs/standards/design.md` 是 UI 设计标准；信封的 `docs` 单元 = `docs` 根下一级目录 / 文件（目录 → 篇数与最新、文件 → 标题），逐篇去看 `fd docs/<目录>` / `read`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
+「设计稿 / 方案 / 计划」→ 任务自己的会话目录（`dirs.home`）或 `docs/plans/`（开篇 `> 状态：草稿|候选|定稿`，`scripts/check-docs.mjs` 查）；2026-12-16 迁出的旧稿在 `~/.diy2/docs-archive/plans/`。`docs/standards/` 是代码规范真源、`docs/standards/design.md` 是 UI 设计标准；信封的 `docs` 单元 = 挂载目录树（挂载根 path → 相对路径 → `{ size, desc }`；默认只挂项目 `docs`，`.diy/mounts.yaml` 的 `mounts: [path...]` 可加挂载目录），正文 `read <路径>`；**按项目路径求仓库根** —— 项目不在仓库内则整节缺席（lab 的 sample-project 就是这样）；任务自己的产出在 `$DIY_HOME/<taskUri>/gen/`。
 
 ## fact
 
-「X 现在是什么 / 有没有约定」→ `diy2 facts find <词>`（多词=与）→ `brief <主题>` → `get <路径>#<小节>`；已知主题见 `runtime.kb`。**先查库，再 rg**。
+「X 现在是什么 / 有没有约定」→ `rg <词> .diy/knowledge`（多词=与）→ `fd .diy/knowledge/<主题> -e md` → `read <路径>`；`vars.docs` 里每条带 `size` + frontmatter `desc`。**先查库，再 rg**。
 
 ## history
 
@@ -41,7 +41,7 @@ updated: 2026-12-20
 
 ## locate-first
 
-问题里的名词不认识 / 「X 在哪」→ 先看本库 full 暴露的 `where#*`（信息地图）**定类**，再用 `diy2 facts find <词>` 确认它指什么；不许先 rg 猜词乱翻。
+问题里的名词不认识 / 「X 在哪」→ 先看本库 full 暴露的 `where#*`（信息地图）**定类**，再用 `rg <词> .diy/knowledge` 确认它指什么；不许先 rg 猜词乱翻。
 
 ## rule
 

@@ -22,7 +22,7 @@
 **反例**：`throw new Error('解析失败')`。
 
 **怎么查**：`bash scripts/check-error-code.sh`（`--by-file` 出每文件计数、`--list` 只列）。
-判据细节与历史见 `rule.err-triage`（`diy2 facts get rule/rule#err-triage`）。
+判据细节与历史见 `rule.err-triage`（`rg err-triage .diy/knowledge/rule` / `read .diy/knowledge/rule/rule.md`）。
 
 ## error-surface：错误的出口是结构化字段，永不解析正文
 

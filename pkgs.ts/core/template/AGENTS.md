@@ -15,12 +15,12 @@
 | `template.find` | 包内定位：SPEC / parser+ast / render+trace / scope / analyze / barrel / 宿主装配入口 | `template/find.md`  |
 | `template.rule` | 硬约束：**不做表达式语言** / 逐字节保真不转义 / 意图测试优先 / IO 归宿主             | `template/rule.md`  |
 
-**取法**（仓内任意目录跑；`diy2 facts` 按 cwd 找库）：
+**取法**（知识库挂在 `vars.docs` 的 `.diy/knowledge` 根；用 `fd` / `rg` / `read`）：
 
-- `diy2 facts brief template` — 该目录下全部知识 + 每条首句
-- `diy2 facts get template/rule#no-expr` — 单节完整正文
-- `diy2 facts find 关键词` — 跨主题搜
+- `fd .diy/knowledge/template -e md` — 该目录下全部知识
+- `read .diy/knowledge/template/rule.md` — 看正文（`no-expr` 一节写着「为什么不支持 `==` / `&&`」）
+- `rg 关键词 .diy/knowledge` — 跨主题搜
 
-⚠️ **想给模版加语法前，先 brief 一次 `diy2 facts brief template`**。`no-expr` 那条写着「为什么不支持 `==` / `&&`」
+⚠️ **想给模版加语法前，先看 `read .diy/knowledge/template/rule.md`**。`no-expr` 那条写着「为什么不支持 `==` / `&&`」
 —— 它是决策不是缺口，`SPEC.md` 里有取舍依据。第二容易破的是 `byte-faithful`：模版里**行首缩进会
 原样进提示词**（控制标记本身不产出字符），靠缩进排版的美感会在 prompt 里变成多余空白。

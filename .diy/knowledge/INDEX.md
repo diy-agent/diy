@@ -11,8 +11,8 @@
 
 ## chat/
 
-- `a2ui.md` — A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验（8 节 · 2026-12-15）
-- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（7 节 · 2026-12-16）
+- `a2ui.md` — A2UI 1.0 聊天吐 UI：a2ui 围栏怎么写 · 18 组件速查 · 绑定与避坑 · 发前校验（8 节 · 2026-12-22）
+- `entities.md` — diy2 的存储分层：身份由域表回答 / tasks·projects 真源 / 插件数据归插件；编号与 id 规则（8 节 · 2026-12-16）
 - `recent.md` — 为什么 diy2 不投 chat.recent（会话已经 ingest 对话公共日志）（2 节 · 2026-12-16）
 - `state.md` — 五个状态机各自的真源：投递 / 轮 / 相位 / 生命周期 / 提问 / 结局，谁权威、谁兜底、读端只走哪一条（4 节 · 2026-12-12）
 - `transport.md` — diy2 的传输面：命令与事件都走 /rpc（WebSocket），HTTP 只剩 /api/info 与静态（4 节 · 2026-11-22）
@@ -26,7 +26,7 @@
 - `check.md` — 提交前唯一检查入口（1 节 · 2026-12-20）
 - `commit.md` — 提交的硬性要求（2 节 · 2026-11-22）
 - `context.md` — 上下文固定前缀的规模与构成（历史档案：##404 减负主线的实测与判据，机制已换代）（11 节 · 2026-11-21）
-- `migration.md` — 数据迁移（@diy-agent/migration）：版本表语义 / 加表规矩 / 旧库验证（6 节 · 2026-11-28）
+- `migration.md` — 数据迁移（@diy-agent/migration）：版本表语义 / 加表规矩 / 旧库验证（8 节 · 2026-12-21）
 - `setup.md` — 开工前的环境准备（worktree / 依赖 / 任务文件写入规矩）（4 节 · 2026-11-29）
 - `turn-interrupt.md` — 本机 agent 轮次「未完成」的成因与可辨识度（3 节 · 2026-10-24）
 
@@ -42,7 +42,7 @@
 
 ## facts/
 
-- `cli.md` — 知识库的读入口（diy2 facts）与写侧（直接改 md + writeIndex）（2 节 · 2026-12-20）
+- `cli.md` — 知识库的读法（vars.docs 挂载树 + fd / rg / read）与写侧（直接改 md + writeIndex）（2 节 · 2026-12-22）
 - `find.md` — diy-facts 包内定位：哪个文件管什么（内核 @diy-agent/facts；yaml 库已退役，仅维护参考）（12 节 · 2026-11-21）
 - `rule.md` — 事实库硬约束（历史档案：yaml 库已退役，仅内核维护参考）：env 轴 / claim 与 id / 相交匹配 / 单一实现 / 生成物式真源 / 任务级库边界（18 节 · 2026-11-21）
 
@@ -83,11 +83,11 @@
 ## rule/
 
 - `dev.md` — 本地开发环境与验证：sha.sh check 唯一入口 / 并发禁令 / 实例起停权限 / 新包检查单（worktree 规则的真源在 ~/git/AGENTS.md）（6 节 · 2026-11-22）
-- `requirements.md` — 需求与批次用法：需求必属某批（prep → active → closed）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录（7 节 · 2026-12-16）
+- `requirements.md` — 需求与批次用法：需求必属某批；批状态按内容派生（未开始 / 进行中 / 待验收 / 已收）；bot 标 done、人点验收；plan / todos / memo 是 bot 内部记录（9 节 · 2026-12-20）
 
 ## sha/
 
-- `sha.md` — 项目构建脚本 sha.sh 的机制、改法与 vendor/sha 同步（8 节 · 2026-11-29）
+- `sha.md` — 项目构建脚本 sha.sh 的机制、改法与 vendor/sha 同步（8 节 · 2026-12-20）
 
 ## template/
 

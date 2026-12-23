@@ -444,7 +444,7 @@ export const A2UI_HINT_BODY =
     '**`root` 必须直接写成组件**（`root = Column([...])`），别写别名 `root = col`；组件变量名随意（前端会把组件 id 统一规范化成 `root` + `c1`、`c2`…）；' +
     '数据绑定写 `$/path`（如 `Text($/title)`），初始化写 `$/title = "你好"`；动态列表用 `_template($/items, item)`。' +
     '两种围栏（`a2ui` = JSON、`a2ui-express` = Express）任选一种，效果一样。' +
-    '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`diy2 facts get chat/a2ui`）。' +
+    '**完整组件字段速查 / 避坑 / 校验方法见知识库 `chat/a2ui.md`**（`read .diy/knowledge/chat/a2ui.md`）。' +
     '最小例子：\n```a2ui\n' +
     '[{"version":"1.0","createSurface":{"surfaceId":"s1","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"}},' +
     '{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[' +
