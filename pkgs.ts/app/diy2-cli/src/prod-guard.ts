@@ -15,8 +15,8 @@
 import { isAgentHosted } from '@diy-agent/diy2-runtime';
 
 export function assertAgentProdLifecycleAllowed(opts: {
-    /** 这条命令要干什么（`web` / `stop`），写进报错里给人看 */
-    action: 'web' | 'stop';
+    /** 这条命令要干什么（`web` / `stop` / `migrate-home`），写进报错里给人看 */
+    action: 'web' | 'stop' | 'migrate-home';
     /** 这次操作会不会动到生产根（`~/.diy`） */
     touchesProd: boolean;
     env?: NodeJS.ProcessEnv;

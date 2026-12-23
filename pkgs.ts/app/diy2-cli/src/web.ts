@@ -24,6 +24,7 @@ import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import {
+    autoMigrateHome,
     isProdHome,
     resolveConfig,
     serverEntryOf,
@@ -186,6 +187,11 @@ export function webHandler(moduleDir: string) {
         // `DIY_AGENT_HOSTED` 标记 → 目标为生产根就拒；人手动敲的（无标记）照常。
         assertAgentProdLifecycleAllowed({ action: 'web', touchesProd: isProdHome(config.home) });
         for (const note of config.notes) console.warn(`[diy] ${note}`);
+
+        // 数据根改名迁移（diy2 ~/.diy2 → diy ~/.diy，2026-12-23）：缺省生产根起之前自动侦测，
+        // 安全才迁（旧家没活实例）；两边都有 diy2.db / 旧实例在跑 → 只提示不猜（见 home-migrate.ts）。
+        const migrated = await autoMigrateHome({ home: config.home });
+        for (const note of migrated.notes) console.warn(`[diy] ${note}`);
 
         const entry = serverEntryOf(config.appRoot);
         if (!existsSync(entry)) {

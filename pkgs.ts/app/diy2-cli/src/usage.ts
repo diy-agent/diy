@@ -10,13 +10,13 @@
 // 与看板的天分桶同一个时区口径。
 
 import { openDb } from '@diy-agent/sqlite';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
 
 import { usageSummary, type UsageGroup } from '@diy-agent/entity-runtime';
+import { prodHomeDir } from '@diy-agent/diy2-runtime';
 
 const GROUP_VALUES = ['day', 'model', 'chat', 'bot'] as const satisfies readonly UsageGroup[];
 
@@ -41,7 +41,7 @@ export const usageApi = RpcSchema.group({
                         home: z
                             .string()
                             .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         db: z
                             .string()
                             .optional()
@@ -73,7 +73,7 @@ export function usageHandlers(): {
     return {
         usage: {
             summary({ input }) {
-                const home = input.home ?? join(homedir(), '.diy2');
+                const home = input.home ?? prodHomeDir();
                 const file = input.db ?? join(home, 'diy2.db');
                 // 只读打开：这个命令一个字都不该改库（也避免和实例抢写锁）
                 const db = openDb(file, { readOnly: true });

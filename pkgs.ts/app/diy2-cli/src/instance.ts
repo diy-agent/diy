@@ -28,6 +28,7 @@ import {
 } from '@diy-agent/diy2-runtime';
 import { readAppRecords, registryDir, type InstanceRecord } from '@diy-agent/diy2-runtime';
 import { probeMine } from '@diy-agent/diy2-runtime';
+import { classifyHomeMigration, migrateHome } from '@diy-agent/diy2-runtime';
 import { configShape, toOverrides, type ConfigOptions } from '@diy-agent/diy2-runtime';
 import { webHandler, webProcedure } from './web';
 import { stopOne } from './stop';
@@ -99,6 +100,25 @@ export const instanceApi = RpcSchema.group({
                     input: { ...configShape },
                     output: z.string(),
                 }),
+                'migrate-home': RpcSchema.unary({
+                    desc: `数据根改名迁移：把旧 diy2 数据根 ~/.diy2 搬到新数据根 ~/.diy
+` +
+                        `停本机全部实例后搬（同 stop --all）→ 归档旧 ~/.diy → 搬 ~/.diy2（除 migration/）→ 留兼容软链。
+` +
+                        `旧家没 diy2.db = none；两家都有 diy2.db = 报错不选（先挪走一份再跑）；--dry-run 只打印计划`,
+                    input: {
+                        'dry-run': z.boolean().optional().cliOption({ desc: '只检查与打印计划：不停实例、不动文件' }),
+                    },
+                    output: z.object({
+                        status: z.enum(['none', 'ready', 'migrated']),
+                        legacy: z.string(),
+                        target: z.string(),
+                        stopped: z.array(z.number()),
+                        moved: z.array(z.string()),
+                        archived: z.string().nullable(),
+                        linked: z.boolean(),
+                    }),
+                }),
                 web: webProcedure,
             },
         }),
@@ -111,6 +131,9 @@ export interface InstanceDeps {
     readonly moduleDir?: string;
     readonly dir?: string;
     readonly probeMine?: (config: Diy2Config) => Promise<{ pid: number; port: number; home: string } | null>;
+    /** 数据根迁移的判据 / 执行（单测可换成假路径，不碰真实 ~/.diy2） */
+    readonly classifyHomeMigration?: typeof classifyHomeMigration;
+    readonly migrateHome?: typeof migrateHome;
 }
 
 /** argv 选项 → 配置（instance 命令都在发布形态里跑，环境固定 production） */
@@ -128,12 +151,23 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
         }>;
         port: (req: { input: Partial<ConfigOptions> }) => Promise<number>;
         home: (req: { input: Partial<ConfigOptions> }) => Promise<string>;
+        'migrate-home': (req: { input: { 'dry-run'?: boolean } }) => Promise<{
+            status: 'none' | 'ready' | 'migrated';
+            legacy: string;
+            target: string;
+            stopped: number[];
+            moved: string[];
+            archived: string | null;
+            linked: boolean;
+        }>;
         web: ReturnType<typeof webHandler>;
     };
 } {
     const moduleDir = deps?.moduleDir ?? import.meta.dirname;
     const dir = deps?.dir ?? registryDir();
     const probeIt = deps?.probeMine ?? probeMine;
+    const classifyMigrate = deps?.classifyHomeMigration ?? classifyHomeMigration;
+    const runMigrate = deps?.migrateHome ?? migrateHome;
 
     return {
         instance: {
@@ -190,6 +224,43 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 return mine.port;
             },
             home: async ({ input }) => (await configOf(moduleDir, input)).home,
+            'migrate-home': async ({ input }) => {
+                // 停实例 / 搬生产数据根：agent 不能干（同 #119 那条守卫）；人在终端敲的照常。
+                // --dry-run 只读（不杀进程、不动文件）—— 托管 agent 也允许看计划
+                if (input['dry-run'] !== true) {
+                    assertAgentProdLifecycleAllowed({ action: 'migrate-home', touchesProd: true });
+                }
+                const state = await classifyMigrate();
+                const base = { legacy: state.legacy, target: state.target };
+                if (state.kind === 'none') {
+                    return { status: 'none' as const, ...base, stopped: [], moved: [], archived: null, linked: false };
+                }
+                if (state.kind === 'conflict') {
+                    throw new Error(
+                        `旧数据根 ${state.legacy} 和新数据根 ${state.target} 都有 diy2.db —— 两份都像真数据，不替你选。\n` +
+                            '  确认要留哪份：把不要的那份 diy2.db（连同 -wal / -shm）挪走或改名，再跑 diy migrate-home',
+                        { cause: { code: 'home-migrate/conflict' } },
+                    );
+                }
+                if (input['dry-run'] === true) {
+                    return { status: 'ready' as const, ...base, stopped: [], moved: [], archived: null, linked: false };
+                }
+                // 先停本机实例（同 `stop --all` 口径）：迁移会把旧家搬走，不能让活进程还读写它
+                const stopped: number[] = [];
+                for (const rec of await readAppRecords(dir, APP_ID)) {
+                    if (await stopOne(rec.pid)) stopped.push(rec.pid);
+                }
+                const result = await runMigrate();
+                return {
+                    status: 'migrated' as const,
+                    legacy: result.legacy,
+                    target: result.target,
+                    stopped,
+                    moved: result.moved,
+                    archived: result.archived,
+                    linked: result.linked,
+                };
+            },
             web: webHandler(moduleDir),
         },
     };

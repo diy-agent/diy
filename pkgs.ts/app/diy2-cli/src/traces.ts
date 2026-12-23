@@ -18,7 +18,13 @@ import { loadCatalog } from '@diy-agent/model-catalog';
 
 import { describeRequest, inspectTurn, type InspectReport, type RequestDelta } from '@diy-agent/diy2-observability';
 import { readTurnContent, type ContentReport } from '@diy-agent/diy2-observability';
-import { langfuseCredsOf, otlpExportsOf, resolveOtlpAuth, signalEndpointOf } from '@diy-agent/diy2-runtime';
+import {
+    langfuseCredsOf,
+    otlpExportsOf,
+    prodHomeDir,
+    resolveOtlpAuth,
+    signalEndpointOf,
+} from '@diy-agent/diy2-runtime';
 import {
     langfuseModelDefOf,
     listSpool,
@@ -32,7 +38,7 @@ import {
 function homeOf(home: string | undefined): string {
     const explicit = home?.trim();
     if (explicit !== undefined && explicit !== '') return explicit;
-    return join(process.env['HOME'] ?? process.env['USERPROFILE'] ?? '.', '.diy2');
+    return prodHomeDir();
 }
 
 export const tracesApi = RpcSchema.group({
@@ -47,7 +53,7 @@ export const tracesApi = RpcSchema.group({
                 status: RpcSchema.unary({
                     desc: '出口是否开着、推到哪、认证头从哪来、盘上还欠多少批（欠 = 待补发）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                     },
                     output: z.object({
                         home: z.string(),
@@ -71,7 +77,7 @@ export const tracesApi = RpcSchema.group({
                         '看某一轮实际发出去的上下文：每次请求的三段字节、system 分节、逐条消息' +
                         '（有全文时带全文，没有时说清为什么没有）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         turnId: z.string().cliOption({ desc: '轮次 id（turn-xxxx，房间消息里能看到）' }),
                         botId: z
                             .string()
@@ -93,7 +99,7 @@ export const tracesApi = RpcSchema.group({
                         '看某一轮每一步发了什么正文：各段字节与 sha、system 的三段（preamble / help / vars）、' +
                         '相对上一步的变化（只读正文仓索引，不吐全文）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         turnId: z.string().cliOption({ desc: '轮次 id（turn-xxxx，房间消息里能看到）' }),
                         seq: z
                             .number()
@@ -114,7 +120,7 @@ export const tracesApi = RpcSchema.group({
                         home: z
                             .string()
                             .optional()
-                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2；只用来读 logfire.json）' }),
+                            .cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy；只用来读 logfire.json）' }),
                     },
                     output: z.any(),
                 }),
@@ -134,7 +140,7 @@ export const tracesApi = RpcSchema.group({
                 recent: RpcSchema.unary({
                     desc: '从正在跑的实例读内存里最近的 span（不读文件、不等落盘）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         limit: z.number().optional().cliOption({ placeholder: 'n', desc: '最多几条（缺省 20）' }),
                         'trace-id': z.string().optional().cliOption({ placeholder: 'id', desc: '只看某一条 trace' }),
                         'turn-id': z
@@ -153,7 +159,7 @@ export const tracesApi = RpcSchema.group({
                 slow: RpcSchema.unary({
                     desc: '按耗时列出这一轮最慢的几个调用（RPC / 工具 / DB / LLM 混排，带占比）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         'turn-id': z
                             .string()
                             .optional()
@@ -165,7 +171,7 @@ export const tracesApi = RpcSchema.group({
                 'sync-models': RpcSchema.unary({
                     desc: '把 diy 目录里的模型价目（USD/1M tokens）推到 Langfuse（每 token 价自动换算）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         'dry-run': z.boolean().optional().cliOption({ desc: '只算不推：打印会发出去的价目' }),
                     },
                     output: z.any(),
@@ -173,7 +179,7 @@ export const tracesApi = RpcSchema.group({
                 replay: RpcSchema.unary({
                     desc: '把 spool 里的批次按产生顺序补发；成功即删，失败留着下次再试（失败即停）',
                     input: {
-                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy2）' }),
+                        home: z.string().optional().cliOption({ placeholder: 'dir', desc: '数据根（缺省 ~/.diy）' }),
                         endpoint: z
                             .string()
                             .optional()

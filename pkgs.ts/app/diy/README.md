@@ -8,6 +8,7 @@ diy 的**统一命令行 + Electron 薄壳发布形态**：一个 `diy` 命令�
 ```bash
 diy app [options]          # 启动桌面应用（Electron 窗口；壳自己起/复用 diy server 子进程）
 diy web [options]          # 起 web 服务（由 @diy-agent/app-diy2 的 CLI 提供，含 stop/list/port/docs/ops/traces/sessions/usage/runs/service）
+diy migrate-home           # 数据根改名迁移：旧 ~/.diy2 → 新 ~/.diy（停实例 → 归档旧 ~/.diy → 搬数据）
 diy electron [--check]     # 准备 / 检查 Electron 二进制
 diy --version | --help
 ```
@@ -49,8 +50,13 @@ diy --version
 - 首次启动：`bin/diy.mjs` 准备 Electron 二进制（并发探测镜像 + 进度 + sha256，全机共享 store
   `~/Library/Caches/diy/electron` / `~/.cache/diy/electron`）→ 起窗口 → 壳起/复用 diy server 子进程 →
   打开 `http://127.0.0.1:5192`（数据根缺省 `~/.diy`）。
+- 旧版 diy2 升上来（数据根改名 `~/.diy2` → `~/.diy`）：**不用手动搬** ——
+  ① `diy app` / `diy web` 起之前自动侦测：旧 `~/.diy2` 有 `diy2.db`、新 `~/.diy` 没有，且旧家上没有活实例
+  → 自动迁移（旧 `~/.diy` 的 diy1 内容归档到 `~/.diy2/migration/old-diy`，`~/.diy2` 除 `migration/` 外搬进 `~/.diy`）；
+  ② 想显式跑 / 先看计划：`diy migrate-home`（停本机 diy 实例后搬；`--dry-run` 只打印）；
+  ③ 两家都有 `diy2.db`（两份都像真数据）→ 不猜，报错让人先挪走一份；旧家还有活实例 → 提示先退出 / `diy stop --all`。
 - 其他机器：装完直接 `diy app`；数据与模型配置都在 `~/.diy`（`diy2.db` / `sessions` / `model.yaml` /
-  `providers.custom.yaml`），整目录拷过去即可；无桌面环境的机器用 `diy web` 跑服务端。
+  `providers.custom.yaml`），整目录拷过去即可（或直接跑 `diy migrate-home` 接旧 `~/.diy2`）；无桌面环境的机器用 `diy web` 跑服务端。
 - 版本规则（SemVer 2.0.0）：正式版 `x.y.z` 发 `latest`；实验版 `<下一正式版>-next.<n>` 发 `next`
   —— `npm i pkg` 永远拿正式版，`npm i pkg@next` 才拿实验版；`--version` 只改发行物，不动仓内版本。
 

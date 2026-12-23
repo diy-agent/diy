@@ -15,7 +15,7 @@ import { toArgv, type ConfigOverrides } from '@diy-agent/diy2-runtime';
 export const SHELL_USAGE = `用法：diy app [options]
 
 options:
-      --home <dir>   数据根（缺省：生产 ~/.diy2）
+      --home <dir>   数据根（缺省：生产 ~/.diy）
   -p, --port <n>     端口（缺省：生产 5192）
       --name <名字>   实例名
       --web-dir <dir> UI 产物目录（调试用；缺省取 diy2 的 build/prod/web）
@@ -23,7 +23,7 @@ options:
 
 /**
  * 同步从 argv 里取数据根（只用于在任何 await 之前定 userData 路径 —— Chromium 子进程启动早于配置裁决）。
- * 判据：`--home <dir>` 或 `--home=<dir>`；没给 = fallback（生产缺省 `~/.diy2`，由调用方传）。
+ * 判据：`--home <dir>` 或 `--home=<dir>`；没给 = fallback（生产缺省 `~/.diy`，由调用方传）。
  */
 export function earlyHomeOf(argv: readonly string[], fallback: string): string {
     for (let i = 0; i < argv.length; i++) {

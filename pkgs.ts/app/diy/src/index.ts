@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
 import {
+    autoMigrateHome,
     parseEntryOptions,
     probeMine,
     prodHomeDir,
@@ -72,6 +73,11 @@ async function main(): Promise<void> {
 
     // 数据根 / 端口 / 端口记录：走 diy2 自己的配置裁决（与 `diy2 web` 同一份真源）
     const config = await resolveConfig({ moduleDir: import.meta.dirname, mode: 'production', overrides });
+
+    // 数据根改名迁移（diy2 `~/.diy2` → diy `~/.diy`，2026-12-23）：与 `diy web` 同一份自动侦测
+    // （安全才迁；旧家还有活实例 / 两边都有 diy2.db → 只提示，见 @diy-agent/diy2-runtime 的 home-migrate）
+    const migrated = await autoMigrateHome({ home: config.home });
+    for (const note of migrated.notes) log(note);
 
     // 单实例锁按数据根分（lab 与生产各开一个窗口才不互相挡）；userData 已在模块顶层设好
     if (!app.requestSingleInstanceLock()) {
