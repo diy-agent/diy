@@ -110,18 +110,20 @@ diy2 --help             # 命令树。裸 `diy2` 同上 —— **不会**起服�
 不起服务、不开端口）。`bin/diy2` 只做三件事：找到 CLI 产物、清掉继承来的 `DIY2_*`、把 argv
 原样交过去 —— 它自己不解析一个参数。
 
-### 知识库：`diy2 facts`
+### 文档挂载：`diy2 docs`（2026-12-22 批 10，取代旧的 `diy2 facts`）
 
-真源是 `.diy/knowledge/**/*.md`（项目库优先，设备库 `~/.diy2/knowledge` 兜底），**不是**新的数据模型：
+文档树 = 挂载目录（真源是目录里的 `.md`，不是新的数据模型）：上下文 `vars.docs` 里每个挂载根
+一棵树（相对路径 → `{ size, desc }`，desc 只取 frontmatter）。默认只挂项目 `docs`；其余目录写进
+`<项目目录>/.diy/mounts.yaml` 的 `mounts: [path...]`。
 
 ```bash
-diy2 facts brief rule              # 列目录（或文件 rule/dev、前缀 app*）下每条知识的小节 + 首句
-diy2 facts get rule/dev#worktree   # 取一节正文（路径可省 .md，不带 # 就是整篇）
-diy2 facts find worktree,主仓      # 全文检索；多个关键词用逗号 = 全都要命中
-diy2 facts status                  # 条目 / 小节 / 字节数 + 问题清单（项目库与设备级库分列）
+diy2 docs list              # 当前项目的挂载根（path / 目录 / 文档数 / 是否默认）
+diy2 docs add .diy/knowledge # 加一个挂载目录（写 .diy/mounts.yaml）
+diy2 docs remove .diy/knowledge # 删一个自定义挂载目录（默认 docs 删不掉）
 ```
 
-`-j` 对所有命令都是「单行 JSON + `{ok,data}` 包装」；`brief/get/find` 的人类输出是缩进 JSON。
+查文档正文用 `fd` / `rg` / `read`（旧的 `diy2 facts brief|get|find|status` 已退役）。
+`-j` 对所有命令都是「单行 JSON + `{ok,data}` 包装」。
 
 ### 日志：都落在 `<home>/log/`
 

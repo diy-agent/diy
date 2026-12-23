@@ -1,6 +1,6 @@
 ---
-desc: 本地 agent 测试用什么模型
-updated: 2026-10-21
+desc: 本地 agent 测试用什么模型（allowed / default / free / reasoning / truth）
+updated: 2026-12-23
 ---
 
 ## allowed
@@ -22,3 +22,11 @@ free 模型上架/下架频繁，用前必须列 `https://opencode.ai/zen/go/v1/
 ## truth
 
 价目真源 `https://models.dev/api.json`（`opencode-go` 的 cost/limit）
+
+## fallback
+
+mimo-v2.5
+
+## free-candidates
+
+beam-free · longcat-2.5-preview-free（须流式 + 工具都通才算可用）

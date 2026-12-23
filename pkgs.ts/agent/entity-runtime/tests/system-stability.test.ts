@@ -61,6 +61,8 @@ function fixture(): Env {
     writeFileSync(kbFile, '---\ndesc: 工具主题\n---\n\n## cdp\n\n走 CDP\n');
     mkdirSync(join(repo, 'docs', 'plans'), { recursive: true });
     writeFileSync(join(repo, 'docs', 'plans', 'a.md'), '# 甲设计稿\n');
+    // 2026-12-22 批 10：kb 不默认挂 —— 挂上才能进 vars.docs 的文档树
+    writeFileSync(join(repo, '.diy', 'mounts.yaml'), 'mounts:\n  - .diy/knowledge\n');
 
     const skillsRoot = tmp('skills-');
     const skillFile = join(skillsRoot, 'skills', 'demo1', 'SKILL.md');
@@ -197,6 +199,7 @@ const CASES: Case[] = [
         expect: 'demo2',
     },
     {
+        // kb 退化成普通挂载目录（fixture 的 .diy/mounts.yaml 挂了它）：改 desc 走 docs 增量
         name: 'kb',
         mutate: (env) =>
             writeFileSync(
@@ -212,8 +215,8 @@ const CASES: Case[] = [
     },
     {
         name: 'docs',
-        // docs 根下一级的 md 文件就是一个 key（值 = 标题）；目录则值 = 篇数
-        mutate: (env) => writeFileSync(join(env.repo, 'docs', 'guide.md'), '# 乙设计稿\n'),
+        // 默认挂载 docs：新增一篇 md（desc 取 frontmatter）
+        mutate: (env) => writeFileSync(join(env.repo, 'docs', 'guide.md'), '---\ndesc: 乙设计稿\n---\n\n# 乙\n'),
         revert: (env) => rmSync(join(env.repo, 'docs', 'guide.md'), { force: true }),
         expect: '乙设计稿',
     },

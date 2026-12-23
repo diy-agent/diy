@@ -18,7 +18,7 @@ import { CliApp } from '@diy-agent/rpc/cli';
 
 import { findAppRoot } from '../../server/config';
 import { instanceApi, instanceHandlers } from './instance';
-import { factsApi, factsHandlers } from './facts';
+import { docsApi, docsHandlers } from './docs';
 import { runsApi, runsHandlers } from './runs';
 import { sessionsApi, sessionsHandlers } from './sessions';
 import { usageApi, usageHandlers } from './usage';
@@ -55,7 +55,7 @@ const cli = CliApp.inProcess({
     version,
     scopes: [
         { prefix: 'diy2', api: instanceApi, handlers: instanceHandlers({ moduleDir }) },
-        { prefix: 'diy2', api: factsApi, handlers: factsHandlers() },
+        { prefix: 'diy2', api: docsApi, handlers: docsHandlers() },
         { prefix: 'diy2', api: runsApi, handlers: runsHandlers() },
         { prefix: 'diy2', api: usageApi, handlers: usageHandlers() },
         { prefix: 'diy2', api: sessionsApi, handlers: sessionsHandlers() },
@@ -65,12 +65,12 @@ const cli = CliApp.inProcess({
         // 受管外部服务（##63）：不连实例，直接读设备目录 + 收发信号
         { prefix: 'diy2', api: servicesApi, handlers: servicesHandlers() },
     ],
-    // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；其余域保留域层（`diy2 facts brief` / `diy2 sessions prune`），
+    // `instance` 摊平（`diy2 list` / `diy2 web` / `diy2 stop`）；其余域保留域层（`diy2 docs list` / `diy2 sessions prune`），
     // 免得它们与实例命令抢顶层、也免得和将来的域撞名。
     // ⚠️ **新加一个域时这里必须补 `!<域>`**：漏了它就被埋在 `instance` 下面、顶层的
     // `diy2 <域> …` 直接报 Unknown command（`sessions` 2026-12-12 就是这么漏的 ——
     // u258 交付了 `diy2 sessions prune`，但交付时没跑过这个入口）。
-    cliRootPath: ['instance', '!facts', '!runs', '!usage', '!sessions', '!traces', '!ops', '!service'],
+    cliRootPath: ['instance', '!docs', '!runs', '!usage', '!sessions', '!traces', '!ops', '!service'],
     globalOptions,
     cwd: process.cwd(),
 });

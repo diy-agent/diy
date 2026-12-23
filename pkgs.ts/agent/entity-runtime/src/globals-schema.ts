@@ -209,7 +209,7 @@ export const AssembleGlobalsSchema = z.object({
      *
      * 为什么给**已解析值**而不是变体列表：让 agent 读到 `18888` 却不知道自己在哪个
      * 环境，就会把 production 的端口当成 lab 的。故条目带 `resolvedBy` / `variants`，
-     * 由它自己判断要不要追问（`diy2 facts get <路径>#<小节>`）。
+     * 由它自己判断要不要追问（`rg <关键词> .diy/knowledge` / `read <路径>`）。
      *
      * 为什么 claim 作 map 的 key 而不是数组里的 id 字段：`id` 可派生（= `subject#aspect`），
      * 数组形式每个元素都要重复一遍 subject 与 aspect，且引用起来要遍历。
@@ -232,11 +232,11 @@ export const AssembleGlobalsSchema = z.object({
                 .describe('设备级库（`~/.diy2/knowledge/`）的已解析值；同名 claim 时项目库优先'),
             project: z.record(z.string(), FactsCellSchema).optional().describe('项目级库的已解析值（跨任务共享）'),
             text: z.string().optional().describe('仅 `md-list` 算法：整份投影的 markdown 表（此时 task/project 缺席）'),
-            omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `diy2 facts status` 看还有哪些'),
+            omitted: z.number().describe('因预算被裁掉的条目数；>0 时用 `fd .diy/knowledge -e md` 看还有哪些'),
             omittedClaims: z
                 .array(z.string())
                 .optional()
-                .describe('被裁掉的 claim 采样（≤5 个）；用 `diy2 facts get <路径>#<小节>` 取回全文'),
+                .describe('被裁掉的 claim 采样（≤5 个）；用 `read <路径>` / `rg` 取回全文'),
             overhead: z
                 .number()
                 .optional()
@@ -255,44 +255,28 @@ export const AssembleGlobalsSchema = z.object({
         .optional()
         .describe('事实库投影（没有库时缺席）'),
     /**
-     * **知识库索引**（##404）：知识库里**有什么**，正文不进上下文。
+     * **文档挂载树**（2026-12-22 批 10）：`vars.docs` = 挂载根 path → 该目录的 md 元数据。
      *
-     * 为什么必须有这一段：AGENTS.md 链占 system 81%（28.3 KB）且全量常驻，其中一大半是
-     * 「不查也行、查了才用得上」的说明性内容（三方源码位置、术语表、异常三档判据…）。
-     * 把那些迁进知识库、链上只留指针后，agent 仍要知道**有库、库里有什么**才谈得上"按需查"
-     * —— 这一段就是那个索引，也是迁移的**前提**（先给索引、再删正文，否则能力直接丢失）。
+     * 形状：`{ "<挂载根 path>": { "<相对路径>": { size, desc } } }`
+     *   · 顶层 key = 挂载根 path（配置 `.diy/mounts.yaml` 里写的原样；默认挂项目 `docs`）
+     *   · 只收 `.md`；递归全量平铺；`desc` 只取 frontmatter（截 60 字），没有就空串
+     *   · 以后要挂别的扩展内容也是「加一个挂载目录 → 一棵文档树」，不再有专用索引
      *
-     * 真源是 `.diy/knowledge/` 下的 md **文件树**（2026-11-07 `63a5a0dc` 换的：
-     * 861 次写入 / 20 次读取 ⇒ 放弃 yaml 事实库，改为模型本来就会用的 md 文件）。
-     * 形状：**路径 → 一句说明** 的 map（2026-12-16 用户裁：目录即 key，每项一个动态单元）。
-     * 字节量只随目录/文件数增长（≈ 1.5 KB），要内容就按路径 `diy2 facts brief` / `read`。
-     *
-     * ⚠ 形状必须与 `context-providers.ts` 的 `kbProvider` 一致（##519 事故：那边换成 md 真源后，
-     * 这里仍是 `{claims, entries:[{subject,claims,ns}]}`，项目库一有数据 `assembleFromProviders`
-     * 的 `parse` 就炸，整轮 LLM 请求起不来 —— 回归用例 `tests/core/kb-provider-schema.test.ts`）。
-     */
-    kb: z
-        .record(
-            z.string().describe('相对知识库根的路径；折叠目录以 `/` 结尾（如 `app/`），单文件如 `level/level.md`'),
-            z.string().describe('这个目录 / 文件讲什么（目录项含文件数、可查名与 `brief <目录>` 去路）'),
-        )
-        .optional()
-        .describe('知识库索引（路径 → 说明；目录即 key；没有库时缺席）'),
-    /**
-     * **仓库文档索引**（2026-12-16 用户裁）：`docs` 根下的**一级目录 / 根 md 文件** → 篇数 / 标题。
-     *
-     * 为什么不再逐篇列 `docs/plans` 的文件（旧形，12.5 KB）：① 只扫 `docs/plans`，docs 根下
-     * 别的目录根本看不见；② 篇数随开发线性涨。现在目录就是 key，逐篇去看用 `fd` / `read`。
-     *
-     * 缺席（`undefined`）= 这个仓库没有可索引的文档 ⇒ 与未接入前逐字不变。
+     * 缺席（`undefined`）= 一个挂载根都算不出（默认 `docs` 不存在且没配自定义挂载）。
      */
     docs: z
         .record(
-            z.string().describe('docs/ 下的一级目录名（如 `plans`）或根上的 md 文件名'),
-            z.string().describe('目录 →「N 篇（最新 YY-MM-DD）」；文件 → 标题（首个 `#` 行）'),
+            z.string().describe('挂载根 path（配置里写的原样，如 `docs` / `.diy/knowledge`）'),
+            z.record(
+                z.string().describe('相对挂载根的 md 路径（posix，如 `plans/x.md`）'),
+                z.object({
+                    size: z.number().describe('字节数'),
+                    desc: z.string().describe('frontmatter 的 desc（截 60 字）；没有就是空串'),
+                }),
+            ),
         )
         .optional()
-        .describe('仓库文档索引：docs 根下的一级目录 / 文件（逐篇去看就 `fd docs/<目录>` / `read`）'),
+        .describe('文档挂载树：挂载根 path →（md 相对路径 → { size, desc }）'),
     journal: z
         .object({
             entries: z

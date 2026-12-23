@@ -68,6 +68,26 @@ export {
 } from './bot-runtime';
 
 export { createChatContext, dirsOfChat, skillCatalogOf } from './system-context';
+export {
+    addDocMount,
+    DEFAULT_DOC_MOUNT,
+    DOC_MOUNTS_FILE,
+    docMountInfos,
+    docMountsConfigPath,
+    docMountsOf,
+    docsMountsProvider,
+    docsMountsValue,
+    docTreeOf,
+    readDocMountPaths,
+    removeDocMount,
+    resolveDocMountPath,
+    writeDocMountPaths,
+    type DocMeta,
+    type DocMount,
+    type DocMountInfo,
+    type DocTree,
+    type DocsMountsValue,
+} from './docs-mounts';
 export { AskGate } from './ask';
 export { toolReminder, type RemindMode } from './requirements-remind';
 export { skillLookupOf, type SkillLookup } from './skill-lookup';

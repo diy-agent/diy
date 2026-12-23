@@ -11,9 +11,8 @@
 // 三条判据（与 diy-app / bot 同口径）：
 //   · 链从 cwd 爬到 `$HOME`（不进 `/`、不进 `/Users`）；外层在前、最深处最特化
 //   · `<home>/AGENTS.md`（应用级）在链首；home 不传 = 没有应用级规范
-//   · 知识库只投索引（路径 + desc + 节数），正文按需 `diy2 facts get`
+//   · 文档只投索引（挂载目录树：path + size + desc），正文按需 `read` / `rg`
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
@@ -30,9 +29,8 @@ import {
     type MountLayer,
     type PresentationStrategy,
 } from '@diy-agent/context';
-import { foldKbIndex, deviceKbRoot, KB_INDEX_FOLD_MIN_GROUP, kbRootOf, sameKbRoot, scanKb } from '@diy-agent/kb';
 import { createSkillCatalog, skillRoots, type SkillCatalog } from '@diy-agent/skills';
-import { localISOString, localTimeText } from '@diy-agent/time';
+import { localTimeText } from '@diy-agent/time';
 import { guardProvider } from '@diy-agent/tools';
 
 import type { ApiHelpItem } from '@diy-agent/code-runtime';
@@ -42,6 +40,7 @@ import { AssembleGlobalsSchema } from './globals-schema';
 import type { SelfValue } from '@diy-agent/agent';
 import { batchesContextValue, requirementsSummaryValue, type RequirementsContextSource } from '@diy-agent/work';
 import { watchedValue } from './watch-cache';
+import { docsMountsProvider } from './docs-mounts';
 
 /** 房间上下文需要的 spec 形状（只读；与 `Chat` 结构兼容） */
 export interface ChatContextSpec {
@@ -66,12 +65,6 @@ export interface ChatContextOptions {
     readonly cwd: string;
     /** 应用数据根（diy2 = 实例 home）：应用级 AGENTS.md 从这里取 */
     readonly home?: string;
-    /**
-     * 设备根（diy2 = 生产 home `~/.diy2`）：设备级知识库 `<设备根>/knowledge`。
-     * 不传 = 不读设备库（测试 / 无 app 宿主）。与 `home` 分开是硬要求：lab 实例的 home
-     * 是 `run/diy2/lab`，但设备库仍住生产根 —— 两个概念一混，设备库就跟着实例根漂。
-     */
-    readonly deviceHome?: string;
     /** 全局 skills 根；缺省 `~/.agents`（测试可指向临时目录） */
     readonly skillsRoot?: string;
     /** 重启恢复：上次落盘的变量树快照（user 增量比较的 cursor） */
@@ -131,51 +124,6 @@ export interface ChatContextOptions {
     readonly loop?: () => { readonly mode: 'normal' | 'loop'; readonly enabled: boolean } | undefined;
 }
 
-/** 知识库索引（项目优先、设备兜底；形状与 `AssembleGlobalsSchema.kb` 一致） */
-function kbProvider(cwd: string, deviceHome: string | undefined): ContextProvider {
-    // 设备根**显式给**（生产 = 实例 home 本身，lab 指生产根）；不给就不读设备库（测试 / 无 app 宿主）。
-    // 不能读 `DIY_HOME`：在 diy2 里它表示实例数据根，读它会把设备库算成 `<实例根>/knowledge`。
-    const global = deviceKbRoot(deviceHome, homedir());
-    const project = kbRootOf(cwd);
-    const roots: { dir: string; scope: 'project' | 'global' }[] = [];
-    // 比较 realpath：`~/.diy/knowledge` 是设备库的兼容 symlink，按字符串比会把它当**另一个项目库**，
-    // 于是设备条目被标成 project（项目库优先一合并，设备库就真看不见了）。
-    if (!sameKbRoot(project, global)) roots.push({ dir: project, scope: 'project' });
-    if (deviceHome !== undefined) roots.push({ dir: global, scope: 'global' });
-
-    const compute = (): Record<string, string> | undefined => {
-        const byPath = new Map<string, { path: string; desc: string; sections: number; scope: 'project' | 'global' }>();
-        for (const root of roots) {
-            for (const entry of scanKb(root.dir).entries) {
-                if (root.scope === 'global' && byPath.has(entry.path)) continue;
-                byPath.set(entry.path, {
-                    path: entry.path,
-                    // 索引只要「这个文件讲什么」；完整 desc 用 `diy2 facts brief` 取
-                    desc: entry.desc.length <= 80 ? entry.desc : `${entry.desc.slice(0, 79)}…`,
-                    sections: entry.sections,
-                    scope: root.scope,
-                });
-            }
-        }
-        // 按目录折叠（##404 减负）：每轮固定前缀按文件平铺会随迁移线性涨，折叠只损失「逐文件 desc」。
-        // `showNames: 3` = 目录级 + 前 3 个文件名：只给「N 个文件」时 `app/tool.md` 这类标题
-        // 根本不出现在 system 里，bot 不知道它存在就不会去 `diy2 facts brief app`（实测代价：
-        // 「UI 类改动的打法」一条都没被用过）。3 个名字≈20 字节，比全列省、比零个有用。
-        const entries = foldKbIndex([...byPath.values()], { minGroup: KB_INDEX_FOLD_MIN_GROUP, showNames: 3 });
-        if (entries.length === 0) return undefined;
-        // map：目录/文件路径即 key（2026-12-16 用户裁）—— 新增一个目录就多一个 key、一个单元。
-        return Object.fromEntries(entries.map((entry) => [entry.path, entry.desc]));
-    };
-
-    const cached = watchedValue(
-        `kb:${roots.map((root) => `${root.scope}:${root.dir}`).join('|')}`,
-        roots.map((root) => root.dir),
-        compute,
-        { recursive: true },
-    );
-    return { key: 'kb', provide: () => cached() };
-}
-
 /** 从 cwd 到 `$HOME`（含）的目录；cwd 不在 home 下时只取自己 */
 function ancestorDirs(from: string): string[] {
     const out: string[] = [];
@@ -190,100 +138,6 @@ function ancestorDirs(from: string): string[] {
         at = parent;
     }
     return out;
-}
-
-/** 递归收集 `*.md`（跳过 `.` 开头的目录；`depth` 限制层数） */
-function mdFiles(dir: string, depth: number): string[] {
-    const out: string[] = [];
-    const walk = (at: string, left: number): void => {
-        let names: string[];
-        try {
-            names = readdirSync(at);
-        } catch {
-            return;
-        }
-        for (const name of names) {
-            if (name.startsWith('.')) continue;
-            const full = join(at, name);
-            let stat;
-            try {
-                stat = statSync(full);
-            } catch {
-                continue;
-            }
-            if (stat.isDirectory()) {
-                if (left > 0) walk(full, left - 1);
-                continue;
-            }
-            if (name.endsWith('.md')) out.push(full);
-        }
-    };
-    walk(dir, depth);
-    return out;
-}
-
-/** 文档标题：首个 `# ` 行；没有就用文件名 */
-function titleOf(file: string): string {
-    try {
-        const text = readFileSync(file, 'utf-8');
-        const match = /^#\s+(.+)$/m.exec(text);
-        if (match !== null) return match[1]!.trim();
-    } catch {
-        /* 读不到就用文件名 */
-    }
-    return file.split('/').pop()?.replace(/\.md$/, '') ?? file;
-}
-
-/**
- * 仓库文档索引：**docs 根下的一级目录 / 文件**（2026-12-16 用户裁）。
- *
- * 为什么不再只列 `docs/plans` 下的逐篇文件：
- *   · 原来只扫 `docs/plans`，docs 根下别的目录（standards / research / …）根本看不见；
- *   · 143 篇 plan 逐条摊进 system 有 12.5 KB，且每篇加一条就线性涨。
- * 现在：`docs` 下一个一级目录 / 根 md 文件 = 一个 key（值 = 篇数与最新 / 标题）——
- * 目录就是 key，新增一个目录就多一个单元；逐篇去看用 `fd docs/<目录>` / `read`。
- */
-function docsProvider(cwd: string): ContextProvider {
-    const docs = join(cwd, 'docs');
-    const compute = (): Record<string, string> | undefined => {
-        let names: string[];
-        try {
-            names = readdirSync(docs);
-        } catch {
-            return undefined;
-        }
-        const out: Record<string, string> = {};
-        for (const name of names.sort()) {
-            if (name.startsWith('.')) continue;
-            const full = join(docs, name);
-            let stat;
-            try {
-                stat = statSync(full);
-            } catch {
-                continue;
-            }
-            if (stat.isDirectory()) {
-                const files = mdFiles(full, Number.POSITIVE_INFINITY);
-                if (files.length === 0) continue;
-                let newest = '';
-                for (const file of files) {
-                    try {
-                        const key = localISOString(new Date(statSync(file).mtimeMs)).slice(2, 10);
-                        if (key > newest) newest = key;
-                    } catch {
-                        /* 读不到就跳过 */
-                    }
-                }
-                out[name] = `${String(files.length)} 篇${newest === '' ? '' : `（最新 ${newest}）`}`;
-            } else if (name.endsWith('.md')) {
-                out[name] = titleOf(full);
-            }
-        }
-        return Object.keys(out).length === 0 ? undefined : out;
-    };
-
-    const cached = watchedValue(`docs:${cwd}`, [docs], compute, { recursive: true });
-    return { key: 'docs', provide: () => cached() };
 }
 
 /** 任务日志（append-only）：宿主给取数函数；空 = 整节缺席 */
@@ -553,7 +407,7 @@ function historyProvider(): ContextProvider {
     return { key: 'history', provide: () => HISTORY_GUIDE };
 }
 
-/** 房间 provider 集：diy / cwd / identity / chain / skills / kb / task（task 仅 task 房间） */
+/** 房间 provider 集：diy / cwd / identity / chain / skills / docs / task（task 仅 task 房间） */
 function chatProviders(opts: ChatContextOptions): ContextProvider[] {
     const appHome = opts.home ?? join(opts.cwd, '__no_app__');
     const skillsRoot = opts.skillsRoot ?? join(homedir(), '.agents');
@@ -616,8 +470,8 @@ function chatProviders(opts: ChatContextOptions): ContextProvider[] {
         // 模版节 guard（2026-12-16，u28）：正文在 `@diy-agent/tools` 的 system-sections
         // （依赖倒置：provider 放对应包，这里只挂 key）。rules 已按 u21 分流（细则进 ~/AGENTS.md）
         guardProvider(),
-        kbProvider(opts.cwd, opts.deviceHome),
-        docsProvider(opts.cwd),
+        // 通用文档挂载（2026-12-22 批 10）：`vars.docs` = 挂载根 path → 文档树（默认挂项目 docs）
+        docsMountsProvider(opts.dirs?.project ?? opts.cwd),
         apiProvider(opts.apiHelp),
         historyProvider(),
         chatProvider(opts),
@@ -650,9 +504,9 @@ function isPlainRecord(v: unknown): v is Record<string, unknown> {
  *
  * 为什么这些节要从静态名单里摘掉（2026-12-13，`#18`）：整段一个单元时，改一个文件
  * 就要把整节（本机链约 5 KB / skills 5 KB）重发一遍；按 key 切之后只发那一条。
- * 2026-12-16 用户裁：skills / kb / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
+ * 2026-12-16 用户裁：skills / docs 也改成「名字 / 路径即 key」的 map，同一套单元。
  */
-const MAP_SECTIONS = ['agent_md_chain', 'skills', 'kb', 'docs', 'api', 'batches', 'mounts'] as const;
+const MAP_SECTIONS = ['agent_md_chain', 'skills', 'docs', 'api', 'batches', 'mounts'] as const;
 
 function chatRequirementsOf(globals: Record<string, unknown>): ContextPath[] {
     const dynamic = new Set<string>(MAP_SECTIONS);
@@ -682,12 +536,11 @@ export function createChatContext(opts: ChatContextOptions): ContextSession {
 }
 
 /** 兼容入口（#503 的测试与旧调用点）：只按 cwd/home 组装一次 system，不带任务 */
-export function buildChatSystemContext(opts: { cwd: string; home?: string; deviceHome?: string }): string {
+export function buildChatSystemContext(opts: { cwd: string; home?: string }): string {
     const session = createChatContext({
         spec: { id: '', type: 'project', data: {} },
         cwd: opts.cwd,
         ...(opts.home === undefined ? {} : { home: opts.home }),
-        ...(opts.deviceHome === undefined ? {} : { deviceHome: opts.deviceHome }),
     });
     return session.open().system;
 }

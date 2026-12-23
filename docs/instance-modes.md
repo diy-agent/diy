@@ -25,7 +25,7 @@
 
 ## 三、起停权限与数据根保护
 
-- `test` / `lab` 由 agent 自由起停；**生产实例（`~/.diy2`）不动**：不杀、不重启、不改数据根，重启留给用户。判据见 `diy2 facts get rule/dev#instance-lifecycle`。
+- `test` / `lab` 由 agent 自由起停；**生产实例（`~/.diy2`）不动**：不杀、不重启、不改数据根，重启留给用户。判据见 `.diy/knowledge/rule/dev.md` 的 instance-lifecycle 一节。
 - 数据根只认显式值：别把 `~/.diy2` 传给 lab，也不要把 lab 数据根当生产。
 
 ## 四、seed 与真配置

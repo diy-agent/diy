@@ -64,9 +64,9 @@
 3. **无旧命令词**：非历史行里不许出现 `./diy.sh` 或旧 `diy <子命令>`（facts/kb/journal/task/agent/…）—— `diy` 客户端已删（#73）。**历史档案**头部明写「历史」或该行明说「旧/已删/不再」的放行。
 
 **为什么**：`diy` 客户端 / diy-app / 多个包已清理，kb 里整片条目还以旧命令、旧路径为「现行」——引用悬空与旧命令会直接误导后来者（本轮清掉 25 篇 + 90 多处旧引用）。
-`diy2 facts status` 只查结构（条数/字节/重叠），不查这些；所以另设本条。
+结构（INDEX 对齐 / 出处悬空）与旧命令词都在本脚本里查。
 
-**正例**：`diy2 facts brief rule`；旧命名只在历史档案里出现。
+**正例**：`fd .diy/knowledge -e md` / `read .diy/knowledge/rule/rule.md`；旧命名只在历史档案里出现。
 **反例**：kb 正文写 `./diy.sh create …`（客户端已删）；删掉条目后不重生成 `INDEX.md`；「（见 pkgs.ts/foo.ts:10）」而文件已改。
 
 **怎么查**：`node scripts/check-kb.mjs`（`--list` 逐条列违规；`--root ~/.diy2/knowledge` 可手动查设备库）。

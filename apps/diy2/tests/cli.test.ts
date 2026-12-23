@@ -8,7 +8,6 @@ import { z } from 'zod';
 import '@diy-agent/rpc';
 import { CliApp } from '@diy-agent/rpc/cli';
 
-import { factsApi } from '../src/cli/facts';
 import { instanceApi } from '../src/cli/instance';
 
 const ROW = {
@@ -35,36 +34,13 @@ const handlers = {
     },
 };
 
-const facts = {
-    facts: {
-        brief: () => ({
-            items: [
-                {
-                    path: 'rule/dev.md',
-                    scope: 'project',
-                    sections: [{ section: 'worktree', first: '先开 worktree。' }],
-                },
-            ],
-        }),
-        get: () => ({ path: 'rule/dev.md', section: 'worktree', body: '先开 worktree。', scope: 'project' }),
-        find: () => ({ hits: [] }),
-        status: () => ({
-            project: { root: '/r/.diy/knowledge', exists: true, entries: 1, sections: 1, bytes: 10, problems: [] },
-            global: { root: '/h/knowledge', exists: false, entries: 0, sections: 0, bytes: 0, problems: [] },
-        }),
-    },
-};
-
 function makeCli() {
     return CliApp.inProcess({
         name: 'diy2',
         version: '0.0.1',
-        scopes: [
-            { prefix: 'diy2', api: instanceApi, handlers },
-            { prefix: 'diy2', api: factsApi, handlers: facts },
-        ],
-        // instance 摊平；facts 保留域层（diy2 facts brief）
-        cliRootPath: ['instance', '!facts'],
+        scopes: [{ prefix: 'diy2', api: instanceApi, handlers }],
+        // instance 摊平到顶层（list / stop / port / home / web）
+        cliRootPath: ['instance'],
         globalOptions: z.object({
             json: z.boolean().default(false).cliOption({ short: 'j', desc: '以 JSON 输出' }),
         }),
@@ -72,14 +48,13 @@ function makeCli() {
 }
 
 describe('diy2 CLI（@diy-agent/rpc/cli + mem）', () => {
-    it('instance 域摊平到顶层：list / stop / port / home / web；facts 保留域层', async () => {
+    it('instance 域摊平到顶层：list / stop / port / home / web', async () => {
         const result = await makeCli().run(['--help']);
         expect(result.code).toBe(0);
         const text = result.out.join('\n');
         for (const name of ['list', 'stop', 'port', 'home', 'web']) expect(text).toContain(name);
-        // instance 的域层名不该出现在命令里；facts 是显式保留的域
+        // instance 的域层名不该出现在命令里
         expect(text).not.toContain('diy2 instance');
-        expect(text).toContain('facts');
     });
 
     it('list --json 走 {ok,data} 包装', async () => {
@@ -105,17 +80,8 @@ describe('diy2 CLI（@diy-agent/rpc/cli + mem）', () => {
         expect(result.code).toBe(2);
     });
 
-    it('facts brief：命令在域层下（diy2 facts brief rule）', async () => {
-        const result = await makeCli().run(['facts', 'brief', 'rule', '-j']);
-        expect(result.code).toBe(0);
-        expect(JSON.parse(result.out.join('\n'))).toMatchObject({
-            ok: true,
-            data: { items: [{ path: 'rule/dev.md', scope: 'project' }] },
-        });
-    });
-
-    it('facts get：缺参数 → usage error（退出码 2）', async () => {
-        const result = await makeCli().run(['facts', 'get']);
+    it('facts 已退役（2026-12-22 批 10）：`diy2 facts brief rule` 是未知命令（退出码 2）', async () => {
+        const result = await makeCli().run(['facts', 'brief', 'rule']);
         expect(result.code).toBe(2);
     });
 });

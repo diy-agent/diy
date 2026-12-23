@@ -45,6 +45,15 @@ import type {
 export type { Bot, BotRow, JobRunRow };
 export type { BotOutcome } from '@diy-agent/protocol';
 
+/** 项目文档挂载的一根（`docs.*` 的项；与服务端 `DocMountInfo` 同形） */
+export interface DocMountInfo {
+    readonly path: string;
+    readonly dir: string;
+    readonly isDefault: boolean;
+    readonly exists: boolean;
+    readonly files: number;
+}
+
 import { StreamHub } from './hub';
 
 export interface RpcChatClientOptions {
@@ -592,6 +601,19 @@ export class RpcChatClient implements ChatClient {
             modes: LoopModeView[];
         }> => this.call('loopModes.save', input),
         remove: (id: string): Promise<{ modes: LoopModeView[] }> => this.call('loopModes.remove', { id }),
+    };
+
+    /** 项目文档挂载（项目页「文档挂载」）：真源 = `<项目目录>/.diy/mounts.yaml` */
+    readonly docs = {
+        list: (projectId: string): Promise<{ mounts: DocMountInfo[] }> => this.call('docs.list', { projectId }),
+        add: (
+            projectId: string,
+            path: string,
+        ): Promise<{ added: boolean; mounts: DocMountInfo[] }> => this.call('docs.add', { projectId, path }),
+        remove: (
+            projectId: string,
+            path: string,
+        ): Promise<{ removed: boolean; mounts: DocMountInfo[] }> => this.call('docs.remove', { projectId, path }),
     };
 
     readonly models = {

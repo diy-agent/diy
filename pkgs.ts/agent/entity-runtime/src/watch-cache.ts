@@ -73,6 +73,16 @@ export function watchedValue<T>(
     };
 }
 
+/** 只丢 key 以这个前缀开头的那些（挂载根变了 → 旧 watcher 得换到新根上） */
+export function dropWatchCache(prefix: string): void {
+    for (const [key, entry] of [...cache.entries()]) {
+        if (!key.startsWith(prefix)) continue;
+        if (entry.timer !== undefined) clearTimeout(entry.timer);
+        for (const watcher of entry.watchers) watcher.close();
+        cache.delete(key);
+    }
+}
+
 /** 测试 / 诊断：关掉全部 watcher 并清缓存 */
 export function clearWatchCache(): void {
     for (const entry of cache.values()) {

@@ -513,7 +513,6 @@ export async function createMigrateModeApp(opts: {
                 cwd: migrateCwd,
                 home: migrateAppHome,
                 skillsRoot,
-                ...(opts.config.deviceHome === undefined ? {} : { deviceHome: opts.config.deviceHome }),
                 ...(opts.config.repoRoot === undefined || opts.config.repoRoot === null
                     ? {}
                     : { dirs: { project: opts.config.repoRoot } }),

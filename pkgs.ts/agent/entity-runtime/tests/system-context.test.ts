@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +8,7 @@ import { load } from 'js-yaml';
 import { instructionsOf, OUTPUT_CONVENTIONS } from '@diy-agent/agent';
 import type { BatchFacts, RequirementFacts } from '@diy-agent/work';
 import { buildChatSystemContext, createChatContext, dirsOfChat } from '../src/system-context';
+import { writeDocMountPaths } from '../src/docs-mounts';
 import { clearWatchCache } from '../src/watch-cache';
 
 const dirs: string[] = [];
@@ -45,7 +46,7 @@ function seedKb(repo: string, rel: string, desc: string, sections: Array<[string
 }
 
 describe('buildChatSystemContext', () => {
-    it('AGENTS.md 链 + 知识库索引都在（索引是 路径 → 说明 的 map）', async () => {
+    it('AGENTS.md 链在 vars 里；kb 不默认挂（没配 .diy/mounts.yaml 就看不见）', async () => {
         const repo = tmp();
         seedAgents(repo, '仓库规则：改代码先开 worktree。');
         seedKb(repo, 'rule/dev.md', '开发规则', [['worktree', 'KB_BODY_ONLY']]);
@@ -53,10 +54,8 @@ describe('buildChatSystemContext', () => {
         const text = buildChatSystemContext({ cwd: repo });
         expect(text).toContain('仓库规则：改代码先开 worktree。');
         expect(text).toContain('agent_md_chain:');
-        // 路径即 key（map）
-        expect(text).toContain('rule/dev.md:');
-        expect(text).toContain('开发规则');
-        // 索引不投正文
+        // 2026-12-22 批 10：kb 不再有专用索引 —— 没挂就不出现
+        expect(varsOf(text)).not.toContain('.diy/knowledge');
         expect(text).not.toContain('KB_BODY_ONLY');
     });
 
@@ -88,57 +87,6 @@ describe('buildChatSystemContext', () => {
         }).open().system;
         expect(renamed).toContain('chat.create');
         expect(renamed).not.toContain('tasks.create');
-    });
-
-    it('没有 deviceHome 时不读设备级库（不出现 scope=global）', async () => {
-        const repo = tmp();
-        seedKb(repo, 'rule/dev.md', '开发规则', [['a', 'x']]);
-        const text = buildChatSystemContext({ cwd: repo });
-        expect(text).toContain('rule/dev.md:');
-    });
-
-    it('deviceHome 给了就读设备库，且 `DIY_HOME` 完全不参与', async () => {
-        const repo = tmp();
-        seedKb(repo, 'rule/dev.md', '开发规则', [['a', 'x']]);
-        // 设备库：`<deviceHome>/knowledge`（seedKb 写的是 `<根>/.diy/knowledge`）
-        const deviceRoot = tmp();
-        seedKb(deviceRoot, 'tool/tool.md', '工具偏好（设备级）', [['cdp', 'CDP 走 playwright-cli attach']]);
-        const saved = process.env['DIY_HOME'];
-        // 脏值：diy2 实例里 `DIY_HOME` = 实例数据根（实测 `~/.diy/diy2`），旧实现拿它算设备根
-        process.env['DIY_HOME'] = join(tmp(), 'instance-home');
-        try {
-            const text = buildChatSystemContext({ cwd: repo, deviceHome: join(deviceRoot, '.diy') });
-            expect(text).toContain('tool/tool.md:');
-            expect(text).toContain('工具偏好（设备级）');
-        } finally {
-            if (saved === undefined) delete process.env['DIY_HOME'];
-            else process.env['DIY_HOME'] = saved;
-        }
-    });
-
-    it('折叠索引保留前几个文件名：目录里有什么看得见（不再只剩「N 个文件」）', async () => {
-        const repo = tmp();
-        seedKb(repo, 'app/alpha.md', 'A', [['a', 'x']]);
-        seedKb(repo, 'app/beta.md', 'B', [['b', 'x']]);
-        seedKb(repo, 'app/gamma.md', 'C', [['c', 'x']]);
-        const text = buildChatSystemContext({ cwd: repo });
-        expect(text).toContain('app/:');
-        expect(text).toContain('alpha');
-    });
-
-    it('cwd 下的 `.diy/knowledge` 是设备库的 symlink 时，只算一份（scope=global）', async () => {
-        const base = tmp();
-        const kbReal = join(base, 'devhome', 'knowledge');
-        mkdirSync(join(kbReal, 'tool'), { recursive: true });
-        writeFileSync(join(kbReal, 'tool', 'tool.md'), '---\ndesc: 设备工具\n---\n\n## cdp\n\n走 CDP\n');
-        const cwd = join(base, 'home');
-        mkdirSync(join(cwd, '.diy'), { recursive: true });
-        // 家目录下的兼容 symlink：`~/.diy/knowledge` → 设备库（2026-11-26 迁移后就是这么留的）
-        symlinkSync(kbReal, join(cwd, '.diy', 'knowledge'));
-
-        const text = buildChatSystemContext({ cwd, deviceHome: join(base, 'devhome') });
-        // 同一份文件只算一条（symlink 不会被当成另一个项目库重复列）
-        expect(varsOf(text).match(/tool\/tool\.md/g)?.length).toBe(1);
     });
 
     it('空目录：没有链/知识库，但 diy / cwd 仍在信封里', async () => {
@@ -266,22 +214,50 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(varsOf(ctx.open().system)).not.toContain('  task:');
     });
 
-    it('docs 索引：docs 根下一级目录 / 根 md 文件各占一个 key（不只 plans）', async () => {
+    it('docs 挂载树：默认挂项目 docs，递归平铺 md（path → { size, desc }）', async () => {
         const repo = tmp();
         mkdirSync(join(repo, 'docs', 'plans'), { recursive: true });
-        writeFileSync(join(repo, 'docs', 'plans', 'a.md'), '# A');
-        mkdirSync(join(repo, 'docs', 'standards'), { recursive: true });
-        writeFileSync(join(repo, 'docs', 'standards', 's1.md'), '# S1');
-        writeFileSync(join(repo, 'docs', 'agents.md'), '# 协作文档');
+        writeFileSync(join(repo, 'docs', 'plans', 'a.md'), '---\ndesc: 甲设计稿\n---\n\n# A\n');
+        writeFileSync(join(repo, 'docs', 'testing.md'), '# 测试\n');
+        writeFileSync(join(repo, 'docs', 'notes.txt'), '不是 md，不收\n');
         const text = buildChatSystemContext({ cwd: repo });
-        expect(text).toContain('docs:');
-        expect(text).toContain('plans:');
-        expect(text).toContain('standards:');
-        expect(text).toContain('agents.md:');
-        expect(text).toContain('1 篇');
-        expect(text).toContain('协作文档');
-        // 逐篇文件不再进 system（篇数多大就多大，逐篇用 fd / read 去看）
-        expect(varsOf(text)).not.toContain('a.md');
+        const vars = load(varsOf(text).replace(/^\s*\n/, '')) as {
+            vars: { docs?: Record<string, Record<string, { size: number; desc: string }>> };
+        };
+        const tree = vars.vars.docs?.['docs'];
+        expect(tree).toBeDefined();
+        // 递归平铺（含子目录）、只收 .md
+        expect(Object.keys(tree ?? {}).sort()).toEqual(['plans/a.md', 'testing.md']);
+        // desc 只取 frontmatter：没有就空串
+        expect(tree?.['plans/a.md']?.desc).toBe('甲设计稿');
+        expect(tree?.['testing.md']?.desc).toBe('');
+        // size = 字节数
+        expect(tree?.['plans/a.md']?.size).toBeGreaterThan(0);
+        // 正文不进 system
+        expect(text).not.toContain('# A');
+    });
+
+    it('挂载配置：.diy/mounts.yaml 里的目录进 docs 树（kb 也就是普通挂载目录）', async () => {
+        const repo = tmp();
+        seedKb(repo, 'rule/dev.md', '开发规则', [['worktree', 'KB_BODY_ONLY']]);
+        // 没配 → kb 不挂
+        expect(varsOf(buildChatSystemContext({ cwd: repo }))).not.toContain('.diy/knowledge');
+        writeDocMountPaths(repo, ['.diy/knowledge']);
+        // 不调 clearWatchCache：挂载签名变了 → provider 自己丢旧缓存 / 换 watcher（批 10 自审补）
+        const text = buildChatSystemContext({ cwd: repo });
+        const vars = load(varsOf(text).replace(/^\s*\n/, '')) as {
+            vars: { docs?: Record<string, Record<string, { size: number; desc: string }>> };
+        };
+        expect(vars.vars.docs?.['.diy/knowledge']?.['rule/dev.md']?.desc).toBe('开发规则');
+        expect(text).not.toContain('KB_BODY_ONLY');
+    });
+
+    it('挂载根 key 用配置里的 path 原样；目录不存在 / 没 md 的挂载不出现', async () => {
+        const repo = tmp();
+        writeDocMountPaths(repo, ['missing-dir', '../nowhere']);
+        const text = buildChatSystemContext({ cwd: repo });
+        // 默认 docs 不存在 + 自定义目录不存在 → 整节缺席
+        expect(varsOf(text)).not.toContain('docs:');
     });
 
     it('journal：最近记录进 vars；追加只走 journal 增量', async () => {
