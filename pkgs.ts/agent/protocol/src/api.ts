@@ -105,6 +105,20 @@ export const tasksApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /**
+         * 父任务按需创建子任务（持久化子 agent，lab 骨架）：建子任务 + 在子任务账本里落派活批
+         * （requirements 有序）+ 挂父→子委派边（work_links kind='delegates'）。
+         */
+        spawn: RpcSchema.unary({
+            input: {
+                parentId: Id.describe('父任务 id（派活的父任务）'),
+                title: z.string().min(1).describe('子任务标题'),
+                requirements: z.array(z.string().min(1)).min(1).describe('派给子任务的交付需求（每条一条）'),
+                batchTitle: z.string().min(1).optional().describe('派活批的一句话（缺省用子任务标题）'),
+                plan: z.string().optional().describe('派活约束 / 验收场景（写进子任务批的 plan）'),
+            },
+            output: Any,
+        }),
         update: RpcSchema.unary({
             input: {
                 id: Id.describe('任务 id'),

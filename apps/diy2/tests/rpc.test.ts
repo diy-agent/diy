@@ -187,7 +187,7 @@ describe('/rpc 房间事件流', () => {
             const mine = await binding.invoke<unknown, { out: Array<Record<string, unknown>> }>('diy2.links.list', {
                 input: { id: 'task:t-001' },
             });
-            expect(mine.out[0]).toMatchObject({ id: created.id, kind: 'related', label: '#2 B', type: 'task' });
+            expect(mine.out[0]).toMatchObject({ id: created.id, kind: 'related', label: '@2 B', type: 'task' });
 
             const removed = await binding.invoke<unknown, { removed: boolean }>('diy2.links.remove', {
                 input: { id: 'task:t-001', to: created.id, kind: 'related' },
@@ -488,6 +488,75 @@ function pngBytes(width = 6, height = 4): Buffer {
         0,
     ]);
 }
+
+describe('委派子任务（tasks.spawn · 生命期随父 · 子不能 pin）', () => {
+    it('spawn 建子任务并在子账本落派活批；子不能单独 pin / 开关；父关闭重开删除级联', async () => {
+        const transport = new WsTransport(await connectWs(rpcUrl, { timeoutMs: 2_000 }));
+        const binding = new ChannelClientBinding(transport);
+        try {
+            const spawned = await binding.invoke<
+                unknown,
+                { task: { id: string; title?: string }; batch: { id: string } }
+            >('diy2.tasks.spawn', {
+                input: {
+                    parentId: 'task:t-001',
+                    title: '子任务：核对账本',
+                    requirements: ['列出账本条目'],
+                    plan: '只读核对，不改数据',
+                },
+            });
+            const childId = spawned.task.id;
+            expect(spawned.task.title).toBe('子任务：核对账本');
+
+            // 派活批落在子任务自己的账本里
+            const board = await binding.invoke<unknown, RequirementBoard>('diy2.requirements.list', {
+                input: { id: childId },
+            });
+            expect(board.rows.map((row) => row.requirement)).toEqual(['列出账本条目']);
+
+            // 父子关系投影到 chat.list（侧栏归拢读它）
+            const listChats = () =>
+                binding.invoke<unknown, Array<Record<string, unknown>>>('diy2.chat.list', { input: {} });
+            const childRow = (await listChats()).find((row) => row['id'] === childId);
+            expect(childRow?.['delegatedBy']).toBe('task:t-001');
+
+            // 子任务不能单独 pin / 开关
+            await expect(
+                binding.invoke('diy2.tasks.update', { input: { id: childId, data: { pinnedAt: 123 } } }),
+            ).rejects.toThrow(/子任务不能单独置顶/);
+            await expect(
+                binding.invoke('diy2.tasks.update', { input: { id: childId, status: 'closed' } }),
+            ).rejects.toThrow(/生命期随父任务/);
+
+            // 父任务 pin 照常允许
+            const pinned = await binding.invoke<unknown, { pinnedAt?: number }>('diy2.tasks.update', {
+                input: { id: 'task:t-001', data: { pinnedAt: 12345 } },
+            });
+            expect(pinned.pinnedAt).toBe(12345);
+
+            // 父关闭 → 子跟着 closed（含 closedAt）；父重开 → 子跟着 open
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', status: 'closed' } });
+            const closedList = await listChats();
+            const closedChild = closedList.find((row) => row['id'] === childId);
+            expect(closedChild?.['status']).toBe('closed');
+            expect(typeof closedChild?.['closedAt']).toBe('number');
+            expect(closedChild?.['pinnedAt']).toBeUndefined();
+
+            await binding.invoke('diy2.tasks.update', { input: { id: 'task:t-001', status: 'open' } });
+            const reopenedList = await listChats();
+            expect(reopenedList.find((row) => row['id'] === childId)?.['status']).toBe('open');
+
+            // 父删除 → 整棵委派子树一起删
+            const removed = await binding.invoke<unknown, { deleted: string[] }>('diy2.tasks.remove', {
+                input: { id: 'task:t-001' },
+            });
+            expect(removed.deleted).toEqual(expect.arrayContaining(['task:t-001', childId]));
+            expect((await listChats()).find((row) => row['id'] === childId)).toBeUndefined();
+        } finally {
+            transport.close();
+        }
+    });
+});
 
 describe('附件：字节进 / 字节出', () => {
     it('put 落进 <home>/blobs，get 取回同样字节（mime 以内容为准，不信名字）', async () => {

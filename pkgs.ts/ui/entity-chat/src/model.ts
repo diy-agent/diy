@@ -148,6 +148,14 @@ export function isPinned(chat: Chat): boolean {
 }
 
 /**
+ * 被委派的子任务（`delegatedBy` 有父任务 id）：生命期与置顶都随父 —— 不能独立 pin；
+ * 父任务 pin 时它跟着父任务挪进置顶区（缩进在父行下面，不单独占一条）。
+ */
+export function isDelegatedChild(chat: Chat): boolean {
+    return chat.delegatedBy !== undefined;
+}
+
+/**
  * 历史行的关闭时间：**相对**说法（「3 小时前」），不是时间戳。
  *
  * 侧栏只有 256px，一行里塞着名字 + 项目 tag，再放 `2026-11-17 06:14` 就把名字挤没了；
@@ -279,8 +287,27 @@ export function visibleInTree(chat: Chat): boolean {
  * 两处 hover 动作各一份，而且「关掉它」这种动作两行都能点、看不出点的是哪个。
  * 归属改由置顶行上的项目 tag 认（与历史区同一个做法）。
  */
-export function visibleInProjectTree(chat: Chat): boolean {
-    return visibleInTree(chat) && !isPinned(chat);
+export function visibleInProjectTree(chat: Chat, chats: readonly Chat[] = []): boolean {
+    // 子任务不能自己 pin（置顶跟父走）：旧数据里带了 pinnedAt 也留在树里，不能两头都不见
+    if (!visibleInTree(chat) || (isPinned(chat) && !isDelegatedChild(chat))) return false;
+    // 父任务被 pin 时整棵子树随父挪去置顶区 —— 子任务不能留在树里当根
+    return !hasPinnedDelegationAncestor(chat, chats);
+}
+
+/** 委派祖先里有没有被 pin 的（子任务随父挪走，见 `visibleInProjectTree`） */
+function hasPinnedDelegationAncestor(chat: Chat, chats: readonly Chat[]): boolean {
+    if (chat.delegatedBy === undefined) return false;
+    const byId = new Map(chats.map((item) => [item.id, item]));
+    const seen = new Set<string>([chat.id]);
+    let parentId: string | undefined = chat.delegatedBy;
+    while (parentId !== undefined && !seen.has(parentId)) {
+        seen.add(parentId);
+        const parent = byId.get(parentId);
+        if (parent === undefined) return false;
+        if (isPinned(parent)) return true;
+        parentId = parent.delegatedBy;
+    }
+    return false;
 }
 
 /**
@@ -302,6 +329,8 @@ export function closedTasksOf(chats: Chat[]): Chat[] {
  */
 export function pinnedTasksOf(chats: Chat[]): Chat[] {
     return chats
-        .filter((chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat))
+        .filter(
+            (chat) => chat.type === 'task' && !isClosed(chat) && isPinned(chat) && !isDelegatedChild(chat),
+        )
         .sort((a, b) => (pinnedAtOf(b) ?? 0) - (pinnedAtOf(a) ?? 0));
 }

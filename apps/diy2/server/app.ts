@@ -2942,6 +2942,44 @@ export async function createDiy2App(opts: {
             return { id: input.id, deleted: victims };
         };
 
+        /**
+         * 委派子树（持久化子 agent）：从 `rootId` 沿 `work_links kind='delegates'` 向下 BFS，
+         * 收全部后代（不含自己）。**删改之前先查**（`deleteChat` 会顺手删关系边），做环保护。
+         */
+        const delegateDescendantsOf = async (rootId: string): Promise<string[]> => {
+            const rows = (await store.db
+                .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
+                .all()) as Array<Record<string, unknown>>;
+            const childrenOf = new Map<string, string[]>();
+            for (const row of rows) {
+                const from = String(row['from_id'] ?? '');
+                const to = String(row['to_id'] ?? '');
+                if (from === '' || to === '') continue;
+                const list = childrenOf.get(from);
+                if (list === undefined) childrenOf.set(from, [to]);
+                else list.push(to);
+            }
+            const out: string[] = [];
+            const seen = new Set<string>([rootId]);
+            const queue = [...(childrenOf.get(rootId) ?? [])];
+            while (queue.length > 0) {
+                const id = queue.shift() as string;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                out.push(id);
+                queue.push(...(childrenOf.get(id) ?? []));
+            }
+            return out;
+        };
+
+        /** 这个任务是不是被委派的子任务（有父任务指过来）—— 子任务不能单独 pin */
+        const isDelegatedChild = async (id: string): Promise<boolean> => {
+            const row = await store.db
+                .prepare("SELECT 1 AS hit FROM work_links WHERE kind = 'delegates' AND to_id = ? LIMIT 1")
+                .get(id);
+            return row !== undefined && row !== null;
+        };
+
         /** 项目 id → 项目目录（文档挂载 / 任何按项目读写目录的域共用）；没目录就报一句人话 */
         const projectDirOfId = async (projectId: string): Promise<string> => {
             const project = await store.projectOf(projectId);
@@ -3022,16 +3060,100 @@ export async function createDiy2App(opts: {
                             ...(input.dir === undefined ? {} : { dir: input.dir }),
                         },
                     }),
-                update: async ({ input }) =>
-                    updateDomainBot({
+                /**
+                 * 父任务按需创建子任务（持久化子 agent，lab 骨架）：
+                 *  ① 建子任务（同项目） ② 子任务账本落派活批（需求按输入顺序） ③ 挂 delegates 边。
+                 * 子任务得到自己的账本 / bot / 会话 / turns，天然分账；父页/侧栏按 delegates 边归拢。
+                 */
+                spawn: async ({ input }) => {
+                    const parent = await requireBot(input.parentId);
+                    if (parent.spec.type !== 'task') {
+                        throw new Error('只有任务可以派活（父必须是任务）', { cause: { code: 'task/spawn-parent-not-task' } });
+                    }
+                    const projectId = parent.spec.data['projectId'];
+                    if (typeof projectId !== 'string' || projectId === '') {
+                        throw new Error('父任务没有归属项目，不能派活', { cause: { code: 'task/spawn-parent-no-project' } });
+                    }
+                    const child = await createDomainBot({
+                        type: 'task',
+                        name: input.title,
+                        data: { projectId },
+                    });
+                    const childId = child.id;
+                    const batch = await store.saveBatch({
+                        taskId: childId,
+                        title: input.batchTitle ?? input.title,
+                        ...(input.plan === undefined ? {} : { plan: input.plan }),
+                    });
+                    const requirementIds: string[] = [];
+                    for (const text of input.requirements) {
+                        const saved = await store.saveRequirement({
+                            taskId: childId,
+                            requirement: text,
+                            status: 'open',
+                        });
+                        requirementIds.push(saved.id);
+                    }
+                    const savedBatch = await store.saveBatch({
+                        taskId: childId,
+                        id: batch.id,
+                        requirements: requirementIds,
+                    });
+                    await store.link(input.parentId, childId, 'delegates');
+                    return { task: child, batch: savedBatch };
+                },
+                update: async ({ input }) => {
+                    // 子任务不能单独 pin：pin 随父任务（父 pin 时子任务跟着归到父下面）
+                    if (
+                        input.data?.['pinnedAt'] !== undefined &&
+                        input.data['pinnedAt'] !== null &&
+                        (await isDelegatedChild(input.id))
+                    ) {
+                        throw new Error('子任务不能单独置顶（pin 随父任务）', {
+                            cause: { code: 'task/pin-child-not-allowed' },
+                        });
+                    }
+                    const rawDataStatus = input.data?.['status'];
+                    const nextStatus =
+                        input.status ??
+                        (rawDataStatus === 'open' || rawDataStatus === 'closed' ? rawDataStatus : undefined);
+                    // 子任务的生命期随父：不能单独关闭 / 打开（级联改子任务走内部 updateDomainBot，不经这里）
+                    if (nextStatus !== undefined && (await isDelegatedChild(input.id))) {
+                        throw new Error('子任务的生命期随父任务，不能单独关闭 / 打开', {
+                            cause: { code: 'task/status-child-not-allowed' },
+                        });
+                    }
+                    const updated = await updateDomainBot({
                         id: input.id,
                         ...(input.title === undefined ? {} : { name: input.title }),
                         data: {
                             ...(input.status === undefined ? {} : { status: input.status }),
                             ...input.data,
                         },
-                    }),
-                remove: async ({ input }) => removeDomainBot({ id: input.id }),
+                    });
+                    // 子生命期随父：父任务关闭 / 重开级联到整棵委派子树（子任务不能独立存活）
+                    if (nextStatus !== undefined) {
+                        const closedAt = nextStatus === 'closed' ? Date.now() : null;
+                        for (const childId of await delegateDescendantsOf(input.id)) {
+                            await updateDomainBot({
+                                id: childId,
+                                data: { status: nextStatus, closedAt, pinnedAt: null },
+                            });
+                        }
+                    }
+                    return updated;
+                },
+                remove: async ({ input }) => {
+                    // 子生命期随父：删父任务连带它的整棵委派子树（先查后代，删边会清掉 work_links）
+                    const descendants = await delegateDescendantsOf(input.id);
+                    const deleted: string[] = [];
+                    for (const childId of descendants) {
+                        const res = await removeDomainBot({ id: childId });
+                        deleted.push(...res.deleted);
+                    }
+                    const res = await removeDomainBot({ id: input.id });
+                    return { id: input.id, deleted: [...deleted, ...res.deleted] };
+                },
             },
             projects: {
                 create: async ({ input }) =>
@@ -3110,6 +3232,17 @@ export async function createDiy2App(opts: {
                      */
                     const queuedByChat = await timedAsync('chat.list.queuedByChat', () => store.queuedByChat());
                     const pendingAsksOf = await timedAsync('chat.list.pendingAsks', () => store.pendingAsksByChat());
+                    // 归拢投影（lab 骨架）：子任务 → 父任务（work_links kind='delegates' 的入边，第一条为准）。
+                    // 侧栏按它把被委派的子任务挂到父任务下面；真实关系仍是 work_links 表。
+                    const delegateParentOf = new Map<string, string>();
+                    const delegateRows = (await store.db
+                        .prepare("SELECT from_id, to_id FROM work_links WHERE kind = 'delegates' ORDER BY rowid ASC")
+                        .all()) as Array<Record<string, unknown>>;
+                    for (const row of delegateRows) {
+                        const childId = String(row['to_id'] ?? '');
+                        const parentId = String(row['from_id'] ?? '');
+                        if (childId !== '' && !delegateParentOf.has(childId)) delegateParentOf.set(childId, parentId);
+                    }
                     // 「上一轮出错的成员」：侧栏图标要变红（用户 2026-11-26：表格说「出错」而侧栏
                     // 图标没变，两处不一致）。数据与 `bots.rows` 同源（`turnLookupOf`），不各算一份。
                     // 打点包住**取数**那一下：命中缓存时是个 Map 查（<1ms），未命中才是 529ms
@@ -3150,6 +3283,7 @@ export async function createDiy2App(opts: {
                         const queued = queuedByChat[id] ?? 0;
                         rows.push({
                             ...domainRowOf(chat),
+                            ...(delegateParentOf.has(id) ? { delegatedBy: delegateParentOf.get(id) } : {}),
                             hasDraft: withInputDraft.has(id),
                             ...(running === 0 ? {} : { running }),
                             ...(queued === 0 ? {} : { queued }),
