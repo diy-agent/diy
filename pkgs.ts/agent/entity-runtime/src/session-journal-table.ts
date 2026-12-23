@@ -22,6 +22,7 @@ import type {
     SessionLog,
     TurnUsageTotal,
 } from '@diy-agent/agent/session-journal';
+import { COMPACTION_LOOP_WINDOW_MS, detectCompactionLoop } from './context-compactions';
 
 /** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
 const journalLog = logs.getLogger('entity-runtime:session-journal');
@@ -471,6 +472,31 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
             const parsed = Date.parse(detail.at);
             const at = Number.isFinite(parsed) ? parsed : Date.now();
             const usage = detail.summaryUsage;
+            const chatId = chatIdOf();
+            try {
+                /*
+                 * 连续压缩保护（loop-guard）：同一 (chat, bot) 10 分钟内压缩 ≥2 次 → 告警一行。
+                 * 只记日志，不改压缩行为（触发线 / keepTurns 仍归人 / 配置）。
+                 */
+                const recent = db
+                    .prepare(
+                        'SELECT at FROM agent_context_compactions WHERE chat_id = ? AND bot_id = ? AND at >= ? AND at <= ?',
+                    )
+                    .all(chatId, botId, at - COMPACTION_LOOP_WINDOW_MS, at) as Array<{ at?: unknown }>;
+                const hit = detectCompactionLoop(
+                    [...recent.map((row) => Number(row.at ?? 0)), at],
+                    { windowMs: COMPACTION_LOOP_WINDOW_MS },
+                );
+                if (hit.loop) {
+                    console.warn(
+                        `[compact-loop] 连续压缩：chat=${chatId} bot=${botId} ${String(hit.count)} 次 / ${String(
+                            Math.round(hit.windowMs / 60_000),
+                        )} 分钟（本次 turn=${detail.turnId} context=${detail.contextId ?? '-'}）`,
+                    );
+                }
+            } catch {
+                /* 告警是旁证：查不到不挡落账 */
+            }
             try {
                 db.prepare(
                     'INSERT INTO agent_context_compactions (' +
@@ -482,7 +508,7 @@ export function createTableSessionJournal(db: DbWriter, botId: string): SessionL
                         ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                 ).run(
                     detail.contextId ?? `ctx-${detail.turnId}-${at}`,
-                    chatIdOf(),
+                    chatId,
                     botId,
                     detail.turn,
                     detail.turnId,

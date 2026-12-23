@@ -616,3 +616,58 @@ export function diagnoseCompactions(rows: readonly ContextCompactionRow[]): Comp
         advice,
     };
 }
+
+
+// ---------- 连续压缩保护（loop-guard，任务 #179 后续 ⑤） ----------
+//
+// 同一 (chat_id, bot_id) 在短窗口（缺省 10 分钟）内压缩 ≥2 次 = 「刚换完段又立刻换」：
+// 常见于触发线过低 / tools/静态段反复变；只记告警（app log），不改任何压缩行为（降级可选，暂不做）。
+
+export const COMPACTION_LOOP_WINDOW_MS = 10 * 60_000;
+export const COMPACTION_LOOP_THRESHOLD = 2;
+
+export interface CompactionLoopOptions {
+    /** 观察窗口（毫秒；缺省 10 分钟） */
+    readonly windowMs?: number;
+    /** 窗口内达到几次算连续压缩（缺省 2） */
+    readonly threshold?: number;
+}
+
+export interface CompactionLoopHit {
+    /** 窗口内（含本次）是否达到阈值 */
+    readonly loop: boolean;
+    /** 窗口内侧（含本次）的次数 */
+    readonly count: number;
+    readonly windowMs: number;
+    readonly threshold: number;
+    /** 窗口内最早一次的时间（没达到 = null） */
+    readonly since: number | null;
+}
+
+/**
+ * 纯函数：把「刚发生这次压缩的时间」和窗口内已有压缩时间一起判是否连续压缩。
+ *
+ * @param ats 窗口附近的压缩时间（含本次；顺序无所谓）
+ * @param options 窗口 / 阈值覆盖（测试用）
+ */
+export function detectCompactionLoop(
+    ats: readonly number[],
+    options: CompactionLoopOptions = {},
+): CompactionLoopHit {
+    const windowMs = options.windowMs ?? COMPACTION_LOOP_WINDOW_MS;
+    const threshold = options.threshold ?? COMPACTION_LOOP_THRESHOLD;
+    const sorted = [...ats].sort((a, b) => a - b);
+    const latest = sorted.at(-1);
+    if (latest === undefined) {
+        return { loop: false, count: 0, windowMs, threshold, since: null };
+    }
+    const inWindow = sorted.filter((at) => at >= latest - windowMs && at <= latest);
+    const loop = inWindow.length >= threshold;
+    return {
+        loop,
+        count: inWindow.length,
+        windowMs,
+        threshold,
+        since: loop ? (inWindow[0] ?? null) : null,
+    };
+}
