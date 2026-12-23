@@ -55,6 +55,7 @@ import {
     type CompactNotice,
     type EventOrigin,
     type EventScope,
+    type FlowsConfig,
     type LoopMode,
     type LoopState,
     type ProgressStage,
@@ -407,6 +408,11 @@ export interface BotRuntimeDeps {
     contextFaults?: ContextFaultDigest;
     /** 当前运行的 app 版本（请求账带 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户） */
     appVersion?: string;
+    /**
+     * 全局 flows 配置（批次类型 + flow 模板）的现读函数：上下文 `vars.batches` 带 type / flow 进度，
+     * 工具 `batch` 靠它校验步骤。不传 = 旧口径（只有 type id，无 flow 步骤）。
+     */
+    flows?: () => FlowsConfig | undefined;
 }
 
 /**
@@ -2385,6 +2391,8 @@ export class BotRuntime {
                                     toolReminder: toolReminder(this.remindMode),
                                     // 「这条需求来自哪句话」：由宿主按**本轮触发消息**盖章
                                     sourceOf: () => this.turnSources.get(botId),
+                                    // flows 配置（batch action=step / 摘要里的 flow 进度）：装配方注入
+                                    ...(this.deps.flows === undefined ? {} : { flows: this.deps.flows }),
                                     /*
                                      * 账本变了**不再投递进会话窗口**（2026-12-10 用户裁，##236）：
                                      * 以前每次 `requirement_upsert` / `requirement_upsert` 都发一条「账本新增：…」的
@@ -2595,7 +2603,8 @@ export class BotRuntime {
         const requirements = await this.deps.store.listRequirements(this.id);
         const batches = await this.deps.store.listBatches(this.id);
         const lastHuman = await this.deps.store.lastHumanChatAt(this.id);
-        this.requirementsContextCache = { requirements, batches };
+        const flows = this.deps.flows?.();
+        this.requirementsContextCache = { requirements, batches, ...(flows === undefined ? {} : { flows }) };
         this.requirementsHintCache = envelopeHint(
             this.remindMode,
             this.requirementsRemindStateOf(requirements, batches, lastHuman),

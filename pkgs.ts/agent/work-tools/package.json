@@ -16,8 +16,9 @@
         }
     },
     "dependencies": {
-        "@diy-agent/entity-runtime": "*",
+        "@diy-agent/protocol": "*",
         "@diy-agent/work": "*",
+        "@diy-agent/work-contracts": "*",
         "ai": "^7.0.173",
         "zod": "^4.4.3"
     },

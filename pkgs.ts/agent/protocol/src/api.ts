@@ -739,6 +739,11 @@ export const batchesApi = RpcSchema.group({
                 id: Id.describe('任务房间 id'),
                 batch: z.string().optional().describe('要给 = 改这一批；不给 = 开新的一批'),
                 title: z.string().optional().describe('这批的一句话'),
+                type: z
+                    .string()
+                    .nullable()
+                    .optional()
+                    .describe('批次类型 id（flows 配置的 types；null/空串 = 清除（无 flow）；不传 = 不改）'),
                 requirements: z.array(Id).optional().describe('这一批是哪几条需求（有序 = 做的顺序；整列替换）'),
                 plan: z.string().optional().describe('这几条怎么做（整批一份）'),
                 todos: z
@@ -864,6 +869,43 @@ export const compactApi = RpcSchema.group({
             },
             output: Any,
         }),
+    },
+});
+
+/**
+ * flow 模板 / 批次类型（全局配置 `<home>/flows.json`，仿 loopModes）。
+ * 每个写方法都回整张配置（界面一次刷新到位）。
+ */
+export const flowsApi = RpcSchema.group({
+    desc: 'flow 模板 / 批次类型（全局配置）：列 / 存类型 / 删类型 / 存 flow / 删 flow / 恢复默认',
+    children: {
+        list: RpcSchema.unary({ input: {}, output: Any }),
+        saveFlow: RpcSchema.unary({
+            input: {
+                id: z.string().optional().describe('已有 flow id（不传 = 新建；内置示范模板可改）'),
+                name: z.string().min(1).describe('模板名称'),
+                scope: z.string().min(1).describe('所属 scope id（如 dev）'),
+                steps: z.array(
+                    z.object({
+                        id: z.string().min(1),
+                        title: z.string().min(1),
+                        hint: z.string().optional(),
+                    }),
+                ),
+            },
+            output: Any,
+        }),
+        removeFlow: RpcSchema.unary({ input: { id: Id.describe('要删的 flow 模板 id') }, output: Any }),
+        resetFlow: RpcSchema.unary({ input: { id: Id.describe('要恢复默认的内置 flow 模板 id') }, output: Any }),
+        saveType: RpcSchema.unary({
+            input: {
+                id: z.string().optional().describe('已有类型 id（不传 = 新建）'),
+                name: z.string().min(1).describe('类型名称（如 需求开发 / bug 修复 / 普通聊天）'),
+                flowId: z.string().nullable().describe('绑定的 flow 模板 id；null = 无 flow'),
+            },
+            output: Any,
+        }),
+        removeType: RpcSchema.unary({ input: { id: Id.describe('要删的批次类型 id') }, output: Any }),
     },
 });
 
@@ -1195,6 +1237,12 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     // —— 其它 ——
     'compact.get': '压缩运行配置（自动压缩触发线 + 默认保留轮次）',
     'compact.save': '改压缩运行配置（triggerTokens / keepTurns；null = 恢复缺省）',
+    'flows.list': 'flow 模板与批次类型（scopes / types / flows）',
+    'flows.saveFlow': '新建 / 修改 flow 模板（名称 / scope / 步骤），回整张配置',
+    'flows.removeFlow': '删一个自定义 flow 模板（内置 / 被引用的拒掉），回整张配置',
+    'flows.resetFlow': '内置示范 flow 模板恢复默认，回整张配置',
+    'flows.saveType': '新建 / 修改批次类型（名称 + 绑定 flow），回整张配置',
+    'flows.removeType': '删一个自定义批次类型（内置不可删），回整张配置',
     'loopModes.list': 'Loop 工作模式清单（内置 + 自定义；名称 / 模式文本 / 是否内置）',
     'loopModes.save': '新建 / 修改 loop 工作模式（名称 + 模式文本），回整张清单',
     'loopModes.remove': '删一个自定义 loop 工作模式，回整张清单',
@@ -1238,6 +1286,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     chat: '房间对话与运维：发消息 / 历史 / 长轮询等新条目 / 中止 / 压缩 / 模型 / 下一次请求预估',
     compact: '自动压缩配置：读 / 改触发线；压缩面板 UI RPC 在 compact.ui.*',
     loopModes: 'Loop 工作模式：列 / 存 / 删（名称 + 模式文本；内置模式只读）',
+    flows: 'flow 模板 / 批次类型（全局配置）：列 / 存删类型 / 存删 flow / 恢复默认',
     db: '只读查库：直接 SQL 检索 diy2 的 SQLite（没有现成 RPC 时的检索口）',
     dev: 'dev 故障注入：换剧本 / 关掉 / 看状态',
     drafts: '输入框草稿：列 / 存 / 删',
@@ -1795,6 +1844,7 @@ export const diy2Api = RpcSchema.group({
         models: modelsApi,
         compact: compactApi,
         loopModes: loopModesApi,
+        flows: flowsApi,
         usage: usageApi,
         requirements: requirementsApi,
         batches: batchesApi,

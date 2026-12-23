@@ -459,11 +459,15 @@ export function BatchCard({
     const notesPending = notes.filter((note) => note.state !== 'done').length;
     const allChecked = stats.total > 0 && stats.checked === stats.total;
     const isClosed = batch.status === 'closed';
+    // flow 闸门（批 22）：有 flow 且步骤没全 done 不能验收（无 flow / 旧批不挡）
+    const flowView = batch.flowView ?? null;
+    const isFlowOpen = flowView?.flow != null && !flowView.done;
+    const flowPending = flowView === null ? [] : flowView.steps.filter((step) => !step.done);
     // 待验收最需要人看见 → 强调；进行中次之；未开始 / 已收弱化
     const emphasized = batch.status === 'awaiting_accept';
     const active = batch.status === 'in_progress' || emphasized;
-    // 未关闭的批都能验收（看需求是否全 done + 修改要求收没收）；closed 不显示验收
-    const canAccept = !isClosed && allChecked && notesPending === 0;
+    // 未关闭的批都能验收（需求全 done + 修改要求收掉 + flow 步骤全 done）；closed 不显示验收
+    const canAccept = !isClosed && allChecked && notesPending === 0 && !isFlowOpen;
     const closedAt = fmtClosedAt(batch.closedAt);
     // 最后更新相对时间（2026-12-21 用户：1m / 1d 那种，与任务列表同一个格式器）
     const updatedAgo = formatActivityAgo(batch.updatedAt, Date.now());
@@ -496,6 +500,14 @@ export function BatchCard({
                 >
                     {STATUS_LABEL[batch.status]}
                 </span>
+                {flowView?.type != null && (
+                    <span
+                        className="shrink-0 rounded-sm border border-border px-1.5 py-0.5 text-muted-foreground"
+                        title={`批次类型：${flowView.type.name}`}
+                    >
+                        {flowView.type.name}
+                    </span>
+                )}
                 {updatedAgo !== undefined && (
                     <span
                         className="shrink-0 text-muted-foreground"
@@ -519,7 +531,9 @@ export function BatchCard({
                                     ? '验收整批：需求全关闭、这批收口'
                                     : !allChecked
                                       ? `还差 ${String(stats.total - stats.checked)} 条需求没打勾（bot 标注完成）`
-                                      : '还不能验收：有未处理的修改要求'
+                                      : notesPending !== 0
+                                        ? '还不能验收：有未处理的修改要求'
+                                        : `flow 还没走完：${flowPending.map((step) => step.title).join('、')}`
                             }
                             className={`shrink-0 ${
                                 canAccept
@@ -560,6 +574,37 @@ export function BatchCard({
                     className={`min-w-0 break-words text-xs ${active ? 'text-foreground/80' : 'text-muted-foreground'}`}
                 >
                     {batch.title}
+                </div>
+            )}
+
+            {/* flow 步骤行（批 22）：只读 chips（开发 ✓ 自审 ✓ review ○ …）；无 flow 的批 / 普通聊天不画 */}
+            {flowView?.flow != null && flowView.steps.length > 0 && (
+                <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs" data-flow-row={flowView.flow.id}>
+                    {flowView.steps.map((step) => (
+                        <span
+                            key={step.id}
+                            title={
+                                step.done
+                                    ? `${step.title}：已完成${step.at === null ? '' : `（${formatAtAbsolute(step.at) ?? ''}）`}`
+                                    : `${step.title}：未完成${step.hint === undefined ? '' : `——${step.hint}`}`
+                            }
+                            className={`inline-flex shrink-0 items-center gap-0.5 rounded-sm border px-1.5 py-0.5 ${
+                                step.done
+                                    ? 'border-border bg-muted text-foreground/70'
+                                    : step.id === flowView.current
+                                      ? 'border-foreground/25 text-foreground'
+                                      : 'border-border text-muted-foreground'
+                            }`}
+                        >
+                            {step.done ? '✓' : '○'} {step.title}
+                        </span>
+                    ))}
+                    <span className="shrink-0 text-muted-foreground">
+                        {`flow ${String(flowView.doneCount)}/${String(flowView.total)}`}
+                        {flowView.current === null
+                            ? ''
+                            : ` · 当前 ${flowView.steps.find((step) => step.id === flowView.current)?.title ?? flowView.current}`}
+                    </span>
                 </div>
             )}
 

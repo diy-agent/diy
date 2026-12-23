@@ -15,7 +15,8 @@
     "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
 ,
   "references": [
-    { "path": "../entity-runtime/tsconfig.build.json" },
-    { "path": "../work/tsconfig.build.json" }
+    { "path": "../protocol/tsconfig.build.json" },
+    { "path": "../work/tsconfig.build.json" },
+    { "path": "../work-contracts/tsconfig.build.json" }
   ]
 }

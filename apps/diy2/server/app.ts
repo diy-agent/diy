@@ -40,7 +40,19 @@ import { buildWorkTools } from '@diy-agent/work-tools';
 import type { RunCodeHost } from '@diy-agent/agent-tools-contracts';
 import { createTextLoopPolicy, devReviewPolicy, openLoopPolicy, OPEN_LOOP_HINT } from '@diy-agent/orchestrator';
 import type { LoopPolicy } from '@diy-agent/orchestrator';
-import { loopModeViewsOf, readLoopModes, removeLoopMode, saveLoopMode, type LoopModeDef } from '@diy-agent/diy2-runtime';
+import {
+    loopModeViewsOf,
+    readLoopModes,
+    removeFlow,
+    removeLoopMode,
+    removeType,
+    readFlows,
+    resetFlow,
+    saveFlow,
+    saveLoopMode,
+    saveType,
+    type LoopModeDef,
+} from '@diy-agent/diy2-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
 import type { RecentSpanEntry } from '@diy-agent/diy2-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy2-observability';
@@ -122,7 +134,9 @@ import { TOOL_RESULT_OFFLOAD_CHARS } from '@diy-agent/agent/output-store';
 import { defaultModelKeyOf, modelProviders, snapshotAvailable } from '@diy-agent/model-runtime';
 import {
     ARTIFACT_KINDS,
+    batchFlowView,
     batchesContextText,
+    defaultFlowsConfig,
     sourceQuotesOf,
     requirementBoard,
     withSourceQuotes,
@@ -169,6 +183,8 @@ import type {
     AskAnswer,
     AskRequest,
     Author,
+    BatchFlowView,
+    FlowsConfig,
     Bot,
     BotRow,
     BotPhase,
@@ -410,6 +426,27 @@ let contextChaos: ContextChaos | undefined;
  * 设置页增删改模式时新增 / 替换 / 删除属性，已经起来的房间也立即生效。
  */
 const loopPolicies: Record<string, LoopPolicy<any>> = { 'dev-review': devReviewPolicy, open: openLoopPolicy };
+
+/**
+ * 全局 flow 模板 / 批次类型（`<home>/flows.json`）：启动时读一次，RPC 写后就地换。
+ * 上下文（vars.batches）/ 验收闸门 / RPC 回包读的是同一份内存配置，不各自读盘。
+ */
+let flowsConfig: FlowsConfig = defaultFlowsConfig();
+
+/** 批 + 派生 flow 视图（RPC 回包统一带 `flowView`；UI 直接读） */
+function withFlow<T extends Parameters<typeof batchFlowView>[1]>(batch: T): T & { flowView: BatchFlowView } {
+    return { ...batch, flowView: batchFlowView(flowsConfig, batch) };
+}
+
+/** 写批前校验 type（给了非空值就必须是 flows 配置里的类型） */
+function assertBatchType(type: string | null | undefined): void {
+    if (type === null || type === undefined || type === '') return;
+    if (!flowsConfig.types.some((item) => item.id === type)) {
+        throw new Error(`批次类型不存在：${type}（可用：${flowsConfig.types.map((item) => item.id).join(' / ')}）`, {
+            cause: { code: 'agent/batch-type-not-found' },
+        });
+    }
+}
 
 /** 把自定义 loop 模式同步进进程内策略表（内置 open / dev-review 不动） */
 function applyLoopModes(modes: readonly LoopModeDef[]): void {
@@ -1133,6 +1170,8 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             stopWhen: chatToolsStopWhen,
             // 单 Agent loop 的策略表（id → LoopPolicy）：open = Loop 模式默认；dev-review 内置；自定义模式由 applyLoopModes 同步
             loopPolicies,
+            // 全局 flows 配置（批次类型 + flow 模板）：上下文 vars.batches 与 batch 工具读它
+            flows: () => flowsConfig,
             // dev 的故障注入（缺省不传 = 产品路径不变）：从宿主一路透传到 `modelOf` 的 fetch
             ...(decorateFetch === undefined ? {} : { decorateFetch }),
             // 原始请求体（u49）：旁路落盘，写失败只记 stderr，不影响模型调用
@@ -2404,6 +2443,8 @@ export async function createDiy2App(opts: {
     config = opts.config;
     // loop 模式定义读盘（自定义模式 → 进程内策略表；重启后下次启动读回来）
     applyLoopModes(await readLoopModes(config.home));
+    // flow 模板 / 批次类型（全局配置）：读盘（文件不存在会写一份默认示范）
+    flowsConfig = await readFlows(config.home);
     // 版本 / commit 读不到或非法 → 抛错拒绝启动（2026-12-20：构建版 version 含 stamp+commit，每次构建可区分）
     const identity = await buildIdentityOf(config.appRoot);
     currentAppVersion = identity.version;
@@ -3808,6 +3849,40 @@ export async function createDiy2App(opts: {
              * Loop 工作模式（设置 → Loop 模式 页）：两个内置（open / dev-review，只读）+ 自定义模式（`<home>/loop-modes.json`）。
              * 写盘之后同步进程内策略表（只动命中的那条，房间无需重建）。
              */
+            flows: {
+                list: async () => flowsConfig,
+                saveFlow: async ({ input }) => {
+                    const { flow, config: next } = await saveFlow(config.home, {
+                        ...(input.id === undefined ? {} : { id: input.id }),
+                        name: input.name,
+                        scope: input.scope,
+                        steps: input.steps,
+                    });
+                    flowsConfig = next;
+                    return { ...next, flow };
+                },
+                removeFlow: async ({ input }) => {
+                    flowsConfig = await removeFlow(config.home, input.id);
+                    return flowsConfig;
+                },
+                resetFlow: async ({ input }) => {
+                    flowsConfig = await resetFlow(config.home, input.id);
+                    return flowsConfig;
+                },
+                saveType: async ({ input }) => {
+                    const { type, config: next } = await saveType(config.home, {
+                        ...(input.id === undefined ? {} : { id: input.id }),
+                        name: input.name,
+                        flowId: input.flowId,
+                    });
+                    flowsConfig = next;
+                    return { ...next, type };
+                },
+                removeType: async ({ input }) => {
+                    flowsConfig = await removeType(config.home, input.id);
+                    return flowsConfig;
+                },
+            },
             loopModes: {
                 list: async () => ({ modes: loopModeViewsOf(OPEN_LOOP_HINT, await readLoopModes(config.home)) }),
                 save: async ({ input }) => {
@@ -4063,6 +4138,7 @@ export async function createDiy2App(opts: {
                     batchesContextText({
                         requirements: await store.listRequirements(input.id),
                         batches: await store.listBatches(input.id),
+                        flows: flowsConfig,
                     }),
                 /**
                  * **库里那几行**（2026-12-13 用户要「真数据，不要为 UI 拼的」）：
@@ -4135,8 +4211,8 @@ export async function createDiy2App(opts: {
                     // 收批走仓储层那一条（2026-12-12 批次成实体后它按**批号**收）：
                     // todo 没勾完直接报错、requirements 里还 open 的一次关掉、批次变 closed。
                     // 逐条验收仍走 `requirements.accept`，这里只是把「点 N 次」变成「点 1 次」。
-                    const result = await store.acceptBatch(input.id, input.batch);
-                    return { ok: true, batch: result.batch, closed: result.closed };
+                    const result = await store.acceptBatch(input.id, input.batch, flowsConfig);
+                    return { ok: true, batch: withFlow(result.batch), closed: result.closed };
                 },
                 /**
                  * 批次的读写口（2026-12-12）：一个任务同时只有一批，所以只需要
@@ -4144,7 +4220,7 @@ export async function createDiy2App(opts: {
                  */
                 batch: {
                     list: async ({ input }) => ({
-                        batches: await store.listBatches(input.id),
+                        batches: (await store.listBatches(input.id)).map(withFlow),
                     }),
                     save: async ({ input }) => {
                         const batch = await store.saveBatch({
@@ -4165,17 +4241,19 @@ export async function createDiy2App(opts: {
                                       })),
                                   }),
                         });
-                        return { ok: true, batch };
+                        return { ok: true, batch: withFlow(batch) };
                     },
                     remove: async ({ input }) => ({
                         ok: true,
-                        batch: await store.dropBatchRequirement(input.id, input.requirementId, input.batchId),
+                        batch: withFlow(await store.dropBatchRequirement(input.id, input.requirementId, input.batchId)),
                     }),
                     close: async ({ input }) => {
                         // 只关批、不动条目（是「不做了」而不是「都做完了」）
                         return {
                             ok: true,
-                            batch: await store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }),
+                            batch: withFlow(
+                                await store.saveBatch({ taskId: input.id, id: input.batchId, closedAt: Date.now() }),
+                            ),
                         };
                     },
                     /**
@@ -4186,12 +4264,12 @@ export async function createDiy2App(opts: {
                      */
                     annotate: async ({ input }) => ({
                         ok: true,
-                        batch: await store.annotateBatchNote(input.id, input.text, input.batchId),
+                        batch: withFlow(await store.annotateBatchNote(input.id, input.text, input.batchId)),
                     }),
                     /** 人收掉一条修改要求：`check → done`（bot 只能盖章，收掉必须是人） */
                     resolveNote: async ({ input }) => ({
                         ok: true,
-                        batch: await store.resolveBatchNote(input.id, input.noteId, input.batchId),
+                        batch: withFlow(await store.resolveBatchNote(input.id, input.noteId, input.batchId)),
                     }),
                 },
                 /**
@@ -4220,20 +4298,22 @@ export async function createDiy2App(opts: {
              */
             batches: {
                 list: async ({ input }) => {
-                    const all = await store.listBatches(input.id);
+                    const all = (await store.listBatches(input.id)).map(withFlow);
                     return { batches: input.status === undefined ? all : all.filter((b) => b.status === input.status) };
                 },
                 get: async ({ input }) => {
                     const batch = await store.batchOf(input.id, input.batch);
                     if (batch === undefined)
                         throw new Error(`批次不存在：${input.batch}`, { cause: { code: 'agent/batch-not-found' } });
-                    return { batch };
+                    return { batch: withFlow(batch) };
                 },
                 upsert: async ({ input }) => {
+                    assertBatchType(input.type);
                     const batch = await store.saveBatch({
                         taskId: input.id,
                         ...(input.batch === undefined ? {} : { id: input.batch }),
                         ...(input.title === undefined ? {} : { title: input.title }),
+                        ...(input.type === undefined ? {} : { type: input.type }),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined
@@ -4248,11 +4328,11 @@ export async function createDiy2App(opts: {
                               }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                     });
-                    return { ok: true, batch };
+                    return { ok: true, batch: withFlow(batch) };
                 },
                 accept: async ({ input }) => {
-                    const result = await store.acceptBatch(input.id, input.batch);
-                    return { ok: true, batch: result.batch, closed: result.closed };
+                    const result = await store.acceptBatch(input.id, input.batch, flowsConfig);
+                    return { ok: true, batch: withFlow(result.batch), closed: result.closed };
                 },
                 /**
                  * 取消这批（2026-12-16 用户：「没激活的批次也可以取消，取消的批次也可以恢复」）：
@@ -4270,7 +4350,7 @@ export async function createDiy2App(opts: {
                         id: current.id,
                         closedAt: Date.now(),
                     });
-                    return { ok: true, batch };
+                    return { ok: true, batch: withFlow(batch) };
                 },
                 /** 恢复取消的批（closed → prep；成员原样还在批上；恢复后可以再 start/验收） */
                 restore: async ({ input }) => {
@@ -4283,20 +4363,20 @@ export async function createDiy2App(opts: {
                         });
                     }
                     const batch = await store.saveBatch({ taskId: input.id, id: current.id, closedAt: null });
-                    return { ok: true, batch };
+                    return { ok: true, batch: withFlow(batch) };
                 },
                 annotate: async ({ input }) => ({
                     ok: true,
-                    batch: await store.annotateBatchNote(input.id, input.text, input.batch),
+                    batch: withFlow(await store.annotateBatchNote(input.id, input.text, input.batch)),
                 }),
                 resolveNote: async ({ input }) => ({
                     ok: true,
-                    batch: await store.resolveBatchNote(input.id, input.noteId, input.batch),
+                    batch: withFlow(await store.resolveBatchNote(input.id, input.noteId, input.batch)),
                 }),
                 /** 人删掉一条修改要求（作废）：删掉后不再挡验收 */
                 removeNote: async ({ input }) => ({
                     ok: true,
-                    batch: await store.removeBatchNote(input.id, input.noteId, input.batch),
+                    batch: withFlow(await store.removeBatchNote(input.id, input.noteId, input.batch)),
                 }),
             },
             links: {

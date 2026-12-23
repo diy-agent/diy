@@ -34,6 +34,7 @@ import { DIY2_CHAT_COPY } from './chat-copy';
 import { ConversationMenuItems } from './ConversationAreaBar';
 import { CompactConfigView } from './CompactConfigView';
 import { LoopModesView } from './LoopModesView';
+import { FlowTemplatesView } from './FlowTemplatesView';
 import { ServicesView } from './ServicesView';
 import { MaintenanceView } from './MaintenanceView';
 import { ModelConfigView } from './ModelConfigView';
@@ -347,6 +348,8 @@ function SettingsBody() {
                     <CompactConfigView />
                 ) : section === 'loop' ? (
                     <LoopModesView />
+                ) : section === 'flow' ? (
+                    <FlowTemplatesView />
                 ) : section === 'dev' ? (
                     // 故障注入（2026-12-06）：造模型请求的故障，验重试与「重试中」那一行。
                     // 2026-12-21 起 prod 也可达（不再按构建 / 环境门控）

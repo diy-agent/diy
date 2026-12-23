@@ -19,7 +19,7 @@
 import type { ToolSet } from 'ai';
 
 import type { ArtifactKind } from '@diy-agent/work';
-import type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/entity-runtime';
+import type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
 
 import { workArtifactTool, type ArtifactKindList } from './artifacts';
 import { batchTools } from './batch';
@@ -30,7 +30,7 @@ export interface WorkToolsOptions {
     /** 任务日志写入口；不传 = 没有 journal 工具 */
     onJournal?: (input: { kind: JournalKind; text: string }) => void;
     /**
-     * 日志种类枚举（宿主注入：`@diy-agent/entity-runtime` 的 `JOURNAL_KINDS`）。
+     * 日志种类枚举（宿主注入：entity-runtime 的 `JOURNAL_KINDS`）。
      * 传了 `onJournal` 就必须一并传它（缺了会抛错，免得静默少一个工具）。
      */
     journalKinds?: JournalKindList;

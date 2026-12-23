@@ -23,6 +23,7 @@ export * from './bot-identities';
 export * from './agent-bridge';
 export * from './agent-hosted';
 export * from './loop-modes';
+export * from './flows';
 export * from './next-request';
 export * from './registry';
 export * from './listen';

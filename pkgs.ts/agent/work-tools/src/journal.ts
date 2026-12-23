@@ -7,10 +7,10 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 
-import type { JournalKind } from '@diy-agent/entity-runtime';
+import type { JournalKind } from '@diy-agent/work-contracts';
 
 /**
- * 日志种类清单（宿主注入：`@diy-agent/entity-runtime` 的 `JOURNAL_KINDS`）。
+ * 日志种类清单（宿主注入：`@diy-agent/work-contracts` 的 `JOURNAL_KINDS`）。
  *
  * 工具包不再从域包值导入枚举（审计 ②「4 个域值导入去值依赖」）：枚举的真源仍在
  * entity-runtime/db.ts（落库校验也用它），这里只要宿主把同一份传进来。

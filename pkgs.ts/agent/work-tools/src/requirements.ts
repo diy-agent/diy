@@ -15,7 +15,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
-import type { RequirementHost } from '@diy-agent/entity-runtime';
+import type { RequirementHost } from '@diy-agent/work-contracts';
 import type { RequirementRecord, RequirementStatus } from '@diy-agent/work/store';
 
 /**

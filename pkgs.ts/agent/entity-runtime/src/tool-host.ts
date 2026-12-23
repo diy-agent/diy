@@ -6,18 +6,17 @@
 // `@diy-agent/agent-tools-contracts`（纯类型）—— 工具包 `@diy-agent/chat-tools` 只依赖那个包，
 // 不再为了类型拖上域运行时。
 //
-// 这里只留**域端口**（引用域存储 `Store` 的宿主口）与域扩展的 `ChatToolsOptions`：
-//   · `RequirementHost` —— 任务需求账本（`work-tools` 的 requirement_* / batch 用）
-//   · `ArtifactHost`    —— 产物清单（`work-tools` 的 work_artifact 用）
+// 这里只留**域扩展的装配参数**与 `BotsHost`：
+//   · `RequirementHost` / `ArtifactHost` / `JournalKind` —— 2026-12-23（批 22 / u65）再搬到
+//     中立契约包 `@diy-agent/work-contracts`（`work-tools` 因而不必依赖 entity-runtime）；
+//     本文件从那里转手，既有 `from './tool-host'` 的 import 不用动；
 //   · `BotsHost`        —— 跨 bot 发消息的宿主门面（`BotRuntimeDeps` 用）
 //
 // 为什么域扩展还在 core：`BotRuntimeDeps.buildTools` 的签名要用它，而核心**不 import 工具包的
-// 实现**（`buildTools` 由装配方注入）。通用类型仍从本文件 re-export，既有 `from './tool-host'`
-// 的 import 不用动；纯类型、运行时零成本。
+// 实现**（`buildTools` 由装配方注入）。通用类型仍从本文件 re-export，纯类型、运行时零成本。
 
 import type { BotBrief, ChatToolsOptions as BaseChatToolsOptions } from '@diy-agent/agent-tools-contracts';
-import type { JournalKind } from './db';
-import type { AsyncStore } from './async-store';
+import type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
 
 // ── 通用端口的转发（真源在 @diy-agent/agent-tools-contracts）─────────────
 
@@ -44,27 +43,9 @@ export type {
     VisionReadResult,
 } from '@diy-agent/agent-tools-contracts';
 
-// ── 需求账本（requirement_*）────────────────────────────────────────
+// ── 域端口（真源已搬去 @diy-agent/work-contracts，这里转手）────────────────
 
-export interface RequirementHost {
-    store: AsyncStore;
-    /** 这个房间对应的任务 id；requirement 都挂它 */
-    taskId: string;
-    /**
-     * C 档提醒（`requirements-remind.ts` 的 `toolReminder(remindMode)`）的**现成文案**：
-     * 宿主算好传进来，工具层（work-tools 的 `requirement_upsert` 描述）只管拼上去。
-     *
-     * 为什么不传 RemindMode 让工具自己算：提醒函数住在 entity-runtime（域运行时），
-     * 工具包要值导入它就又绕回域依赖了（审计 ②「toolReminder 走 RequirementHost 注入」）。
-     * 空 / 不传 = 不提醒（实验里的 `off` / `a` / `b` 档）。
-     */
-    toolReminder?: string;
-    /**
-     * 这条需求来自哪句人话（**宿主盖章**）。模型根本看不到 message id，让它填只会编错 ——
-     * 所以由房间在「本轮触发消息」上取，`requirement_upsert` 落库时自动带上。
-     */
-    sourceOf?: () => string | undefined;
-}
+export type { ArtifactHost, JournalKind, RequirementHost } from '@diy-agent/work-contracts';
 
 // ── 跨 bot 发消息的宿主门面（`BotRuntimeDeps.postMessage`）──────────────
 
@@ -81,15 +62,6 @@ export interface BotsHost {
         toBotId: string;
         text: string;
     }): Promise<{ ok: true; messageId: string } | { ok: false; error: string }>;
-}
-
-// ── 产物清单（work_artifact）────────────────────────────────────
-
-/** 产物清单的显式出口宿主（`work-tools` 的 `work_artifact` 用） */
-export interface ArtifactHost {
-    store: AsyncStore;
-    /** 产物住在哪个房（任务/项目） */
-    chatId: string;
 }
 
 // ── 装配参数（域扩展）────────────────────────────────────────────

@@ -18,8 +18,9 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 
 import type { BatchRecord, RequirementTodo } from '@diy-agent/work/store';
+import { batchFlowView, DEFAULT_BATCH_TYPE_ID, nextFlowState } from '@diy-agent/protocol';
 import { ACCOUNT_FLOW } from './requirements';
-import type { RequirementHost } from '@diy-agent/entity-runtime';
+import type { RequirementHost } from '@diy-agent/work-contracts';
 
 /** 用户给的一列勾：只有 bot 的内部记录（`todos` 不再挡验收） */
 function todosOf(items: readonly { text: string; done?: boolean; note?: string }[]): RequirementTodo[] {
@@ -32,12 +33,29 @@ function todosOf(items: readonly { text: string; done?: boolean; note?: string }
 }
 
 /** 回给模型的那一份：批摘要（全量在下一轮 system 的 `vars.batches` 里） */
-async function summarize(batch: BatchRecord, statusOf: (id: string) => string | Promise<string>) {
+async function summarize(
+    batch: BatchRecord,
+    statusOf: (id: string) => string | Promise<string>,
+    flows: RequirementHost['flows'],
+) {
+    const view = batchFlowView(flows?.(), batch);
     return {
         id: batch.id,
         batch: `批 ${batch.id}`,
         title: batch.title,
         status: batch.status,
+        ...(view.type === null ? {} : { type: view.type.id, typeName: view.type.name }),
+        ...(view.flow === null
+            ? {}
+            : {
+                  flow: {
+                      id: view.flow.id,
+                      name: view.flow.name,
+                      steps: view.steps.map((step) => ({ id: step.id, title: step.title, done: step.done })),
+                      current: view.current,
+                      done: view.done,
+                  },
+              }),
         requirements: await Promise.all(batch.requirements.map(async (id) => ({ id, status: await statusOf(id) }))),
         todos: batch.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })),
         ...(batch.notes.filter((note) => note.state !== 'done').length === 0
@@ -64,9 +82,21 @@ export function batchTools(host: RequirementHost): ToolSet {
     };
     const after = async (next: BatchRecord, hint?: string) => ({
         ok: true,
-        ...(await summarize(next, statusOf)),
+        ...(await summarize(next, statusOf, host.flows)),
         ...(hint === undefined ? {} : { next: hint }),
     });
+    /** 校验 / 缺省类型：有 flows 配置时按它校验（没配 = 宿主老测试，不拦） */
+    const typeOf = (input: string | undefined, fallbackToDefault: boolean): string | undefined => {
+        const config = host.flows?.();
+        if (input === undefined) {
+            if (!fallbackToDefault || config === undefined) return undefined;
+            return config.types.some((type) => type.id === DEFAULT_BATCH_TYPE_ID) ? DEFAULT_BATCH_TYPE_ID : undefined;
+        }
+        if (config !== undefined && !config.types.some((type) => type.id === input)) {
+            throw new Error(`批次类型不存在：${input}（可用：${config.types.map((type) => type.id).join(' / ')}）`);
+        }
+        return input;
+    };
 
     return {
         batch: tool({
@@ -81,14 +111,15 @@ export function batchTools(host: RequirementHost): ToolSet {
                 '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
-                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
-                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
+                '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）；可带 `type`（批次类型，如 dev / bug / chat，不传用缺省 dev）。',
+                '· `update` —— 改这批的字段（`title` / `type` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
+                '· `step`   —— 标 flow 步骤（`step` + `done`，缺省 done: true；`done: false` 回退）；有 flow 的批必须全部步骤 done 才能验收，按步骤 hint 推进；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
             ].join('\n'),
             inputSchema: z.object({
-                action: z.enum(['create', 'update', 'reply', 'close', 'restore']),
+                action: z.enum(['create', 'update', 'step', 'reply', 'close', 'restore']),
                 batch: z
                     .string()
                     .optional()
@@ -119,6 +150,9 @@ export function batchTools(host: RequirementHost): ToolSet {
                     )
                     .optional()
                     .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
+                type: z.string().optional().describe('批次类型 id（type 名，如 dev / bug / chat；create 不传 = 缺省 dev）'),
+                step: z.string().optional().describe('`step` 用：要标的 flow 步骤 id（步骤清单见回包 flow.steps）'),
+                done: z.boolean().optional().describe('`step` 用：true（缺省）= 标完成；false = 回退（返工 / 没通过）'),
                 noteId: z.string().optional().describe('`reply` 用：要回应的修改要求 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),
             }),
@@ -127,9 +161,11 @@ export function batchTools(host: RequirementHost): ToolSet {
                 if (action === 'create') {
                     const title = (input.title ?? '').trim();
                     if (title === '') throw new Error('create 要给 title（一句话说清这批是什么）');
+                    const type = typeOf(input.type, true);
                     const created = await host.store.saveBatch({
                         taskId: host.taskId,
                         title,
+                        ...(type === undefined ? {} : { type }),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
@@ -140,16 +176,38 @@ export function batchTools(host: RequirementHost): ToolSet {
 
                 if (action === 'update') {
                     const current = await batchOr(input.batch);
+                    const type = typeOf(input.type, false);
                     const updated = await host.store.saveBatch({
                         taskId: host.taskId,
                         id: current.id,
                         ...(input.title === undefined ? {} : { title: input.title }),
+                        ...(type === undefined ? {} : { type }),
                         ...(input.requirements === undefined ? {} : { requirements: input.requirements }),
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
                     });
                     return after(updated);
+                }
+
+                if (action === 'step') {
+                    if (input.step === undefined || input.step === '') throw new Error('step 要给 step：标哪个步骤');
+                    const current = await batchOr(input.batch);
+                    const view = batchFlowView(host.flows?.(), current);
+                    if (view.flow === null) {
+                        throw new Error(
+                            `批 ${current.id} 没有 flow（type 没设 / 普通聊天类型 / 模板缺）——没有步骤可标`,
+                        );
+                    }
+                    const step = view.steps.find((item) => item.id === input.step);
+                    if (step === undefined) {
+                        const ids = view.steps.map((item) => `${item.id}（${item.title}）`).join(' / ');
+                        throw new Error(`批 ${current.id} 的 flow 没有步骤 ${input.step}（可用：${ids}）`);
+                    }
+                    const done = input.done !== false;
+                    const next = nextFlowState(current.flow, step.id, done, Date.now());
+                    const updated = await host.store.saveBatch({ taskId: host.taskId, id: current.id, flow: next });
+                    return after(updated, done ? `步骤「${step.title}」已标完成` : `步骤「${step.title}」已回退`);
                 }
 
                 if (action === 'reply') {

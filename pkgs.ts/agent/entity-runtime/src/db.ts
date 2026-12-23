@@ -11,7 +11,7 @@
 
 import { defaultBotTraitsOf } from './bot-defaults.js';
 import { DEFAULT_SLOW_DB_MS } from './db-tracing.js';
-import { eventScopeOf } from '@diy-agent/protocol';
+import { eventScopeOf, type FlowsConfig } from '@diy-agent/protocol';
 import { logs, SeverityNumber } from '@opentelemetry/api-logs';
 
 /** 日志句柄：业务包只碰 OTel 接口（装配层装了 provider 才落地：jsonl + 终端行 + OTLP） */
@@ -513,7 +513,7 @@ export interface Store {
      *
      * 关单条仍走人的 `requirement_upsert`/`requirements.accept` —— 收批只是把「点 N 次」变成「点 1 次」。
      */
-    acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] };
+    acceptBatch(taskId: string, batchId?: string, flows?: FlowsConfig | null): { batch: BatchRecord; closed: string[] };
     /**
      * 人写一条修改要求（2026-12-13 用户裁：只挂在批次上，永远对整批）。
      * 写手只有人；bot 只能 `replyBatchNote` 盖章。
@@ -3131,8 +3131,8 @@ export function createStore(db: DbWriter, file: string, options: OpenStoreOption
         saveBatch(input: BatchInput): BatchRecord {
             return writeBatch(input);
         },
-        acceptBatch(taskId: string, batchId?: string): { batch: BatchRecord; closed: string[] } {
-            return acceptBatchRequirements(taskId, batchId);
+        acceptBatch(taskId: string, batchId?: string, flows?: FlowsConfig | null): { batch: BatchRecord; closed: string[] } {
+            return acceptBatchRequirements(taskId, batchId, flows);
         },
         annotateBatchNote(taskId: string, text: string, batchId?: string): BatchRecord {
             return annotateBatchNoteRow(taskId, text, batchId);
