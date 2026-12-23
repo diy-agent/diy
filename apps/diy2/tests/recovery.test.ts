@@ -74,6 +74,8 @@ afterEach(async () => {
 });
 
 interface RecoveryList {
+    /** 清单对应的启动时刻（前端拿它 + 房间 ids 当指纹，管「同一份清单只提示一次」） */
+    bootAt?: number;
     /** `idleMs` = 这个房间多久没动静了（服务端只在「确实静了很久」时才给） */
     chats: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
 }
@@ -91,14 +93,16 @@ describe('启动恢复清单', () => {
         expect(list.chats[0]!.title).toBe('diy');
     });
 
-    it('每个实例只给一次：再拉一次就是空的（刷新页面不会又弹出来）', async () => {
-        // 用户 2026-12-09：「点击跳过刷新后又出现……应该在启动后显示一次，点击后即消除」。
-        // 判据在实例内存（`recoveryServed`），不靠前端也不落盘 —— 所以直接拉两次就能钉住。
+    it('同一实例里可以重复拉：返回同一份清单（结果缓存；刷新/重连/第二个标签页都不会丢）', async () => {
+        // 2026-12-23 用户报：迁移态重启后前端 10:03:10.6 拉过一次（把清单消费掉），之后页面重建/
+        // 刷新再拉全是空 → 横条再也没出现在人眼前。清单改成「算一次、缓存住、谁问都给同一份」，
+        // 「只提示一次」交给界面按指纹（bootAt + 房间 ids）记。
         const first = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
         expect(first.chats.length).toBeGreaterThan(0);
+        expect(first.bootAt).toBeGreaterThan(0);
 
         const second = await binding.invoke<unknown, RecoveryList>('diy2.recovery.list', { input: {} });
-        expect(second.chats).toEqual([]);
+        expect(second).toEqual(first);
     });
 
     it('清单是只读的：看一眼不会把 bot 点着', async () => {

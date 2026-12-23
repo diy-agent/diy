@@ -2424,16 +2424,23 @@ export async function createDiy2App(opts: {
         });
     }
     /*
-     * 「上次还有没跑完的」清单**每个实例只给一次**（2026-12-09 用户）。
+     * 「上次还有没跑完的」清单：**同一实例内可重复读**（算一次、缓存住、谁问都给同一份）。
      *
-     * 用户原话：「点击跳过刷新后又出现……这个请求应该在启动后显示一次，点击后即消除，
-     * 不应该多次显示，甚至不需要持久化存储状态就可以保证」。
-     * 所以判据只存内存：交出去一次后就置位，之后（同实例内）一律给空；实例重启才重新提示。
+     * 为什么不再「给一次就清空」（2026-12-23 用户报）：旧写法第一次 `recovery.list` 后
+     * `recoveryServed = true`，之后同实例一律给空 —— 实测（2026-12-23 10:02:36 迁移态重启）
+     * 前端在 10:03:10.6 拉过一次（233ms 成功）把清单拿走，之后页面重建 / 刷新 / 另一标签页
+     * 再拉全是空，横条就再也没出现在人眼前。
+     * 改成结果缓存：只读 SQL 不重复跑，清单不会丢；「只提示一次」交给界面按指纹
+     * （`bootAt` + 房间 ids）记 —— 同一份清单处理过（跳过 / 已恢复）就不再弹，
+     * 重启换了 `bootAt` 的新清单才重新提示。
      *
      * **放在这里不放在模块级**：模块级是“进程”，而一个进程里可能起多个 app
-     * （测试就是如此，前一个实例把标记吃掉、后一个就永远看不到清单）。
+     * （测试就是如此，前一个实例把缓存吃掉、后一个就永远看不到清单）。
      */
-    let recoveryServed = false;
+    let recoveryListCache: {
+        bootAt: number;
+        chats: Array<{ id: string; title: string; messages: number; idleMs?: number }>;
+    } | null = null;
     // 装饰器（dev 的故障注入）**必须在建任何房间之前**落进模块级变量：
     // 房间是惰性装配的，而 `botOf` 在 `seed()` 里就会跑（比 handlers 还早）。
     decorateFetch = opts.decorateFetch;
@@ -4324,8 +4331,8 @@ export async function createDiy2App(opts: {
              */
             recovery: {
                 list: async () => {
-                    // 本实例已经给过一次了（刷新 / 换窗口 / 重挂载一律给空，见文件里的 `recoveryServed`）
-                    if (recoveryServed) return { chats: [] };
+                    // 同一实例内可重复读：算过一次就把结果缓存住（刷新 / 重连 / 另一标签页都拿同一份）
+                    if (recoveryListCache !== null) return recoveryListCache;
                     /*
                      * 房间侧：**一条 SQL 问完全部**（`store.interruptedByChat`），判据是
                      * 「上一进程留下的账」—— 不是「现在还有多少未完结」，更不是「多久没产出」
@@ -4356,9 +4363,8 @@ export async function createDiy2App(opts: {
                         })
                         // 消息多的排前面：人最先想恢复的通常是「积压最多」的那个
                         .sort((left, right) => right.messages - left.messages);
-                    // 交出去这一刻就算给过了：之后同实例内不再重复提示（用户 2026-12-09）
-                    recoveryServed = true;
-                    return { chats };
+                    recoveryListCache = { bootAt: appBootAt, chats };
+                    return recoveryListCache;
                 },
                 run: async ({ input }) => {
                     /*

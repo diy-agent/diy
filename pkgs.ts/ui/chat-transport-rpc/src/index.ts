@@ -697,6 +697,8 @@ export class RpcChatClient implements ChatClient {
      */
     readonly recovery = {
         list: (): Promise<{
+            /** 清单对应的启动时刻（前端指纹的一部分：同一份清单只提示一次） */
+            bootAt?: number;
             chats: Array<{ id: string; title: string; messages: number }>;
             runs: Array<{ id: string; title: string; chatId: string | null; currentStage: string | null; updatedAt: number }>;
         }> => this.call('recovery.list', {}),
