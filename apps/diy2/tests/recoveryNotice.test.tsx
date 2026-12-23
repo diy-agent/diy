@@ -31,6 +31,7 @@ vi.mock('@diy-agent/entity-chat', () => ({
 }));
 
 const CHATS = {
+    bootAt: 1_767_000_000_000,
     chats: [
         { id: 'c1', title: '房间一', messages: 3, idleMs: 120_000 },
         { id: 'c2', title: '房间二', messages: 1 },
@@ -47,7 +48,7 @@ describe('RecoveryNotice：动作都要重渲染', () => {
         mocks.list.mockReset().mockResolvedValue(CHATS);
         mocks.run.mockReset().mockResolvedValue({ chats: ['c1'] });
         mocks.navigate.mockReset();
-        sessionStorage.clear();
+        localStorage.clear();
 
         container = document.createElement('div');
         document.body.appendChild(container);
@@ -101,7 +102,9 @@ describe('RecoveryNotice：动作都要重渲染', () => {
 
         await click(buttonByText('跳过'));
         expect(container.textContent).not.toContain('上次还有');
-        expect(sessionStorage.getItem('diy2:recovery:dismissed')).toBe(JSON.stringify(['c1', 'c2']));
+        expect(localStorage.getItem('diy2:recovery:dismissed')).toBe(
+            JSON.stringify({ bootAt: CHATS.bootAt, chats: ['c1', 'c2'] }),
+        );
     });
 
     it('恢复已选：只提交勾选项，完成后隐藏提示', async () => {
@@ -115,5 +118,39 @@ describe('RecoveryNotice：动作都要重渲染', () => {
         });
         expect(mocks.run).toHaveBeenCalledWith({ chats: ['c1'] });
         expect(container.textContent).not.toContain('上次还有');
+        // 恢复完也记指纹：刷新后再拉回同一份清单（服务端缓存可重复读）不该又弹
+        expect(localStorage.getItem('diy2:recovery:dismissed')).toBe(
+            JSON.stringify({ bootAt: CHATS.bootAt, chats: ['c1', 'c2'] }),
+        );
+    });
+
+    it('刷新（模块重置）后同一份清单不再提示；新一次启动（新 bootAt）的清单会重新提示', async () => {
+        // 服务端恢复清单现在可重复读（结果缓存）：刷新/重连/第二个标签页再拉拿到的是同一份。
+        // 「只提示一次」归前端指纹：同 bootAt + 同房间 ids = 已处理过 → 不再弹。
+        await click(buttonByText('跳过'));
+        await act(async () => root.unmount());
+
+        const mountFresh = async (payload: typeof CHATS): Promise<void> => {
+            mocks.list.mockResolvedValue(payload);
+            vi.resetModules();
+            act = (await import('react')).act;
+            const { createRoot } = await import('react-dom/client');
+            root = createRoot(container);
+            const { RecoveryNotice } = await import('../src/workbench/RecoveryNotice');
+            await act(async () => {
+                root.render(<RecoveryNotice />);
+            });
+            await act(async () => {
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+        };
+
+        await mountFresh(CHATS);
+        expect(container.textContent).not.toContain('上次还有');
+
+        await act(async () => root.unmount());
+        await mountFresh({ ...CHATS, bootAt: CHATS.bootAt + 60_000 });
+        expect(container.textContent).toContain('上次还有 2 项没跑完');
     });
 });

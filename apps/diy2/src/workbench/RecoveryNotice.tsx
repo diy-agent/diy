@@ -32,37 +32,41 @@ interface RecoverableChat {
 }
 
 interface RecoveryList {
+    /** 清单对应的启动时刻（服务端 `recovery.list` 给）：指纹的一部分 —— 同一次启动同一份清单只提示一次 */
+    bootAt?: number;
     chats: RecoverableChat[];
 }
 
 type Phase = 'loading' | 'idle' | 'running' | 'done';
 
 /**
- * 「跳过」要跨**刷新**保留（2026-12-08 用户报的）。
+ * 「跳过 / 已恢复」要跨**刷新、新标签页**保留（2026-12-08 / 2026-12-23 用户报的）。
  *
  * 现场：点过跳过，但每开一个新页面（= 新标签页 / 刷新）它又回来 —— 因为那份状态只是模块内存，
  * 页面一刷新就没了。这对用户等于「跳过按钮没用」。
  *
- * 为什么用 `sessionStorage` 而不是 `localStorage`：
- *   · 它是**这个标签页**的会话状态。「跳过」表达的是「本次我先不处理」，
- *     不是全局偏好 —— 放到 localStorage 会让「我以后都不想看到它」变成永久关掉，
- *     而下次启动真出问题时这条提示就再也不响了（那才是真危险）。
- *   · 新开标签页 = 新的会话，重新问一次是合理的（用户确实新开了一屏）。
- *
- * 存的是**跳过时的清单指纹**而不是一个布尔值：清单变了（又出现新的待恢复项）就该重新提示，
- * 否则「跳过」会把**新问题**一起吞掉。
+ * 2026-12-23 起服务端清单可重复读（结果缓存），所以「只提示一次」都由这份指纹管，
+ * 用 `localStorage`（跨标签页 / 重开浏览器有效）：
+ *   · 以前担心「localStorage 会把以后都不想看到它永久关掉」——现在不会：指纹带 `bootAt`，
+ *     下次启动的清单是另一个 `bootAt`，指纹对不上 → 重新提示。
+ *   · 存的是**清单指纹**而不是一个布尔值：同一份清单处理过（跳过 / 已恢复）才不弹。
  */
 const DISMISS_KEY = 'diy2:recovery:dismissed';
 
-/** 清单指纹：按 id 排序拼串。内容没变 = 还是同一批，不该再打扰 */
+/**
+ * 清单指纹：`bootAt` + 房间 id（排序）。
+ *
+ * 为什么带 `bootAt`（2026-12-23）：服务端清单现在**可重复读**（结果缓存，刷新/重连/另一标签页
+ * 拿到的都是同一份）；「只提示一次」由这里的指纹管 —— 同一份清单处理过（跳过 / 已恢复）就
+ * 写指纹不再弹，下次重启换了 `bootAt` 的新清单（哪怕房间 ids 一样）才会重新提示。
+ */
 function fingerprintOf(list: RecoveryList): string {
-    const chats = list.chats.map((chat) => chat.id).sort();
-    return JSON.stringify(chats);
+    return JSON.stringify({ bootAt: list.bootAt ?? null, chats: list.chats.map((chat) => chat.id).sort() });
 }
 
 function readDismissed(): string | null {
     try {
-        return sessionStorage.getItem(DISMISS_KEY);
+        return localStorage.getItem(DISMISS_KEY);
     } catch {
         // 存储不可用（隐身模式 / 被禁）：退化成「本次页面内有效」，不因此报错
         return null;
@@ -80,8 +84,8 @@ function idleTextOf(ms: number): string {
 
 function writeDismissed(value: string | null): void {
     try {
-        if (value === null) sessionStorage.removeItem(DISMISS_KEY);
-        else sessionStorage.setItem(DISMISS_KEY, value);
+        if (value === null) localStorage.removeItem(DISMISS_KEY);
+        else localStorage.setItem(DISMISS_KEY, value);
     } catch {
         // 同上：存不下就不存，本次页面内仍然按内存里的 `view.dismissed` 生效
     }
@@ -90,10 +94,8 @@ function writeDismissed(value: string | null): void {
 /**
  * 同一条清单请求的并发去重。
  *
- * 为什么需要：`recovery.list` 在服务端是**每实例只给一次**（`recoveryServed`）——
- * React StrictMode 会把 effect 跑两遍（第一遍的 cleanup 后紧接第二遍），两个请求同时发出，
- * 第一个拿到清单、第二个拿空；如果恰好拿到的那个被 cleanup 丢弃了，提示就永远不出现。
- * 共用同一个 Promise，只有一个请求，两边都拿到同一份结果。
+ * 为什么需要：React StrictMode 会把 effect 跑两遍（第一遍的 cleanup 后紧接第二遍），两个请求同时
+ * 发出；共用同一个 Promise，只有一个请求，两边都拿到同一份结果（少一次重查）。
  */
 let listing: Promise<RecoveryList> | null = null;
 
@@ -167,7 +169,7 @@ function emit(patch: Partial<NoticeState>): void {
 }
 
 function applyList(list: RecoveryList): void {
-    // 空清单 = 本进程已经给过（`recoveryServed`）或真没有：保留已有缓存，不清空界面
+    // 空清单 = 真没有可恢复项：保留已有缓存，不清空界面
     if (list.chats.length === 0) return;
     // 真拿到清单了就写模块缓存——即使当前 effect 已被 cleanup 掉（StrictMode 双跑）
     // 也不能丢：服务端这一次给完就再也不给了
@@ -200,16 +202,16 @@ export function RecoveryNotice() {
         let cancelled = false;
         const pull = async (initial: boolean): Promise<void> => {
             // 快照已在：挂载时直接复用（重新挂载不该重拉）；重连时即便已有缓存也要重拉 ——
-            // 后端可能已经重启（新进程 `recoveryServed` 归零），横条要能自己冒出来
+            // 后端可能已经重启（新进程的清单带新 `bootAt`），横条要能自己冒出来
             if (initial && view.cached !== null) {
                 emit({ phase: 'idle' });
                 return;
             }
             try {
                 /*
-                 * 服务端**每个实例只给一次**（`recoveryServed`，见 apps/diy2/server/app.ts）。
-                 * 并发请求走 `fetchRecoveryList` 去重（StrictMode 双跑只发一次）；
-                 * 同进程内后续请求拿回空清单 —— `applyList` 不拿空清单覆盖已有缓存。
+                 * 服务端清单**同实例可重复读**（结果缓存，见 apps/diy2/server/app.ts）。
+                 * 并发请求走 `fetchRecoveryList` 去重；「只提示一次」靠 `DISMISS_KEY` 的指纹
+                 * （`bootAt` + 房间 ids）—— 同一份清单跳过/恢复过就不再弹，新 `bootAt` 重新提示。
                  */
                 const list = await fetchRecoveryList();
                 applyList(list);
@@ -247,8 +249,9 @@ export function RecoveryNotice() {
         } catch {
             // 单条失败服务端已逐条兜住并记日志；不让它把这条卡在「恢复中」
         }
-        // 恢复完这批就清掉跳过记录：下次真有新东西时才该提示
-        writeDismissed(null);
+        // 恢复完也记上这一份的指纹：刷新/重连再拉回同一份清单（服务端缓存可重复读）不该又弹；
+        // 下次重启换了 `bootAt` 的新清单才重新提示。
+        writeDismissed(fingerprintOf(data));
         emit({ dismissed: true, phase: 'done' });
     };
 
