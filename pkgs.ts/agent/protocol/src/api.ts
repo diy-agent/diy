@@ -1265,7 +1265,10 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'botProfiles.config.set': '改某类角色的默认模型 / 推理强度（null = 清掉，回落没设）',
     // —— 对话 ——
     'chat.history': '打开房间的三件套：条目 / 投递 / 待答提问；limit 控返回条数',
-    'chat.wait': '等新条目（长轮询）。想在代码里「盯」一件事就用它，别 sleep 轮询',
+    'chat.wait': '等房间新条目（长轮询，走通用等待核）。要在代码里「盯」任何变化用 wait.watch / 等静默用 wait.idle',
+    'wait.watch': '等任何变化（带 cursor 长轮询）：scope/kind 过滤，事件即醒、只回 cursor + 变化指针；不传 sinceCursor = 取当前 cursor',
+    'wait.idle': '等作用域静默：没有在跑的轮 / 排队投递 / 作业就返回（sinceCursor 当锚点防竞态；带最近轮结算摘要）',
+    'wait.op': '等操作完成：受理 RPC 返回的 opId（或 job 的 runId）→ done / failed / cancelled + result / error',
     'chat.send': '发一条消息（受理即返，事件从 chat 流回来）；source 必传（人 / bot 身份）；text 可空仅当带附件',
     'chat.cancel': '中止某轮（botId 指定谁）；队列里没被处理的一律标「已取消」',
     'chat.setLoopMode': '切换房间对话模式（普通 / Loop）；从 loop 切回普通 = 退出并停止当前循环',
@@ -1273,7 +1276,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'chat.sessionHistory': '旧入口（兼容薄壳 → history.search）：按关键词 / 轮号 / seq 检索会话消息原文（含已折叠的退休行），回片段',
     'chat.sessionMessages': '会话消息原文（按轮）：模型真正读到的每条 message（含 vars 增量 / notify / chat / tool / reasoning）',
     'chat.compact':
-        '发起压缩：只发消息叫醒 bot（压缩由它那一轮自己调工具完成），keepTurns 控保留几轮、summarize 控是否写摘要',
+        '发起压缩：回 requestId + opId（受理即返 / 先压后叫醒，opId 拿去 api.wait.op 等完成），keepTurns 控保留几轮、summarize 控是否写摘要',
     'chat.compactEstimate': '压缩对比预测：不压缩下一请求 vs 当前压缩选项整体（各带 tokens 与缓存命中/过期两档）',
     // —— 提问 ——
     'asks.list': '这个房间待回答的提问 + 已答过的',
@@ -1359,7 +1362,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'dev.off': '关掉注入，继续纯转发',
     'dev.presets': '面板上能点的预设（一条 = 一次 apply）',
     'maintenance.list': '系统维护任务列表（状态 / 周期 / 下次运行 / 最近运行记录）',
-    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照）',
+    'maintenance.run': '手动运行一条维护任务（异步执行，立即返回启动后的快照 + opId → api.wait.op 等完成）',
     'maintenance.stop': '停止正在运行的维护任务（发取消信号）',
     'maintenance.config': '改维护任务的开关 / 周期 / 淘汰参数（写盘）',
     // —— 前端遥测 ——
@@ -1400,6 +1403,7 @@ export const API_DOMAIN_DESC: Readonly<Record<string, string>> = {
     usage: '用量花费聚合（看板与 diy2 usage 同一份数）',
     telemetry: '前端遥测：DOM 干扰事件（归类 / 归因 / 证据）落 OTel 日志 + 指标',
     compactions: '压缩结算账：读（每次压缩一行，按房间 / bot / 上下文段）',
+    wait: '通用等待：任何变化（watch）/ 作用域静默（idle）/ 受理操作的完成认领（op）',
 };
 
 /**
@@ -1925,6 +1929,109 @@ export const telemetryApi = RpcSchema.group({
     },
 });
 
+/**
+ * 通用等待（批 4，2026-12-23）：三件套 —— 任何变化（watch）/ 作用域静默（idle）/ 受理操作的完成认领（op）。
+ *
+ * 为什么不再只靠 `chat.wait`：它只会等房间新条目。等「压缩完 / 作业完 / 这轮静下来」只能
+ * `sleep` + 猜判据（文本非空 / 列表变长），猜错一次就白等一轮。这里把「等」换成两条通用信号 + opId：
+ *   · watch：带单调 cursor 的变更流（scope 里有任何变化就醒；谓词写在调用方代码里）
+ *   · idle ：作用域静默（没有在跑的轮 / 排队投递 / 作业）
+ *   · op   ：受理即返的 RPC 回 opId，`op` 由服务端定义什么时候算完
+ * 共用一个变更核（apps/diy2/server/wait-bus.ts）：同一份 cursor、同一套唤醒 / 清理。
+ */
+export const waitApi = RpcSchema.group({
+    desc: '通用等待：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）',
+    children: {
+        /**
+         * 等任何变化（带 cursor 的长轮询）。
+         *
+         * `sinceCursor` 不传 = **立即回当前 cursor**（拿它 → 去读一次 → 再带它续等，读-等之间不漏事件）。
+         * 有匹配的变化立即返回（只带指针：cursor/scope/kind/at，不带 items 全文）；`timeoutMs` 到点
+         * 没动静就 `timedOut: true`（不算错）。cursor 过期（重启 / 被环覆盖）回 `cursorExpired: true` —— 全量重读。
+         */
+        watch: RpcSchema.unary({
+            input: {
+                scopes: z
+                    .array(z.string())
+                    .optional()
+                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global；`chat:*` 前缀通配；不传 = 全部'),
+                kinds: z
+                    .array(z.string())
+                    .optional()
+                    .describe('只等这些变化种类（如 item / delivery / running / ledger.changed / compact / activity）；不传 = 全部'),
+                sinceCursor: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('上次的 cursor；不传 = 立即回当前 cursor（不等待）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s；到点没变化 timedOut 但不算错）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 等作用域静默：没有在跑的轮 / 排队投递 / 在跑作业 → 返回。
+         *
+         * `sinceCursor` 是**锚点**：给了就必须先看到该 scope 有变化（cursor 之后）才判 idle ——
+         * 防「刚 chat.send 就 waitIdle、轮还没起就判闲」的竞态。结果带最近一条轮结算摘要（结局 / 用量）。
+         */
+        idle: RpcSchema.unary({
+            input: {
+                scope: z
+                    .string()
+                    .optional()
+                    .describe('作用域：chat:<房间 id> / task:<任务 id> / job:<runId> / global（缺省 = global）'),
+                quietMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(10_000)
+                    .optional()
+                    .describe('连续静默多久才算闲（毫秒；缺省 200）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s）'),
+                sinceCursor: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional()
+                    .describe('锚点：给了就要求先看到该 scope 有变化才判闲（防 send 后立刻判 idle 的竞态）'),
+            },
+            output: Any,
+        }),
+        /**
+         * 等受理型操作（opId）完成：done / failed / cancelled（带 result / error）。
+         *
+         * opId = 受理即返的 RPC 返回的那个（chat.compact / maintenance.run …）；job 的 runId 也可直接用。
+         * 已是终态 → 立即返回；未知 opId（重启前 / 已过期）→ 报错，调用方重读状态。
+         */
+        op: RpcSchema.unary({
+            input: {
+                opId: z.string().describe('opId（受理即返的 RPC 返回的 opId；job 的 runId 也可直接用）'),
+                timeoutMs: z
+                    .number()
+                    .int()
+                    .min(0)
+                    .max(120_000)
+                    .optional()
+                    .describe('最多等多久（毫秒；缺省 10s，封顶 120s；到点没完成 timedOut 但不算错）'),
+            },
+            output: Any,
+        }),
+    },
+});
+
 export const diy2Api = RpcSchema.group({
     desc: 'diy2 的全部浏览器 API（命令走 unary，房间事件走 /rpc 的 chat 流）',
     children: {
@@ -1955,5 +2062,6 @@ export const diy2Api = RpcSchema.group({
         traces: tracesApi,
         history: historyApi,
         db: dbApi,
+        wait: waitApi,
     },
 });

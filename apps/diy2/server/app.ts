@@ -54,6 +54,7 @@ import {
     type LoopModeDef,
 } from '@diy-agent/diy2-runtime';
 import { createRpcSocket, RPC_PATH, type RpcStreamInfo } from '@diy-agent/diy2-runtime';
+import { createChangeBus, createOpRegistry, type EventFilter, type OpOutcome } from './wait-bus';
 import type { RecentSpanEntry } from '@diy-agent/diy2-observability';
 import { configureSlowLog, startLoopLag, timed, timedAsync, type LoopLagMonitor } from '@diy-agent/diy2-observability';
 import { startCpuProfileWatch, type CpuProfileWatch } from '@diy-agent/diy2-observability';
@@ -549,6 +550,345 @@ type ChatFrame = ChatEvent | { kind: 'done' } | { kind: 'trace'; span: RecentSpa
 type Sink = (event: ChatFrame) => void;
 let subscribers = new Map<string, Set<Sink>>();
 
+/**
+ * 通用等待核（批 4，2026-12-23）：变更总线（wait.watch / chat.wait 共用）与 opId 认领（wait.op）。
+ *
+ * 进程级一份（与 `subscribers` 同层，`close()` 里 reset）。发布点挂在原有广播上：
+ * `broadcast()`（房间事件）/ `broadcastActivity()`（全局活动）/ 作业起停 / 压缩完成 —— 不另起推流。
+ */
+const changeBus = createChangeBus();
+const ops = createOpRegistry();
+/** 上一次见到的作业状态（比对出变化的 run → 发 job:<id> 变更） */
+let lastJobStates = new Map<string, string>();
+
+/** 作业账本的 onChange 钩子：逐条变状态的 run 发一笔 `job:<id>` 变更 */
+function publishJobChanges(): void {
+    const next = new Map<string, string>();
+    for (const run of jobs.list()) next.set(run.id, run.state);
+    for (const [id, state] of next) {
+        if (lastJobStates.get(id) !== state) changeBus.publish(`job:${id}`, 'job.state');
+    }
+    lastJobStates = next;
+}
+
+/** 结算一条 op 并唤醒在等它的 wait.op（结果发布走 wait-bus，不用调用方各自记得发） */
+function settleOp(opId: string, outcome: OpOutcome): boolean {
+    const settled = ops.settle(opId, outcome);
+    if (settled) changeBus.publish(`op:${opId}`, `op.${outcome.state}`);
+    return settled;
+}
+
+/** 按 kind + scope 认领最早一条 pending 的 op（FEFO：事件里没有 opId 时用） */
+function settleOpFirst(input: {
+    kind: string;
+    scope: string;
+    outcome: OpOutcome;
+}): string | undefined {
+    const record = ops.settleFirst(input);
+    if (record === undefined) return undefined;
+    changeBus.publish(`op:${record.opId}`, `op.${record.state}`);
+    return record.opId;
+}
+
+// ─── 通用等待（批 4）：watch / idle / op 的参数归一与判据 ──────────────
+
+const WAIT_DEFAULT_TIMEOUT_MS = 10_000;
+const WAIT_MAX_TIMEOUT_MS = 120_000;
+const WAIT_DEFAULT_QUIET_MS = 200;
+
+/** 长轮询超时：缺省 10s（明显小于 run_code 30s 预算）· 封顶 120s */
+function waitTimeoutOf(value: number | undefined): number {
+    return Math.min(Math.max(value ?? WAIT_DEFAULT_TIMEOUT_MS, 0), WAIT_MAX_TIMEOUT_MS);
+}
+
+/** `scopes` / `kinds` 过滤 → 变更事件的谓词（`chat:*` 前缀通配；省略 = 全收） */
+function waitFilterOf(scopes: readonly string[] | undefined, kinds: readonly string[] | undefined): EventFilter {
+    const patterns = (scopes ?? []).filter((scope) => scope !== '');
+    const kindSet = kinds !== undefined && kinds.length > 0 ? new Set(kinds) : undefined;
+    return (event) => {
+        if (kindSet !== undefined && !kindSet.has(event.kind)) return false;
+        if (patterns.length === 0) return true;
+        return patterns.some((pattern) =>
+            pattern === '*'
+                ? true
+                : pattern.endsWith(':*')
+                  ? event.scope.startsWith(pattern.slice(0, -1))
+                  : event.scope === pattern,
+        );
+    };
+}
+
+/** idle 的 scope 归一（缺省 global）；不认识的作用域名直接报错，不静默当成 global */
+function normalizeWaitScope(scope: string | undefined): string {
+    const normalized = scope === undefined || scope === '' ? 'global' : scope;
+    if (
+        normalized === 'global' ||
+        normalized.startsWith('chat:') ||
+        normalized.startsWith('task:') ||
+        normalized.startsWith('job:')
+    ) {
+        return normalized;
+    }
+    throw new Error(`未知 scope：${normalized}（应为 global / chat:<id> / task:<id> / job:<runId>）`, {
+        cause: { code: 'wait/unknown-scope' },
+    });
+}
+
+/** 一个 scope 的变更谓词（chat ↔ task 同一 id 两边都要看：diy2 里任务 id 就是房间 id） */
+function scopeEventFilterOf(scope: string): EventFilter {
+    if (scope === 'global') return (event) => event.scope === 'global';
+    if (scope.startsWith('chat:')) {
+        const id = scope.slice('chat:'.length);
+        return (event) => event.scope === `chat:${id}` || event.scope === `task:${id}`;
+    }
+    if (scope.startsWith('task:')) {
+        const id = scope.slice('task:'.length);
+        return (event) => event.scope === `task:${id}` || event.scope === `chat:${id}`;
+    }
+    return (event) => event.scope === scope;
+}
+
+interface ScopeActivity {
+    /** 在跑的轮数 */
+    running: number;
+    /** 排队中的投递数（还没轮到） */
+    queued: number;
+    /** 在跑的后台作业数 */
+    jobs: number;
+}
+
+/** 此刻一个 scope 里还有多少活在跑（idle 判据 = 三项全 0） */
+async function scopeActivityOf(scope: string): Promise<ScopeActivity> {
+    if (scope === 'global') {
+        let running = 0;
+        for (const actor of bots.values()) running += (await actor.runningBots()).length;
+        const queued = Object.values(await store.queuedByChat()).reduce((sum, count) => sum + count, 0);
+        const activeJobs = jobs.list().filter((run) => run.state === 'running').length;
+        return { running, queued, jobs: activeJobs };
+    }
+    if (scope.startsWith('job:')) {
+        const runId = scope.slice('job:'.length);
+        const run = jobs.list().find((item) => item.id === runId);
+        return { running: 0, queued: 0, jobs: run?.state === 'running' ? 1 : 0 };
+    }
+    const chatId = scope.slice(scope.indexOf(':') + 1);
+    const actor = bots.get(chatId);
+    const running = actor === undefined ? 0 : (await actor.runningBots()).length;
+    const queued = (await store.queuedByChat())[chatId] ?? 0;
+    return { running, queued, jobs: 0 };
+}
+
+/** 该 scope 最近一轮的结算摘要（wait.idle 带结局：怎么结束的 / 用量 / 花费） */
+async function lastSettlementOf(scope: string): Promise<Record<string, unknown> | undefined> {
+    if (!scope.startsWith('chat:') && !scope.startsWith('task:')) return undefined;
+    const chatId = scope.slice(scope.indexOf(':') + 1);
+    const actor = bots.get(chatId);
+    if (actor === undefined) return undefined;
+    const rows = await actor.turnSettlements();
+    const last = rows[rows.length - 1]; // turnSettlements 按 turn ASC：末条 = 最近一轮
+    if (last === undefined) return undefined;
+    return {
+        botId: last.botId,
+        turnId: last.turnId,
+        turn: last.turn,
+        endedAt: last.endedAt,
+        ...(last.usage === undefined ? {} : { usage: last.usage }),
+        ...(last.cost === undefined ? {} : { cost: last.cost }),
+        ...(last.reason === undefined ? {} : { reason: last.reason }),
+    };
+}
+
+/** 等作用域静默：等三项活动全 0 且持续 quietMs；给了 sinceCursor 就先等一笔变化（防竞态） */
+async function waitIdleOf(
+    input: {
+        scope?: string | undefined;
+        quietMs?: number | undefined;
+        timeoutMs?: number | undefined;
+        sinceCursor?: number | undefined;
+    },
+    signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+    const scope = normalizeWaitScope(input.scope);
+    const quietMs = Math.min(Math.max(input.quietMs ?? WAIT_DEFAULT_QUIET_MS, 0), 10_000);
+    const timeoutMs = waitTimeoutOf(input.timeoutMs);
+    const deadline = Date.now() + timeoutMs;
+    const filter = scopeEventFilterOf(scope);
+
+    // 锚点：给了 sinceCursor 就要求先看到该 scope 有变化才判闲（防「刚 send 就 waitIdle」判早了）
+    const anchorCursor = input.sinceCursor;
+    let anchored = anchorCursor === undefined;
+    const anchorSeen = (): boolean => {
+        if (anchored || anchorCursor === undefined) return true;
+        const after = changeBus.backlog(anchorCursor, filter);
+        if (after.cursorExpired || after.events.length > 0) {
+            anchored = true;
+            return true;
+        }
+        return false;
+    };
+
+    let idleSince: number | null = null;
+    for (;;) {
+        const counts = await scopeActivityOf(scope);
+        const active = counts.running + counts.queued + counts.jobs > 0;
+        const now = Date.now();
+        if (active) idleSince = null;
+        else if (idleSince === null) idleSince = now;
+        const quietFor = idleSince === null ? 0 : now - idleSince;
+        const anchorOk = anchorSeen();
+
+        if (!active && anchorOk && quietFor >= quietMs) {
+            const lastSettlement = await lastSettlementOf(scope);
+            return {
+                idle: true,
+                timedOut: false,
+                reason: 'idle',
+                scope,
+                cursor: changeBus.cursor,
+                active: counts,
+                ...(lastSettlement === undefined ? {} : { lastSettlement }),
+            };
+        }
+
+        const remaining = deadline - now;
+        if (remaining <= 0 || signal.aborted) {
+            return {
+                idle: !active && anchorOk,
+                timedOut: true,
+                reason: signal.aborted ? 'aborted' : 'timeout',
+                scope,
+                cursor: changeBus.cursor,
+                active: counts,
+            };
+        }
+
+        // 等下一笔 scope 变化（立即醒）；没变化就等到静默窗口到期 / 最迟 250ms 重查一次
+        const waitMs = Math.min(
+            remaining,
+            idleSince === null || !anchorOk ? 250 : Math.max(1, quietMs - quietFor),
+        );
+        await changeBus.watch({
+            afterCursor: changeBus.cursor,
+            filter,
+            timeoutMs: waitMs,
+            signal,
+        });
+    }
+}
+
+/** opId 查一次快照：先查内存 op 表，再往回退到作业账本（job 的 runId 直接当 opId） */
+function lookupOp(opId: string): Record<string, unknown> | undefined {
+    const record = ops.get(opId);
+    if (record !== undefined) {
+        return {
+            opId: record.opId,
+            kind: record.kind,
+            state: record.state,
+            createdAt: record.createdAt,
+            ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+            ...(record.result === undefined ? {} : { result: record.result }),
+            ...(record.error === undefined ? {} : { error: record.error }),
+        };
+    }
+    const runId = opId.startsWith('job:') ? opId.slice('job:'.length) : opId;
+    const run = jobs.list().find((item) => item.id === runId);
+    if (run === undefined) return undefined;
+    const state =
+        run.state === 'running'
+            ? 'pending'
+            : run.state === 'exited'
+              ? 'done'
+              : run.state === 'killed'
+                ? 'cancelled'
+                : 'failed';
+    return {
+        opId,
+        kind: 'job',
+        state,
+        createdAt: run.startedAt,
+        ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+        ...(state === 'pending'
+            ? {}
+            : {
+                  result: {
+                      jobId: run.id,
+                      jobState: run.state,
+                      exitCode: run.exitCode ?? null,
+                      ...(run.error === undefined ? {} : { error: run.error }),
+                  },
+              }),
+    };
+}
+
+/** 等 op 完成：终态立即返回；pending 就挂到变更核上等（op:<id> / job:<id> 两类变更都叫醒） */
+async function waitOpOf(opId: string, timeoutMs: number, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const snapshot = lookupOp(opId);
+    if (snapshot === undefined) {
+        throw new Error(
+            `未知 opId：${opId}（重启前的受理操作已失效 → 直接读一次状态；job 的 runId 也能当 opId）`,
+            { cause: { code: 'wait/unknown-op' } },
+        );
+    }
+    if (snapshot['state'] !== 'pending') return { ...snapshot, timedOut: false };
+
+    const runId = opId.startsWith('job:') ? opId.slice('job:'.length) : opId;
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || signal.aborted) return { ...snapshot, timedOut: true };
+        await changeBus.watch({
+            afterCursor: changeBus.cursor,
+            filter: (event) => event.scope === `op:${opId}` || event.scope === `job:${runId}`,
+            timeoutMs: remaining,
+            signal,
+        });
+        const next = lookupOp(opId);
+        if (next === undefined) return { opId, state: 'pending', timedOut: true };
+        if (next['state'] !== 'pending') return { ...next, timedOut: false };
+        // 等了别的作业事件 / 其他 op 事件 → 没到终态，继续等（时间尚有余额）
+        snapshot['state'] = next['state'];
+    }
+}
+
+/**
+ * 维护任务没有完成回调（调度器只回快照）：起一个短轮询盯到它不 running，再结算 op。
+ * 200ms 一轮、只盯一条任务 —— 比让调用方自己 sleep 轮询等待强（它能拿到最后的 lastRun 摘要）。
+ */
+function followMaintenanceOp(taskId: string, opId: string): void {
+    const startedAt = Date.now();
+    const tick = (): void => {
+        const row = maintenanceScheduler?.list().find((task) => task.id === taskId);
+        if (row === undefined || !row.running) {
+            const last = row?.lastRun ?? null;
+            if (last === null) {
+                settleOp(opId, { state: 'done', result: { taskId, note: '任务已不在运行（没有运行记录）' } });
+                return;
+            }
+            const state = last.status === 'ok' ? 'done' : last.status === 'cancelled' ? 'cancelled' : 'failed';
+            settleOp(opId, {
+                state,
+                ...(state === 'failed' ? { error: last.summary } : {}),
+                result: {
+                    taskId,
+                    status: last.status,
+                    summary: last.summary,
+                    durationMs: last.durationMs,
+                    ...(last.stats === undefined ? {} : { stats: last.stats }),
+                },
+            });
+            return;
+        }
+        if (Date.now() - startedAt > 30 * 60 * 1000) {
+            settleOp(opId, { state: 'failed', error: '维护任务超过 30 分钟仍未结束（op 停止跟踪）' });
+            return;
+        }
+        const timer = setTimeout(tick, 200);
+        timer.unref?.();
+    };
+    const first = setTimeout(tick, 200);
+    first.unref?.();
+}
+
 function attach(chatId: string, sink: Sink): () => void {
     let set = subscribers.get(chatId);
     if (set === undefined) {
@@ -585,6 +925,14 @@ function attach(chatId: string, sink: Sink): () => void {
 
 function broadcast(chatId: string, payload: ChatFrame): void {
     for (const sink of subscribers.get(chatId) ?? []) sink(payload);
+    /*
+     * 通用等待核也记一笔（除 trace：高频观测 span，会把变更环冲掉，没人拿 watch 等它）。
+     * 账本变化同时挂 `task:<id>` 作用域（diy2 里任务 id 就是房间 id）—— `wait.watch({scopes:['task:…']})` 等得到。
+     */
+    if (payload.kind !== 'trace') {
+        changeBus.publish(`chat:${chatId}`, payload.kind);
+        if (payload.kind === 'ledger.changed') changeBus.publish(`task:${chatId}`, payload.kind);
+    }
 }
 
 /**
@@ -649,12 +997,13 @@ async function activityFrame(): Promise<ActivityFrame> {
  * 新订阅者的首帧由 `attachActivity` 自己给，不依赖这里 —— 两条路才是「打开页面就有数」。
  */
 function broadcastActivity(): void {
-    if (activitySinks.size === 0) return;
     void activityFrame()
         .then((frame) => {
             const key = JSON.stringify(frame);
             if (key === lastActivityKey) return;
             lastActivityKey = key;
+            // 全局活动变了（谁在跑 / 作业数）→ 等 global 的 watch / idle 该醒
+            changeBus.publish('global', 'activity');
             for (const sink of activitySinks) sink(frame);
         })
         .catch(() => {
@@ -1207,7 +1556,28 @@ async function botOf(spec: Chat): Promise<BotRuntime> {
             budget: config.compact,
             // 系统设置里的「自动压缩触发线」：thunk ⇒ 改完立刻生效，不必重建房间
             compactTriggerTokens: () => config.compact.triggerTokens,
-            onCompact: (bot, event) => logCompact(spec.id, bot, event),
+            onCompact: (bot, event) => {
+                logCompact(spec.id, bot, event);
+                // 房间变化（wait.watch 盯 compact）→ 顺便认领最早的 chat.compact op（FEFO）
+                changeBus.publish(`chat:${spec.id}`, 'compact');
+                settleOpFirst({
+                    kind: 'chat.compact',
+                    scope: `chat:${spec.id}`,
+                    outcome: {
+                        state: 'done',
+                        result: {
+                            dropped: event.dropped,
+                            before: event.before,
+                            after: event.after,
+                            summarized: event.summarized,
+                            ...(event.summaryError === undefined ? {} : { summaryError: event.summaryError }),
+                            durationMs: event.durationMs,
+                            strategy: event.strategy,
+                            turnId: event.turnId,
+                        },
+                    },
+                });
+            },
             ...(contextChaos === undefined ? {} : { contextFaults: contextChaos }),
             // app 版本（请求账 app_version；花费分析按版本收敛 bug 提示，2026-12-19 用户）
             ...(currentAppVersion === '' ? {} : { appVersion: currentAppVersion }),
@@ -2673,8 +3043,12 @@ export async function createDiy2App(opts: {
     jobs = bootStage('jobs', () =>
         createJobRegistry({
             rootDir: join(config.home, 'log', 'job', 'runs'),
-            // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮
-            onChange: () => broadcastActivity(),
+            // 作业起停也要推活动：作业不属于任何房间流，标题栏那颗「作业 N」靠它亮；
+            // 另外逐条给变状态的 run 发 `job:<id>` 变更（wait.watch / wait.op 等作业用）
+            onChange: () => {
+                publishJobChanges();
+                broadcastActivity();
+            },
             // 房间已删 / 成员已退 → 回报 false：账本把结局记成 `delivered:false`（盘上 `done.json`
             // 的 `notified:false`），全局面板据此标「结局无人接」。用 `?.` 静默丢弃等于让这条活跑完
             // 之后没人知道 —— 那正是用户报的「逃逸」之一。
@@ -3051,6 +3425,37 @@ export async function createDiy2App(opts: {
         };
 
         const handlers: Diy2Handlers = {
+            /**
+             * 通用等待（批 4）：任何变化（watch）/ 作用域静默（idle）/ opId 完成认领（op）。
+             * 三件套与 chat.wait 共用一个变更核（./wait-bus）：同一份 cursor、同一套唤醒 / 清理。
+             */
+            wait: {
+                watch: async ({ input, signal }) => {
+                    // 不传 sinceCursor = 告诉调用方当前 cursor（拿去读一次，再带它续等 —— 漏不了事件）
+                    if (input.sinceCursor === undefined) {
+                        return { cursor: changeBus.cursor, events: [], timedOut: false, cursorExpired: false };
+                    }
+                    const result = await changeBus.watch({
+                        afterCursor: input.sinceCursor,
+                        filter: waitFilterOf(input.scopes, input.kinds),
+                        timeoutMs: waitTimeoutOf(input.timeoutMs),
+                        signal,
+                    });
+                    return {
+                        cursor: result.cursor,
+                        cursorExpired: result.cursorExpired,
+                        timedOut: result.timedOut,
+                        events: result.events.map((event) => ({
+                            cursor: event.cursor,
+                            scope: event.scope,
+                            kind: event.kind,
+                            at: event.at,
+                        })),
+                    };
+                },
+                idle: async ({ input, signal }) => waitIdleOf(input, signal),
+                op: async ({ input, signal }) => waitOpOf(input.opId, waitTimeoutOf(input.timeoutMs), signal),
+            },
             usage: {
                 // 看板与命令出口同一份数：只读 cost 列，不重新计价（见 entity-runtime/usage.ts）
                 summary: ({ input }) => store.reads.usageSummary(input),
@@ -3428,22 +3833,28 @@ export async function createDiy2App(opts: {
                         loop: await actor.loopState(),
                     };
                 },
-                wait: async ({ input }) => {
+                wait: async ({ input, signal }) => {
                     const actor = await requireBot(input.id);
                     const sinceSeq = input.sinceSeq ?? 0;
                     // 10s：要明显小于 run_code 的 30s 预算（见 protocol 里那条注释）
-                    const deadline = Date.now() + (input.timeoutMs ?? 10_000);
-                    // 轮询间隔：本地 sqlite 读一条 eq 读 200 次/秒不痛；再密就是给自己找 IO
-                    const POLL_MS = 200;
+                    const deadline = Date.now() + Math.min(input.timeoutMs ?? 10_000, 120_000);
+                    // 不再 200ms 轮询 DB：挂到通用等待核上（新条目 = chat:<id> 的 item 变更，事件即醒）
                     for (;;) {
+                        const after = changeBus.cursor;
                         const fresh = await actor.items(sinceSeq);
                         if (fresh.length > 0) {
                             // 只回最近 50 条：长轮询是「醒来看看」，不是拉全量（拉全量是 history 的事）
                             const tail = fresh.slice(-50);
                             return { timedOut: false, seq: tail[tail.length - 1]?.seq ?? sinceSeq, items: tail };
                         }
-                        if (Date.now() >= deadline) return { timedOut: true, seq: sinceSeq, items: [] };
-                        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+                        const remaining = deadline - Date.now();
+                        if (remaining <= 0 || signal.aborted) return { timedOut: true, seq: sinceSeq, items: [] };
+                        await changeBus.watch({
+                            afterCursor: after,
+                            filter: (event) => event.scope === `chat:${input.id}` && event.kind === 'item',
+                            timeoutMs: remaining,
+                            signal,
+                        });
                     }
                 },
                 send: async ({ input }) => {
@@ -3592,6 +4003,9 @@ export async function createDiy2App(opts: {
                  */
                 compact: async ({ input }) => {
                     const actor = await requireBot(input.id);
+                    // 受理 op：先登记再压 —— summarize=false 是同步先压，onCompact 就在本次调用里完成
+                    const opId = `compact:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+                    ops.start({ opId, kind: 'chat.compact', scope: `chat:${input.id}` });
                     // 面板上的「保留最近几轮 / 是否摘要」是真参数，不传 = 房间缺省
                     const { requestId } = await actor
                         .compact(input.botId, {
@@ -3601,13 +4015,24 @@ export async function createDiy2App(opts: {
                         })
                         .catch((error: unknown) => {
                             // bot 不在房间里：让用户看得见，不能静默
-                            broadcast(input.id, {
-                                kind: 'error',
-                                message: error instanceof Error ? error.message : String(error),
-                            });
+                            const message = error instanceof Error ? error.message : String(error);
+                            settleOp(opId, { state: 'failed', error: message });
+                            broadcast(input.id, { kind: 'error', message });
                             return { requestId: '' };
                         });
-                    return { requestId };
+                    if (requestId === '') {
+                        settleOp(opId, { state: 'failed', error: '压缩请求没有受理（见房间报错）' });
+                    } else if (input.summarize !== true && ops.get(opId)?.state === 'pending') {
+                        // 同步路径（不摘要 / 清零）：压成了在 onCompact 已结算；还 pending = 没得压 / 清零
+                        settleOp(opId, {
+                            state: 'done',
+                            result: {
+                                dropped: 0,
+                                note: input.reset === true ? '上下文已清零' : '没有可压缩的内容',
+                            },
+                        });
+                    }
+                    return { requestId, opId };
                 },
                 compactEstimate: async ({ input }) => {
                     // 只读：给面板画「不压缩 vs 当前压缩选项」的对比预测（不单独拆摘要成本），不产生任何状态
@@ -4625,7 +5050,14 @@ export async function createDiy2App(opts: {
              */
             maintenance: {
                 list: async () => ({ tasks: maintenance.list() }),
-                run: async ({ input }) => ({ task: maintenance.run(input.id, 'manual') }),
+                run: async ({ input }) => {
+                    // 异步执行：立即返回快照 + opId（拿去 wait.op 等它跑完，带 lastRun 摘要）
+                    const task = maintenance.run(input.id, 'manual');
+                    const opId = `maintenance:${input.id}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+                    ops.start({ opId, kind: 'maintenance.run', scope: `maintenance:${input.id}` });
+                    followMaintenanceOp(input.id, opId);
+                    return { task, opId };
+                },
                 stop: async ({ input }) => ({ task: maintenance.stopTask(input.id) }),
                 config: async ({ input }) => ({
                     task: await maintenance.setConfig(input.id, {
@@ -4811,6 +5243,10 @@ export async function createDiy2App(opts: {
         closeSkillWatchers();
         subscribers.clear();
         activitySinks.clear();
+        changeBus.reset();
+        ops.reset();
+        lastJobStates = new Map();
+        lastActivityKey = '';
     };
 
     // 装配汇总：一行说清各段耗时（以及总计）。卡顿排查第一眼就看这行。
