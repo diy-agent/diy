@@ -27,6 +27,7 @@
 import { chmodSync, cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { publishDir, releaseManifest, workspacePackages } from './npm-publish-common.mjs';
+import { PUBLISH_TARGETS } from './publish-targets.mjs';
 import { REPO_ROOT } from './workspace-dirs.mjs';
 
 const args = process.argv.slice(2);
@@ -92,6 +93,19 @@ if (electronShell) {
     }
 } else {
     manifest.main = `./${String(pkg.main ?? 'build/prod/server/index.mjs').replace(/^\.\//, '')}`;
+    // app 运行产物是自包含 bundle：内联的工作区包不需要装 —— 只留真有发行物的 @diy-agent/* 依赖
+    // （diy2-* 这类内部库没进 publish-targets、不在 npm 上；留着会让 npm i 撞 404）
+    const publishable = new Set(
+        PUBLISH_TARGETS.map((dir) => JSON.parse(readFileSync(path.join(REPO_ROOT, dir, 'package.json'), 'utf8')).name),
+    );
+    if (manifest.dependencies) {
+        for (const name of Object.keys(manifest.dependencies)) {
+            if (name.startsWith('@diy-agent/') && !publishable.has(name)) {
+                console.log(`  · 去掉内联的工作区依赖 ${name}（不在 publish-targets）`);
+                delete manifest.dependencies[name];
+            }
+        }
+    }
 }
 manifest.bin = pkg.bin;
 manifest.files = ['bin/', 'build/prod/'];

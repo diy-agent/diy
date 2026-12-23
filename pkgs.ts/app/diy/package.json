@@ -1,6 +1,6 @@
 {
     "name": "@diy-agent/diy",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "private": true,
     "description": "diy：统一命令行（diy app 起 Electron 薄壳窗口 / diy web 等）与最终发布形态",
     "type": "module",
