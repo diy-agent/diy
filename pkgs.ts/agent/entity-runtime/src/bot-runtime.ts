@@ -1947,7 +1947,13 @@ export class BotRuntime {
             }
             const turn = this.newTurn(botId);
             await this.appendCompactResult(botId, event, keepTurns, turn);
-            const instruction = selfcheckInstruction(keepTurns, event.dropped, 'manual', this.id);
+            const instruction = selfcheckInstruction(
+                keepTurns,
+                event.dropped,
+                'manual',
+                this.id,
+                event.position === undefined ? {} : { position: event.position },
+            );
             const notice = await this.appendCompactNotice({
                 botId,
                 turn,

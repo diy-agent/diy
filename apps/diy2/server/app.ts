@@ -3055,6 +3055,7 @@ export async function createDiy2App(opts: {
             compactions: {
                 // 压缩结算账（每次压缩一行；读口与读取/聚合同源，见 entity-runtime/context-compactions.ts）
                 list: async ({ input }) => ({ compactions: await store.reads.contextCompactions(input) }),
+                recall: async ({ input }) => store.reads.compactionRecall(input),
                 diagnose: async ({ input }) => {
                     const { limit, ...filter } = input;
                     const rows = await store.reads.contextCompactions({

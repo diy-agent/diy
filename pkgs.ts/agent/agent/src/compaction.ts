@@ -282,6 +282,8 @@ export interface CompactEvent {
     usage?: TokenUsage;
     /** 摘要调用自己的用量（压缩本身的损耗；见 `CompactionResult.summaryUsage`） */
     summaryUsage?: TokenUsage;
+    /** 本次压缩的位置 / 轮号范围（结算行同源；自查指令按它写范围） */
+    position?: CompactPosition;
 }
 
 /*
@@ -866,6 +868,9 @@ export function compactInstruction(keepTurns: number): string {
  *   · `manual` —— 人点了压缩：这一轮只做恢复状态，不做别的；
  *   · `auto`   —— 轮首按水位压 / 超窗自救：这一轮还有用户的话要答，先找回状态再答。
  */
+/** 折叠条数达到这个值才在自查里要求「先拉回历史主时间线」（少 = 折叠说明已够用） */
+export const SELFCHECK_HEAVY_DROPPED = 8;
+
 export function selfcheckInstruction(
     keepTurns: number,
     dropped: number,
@@ -873,6 +878,8 @@ export function selfcheckInstruction(
     /** 本房间 id：直接写进指令里（2026-12-19 u44）—— 不写的话 bot 会写 `vars.chat.chatId`，
      * 而 `run_code` 里根本没有 `vars` 变量（lab 实测 ReferenceError）。 */
     chatId?: string,
+    /** 结算行里的位置 / 范围（可选）：轮号范围写进指令，帮助 bot 知道去哪段找 */
+    options: { position?: CompactPosition } = {},
 ): string {
     // 无摘要 = 不把状态写成摘要，但**要找到的东西一样不能少**（2026-12-02 用户要求）：
     // 把摘要模板的八个维度拿过来当「自查清单」，获取方式换成「先拉回历史原文，再按需查工具」。
@@ -885,6 +892,12 @@ export function selfcheckInstruction(
     //    history.*，最后那份「恢复出来的状态」全凭上下文印象。现在把「先拉回最近历史原文」
     //    写成第一步（必做），并写明至少要拿到最后一条用户消息 + 最后一条 bot 结论（最后一步 text）。
     const idLiteral = chatId === undefined ? '<本房间 chatId>' : `'${chatId}'`;
+    const heavy = dropped >= SELFCHECK_HEAVY_DROPPED;
+    const pos = options.position;
+    const rangeText =
+        pos?.turnFrom === undefined || pos?.turnTo === undefined
+            ? ''
+            : `；被折叠的是第 ${String(pos.turnFrom)}–${String(pos.turnTo)} 轮`;
     return [
         trigger === 'auto'
             ? `[压缩已完成] 系统指令：上下文到了预算水位，系统自动压了一次 —— 这次**不生成摘要**，` +
@@ -894,11 +907,19 @@ export function selfcheckInstruction(
         '',
         '接着干活之前，先**全面地**把当前状态找回来（旧对话已经看不到了）。',
         '',
-        '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（按两档预算一次拿回，不是元数据）：',
-        `1. \`run_code\` 调 \`api.history.timeline({ id: ${idLiteral} })\` —— tier1 房间主时间线（user 发言 + agent 结论 + notice，工具 / 思考折成 steps-index 带 ref，缺省 ~30K token）+ tier2 更早的 user 发言（~10K），按时间正序：**至少看清最后一条用户消息 + 最后一条 bot 结论**；`,
-        `   细节（工具调用 / 思考 / 被折叠的原文）：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文；结果里 \`older.remainingEntries > 0\` = 更早还有没装下的，用它们继续查。`,
-        '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
-        '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
+        ...(heavy
+            ? [
+                  '**第一步（必做，别跳过）——先把最近的历史原文拉回来**（按两档预算一次拿回，不是元数据）：',
+                  `1. \`run_code\` 调 \`api.history.timeline({ id: ${idLiteral} })\` —— tier1 房间主时间线（user 发言 + agent 结论 + notice，工具 / 思考折成 steps-index 带 ref，缺省 ~30K token）+ tier2 更早的 user 发言（~10K），按时间正序：**至少看清最后一条用户消息 + 最后一条 bot 结论**${rangeText}；`,
+                  `   细节（工具调用 / 思考 / 被折叠的原文）：\`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 定位拿 ref → \`api.history.get({ ref })\` 原文；结果里 \`older.remainingEntries > 0\` = 更早还有没装下的，用它们继续查。`,
+                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
+                  '被折叠的旧对话**原文没丢**（就靠上面那几个接口拿），别只凭印象猜；旧入口 `api.chat.sessionHistory({ id, q })` 仍可用。',
+              ]
+            : [
+                  `**这次折叠很少（${String(dropped)} 条${rangeText}）**：先读上下文里已有的折叠说明，多数情况够用；`,
+                  `确实要看被折叠的原文时，再按需 \`api.history.messages({ id: ${idLiteral}, turnFrom, turnTo, include: ['tools','reasoning'] })\` 或 \`api.history.search({ q: '关键词', filters: { chatId: ${idLiteral} } })\` 取（不用整段拉主时间线）。`,
+                  '   注意：`run_code` 里**没有 `vars` 变量**（写 `vars.chat.chatId` 会 ReferenceError）—— 房间 id 就是上面那个字串，或者从系统消息 `vars.chat.members.chatId` 抄。',
+              ]),
         '',
         '**已经在上下文里动态挂载的东西，别再去查一遍**：需求账本 `vars.requirements`、批次 `vars.batches`（含 plan / todos）、任务日志 `vars.journal`、挂载 `vars.mounts` —— 每轮都会重新给你，**不要调 `requirements.list` / `batch.list` / `journal.list` 重读**（只有缺已收批这类数据时才用）。',
         '其余按需用工具补：`git status` / `git log` / 关键文件现状。',

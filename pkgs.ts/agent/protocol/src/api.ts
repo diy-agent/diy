@@ -957,6 +957,28 @@ export const compactionsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        /** 压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（只读） */
+        recall: RpcSchema.unary({
+            input: {
+                chatId: z.string().optional().describe('只看这个房间'),
+                botId: z.string().optional().describe('只看这个 bot'),
+                limit: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(500)
+                    .optional()
+                    .describe('最多看最近多少条压缩（缺省 50，上限 500）'),
+                withinTurns: z
+                    .number()
+                    .int()
+                    .positive()
+                    .max(20)
+                    .optional()
+                    .describe('压缩后看多少轮（缺省 3，上限 20）'),
+            },
+            output: Any,
+        }),
         /** 只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置） */
         diagnose: RpcSchema.unary({
             input: {
@@ -1329,6 +1351,7 @@ export const METHOD_DESC: Readonly<Record<string, string>> = {
     'usage.summary': '用量花费聚合（按天 / 模型 / 房间 / bot；看板与 `diy2 usage` 同一份数）',
     'compactions.list': '压缩结算记录：按房间 / bot / 上下文段查每次压缩（origin/reason/source、dropped、前后、摘要用量）',
     'compactions.diagnose': '压缩策略只读诊断：origin/reason/source 分布、每 bot 频率、平均 dropped、摘要用量 + 建议（不改配置）',
+    'compactions.recall': '压缩后召回指标：压缩后 N 轮内是否调了 history.timeline / history.messages（召回率 / 折叠多寡分组）',
     'models.refreshSnapshot': '拉一次 models.dev 目录快照（ETag 条件请求，回整页配置）',
     // dev 专用（生产实例不绑；见 devApi 的注释）
     'dev.state': '当前注入剧本（生效中 / 命中次数 / 最近一次触发）',

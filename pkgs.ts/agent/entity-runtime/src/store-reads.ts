@@ -41,7 +41,10 @@ import {
     type HistoryTimelineResult,
 } from './history';
 import {
+    readCompactionRecallMetrics,
     readContextCompactions,
+    type CompactionRecallQuery,
+    type CompactionRecallReport,
     type ContextCompactionRow,
     type ContextCompactionsQuery,
 } from './context-compactions';
@@ -62,6 +65,8 @@ export interface StoreReads {
     turnRequests(query: TurnRequestsQuery): TurnRequestRow[];
     /** 压缩结算账（每次压缩一行；按 chat / bot / context 过滤） */
     contextCompactions(query?: ContextCompactionsQuery): ContextCompactionRow[];
+    /** 压缩后召回指标（压缩后 N 轮内是否调了 history.timeline / messages） */
+    compactionRecall(query?: CompactionRecallQuery): CompactionRecallReport;
 }
 
 /** 建一份绑定到某条同步连接的只读查询器（worker 用 `store.db`；inline 同进程也用它） */
@@ -78,6 +83,7 @@ export function createStoreReads(db: DbReader): StoreReads {
         usageSummary: (query) => usageSummary(db, query),
         turnRequests: (query) => readTurnRequests(db, query),
         contextCompactions: (query) => readContextCompactions(db, query ?? {}),
+        compactionRecall: (query) => readCompactionRecallMetrics(db, query ?? {}),
     };
 }
 

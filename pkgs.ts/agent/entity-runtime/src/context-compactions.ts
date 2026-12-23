@@ -10,6 +10,7 @@
 // 花费按 context 归集时：用这行的 `turn_id` / `turn_from..turn_to` 去对 `agent_turn_requests`，
 // 或等批 12 的上下文段表直接 join。
 import type { DbReader } from '@diy-agent/sqlite';
+import { SELFCHECK_HEAVY_DROPPED } from '@diy-agent/agent';
 
 /** 摘要调用自己的用量（`summaryUsage`；没调模型 / 上游没报 ⇒ 整个 `null`） */
 export interface ContextCompactionSummaryUsage {
@@ -669,5 +670,175 @@ export function detectCompactionLoop(
         windowMs,
         threshold,
         since: loop ? (inWindow[0] ?? null) : null,
+    };
+}
+
+
+// ---------- 压缩后召回策略与指标（recall-metrics，任务 #179 后续 ⑥） ----------
+//
+// 「压缩后 N 轮内 bot 有没有调 history.timeline / history.messages」——只看 `agent_session_messages`
+// 里 kind='out' 的消息（模型侧的 tool-call；自查指令本身是 note / 不算），按压缩记录的 at + turn 起窗口。
+// 只读统计（不改任何行为）；给评估「折叠 + 自查」有没有真把人拉回原文用。
+
+export const COMPACTION_RECALL_WITHIN_TURNS = 3;
+
+export interface CompactionRecallRow {
+    readonly contextId: string;
+    readonly chatId: string;
+    readonly botId: string;
+    readonly at: number;
+    readonly turn: number;
+    readonly dropped: number;
+    /** 窗口内调了 history.timeline */
+    readonly timelineCalled: boolean;
+    /** 窗口内调了 history.messages */
+    readonly messagesCalled: boolean;
+    /** 窗口内至少调了其中一个（= 召回了） */
+    readonly recalled: boolean;
+    /** 窗口内扫到的 out 消息条数 */
+    readonly outMessages: number;
+}
+
+export interface CompactionRecallSummary {
+    readonly total: number;
+    readonly recalled: number;
+    /** recalled / total（空 = 0） */
+    readonly recallRate: number;
+    readonly timelineCalled: number;
+    readonly messagesCalled: number;
+    /** 折叠多（≥ SELFCHECK_HEAVY_DROPPED，自查会硬性要求拉 timeline）vs 折叠少 两组 */
+    readonly heavy: { readonly total: number; readonly recalled: number };
+    readonly light: { readonly total: number; readonly recalled: number };
+}
+
+export interface CompactionRecallReport {
+    readonly withinTurns: number;
+    readonly rows: readonly CompactionRecallRow[];
+    readonly summary: CompactionRecallSummary;
+}
+
+export interface CompactionRecallQuery {
+    readonly chatId?: string;
+    readonly botId?: string;
+    /** 最多看最近多少条压缩（缺省 50，上限 500） */
+    readonly limit?: number;
+    /** 压缩后看多少轮（缺省 3，上限 20） */
+    readonly withinTurns?: number;
+}
+
+/** 从一条会话消息里取全部 tool-call 片段的可读串（toolName + 入参） */
+function toolCallTextsOfMessage(message: unknown): string[] {
+    let parsed: unknown = message;
+    if (typeof message === 'string') {
+        try {
+            parsed = JSON.parse(message) as unknown;
+        } catch {
+            return [];
+        }
+    }
+    if (parsed === null || typeof parsed !== 'object') return [];
+    const content = (parsed as Record<string, unknown>)['content'];
+    if (!Array.isArray(content)) return [];
+    const out: string[] = [];
+    for (const part of content) {
+        if (part === null || typeof part !== 'object') continue;
+        const rec = part as Record<string, unknown>;
+        if (rec['type'] !== 'tool-call' && rec['type'] !== 'tool-result') continue;
+        try {
+            out.push(JSON.stringify(rec));
+        } catch {
+            /* 循环引用之类：跳过 */
+        }
+    }
+    return out;
+}
+
+/**
+ * 读压缩后召回指标（只读）：最近若干次压缩，每条看压缩后 `withinTurns` 轮内 `kind='out'` 的
+ * 工具调用有没有 `history.timeline` / `history.messages`；汇总召回率 + 折叠多 / 少两组。
+ */
+export function readCompactionRecallMetrics(
+    db: DbReader,
+    query: CompactionRecallQuery = {},
+): CompactionRecallReport {
+    const requestedLimit = query.limit ?? 50;
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(Math.floor(requestedLimit), 500)) : 50;
+    const requestedTurns = query.withinTurns ?? COMPACTION_RECALL_WITHIN_TURNS;
+    const withinTurns = Number.isFinite(requestedTurns)
+        ? Math.max(1, Math.min(Math.floor(requestedTurns), 20))
+        : COMPACTION_RECALL_WITHIN_TURNS;
+    const compactions = readContextCompactions(db, {
+        ...(query.chatId === undefined ? {} : { chatId: query.chatId }),
+        ...(query.botId === undefined ? {} : { botId: query.botId }),
+        limit,
+    });
+    let messageStmt: ReturnType<DbReader['prepare']> | null = null;
+    try {
+        messageStmt = db.prepare(
+            "SELECT message FROM agent_session_messages WHERE bot_id = ? AND kind = 'out' AND at >= ? AND turn >= ? AND turn <= ? ORDER BY at, seq",
+        );
+    } catch {
+        messageStmt = null;
+    }
+    const rows: CompactionRecallRow[] = [];
+    let timelineCount = 0;
+    let messagesCount = 0;
+    let recalledCount = 0;
+    const heavy = { total: 0, recalled: 0 };
+    const light = { total: 0, recalled: 0 };
+    for (const c of compactions) {
+        let msgs: Array<{ message?: unknown }> = [];
+        if (messageStmt !== null) {
+            try {
+                msgs = messageStmt.all(c.botId, c.at, c.turn, c.turn + withinTurns) as Array<{ message?: unknown }>;
+            } catch {
+                msgs = [];
+            }
+        }
+        let timelineCalled = false;
+        let messagesCalled = false;
+        for (const row of msgs) {
+            for (const text of toolCallTextsOfMessage(row.message)) {
+                if (text.includes('history.timeline')) timelineCalled = true;
+                if (text.includes('history.messages')) messagesCalled = true;
+            }
+        }
+        const recalled = timelineCalled || messagesCalled;
+        rows.push({
+            contextId: c.contextId,
+            chatId: c.chatId,
+            botId: c.botId,
+            at: c.at,
+            turn: c.turn,
+            dropped: c.dropped,
+            timelineCalled,
+            messagesCalled,
+            recalled,
+            outMessages: msgs.length,
+        });
+        if (timelineCalled) timelineCount += 1;
+        if (messagesCalled) messagesCount += 1;
+        if (recalled) recalledCount += 1;
+        if (c.dropped >= SELFCHECK_HEAVY_DROPPED) {
+            heavy.total += 1;
+            if (recalled) heavy.recalled += 1;
+        } else {
+            light.total += 1;
+            if (recalled) light.recalled += 1;
+        }
+    }
+    const total = rows.length;
+    return {
+        withinTurns,
+        rows,
+        summary: {
+            total,
+            recalled: recalledCount,
+            recallRate: total === 0 ? 0 : Math.round((recalledCount / total) * 1000) / 1000,
+            timelineCalled: timelineCount,
+            messagesCalled: messagesCount,
+            heavy,
+            light,
+        },
     };
 }

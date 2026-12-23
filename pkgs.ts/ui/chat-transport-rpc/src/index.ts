@@ -742,6 +742,13 @@ export class RpcChatClient implements ChatClient {
         /** 只读诊断（不自动改配置） */
         diagnose: (input: { chatId?: string; botId?: string; limit?: number } = {}): Promise<unknown> =>
             this.call('compactions.diagnose', input),
+        /** 压缩后召回指标（只读） */
+        recall: (input: {
+            chatId?: string;
+            botId?: string;
+            limit?: number;
+            withinTurns?: number;
+        } = {}): Promise<unknown> => this.call('compactions.recall', input),
     };
 
     /**

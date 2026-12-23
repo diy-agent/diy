@@ -14,6 +14,7 @@ import {
     aggregateRequestsByContext,
     detectCompactionLoop,
     diagnoseCompactions,
+    readCompactionRecallMetrics,
     parseContextCompactionRow,
     readContextCompactions,
     segmentRequestsByContext,
@@ -470,5 +471,66 @@ describe('连续压缩保护（loop-guard）', () => {
         // 告警不改落账：4 行都写进去了
         const n = store.db.prepare('SELECT COUNT(*) AS n FROM agent_context_compactions').get() as { n: number };
         expect(Number(n.n)).toBe(4);
+    });
+});
+
+
+describe('压缩后召回指标（readCompactionRecallMetrics）', () => {
+    it('压缩后 N 轮内 out 消息调了 history.timeline / messages 才算召回；note 指令不算', () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: 'bot-r', type: 'task', domainId: 'task-r' });
+        const journal = store.sessionJournal('bot-r');
+        const t0 = Date.parse('2026-12-22T10:00:00.000Z');
+        const at = (ms: number) => new Date(ms).toISOString();
+        // 第 1 次：折叠多（12 条），同轮调 history.timeline → 召回
+        journal.recordCompact({ ...fullDetail(), contextId: 'ctx-1', turn: 5, dropped: 12, at: at(t0) });
+        // 第 2 次：折叠少（3 条），下一轮调 history.messages → 召回
+        journal.recordCompact({ ...fullDetail(), contextId: 'ctx-2', turn: 10, dropped: 3, at: at(t0 + 3_600_000) });
+        // 第 3 次：折叠少，窗口内只调了别的工具 / 窗口外才调 timeline → 未召回
+        journal.recordCompact({ ...fullDetail(), contextId: 'ctx-3', turn: 20, dropped: 2, at: at(t0 + 7_200_000) });
+
+        const ins = store.db.prepare(
+            'INSERT INTO agent_session_messages (bot_id, at, turn, kind, message) VALUES (?,?,?,?,?)',
+        );
+        const call = (toolName: string, input: unknown) =>
+            JSON.stringify({ role: 'assistant', content: [{ type: 'tool-call', toolName, input }] });
+        const text = JSON.stringify({ role: 'assistant', content: [{ type: 'text', text: '不用查' }] });
+        // ctx-1：同轮（turn 5）out 调 history.timeline
+        ins.run('bot-r', t0 + 1000, 5, 'out', call('run_code', { code: "api.history.timeline({ id: 'task-r' })" }));
+        // 自查指令是 note：里头有 history.timeline 字样也不算
+        ins.run(
+            'bot-r',
+            t0 + 500,
+            5,
+            'note',
+            JSON.stringify({ role: 'user', content: 'api.history.timeline 必做' }),
+        );
+        // ctx-2：turn 11（窗口内）out 调 history.messages
+        ins.run('bot-r', t0 + 3_601_000, 11, 'out', call('run_code', { code: "api.history.messages({ id: 'task-r' })" }));
+        // ctx-3：turn 21 out 调别的工具；turn 24（超出 3 轮窗口）才调 timeline
+        ins.run('bot-r', t0 + 7_201_000, 21, 'out', text);
+        ins.run('bot-r', t0 + 7_209_000, 24, 'out', call('run_code', { code: 'api.history.timeline({})' }));
+
+        const report = readCompactionRecallMetrics(store.db, { chatId: 'task-r' });
+        expect(report.withinTurns).toBe(3);
+        expect(report.rows.map((r) => [r.contextId, r.dropped, r.timelineCalled, r.messagesCalled, r.recalled])).toEqual([
+            ['ctx-1', 12, true, false, true],
+            ['ctx-2', 3, false, true, true],
+            ['ctx-3', 2, false, false, false],
+        ]);
+        expect(report.summary).toMatchObject({
+            total: 3,
+            recalled: 2,
+            timelineCalled: 1,
+            messagesCalled: 1,
+            heavy: { total: 1, recalled: 1 },
+            light: { total: 2, recalled: 1 },
+        });
+        expect(report.summary.recallRate).toBeCloseTo(0.667, 2);
+
+        // withinTurns 覆盖：放宽到 4 轮 → ctx-3 也算召回
+        const wider = readCompactionRecallMetrics(store.db, { chatId: 'task-r', withinTurns: 4 });
+        expect(wider.rows.at(-1)?.recalled).toBe(true);
+        expect(wider.summary.recalled).toBe(3);
     });
 });

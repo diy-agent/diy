@@ -1827,6 +1827,7 @@ export class TurnEngine {
                         compacted.dropped,
                         'auto',
                         this.deps.chatId,
+                        compacted.position === undefined ? {} : { position: compacted.position },
                     ),
                 );
             }
@@ -2198,6 +2199,7 @@ export class TurnEngine {
                                         compressed.dropped,
                                         'auto',
                                         this.deps.chatId,
+                                        compressed.position === undefined ? {} : { position: compressed.position },
                                     ),
                                 );
                             }
@@ -2226,7 +2228,13 @@ export class TurnEngine {
                                 });
                                 if (compressed !== null && compressed.summarized !== true && compressed.dropped > 0) {
                                     this.appendSelfcheckNote(
-                                        selfcheckInstruction(0, compressed.dropped, 'auto', this.deps.chatId),
+                                        selfcheckInstruction(
+                                            0,
+                                            compressed.dropped,
+                                            'auto',
+                                            this.deps.chatId,
+                                            compressed.position === undefined ? {} : { position: compressed.position },
+                                        ),
                                     );
                                 }
                             } finally {
@@ -2648,6 +2656,7 @@ export class TurnEngine {
             ...(result.summary === undefined ? {} : { summary: result.summary }),
             ...(result.summaryError === undefined ? {} : { summaryError: result.summaryError }),
             ...(result.summaryUsage === undefined ? {} : { summaryUsage: result.summaryUsage }),
+            ...(Object.keys(position).length === 0 ? {} : { position }),
             ...(this.lastUsage === undefined ? {} : { usage: this.lastUsage }),
         };
         this.events.push(event);
