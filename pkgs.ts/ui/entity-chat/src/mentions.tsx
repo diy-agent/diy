@@ -11,11 +11,11 @@
 import { mentionCandidatesOf, type MentionCandidate } from '@diy-agent/chat-core';
 import { useEffect, useMemo, useState } from 'react';
 
-import { diy2, useChats, useStore } from './store';
+import { diy2, useBotProfiles, useChats, useStore } from './store';
 import {
     entityMentionCandidatesOf,
+    globalBotMentionCandidatesOf,
     refMentionCandidatesOf,
-    taskMentionCandidatesOf,
 } from './taskMentions';
 import { useRequirementBatches } from './useRequirementBatches';
 
@@ -30,7 +30,11 @@ export type MentionBot = MentionCandidate;
  */
 export function useMentionCandidates(): MentionCandidate[] {
     const chats = useChats();
-    return useMemo(() => entityMentionCandidatesOf(chats), [chats]);
+    const profiles = useBotProfiles();
+    return useMemo(
+        () => entityMentionCandidatesOf(chats, globalBotMentionCandidatesOf(profiles)),
+        [chats, profiles],
+    );
 }
 
 /** 当前房间自己的 bot 候选（底栏「发给谁」指示器只认它） */
@@ -44,7 +48,11 @@ export function useRoomBotMentionCandidates(chatId: string): MentionCandidate[] 
 /** 全量任务候选（输入 `@` 时按查询过滤由 chat-core 的 filterMentionCandidates 做） */
 export function useTaskMentionCandidates(): MentionCandidate[] {
     const chats = useChats();
-    return useMemo(() => entityMentionCandidatesOf(chats), [chats]);
+    const profiles = useBotProfiles();
+    return useMemo(
+        () => entityMentionCandidatesOf(chats, globalBotMentionCandidatesOf(profiles)),
+        [chats, profiles],
+    );
 }
 
 /**

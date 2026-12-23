@@ -75,10 +75,11 @@ describe('filterMentionCandidates：任务候选（2026-12-20）', () => {
         expect(filterMentionCandidates(tasks, '').map((c) => c.id)).toEqual(['task-23', 'task-7']);
     });
 
-    it('按任务号搜（支持 `#23` 写法，也匹配子串）', () => {
+    it('按任务号搜（支持 `@23` / `#23` 写法，也匹配子串）', () => {
         expect(filterMentionCandidates(tasks, '23').map((c) => c.id)).toEqual(['task-23']);
+        expect(filterMentionCandidates(tasks, '@23').map((c) => c.id)).toEqual(['task-23']);
         expect(filterMentionCandidates(tasks, '#23').map((c) => c.id)).toEqual(['task-23']);
-        expect(filterMentionCandidates(tasks, '#').map((c) => c.id)).toEqual(['task-23', 'task-7']);
+        expect(filterMentionCandidates(tasks, '@').map((c) => c.id)).toEqual(['task-23', 'task-7']);
     });
 
     it('按任务名搜（大小写无关），保持原顺序', () => {
@@ -130,7 +131,7 @@ describe('2026-12-22 批 31 修改要求：字母前缀搜索 + 面包屑', () =
         expect(mentionLabelOf({ kind: 'task', name: '55', number: 55, title: 'skills', parent: 'diy' })).toBe(
             'diy-skills',
         );
-        expect(mentionLabelOf({ kind: 'task', name: '55', number: 55, parent: 'diy' })).toBe('diy-#55');
+        expect(mentionLabelOf({ kind: 'task', name: '55', number: 55, parent: 'diy' })).toBe('diy-@55');
         expect(mentionLabelOf({ kind: 'requirement', name: '89', number: 89, parent: '31' })).toBe('#B31-#R89');
         expect(mentionLabelOf({ kind: 'requirement', name: '89', number: 89 })).toBe('#R89');
         expect(mentionLabelOf({ kind: 'batch', name: '31', number: 31 })).toBe('#B31');
@@ -146,8 +147,8 @@ describe('u95 统一引用入口：refQuery / mentionLabelOf', () => {
         expect(refQuery('#R3 ')).toBeNull();
     });
 
-    it('mentionLabelOf：任务 #12、需求 #R3、批 #B2', () => {
-        expect(mentionLabelOf({ kind: 'task', name: '12', number: 12 })).toBe('#12');
+    it('mentionLabelOf：任务 @12、需求 #R3、批 #B2', () => {
+        expect(mentionLabelOf({ kind: 'task', name: '12', number: 12 })).toBe('@12');
         expect(mentionLabelOf({ kind: 'requirement', name: '3', number: 3 })).toBe('#R3');
         expect(mentionLabelOf({ kind: 'batch', name: '2', number: 2 })).toBe('#B2');
     });

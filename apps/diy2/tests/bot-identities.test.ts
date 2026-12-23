@@ -49,6 +49,14 @@ describe('房间身份表', () => {
         expect(bot?.name).toBe('bot');
     });
 
+    it('全局助手（没有 domainId）用出厂简称「助手」，不是 bot', async () => {
+        const bot = (await botIdentitiesOf({
+            listChats: () => [],
+            listBots: () => [{ id: 'bot-global', domainType: 'global' }],
+        })).find((item) => item.id === 'bot-global');
+        expect(bot?.name).toBe('助手');
+    });
+
     it('模型直接取 bots 行上的值（没有模板可继承）', async () => {
         const store = openStore(':memory:');
         const botId = store.ensureBot('task', 'task-demo');

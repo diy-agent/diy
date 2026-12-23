@@ -24,6 +24,7 @@ import { Button, Input } from '@diy-agent/ui-shadcn';
  */
 export function EditableName({
     value,
+    prefix,
     onCommit,
     mode = 'double',
     className,
@@ -35,6 +36,8 @@ export function EditableName({
     onEditingChange,
 }: {
     value: string;
+    /** 显示前缀（如项目行的 `@`）—— 只影响展示，不进入重命名草稿 / 提交值 */
+    prefix?: React.ReactNode;
     onCommit: (next: string) => void;
     mode?: 'double' | 'click';
     className?: string;
@@ -139,6 +142,7 @@ export function EditableName({
                 title={label}
                 className={labelClass}
             >
+                {prefix}
                 {value}
             </a>
         );
@@ -161,6 +165,7 @@ export function EditableName({
             title={label}
             className={`h-auto justify-start p-0 font-inherit hover:bg-transparent ${labelClass}`}
         >
+            {prefix}
             {value}
         </Button>
     );

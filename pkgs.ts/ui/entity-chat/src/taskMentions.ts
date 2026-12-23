@@ -82,12 +82,35 @@ export function globalMentionCandidatesOf(chats: readonly Chat[]): MentionCandid
     return items;
 }
 
-/** 输入框 `@` 的全部候选：任务在前（编号/标题），项目，全局（名字） */
-export function entityMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
+/**
+ * `bots` 行里的全局助手 → `@` 候选（u109）：global bot 的 `domain_id` 为 NULL，不进 `listChats()`
+ * （它不是任务 / 项目房），所以不能从 chats 拼；身份表（chat.bots / botProfiles）里它是
+ * `type === 'global'` 的那一行，按 bot id 引用。
+ */
+export function globalBotMentionCandidatesOf(
+    bots: readonly { id: string; name: string; type?: string }[],
+): MentionCandidate[] {
+    const items: MentionCandidate[] = [];
+    for (const bot of bots) {
+        if (bot.type !== 'global') continue;
+        items.push({ id: bot.id, name: bot.name, isOwner: false, kind: 'global', title: bot.name });
+    }
+    items.sort((left, right) => left.name.localeCompare(right.name));
+    return items;
+}
+
+/** 输入框 `@` 的全部候选：任务在前（编号/标题），项目，全局（chats 里的 + bots 里的，去重） */
+export function entityMentionCandidatesOf(
+    chats: readonly Chat[],
+    botGlobals: readonly MentionCandidate[] = [],
+): MentionCandidate[] {
+    const chatGlobals = globalMentionCandidatesOf(chats);
+    const seen = new Set(chatGlobals.map((item) => item.id));
     return [
         ...taskMentionCandidatesOf(chats),
         ...projectMentionCandidatesOf(chats),
-        ...globalMentionCandidatesOf(chats),
+        ...chatGlobals,
+        ...botGlobals.filter((item) => !seen.has(item.id)),
     ];
 }
 

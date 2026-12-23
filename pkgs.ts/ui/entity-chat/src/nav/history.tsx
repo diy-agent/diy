@@ -90,10 +90,10 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
             }`}
         >
             <StatusGlyph chat={chat} iconClass="size-3.5" running={running} broken={broken > 0} />
-            {/* 任务编号（#14）：与项目树的任务行同一位置、同一样式 —— 编号是这一行除了标题
+            {/* 任务编号（@14）：与项目树的任务行同一位置、同一样式 —— 编号是这一行除了标题
                 之外唯一的**身份**（标题会重名 / 被改），翻旧账时靠它认人（用户 2026-12-09）。 */}
             {number !== undefined && (
-                <span className="shrink-0 text-xs tabular-nums text-sidebar-foreground/70">#{number}</span>
+                <span className="shrink-0 text-xs tabular-nums text-sidebar-foreground/70">@{number}</span>
             )}
             <a
                 href={formatAddress(chatAddressOf(chat))}
@@ -102,7 +102,7 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
                     event.preventDefault();
                     actions.select(chat.id);
                 }}
-                title={`${number === undefined ? '' : `#${String(number)} `}${projectName === undefined ? '' : `${projectName} / `}${chatTitle(chat)}`}
+                title={`${number === undefined ? '' : `@${String(number)} `}${projectName === undefined ? '' : `@${projectName} / `}${chatTitle(chat)}`}
                 // 房间名是**列表主标题**，用主文本色（官方：muted-foreground 是辅助信息，不用于主标题）——
                 // 之前用 muted-foreground 白底只有 4.6:1 且小字，看着费劲（用户反馈对比度不够）。
                 className="min-w-0 flex-1 truncate text-left text-sidebar-accent-foreground"
@@ -111,10 +111,10 @@ function HistoryRowView({ chat, projectName }: { chat: Chat; projectName?: strin
             </a>
             {projectName !== undefined && (
                 <span
-                    title={`项目：${projectName}`}
+                    title={`项目：@${projectName}`}
                     className="max-w-[45%] shrink-0 truncate rounded border px-1.5 text-xs text-sidebar-foreground/70"
                 >
-                    {projectName}
+                    @{projectName}
                 </span>
             )}
             {/* 重新打开：历史行上唯一的常驻动作（另一颗「删除」在 hover 之外没有入口，

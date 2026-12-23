@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { refLinkOf } from '@diy-agent/protocol';
 
-import { parseChatRefs, type RefTargets } from '../server/app';
+import { globalsTargetOf, parseChatRefs, type RefTargets } from '../server/app';
 
 const TARGETS: RefTargets = {
     tasks: [{ id: 'task:t-001', number: 1, title: '任务树与多会话', status: 'open' }],
@@ -77,6 +77,13 @@ describe('parseChatRefs', () => {
             'gh:787',
             'path:docs/testing.md',
         ]);
+    });
+
+    it('globalsTargetOf：从 bots 行取全局助手（域表里没有它的房间）', () => {
+        expect(globalsTargetOf([
+            { id: 'bot-global', domainType: 'global' },
+            { id: 'bot-task', domainType: 'task' },
+        ])).toEqual([{ id: 'bot-global', name: '助手' }]);
     });
 
     it('认不出的实体不进结果（不假装认得出）；同一实体只留一次', () => {

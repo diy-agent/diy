@@ -114,27 +114,29 @@ describe('侧栏按注册表渲染', () => {
         const html = render();
         expect(html).toContain('项目');
         expect(html).toContain('diy');
+        // 侧栏统一 @ 符号：项目行显示 @diy
+        expect(rowOf(html, '/chat/proj/diy')).toContain('>@<');
         expect(html).toContain('data-sidebar-history');
         expect(html).toContain('收工的任务');
         expect(html).toContain('未归属');
         expect(html).toContain('孤儿容器');
     });
 
-    it('历史任务行显示任务编号（#n），老数据没编号就不画', () => {
+    it('历史任务行显示任务编号（@n），老数据没编号就不画', () => {
         // 用户 2026-12-09：历史任务列表要能看见任务序号。
         // 项目树的任务行早就有（ChatRow），历史区漏了 —— 翻旧账时标题重名 / 被改过，
         // 编号是唯一能认人的东西。
         const html = render();
         const closed = historyRowOf(html, '/chat/task/t-closed');
-        expect(closed).toMatch(/>#42</);
+        expect(closed).toMatch(/>@42</);
         // 位置与项目树一致：在状态图标之后、标题之前
-        expect(closed.indexOf('#42')).toBeLessThan(closed.indexOf('收工的任务'));
+        expect(closed.indexOf('@42')).toBeLessThan(closed.indexOf('收工的任务'));
         // 老数据没 number：不显示占位（0 / id 都不是编号）。
-        // 断言用 `>#n<` 这个形态，不用裸 `#` —— 切出来的这一行还会带上 buttons 的 class
-        // （里面就有 `&#x27;`），裸 `#` 会假阳性。
+        // 断言用 `>@n<` 这个形态，不用裸 `@` —— 切出来的这一行还会带上 buttons 的 class
+        // （里面就有 `&#x27;`），裸 `@` 会假阳性。
         const legacy = historyRowOf(html, '/chat/task/t-closed-legacy');
         expect(legacy).toContain('老数据任务');
-        expect(legacy).not.toMatch(/>#\d+</);
+        expect(legacy).not.toMatch(/>@\d+</);
     });
 
     it('运行态画在状态图标上：项目行不聚合子任务，行底色只表选中', async () => {
@@ -424,7 +426,7 @@ describe('侧栏顶部「置顶」区', () => {
         expect(pinnedAt).toBeLessThan(html.indexOf('href="/chat/proj/diy"'));
         // 内容：行 + 归属 tag（从这里挪出来之后，项目名是它唯一的归属线索）
         expect(html).toContain('天天要看的任务');
-        expect(html).toContain('title="项目：diy"');
+        expect(html).toContain('title="项目：@diy"');
         // 去重：整个侧栏里这个链接只出现一次（不在项目树下再重复一份）
         expect(html.split('href="/chat/task/t-pin"').length - 1).toBe(1);
     });

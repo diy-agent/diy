@@ -300,14 +300,19 @@ export function ChatRowView({
                 </span>
             )}
 
-            {/* 任务编号（#14）：紧跟在状态图标后面 —— 它是这一行除了标题之外唯一的**身份**。
-                用户要认「#14 那个任务」，标题可能重名 / 被改；编号不会。 */}
+            {/* 任务编号（@14）：紧跟在状态图标后面 —— 它是这一行除了标题之外唯一的**身份**。
+                用户要认「@14 那个任务」，标题可能重名 / 被改；编号不会。 */}
             {number !== undefined && (
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">#{number}</span>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">@{number}</span>
             )}
 
             <EditableName
                 value={chatTitle(chat)}
+                prefix={
+                    isProject ? (
+                        <span className="text-muted-foreground/70">@</span>
+                    ) : undefined
+                }
                 mode="double"
                 editing={renaming}
                 onEditingChange={setRenaming}
@@ -321,10 +326,10 @@ export function ChatRowView({
                 与历史行同一套刻度；不传就不渲染（其他区不多一个空格子）。 */}
             {tag !== undefined && (
                 <span
-                    title={`项目：${tag}`}
+                    title={`项目：@${tag}`}
                     className="max-w-[45%] shrink-0 truncate rounded border px-1.5 text-xs text-sidebar-foreground/70"
                 >
-                    {tag}
+                    @{tag}
                 </span>
             )}
 
