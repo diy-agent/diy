@@ -1493,7 +1493,7 @@ function searchWork(
             where.push(
                 '1=1' +
                     likeSql(
-                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.memo,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.notes,'')",
+                        "COALESCE(b.title,'') || ' ' || COALESCE(b.plan,'') || ' ' || COALESCE(b.id,'') || ' ' || COALESCE(b.task_id,'') || ' ' || COALESCE(b.requirements,'') || ' ' || COALESCE(b.git,'') || ' ' || COALESCE(b.todos,'') || ' ' || COALESCE(b.notes,'')",
                         params,
                     ),
             );
@@ -1503,7 +1503,7 @@ function searchWork(
         params.push(...cur.params);
         const rows = db
             .prepare(
-                `SELECT b.task_id, b.id, b.title, b.plan, b.memo, b.status, b.created_at, b.rowid AS seq FROM work_batches b ` +
+                `SELECT b.task_id, b.id, b.title, b.plan, b.status, b.created_at, b.rowid AS seq FROM work_batches b ` +
                     `WHERE ${where.join(' AND ')} ORDER BY b.created_at DESC, b.rowid DESC LIMIT ?`,
             )
             .all(...params, limit + 1) as Array<Record<string, unknown>>;
@@ -2200,12 +2200,12 @@ export function historyGet(
         const batchId = p.segments[3] ?? '';
         const row = db
             .prepare(
-                'SELECT task_id, id, title, plan, memo, status, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?',
+                'SELECT task_id, id, title, plan, status, requirements, created_at FROM work_batches WHERE task_id = ? AND id = ?',
             )
             .get(taskId, batchId) as Record<string, unknown> | undefined;
         if (row === undefined) throw new Error(`history/ref-not-found：找不到 ${ref}`);
         const text =
-            `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}\n\n${str(row['memo'])}`.trim();
+            `批 ${batchId} [${str(row['status'])}] ${str(row['title'])}\n\n${str(row['plan'])}`.trim();
         const sl = sliceText(text, offset, maxChars);
         return {
             ...sliceBase,

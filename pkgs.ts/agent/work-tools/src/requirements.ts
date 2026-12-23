@@ -7,7 +7,7 @@
 //   · 查询也能一次多条（`requirement_get({ ids })` / 按批取）。
 //
 // 需求只有 `requirement`（需求全文）+ `status`：`open` → `done`（**bot 标注完成**）→ `closed`（**人验收**）。
-// 做法 / 步骤 / todos / memo 是批次上的内部记录（`batch` 工具）—— 不写进需求。
+// 做法 / 步骤 / todos 是批次上的内部记录（`batch` 工具）—— 不写进需求。
 //
 // 与 journal 的分工（用户 2026-11-24 裁）：需求变更走事件（`task.requirement.*`）不进 journal ——
 // journal 最近 24 条要进 system 上下文，需求变更频率高，塞进去会把真决策挤出去。
@@ -57,7 +57,7 @@ export const ACCOUNT_FLOW = [
     '2. `requirement_upsert({ batch, items })` —— 落「要做成哪些东西」：一条 = 一件能被验收的产出，**batch 必填**；',
     '3. 做活时每做完一条**立刻** `requirement_upsert({ items: [{ id, status: "done" }] })` 标完成（可一次多条）——',
     '   **需求勾选只有 AI 能做，人界面没有打勾按钮，人只写修改要求（notes）和点验收**；没标 done = 人无法验收；',
-    '   批的 `plan` / `todos` / `memo` 是你自己的内部记录（`batch update`）；',
+    '   批的 `plan` / `todos` 是你自己的内部记录（`batch update`）；',
     '4. 批里需求全标 done 后，在正文明确说一句「批 N 等你验收」—— **验收是人点的**（人可写修改要求；',
     '   你改完用 `batch({ action: "reply", noteId, reply })` 盖章）；没标 done 前不要说「等你验收」。',
     '5. 批状态是**派生的**（未开始 / 进行中 / 待验收 / 已收）：没有手工「开始」动作，多条批可同时进行中。',
@@ -113,7 +113,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
                 ACCOUNT_FLOW,
                 '',
                 '**需求只有两样东西**：`requirement`（需求全文，唯一的名字）+ `status`（`open` / `done` / `closed`）。',
-                '**做法 / 步骤 / todo / memo 不写在需求上** —— 那是批次上的内部记录（`batch` 工具）。',
+                '**做法 / 步骤 / todo 不写在需求上** —— 那是批次上的内部记录（`batch` 工具）。',
                 '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆成几条。',
                 '**不要为还没想清楚的事硬凑条目**；**不要**在需求里排先后（批次 `requirements` 的顺序就是做的顺序）。',
             ].join('\n'),
@@ -225,7 +225,7 @@ export function requirementTools(host: RequirementHost): ToolSet {
         requirement_get: tool({
             description:
                 '**何时用**：要核对 / 复述某几条需求（一次可以多条），或看一批里所有需求的全文时用。' +
-                '给 `ids`（多条 id）或 `batch`（整批）二选一；带上它会回 `batch`（批级做法 / todos / memo）。',
+                '给 `ids`（多条 id）或 `batch`（整批）二选一；带上它会回 `batch`（批级做法 / todos）。',
             inputSchema: z.object({
                 ids: z.array(z.string()).optional().describe('要看的需求 id（一次可多条）'),
                 batch: z.string().optional().describe('看这一批的全部需求（批号）'),
@@ -328,7 +328,6 @@ async function summarizeBatch(host: RequirementHost, batchId: string) {
         ...(b.todos.length === 0
             ? {}
             : { todos: b.todos.map((todo) => ({ id: todo.id, text: todo.text, done: todo.done })) }),
-        ...(b.memo === '' ? {} : { memo: b.memo }),
         ...(b.git.length === 0 ? {} : { git: b.git }),
         ...(b.notes.filter((note) => note.state !== 'done').length === 0
             ? {}

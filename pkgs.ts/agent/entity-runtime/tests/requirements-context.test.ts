@@ -21,7 +21,6 @@ function batch(id: string, status: BatchFacts['status'], requirements: string[])
         plan: '先改数据层',
         todos: [{ id: 'c1', text: '表建好', done: false }],
         git: [],
-        memo: '记一笔',
         notes: [],
     };
 }
@@ -34,7 +33,7 @@ describe('batches / requirements 上下文文本', () => {
         expect(batchesContextValue({ requirements: [], batches: [] })).toBeUndefined();
     });
 
-    it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos / memo', async () => {
+    it('未完成批次 → YAML 的 batches map（key = 批号），带需求状态 / plan / todos（memo 已删）', async () => {
         const src = {
             requirements: [requirement('u1', 'open'), requirement('u2', 'done')],
             batches: [batch('1', 'active', ['u1', 'u2']), batch('2', 'closed', [])],
@@ -46,7 +45,7 @@ describe('batches / requirements 上下文文本', () => {
         expect(out.text).not.toContain('\n  2:\n');
         expect(out.text).toContain('批 1');
         expect(out.text).toContain('status: active');
-        expect(out.text).toContain('记一笔');
+        expect(out.text).not.toContain('memo:');
         expect(out.text).toContain('先改数据层');
         expect(out.text).toContain('表建好');
         // 需求在批里带状态：done 是 bot 标的完成

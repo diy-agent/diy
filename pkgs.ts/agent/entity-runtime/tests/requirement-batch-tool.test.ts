@@ -2,7 +2,7 @@
 //
 // 用户 2026-12-16 裁：
 //   · **验收是人点的**：bot 工具里没有 `accept`（`batch` 的 action 只有 create/update/reply/close/restore）；
-//   · plan / todos / memo 是 bot 的内部记录；
+//   · plan / todos 是 bot 的内部记录（memo 2026-12-22 已删）；
 //   · 取消（close）成员留在批上不动；restore = 恢复取消的批。
 //
 // 2026-12-20 用户裁（批 10 / u33、u34）：
@@ -89,7 +89,7 @@ describe('batch 工具', () => {
         expect(tools).toBeDefined();
     });
 
-    it('create 缺 title 报错；update 只写传了的字段（plan / todos / memo / git）', async () => {
+    it('create 缺 title 报错；update 只写传了的字段（plan / todos / git）；memo 参数已删', async () => {
         const { tools, createBatch } = setup();
         await expect(toolOf(tools, 'batch').execute({ action: 'create' })).rejects.toThrow(/title/);
 
@@ -99,12 +99,10 @@ describe('batch 工具', () => {
             batch: created.id,
             plan: '先改数据层',
             todos: [{ text: '表建好', done: true }, { text: '迁移跑通' }],
-            memo: '卡在迁移 117',
             git: [{ worktree: '/tmp/wt' }],
         })) as {
             plan: string;
             todos: Array<{ text: string; done: boolean }>;
-            memo: string;
             git: Array<{ worktree: string }>;
         };
         expect(updated.plan).toBe('先改数据层');
@@ -112,16 +110,16 @@ describe('batch 工具', () => {
             ['表建好', true],
             ['迁移跑通', false],
         ]);
-        expect(updated.memo).toBe('卡在迁移 117');
+        expect('memo' in updated).toBe(false);
         expect(updated.git).toEqual([{ worktree: '/tmp/wt', branch: '', pr: '' }]);
 
-        // 只改 memo：别的字段原样留着
-        const memoOnly = (await toolOf(tools, 'batch').execute({ action: 'update', batch: created.id, memo: '更新了' })) as {
+        // 只改 plan：别的字段原样留着
+        const planOnly = (await toolOf(tools, 'batch').execute({ action: 'update', batch: created.id, plan: '改成别做法' })) as {
             plan: string;
-            memo: string;
+            todos: Array<{ text: string }>;
         };
-        expect(memoOnly.plan).toBe('先改数据层');
-        expect(memoOnly.memo).toBe('更新了');
+        expect(planOnly.plan).toBe('改成别做法');
+        expect(planOnly.todos.map((todo) => todo.text)).toEqual(['表建好', '迁移跑通']);
     });
 
     it('requirement_upsert 不再自动建批：不给 batch 新建需求直接报错（指路 batch create）', async () => {
@@ -160,7 +158,7 @@ describe('batch 工具', () => {
         await add(['A'], '1');
         store.annotateBatchNote('t1', '文件名不对', '1');
 
-        const shown = (await toolOf(tools, 'batch').execute({ action: 'update', batch: '1', memo: '看到了' })) as {
+        const shown = (await toolOf(tools, 'batch').execute({ action: 'update', batch: '1', plan: '看到了' })) as {
             notes?: Array<{ id: string; state: string }>;
         };
         expect(shown.notes?.[0]).toMatchObject({ id: 'n1', state: 'todo' });

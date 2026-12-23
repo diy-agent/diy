@@ -181,7 +181,6 @@ describe('上下文两节对 hint 的处理', () => {
                     plan: '',
                     todos: [],
                     git: [],
-                    memo: '记一笔',
                     notes: [],
                 },
                 {
@@ -199,6 +198,6 @@ describe('上下文两节对 hint 的处理', () => {
         const value = batchesContextValue(src);
         expect(Object.keys(value ?? {})).toEqual(['1']);
         expect(value?.['1']?.requirements).toEqual([{ id: 'u1', number: 0, requirement: '需求一', status: 'done' }]);
-        expect(value?.['1']?.memo).toBe('记一笔');
+        expect('memo' in (value?.['1'] ?? {})).toBe(false);
     });
 });

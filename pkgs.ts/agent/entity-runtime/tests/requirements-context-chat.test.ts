@@ -38,7 +38,7 @@ function systemTextOf(prompt: unknown): string {
 }
 
 describe('房间注入的 batches 节（未完成批次 map）', () => {
-    it('开批之后 system 里出现 batches.1（标题 / 需求 / plan / memo）', async () => {
+    it('开批之后 system 里出现 batches.1（标题 / 需求 / plan；memo 已删）', async () => {
         const store = openTestStore(':memory:');
         store.saveChat(taskChat());
         const requirement = store.saveRequirement({ taskId: 'chat:1', requirement: '改导出', status: 'open' });
@@ -49,7 +49,6 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
             requirements: [requirement.id],
             plan: '先改数据层',
             todos: [{ id: 'c1', text: '表建好', done: false, note: '' }],
-            memo: '记一笔',
         });
         // 账本先就位，再装配房间：system 是**一次性**拼的（之后账本变化走 user 信封的变量增量），
         // 所以「系统提示里的批次」只有在会话建立前就开好才看得见。
@@ -62,7 +61,7 @@ describe('房间注入的 batches 节（未完成批次 map）', () => {
         expect(system).toContain('batches:');
         expect(system).toContain('导出重做');
         expect(system).toContain('先改数据层');
-        expect(system).toContain('记一笔');
+        expect(system).not.toContain('memo:');
         expect(system).toContain('改导出');
         // 全量需求只在 batches 里；旧的待选池字段不再出现
         expect(system).not.toContain('pool:');

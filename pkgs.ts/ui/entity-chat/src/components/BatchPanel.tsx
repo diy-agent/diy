@@ -9,7 +9,7 @@
 //
 // 所以这一版：
 //   · 一张批次卡 = 标题行（批号 / 状态 / 进度） + 需求行（打勾与否） + 修改要求 + 可折叠的「内部记录」；
-//   · plan / todos / memo / git 全收在「内部记录」里（默认折叠）；
+//   · plan / todos / git 全收在「内部记录」里（默认折叠）；2026-12-22 删了记事本（memo）
 //   · 人的动作只有两个：**验收**（整批）与**提修改要求**（不满意时写一条要求更改）。
 import * as React from 'react';
 
@@ -49,7 +49,7 @@ function gitSiteLabel(site: GitSite): string {
     return parts.length === 0 ? '没填' : parts.join(' · ');
 }
 
-/** 待办 / 做法 / 验收 / 不变量 / 记事本 / 现场 —— 全收在「内部记录」里 */
+/** 待办 / 做法 / 现场 —— 全收在「内部记录」里（2026-12-22 删了记事本 memo） */
 function InternalRecords({
     batch,
     onSaveGit,
@@ -92,7 +92,6 @@ function InternalRecords({
                 </div>
             )}
             {block('做法', batch.plan)}
-            {block('记事本', batch.memo)}
             <div className="flex flex-col gap-1">
                 <span className="flex items-center gap-1 text-muted-foreground">
                     现场
@@ -694,7 +693,6 @@ export function BatchCard({
                             {[
                                 batch.todos.length > 0 ? `待办 ${String(todosDone)}/${String(batch.todos.length)}` : '',
                                 batch.plan.trim() === '' ? '' : '做法',
-                                batch.memo.trim() === '' ? '' : '记事本',
                             ]
                                 .filter((part) => part !== '')
                                 .join(' · ')}

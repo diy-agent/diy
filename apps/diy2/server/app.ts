@@ -4092,7 +4092,6 @@ export async function createDiy2App(opts: {
                                   })),
                               }),
                         ...(input.git === undefined ? {} : { git: input.git }),
-                        ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });
                     return { ok: true, batch };
                 },

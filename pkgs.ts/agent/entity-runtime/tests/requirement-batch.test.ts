@@ -4,7 +4,7 @@
 //   · 批三态：prep（准备，可多条）→ active（进行中，同一任务最多一条）→ closed（已收）；
 //   · 引用单向：批持有 requirements（有序），requirement 不存 batch；
 //   · 验收 = **批里需求全标 done（bot 标注）** + 没收掉的修改要求为 0 → 一次关掉全部需求 → 批 closed；
-//   · memo（bot 记事本）持久化；
+//   · memo 已删（2026-12-22，与 journal 重复）：批记录上没有这个字段；
 //   · 老列已在上一期清掉（u14）。
 import { describe, expect, it } from 'vitest';
 
@@ -84,7 +84,7 @@ describe('批次（work_batches）', () => {
         expect(() => store.saveBatch({ taskId: 'task:1', requirements: ['u99'] })).toThrow(/不存在的需求/);
     });
 
-    it('memo 持久化；git 现场列表（整列替换 + 兼容旧单对象）', async () => {
+    it('git 现场列表（整列替换 + 兼容旧单对象）；memo 字段已删（不在批记录上）', async () => {
         const store = setup();
         const taskId = 'task:1';
         const [u1] = seedRequirements(store, taskId, 1);
@@ -92,19 +92,18 @@ describe('批次（work_batches）', () => {
             taskId,
             title: '一批',
             requirements: [u1!],
-            memo: '先做数据层；卡在迁移 117',
             git: [
                 { worktree: '/tmp/wt', branch: '94-batch-center' },
                 { worktree: '/tmp/other', pr: 'PR #1206' },
             ],
         });
-        expect(batch.memo).toBe('先做数据层；卡在迁移 117');
+        expect('memo' in batch).toBe(false);
         expect(batch.git).toEqual([
             { worktree: '/tmp/wt', branch: '94-batch-center', pr: '' },
             { worktree: '/tmp/other', branch: '', pr: 'PR #1206' },
         ]);
-        const again = store.saveBatch({ taskId, id: batch.id, memo: '更新：117 过了' });
-        expect(again.memo).toBe('更新：117 过了');
+        const again = store.saveBatch({ taskId, id: batch.id, plan: '更新了' });
+        expect(again.plan).toBe('更新了');
         expect(again.git).toEqual(batch.git);
         // 整列替换：空项丢掉；传 [] = 清空
         expect(store.saveBatch({ taskId, id: batch.id, git: [{ worktree: '', branch: '', pr: '' }] }).git).toEqual([]);

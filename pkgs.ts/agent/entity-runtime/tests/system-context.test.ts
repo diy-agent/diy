@@ -301,7 +301,6 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
                 plan: '先改数据层',
                 todos: [{ id: 'c1', text: '表建好', done: false }],
                 git: [],
-                memo: '记一笔',
                 notes: [],
             },
             {
@@ -335,7 +334,7 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
         expect(system).toContain('batches:');
         expect(system).toContain('当前批');
         expect(system).toContain('先改数据层');
-        expect(system).toContain('记一笔');
+        expect(system).not.toContain('memo:');
         expect(system).toContain('准备批');
         // 已收批不进上下文；旧的待选池字段也没有了
         expect(system).not.toContain('已收批');
@@ -387,11 +386,11 @@ describe('createChatContext：任务字段是变量单元（改字段不重建 s
 
         ctx.step();
         ctx.commit();
-        // 改这批的一个字段（memo）→ 只有 `batches.1` 这一单元变；requirements 汇总不变
-        batches[0] = { ...batches[0]!, memo: '更新了' };
+        // 改这批的一个字段（plan）→ 只有 `batches.1` 这一单元变；requirements 汇总不变
+        batches[0] = { ...batches[0]!, plan: '改成新做法' };
         const step = ctx.step();
         expect(step.delta?.paths).toContain('batches.1');
-        expect(step.user).toContain('更新了');
+        expect(step.user).toContain('改成新做法');
         expect(step.delta?.paths).not.toContain('requirements');
         expect(ctx.system).toBe(open.system);
     });

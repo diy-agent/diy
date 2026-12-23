@@ -101,7 +101,7 @@ const DECOMPOSE =
  */
 export const LEDGER_SHAPE =
     '**账本以批次为中心**（2026-12-16 用户裁）：未关闭批次在 `vars.batches`（map，key = 批号），' +
-    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `memo` / `notes` / `git`（现场列表，可多条）。' +
+    '每个批有 `title` / `status`（派生：`not_started` / `in_progress` / `awaiting_accept`；多条批可同时进行中）/ `requirements`（有序 = 做的顺序）/ `plan` / `todos` / `notes` / `git`（现场列表，可多条）。' +
     '**建批与需求分开**（2026-12-20 用户裁）：新批先 `batch({ action: "create", title })` 显式建，再 `requirement_upsert({ batch, items })`（`batch` 新建必填，不再自动建批）。' +
     '**每条需求必属某一批**（没有单独的待选池）：一条需求只有 `requirement`（需求全文，唯一的名字）+ `status`：' +
     '`open`（没做完）/ `done`（**由你标注完成**）/ `closed`（**人验收后自动关**）。' +
@@ -110,8 +110,8 @@ export const LEDGER_SHAPE =
     '**你负责标 done**：每做完一条**立刻**用 `requirement_upsert` 把它 `status: "done"`（可一次多条；人看它就是打勾）；' +
     '**没标 done = 人无法验收 = 你的活没交付**——不要没标 done 就说「等你验收」。' +
     '**验收是人点的**：批里需求全标 done 后，在正文明确说一句「批 N 等你验收」；人点验收（人还可写修改要求说哪里不行）→ 批 closed、需求 closed —— 你调不了验收/关闭。' +
-    '**plan / todos / memo 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；' +
-    '**memo 是记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写进 `memo`；todos 不挡验收，勾不勾都行。' +
+    '**plan / todos 是你的内部记录（人只看批次）**：步骤、检查清单写批上（`batch`），不写进需求；todos 不挡验收，勾不勾都行。' +
+    '**要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）写 `journal`** —— 批上不再有 `memo`（2026-12-22 删，它与 journal 重复）。' +
     '**人的修改要求挂批次（notes）**：改完用 `batch({ action: "reply", noteId, reply: "改在哪" })` 盖章；没收掉会挡验收。' +
     '**写错格子就是把需求当记事本**：`requirement` 里出现第二个句号或编号列表 = 该拆；' +
     '步骤 / 改哪个文件 / 跑什么命令一律进批次的 `plan`，不进 `requirement`。' +
@@ -187,7 +187,7 @@ export function promptReminder(mode: RemindMode): string {
         '\n' +
         DIR_OWNERSHIP +
         '\n**每轮从账本里挑活**：`vars.batches` 是未关闭批次（map）—— 先挑 `status` 是 `in_progress`（还有 open 需求）的批，' +
-        '按它的 `requirements` 顺序做，**一次做一条**：做完把该条 `status` 标 `done`（`requirement_upsert`）、在批的 `todos` 勾上、要记的写进 `memo`；' +
+        '按它的 `requirements` 顺序做，**一次做一条**：做完把该条 `status` 标 `done`（`requirement_upsert`）、在批的 `todos` 勾上、要记的写进 `journal`；' +
         '要开新批就先 `batch({ action: "create" })` 再 `requirement_upsert({ batch, items })`；全部标 done 后在正文里说「批 N 等你验收」。' +
         '需求变了就让账本跟着变（`requirement_upsert` / `requirement_drop`）。'
     );

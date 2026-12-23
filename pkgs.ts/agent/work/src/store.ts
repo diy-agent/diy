@@ -212,8 +212,6 @@ export interface BatchRecord {
     todos: RequirementTodo[];
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree）；空数组 = 还没填 */
     git: BatchGit[];
-    /** bot 的记事本（2026-12-16 用户裁：防压缩忘事，随时写一两句在这） */
-    memo: string;
     /** 人的修改要求（一批一份；按写的时间正序）。没收掉的会挡住收批 */
     notes: BatchNote[];
     status: BatchStatus;
@@ -239,7 +237,6 @@ export interface BatchInput {
     todos?: RequirementTodo[];
     /** 整列替换；空项（三字段全空）会被丢掉 */
     git?: readonly BatchGitInput[];
-    memo?: string;
     closedAt?: number | null;
     createdAt?: number;
 }
@@ -545,7 +542,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             plan: String(row['plan'] ?? ''),
             todos: parseRequirementTodos(row['todos']),
             git: parseBatchGit(row['git']),
-            memo: String(row['memo'] ?? ''),
             notes: readBatchNotes(row['notes']),
             status: deriveBatchStatus(closedAt, requirements, statusOf),
             createdAt,
@@ -610,7 +606,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             plan: input.plan ?? previous?.plan ?? '',
             todos: input.todos ?? previous?.todos ?? [],
             git: input.git === undefined ? previous?.git ?? [] : normalizeBatchGit(input.git),
-            memo: input.memo ?? previous?.memo ?? '',
             notes: input.notes ?? previous?.notes ?? [],
             status: deriveBatchStatus(closedAt, requirements, requirementStatusMap(input.taskId)),
             createdAt: previous?.createdAt ?? input.createdAt ?? now,
@@ -618,10 +613,10 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             closedAt,
         };
         db.prepare(
-            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, git, memo, notes, status, created_at, closed_at, updated_at) ' +
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ' +
+            'INSERT INTO work_batches (task_id, id, title, requirements, plan, todos, git, notes, status, created_at, closed_at, updated_at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ' +
                 'ON CONFLICT(task_id, id) DO UPDATE SET title=?, requirements=?, plan=?, todos=?, ' +
-                'git=?, memo=?, notes=?, status=?, closed_at=?, updated_at=?',
+                'git=?, notes=?, status=?, closed_at=?, updated_at=?',
         ).run(
             record.taskId,
             record.id,
@@ -630,7 +625,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.plan,
             JSON.stringify(record.todos),
             JSON.stringify(record.git),
-            record.memo,
             JSON.stringify(record.notes),
             record.closedAt === null ? 'open' : 'closed',
             record.createdAt,
@@ -641,7 +635,6 @@ export function createRequirementStore(db: DbWriter, hooks: RequirementStoreHook
             record.plan,
             JSON.stringify(record.todos),
             JSON.stringify(record.git),
-            record.memo,
             JSON.stringify(record.notes),
             record.closedAt === null ? 'open' : 'closed',
             record.closedAt,

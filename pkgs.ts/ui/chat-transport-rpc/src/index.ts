@@ -263,8 +263,6 @@ export interface RequirementBatchView {
     plan: string;
     /** 整批统一的勾 */
     todos: RequirementTodoView[];
-    /** bot 的记事本（2026-12-16：防压缩忘事） */
-    memo: string;
     /** 这批活落在哪些 git 现场（可多个：跨仓库 / 多 worktree） */
     git: Array<{ worktree: string; branch: string; pr: string }>;
     /**
@@ -820,7 +818,6 @@ export class RpcChatClient implements ChatClient {
                 requirements?: string[];
                 plan?: string;
                 todos?: Array<{ id?: string; text: string; done?: boolean; note?: string }>;
-                memo?: string;
                 git?: Array<{ worktree?: string; branch?: string; pr?: string }>;
             },
         ): Promise<{ ok: boolean; batch: RequirementBatchView }> => this.call('batches.upsert', { id, ...input }),

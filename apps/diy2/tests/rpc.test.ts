@@ -279,7 +279,7 @@ describe('/rpc 房间事件流', () => {
                 seed.db.close();
             }
 
-            // 开批（batches.upsert）：两条（有序）+ plan / todos / memo；状态按内容派生（有 open 需求 → in_progress）
+            // 开批（batches.upsert）：两条（有序）+ plan / todos；状态按内容派生（有 open 需求 → in_progress）
             const opened = await binding.invoke<unknown, { batch: { id: string; status: string; requirements: string[] } }>(
                 'diy2.batches.upsert',
                 {
@@ -289,7 +289,6 @@ describe('/rpc 房间事件流', () => {
                         requirements: [id.a2, id.a1],
                         plan: '改 TraceLedger.tsx',
                         todos: [{ text: '列做完' }],
-                        memo: '记一笔',
                         git: [{ worktree: '/tmp/wt', branch: 'requirement-batch' }],
                     },
                 },

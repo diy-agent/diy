@@ -3,7 +3,8 @@
 // 用户 2026-12-16 裁：
 //   · 批次是唯一容器：所有需求都在某批里；
 //   · **验收是人点的**：bot 只标需求 `done`；`accept` 不在这里（人在界面上点 / `requirements.acceptBatch`）。
-//   · 批的 `plan` / `todos` / `memo` 是 bot 的内部记录（人只看批次与需求完成状态）。
+//   · 批的 `plan` / `todos` 是 bot 的内部记录（人只看批次与需求完成状态）；
+//     遇到什么 / 定了什么写 journal（`memo` 字段 2026-12-22 已删：与 journal 重复）。
 //
 // 2026-12-20 用户裁（批 10 / u33、u34）：
 //   · 批状态**按内容派生**（未开始 / 进行中 / 待验收 / 已收）—— 删 prep / active 手工二态与「唯一 active」；
@@ -47,7 +48,6 @@ async function summarize(batch: BatchRecord, statusOf: (id: string) => string | 
                       .map((note) => ({ id: note.id, text: note.text, state: note.state })),
               }),
         ...(batch.plan === '' ? {} : { plan: batch.plan }),
-        ...(batch.memo === '' ? {} : { memo: batch.memo }),
         ...(batch.git.length === 0 ? {} : { git: batch.git }),
         closed: batch.status === 'closed',
     };
@@ -77,12 +77,12 @@ export function batchTools(host: RequirementHost): ToolSet {
                 ACCOUNT_FLOW,
                 '',
                 '**批状态是派生的**（按内容算：未开始 / 进行中 / 待验收 / 已收）—— 没有「开始」动作，也没有单独的状态字段。',
-                '**你的内部记录（人只看批次）**：`plan`（怎么做）/ `todos`（步骤勾，不挡验收）/ `memo`（**记事本** —— 压缩会忘事，关键结论 / 卡点 / 下一步随时写）。',
+                '**你的内部记录（人只看批次）**：`plan`（怎么做）/ `todos`（步骤勾，不挡验收）。要记下来的是非（决策 / 踩坑 / 里程碑 / 学到什么）写 `journal` 工具（2026-12-22：`memo` 字段已删，它与 journal 重复）。',
                 '**人的修改要求（notes）**：人写在批上的修改要求 `state: "todo"` 归你改；改完 `action: "reply"`（`noteId` + 「改在哪」）盖章。',
                 '',
                 '`action`：',
                 '· `create` —— 建一批：`title` 必填（一句话说清这批是什么）。',
-                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `git` / `memo`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
+                '· `update` —— 改这批的字段（`title` / `requirements` / `plan` / `todos` / `git`）；`git` 是**现场列表**（每项 `worktree` / `branch` / `pr`，可多条跨仓库；传了整列替换）；',
                 '· `reply`  —— 回应人写的修改要求：`noteId` + 一句「改在哪」；',
                 '· `close`  —— 取消这批（成员留在批上不动）。',
                 '· `restore`—— 恢复取消的批（要 `batch`，成员原样还在）。',
@@ -119,7 +119,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                     )
                     .optional()
                     .describe('这批活落在哪些 git 现场（每项 worktree / branch / pr，可多条；整列替换）'),
-                memo: z.string().optional().describe('bot 的记事本：关键结论 / 卡点 / 下一步（防压缩忘事）'),
                 noteId: z.string().optional().describe('`reply` 用：要回应的修改要求 id'),
                 reply: z.string().optional().describe('`reply` 用：一句「改在哪 / 怎么改的」'),
             }),
@@ -135,7 +134,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
-                        ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });
                     return after(created);
                 }
@@ -150,7 +148,6 @@ export function batchTools(host: RequirementHost): ToolSet {
                         ...(input.plan === undefined ? {} : { plan: input.plan }),
                         ...(input.todos === undefined ? {} : { todos: todosOf(input.todos) }),
                         ...(input.git === undefined ? {} : { git: input.git }),
-                        ...(input.memo === undefined ? {} : { memo: input.memo }),
                     });
                     return after(updated);
                 }

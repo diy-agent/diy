@@ -25,7 +25,8 @@ export function journalTool(
         description:
             '**何时用**：要留下决策 / 踩坑 / 评审结论 / 进展 / 学到的东西时用。' +
             '记一条任务日志（append-only，一句话一条，不记流水账）：' +
-            'decision=定了什么 / pitfall=踩了什么坑 / review=评审结论 / progress=里程碑 / learn=学到什么。' +
+            'decision=定了什么（含改了主意）/ pitfall=踩了什么坑 / review=评审结论 / progress=里程碑或卡点（一句话，不写流水账） / learn=学到什么。' +
+            '批上的 `memo` 已删（2026-12-22）—— 要记下来的是非一律写这里。' +
             '如果这条讲的是**某条需求**（尤其 decision：这条需求怎么定的、为什么），传 `requirement` 挂上去 —— ' +
             '界面上它就出现在那条需求的「决策」里，不用另开一份决策清单。',
         inputSchema: z.object({
