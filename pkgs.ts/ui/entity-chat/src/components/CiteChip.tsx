@@ -210,7 +210,8 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
             : detail.status === 'closed'
               ? '已完成'
               : '进行中';
-    const shown = typeof label === 'string' ? label : `u${number}`;
+    const shown = typeof label === 'string' ? label : `#R${number}`;
+    const crumb = `#R${number}`;
 
     return (
         <InlineCitation>
@@ -218,13 +219,13 @@ function GoalChip({ number, label }: { number: string; label: React.ReactNode })
                 <InlineCitationCardTrigger
                     className="mx-0.5 font-normal"
                     onClick={onOpen}
-                    title={`需求 ${shown}`}
+                    title={`需求 ${crumb}`}
                 >
                     {detail === undefined ? label : `${shown} ${shortLine(detail.requirement, 26)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
-                        title={detail === undefined ? `需求 ${shown}` : `${shown} ${shortLine(detail.requirement, 60)}`}
+                        title={detail === undefined ? `需求 ${crumb}` : `${crumb} ${shortLine(detail.requirement, 60)}`}
                         description={detail === undefined ? subtitle : `${subtitle} · 点击在左栏定位这条`}
                     />
                 </InlineCitationCardBody>
@@ -244,21 +245,22 @@ function BatchChip({ number, label }: { number: string; label: React.ReactNode }
     const detail = chat === undefined ? undefined : batchOf(chat.id, number);
     const statusLabel = detail === undefined ? undefined : (BATCH_STATUS_LABEL[detail.status] ?? detail.status);
     const onOpen = (): void => {
-        if (detail !== undefined) locateBatch(number);
+        locateBatch(number);
     };
+    const crumb = `#B${number}`;
     return (
         <InlineCitation>
             <InlineCitationCard>
                 <InlineCitationCardTrigger
                     className="mx-0.5 font-normal"
-                    onClick={detail === undefined ? undefined : onOpen}
-                    title={detail === undefined ? `批 ${number}` : `批 ${number} ${detail.title}`}
+                    onClick={onOpen}
+                    title={detail === undefined ? crumb : `${crumb} ${detail.title}`}
                 >
                     {detail === undefined ? label : `${String(label)} ${shortLine(detail.title, 26)}`}
                 </InlineCitationCardTrigger>
                 <InlineCitationCardBody>
                     <InlineCitationSource
-                        title={detail === undefined ? `批 ${number}` : `批 ${number} ${shortLine(detail.title, 60)}`}
+                        title={detail === undefined ? crumb : `${crumb} ${shortLine(detail.title, 60)}`}
                         description={
                             detail === undefined
                                 ? '账本里的批号'

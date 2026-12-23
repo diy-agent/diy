@@ -64,9 +64,31 @@ export function projectMentionCandidatesOf(chats: readonly Chat[]): MentionCandi
     return items;
 }
 
-/** 输入框 `@` 的全部候选：任务在前（编号/标题），项目在后（名字） */
+/** 全局容器（`type === 'global'`）→ `@` 候选（u104：@ 筛选条件 任务/项目/全局） */
+export function globalMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
+    const items: MentionCandidate[] = [];
+    for (const chat of chats) {
+        if (chat.type !== 'global') continue;
+        const name = chatTitle(chat);
+        items.push({
+            id: chat.id,
+            name,
+            isOwner: false,
+            kind: 'global',
+            title: name,
+        });
+    }
+    items.sort((left, right) => left.name.localeCompare(right.name));
+    return items;
+}
+
+/** 输入框 `@` 的全部候选：任务在前（编号/标题），项目，全局（名字） */
 export function entityMentionCandidatesOf(chats: readonly Chat[]): MentionCandidate[] {
-    return [...taskMentionCandidatesOf(chats), ...projectMentionCandidatesOf(chats)];
+    return [
+        ...taskMentionCandidatesOf(chats),
+        ...projectMentionCandidatesOf(chats),
+        ...globalMentionCandidatesOf(chats),
+    ];
 }
 
 /**

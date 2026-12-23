@@ -27,7 +27,7 @@ export interface MentionCandidate {
      * 候选类别：缺省 = bot（老调用方不用改）。
      * task = 任务候选（2026-12-20 u32）；project = 项目候选（u40：@ 候选覆盖全部任务 / 项目 bot）。
      */
-    kind?: 'bot' | 'task' | 'project' | 'requirement' | 'batch';
+    kind?: 'bot' | 'task' | 'project' | 'global' | 'requirement' | 'batch';
     /** 任务候选：编号（`chat.data.number`） */
     number?: number;
     /** 任务候选：标题 */

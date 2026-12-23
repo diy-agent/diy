@@ -406,6 +406,19 @@ export interface SkillListRow {
     readonly path: string;
 }
 
+/** `skills.read` 的回包：技能正文（UI 悬停卡片看源码用；读不了时只有 path） */
+export interface SkillReadRow {
+    readonly name: string;
+    readonly desc: string;
+    /** `project` / `bundled` / `custom` / `global`（技能层级） */
+    readonly source: string;
+    readonly path: string;
+    /** SKILL.md 正文（去 frontmatter） */
+    readonly content?: string;
+    /** SKILL.md 原文（含 frontmatter；编辑器模式用） */
+    readonly raw?: string;
+}
+
 export class RpcChatClient implements ChatClient {
     private readonly hub: StreamHub;
 
@@ -813,6 +826,8 @@ export class RpcChatClient implements ChatClient {
      */
     readonly skills = {
         list: (input: { chatId?: string }): Promise<{ rows: SkillListRow[] }> => this.call('skills.list', input),
+        /** 按需读一条技能正文（输入框 skill chip 悬停卡片） */
+        read: (input: { chatId?: string; name: string }): Promise<SkillReadRow> => this.call('skills.read', input),
     };
 
     readonly links = {

@@ -1430,6 +1430,14 @@ export const skillsApi = RpcSchema.group({
             },
             output: Any,
         }),
+        read: RpcSchema.unary({
+            desc: '读一条技能的正文（输入框 skill chip 悬停卡片跟消息历史一致：打开文件 / 看源码）',
+            input: {
+                chatId: Id.optional().describe('按这个房间的 cwd 找技能；不给 = 进程工作目录'),
+                name: z.string().describe('技能名'),
+            },
+            output: Any,
+        }),
     },
 });
 

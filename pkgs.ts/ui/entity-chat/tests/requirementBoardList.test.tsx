@@ -98,17 +98,17 @@ describe('批次中心（2026-12-16）', () => {
             batchFull({ id: '3', title: '批次三', requirements: ['b'], status: 'awaiting_accept', updatedAt: 150 }),
         ];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
-        expect(html).toContain('批 1');
-        expect(html).toContain('批 2');
-        expect(html).toContain('批 3');
+        expect(html).toContain('#B1');
+        expect(html).toContain('#B2');
+        expect(html).toContain('#B3');
         expect(html).toContain('未开始');
         expect(html).toContain('进行中');
         expect(html).toContain('待验收');
         // 2026-12-21：去掉「最近在做」焦点标签（卡片上改显示最后更新相对时间）
         expect(html).not.toContain('最近在做');
         // 最近活动（updatedAt 最大）排在最上面
-        expect(html.indexOf('批 2')).toBeLessThan(html.indexOf('批 3'));
-        expect(html.indexOf('批 3')).toBeLessThan(html.indexOf('批 1'));
+        expect(html.indexOf('#B2')).toBeLessThan(html.indexOf('#B3'));
+        expect(html.indexOf('#B3')).toBeLessThan(html.indexOf('#B1'));
         expect(html).not.toContain('已完成 0 / 1');
         expect(html).toContain('需求 a');
         expect(html).toContain('需求 b');
@@ -244,7 +244,7 @@ describe('批次中心（2026-12-16）', () => {
         ];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
         expect(html).toContain('历史批次 1');
-        expect(html).toContain('最近 批 1');
+        expect(html).toContain('最近 #B1');
         // 默认收起，成员与修改要求不在外面
         expect(html).not.toContain('把表导出来');
 
@@ -269,12 +269,12 @@ describe('批次中心（2026-12-16）', () => {
                 onSaveGit={async () => true}
             />,
         );
-        expect(panel).toContain('批 1');
+        expect(panel).toContain('#B1');
         expect(panel).toContain('已收');
         expect(panel).toContain('恢复');
         expect(panel).toContain('文件名不对');
         expect(panel).toContain('改成 export.csv');
-        expect(panel).toContain('#4');
+        expect(panel).toContain('#R4');
         expect(panel).not.toContain('我的修改要求');
         expect(panel).toContain('提修改要求');
         expect(panel).toContain('内部记录');
@@ -305,12 +305,13 @@ describe('批次中心（2026-12-16）', () => {
         expect(html).not.toContain('需求 b');
     });
 
-    it('卡片行显示 `#N`（与任务 `#52` 同一套写法）', () => {
+    it('卡片行显示 `#R1` / 批 `#B1`（带类型前缀）', () => {
         board.value = boardOf([requirement('g', { number: 1, requirement: '导出能用' }), requirement('n', { number: 2 })]);
         batches.value = [batchFull({ id: '1', requirements: ['g', 'n'], status: 'not_started' })];
         const html = renderToStaticMarkup(<RequirementBoardView chat={chat} />);
-        expect(html).toContain('#1');
-        expect(html).toContain('#2');
+        expect(html).toContain('#R1');
+        expect(html).toContain('#R2');
+        expect(html).toContain('#B1');
         expect(html).toContain('导出能用');
     });
 

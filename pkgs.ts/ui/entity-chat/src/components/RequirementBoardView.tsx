@@ -76,7 +76,7 @@ function OrphanRow({ requirement }: { requirement: RequirementItem }): React.JSX
             className="flex min-w-0 items-start gap-1.5 rounded-md border border-border bg-card px-2 py-1.5 text-xs"
         >
             {requirement.number > 0 && (
-                <span className="shrink-0 font-mono text-muted-foreground">{`#${String(requirement.number)}`}</span>
+                <span className="shrink-0 font-mono text-muted-foreground">{`#R${String(requirement.number)}`}</span>
             )}
             <div className="min-w-0 flex-1 overflow-hidden">
                 <Markdown text={requirement.requirement} />
@@ -366,7 +366,7 @@ export function RequirementBoardView({ chat }: { chat: Chat }): React.JSX.Elemen
                                     open={historyOpen}
                                     onToggle={() => setHistoryOpen((prev) => !prev)}
                                     title={`历史批次 ${String(closedBatches.length)}`}
-                                    meta={`最近 批 ${closedBatches[0]?.id ?? ''}`}
+                                    meta={`最近 #B${closedBatches[0]?.id ?? ''}`}
                                 />
                                 {historyOpen && (
                                     <div className="flex flex-col gap-2">
