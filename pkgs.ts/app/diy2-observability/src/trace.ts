@@ -13,11 +13,10 @@
 //   · `DIY2_TRACES=0` ⇒ 全关（本地压测 / 排查"是不是埋点拖慢的"时用）
 //   · `DIY2_TRACES=1` ⇒ 额外把 span 打到终端（只验埋点对不对）
 //
-// 采样：
-//   · lab / dev（非 production）⇒ AlwaysOn（本地流量小，全留才比得出 before/after）
-//   · production ⇒ ParentBased(TraceIdRatio(0.1))，可用 `OTEL_TRACES_SAMPLER_ARG` 覆盖
-//   · 外层包 createAlwaysRecordSampler：**未采样的 trace 也记录**，这样 `onError` 那条路径
-//     仍能拿到 span（导出与否由采样定，记录与否不该影响日志关联）
+// 采样（2026-12-21 用户裁）：**本地全采，抽稀只管外送**
+//   · provider 侧 AlwaysOn ⇒ 本地文件 / 内存环一律全量（debug 时不许缺；手动压缩的根 span
+//     `diy2.compact` 曾因 10% 抽样整条消失）
+//   · 只有外送 OTLP 出口按 trace 抽（`sample-gate.ts`，缺省 10%，`OTEL_TRACES_SAMPLER_ARG` 覆盖）
 //
 // context manager：**必须**换成 AsyncLocalStorage 版。`@opentelemetry/sdk-trace@3.x` 默认的
 // ContextManager 是 `StackContextManager`（只跟同步栈）—— 不换的话 span 在第一个 `await`
@@ -29,9 +28,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import {
     BatchSpanProcessor,
     ConsoleSpanExporter,
-    ParentBasedSampler,
     TracerProvider,
-    TraceIdRatioBasedSampler,
     type Sampler,
     type SpanProcessor,
 } from '@opentelemetry/sdk-trace';
@@ -53,18 +50,10 @@ import {
     registerExportGuard,
 } from '@diy-agent/diy2-runtime';
 
-/** 生产环境缺省采样率（10% 够看分布；**只作用于外送与高频根 span**，见 `rootSamplerOf`） */
-const PROD_SAMPLE_RATE = 0.1;
+/** 外送出口的缺省抽稀率（10% 够看分布；**只作用于外送**，本地文件出口不抽稀） */
+const DEFAULT_EXPORT_SAMPLE_RATE = 0.1;
 
-/**
- * 永远要的根 span：它们就是「执行视图」本身，缺一条就少一轮。
- *
- * `diy2.turn` 是每一轮的根（子 span 靠 `ParentBasedSampler` 继承它的决定），
- * `diy2.probe` 是启动自检（见 `Tracing.probe`）—— 让它按比例被抽掉，自检就会自欺欺人。
- */
-const ALWAYS_SAMPLED_ROOTS: readonly string[] = ['diy2.turn', 'diy2.probe'];
-
-/** 全采（`decision: 2` = RECORD_AND_SAMPLED）；不直接依赖 AlwaysOnSampler 是为了能构造参数化实例 */
+/** 全采（`decision: 2` = RECORD_AND_SAMPLED）—— provider 侧恒用这个：本地一条不丢 */
 const ALWAYS_ON: Sampler = { shouldSample: () => ({ decision: 2 }), toString: () => 'AlwaysOn' };
 
 /** 本地 trace 上限的一句话（启动行里说清「盘上最多占多少」） */
@@ -107,13 +96,6 @@ export interface TracingOptions {
     launch: string;
     /** 运行环境（只当 resource 属性用；**不参与**采样裁决） */
     env: string;
-    /**
-     * 是不是全采（不抽稀）—— 由 `config.traceSampleAll` 给。
-     *
-     * 2026-12-13 用户：「除数据根 / 端口观测两类有依据的，其余判断收到 config」——
-     * 这个布尔就是「观测」那一类的落点；trace 不再自己比 `env === 'production'`。
-     */
-    sampleAll: boolean;
     /** 环境变量快照（测试注入；缺省 process.env） */
     envVars?: NodeJS.ProcessEnv;
     /** 说一句人话（外送出口挂起 / 恢复时喊；缺省写 stderr） */
@@ -210,7 +192,7 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
     const raw = env['OTEL_TRACES_SAMPLER_ARG'];
     const parsed = raw === undefined ? Number.NaN : Number.parseFloat(raw);
     const override = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : undefined;
-    const sampleRate = override ?? PROD_SAMPLE_RATE;
+    const sampleRate = override ?? DEFAULT_EXPORT_SAMPLE_RATE;
     const otlp = endpoint !== undefined && endpoint !== '';
     return {
         enabled: !off,
@@ -222,38 +204,11 @@ export function tracingPlanOf(env: NodeJS.ProcessEnv): {
     };
 }
 
-/**
- * 采样器：头采样（span 创建时决定，父子跟随）。
- *
- * 判据分两层（u81，2026-12-12 —— 之前只有第一层，结果本地也一起被抽掉）：
- *
- * 1. **根 span 按名字分类**：`diy2.turn` / `diy2.probe` 永远采（它们就是「每一轮」），
- *    其余（`diy2.rpc` 这类高频根）在生产按比例。子 span 靠 `ParentBasedSampler` 继承父的决定，
- *    所以 turn 下面那一片（step / llm / tool / compact）跟着全采。
- * 2. **比例只管外送**：本地文件出口要全（采样器不再把它一起抽掉 —— 真机事故：
- *    168 轮盘上只有 23 轮），外送侧由 `sample-gate.ts` 的 `sampledSpanExporter` 按 trace 抽。
- *
- * 不叠 `createAlwaysRecordSampler` —— 它只把 NOT_RECORD 升成 RECORD，导出器照样丢，
- * 白占内存（2026-12-01 读 SDK 源码后确认）。
- */
-export function samplerOf(opts: { sampleAll: boolean; sampleRate: number }): Sampler {
-    const root = rootSamplerOf(opts.sampleAll, opts.sampleRate);
-    return new ParentBasedSampler({ root });
-}
-
-/** 根 span 的裁决（全采 / 比例=1 时直接放过，不白算 hash） */
-function rootSamplerOf(sampleAll: boolean, sampleRate: number): Sampler {
-    if (sampleAll || !(sampleRate < 1)) return ALWAYS_ON;
-    const ratio = new TraceIdRatioBasedSampler(sampleRate);
-    return {
-        // 名字先行判：`diy2.turn` / `diy2.probe` 不问比例。其余交给比例采样器。
-        // 注意 SDK 3.x 的 `TraceIdRatioBasedSampler.shouldSample` 只收 (context, traceId) ——
-        // 别把 spanName 往后塞（TS 会报「Expected 2 arguments, but got 6」）。
-        shouldSample: (ctx, traceId, spanName) =>
-            ALWAYS_SAMPLED_ROOTS.includes(spanName) ? { decision: 2 } : ratio.shouldSample(ctx, traceId),
-        toString: () => `Diy2Root(always:${ALWAYS_SAMPLED_ROOTS.join(',')}|ratio:${sampleRate})`,
-    };
-}
+// 采样只有一处裁决：provider 侧一律 AlwaysOn（所有 span 都记录、都进本地文件与内存环），
+// 抽稀只发生在外送 OTLP 出口前的那道闸（`sample-gate.ts` 的 `sampledSpanExporter`）。
+// 以前把比例采样装在 provider 上（`ParentBasedSampler` + 生产 10%），结果非 turn 的根 span
+// （`diy2.compact` / `diy2.rpc`）在创建时就被判 NOT_RECORD —— 本地文件也一起没有（真机事故：
+// 手动压缩 10 次只留 1 条 span）。2026-12-21 用户裁：本地全存，抽稀只管外送。
 
 /**
  * 装配 trace（进程级，一次）。
@@ -264,9 +219,8 @@ function rootSamplerOf(sampleAll: boolean, sampleRate: number): Sampler {
 export function installTracing(opts: TracingOptions): Tracing {
     const env = opts.envVars ?? process.env;
     const plan = tracingPlanOf(env);
-    // 外送抽稀率：**只抽稀**，全采率由 config 给（与 sampler 同一判据）。
-    // （本地要看全，lab 上验埋点时也不希望「恰好被抽掉」。）
-    const exportSampleRate = opts.sampleAll ? 1 : plan.sampleRate;
+    // 外送抽稀率：缺省 10%（`OTEL_TRACES_SAMPLER_ARG` 覆盖）。本地文件出口不抽稀。
+    const exportSampleRate = plan.sampleRate;
     if (!plan.enabled) return DISABLED;
 
     // context manager 必须在任何 span 之前装：AsyncLocalStorage 让 span 跨 await 传播。
@@ -351,7 +305,7 @@ export function installTracing(opts: TracingOptions): Tracing {
             new BatchSpanProcessor({
                 ...batchOptions,
                 // 抽稀开关在**最外层**：不打算发的批次不该先进 spool 落一份（否则「补发」会再发一遍）。
-                // 本地文件出口不过这道闸 —— 它要全量（见 `samplerOf` 的说明）。
+                // 本地文件出口不过这道闸 —— 它要全量（provider 侧 AlwaysOn，见文件头「采样」）。
                 exporter: sampledSpanExporter(
                     contentPolicySpanExporter(
                         redactingSpanExporter(
@@ -392,7 +346,8 @@ export function installTracing(opts: TracingOptions): Tracing {
 
     const provider = new TracerProvider({
         resource,
-        sampler: samplerOf({ sampleAll: opts.sampleAll, sampleRate: plan.sampleRate }),
+        // 全采：本地文件 / 内存环一条不丢；外送抽稀在各自的 `sampledSpanExporter` 里
+        sampler: ALWAYS_ON,
         spanProcessors: processors,
     });
     trace.setGlobalTracerProvider(provider);

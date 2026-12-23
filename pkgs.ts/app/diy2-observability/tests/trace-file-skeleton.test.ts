@@ -19,7 +19,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { installTracing } from '../src/trace';
 
 const home = await mkdtemp(join(tmpdir(), 'diy2-trace-skeleton-'));
-const tracing = installTracing({ home, launch: 'test', env: 'test', sampleAll: true });
+const tracing = installTracing({ home, launch: 'test', env: 'test' });
 const SYSTEM_TEXT = 'x'.repeat(5000);
 
 const requestSpan = (): void => {

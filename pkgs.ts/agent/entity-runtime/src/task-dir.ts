@@ -14,6 +14,8 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 import type { JournalEntry, TaskRecord } from './db';
 
 const pad = (value: number): string => String(value).padStart(2, '0');
@@ -61,7 +63,7 @@ export function sweepTaskDocs(root: string): void {
         }
     }
     try {
-        writeFileSync(marker, `${new Date().toISOString()} removed=${String(removed)}\n`, 'utf8');
+        writeFileSync(marker, `${localISOString(new Date())} removed=${String(removed)}\n`, 'utf8');
     } catch {
         // 记号写不下也不影响（只是下次再扫一遍）
     }

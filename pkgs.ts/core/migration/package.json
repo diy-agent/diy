@@ -13,7 +13,8 @@
         }
     },
     "dependencies": {
-        "@diy-agent/sqlite": "*"
+        "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*"
     },
     "devDependencies": {
         "@types/node": "^26.1.0",

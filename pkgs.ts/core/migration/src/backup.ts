@@ -29,6 +29,8 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
+import { localISOString } from '@diy-agent/time';
+
 /** 自动备份保留几批（只删 `migration/run/` 下本机制起的批次） */
 export const KEEP_BACKUPS = 3;
 /**
@@ -130,7 +132,7 @@ export function backupBeforeMigrate(dbPath: string): BackupResult | undefined {
     writeFileSync(
         join(target, 'manifest.json'),
         JSON.stringify(
-            { batch: basename(target), at: new Date().toISOString(), dbPath, dbBytes: bytes, sessionsBytes, sessionsFiles },
+            { batch: basename(target), at: localISOString(new Date()), dbPath, dbBytes: bytes, sessionsBytes, sessionsFiles },
             null,
             2,
         ),

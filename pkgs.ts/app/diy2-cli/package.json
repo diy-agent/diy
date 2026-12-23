@@ -27,6 +27,7 @@
         "@diy-agent/protocol": "*",
         "@diy-agent/rpc": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "zod": "^4.4.3"
     },
     "devDependencies": {

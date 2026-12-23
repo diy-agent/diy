@@ -93,14 +93,12 @@ const appLog = installAppLog({
     launch: config.launch,
 });
 const boot = appLog.open('dev');
-// 调用链与生产入口同一处裁决（./trace）：dev 的 env 是 development ⇒ 全采。
+// 调用链与生产入口同一处裁决（./trace）：本地文件全采；外送抽稀。
 // 缺省就落 <home>/log/trace/（自包含）；给了 OTEL_EXPORTER_OTLP_ENDPOINT 再加一条 OTLP。
 const tracing = installTracing({
     home: config.home,
     launch: config.launch,
     env: config.env,
-    // 与生产入口同一处裁决（config 给布尔），trace 层不比 env
-    sampleAll: config.traceSampleAll,
     // 外送出口挂起 / 恢复（##110）：只在状态迁移时喊一句，不刷屏
     log: (level, message, detail) => (level === 'warn' ? boot.warn(message, detail) : boot.info(message, detail)),
 });

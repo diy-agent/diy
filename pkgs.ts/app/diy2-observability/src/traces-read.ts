@@ -9,6 +9,8 @@
 //
 // 边界：只读 `<home>/content`（正文仓）与 `<home>/log/trace`（span 骨架），不写任何东西。
 
+import { localISOString } from '@diy-agent/time';
+
 import { dayOfEntry, listSteps, readBlob, readManifest, type SegmentRef } from '@diy-agent/diy2-storage';
 import { DEFAULT_FILES, DEFAULT_MAX_BYTES, recentSpansFromDisk } from './trace-disk';
 import { readTurnContent, systemTextOf, type ContentReport } from './traces-content';
@@ -227,7 +229,7 @@ async function rowOfTurn(home: string, turnId: string): Promise<TurnSeriesRow | 
         manifest.segments.find((segment) => segment.role === 'message' && segment.label === 'system');
     return {
         turnId,
-        at: new Date(last.at).toISOString(),
+        at: localISOString(new Date(last.at)),
         steps: entries.length,
         seq: last.seq,
         ...(manifest.model === undefined ? {} : { modelKey: manifest.model }),

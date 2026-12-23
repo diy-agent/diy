@@ -24,6 +24,7 @@
         "@diy-agent/rpc": "*",
         "@diy-agent/service": "*",
         "@diy-agent/sqlite": "*",
+        "@diy-agent/time": "*",
         "@opentelemetry/api": "^1.10.0",
         "@opentelemetry/api-logs": "^0.223.0",
         "@opentelemetry/core": "^3.1.1",

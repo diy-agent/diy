@@ -20,4 +20,8 @@
     },
     "include": ["src/**/*"],
     "exclude": ["tests/**/*", "test/**/*", "examples/**/*"]
+,
+  "references": [
+    { "path": "../time/tsconfig.build.json" }
+  ]
 }

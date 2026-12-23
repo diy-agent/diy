@@ -24,6 +24,7 @@
     { "path": "../../agent/context/tsconfig.build.json" },
     { "path": "../cost-monitor/tsconfig.build.json" },
     { "path": "../../agent/protocol/tsconfig.build.json" },
+    { "path": "../../core/time/tsconfig.build.json" },
     { "path": "../shadcn/tsconfig.build.json" }
   ]
 }

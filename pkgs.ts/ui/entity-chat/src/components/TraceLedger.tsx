@@ -24,6 +24,7 @@
 //   · 表格能按耗时 / token / 花费 / 体量排 —— 「这一轮时间都去哪了」不用逐个点开；
 //   · 抽屉是**覆盖**：读详情时表的列不重新折行，关掉就回到原处。
 
+import { compareInstant, localISOString } from '@diy-agent/time';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronsUpDown } from 'lucide-react';
 import * as React from 'react';
 
@@ -320,7 +321,8 @@ function requestRowOfDb(
         kind: vision ? 'vision' : 'request',
         title: vision ? '看图请求' : '模型请求',
         ...(rawModel === undefined ? {} : { subtitle: rawModel }),
-        at: new Date(request.at).toISOString(),
+        // 与 span 的 `at` 同口径（本地时区 + 偏移）—— 混着 UTC 会在表里差 8 小时
+        at: localISOString(new Date(request.at)),
         ...(durationMs === undefined ? {} : { durationMs }),
         failed: request.status === 'error' || span?.status === 'error',
         metrics,
@@ -499,7 +501,7 @@ function toolRowOfItem(item: ToolItemView): LedgerRow {
         kind: 'tool',
         title: `工具 ${item.name}`,
         ...(core === undefined ? {} : { subtitle: core }),
-        at: new Date(item.at).toISOString(),
+        at: localISOString(new Date(item.at)),
         failed: item.state === 'error',
         ...(item.state === 'running' ? { live: true } : {}),
         metrics,
@@ -568,7 +570,7 @@ export function buildLedger(
         const rows: LedgerRow[] = [];
         // 先排序再编号：`requests[i]` 的顺序必须和 `/api/traces/inspect` 一致（它也按发生顺序），
         // 否则「点第 2 次请求」会拿到第 1 次的 system。
-        const ordered = [...list].sort((a, b) => a.at.localeCompare(b.at));
+        const ordered = [...list].sort((a, b) => compareInstant(a.at, b.at));
         // **口径 A（2026-12-19）**：结构/请求行主读 span（含 `diy2.vision.request`）；
         // 只有这一轮根本没任何请求 span（trace 轮转 / 盘被清 / 历史旧轮）才回退 DB 请求账。
         const hasRequestSpans = ordered.some(
@@ -628,9 +630,9 @@ export function buildLedger(
             rows.push(toolRowOfItem(item));
         }
         // 混进来源之后按**真实时刻**重排（span 的 `+0800` 与条目的 epoch 都要认）
-        rows.sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0));
-        const times = list.map((span) => span.at).sort();
-        const requestTimes = dbRequests.map((request) => new Date(request.at).toISOString()).sort();
+        rows.sort((a, b) => compareInstant(a.at, b.at));
+        const times = list.map((span) => span.at).sort(compareInstant);
+        const requestTimes = dbRequests.map((request) => localISOString(new Date(request.at))).sort(compareInstant);
         const at = turnSpan?.at ?? times[0] ?? requestTimes[0] ?? '';
         const derivedDuration =
             turnSpan?.duration_ms !== undefined
@@ -666,7 +668,7 @@ export function buildLedger(
         });
     }
     // 新的轮在上面（与对话视图一致：滚到底看最新）
-    turns.sort((a, b) => b.at.localeCompare(a.at));
+    turns.sort((a, b) => compareInstant(b.at, a.at));
     return turns;
 }
 

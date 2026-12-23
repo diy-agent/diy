@@ -40,7 +40,7 @@
 
 ## 开发规范总纲（动代码前先看）
 
-`docs/standards/README.md` —— 全部代码规范一张表（28 条；以 `./sha.sh standards` 实测为准）：判据 / 正文 / 检查命令 / 判定强度
+`docs/standards/README.md` —— 全部代码规范一张表（31 条；以 `./sha.sh standards` 实测为准）：判据 / 正文 / 检查命令 / 判定强度
 （机器强判 · 棘轮存量 · 靠 review）。`./sha.sh standards [规范名]` 按规范跑核查（缺省全跑）；
 `./sha.sh check all` 已把它作为一条 guard。新增规范照 README 的「新增一条规范」流程走 ——
 **不许只写文档不写判据**（能机器判的别只靠 review）。

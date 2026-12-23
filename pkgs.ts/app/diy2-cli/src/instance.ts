@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 import { RpcSchema } from '@diy-agent/rpc';
+import { localISOString } from '@diy-agent/time';
 
 import {
     APP_ID,
@@ -160,7 +161,7 @@ export function instanceHandlers(deps?: Partial<InstanceDeps>): {
                 if (stopped.length === 0 && input.all !== true && input.worktree === undefined) {
                     const mine = await probeIt(config);
                     if (mine !== null && (await stopOne(mine.pid))) {
-                        const now = new Date().toISOString();
+                        const now = localISOString(new Date());
                         stopped.push({
                             pid: mine.pid,
                             app: 'diy2',

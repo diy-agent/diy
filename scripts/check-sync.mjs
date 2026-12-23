@@ -237,7 +237,13 @@ function collectWarnings() {
 // ── main ──────────────────────────────────────────────────────────────────────
 if (WRITE_STAMP) {
   const hash = manifestHash();
-  writeFileSync(abs(STAMP_REL), `# 由 ./sha.sh sync-deps 写入；内容 = package-lock.json + 根/各包 package.json 的 sha256\nhash: ${hash}\nat: ${new Date().toISOString()}\n`);
+  // 本地时区 + 偏移（rule#datetime）；脚本跑在依赖安装前，不能 import @diy-agent/time，就地拼
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  const offset = `${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}${pad(Math.abs(off) % 60)}`;
+  const at = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${offset}`;
+  writeFileSync(abs(STAMP_REL), `# 由 ./sha.sh sync-deps 写入；内容 = package-lock.json + 根/各包 package.json 的 sha256\nhash: ${hash}\nat: ${at}\n`);
   if (!QUIET && !JSON_OUT) console.log(`[check-sync] 已记录 sync 印记（${STAMP_REL}，hash ${hash.slice(0, 8)}）`);
   process.exit(0);
 }

@@ -13,6 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { trace } from '@opentelemetry/api';
+
 import { installTracing } from '../src/trace';
 import { withTurnSpan } from '@diy-agent/agent';
 
@@ -36,14 +38,16 @@ describe('installTracing → OTLP', () => {
             home,
             launch: 'test',
             env: 'test',
-            // 测试一律全采（真实配置里这个布尔由 `config.traceSampleAll` 给）
-            sampleAll: true,
-            envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}` },
+            // 外送抽稀率给 1：这条测的是「出口链路通」，不想被 10% 抽稀碰运气
+            envVars: { OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}`, OTEL_TRACES_SAMPLER_ARG: '1' },
         });
         expect(tracing.enabled).toBe(true);
         expect(tracing.dir).toBe(join(home, 'log', 'trace'));
 
         await withTurnSpan({ turnId: 'turn-export-test', botId: 'bot-1' }, async () => Promise.resolve());
+        // 非 turn 的根 span 也必须落本地文件（2026-12-21 用户裁：本地全采）——
+        // 手动压缩的 `diy2.compact` 以前就是根 span，被 10% 采样整条抽掉过
+        trace.getTracer('test').startSpan('diy2.compact').end();
         await tracing.shutdown();
         await new Promise<void>((resolve) => server.close(() => resolve()));
 
@@ -70,6 +74,7 @@ describe('installTracing → OTLP', () => {
         expect(local).toBeDefined();
         expect(local!.trace_id).toMatch(/^[0-9a-f]{32}$/);
         expect(local!.attrs?.['diy2.turn.id']).toBe('turn-export-test');
+        expect(lines.find((entry) => entry.name === 'diy2.compact')).toBeDefined();
 
         // ② 两条出口说的是同一件事（同一条 span 的 trace_id 应当一致）
         const remote = turn as { traceId?: string };

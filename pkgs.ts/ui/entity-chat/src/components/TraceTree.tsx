@@ -21,6 +21,7 @@
 
 import * as React from 'react';
 
+import { compareInstant, localISOString } from '@diy-agent/time';
 import {
     Button,
     Sheet,
@@ -261,7 +262,7 @@ function orderedSpansOf(group: TraceTreeGroup): RecentSpan[] {
         node.children.forEach(walk);
     };
     group.roots.forEach(walk);
-    return [...all].sort((a, b) => a.at.localeCompare(b.at) || a.seq - b.seq);
+    return [...all].sort((a, b) => compareInstant(a.at, b.at) || a.seq - b.seq);
 }
 
 /**
@@ -418,7 +419,7 @@ export function TraceTree({ chatId }: { chatId: string }): React.JSX.Element {
             const turnId = group.turnId ?? group.traceId;
             return {
                 turnId,
-                at: group.at === 0 ? '' : new Date(group.at).toISOString(),
+                at: group.at === 0 ? '' : localISOString(new Date(group.at)),
                 failed: false,
                 rows: allRows.filter((row) => row.entry.turnId === turnId).map((row) => row.entry.row),
             };

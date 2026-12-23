@@ -6,6 +6,8 @@
 //   D3 **不埋** SQL 正文与参数（它们含用户数据，出目录要过脱敏）
 //   D4 只在有 active turn 时出现（装配期 / 迁移期没有会话身份，不该冒出来）
 //   D5 包一层之后调用方行为不变（返回值、异常照旧；`instanceof` 仍成立）
+//   D6 span 的 startTime 是**墙钟**（epoch）—— 不是 performance.now() 的单调数
+//      （单调数过 FileSpanExporter 会落成 1970-01-01 的 trace 文件并被按天清理删掉）
 //
 // 为什么测 `instrumentDb` 而不是走 `openStore`：这条测试要的是「埋点这一层」的性质，
 // 起一个真库只会把变量变多。`openStore` 真的接上了由 D5 的最后一例钉住。
@@ -157,6 +159,22 @@ describe('D5 包一层之后行为不变', () => {
         expect(wrapped.prepare('SELECT v FROM t').get()).toEqual({ v: 'hello' });
         expect(() => wrapped.prepare('SELECT * FROM nope').all()).toThrow();
         wrapped.close();
+    });
+
+    it('D6 span 的 startTime 是墙钟（epoch），不是单调数（否则落盘成 1970）', async () => {
+        spans.reset();
+        const db = dbWith(0);
+        const before = Date.now();
+        await insideTurn(() => db.prepare('SELECT v FROM t').all());
+        const [span] = dbSpans();
+        expect(span).toBeDefined();
+        const startMs = span!.startTime[0] * 1000 + span!.startTime[1] / 1_000_000;
+        expect(startMs).toBeGreaterThanOrEqual(before - 50);
+        expect(startMs).toBeLessThanOrEqual(Date.now() + 5);
+        // 而且时长不能因此废掉（same 尺子两端）：至少是 0，并且没撑成荒唐值
+        const durationMs = span!.duration[0] * 1000 + span!.duration[1] / 1_000_000;
+        expect(durationMs).toBeGreaterThanOrEqual(0);
+        expect(durationMs).toBeLessThan(5000);
     });
 
     it('`openStore` 真的接上了（不是只造了个没人用的模块）', async () => {

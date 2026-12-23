@@ -18,6 +18,8 @@ import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import type { DbReader, DbWriter } from '@diy-agent/sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 
+import { localDateKey } from '@diy-agent/time';
+
 import { extractItemText, extractSessionText, sessionMessageRole, toolOutputPreview } from './history-text.js';
 
 // ─── 类型 ────────────────────────────────────────────────
@@ -642,7 +644,8 @@ function overviewTurns(db: DbReader, input: HistoryOverviewInput, id: string): H
             ...(botId === undefined ? {} : { sessionBotId: botId }),
             ...(sessionRange.has(g.turn) ? { sessionSeq: sessionRange.get(g.turn) as [number, number] } : {}),
             ...(seqs.length > 0 ? { entrySeq: [Math.min(...seqs), Math.max(...seqs)] as [number, number] } : {}),
-            date: new Date(g.ended).toISOString().slice(0, 10),
+            // 本地日期键：`toISOString().slice(0,10)` 是 UTC 日期，东八区 0~8 点会差一天
+            date: localDateKey(new Date(g.ended)),
         };
         return item;
     });

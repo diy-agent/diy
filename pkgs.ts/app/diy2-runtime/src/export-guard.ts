@@ -20,6 +20,8 @@
 //
 // 状态存在进程内存里（注册表按 `home` 分开，测试与多实例互不串），进程重启即重置。
 
+import { localISOString } from '@diy-agent/time';
+
 export type ExportSignal = 'traces' | 'logs';
 
 /** 出口健康：`ok` = 正常外送；`suspended` = 已挂起（暂停发送） */
@@ -188,7 +190,7 @@ export class ExportGuard {
         if (shouldSuspend) {
             // 冷却从「这次失败」重新算起（试探失败 → 再等一个冷却）
             this.suspendedAt = this.now();
-            this.suspendedSince = new Date(this.suspendedAt).toISOString();
+            this.suspendedSince = localISOString(new Date(this.suspendedAt));
             if (!wasSuspended) {
                 this.log('warn', '外送出口已挂起（暂停发送，冷却后再试）', {
                     id: this.id,
