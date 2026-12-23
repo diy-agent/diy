@@ -543,6 +543,7 @@
         "@diy-agent/diy2-maintenance": "*",
         "@diy-agent/diy2-runtime": "*",
         "@diy-agent/diy2-storage": "*",
+        "@diy-agent/entity-runtime": "*",
         "@diy-agent/llm-provider": "*",
         "@diy-agent/log": "*",
         "@diy-agent/model-runtime": "*",

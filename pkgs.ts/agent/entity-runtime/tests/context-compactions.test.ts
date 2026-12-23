@@ -9,7 +9,13 @@
 //   4. 压缩账是旁证：不改快照（`load()` 的 turn / collapsed 只由 `commit` 推进）。
 import { describe, expect, it } from 'vitest';
 
-import { aggregateContextCompactions, readContextCompactions } from '../src/context-compactions';
+import {
+    aggregateContextCompactions,
+    aggregateRequestsByContext,
+    parseContextCompactionRow,
+    readContextCompactions,
+    segmentRequestsByContext,
+} from '../src/context-compactions';
 import { openTestStore, seedBot } from './test-store';
 
 const fullDetail = () => ({
@@ -177,5 +183,152 @@ describe('agent_context_compactions（每次压缩一行结算）', () => {
         store.deleteChat('proj:d');
         const left = store.db.prepare('SELECT COUNT(*) AS n FROM agent_context_compactions').get() as { n: number };
         expect(Number(left.n)).toBe(0);
+    });
+});
+
+
+describe('cost-by-context（请求按压缩切段聚合）', () => {
+    const compactionRow = (id: number, at: number, contextId: string, overrides: Record<string, unknown> = {}) =>
+        parseContextCompactionRow({
+            id,
+            context_id: contextId,
+            chat_id: 'chat-1',
+            bot_id: 'bot-1',
+            turn: 2,
+            turn_id: 't2',
+            at,
+            strategy: 'simple-compactor',
+            origin: 'auto',
+            reason: '轮首水位到触发线',
+            source: 'turn-engine',
+            dropped: 5,
+            before_entries: 10,
+            before_chars: 100,
+            after_entries: 5,
+            after_chars: 50,
+            duration_ms: 10,
+            summarized: 0,
+            summary_chars: null,
+            summary_error: null,
+            summary_input_tokens: null,
+            summary_output_tokens: null,
+            summary_cache_read_tokens: null,
+            summary_cache_write_tokens: null,
+            budget_keep_turns: 2,
+            retained_from_seq: 10,
+            turn_from: 1,
+            turn_to: 1,
+            ...overrides,
+        });
+    const req = (at: number, cost: number | null, overrides: Record<string, unknown> = {}) => ({
+        chatId: 'chat-1',
+        botId: 'bot-1',
+        at,
+        cost,
+        inputTokens: 1000,
+        outputTokens: 100,
+        cacheReadTokens: 800,
+        cacheWriteTokens: 0,
+        ...overrides,
+    });
+
+    it('按压缩结算行 at 切段：不重不漏，段内 cost / tokens / 命中率正确', () => {
+        const segments = segmentRequestsByContext(
+            [
+                req(100, 0.01),
+                req(200, 0.02, { cacheReadTokens: 0 }),
+                // 恰好等于压缩时刻 → 归下一段（段终点不含）
+                req(300, 0.03, { inputTokens: 500, cacheReadTokens: 100 }),
+            ],
+            [compactionRow(1, 300, 'ctx-a'), compactionRow(2, 500, 'ctx-b')],
+        );
+        expect(segments.map((s) => [s.contextId, s.fromAt, s.toAt, s.requests, s.cost])).toEqual([
+            ['ctx-a', null, 300, 2, 0.03],
+            ['ctx-b', 300, 500, 1, 0.03],
+        ]);
+        expect(segments[0]).toMatchObject({
+            chatId: 'chat-1',
+            botId: 'bot-1',
+            inputTokens: 2000,
+            outputTokens: 200,
+            cacheReadTokens: 800,
+            hitRatio: 0.4,
+            unpricedRequests: 0,
+        });
+        expect(segments[0]?.compaction).toMatchObject({
+            contextId: 'ctx-a',
+            origin: 'auto',
+            reason: '轮首水位到触发线',
+            source: 'turn-engine',
+            dropped: 5,
+        });
+        expect(segments[1]).toMatchObject({ hitRatio: 0.2, compaction: { contextId: 'ctx-b' } });
+    });
+
+    it('两次压缩之间没请求也出一段（requests=0）；末段没被压过 contextId=null 且到「现在」', () => {
+        const segments = segmentRequestsByContext(
+            [req(100, 0.01), req(800, 0.04)],
+            [compactionRow(1, 300, 'ctx-a'), compactionRow(2, 500, 'ctx-b')],
+        );
+        expect(segments.map((s) => [s.contextId, s.requests, s.fromAt, s.toAt])).toEqual([
+            ['ctx-a', 1, null, 300],
+            ['ctx-b', 0, 300, 500],
+            [null, 1, 500, null],
+        ]);
+        expect(segments[2]?.compaction).toBeNull();
+        expect(segments[2]?.cost).toBeCloseTo(0.04);
+    });
+
+    it('无价请求计 unpricedRequests 不进 cost；(chat, bot) 各自切段互不串', () => {
+        const segments = segmentRequestsByContext(
+            [
+                req(100, null),
+                req(150, 0.05, { chatId: 'chat-2', botId: 'bot-2' }),
+                req(200, 0.01, { botId: 'bot-1b' }),
+            ],
+            [compactionRow(1, 300, 'ctx-a')],
+        );
+        // 没被压过的 (chat, bot) 各自只有一段（contextId=null）
+        expect(segments.map((s) => [s.chatId, s.botId, s.contextId, s.requests, s.unpricedRequests, s.cost])).toEqual([
+            ['chat-1', 'bot-1', 'ctx-a', 1, 1, 0],
+            ['chat-1', 'bot-1b', null, 1, 0, 0.01],
+            ['chat-2', 'bot-2', null, 1, 0, 0.05],
+        ]);
+    });
+
+    it('aggregateRequestsByContext 读库：table 版日志落两次压缩 + 请求，按段读回', () => {
+        const store = openTestStore(':memory:');
+        seedBot(store, { id: 'bot-c', type: 'task', domainId: 'task-c' });
+        const journal = store.sessionJournal('bot-c');
+        const at = (ms: number) => new Date(ms).toISOString();
+        journal.recordCompact({
+            ...fullDetail(),
+            contextId: 'ctx-1',
+            at: at(10_000),
+            dropped: 3,
+        });
+        journal.recordCompact({
+            ...fullDetail(),
+            contextId: 'ctx-2',
+            at: at(20_000),
+            dropped: 7,
+        });
+        const ins = store.db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, ' +
+                'output_tokens, cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        ins.run('task-c', 'bot-c', 1, 't1', 0, 'main', null, 1000, 100, 500, 0, 0.01, 10, 'ok', 'stop', 5_000);
+        ins.run('task-c', 'bot-c', 2, 't2', 0, 'main', null, 2000, 100, 1900, 0, 0.02, 10, 'ok', 'stop', 15_000);
+        ins.run('task-c', 'bot-c', 3, 't3', 0, 'main', null, 1000, 100, 900, 0, 0.03, 10, 'ok', 'stop', 25_000);
+
+        const segments = aggregateRequestsByContext(store.db, { chatId: 'task-c' });
+        expect(segments.map((s) => [s.contextId, s.requests, s.cost, s.fromAt, s.toAt])).toEqual([
+            ['ctx-1', 1, 0.01, null, 10_000],
+            ['ctx-2', 1, 0.02, 10_000, 20_000],
+            [null, 1, 0.03, 20_000, null],
+        ]);
+        expect(segments[1]?.compaction?.dropped).toBe(7);
+        expect(segments[2]?.hitRatio).toBe(0.9);
     });
 });

@@ -140,12 +140,19 @@ export {
     type TurnRequestsQuery,
 } from './turn-requests';
 export {
+    CONTEXT_COMPACTION_COLUMNS,
     aggregateContextCompactions,
+    aggregateRequestsByContext,
+    parseContextCompactionRow,
     readContextCompactions,
+    segmentRequestsByContext,
     type ContextCompactionAggregate,
     type ContextCompactionRow,
     type ContextCompactionSummaryUsage,
     type ContextCompactionsQuery,
+    type ContextRequestRow,
+    type ContextSegment,
+    type ContextSegmentCompaction,
 } from './context-compactions';
 export {
     buildRef,

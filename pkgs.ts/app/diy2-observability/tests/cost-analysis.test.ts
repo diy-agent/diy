@@ -404,4 +404,89 @@ describe('整请求摘要 verdict 归因（u11）', () => {
             rmSync(home, { recursive: true, force: true });
         }
     });
+
+    it('byContext：按压缩结算行切段（前段 → 压缩 → 后段），无压缩表时每 (chat, bot) 一段', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'diy2-cost-context-'));
+        try {
+        const db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
+        )`);
+        db.exec(`CREATE TABLE agent_context_compactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, context_id TEXT NOT NULL, chat_id TEXT NOT NULL, bot_id TEXT NOT NULL,
+            turn INTEGER NOT NULL, turn_id TEXT NOT NULL, at INTEGER NOT NULL, strategy TEXT NOT NULL,
+            origin TEXT, reason TEXT, source TEXT, dropped INTEGER NOT NULL DEFAULT 0,
+            before_entries INTEGER NOT NULL DEFAULT 0, before_chars INTEGER NOT NULL DEFAULT 0,
+            after_entries INTEGER NOT NULL DEFAULT 0, after_chars INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER NOT NULL DEFAULT 0, summarized INTEGER NOT NULL DEFAULT 0,
+            summary_chars INTEGER, summary_error TEXT, summary_input_tokens INTEGER, summary_output_tokens INTEGER,
+            summary_cache_read_tokens INTEGER, summary_cache_write_tokens INTEGER,
+            budget_keep_turns INTEGER, retained_from_seq INTEGER, turn_from INTEGER, turn_to INTEGER
+        )`);
+        const t0 = 1797580000000;
+        const ins = db.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        );
+        ins.run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 100, 'ok', 'stop', t0);
+        ins.run('c1', 'b1', 1, 't1', 1, 'main', null, 1000, 100, 0, 0, 0.02, 100, 'ok', 'stop', t0 + 5000);
+        ins.run('c1', 'b1', 2, 't2', 0, 'main', null, 2000, 100, 1900, 0, 0.03, 100, 'ok', 'stop', t0 + 20_000);
+        db.prepare(
+            'INSERT INTO agent_context_compactions (context_id, chat_id, bot_id, turn, turn_id, at, strategy, origin, reason, source, dropped, budget_keep_turns) ' +
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run('ctx-1', 'c1', 'b1', 2, 't2', t0 + 10_000, 'simple-compactor', 'auto', '轮首水位到触发线', 'turn-engine', 4, 2);
+
+        clearCostAnalysisCache();
+        const data = await readCostAnalysis({
+            pricing,
+            db,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        expect(data.byContext.map((s) => [s.contextId, s.requests, s.cost, s.fromAt, s.toAt])).toEqual([
+            ['ctx-1', 2, 0.03, null, t0 + 10_000],
+            [null, 1, 0.03, t0 + 10_000, null],
+        ]);
+        expect(data.byContext[0]?.compaction).toMatchObject({
+            contextId: 'ctx-1',
+            origin: 'auto',
+            reason: '轮首水位到触发线',
+            source: 'turn-engine',
+            dropped: 4,
+        });
+        expect(data.byContext[1]?.compaction).toBeNull();
+        expect(data.byContext[1]?.hitRatio).toBe(0.95);
+
+        // 老库没 agent_context_compactions：当无压缩，每 (chat, bot) 一段（不报错）
+        const bare = new DatabaseSync(':memory:');
+        bare.exec(`CREATE TABLE agent_turn_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id TEXT NOT NULL, bot_id TEXT, turn INTEGER, turn_id TEXT,
+            step INTEGER, kind TEXT, model_key TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL, duration_ms INTEGER,
+            status TEXT, finish_reason TEXT, at INTEGER, app_version TEXT
+        )`);
+        bare.prepare(
+            'INSERT INTO agent_turn_requests (chat_id, bot_id, turn, turn_id, step, kind, model_key, input_tokens, output_tokens, ' +
+                'cache_read_tokens, cache_write_tokens, cost, duration_ms, status, finish_reason, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        ).run('c1', 'b1', 1, 't1', 0, 'main', null, 1000, 100, 0, 0, 0.01, 100, 'ok', 'stop', t0);
+        clearCostAnalysisCache();
+        const bareData = await readCostAnalysis({
+            pricing,
+            db: bare,
+            home,
+            scope: 'chat',
+            chatId: 'c1',
+            env: {} as NodeJS.ProcessEnv,
+        });
+        expect(bareData.byContext.map((s) => [s.contextId, s.requests, s.cost])).toEqual([[null, 1, 0.01]]);
+        } finally {
+            clearCostAnalysisCache();
+            rmSync(home, { recursive: true, force: true });
+        }
+    });
 });

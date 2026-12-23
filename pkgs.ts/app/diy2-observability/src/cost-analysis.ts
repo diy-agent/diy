@@ -15,6 +15,13 @@ import { join } from 'node:path';
 import type { AsyncDbReader, DbReader } from '@diy-agent/sqlite';
 
 import type { ModelPricing } from '@diy-agent/llm-provider/cost';
+import {
+    CONTEXT_COMPACTION_COLUMNS,
+    parseContextCompactionRow,
+    segmentRequestsByContext,
+    type ContextCompactionRow,
+    type ContextSegment,
+} from '@diy-agent/entity-runtime';
 import { decompressZstdFrame } from '@diy-agent/log';
 import { modelRatesOf } from '@diy-agent/model-runtime';
 
@@ -29,6 +36,8 @@ interface ResetRecord {
 export interface CostRequest {
     readonly id: number;
     readonly chatId: string;
+    /** 这个房间里的哪个 bot（切换 / 多 bot 同房时按 (chat, bot) 切上下文段） */
+    readonly botId: string;
     readonly turn: number;
     readonly turnId: string;
     readonly step: number;
@@ -142,6 +151,8 @@ export interface CostAnalysis {
     readonly requests: readonly CostRequest[];
     /** 版本维度：按请求当时的 app 版本聚合（当前版本排首位） */
     readonly byVersion: readonly CostVersionStat[];
+    /** 上下文段维度（cost-by-context）：按 (chat, bot) 用压缩结算行切段，每段花费 / token / 命中率 / 段尾压缩 */
+    readonly byContext: readonly ContextSegment[];
     /** 当前运行的 app 版本（bug 提示按它收敛：只认当前版本发生的 self；2026-12-19 用户） */
     readonly currentVersion?: string;
     /** 当前构建标识（git 短 commit；单独的构建标识，不混进 version；供显示 / 排障） */
@@ -496,8 +507,23 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         n: number;
         m: number;
     };
+    // 压缩结算行也要进签名：一次压缩落地后即使没有新请求，切段结果也变了（压完换段）
+    let compactionSig = '0:0';
+    try {
+        const cs = (await (scope === 'chat'
+            ? db
+                  .prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_context_compactions WHERE chat_id = ?')
+                  .get(chatId)
+            : db.prepare('SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM agent_context_compactions').get())) as {
+            n: number;
+            m: number;
+        };
+        compactionSig = `${String(cs.n)}:${String(cs.m)}`;
+    } catch {
+        /* 旧库 / 单测 fixture 没这张表：按无压缩签名 */
+    }
     // appVersion / buildCommit 不进签名的话，换了版本还拿旧缓存（currentVersion 会不对）
-    const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
+    const signature = `${String(sigRow.n)}:${String(sigRow.m)}:${compactionSig}:${options.appVersion ?? ''}:${options.buildCommit ?? ''}`;
     const cacheKey = `${scope}:${chatId}`;
     const hit = cache.get(cacheKey);
     if (hit !== undefined && hit.signature === signature) return hit.data;
@@ -657,6 +683,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         requests.push({
             id: row.id,
             chatId: row.chat_id,
+            botId: row.bot_id ?? '',
             turn: row.turn,
             turnId: row.turn_id,
             step: row.step,
@@ -727,6 +754,36 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         requests,
         options.appVersion === undefined ? {} : { currentVersion: options.appVersion },
     );
+    // 上下文段维度（cost-by-context）：拿已读好的请求 + 压缩结算行切段
+    let compactions: ContextCompactionRow[] = [];
+    try {
+        const compRows = (await (scope === 'chat'
+            ? db
+                  .prepare(
+                      `SELECT ${CONTEXT_COMPACTION_COLUMNS} FROM agent_context_compactions WHERE chat_id = ? ORDER BY at, id`,
+                  )
+                  .all(chatId)
+            : db
+                  .prepare(`SELECT ${CONTEXT_COMPACTION_COLUMNS} FROM agent_context_compactions ORDER BY at, id`)
+                  .all())) as Array<Record<string, unknown>>;
+        compactions = compRows.map(parseContextCompactionRow);
+    } catch {
+        /* 旧库 / 单测 fixture 没这张表：按无压缩（每 (chat, bot) 一段） */
+        compactions = [];
+    }
+    const byContext: ContextSegment[] = segmentRequestsByContext(
+        requests.map((r) => ({
+            chatId: r.chatId,
+            botId: r.botId,
+            at: r.at,
+            cost: r.cost,
+            inputTokens: r.inputTokens,
+            outputTokens: r.outputTokens,
+            cacheReadTokens: r.cacheReadTokens,
+            cacheWriteTokens: r.cacheWriteTokens,
+        })),
+        compactions,
+    );
 
     const data: CostAnalysis = {
         generatedAt: Date.now(),
@@ -735,6 +792,7 @@ export async function readCostAnalysis(options: CostAnalysisOptions): Promise<Co
         chats,
         requests,
         byVersion,
+        byContext,
         ...(options.appVersion === undefined ? {} : { currentVersion: options.appVersion }),
         ...(options.buildCommit === undefined ? {} : { currentCommit: options.buildCommit }),
     };
