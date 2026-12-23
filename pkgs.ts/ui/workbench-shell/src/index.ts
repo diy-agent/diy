@@ -12,13 +12,17 @@ export { usePageWorkbench, useWb, Workbench } from './AreaHost';
 export type { AreaSlot, WbApi } from './AreaHost';
 
 export { combineWindow, useChrome, Window } from './window';
-export type {
-    AreaContribution,
-    ButtonContribution,
-    WindowContribution,
-    WindowParts,
-} from './window';
+export type { AreaContribution, ButtonContribution, WindowContribution, WindowParts } from './window';
 
 export { ShellFrame } from './frame';
 
 export { FarGlyph } from './glyphs';
+
+export {
+    buildSemanticTree,
+    readSemanticSnapshot,
+    SemanticTreeHost,
+    useSemanticView,
+    ViewSemanticScope,
+} from './semantic';
+export type { SemanticAction, SemanticField, SemanticKind, SemanticNode } from './semantic';

@@ -9,7 +9,18 @@ import { diy2 } from '@diy-agent/entity-chat';
 import type { BatchTypeDef, FlowDef, FlowStepDef, FlowsConfig } from '@diy-agent/protocol';
 import * as React from 'react';
 
-import { Badge, Button, Card, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@diy-agent/ui-shadcn';
+import {
+    Badge,
+    Button,
+    Card,
+    Input,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@diy-agent/ui-shadcn';
+import { useSemanticView, type SemanticNode } from '@diy-agent/workbench-shell';
 
 const NO_FLOW = '__none__';
 
@@ -49,9 +60,7 @@ export function FlowTemplatesView() {
         // pick / 当前选中已不在配置里（如刚删掉）→ 落到剩下的第一个（别停在悬空 id 上）
         const wanted = pick ?? selectedFlowId;
         const target =
-            wanted !== undefined && next.flows.some((flow) => flow.id === wanted)
-                ? wanted
-                : next.flows[0]?.id;
+            wanted !== undefined && next.flows.some((flow) => flow.id === wanted) ? wanted : next.flows[0]?.id;
         applyFlowDraft(next, target);
         setCreating(false);
     };
@@ -180,14 +189,137 @@ export function FlowTemplatesView() {
     const builtinFlow = creating ? false : currentFlow?.builtin === true;
     const flowEditable = creating || currentFlow !== undefined;
 
+    // 领域化语义树（示范）：flow 模板 / 表单字段 / 步骤条目 / 动作。节点里的 target = 真实控件的 data-agent-id，
+    // 执行仍由 agent 调 act_page 点击这些控件（与人类同一入口）；这里只是只读发现 + 当前值展示。
+    const scopeName = config?.scopes.find((item) => item.id === scope)?.name ?? scope;
+    const semantic: SemanticNode = {
+        kind: 'region',
+        id: 'flow-templates',
+        domain: 'settings.flow',
+        title: 'flow 模板配置',
+        summary: `${String(config?.flows.length ?? 0)} 个 flow 模板 · ${String(config?.types.length ?? 0)} 个批次类型`,
+        children: [
+            {
+                kind: 'list',
+                id: 'flow.templates',
+                title: 'flow 模板列表',
+                summary: `${String(config?.flows.length ?? 0)} 个模板`,
+                items: (config?.flows ?? []).map((flow) => ({
+                    kind: 'item' as const,
+                    id: `flow:${flow.id}`,
+                    title: flow.name,
+                    fields: [
+                        { label: 'id', value: flow.id },
+                        { label: 'scope', value: flow.scope },
+                        ...(flow.builtin === true ? [{ label: '内置示范', value: '可改、不可删' }] : []),
+                    ],
+                    actions: [{ title: '选中查看', target: `flow.item.${flow.id}` }],
+                })),
+            },
+            {
+                kind: 'form',
+                id: 'flow.details',
+                title: creating ? '新建 flow 模板' : '当前 flow 模板信息',
+                state: { editing: flowEditable, busy, creating },
+                fields: [
+                    { label: '名称', value: name, target: 'flow.name', editable: flowEditable && !busy },
+                    { label: 'scope', value: scopeName, target: 'flow.scope', editable: flowEditable && !busy },
+                    ...(selectedFlowId === undefined ? [] : [{ label: 'id', value: selectedFlowId }]),
+                    ...(builtinFlow ? [{ label: '内置示范', value: '可改、不可删' }] : []),
+                ],
+                actions: [
+                    { title: creating ? '保存（新建）' : '保存', target: 'flow.save', disabled: !flowEditable || busy },
+                    ...(builtinFlow ? [{ title: '恢复默认', target: 'flow.reset', disabled: busy }] : []),
+                    ...(!creating && currentFlow !== undefined && !builtinFlow
+                        ? [
+                              {
+                                  title: confirmDelete ? '确认删除' : '删除',
+                                  target: 'flow.remove',
+                                  disabled: busy,
+                                  hint: confirmDelete ? '再点一次确认删除' : '第一次点只是进入确认态',
+                              },
+                          ]
+                        : []),
+                ],
+            },
+            {
+                kind: 'list',
+                id: 'flow.steps',
+                title: '步骤列表',
+                summary: `${String(steps.length)} 步（按顺序走）`,
+                actions: [{ title: '添加步骤', target: 'flow.step.add', disabled: !flowEditable || busy }],
+                items: steps.map((step, index) => ({
+                    kind: 'item' as const,
+                    id: step.id.trim() === '' ? `step:${String(index)}` : step.id,
+                    title: step.title.trim() === '' ? step.id || `步骤 ${String(index + 1)}` : step.title,
+                    fields: [
+                        {
+                            label: 'id',
+                            value: step.id,
+                            target: `flow.step.${String(index)}.id`,
+                            editable: flowEditable && !busy,
+                        },
+                        {
+                            label: '标题',
+                            value: step.title,
+                            target: `flow.step.${String(index)}.title`,
+                            editable: flowEditable && !busy,
+                        },
+                        {
+                            label: '提示',
+                            value: step.hint,
+                            target: `flow.step.${String(index)}.hint`,
+                            editable: flowEditable && !busy,
+                        },
+                    ],
+                    actions: [
+                        {
+                            title: '上移',
+                            target: `flow.step.${String(index)}.up`,
+                            disabled: !flowEditable || busy || index === 0,
+                        },
+                        {
+                            title: '下移',
+                            target: `flow.step.${String(index)}.down`,
+                            disabled: !flowEditable || busy || index === steps.length - 1,
+                        },
+                        { title: '删除', target: `flow.step.${String(index)}.remove`, disabled: !flowEditable || busy },
+                    ],
+                })),
+            },
+            {
+                kind: 'list',
+                id: 'batch.types',
+                title: '批次类型',
+                summary: `${String(config?.types.length ?? 0)} 个类型（绑定默认 flow）`,
+                actions: [{ title: '新建类型', target: 'flow.type.new.create' }],
+                items: (config?.types ?? []).map((type) => ({
+                    kind: 'item' as const,
+                    id: `type:${type.id}`,
+                    title: type.name,
+                    fields: [
+                        { label: 'id', value: type.id },
+                        { label: '默认 flow', value: type.flowId ?? '无' },
+                        ...(type.builtin === true ? [{ label: '内置', value: '是' }] : []),
+                    ],
+                    actions: [
+                        { title: '保存', target: `flow.type.${type.id}.save` },
+                        ...(type.builtin === true ? [] : [{ title: '删除', target: `flow.type.${type.id}.remove` }]),
+                    ],
+                })),
+            },
+        ],
+    };
+    useSemanticView(semantic);
+
     return (
         <div className="h-full min-h-0 overflow-auto p-4">
             <div className="max-w-6xl space-y-3">
                 <div>
                     <h2 className="text-sm font-semibold text-foreground">flow 模板</h2>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        批次类型绑定一个 flow 模板；批的 flow 步骤由 bot 标 done，没走完挡住验收。改模板后已开批跟随最新模板
-                        （批上只存打勾态）。
+                        批次类型绑定一个 flow 模板；批的 flow 步骤由 bot 标
+                        done，没走完挡住验收。改模板后已开批跟随最新模板 （批上只存打勾态）。
                     </p>
                 </div>
 
@@ -195,7 +327,13 @@ export function FlowTemplatesView() {
                     <Card className="w-64 shrink-0 space-y-1 overflow-auto p-2">
                         <div className="flex items-center justify-between px-1 pb-1">
                             <span className="text-xs font-medium text-muted-foreground">flow 模板</span>
-                            <Button size="xs" variant="outline" disabled={!loaded || busy} onClick={startCreateFlow}>
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                data-agent-id="flow.new"
+                                disabled={!loaded || busy}
+                                onClick={startCreateFlow}
+                            >
                                 新建模板
                             </Button>
                         </div>
@@ -216,6 +354,7 @@ export function FlowTemplatesView() {
                                                 <button
                                                     key={flow.id}
                                                     type="button"
+                                                    data-agent-id={`flow.item.${flow.id}`}
                                                     onClick={() => selectFlow(flow)}
                                                     className={`flex w-full items-center justify-between gap-1 rounded px-2 py-1 text-left text-xs ${
                                                         active
@@ -247,6 +386,7 @@ export function FlowTemplatesView() {
                             <div className="min-w-40 flex-1 space-y-1">
                                 <label className="text-xs text-muted-foreground">模板名称</label>
                                 <Input
+                                    data-agent-id="flow.name"
                                     value={name}
                                     disabled={!flowEditable || busy}
                                     placeholder="比如：需求开发 / bug 修复"
@@ -260,7 +400,12 @@ export function FlowTemplatesView() {
                                     value={scope}
                                     onValueChange={(next) => setScope(String(next))}
                                 >
-                                    <SelectTrigger size="sm" className="w-full" disabled={!flowEditable || busy}>
+                                    <SelectTrigger
+                                        size="sm"
+                                        className="w-full"
+                                        data-agent-id="flow.scope"
+                                        disabled={!flowEditable || busy}
+                                    >
                                         <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -276,10 +421,13 @@ export function FlowTemplatesView() {
 
                         <div className="space-y-1">
                             <div className="flex items-center justify-between">
-                                <span className="text-xs text-muted-foreground">步骤（按顺序走；id 用于批上的打勾态）</span>
+                                <span className="text-xs text-muted-foreground">
+                                    步骤（按顺序走；id 用于批上的打勾态）
+                                </span>
                                 <Button
                                     size="xs"
                                     variant="outline"
+                                    data-agent-id="flow.step.add"
                                     disabled={!flowEditable || busy}
                                     onClick={() =>
                                         setSteps((current) => {
@@ -301,6 +449,7 @@ export function FlowTemplatesView() {
                                     steps.map((step, index) => (
                                         <div key={index} className="flex items-center gap-1.5">
                                             <Input
+                                                data-agent-id={`flow.step.${String(index)}.id`}
                                                 value={step.id}
                                                 disabled={!flowEditable || busy}
                                                 placeholder="id（step-1）"
@@ -308,6 +457,7 @@ export function FlowTemplatesView() {
                                                 onChange={(event) => stepChanged(index, { id: event.target.value })}
                                             />
                                             <Input
+                                                data-agent-id={`flow.step.${String(index)}.title`}
                                                 value={step.title}
                                                 disabled={!flowEditable || busy}
                                                 placeholder="标题（开发 / review …）"
@@ -315,6 +465,7 @@ export function FlowTemplatesView() {
                                                 onChange={(event) => stepChanged(index, { title: event.target.value })}
                                             />
                                             <Input
+                                                data-agent-id={`flow.step.${String(index)}.hint`}
                                                 value={step.hint}
                                                 disabled={!flowEditable || busy}
                                                 placeholder="给 bot 的判定提示（可选）"
@@ -324,6 +475,7 @@ export function FlowTemplatesView() {
                                             <Button
                                                 size="xs"
                                                 variant="ghost"
+                                                data-agent-id={`flow.step.${String(index)}.up`}
                                                 disabled={!flowEditable || busy || index === 0}
                                                 className="text-muted-foreground"
                                                 onClick={() => moveStep(index, -1)}
@@ -333,6 +485,7 @@ export function FlowTemplatesView() {
                                             <Button
                                                 size="xs"
                                                 variant="ghost"
+                                                data-agent-id={`flow.step.${String(index)}.down`}
                                                 disabled={!flowEditable || busy || index === steps.length - 1}
                                                 className="text-muted-foreground"
                                                 onClick={() => moveStep(index, 1)}
@@ -342,6 +495,7 @@ export function FlowTemplatesView() {
                                             <Button
                                                 size="xs"
                                                 variant="ghost"
+                                                data-agent-id={`flow.step.${String(index)}.remove`}
                                                 disabled={!flowEditable || busy}
                                                 className="text-muted-foreground"
                                                 onClick={() =>
@@ -357,13 +511,19 @@ export function FlowTemplatesView() {
                         </div>
 
                         <div className="flex items-center gap-1.5 border-t border-border pt-3">
-                            <Button size="xs" disabled={!flowEditable || busy} onClick={saveFlowDraft}>
+                            <Button
+                                size="xs"
+                                data-agent-id="flow.save"
+                                disabled={!flowEditable || busy}
+                                onClick={saveFlowDraft}
+                            >
                                 保存
                             </Button>
                             {builtinFlow ? (
                                 <Button
                                     size="xs"
                                     variant="outline"
+                                    data-agent-id="flow.reset"
                                     disabled={busy}
                                     onClick={resetFlowDraft}
                                     className="text-muted-foreground"
@@ -375,6 +535,7 @@ export function FlowTemplatesView() {
                                 <Button
                                     size="xs"
                                     variant="outline"
+                                    data-agent-id="flow.remove"
                                     disabled={busy}
                                     onClick={removeFlowDraft}
                                     className="text-muted-foreground"
@@ -483,6 +644,7 @@ function TypeRow(props: {
     return (
         <div className="flex flex-wrap items-center gap-1.5">
             <Input
+                data-agent-id={`flow.type.${type.id}.name`}
                 value={name}
                 disabled={busy}
                 className="w-36 text-xs"
@@ -496,7 +658,7 @@ function TypeRow(props: {
                 value={flowId}
                 onValueChange={(next) => setFlowId(String(next))}
             >
-                <SelectTrigger size="sm" className="w-52" disabled={busy}>
+                <SelectTrigger size="sm" className="w-52" data-agent-id={`flow.type.${type.id}.flow`} disabled={busy}>
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -510,11 +672,24 @@ function TypeRow(props: {
             </Select>
             <span className="font-mono text-xs text-muted-foreground">{type.id}</span>
             {type.builtin === true ? <Badge variant="secondary">内置</Badge> : null}
-            <Button size="xs" variant="outline" disabled={busy} onClick={save}>
+            <Button
+                size="xs"
+                variant="outline"
+                data-agent-id={`flow.type.${type.id}.save`}
+                disabled={busy}
+                onClick={save}
+            >
                 保存
             </Button>
             {type.builtin === true ? null : (
-                <Button size="xs" variant="ghost" disabled={busy} className="text-muted-foreground" onClick={remove}>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    data-agent-id={`flow.type.${type.id}.remove`}
+                    disabled={busy}
+                    className="text-muted-foreground"
+                    onClick={remove}
+                >
                     {confirmDelete ? '再点一次确认删除' : '删除'}
                 </Button>
             )}
@@ -556,6 +731,7 @@ function NewTypeRow(props: {
     return (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
             <Input
+                data-agent-id="flow.type.new.name"
                 value={name}
                 disabled={busy}
                 placeholder="新类型名称（如 金融分析）"
@@ -570,7 +746,7 @@ function NewTypeRow(props: {
                 value={flowId}
                 onValueChange={(next) => setFlowId(String(next))}
             >
-                <SelectTrigger size="sm" className="w-44" disabled={busy}>
+                <SelectTrigger size="sm" className="w-44" data-agent-id="flow.type.new.flow" disabled={busy}>
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -582,7 +758,7 @@ function NewTypeRow(props: {
                     ))}
                 </SelectContent>
             </Select>
-            <Button size="xs" variant="outline" disabled={busy} onClick={create}>
+            <Button size="xs" variant="outline" data-agent-id="flow.type.new.create" disabled={busy} onClick={create}>
                 新建类型
             </Button>
         </div>

@@ -142,6 +142,8 @@ export interface PageA11yBridge {
     capabilities(timeoutMs?: number): Promise<PageCapabilityInfo[]>;
     /** 按名调用页面能力（需确认的能力在页面里弹确认；取消 → denied） */
     callCapability(input: PageCapabilityCallInput, timeoutMs?: number): Promise<PageCapabilityCallResult>;
+    /** 取当前页面的语义树快照（workbench page → area → view → view 声明的业务节点；只读） */
+    semantics(timeoutMs?: number): Promise<unknown>;
 }
 
 interface WaitingRequest {
@@ -162,6 +164,7 @@ function capabilityOf(method: string): string {
     if (method === 'page.guide') return 'guide';
     if (method === 'page.act') return 'act';
     if (method === 'cap.list' || method === 'cap.call') return 'cap';
+    if (method === 'semantic.snapshot') return 'semantic';
     return method;
 }
 
@@ -323,7 +326,11 @@ export function createPageA11yBridge(): PageA11yBridge {
             }));
         }
         const result = await send('page.guide', params, timeoutMs);
-        if (result === null || typeof result !== 'object' || typeof (result as { found?: unknown }).found !== 'boolean') {
+        if (
+            result === null ||
+            typeof result !== 'object' ||
+            typeof (result as { found?: unknown }).found !== 'boolean'
+        ) {
             throw new Error('页面回包缺 guide 结果', { cause: { code: 'page-bridge/empty-reply' } });
         }
         const { found, matched, steps } = result as {
@@ -420,7 +427,10 @@ export function createPageA11yBridge(): PageA11yBridge {
         });
     };
 
-    const callCapability = async (input: PageCapabilityCallInput, timeoutMs = 8000): Promise<PageCapabilityCallResult> => {
+    const callCapability = async (
+        input: PageCapabilityCallInput,
+        timeoutMs = 8000,
+    ): Promise<PageCapabilityCallResult> => {
         let result: unknown;
         try {
             result = await send(
@@ -439,10 +449,20 @@ export function createPageA11yBridge(): PageA11yBridge {
             }
             throw error;
         }
-        if (result === null || typeof result !== 'object' || typeof (result as { status?: unknown }).status !== 'string') {
+        if (
+            result === null ||
+            typeof result !== 'object' ||
+            typeof (result as { status?: unknown }).status !== 'string'
+        ) {
             throw new Error('页面回包缺能力调用结果', { cause: { code: 'page-bridge/empty-reply' } });
         }
-        const { status, name, result: value, prompt, error } = result as {
+        const {
+            status,
+            name,
+            result: value,
+            prompt,
+            error,
+        } = result as {
             status: string;
             name?: unknown;
             result?: unknown;
@@ -461,5 +481,9 @@ export function createPageA11yBridge(): PageA11yBridge {
         };
     };
 
-    return { poll, reply, snapshot, guide, act, capabilities, callCapability };
+    const semantics = async (timeoutMs = 8000): Promise<unknown> => {
+        return await send('semantic.snapshot', {}, timeoutMs);
+    };
+
+    return { poll, reply, snapshot, guide, act, capabilities, callCapability, semantics };
 }

@@ -36,12 +36,7 @@ import {
     useSelectedChat,
     Modal,
 } from '@diy-agent/entity-chat';
-import {
-    defineTool,
-    usePageBridge,
-    type PageCapabilityDefinition,
-    type PageConfirmRequest,
-} from '@diy-agent/agent-ui';
+import { defineTool, usePageBridge, type PageCapabilityDefinition, type PageConfirmRequest } from '@diy-agent/agent-ui';
 import { Button } from '@diy-agent/ui-shadcn';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -49,6 +44,7 @@ import '../index.css';
 import '@diy-agent/workbench-shell/theme.css';
 
 import {
+    readSemanticSnapshot,
     ShellFrame,
     useChrome,
     usePageWorkbench,
@@ -481,7 +477,9 @@ const APP_PAGE_CAPABILITIES: readonly PageCapabilityDefinition[] = [
             const section = (input as { section?: unknown } | undefined)?.section;
             const key = typeof section === 'string' ? section : '';
             if (!Object.prototype.hasOwnProperty.call(SETTINGS_SECTIONS, key)) {
-                throw new Error(`没有这个设置分节：${String(section)}（可用：${Object.keys(SETTINGS_SECTIONS).join(' / ')}）`);
+                throw new Error(
+                    `没有这个设置分节：${String(section)}（可用：${Object.keys(SETTINGS_SECTIONS).join(' / ')}）`,
+                );
             }
             const entry = SETTINGS_SECTIONS[key as keyof typeof SETTINGS_SECTIONS];
             navigate(entry.address);
@@ -526,6 +524,7 @@ export function WorkbenchApp() {
         endpoint: '/api/page',
         capabilities: APP_PAGE_CAPABILITIES,
         requestConfirm: requestCapabilityConfirm,
+        semanticSnapshot: readSemanticSnapshot,
         ...(mock ? { enabled: false } : {}),
     });
     // 2026-11-26：外层那两层 Astryx 的 Theme / LayerProvider 随 Astryx 面一起删了。
