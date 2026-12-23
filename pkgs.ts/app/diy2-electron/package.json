@@ -29,5 +29,8 @@
         "vite": "^8.0.0",
         "vitest": "^4.1.10"
     },
+    "engines": {
+        "node": ">=22"
+    },
     "author": "ccc <ccc@users.noreply.github.com>"
 }

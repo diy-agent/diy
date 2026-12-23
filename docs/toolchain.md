@@ -80,15 +80,15 @@ build / check / test / lab 入口先跑只读快检：workspace 链接缺失或�
   · Electron 薄壳（`pkgs.ts/app/diy2-electron`）：`build/prod/{main/index.mjs, electron-bootstrap.mjs}`，
     `bin/diy2-electron.mjs` 负责准备 Electron 二进制（`electron-bootstrap.mjs` 从 `scripts/` 拷进产物）再起窗口；
     运行依赖 = `@diy-agent/app-diy2`（server/web/cli 产物）+ `electron`（被 vite 内联的 `diy2-runtime` 在发行 manifest 去掉）。
-- **实验版（dist-tag 隔离，正式版不冲突）**：
-  `node scripts/npm-publish-app.mjs pkgs.ts/app/diy2-electron --version 0.0.2-exp.0 --tag exp`
-  · 版本号用 semver 预发布 `<下一正式版>-exp.<序号>`（如 `0.0.2-exp.0`，序号只增不复用）；
-  · `--tag exp` 把包挂到 `exp` 这个 dist-tag，**`latest` 不动** —— `npm i pkg` 永远拿正式版，`npm i pkg@exp` / `npx pkg@exp` 才拿实验版；
-  · `--version` 只改发行物 `dist/package.json`，不动仓内 `package.json` 版本；正式版仍按 `release bump` → `./sha.sh publish` 发 `latest`，
-    且 semver 里 `0.0.2 > 0.0.2-exp.0`、`^0.0.2` 等依赖范围默认不匹配 prerelease ⇒ 实验版不会被误装进正式依赖。
-  · 实测细节（2026-12-23 @diy-agent/diy2-electron）：**全新包第一次发布**时 registry 会把 `latest` 也指到首个版本（传 `--tag exp` 也如此，
-    `npm dist-tag rm latest` 被拒）；首个正式版发到 `latest` 后自动纠正。包已存在后 `--tag exp` 只动 `exp`、`latest` 不动。
-    首次发布后 registry 异步处理（几分钟内只见占位 `0.0.0-stage`，CLI 提示 "being processed"），别急着重发。
+- **版本规则（SemVer 2.0.0 + npm dist-tag 业界约定）**：
+  · 正式版 `MAJOR.MINOR.PATCH`（`release bump patch|minor|major`）发 `latest`；
+  · 实验版 `<下一正式版>-next.<序号>`（如 `0.0.3-next.0`）发 **`next`** dist-tag：
+    `node scripts/npm-publish-app.mjs pkgs.ts/app/diy2-electron --version 0.0.3-next.0 --tag next`
+    （`--version` 只改发行物 `dist/package.json`，不动仓内版本；序号只增不复用）；
+  · `latest` 永远指稳定版：`npm i pkg` / `npm i -g pkg` 拿正式版，`npm i pkg@next` / `npx pkg@next` 才拿实验版；
+    semver 里同核心正式版 > prerelease（`0.0.3 > 0.0.3-next.0`），依赖范围 `^0.0.3` 默认不匹配 prerelease；
+  · 已知细节：**全新包第一次发布**时 registry 会自动把 `latest` 也指到首个版本（传 `--tag` 也如此，`npm dist-tag rm latest` 被拒）
+    → 首个正式版发 `latest` 后自动归位；之后 `--tag next` 只动 `next`。首次发布 registry 异步处理（几分钟内只见占位 `0.0.0-stage`），别急着重发。
   · Electron 薄壳的 `electron` 依赖写精确版本（与 electron-builder `electronVersion` 对齐）：`^43.8.6` 会漂到未经 binary 校验的新 43.x，
     首次启动要额外下载 120MB。
 - 仓内 `package.json` 恒指 `src/*.ts` 且留 `private:true`（护栏，别为了让 publish 通过而改）；发行物由脚本剥离。
